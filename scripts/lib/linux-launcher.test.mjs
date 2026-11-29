@@ -506,6 +506,19 @@ describe("what is left after the stop", () => {
     assert.deepEqual(kinds(after(state, [...outside(state), direct])), [["command", 953]]);
   });
 
+  it("is a bb command when it is run by its name 1ma", () => {
+    const state = updated();
+    const table = [
+      ...outside(state),
+      p(960, 900, 9960, NODE, `${INSTALLED}/node_modules/.bin/1ma`, "thread", "list"),
+      p(961, 1, 9961, NODE, `${INSTALLED}/node_modules/bb-app/host-daemon/dist/1ma`, "status"),
+    ];
+    assert.deepEqual(kinds(after(state, table)), [
+      ["command", 960],
+      ["command", 961],
+    ]);
+  });
+
   it("counts a program of an older installed version that lost its parent before the record", () => {
     const state = updated();
     const older = p(

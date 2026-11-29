@@ -487,10 +487,14 @@ function inside(folder, file) {
   return path.isAbsolute(file) && path.resolve(file).startsWith(`${folder}/`);
 }
 
-/** bb's CLI in a build: the `bb` command, its link in `.bin`, and the CLI it hands the work to. */
-const CLI = ["bb-app/dist/bb.js", ".bin/bb", "bb-app/host-daemon/dist/bb"].map(
-  (file) => `/node_modules/${file}`,
-);
+/** The names of bb's CLI: 1ma builds name it `1ma` and keep `bb` as a second name. */
+const CLI_NAMES = ["1ma", "bb"];
+
+/** bb's CLI in a build: the `bb` command, its links in `.bin`, and the CLI it hands the work to. */
+const CLI = [
+  "bb-app/dist/bb.js",
+  ...CLI_NAMES.flatMap((name) => [`.bin/${name}`, `bb-app/host-daemon/dist/${name}`]),
+].map((file) => `/node_modules/${file}`);
 
 /** The folder of `folders` a program of `one` runs from, of bb's CLI only when `cli` is set. */
 function folderOf(folders, one, cli = false) {
