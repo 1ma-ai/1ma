@@ -5,6 +5,7 @@ export const MEMORY_MAX = 3_000;
 export const FACT_MAX = 500;
 export const CAPABILITY_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 export const CAPABILITIES_MAX = 16;
+export const FIRST_MESSAGE_MAX = 8_000;
 export const LETTER_MAX = 12_000;
 export const CHAIN_LETTERS_DEFAULT = 6;
 export const HOURLY_LETTERS_DEFAULT = 20;

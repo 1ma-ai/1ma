@@ -163,6 +163,8 @@ describe("the bot page", () => {
       memory: "",
       memorySha256: "",
       defaults: null,
+      newChat: {},
+      start: {},
       revision: 1,
     };
     const view = renderSlot(panel, { subPath: "bot_1" } as never, {

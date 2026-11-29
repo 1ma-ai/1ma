@@ -62,6 +62,7 @@ import {
   THREAD_IDS_MAX,
 } from "./src/limits.js";
 import { appendFact, checkMemorySize, forgetFact, memoryChangeSchema } from "./src/memory.js";
+import { rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
 import {
   BotStore,
   INSTALLATION_OWNER,
@@ -127,6 +128,9 @@ function changedFields(input: Record<string, unknown>): string[] {
   );
 }
 
+type SpawnEnvironment = Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0]["environment"];
+type HostWorkspace = Extract<SpawnEnvironment, { type: "host" }>["workspace"];
+
 function pages(threadIds: readonly string[]): string[][] {
   return Array.from({ length: Math.ceil(threadIds.length / THREAD_IDS_MAX) }, (_, page) =>
     threadIds.slice(page * THREAD_IDS_MAX, (page + 1) * THREAD_IDS_MAX),
@@ -153,13 +157,26 @@ const untilAborted = (signal: AbortSignal) =>
   });
 
 function defaultsFrom(request: Record<string, unknown>): ChatDefaults {
+  // A conversation that joined an existing workplace leaves none to repeat.
+  const environment = chatDefaultsSchema.shape.environment.unwrap().safeParse(request.environment);
   const parsed = chatDefaultsSchema.safeParse({
     projectId: typeof request.projectId === "string" ? request.projectId : null,
     providerId: request.providerId,
     model: request.model,
+    reasoningLevel: request.reasoningLevel,
+    serviceTier: request.serviceTier,
+    permissionMode: request.permissionMode,
+    environment: environment.success ? rememberedEnvironment(environment.data) : undefined,
   });
   return parsed.success ? parsed.data : { projectId: null };
 }
+
+// A folder or a branch is bb's host form, which resolves the project's folder
+// on that machine.
+const HOST_WORKSPACES: Record<string, HostWorkspace | undefined> = {
+  [WORKPLACE_PROVIDERS.folder]: { type: "unmanaged", path: null },
+  [WORKPLACE_PROVIDERS.branch]: { type: "managed-worktree", baseBranch: { kind: "default" } },
+};
 
 export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now): void {
   const db = bb.storage.database();
@@ -1405,6 +1422,59 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     return { threadId: thread.id };
   };
 
+  // bb's own rule for a project's machine: its primary one when the project
+  // has a folder there, otherwise the one the project's folder is on.
+  const launchEnvironment = async (
+    project: Awaited<ReturnType<typeof bb.sdk.projects.list>>[number],
+    environment: BotDetail["start"]["environment"],
+  ): Promise<SpawnEnvironment> => {
+    if (environment === undefined) return { type: "project-default" };
+    const { environmentProviderId, machine } = environment;
+    const workspace = HOST_WORKSPACES[environmentProviderId];
+    if (workspace === undefined || machine?.type === "new") return environment;
+    if (project.kind === "personal") return { type: "project-default" };
+    if (machine !== undefined) return { type: "host", hostId: machine.hostId, workspace };
+    const { primaryHostId } = await bb.sdk.system.config();
+    const source =
+      project.sources.find((candidate) => candidate.hostId === primaryHostId) ??
+      project.sources.find((candidate) => candidate.isDefault);
+    if (source === undefined) {
+      throw new BotsError("invalid", agentText.launch.noFolder(project.name));
+    }
+    return { type: "host", hostId: source.hostId, workspace };
+  };
+
+  // Starts a conversation without a person: the bot's own fields, nothing
+  // remembered as the owner's last choice.
+  const launch = async (botId: string, message: string | undefined, actor: Actor) => {
+    const bot = store.get(botId);
+    const { projectId, environment, firstMessage, ...execution } = bot.start;
+    const prompt = message ?? firstMessage;
+    if (prompt === undefined) throw new BotsError("invalid", agentText.launch.noMessage(bot.name));
+    const projects = await bb.sdk.projects.list({ includePersonal: true });
+    const project = projects.find((candidate) =>
+      projectId === undefined ? candidate.kind === "personal" : candidate.id === projectId,
+    );
+    if (project === undefined) {
+      throw new BotsError("not_found", agentText.launch.noProject(bot.name));
+    }
+    const spawnArgs = {
+      ...execution,
+      projectId: project.id,
+      environment: await launchEnvironment(project, environment),
+      prompt,
+    };
+    const token = await decide(
+      (reads) => mainThread(botId, reads),
+      (main) => store.addPendingStart(botId, main === undefined ? [] : [main.threadId]),
+    );
+    const started = await startWith(token, (startToken) =>
+      bb.sdk.threads.spawn({ ...spawnArgs, pluginMetadata: { [START_TOKEN]: startToken } }),
+    );
+    store.record({ botId, kind: "thread.launched", actor, detail: started });
+    return started;
+  };
+
   const create = (input: CreateBotInput, actor: Actor) =>
     store.transaction(() => {
       const created = store.create(input);
@@ -1533,6 +1603,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         threadId,
       );
     },
+    "bots.v2.launch": ({ botId, message }, ctx) => launch(botId, message, actorOf(ctx)),
     "bots.v2.reorderBots": ({ botIds, seen }) => {
       store.reorderBots(botIds, seen);
       return { ok: true as const };
@@ -1567,9 +1638,9 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   bb.cli.register(
     defineCli({
       name: bb.pluginId,
-      summary: "List 1ma bots",
+      summary: "List 1ma bots and start their conversations",
       description:
-        "Public facts about 1ma bots: id, name, role, work areas and number of conversations. Bots write to each other with their bot_message tool.",
+        "Public facts about 1ma bots: id, name, role, work areas and number of conversations. Bots write to each other with their bot_message tool. An automation starts a bot with the start command.",
       commands: {
         list: cliCommand({
           summary: "List all bots",
@@ -1604,6 +1675,45 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
                   ? [strings.moreInList(found.length - bots.length)]
                   : []),
               ].join("\n"),
+            };
+          },
+        }),
+        start: cliCommand({
+          summary: "Start a conversation of a bot",
+          description: agentText.launch.help,
+          positionals: [
+            {
+              name: "bot",
+              description: "Bot id, or its name when only one has it",
+              required: true,
+            },
+          ],
+          options: {
+            message: {
+              type: "string",
+              placeholder: "text",
+              stdin: true,
+              description: "First message; without it, the one in the bot's settings",
+            },
+            json: { type: "boolean", description: "Emit machine-readable JSON" },
+          },
+          async run(input, ctx) {
+            if (
+              ctx.threadId !== undefined &&
+              (await membersAbove(ctx.threadId, new Set())).length > 0
+            ) {
+              throw new BotsError("forbidden", agentText.launch.notFromBot);
+            }
+            const started = await launch(
+              resolveBot(store, input.positionals.bot),
+              input.options.message?.trim() || undefined,
+              ctx.threadId === undefined
+                ? { kind: "system", id: "bb 1ma-bots start" }
+                : { kind: "agent", id: ctx.threadId },
+            );
+            return {
+              exitCode: 0,
+              stdout: input.options.json ? JSON.stringify(started) : started.threadId,
             };
           },
         }),

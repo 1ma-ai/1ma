@@ -19,7 +19,7 @@ import { makePluginProject, makeSidebarThread } from "../app/model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../app/preferences/preferences-sync.js";
 import { defaultPreferences } from "../shared/preferences.js";
 import { avatarDataUrl } from "./bots/avatar.js";
-import type { BotMember, BotSummary, BotThread } from "./bots/contract.js";
+import type { BotMember, BotSummary, BotThread, ChatStart } from "./bots/contract.js";
 import { strings } from "./strings.js";
 import type * as ThreadDrop from "./thread-drop.js";
 import type { BotDrop, BotDropTarget } from "./thread-drop.js";
@@ -133,19 +133,27 @@ function render(options: {
   assign?: (input: unknown) => unknown;
   main?: () => { threadId: string | null };
   threads?: typeof THREADS;
+  projects?: typeof PROJECTS;
+  start?: ChatStart;
+  startThread?: (input: unknown) => unknown;
   preferences?: Partial<ReturnType<typeof defaultPreferences>>;
+  activeThreadId?: string;
 }) {
   return renderSlot(
     registration,
     {
-      activeThreadId: null,
+      activeThreadId: options.activeThreadId ?? null,
       activeProjectId: null,
       isCompactViewport: false,
       onNavigate: vi.fn(),
       searchQuery: "",
     },
     {
-      sidebarThreads: { projects: PROJECTS, sections: [], threads: options.threads ?? THREADS },
+      sidebarThreads: {
+        projects: options.projects ?? PROJECTS,
+        sections: [],
+        threads: options.threads ?? THREADS,
+      },
       sidebarNavigation: { items: options.botsInstalled === false ? [] : [BOTS_PANEL] },
       settings: options.settings,
       rpc: {
@@ -160,6 +168,8 @@ function render(options: {
           eachKey(input, () => options.main?.().threadId ?? null),
         "bots.v1.setHidden": options.setHidden ?? (() => ({ ok: true })),
         "bots.v2.assign": options.assign ?? (() => ({ botId: "bot_m", startedFromBot: false })),
+        "bots.v2.get": () => ({ start: options.start ?? {} }),
+        "bots.v1.startThread": options.startThread ?? (() => ({ threadId: "thr_started" })),
       },
     },
   );
@@ -706,6 +716,159 @@ async function openBotMenu(name: string) {
   });
   await screen.findByRole("menuitem", { name: strings.botSettings });
 }
+
+describe("a bot's new conversation opens with the bot's settings", () => {
+  const SITE = makePluginProject({ id: "proj_site", name: "Site" });
+  const START: ChatStart = {
+    projectId: "proj_site",
+    providerId: "claude-code",
+    model: "opus",
+    reasoningLevel: "low",
+    permissionMode: "auto",
+    environment: {
+      type: "provider",
+      environmentProviderId: "project-checkout",
+      machine: { type: "existing", hostId: "host_mac" },
+      inputs: null,
+    },
+    firstMessage: "Check the landing",
+  };
+  const composer = () => screen.findByTestId("bb-new-thread-composer");
+  const environmentOf = (element: HTMLElement) =>
+    JSON.parse(element.getAttribute("data-default-environment") || "null") as unknown;
+
+  it("the menu names a project or a separate branch only when there is a project", async () => {
+    render({
+      bots: () => ({ bots: [marketer()] }),
+      projects: [makePluginProject({ id: "proj_me", isPersonal: true })],
+    });
+    await screen.findByText("Marketer");
+    await openBotMenu("Marketer");
+    expect(screen.getByRole("menuitem", { name: strings.newConversationItem })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: strings.newProjectConversationItem })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: strings.newBranchConversationItem })).toBeNull();
+  });
+
+  it("a new conversation takes every field and the first message, and sends what was chosen", async () => {
+    const startThread = vi.fn((_input: unknown) => ({ threadId: "thr_started" }));
+    const view = render({
+      bots: () => ({ bots: [marketer()] }),
+      projects: [...PROJECTS, SITE],
+      start: START,
+      startThread,
+    });
+    await screen.findByText("Marketer");
+    fireEvent.click(screen.getByRole("button", { name: strings.newConversation("Marketer") }));
+    const element = await composer();
+    expect(element.dataset).toMatchObject({
+      defaultProjectId: "proj_site",
+      defaultProviderId: "claude-code",
+      defaultModel: "opus",
+      defaultReasoningLevel: "low",
+      defaultPermissionMode: "auto",
+    });
+    expect(environmentOf(element)).toStrictEqual(START.environment);
+    expect(screen.getByTestId<HTMLTextAreaElement>("bb-new-thread-composer-input").value).toBe(
+      "Check the landing",
+    );
+    fireEvent.click(screen.getByTestId("bb-new-thread-composer-submit"));
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls).toContainEqual(
+        expect.objectContaining({ threadId: "thr_started" }),
+      ),
+    );
+    expect(startThread.mock.calls[0]![0]).toMatchObject({
+      botId: "bot_m",
+      request: {
+        projectId: "proj_site",
+        providerId: "claude-code",
+        environment: START.environment,
+      },
+    });
+  });
+
+  it.each([
+    [strings.newBranchConversationItem, "git-worktree"],
+    [strings.newProjectConversationItem, "project-checkout"],
+  ])("%s puts it in the bot's project with that workplace", async (item, provider) => {
+    render({
+      bots: () => ({ bots: [marketer()] }),
+      projects: [...PROJECTS, SITE],
+      start: { projectId: "proj_site", providerId: "claude-code" },
+    });
+    await screen.findByText("Marketer");
+    await openBotMenu("Marketer");
+    fireEvent.click(screen.getByRole("menuitem", { name: item }));
+    const element = await composer();
+    expect(element.dataset.defaultProjectId).toBe("proj_site");
+    expect(environmentOf(element)).toStrictEqual({
+      type: "provider",
+      environmentProviderId: provider,
+      inputs: null,
+    });
+  });
+
+  it("a branch in the bot's project stays on the bot's machine", async () => {
+    render({
+      bots: () => ({ bots: [marketer()] }),
+      projects: [...PROJECTS, SITE],
+      start: START,
+    });
+    await screen.findByText("Marketer");
+    await openBotMenu("Marketer");
+    fireEvent.click(screen.getByRole("menuitem", { name: strings.newBranchConversationItem }));
+    expect(environmentOf(await composer())).toStrictEqual({
+      type: "provider",
+      environmentProviderId: "git-worktree",
+      machine: { type: "existing", hostId: "host_mac" },
+      inputs: null,
+    });
+  });
+
+  it("a branch in another project than the bot's leaves the machine to bb", async () => {
+    render({
+      bots: () => ({ bots: [marketer()] }),
+      projects: [...PROJECTS, SITE],
+      start: { ...START, projectId: "proj_gone" },
+    });
+    await screen.findByText("Marketer");
+    await openBotMenu("Marketer");
+    fireEvent.click(screen.getByRole("menuitem", { name: strings.newBranchConversationItem }));
+    const element = await composer();
+    expect(element.dataset.defaultProjectId).not.toBe("proj_gone");
+    expect(environmentOf(element)).toStrictEqual({
+      type: "provider",
+      environmentProviderId: "git-worktree",
+      inputs: null,
+    });
+  });
+
+  it("without a project of its own, a branch goes to the open conversation's project", async () => {
+    render({
+      bots: () => ({ bots: [marketer()] }),
+      projects: [...PROJECTS, SITE],
+      threads: [...THREADS, makeSidebarThread({ id: "thr_site", projectId: "proj_site" })],
+      activeThreadId: "thr_site",
+      start: { providerId: "codex" },
+    });
+    await screen.findByText("Marketer");
+    await openBotMenu("Marketer");
+    fireEvent.click(screen.getByRole("menuitem", { name: strings.newBranchConversationItem }));
+    expect((await composer()).dataset.defaultProjectId).toBe("proj_site");
+  });
+
+  it("without a project of its own or an open conversation, a branch goes to the first project", async () => {
+    render({
+      bots: () => ({ bots: [marketer()] }),
+      projects: [makePluginProject({ id: "proj_me", isPersonal: true }), SITE, ...PROJECTS],
+      start: { providerId: "codex" },
+    });
+    await screen.findByText("Marketer");
+    await openBotMenu("Marketer");
+    fireEvent.click(screen.getByRole("menuitem", { name: strings.newBranchConversationItem }));
+    expect((await composer()).dataset.defaultProjectId).toBe("proj_site");
+  });
+});
 
 describe("the owner's review of 17.11: hiding a bot and its state at a glance", () => {
   it("Hide bot in the bot's menu hides it, and the hidden line brings it back", async () => {

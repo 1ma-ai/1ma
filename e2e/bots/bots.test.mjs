@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { waitFor } from "../lib/servers.mjs";
+import { STUB_PROVIDER, waitFor } from "../lib/servers.mjs";
 import {
   BOTS,
   screenshotDir,
@@ -92,6 +92,51 @@ describe("1ma-bots on a real server", () => {
     assert.ok(
       tools?.tools.includes("bot_read"),
       `the bot's tools reached the agent: ${JSON.stringify(tools)}`,
+    );
+  });
+
+  // bb opens a git project like Alpha in a separate branch by default, so the
+  // bot asks for the project's folder: only the bot's setting gives that.
+  it("starts a bot's conversation from its settings in the project's folder with bb 1ma-bots start", async () => {
+    const created = await rpc("bots.v2.create", {
+      name: "Launcher",
+      newChat: { workplace: "folder", firstMessage: "[stub:reply launched-from-settings]" },
+    });
+    // The model and the project come from the bot's last conversation.
+    const first = await startConversation(created, "[stub:reply before-launch]");
+    await waitTurns(first, 1);
+    const before = (await rpc("bots.v2.get", { botId: created.id })).defaults;
+
+    const threadId = server.bb([BOTS, "start", created.id]).trim();
+    assert.match(threadId, /^thr_/);
+    await waitTurns(threadId, 1);
+    const row = await thread(threadId);
+    assert.equal(row.projectId, projects.alpha);
+    assert.equal(row.providerId, STUB_PROVIDER);
+    assert.ok(row.environmentId, `the conversation has a workplace: ${diagnose({ row })}`);
+    const environment = await server.api("GET", `/environments/${row.environmentId}`);
+    assert.equal(environment.isWorktree, false, diagnose({ environment }));
+    assert.ok(
+      stubRecords().some(
+        (entry) => entry.kind === "prompt" && entry.text.includes("launched-from-settings"),
+      ),
+      "the first message from the settings reached the agent",
+    );
+    assert.deepEqual(
+      (await conversations(created.id)).map(({ threadId: id, startedFromBot }) => [
+        id,
+        startedFromBot,
+      ]),
+      [
+        [first, true],
+        [threadId, true],
+      ],
+      "the new conversation stands right after the main one",
+    );
+    assert.deepEqual(
+      (await rpc("bots.v2.get", { botId: created.id })).defaults,
+      before,
+      "a start without a person leaves the last conversation's choices",
     );
   });
 
@@ -515,6 +560,33 @@ describe("1ma-sidebar with the bots block", () => {
         .first()
         .waitFor({ timeout: 30 * SECOND });
       await screenshot(page, "bot-settings-page");
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("opens a bot's conversation in a separate branch from the bot's menu", async () => {
+    const { context, page, problems } = await openApp(browser, "light");
+    try {
+      await waitDrawn(page, threadLink(page, fixture.plain), "plain-thread");
+      const botRow = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-bot-row]`);
+      await botRow.hover();
+      await page.getByRole("button", { name: "Visual Bot actions" }).click();
+      await page
+        .getByRole("menuitem", { name: "New conversation in a separate branch…", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "New conversation with Visual Bot in a separate branch",
+      });
+      await dialog.waitFor({ timeout: 30 * SECOND });
+      await dialog
+        .locator("textarea, [contenteditable='true']")
+        .first()
+        .waitFor({ timeout: 30 * SECOND });
+      await screenshot(page, "bot-new-conversation-branch");
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
       assert.deepEqual(problems, []);
     } finally {
       await context.close();

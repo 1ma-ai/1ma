@@ -11,6 +11,7 @@ import {
   experimental_useSidebarNavigation as useSidebarNavigation,
   experimental_useSidebarThreads as useSidebarThreads,
   useBbNavigate,
+  type PluginSidebarProject,
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -56,7 +57,7 @@ import { SidebarControlButton, SidebarRowControls } from "../app/rows/SidebarRow
 import { useBotDrop, useBotDropCount, useBotDropPlace, useBotDropTarget } from "./BotDrops.js";
 import { avatarDataUrl } from "./bots/avatar.js";
 import { keepsOpen } from "./bots/branch.js";
-import { botsRpc, type BotSummary, type SeenRow } from "./bots/contract.js";
+import { botsRpc, type BotSummary, type ChatStart, type SeenRow } from "./bots/contract.js";
 import { botBranches, type Members } from "./bot-threads.js";
 import { strings } from "./strings.js";
 import type { BotDropHandler } from "./thread-drop.js";
@@ -574,6 +575,13 @@ function BotRow({
   const navigate = useBbNavigate();
   const [showDone, setShowDone] = useState(false);
   const [composing, setComposing] = useState(false);
+  const [conversationKind, setConversationKind] = useState<ConversationKind>("usual");
+  const compose = (kind: ConversationKind) => {
+    setConversationKind(kind);
+    setComposing(true);
+  };
+  const { projects } = useSidebarThreads();
+  const hasProjects = projects.some((project) => !project.isPersonal);
   const [menuOpen, setMenuOpen] = useState(false);
   const { open, done, doneCount, compare, parentOf, seenOf } = conversations;
   const main = useRpcMutation({
@@ -603,7 +611,7 @@ function BotRow({
     try {
       const { threadId } = await main.mutate({ botId: bot.id });
       if (threadId === null) {
-        setComposing(true);
+        compose("usual");
         return;
       }
       navigate.toThread(threadId);
@@ -703,7 +711,7 @@ function BotRow({
               <SidebarControlButton
                 label={strings.newConversation(bot.name)}
                 icon={NEW_ICON}
-                onClick={() => setComposing(true)}
+                onClick={() => compose("usual")}
               />
             }
           >
@@ -720,10 +728,22 @@ function BotRow({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="right" align="start" sideOffset={8}>
-                <DropdownMenuItem onSelect={() => setComposing(true)}>
+                <DropdownMenuItem onSelect={() => compose("usual")}>
                   <Icon name={NEW_ICON} />
                   {strings.newConversationItem}
                 </DropdownMenuItem>
+                {hasProjects ? (
+                  <>
+                    <DropdownMenuItem onSelect={() => compose("project")}>
+                      <Icon name="Folder" />
+                      {strings.newProjectConversationItem}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => compose("branch")}>
+                      <Icon name="GitBranch" />
+                      {strings.newBranchConversationItem}
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
                 <DropdownMenuItem onSelect={onOpenBotsPage}>
                   <Icon name="Settings" />
                   {strings.botSettings}
@@ -768,21 +788,77 @@ function BotRow({
           ) : null}
         </div>
       ) : null}
-      <NewBotConversation bot={bot} open={composing} onOpenChange={setComposing} />
+      <Dialog open={composing} onOpenChange={setComposing}>
+        <DialogContent className="max-w-2xl">
+          <NewBotConversation
+            key={conversationKind}
+            bot={bot}
+            kind={conversationKind}
+            selectedThreadId={selectedThreadId}
+            onStarted={() => setComposing(false)}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
+type ConversationKind = "usual" | "project" | "branch";
+
+const CONVERSATIONS = {
+  usual: { title: strings.newConversation, draft: "", workplace: null },
+  project: {
+    title: strings.newProjectConversation,
+    draft: ":project",
+    workplace: "project-checkout",
+  },
+  branch: { title: strings.newBranchConversation, draft: ":branch", workplace: "git-worktree" },
+} as const;
+
+// The bot's fields, with the place the menu item names.
+function conversationStart(
+  start: ChatStart,
+  workplace: string | null,
+  selectedProjectId: string | undefined,
+  projects: readonly PluginSidebarProject[],
+): ChatStart {
+  if (workplace === null) return start;
+  const real = projects.filter((project) => !project.isPersonal);
+  const project = [start.projectId, selectedProjectId]
+    .map((id) => real.find((candidate) => candidate.id === id))
+    .find((candidate) => candidate !== undefined);
+  const projectId = (project ?? real[0])?.id;
+  // The bot's machine belongs to the bot's project.
+  const machine =
+    projectId === start.projectId && start.environment?.machine?.type === "existing"
+      ? start.environment.machine
+      : undefined;
+  return {
+    ...start,
+    projectId,
+    environment: {
+      type: "provider",
+      environmentProviderId: workplace,
+      ...(machine && { machine }),
+      inputs: null,
+    },
+  };
+}
+
 function NewBotConversation({
   bot,
-  open,
-  onOpenChange,
+  kind,
+  selectedThreadId,
+  onStarted,
 }: {
   bot: BotSummary;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  kind: ConversationKind;
+  selectedThreadId?: string;
+  onStarted: () => void;
 }) {
   const navigate = useBbNavigate();
+  const { projects, threads } = useSidebarThreads();
+  const { title, draft, workplace } = CONVERSATIONS[kind];
   const start = useRpcMutation({
     contract: botsRpc,
     pluginId: BOTS_PLUGIN_ID,
@@ -793,30 +869,40 @@ function NewBotConversation({
     pluginId: BOTS_PLUGIN_ID,
     method: "bots.v2.get",
     input: { botId: bot.id },
-    enabled: open,
   });
-  const defaults = detail.data?.defaults ?? null;
+  // The composer takes every changed default over the owner's choices, so it
+  // opens with the fields as they are now and keeps them.
+  const [fields, setFields] = useState<ChatStart | null>(null);
+  if (fields === null && !detail.isFetching) {
+    const selected = threads.find((thread) => thread.id === selectedThreadId);
+    setFields(
+      conversationStart(detail.data?.start ?? {}, workplace, selected?.projectId, projects),
+    );
+  }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
-        <DialogTitle>{strings.newConversation(bot.name)}</DialogTitle>
-        {open && !detail.isLoading ? (
-          <div className="h-80">
-            <NewThreadComposer
-              draftKey={`1ma-bots:${bot.id}`}
-              defaultProjectId={defaults?.projectId ?? undefined}
-              defaultProviderId={defaults?.providerId}
-              defaultModel={defaults?.model}
-              placeholder={strings.composerPlaceholder(bot.name)}
-              onSubmit={async (request) => {
-                const { threadId } = await start.mutate({ botId: bot.id, request: { ...request } });
-                onOpenChange(false);
-                navigate.toThread(threadId);
-              }}
-            />
-          </div>
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    <>
+      <DialogTitle>{title(bot.name)}</DialogTitle>
+      {fields === null ? null : (
+        <div className="h-80">
+          <NewThreadComposer
+            draftKey={`1ma-bots:${bot.id}${draft}`}
+            defaultProjectId={fields.projectId}
+            defaultProviderId={fields.providerId}
+            defaultModel={fields.model}
+            defaultReasoningLevel={fields.reasoningLevel}
+            defaultServiceTier={fields.serviceTier}
+            defaultPermissionMode={fields.permissionMode}
+            defaultEnvironment={fields.environment}
+            initialPrompt={fields.firstMessage}
+            placeholder={strings.composerPlaceholder(bot.name)}
+            onSubmit={async (request) => {
+              const { threadId } = await start.mutate({ botId: bot.id, request: { ...request } });
+              onStarted();
+              navigate.toThread(threadId);
+            }}
+          />
+        </div>
+      )}
+    </>
   );
 }
