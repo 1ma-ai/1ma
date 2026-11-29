@@ -4,6 +4,7 @@ import type Database from "better-sqlite3";
 import {
   appearanceSchema,
   chatDefaultsSchema,
+  newChatSchema,
   tags,
   type Appearance,
   type Assignment,
@@ -16,6 +17,7 @@ import {
   type ChatDefaults,
   type CreateBotInput,
   type Cursor,
+  type NewChat,
   type ReleasedBot,
   type ReleasedDetail,
   type UpdateBotInput,
@@ -24,6 +26,7 @@ import { randomAppearance } from "./appearance.js";
 import { avatarDataUrl } from "./avatar.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS } from "./limits.js";
+import { chatStart } from "./new-chat.js";
 import { agentText } from "../strings.js";
 
 // The only owner of an installation without sign-in; migration 6 gives it every
@@ -182,6 +185,7 @@ export const MIGRATIONS = [
   DELETE FROM pending_starts WHERE bot_id NOT IN (SELECT id FROM bots);
   DELETE FROM chains WHERE ${UNUSED_CHAIN};
   ${KEPT_BY_THE_DATABASE}`,
+  `ALTER TABLE bots ADD COLUMN new_chat TEXT NOT NULL DEFAULT '{}'`,
 ];
 
 interface SummaryRow {
@@ -198,6 +202,7 @@ interface BotRow extends SummaryRow {
   memory: string;
   defaults: string | null;
   hidden_at: number | null;
+  new_chat: string;
   reach: string | null;
   revision: number;
   order_revision: number;
@@ -282,6 +287,11 @@ function parseDefaults(raw: string | null): ChatDefaults | null {
   return parsed.success ? parsed.data : null;
 }
 
+function parseNewChat(raw: string): NewChat {
+  const parsed = newChatSchema.safeParse(JSON.parse(raw));
+  return parsed.success ? parsed.data : {};
+}
+
 export class BotStore {
   private readonly watchers = new Set<string[]>();
   private readonly stale = new Set<string>();
@@ -335,6 +345,8 @@ export class BotStore {
   }
 
   private detail(row: BotRow): BotDetail {
+    const defaults = parseDefaults(row.defaults);
+    const newChat = parseNewChat(row.new_chat);
     return {
       ...toSummary(row),
       reach: parseReach(row.reach),
@@ -346,7 +358,9 @@ export class BotStore {
       instructions: row.instructions,
       memory: row.memory,
       memorySha256: sha256(row.memory),
-      defaults: parseDefaults(row.defaults),
+      defaults,
+      newChat,
+      start: chatStart(newChat, defaults),
       revision: row.revision,
     };
   }
@@ -473,8 +487,8 @@ export class BotStore {
       .get(this.owner);
     this.db
       .prepare(
-        `INSERT INTO bots (owner_id, id, name, role, appearance, instructions, capabilities, position, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO bots (owner_id, id, name, role, appearance, instructions, capabilities, new_chat, position, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         this.owner,
@@ -484,6 +498,7 @@ export class BotStore {
         JSON.stringify(input.appearance ?? appearance),
         input.instructions ?? "",
         JSON.stringify(input.capabilities ?? []),
+        JSON.stringify(input.newChat ?? {}),
         (last?.p ?? -1) + 1,
         now,
         now,
@@ -519,13 +534,14 @@ export class BotStore {
               ? null
               : JSON.stringify([...new Set(input.reach)].filter((id) => id !== row.id)),
         defaults: input.clearDefaults ? null : row.defaults,
+        new_chat: input.newChat ? JSON.stringify(input.newChat) : row.new_chat,
       };
       if (next.hidden !== row.hidden) next.hidden_at = next.hidden === 1 ? this.now() : null;
       this.db
         .prepare(
           `UPDATE bots SET name = ?, role = ?, appearance = ?, capabilities = ?, instructions = ?,
-             memory = ?, hidden = ?, hidden_at = ?, reach = ?, defaults = ?, revision = revision + 1,
-             updated_at = ?
+             memory = ?, hidden = ?, hidden_at = ?, reach = ?, defaults = ?, new_chat = ?,
+             revision = revision + 1, updated_at = ?
            WHERE owner_id = ? AND id = ?`,
         )
         .run(
@@ -539,6 +555,7 @@ export class BotStore {
           next.hidden_at,
           next.reach,
           next.defaults,
+          next.new_chat,
           this.now(),
           this.owner,
           row.id,

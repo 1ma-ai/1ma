@@ -511,6 +511,251 @@ describe("the superagent seam", () => {
   });
 });
 
+const project = (id: string, kind: "personal" | "standard", hostIds: string[], home?: string) => ({
+  id,
+  kind,
+  name: id,
+  gitRemoteUrl: null,
+  createdAt: START,
+  updatedAt: START,
+  sources: hostIds.map((hostId) => ({
+    id: `src_${hostId}`,
+    projectId: id,
+    hostId,
+    path: `/work/${id}`,
+    type: "local_path" as const,
+    isDefault: hostId === (home ?? hostIds[0]),
+    createdAt: START,
+    updatedAt: START,
+  })),
+});
+
+async function botSettings(newChat: Record<string, unknown> = {}) {
+  const t = setup();
+  t.harness.sdk.stub("projects.list", async () => [
+    project("proj_personal", "personal", ["host_mac"]),
+    project("proj_site", "standard", ["host_mac", "host_linux"], "host_linux"),
+    project("proj_server", "standard", ["host_linux"]),
+  ]);
+  t.harness.sdk.stub("system.config", async () => ({ primaryHostId: "host_mac" }) as never);
+  const bot = await t.rpc<BotDetail>("bots.v2.create", { name: "Marketer", newChat });
+  const get = () => t.rpc<BotDetail>("bots.v2.get", { botId: bot.id });
+  const started = (request: Record<string, unknown>) =>
+    t.rpc<{ threadId: string }>("bots.v1.startThread", {
+      botId: bot.id,
+      request: { input: [], ...request },
+    });
+  const launch = (message?: string) =>
+    t.rpc<{ threadId: string }>("bots.v2.launch", {
+      botId: bot.id,
+      ...(message !== undefined && { message }),
+    });
+  const spawned = () =>
+    (t.harness.sdk.callsTo("threads.spawn").at(-1) as [Record<string, unknown>])[0];
+  return { ...t, bot, get, started, launch, spawned };
+}
+
+// bb's SDK names the plugin as the conversation's origin.
+const BY_THE_PLUGIN = {
+  origin: "plugin",
+  originPluginId: "1ma-bots",
+  pluginMetadata: { startToken: expect.any(String) },
+};
+
+const LAST_TIME = {
+  projectId: "proj_site",
+  providerId: "claude-code",
+  model: "opus",
+  reasoningLevel: "low",
+  permissionMode: "auto",
+  environment: {
+    type: "provider",
+    environmentProviderId: "git-worktree",
+    machine: { type: "existing", hostId: "host_linux" },
+    inputs: { branch: "landing-copy" },
+  },
+};
+
+describe("a bot's settings for new conversations", () => {
+  it("a field left empty is as last time, without the branch picked for that one", async () => {
+    const t = await botSettings();
+    await t.started(LAST_TIME);
+    expect((await t.get()).start).toStrictEqual({
+      ...LAST_TIME,
+      environment: { ...LAST_TIME.environment, inputs: null },
+    });
+  });
+
+  it("the bot's own fields win, and the last permission stays only with its provider", async () => {
+    const t = await botSettings({
+      execution: { providerId: "codex", model: "gpt", reasoningLevel: "high" },
+      firstMessage: "  Check the landing  ",
+    });
+    await t.started(LAST_TIME);
+    const { start, defaults } = await t.get();
+    expect(start).toStrictEqual({
+      projectId: "proj_site",
+      providerId: "codex",
+      model: "gpt",
+      reasoningLevel: "high",
+      environment: { ...LAST_TIME.environment, inputs: null },
+      firstMessage: "Check the landing",
+    });
+    expect(defaults).toMatchObject({ providerId: "claude-code", permissionMode: "auto" });
+  });
+
+  it("another project drops the last machine, and a workplace replaces it", async () => {
+    const elsewhere = await botSettings({ projectId: "proj_server" });
+    await elsewhere.started(LAST_TIME);
+    expect((await elsewhere.get()).start).not.toHaveProperty("environment");
+    const branch = await botSettings({ projectId: "proj_server", workplace: "branch" });
+    await branch.started(LAST_TIME);
+    expect((await branch.get()).start.environment).toStrictEqual({
+      type: "provider",
+      environmentProviderId: "git-worktree",
+      inputs: null,
+    });
+  });
+
+  it("an update keeps the settings it does not name and clears the ones set to nothing", async () => {
+    const t = await botSettings({ projectId: "proj_site", firstMessage: "Hi" });
+    const updated = await t.rpc<BotDetail>("bots.v2.update", {
+      botId: t.bot.id,
+      expectedRevision: t.bot.revision,
+      role: "Ads",
+    });
+    expect(updated.newChat).toStrictEqual({ projectId: "proj_site", firstMessage: "Hi" });
+    const cleared = await t.rpc<BotDetail>("bots.v2.update", {
+      botId: t.bot.id,
+      expectedRevision: updated.revision,
+      newChat: { projectId: "proj_site" },
+    });
+    expect(cleared.newChat).toStrictEqual({ projectId: "proj_site" });
+  });
+});
+
+describe("a bot's conversation started without a person", () => {
+  it("opens with the bot's fields in a branch on the project's primary machine", async () => {
+    const t = await botSettings({
+      projectId: "proj_site",
+      execution: { providerId: "codex", model: "gpt", reasoningLevel: "high" },
+      permissionMode: "full",
+      workplace: "branch",
+      firstMessage: "Check the landing",
+    });
+    const { threadId } = await t.launch();
+    expect(t.spawned()).toStrictEqual({
+      projectId: "proj_site",
+      providerId: "codex",
+      model: "gpt",
+      reasoningLevel: "high",
+      permissionMode: "full",
+      environment: {
+        type: "host",
+        hostId: "host_mac",
+        workspace: { type: "managed-worktree", baseBranch: { kind: "default" } },
+      },
+      prompt: "Check the landing",
+      ...BY_THE_PLUGIN,
+    });
+    const [listed] = (await t.list()).bots;
+    expect(listed!.threads).toMatchObject([{ threadId, startedFromBot: true }]);
+    expect((await t.get()).defaults).toBeNull();
+  });
+
+  it("a message given with the start replaces the bot's first message", async () => {
+    const t = await botSettings({ firstMessage: "Check the landing" });
+    await t.launch("Write the price page");
+    expect(t.spawned()).toMatchObject({ prompt: "Write the price page" });
+  });
+
+  it("uses the folder on the project's own machine when the primary one has none", async () => {
+    const t = await botSettings({ projectId: "proj_server", workplace: "folder" });
+    await t.launch("Hello");
+    expect(t.spawned()).toMatchObject({
+      prompt: "Hello",
+      environment: {
+        type: "host",
+        hostId: "host_linux",
+        workspace: { type: "unmanaged", path: null },
+      },
+    });
+  });
+
+  it("starts in the personal project with bb's own place when nothing is set", async () => {
+    const t = await botSettings();
+    await t.launch("Hello");
+    expect(t.spawned()).toStrictEqual({
+      projectId: "proj_personal",
+      environment: { type: "project-default" },
+      prompt: "Hello",
+      ...BY_THE_PLUGIN,
+    });
+  });
+
+  it("a separate branch without a project of its own still opens in the personal project", async () => {
+    const t = await botSettings({ workplace: "branch" });
+    await t.launch("Hello");
+    expect(t.spawned()).toMatchObject({
+      projectId: "proj_personal",
+      environment: { type: "project-default" },
+    });
+  });
+
+  it("the last machine is kept for the same project and its branch is not reused", async () => {
+    const t = await botSettings();
+    await t.started(LAST_TIME);
+    await t.launch("Hello");
+    expect(t.spawned()).toMatchObject({
+      projectId: "proj_site",
+      permissionMode: "auto",
+      environment: {
+        type: "host",
+        hostId: "host_linux",
+        workspace: { type: "managed-worktree", baseBranch: { kind: "default" } },
+      },
+    });
+  });
+
+  it("refuses without a message, and when the bot's project is gone", async () => {
+    const t = await botSettings();
+    await expect(t.launch()).rejects.toMatchObject({ code: "invalid" });
+    const gone = await botSettings({ projectId: "proj_deleted" });
+    await expect(gone.launch("Hello")).rejects.toMatchObject({ code: "not_found" });
+    expect(t.harness.sdk.callsTo("threads.spawn")).toEqual([]);
+    expect(gone.harness.sdk.callsTo("threads.spawn")).toEqual([]);
+  });
+
+  it("stands right after the bot's main conversation", async () => {
+    const t = await botSettings();
+    for (const id of ["thr_main", "thr_other"]) {
+      await t.assign(id, t.bot.id);
+      t.threads.set(id, makeThreadResponse({ id, status: "idle", pinnedAt: null }));
+    }
+    const { threadId } = await t.launch("Hello");
+    expect((await t.list()).bots[0]!.threads.map((thread) => thread.threadId)).toEqual([
+      "thr_main",
+      threadId,
+      "thr_other",
+    ]);
+  });
+
+  it("the command prints the conversation's id and is refused inside a bot's conversation", async () => {
+    const t = await botSettings({ firstMessage: "Check the landing" });
+    const { exitCode, stdout } = await t.harness.behavior.runCli(["start", t.bot.id]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toMatch(/^thr_new\d+$/);
+    expect(t.spawned()).toMatchObject({ prompt: "Check the landing" });
+    await t.assign("thr_bot", t.bot.id);
+    const inside = await t.harness.behavior.runCli(["start", t.bot.id, "--message", "Hi"], {
+      threadId: "thr_bot",
+    });
+    expect(inside.exitCode).toBe(1);
+    expect(inside.stderr).toContain(agentText.launch.notFromBot);
+    expect(t.harness.sdk.callsTo("threads.spawn")).toHaveLength(1);
+  });
+});
+
 describe("an old conversation bound to a bot", () => {
   it("gets the bot's instructions and tools but is marked as not started from the bot", async () => {
     const t = setup();
@@ -3580,6 +3825,18 @@ describe("nested conversations", () => {
         needs: ["bot"],
         refusals: { bot: "not_found" },
         input: (t) => ({ botId: t.bot.id, request: { projectId: "proj_1", input: [] } }),
+      },
+      {
+        method: "bots.v2.launch",
+        does: "starts a conversation without a person",
+        source: "thr_main",
+        needs: ["bot"],
+        refusals: { bot: "not_found" },
+        arrange: async (t) =>
+          t.harness.sdk.stub("projects.list", async () => [
+            project("proj_personal", "personal", ["host_mac"]),
+          ]),
+        input: (t) => ({ botId: t.bot.id, message: "Hello" }),
       },
       {
         method: "bots.v1.assign",

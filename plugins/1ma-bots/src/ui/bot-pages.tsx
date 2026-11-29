@@ -14,13 +14,20 @@ import {
 } from "@/components/ui/confirm-delete-dialog";
 import { EmptyStatePanel } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { strings } from "../../strings.js";
 import { avatarDataUrl } from "../avatar.js";
-import { botsRpc, type Appearance, type BotDetail, type BotSummary } from "../contract.js";
+import {
+  botsRpc,
+  type Appearance,
+  type BotDetail,
+  type BotSummary,
+  type NewChat,
+} from "../contract.js";
 import { MEMORY_MAX } from "../limits.js";
 import { randomAppearance } from "../appearance.js";
+import { Field } from "./field.js";
+import { NewChatFields } from "./new-chat-fields.js";
 
 export const PANEL_PATH = "bots";
 
@@ -93,6 +100,7 @@ interface Draft {
   appearance: Appearance;
   hidden: boolean;
   reach: string[] | null;
+  newChat: NewChat;
 }
 
 export function parseCapabilities(text: string): string[] {
@@ -116,27 +124,8 @@ function draftOf(bot: BotDetail | null): Draft {
     appearance: bot?.appearance ?? randomAppearance(),
     hidden: bot?.hidden ?? false,
     reach: bot?.reach ?? null,
+    newChat: bot?.newChat ?? {},
   };
-}
-
-function Field({
-  id,
-  label,
-  hint,
-  children,
-}: {
-  id: string;
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
-    </div>
-  );
 }
 
 export function BotEditor({ bot }: { bot: BotDetail | null }) {
@@ -175,6 +164,10 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       capabilities: parseCapabilities(draft.capabilities),
       instructions: draft.instructions,
       appearance: draft.appearance,
+      newChat: {
+        ...draft.newChat,
+        firstMessage: draft.newChat.firstMessage?.trim() || undefined,
+      },
     };
     try {
       if (bot === null) {
@@ -272,6 +265,36 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           onChange={(event) => set("instructions", event.target.value)}
         />
       </Field>
+      <NewChatFields
+        value={draft.newChat}
+        last={bot?.defaults ?? null}
+        onChange={(newChat) => set("newChat", newChat)}
+        lastTime={
+          bot?.defaults ? (
+            <div className="flex items-center gap-2">
+              {strings.newChat.last(
+                [bot.defaults.providerId, bot.defaults.model].filter(Boolean).join(" · ") || "—",
+              )}
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={() =>
+                  void update.mutate({
+                    botId: bot.id,
+                    expectedRevision: bot.revision,
+                    clearDefaults: true,
+                  })
+                }
+              >
+                {strings.newChat.reset}
+              </Button>
+            </div>
+          ) : (
+            <p>{strings.newChat.noLast}</p>
+          )
+        }
+      />
       {bot ? (
         <>
           <Field
@@ -286,35 +309,6 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
               value={draft.memory}
               onChange={(event) => set("memory", event.target.value)}
             />
-          </Field>
-          <Field id="bot-defaults" label={strings.fields.defaults}>
-            <div
-              id="bot-defaults"
-              className="flex items-center gap-2 text-sm text-muted-foreground"
-            >
-              {bot.defaults
-                ? strings.fields.defaultsSaved(
-                    [bot.defaults.providerId, bot.defaults.model].filter(Boolean).join(" · ") ||
-                      "—",
-                  )
-                : strings.fields.defaultsNone}
-              {bot.defaults ? (
-                <Button
-                  type="button"
-                  variant="link"
-                  size="sm"
-                  onClick={() =>
-                    void update.mutate({
-                      botId: bot.id,
-                      expectedRevision: bot.revision,
-                      clearDefaults: true,
-                    })
-                  }
-                >
-                  {strings.fields.defaultsReset}
-                </Button>
-              ) : null}
-            </div>
           </Field>
           <ReachField
             botId={bot.id}
@@ -341,7 +335,11 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       ) : null}
       {error ? <p className="text-sm text-destructive-text">{error}</p> : null}
       <div className="flex items-center gap-2">
-        <Button type="submit" disabled={pending || draft.name.trim() === ""}>
+        <Button
+          type="submit"
+          // An empty model is one bb's picker has not chosen yet.
+          disabled={pending || draft.name.trim() === "" || draft.newChat.execution?.model === ""}
+        >
           {pending ? strings.saving : bot ? strings.save : strings.create}
         </Button>
         <Button type="button" variant="ghost" onClick={() => navigate.toPluginPanel(PANEL_PATH)}>
@@ -453,9 +451,13 @@ function Activity({ botId }: { botId: string }) {
   );
 }
 
-export function BotChat({ bot }: { bot: BotDetail }) {
+export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boolean }) {
   const navigate = useBbNavigate();
   const start = useRpcMutation({ contract: botsRpc, method: "bots.v1.startThread" });
+  // The composer takes every changed default over the owner's choices, so it
+  // opens with the fields as they are now and keeps them.
+  const [fields, setFields] = useState<BotDetail["start"] | null>(null);
+  if (fields === null && !isFetching) setFields(bot.start);
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex items-center gap-3">
@@ -465,18 +467,27 @@ export function BotChat({ bot }: { bot: BotDetail }) {
           <div className="truncate text-xs text-muted-foreground">{bot.role}</div>
         </div>
       </div>
-      <NewThreadComposer
-        draftKey={`1ma-bots:${bot.id}`}
-        defaultProjectId={bot.defaults?.projectId ?? undefined}
-        defaultProviderId={bot.defaults?.providerId}
-        defaultModel={bot.defaults?.model}
-        initialPrompt={bot.conversations === 0 ? strings.firstPrompt(bot.name) : undefined}
-        placeholder={strings.composerPlaceholder(bot.name)}
-        onSubmit={async (request) => {
-          const { threadId } = await start.mutate({ botId: bot.id, request: { ...request } });
-          navigate.toThread(threadId);
-        }}
-      />
+      {fields === null ? null : (
+        <NewThreadComposer
+          draftKey={`1ma-bots:${bot.id}`}
+          defaultProjectId={fields.projectId}
+          defaultProviderId={fields.providerId}
+          defaultModel={fields.model}
+          defaultReasoningLevel={fields.reasoningLevel}
+          defaultServiceTier={fields.serviceTier}
+          defaultPermissionMode={fields.permissionMode}
+          defaultEnvironment={fields.environment}
+          initialPrompt={
+            fields.firstMessage ??
+            (bot.conversations === 0 ? strings.firstPrompt(bot.name) : undefined)
+          }
+          placeholder={strings.composerPlaceholder(bot.name)}
+          onSubmit={async (request) => {
+            const { threadId } = await start.mutate({ botId: bot.id, request: { ...request } });
+            navigate.toThread(threadId);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -485,7 +496,11 @@ function BotRoute({ botId, chat }: { botId: string; chat: boolean }) {
   const query = useRpcQuery({ contract: botsRpc, method: "bots.v2.get", input: { botId } });
   if (query.error) return <p className="text-sm text-muted-foreground">{strings.unavailable}</p>;
   if (!query.data) return <p className="text-sm text-muted-foreground">{strings.loading}</p>;
-  return chat ? <BotChat bot={query.data} /> : <BotEditor key={query.data.id} bot={query.data} />;
+  return chat ? (
+    <BotChat key={query.data.id} bot={query.data} isFetching={query.isFetching} />
+  ) : (
+    <BotEditor key={query.data.id} bot={query.data} />
+  );
 }
 
 export function BotsPanel({ subPath }: PluginNavPanelProps) {

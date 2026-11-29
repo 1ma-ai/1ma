@@ -31,10 +31,26 @@ export const strings = {
       "How the bot works. Leave empty and the bot asks you about its job in its first conversation.",
     memory: "Memory",
     memoryHint: `Facts the bot keeps between conversations, at most ${MEMORY_MAX} characters. The bot updates it itself.`,
-    defaults: "New conversations",
-    defaultsNone: "Use 1ma's usual defaults.",
-    defaultsSaved: (summary: string) => `Start like the last one: ${summary}.`,
-    defaultsReset: "Reset",
+  },
+  newChat: {
+    title: "New conversations",
+    hint: "A new conversation with this bot opens with these choices, and automations start the bot with them. Anything can be changed in the conversation itself without changing the bot.",
+    lastTime: "Like last time",
+    setHere: "Set here",
+    last: (summary: string) => `Last time: ${summary}.`,
+    noLast: "There was no last time yet, so “Like last time” means 1ma's usual defaults.",
+    reset: "Reset",
+    project: "Project",
+    noProject: "No project",
+    missingProject: "A project that no longer exists",
+    model: "Model and reasoning",
+    permissions: "Permissions",
+    workplace: "Workplace",
+    workplaceHint: "Where the bot works on the project's files.",
+    workplaces: { folder: "Project folder", branch: "Separate branch" },
+    firstMessage: "First message",
+    firstMessageHint:
+      "Put into a new conversation's message for you to edit and send. An automation sends it when it has no message of its own.",
   },
   reach: {
     title: "Can write to",
@@ -134,6 +150,16 @@ export const agentText = {
     ].join("\n"),
   sent: (name: string, threadId: string, number: number, limit: number) =>
     `Letter ${number}/${limit} queued for ${name} in conversation ${threadId}. Delivery means it was accepted, not answered.`,
+  launch: {
+    help: "Opens the conversation in the project, with the model, permissions and workplace from the bot's settings; a field left empty there is taken from the bot's last conversation. Use it in a script automation to run a bot on a schedule. Prints the conversation's id.",
+    noMessage: (name: string) =>
+      `${name} has no first message in its settings. Pass one with --message.`,
+    noProject: (name: string) =>
+      `The project ${name} starts in no longer exists. Choose another one in the bot's settings.`,
+    noFolder: (name: string) => `The project ${name} has no folder on any machine.`,
+    notFromBot:
+      "A bot does not start other bots' conversations. Write to the bot with bot_message instead.",
+  },
   notABot: "This conversation does not belong to a bot.",
   noSuchThread: "There is no such conversation.",
   notAssignable:

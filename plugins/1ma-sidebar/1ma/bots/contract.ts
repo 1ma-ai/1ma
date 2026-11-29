@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   CAPABILITIES_MAX,
   CAPABILITY_PATTERN,
+  FIRST_MESSAGE_MAX,
   INSTRUCTIONS_MAX,
   MEMORY_MAX,
   NAME_MAX,
@@ -40,12 +41,62 @@ const role = botRoleSchema;
 const instructions = z.string().max(INSTRUCTIONS_MAX);
 const capabilities = z.array(z.string().regex(CAPABILITY_PATTERN)).max(CAPABILITIES_MAX);
 
-export const chatDefaultsSchema = z.object({
-  projectId: z.string().nullable(),
+const chatFields = {
   providerId: z.string().optional(),
   model: z.string().optional(),
-});
+  reasoningLevel: z.string().optional(),
+  serviceTier: z.string().optional(),
+  permissionMode: z.enum(["accept-edits", "auto", "full"]).optional(),
+  environment: z
+    .object({
+      type: z.literal("provider"),
+      environmentProviderId: z.string(),
+      machine: z
+        .discriminatedUnion("type", [
+          z.object({ type: z.literal("existing"), hostId: z.string() }),
+          z.object({
+            type: z.literal("new"),
+            machineProviderId: z.string(),
+            inputs: z.json(),
+          }),
+        ])
+        .optional(),
+      inputs: z.json(),
+    })
+    .optional(),
+};
+
+// How the bot's last conversation was started.
+export const chatDefaultsSchema = z.object({ projectId: z.string().nullable(), ...chatFields });
 export type ChatDefaults = z.infer<typeof chatDefaultsSchema>;
+
+export const WORKPLACES = ["folder", "branch"] as const;
+
+// The owner's settings for the bot's new conversations; a field left out is
+// taken from the bot's last conversation.
+export const newChatSchema = z.object({
+  projectId: z.string().optional(),
+  execution: z
+    .object({
+      providerId: z.string().min(1),
+      model: z.string().min(1),
+      reasoningLevel: z.string().min(1),
+      serviceTier: z.string().optional(),
+    })
+    .optional(),
+  permissionMode: chatFields.permissionMode,
+  workplace: z.enum(WORKPLACES).optional(),
+  firstMessage: z.string().trim().min(1).max(FIRST_MESSAGE_MAX).optional(),
+});
+export type NewChat = z.infer<typeof newChatSchema>;
+
+// What a new conversation opens with: the settings over the last conversation.
+export const chatStartSchema = z.object({
+  projectId: z.string().optional(),
+  ...chatFields,
+  firstMessage: z.string().optional(),
+});
+export type ChatStart = z.infer<typeof chatStartSchema>;
 
 // A conversation's place in its bot; position orders the bot's conversations.
 export const botMemberSchema = z.object({
@@ -80,6 +131,8 @@ export const botDetailSchema = botSummarySchema.extend({
   memory: z.string(),
   memorySha256: z.string(),
   defaults: chatDefaultsSchema.nullable(),
+  newChat: newChatSchema,
+  start: chatStartSchema,
   revision: z.number().int(),
 });
 export type BotDetail = z.infer<typeof botDetailSchema>;
@@ -142,6 +195,7 @@ export const createBotInput = z.object({
   appearance: appearanceSchema.optional(),
   capabilities: capabilities.optional(),
   instructions: instructions.optional(),
+  newChat: newChatSchema.optional(),
 });
 export type CreateBotInput = z.infer<typeof createBotInput>;
 
@@ -156,6 +210,7 @@ export const updateBotInput = z.object({
   memory: z.string().max(MEMORY_MAX).optional(),
   hidden: z.boolean().optional(),
   reach: z.array(z.string()).max(REACH_MAX).nullable().optional(),
+  newChat: newChatSchema.optional(),
   clearDefaults: z.literal(true).optional(),
 });
 export type UpdateBotInput = z.infer<typeof updateBotInput>;
@@ -215,6 +270,13 @@ const assignInput = z.object({
 });
 export type AssignInput = z.infer<typeof assignInput>;
 const assignOutput = z.object({ botId: z.string().nullable(), startedFromBot: z.boolean() });
+
+// A new conversation of the bot without a person: its own fields, and the
+// message instead of its first message.
+export const launchInput = z.object({
+  botId: z.string(),
+  message: z.string().trim().min(1).optional(),
+});
 
 // Reads of panels released before bots.v2. They declare no tags.
 export const RELEASED_READS = ["bots.v1.list", "bots.v1.forThread", "bots.v1.get"] as const;
@@ -324,6 +386,7 @@ export const botsWrites = {
     input: z.object({ botIds: z.array(z.string()), seen: z.array(z.string()) }),
     output: ok,
   },
+  "bots.v2.launch": { input: launchInput, output: threadId },
 } as const satisfies Record<string, PluginRpcMethodContract>;
 
 export const botsRpc = { ...botsReads, ...botsWrites };
