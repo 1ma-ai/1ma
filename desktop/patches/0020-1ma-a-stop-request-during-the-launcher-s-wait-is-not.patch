@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <hello@1ma.ai>
+Date: Sat, 28 Nov 2026 09:40:50 +0100
+Subject: [PATCH] 1ma: a stop request during the launcher's wait is not lost
+
+The npm launcher set its stop flag from SIGTERM/SIGINT but looked at it
+only before reading the state file after a restart request. A stop that
+arrived while it was taking the data directory, reading the state file
+for the first start, or reading the recorded version after a restart
+request was not seen, and the launcher started bb anyway.
+
+The flag is now checked after the last wait before each start: after the
+first state read (before the managed and the passive run) and after the
+state read in the restart loop.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ packages/bb-app/src/app-update/npm-shim.ts    |  3 +-
+ .../bb-app/test/app-update-npm-shim.test.ts   | 63 +++++++++++++++++++
+ 2 files changed, 65 insertions(+), 1 deletion(-)
+
+diff --git a/packages/bb-app/src/app-update/npm-shim.ts b/packages/bb-app/src/app-update/npm-shim.ts
+index 4175ce5..5c82967 100644
+--- a/packages/bb-app/src/app-update/npm-shim.ts
++++ b/packages/bb-app/src/app-update/npm-shim.ts
+@@ -123,6 +123,7 @@ export async function runNpmShim(args: RunNpmShimArgs): Promise<number> {
+   const lock = await (args.acquireLock ?? acquireShimLock)(args.dataDir);
+   try {
+     const initialState = await readAppUpdateStateFile(args.dataDir);
++    if (shuttingDown) return 0;
+     if (lock === null) {
+       args.output.info(
+         "Another bb-app is managing this data directory; in-app updates are off for this run.",
+@@ -146,9 +147,9 @@ export async function runNpmShim(args: RunNpmShimArgs): Promise<number> {
+       if (exit.code !== APP_UPDATE_RESTART_EXIT_CODE) {
+         return toShimExitCode(exit);
+       }
+-      if (shuttingDown) return 0;
+       useBundled = false;
+       const state = await readAppUpdateStateFile(args.dataDir);
++      if (shuttingDown) return 0;
+       if (state !== null) launch = select(state);
+     }
+   } finally {
+diff --git a/packages/bb-app/test/app-update-npm-shim.test.ts b/packages/bb-app/test/app-update-npm-shim.test.ts
+index 390238a..0c11b68 100644
+--- a/packages/bb-app/test/app-update-npm-shim.test.ts
++++ b/packages/bb-app/test/app-update-npm-shim.test.ts
+@@ -233,6 +233,69 @@ describe("runNpmShim", () => {
+     expect(launcher.launches).toEqual(["1.0.0"]);
+   });
+ 
++  it("exits without relaunching when bb is stopped while the recorded version is read", async () => {
++    const dataDir = scratchDir();
++    const launcher = scriptedLauncher([
++      async () => {
++        await recordSwitch(dataDir, "1.1.0");
++        setImmediate(() => process.emit("SIGTERM"));
++        return { code: APP_UPDATE_RESTART_EXIT_CODE, signal: null };
++      },
++      () => exit(0),
++    ]);
++
++    const code = await runNpmShim(
++      shimArgs({ dataDir, spawnLauncher: launcher.spawnLauncher }),
++    );
++
++    expect(launcher.launches).toEqual(["1.0.0"]);
++    expect(code).toBe(0);
++  });
++
++  it("does not start bb when it is stopped while the data directory is taken", async () => {
++    const dataDir = scratchDir();
++    const launcher = scriptedLauncher([() => exit(0)]);
++    let released = false;
++
++    const code = await runNpmShim(
++      shimArgs({
++        acquireLock: async () => {
++          process.emit("SIGTERM");
++          return {
++            release: async () => {
++              released = true;
++            },
++          };
++        },
++        dataDir,
++        spawnLauncher: launcher.spawnLauncher,
++      }),
++    );
++
++    expect(launcher.launches).toEqual([]);
++    expect(code).toBe(0);
++    expect(released).toBe(true);
++  });
++
++  it("does not start bb when it is stopped before a passive run", async () => {
++    const dataDir = scratchDir();
++    const launcher = scriptedLauncher([() => exit(0)]);
++
++    const code = await runNpmShim(
++      shimArgs({
++        acquireLock: async () => {
++          process.emit("SIGTERM");
++          return null;
++        },
++        dataDir,
++        spawnLauncher: launcher.spawnLauncher,
++      }),
++    );
++
++    expect(launcher.launches).toEqual([]);
++    expect(code).toBe(0);
++  });
++
+   it("restarts into the new version after an update started with --bundled", async () => {
+     const dataDir = scratchDir();
+     const launcher = scriptedLauncher([
