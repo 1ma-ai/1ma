@@ -1,0 +1,512 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <hello@1ma.ai>
+Date: Wed, 25 Nov 2026 17:08:44 +0100
+Subject: [PATCH] 1ma: an older build keeps the data of built-in plugins it
+ does not know
+
+The server writes down the newest app version that ever ran on a data
+folder. A build older than that version no longer removes a built-in
+plugin it does not ship (the newer build added it): the row, settings,
+schedules, secrets and stored values stay for the newer build. Such a
+plugin is not loaded by the older build and shows as disabled with the
+reason. bb cloud plugins are removed as before.
+
+Without this, rolling the server back one build deleted the data of
+every built-in plugin the newer build had added.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../src/services/plugins/plugin-runtime.ts    |  14 ++
+ .../src/services/plugins/plugin-service.ts    |  38 ++-
+ .../services/plugins/builtin-plugins.test.ts  | 221 +++++++++++++++++-
+ .../plugins/plugin-dev-build-problems.test.ts |   1 +
+ .../query-costs/settings-maintenance-cases.ts |  10 +
+ .../query-costs/settings-maintenance-seed.ts  |   2 +
+ packages/db/src/data/app-settings.ts          |  18 ++
+ 7 files changed, 301 insertions(+), 3 deletions(-)
+
+diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
+index f6c1c7e..e890776 100644
+--- a/apps/server/src/services/plugins/plugin-runtime.ts
++++ b/apps/server/src/services/plugins/plugin-runtime.ts
+@@ -363,6 +363,7 @@ interface PluginRuntimeContext {
+   machineEnrollments: MachineEnrollmentService | null;
+   deps: PluginServiceDeps;
+   includedBuiltinNames: ReadonlySet<string>;
++  shippedBuiltinNames: ReadonlySet<string>;
+   settingsChanged?: () => void;
+ }
+ 
+@@ -1703,6 +1704,19 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+   }
+ 
+   async function loadOne(row: InstalledPluginRow): Promise<string | null> {
++    if (
++      row.sourceKind === "builtin" &&
++      (row.sourceBuiltinName === null ||
++        !context.shippedBuiltinNames.has(row.sourceBuiltinName))
++    ) {
++      await disposeOne(row.id);
++      setStatus(
++        row.id,
++        "disabled",
++        "this version does not include this plugin; its data is kept for the newer version that does",
++      );
++      return null;
++    }
+     const held = await heldDetail(row);
+     if (held !== null) {
+       await disposeOne(row.id);
+diff --git a/apps/server/src/services/plugins/plugin-service.ts b/apps/server/src/services/plugins/plugin-service.ts
+index 2736501..fb8ae2c 100644
+--- a/apps/server/src/services/plugins/plugin-service.ts
++++ b/apps/server/src/services/plugins/plugin-service.ts
+@@ -8,6 +8,7 @@ import type {
+   PublishedPluginRpcMethod,
+ } from "@bb/server-contract";
+ import type Database from "better-sqlite3";
++import semver from "semver";
+ import { watch } from "node:fs";
+ import { readFile, rm } from "node:fs/promises";
+ import { join } from "node:path";
+@@ -77,6 +78,7 @@ import {
+   getDisabledPluginProviderCatalog,
+   getInstalledPlugin,
+   getInstalledPluginRegistration,
++  getNewestAppVersion,
+   getPluginSafeMode,
+   getThread,
+   getLatestThreadSequence,
+@@ -95,6 +97,7 @@ import {
+   setDisabledPluginProviderCatalog,
+   getPluginSettingsValues,
+   setInstalledPluginEnabled,
++  setNewestAppVersion,
+   setPluginSettingsValues,
+   setPluginSafeMode,
+   type InstalledPluginRow,
+@@ -737,6 +740,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+         .filter((plugin) => plugin.autoInstall)
+         .map((plugin) => plugin.name),
+     ),
++    shippedBuiltinNames: new Set(bundledPlugins.map((plugin) => plugin.name)),
+     machineEnrollments: deps.machineEnrollments ?? null,
+     settingsChanged: notifyPluginsChanged,
+   });
+@@ -1396,7 +1400,28 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+     );
+   }
+ 
+-  async function removeUnbundledBuiltins(): Promise<void> {
++  function isNewerThanThisApp(version: string | null): version is string {
++    if (version === null) return false;
++    const own = semver.valid(deps.appVersion);
++    return (
++      own === null || semver.valid(version) === null || semver.gt(version, own)
++    );
++  }
++
++  function raiseNewestAppVersion(newest: string | null): void {
++    const own = semver.valid(deps.appVersion);
++    if (own === null) return;
++    if (
++      newest === null ||
++      (semver.valid(newest) !== null && semver.lt(newest, own))
++    ) {
++      setNewestAppVersion(deps.db, deps.appVersion);
++    }
++  }
++
++  async function removeUnbundledBuiltins(
++    newerAppVersion: string | null,
++  ): Promise<void> {
+     const rows = [
+       ...listInstalledPlugins(deps.db).filter(isOrphanedBuiltinRow),
+       // A cloud plugin the user removed earlier still has its row, storage
+@@ -1405,6 +1430,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+     ];
+     for (const row of rows) {
+       const bbCloud = isBbCloudBuiltinRow(row);
++      if (newerAppVersion !== null && !bbCloud) {
++        logger.warn(
++          `plugin ${row.id} kept as it is: this version (${deps.appVersion}) does not include ${row.source}, but version ${newerAppVersion} used this data folder; its settings, secrets, and schedules are kept for that version`,
++        );
++        continue;
++      }
+       await deleteRemovedPluginData(row, pluginProviderIds(row));
+       if (bbCloud) {
+         deleteAllPluginKvValues(deps.db, row.id);
+@@ -1603,9 +1634,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+           }
+           await recoverIncompletePluginRollbacks();
+         });
++        const newestAppVersion = getNewestAppVersion(deps.db);
++        const keptForNewer = isNewerThanThisApp(newestAppVersion);
++        raiseNewestAppVersion(newestAppVersion);
+         await handOverRetiredBuiltins();
+         await reconcileBundled();
+-        await removeUnbundledBuiltins();
++        await removeUnbundledBuiltins(keptForNewer ? newestAppVersion : null);
+         await loadAll();
+       } finally {
+         loadPassActive = false;
+diff --git a/apps/server/test/services/plugins/builtin-plugins.test.ts b/apps/server/test/services/plugins/builtin-plugins.test.ts
+index a5bc2dc..d167c7d 100644
+--- a/apps/server/test/services/plugins/builtin-plugins.test.ts
++++ b/apps/server/test/services/plugins/builtin-plugins.test.ts
+@@ -18,6 +18,7 @@ import {
+   getPluginKvValue,
+   getPluginSettingsValues,
+   listPluginSchedules,
++  setNewestAppVersion,
+   setPluginKvValue,
+   setPluginSettingsValues,
+   upsertPluginSchedule,
+@@ -173,6 +174,7 @@ async function copyPackagedBuiltinRuntime(
+ }
+ 
+ function createService(args: {
++  appVersion?: string;
+   dataDir: string;
+   db: DbConnection;
+   builtinName?: string;
+@@ -196,7 +198,7 @@ function createService(args: {
+     },
+     logger,
+     dataDir: args.dataDir,
+-    appVersion: "0.9.0",
++    appVersion: args.appVersion ?? "0.9.0",
+     bundledPlugins:
+       args.includeBuiltin === false
+         ? []
+@@ -455,6 +457,223 @@ describe("builtin plugin reconciliation", () => {
+     }
+   });
+ 
++  async function storeFixtureData(dataDir: string): Promise<string> {
++    const secretsDir = join(dataDir, "plugins", "builtin-fixture", "secrets");
++    setPluginSettingsValues(db, "builtin-fixture", { mode: "on" });
++    upsertPluginSchedule(db, {
++      pluginId: "builtin-fixture",
++      name: "tick",
++      cron: "* * * * *",
++      nextRunAt: 0,
++    });
++    setPluginKvValue(db, "builtin-fixture", "session", "signed-in");
++    await mkdir(secretsDir, { recursive: true });
++    await writeFile(join(secretsDir, "token"), "secret");
++    return secretsDir;
++  }
++
++  async function expectFixtureKept(secretsDir: string): Promise<void> {
++    expect(getInstalledPluginRegistration(db, "builtin-fixture")).toMatchObject(
++      { enabled: true, removedAt: null, sourceBuiltinName: "fixture" },
++    );
++    expect(getPluginSettingsValues(db, "builtin-fixture")).toEqual({
++      mode: "on",
++    });
++    expect(listPluginSchedules(db, "builtin-fixture")).toMatchObject([
++      { name: "tick" },
++    ]);
++    expect(getPluginKvValue(db, "builtin-fixture", "session")).toBe(
++      "signed-in",
++    );
++    expect(await readFile(join(secretsDir, "token"), "utf8")).toBe("secret");
++  }
++
++  it("an older build keeps a builtin a newer build added, and the newer build runs it again with its data", async () => {
++    const dataDir = join(workDir, "data");
++    service = createService({ db, dataDir, appVersion: "1.0.0" });
++    await service.start();
++    await service.stop();
++    const secretsDir = await storeFixtureData(dataDir);
++
++    service = createService({
++      db,
++      dataDir,
++      appVersion: "0.9.0",
++      includeBuiltin: false,
++    });
++    await service.start();
++
++    await expectFixtureKept(secretsDir);
++    expect(loadCount()).toBe(1);
++    expect(service.list()).toMatchObject([
++      {
++        id: "builtin-fixture",
++        enabled: true,
++        status: "disabled",
++        statusDetail:
++          "this version does not include this plugin; its data is kept for the newer version that does",
++      },
++    ]);
++    await service.stop();
++
++    service = createService({ db, dataDir, appVersion: "1.0.0" });
++    await service.start();
++
++    expect(loadCount()).toBe(2);
++    expect(service.list()).toMatchObject([
++      { id: "builtin-fixture", enabled: true, status: "running" },
++    ]);
++    expect(getPluginSettingsValues(db, "builtin-fixture")).toEqual({
++      mode: "on",
++    });
++    expect(getPluginKvValue(db, "builtin-fixture", "session")).toBe(
++      "signed-in",
++    );
++    expect(await readFile(join(secretsDir, "token"), "utf8")).toBe("secret");
++  });
++
++  it("an older build started twice still keeps the builtin a newer build added", async () => {
++    const dataDir = join(workDir, "data");
++    service = createService({ db, dataDir, appVersion: "1.0.0" });
++    await service.start();
++    await service.stop();
++    const secretsDir = await storeFixtureData(dataDir);
++
++    for (let start = 0; start < 2; start += 1) {
++      service = createService({
++        db,
++        dataDir,
++        appVersion: "0.9.0",
++        includeBuiltin: false,
++      });
++      await service.start();
++      await service.stop();
++    }
++
++    await expectFixtureKept(secretsDir);
++  });
++
++  it.each([
++    ["newer than", "1.0.0", "1.1.0"],
++    ["equal to", "1.0.0", "1.0.0"],
++    ["a newer 1ma build than", "0.50.1-1ma.200.1", "0.50.1-1ma.1000.1"],
++  ])(
++    "a version %s the newest one that ran removes a builtin it does not ship",
++    async (_label, newest, own) => {
++      const dataDir = join(workDir, "data");
++      service = createService({ db, dataDir, appVersion: newest });
++      await service.start();
++      await service.stop();
++      const secretsDir = await storeFixtureData(dataDir);
++
++      service = createService({
++        db,
++        dataDir,
++        appVersion: own,
++        includeBuiltin: false,
++      });
++      await service.start();
++
++      expect(
++        getInstalledPluginRegistration(db, "builtin-fixture"),
++      ).toBeUndefined();
++      expect(getPluginSettingsValues(db, "builtin-fixture")).toEqual({});
++      expect(listPluginSchedules(db, "builtin-fixture")).toEqual([]);
++      await expect(stat(secretsDir)).rejects.toThrow();
++    },
++  );
++
++  it.each([
++    ["0.50.1-1ma.1000.1", "0.50.1-1ma.200.1"],
++    ["0.50.1-1ma.1.1", "0.49.1-1ma.999.1"],
++  ])(
++    "a build older than %s (%s) keeps the builtin that version added",
++    async (newest, own) => {
++      const dataDir = join(workDir, "data");
++      service = createService({ db, dataDir, appVersion: newest });
++      await service.start();
++      await service.stop();
++      const secretsDir = await storeFixtureData(dataDir);
++
++      service = createService({
++        db,
++        dataDir,
++        appVersion: own,
++        includeBuiltin: false,
++      });
++      await service.start();
++
++      await expectFixtureKept(secretsDir);
++    },
++  );
++
++  it("a newest version that does not parse keeps the builtin", async () => {
++    const dataDir = join(workDir, "data");
++    service = createService({ db, dataDir });
++    await service.start();
++    await service.stop();
++    const secretsDir = await storeFixtureData(dataDir);
++    setNewestAppVersion(db, "not-a-version");
++
++    service = createService({ db, dataDir, includeBuiltin: false });
++    await service.start();
++
++    await expectFixtureKept(secretsDir);
++  });
++
++  it("an older build still removes a bb cloud plugin a newer build used", async () => {
++    const dataDir = join(workDir, "data");
++    service = createService({
++      db,
++      dataDir,
++      appVersion: "1.0.0",
++      builtinName: "connect",
++    });
++    await service.start();
++    const pluginId = service.list()[0]?.id;
++    if (pluginId === undefined) throw new Error("the builtin did not install");
++    await service.stop();
++    setPluginKvValue(db, pluginId, "session", "signed-in");
++
++    service = createService({
++      db,
++      dataDir,
++      appVersion: "0.9.0",
++      includeBuiltin: false,
++    });
++    await service.start();
++
++    expect(getInstalledPluginRegistration(db, pluginId)).toBeUndefined();
++    expect(getPluginKvValue(db, pluginId, "session")).toBeUndefined();
++  });
++
++  it("never loads a builtin this build does not ship, even when its folder exists", async () => {
++    const dataDir = join(workDir, "data");
++    service = createService({ db, dataDir });
++    await service.start();
++    await service.stop();
++    db.$client.exec(
++      "DELETE FROM app_settings_values WHERE key = 'newestAppVersion'",
++    );
++    expect(getInstalledPluginRegistration(db, "builtin-fixture")).toMatchObject(
++      { rootDir: fixtureRoot, enabled: true },
++    );
++
++    service = createService({ db, dataDir, includeBuiltin: false });
++    await service.reload("builtin-fixture");
++    await service.setEnabled("builtin-fixture", true);
++
++    expect(loadCount()).toBe(1);
++    expect(service.list()).toMatchObject([
++      {
++        id: "builtin-fixture",
++        status: "disabled",
++        statusDetail:
++          "this version does not include this plugin; its data is kept for the newer version that does",
++      },
++    ]);
++  });
++
+   it("backfills every legacy source form once while preserving registration state", async () => {
+     const sha = "0123456789abcdef0123456789abcdef01234567";
+     const legacyRoot = join(workDir, "missing-legacy-root");
+diff --git a/apps/server/test/services/plugins/plugin-dev-build-problems.test.ts b/apps/server/test/services/plugins/plugin-dev-build-problems.test.ts
+index dbc18df..2ce47d8 100644
+--- a/apps/server/test/services/plugins/plugin-dev-build-problems.test.ts
++++ b/apps/server/test/services/plugins/plugin-dev-build-problems.test.ts
+@@ -14,6 +14,7 @@ async function createRuntime() {
+   return createPluginRuntime({
+     machineEnrollments: null,
+     includedBuiltinNames: new Set(),
++    shippedBuiltinNames: new Set(),
+     deps: {
+       db,
+       hub: {
+diff --git a/packages/db/scripts/query-costs/settings-maintenance-cases.ts b/packages/db/scripts/query-costs/settings-maintenance-cases.ts
+index ec3d652..c11614b 100644
+--- a/packages/db/scripts/query-costs/settings-maintenance-cases.ts
++++ b/packages/db/scripts/query-costs/settings-maintenance-cases.ts
+@@ -9,6 +9,7 @@ import {
+   getAutoAppUpdate,
+   getDisabledPluginProviderCatalog,
+   getDisabledProviderIds,
++  getNewestAppVersion,
+   getPluginRecommendationId,
+   getPluginSafeMode,
+   getSkippedAppUpdate,
+@@ -20,6 +21,7 @@ import {
+   setAutoAppUpdate,
+   setDisabledPluginProviderCatalog,
+   setDisabledProviderIds,
++  setNewestAppVersion,
+   setPluginRecommendationId,
+   setPluginSafeMode,
+   setSkippedAppUpdate,
+@@ -357,6 +359,10 @@ const SETTINGS_CASES: readonly Case[] = [
+     name: `${APP_SETTINGS}#setAutoAppUpdate`,
+     run: (db) => setAutoAppUpdate(db, false),
+   },
++  {
++    name: `${APP_SETTINGS}#setNewestAppVersion`,
++    run: (db) => setNewestAppVersion(db, "0.50.1-1ma.2.1"),
++  },
+   {
+     name: `${APP_SETTINGS}#getAiServiceSelections`,
+     run: (db) => getAiServiceSelections(db),
+@@ -409,6 +415,10 @@ const SETTINGS_CASES: readonly Case[] = [
+     name: `${APP_SETTINGS}#getAutoAppUpdate`,
+     run: (db) => getAutoAppUpdate(db),
+   },
++  {
++    name: `${APP_SETTINGS}#getNewestAppVersion`,
++    run: (db) => getNewestAppVersion(db),
++  },
+   {
+     name: `${APP_THEME}#getStoredThemeId`,
+     run: (db) => getStoredThemeId(db),
+diff --git a/packages/db/scripts/query-costs/settings-maintenance-seed.ts b/packages/db/scripts/query-costs/settings-maintenance-seed.ts
+index 6b427ee..f6931f2 100644
+--- a/packages/db/scripts/query-costs/settings-maintenance-seed.ts
++++ b/packages/db/scripts/query-costs/settings-maintenance-seed.ts
+@@ -13,6 +13,7 @@ import {
+   setAutoAppUpdate,
+   setDisabledPluginProviderCatalog,
+   setDisabledProviderIds,
++  setNewestAppVersion,
+   setPluginRecommendationId,
+   setPluginSafeMode,
+   setSkippedAppUpdate,
+@@ -843,6 +844,7 @@ function seedSettings(db: DbConnection): void {
+   }
+   setSkippedAppUpdate(db, "2026.11.1");
+   setAutoAppUpdate(db, true);
++  setNewestAppVersion(db, "0.50.1-1ma.1.1");
+   setExperiments(db, {
+     agentCpuPriority: true,
+     threadContextCard: true,
+diff --git a/packages/db/src/data/app-settings.ts b/packages/db/src/data/app-settings.ts
+index 53cac99..62c5d89 100644
+--- a/packages/db/src/data/app-settings.ts
++++ b/packages/db/src/data/app-settings.ts
+@@ -38,6 +38,7 @@ const LEGACY_DIAGNOSTIC_EVENTS_KEY = "showUnhandledProviderEvents";
+ const APP_UPDATE_SEND_HOLD_KEY = "appUpdateSendHold";
+ const SKIPPED_APP_UPDATE_KEY = "skippedAppUpdate";
+ const AUTO_APP_UPDATE_KEY = "autoAppUpdate";
++const NEWEST_APP_VERSION_KEY = "newestAppVersion";
+ 
+ function parseStoredValue(text: string): unknown {
+   try {
+@@ -390,3 +391,20 @@ export function getAutoAppUpdate(db: DbQueryConnection): boolean {
+ export function setAutoAppUpdate(db: DbQueryConnection, enabled: boolean): void {
+   writeValue(db, AUTO_APP_UPDATE_KEY, enabled, Date.now());
+ }
++
++export function getNewestAppVersion(db: DbQueryConnection): string | null {
++  const row = db
++    .select({ value: appSettingsValues.value })
++    .from(appSettingsValues)
++    .where(eq(appSettingsValues.key, NEWEST_APP_VERSION_KEY))
++    .get();
++  const value = row === undefined ? undefined : parseStoredValue(row.value);
++  return typeof value === "string" ? value : null;
++}
++
++export function setNewestAppVersion(
++  db: DbQueryConnection,
++  version: string,
++): void {
++  writeValue(db, NEWEST_APP_VERSION_KEY, version, Date.now());
++}
