@@ -20,7 +20,7 @@ const loaded = loadRules();
 const general = (entries = []) => entries.filter((entry) => entry.file === undefined);
 const rules = {
   ...loaded,
-  renames: loaded.renames.map(({ directories, ...rename }) => rename),
+  renames: loaded.renames.map(({ directories: _directories, ...rename }) => rename),
   renameFiles: [],
   replace: general(loaded.replace),
   keep: general(loaded.keep),
