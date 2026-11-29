@@ -947,7 +947,10 @@ describe("released and new plugins installed one at a time", () => {
     await browser?.close();
   });
 
-  it("keeps working and leaves conversations in their projects with the released Bots put back", async () => {
+  // The released Bots is main's, so it serves everything the sidebar reads:
+  // the block is drawn, and a hidden bot leaves its conversations in their
+  // projects.
+  it("keeps working and leaves a hidden bot's conversations in their projects with the released Bots put back", async () => {
     server.installPlugin(releasedDirs().bots);
     assert.equal(
       (await rpc("bots.v1.forThread", { threadId: fixture.first }))?.botId,
@@ -956,18 +959,19 @@ describe("released and new plugins installed one at a time", () => {
     fixture.second = await startConversation(fixture.bot, "[stub:reply second]", projects.alpha);
     await waitTurns(fixture.second, 1);
     await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: true });
-    const { context, page } = await sidebarOf();
+    const { context, page, problems } = await sidebarOf();
     try {
-      await waitDrawn(
-        page,
-        page.getByText("Bots are unavailable right now.", { exact: false }),
-        "bots-unavailable",
-      );
+      await waitDrawn(page, page.locator("[data-1ma-hidden-bots]"), "released-bots-hidden-line");
       await threadLink(page, fixture.second).waitFor({ timeout: 30 * SECOND });
       const layout = await groupsOf(page, ["Alpha"], [fixture.first, fixture.second]);
       assert.deepEqual(layout.groupOf, { [fixture.first]: "Alpha", [fixture.second]: "Alpha" });
       assert.equal(await page.locator("[data-bot-id]").count(), 0);
+      assert.equal(
+        await page.getByText("Bots are unavailable right now.", { exact: false }).count(),
+        0,
+      );
       await screenshot(page, "rollout-new-sidebar-released-bots");
+      assert.deepEqual(problems, []);
     } finally {
       await context.close();
     }
