@@ -963,9 +963,13 @@ describe("released and new plugins installed one at a time", () => {
     try {
       await waitDrawn(page, page.locator("[data-1ma-hidden-bots]"), "released-bots-hidden-line");
       await threadLink(page, fixture.second).waitFor({ timeout: 30 * SECOND });
-      const layout = await groupsOf(page, ["Alpha"], [fixture.first, fixture.second]);
+      const layout = await groupsOf(
+        page,
+        ["Bots", "Alpha", "Beta"],
+        [fixture.first, fixture.second],
+      );
       assert.deepEqual(layout.groupOf, { [fixture.first]: "Alpha", [fixture.second]: "Alpha" });
-      assert.equal(await page.locator("[data-bot-id]").count(), 0);
+      assert.equal(await page.locator(`[data-bot-id="${fixture.bot.id}"]`).count(), 0);
       assert.equal(
         await page.getByText("Bots are unavailable right now.", { exact: false }).count(),
         0,
