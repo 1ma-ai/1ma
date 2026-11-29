@@ -133,6 +133,29 @@ describe("commands are renamed with the CLI", () => {
     );
   });
 
+  test("a cloud subcommand of the CLI in code is a command; the service stays bb", () => {
+    assert.equal(
+      prose("Sign in with `bb account login`, then `bb connect servers` lists them."),
+      "Sign in with `1ma account login`, then `1ma connect servers` lists them.",
+    );
+    assert.equal(
+      prose("Use `bb account login|status|logout` or `bb connect status|on|off|shares`."),
+      "Use `1ma account login|status|logout` or `1ma connect status|on|off|shares`.",
+    );
+    const fenced = (line) =>
+      rebrandString(line, { kind: "code-block", file: "plugins/x/skills/y/SKILL.md" }, rules)
+        .result;
+    assert.equal(fenced("bb connect machine-code --json"), "1ma connect machine-code --json");
+    assert.equal(
+      prose("This needs a signed-in bb account (`bb account`) and bb connect."),
+      "This needs a signed-in bb account (`bb account`) and bb connect.",
+    );
+    assert.equal(
+      prose("Pair it with `npx -p bb-app@latest bb connect --code <code>`."),
+      "Pair it with `npx -p bb-app@latest bb connect --code <code>`.",
+    );
+  });
+
   test("the bin of the bb-app npm package stays bb", () => {
     assert.equal(
       prose("npx -y --package bb-app bb server install-machine-service"),

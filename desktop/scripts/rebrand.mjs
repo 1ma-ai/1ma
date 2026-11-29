@@ -76,14 +76,17 @@ export const PLACEHOLDER = "\uE000";
 
 // Code (a code span or a line of a fenced block) keeps bb unless it is a
 // command line: the rules find a command in it, it starts with bb and an
-// argument, or it is the bare bb that the words around it call a command or
-// the executable.
+// argument (a cloud service with its subcommand too: `bb connect servers`),
+// or it is the bare bb that the words around it call a command or the
+// executable.
 export function decideCode(code, index, after, rules, before = "") {
   const kind = decideOccurrence(code, index, rules);
+  const lineStart = /^\s*(?:\$\s+)?$/.test(code.slice(0, index));
+  if (kind === "cloud" && lineStart && /^ +\S+ +[a-z<[-]/.test(code.slice(index + 2)))
+    return "command";
   if (kind === "command" || kind === "cloud" || kind === "package") return kind;
   if (kind !== "product") return "code";
-  if (/^\s*$/.test(code.slice(0, index)) && /^ +[^\s|&;)]/.test(code.slice(index + 2)))
-    return "command";
+  if (lineStart && /^ +[^\s|&;)]/.test(code.slice(index + 2))) return "command";
   if (code.trim() === "bb") {
     const next = bareWord(/^\s*(\S*)/.exec(after)[1]);
     const previous = bareWord(/(\S*)\s*$/.exec(before)[1]).toLowerCase();
