@@ -1,4 +1,11 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -43,10 +50,19 @@ export function loadRules(directory = REBRAND_DIR) {
   return JSON.parse(readFileSync(path.join(directory, "rules.json"), "utf8"));
 }
 
-function insideCodeSpan(text, index) {
+// The code span around index: the text between an odd backtick before it and
+// the next backtick (or the end of the text).
+function codeSpan(text, index) {
   let ticks = 0;
-  for (let i = 0; i < index; i += 1) if (text[i] === "`") ticks += 1;
-  return ticks % 2 === 1;
+  let open = -1;
+  for (let i = 0; i < index; i += 1)
+    if (text[i] === "`") {
+      ticks += 1;
+      open = i;
+    }
+  if (ticks % 2 === 0) return null;
+  const close = text.indexOf("`", index);
+  return { start: open + 1, end: close === -1 ? text.length : close };
 }
 
 function bareWord(token) {
@@ -58,10 +74,57 @@ function bareWord(token) {
 
 export const PLACEHOLDER = "\uE000";
 
+// Code (a code span or a line of a fenced block) keeps bb unless it is a
+// command line: the rules find a command in it, it starts with bb and an
+// argument, or it is the bare bb that the words around it call a command or
+// the executable.
+export function decideCode(code, index, after, rules, before = "") {
+  const kind = decideOccurrence(code, index, rules);
+  if (kind === "command" || kind === "cloud" || kind === "package") return kind;
+  if (kind !== "product") return "code";
+  if (/^\s*$/.test(code.slice(0, index)) && /^ +[^\s|&;)]/.test(code.slice(index + 2)))
+    return "command";
+  if (code.trim() === "bb") {
+    const next = bareWord(/^\s*(\S*)/.exec(after)[1]);
+    const previous = bareWord(/(\S*)\s*$/.exec(before)[1]).toLowerCase();
+    if (
+      rules.commandMarkers.includes(next) ||
+      rules.bareCommand.after.includes(next) ||
+      rules.bareCommand.before.includes(previous) ||
+      /^\s+(?:is\s+(?:not\s+)?)?on (?:your )?PATH\b/.test(after)
+    )
+      return "command";
+  }
+  return "code";
+}
+
+// npx and the other package runners start the bin of an npm package: their bb
+// is the bin of the bb-app package, which stays bb (there is no npm package 1ma).
+const runnerPatterns = new WeakMap();
+function packageRunner(head, rules) {
+  if (!runnerPatterns.has(rules.packageRunners))
+    runnerPatterns.set(
+      rules.packageRunners,
+      new RegExp(
+        `(?:^|[\\s"'\`(])(?:${rules.packageRunners.map((runner) => runner.replaceAll(" ", "\\s+")).join("|")})(?:\\s+--?[\\w-]+(?:[= ][^\\s-]\\S*)?)*\\s+$`,
+        "u",
+      ),
+    );
+  return runnerPatterns.get(rules.packageRunners).test(head);
+}
+
 export function decideOccurrence(text, index, rules) {
   const end = index + 2;
   const word = text.slice(index, end);
-  if (insideCodeSpan(text, index)) return "code";
+  const span = codeSpan(text, index);
+  if (span)
+    return decideCode(
+      text.slice(span.start, span.end),
+      index - span.start,
+      text.slice(span.end + 1),
+      rules,
+      text.slice(0, Math.max(0, span.start - 1)),
+    );
   if (word === "Bb") return "identifier";
   const next = text[end] ?? "";
   const previous = text[index - 1] ?? "";
@@ -74,6 +137,7 @@ export function decideOccurrence(text, index, rules) {
   const rest = text.slice(end);
   if (/^\s*(?:===?|!==?|&&|\|\||\?\?|=>|[+\-*/%]=|\?\.|=(?!=))/.test(rest)) return "identifier";
   const head = text.slice(0, index);
+  if (packageRunner(head, rules)) return "package";
   if (/(?:===?\s*|!==?\s*|(?<![=!<>])=\s*|&&\s*|\|\|\s*|!)$/.test(head)) return "identifier";
   const keyword = /([A-Za-z_$][\w$]*)\s+$/.exec(head)?.[1];
   if (keyword && CODE_KEYWORDS.has(keyword)) return "identifier";
@@ -115,7 +179,7 @@ export function decideOccurrence(text, index, rules) {
     if (lineStart && after[1] === first && second.startsWith(PLACEHOLDER)) return "command";
     return "product";
   }
-  if (lead === "npx" || lead === "$") return "command";
+  if (lead === "$") return "command";
   return "product";
 }
 
@@ -158,11 +222,12 @@ function overrideRanges(text, rules, file) {
 function compose(text, decisions, replacement) {
   let result = text;
   const edits = decisions
-    .filter((decision) => ["product", "replace", "name"].includes(decision.kind))
+    .filter((decision) => ["product", "command", "replace", "name"].includes(decision.kind))
     .toSorted((a, b) => b.index - a.index);
   for (const edit of edits) {
-    const length = edit.kind === "product" ? 2 : edit.length;
-    const value = edit.kind === "product" ? replacement : edit.to;
+    const word = edit.kind === "product" || edit.kind === "command";
+    const length = word ? 2 : edit.length;
+    const value = word ? replacement : edit.to;
     result = result.slice(0, edit.index) + value + result.slice(edit.index + length);
   }
   return result;
@@ -173,6 +238,40 @@ export function rebrandProse(text, rules) {
     index,
     kind: decideOccurrence(text, index, rules),
   }));
+  return { result: compose(text, decisions, rules.replacement), decisions };
+}
+
+// Renamed names (skills, the Claude skill plugin) change wherever one stands
+// whole: a string equal to it, a path segment, plugin:skill, a mention in a text.
+const renamePatterns = new WeakMap();
+export function renameDecisions(text, rules) {
+  const renames = rules.renames ?? [];
+  if (renames.length === 0) return [];
+  if (!renamePatterns.has(renames))
+    renamePatterns.set(
+      renames,
+      new RegExp(
+        `(?<![\\p{L}\\p{N}_.@-])(?:${renames.map(({ name }) => name).join("|")})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`,
+        "gu",
+      ),
+    );
+  const pattern = renamePatterns.get(renames);
+  pattern.lastIndex = 0;
+  return [...text.matchAll(pattern)].map((match) => ({
+    index: match.index,
+    length: match[0].length,
+    kind: "name",
+    to: renames.find(({ name }) => name === match[0]).to,
+  }));
+}
+
+export function withRenames(text, outcome, rules) {
+  const overlaps = (a, b) => a.index < b.index + b.length && b.index < a.index + a.length;
+  const extra = renameDecisions(text, rules).filter(
+    (name) => !outcome.decisions.some((other) => other.length && overlaps(name, other)),
+  );
+  if (extra.length === 0) return outcome;
+  const decisions = [...outcome.decisions, ...extra];
   return { result: compose(text, decisions, rules.replacement), decisions };
 }
 
@@ -194,16 +293,24 @@ export function rebrandString(text, context, rules) {
     (index) => !ranges.some((range) => range.start <= index && index < range.end),
   );
   if (found.length > 0) {
-    const prose = /\s/.test(text.trim()) || context.kind === "jsx-text";
+    const code = context.kind === "code-block";
+    const prose = code || /\s/.test(text.trim()) || context.kind === "jsx-text";
     const visibleToken =
       (context.kind === "jsx-attribute" && VISIBLE_ATTRIBUTES.has(context.name)) ||
       (context.kind === "property" && VISIBLE_PROPERTIES.has(context.name));
     if (!prose && !visibleToken) decisions.push({ kind: "identifier" });
     else
       for (const index of found)
-        decisions.push({ index, kind: decideOccurrence(text, index, rules) });
+        decisions.push({
+          index,
+          kind: code ? decideCode(text, index, "", rules) : decideOccurrence(text, index, rules),
+        });
   }
-  return { result: compose(text, decisions, rules.replacement), decisions };
+  return withRenames(
+    text,
+    { result: compose(text, decisions, rules.replacement), decisions },
+    rules,
+  );
 }
 // Where each cooked unit of a literal starts and ends in its raw text, read as
 // TypeScript's scanner reads it; a line continuation belongs to neither
@@ -338,7 +445,7 @@ function editsFor(file, text, segment, decisions, replacement) {
   const range = rawOffsets(file, segment);
   const edits = [];
   for (const decision of decisions) {
-    if (decision.kind === "product") {
+    if (decision.kind === "product" || decision.kind === "command") {
       const [start, end] = range(decision.index, 2);
       const found = text.slice(start, end);
       if (found.toLowerCase() !== "bb")
@@ -550,7 +657,9 @@ function wordCount(text) {
 
 // Where the rules changed bb in a source text (product) and where it stays (kept).
 function marked(text, decisions) {
-  const product = decisions.filter((d) => d.kind === "product").map((d) => d.index);
+  const product = decisions
+    .filter((d) => d.kind === "product" || d.kind === "command")
+    .map((d) => d.index);
   const replaced = decisions.filter((d) => d.kind === "replace" || d.kind === "name");
   const kept = occurrences(text).filter(
     (offset) =>
@@ -1037,16 +1146,28 @@ export function packageGraph(root, files) {
   return { packageOf, scopeOf };
 }
 
+// A line inside a fenced block is code: only its commands change.
 function markdownEdits(file, text, rules, record) {
   const edits = [];
   let fenced = false;
+  // A code span may go on past a line break, but not past the paragraph.
+  let spanOpen = false;
   let offset = 0;
   for (const line of text.split("\n")) {
-    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
-    else if (!fenced && /bb/i.test(line)) {
-      const { result, decisions } = rebrandString(line, { kind: "jsx-text", file }, rules);
-      record(file, line, result, decisions);
-      if (result !== line) edits.push({ start: offset, end: offset + line.length, text: result });
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      fenced = !fenced;
+      spanOpen = false;
+    } else if (line.trim() === "") spanOpen = false;
+    else {
+      if (/bb/i.test(line)) {
+        const kind = fenced ? "code-block" : "jsx-text";
+        const lead = !fenced && spanOpen ? "`" : "";
+        const decided = rebrandString(lead + line, { kind, file }, rules);
+        const result = decided.result.slice(lead.length);
+        record(file, line, result, decided.decisions);
+        if (result !== line) edits.push({ start: offset, end: offset + line.length, text: result });
+      }
+      if (!fenced && (line.match(/`/g)?.length ?? 0) % 2 === 1) spanOpen = !spanOpen;
     }
     offset += line.length + 1;
   }
@@ -1207,9 +1328,16 @@ export function walk(root, relative, skip, out) {
   }
 }
 
-function kindOf(file) {
+function kindOf(file, rules) {
   if (SOURCE.test(file)) return "source";
-  if (file.endsWith("/PLUGIN_OVERVIEW.md")) return "markdown";
+  const { names, prefixes, segments } = rules.markdown;
+  if (
+    file.endsWith(".md") &&
+    (names.includes(path.posix.basename(file)) ||
+      prefixes.some((prefix) => file.startsWith(prefix)) ||
+      segments.some((segment) => file.includes(segment)))
+  )
+    return "markdown";
   if (/^plugins\/[^/]+\/package\.json$/.test(file)) return "manifest";
   return null;
 }
@@ -1241,6 +1369,7 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     keep: 0,
     code: 0,
     command: 0,
+    package: 0,
     cloud: 0,
     identifier: 0,
     link: 0,
@@ -1276,7 +1405,7 @@ export function rebrandTree(root, rules, { write = false } = {}) {
   // code the rebrand otherwise leaves alone and in JSON too: those strings refer
   // to the plugin (first-party tables, "used by" lists) and must keep matching.
   const names = new Map();
-  for (const file of sorted.filter((name) => kindOf(name) === "manifest")) {
+  for (const file of sorted.filter((name) => kindOf(name, rules) === "manifest")) {
     if (excluded(file, rules) || !shipped(file)) continue;
     const value = JSON.parse(readFileSync(path.join(root, file), "utf8")).bb?.name;
     if (typeof value !== "string") continue;
@@ -1289,7 +1418,7 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     return { result: to, decisions: [{ index: 0, length: cooked.length, kind: "name", to }] };
   };
   for (const file of sorted.filter((name) => !TEST_PATH.test(name))) {
-    const kind = kindOf(file);
+    const kind = kindOf(file, rules);
     const leftAlone = excluded(file, rules) || !shipped(file);
     if (!kind && !TEXT_FILE.test(file)) continue;
     const text = readFileSync(path.join(root, file), "utf8");
@@ -1303,7 +1432,8 @@ export function rebrandTree(root, rules, { write = false } = {}) {
       const edits = literalEdits(file, text, {
         rules,
         record,
-        decide: (cooked) => named(cooked) ?? { result: cooked, decisions: [] },
+        decide: (cooked) =>
+          named(cooked) ?? withRenames(cooked, { result: cooked, decisions: [] }, rules),
         learn: (cooked) => {
           if (/\s/.test(cooked.trim()) && !names.has(cooked)) index.keep(cooked, scope);
         },
@@ -1329,15 +1459,26 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     rewrite(file, edits, text, changed);
   }
   for (const file of sorted.filter((name) => name.endsWith(".json"))) {
-    if (names.size === 0 || path.posix.basename(file) === "package.json") continue;
     const text = readFileSync(path.join(root, file), "utf8");
     let next = text;
-    for (const [from, to] of names) {
-      const needle = JSON.stringify(from);
-      if (!next.includes(needle)) continue;
-      next = next.replaceAll(needle, JSON.stringify(to));
-      if (!TEST_PATH.test(file)) record(file, from, to, [{ kind: "name" }]);
-    }
+    if (path.posix.basename(file) !== "package.json")
+      for (const [from, to] of names) {
+        const needle = JSON.stringify(from);
+        if (!next.includes(needle)) continue;
+        next = next.replaceAll(needle, JSON.stringify(to));
+        if (!TEST_PATH.test(file)) record(file, from, to, [{ kind: "name" }]);
+      }
+    next = next.replace(/"(?:[^"\\\n]|\\.)*"/gu, (literal) => {
+      const value = JSON.parse(literal);
+      const cooked = renameDecisions(value, rules);
+      if (cooked.length === 0) return literal;
+      const raw = renameDecisions(literal, rules);
+      if (raw.length !== cooked.length)
+        throw new Error(`${file}: cannot rename inside the escaped string ${literal}`);
+      const result = compose(literal, raw, rules.replacement);
+      if (!TEST_PATH.test(file)) record(file, value, JSON.parse(result), cooked);
+      return result;
+    });
     if (next !== text) {
       (TEST_PATH.test(file) ? testsChanged : changed).push(file);
       if (write) writeFileSync(path.join(root, file), next);
@@ -1348,7 +1489,7 @@ export function rebrandTree(root, rules, { write = false } = {}) {
   const testKeeps = new Map();
   for (const entry of rules.testKeep ?? [])
     testKeeps.set(entry.file, [...(testKeeps.get(entry.file) ?? []), entry.text]);
-  const kept = new Set(["code", "command", "cloud", "identifier"]);
+  const kept = new Set(["code", "package", "cloud", "identifier"]);
   const veto = (text, offset) => kept.has(decideOccurrence(text, offset, rules));
   const suspicious = [];
   for (const file of sorted.filter((name) => TEST_PATH.test(name) && SOURCE.test(name))) {
@@ -1371,8 +1512,9 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     };
     const edits = literalEdits(file, text, {
       rules,
-      decide: (cooked) => named(cooked) ?? propagate(cooked, index, options),
-      regexes: (pattern) => byAlternative(pattern, {}),
+      decide: (cooked) =>
+        named(cooked) ?? withRenames(cooked, propagate(cooked, index, options), rules),
+      regexes: (pattern) => withRenames(pattern, byAlternative(pattern, {}), rules),
     });
     text = rewrite(file, edits, text, testsChanged);
     const rewritten = text;
@@ -1410,6 +1552,38 @@ export function rebrandTree(root, rules, { write = false } = {}) {
   }
   for (const file of [...testEdits.keys(), ...testKeeps.keys()])
     if (!files.includes(file)) throw new Error(`a test rule names a missing file: ${file}`);
+  // Renamed directories move last: every edit above names files where bb has them.
+  const moved = [];
+  for (const { name, to, directories = [] } of rules.renames ?? [])
+    for (const directory of directories) {
+      if (path.posix.basename(directory) !== name)
+        throw new Error(`a rename of ${name} names the directory ${directory}`);
+      const target = path.posix.join(path.posix.dirname(directory), to);
+      if (!files.some((file) => file.startsWith(`${directory}/`)))
+        throw new Error(`a rename names a missing directory: ${directory}`);
+      if (write) renameSync(path.join(root, directory), path.join(root, target));
+      moved.push(directory, target);
+    }
+  // Build files outside the walked roots name the moved folders by their paths.
+  for (const file of rules.renameFiles ?? []) {
+    const full = path.join(root, file);
+    if (!existsSync(full)) throw new Error(`a renameFiles entry names a missing file: ${file}`);
+    const text = readFileSync(full, "utf8");
+    if (renameDecisions(text, rules).length === 0)
+      throw new Error(`${file} names no renamed name any more; update "renameFiles"`);
+    const edits = [];
+    let offset = 0;
+    for (const line of text.split("\n")) {
+      const decisions = renameDecisions(line, rules);
+      if (decisions.length > 0) {
+        const result = compose(line, decisions, rules.replacement);
+        record(file, line, result, decisions);
+        edits.push({ start: offset, end: offset + line.length, text: result });
+      }
+      offset += line.length + 1;
+    }
+    rewrite(file, edits, text, changed);
+  }
   for (const kind of ["replace", "product", "keep"])
     for (const entry of rules[kind] ?? []) {
       if (entry.file === undefined) continue;
@@ -1431,8 +1605,9 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     context: { index, graph, rules, veto },
     unmatched,
     inventory,
-    changed: [...changed, ...testsChanged],
+    changed: [...changed, ...testsChanged, ...moved],
     sourcesChanged: changed,
+    moved,
     testsChanged,
     counts,
   };
@@ -1493,7 +1668,7 @@ function main(argv) {
     return;
   }
   console.log(
-    `rebrand ${command}: ${changed.length} files, ${counts.product} product mentions -> ${rules.replacement}, ${counts.replace} overrides, ${counts.name} plugin name references; kept ${counts.command} commands, ${counts.code} code spans, ${counts.cloud} bb cloud mentions, ${counts.identifier} identifiers, ${counts.keep} kept by rule, ${counts.link} links`,
+    `rebrand ${command}: ${changed.length} files, ${counts.product} product mentions -> ${rules.replacement}, ${counts.replace} overrides, ${counts.command} commands, ${counts.name} name references; kept ${counts.package} npm package bins, ${counts.code} code spans, ${counts.cloud} bb cloud mentions, ${counts.identifier} identifiers, ${counts.keep} kept by rule, ${counts.link} links`,
   );
 }
 

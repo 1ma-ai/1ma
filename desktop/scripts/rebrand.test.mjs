@@ -14,11 +14,14 @@ import {
   requireEveryRuleMatches,
 } from "./rebrand.mjs";
 
-// Rules limited to one file of bb's tree name files these fixtures do not have.
+// Rules limited to one file or folder of bb's tree name files these fixtures do
+// not have.
 const loaded = loadRules();
 const general = (entries = []) => entries.filter((entry) => entry.file === undefined);
 const rules = {
   ...loaded,
+  renames: loaded.renames.map(({ directories, ...rename }) => rename),
+  renameFiles: [],
   replace: general(loaded.replace),
   keep: general(loaded.keep),
   product: general(loaded.product),
@@ -30,6 +33,7 @@ const rules = {
   ]),
 };
 const prose = (text) => rebrandProse(text, rules).result;
+const kinds = (text) => rebrandProse(text, rules).decisions.map((decision) => decision.kind);
 
 describe("product mentions", () => {
   test("become 1ma in prose, including possessives and capitals", () => {
@@ -54,50 +58,95 @@ describe("product mentions", () => {
   });
 });
 
-describe("commands keep the bb name until the CLI is renamed", () => {
-  test("the CLI keeps its name in capitals too", () => {
+describe("commands are renamed with the CLI", () => {
+  test("the CLI is named 1ma in capitals too", () => {
     assert.equal(
       prose("Tell agents about the BB CLI, threads, and links."),
-      "Tell agents about the BB CLI, threads, and links.",
+      "Tell agents about the 1ma CLI, threads, and links.",
     );
-    assert.equal(prose("BB CLI skill"), "BB CLI skill");
+    assert.equal(prose("BB CLI skill"), "1ma CLI skill");
     assert.equal(
       prose("Install the bb CLI for use outside bb."),
-      "Install the bb CLI for use outside 1ma.",
+      "Install the 1ma CLI for use outside 1ma.",
     );
   });
 
   test("a known subcommand, flag, placeholder or alternative follows", () => {
     assert.equal(
       prose("Cancel it with bb server move status."),
-      "Cancel it with bb server move status.",
+      "Cancel it with 1ma server move status.",
     );
     assert.equal(
       prose("bb plugin config <id> set <key> <value>"),
-      "bb plugin config <id> set <key> <value>",
+      "1ma plugin config <id> set <key> <value>",
     );
-    assert.equal(prose("bb file read|write|list ..."), "bb file read|write|list ...");
-    assert.equal(prose("bb settings --json"), "bb settings --json");
+    assert.equal(prose("bb file read|write|list ..."), "1ma file read|write|list ...");
+    assert.equal(prose("bb settings --json"), "1ma settings --json");
   });
 
   test("a lead word, a code span, a usage string or a quick-start line marks a command", () => {
-    assert.equal(prose("Run bb thread show to inspect it."), "Run bb thread show to inspect it.");
+    assert.equal(prose("Run bb thread show to inspect it."), "Run 1ma thread show to inspect it.");
     assert.equal(
       prose("Use `bb thread tell <id>` and bb is fine"),
-      "Use `bb thread tell <id>` and 1ma is fine",
+      "Use `1ma thread tell <id>` and 1ma is fine",
     );
-    assert.equal(prose('usage: "bb todo add <text>"'), 'usage: "bb todo add <text>"');
+    assert.equal(prose('usage: "bb todo add <text>"'), 'usage: "1ma todo add <text>"');
     assert.equal(
       prose("Quick start:\n  bb status\n  bb thread list"),
-      "Quick start:\n  bb status\n  bb thread list",
+      "Quick start:\n  1ma status\n  1ma thread list",
     );
   });
 
-  test("the bb CLI and the bb command keep their name", () => {
+  test("a code span is renamed when it holds a command and stays when it holds code", () => {
     assert.equal(
-      prose("Install the bb CLI for use outside bb"),
-      "Install the bb CLI for use outside 1ma",
+      prose("Run `bb 1ma-sidebar list --json` or `bb status`."),
+      "Run `1ma 1ma-sidebar list --json` or `1ma status`.",
     );
+    assert.equal(
+      prose("The `bb` command and the `bb` CLI; prefer bare `bb` on PATH."),
+      "The `1ma` command and the `1ma` CLI; prefer bare `1ma` on PATH.",
+    );
+    assert.equal(
+      prose("Read `bb.server`, call `bb.cli(args)` or `(bb) => x`; the `bb` object is null."),
+      "Read `bb.server`, call `bb.cli(args)` or `(bb) => x`; the `bb` object is null.",
+    );
+    assert.equal(
+      prose("Messages begin with `[bb message from thread:<id>]`; answer with `bb thread tell`."),
+      "Messages begin with `[bb message from thread:<id>]`; answer with `1ma thread tell`.",
+    );
+    assert.equal(prose("Sign in with `bb connect`."), "Sign in with `bb connect`.");
+    assert.equal(prose("Set `BB_CLI` or install `bb-app`."), "Set `BB_CLI` or install `bb-app`.");
+  });
+
+  test("a bare `bb` is the executable when the words around it say so", () => {
+    assert.equal(
+      prose("If the plugin cannot find `bb`, the daemon-managed `bb` executable is used."),
+      "If the plugin cannot find `1ma`, the daemon-managed `1ma` executable is used.",
+    );
+    assert.equal(
+      prose("Never replace another `bb`; a later `bb` call fails, so `bb` is not on PATH."),
+      "Never replace another `1ma`; a later `1ma` call fails, so `1ma` is not on PATH.",
+    );
+    assert.equal(
+      prose("A captured `bb` from a previous load throws; the fake host's `bb` satisfies it."),
+      "A captured `bb` from a previous load throws; the fake host's `bb` satisfies it.",
+    );
+  });
+
+  test("the bin of the bb-app npm package stays bb", () => {
+    assert.equal(
+      prose("npx -y --package bb-app bb server install-machine-service"),
+      "npx -y --package bb-app bb server install-machine-service",
+    );
+    assert.equal(
+      prose("Build it with `npx bb plugin build`."),
+      "Build it with `npx bb plugin build`.",
+    );
+    assert.equal(
+      prose("Start bb with `npx bb-app start` or run bb plugin build."),
+      "Start 1ma with `npx bb-app start` or run 1ma plugin build.",
+    );
+    assert.equal(prose("pnpm exec bb plugin build"), "pnpm exec bb plugin build");
   });
 });
 
@@ -158,7 +207,9 @@ describe("bb cloud services and identifiers stay", () => {
 
   test("substitutions in a template are arguments only on a command line", () => {
     const at = "\uE000";
-    assert.equal(prose(`  bb tasks ${at} ${at}`), `  bb tasks ${at} ${at}`);
+    assert.deepEqual(kinds(`  bb tasks ${at} ${at}`), ["command"]);
+    assert.equal(prose(`  bb tasks ${at} ${at}`), `  1ma tasks ${at} ${at}`);
+    assert.deepEqual(kinds(`Edit the bb plugin ${at} at ${at}.`), ["product"]);
     assert.equal(
       prose(`Edit the bb plugin ${at} at ${at}.`),
       `Edit the 1ma plugin ${at} at ${at}.`,
@@ -217,7 +268,10 @@ describe("rebrandTree edits only string contents", () => {
       "",
     ].join("\n"),
   );
-  write("plugins/demo/PLUGIN_OVERVIEW.md", "Run bb threads here.\n\n```\nbb is code here\n```\n");
+  write(
+    "plugins/demo/PLUGIN_OVERVIEW.md",
+    "Run bb threads here.\n\n```\nconst x = bb.cli;\nbb thread list --json\n```\n",
+  );
   write(
     "plugins/demo/package.json",
     `${JSON.stringify({ name: "bb-plugin-demo", description: "Run bb threads.", bb: { name: "Demo", description: "Run bb threads." } }, null, 2)}\n`,
@@ -263,7 +317,7 @@ describe("rebrandTree edits only string contents", () => {
     const view = readFileSync(path.join(root, "apps/app/src/view.tsx"), "utf8");
     assert.match(view, /from "@bb\/domain"/);
     assert.match(view, /"line one\\n1ma restores it"/);
-    assert.match(view, /in 1ma or run bb thread list/);
+    assert.match(view, /in 1ma or run 1ma thread list/);
     assert.match(view, /title="1ma">Reload 1ma now</);
     assert.match(view, /\{ "bb": 1 \}/);
     assert.match(view, /which inspects 1ma`/);
@@ -273,7 +327,10 @@ describe("rebrandTree edits only string contents", () => {
 
   test("markdown outside code fences and the bb manifest section change", () => {
     const overview = readFileSync(path.join(root, "plugins/demo/PLUGIN_OVERVIEW.md"), "utf8");
-    assert.equal(overview, "Run 1ma threads here.\n\n```\nbb is code here\n```\n");
+    assert.equal(
+      overview,
+      "Run 1ma threads here.\n\n```\nconst x = bb.cli;\n1ma thread list --json\n```\n",
+    );
     const manifest = JSON.parse(readFileSync(path.join(root, "plugins/demo/package.json"), "utf8"));
     assert.equal(manifest.bb.description, "Run 1ma threads.");
     assert.equal(manifest.description, "Run bb threads.");
@@ -287,19 +344,19 @@ describe("rebrandTree edits only string contents", () => {
     assert.match(spec, /deleteProperty\(window, "bb"\)/);
     assert.match(spec, /name: \/Relaunch 1ma to finish updating\//);
     assert.match(spec, /toContain\("If it fails to start, 1ma restores"\)/);
-    assert.match(spec, /toContain\("Restart bb when it updates"\)/);
+    assert.match(spec, /toContain\("Restart 1ma when it updates"\)/);
     assert.match(spec, /getByText\("1ma's GitHub avatar"\)/);
     assert.match(spec, /name: \/\^1ma\/u/);
   });
 
-  test("the CLI, skills and other later phases stay untouched", () => {
+  test("the CLI and skills follow the product", () => {
     assert.match(
       readFileSync(path.join(root, "apps/cli/src/help.ts"), "utf8"),
-      /Restart bb when done/,
+      /Restart 1ma when done/,
     );
     assert.equal(
       readFileSync(path.join(root, "plugins/demo/skills/demo/SKILL.md"), "utf8"),
-      "Use bb carefully.\n",
+      "Use 1ma carefully.\n",
     );
   });
 
@@ -399,9 +456,12 @@ describe("tests follow only the sources they can reach", () => {
     ].join("\n"),
   );
   write("apps/mobile/src/reach.test.ts", 'expect(reach).toBe("Could not reach this bb server");\n');
-  write("apps/cli/package.json", manifest("@bb/cli", { "@bb/shared": "workspace:*" }));
   write(
-    "apps/cli/src/usage.ts",
+    "plugins/connect/package.json",
+    manifest("bb-plugin-connect", { "@bb/shared": "workspace:*" }),
+  );
+  write(
+    "plugins/connect/src/usage.ts",
     [
       'export const usage = "Inspect the bb server with care";',
       "export const create = (x) => `Create a new bb plugin that ${x}`;",
@@ -409,7 +469,7 @@ describe("tests follow only the sources they can reach", () => {
     ].join("\n"),
   );
   write(
-    "apps/cli/src/usage.test.ts",
+    "plugins/connect/src/usage.test.ts",
     [
       'expect(label).toContain("BB Official");',
       'expect(moved).toBe("This bb server moved to desk.");',
@@ -437,14 +497,14 @@ describe("tests follow only the sources they can reach", () => {
     `${JSON.stringify({ name: "bb-plugin-guide", bb: { name: "BB guide" } }, null, 2)}\n`,
   );
   write(
-    "plugins/plugin-api-docs/src/surfaces.ts",
+    "plugins/connect/src/surfaces.ts",
     'export const usedBy = ["Automations", "BB guide"];\nexport const intro = "Read the BB guide first";\n',
   );
   write(
     "plugins/plugin-api-docs/src/first-party-plugins.json",
     `${JSON.stringify([{ id: "guide", name: "BB guide" }], null, 2)}\n`,
   );
-  write("plugins/plugin-api-docs/src/surfaces.test.ts", 'expect(usedBy).toContain("BB guide");\n');
+  write("plugins/connect/src/surfaces.test.ts", 'expect(usedBy).toContain("BB guide");\n');
 
   rebrandTree(
     root,
@@ -461,14 +521,14 @@ describe("tests follow only the sources they can reach", () => {
 
   test("a renamed plugin name follows its exact references everywhere", () => {
     assert.match(read("plugins/guide/package.json"), /"name": "1ma guide"/);
-    const surfaces = read("plugins/plugin-api-docs/src/surfaces.ts");
+    const surfaces = read("plugins/connect/src/surfaces.ts");
     assert.match(surfaces, /\["Automations", "1ma guide"\]/);
     assert.match(surfaces, /"Read the BB guide first"/);
     assert.match(
       read("plugins/plugin-api-docs/src/first-party-plugins.json"),
       /"name": "1ma guide"/,
     );
-    assert.match(read("plugins/plugin-api-docs/src/surfaces.test.ts"), /toContain\("1ma guide"\)/);
+    assert.match(read("plugins/connect/src/surfaces.test.ts"), /toContain\("1ma guide"\)/);
   });
 
   test("a test follows its package and dependencies through template values and case", () => {
@@ -486,7 +546,7 @@ describe("tests follow only the sources they can reach", () => {
     assert.match(spec, /name: \/Copy the command\|Relaunch 1ma\|Download\/ \}/);
     assert.ok(
       spec.includes(
-        "/Written by 1ma: runs the bb command of the 1ma installed on this computer\\./",
+        "/Written by 1ma: runs the 1ma command of the 1ma installed on this computer\\./",
       ),
     );
   });
@@ -506,18 +566,21 @@ describe("tests follow only the sources they can reach", () => {
 
   test("a tie between renamed and kept sources follows the test's own kind", () => {
     assert.match(read("apps/app/src/update.test.tsx"), /toBe\("Create a new 1ma plugin that "\)/);
-    assert.match(read("apps/cli/src/usage.test.ts"), /toBe\("Create a new bb plugin that "\)/);
+    assert.match(
+      read("plugins/connect/src/usage.test.ts"),
+      /toBe\("Create a new bb plugin that "\)/,
+    );
   });
 
   test("a label the test repeats in full wins over a command line that starts the same", () => {
     assert.match(read("apps/app/src/update.tsx"), /aria-label="1ma update"/);
-    assert.match(read("apps/app/src/update.tsx"), /"bb updates app apply --when-idle asked/);
+    assert.match(read("apps/app/src/update.tsx"), /"1ma updates app apply --when-idle asked/);
     assert.match(read("apps/app/src/update.test.tsx"), /\{ name: "1ma update" \}/);
   });
 
   test("code 1ma leaves alone keeps its tests, except for renamed dependencies", () => {
     assert.match(read("apps/mobile/src/reach.test.ts"), /toBe\("Could not reach this bb server"\)/);
-    const cli = read("apps/cli/src/usage.test.ts");
+    const cli = read("plugins/connect/src/usage.test.ts");
     assert.match(cli, /toContain\("BB Official"\)/);
     assert.match(cli, /toBe\("This 1ma server moved to desk\."\)/);
   });
@@ -545,10 +608,10 @@ const label = (file) => ({ kind: "jsx-attribute", name: "aria-label", file });
 const author = (file) => ({ kind: "property", name: "name", file });
 
 describe("an override can be limited to one file or one whole literal", () => {
-  const version = `bb ${PLACEHOLDER} changelog`;
+  const version = `npx bb ${PLACEHOLDER} changelog`;
   const scoped = {
     ...rules,
-    product: [{ file: "apps/app/src/notes.tsx", text: "bb ${…} changelog", reason: "test" }],
+    product: [{ file: "apps/app/src/notes.tsx", text: "npx bb ${…} changelog", reason: "test" }],
     replace: [
       ...rules.replace,
       { file: "apps/server/scripts/gen.ts", text: "BB", exact: true, to: "1ma", reason: "test" },
@@ -558,7 +621,7 @@ describe("an override can be limited to one file or one whole literal", () => {
   test("product renames every bb of its text in its file, template values included", () => {
     assert.equal(
       rebrandString(version, label("apps/app/src/notes.tsx"), scoped).result,
-      `1ma ${PLACEHOLDER} changelog`,
+      `npx 1ma ${PLACEHOLDER} changelog`,
     );
     assert.equal(rebrandString(version, label("apps/app/src/other.tsx"), scoped).result, version);
   });
@@ -594,7 +657,7 @@ describe("an override can be limited to one file or one whole literal", () => {
     const files = {
       "apps/app/package.json": manifest("@bb/app"),
       "apps/app/src/notes.tsx":
-        "export const Notes = ({ version }) => <section aria-label={`bb ${version} changelog`} />;\n",
+        "export const Notes = ({ version }) => <section aria-label={`npx bb ${version} changelog`} />;\n",
     };
     const root = tree(files);
     after(() => rmSync(root, { recursive: true, force: true }));
@@ -607,7 +670,7 @@ describe("an override can be limited to one file or one whole literal", () => {
     );
     assert.match(
       readFileSync(path.join(root, "apps/app/src/notes.tsx"), "utf8"),
-      /aria-label=\{`1ma \$\{version\} changelog`\}/,
+      /aria-label=\{`npx 1ma \$\{version\} changelog`\}/,
     );
     assert.throws(
       () =>
@@ -684,13 +747,13 @@ describe("prepare stops when a rule for all of bb matches nothing", () => {
   });
 
   test("a keep rule a test does not need, because bb stays there anyway, is still named", () => {
-    const whole = { text: "Run bb plugin update fresh for this setup", reason: "test" };
-    const inside = { text: "bb plugin update fresh", reason: "test" };
+    const whole = { text: "Run npx bb plugin update fresh for this setup", reason: "test" };
+    const inside = { text: "npx bb plugin update fresh", reason: "test" };
     const files = {
       "apps/app/package.json": manifest("@bb/app"),
       "apps/app/src/setup.tsx":
-        'export const setup = "Run bb plugin update fresh for this setup";\n',
-      "apps/app/src/setup.test.tsx": 'expect(setup).not.toContain("bb plugin update fresh");\n',
+        'export const setup = "Run npx bb plugin update fresh for this setup";\n',
+      "apps/app/src/setup.test.tsx": 'expect(setup).not.toContain("npx bb plugin update fresh");\n',
     };
     const results = [[], [inside]].map((keep) => {
       const root = tree(files);
@@ -703,8 +766,8 @@ describe("prepare stops when a rule for all of bb matches nothing", () => {
         test: read("apps/app/src/setup.test.tsx"),
       };
     });
-    assert.match(results[1].source, /"Run 1ma plugin update fresh for this setup"/);
-    assert.match(results[1].test, /not\.toContain\("bb plugin update fresh"\)/);
+    assert.match(results[1].source, /"Run npx 1ma plugin update fresh for this setup"/);
+    assert.match(results[1].test, /not\.toContain\("npx bb plugin update fresh"\)/);
     assert.equal(results[1].source, results[0].source);
     assert.equal(results[1].test, results[0].test);
     assert.deepEqual(results[1].unmatched, [{ kind: "keep", text: inside.text }]);
@@ -1126,10 +1189,10 @@ describe("a test of a package the rebrand leaves alone", () => {
 
 describe("prepare stops where a test could pass without testing anything", () => {
   const source = {
-    "apps/app/package.json": manifest("@bb/app", { "@bb/templates": "workspace:*" }),
+    "apps/app/package.json": manifest("@bb/app", { "bb-plugin-connect": "workspace:*" }),
     "apps/app/src/update.tsx": 'export const label = "Download the update and restart bb";\n',
-    "packages/templates/package.json": manifest("@bb/templates"),
-    "packages/templates/src/guide.ts": 'export const tip = "Restart bb when it updates";\n',
+    "plugins/connect/package.json": manifest("bb-plugin-connect"),
+    "plugins/connect/src/guide.ts": 'export const tip = "Restart bb when it updates";\n',
   };
   const negative = 'expect(alert).not.toContain("Restart bb");\n';
   const rule = {
@@ -1166,6 +1229,201 @@ describe("prepare stops where a test could pass without testing anything", () =>
           ],
         }),
       /testKeep "Open bb settings" no longer matches/,
+    );
+  });
+});
+
+describe("agent texts and renamed skills", () => {
+  const root = tree({
+    "plugins/bb-guide/package.json": `${JSON.stringify({ name: "bb-plugin-bb-guide", scripts: { docs: "node x.mjs skills/bb-plugin-authoring/references" } })}\n`,
+    "plugins/bb-guide/skills/bb-cli/SKILL.md": [
+      "---",
+      "name: bb-cli",
+      "description: Inspect bb state with the bb CLI.",
+      "---",
+      "Run `bb thread list` and read `bb.server`; see the bb-plugin-authoring skill.",
+      "",
+      "```bash",
+      "bb status --json",
+      "const x = await bb.cli(args);",
+      "npx --package bb-app bb server install-machine-service",
+      "```",
+      "",
+    ].join("\n"),
+    "plugins/bb-guide/skills/bb-cli/references/commands.md": "bb thread tell <id> answers.\n",
+    "plugins/bb-guide/skills/bb-plugin-authoring/SKILL.md": "name: bb-plugin-authoring\n",
+    "plugins/theme-preview/skills/bb-theme-authoring/SKILL.md": "name: bb-theme-authoring\n",
+    "packages/templates/package.json": manifest("@bb/templates"),
+    "packages/templates/src/templates/bb-guide-threads.md": "Use bb thread spawn for a child.\n",
+    "packages/templates/README.md": "Run bb thread spawn here.\n",
+    "apps/server/package.json": manifest("@bb/server"),
+    "apps/server/src/skills.ts": [
+      'export const sentinel = path.join("bb-cli", "SKILL.md");',
+      'export const names = ["bb-cli"];',
+      'export const reexec = "./bb-cli-reexec.js";',
+      'export const plugin = "bb-global-skills";',
+      'export const seed = "bb-global-skills-v1";',
+      'export const header = "x-bb-cli";',
+      "",
+    ].join("\n"),
+    "turbo.json": [
+      "{",
+      "  // The bb-plugin-authoring skill's API indexes",
+      '  "outputs": ["skills/bb-plugin-authoring/references/*-api-index.md"],',
+      '  "inputs": ["$TURBO_ROOT$/plugins/bb-guide/skills/bb-cli/**", "bb-cli-reexec.js"]',
+      "}",
+      "",
+    ].join("\n"),
+    ".gitignore":
+      "/plugins/bb-guide/skills/bb-plugin-authoring/references/*-api-index.md\n/bb-clipboard/\n",
+    "apps/server/test/skills.test.ts": [
+      'expect(command).toBe("/bb-global-skills:bb-cli");',
+      'expect(names).toEqual(["bb-cli"]);',
+      'expect(reexec).toBe("./bb-cli-reexec.js");',
+      "",
+    ].join("\n"),
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const moving = {
+    ...rules,
+    renames: loaded.renames,
+    renameFiles: loaded.renameFiles,
+    testReplace: [],
+    testKeep: [],
+  };
+  const result = rebrandTree(root, moving, { write: true });
+  const read = (file) => readFileSync(path.join(root, file), "utf8");
+
+  test("skills, their references and guide chapters are renamed; fenced lines only as commands", () => {
+    assert.equal(
+      read("plugins/bb-guide/skills/1ma-cli/SKILL.md"),
+      [
+        "---",
+        "name: 1ma-cli",
+        "description: Inspect 1ma state with the 1ma CLI.",
+        "---",
+        "Run `1ma thread list` and read `bb.server`; see the 1ma-plugin-authoring skill.",
+        "",
+        "```bash",
+        "1ma status --json",
+        "const x = await bb.cli(args);",
+        "npx --package bb-app bb server install-machine-service",
+        "```",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(
+      read("plugins/bb-guide/skills/1ma-cli/references/commands.md"),
+      "1ma thread tell <id> answers.\n",
+    );
+    assert.equal(
+      read("packages/templates/src/templates/bb-guide-threads.md"),
+      "Use 1ma thread spawn for a child.\n",
+    );
+    assert.equal(read("packages/templates/README.md"), "Run bb thread spawn here.\n");
+  });
+
+  test("skill folders move and every whole skill name follows", () => {
+    assert.equal(
+      read("plugins/bb-guide/skills/1ma-plugin-authoring/SKILL.md"),
+      "name: 1ma-plugin-authoring\n",
+    );
+    assert.throws(() => read("plugins/bb-guide/skills/bb-cli/SKILL.md"), /ENOENT/);
+    assert.ok(result.changed.includes("plugins/bb-guide/skills/bb-cli"));
+    assert.ok(result.changed.includes("plugins/bb-guide/skills/1ma-cli"));
+    assert.match(
+      read("plugins/bb-guide/package.json"),
+      /"node x\.mjs skills\/1ma-plugin-authoring\/references"/,
+    );
+    const source = read("apps/server/src/skills.ts");
+    assert.match(source, /path\.join\("1ma-cli", "SKILL\.md"\)/);
+    assert.match(source, /\["1ma-cli"\]/);
+    assert.match(source, /"\.\/bb-cli-reexec\.js"/);
+    assert.match(source, /plugin = "1ma-skills"/);
+    assert.match(source, /"bb-global-skills-v1"/);
+    assert.match(source, /"x-bb-cli"/);
+    const spec = read("apps/server/test/skills.test.ts");
+    assert.match(spec, /toBe\("\/1ma-skills:1ma-cli"\)/);
+    assert.match(spec, /toEqual\(\["1ma-cli"\]\)/);
+    assert.match(spec, /toBe\("\.\/bb-cli-reexec\.js"\)/);
+  });
+
+  test("build files outside the package folders follow the moved folders", () => {
+    assert.equal(
+      read("turbo.json"),
+      [
+        "{",
+        "  // The 1ma-plugin-authoring skill's API indexes",
+        '  "outputs": ["skills/1ma-plugin-authoring/references/*-api-index.md"],',
+        '  "inputs": ["$TURBO_ROOT$/plugins/bb-guide/skills/1ma-cli/**", "bb-cli-reexec.js"]',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(
+      read(".gitignore"),
+      "/plugins/bb-guide/skills/1ma-plugin-authoring/references/*-api-index.md\n/bb-clipboard/\n",
+    );
+    assert.ok(result.changed.includes("turbo.json"));
+  });
+
+  test("a build file that is gone or names no renamed name stops the preparation", () => {
+    const bare = tree({ "apps/app/package.json": manifest("@bb/app"), "turbo.json": "{}\n" });
+    after(() => rmSync(bare, { recursive: true, force: true }));
+    assert.throws(
+      () =>
+        rebrandTree(bare, { ...rules, testReplace: [], testKeep: [], renameFiles: ["turbo.json"] }),
+      /turbo\.json names no renamed name/,
+    );
+    assert.throws(
+      () =>
+        rebrandTree(bare, { ...rules, testReplace: [], testKeep: [], renameFiles: [".gitignore"] }),
+      /a renameFiles entry names a missing file: \.gitignore/,
+    );
+  });
+
+  test("a rename whose folder bb no longer has stops the preparation", () => {
+    const gone = tree({ "apps/app/package.json": manifest("@bb/app") });
+    after(() => rmSync(gone, { recursive: true, force: true }));
+    assert.throws(
+      () => rebrandTree(gone, moving),
+      /a rename names a missing directory: plugins\/bb-guide\/skills\/bb-cli/,
+    );
+  });
+});
+
+describe("a code span that goes on past the end of a markdown line", () => {
+  const root = tree({
+    "plugins/demo/package.json": manifest("bb-plugin-demo"),
+    "plugins/demo/PLUGIN_OVERVIEW.md": [
+      "Run `bb thread",
+      "list --json` when bb restarts.",
+      "Pair it with `await",
+      "bb.sdk.files` in bb plugins.",
+      "",
+      "A stray ` stays text",
+      "",
+      "until bb restarts.",
+      "",
+    ].join("\n"),
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+
+  test("ends at its closing backtick on a later line, and a paragraph ends it", () => {
+    rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+    assert.equal(
+      readFileSync(path.join(root, "plugins/demo/PLUGIN_OVERVIEW.md"), "utf8"),
+      [
+        "Run `1ma thread",
+        "list --json` when 1ma restarts.",
+        "Pair it with `await",
+        "bb.sdk.files` in 1ma plugins.",
+        "",
+        "A stray ` stays text",
+        "",
+        "until 1ma restarts.",
+        "",
+      ].join("\n"),
     );
   });
 });

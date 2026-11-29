@@ -13,19 +13,49 @@
     "packages/connect-db/"
   ],
   "exclude": [
-    "apps/cli/",
     "apps/server/src/assets/",
-    "packages/templates/",
-    "plugins/bb-guide/introduction.ts",
-    "plugins/plugin-api-docs/",
-    "plugins/plugin-api-tester/",
     "plugins/bb-account/",
     "plugins/bb-ai/",
     "plugins/connect/",
     "plugins/connect-next/"
   ],
-  "excludeSegments": ["/skills/"],
-  "$excludeReason": "Phase 3 renames the bb command together with the developer and agent texts that describe it (CLI, the agent introduction of the bb guide plugin, plugin API docs, scaffold templates, skills, machine install scripts); phase 2 replaces the bb cloud plugins (account, AI, connect).",
+  "excludeSegments": [],
+  "$excludeReason": "The machine install scripts stay bb after phase 3: they set up remote machines, which 1ma has none of yet, and their bb shim would contend with a bb on the same machine as it does now (docs/plan/2026-11-29-rebrand-stage-3.md); phase 2 replaces the bb cloud plugins (account, AI, connect).",
+  "markdown": {
+    "names": ["PLUGIN_OVERVIEW.md"],
+    "prefixes": ["packages/templates/src/templates/"],
+    "segments": ["/skills/"],
+    "$reason": "texts agents and the app read as they are: plugin overviews, the bb guide chapters and system messages that packages/templates generates its templates from, and skills with their references"
+  },
+  "packageRunners": ["npx", "bunx", "pnpx", "pnpm dlx", "pnpm exec", "npm exec", "yarn dlx"],
+  "$packageRunnersReason": "a package runner starts the bin of an npm package (npx --package bb-app bb server install-machine-service); that bb is the bin of the bb-app package on npm, which is bb itself, and there is no npm package 1ma",
+  "renameFiles": ["turbo.json", ".gitignore"],
+  "$renameFilesReason": "bb's build files outside the package folders name the skill folders the tree preparation moves (turbo task inputs and outputs, the ignored generated API indexes); their paths follow the move so the build caches and ignores the moved files",
+  "renames": [
+    {
+      "name": "bb-cli",
+      "to": "1ma-cli",
+      "directories": ["plugins/bb-guide/skills/bb-cli"],
+      "reason": "the skill that teaches agents the command, renamed with the command (phase 3); the tree preparation moves its folder so no bb patch carries files bb changes in every release"
+    },
+    {
+      "name": "bb-plugin-authoring",
+      "to": "1ma-plugin-authoring",
+      "directories": ["plugins/bb-guide/skills/bb-plugin-authoring"],
+      "reason": "the plugin authoring skill, named for the product (phase 3)"
+    },
+    {
+      "name": "bb-theme-authoring",
+      "to": "1ma-theme-authoring",
+      "directories": ["plugins/theme-preview/skills/bb-theme-authoring"],
+      "reason": "the theme authoring skill, named for the product (phase 3)"
+    },
+    {
+      "name": "bb-global-skills",
+      "to": "1ma-skills",
+      "reason": "the Claude Code plugin name every injected skill is listed under (bb-global-skills:bb-cli becomes 1ma-skills:1ma-cli); the plan names it 1ma-skills"
+    }
+  ],
   "cloudWords": ["account", "connect", "connect-next", "cloud", "ai"],
   "determiners": [
     "the",
@@ -58,7 +88,6 @@
     "call",
     "execute",
     "invoke",
-    "npx",
     "run",
     "see",
     "through",
@@ -70,6 +99,11 @@
   ],
   "strongCommandLeads": ["command", "usage"],
   "commandMarkers": ["--help", "<command>", "CLI", "command", "commands", "launcher", "subcommand"],
+  "bareCommand": {
+    "before": ["another", "bare", "find", "have", "resolves"],
+    "after": ["call", "entrypoints", "executable"]
+  },
+  "$bareCommandReason": "A bare `bb` code span is the plugin API object in plugin docs and the executable in CLI docs; besides a command marker or on PATH, these words before or after it name the executable, which is renamed with the command",
   "cli": {
     "automation": ["list", "update", "delete", "create", "show", "pause", "resume", "run", "due"],
     "automations": ["list", "update", "delete", "create", "show", "pause", "resume", "run"],
@@ -254,26 +288,6 @@
   },
   "keep": [
     {
-      "text": "A thread id is required: bb provider-retry ",
-      "reason": "CLI usage hint for the bb provider-retry command"
-    },
-    {
-      "text": "bb exited with",
-      "reason": "names the bb CLI process, which keeps its name until phase 3"
-    },
-    {
-      "text": "bb is already on your PATH",
-      "reason": "names the bb command on PATH, which keeps its name until the CLI is renamed (phase 3)"
-    },
-    {
-      "text": "Another bb at ",
-      "reason": "names the bb command on PATH, which keeps its name until the CLI is renamed (phase 3)"
-    },
-    {
-      "text": "to use bb outside",
-      "reason": "names the bb command on PATH, which keeps its name until the CLI is renamed (phase 3)"
-    },
-    {
       "text": "submit a BB plugin to the Community marketplace",
       "reason": "the Community marketplace is bb's community registry, a bb cloud service (phase 2)"
     },
@@ -296,11 +310,6 @@
       "text": "Plugins published to the BB registry and reviewed by the BB team.",
       "to": "Plugins from the bb community registry. 1ma does not review them.",
       "reason": "owner decision 2026-11-16 (rebrand stage 2): the store says plainly that this third-party catalog is not reviewed by 1ma"
-    },
-    {
-      "text": "Written by bb: runs the bb command of the bb installed on this computer.",
-      "to": "Written by 1ma: runs the bb command of the 1ma installed on this computer.",
-      "reason": "CLI launcher marker: 1ma must not take over the bb command of a bb installed on the same computer; the CLI keeps its bb name until phase 3"
     },
     {
       "text": "BB Official",
@@ -329,6 +338,16 @@
     }
   ],
   "product": [
+    {
+      "file": "packages/templates/src/templates/bb-guide-plugins.md",
+      "text": "With --range bb confirms",
+      "reason": "the product confirms the release; the flag before bb makes it read as the value of --range otherwise"
+    },
+    {
+      "file": "packages/templates/src/templates/bb-guide-machines.md",
+      "text": "sending after bb restarts to update",
+      "reason": "the guide quotes the queue status the CLI prints (apps/cli/src/commands/thread/actions.ts), which is renamed with the product; quoted in a code span it reads as code otherwise"
+    },
     {
       "file": "apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx",
       "text": "bb ${…}",
@@ -413,12 +432,6 @@
       "reason": "the mention offsets count the characters of the renamed prompt prefix, which is one character longer"
     },
     {
-      "file": "apps/app/src/views/ToolsView.plugin-detail.test.tsx",
-      "find": "expect(alerts[0]?.textContent).not.toContain(\"Restart bb\");",
-      "replace": "expect(alerts[0]?.textContent).not.toContain(\"Restart 1ma\");",
-      "reason": "the degraded banner must not tell the user to restart the app; in 1ma that text would read Restart 1ma, so the old wording would make the check pass without testing anything"
-    },
-    {
       "file": "apps/server/test/services/plugin-catalog/bb-official-generator.test.ts",
       "find": "expect(entry?.author).toEqual({ name: \"BB\" });",
       "replace": "expect(entry?.author).toEqual({ name: \"1ma\" });",
@@ -431,40 +444,16 @@
       "reason": "the count of notices the app itself queued (· 1 from 1ma); from bb is too short to follow the source"
     },
     {
-      "file": "apps/app/src/lib/queued-message-wait.test.ts",
-      "find": "reason: \"bb restarted\",",
-      "replace": "reason: \"1ma restarted\",",
-      "reason": "the retry reason of a restart resume is the shared constant RESTART_RESUME_RETRY_REASON, renamed with the product; the agent's restart notice (packages/templates, phase 3) still says bb restarted, so the short phrase ties and stays"
-    },
-    {
-      "file": "apps/app/src/lib/queued-message-wait.test.ts",
-      "find": ".toBe(\"Resume after bb restarted\");",
-      "replace": ".toBe(\"Resume after 1ma restarted\");",
-      "reason": "the title of a restart resume is built from the renamed constant"
-    },
-    {
-      "file": "apps/server/test/threads/restart-resume.test.ts",
-      "find": "reason: \"bb restarted\",",
-      "replace": "reason: \"1ma restarted\",",
-      "reason": "the server stores the renamed constant RESTART_RESUME_RETRY_REASON as the retry reason"
-    },
-    {
-      "file": "apps/cli/src/__tests__/command-output/thread-organization.test.ts",
-      "find": "reason: \"bb restarted\",",
-      "replace": "reason: \"1ma restarted\",",
-      "reason": "the CLI reads the restart reason from the renamed constant of @bb/domain"
-    },
-    {
-      "file": "apps/cli/src/__tests__/command-output/thread-organization.test.ts",
-      "find": "toContain(\"Resume after bb restarted\")",
-      "replace": "toContain(\"Resume after 1ma restarted\")",
-      "reason": "the CLI titles a restart resume with the renamed constant"
-    },
-    {
       "file": "apps/server/test/services/plugin-catalog/plugin-catalog-service.test.ts",
       "find": "author: { name: \"BB\", url: null },",
       "replace": "author: { name: \"1ma\", url: null },",
       "reason": "the catalog lists 1ma as the author of the built-in plugins (generate-bb-official-marketplace.ts); a two-letter name does not follow the source automatically"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/guide.test.ts",
+      "find": "expect(output).not.toContain(\"bb thread \");",
+      "replace": "expect(output).not.toContain(\"1ma thread \");",
+      "reason": "bb guide commands prints every command with the renamed CLI name, so the check that the terminal page lists no thread commands would pass without testing anything if it kept the old name"
     }
   ],
   "testKeep": [
