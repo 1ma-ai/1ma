@@ -905,6 +905,54 @@ describe("1ma-sidebar with the bots block", () => {
     }
   });
 
+  it("shows a coworker's running workflow under its thread and opens the agent at work", async () => {
+    server.bb(["plugin", "enable", "workflows"]);
+    const bot = await createBot("Runner", { role: "Orchestrator" });
+    const origin = await startConversation(bot, "[stub:reply ready]", projects.alpha);
+    await waitTurns(origin, 1);
+    await waitStatus(origin, "idle");
+    await rename(origin, "Workflow origin");
+    const runs = async () =>
+      (await server.rpc("workflows", "workflowActiveRuns", { threadId: origin })).runs;
+    await waitFor("the Workflows plugin answers", 60 * SECOND, () =>
+      runs().then(
+        () => true,
+        () => false,
+      ),
+    );
+    const script = [
+      'export const meta = { name: "e2e-review", description: "One agent at work", phases: [{ title: "Look" }] };',
+      'phase("Look");',
+      'return await agent("[stub:until workflow-agent] look around", { label: "Looker" });',
+    ].join("\n");
+    let context;
+    try {
+      await say(origin, stubCall("bb_workflow_run", { script }));
+      let workerId = null;
+      await waitFor("the workflow agent at work", 120 * SECOND, async () => {
+        const calls = (await runs()).flatMap((run) => run.phases.flatMap((phase) => phase.calls));
+        workerId = calls.find((call) => call.status === "running")?.childThreadId ?? null;
+        return workerId !== null;
+      }).catch((error) => {
+        throw new Error(`${error.message}\n${diagnose()}`, { cause: error });
+      });
+      const app = await openApp(browser, "light");
+      context = app.context;
+      const { page, problems } = app;
+      await expandBot(page, "Runner");
+      const run = page.getByRole("button", { name: "e2e-review, 1 running", exact: true });
+      await waitDrawn(page, run, "workflow-run");
+      await run.click();
+      await screenshot(page, "workflow-run-agents");
+      await page.getByRole("button", { name: "Looker", exact: true }).click();
+      await page.waitForURL((url) => url.href.includes(workerId), { timeout: 30 * SECOND });
+      assert.deepEqual(problems, []);
+    } finally {
+      signal("workflow-agent");
+      await context?.close();
+    }
+  });
+
   it("keeps a fork with its bot, previews its instructions and returns it to the project on No bot", async () => {
     const bot = await createBot("Editor", {
       role: "Copy editor",

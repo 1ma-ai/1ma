@@ -8,6 +8,7 @@
 - **+** on a coworker opens the regular new thread composer for that coworker; **+** in the header creates a coworker or a section.
 - Sections group coworkers under a header that folds. Drag a coworker to reorder it or move it to another section, and drag a section header to reorder sections. Rename or remove a section from its **…** menu; removing it moves its coworkers out of sections.
 - A coworker's threads appear only under the coworker. A hidden coworker's threads stay in their projects.
+- A workflow running in a thread shows as a row right under it, with how many agents are at work. Click it to list the agents and open one. Runs that ended are not shown; stop a run inside its thread. Needs bb's Workflows plugin.
 
 ## How it works
 
