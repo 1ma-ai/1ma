@@ -1,5 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
+import { avatarDataUrl, legacyOf } from "./avatar.js";
+import { appearanceSchema, type Look } from "./contract.js";
 import { acceptDelivery, routeLetter } from "./letters.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS, broughtBack } from "./store.js";
 
@@ -567,5 +569,49 @@ describe("what a write tells", () => {
     ).toThrow("undone");
     t.store.reopen(["thr_2"]);
     expect(t.told.slice(1)).toEqual([[`conversations:${bot.id}`, "thread:thr_2"]]);
+  });
+});
+
+describe("a coworker's look", () => {
+  const look: Look = { shape: "hexagon", expression: "proud", color: "#3b93f0", motion: "lively" };
+  const column = ({ db }: Opened, botId: string): unknown =>
+    JSON.parse(
+      (db.prepare("SELECT appearance FROM bots WHERE id = ?").get(botId) as { appearance: string })
+        .appearance,
+    );
+
+  it("is kept whole, with the nearest old appearance for versions released before looks", () => {
+    const t = open();
+    const bot = t.store.create({ name: "Designer", look });
+    expect(t.store.get(bot.id)).toMatchObject({ look, appearance: legacyOf(look) });
+    expect(appearanceSchema.parse(column(t, bot.id))).toEqual(legacyOf(look));
+    expect(t.store.released()[0]!.avatar).toBe(avatarDataUrl(look));
+  });
+
+  it("of a coworker saved before looks is the nearest new one", () => {
+    const t = open();
+    const bot = t.store.create({ name: "Old" });
+    t.db
+      .prepare("UPDATE bots SET appearance = ? WHERE id = ?")
+      .run(JSON.stringify({ shape: "blob", face: "focused", color: "#e07a2c" }), bot.id);
+    expect(t.store.get(bot.id).look).toEqual({
+      shape: "pebble",
+      expression: "attentive",
+      color: "#e07a2c",
+      motion: "calm",
+    });
+  });
+
+  it("stays through an edit that leaves it out", () => {
+    const t = open();
+    const bot = t.store.create({ name: "Designer", look });
+    const renamed = t.store.update({ botId: bot.id, expectedRevision: bot.revision, name: "Art" });
+    expect(renamed.look).toEqual(look);
+    const restyled = t.store.update({
+      botId: bot.id,
+      expectedRevision: renamed.revision,
+      look: { ...look, motion: "still", color: "#123abc" },
+    });
+    expect(restyled.look).toEqual({ ...look, motion: "still", color: "#123abc" });
   });
 });

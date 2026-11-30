@@ -16,3 +16,7 @@ Choose **1ma Sidebar** as the thread list under Settings → Appearance. The fir
 ## Settings
 
 - **Show coworkers**: on by default.
+
+## Credits
+
+Coworker shapes, eyes and expressions are adapted from [bloub](https://github.com/jeremy-prt/bloub) by Jérémy Perret (MIT); see `THIRD_PARTY_NOTICES.md`.

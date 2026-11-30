@@ -140,13 +140,15 @@ describe("1000 bots and 50 000 conversations", () => {
 
   // Characters of the answer, SQL statements, calls to bb.
   it.each<[string, unknown, number, number, number]>([
-    // What the panel released before bots.v2 reads: every bot with all of its conversations.
-    ["bots.v1.list", {}, 9_000_000, 3, 0],
+    // What the panel released before bots.v2 reads: every bot with all of its conversations
+    // and its drawing.
+    ["bots.v1.list", {}, 11_000_000, 3, 0],
     ["bots.v1.forThread", { threadId: thread }, 100, 3, 0],
     ["bots.v1.get", { botId: bot }, 30_000, 3, 0],
     ["bots.v1.events", { botId: bot }, 100, 3, 0],
-    // The bots and their sections, one statement each.
-    ["bots.v2.list", {}, 650_000, 2, 0],
+    // The bots and their sections, one statement each; a bot's look rides beside the
+    // appearance a sidebar released before looks reads.
+    ["bots.v2.list", {}, 750_000, 2, 0],
     [
       "bots.v2.forThreads",
       { keys: Array.from({ length: 200 }, (_, i) => threadId(i, 3)) },

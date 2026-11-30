@@ -823,6 +823,29 @@ describe("1ma-sidebar with the bots block", () => {
     }
   });
 
+  it("draws a coworker's face that moves by the plugin's own styles", async () => {
+    const { context, page, problems } = await openApp(browser, "light");
+    try {
+      const face = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-coworker-face]`);
+      await face.waitFor({ timeout: 30 * SECOND });
+      const motion = await face.getAttribute("data-1ma-coworker-motion");
+      const animation = await face
+        .locator(".ma-coworker-body")
+        .evaluate((element) => getComputedStyle(element).animationName);
+      const expected = {
+        working: "ma-coworker-bob",
+        calm: "ma-coworker-look",
+        lively: "ma-coworker-hop",
+        still: "none",
+      }[motion];
+      assert.equal(animation, expected, `motion ${motion}`);
+      await screenshot(page, "coworker-face");
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("moves a conversation dragged from a project onto a bot's face to the top of that bot", async () => {
     const { context, page, problems } = await openApp(browser, "light");
     try {

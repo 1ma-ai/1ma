@@ -4,9 +4,9 @@ import type Database from "better-sqlite3";
 import {
   appearanceSchema,
   chatDefaultsSchema,
+  lookSchema,
   newChatSchema,
   tags,
-  type Appearance,
   type Arrangement,
   type BotSection,
   type Assignment,
@@ -19,13 +19,14 @@ import {
   type ChatDefaults,
   type CreateBotInput,
   type Cursor,
+  type Look,
   type NewChat,
   type ReleasedBot,
   type ReleasedDetail,
   type UpdateBotInput,
 } from "./contract.js";
-import { randomAppearance } from "./appearance.js";
-import { avatarDataUrl } from "./avatar.js";
+import { randomLook } from "./appearance.js";
+import { avatarDataUrl, legacyOf, lookOf, lookOfBot } from "./avatar.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
 import { chatStart } from "./new-chat.js";
@@ -280,17 +281,35 @@ function toReleasedThread(row: ThreadRow): ReleasedBot["threads"][number] {
   };
 }
 
+// The column keeps the old appearance beside the look, so a 1ma-bots
+// released before looks, put back, still reads it.
+function storedLook(look: Look): string {
+  return JSON.stringify({ ...legacyOf(look), look });
+}
+
+function lookIn(raw: string): Look {
+  const stored = JSON.parse(raw) as { look?: unknown };
+  const look = lookSchema.safeParse(stored.look);
+  return look.success ? look.data : lookOf(appearanceSchema.parse(stored));
+}
+
 function toSummary(row: SummaryRow): BotSummary {
+  const look = lookIn(row.appearance);
   return {
     id: row.id,
     name: row.name,
     role: row.role,
-    appearance: appearanceSchema.parse(JSON.parse(row.appearance)),
+    appearance: legacyOf(look),
+    look,
     capabilities: JSON.parse(row.capabilities) as string[],
     hidden: row.hidden === 1,
     sectionId: row.section_id,
   };
 }
+
+// A client released before looks sends the old appearance.
+const lookFrom = (input: CreateBotInput | UpdateBotInput): Look | undefined =>
+  input.look ?? (input.appearance === undefined ? undefined : lookOf(input.appearance));
 
 const parseReach = (raw: string | null) => (raw === null ? null : (JSON.parse(raw) as string[]));
 
@@ -411,7 +430,7 @@ export class BotStore {
         const bot = toSummary(row);
         return {
           ...bot,
-          avatar: avatarDataUrl(bot.appearance),
+          avatar: avatarDataUrl(lookOfBot(bot)),
           reach: parseReach(row.reach),
           threads: threads.get(row.id) ?? [],
         };
@@ -422,7 +441,7 @@ export class BotStore {
     const { conversations: _, ...bot } = this.get(botId);
     return {
       ...bot,
-      avatar: avatarDataUrl(bot.appearance),
+      avatar: avatarDataUrl(lookOfBot(bot)),
       threads: this.db
         .prepare<[string, string], ThreadRow>(
           "SELECT * FROM bot_threads WHERE owner_id = ? AND bot_id = ? ORDER BY position",
@@ -490,7 +509,7 @@ export class BotStore {
     return new Map(rows.map((row) => [row.bot_id, row.n]));
   }
 
-  create(input: CreateBotInput, appearance: Appearance = randomAppearance()): BotDetail {
+  create(input: CreateBotInput, look: Look = randomLook()): BotDetail {
     const id = `bot_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
     const now = this.now();
     const last = this.db
@@ -508,7 +527,7 @@ export class BotStore {
         id,
         input.name,
         input.role ?? "",
-        JSON.stringify(input.appearance ?? appearance),
+        storedLook(lookFrom(input) ?? look),
         input.instructions ?? "",
         JSON.stringify(input.capabilities ?? []),
         JSON.stringify(input.newChat ?? {}),
@@ -529,11 +548,12 @@ export class BotStore {
           `The coworker changed since revision ${input.expectedRevision}; read it again`,
         );
       }
+      const look = lookFrom(input);
       const next: BotRow = {
         ...row,
         name: input.name ?? row.name,
         role: input.role ?? row.role,
-        appearance: input.appearance ? JSON.stringify(input.appearance) : row.appearance,
+        appearance: look === undefined ? row.appearance : storedLook(look),
         capabilities: input.capabilities
           ? JSON.stringify([...new Set(input.capabilities)])
           : row.capabilities,

@@ -67,7 +67,7 @@ export function ThreadBotRow({ threadId }: ExperimentalThreadInfoProps) {
             <Button variant="ghost" size="sm" className="h-auto px-1 py-0.5">
               {current ? (
                 <span className="flex items-center gap-1.5">
-                  <BotAvatar appearance={current.appearance} size={16} />
+                  <BotAvatar bot={current} size={16} />
                   {current.name}
                 </span>
               ) : (
@@ -82,7 +82,7 @@ export function ThreadBotRow({ threadId }: ExperimentalThreadInfoProps) {
                 disabled={bot.id === current?.id}
                 onSelect={() => void assign.mutate({ threadId, botId: bot.id, seen })}
               >
-                <BotAvatar appearance={bot.appearance} size={16} />
+                <BotAvatar bot={bot} size={16} />
                 {bot.name}
               </DropdownMenuItem>
             ))}

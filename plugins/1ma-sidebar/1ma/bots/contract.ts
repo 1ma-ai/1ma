@@ -15,23 +15,73 @@ import {
   THREAD_IDS_MAX,
 } from "./limits.js";
 
-export const SHAPES = ["circle", "squircle", "blob", "pill"] as const;
-export const FACES = ["calm", "happy", "focused", "curious"] as const;
+// The look of a coworker, after bloub (MIT, see THIRD_PARTY_NOTICES.md): a
+// body shape, the eyes' expression, a colour and how much it moves at rest.
+export const SHAPES = [
+  "circle",
+  "pebble",
+  "squircle",
+  "capsule",
+  "triangle",
+  "hexagon",
+  "cloud",
+  "droplet",
+] as const;
+export const EXPRESSIONS = [
+  "neutral",
+  "attentive",
+  "happy",
+  "curious",
+  "surprised",
+  "excited",
+  "laughing",
+  "proud",
+  "shy",
+  "confused",
+  "suspicious",
+  "unimpressed",
+  "sleepy",
+  "sad",
+  "scared",
+  "angry",
+] as const;
+export const MOTIONS = ["calm", "lively", "still"] as const;
 export const COLORS = [
   "#7c6cf0",
-  "#1f9e7a",
-  "#e07a2c",
+  "#8b5cf6",
+  "#e152b0",
   "#d6457a",
+  "#e8483f",
+  "#f08a24",
+  "#f0b429",
+  "#8b5e3c",
+  "#3ecf8e",
+  "#1f9e7a",
+  "#2fbfa0",
+  "#3b93f0",
   "#2f8fd8",
   "#c49a1a",
-  "#8a5cd0",
-  "#3aa35b",
 ] as const;
+const colorSchema = z.string().regex(/^#[0-9a-f]{6}$/);
 
-export const appearanceSchema = z.object({
+export const lookSchema = z.object({
   shape: z.enum(SHAPES),
-  face: z.enum(FACES),
-  color: z.string().regex(/^#[0-9a-f]{6}$/),
+  expression: z.enum(EXPRESSIONS),
+  color: colorSchema,
+  motion: z.enum(MOTIONS),
+});
+export type Look = z.infer<typeof lookSchema>;
+export type Shape = Look["shape"];
+export type Expression = Look["expression"];
+
+// The look as a 1ma-sidebar released before looks draws it: four shapes and
+// four faces. 1ma-bots sends the nearest of them beside the look.
+export const LEGACY_SHAPES = ["circle", "squircle", "blob", "pill"] as const;
+export const LEGACY_FACES = ["calm", "happy", "focused", "curious"] as const;
+export const appearanceSchema = z.object({
+  shape: z.enum(LEGACY_SHAPES),
+  face: z.enum(LEGACY_FACES),
+  color: colorSchema,
 });
 export type Appearance = z.infer<typeof appearanceSchema>;
 
@@ -122,6 +172,8 @@ export const botSummarySchema = z.object({
   name: z.string(),
   role: z.string(),
   appearance: appearanceSchema,
+  // A 1ma-bots released before looks leaves it out.
+  look: lookSchema.optional(),
   capabilities: z.array(z.string()),
   hidden: z.boolean(),
   // The owner's section; null is the main one, drawn without a header. A
@@ -211,6 +263,7 @@ export const createBotInput = z.object({
   name,
   role: role.optional(),
   appearance: appearanceSchema.optional(),
+  look: lookSchema.optional(),
   capabilities: capabilities.optional(),
   instructions: instructions.optional(),
   newChat: newChatSchema.optional(),
@@ -223,6 +276,7 @@ export const updateBotInput = z.object({
   name: name.optional(),
   role: role.optional(),
   appearance: appearanceSchema.optional(),
+  look: lookSchema.optional(),
   capabilities: capabilities.optional(),
   instructions: instructions.optional(),
   memory: z.string().max(MEMORY_MAX).optional(),

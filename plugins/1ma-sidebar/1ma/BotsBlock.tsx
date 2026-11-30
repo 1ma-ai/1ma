@@ -55,7 +55,7 @@ import { createSyncedPreferenceAtom } from "../app/preferences/synced-preference
 import { SidebarChildToggleChevron } from "../app/rows/SidebarChildToggleChevron.js";
 import { SidebarControlButton, SidebarRowControls } from "../app/rows/SidebarRowControls.js";
 import { useBotDrop, useBotDropCount, useBotDropPlace, useBotDropTarget } from "./BotDrops.js";
-import { avatarDataUrl } from "./bots/avatar.js";
+import { lookOfBot } from "./bots/avatar.js";
 import { keepsOpen } from "./bots/branch.js";
 import { botsRpc, type BotSummary, type ChatStart, type SeenRow } from "./bots/contract.js";
 import { botBranches, type Members } from "./bot-threads.js";
@@ -63,6 +63,8 @@ import { strings } from "./strings.js";
 import type { BotDropHandler } from "./thread-drop.js";
 import { BOTS_PLUGIN_ID, useSidebarBots } from "./use-bots.js";
 import { CoworkerList, CoworkersAddMenu, type CoworkerSortable } from "./CoworkerSections.js";
+import { CoworkerFace } from "./CoworkerFace.js";
+import { activeAt, useCoworkerExpression } from "./coworker-mood.js";
 import { toast } from "sonner";
 import { getMutationErrorMessage } from "../app/ui/mutation-errors.js";
 
@@ -480,7 +482,7 @@ export function useMainThread(
 // other conversation that is working (two and a plus past three, the count in
 // the tooltip), and a red mark for an unread error elsewhere.
 function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: BotConversations }) {
-  const { open } = conversations;
+  const { open, done } = conversations;
   const face = useBotDropPlace(bot, "first");
   const main = useMainThread(bot, conversations);
   const mainThreads = useMemo(() => (main === null ? NO_THREADS : [main]), [main]);
@@ -517,6 +519,18 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
     .filter((part) => part !== null)
     .join("; ");
   const dots = others > 3 ? 2 : others;
+  const states = open.map(own);
+  const working = status.isWorking || states.some((state) => state.isWorking);
+  const look = lookOfBot(bot);
+  const expression = useCoworkerExpression({
+    look,
+    awake:
+      working ||
+      [status, ...states].some(
+        (state) => state.indicator === "waiting-for-input" || state.indicator === "unread-error",
+      ),
+    lastActive: activeAt([...open, ...done]),
+  });
   const showMain = !quiet && (status.indicator !== "none" || status.rowStatus !== null);
   return (
     <span
@@ -527,7 +541,7 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
       aria-label={label === "" ? bot.name : `${bot.name}: ${label}`}
       title={label === "" ? undefined : label}
     >
-      <img src={avatarDataUrl(bot.appearance)} alt="" className="size-8 rounded-full" />
+      <CoworkerFace look={look} expression={expression} working={working} className="size-8" />
       {unreadError ? (
         <span
           data-1ma-bot-unread-error=""
