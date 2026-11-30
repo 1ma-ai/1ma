@@ -22,6 +22,7 @@ import {
   WORKFLOWS_PLUGIN_ID,
   liveRuns,
   runningAgents,
+  sidebarRpc,
   workflowsRpc,
   type WorkflowRun,
 } from "./workflow-runs.js";
@@ -36,9 +37,14 @@ const ROW_CLASS = cn(
 
 // The workflow runs going on in a thread, as rows right under it, like Bots
 // Sidebar draws them. bb itself shows them only inside the thread. Without
-// the Workflows plugin the read fails and nothing is drawn.
+// the Workflows plugin no thread has a run and nothing is drawn.
 export function WorkflowRuns({ thread, depth }: { thread: SidebarThread; depth: number }) {
-  const working = thread.activity.workflows > 0;
+  const origins = useRpcQuery({
+    contract: sidebarRpc,
+    method: "1ma.workflowOrigins",
+    input: {},
+  });
+  const working = origins.data?.threadIds.includes(thread.id) ?? false;
   const runs = useRpcQuery({
     contract: workflowsRpc,
     pluginId: WORKFLOWS_PLUGIN_ID,
