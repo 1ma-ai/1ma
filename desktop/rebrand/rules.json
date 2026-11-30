@@ -53,6 +53,8 @@
     {
       "name": "bb-global-skills",
       "to": "1ma-skills",
+      "suffix": "-(?:[0-9a-f]{8}|\\[0-9a-f\\]\\{8\\})",
+      "suffixReason": "a second skill plugin is named with the first eight hex digits of its folder hash (skill-plugins.ts: `${CLAUDE_SKILL_PLUGIN_NAME}-${…}`, matched by -[0-9a-f]{8}); the name in it follows the rename",
       "reason": "the Claude Code plugin name every injected skill is listed under (bb-global-skills:bb-cli becomes 1ma-skills:1ma-cli); the plan names it 1ma-skills"
     }
   ],
@@ -298,6 +300,10 @@
     {
       "text": "A star on GitHub helps bb grow.",
       "reason": "bb's GitHub star prompt links to github.com/get-bb/bb; it is off by default in 1ma (the star prompt patch) and, when turned on, must name the product whose repository it asks to star"
+    },
+    {
+      "text": "No installed bb machine CLI is available.",
+      "reason": "the server recognizes the machine CLI shim by this exact line, which the install script prints (apps/server/src/assets/install-machine.sh, which stays bb); renamed in the server alone, the shim is no longer detected"
     }
   ],
   "replace": [
@@ -335,6 +341,12 @@
       "text": "bb-managed workspace",
       "to": "1ma-managed workspace",
       "reason": "a workspace the app manages; bb joined to a word by a hyphen is never matched as the product, and the same messages go on with When 1ma removes that workspace"
+    },
+    {
+      "file": "plugins/plugin-api-docs/src/surfaces.ts",
+      "text": "restore, archive, and split threads",
+      "to": "restore, archive and split threads",
+      "reason": "the end of a bullet of the thread-list card in the plugin API docs (Use optimistic SDK writes and 1ma's actions to move, pin, …); bb holds a card bullet to 100 characters (plugins/plugin-api-docs/test/surfaces.test.ts), the longer name makes it 101, so the last serial comma goes"
     }
   ],
   "product": [
@@ -392,6 +404,11 @@
       "text": "BB",
       "exact": true,
       "reason": "the sender shown on a message the app itself added to a thread"
+    },
+    {
+      "file": "packages/templates/src/plugin-scaffold.ts",
+      "text": "Run \"bb ${…} list\" to see ids.",
+      "reason": "the error a scaffolded plugin prints for an unknown todo names the plugin's own list command, as its usage lines above do; the escaped backticks of the generated code around it read as a code span otherwise"
     }
   ],
   "testReplace": [
@@ -450,13 +467,35 @@
       "reason": "the catalog lists 1ma as the author of the built-in plugins (generate-bb-official-marketplace.ts); a two-letter name does not follow the source automatically"
     },
     {
-      "file": "apps/cli/src/__tests__/command-output/guide.test.ts",
-      "find": "expect(output).not.toContain(\"bb thread \");",
-      "replace": "expect(output).not.toContain(\"1ma thread \");",
-      "reason": "bb guide commands prints every command with the renamed CLI name, so the check that the terminal page lists no thread commands would pass without testing anything if it kept the old name"
+      "file": "plugins/connect/src/connect.test.ts",
+      "find": "expect(result.stdout).toContain(\"bb connect status\");",
+      "replace": "expect(result.stdout).toContain(\"1ma connect status\");",
+      "reason": "the connect plugin is a bb cloud service and stays bb (phase 2), but the command list of its help comes from the SDK's defineCli, which prints the command as 1ma (1ma connect status); the plugin's own how-to above it keeps bb, so no source ties the test to the list"
+    },
+    {
+      "file": "plugins/connect/src/connect.test.ts",
+      "find": "expect(result.stdout).toContain(\"bb connect expose\");",
+      "replace": "expect(result.stdout).toContain(\"1ma connect expose\");",
+      "reason": "the same command list (1ma connect expose)"
+    },
+    {
+      "file": "apps/cli/src/__tests__/cli-entry-errors.e2e.test.ts",
+      "find": "expect(legacy.stdout).toBe(\"bb legacy add --name NAME\\n\");",
+      "replace": "expect(legacy.stdout).toBe(\"1ma legacy add --name NAME\\n\");",
+      "reason": "the fixture plugin declares its usage as `bb ${name} add --name NAME`, a command line that becomes 1ma as the CLI prints it, and the CLI echoes that usage for the legacy plugin verbatim; legacy is the fixture's own command name, which no source knows, so no rule ties the expectation to the fixture"
     }
   ],
   "testKeep": [
+    {
+      "file": "packages/thread-view/test/tool-call-parsing.test.ts",
+      "text": "bb thread",
+      "reason": "the parser reads both command names (patch 0021); patch 0021 adds the 1ma cases next to these, which test bb, the second name"
+    },
+    {
+      "file": "apps/server/test/services/plugins/heroes.test.ts",
+      "text": "bb plugin config slack-bot",
+      "reason": "the hero plugin is bb's example examples/plugins/slack-bot, outside the renamed tree, and its setup hint keeps bb; the test loads it by path, so no package link ties the test to it"
+    },
     {
       "file": "apps/app/src/components/settings/ProjectsSettingsSection.test.tsx",
       "text": "Open bb settings",

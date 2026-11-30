@@ -149,13 +149,14 @@ export function decideOccurrence(text, index, rules) {
   if (next === "/") return "identifier";
   if (next === ":" && text[end + 1] !== undefined && !/\s/.test(text[end + 1])) return "identifier";
   if (next === "." && /\p{L}/u.test(text[end + 1] ?? "")) return "identifier";
-  const after = /^\s+([^\s]+)(?:\s+([^\s]+))?/.exec(rest);
+  const after = /^\s+([^\s]+)(?:\s+([^\s]+))?(?:\s+([^\s]+))?/.exec(rest);
   const first = after ? bareWord(after[1]) : "";
   const second = after && after[2] ? after[2] : "";
+  const third = after && after[3] ? after[3] : "";
   const before = head.replace(/["'`(]+$/, "");
   const leading = /(?:^|\s)([^\s]+)\s+$/.exec(before);
   const lead = leading ? bareWord(leading[1]).toLowerCase() : "";
-  const lineStart = /(?:^|\n)[ \t]*["'`]?[ \t]*$/.test(head);
+  const lineStart = /(?:^|\n|\\n)[ \t]*["'`]?[ \t]*$/.test(head);
   if (rules.cloudWords.includes(first.toLowerCase())) return "cloud";
   if (rules.strongCommandLeads.includes(lead)) return "command";
   if (rules.commandMarkers.includes(first)) return "command";
@@ -168,10 +169,12 @@ export function decideOccurrence(text, index, rules) {
     if (
       /^(?:-|<|\[|…|\.\.\.)/.test(second) ||
       /^[a-z-]+\|/.test(second) ||
+      /^\((?:\?:)?[^)]*\|/.test(second) ||
       rules.commandMarkers.includes(sub)
     )
       return "command";
     if (rules.determiners.includes(lead)) return "product";
+    if (/^[—–]$/.test(second) || /^(?:-|<|\[)/.test(third)) return "command";
     if (
       (Object.hasOwn(rules.cli, first) && rules.cli[first].includes(sub)) ||
       vocabulary.get(first)?.has(sub)
@@ -246,6 +249,8 @@ export function rebrandProse(text, rules) {
 
 // Renamed names (skills, the Claude skill plugin) change wherever one stands
 // whole: a string equal to it, a path segment, plugin:skill, a mention in a text.
+// A rename's suffix is a pattern for what the code appends to the name to derive
+// another one (a hash); the name changes there too and the suffix stays.
 const renamePatterns = new WeakMap();
 export function renameDecisions(text, rules) {
   const renames = rules.renames ?? [];
@@ -254,18 +259,21 @@ export function renameDecisions(text, rules) {
     renamePatterns.set(
       renames,
       new RegExp(
-        `(?<![\\p{L}\\p{N}_.@-])(?:${renames.map(({ name }) => name).join("|")})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`,
+        `(?<![\\p{L}\\p{N}_.@-])(?:${renames.map(({ name, suffix }) => `(${name})${suffix ? `(?:${suffix})?` : ""}`).join("|")})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`,
         "gu",
       ),
     );
   const pattern = renamePatterns.get(renames);
   pattern.lastIndex = 0;
-  return [...text.matchAll(pattern)].map((match) => ({
-    index: match.index,
-    length: match[0].length,
-    kind: "name",
-    to: renames.find(({ name }) => name === match[0]).to,
-  }));
+  return [...text.matchAll(pattern)].map((match) => {
+    const which = match.slice(1).findIndex((group) => group !== undefined);
+    return {
+      index: match.index,
+      length: match[which + 1].length,
+      kind: "name",
+      to: renames[which].to,
+    };
+  });
 }
 
 export function withRenames(text, outcome, rules) {
@@ -580,7 +588,15 @@ function literalEdits(file, text, options) {
     if (segment) {
       if (!segment.escapes && segment.raw !== segment.cooked)
         throw new Error(`${file}: literal text differs from its source at ${segment.rawStart}`);
-      handle([segment], { ...contextOf(node), negative: negativeAssertion(node) }, false);
+      handle(
+        [segment],
+        {
+          ...contextOf(node),
+          negative: negativeAssertion(node),
+          continued: ts.isTemplateHead(node) || ts.isTemplateMiddle(node),
+        },
+        false,
+      );
     }
     ts.forEachChild(node, visit);
   };
@@ -719,6 +735,7 @@ export function createIndex(rules) {
       entry.product.join(","),
       entry.kept.join(","),
       entry.rebranded ? "r" : "",
+      entry.docs ? "d" : "",
     ].join("\u0001");
     if (seen.has(id)) return;
     seen.add(id);
@@ -728,7 +745,7 @@ export function createIndex(rules) {
       byKey.set(key, list);
     }
   };
-  const variants = (text, product, kept, scope, explicit, rebranded, rule = null) => {
+  const variants = (text, product, kept, scope, explicit, rebranded, rule = null, docs = false) => {
     const base = { text, map: Array.from({ length: text.length }, (_, i) => i) };
     const squashed = collapsed(text);
     const cut = trimmed(squashed.text);
@@ -743,6 +760,7 @@ export function createIndex(rules) {
         explicit,
         rebranded,
         rule,
+        docs,
         match: lowered(form.text),
         product: move(product),
         kept: move(kept),
@@ -819,8 +837,8 @@ export function createIndex(rules) {
         if (followable(from)) replaceEntry(from, decision.to, scope);
       }
     },
-    keep(text, scope = null, explicit = false, rule = null) {
-      variants(text, [], occurrences(text), scope, explicit, false, rule);
+    keep(text, scope = null, explicit = false, rule = null, docs = false) {
+      variants(text, [], occurrences(text), scope, explicit, false, rule, docs);
     },
     used: rules.used,
   };
@@ -842,9 +860,12 @@ export function createIndex(rules) {
 // one that merely contains the same characters (a label "bb update" beside a
 // command line "bb updates app …"); a remaining tie keeps bb. A keep rule
 // counts as used when the result without it would differ. A bb the rules
-// would keep in the test itself (a command, code, an identifier, a bb cloud
-// service) is never changed (veto). The relaxed mode, used only to flag
-// suspicious negative assertions, accepts two-word partial overlaps, puts a
+// would keep in the test itself (code, an npm package bin, an identifier, a bb
+// cloud service) is never changed (veto). A bb no source speaks for, or only a
+// doc the rebrand leaves alone (a README describes a command, it does not print
+// it), becomes 1ma where the rules read a command in the test itself, as they
+// do in the CLI that prints it (command). The relaxed mode, used only to flag suspicious
+// negative assertions, accepts two-word partial overlaps, puts a
 // renamed source the test repeats in full before the test's own kind, and lets
 // a renamed source win a tie.
 export function propagate(text, index, options = {}) {
@@ -852,6 +873,8 @@ export function propagate(text, index, options = {}) {
     regex = false,
     scope = null,
     veto = null,
+    command = null,
+    home = null,
     keep = [],
     rebranded = true,
     relaxed = false,
@@ -936,6 +959,7 @@ export function propagate(text, index, options = {}) {
             explicit: entry.explicit,
             rebranded: entry.rebranded,
             rule: entry.rule,
+            docs: entry.docs,
           });
         }
       }
@@ -947,7 +971,14 @@ export function propagate(text, index, options = {}) {
   for (const entry of templates)
     for (const parts of regex ? [entry.parts, entry.escaped] : [entry.parts])
       parts.forEach((part, at) => {
-        for (const found of templateEvidence(haystack, marks, parts, at, partialWords))
+        for (const found of templateEvidence(
+          haystack,
+          marks,
+          parts,
+          at,
+          partialWords,
+          home !== null && entry.scope === home,
+        ))
           consider(found.offset, { ...found, explicit: false, rebranded: entry.rebranded });
       });
   const chosen = [];
@@ -973,6 +1004,16 @@ export function propagate(text, index, options = {}) {
     if (veto?.(text, offset)) continue;
     decisions.push({ index: offset, kind: "product" });
   }
+  if (command)
+    for (const offset of occurrences(text))
+      if (
+        (!evidence.has(offset) || evidence.get(offset).docs) &&
+        !chosen.some(
+          (replace) => replace.index <= offset && offset < replace.index + replace.length,
+        ) &&
+        command(text, offset)
+      )
+        decisions.push({ index: offset, kind: "command" });
   const result = compose(text, decisions, index.replacement);
   if (without === null)
     for (const rule of new Set([...evidence.values()].map((found) => found.rule)))
@@ -984,7 +1025,7 @@ export function propagate(text, index, options = {}) {
 // A template part aligned on a bb of the test string, with the template parts
 // around it found in order on either side: a placeholder may stand for any text,
 // and the test string may start or end inside a part.
-function templateEvidence(haystack, marks, parts, at, minWords) {
+function templateEvidence(haystack, marks, parts, at, minWords, fill) {
   const part = parts[at];
   const own = [
     ...part.product.map((offset) => [offset, "product"]),
@@ -1000,19 +1041,29 @@ function templateEvidence(haystack, marks, parts, at, minWords) {
     if (start >= end) continue;
     if (haystack.slice(start, end) !== part.match.slice(start - shift, end - shift)) continue;
     const pieces = [core(haystack, start, end)];
+    const covered = [[start, end]];
+    let ends = 0;
     let left = shift;
     for (let index = at - 1; index >= 0 && left > 0; index -= 1) {
       const before = parts[index].match;
-      if (before.length === 0) continue;
+      if (before.length === 0) {
+        if (fill && index === 0 && /^\S+$/u.test(haystack.slice(0, left).trim())) {
+          covered.push([0, 0]);
+          ends += 1;
+        }
+        continue;
+      }
       const position = haystack.lastIndexOf(before, left - before.length);
       if (position !== -1 && position + before.length <= left) {
         pieces.push(core(before, 0, before.length));
+        covered.push([position, position + before.length]);
         left = position;
         continue;
       }
       for (let size = Math.min(left, before.length - 1); size > 0; size -= 1)
         if (before.endsWith(haystack.slice(0, size))) {
           pieces.push(core(haystack, 0, size));
+          covered.push([0, size]);
           break;
         }
       break;
@@ -1020,25 +1071,40 @@ function templateEvidence(haystack, marks, parts, at, minWords) {
     let right = shift + part.match.length;
     for (let index = at + 1; index < parts.length && right < haystack.length; index += 1) {
       const after = parts[index].match;
-      if (after.length === 0) continue;
+      if (after.length === 0) {
+        if (fill && index === parts.length - 1 && /^\S+$/u.test(haystack.slice(right).trim())) {
+          covered.push([haystack.length, haystack.length]);
+          ends += 1;
+        }
+        continue;
+      }
       const position = haystack.indexOf(after, right);
       if (position !== -1) {
         pieces.push(core(after, 0, after.length));
+        covered.push([position, position + after.length]);
         right = position + after.length;
         continue;
       }
       for (let size = Math.min(haystack.length - right, after.length - 1); size > 0; size -= 1)
         if (after.startsWith(haystack.slice(haystack.length - size))) {
           pieces.push(core(haystack, haystack.length - size, haystack.length));
+          covered.push([haystack.length - size, haystack.length]);
           break;
         }
       break;
     }
     const context = pieces.filter((piece) => piece.length > 0);
-    if (context.length < 2) continue;
-    const length = context.reduce((sum, piece) => sum + piece.length, 0);
-    const words = context.reduce((sum, piece) => sum + wordCount(piece), 0);
-    if (length < 8 || words < minWords) continue;
+    if (context.length + ends < 2) continue;
+    const fixed = context.reduce((sum, piece) => sum + wordCount(piece), 0);
+    if (ends > 0 && fixed < 2) continue;
+    const span = fill ? (filledSpan(haystack, covered) ?? "") : "";
+    const length = Math.max(
+      span.length,
+      context.reduce((sum, piece) => sum + piece.length, 0),
+    );
+    const words = Math.max(wordCount(span), fixed);
+    if (length < 8) continue;
+    if (words < minWords) continue;
     for (const [offset, kind] of own) {
       const position = offset + shift;
       if (position >= start && position + 2 <= end)
@@ -1046,6 +1112,19 @@ function templateEvidence(haystack, marks, parts, at, minWords) {
     }
   }
   return found;
+}
+
+// The test text from the first matched template part to the last, when every
+// value between them is one word: "bb scoped list" fills `bb ${…} list`, and a
+// value at either end of the template runs to that end of the test text as one
+// word ("bb plugin install docs" fills `bb plugin install ${…}`) when the
+// template's own text has two words or more. Only a template of the test's own
+// package fills it: from elsewhere, `bb ${…} list` would speak for any bb X list.
+function filledSpan(haystack, covered) {
+  const sorted = covered.toSorted((a, b) => a[0] - b[0]);
+  for (let at = 1; at < sorted.length; at += 1)
+    if (/\s/u.test(haystack.slice(sorted[at - 1][1], sorted[at][0]).trim())) return null;
+  return core(haystack, sorted[0][0], Math.max(...sorted.map(([, end]) => end)));
 }
 
 // The top-level alternatives of a regular expression pattern: each is its own
@@ -1081,6 +1160,7 @@ export function alternatives(pattern) {
 // a script substitutes a value or a string starts or ends.
 const SCRIPT_BREAK = /\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][\w]*|["'`]/u;
 const TEXT_FILE = /\.(?:sh|bash|zsh|ps1|psm1|cmd|bat|md|mdx|txt|ya?ml|toml|html?)$/i;
+const DOCS_FILE = /\.(?:md|mdx|txt)$/i;
 
 export function keptPhrases(text) {
   const phrases = [];
@@ -1167,7 +1247,12 @@ function markdownEdits(file, text, rules, record) {
         const lead = !fenced && spanOpen ? "`" : "";
         const decided = rebrandString(lead + line, { kind, file }, rules);
         const result = decided.result.slice(lead.length);
-        record(file, line, result, decided.decisions);
+        const decisions = decided.decisions.map((decision) =>
+          decision.index === undefined
+            ? decision
+            : { ...decision, index: decision.index - lead.length },
+        );
+        record(file, line, result, decisions);
         if (result !== line) edits.push({ start: offset, end: offset + line.length, text: result });
       }
       if (!fenced && (line.match(/`/g)?.length ?? 0) % 2 === 1) spanOpen = !spanOpen;
@@ -1322,6 +1407,19 @@ export function collectVocabulary(root, files) {
   return tree;
 }
 
+// A test that defines a CLI of its own (defineCli, cli.register) prints its
+// commands as the CLI does, so their names count as commands in that test,
+// even one named like a bb cloud service.
+const LOCAL_CLI = /(?:defineCli|cli\.register)\(\s*\{\s*name:\s*["'`]([a-z][a-z0-9-]*)["'`]/gu;
+function withLocalCommands(text, rules) {
+  const names = new Set([...text.matchAll(LOCAL_CLI)].map((match) => match[1]));
+  if (names.size === 0) return rules;
+  const vocabulary = new Map(rules.vocabulary);
+  for (const name of names) if (!vocabulary.has(name)) vocabulary.set(name, new Set());
+  const cloudWords = rules.cloudWords.filter((word) => !names.has(word));
+  return { ...rules, vocabulary, cloudWords };
+}
+
 export function walk(root, relative, skip, out) {
   for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
     if (skip.has(entry.name)) continue;
@@ -1428,7 +1526,8 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     if (!/bb/i.test(text)) continue;
     const scope = graph.packageOf(file);
     if (kind !== "source" && (leftAlone || !kind)) {
-      for (const phrase of keptPhrases(text)) index.keep(phrase, scope);
+      const docs = DOCS_FILE.test(file);
+      for (const phrase of keptPhrases(text)) index.keep(phrase, scope, false, null, docs);
       continue;
     }
     if (leftAlone) {
@@ -1504,7 +1603,28 @@ export function rebrandTree(root, rules, { write = false } = {}) {
         throw new Error(`${file}: testKeep "${phrase}" no longer matches; review it`);
     const scope = graph.scopeOf(file);
     const rebranded = !excluded(file, rules) && shipped(file);
-    const options = { scope, veto, keep, rebranded };
+    const own = withLocalCommands(text, rules);
+    // A template part followed by a value reads on into it: "\\n  bb " before
+    // ${path} is a command line, the same text alone is an input of one word.
+    const commandIn = (continued) =>
+      rebranded
+        ? (literal, offset) => {
+            const whole = continued ? literal + PLACEHOLDER : literal;
+            return (
+              /^\s+\S/u.test(whole.slice(offset + 2)) &&
+              decideOccurrence(whole, offset, own) === "command"
+            );
+          }
+        : null;
+    const options = {
+      scope,
+      home: graph.packageOf(file),
+      keep,
+      rebranded,
+      veto: (literal, offset) => kept.has(decideOccurrence(literal, offset, own)),
+      command: commandIn(false),
+    };
+    const continuedOptions = { ...options, command: commandIn(true) };
     const byAlternative = (pattern, more) => {
       const decisions = [];
       for (const { start, text: part } of alternatives(pattern))
@@ -1515,8 +1635,13 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     };
     const edits = literalEdits(file, text, {
       rules,
-      decide: (cooked) =>
-        named(cooked) ?? withRenames(cooked, propagate(cooked, index, options), rules),
+      decide: (cooked, context) =>
+        named(cooked) ??
+        withRenames(
+          cooked,
+          propagate(cooked, index, context.continued ? continuedOptions : options),
+          rules,
+        ),
       regexes: (pattern) => withRenames(pattern, byAlternative(pattern, {}), rules),
     });
     text = rewrite(file, edits, text, testsChanged);

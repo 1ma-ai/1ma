@@ -363,7 +363,7 @@ describe("rebrandTree edits only string contents", () => {
     const spec = readFileSync(path.join(root, "apps/app/src/view.test.tsx"), "utf8");
     assert.match(spec, /getByText\("Reload 1ma now"\)/);
     assert.match(spec, /toContain\("first, then Reload 1ma now please"\)/);
-    assert.match(spec, /"bb thread message thr_x 'Reload bb'"/);
+    assert.match(spec, /"1ma thread message thr_x 'Reload bb'"/);
     assert.match(spec, /deleteProperty\(window, "bb"\)/);
     assert.match(spec, /name: \/Relaunch 1ma to finish updating\//);
     assert.match(spec, /toContain\("If it fails to start, 1ma restores"\)/);
@@ -578,12 +578,12 @@ describe("tests follow only the sources they can reach", () => {
     assert.match(read("apps/app/src/update.test.tsx"), /"using bb's Plugin Guide\."/);
   });
 
-  test("single words, commands and kept phrases stay; encoded overrides follow", () => {
+  test("single words and kept phrases stay; commands and encoded overrides follow", () => {
     const spec = read("apps/app/src/update.test.tsx");
     assert.match(spec, /getByRole\("region", \{ name: "bb" \}\)/);
     assert.match(spec, /const project = \{ name: "bb" \}/);
     assert.match(spec, /publisher%3A1ma"/);
-    assert.match(spec, /toContain\("bb plugin update fresh"\)/);
+    assert.match(spec, /toContain\("1ma plugin update fresh"\)/);
     assert.match(spec, /name: "Open bb settings"/);
   });
 
@@ -1447,6 +1447,164 @@ describe("a code span that goes on past the end of a markdown line", () => {
         "until 1ma restarts.",
         "",
       ].join("\n"),
+    );
+  });
+});
+
+describe("tests follow the commands the CLI prints", () => {
+  const root = tree({
+    "packages/plugin-sdk/package.json": manifest("@get-bb/plugin-sdk"),
+    "packages/plugin-sdk/src/help.ts": [
+      "export const line = (name, path) => `bb ${name} ${path}`;",
+      "export const heading = (name, summary) => `## bb ${name} — ${summary}`;",
+      "",
+    ].join("\n"),
+    "packages/plugin-sdk/src/help.test.ts": [
+      'expect(out).toContain("Usage:\\n  bb memory catalog");',
+      'expect(out).toContain("bb thread tell|message <id>");',
+      "expect(out).toMatch(/bb plugin (?:install|build) docs/);",
+      "expect(out).toMatch(new RegExp(`\\\\n  bb ${path}[^\\\\n]* --json\\\\n`));",
+      'defineCli({ name: "acme", summary: "Acme tools" });',
+      'expect(out).toContain("## bb acme — Acme tools");',
+      'expect(out).toContain("bb acme issues [--json]");',
+      'expect(out).toContain("bb thread list   List threads");',
+      'fireEvent.change(input, { target: { value: " bb " } });',
+      'expect(out).toContain("bb shiny thing");',
+      'expect(out).toContain("Usage:\\n  bb connect status");',
+      "",
+    ].join("\n"),
+    "packages/plugin-sdk/src/connect.test.ts": [
+      'const cli = defineCli({ name: "connect", summary: "Remote access" });',
+      'expect(out).toContain("Usage:\\n  bb connect status");',
+      "",
+    ].join("\n"),
+    "packages/plugin-sdk/README.md": "List them with `bb thread list   List threads`.\n",
+    "plugins/connect/package.json": manifest("bb-plugin-connect"),
+    "plugins/connect/src/cli.test.ts": 'expect(out).toContain("Usage:\\n  bb thread list");\n',
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+  rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+  const spec = readFileSync(path.join(root, "packages/plugin-sdk/src/help.test.ts"), "utf8");
+
+  test("a command line in a test becomes 1ma as the CLI prints it", () => {
+    assert.match(spec, /"Usage:\\n {2}1ma memory catalog"/);
+    assert.match(spec, /"1ma thread tell\|message <id>"/);
+    assert.match(spec, /\/1ma plugin \(\?:install\|build\) docs\//);
+    assert.ok(spec.includes("new RegExp(`\\\\n  1ma ${path}[^\\\\n]* --json\\\\n`)"));
+  });
+
+  test("a CLI the test defines names its own commands, even one named like a cloud service", () => {
+    assert.match(spec, /"## 1ma acme — Acme tools"/);
+    assert.match(spec, /"1ma acme issues \[--json\]"/);
+    assert.match(spec, /"Usage:\\n {2}bb connect status"/);
+    assert.match(
+      readFileSync(path.join(root, "packages/plugin-sdk/src/connect.test.ts"), "utf8"),
+      /"Usage:\\n {2}1ma connect status"/,
+    );
+  });
+
+  test("a doc the rebrand leaves alone does not hold a command at bb", () => {
+    assert.match(spec, /"1ma thread list {3}List threads"/);
+  });
+
+  test("a bare value, the product and a test 1ma leaves alone keep bb", () => {
+    assert.match(spec, /value: " bb "/);
+    assert.match(spec, /"bb shiny thing"/);
+    assert.match(
+      readFileSync(path.join(root, "plugins/connect/src/cli.test.ts"), "utf8"),
+      /"Usage:\\n {2}bb thread list"/,
+    );
+  });
+});
+
+describe("a test follows a template of its own package that it fills", () => {
+  const root = tree({
+    "packages/templates/package.json": manifest("@bb/templates"),
+    "packages/templates/src/scaffold.ts": [
+      "export const usage = (id) => [`  bb ${id} add <title> [--json]`, `  bb ${id} done <id> [--json]`];",
+      "",
+    ].join("\n"),
+    "packages/templates/test/scaffold.test.ts": 'expect(app).toContain("bb scoped add");\n',
+    "packages/other/package.json": manifest("@bb/other", { "@bb/templates": "workspace:*" }),
+    "packages/other/test/other.test.ts": 'expect(app).toContain("bb scoped add");\n',
+    "packages/shared/package.json": manifest("@bb/shared"),
+    "packages/shared/src/hint.ts":
+      'export const hint = "Install it with bb plugin install docs, then reload.";\n',
+    "apps/web/package.json": manifest("@bb/web", { "@bb/shared": "workspace:*" }),
+    "apps/web/src/setup.ts":
+      "export const setup = (name) => ({ command: `bb plugin install ${name}` });\n",
+    "apps/web/src/setup.test.ts":
+      'expect(setup("docs")).toEqual({ command: "bb plugin install docs" });\n',
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+  rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+  const read = (file) => readFileSync(path.join(root, file), "utf8");
+
+  test("one word between the parts of a renamed template fills it", () => {
+    assert.match(read("packages/templates/test/scaffold.test.ts"), /"1ma scoped add"/);
+  });
+
+  test("a template of another package does not speak for the test", () => {
+    assert.match(read("packages/other/test/other.test.ts"), /"bb scoped add"/);
+  });
+
+  test("a value at the end of a template that stays bb keeps its test", () => {
+    assert.match(read("apps/web/src/setup.ts"), /`bb plugin install \$\{name\}`/);
+    assert.match(read("apps/web/src/setup.test.ts"), /"bb plugin install docs"/);
+  });
+});
+
+describe("a markdown line that starts inside a code span", () => {
+  const root = tree({
+    "packages/templates/package.json": manifest("@bb/templates"),
+    "packages/templates/src/templates/guide.md": [
+      "Pass text from a file: `bb thread tell <id>",
+      "--message-file <path>` and `bb thread spawn --prompt-file <path>` (use `-`).",
+      "",
+    ].join("\n"),
+    "packages/templates/test/suggest.test.ts": 'expect(suggest).toBe("bb thread spawn");\n',
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+
+  test("teaches the tests where it renamed bb", () => {
+    rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+    assert.match(
+      readFileSync(path.join(root, "packages/templates/src/templates/guide.md"), "utf8"),
+      /`1ma thread spawn --prompt-file <path>`/,
+    );
+    assert.match(
+      readFileSync(path.join(root, "packages/templates/test/suggest.test.ts"), "utf8"),
+      /toBe\("1ma thread spawn"\)/,
+    );
+  });
+});
+
+describe("a rename with a suffix", () => {
+  const root = tree({
+    "plugins/claude/package.json": manifest("bb-plugin-claude"),
+    "plugins/claude/src/names.ts": [
+      'export const NAME = "bb-global-skills";',
+      'export const salt = "bb-global-skills-v1";',
+      "",
+    ].join("\n"),
+    "plugins/claude/src/names.test.ts": [
+      'expect(commands).toContain("bb-global-skills-1a2b3c4d:secrets");',
+      "expect(name).toMatch(/^bb-global-skills-[0-9a-f]{8}$/u);",
+      'expect(salt).toBe("bb-global-skills-v1");',
+      "",
+    ].join("\n"),
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+
+  test("renames the name the code derives from it and keeps the suffix", () => {
+    rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+    const spec = readFileSync(path.join(root, "plugins/claude/src/names.test.ts"), "utf8");
+    assert.match(spec, /"1ma-skills-1a2b3c4d:secrets"/);
+    assert.match(spec, /\/\^1ma-skills-\[0-9a-f\]\{8\}\$\/u/);
+    assert.match(spec, /"bb-global-skills-v1"/);
+    assert.match(
+      readFileSync(path.join(root, "plugins/claude/src/names.ts"), "utf8"),
+      /"1ma-skills";\nexport const salt = "bb-global-skills-v1";/,
     );
   });
 });
