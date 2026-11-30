@@ -50,12 +50,13 @@ Then save concise instructions with `bot_update_identity` (pass
   delivered and nothing in its workspace is still needed (commit or hand over
   first). `bot_threads()` lists your threads with their status and whether
   they are marked done.
-- An archived thread takes no messages and its workspace is removed. A month
-  after its last change it is deleted for good with its sub-threads.
+- An archived thread takes no messages and its workspace is removed. Once it
+  and everything archived with it have stayed in the archive a month without
+  a change, it is deleted for good with its sub-threads.
 - Do not archive a thread the owner may still answer in. When the current
   thread is finished, say so first and archive it as your last step: your
   turn ends soon after.
-- `bot_threads({ "archived": true })` lists archived threads with the time
-  each is deleted; `bot_restore_thread({ threadId })` brings one back when the
+- `bot_threads({ "archived": true })` lists archived threads with the earliest
+  time each can be deleted; `bot_restore_thread({ threadId })` brings one back when the
   owner or the work needs it. The owner can also restore a thread in
   Settings → Archived threads.

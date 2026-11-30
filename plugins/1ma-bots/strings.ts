@@ -198,8 +198,8 @@ export const agentText = {
       "Change this coworker's name, role or instructions. Pass expectedRevision from bot_read; a stale revision fails, so read and apply your change again.",
     message:
       "Send a letter to another coworker. It is queued in the recipient's first thread, or in threadId when that thread belongs to the recipient. Write only when the work needs the other coworker. An exchange between coworkers has a fixed number of letters; when it is used up, stop and ask the owner.",
-    threads: `List this coworker's threads, the most recently changed first: id, title, status, whether it is marked done and when it last changed. archived: true lists the archived ones with when each is deleted. Shows the first ${FOUND_MAX} and how many there are.`,
-    archive: `Archive one of this coworker's threads with its sub-threads; threadId defaults to this thread. Archive a thread only when its work is finished and nothing in its workspace is still needed: an archived thread takes no messages, its workspace is removed, and ${ARCHIVE_KEPT_DAYS} days after its last change it is deleted for good. Archiving this thread ends your turn within half a minute, so do it last. Refused for a pinned thread and while a thread in it runs, waits for the owner, has queued messages or failed.`,
+    threads: `List this coworker's threads, the most recently changed first: id, title, status, whether it is marked done and when it last changed. archived: true lists the archived ones with the earliest time each can be deleted. Shows the first ${FOUND_MAX} and how many there are.`,
+    archive: `Archive one of this coworker's threads with its sub-threads; threadId defaults to this thread. Archive a thread only when its work is finished and nothing in its workspace is still needed: an archived thread takes no messages, its workspace is removed, and once it and everything archived with it have stayed there ${ARCHIVE_KEPT_DAYS} days without a change, it is deleted for good. Archiving this thread ends your turn within half a minute, so do it last. Refused for a pinned thread and while a thread in it runs, waits for the owner, has queued messages or failed.`,
     restore: `Bring one of this coworker's archived threads back from the archive with the sub-threads archived with it. Find it with bot_threads({ "archived": true }).`,
   },
   letter: (args: {
@@ -233,11 +233,13 @@ export const agentText = {
   notABot: "This thread does not belong to a coworker.",
   notOwnThread:
     "This is not one of this coworker's threads; sub-threads go with the thread they are under.",
+  othersThreadUnder:
+    "Another coworker's thread is under this one, so it stays as it is; the owner can archive or restore it.",
   pinnedThread: "The owner pinned this thread, so it stays out of the archive.",
   busyThread:
     "Something in this thread is not over yet: a turn runs, a question waits for the owner, messages are queued or a turn failed. Archive it once that is over.",
   archived: (threadId: string, deletedAfter: string) =>
-    `Thread ${threadId} is archived. Unless it is restored, it is deleted for good after ${deletedAfter}.`,
+    `Thread ${threadId} is archived. It is deleted for good once it and everything archived with it have stayed in the archive ${ARCHIVE_KEPT_DAYS} days without a change, not before ${deletedAfter}. Restoring it, or a thread in it, keeps it.`,
   restored: (threadId: string) => `Thread ${threadId} is back from the archive.`,
   noSuchThread: "There is no such thread.",
   notAssignable:
