@@ -499,7 +499,7 @@ describe("1ma-sidebar with the bots block", () => {
         row: botRow,
         title: botRow.locator(".bb-thread-title"),
         chevron: botRow.getByRole("button", {
-          name: "Collapse Visual Bot conversations",
+          name: "Collapse Visual Bot threads",
           exact: true,
         }),
         child: threadLink(page, fixture.v1),

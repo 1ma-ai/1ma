@@ -1071,7 +1071,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       if (thread.status === "pending") await inheritBot(thread);
     } catch (error) {
       bb.log.warn(
-        `Could not apply bot assignment before dispatch for ${thread.id}: ${messageOf(error)}`,
+        `Could not assign a coworker before dispatch for ${thread.id}: ${messageOf(error)}`,
       );
     }
     return { action: "proceed" };
@@ -1122,7 +1122,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         const below = await treesBelow(quiet.map((member) => member.threadId));
         quiet = quiet.filter(({ threadId }) => (below.get(threadId) ?? []).every(isQuiet));
       } catch (error) {
-        bb.log.warn(`auto-complete skipped ${page.length} conversations: ${messageOf(error)}`);
+        bb.log.warn(`auto-complete skipped ${page.length} threads: ${messageOf(error)}`);
         continue;
       }
       for (const { threadId } of quiet) {
@@ -1679,11 +1679,11 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           },
         }),
         start: cliCommand({
-          summary: "Start a thread of a coworker",
+          summary: "Start a thread with a coworker",
           description: agentText.launch.help,
           positionals: [
             {
-              name: "bot",
+              name: "coworker",
               description: "Coworker id, or its name when only one has it",
               required: true,
             },
@@ -1705,7 +1705,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
               throw new BotsError("forbidden", agentText.launch.notFromBot);
             }
             const started = await launch(
-              resolveBot(store, input.positionals.bot),
+              resolveBot(store, input.positionals.coworker),
               input.options.message?.trim() || undefined,
               ctx.threadId === undefined
                 ? { kind: "system", id: "bb 1ma-bots start" }

@@ -3001,7 +3001,7 @@ describe("nested conversations", () => {
     await t.harness.behavior.runSchedule(AUTO_COMPLETE_SCHEDULE);
     expect(await t.done()).toEqual(["thr_child", "thr_parent", "thr_sibling", "thr_other"]);
     expect(t.harness.inspection.logEntries.map((entry) => entry.message)).toEqual([
-      "auto-complete skipped 200 conversations: bb is busy",
+      "auto-complete skipped 200 threads: bb is busy",
     ]);
   });
 

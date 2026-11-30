@@ -60,6 +60,20 @@ export const strings = {
   activity: {
     title: "Activity",
     empty: "Nothing yet.",
+    kinds: {
+      "bot.created": "Coworker created",
+      "bot.updated": "Coworker changed",
+      "bot.hidden": "Hidden from the sidebar",
+      "bot.shown": "Shown in the sidebar",
+      "memory.changed": "Memory changed",
+      "letter.sent": "Letter sent",
+      "letter.refused": "Letter refused",
+      "letter.failed": "Letter not delivered",
+      "thread.assigned": "Thread assigned",
+      "thread.unassigned": "Thread unassigned",
+      "thread.launched": "Thread started",
+    } as Readonly<Record<string, string>>,
+    kind: (kind: string) => strings.activity.kinds[kind] ?? kind,
     actor: (kind: string, id: string | null) =>
       kind === "owner" ? "you" : kind === "agent" ? `thread ${id}` : `${kind} ${id ?? ""}`.trim(),
   },
@@ -79,7 +93,7 @@ export const strings = {
     markDone: "Mark as done",
     markNotDone: "Mark as not done",
     notStartedFromBot:
-      "This thread was not started from the coworker. Tools other plugins give this coworker (for example the main bot's actions) are not available here.",
+      "This thread was not started from the coworker. Tools other plugins give this coworker (for example the main coworker's actions) are not available here.",
     continueInBot: "Continue in a coworker thread",
   },
   completed: (count: number) => `Done: ${count}`,
@@ -171,7 +185,7 @@ export const agentText = {
   reassigned: "This thread was assigned anew meanwhile, so nothing was changed.",
   outsideParent: (title: string) =>
     `${title} is a sub-thread of a thread outside this coworker's list. Here only its place in the order can change, so nothing was moved.`,
-  moveElsewhere: "These threads are not in this coworker any more, so nothing was moved.",
+  moveElsewhere: "These threads are no longer assigned to this coworker, so nothing was moved.",
   treeChanged: "The tree changed since it was shown, so nothing was done.",
   botsReordered: "The order of the coworkers changed since it was shown, so nothing was moved.",
   moveNotUndone: (reason: string, titles: readonly string[]) =>

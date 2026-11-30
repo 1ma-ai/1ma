@@ -223,7 +223,7 @@ export const preferenceDefinitions = {
   collapsedBots: definePreference(
     stringListSchema,
     [],
-    "1ma: bot ids whose conversations are collapsed, and bots for the whole Bots block.",
+    '1ma: coworker ids with collapsed thread lists; "bots" collapses the whole Coworkers block.',
     null,
   ),
 } as const;

@@ -152,6 +152,39 @@ describe("bot page helpers", () => {
 });
 
 describe("the bot page", () => {
+  it("names what happened in the activity in words, not by its code", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const detail: BotDetail = {
+      ...bot("bot_1", "Marketer"),
+      reach: null,
+      conversations: 0,
+      instructions: "",
+      memory: "",
+      memorySha256: "",
+      defaults: null,
+      newChat: {},
+      start: {},
+      revision: 1,
+    };
+    renderSlot(panel, { subPath: "bot_1" } as never, {
+      pluginId: "1ma-bots",
+      rpc: {
+        "bots.v2.get": () => detail,
+        "bots.v2.list": () => ({ bots: [] }),
+        "bots.v1.events": () => ({
+          events: [
+            { id: 1, at: 0, kind: "bot.created", actor: { kind: "owner", id: null }, detail: {} },
+            { id: 2, at: 0, kind: "future.kind", actor: { kind: "owner", id: null }, detail: {} },
+          ],
+        }),
+      },
+    });
+    await screen.findByText((text) => text.includes(strings.activity.kinds["bot.created"]!));
+    expect(screen.queryByText((text) => text.includes("bot.created"))).toBeNull();
+    expect(screen.getByText((text) => text.includes("future.kind"))).toBeTruthy();
+  });
+
   it("keeps unsaved edits when the bot changes elsewhere and says so", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;
