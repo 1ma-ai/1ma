@@ -35,6 +35,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  packages/bb-app/test/cli-launcher.test.ts     | 16 +++++
  .../bb-app/test/host-daemon-startup.test.mjs  |  1 +
  packages/bb-app/test/index.test.ts            |  9 ++-
+ .../test/startup-runtime-record.test.ts       |  1 +
  .../timeline/compute-muted-prefix-length.ts   |  4 +-
  .../test/compute-muted-prefix-length.test.ts  |  6 ++
  packages/config/src/cli-command.ts            |  3 +
@@ -55,7 +56,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  plugins/bb-guide/introduction.ts              |  2 +-
  plugins/mcp/src/cli-runner.test.ts            | 18 +++++
  plugins/mcp/src/cli-runner.ts                 |  2 +-
- 43 files changed, 304 insertions(+), 118 deletions(-)
+ 44 files changed, 305 insertions(+), 118 deletions(-)
 
 diff --git a/apps/cli/package.json b/apps/cli/package.json
 index be36c28..6127329 100644
@@ -931,6 +932,18 @@ index c3cb58a..83385df 100644
          join(context.daemonBundleDir, "bb"),
          join(context.daemonBundleDir, "bb-provider-bridge-worker.mjs"),
          join(context.daemonBundleDir, "bb-parcel-watcher-child.mjs"),
+diff --git a/packages/bb-app/test/startup-runtime-record.test.ts b/packages/bb-app/test/startup-runtime-record.test.ts
+index 8d33769..1f045b2 100644
+--- a/packages/bb-app/test/startup-runtime-record.test.ts
++++ b/packages/bb-app/test/startup-runtime-record.test.ts
+@@ -16,6 +16,7 @@ vi.mock("node:fs", async (importOriginal) => {
+   const artifacts = new Set([
+     "daemon-bundle.mjs",
+     "bb",
++    "1ma",
+     "bb-provider-bridge-worker.mjs",
+     "bb-parcel-watcher-child.mjs",
+     "bb-plugin-host-worker.mjs",
 diff --git a/packages/client-core/src/timeline/compute-muted-prefix-length.ts b/packages/client-core/src/timeline/compute-muted-prefix-length.ts
 index 1353ccb..2e1c4c1 100644
 --- a/packages/client-core/src/timeline/compute-muted-prefix-length.ts
