@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.js";
-import { WORKFLOW_ORIGINS_TAG } from "./workflow-runs.js";
 
 function setup(builtIn: { enabled: boolean } | null, preferences: Record<string, unknown>) {
   let reads = 0;
@@ -335,72 +334,23 @@ describe("the 1ma sidebar is the default thread list", () => {
   });
 });
 
-describe("the threads with a workflow run going on", () => {
-  type Agent = { id: string; owner: string | null; hidden?: boolean };
-  function host(agents: Agent[]) {
-    const asked: unknown[] = [];
+describe("whether the Workflows plugin is on", () => {
+  const enabled = async (plugins: { id: string; enabled: boolean }[]) => {
     const t = createFakePluginHost({
       pluginId: "1ma-sidebar",
       sdk: {
-        threads: {
-          list: async (args) => {
-            asked.push(args);
-            const { offset = 0, limit = 100 } = args ?? {};
-            return agents.slice(offset, offset + limit).map(({ id, owner }) =>
-              makeThreadResponse({
-                id,
-                originPluginId: "workflows",
-                lifecycleOwnerThreadId: owner,
-                visibility: "hidden",
-              }),
-            );
-          },
-        },
-        plugins: { list: async () => ({ plugins: [] }) },
+        plugins: { list: async () => ({ plugins }) },
         system: { uiPreferences: { list: async () => ({ preferences: {} }) } },
       },
     });
-    return { ...t, asked };
-  }
-  const origins = async (t: ReturnType<typeof host>) =>
-    ((await t.harness.behavior.callRpc("1ma.workflowOrigins", {})) as { threadIds: string[] })
-      .threadIds;
-
-  it("are the owners of the live hidden threads the Workflows plugin started, each once", async () => {
-    const agents = Array.from({ length: 230 }, (_, n) => ({
-      id: `thr_agent_${n}`,
-      owner: n === 7 ? null : n < 200 ? "thr_review" : `thr_late_${n % 2}`,
-    }));
-    const t = host(agents);
     await plugin(t.bb);
-    expect((await origins(t)).sort()).toEqual(["thr_late_0", "thr_late_1", "thr_review"]);
-    expect(t.asked).toEqual(
-      [0, 100, 200].map((offset) => ({
-        archived: false,
-        includeHidden: true,
-        originPluginId: "workflows",
-        offset,
-        limit: 100,
-      })),
-    );
-  });
+    return ((await t.harness.behavior.callRpc("1ma.workflowsEnabled", {})) as { enabled: boolean })
+      .enabled;
+  };
 
-  it.each(["thread.created", "thread.archived", "thread.unarchived", "thread.deleted"] as const)(
-    "are read again after %s of a workflow agent, and not of another thread",
-    async (event) => {
-      const t = host([]);
-      await plugin(t.bb);
-      const before = t.harness.experimental_rpcInvalidations.length;
-      await t.harness.behavior.emitThreadEvent(event, {
-        thread: makeThreadResponse({ id: "thr_plain" }),
-      });
-      expect(t.harness.experimental_rpcInvalidations).toHaveLength(before);
-      await t.harness.behavior.emitThreadEvent(event, {
-        thread: makeThreadResponse({ id: "thr_agent", originPluginId: "workflows" }),
-      });
-      expect(t.harness.experimental_rpcInvalidations.slice(before)).toEqual([
-        [WORKFLOW_ORIGINS_TAG],
-      ]);
-    },
-  );
+  it("is read from bb's plugin list", async () => {
+    expect(await enabled([{ id: "workflows", enabled: true }])).toBe(true);
+    expect(await enabled([{ id: "workflows", enabled: false }])).toBe(false);
+    expect(await enabled([{ id: "thread-list", enabled: true }])).toBe(false);
+  });
 });

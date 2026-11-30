@@ -4,6 +4,7 @@ import {
   MAIN_DROP_ID,
   arrangementOf,
   botDragId,
+  coworkerCollisions,
   coworkerGroups,
   dropMove,
   moved,
@@ -165,5 +166,99 @@ describe("coworker arrangement", () => {
       expect(dropped(botDragId("a"), botDragId("a"))).toBeNull();
       expect(dropped(botDragId("a"), undefined)).toBeNull();
     });
+  });
+});
+
+describe("where a dragged coworker lands", () => {
+  // The main list holds coworker A; below it an empty section.
+  const rect = (top: number, height: number) => ({
+    top,
+    bottom: top + height,
+    left: 0,
+    right: 200,
+    width: 200,
+    height,
+  });
+  const places = [
+    { id: MAIN_DROP_ID, rect: rect(0, 40) },
+    { id: botDragId("A"), rect: rect(0, 40) },
+    { id: sectionDragId("empty"), rect: rect(44, 28) },
+  ];
+  const land = (pointer: { x: number; y: number } | null, at: ReturnType<typeof rect>) =>
+    coworkerCollisions({
+      active: { id: botDragId("A") } as never,
+      collisionRect: at,
+      droppableRects: new Map(places.map((place) => [place.id, place.rect])),
+      droppableContainers: places.map((place) => ({
+        id: place.id,
+        rect: { current: place.rect },
+      })) as never,
+      pointerCoordinates: pointer,
+    })[0]?.id;
+
+  it("lands on the coworker under the pointer rather than the list around it", () => {
+    expect(land({ x: 10, y: 20 }, rect(0, 40))).toBe(botDragId("A"));
+  });
+
+  it("moved with the keyboard onto an empty section, lands in that section", () => {
+    expect(land(null, rect(44, 28))).toBe(sectionDragId("empty"));
+  });
+
+  it("moved with the keyboard with its threads open, lands in the section it reached", () => {
+    // A's block with its threads open is 190 high; the arrow puts its top
+    // on the first of two empty sections.
+    const open = [
+      { id: MAIN_DROP_ID, rect: rect(0, 190) },
+      { id: botDragId("A"), rect: rect(0, 190) },
+      { id: sectionDragId("first"), rect: rect(194, 28) },
+      { id: sectionDragId("second"), rect: rect(224, 28) },
+    ];
+    const hits = coworkerCollisions({
+      active: { id: botDragId("A") } as never,
+      collisionRect: rect(194, 190),
+      droppableRects: new Map(open.map((place) => [place.id, place.rect])),
+      droppableContainers: open.map((place) => ({
+        id: place.id,
+        rect: { current: place.rect },
+      })) as never,
+      pointerCoordinates: null,
+    });
+    expect(hits[0]?.id).toBe(sectionDragId("first"));
+  });
+
+  const keyboard = (
+    at: ReturnType<typeof rect>,
+    list: { id: string; rect: ReturnType<typeof rect> }[],
+  ) =>
+    coworkerCollisions({
+      active: { id: botDragId("A") } as never,
+      collisionRect: at,
+      droppableRects: new Map(list.map((place) => [place.id, place.rect])),
+      droppableContainers: list.map((place) => ({
+        id: place.id,
+        rect: { current: place.rect },
+      })) as never,
+      pointerCoordinates: null,
+    })[0]?.id;
+
+  it("moved down its own list with its threads open, lands on the coworker its bottom reached", () => {
+    // In one list bb's arrows put the bottom of the open block on the next
+    // coworker's bottom.
+    const list = [
+      { id: MAIN_DROP_ID, rect: rect(0, 280) },
+      { id: botDragId("A"), rect: rect(0, 190) },
+      { id: botDragId("B"), rect: rect(194, 40) },
+      { id: botDragId("C"), rect: rect(236, 40) },
+    ];
+    expect(keyboard(rect(44, 190), list)).toBe(botDragId("B"));
+  });
+
+  it("moved up onto the first coworker of the main list, lands by that coworker", () => {
+    const list = [
+      { id: MAIN_DROP_ID, rect: rect(0, 82) },
+      { id: botDragId("X"), rect: rect(0, 40) },
+      { id: botDragId("A"), rect: rect(42, 40) },
+    ];
+    expect(keyboard(rect(0, 40), list)).toBe(botDragId("X"));
   });
 });

@@ -7,7 +7,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { makeSidebarThread } from "../app/model/fixtures.js";
 import { SidebarRenameProvider } from "../app/rows/SidebarInlineRename.js";
 import { ThreadRowNavigationProvider } from "../app/rows/threadRowNavigation.js";
-import { WORKFLOW_ORIGINS_TAG } from "./workflow-runs.js";
 
 installTestPluginRuntime();
 const { ProjectThreadTree } = await import("../app/list/ProjectRow.js");
@@ -46,15 +45,15 @@ const run = (id: string, name: string, status: string, calls: ReturnType<typeof 
 });
 
 const working = makeSidebarThread({ id: "thr_working", title: "Working" });
-// The provider's own workflows: bb counts them, the Workflows plugin has no
-// run for this thread.
-const busy = makeSidebarThread({ id: "thr_busy", title: "Busy", activity: { workflows: 2 } });
 const quiet = makeSidebarThread({ id: "thr_quiet", title: "Quiet" });
-const threads = [working, busy, quiet];
+const threads = [working, quiet];
+
+const selected = vi.fn();
 
 function Tree() {
   return (
     <ProjectThreadTree
+      onProjectSelect={selected}
       threadListState={{ status: "ready", threads }}
       compareThreads={(a, b) => b.id.localeCompare(a.id)}
       collapsedThreadIds={new Set()}
@@ -65,30 +64,31 @@ function Tree() {
   );
 }
 
-function show(runs: (input: { threadId: string }) => unknown) {
+// Runs answer for thr_working only, as Workflows does for a thread.
+function show(runs: () => unknown, enabled = true) {
   const asked: string[] = [];
-  const origins = { threadIds: ["thr_working", "thr_gone"] };
   const view = renderSlot(
     { component: Slot },
     { children: <Tree /> },
     {
       rpc: {
-        "1ma.workflowOrigins": () => origins,
+        "1ma.workflowsEnabled": () => ({ enabled }),
         workflowActiveRuns: (input: unknown) => {
-          asked.push((input as { threadId: string }).threadId);
-          return runs(input as { threadId: string });
+          const { threadId } = input as { threadId: string };
+          asked.push(threadId);
+          return threadId === "thr_working" ? runs() : { runs: [] };
         },
       },
     },
   );
-  const finish = () => {
-    origins.threadIds = ["thr_gone"];
-    return view.behavior.experimental_invalidateRpc([WORKFLOW_ORIGINS_TAG]);
-  };
-  return { ...view, asked, finish };
+  const changed = () => view.behavior.experimental_invalidateRpc(["runs:thr_working"], "workflows");
+  return { ...view, asked, changed };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  selected.mockClear();
+});
 
 const rowOf = (id: string) => document.querySelector(`[data-sidebar-thread-id="${id}"]`)!;
 const after = (a: Node, b: Node) =>
@@ -113,7 +113,7 @@ it("shows the runs going on in a thread right under it, and opens their agents",
   const review = await screen.findByRole("button", { name: "review-changes, 3 running" });
   expect(screen.getByRole("button", { name: "nightly, queued" })).not.toBeNull();
   expect(screen.queryByText("finished")).toBeNull();
-  expect(view.asked).toEqual(["thr_working"]);
+  expect(view.asked.sort()).toEqual(["thr_quiet", "thr_working"]);
   expect(after(rowOf("thr_working"), review)).toBe(true);
   expect(after(review, rowOf("thr_quiet"))).toBe(true);
 
@@ -131,26 +131,53 @@ it("shows the runs going on in a thread right under it, and opens their agents",
     { method: "toThread", threadId: "thr_a", options: { split: false } },
     { method: "toThread", threadId: "thr_b", options: { split: true } },
   ]);
+  // The plain click chose a thread, as a thread row does; opening beside does not.
+  expect(selected).toHaveBeenCalledTimes(1);
 });
 
 it("follows a run as it goes on and drops it once the thread has none", async () => {
   let agents = [agent("a", "running")];
-  const view = show(() => ({ runs: [run("wfr_1", "review-changes", "running", agents)] }));
+  let status = "running";
+  const view = show(() => ({ runs: [run("wfr_1", "review-changes", status, agents)] }));
   await screen.findByRole("button", { name: "review-changes, 1 running" });
 
   agents = [agent("a", "succeeded"), agent("b", "running"), agent("c", "running")];
-  await view.behavior.experimental_invalidateRpc(["runs:thr_working"], "workflows");
+  await view.changed();
   await screen.findByRole("button", { name: "review-changes, 2 running" });
 
-  await view.finish();
+  agents = [agent("a", "succeeded"), agent("b", "succeeded"), agent("c", "succeeded")];
+  status = "succeeded";
+  await view.changed();
   await waitFor(() => expect(screen.queryByText("review-changes")).toBeNull());
+});
+
+it("shows a run waiting for a slot or for its first agent", async () => {
+  let current = run("wfr_1", "pre-agent", "queued", []);
+  const view = show(() => ({ runs: [current] }));
+  await screen.findByRole("button", { name: "pre-agent, queued" });
+
+  current = run("wfr_1", "pre-agent", "running", []);
+  await view.changed();
+  await screen.findByRole("button", { name: "pre-agent, starting" });
+
+  current = run("wfr_1", "pre-agent", "running", [agent("a", "running")]);
+  await view.changed();
+  await screen.findByRole("button", { name: "pre-agent, 1 running" });
+});
+
+it("asks nothing while the Workflows plugin is off", async () => {
+  const view = show(() => ({ runs: [run("wfr_1", "nightly", "queued", [])] }), false);
+  await waitFor(() => expect(rowOf("thr_working")).not.toBeNull());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(view.asked).toEqual([]);
+  expect(screen.queryByText("nightly")).toBeNull();
 });
 
 it("draws nothing when the Workflows plugin does not answer", async () => {
   const view = show(() => {
     throw new Error("Plugin workflows is not enabled");
   });
-  await waitFor(() => expect(view.asked).toEqual(["thr_working"]));
+  await waitFor(() => expect(view.asked).toContain("thr_working"));
   expect(rowOf("thr_working")).not.toBeNull();
   expect(screen.queryAllByRole("button", { name: /running|queued/ })).toEqual([]);
 });

@@ -1568,7 +1568,11 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
         onProjectSelect={onProjectSelect}
         options={options}
       />
-      <WorkflowRuns thread={node.thread} depth={parentRowDepth + 1} />
+      <WorkflowRuns
+        thread={node.thread}
+        depth={parentRowDepth + 1}
+        onProjectSelect={onProjectSelect}
+      />
     </>
   );
 

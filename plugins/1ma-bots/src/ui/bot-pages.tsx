@@ -159,6 +159,16 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
   const update = useRpcMutation({ contract: botsRpc, method: "bots.v2.update" });
   const remove = useRpcMutation({ contract: botsRpc, method: "bots.v1.remove" });
   const pending = create.isPending || update.isPending || remove.isPending;
+  const sections = useRpcQuery({ contract: botsRpc, method: "bots.v2.list", input: {} }).data
+    ?.sections;
+  // A section chosen here and deleted before saving is no choice any more:
+  // the coworker stays where it is.
+  const sectionId =
+    typeof draft.sectionId === "string" &&
+    sections !== undefined &&
+    !sections.some((section) => section.id === draft.sectionId)
+      ? undefined
+      : draft.sectionId;
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
     setDirty(true);
     setDraft((current) => ({ ...current, [key]: value }));
@@ -186,7 +196,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           memory: draft.memory,
           hidden: draft.hidden,
           reach: draft.reach,
-          ...(draft.sectionId !== undefined && { sectionId: draft.sectionId }),
+          ...(sectionId !== undefined && { sectionId }),
         });
         setDirty(false);
       }
@@ -310,7 +320,8 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
             />
           </Field>
           <SectionField
-            value={draft.sectionId === undefined ? (bot.sectionId ?? null) : draft.sectionId}
+            sections={sections ?? []}
+            value={sectionId === undefined ? (bot.sectionId ?? null) : sectionId}
             onChange={(id) => set("sectionId", id)}
           />
           <ReachField
@@ -382,14 +393,14 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
 const NO_SECTION = "";
 
 function SectionField({
+  sections,
   value,
   onChange,
 }: {
+  sections: readonly { id: string; name: string }[];
   value: string | null;
   onChange: (sectionId: string | null) => void;
 }) {
-  const list = useRpcQuery({ contract: botsRpc, method: "bots.v2.list", input: {} });
-  const sections = list.data?.sections ?? [];
   if (sections.length === 0 && value === null) return null;
   return (
     <Field id="bot-section" label={strings.fields.section} hint={strings.fields.sectionHint}>

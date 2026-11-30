@@ -32,17 +32,10 @@ export const workflowsRpc = {
   },
 } as const satisfies Record<string, PluginRpcMethodContract>;
 
-// The threads with a run going on. The Workflows plugin marks none of them:
-// a thread's activity.workflows counts the provider's own workflows only.
-// The sidebar's server finds them by the hidden threads the runs' agents
-// work in (see workflow-origins.ts).
-export const WORKFLOW_ORIGINS_TAG = "workflow-origins";
-
 export const sidebarRpc = {
-  "1ma.workflowOrigins": {
-    tags: () => [WORKFLOW_ORIGINS_TAG],
+  "1ma.workflowsEnabled": {
     input: z.object({}),
-    output: z.object({ threadIds: z.array(z.string()) }),
+    output: z.object({ enabled: z.boolean() }),
   },
 } as const satisfies Record<string, PluginRpcMethodContract>;
 

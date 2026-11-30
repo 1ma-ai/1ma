@@ -245,7 +245,7 @@ const SECTIONS = [
   { id: "sec_dev", name: "Dev" },
 ];
 
-async function openPage(read: () => BotDetail) {
+async function openPage(read: () => BotDetail, sections: () => typeof SECTIONS = () => SECTIONS) {
   const app = await loadPluginApp(() => import("./app.js"));
   const panel = app.navPanels.find((item) => item.id === "bots")!;
   const updates: Record<string, unknown>[] = [];
@@ -253,7 +253,7 @@ async function openPage(read: () => BotDetail) {
     pluginId: "1ma-bots",
     rpc: {
       "bots.v2.get": () => read(),
-      "bots.v2.list": () => ({ bots: [], sections: SECTIONS }),
+      "bots.v2.list": () => ({ bots: [], sections: sections() }),
       "bots.v1.events": () => ({ events: [] }),
       "bots.v2.update": (input: unknown) => {
         updates.push(input as Record<string, unknown>);
@@ -286,6 +286,25 @@ describe("the coworker page's section", () => {
     await waitFor(() => expect(select.value).toBe("sec_dev"));
     fireEvent.click(screen.getByRole("button", { name: strings.save }));
     await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).not.toHaveProperty("sectionId");
+  });
+
+  it("keeps the coworker where it is when the section chosen here is deleted before saving", async () => {
+    let sections = SECTIONS;
+    const { view, updates, select } = await openPage(
+      () => detailOf(null),
+      () => sections,
+    );
+    fireEvent.change(select, { target: { value: "sec_dev" } });
+    fireEvent.change(screen.getByLabelText(strings.fields.instructions), {
+      target: { value: "Write short posts." },
+    });
+    sections = [SECTIONS[0]!];
+    await view.behavior.experimental_invalidateRpc(null);
+    await waitFor(() => expect(select.value).toBe(""));
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ instructions: "Write short posts." });
     expect(updates[0]).not.toHaveProperty("sectionId");
   });
 });

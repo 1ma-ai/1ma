@@ -36,6 +36,7 @@ export const strings = {
   reorderFailed: "Could not reorder the threads",
   workflowRunning: (count: number) => `${count} running`,
   workflowQueued: "queued",
+  workflowStarting: "starting",
   workflowAgent: "Workflow agent",
   open: "Open",
   done: (count: number) => `Done: ${count}`,

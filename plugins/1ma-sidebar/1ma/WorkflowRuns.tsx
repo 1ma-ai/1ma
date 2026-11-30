@@ -36,34 +36,55 @@ const ROW_CLASS = cn(
 );
 
 // The workflow runs going on in a thread, as rows right under it, like Bots
-// Sidebar draws them. bb itself shows them only inside the thread. Without
-// the Workflows plugin no thread has a run and nothing is drawn.
-export function WorkflowRuns({ thread, depth }: { thread: SidebarThread; depth: number }) {
-  const origins = useRpcQuery({
+// Sidebar draws them. bb itself shows them only inside the thread. Each
+// mounted thread row asks Workflows itself: a run waiting for a slot or for
+// its first agent has no other trace. Without the plugin nothing is asked.
+export function WorkflowRuns({
+  thread,
+  depth,
+  onProjectSelect,
+}: {
+  thread: SidebarThread;
+  depth: number;
+  onProjectSelect?: () => void;
+}) {
+  const workflows = useRpcQuery({
     contract: sidebarRpc,
-    method: "1ma.workflowOrigins",
+    method: "1ma.workflowsEnabled",
     input: {},
   });
-  const working = origins.data?.threadIds.includes(thread.id) ?? false;
+  const enabled = workflows.data?.enabled ?? false;
   const runs = useRpcQuery({
     contract: workflowsRpc,
     pluginId: WORKFLOWS_PLUGIN_ID,
     method: "workflowActiveRuns",
     input: { threadId: thread.id },
-    enabled: working,
+    enabled,
   });
-  if (!working || !runs.data) return null;
+  if (!enabled || !runs.data) return null;
   return liveRuns(runs.data.runs).map((run) => (
-    <WorkflowRunRow key={run.id} run={run} depth={depth} />
+    <WorkflowRunRow key={run.id} run={run} depth={depth} onProjectSelect={onProjectSelect} />
   ));
 }
 
-function WorkflowRunRow({ run, depth }: { run: WorkflowRun; depth: number }) {
+function WorkflowRunRow({
+  run,
+  depth,
+  onProjectSelect,
+}: {
+  run: WorkflowRun;
+  depth: number;
+  onProjectSelect?: () => void;
+}) {
   const navigate = useBbNavigate();
   const [open, setOpen] = useState(false);
   const agents = runningAgents(run);
   const summary =
-    run.status === "queued" ? strings.workflowQueued : strings.workflowRunning(agents.length);
+    run.status === "queued"
+      ? strings.workflowQueued
+      : agents.length === 0
+        ? strings.workflowStarting
+        : strings.workflowRunning(agents.length);
   return (
     <>
       <button
@@ -96,9 +117,13 @@ function WorkflowRunRow({ run, depth }: { run: WorkflowRun; depth: number }) {
               aria-label={agent.label || strings.workflowAgent}
               className={ROW_CLASS}
               style={{ paddingLeft: getSidebarThreadRowPaddingLeft(depth + 1) }}
-              onClick={(event) =>
-                navigate.toThread(agent.childThreadId, { split: event.metaKey || event.ctrlKey })
-              }
+              onClick={(event) => {
+                // Like a thread row: a plain click also tells the list a
+                // thread was chosen (a temporary list closes then).
+                const split = event.metaKey || event.ctrlKey;
+                navigate.toThread(agent.childThreadId, { split });
+                if (!split) onProjectSelect?.();
+              }}
             >
               <span className={cn(SIDEBAR_ROW_GLYPH_SLOT_CLASS, SIDEBAR_STATUS_GLYPH_BOX_CLASS)}>
                 <ThreadStatusGlyph indicator="runtime" />
