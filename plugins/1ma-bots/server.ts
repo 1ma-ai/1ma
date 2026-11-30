@@ -974,13 +974,15 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       const row = (await rowsOf([threadId], { includeHidden: true })).get(threadId);
       if (row === undefined) throw new BotsError("not_found", agentText.noSuchThread);
       if (row.archivedAt === null) return agentText.restored(threadId);
-      // bb brings back only the thread itself; the threads archived with it
-      // come back too, parents before children.
+      // bb brings back only the thread itself. It archives the thread before
+      // what is under it, so a thread under it archived earlier was archived
+      // on its own and stays; the rest come back, parents before children.
+      const archivedAt = row.archivedAt;
       const below = await allBelow(threadId, true);
       const rows = await rowsOf(below, { archived: true, includeHidden: true });
       await bb.sdk.threads.unarchive({ threadId });
       for (const id of below)
-        if (rows.get(id)?.archivedAt === row.archivedAt)
+        if ((rows.get(id)?.archivedAt ?? -Infinity) >= archivedAt)
           await bb.sdk.threads.unarchive({ threadId: id });
       return agentText.restored(threadId);
     },

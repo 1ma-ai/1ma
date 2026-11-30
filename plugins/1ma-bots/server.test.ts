@@ -254,13 +254,15 @@ function setup(settings: Record<string, number> = {}) {
           await bbCalls.after?.("descendants", threadIds);
           return { threads: trees };
         },
-        // bb archives a thread with everything under it, brings back only the
-        // thread itself and deletes it with everything under it.
+        // bb archives a thread first and then, one by one and each a moment
+        // later, everything under it; it brings back only the thread itself
+        // and deletes it with everything under it.
         archive: async ({ threadId }) => {
           const archivedThreadIds = [];
           for (const id of [threadId, ...below(threadId)])
             if (threadOf(id).archivedAt === null) {
-              threads.set(id, { ...threadOf(id), archivedAt: clock, updatedAt: clock });
+              const at = clock + archivedThreadIds.length;
+              threads.set(id, { ...threadOf(id), archivedAt: at, updatedAt: at });
               archivedThreadIds.push(id);
             }
           return { archivedThreadIds };
@@ -1608,7 +1610,11 @@ describe("a coworker's archive", () => {
     expect(String(await t.tool("bot_archive_thread", { threadId: "thr_old" }))).toContain(
       new Date(START + 30 * DAY).toISOString(),
     );
-    expect(["thr_old", "thr_sub", "thr_fork"].map(t.archivedAt)).toEqual([START, START, START]);
+    expect(["thr_old", "thr_sub", "thr_fork"].map(t.archivedAt)).toEqual([
+      START,
+      START + 1,
+      START + 2,
+    ]);
     expect(await t.listed(true)).toEqual({
       threads: [
         expect.objectContaining({
