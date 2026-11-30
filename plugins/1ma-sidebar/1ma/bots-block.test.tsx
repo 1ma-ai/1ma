@@ -1664,3 +1664,132 @@ describe("coworker sections", () => {
     expect(screen.queryByRole("button", { name: strings.add })).toBeNull();
   });
 });
+
+// Real keyboard drags (KeyboardSensor) with the row geometry set by hand.
+it.each([false, true])(
+  "moves a coworker from the keyboard to the first empty section below, threads open: %s",
+  async (expanded) => {
+    const arrange = vi.fn((_input: unknown) => ({ ok: true }));
+    const extra = Array.from({ length: 3 }, (_, i) =>
+      makeSidebarThread({
+        id: `thr_extra${i}`,
+        title: `Extra ${i}`,
+        projectId: "proj_app",
+        createdAt: 4 + i,
+      }),
+    );
+    render({
+      bots: () => ({
+        bots: [
+          {
+            ...marketer(),
+            threads: expanded ? [chat("thr_bot"), ...extra.map(({ id }) => chat(id))] : [],
+          },
+        ],
+        sections: [
+          { id: "first", name: "First empty" },
+          { id: "second", name: "Second empty" },
+        ],
+      }),
+      threads: [...THREADS, ...extra],
+      writes: { "bots.v2.arrange": arrange },
+    });
+    await screen.findByText("First empty");
+    const bot = botElement("bot_m");
+    if (expanded) expect(threadIdsIn(bot).length).toBeGreaterThan(2);
+    const row = bot.querySelector<HTMLElement>("[data-1ma-bot-row]")!;
+    const main = bot.closest<HTMLElement>("[data-1ma-coworker-main]")!;
+    const first = document.querySelector<HTMLElement>('[data-1ma-coworker-section="first"]')!;
+    const second = document.querySelector<HTMLElement>('[data-1ma-coworker-section="second"]')!;
+    const botHeight = expanded ? 150 : 40;
+    bot.getBoundingClientRect = main.getBoundingClientRect = () =>
+      new DOMRect(0, 0, 240, botHeight);
+    row.getBoundingClientRect = () => new DOMRect(0, 0, 240, 40);
+    first.getBoundingClientRect = () => new DOMRect(0, botHeight + 2, 240, 28);
+    second.getBoundingClientRect = () => new DOMRect(0, botHeight + 32, 240, 28);
+    row.focus();
+    const press = async (code: string) => {
+      await act(async () => {
+        fireEvent.keyDown(row, { code });
+      });
+    };
+    await press("Space");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await press("ArrowDown");
+    await press("Space");
+    await waitFor(() => expect(arrange).toHaveBeenCalledTimes(1));
+    expect(arrange.mock.calls[0]?.[0]).toMatchObject({
+      arrangement: {
+        bots: [{ botId: "bot_m", sectionId: "first" }],
+      },
+    });
+  },
+);
+
+it.each(["empty main", "another coworker"])(
+  "drops a coworker from the keyboard on %s",
+  async (target) => {
+    const arrange = vi.fn((_input: unknown) => ({ ok: true }));
+    const inSection = target === "empty main";
+    const entry = (id: string, name: string) => ({
+      ...marketer(),
+      id,
+      name,
+      sectionId: "dest",
+      threads: [],
+    });
+    render({
+      bots: () => ({
+        bots: [
+          { ...marketer(), threads: [], sectionId: inSection ? "dest" : null },
+          ...(inSection ? [] : [entry("bot_b", "Builder"), entry("bot_c", "Cook")]),
+        ],
+        sections: [{ id: "dest", name: "Destination" }],
+      }),
+      writes: { "bots.v2.arrange": arrange },
+    });
+    await screen.findByText("Destination");
+    const bot = botElement("bot_m");
+    const row = bot.querySelector<HTMLElement>("[data-1ma-bot-row]")!;
+    const main = document.querySelector<HTMLElement>("[data-1ma-coworker-main]")!;
+    const section = document.querySelector<HTMLElement>('[data-1ma-coworker-section="dest"]')!;
+    const rect = (y: number, height: number) => () => new DOMRect(0, y, 240, height);
+    bot.getBoundingClientRect = row.getBoundingClientRect = rect(inSection ? 62 : 0, 40);
+    main.getBoundingClientRect = inSection
+      ? () => new DOMRect(0, 0, 240, main.firstElementChild ? 28 : 0)
+      : rect(0, 40);
+    section.getBoundingClientRect = inSection ? rect(32, 70) : rect(42, 112);
+    if (!inSection) {
+      botElement("bot_b").getBoundingClientRect = rect(72, 40);
+      botElement("bot_c").getBoundingClientRect = rect(114, 40);
+    }
+    row.focus();
+    const press = async (code: string) => {
+      await act(async () => {
+        fireEvent.keyDown(row, { code });
+      });
+    };
+    await press("Space");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (inSection) {
+      expect(screen.getByText(strings.outOfSections)).toBeTruthy();
+      await press("ArrowUp");
+      await press("ArrowUp");
+    } else {
+      await press("ArrowDown");
+    }
+    await press("Space");
+    await waitFor(() => expect(arrange).toHaveBeenCalledTimes(1));
+    expect(arrange.mock.calls[0]?.[0]).toMatchObject({
+      arrangement: {
+        bots: inSection
+          ? [{ botId: "bot_m", sectionId: null }]
+          : [
+              { botId: "bot_m", sectionId: "dest" },
+              { botId: "bot_b", sectionId: "dest" },
+              { botId: "bot_c", sectionId: "dest" },
+            ],
+      },
+    });
+  },
+);

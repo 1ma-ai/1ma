@@ -147,20 +147,42 @@ export function dropMove(
   };
 }
 
+const KIND_ORDER = ["bot", "section", "main"];
+
+// From the keyboard bb's sortable arrows move the dragged block so that its
+// top, or onto a later row of its own list its bottom, meets the next place.
+// That place is the target, however tall the block is with its threads open.
+const keyboardHits: CollisionDetection = ({ collisionRect, droppableRects, droppableContainers }) =>
+  droppableContainers
+    .flatMap((container) => {
+      const rect = droppableRects.get(container.id);
+      if (rect === undefined) return [];
+      const value = Math.min(
+        Math.abs(rect.top - collisionRect.top),
+        Math.abs(rect.bottom - collisionRect.bottom),
+      );
+      return [{ id: container.id, data: { droppableContainer: container, value } }];
+    })
+    .sort(
+      (a, b) =>
+        a.data.value - b.data.value ||
+        KIND_ORDER.indexOf(parseDragId(a.id)?.kind ?? "") -
+          KIND_ORDER.indexOf(parseDragId(b.id)?.kind ?? ""),
+    );
+
 // A section is dropped among sections. A coworker lands next to the coworker
 // under the pointer, else at the end of the section or main list it is over.
-// From the keyboard there is no pointer: the nearest place of any kind wins,
-// so an empty section can be reached too.
 export const coworkerCollisions: CollisionDetection = (args) => {
   const dragged = parseDragId(args.active.id)?.kind;
-  const kinds = dragged === "section" ? ["section"] : ["bot", "section", "main"];
-  const hits = reorderCollisionDetection({
+  const kinds = dragged === "section" ? ["section"] : KIND_ORDER;
+  const places = {
     ...args,
     droppableContainers: args.droppableContainers.filter((container) =>
       kinds.includes(parseDragId(container.id)?.kind ?? ""),
     ),
-  });
-  if (args.pointerCoordinates === null) return hits;
+  };
+  if (args.pointerCoordinates === null) return keyboardHits(places);
+  const hits = reorderCollisionDetection(places);
   const onBots = hits.filter((hit) => parseDragId(hit.id)?.kind === "bot");
   return onBots.length > 0 ? onBots : hits;
 };

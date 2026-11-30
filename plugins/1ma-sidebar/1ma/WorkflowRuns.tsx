@@ -36,8 +36,9 @@ const ROW_CLASS = cn(
 );
 
 // The workflow runs going on in a thread, as rows right under it, like Bots
-// Sidebar draws them. bb itself shows them only inside the thread. Without
-// the Workflows plugin no thread has a run and nothing is drawn.
+// Sidebar draws them. bb itself shows them only inside the thread. Each
+// mounted thread row asks Workflows itself: a run waiting for a slot or for
+// its first agent has no other trace. Without the plugin nothing is asked.
 export function WorkflowRuns({
   thread,
   depth,
@@ -47,20 +48,20 @@ export function WorkflowRuns({
   depth: number;
   onProjectSelect?: () => void;
 }) {
-  const origins = useRpcQuery({
+  const workflows = useRpcQuery({
     contract: sidebarRpc,
-    method: "1ma.workflowOrigins",
+    method: "1ma.workflowsEnabled",
     input: {},
   });
-  const working = origins.data?.threadIds.includes(thread.id) ?? false;
+  const enabled = workflows.data?.enabled ?? false;
   const runs = useRpcQuery({
     contract: workflowsRpc,
     pluginId: WORKFLOWS_PLUGIN_ID,
     method: "workflowActiveRuns",
     input: { threadId: thread.id },
-    enabled: working,
+    enabled,
   });
-  if (!working || !runs.data) return null;
+  if (!enabled || !runs.data) return null;
   return liveRuns(runs.data.runs).map((run) => (
     <WorkflowRunRow key={run.id} run={run} depth={depth} onProjectSelect={onProjectSelect} />
   ));
@@ -79,7 +80,11 @@ function WorkflowRunRow({
   const [open, setOpen] = useState(false);
   const agents = runningAgents(run);
   const summary =
-    run.status === "queued" ? strings.workflowQueued : strings.workflowRunning(agents.length);
+    run.status === "queued"
+      ? strings.workflowQueued
+      : agents.length === 0
+        ? strings.workflowStarting
+        : strings.workflowRunning(agents.length);
   return (
     <>
       <button
