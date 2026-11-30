@@ -977,6 +977,9 @@ describe("1ma-sidebar with the bots block", () => {
       await page.mouse.move(from.x + 60, from.y + from.height / 2);
       await page.mouse.down();
       await page.mouse.move(from.x + 66, from.y + from.height / 2 + 10, { steps: 4 });
+      await page
+        .locator('[data-1ma-bot-row][aria-pressed="true"]')
+        .waitFor({ timeout: 5 * SECOND });
       await page.mouse.move(x, y, { steps: 20 });
       await page.mouse.move(x + 2, y + 1, { steps: 2 });
     };
@@ -991,12 +994,14 @@ describe("1ma-sidebar with the bots block", () => {
             .count()) === 0,
         200,
       );
+    // Only the two coworkers this test moves: an earlier test may have shown
+    // the hidden one again.
     const listed = async () => {
       const { bots, sections } = await rpc("bots.v2.list", {});
       return {
         sections,
         bots: bots
-          .filter((bot) => !bot.hidden)
+          .filter((bot) => bot.id === side.id || bot.id === fixture.visible.id)
           .map(({ id, sectionId: inSection }) => [id, inSection]),
       };
     };
@@ -1011,6 +1016,8 @@ describe("1ma-sidebar with the bots block", () => {
       await page.getByRole("menuitem", { name: "New section" }).click();
       await page.getByRole("textbox", { name: "Section name" }).fill("Research");
       await page.getByRole("button", { name: "Create section" }).click();
+      // The dialog covers the page until it closes.
+      await page.getByRole("dialog").waitFor({ state: "detached", timeout: 30 * SECOND });
       const section = page.locator("[data-1ma-coworker-section]", { hasText: "Research" });
       await section.waitFor({ timeout: 30 * SECOND });
       sectionId = await section.getAttribute("data-1ma-coworker-section");
