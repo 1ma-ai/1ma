@@ -1504,7 +1504,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       return { botId, capabilities: store.get(botId).capabilities };
     },
     "bots.v1.get": ({ botId }) => store.releasedDetail(botId),
-    "bots.v2.list": () => ({ bots: store.list() }),
+    "bots.v2.list": () => ({ bots: store.list(), sections: store.sections() }),
     "bots.v2.forThreads": ({ keys }) => {
       const members = store.members(keys);
       return Object.fromEntries(keys.map((key) => [key, members.get(key) ?? null]));
@@ -1606,6 +1606,19 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     "bots.v2.launch": ({ botId, message }, ctx) => launch(botId, message, actorOf(ctx)),
     "bots.v2.reorderBots": ({ botIds, seen }) => {
       store.reorderBots(botIds, seen);
+      return { ok: true as const };
+    },
+    "bots.v2.createSection": ({ name }) => store.createSection(name),
+    "bots.v2.renameSection": ({ sectionId, name }) => {
+      store.renameSection(sectionId, name);
+      return { ok: true as const };
+    },
+    "bots.v2.removeSection": ({ sectionId }) => {
+      store.removeSection(sectionId);
+      return { ok: true as const };
+    },
+    "bots.v2.arrange": ({ arrangement, seen }) => {
+      store.arrange(arrangement, seen);
       return { ok: true as const };
     },
   });

@@ -3,6 +3,7 @@ Give recurring work a named AI coworker with its own instructions, memory, work 
 ## What you get
 
 - Coworkers with a name, role and face, created and edited on the **Coworkers** page.
+- Named sections that group coworkers in the sidebar; a coworker's section can also be chosen on its page.
 - A first thread in which a new coworker asks what its job is and writes its own instructions and key facts.
 - Private coworker memory, at most 3,000 characters, that the coworker keeps up to date itself.
 - Work areas such as dev, marketing or accounting. Other plugins read them to give a coworker their tools.

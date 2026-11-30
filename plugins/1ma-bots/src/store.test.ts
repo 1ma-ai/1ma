@@ -143,6 +143,7 @@ describe("a database of an earlier version", () => {
     );
     expect(t.tables().sort()).toEqual([
       "bot_events",
+      "bot_sections",
       "bot_threads",
       "bots",
       "chains",
@@ -333,6 +334,7 @@ describe("two owners in one database", () => {
     t.letter(mine, "thr_1", peer.id, "thr_3");
     mine.record({ botId: bot.id, kind: "bot.updated", actor: { kind: "owner", id: null } });
     const token = mine.addPendingStart(bot.id, []);
+    const section = mine.createSection("Ads");
     const everything = () => JSON.stringify(t.tables().map(t.rows));
     const before = everything();
 
@@ -355,8 +357,12 @@ describe("two owners in one database", () => {
     expect(theirs.dropHistory(Number.MAX_SAFE_INTEGER, 100)).toBe(false);
     theirs.saveDefaults(bot.id, { projectId: "proj_theirs" });
     theirs.reorderBots([], []);
+    expect(theirs.sections()).toEqual([]);
     for (const refused of [
       () => theirs.remove(bot.id),
+      () => theirs.renameSection(section.id, "Theirs"),
+      () => theirs.removeSection(section.id),
+      () => theirs.arrange({ sectionIds: [section.id], bots: [] }, { sectionIds: [], bots: [] }),
       () => theirs.setHidden(bot.id, true, { kind: "owner", id: null }),
       () => theirs.update({ botId: bot.id, expectedRevision: 1, name: "Theirs" }),
       () => theirs.writeMemory(bot.id, "theirs", bot.memorySha256),
@@ -502,6 +508,21 @@ describe("what a write tells", () => {
     [
       "a new place among the bots",
       ({ store }, a, b) => store.reorderBots([b, a], [a, b]),
+      ["bots"],
+    ],
+    ["a new section", ({ store }) => store.createSection("Ads"), ["bots"]],
+    [
+      "a bot put into a section",
+      ({ store }, a, b) => {
+        const seen = { sectionIds: [], bots: [a, b].map((botId) => ({ botId, sectionId: null })) };
+        store.transaction(() => {
+          const { id } = store.createSection("Ads");
+          store.arrange(
+            { sectionIds: [id], bots: [{ botId: a, sectionId: id }, seen.bots[1]!] },
+            { ...seen, sectionIds: [id] },
+          );
+        });
+      },
       ["bots"],
     ],
   ])("%s", (_name, write, expected) => {

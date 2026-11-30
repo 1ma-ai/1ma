@@ -7,7 +7,7 @@ import {
   type PluginSidebarThread,
   type PluginSidebarThreadsState,
 } from "@get-bb/plugin-sdk/app";
-import { botsRpc, type BotSummary } from "./bots/contract.js";
+import { botsRpc, type BotSection, type BotSummary } from "./bots/contract.js";
 import { threadsShownUnderBots, withoutThreads, type Members } from "./bot-threads.js";
 
 export const BOTS_PLUGIN_ID = "1ma-bots";
@@ -15,6 +15,8 @@ export const BOTS_PLUGIN_ID = "1ma-bots";
 export interface SidebarBotsState {
   status: "off" | "loading" | "unavailable" | "ready";
   bots: readonly BotSummary[];
+  // Null while 1ma-bots is a version without sections.
+  sections: readonly BotSection[] | null;
   members: Members;
 }
 
@@ -50,14 +52,20 @@ export function useSidebarBots(
     ),
     enabled,
   });
-  const nothing = { bots: NO_BOTS, members: NO_MEMBERS, panelId };
+  const nothing = { bots: NO_BOTS, sections: null, members: NO_MEMBERS, panelId };
   if (!enabled) return { status: "off", ...nothing };
   if (list.error ?? members.error) return { status: "unavailable", ...nothing };
   // Only the first reading is a wait; a new conversation does not hide the rest.
   const read = members.data ?? NO_MEMBERS;
   const first = members.isLoading && Object.keys(read).length === 0;
   if (!list.data || first) return { status: "loading", ...nothing };
-  return { status: "ready", bots: list.data.bots, members: read, panelId };
+  return {
+    status: "ready",
+    bots: list.data.bots,
+    sections: list.data.sections ?? null,
+    members: read,
+    panelId,
+  };
 }
 
 // The project groups leave out what the bots block shows. Without bot data

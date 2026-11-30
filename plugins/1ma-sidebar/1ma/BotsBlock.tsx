@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useAtom, useAtomValue } from "jotai";
 import {
   experimental_NewThreadComposer as NewThreadComposer,
@@ -62,6 +62,7 @@ import { botBranches, type Members } from "./bot-threads.js";
 import { strings } from "./strings.js";
 import type { BotDropHandler } from "./thread-drop.js";
 import { BOTS_PLUGIN_ID, useSidebarBots } from "./use-bots.js";
+import { CoworkerList, CoworkersAddMenu, type CoworkerSortable } from "./CoworkerSections.js";
 import { toast } from "sonner";
 import { getMutationErrorMessage } from "../app/ui/mutation-errors.js";
 
@@ -262,6 +263,22 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
     return null;
   }
   const openBotsPage = () => navigation.actions.activate(panelId, { target: "current" });
+  const botRow = (bot: BotSummary, sortable?: CoworkerSortable) => (
+    <BotRow
+      key={bot.id}
+      bot={bot}
+      sortable={sortable}
+      members={state.members}
+      conversations={conversations.of(bot)}
+      collapsed={collapsed.includes(bot.id)}
+      onToggle={() => toggle(bot.id)}
+      onOpenBotsPage={openBotsPage}
+      onSetHidden={(next) => void setHidden.mutate({ botId: bot.id, hidden: next })}
+      selectedThreadId={selectedThreadId}
+      onProjectSelect={onProjectSelect}
+      tree={tree}
+    />
+  );
   return (
     <div className="pb-4" data-1ma-bots-block="">
       <TopLevelSidebarSection
@@ -281,34 +298,40 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
         collapsedThreads={visible.flatMap((bot) => conversations.of(bot).open)}
         actionsMobileAlways
         actions={
-          <SidebarRowControls
-            primaryAction={
-              <SidebarControlButton label={strings.newBot} icon={NEW_ICON} onClick={openBotsPage} />
-            }
-          >
-            {null}
-          </SidebarRowControls>
+          state.sections === null ? (
+            <SidebarRowControls
+              primaryAction={
+                <SidebarControlButton
+                  label={strings.newBot}
+                  icon={NEW_ICON}
+                  onClick={openBotsPage}
+                />
+              }
+            >
+              {null}
+            </SidebarRowControls>
+          ) : (
+            <CoworkersAddMenu icon={NEW_ICON} onNewBot={openBotsPage} />
+          )
         }
       >
         {state.status === "unavailable" ? (
           <p className={`px-2 py-1 text-xs ${SIDEBAR_GROUP_TEXT_CLASS}`}>{strings.unavailable}</p>
         ) : (
           <>
-            {[...visible, ...(showHidden ? hidden : [])].map((bot) => (
-              <BotRow
-                key={bot.id}
-                bot={bot}
-                members={state.members}
-                conversations={conversations.of(bot)}
-                collapsed={collapsed.includes(bot.id)}
-                onToggle={() => toggle(bot.id)}
-                onOpenBotsPage={openBotsPage}
-                onSetHidden={(next) => void setHidden.mutate({ botId: bot.id, hidden: next })}
-                selectedThreadId={selectedThreadId}
-                onProjectSelect={onProjectSelect}
-                tree={tree}
+            {state.sections === null ? (
+              visible.map((bot) => botRow(bot))
+            ) : (
+              <CoworkerList
+                bots={state.bots}
+                sections={state.sections}
+                collapsed={collapsed}
+                onToggle={toggle}
+                threadsOf={(bot) => conversations.of(bot).open}
+                renderBot={botRow}
               />
-            ))}
+            )}
+            {showHidden ? hidden.map((bot) => botRow(bot)) : null}
             {hidden.length > 0 ? (
               <button
                 type="button"
@@ -551,6 +574,7 @@ const ONE_ACTION_INSET = {
 // stock new-thread icon and menu. Its conversations sit under the guide line.
 function BotRow({
   bot,
+  sortable,
   members,
   conversations,
   collapsed,
@@ -562,6 +586,8 @@ function BotRow({
   tree,
 }: {
   bot: BotSummary;
+  // Set where the coworker can be dragged into place.
+  sortable?: CoworkerSortable;
   members: Members;
   conversations: BotConversations;
   collapsed: boolean;
@@ -593,7 +619,15 @@ function BotRow({
   // only a row to bring it back.
   const hasChildren = !bot.hidden && (open.length > 0 || doneCount > 0);
   const isCollapsed = collapsed && hasChildren;
-  const row = useBotDropPlace(bot, "last");
+  const dropRow = useBotDropPlace(bot, "last");
+  const activator = sortable?.dragBindings.setActivatorNodeRef;
+  const row = useCallback(
+    (element: HTMLDivElement | null) => {
+      dropRow(element);
+      activator?.(element);
+    },
+    [activator, dropRow],
+  );
   const dropPlace = useBotDropTarget(bot.id);
   const dropCount = useBotDropCount();
 
@@ -633,9 +667,16 @@ function BotRow({
     ...tree,
   };
   return (
-    <div className="relative space-y-0.5" data-bot-id={bot.id}>
+    <div
+      ref={sortable?.setNodeRef}
+      style={sortable?.style}
+      className="relative space-y-0.5"
+      data-bot-id={bot.id}
+    >
       <div
         ref={row}
+        {...sortable?.dragBindings.attributes}
+        {...(sortable?.dragBindings.listeners ?? {})}
         data-sidebar-rename-row=""
         data-1ma-bot-row=""
         data-1ma-bot-hidden={bot.hidden ? "" : undefined}

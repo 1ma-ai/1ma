@@ -13,11 +13,12 @@ import {
   botsReads,
   botsWrites,
   type BotDetail,
+  type BotSection,
   type BotSummary,
   type BotThread,
   type SeenThread,
 } from "./src/contract.js";
-import { CLI_ROWS_MAX, RETENTION_BATCH, RETENTION_BUDGET_MS } from "./src/limits.js";
+import { CLI_ROWS_MAX, RETENTION_BATCH, RETENTION_BUDGET_MS, SECTIONS_MAX } from "./src/limits.js";
 import { botsRpc as sidebar5cf684b } from "./src/released/sidebar-5cf684b.js";
 import { botsRpc as sidebar8f7db7d } from "./src/released/sidebar-8f7db7d.js";
 import { BotStore } from "./src/store.js";
@@ -1346,6 +1347,125 @@ describe("review fixes", () => {
     );
     await t.rpc("bots.v2.reorderBots", { botIds: [b.id, a.id], seen });
     expect((await t.list()).bots.map((bot) => bot.id)).toEqual([b.id, a.id]);
+  });
+});
+
+describe("sections", () => {
+  type Listed = { bots: BotSummary[]; sections: BotSection[] };
+  const placed = async (t: ReturnType<typeof setup>) => {
+    const { bots, sections } = await t.rpc<Listed>("bots.v2.list");
+    return {
+      sections: sections.map((section) => section.name),
+      bots: bots.map((bot) => [bot.name, bot.sectionId] as const),
+    };
+  };
+  const arrangementOf = async (t: ReturnType<typeof setup>) => {
+    const { bots, sections } = await t.rpc<Listed>("bots.v2.list");
+    return {
+      sectionIds: sections.map((section) => section.id),
+      bots: bots.map((bot) => ({ botId: bot.id, sectionId: bot.sectionId ?? null })),
+    };
+  };
+
+  it("keeps a removed section's coworkers in the main one, in their order", async () => {
+    const t = setup();
+    const a = await t.create("Alpha");
+    const b = await t.create("Beta");
+    const c = await t.create("Gamma");
+    const ads = await t.rpc<BotSection>("bots.v2.createSection", { name: " Ads " });
+    const seo = await t.rpc<BotSection>("bots.v2.createSection", { name: "SEO" });
+    for (const bot of [a, c])
+      await t.rpc("bots.v2.update", {
+        botId: bot.id,
+        expectedRevision: bot.revision,
+        sectionId: ads.id,
+      });
+    await t.rpc("bots.v2.renameSection", { sectionId: seo.id, name: "Search" });
+    expect(await placed(t)).toEqual({
+      sections: ["Ads", "Search"],
+      bots: [
+        ["Alpha", ads.id],
+        ["Beta", null],
+        ["Gamma", ads.id],
+      ],
+    });
+    await t.rpc("bots.v2.removeSection", { sectionId: ads.id });
+    await t.rpc("bots.v2.createSection", { name: "Outreach" });
+    expect(await placed(t)).toEqual({
+      sections: ["Search", "Outreach"],
+      bots: [
+        ["Alpha", null],
+        ["Beta", null],
+        ["Gamma", null],
+      ],
+    });
+    expect(b.sectionId).toBeNull();
+  });
+
+  it("arranges coworkers and sections as dragged, and refuses what the window did not see", async () => {
+    const t = setup();
+    const a = await t.create("Alpha");
+    const b = await t.create("Beta");
+    const ads = await t.rpc<BotSection>("bots.v2.createSection", { name: "Ads" });
+    const seo = await t.rpc<BotSection>("bots.v2.createSection", { name: "SEO" });
+    const seen = await arrangementOf(t);
+    const arrangement = {
+      sectionIds: [seo.id, ads.id],
+      bots: [
+        { botId: b.id, sectionId: seo.id },
+        { botId: a.id, sectionId: null },
+      ],
+    };
+    const before = await placed(t);
+    await expect(
+      t.rpc("bots.v2.arrange", {
+        arrangement: { ...arrangement, bots: arrangement.bots.slice(1) },
+        seen,
+      }),
+    ).rejects.toMatchObject({ code: "invalid" });
+    await expect(
+      t.rpc("bots.v2.arrange", {
+        arrangement: {
+          ...arrangement,
+          bots: [{ botId: b.id, sectionId: "sec_gone" }, arrangement.bots[1]],
+        },
+        seen,
+      }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      t.rpc("bots.v2.arrange", { arrangement, seen: { ...seen, sectionIds: [seo.id, ads.id] } }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    expect(await placed(t)).toEqual(before);
+    await t.rpc("bots.v2.arrange", { arrangement, seen });
+    expect(await placed(t)).toEqual({
+      sections: ["SEO", "Ads"],
+      bots: [
+        ["Beta", seo.id],
+        ["Alpha", null],
+      ],
+    });
+    await expect(t.rpc("bots.v2.arrange", { arrangement, seen })).rejects.toMatchObject({
+      code: "conflict",
+    });
+  });
+
+  it("refuses a section that is not there and more sections than the limit", async () => {
+    const t = setup();
+    const a = await t.create("Alpha");
+    await expect(
+      t.rpc("bots.v2.update", { botId: a.id, expectedRevision: a.revision, sectionId: "sec_x" }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      t.rpc("bots.v2.renameSection", { sectionId: "sec_x", name: "Ads" }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(t.rpc("bots.v2.removeSection", { sectionId: "sec_x" })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    for (let index = 0; index < SECTIONS_MAX; index += 1)
+      await t.rpc("bots.v2.createSection", { name: `Section ${index}` });
+    await expect(t.rpc("bots.v2.createSection", { name: "One more" })).rejects.toMatchObject({
+      code: "invalid",
+    });
   });
 });
 
@@ -3589,6 +3709,7 @@ describe("nested conversations", () => {
       | "bot"
       | "destination"
       | "bots"
+      | "sections"
       | "revision";
     type Place = "source" | "target" | "ancestor";
     type Outcome = "goes through" | "conflict" | "not_found" | "invalid";
@@ -3707,6 +3828,10 @@ describe("nested conversations", () => {
             seen: [t.bot.id, t.editor.id],
           }),
       },
+      "section created": {
+        touches: ["sections"],
+        happens: (t) => t.rpc("bots.v2.createSection", { name: "Late" }),
+      },
       "bot edited": {
         touches: ["revision"],
         happens: (t) =>
@@ -3763,6 +3888,22 @@ describe("nested conversations", () => {
     const seenIn = ({ members, rows }: View, id: string) => seenThread(members, rows, id);
     const toTop = ({ members, rows }: View, id: string) => topMove(members, rows, id);
     const ofBot = { asksBb: false, source: "thr_child", refusals: { bot: "not_found" } } as const;
+    // The section a row acts on, made before the request.
+    const sectionOf = new WeakMap<Fixture, string>();
+    const withSection = async (t: Fixture) => {
+      const section = await t.rpc<{ id: string }>("bots.v2.createSection", { name: "Ads" });
+      sectionOf.set(t, section.id);
+    };
+    const arrangementOf = async (t: Fixture) => {
+      const { bots, sections } = await t.rpc<{ bots: BotSummary[]; sections?: BotSection[] }>(
+        "bots.v2.list",
+      );
+      return {
+        sectionIds: (sections ?? []).map((section) => section.id),
+        bots: bots.map((bot) => ({ botId: bot.id, sectionId: bot.sectionId ?? null })),
+      };
+    };
+    const seenArrangement = new WeakMap<Fixture, Awaited<ReturnType<typeof arrangementOf>>>();
     const setCompleted = {
       source: "thr_child",
       ancestor: "thr_parent",
@@ -3817,6 +3958,51 @@ describe("nested conversations", () => {
         asksBb: false,
         needs: ["bots"],
         input: (t) => ({ botIds: [t.editor.id, t.bot.id], seen: [t.bot.id, t.editor.id] }),
+      },
+      {
+        method: "bots.v2.createSection",
+        does: "creates a section",
+        asksBb: false,
+        needs: [],
+        input: () => ({ name: "Ads" }),
+      },
+      {
+        method: "bots.v2.renameSection",
+        does: "renames a section",
+        asksBb: false,
+        needs: [],
+        arrange: withSection,
+        input: (t) => ({ sectionId: sectionOf.get(t), name: "Outreach" }),
+      },
+      {
+        method: "bots.v2.removeSection",
+        does: "removes a section",
+        asksBb: false,
+        needs: [],
+        arrange: withSection,
+        input: (t) => ({ sectionId: sectionOf.get(t) }),
+      },
+      {
+        method: "bots.v2.arrange",
+        does: "puts a bot into a section",
+        asksBb: false,
+        needs: ["bots", "sections"],
+        arrange: async (t) => {
+          await withSection(t);
+          seenArrangement.set(t, await arrangementOf(t));
+        },
+        input: (t) => {
+          const seen = seenArrangement.get(t)!;
+          return {
+            seen,
+            arrangement: {
+              ...seen,
+              bots: seen.bots.map((bot) =>
+                bot.botId === t.bot.id ? { ...bot, sectionId: sectionOf.get(t)! } : bot,
+              ),
+            },
+          };
+        },
       },
       {
         method: "bots.v1.startThread",

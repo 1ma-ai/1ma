@@ -1,4 +1,8 @@
 export const NAME_MAX = 80;
+export const SECTION_NAME_MAX = 80;
+export const SECTIONS_MAX = 100;
+// The most bots one arrangement names.
+export const BOTS_MAX = 1_000;
 export const ROLE_MAX = 160;
 export const INSTRUCTIONS_MAX = 16_000;
 export const MEMORY_MAX = 3_000;

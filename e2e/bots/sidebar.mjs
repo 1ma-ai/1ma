@@ -57,7 +57,7 @@ export const threadLink = (page, threadId) =>
 export async function expandBot(page, botName) {
   const name = page.locator("[data-1ma-bot-row] .bb-thread-title", { hasText: botName });
   await name.waitFor({ timeout: 30_000 });
-  const expand = page.getByRole("button", { name: `Expand ${botName} threads` });
+  const expand = page.getByRole("button", { name: `Expand ${botName} threads`, exact: true });
   if ((await expand.count()) > 0) await expand.click();
 }
 

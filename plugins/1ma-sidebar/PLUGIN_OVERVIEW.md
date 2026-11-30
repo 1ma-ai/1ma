@@ -5,7 +5,8 @@
 - Exactly bb's thread list: pinned threads, custom sections, projects, machines, nested threads, row actions and drag and drop.
 - With the 1ma Coworkers plugin installed, a **Coworkers** block above the projects: each coworker with its face, role, work status and number of threads.
 - Click a coworker to open its first thread; the arrow shows all its threads as regular rows, and **Done: N** shows the finished ones.
-- **+** on a coworker opens the regular new thread composer for that coworker; **+** in the header opens the Coworkers page to create a coworker.
+- **+** on a coworker opens the regular new thread composer for that coworker; **+** in the header creates a coworker or a section.
+- Sections group coworkers under a header that folds. Drag a coworker to reorder it or move it to another section, and drag a section header to reorder sections. Rename or remove a section from its **…** menu; removing it moves its coworkers out of sections.
 - A coworker's threads appear only under the coworker. A hidden coworker's threads stay in their projects.
 
 ## How it works

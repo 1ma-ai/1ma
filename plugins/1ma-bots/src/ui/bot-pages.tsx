@@ -100,6 +100,9 @@ interface Draft {
   appearance: Appearance;
   hidden: boolean;
   reach: string[] | null;
+  // Undefined until chosen here: the sidebar moves coworkers between
+  // sections without a new revision, so the page shows the latest one.
+  sectionId?: string | null;
   newChat: NewChat;
 }
 
@@ -126,6 +129,12 @@ function draftOf(bot: BotDetail | null): Draft {
     reach: bot?.reach ?? null,
     newChat: bot?.newChat ?? {},
   };
+}
+
+// The new-thread fields as sent: a blank first message is no first message.
+function newChatOf({ firstMessage, ...rest }: Draft["newChat"]): Draft["newChat"] {
+  const trimmed = firstMessage?.trim();
+  return trimmed ? { ...rest, firstMessage: trimmed } : rest;
 }
 
 export function BotEditor({ bot }: { bot: BotDetail | null }) {
@@ -164,10 +173,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       capabilities: parseCapabilities(draft.capabilities),
       instructions: draft.instructions,
       appearance: draft.appearance,
-      newChat: {
-        ...draft.newChat,
-        firstMessage: draft.newChat.firstMessage?.trim() || undefined,
-      },
+      newChat: newChatOf(draft.newChat),
     };
     try {
       if (bot === null) {
@@ -181,6 +187,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           memory: draft.memory,
           hidden: draft.hidden,
           reach: draft.reach,
+          ...(draft.sectionId !== undefined && { sectionId: draft.sectionId }),
         });
         setDirty(false);
       }
@@ -310,6 +317,10 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
               onChange={(event) => set("memory", event.target.value)}
             />
           </Field>
+          <SectionField
+            value={draft.sectionId === undefined ? (bot.sectionId ?? null) : draft.sectionId}
+            onChange={(id) => set("sectionId", id)}
+          />
           <ReachField
             botId={bot.id}
             reach={draft.reach}
@@ -373,6 +384,39 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
         </ConfirmDeleteDialog>
       ) : null}
     </form>
+  );
+}
+
+const NO_SECTION = "";
+
+function SectionField({
+  value,
+  onChange,
+}: {
+  value: string | null;
+  onChange: (sectionId: string | null) => void;
+}) {
+  const list = useRpcQuery({ contract: botsRpc, method: "bots.v2.list", input: {} });
+  const sections = list.data?.sections ?? [];
+  if (sections.length === 0 && value === null) return null;
+  return (
+    <Field id="bot-section" label={strings.fields.section} hint={strings.fields.sectionHint}>
+      <select
+        id="bot-section"
+        value={value ?? NO_SECTION}
+        onChange={(event) =>
+          onChange(event.target.value === NO_SECTION ? null : event.target.value)
+        }
+        className="h-8 min-w-0 self-start rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base"
+      >
+        <option value={NO_SECTION}>{strings.fields.noSection}</option>
+        {sections.map((section) => (
+          <option key={section.id} value={section.id}>
+            {section.name}
+          </option>
+        ))}
+      </select>
+    </Field>
   );
 }
 

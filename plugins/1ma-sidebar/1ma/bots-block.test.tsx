@@ -19,7 +19,7 @@ import { makePluginProject, makeSidebarThread } from "../app/model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../app/preferences/preferences-sync.js";
 import { defaultPreferences } from "../shared/preferences.js";
 import { avatarDataUrl } from "./bots/avatar.js";
-import type { BotMember, BotSummary, BotThread, ChatStart } from "./bots/contract.js";
+import type { BotMember, BotSection, BotSummary, BotThread, ChatStart } from "./bots/contract.js";
 import { strings } from "./strings.js";
 import type * as ThreadDrop from "./thread-drop.js";
 import type { BotDrop, BotDropTarget } from "./thread-drop.js";
@@ -83,19 +83,22 @@ function marketer(hidden = false): Bot {
 const eachKey = <Value,>(input: unknown, read: (key: string) => Value): Record<string, Value> =>
   Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, read(key)]));
 
+interface Bots {
+  bots: Bot[];
+  // Left out, 1ma-bots is a version without sections.
+  sections?: BotSection[];
+}
+
 // 1ma-bots' reads of these bots.
-function readsOf(bots: () => { bots: Bot[] } | Promise<{ bots: Bot[] }>) {
+function readsOf(bots: () => Bots | Promise<Bots>) {
   return {
-    "bots.v2.list": async () => ({
-      bots: (await bots()).bots.map(({ id, name, role, appearance, capabilities, hidden }) => ({
-        id,
-        name,
-        role,
-        appearance,
-        capabilities,
-        hidden,
-      })),
-    }),
+    "bots.v2.list": async () => {
+      const read = await bots();
+      return {
+        bots: read.bots.map(({ threads: _threads, ...summary }) => summary),
+        ...(read.sections && { sections: read.sections }),
+      };
+    },
     "bots.v2.forThreads": async (input: unknown) => {
       const members = new Map<string, BotMember>();
       for (const bot of (await bots()).bots) {
@@ -124,7 +127,8 @@ function drag(threadIds: string[], target: BotDropTarget | null) {
 const on = (place: BotDropTarget["place"]): BotDropTarget => ({ botId: "bot_m", place });
 
 function render(options: {
-  bots?: () => { bots: Bot[] } | Promise<{ bots: Bot[] }>;
+  bots?: () => Bots | Promise<Bots>;
+  writes?: Record<string, (input: unknown) => unknown>;
   reads?: Partial<ReturnType<typeof readsOf>>;
   botsInstalled?: boolean;
   settings?: Record<string, boolean>;
@@ -170,6 +174,7 @@ function render(options: {
         "bots.v2.assign": options.assign ?? (() => ({ botId: "bot_m", startedFromBot: false })),
         "bots.v2.get": () => ({ start: options.start ?? {} }),
         "bots.v1.startThread": options.startThread ?? (() => ({ threadId: "thr_started" })),
+        ...options.writes,
       },
     },
   );
@@ -1338,5 +1343,141 @@ describe("Codex review of 7c540b3: a partial refusal says what moved, not where 
     });
     expect(toasts.success).not.toHaveBeenCalled();
     expect(server.owned).toEqual(["thr_bot", "keep", "thr_plain"]);
+  });
+});
+
+describe("coworker sections", () => {
+  const DEV: BotSection = { id: "sec_dev", name: "Dev" };
+  const coder = (): Bot => ({
+    ...marketer(),
+    id: "bot_c",
+    name: "Coder",
+    role: "",
+    sectionId: DEV.id,
+    threads: [chat("thr_plain")],
+  });
+  const withDev = () => ({ bots: [marketer(), coder()], sections: [DEV] });
+  const sectionElement = () =>
+    document.querySelector<HTMLElement>(`[data-1ma-coworker-section="${DEV.id}"]`);
+
+  it("shows the main list without a header, then each section that folds", async () => {
+    const writes: unknown[] = [];
+    render({
+      bots: withDev,
+      setPreference: (input) => {
+        writes.push(input);
+        return input;
+      },
+    });
+    await screen.findByText("Coder");
+    const main = document.querySelector<HTMLElement>("[data-1ma-coworker-main]");
+    expect(main?.contains(botElement("bot_m"))).toBe(true);
+    expect(main?.contains(botElement("bot_c"))).toBe(false);
+    expect(sectionElement()?.contains(botElement("bot_c"))).toBe(true);
+    expect(sectionElement()?.textContent).toContain("Dev");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.collapseSection("Dev") }));
+    expect(screen.queryByText("Coder")).toBeNull();
+    expect(screen.getByText("Marketer")).toBeTruthy();
+    await waitFor(() =>
+      expect(writes).toContainEqual(
+        expect.objectContaining({ key: "collapsedBots", value: ["section:sec_dev"] }),
+      ),
+    );
+  });
+
+  it("shows a section that has no coworkers yet", async () => {
+    render({ bots: () => ({ bots: [marketer()], sections: [DEV] }) });
+    await screen.findByText("Marketer");
+    expect(sectionElement()?.textContent).toContain("Dev");
+  });
+
+  it("creates a section from the + of the header", async () => {
+    const created: unknown[] = [];
+    render({
+      bots: withDev,
+      writes: {
+        "bots.v2.createSection": (input) => {
+          created.push(input);
+          return { id: "sec_ads", name: "Ads" };
+        },
+      },
+    });
+    await screen.findByText("Coder");
+    fireEvent.keyDown(screen.getByRole("button", { name: strings.add }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.newSection }));
+    const dialog = await screen.findByRole("dialog", { name: strings.newSection });
+    const name = await screen.findByRole("textbox", { name: strings.sectionName });
+    fireEvent.click(screen.getByRole("button", { name: strings.createSection }));
+    expect(await screen.findByText(strings.sectionNameEmpty)).toBeTruthy();
+    fireEvent.change(name, { target: { value: "  Ads " } });
+    fireEvent.click(screen.getByRole("button", { name: strings.createSection }));
+    await waitFor(() => expect(created).toEqual([{ name: "Ads" }]));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+  });
+
+  it("keeps the dialog open with the reason when the section is not created", async () => {
+    render({
+      bots: withDev,
+      writes: {
+        "bots.v2.createSection": () => {
+          throw new Error("There can be at most 100 sections.");
+        },
+      },
+    });
+    await screen.findByText("Coder");
+    fireEvent.keyDown(screen.getByRole("button", { name: strings.add }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.newSection }));
+    fireEvent.change(await screen.findByRole("textbox", { name: strings.sectionName }), {
+      target: { value: "Ads" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.createSection }));
+    expect(await screen.findByText(/at most 100 sections/)).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: strings.newSection })).toBeTruthy();
+  });
+
+  it("renames and removes a section from its menu", async () => {
+    const calls: unknown[] = [];
+    render({
+      bots: withDev,
+      writes: {
+        "bots.v2.renameSection": (input) => {
+          calls.push(["rename", input]);
+          return { ok: true };
+        },
+        "bots.v2.removeSection": (input) => {
+          calls.push(["remove", input]);
+          return { ok: true };
+        },
+      },
+    });
+    await screen.findByText("Coder");
+    const menu = () =>
+      fireEvent.keyDown(screen.getByRole("button", { name: strings.sectionActions("Dev") }), {
+        key: "Enter",
+      });
+    menu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.renameSection }));
+    const name = await screen.findByRole("textbox", { name: strings.sectionName });
+    expect((name as HTMLInputElement).value).toBe("Dev");
+    fireEvent.change(name, { target: { value: "Engineering" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.saveSection }));
+    await waitFor(() =>
+      expect(calls).toEqual([["rename", { sectionId: "sec_dev", name: "Engineering" }]]),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    menu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.removeSection }));
+    await screen.findByText(strings.removeSectionDescription("Dev"));
+    fireEvent.click(screen.getByRole("button", { name: strings.removeSectionConfirm }));
+    await waitFor(() => expect(calls).toContainEqual(["remove", { sectionId: "sec_dev" }]));
+  });
+
+  it("keeps the + a new-coworker button while 1ma-bots has no sections", async () => {
+    render({ bots: () => ({ bots: [marketer()] }) });
+    await screen.findByText("Marketer");
+    expect(screen.getByRole("button", { name: strings.newBot })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: strings.add })).toBeNull();
   });
 });

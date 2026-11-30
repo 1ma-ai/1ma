@@ -9,6 +9,9 @@ import {
   NAME_MAX,
   REACH_MAX,
   ROLE_MAX,
+  BOTS_MAX,
+  SECTION_NAME_MAX,
+  SECTIONS_MAX,
   THREAD_IDS_MAX,
 } from "./limits.js";
 
@@ -121,8 +124,23 @@ export const botSummarySchema = z.object({
   appearance: appearanceSchema,
   capabilities: z.array(z.string()),
   hidden: z.boolean(),
+  // The owner's section; null is the main one, drawn without a header. A
+  // 1ma-bots released before sections leaves it out.
+  sectionId: z.string().nullable().optional(),
 });
 export type BotSummary = z.infer<typeof botSummarySchema>;
+
+export const sectionNameSchema = singleLine(z.string().trim().min(1).max(SECTION_NAME_MAX));
+export const botSectionSchema = z.object({ id: z.string(), name: z.string() });
+export type BotSection = z.infer<typeof botSectionSchema>;
+
+// Where each bot stands: the sections in their order, and the bots in theirs
+// with the section each one is in.
+export const arrangementSchema = z.object({
+  sectionIds: z.array(z.string()).max(SECTIONS_MAX),
+  bots: z.array(z.object({ botId: z.string(), sectionId: z.string().nullable() })).max(BOTS_MAX),
+});
+export type Arrangement = z.infer<typeof arrangementSchema>;
 
 export const botDetailSchema = botSummarySchema.extend({
   reach: z.array(z.string()).nullable(),
@@ -212,6 +230,7 @@ export const updateBotInput = z.object({
   reach: z.array(z.string()).max(REACH_MAX).nullable().optional(),
   newChat: newChatSchema.optional(),
   clearDefaults: z.literal(true).optional(),
+  sectionId: z.string().nullable().optional(),
 });
 export type UpdateBotInput = z.infer<typeof updateBotInput>;
 
@@ -298,7 +317,11 @@ export const botsReads = {
   },
   "bots.v2.list": {
     input: z.object({}),
-    output: z.object({ bots: z.array(botSummarySchema) }),
+    // A 1ma-bots released before sections sends none.
+    output: z.object({
+      bots: z.array(botSummarySchema),
+      sections: z.array(botSectionSchema).optional(),
+    }),
     tags: () => [tags.bots],
   },
   "bots.v2.forThreads": {
@@ -387,6 +410,22 @@ export const botsWrites = {
     output: ok,
   },
   "bots.v2.launch": { input: launchInput, output: threadId },
+  "bots.v2.createSection": {
+    input: z.object({ name: sectionNameSchema }),
+    output: botSectionSchema,
+  },
+  "bots.v2.renameSection": {
+    input: z.object({ sectionId: z.string(), name: sectionNameSchema }),
+    output: ok,
+  },
+  // Its bots go to the main section, in their order.
+  "bots.v2.removeSection": { input: z.object({ sectionId: z.string() }), output: ok },
+  // The arrangement after a drag, and the one the window showed: anything else
+  // by then is a conflict.
+  "bots.v2.arrange": {
+    input: z.object({ arrangement: arrangementSchema, seen: arrangementSchema }),
+    output: ok,
+  },
 } as const satisfies Record<string, PluginRpcMethodContract>;
 
 export const botsRpc = { ...botsReads, ...botsWrites };

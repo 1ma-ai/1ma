@@ -31,6 +31,10 @@ export const strings = {
       "How the coworker works. Leave empty and the coworker asks you about its job in its first thread.",
     memory: "Memory",
     memoryHint: `Facts the coworker keeps between threads, at most ${MEMORY_MAX} characters. The coworker updates it itself.`,
+    section: "Section",
+    sectionHint:
+      "Where the coworker sits in the sidebar. Sections are made with the + of the Coworkers block.",
+    noSection: "No section",
   },
   newChat: {
     title: "New threads",
@@ -188,6 +192,8 @@ export const agentText = {
   moveElsewhere: "These threads are no longer assigned to this coworker, so nothing was moved.",
   treeChanged: "The tree changed since it was shown, so nothing was done.",
   botsReordered: "The order of the coworkers changed since it was shown, so nothing was moved.",
+  noSuchSection: "There is no such section.",
+  tooManySections: (max: number) => `There can be at most ${max} sections.`,
   moveNotUndone: (reason: string, titles: readonly string[]) =>
     `${reason}. These may not be where they were: ${titles.join(", ")}`,
 } as const;

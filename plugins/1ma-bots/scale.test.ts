@@ -145,7 +145,8 @@ describe("1000 bots and 50 000 conversations", () => {
     ["bots.v1.forThread", { threadId: thread }, 100, 3, 0],
     ["bots.v1.get", { botId: bot }, 30_000, 3, 0],
     ["bots.v1.events", { botId: bot }, 100, 3, 0],
-    ["bots.v2.list", {}, 650_000, 1, 0],
+    // The bots and their sections, one statement each.
+    ["bots.v2.list", {}, 650_000, 2, 0],
     [
       "bots.v2.forThreads",
       { keys: Array.from({ length: 200 }, (_, i) => threadId(i, 3)) },
