@@ -1,29 +1,29 @@
-Give recurring work a named AI coworker: a bot with its own instructions, memory, work areas and conversations.
+Give recurring work a named AI coworker with its own instructions, memory, work areas and threads.
 
 ## What you get
 
-- Bots with a name, role and face, created and edited on the **Bots** page.
-- A first conversation in which a new bot asks what its job is and writes its own instructions and key facts.
-- Private bot memory, at most 3,000 characters, that the bot keeps up to date itself.
-- Work areas such as dev, marketing or accounting. Other plugins read them to give a bot their tools.
-- Letters between bots, queued in the recipient's conversation. The owner chooses whom each bot may write to, and an exchange stops after a fixed number of letters.
-- A **Bot** row in a conversation's Info tab to assign it to a bot, and an activity log on each bot's page.
-- Manual **done** for bot conversations; idle conversations can be marked done automatically if you turn it on.
+- Coworkers with a name, role and face, created and edited on the **Coworkers** page.
+- A first thread in which a new coworker asks what its job is and writes its own instructions and key facts.
+- Private coworker memory, at most 3,000 characters, that the coworker keeps up to date itself.
+- Work areas such as dev, marketing or accounting. Other plugins read them to give a coworker their tools.
+- Letters between coworkers, queued in the recipient's thread. The owner chooses whom each coworker may write to, and an exchange stops after a fixed number of letters.
+- A **Coworker** row in a thread's Info tab to assign it to a coworker, and an activity log on each coworker's page.
+- Manual **done** for coworker threads; idle threads can be marked done automatically if you turn it on.
 
 ## How it works
 
-Bot state lives in the plugin's own database on the 1ma server, never in project files. A conversation started from a bot belongs to the bot from its first turn. In a bot's conversations 1ma adds the bot's instructions, memory and the first bots it may write to, and gives the agent five tools: `bot_read`, `bot_memory_update`, `bot_update_identity`, `bot_find` and `bot_message`.
+Coworker state lives in the plugin's own database on the 1ma server, never in project files. A thread started from a coworker belongs to the coworker from its first turn. In a coworker's threads 1ma adds the coworker's instructions, memory and the first coworkers it may write to, and gives the agent five tools: `bot_read`, `bot_memory_update`, `bot_update_identity`, `bot_find` and `bot_message`.
 
-What happened while the plugin was off is caught up with at the next start: deleted conversations, continued ones, questions, failures and new work. Removing a bot deletes its letters, exchanges and activity log; its conversations stay.
+What happened while the plugin was off is caught up with at the next start: deleted threads, continued ones, questions, failures and new work. Removing a coworker deletes its letters, exchanges and activity log; its threads stay.
 
-Other plugins ask `bots.v1.forThread` which bot a conversation belongs to and which work areas it has. The plugin works on its own: without a bots sidebar the regular 1ma panel stays as it is, and without plugins that read work areas the labels simply do nothing.
+Other plugins ask `bots.v1.forThread` which coworker a thread belongs to and which work areas it has. The plugin works on its own: without a coworkers sidebar the regular 1ma panel stays as it is, and without plugins that read work areas the labels simply do nothing.
 
 ## Settings
 
-- **Mark idle bot conversations done after (hours)**: 0, off by default.
-- **Letters per exchange between bots**: 6 by default. Your own message in a conversation starts a new exchange.
-- **Letters per bot per hour**: 20 by default.
-- **Keep bot letters and activity for (days)**: 30 by default. Older records of bot activity and of who wrote to whom, and exchanges that ended, are deleted; 0 keeps everything. Conversations with the letters in them, memory and instructions are never deleted, and an exchange a conversation is still in stays.
+- **Mark idle coworker threads done after (hours)**: 0, off by default.
+- **Letters per exchange between coworkers**: 6 by default. Your own message in a thread starts a new exchange.
+- **Letters per coworker per hour**: 20 by default.
+- **Keep coworker letters and activity for (days)**: 30 by default. Older records of coworker activity and of who wrote to whom, and exchanges that ended, are deleted; 0 keeps everything. Threads with the letters in them, memory and instructions are never deleted, and an exchange a thread is still in stays.
 
 ## Requirements
 

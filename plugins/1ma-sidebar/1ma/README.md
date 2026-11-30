@@ -27,8 +27,8 @@
       Состояние каждого разговора считает `experimental_resolveThreadStatus`,
       как в строках bb.
   - При наведении штатные «+» (новый разговор в композере bb через
-    `bots.v1.startThread`) и «…»: новый разговор, «New conversation in
-    project…» и «New conversation in a separate branch…» (только когда есть
+    `bots.v1.startThread`) и «…»: новый разговор, «New thread in
+    project…» и «New thread in a separate branch…» (только когда есть
     проекты), настройки бота, скрыть или вернуть бота (`bots.v1.setHidden`).
     Композер открывается с полями нового разговора бота (`start` из
     `bots.v2.get`), взятыми один раз при открытии; два пункта с местом

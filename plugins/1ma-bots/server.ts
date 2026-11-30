@@ -1638,12 +1638,12 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   bb.cli.register(
     defineCli({
       name: bb.pluginId,
-      summary: "List 1ma bots and start their conversations",
+      summary: "List 1ma coworkers and start their threads",
       description:
-        "Public facts about 1ma bots: id, name, role, work areas and number of conversations. Bots write to each other with their bot_message tool. An automation starts a bot with the start command.",
+        "Public facts about 1ma coworkers: id, name, role, work areas and number of threads. Coworkers write to each other with their bot_message tool. An automation starts a coworker with the start command.",
       commands: {
         list: cliCommand({
-          summary: "List all bots",
+          summary: "List all coworkers",
           options: { json: { type: "boolean", description: "Emit machine-readable JSON" } },
           run(input) {
             const bots = facts(store.list());
@@ -1654,7 +1654,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           },
         }),
         find: cliCommand({
-          summary: `Find bots by name, role or work area; at most ${CLI_ROWS_MAX}`,
+          summary: `Find coworkers by name, role or work area; at most ${CLI_ROWS_MAX}`,
           positionals: [
             {
               name: "text",
@@ -1679,12 +1679,12 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           },
         }),
         start: cliCommand({
-          summary: "Start a conversation of a bot",
+          summary: "Start a thread of a coworker",
           description: agentText.launch.help,
           positionals: [
             {
               name: "bot",
-              description: "Bot id, or its name when only one has it",
+              description: "Coworker id, or its name when only one has it",
               required: true,
             },
           ],
@@ -1693,7 +1693,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
               type: "string",
               placeholder: "text",
               stdin: true,
-              description: "First message; without it, the one in the bot's settings",
+              description: "First message; without it, the one in the coworker's settings",
             },
             json: { type: "boolean", description: "Emit machine-readable JSON" },
           },

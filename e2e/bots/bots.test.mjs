@@ -414,13 +414,13 @@ describe("1ma-sidebar with the bots block", () => {
 
         const layout = await groupsOf(
           page,
-          ["Bots", "Alpha", "Beta"],
+          ["Coworkers", "Alpha", "Beta"],
           [fixture.v1, fixture.v2, fixture.plain, fixture.h1],
         );
-        assert.deepEqual(layout.order, ["Bots", "Alpha", "Beta"], "the bots block is on top");
+        assert.deepEqual(layout.order, ["Coworkers", "Alpha", "Beta"], "the bots block is on top");
         assert.deepEqual(layout.groupOf, {
-          [fixture.v1]: "Bots",
-          [fixture.v2]: "Bots",
+          [fixture.v1]: "Coworkers",
+          [fixture.v2]: "Coworkers",
           [fixture.plain]: "Alpha",
           [fixture.h1]: "Beta",
         });
@@ -531,14 +531,14 @@ describe("1ma-sidebar with the bots block", () => {
       const projectNew = page.getByRole("button", { name: "New thread in Alpha", exact: true });
       const [stockIcon, botIcon, headerIcon] = await Promise.all([
         iconOf(projectNew),
-        iconOf(page.getByRole("button", { name: "New conversation with Visual Bot", exact: true })),
-        iconOf(page.getByRole("button", { name: "New bot", exact: true })),
+        iconOf(page.getByRole("button", { name: "New thread with Visual Bot", exact: true })),
+        iconOf(page.getByRole("button", { name: "New coworker", exact: true })),
       ]);
       assert.ok(stockIcon !== null);
       assert.equal(botIcon, stockIcon, "the bot's + is bb's new-thread icon");
       assert.equal(headerIcon, stockIcon, "the Bots header's + is bb's new-thread icon");
 
-      const botsHeader = page.getByText("Bots", { exact: true }).first();
+      const botsHeader = page.getByText("Coworkers", { exact: true }).first();
       const alphaHeader = page.getByText("Alpha", { exact: true }).first();
       await botsHeader.hover();
       await page.screenshot({
@@ -553,7 +553,7 @@ describe("1ma-sidebar with the bots block", () => {
 
       await botRow.hover();
       await page.getByRole("button", { name: "Visual Bot actions" }).click();
-      await page.getByRole("menuitem", { name: "Bot settings" }).click();
+      await page.getByRole("menuitem", { name: "Coworker settings" }).click();
       await page.locator("ul li button", { hasText: "Visual Bot" }).first().click();
       await page
         .getByText("Instructions", { exact: true })
@@ -574,10 +574,10 @@ describe("1ma-sidebar with the bots block", () => {
       await botRow.hover();
       await page.getByRole("button", { name: "Visual Bot actions" }).click();
       await page
-        .getByRole("menuitem", { name: "New conversation in a separate branch…", exact: true })
+        .getByRole("menuitem", { name: "New thread in a separate branch…", exact: true })
         .click();
       const dialog = page.getByRole("dialog", {
-        name: "New conversation with Visual Bot in a separate branch",
+        name: "New thread with Visual Bot in a separate branch",
       });
       await dialog.waitFor({ timeout: 30 * SECOND });
       await dialog
@@ -935,7 +935,7 @@ describe("1ma-sidebar with the bots block", () => {
       );
       await threadLink(group, fork.id).click();
       const info = page.getByRole("button", { name: "Show thread info panel" });
-      const preview = page.getByRole("button", { name: "View bot instructions" });
+      const preview = page.getByRole("button", { name: "View coworker instructions" });
       if (!(await preview.isVisible())) {
         if (!(await info.isVisible()))
           await page.getByRole("button", { name: "Show right panel" }).click();
@@ -950,11 +950,11 @@ describe("1ma-sidebar with the bots block", () => {
       });
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Editor", exact: true }).click();
-      await page.getByRole("menuitem", { name: "No bot" }).click();
+      await page.getByRole("menuitem", { name: "No coworker" }).click();
       await threadLink(group, fork.id).waitFor({ state: "detached" });
       await threadLink(page, fork.id).waitFor();
       assert.equal(
-        (await groupsOf(page, ["Bots", "Alpha", "Beta"], [fork.id])).groupOf[fork.id],
+        (await groupsOf(page, ["Coworkers", "Alpha", "Beta"], [fork.id])).groupOf[fork.id],
         "Beta",
       );
       assert.equal(await rpc("bots.v1.forThread", { threadId: fork.id }), null);
@@ -1037,13 +1037,13 @@ describe("released and new plugins installed one at a time", () => {
       await threadLink(page, fixture.second).waitFor({ timeout: 30 * SECOND });
       const layout = await groupsOf(
         page,
-        ["Bots", "Alpha", "Beta"],
+        ["Coworkers", "Alpha", "Beta"],
         [fixture.first, fixture.second],
       );
       assert.deepEqual(layout.groupOf, { [fixture.first]: "Alpha", [fixture.second]: "Alpha" });
       assert.equal(await page.locator(`[data-bot-id="${fixture.bot.id}"]`).count(), 0);
       assert.equal(
-        await page.getByText("Bots are unavailable right now.", { exact: false }).count(),
+        await page.getByText("Coworkers are unavailable right now.", { exact: false }).count(),
         0,
       );
       await screenshot(page, "rollout-new-sidebar-released-bots");
@@ -1095,7 +1095,7 @@ describe("released and new plugins installed one at a time", () => {
         { first: 1, second: 1, plain: 1 },
       );
       assert.equal(
-        await page.getByText("Bots are unavailable right now.", { exact: false }).count(),
+        await page.getByText("Coworkers are unavailable right now.", { exact: false }).count(),
         0,
       );
       assert.deepEqual(problems, []);
