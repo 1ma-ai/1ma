@@ -7,7 +7,8 @@
   "type": "module",
   "files": [
     "skills",
-    "PLUGIN_OVERVIEW.md"
+    "PLUGIN_OVERVIEW.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
     "bb": ">=0.49",

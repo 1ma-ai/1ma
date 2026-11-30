@@ -18,7 +18,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { makePluginProject, makeSidebarThread } from "../app/model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../app/preferences/preferences-sync.js";
 import { defaultPreferences } from "../shared/preferences.js";
-import { avatarDataUrl } from "./bots/avatar.js";
+import { bodyPath } from "./bots/avatar.js";
 import type { BotMember, BotSection, BotSummary, BotThread, ChatStart } from "./bots/contract.js";
 import { strings } from "./strings.js";
 import type * as ThreadDrop from "./thread-drop.js";
@@ -308,13 +308,110 @@ describe("the bots block", () => {
     await screen.findByText("Creatives");
   });
 
-  it("draws the bot's own image", async () => {
+  it("draws a coworker from an older 1ma-bots by the nearest look", async () => {
     const appearance = { shape: "pill", face: "happy", color: "#e07a2c" } as const;
-    render({ bots: () => ({ bots: [{ ...marketer(), appearance }] }) });
+    render({ bots: () => ({ bots: [{ ...marketer(), appearance, threads: [] }] }) });
     await screen.findByText("Marketer");
-    expect(botElement("bot_m").querySelector("img")?.getAttribute("src")).toBe(
-      avatarDataUrl(appearance),
-    );
+    const face = botElement("bot_m").querySelector("[data-1ma-coworker-face]")!;
+    expect(face.getAttribute("data-1ma-coworker-face")).toBe("happy");
+    expect(face.querySelector("path")?.getAttribute("d")).toBe(bodyPath("capsule"));
+    expect(face.querySelector("path")?.getAttribute("fill")).toBe("#e07a2c");
+  });
+
+  describe("a coworker's face", () => {
+    const look = {
+      shape: "hexagon",
+      expression: "proud",
+      color: "#3b93f0",
+      motion: "lively",
+    } as const;
+    const withThread = (thread: Partial<Parameters<typeof makeSidebarThread>[0]>) =>
+      render({
+        threads: [
+          makeSidebarThread({
+            id: "thr_bot",
+            projectId: "proj_app",
+            title: "Creatives",
+            ...thread,
+          }),
+        ],
+        bots: () => ({ bots: [{ ...marketer(), look }] }),
+      });
+    const face = async () => {
+      await screen.findByText("Marketer");
+      return botElement("bot_m").querySelector("[data-1ma-coworker-face]")!;
+    };
+
+    it("is asleep long after its last thread moved", async () => {
+      withThread({ updatedAt: 1, latestAttentionAt: 1 });
+      const drawn = await face();
+      expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("sleepy");
+      expect(drawn.getAttribute("data-1ma-coworker-motion")).toBe("lively");
+      expect(drawn.querySelector("path")?.getAttribute("d")).toBe(bodyPath("hexagon"));
+    });
+
+    it("is the chosen one, moving, while a thread works", async () => {
+      withThread({ status: "active", runtimeStatus: "active" });
+      const drawn = await face();
+      await waitFor(() => expect(drawn.getAttribute("data-1ma-coworker-motion")).toBe("working"));
+      expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("proud");
+    });
+
+    it("is the chosen one, awake, while a thread waits for an answer", async () => {
+      withThread({ hasPendingInteraction: true });
+      const drawn = await face();
+      await waitFor(() => expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("proud"));
+      expect(drawn.getAttribute("data-1ma-coworker-motion")).toBe("lively");
+    });
+
+    it("is the chosen one, awake, while a thread has an unread error", async () => {
+      withThread({ status: "error" });
+      const drawn = await face();
+      await waitFor(() => expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("proud"));
+    });
+
+    const withTwo = (
+      second: NonNullable<Parameters<typeof makeSidebarThread>[0]> & { id: string },
+      completed: boolean,
+    ) =>
+      render({
+        threads: [
+          makeSidebarThread({ id: "thr_bot", projectId: "proj_app", title: "Creatives" }),
+          makeSidebarThread({ projectId: "proj_app", ...second }),
+        ],
+        bots: () => ({
+          bots: [{ ...marketer(), look, threads: [chat("thr_bot"), chat(second.id, completed)] }],
+        }),
+      });
+
+    it("is working while a thread marked done still runs a command", async () => {
+      withTwo(
+        {
+          id: "thr_done",
+          title: "Report",
+          activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 1, planMode: 0 },
+        },
+        true,
+      );
+      const drawn = await face();
+      await waitFor(() => expect(drawn.getAttribute("data-1ma-coworker-motion")).toBe("working"));
+      expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("proud");
+    });
+
+    it("is awake while a subthread has an unread error", async () => {
+      withTwo(
+        {
+          id: "thr_sub",
+          title: "Banner draft",
+          parentThreadId: "thr_bot",
+          status: "error",
+          isUnread: true,
+        },
+        false,
+      );
+      const drawn = await face();
+      await waitFor(() => expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("proud"));
+    });
   });
 
   it("with only hidden bots it stays, so they can be shown again", async () => {

@@ -2,7 +2,7 @@ Give recurring work a named AI coworker with its own instructions, memory, work 
 
 ## What you get
 
-- Coworkers with a name, role and face, created and edited on the **Coworkers** page.
+- Coworkers with a name, role and look, created and edited on the **Coworkers** page. A look is a shape, an expression, a colour and a way of moving; in the sidebar the face moves while the coworker works, gets bored after 30 idle minutes and falls asleep after 2 hours.
 - Named sections that group coworkers in the sidebar; a coworker's section can also be chosen on its page.
 - A first thread in which a new coworker asks what its job is and writes its own instructions and key facts.
 - Private coworker memory, at most 3,000 characters, that the coworker keeps up to date itself.
@@ -29,3 +29,7 @@ Other plugins ask `bots.v1.forThread` which coworker a thread belongs to and whi
 ## Requirements
 
 1ma 0.49 or newer. No account or external service; your agent provider's normal costs apply.
+
+## Credits
+
+Coworker shapes, eyes and expressions are adapted from [bloub](https://github.com/jeremy-prt/bloub) by Jérémy Perret (MIT); see `THIRD_PARTY_NOTICES.md`.

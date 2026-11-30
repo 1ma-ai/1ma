@@ -16,17 +16,12 @@ import { EmptyStatePanel } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { strings } from "../../strings.js";
-import { avatarDataUrl } from "../avatar.js";
-import {
-  botsRpc,
-  type Appearance,
-  type BotDetail,
-  type BotSummary,
-  type NewChat,
-} from "../contract.js";
+import { lookOfBot } from "../avatar.js";
+import { botsRpc, type BotDetail, type Look, type BotSummary, type NewChat } from "../contract.js";
 import { MEMORY_MAX } from "../limits.js";
-import { randomAppearance } from "../appearance.js";
+import { randomLook } from "../appearance.js";
 import { Field } from "./field.js";
+import { LookImage, LookPicker } from "./look-picker.js";
 import { NewChatFields } from "./new-chat-fields.js";
 
 export const PANEL_PATH = "bots";
@@ -44,10 +39,14 @@ export function parseRoute(subPath: string): Route {
   return second === "chat" ? { page: "chat", botId: first } : { page: "edit", botId: first };
 }
 
-export function BotAvatar({ appearance, size = 32 }: { appearance: Appearance; size?: number }) {
-  return (
-    <img src={avatarDataUrl(appearance)} width={size} height={size} alt="" className="shrink-0" />
-  );
+export function BotAvatar({
+  bot,
+  size = 32,
+}: {
+  bot: Pick<BotSummary, "appearance" | "look">;
+  size?: number;
+}) {
+  return <LookImage look={lookOfBot(bot)} size={size} />;
 }
 
 function BotList({ bots }: { bots: readonly BotSummary[] }) {
@@ -72,7 +71,7 @@ function BotList({ bots }: { bots: readonly BotSummary[] }) {
                 onClick={() => open(bot.id)}
                 className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-state-hover"
               >
-                <BotAvatar appearance={bot.appearance} />
+                <BotAvatar bot={bot} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{bot.name}</span>
                   <span className="block truncate text-xs text-muted-foreground">
@@ -97,7 +96,7 @@ interface Draft {
   capabilities: string;
   instructions: string;
   memory: string;
-  appearance: Appearance;
+  look: Look;
   hidden: boolean;
   reach: string[] | null;
   // Undefined until chosen here: the sidebar moves coworkers between
@@ -124,7 +123,7 @@ function draftOf(bot: BotDetail | null): Draft {
     capabilities: bot?.capabilities.join(", ") ?? "",
     instructions: bot?.instructions ?? "",
     memory: bot?.memory ?? "",
-    appearance: bot?.appearance ?? randomAppearance(),
+    look: bot ? lookOfBot(bot) : randomLook(),
     hidden: bot?.hidden ?? false,
     reach: bot?.reach ?? null,
     newChat: bot?.newChat ?? {},
@@ -172,7 +171,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       role: draft.role.trim(),
       capabilities: parseCapabilities(draft.capabilities),
       instructions: draft.instructions,
-      appearance: draft.appearance,
+      look: draft.look,
       newChat: newChatOf(draft.newChat),
     };
     try {
@@ -211,15 +210,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       }}
     >
       <div className="flex items-center gap-3">
-        <BotAvatar appearance={draft.appearance} size={48} />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => set("appearance", randomAppearance())}
-        >
-          {strings.randomAppearance}
-        </Button>
+        <LookImage look={draft.look} size={48} />
         {bot ? (
           <Button
             type="button"
@@ -232,6 +223,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           </Button>
         ) : null}
       </div>
+      <LookPicker look={draft.look} onChange={(look) => set("look", look)} />
       <Field id="bot-name" label={strings.fields.name}>
         <Input
           id="bot-name"
@@ -460,7 +452,7 @@ function ReachField({
                   )
                 }
               />
-              <BotAvatar appearance={other.appearance} size={16} />
+              <BotAvatar bot={other} size={16} />
               {other.name}
             </label>
           ))}
@@ -505,7 +497,7 @@ export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boole
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex items-center gap-3">
-        <BotAvatar appearance={bot.appearance} />
+        <BotAvatar bot={bot} />
         <div className="min-w-0">
           <div className="truncate text-sm font-medium">{bot.name}</div>
           <div className="truncate text-xs text-muted-foreground">{bot.role}</div>

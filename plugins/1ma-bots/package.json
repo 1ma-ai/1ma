@@ -6,7 +6,8 @@
   "license": "MIT",
   "files": [
     "skills",
-    "PLUGIN_OVERVIEW.md"
+    "PLUGIN_OVERVIEW.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
   "scripts": {

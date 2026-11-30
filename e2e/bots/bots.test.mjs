@@ -362,7 +362,12 @@ describe("1ma-sidebar with the bots block", () => {
     // Earlier scenarios left bots behind; the layout checks need their own.
     const { bots } = await rpc("bots.v1.list", {});
     await Promise.all(bots.map((bot) => rpc("bots.v1.remove", { botId: bot.id })));
-    fixture.visible = await createBot("Visual Bot", { role: "Researcher", capabilities: ["dev"] });
+    fixture.visible = await createBot("Visual Bot", {
+      role: "Researcher",
+      capabilities: ["dev"],
+      // A look that moves, so the face test sees the plugin's styles applied.
+      look: { shape: "circle", expression: "proud", color: "#3b93f0", motion: "calm" },
+    });
     fixture.hidden = await createBot("Hidden Bot", { role: "Sleeper" });
     fixture.plain = regularThread(projects.alpha, "Regular thread");
     fixture.parent = regularThread(projects.alpha, "Stock parent");
@@ -820,6 +825,26 @@ describe("1ma-sidebar with the bots block", () => {
       await server.api("PATCH", `/threads/${done1}`, { parentThreadId: null });
       await rpc("bots.v1.remove", { botId: bot.id });
       for (const id of ids) server.bb(["thread", "archive", id]);
+    }
+  });
+
+  it("draws a coworker's face that moves by the plugin's own styles", async () => {
+    const { context, page, problems } = await openApp(browser, "light");
+    try {
+      const face = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-coworker-face]`);
+      await face.waitFor({ timeout: 30 * SECOND });
+      const motion = await face.getAttribute("data-1ma-coworker-motion");
+      const animation = await face
+        .locator(".ma-coworker-body")
+        .evaluate((element) => getComputedStyle(element).animationName);
+      // The coworker's look is calm; it is working while a fixture thread still runs.
+      const expected = { working: "ma-coworker-bob", calm: "ma-coworker-look" }[motion];
+      assert.ok(expected !== undefined, `motion ${motion}`);
+      assert.equal(animation, expected, `motion ${motion}`);
+      await screenshot(page, "coworker-face");
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
     }
   });
 

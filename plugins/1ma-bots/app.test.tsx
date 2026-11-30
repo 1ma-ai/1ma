@@ -2,7 +2,14 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
-import { botsRpc, type BotDetail, type BotMember, type BotSummary } from "./src/contract.js";
+import { lookOf } from "./src/avatar.js";
+import {
+  botsRpc,
+  type BotDetail,
+  type BotMember,
+  type BotSummary,
+  type Look,
+} from "./src/contract.js";
 import { parseCapabilities, parseRoute } from "./src/ui/bot-pages.js";
 import { strings } from "./strings.js";
 
@@ -219,47 +226,48 @@ describe("the bot page", () => {
   });
 });
 
-describe("the coworker page's section", () => {
-  const detailOf = (sectionId: string | null): BotDetail => ({
-    ...bot("bot_1", "Marketer"),
-    sectionId,
-    reach: null,
-    conversations: 0,
-    instructions: "Write posts.",
-    memory: "",
-    memorySha256: "",
-    defaults: null,
-    newChat: {},
-    start: {},
-    revision: 1,
-  });
-  const SECTIONS = [
-    { id: "sec_ads", name: "Ads" },
-    { id: "sec_dev", name: "Dev" },
-  ];
+const detailOf = (sectionId: string | null, look?: Look): BotDetail => ({
+  ...bot("bot_1", "Marketer"),
+  ...(look && { look }),
+  sectionId,
+  reach: null,
+  conversations: 0,
+  instructions: "Write posts.",
+  memory: "",
+  memorySha256: "",
+  defaults: null,
+  newChat: {},
+  start: {},
+  revision: 1,
+});
+const SECTIONS = [
+  { id: "sec_ads", name: "Ads" },
+  { id: "sec_dev", name: "Dev" },
+];
 
-  async function open(read: () => BotDetail) {
-    const app = await loadPluginApp(() => import("./app.js"));
-    const panel = app.navPanels.find((item) => item.id === "bots")!;
-    const updates: Record<string, unknown>[] = [];
-    const view = renderSlot(panel, { subPath: "bot_1" } as never, {
-      pluginId: "1ma-bots",
-      rpc: {
-        "bots.v2.get": () => read(),
-        "bots.v2.list": () => ({ bots: [], sections: SECTIONS }),
-        "bots.v1.events": () => ({ events: [] }),
-        "bots.v2.update": (input: unknown) => {
-          updates.push(input as Record<string, unknown>);
-          return read();
-        },
+async function openPage(read: () => BotDetail) {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const panel = app.navPanels.find((item) => item.id === "bots")!;
+  const updates: Record<string, unknown>[] = [];
+  const view = renderSlot(panel, { subPath: "bot_1" } as never, {
+    pluginId: "1ma-bots",
+    rpc: {
+      "bots.v2.get": () => read(),
+      "bots.v2.list": () => ({ bots: [], sections: SECTIONS }),
+      "bots.v1.events": () => ({ events: [] }),
+      "bots.v2.update": (input: unknown) => {
+        updates.push(input as Record<string, unknown>);
+        return read();
       },
-    });
-    const select = await screen.findByLabelText<HTMLSelectElement>(strings.fields.section);
-    return { view, updates, select };
-  }
+    },
+  });
+  const select = await screen.findByLabelText<HTMLSelectElement>(strings.fields.section);
+  return { view, updates, select };
+}
 
+describe("the coworker page's section", () => {
   it("moves the coworker to the section chosen here", async () => {
-    const { updates, select } = await open(() => detailOf("sec_ads"));
+    const { updates, select } = await openPage(() => detailOf("sec_ads"));
     expect(select.value).toBe("sec_ads");
     fireEvent.change(select, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: strings.save }));
@@ -269,7 +277,7 @@ describe("the coworker page's section", () => {
 
   it("does not put back a coworker the sidebar moved meanwhile", async () => {
     let detail = detailOf("sec_ads");
-    const { view, updates, select } = await open(() => detail);
+    const { view, updates, select } = await openPage(() => detail);
     fireEvent.change(screen.getByLabelText(strings.fields.instructions), {
       target: { value: "Write short posts." },
     });
@@ -527,5 +535,42 @@ describe("bot conversation menu", () => {
       data: { members, rows, setCompleted: { mutate: vi.fn() } },
     } as never)!;
     expect(item.label).toBe(strings.threadBot.markDone);
+  });
+});
+
+describe("the coworker page's look", () => {
+  const look: Look = { shape: "circle", expression: "proud", color: "#3b93f0", motion: "calm" };
+  const pick = (tab: string, name: string) => {
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("button", { name }));
+  };
+
+  it("saves the shape, expression, colour and motion picked here", async () => {
+    const { updates } = await openPage(() => detailOf(null, look));
+    pick(strings.look.tabs.shape, strings.look.shapes.triangle);
+    pick(strings.look.tabs.expression, strings.look.expressions.sleepy);
+    pick(strings.look.tabs.motion, strings.look.motions.still);
+    fireEvent.click(screen.getByRole("button", { name: strings.look.tabs.color }));
+    expect(
+      screen
+        .getByRole("button", { name: strings.look.colors["#3b93f0"] })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    fireEvent.change(screen.getByLabelText(strings.look.customColor), {
+      target: { value: "#123abc" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({
+      look: { shape: "triangle", expression: "sleepy", color: "#123abc", motion: "still" },
+    });
+    expect(updates[0]).not.toHaveProperty("appearance");
+  });
+
+  it("starts from the nearest look for a coworker saved before looks", async () => {
+    const { updates } = await openPage(() => detailOf(null));
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ look: lookOf(appearance) });
   });
 });
