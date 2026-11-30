@@ -1055,6 +1055,92 @@ describe("the owner's review of 17.11: hiding a bot and its state at a glance", 
   });
 });
 
+describe("the owner's choice of 30.11: whose thread is open, and what finished", () => {
+  const read = { lastReadAt: 2 };
+  const item = (id: string, overrides: Parameters<typeof makeSidebarThread>[0] = {}) =>
+    makeSidebarThread({ id, projectId: "proj_app", title: id, createdAt: 5, ...overrides });
+
+  function show(options: {
+    items: ReturnType<typeof makeSidebarThread>[];
+    chats: Bot["threads"];
+    activeThreadId?: string;
+    hidden?: boolean;
+  }) {
+    render({
+      main: () => ({ threadId: "thr_main" }),
+      threads: [...THREADS, ...options.items],
+      activeThreadId: options.activeThreadId,
+      bots: () => ({ bots: [{ ...marketer(options.hidden), threads: options.chats }] }),
+    });
+  }
+  const row = () => botElement("bot_m").querySelector<HTMLElement>("[data-1ma-bot-row]")!;
+  const avatar = () => botElement("bot_m").querySelector<HTMLElement>("[data-1ma-bot-avatar]")!;
+
+  it.each([
+    ["one of its threads", "thr_bot", true],
+    ["a sub-thread under its thread", "thr_bot_child", true],
+    ["a thread it marked done", "thr_done", true],
+    ["a thread of no coworker", "thr_plain", false],
+  ])("marks the coworker's row while %s is open", async (_name, activeThreadId, marked) => {
+    show({
+      items: [item("thr_done", read)],
+      chats: [chat("thr_bot"), chat("thr_done", true)],
+      activeThreadId,
+    });
+    await screen.findByText("Marketer");
+    const open = screen.getByRole("button", { name: strings.openBot("Marketer") });
+    expect(open.getAttribute("aria-current")).toBe(marked ? "true" : null);
+    expect(row().classList.contains("bg-sidebar-accent")).toBe(marked);
+  });
+
+  it("keeps a hidden coworker quiet, whose threads show in their projects", async () => {
+    show({ items: [], chats: [chat("thr_bot")], activeThreadId: "thr_bot", hidden: true });
+    fireEvent.click(await screen.findByText(strings.hiddenBots(1)));
+    await screen.findByText("Marketer");
+    expect(row().classList.contains("bg-sidebar-accent")).toBe(false);
+    expect(avatar().querySelector("[data-1ma-bot-unread-done]")).toBeNull();
+  });
+
+  it("puts bb's unread dot on the face for a finished reply not read yet", async () => {
+    show({
+      items: [item("thr_main", read), item("thr_new")],
+      chats: [chat("thr_main"), chat("thr_new")],
+    });
+    await screen.findByText("Marketer");
+    await waitFor(() =>
+      expect(avatar().getAttribute("title")).toContain(strings.mainConversationStatus("")),
+    );
+    const dot = avatar().querySelector("[data-1ma-bot-unread-done]");
+    expect(
+      dot?.querySelector("[data-thread-status-glyph]")?.getAttribute("data-thread-status-glyph"),
+    ).toBe("unread-success");
+    expect(avatar().getAttribute("title")).toContain(strings.unreadDone);
+    expect(avatar().querySelector("[data-1ma-bot-unread-error]")).toBeNull();
+  });
+
+  it.each([
+    ["every reply is read", [item("thr_main", read), item("thr_new", read)], [chat("thr_new")]],
+    [
+      "the unread reply is in a thread marked done",
+      [item("thr_main", read), item("thr_new")],
+      [chat("thr_new", true)],
+    ],
+    [
+      "another unread reply failed, which the red mark says",
+      [item("thr_main", read), item("thr_new", { status: "error" }), item("thr_ok")],
+      [chat("thr_new"), chat("thr_ok")],
+    ],
+    ["the main thread shows its own", [item("thr_main"), item("thr_new")], [chat("thr_new")]],
+  ])("puts no dot on the face when %s", async (_name, items, chats) => {
+    show({ items, chats: [chat("thr_main"), ...chats] });
+    await screen.findByText("Marketer");
+    await waitFor(() =>
+      expect(avatar().getAttribute("title")).toContain(strings.mainConversationStatus("")),
+    );
+    expect(avatar().querySelector("[data-1ma-bot-unread-done]")).toBeNull();
+  });
+});
+
 describe("dragging conversations onto a bot", () => {
   it("drops on the face as first, keeping the dragged order, and on the row as last", async () => {
     const calls: unknown[] = [];

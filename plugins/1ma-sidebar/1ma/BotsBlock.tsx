@@ -480,7 +480,8 @@ export function useMainThread(
 // The bot's state at a glance, drawn on its image: the glyph bb draws for its
 // main conversation (the one a click opens) on the corner, a dot for each
 // other conversation that is working (two and a plus past three, the count in
-// the tooltip), and a red mark for an unread error elsewhere.
+// the tooltip), and a mark for an unread reply elsewhere: red when it failed,
+// bb's unread dot when it finished, so it shows with the list folded too.
 function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: BotConversations }) {
   const { open, done } = conversations;
   const face = useBotDropPlace(bot, "first");
@@ -511,10 +512,17 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
     !quiet &&
     status.indicator !== "unread-error" &&
     open.some((thread) => own(thread).indicator === "unread-error");
+  const unreadDone =
+    !quiet &&
+    !unreadError &&
+    status.indicator !== "unread-error" &&
+    status.indicator !== "unread-success" &&
+    open.some((thread) => own(thread).indicator === "unread-success");
   const label = [
     main === null ? null : strings.mainConversationStatus(status.label),
     others > 0 ? strings.othersWorking(others) : null,
     unreadError ? strings.unreadError : null,
+    unreadDone ? strings.unreadDone : null,
   ]
     .filter((part) => part !== null)
     .join("; ");
@@ -555,6 +563,14 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
           className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-destructive text-[9px] leading-none font-bold text-destructive-foreground"
         >
           !
+        </span>
+      ) : null}
+      {unreadDone ? (
+        <span
+          data-1ma-bot-unread-done=""
+          className="absolute -top-0.5 -right-0.5 flex rounded-full bg-sidebar p-px"
+        >
+          <ThreadStatusGlyph indicator="unread-success" />
         </span>
       ) : null}
       {showMain || dots > 0 ? (
@@ -652,6 +668,11 @@ function BotRow({
   const dropPlace = useBotDropTarget(bot.id);
   const dropCount = useBotDropCount();
 
+  // As in Bots Sidebar, the coworker whose thread is open stays marked, so a
+  // long list shows whose work it is even with the coworker folded.
+  const current =
+    !bot.hidden && [...open, ...done].some((thread) => thread.id === selectedThreadId);
+
   // Like bb's thread reveal: opening a conversation of a collapsed bot shows it.
   const lastSelected = useRef(selectedThreadId);
   useEffect(() => {
@@ -701,6 +722,7 @@ function BotRow({
         data-sidebar-rename-row=""
         data-1ma-bot-row=""
         data-1ma-bot-hidden={bot.hidden ? "" : undefined}
+        data-1ma-bot-current={current ? "" : undefined}
         data-1ma-drop-place={dropPlace ?? undefined}
         className={cn(
           SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
@@ -712,13 +734,14 @@ function BotRow({
           "h-auto min-h-[var(--bb-sidebar-row-height)] max-md:pointer-coarse:h-auto max-md:pointer-coarse:min-h-[var(--bb-sidebar-row-height-coarse)]",
           SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
           SIDEBAR_ROW_ACCENT_STATE_CLASS,
-          (menuOpen || dropPlace !== null) && "bg-sidebar-accent",
+          (menuOpen || dropPlace !== null || current) && "bg-sidebar-accent",
         )}
         style={{ paddingLeft: getSidebarThreadRowPaddingLeft(0) }}
       >
         <button
           type="button"
           aria-label={strings.openBot(bot.name)}
+          aria-current={current ? "true" : undefined}
           className="absolute inset-0 rounded-md outline-none"
           onClick={() => void openBot()}
         />
