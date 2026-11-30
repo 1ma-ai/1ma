@@ -183,7 +183,10 @@ function setup(settings: Record<string, number> = {}) {
         if (
           (thread.parentThreadId === id ||
             thread.lifecycleOwnerThreadId === id ||
-            (by === "archive" && thread.visibility === "hidden" && thread.sourceThreadId === id)) &&
+            (by === "archive" &&
+              thread.visibility === "hidden" &&
+              thread.originKind === "fork" &&
+              thread.sourceThreadId === id)) &&
           thread.deletedAt === null &&
           !ids.includes(thread.id)
         )
@@ -1722,6 +1725,23 @@ describe("a coworker's archive", () => {
     expect(["thr_old", "thr_agent"].map(t.archivedAt)).toEqual([null, null]);
   });
 
+  it("archives a thread while a hidden continuation of it works on, and leaves that open", async () => {
+    const t = await coworker();
+    t.threads.set(
+      "thr_next",
+      makeThreadResponse({
+        id: "thr_next",
+        status: "active",
+        visibility: "hidden",
+        originKind: null,
+        sourceThreadId: "thr_old",
+        deletedAt: null,
+      }),
+    );
+    await t.tool("bot_archive_thread", { threadId: "thr_old" });
+    expect(["thr_old", "thr_next"].map(t.archivedAt)).toEqual([START, null]);
+  });
+
   it.each(["lifecycle", "hidden fork"])(
     "leaves alone a thread another coworker's thread goes with by its %s",
     async (link) => {
@@ -1735,6 +1755,7 @@ describe("a coworker's archive", () => {
           makeThreadResponse({
             id: "thr_hidden",
             visibility: "hidden",
+            originKind: "fork",
             sourceThreadId: "thr_old",
             deletedAt: null,
           }),

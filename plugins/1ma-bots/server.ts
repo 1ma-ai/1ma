@@ -159,6 +159,11 @@ const isoOf = (ms: number) => new Date(ms).toISOString();
 
 // When an archived thread is deleted: a month after its last change, which
 // archiving itself is.
+// bb archives a hidden fork with its source (1ma: only a real fork, not a
+// hidden continuation that keeps a link to its source).
+const isHiddenFork = (thread: { visibility: string; originKind: string | null }) =>
+  thread.visibility === "hidden" && thread.originKind === "fork";
+
 const deletedAfter = (row: { archivedAt: number | null; updatedAt: number }) =>
   Math.max(row.archivedAt ?? 0, row.updatedAt) + ARCHIVE_KEPT_DAYS * DAY_MS;
 
@@ -283,13 +288,14 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     lifecycleOwnerThreadId: string | null;
     sourceThreadId: string | null;
     visibility: string;
+    originKind: string | null;
   }) =>
     store.noteChange(
       tags.thread(thread.id),
       ...[
         thread.parentThreadId,
         thread.lifecycleOwnerThreadId,
-        thread.visibility === "hidden" ? thread.sourceThreadId : null,
+        isHiddenFork(thread) ? thread.sourceThreadId : null,
       ].flatMap((above) => (above === null ? [] : [childrenOf(above)])),
     );
 
@@ -918,31 +924,21 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       })
     ).threads[0]?.descendantIds ?? [];
 
-  // Every thread bb has, archived and hidden ones too, as bb's own retention
-  // reads them.
-  const allThreads = async () => {
-    const rows: ThreadRow[] = [];
-    for (let offset = 0; ; offset += THREAD_IDS_MAX) {
-      const page = await bb.sdk.threads.list({
-        includeHidden: true,
-        offset,
-        limit: THREAD_IDS_MAX,
-      });
-      rows.push(...page);
-      if (page.length < THREAD_IDS_MAX) return rows;
-    }
-  };
+  // Every thread bb has, archived and hidden ones too, in one read: pages
+  // read one after another miss a row when a thread is deleted between them.
+  const allThreads = () => bb.sdk.threads.list({ includeHidden: true });
 
   // What bb takes along when it archives or deletes a thread, down the whole
   // chain: the threads under it and those whose lifecycle it owns (a
-  // workflow's hidden agents); archiving takes its hidden forks too. No SDK
+  // workflow's hidden agents); archiving takes its hidden forks too, but not
+  // a hidden continuation, which only keeps a link to its source. No SDK
   // list gives this whole: experimental_listDescendants follows only the
   // first link and experimental_listCascade leaves hidden threads out.
   const takenAlong = (rows: readonly ThreadRow[], threadId: string, by: "archive" | "delete") => {
     const under = new Map<string, ThreadRow[]>();
     for (const row of rows) {
       const above = [row.parentThreadId, row.lifecycleOwnerThreadId];
-      if (by === "archive" && row.visibility === "hidden") above.push(row.sourceThreadId);
+      if (by === "archive" && isHiddenFork(row)) above.push(row.sourceThreadId);
       for (const id of new Set(above))
         if (id !== null) under.set(id, [...(under.get(id) ?? []), row]);
     }
@@ -1341,13 +1337,14 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       row !== undefined && row.archivedAt !== null && deletedAfter(row) <= now();
     const deletable = (all: readonly ThreadRow[], threadId: string) => {
       const botId = store.botOfThread(threadId);
+      if (botId === null || !expired(all.find((row) => row.id === threadId)))
+        return { taken: [], due: false };
       const taken = takenAlong(all, threadId, "delete");
       return {
         taken,
-        due:
-          botId !== null &&
-          expired(all.find((row) => row.id === threadId)) &&
-          taken.every((row) => expired(row) && [null, botId].includes(store.botOfThread(row.id))),
+        due: taken.every(
+          (row) => expired(row) && [null, botId].includes(store.botOfThread(row.id)),
+        ),
       };
     };
     let all: ThreadRow[];
