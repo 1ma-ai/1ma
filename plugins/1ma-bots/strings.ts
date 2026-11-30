@@ -31,6 +31,10 @@ export const strings = {
       "How the coworker works. Leave empty and the coworker asks you about its job in its first thread.",
     memory: "Memory",
     memoryHint: `Facts the coworker keeps between threads, at most ${MEMORY_MAX} characters. The coworker updates it itself.`,
+    section: "Section",
+    sectionHint:
+      "Where the coworker sits in the sidebar. Sections are made with the + of the Coworkers block.",
+    noSection: "No section",
   },
   newChat: {
     title: "New threads",

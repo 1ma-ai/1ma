@@ -219,6 +219,69 @@ describe("the bot page", () => {
   });
 });
 
+describe("the coworker page's section", () => {
+  const detailOf = (sectionId: string | null): BotDetail => ({
+    ...bot("bot_1", "Marketer"),
+    sectionId,
+    reach: null,
+    conversations: 0,
+    instructions: "Write posts.",
+    memory: "",
+    memorySha256: "",
+    defaults: null,
+    newChat: {},
+    start: {},
+    revision: 1,
+  });
+  const SECTIONS = [
+    { id: "sec_ads", name: "Ads" },
+    { id: "sec_dev", name: "Dev" },
+  ];
+
+  async function open(read: () => BotDetail) {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const updates: Record<string, unknown>[] = [];
+    const view = renderSlot(panel, { subPath: "bot_1" } as never, {
+      pluginId: "1ma-bots",
+      rpc: {
+        "bots.v2.get": () => read(),
+        "bots.v2.list": () => ({ bots: [], sections: SECTIONS }),
+        "bots.v1.events": () => ({ events: [] }),
+        "bots.v2.update": (input: unknown) => {
+          updates.push(input as Record<string, unknown>);
+          return read();
+        },
+      },
+    });
+    const select = await screen.findByLabelText<HTMLSelectElement>(strings.fields.section);
+    return { view, updates, select };
+  }
+
+  it("moves the coworker to the section chosen here", async () => {
+    const { updates, select } = await open(() => detailOf("sec_ads"));
+    expect(select.value).toBe("sec_ads");
+    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ sectionId: null });
+  });
+
+  it("does not put back a coworker the sidebar moved meanwhile", async () => {
+    let detail = detailOf("sec_ads");
+    const { view, updates, select } = await open(() => detail);
+    fireEvent.change(screen.getByLabelText(strings.fields.instructions), {
+      target: { value: "Write short posts." },
+    });
+    detail = detailOf("sec_dev");
+    await view.behavior.experimental_invalidateRpc(null);
+    await waitFor(() => expect(select.value).toBe("sec_dev"));
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).not.toHaveProperty("sectionId");
+  });
+});
+
 describe("Assign to bot in a thread's menu", () => {
   const thread = { id: "thr_1", parentThreadId: null, archivedAt: null } as never;
 

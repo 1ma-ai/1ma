@@ -20,6 +20,7 @@ import {
   say,
   server,
   setUp,
+  SIDEBAR,
   signal,
   startConversation,
   stubCall,
@@ -961,6 +962,53 @@ describe("1ma-sidebar with the bots block", () => {
     } finally {
       await context.close();
       await rpc("bots.v1.remove", { botId: bot.id });
+    }
+  });
+
+  it("creates a section, moves a coworker dragged onto it there and folds it", async () => {
+    const { context, page, problems } = await openApp(browser, "light");
+    let sectionId = null;
+    try {
+      const botScope = `[data-bot-id="${fixture.visible.id}"]`;
+      const row = page.locator(`${botScope} [data-1ma-bot-row]`);
+      await waitDrawn(page, row, "visual-bot");
+      await page.getByRole("button", { name: "New coworker or section" }).click();
+      await page.getByRole("menuitem", { name: "New section" }).click();
+      await page.getByRole("textbox", { name: "Section name" }).fill("Research");
+      await page.getByRole("button", { name: "Create section" }).click();
+      const section = page.locator("[data-1ma-coworker-section]", { hasText: "Research" });
+      await section.waitFor({ timeout: 30 * SECOND });
+      sectionId = await section.getAttribute("data-1ma-coworker-section");
+
+      const from = await row.boundingBox();
+      const to = await section.boundingBox();
+      assert.ok(from !== null && to !== null);
+      await page.mouse.move(from.x + 60, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 66, from.y + from.height / 2 + 10, { steps: 4 });
+      await page.mouse.move(to.x + 60, to.y + to.height / 2, { steps: 20 });
+      await page.mouse.move(to.x + 62, to.y + to.height / 2 + 1, { steps: 2 });
+      await screenshot(page, "drag-coworker-into-section");
+      await page.mouse.up();
+      await page
+        .locator(`[data-1ma-coworker-section="${sectionId}"] ${botScope}`)
+        .waitFor({ timeout: 30 * SECOND });
+      const listed = await rpc("bots.v2.list", {});
+      assert.deepEqual(listed.sections, [{ id: sectionId, name: "Research" }]);
+      assert.equal(listed.bots.find((bot) => bot.id === fixture.visible.id).sectionId, sectionId);
+
+      await page.getByRole("button", { name: "Collapse Research section" }).click();
+      await page.locator(botScope).waitFor({ state: "detached", timeout: 10 * SECOND });
+      await screenshot(page, "coworker-section-folded");
+      await waitFor("the folded section is remembered", 10 * SECOND, () =>
+        JSON.parse(server.bb([SIDEBAR, "prefs", "get", "collapsedBots"])).includes(
+          `section:${sectionId}`,
+        ),
+      );
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+      if (sectionId !== null) await rpc("bots.v2.removeSection", { sectionId });
     }
   });
 
