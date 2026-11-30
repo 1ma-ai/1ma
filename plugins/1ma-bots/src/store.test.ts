@@ -1,6 +1,6 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
-import { avatarDataUrl, legacyOf } from "./avatar.js";
+import { avatarDataUrl, eyeColor, legacyOf } from "./avatar.js";
 import { appearanceSchema, type Look } from "./contract.js";
 import { acceptDelivery, routeLetter } from "./letters.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS, broughtBack } from "./store.js";
@@ -569,6 +569,16 @@ describe("what a write tells", () => {
     ).toThrow("undone");
     t.store.reopen(["thr_2"]);
     expect(t.told.slice(1)).toEqual([[`conversations:${bot.id}`, "thread:thr_2"]]);
+  });
+});
+
+describe("a coworker's eyes", () => {
+  it("take whichever of dark and light stands out more on the body", () => {
+    expect(eyeColor("#f0b429")).toBe("#1b1b1b");
+    expect(eyeColor("#3ecf8e")).toBe("#1b1b1b");
+    expect(eyeColor("#5b5b5b")).toBe("#ffffff");
+    expect(eyeColor("#8b5e3c")).toBe("#ffffff");
+    expect(eyeColor("#123abc")).toBe("#ffffff");
   });
 });
 

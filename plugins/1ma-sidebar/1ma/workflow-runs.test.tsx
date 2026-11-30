@@ -52,9 +52,12 @@ const busy = makeSidebarThread({ id: "thr_busy", title: "Busy", activity: { work
 const quiet = makeSidebarThread({ id: "thr_quiet", title: "Quiet" });
 const threads = [working, busy, quiet];
 
+const selected = vi.fn();
+
 function Tree() {
   return (
     <ProjectThreadTree
+      onProjectSelect={selected}
       threadListState={{ status: "ready", threads }}
       compareThreads={(a, b) => b.id.localeCompare(a.id)}
       collapsedThreadIds={new Set()}
@@ -88,7 +91,10 @@ function show(runs: (input: { threadId: string }) => unknown) {
   return { ...view, asked, finish };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  selected.mockClear();
+});
 
 const rowOf = (id: string) => document.querySelector(`[data-sidebar-thread-id="${id}"]`)!;
 const after = (a: Node, b: Node) =>
@@ -131,6 +137,8 @@ it("shows the runs going on in a thread right under it, and opens their agents",
     { method: "toThread", threadId: "thr_a", options: { split: false } },
     { method: "toThread", threadId: "thr_b", options: { split: true } },
   ]);
+  // The plain click chose a thread, as a thread row does; opening beside does not.
+  expect(selected).toHaveBeenCalledTimes(1);
 });
 
 it("follows a run as it goes on and drops it once the thread has none", async () => {

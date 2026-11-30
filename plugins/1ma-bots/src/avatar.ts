@@ -288,11 +288,25 @@ export function eyesOf(shape: Shape, expression: Expression): Eye[] {
   return drawn;
 }
 
-// Dark eyes on a light body, light eyes on a dark one.
-export function eyeColor(color: string): string {
+const DARK_EYES = "#1b1b1b";
+const LIGHT_EYES = "#ffffff";
+
+// WCAG relative luminance of a #rrggbb color.
+function luminance(color: string): number {
   const value = Number.parseInt(color.slice(1), 16);
-  const [r, g, b] = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 90 ? "#1b1b1b" : "#ffffff";
+  const linear = (shift: number) => {
+    const channel = ((value >> shift) & 255) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0);
+}
+
+// Whichever eyes stand out more against the body.
+export function eyeColor(color: string): string {
+  const body = luminance(color) + 0.05;
+  const dark = body / (luminance(DARK_EYES) + 0.05);
+  const light = (luminance(LIGHT_EYES) + 0.05) / body;
+  return dark >= light ? DARK_EYES : LIGHT_EYES;
 }
 
 export function avatarSvg(look: Look, expression: Expression = look.expression): string {

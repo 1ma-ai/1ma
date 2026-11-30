@@ -1,11 +1,5 @@
 import { useId, useMemo, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import {
-  DndContext,
-  useDroppable,
-  type CollisionDetection,
-  type DragEndEvent,
-  type DragStartEvent,
-} from "@dnd-kit/core";
+import { DndContext, useDroppable, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { getEventCoordinates } from "@dnd-kit/utilities";
 import {
@@ -49,7 +43,6 @@ import {
   getSidebarThreadRowPaddingLeft,
 } from "@/components/ui/sidebar-row-classes";
 import { useSidebarSortable } from "@/components/ui/sortable-motion";
-import { reorderCollisionDetection } from "@/components/ui/use-reorder-dnd";
 import { useSidebarReorderDnd } from "@/components/ui/use-sidebar-reorder-dnd";
 import { cn } from "@/lib/utils";
 import { SidebarTouchSensor } from "../app/dnd/sidebarTouchSensor.js";
@@ -67,6 +60,7 @@ import {
   MAIN_DROP_ID,
   arrangementOf,
   botDragId,
+  coworkerCollisions,
   coworkerGroups,
   dropMove,
   moved,
@@ -79,21 +73,6 @@ import { strings } from "./strings.js";
 import { BOTS_PLUGIN_ID } from "./use-bots.js";
 
 export type CoworkerSortable = ReturnType<typeof useSidebarSortable>;
-
-// A section is dropped among sections. A coworker lands next to the coworker
-// under the pointer, else at the end of the section or main list it is over.
-const collisions: CollisionDetection = (args) => {
-  const dragged = parseDragId(args.active.id)?.kind;
-  const kinds = dragged === "section" ? ["section"] : ["bot", "section", "main"];
-  const hits = reorderCollisionDetection({
-    ...args,
-    droppableContainers: args.droppableContainers.filter((container) =>
-      kinds.includes(parseDragId(container.id)?.kind ?? ""),
-    ),
-  });
-  const onBots = hits.filter((hit) => parseDragId(hit.id)?.kind === "bot");
-  return onBots.length > 0 ? onBots : hits;
-};
 
 // Whether a coworker is dropped below the middle of the coworker's own row,
 // not of its whole block: either one may show its threads.
@@ -167,7 +146,7 @@ export function CoworkerList({
     onDragStart: ({ active }: DragStartEvent) => setDragging(parseDragId(active.id)?.kind ?? null),
     onDragCancel: () => setDragging(null),
     onDragEnd: drop,
-    collisionDetection: collisions,
+    collisionDetection: coworkerCollisions,
     touchSensor: SidebarTouchSensor,
   });
   const locked = pending !== null;

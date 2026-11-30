@@ -4,6 +4,7 @@ import {
   MAIN_DROP_ID,
   arrangementOf,
   botDragId,
+  coworkerCollisions,
   coworkerGroups,
   dropMove,
   moved,
@@ -165,5 +166,41 @@ describe("coworker arrangement", () => {
       expect(dropped(botDragId("a"), botDragId("a"))).toBeNull();
       expect(dropped(botDragId("a"), undefined)).toBeNull();
     });
+  });
+});
+
+describe("where a dragged coworker lands", () => {
+  // The main list holds coworker A; below it an empty section.
+  const rect = (top: number, height: number) => ({
+    top,
+    bottom: top + height,
+    left: 0,
+    right: 200,
+    width: 200,
+    height,
+  });
+  const places = [
+    { id: MAIN_DROP_ID, rect: rect(0, 40) },
+    { id: botDragId("A"), rect: rect(0, 40) },
+    { id: sectionDragId("empty"), rect: rect(44, 28) },
+  ];
+  const land = (pointer: { x: number; y: number } | null, at: ReturnType<typeof rect>) =>
+    coworkerCollisions({
+      active: { id: botDragId("A") } as never,
+      collisionRect: at,
+      droppableRects: new Map(places.map((place) => [place.id, place.rect])),
+      droppableContainers: places.map((place) => ({
+        id: place.id,
+        rect: { current: place.rect },
+      })) as never,
+      pointerCoordinates: pointer,
+    })[0]?.id;
+
+  it("lands on the coworker under the pointer rather than the list around it", () => {
+    expect(land({ x: 10, y: 20 }, rect(0, 40))).toBe(botDragId("A"));
+  });
+
+  it("moved with the keyboard onto an empty section, lands in that section", () => {
+    expect(land(null, rect(44, 28))).toBe(sectionDragId("empty"));
   });
 });

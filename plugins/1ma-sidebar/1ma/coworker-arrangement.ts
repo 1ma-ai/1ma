@@ -1,4 +1,5 @@
-import type { UniqueIdentifier } from "@dnd-kit/core";
+import type { CollisionDetection, UniqueIdentifier } from "@dnd-kit/core";
+import { reorderCollisionDetection } from "@/components/ui/use-reorder-dnd";
 import type { Arrangement, BotSection, BotSummary } from "./bots/contract.js";
 
 // The coworkers as the block draws them: the main list without a header
@@ -145,3 +146,21 @@ export function dropMove(
     anchor: { id: to.id, side: after ? "after" : "before" },
   };
 }
+
+// A section is dropped among sections. A coworker lands next to the coworker
+// under the pointer, else at the end of the section or main list it is over.
+// From the keyboard there is no pointer: the nearest place of any kind wins,
+// so an empty section can be reached too.
+export const coworkerCollisions: CollisionDetection = (args) => {
+  const dragged = parseDragId(args.active.id)?.kind;
+  const kinds = dragged === "section" ? ["section"] : ["bot", "section", "main"];
+  const hits = reorderCollisionDetection({
+    ...args,
+    droppableContainers: args.droppableContainers.filter((container) =>
+      kinds.includes(parseDragId(container.id)?.kind ?? ""),
+    ),
+  });
+  if (args.pointerCoordinates === null) return hits;
+  const onBots = hits.filter((hit) => parseDragId(hit.id)?.kind === "bot");
+  return onBots.length > 0 ? onBots : hits;
+};
