@@ -233,6 +233,8 @@ export const agentText = {
   notABot: "This thread does not belong to a coworker.",
   notOwnThread:
     "This is not one of this coworker's threads; sub-threads go with the thread they are under.",
+  othersThreadUnder:
+    "Another coworker's thread is under this one, so it stays as it is; the owner can archive or restore it.",
   pinnedThread: "The owner pinned this thread, so it stays out of the archive.",
   busyThread:
     "Something in this thread is not over yet: a turn runs, a question waits for the owner, messages are queued or a turn failed. Archive it once that is over.",

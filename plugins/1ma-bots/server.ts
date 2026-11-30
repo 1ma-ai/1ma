@@ -275,11 +275,18 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     throw new BotsError("conflict", agentText.keepsChanging);
   };
 
-  // A thread that comes under another one changes that one's tree.
-  const noteThread = (thread: { id: string; parentThreadId: string | null }) =>
+  // A thread that comes under another one, or into its lifecycle, changes
+  // what that one takes along.
+  const noteThread = (thread: {
+    id: string;
+    parentThreadId: string | null;
+    lifecycleOwnerThreadId: string | null;
+  }) =>
     store.noteChange(
       tags.thread(thread.id),
-      ...(thread.parentThreadId === null ? [] : [childrenOf(thread.parentThreadId)]),
+      ...[thread.parentThreadId, thread.lifecycleOwnerThreadId].flatMap((above) =>
+        above === null ? [] : [childrenOf(above)],
+      ),
     );
 
   // What the readings below take from bb: where a conversation stands (archived,
@@ -886,11 +893,15 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   });
 
   // A coworker archives and restores only its own conversations: those bound
-  // to it, with everything bb keeps under them.
-  const ownThread = (botId: string, threadId: string) => {
-    if (store.botOfThread(threadId) !== botId)
-      throw new BotsError("forbidden", agentText.notOwnThread);
-  };
+  // to it, with everything bb keeps under them. Another coworker's thread
+  // under one starts that coworker's branch (bot-threads.ts), and bb would
+  // take it along.
+  const notOwnTree = (botId: string, threadId: string, below: readonly string[]) =>
+    store.botOfThread(threadId) !== botId
+      ? agentText.notOwnThread
+      : below.some((id) => ![null, botId].includes(store.botOfThread(id)))
+        ? agentText.othersThreadUnder
+        : null;
 
   // Every thread under a conversation, archived and hidden ones too when asked:
   // what archiving or deleting it takes along.
@@ -940,13 +951,13 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           const below = await allBelow(threadId);
           for (const id of [threadId, ...below]) reads.add(tags.thread(id)).add(childrenOf(id));
           return {
-            owned: store.botOfThread(threadId) === botId,
+            refused: notOwnTree(botId, threadId, below),
             rows: await rowsOf([threadId, ...below], { includeHidden: true }),
           };
         },
-        async ({ owned, rows }) => {
+        async ({ refused, rows }) => {
           const row = rows.get(threadId);
-          if (!owned) throw new BotsError("forbidden", agentText.notOwnThread);
+          if (refused !== null) throw new BotsError("forbidden", refused);
           if (row === undefined) throw new BotsError("not_found", agentText.noSuchThread);
           if (row.archivedAt !== null) return row;
           if (row.pinnedAt !== null) throw new BotsError("conflict", agentText.pinnedThread);
@@ -970,7 +981,10 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     description: agentText.tools.restore,
     parameters: z.object({ threadId: z.string().min(1) }),
     execute: async ({ threadId }, ctx) => {
-      ownThread(requireBot(ctx.threadId), threadId);
+      const botId = requireBot(ctx.threadId);
+      const below = await allBelow(threadId, true);
+      const refused = notOwnTree(botId, threadId, below);
+      if (refused !== null) throw new BotsError("forbidden", refused);
       const row = (await rowsOf([threadId], { includeHidden: true })).get(threadId);
       if (row === undefined) throw new BotsError("not_found", agentText.noSuchThread);
       if (row.archivedAt === null) return agentText.restored(threadId);
@@ -978,7 +992,6 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       // what is under it, so a thread under it archived earlier was archived
       // on its own and stays; the rest come back, parents before children.
       const archivedAt = row.archivedAt;
-      const below = await allBelow(threadId, true);
       const rows = await rowsOf(below, { archived: true, includeHidden: true });
       await bb.sdk.threads.unarchive({ threadId });
       for (const id of below)
@@ -1266,10 +1279,45 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     }
   });
 
+  // bb deletes a thread with every thread under it and every thread whose
+  // lifecycle it owns (a workflow's hidden agents), down the whole chain.
+  // experimental_listDescendants follows only the first link and
+  // experimental_listCascade leaves hidden threads out, so this reads every
+  // thread and follows both.
+  const deletedWith = async (threadId: string) => {
+    const under = new Map<string, ThreadRow[]>();
+    for (const archived of [false, true])
+      for (let offset = 0; ; offset += THREAD_IDS_MAX) {
+        const page = await bb.sdk.threads.list({
+          archived,
+          includeHidden: true,
+          offset,
+          limit: THREAD_IDS_MAX,
+        });
+        for (const row of page)
+          for (const above of new Set([row.parentThreadId, row.lifecycleOwnerThreadId]))
+            if (above !== null) {
+              const rows = under.get(above);
+              if (rows === undefined) under.set(above, [row]);
+              else rows.push(row);
+            }
+        if (page.length < THREAD_IDS_MAX) break;
+      }
+    const taken = new Map<string, ThreadRow>();
+    const reached = [threadId];
+    for (const id of reached)
+      for (const row of under.get(id) ?? [])
+        if (row.id !== threadId && !taken.has(row.id)) {
+          taken.set(row.id, row);
+          reached.push(row.id);
+        }
+    return [...taken.values()];
+  };
+
   // A coworker's thread that stayed in the archive a month after its last
-  // change is deleted for good with everything under it, once every thread
-  // under it is archived and past its own month: one brought back and
-  // archived again keeps its month.
+  // change is deleted for good with everything bb deletes with it, once all of
+  // that is archived, past its own month and no other coworker's: one brought
+  // back and archived again keeps its month.
   bb.background.schedule(ARCHIVE_SCHEDULE, "37 * * * *", async () => {
     const expired = (row: ThreadRow | undefined) =>
       row !== undefined && row.archivedAt !== null && deletedAfter(row) <= now();
@@ -1289,11 +1337,18 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         try {
           await decide(
             async (reads) => {
-              const tree = [threadId, ...(await allBelow(threadId, true))];
-              for (const id of tree) reads.add(tags.thread(id)).add(childrenOf(id));
-              if (store.botOfThread(threadId) === null) return false;
-              const rows = await rowsOf(tree, { archived: true, includeHidden: true });
-              return tree.every((id) => expired(rows.get(id)));
+              reads.add(tags.thread(threadId)).add(childrenOf(threadId));
+              const botId = store.botOfThread(threadId);
+              if (botId === null) return false;
+              const root = (await rowsOf([threadId], { archived: true, includeHidden: true })).get(
+                threadId,
+              );
+              if (!expired(root)) return false;
+              const taken = await deletedWith(threadId);
+              for (const { id } of taken) reads.add(tags.thread(id)).add(childrenOf(id));
+              return taken.every(
+                (row) => expired(row) && [null, botId].includes(store.botOfThread(row.id)),
+              );
             },
             async (expiredStill) => {
               if (expiredStill)

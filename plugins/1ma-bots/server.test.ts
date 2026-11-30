@@ -173,6 +173,20 @@ function setup(settings: Record<string, number> = {}) {
         if (thread.parentThreadId === id && thread.deletedAt === null) ids.push(thread.id);
     return ids.slice(1);
   };
+  // Everything bb deletes with a thread: what is under it and the hidden
+  // workers it owns, and the same for each of those.
+  const deletedWith = (threadId: string) => {
+    const ids = [threadId];
+    for (const id of ids)
+      for (const thread of threads.values())
+        if (
+          (thread.parentThreadId === id || thread.lifecycleOwnerThreadId === id) &&
+          thread.deletedAt === null &&
+          !ids.includes(thread.id)
+        )
+          ids.push(thread.id);
+    return ids.slice(1);
+  };
   // What happens elsewhere right before bb answers one of the plugin's calls.
   const bbCalls: {
     before?: (
@@ -273,7 +287,7 @@ function setup(settings: Record<string, number> = {}) {
         },
         delete: async ({ threadId, childThreadsConfirmed }) => {
           if (undeletable.has(threadId)) throw new Error("server busy");
-          const gone = [threadId, ...below(threadId)];
+          const gone = [threadId, ...deletedWith(threadId)];
           if (gone.length > 1 && !childThreadsConfirmed) throw new Error("children not confirmed");
           for (const id of gone) {
             threads.set(id, { ...threadOf(id), deletedAt: clock });
@@ -1668,6 +1682,25 @@ describe("a coworker's archive", () => {
     );
   });
 
+  it("leaves alone a thread with another coworker's thread under it", async () => {
+    const t = await coworker();
+    t.threads.set(
+      "thr_theirs",
+      makeThreadResponse({ id: "thr_theirs", parentThreadId: "thr_old" }),
+    );
+    await expect(t.tool("bot_archive_thread", { threadId: "thr_old" })).rejects.toMatchObject({
+      code: "forbidden",
+      message: expect.stringMatching(/Another coworker's thread is under this one/),
+    });
+    expect(["thr_old", "thr_theirs"].map(t.archivedAt)).toEqual([null, null]);
+    for (const id of ["thr_old", "thr_sub", "thr_fork", "thr_theirs"])
+      t.threads.set(id, { ...t.threads.get(id)!, archivedAt: START - DAY });
+    await expect(t.tool("bot_restore_thread", { threadId: "thr_old" })).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    expect(["thr_old", "thr_theirs"].map(t.archivedAt)).toEqual([START - DAY, START - DAY]);
+  });
+
   it("touches only its own whole threads, and never a pinned one", async () => {
     const t = await coworker();
     for (const threadId of ["thr_theirs", "thr_sub", "thr_nobody"]) {
@@ -1750,6 +1783,62 @@ describe("deleting what stayed in the archive", () => {
       archivedAt: again,
       updatedAt: again,
     });
+    await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
+    expect(t.deleted()).toEqual(["thr_broken"]);
+  });
+
+  it("keeps a thread while a workflow agent bb would delete with it still works or has its month to run", async () => {
+    for (const archivedAt of [null, START - 5 * DAY]) {
+      const t = await archive();
+      t.threads.set(
+        "thr_worker",
+        makeThreadResponse({
+          id: "thr_worker",
+          status: "idle",
+          visibility: "hidden",
+          lifecycleOwnerThreadId: "thr_under",
+          archivedAt,
+          updatedAt: archivedAt ?? START,
+          deletedAt: null,
+        }),
+      );
+      await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
+      expect(t.deleted()).toEqual(["thr_broken"]);
+    }
+  });
+
+  it("deletes a workflow agent whose month is over with the thread that owns it", async () => {
+    const t = await archive();
+    const old = START - 31 * DAY;
+    t.threads.set(
+      "thr_worker",
+      makeThreadResponse({
+        id: "thr_worker",
+        status: "idle",
+        visibility: "hidden",
+        lifecycleOwnerThreadId: "thr_old",
+        archivedAt: old,
+        updatedAt: old,
+        deletedAt: null,
+      }),
+    );
+    await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
+    expect(t.deleted()).toEqual(["thr_broken", "thr_old", "thr_under", "thr_worker"]);
+  });
+
+  it("keeps a thread with another coworker's thread under it", async () => {
+    const t = await archive();
+    const other = await t.create("Writer");
+    const old = START - 30 * DAY;
+    t.threads.set("thr_theirs", makeThreadResponse({ id: "thr_theirs", deletedAt: null }));
+    await t.assign("thr_theirs", other.id);
+    t.threads.set("thr_theirs", {
+      ...t.threads.get("thr_theirs")!,
+      parentThreadId: "thr_old",
+      archivedAt: old,
+      updatedAt: old,
+    });
+    t.undeletable.add("thr_theirs");
     await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
     expect(t.deleted()).toEqual(["thr_broken"]);
   });
