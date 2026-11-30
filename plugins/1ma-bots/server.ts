@@ -1071,7 +1071,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       if (thread.status === "pending") await inheritBot(thread);
     } catch (error) {
       bb.log.warn(
-        `Could not apply bot assignment before dispatch for ${thread.id}: ${messageOf(error)}`,
+        `Could not assign a coworker before dispatch for ${thread.id}: ${messageOf(error)}`,
       );
     }
     return { action: "proceed" };
@@ -1122,7 +1122,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         const below = await treesBelow(quiet.map((member) => member.threadId));
         quiet = quiet.filter(({ threadId }) => (below.get(threadId) ?? []).every(isQuiet));
       } catch (error) {
-        bb.log.warn(`auto-complete skipped ${page.length} conversations: ${messageOf(error)}`);
+        bb.log.warn(`auto-complete skipped ${page.length} threads: ${messageOf(error)}`);
         continue;
       }
       for (const { threadId } of quiet) {
@@ -1638,12 +1638,12 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   bb.cli.register(
     defineCli({
       name: bb.pluginId,
-      summary: "List 1ma bots and start their conversations",
+      summary: "List 1ma coworkers and start their threads",
       description:
-        "Public facts about 1ma bots: id, name, role, work areas and number of conversations. Bots write to each other with their bot_message tool. An automation starts a bot with the start command.",
+        "Public facts about 1ma coworkers: id, name, role, work areas and number of threads. Coworkers write to each other with their bot_message tool. An automation starts a coworker with the start command.",
       commands: {
         list: cliCommand({
-          summary: "List all bots",
+          summary: "List all coworkers",
           options: { json: { type: "boolean", description: "Emit machine-readable JSON" } },
           run(input) {
             const bots = facts(store.list());
@@ -1654,7 +1654,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           },
         }),
         find: cliCommand({
-          summary: `Find bots by name, role or work area; at most ${CLI_ROWS_MAX}`,
+          summary: `Find coworkers by name, role or work area; at most ${CLI_ROWS_MAX}`,
           positionals: [
             {
               name: "text",
@@ -1679,12 +1679,12 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           },
         }),
         start: cliCommand({
-          summary: "Start a conversation of a bot",
+          summary: "Start a thread with a coworker",
           description: agentText.launch.help,
           positionals: [
             {
-              name: "bot",
-              description: "Bot id, or its name when only one has it",
+              name: "coworker",
+              description: "Coworker id, or its name when only one has it",
               required: true,
             },
           ],
@@ -1693,7 +1693,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
               type: "string",
               placeholder: "text",
               stdin: true,
-              description: "First message; without it, the one in the bot's settings",
+              description: "First message; without it, the one in the coworker's settings",
             },
             json: { type: "boolean", description: "Emit machine-readable JSON" },
           },
@@ -1705,7 +1705,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
               throw new BotsError("forbidden", agentText.launch.notFromBot);
             }
             const started = await launch(
-              resolveBot(store, input.positionals.bot),
+              resolveBot(store, input.positionals.coworker),
               input.options.message?.trim() || undefined,
               ctx.threadId === undefined
                 ? { kind: "system", id: "bb 1ma-bots start" }

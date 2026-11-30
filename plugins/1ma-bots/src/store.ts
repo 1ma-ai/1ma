@@ -340,7 +340,7 @@ export class BotStore {
 
   private requireRow(botId: string): BotRow {
     const row = this.row(botId);
-    if (!row) throw new BotsError("not_found", `No bot with id ${botId}`);
+    if (!row) throw new BotsError("not_found", `No coworker with id ${botId}`);
     return row;
   }
 
@@ -513,7 +513,7 @@ export class BotStore {
       if (row.revision !== input.expectedRevision) {
         throw new BotsError(
           "conflict",
-          `The bot changed since revision ${input.expectedRevision}; read it again`,
+          `The coworker changed since revision ${input.expectedRevision}; read it again`,
         );
       }
       const next: BotRow = {

@@ -441,7 +441,7 @@ function Activity({ botId }: { botId: string }) {
         <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
           {events.map((event) => (
             <li key={event.id}>
-              {new Date(event.at).toLocaleString()} · {event.kind} ·{" "}
+              {new Date(event.at).toLocaleString()} · {strings.activity.kind(event.kind)} ·{" "}
               {strings.activity.actor(event.actor.kind, event.actor.id)}
             </li>
           ))}

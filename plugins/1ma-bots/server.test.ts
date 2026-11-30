@@ -492,7 +492,7 @@ describe("the superagent seam", () => {
     const [args] = t.harness.sdk.callsTo("threads.spawn")[0] as [Record<string, unknown>];
     expect(args.originPluginId).toBe("1ma-bots");
     expect(args.pluginMetadata).toEqual({ startToken: expect.any(String) });
-    expect(configuredDuringSpawn!.instructions).toContain('You are the bot "Main"');
+    expect(configuredDuringSpawn!.instructions).toContain('You are the coworker "Main"');
     const [listed] = (await t.list()).bots;
     expect(listed!.threads).toEqual([
       {
@@ -1102,13 +1102,13 @@ describe("letters between bots", () => {
     ];
     expect(args.threadId).toBe("thr_b");
     expect(args.senderThreadId).toBe("thr_a");
-    expect(args.input[0]!.text).toContain(`Letter from the bot "Alpha" (${t.a.id})`);
+    expect(args.input[0]!.text).toContain(`Letter from the coworker "Alpha" (${t.a.id})`);
   });
 
   it("refuses a conversation of another bot and a conversation outside bots", async () => {
     const t = await threeBots();
     await expect(t.letter("thr_a", t.b.id, "thr_c")).rejects.toThrow(/does not belong/);
-    await expect(t.letter("thr_free", t.b.id)).rejects.toThrow(/Only a bot's conversation/);
+    await expect(t.letter("thr_free", t.b.id)).rejects.toThrow(/Only a coworker's thread/);
   });
 
   it("limits letters per bot per hour across exchanges", async () => {
@@ -1243,7 +1243,7 @@ describe("whom a bot may write to and what it did", () => {
       expectedRevision: t.a.revision,
       reach: [t.b.id],
     });
-    await expect(t.letter("thr_a", t.c.id)).rejects.toThrow(/may not write to that bot/);
+    await expect(t.letter("thr_a", t.c.id)).rejects.toThrow(/may not write to that coworker/);
     await expect(t.letter("thr_a", t.b.id)).resolves.toContain("Letter 1/4");
     const { instructions } = await t.configure("thr_a");
     expect(instructions).toContain(`- "Beta" (${t.b.id})`);
@@ -1544,7 +1544,7 @@ describe("Codex review of stage 2", () => {
       if (thread === undefined && threadId === "thr_missing") throw new Error("not found");
       return thread ?? makeThreadResponse({ id: threadId });
     });
-    await expect(t.assign("thr_missing", bot.id)).rejects.toThrow(/no such conversation/);
+    await expect(t.assign("thr_missing", bot.id)).rejects.toThrow(/no such thread/);
     await expect(t.assign("thr_child", bot.id)).rejects.toThrow(/top-level/);
     await expect(t.assign("thr_old", bot.id)).rejects.toThrow(/top-level/);
     expect((await t.list()).bots[0]!.threads.map((thread) => thread.threadId)).toEqual(["thr_ok"]);
@@ -2423,7 +2423,7 @@ describe("nested conversations", () => {
   it("a bot whose conversations are all archived has nowhere to take a letter", async () => {
     const t = await threeBots();
     t.threads.set("thr_b", makeThreadResponse({ id: "thr_b", archivedAt: START }));
-    await expect(t.letter("thr_a", t.b.id)).rejects.toThrow(/no conversation yet/);
+    await expect(t.letter("thr_a", t.b.id)).rejects.toThrow(/no thread yet/);
   });
 
   it("a conversation that joins a bot with nothing to show while it is read takes the letter", async () => {
@@ -3001,7 +3001,7 @@ describe("nested conversations", () => {
     await t.harness.behavior.runSchedule(AUTO_COMPLETE_SCHEDULE);
     expect(await t.done()).toEqual(["thr_child", "thr_parent", "thr_sibling", "thr_other"]);
     expect(t.harness.inspection.logEntries.map((entry) => entry.message)).toEqual([
-      "auto-complete skipped 200 conversations: bb is busy",
+      "auto-complete skipped 200 threads: bb is busy",
     ]);
   });
 
@@ -3345,7 +3345,7 @@ describe("nested conversations", () => {
       await expect(t.move(["thr_other", "thr_main"], placement, "thr_child")).rejects.toMatchObject(
         {
           code: "invalid",
-          message: expect.stringMatching(/^Landing copy is a sub-thread of a conversation outside/),
+          message: expect.stringMatching(/^Landing copy is a sub-thread of a thread outside/),
         },
       );
       expect(t.harness.sdk.callsTo("threads.update")).toEqual([]);

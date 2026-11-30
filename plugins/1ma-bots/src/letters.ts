@@ -24,9 +24,9 @@ export function resolveBot(store: BotStore, reference: string): string {
   const named = store.idsNamed(reference);
   if (named.length === 1) return named[0]!;
   if (named.length > 1) {
-    throw new BotsError("invalid", `Several bots are named ${reference}; use the bot id`);
+    throw new BotsError("invalid", `Several coworkers are named ${reference}; use the coworker id`);
   }
-  throw new BotsError("not_found", `No bot ${reference}; find it with bot_find`);
+  throw new BotsError("not_found", `No coworker ${reference}; find it with bot_find`);
 }
 
 // One transaction: the limit check and the count it guards cannot interleave.
@@ -48,23 +48,24 @@ export function routeLetter(
     const { database: db, owner } = store;
     const fromBotId = store.botOfThread(args.fromThreadId);
     if (fromBotId === null) {
-      throw new BotsError("forbidden", "Only a bot's conversation can write to another bot");
+      throw new BotsError("forbidden", "Only a coworker's thread can write to another coworker");
     }
     const { toBotId, toThreadId } = args;
     if (resolveBot(store, args.to) !== toBotId)
       throw new BotsError("conflict", agentText.addresseeChanged(args.to));
-    if (toBotId === fromBotId) throw new BotsError("invalid", "A bot does not write to itself");
+    if (toBotId === fromBotId)
+      throw new BotsError("invalid", "A coworker does not write to itself");
     if (!store.canReach(fromBotId, toBotId)) {
       throw new BotsError(
         "forbidden",
-        "This bot may not write to that bot. The owner chooses whom a bot may write to on its page.",
+        "This coworker may not write to that coworker. The owner chooses whom a coworker may write to on its page.",
       );
     }
     if (toThreadId === null) {
-      throw new BotsError("not_found", "The recipient bot has no conversation yet");
+      throw new BotsError("not_found", "The recipient coworker has no thread yet");
     }
     if (store.botOfThread(toThreadId) !== toBotId) {
-      throw new BotsError("invalid", "That conversation does not belong to the recipient bot");
+      throw new BotsError("invalid", "That thread does not belong to the recipient coworker");
     }
 
     dropSpend(store, args.now);
@@ -76,7 +77,7 @@ export function routeLetter(
     if (sentLastHour >= limits.hourlyLetters) {
       throw new BotsError(
         "forbidden",
-        `This bot already sent ${sentLastHour} letters in the last hour. Ask the owner before writing again.`,
+        `This coworker already sent ${sentLastHour} letters in the last hour. Ask the owner before writing again.`,
       );
     }
 
@@ -89,7 +90,7 @@ export function routeLetter(
     if (current && current.letters >= limits.chainLetters) {
       throw new BotsError(
         "forbidden",
-        `This exchange between bots reached its limit of ${limits.chainLetters} letters. Stop and ask the owner how to continue.`,
+        `This exchange between coworkers reached its limit of ${limits.chainLetters} letters. Stop and ask the owner how to continue.`,
       );
     }
     const chainId = current?.id ?? `chain_${randomUUID()}`;
