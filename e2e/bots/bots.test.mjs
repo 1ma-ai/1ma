@@ -216,7 +216,10 @@ describe("1ma-bots on a real server", () => {
     await waitFor("the finished thread and its sub-thread in the archive", 60 * SECOND, () =>
       archived([finished, under]),
     );
-    assert.match(outputs("bot_archive_thread").at(-1)?.output ?? "", /deleted for good after/);
+    assert.match(
+      outputs("bot_archive_thread").at(-1)?.output ?? "",
+      /deleted for good once .* not before /,
+    );
 
     await waitStatus(worker, "idle");
     await say(worker, stubCall("bot_restore_thread", { threadId: finished }));
