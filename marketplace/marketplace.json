@@ -74,11 +74,11 @@
     {
       "id": "1ma-server-switcher",
       "displayName": "1ma Server Switcher",
-      "description": "Переключение между серверами 1ma в десктоп-приложении.",
+      "description": "Переключение между серверами 1ma на компьютере и телефоне.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
-      "tags": ["desktop", "servers"],
+      "tags": ["desktop", "mobile", "servers"],
       "author": {
         "name": "1ma",
         "github": "1ma-ai",
