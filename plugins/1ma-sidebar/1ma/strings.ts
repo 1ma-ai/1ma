@@ -33,6 +33,9 @@ export const strings = {
   unconfirmedAssigned: (name: string, moved: number, total: number) =>
     `Moved ${moved} of ${total} threads to ${name}; could not check the rest. Reload the list to see where they are.`,
   reorderFailed: "Could not reorder the threads",
+  workflowRunning: (count: number) => `${count} running`,
+  workflowQueued: "queued",
+  workflowAgent: "Workflow agent",
   open: "Open",
   done: (count: number) => `Done: ${count}`,
   add: "New coworker or section",

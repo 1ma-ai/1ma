@@ -96,6 +96,20 @@
   своей привязки идёт к боту ближайшего разговора над ним, чат другого бота
   ветку обрывает. Из проектов уходят чаты видимых ботов с потомками; чаты
   скрытого бота остаются в проектах.
+- `WorkflowRuns.tsx`, `workflow-runs.ts` — идущие запуски рабочих процессов
+  (встроенный плагин bb Workflows) строками под разговором, как в Bots
+  Sidebar: имя запуска и сколько агентов работает; щелчок раскрывает агентов,
+  щелчок по агенту открывает его тред. Законченные запуски не показываются,
+  кнопки остановки нет: запуск останавливают в самом треде (решения владельца,
+  30.11.2026). Без плагина Workflows ничего не рисуется.
+- `workflow-origins.ts` — серверный метод `1ma.workflowOrigins`: разговоры,
+  в которых идёт запуск. Workflows их не помечает (`activity.workflows`
+  считает только собственные процессы провайдера), поэтому сервер, как Bots
+  Sidebar, берёт живые скрытые треды агентов Workflows
+  (`originPluginId: "workflows"`) и возвращает их владельцев
+  (`lifecycleOwnerThreadId`); при создании, архивации, возврате и удалении
+  такого треда метка `workflow-origins` сбрасывается. Запуски фронтенд
+  спрашивает только у этих разговоров.
 - `server.ts` — настройка «Show bots» и однократный перенос настроек
   штатного списка (`thread-list` → `listPreferences`). Удался при
   загрузке — старые `sidebar.*` не переносятся вовсе; штатный список ещё
@@ -118,7 +132,7 @@
 | `server.ts`                                                  | `register1maSidebar(bb, createPreferenceStore(bb))` даёт `store`, который помнит выбор владельца; `chooseDefaultThreadList()` и `copyBuiltInPreferences()` при загрузке (после успеха старые `sidebar.*` не переносятся) и в `listPreferences`                                                                                                                                  |
 | `app/model/use-sidebar-data.ts`                              | `useWithoutBotThreads(...)` вокруг `experimental_useSidebarThreads`                                                                                                                                                                                                                                                                                                             |
 | `app/list/ProjectList.tsx`                                   | `<BotsBlock … />` после `<SidebarDraftPresenceSync />`, ему передаются штатные `collapsedThreadIds`, `collapsedEnvironmentIds` и их переключатели                                                                                                                                                                                                                               |
-| `app/list/ProjectRow.tsx`                                    | `ProjectThreadTree` принимает `depthOffset` (вложенное дерево получает отступ и шаг строк подчатов), блок ботов использует `SectionThreadTreeItems` и `ThreadTreeGroupLine`                                                                                                                                                                                                     |
+| `app/list/ProjectRow.tsx`                                    | `ProjectThreadTree` принимает `depthOffset` (вложенное дерево получает отступ и шаг строк подчатов), блок ботов использует `SectionThreadTreeItems` и `ThreadTreeGroupLine`; `ThreadTreeNodeRow` рисует под строкой разговора `<WorkflowRuns … />` — идущие запуски рабочих процессов                                                                                           |
 | `app/model/project-thread-groups.ts`                         | `buildProjectThreadGroups(…, parentOf)`: дерево бота строится по его ветке, а не по `parentThreadId`                                                                                                                                                                                                                                                                            |
 | `shared/preferences.ts`                                      | ключ `collapsedBots`: свёрнутые боты и весь блок (`bots`)                                                                                                                                                                                                                                                                                                                       |
 | `app/dnd/useSectionThreadDnd.ts`                             | перетаскивание bb сообщает `botDrop` (`1ma/thread-drop.ts`), какие чаты несёт и где указатель; в дереве бота край строки задаёт позицию, середина — родителя, и оба жеста отдаются боту (`botReorder.drop`, `botReorder.nest`); строка подсвечивается как родитель и под неподвижным указателем (`readyNestCandidateRef`, ошибка bb: без движения мыши подсветка не появлялась) |

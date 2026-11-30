@@ -162,6 +162,7 @@ import { getSidebarItemKey } from "../rows/sidebarItemKeys.js";
 import { useNestDropPreview } from "../dnd/useNestDropPreview.js";
 import { useChronologicalSectionThreadDnd } from "../dnd/SectionThreadDndContext.js";
 import { BotDropTargets } from "../../1ma/BotDrops.js";
+import { WorkflowRuns } from "../../1ma/WorkflowRuns.js";
 import {
   renderBuiltInSidebarSection,
   type BuiltInSidebarSectionOptions,
@@ -1559,13 +1560,16 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       selectedThreadId,
     });
   const row = (
-    <ThreadRow
-      thread={node.thread}
-      crossProjectId={crossProjectId}
-      isActive={selectedThreadId === node.thread.id}
-      onProjectSelect={onProjectSelect}
-      options={options}
-    />
+    <>
+      <ThreadRow
+        thread={node.thread}
+        crossProjectId={crossProjectId}
+        isActive={selectedThreadId === node.thread.id}
+        onProjectSelect={onProjectSelect}
+        options={options}
+      />
+      <WorkflowRuns thread={node.thread} depth={parentRowDepth + 1} />
+    </>
   );
 
   if (!hasChildren && !sortableRef && nestPreviewThread === null) {
