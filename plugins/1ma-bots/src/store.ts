@@ -7,6 +7,8 @@ import {
   newChatSchema,
   tags,
   type Appearance,
+  type Arrangement,
+  type BotSection,
   type Assignment,
   type BotDetail,
   type BotMember,
@@ -25,7 +27,7 @@ import {
 import { randomAppearance } from "./appearance.js";
 import { avatarDataUrl } from "./avatar.js";
 import { BotsError } from "./errors.js";
-import { HOUR_MS } from "./limits.js";
+import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
 import { chatStart } from "./new-chat.js";
 import { agentText } from "../strings.js";
 
@@ -186,6 +188,15 @@ export const MIGRATIONS = [
   DELETE FROM chains WHERE ${UNUSED_CHAIN};
   ${KEPT_BY_THE_DATABASE}`,
   `ALTER TABLE bots ADD COLUMN new_chat TEXT NOT NULL DEFAULT '{}'`,
+  `CREATE TABLE bot_sections (
+    owner_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, id)
+  );
+  ALTER TABLE bots ADD COLUMN section_id TEXT;`,
 ];
 
 interface SummaryRow {
@@ -195,6 +206,7 @@ interface SummaryRow {
   appearance: string;
   capabilities: string;
   hidden: number;
+  section_id: string | null;
 }
 
 interface BotRow extends SummaryRow {
@@ -238,7 +250,7 @@ export interface MemberRow {
 }
 
 const PENDING_START_TTL_MS = 24 * 60 * 60 * 1000;
-const SUMMARY_COLUMNS = "id, name, role, appearance, capabilities, hidden";
+const SUMMARY_COLUMNS = "id, name, role, appearance, capabilities, hidden, section_id";
 
 // Names of changes beside the tags: a thread came to another one, and a
 // conversation was brought back, marked or not.
@@ -276,6 +288,7 @@ function toSummary(row: SummaryRow): BotSummary {
     appearance: appearanceSchema.parse(JSON.parse(row.appearance)),
     capabilities: JSON.parse(row.capabilities) as string[],
     hidden: row.hidden === 1,
+    sectionId: row.section_id,
   };
 }
 
@@ -535,13 +548,16 @@ export class BotStore {
               : JSON.stringify([...new Set(input.reach)].filter((id) => id !== row.id)),
         defaults: input.clearDefaults ? null : row.defaults,
         new_chat: input.newChat ? JSON.stringify(input.newChat) : row.new_chat,
+        section_id: input.sectionId === undefined ? row.section_id : input.sectionId,
       };
+      if (next.section_id !== row.section_id && next.section_id !== null)
+        this.requireSection(next.section_id);
       if (next.hidden !== row.hidden) next.hidden_at = next.hidden === 1 ? this.now() : null;
       this.db
         .prepare(
           `UPDATE bots SET name = ?, role = ?, appearance = ?, capabilities = ?, instructions = ?,
              memory = ?, hidden = ?, hidden_at = ?, reach = ?, defaults = ?, new_chat = ?,
-             revision = revision + 1, updated_at = ?
+             section_id = ?, revision = revision + 1, updated_at = ?
            WHERE owner_id = ? AND id = ?`,
         )
         .run(
@@ -556,12 +572,20 @@ export class BotStore {
           next.reach,
           next.defaults,
           next.new_chat,
+          next.section_id,
           this.now(),
           this.owner,
           row.id,
         );
       this.mark(tags.bot(row.id));
-      const inList = ["name", "role", "appearance", "capabilities", "hidden"] as const;
+      const inList = [
+        "name",
+        "role",
+        "appearance",
+        "capabilities",
+        "hidden",
+        "section_id",
+      ] as const;
       if (inList.some((column) => next[column] !== row[column])) this.mark(tags.bots);
       return this.get(row.id);
     });
@@ -690,6 +714,102 @@ export class BotStore {
       requireSameSet(botIds, current);
       const write = this.db.prepare("UPDATE bots SET position = ? WHERE owner_id = ? AND id = ?");
       botIds.forEach((id, index) => write.run(index, this.owner, id));
+      this.mark(tags.bots);
+    });
+  }
+
+  sections(): BotSection[] {
+    return this.db
+      .prepare<[string], BotSection>(
+        "SELECT id, name FROM bot_sections WHERE owner_id = ? ORDER BY position, created_at",
+      )
+      .all(this.owner);
+  }
+
+  private requireSection(sectionId: string): void {
+    if (!this.sections().some((section) => section.id === sectionId))
+      throw new BotsError("not_found", agentText.noSuchSection);
+  }
+
+  createSection(name: string): BotSection {
+    return this.transaction(() => {
+      const count = this.sections().length;
+      if (count >= SECTIONS_MAX)
+        throw new BotsError("invalid", agentText.tooManySections(SECTIONS_MAX));
+      const section = { id: `sec_${randomUUID().replaceAll("-", "").slice(0, 16)}`, name };
+      this.db
+        .prepare(
+          "INSERT INTO bot_sections (owner_id, id, name, position, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(this.owner, section.id, name, count, this.now());
+      this.mark(tags.bots);
+      return section;
+    });
+  }
+
+  renameSection(sectionId: string, name: string): void {
+    this.transaction(() => {
+      this.requireSection(sectionId);
+      this.db
+        .prepare("UPDATE bot_sections SET name = ? WHERE owner_id = ? AND id = ?")
+        .run(name, this.owner, sectionId);
+      this.mark(tags.bots);
+    });
+  }
+
+  removeSection(sectionId: string): void {
+    this.transaction(() => {
+      this.requireSection(sectionId);
+      this.db
+        .prepare("UPDATE bots SET section_id = NULL WHERE owner_id = ? AND section_id = ?")
+        .run(this.owner, sectionId);
+      this.db
+        .prepare("DELETE FROM bot_sections WHERE owner_id = ? AND id = ?")
+        .run(this.owner, sectionId);
+      this.renumberSections();
+      this.mark(tags.bots);
+    });
+  }
+
+  private renumberSections(): void {
+    const write = this.db.prepare(
+      "UPDATE bot_sections SET position = ? WHERE owner_id = ? AND id = ?",
+    );
+    this.sections().forEach(({ id }, index) => write.run(index, this.owner, id));
+  }
+
+  arrangement(): Arrangement {
+    return {
+      sectionIds: this.sections().map((section) => section.id),
+      bots: this.list().map((bot) => ({ botId: bot.id, sectionId: bot.sectionId ?? null })),
+    };
+  }
+
+  // The sections and bots as the owner put them, when they are where the
+  // window showed them.
+  arrange(next: Arrangement, seen: Arrangement): void {
+    this.transaction(() => {
+      const current = this.arrangement();
+      if (!isDeepStrictEqual(current, seen))
+        throw new BotsError("conflict", agentText.botsReordered);
+      requireSameSet(next.sectionIds, current.sectionIds);
+      requireSameSet(
+        next.bots.map((bot) => bot.botId),
+        current.bots.map((bot) => bot.botId),
+      );
+      const sections = new Set(current.sectionIds);
+      if (next.bots.some((bot) => bot.sectionId !== null && !sections.has(bot.sectionId)))
+        throw new BotsError("not_found", agentText.noSuchSection);
+      const placeSection = this.db.prepare(
+        "UPDATE bot_sections SET position = ? WHERE owner_id = ? AND id = ?",
+      );
+      next.sectionIds.forEach((id, index) => placeSection.run(index, this.owner, id));
+      const placeBot = this.db.prepare(
+        "UPDATE bots SET position = ?, section_id = ? WHERE owner_id = ? AND id = ?",
+      );
+      next.bots.forEach(({ botId, sectionId }, index) =>
+        placeBot.run(index, sectionId, this.owner, botId),
+      );
       this.mark(tags.bots);
     });
   }
