@@ -533,7 +533,7 @@ describe("1ma-sidebar with the bots block", () => {
       const [stockIcon, botIcon, headerIcon] = await Promise.all([
         iconOf(projectNew),
         iconOf(page.getByRole("button", { name: "New thread with Visual Bot", exact: true })),
-        iconOf(page.getByRole("button", { name: "New coworker", exact: true })),
+        iconOf(page.getByRole("button", { name: "New coworker or section", exact: true })),
       ]);
       assert.ok(stockIcon !== null);
       assert.equal(botIcon, stockIcon, "the bot's + is bb's new-thread icon");
@@ -553,7 +553,7 @@ describe("1ma-sidebar with the bots block", () => {
       });
 
       await botRow.hover();
-      await page.getByRole("button", { name: "Visual Bot actions" }).click();
+      await page.getByRole("button", { name: "Visual Bot actions", exact: true }).click();
       await page.getByRole("menuitem", { name: "Coworker settings" }).click();
       await page.locator("ul li button", { hasText: "Visual Bot" }).first().click();
       await page
@@ -573,7 +573,7 @@ describe("1ma-sidebar with the bots block", () => {
       await waitDrawn(page, threadLink(page, fixture.plain), "plain-thread");
       const botRow = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-bot-row]`);
       await botRow.hover();
-      await page.getByRole("button", { name: "Visual Bot actions" }).click();
+      await page.getByRole("button", { name: "Visual Bot actions", exact: true }).click();
       await page
         .getByRole("menuitem", { name: "New thread in a separate branch…", exact: true })
         .click();
@@ -965,40 +965,98 @@ describe("1ma-sidebar with the bots block", () => {
     }
   });
 
-  it("creates a section, moves a coworker dragged onto it there and folds it", async () => {
+  it("creates a section, moves coworkers dragged onto it or next to another one, and folds it", async () => {
+    const side = await createBot("Side Bot", { role: "Neighbour" });
     const { context, page, problems } = await openApp(browser, "light");
     let sectionId = null;
+    const rowOf = (botId) => page.locator(`[data-bot-id="${botId}"] [data-1ma-bot-row]`);
+    // dnd-kit starts after a short move; then travel to the target in steps.
+    const drag = async (row, x, y) => {
+      const from = await row.boundingBox();
+      assert.ok(from !== null);
+      await page.mouse.move(from.x + 60, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 66, from.y + from.height / 2 + 10, { steps: 4 });
+      await page.mouse.move(x, y, { steps: 20 });
+      await page.mouse.move(x + 2, y + 1, { steps: 2 });
+    };
+    // Coworkers can be dragged again once the list has read the last move.
+    const settled = () =>
+      waitFor(
+        "the last move is read",
+        10 * SECOND,
+        async () =>
+          (await page
+            .locator('[aria-roledescription="sortable"][aria-disabled="true"]')
+            .count()) === 0,
+        200,
+      );
+    const listed = async () => {
+      const { bots, sections } = await rpc("bots.v2.list", {});
+      return {
+        sections,
+        bots: bots
+          .filter((bot) => !bot.hidden)
+          .map(({ id, sectionId: inSection }) => [id, inSection]),
+      };
+    };
     try {
-      const botScope = `[data-bot-id="${fixture.visible.id}"]`;
-      const row = page.locator(`${botScope} [data-1ma-bot-row]`);
-      await waitDrawn(page, row, "visual-bot");
-      await page.getByRole("button", { name: "New coworker or section" }).click();
+      const visual = fixture.visible.id;
+      await waitDrawn(page, rowOf(side.id), "side-bot");
+      await expandBot(page, "Visual Bot");
+      await threadLink(page, fixture.v1).waitFor({ timeout: 30 * SECOND });
+
+      await page.getByText("Coworkers", { exact: true }).first().hover();
+      await page.getByRole("button", { name: "New coworker or section", exact: true }).click();
       await page.getByRole("menuitem", { name: "New section" }).click();
       await page.getByRole("textbox", { name: "Section name" }).fill("Research");
       await page.getByRole("button", { name: "Create section" }).click();
       const section = page.locator("[data-1ma-coworker-section]", { hasText: "Research" });
       await section.waitFor({ timeout: 30 * SECOND });
       sectionId = await section.getAttribute("data-1ma-coworker-section");
+      const inSection = (botId) =>
+        page.locator(`[data-1ma-coworker-section="${sectionId}"] [data-bot-id="${botId}"]`);
 
-      const from = await row.boundingBox();
-      const to = await section.boundingBox();
-      assert.ok(from !== null && to !== null);
-      await page.mouse.move(from.x + 60, from.y + from.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(from.x + 66, from.y + from.height / 2 + 10, { steps: 4 });
-      await page.mouse.move(to.x + 60, to.y + to.height / 2, { steps: 20 });
-      await page.mouse.move(to.x + 62, to.y + to.height / 2 + 1, { steps: 2 });
+      // Onto a section's header: to the end of the section.
+      const header = await section.boundingBox();
+      await drag(rowOf(visual), header.x + 60, header.y + 12);
       await screenshot(page, "drag-coworker-into-section");
       await page.mouse.up();
-      await page
-        .locator(`[data-1ma-coworker-section="${sectionId}"] ${botScope}`)
-        .waitFor({ timeout: 30 * SECOND });
-      const listed = await rpc("bots.v2.list", {});
-      assert.deepEqual(listed.sections, [{ id: sectionId, name: "Research" }]);
-      assert.equal(listed.bots.find((bot) => bot.id === fixture.visible.id).sectionId, sectionId);
+      await inSection(visual).waitFor({ timeout: 30 * SECOND });
+      assert.deepEqual(await listed(), {
+        sections: [{ id: sectionId, name: "Research" }],
+        bots: [
+          [side.id, null],
+          [visual, sectionId],
+        ],
+      });
+      await settled();
 
-      await page.getByRole("button", { name: "Collapse Research section" }).click();
-      await page.locator(botScope).waitFor({ state: "detached", timeout: 10 * SECOND });
+      // An expanded coworker onto the top half of another one's row: before
+      // it, though the dragged block with its threads reaches below that row.
+      const target = await rowOf(side.id).boundingBox();
+      await drag(rowOf(visual), target.x + 60, target.y + target.height / 4);
+      await page.mouse.up();
+      await inSection(visual).waitFor({ state: "detached", timeout: 30 * SECOND });
+      await waitFor("the coworker is saved before the other", 10 * SECOND, async () => {
+        const { bots } = await listed();
+        return (
+          JSON.stringify(bots) ===
+          JSON.stringify([
+            [visual, null],
+            [side.id, null],
+          ])
+        );
+      });
+      await settled();
+
+      const sectionBox = await section.boundingBox();
+      await drag(rowOf(side.id), sectionBox.x + 60, sectionBox.y + 12);
+      await page.mouse.up();
+      await inSection(side.id).waitFor({ timeout: 30 * SECOND });
+
+      await page.getByRole("button", { name: "Collapse Research section", exact: true }).click();
+      await inSection(side.id).waitFor({ state: "detached", timeout: 10 * SECOND });
       await screenshot(page, "coworker-section-folded");
       await waitFor("the folded section is remembered", 10 * SECOND, () =>
         JSON.parse(server.bb([SIDEBAR, "prefs", "get", "collapsedBots"])).includes(
@@ -1009,6 +1067,7 @@ describe("1ma-sidebar with the bots block", () => {
     } finally {
       await context.close();
       if (sectionId !== null) await rpc("bots.v2.removeSection", { sectionId });
+      await rpc("bots.v1.remove", { botId: side.id });
     }
   });
 

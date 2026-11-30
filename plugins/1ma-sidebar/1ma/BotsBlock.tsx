@@ -311,7 +311,7 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
               {null}
             </SidebarRowControls>
           ) : (
-            <CoworkersAddMenu onNewBot={openBotsPage} />
+            <CoworkersAddMenu icon={NEW_ICON} onNewBot={openBotsPage} />
           )
         }
       >

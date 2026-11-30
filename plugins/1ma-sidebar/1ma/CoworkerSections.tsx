@@ -7,6 +7,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { getEventCoordinates } from "@dnd-kit/utilities";
 import {
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_useRpcMutation as useRpcMutation,
@@ -31,7 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Icon } from "@/components/ui/icon";
+import { Icon, type IconName } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
 import { RenameDialog, useNameValidation } from "@/components/ui/rename-dialog";
@@ -42,6 +43,7 @@ import {
 } from "@/components/ui/sidebar-hover-actions";
 import {
   SIDEBAR_CONTROL_BUTTON_CLASS,
+  SIDEBAR_CONTROL_PRIMARY_BUTTON_CLASS,
   SIDEBAR_GROUP_TEXT_CLASS,
   SIDEBAR_ROW_BASE_CLASS,
   getSidebarThreadRowPaddingLeft,
@@ -93,6 +95,18 @@ const collisions: CollisionDetection = (args) => {
   return onBots.length > 0 ? onBots : hits;
 };
 
+// Whether a coworker is dropped below the middle of the coworker's own row,
+// not of its whole block: either one may show its threads.
+function droppedBelow({ activatorEvent, delta }: DragEndEvent, botId: string): boolean {
+  const start = activatorEvent === null ? null : getEventCoordinates(activatorEvent);
+  const row = [...document.querySelectorAll("[data-bot-id]")]
+    .find((element) => element.getAttribute("data-bot-id") === botId)
+    ?.querySelector("[data-1ma-bot-row]");
+  if (start === null || row == null) return false;
+  const { top, height } = row.getBoundingClientRect();
+  return start.y + delta.y > top + height / 2;
+}
+
 export const sectionCollapseKey = (sectionId: string) => `section:${sectionId}`;
 
 interface CoworkerListProps {
@@ -130,16 +144,16 @@ export function CoworkerList({
   const groups = coworkerGroups(shown, visible, sections);
   const [dragging, setDragging] = useState<DragItem["kind"] | null>(null);
 
-  const drop = ({ active, over }: DragEndEvent) => {
+  const drop = (event: DragEndEvent) => {
     setDragging(null);
-    const move = dropMove(shown, active.id, over?.id, () => {
-      const dragged = active.rect.current.translated;
-      return (
-        dragged !== null &&
-        over !== null &&
-        dragged.top + dragged.height / 2 > over.rect.top + over.rect.height / 2
-      );
-    });
+    const { active, over } = event;
+    const target = parseDragId(over?.id);
+    const move = dropMove(
+      shown,
+      active.id,
+      over?.id,
+      () => target?.kind === "bot" && droppedBelow(event, target.id),
+    );
     if (move === null) return;
     const next = moved(shown, move);
     if (sameArrangement(next, shown)) return;
@@ -401,7 +415,7 @@ function CoworkerSection({
 
 // The "+" of the Coworkers header: a new coworker is made on the Coworkers
 // page, a new section here.
-export function CoworkersAddMenu({ onNewBot }: { onNewBot: () => void }) {
+export function CoworkersAddMenu({ icon, onNewBot }: { icon: IconName; onNewBot: () => void }) {
   const [creating, setCreating] = useState(false);
   const create = useRpcMutation({
     contract: botsRpc,
@@ -417,9 +431,9 @@ export function CoworkersAddMenu({ onNewBot }: { onNewBot: () => void }) {
             variant="ghost"
             size="icon"
             aria-label={strings.add}
-            className={SIDEBAR_CONTROL_BUTTON_CLASS}
+            className={SIDEBAR_CONTROL_PRIMARY_BUTTON_CLASS}
           >
-            <Icon name="Plus" className={COARSE_POINTER_ICON_SIZE_CLASS} />
+            <Icon name={icon} className={COARSE_POINTER_ICON_SIZE_CLASS} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="right" align="start" sideOffset={8}>
