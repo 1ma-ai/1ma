@@ -130,7 +130,7 @@ if (rebrand) {
     inventorySha256: createHash("sha256").update(inventory).digest("hex"),
   };
   console.log(
-    `rebranded ${result.changed.length} files: ${result.counts.product} mentions of bb became 1ma; kept ${result.counts.command} commands, ${result.counts.code} code spans, ${result.counts.cloud} bb cloud mentions, ${result.counts.identifier} identifiers`,
+    `rebranded ${result.changed.length} files: ${result.counts.product} mentions and ${result.counts.command} commands became 1ma, ${result.counts.name} name references renamed; kept ${result.counts.package} npm package bins, ${result.counts.code} code spans, ${result.counts.cloud} bb cloud mentions, ${result.counts.identifier} identifiers`,
   );
 }
 
