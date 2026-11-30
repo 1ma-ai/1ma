@@ -1267,8 +1267,9 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   });
 
   // A coworker's thread that stayed in the archive a month after its last
-  // change is deleted for good with everything under it, unless a thread under
-  // it was brought back.
+  // change is deleted for good with everything under it, once every thread
+  // under it is archived and past its own month: one brought back and
+  // archived again keeps its month.
   bb.background.schedule(ARCHIVE_SCHEDULE, "37 * * * *", async () => {
     const expired = (row: ThreadRow | undefined) =>
       row !== undefined && row.archivedAt !== null && deletedAfter(row) <= now();
@@ -1288,12 +1289,11 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         try {
           await decide(
             async (reads) => {
-              const below = await allBelow(threadId);
-              for (const id of [threadId, ...below]) reads.add(tags.thread(id)).add(childrenOf(id));
-              if (below.length > 0 || store.botOfThread(threadId) === null) return false;
-              return expired(
-                (await rowsOf([threadId], { archived: true, includeHidden: true })).get(threadId),
-              );
+              const tree = [threadId, ...(await allBelow(threadId, true))];
+              for (const id of tree) reads.add(tags.thread(id)).add(childrenOf(id));
+              if (store.botOfThread(threadId) === null) return false;
+              const rows = await rowsOf(tree, { archived: true, includeHidden: true });
+              return tree.every((id) => expired(rows.get(id)));
             },
             async (expiredStill) => {
               if (expiredStill)

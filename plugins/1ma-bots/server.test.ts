@@ -1742,6 +1742,18 @@ describe("deleting what stayed in the archive", () => {
     ]);
   });
 
+  it("keeps a thread while one under it, brought back and archived again, has its month to run", async () => {
+    const t = await archive();
+    const again = START - 5 * DAY;
+    t.threads.set("thr_under", {
+      ...t.threads.get("thr_under")!,
+      archivedAt: again,
+      updatedAt: again,
+    });
+    await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
+    expect(t.deleted()).toEqual(["thr_broken"]);
+  });
+
   it("keeps a thread brought back after the pass found it", async () => {
     const t = await archive();
     let found = false;
