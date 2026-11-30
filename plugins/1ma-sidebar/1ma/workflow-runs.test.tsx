@@ -116,16 +116,16 @@ it("shows the runs going on in a thread right under it, and opens their agents",
   expect(after(rowOf("thr_working"), review)).toBe(true);
   expect(after(review, rowOf("thr_quiet"))).toBe(true);
 
-  expect(screen.queryByText("agent a")).toBeNull();
+  const agentRow = (name: string) => screen.queryByRole("button", { name });
+  expect(agentRow("agent a")).toBeNull();
   fireEvent.click(review);
   expect(review.getAttribute("aria-expanded")).toBe("true");
-  for (const shown of ["agent a", "agent b", "agent u"])
-    expect(screen.getByText(shown)).not.toBeNull();
-  expect(screen.queryByText("agent c")).toBeNull();
-  expect(screen.queryByText("agent d")).toBeNull();
+  for (const shown of ["agent a", "agent b", "agent u"]) expect(agentRow(shown)).not.toBeNull();
+  expect(agentRow("agent c")).toBeNull();
+  expect(agentRow("agent d")).toBeNull();
 
-  fireEvent.click(screen.getByText("agent a"));
-  fireEvent.click(screen.getByText("agent b"), { metaKey: true });
+  fireEvent.click(agentRow("agent a")!);
+  fireEvent.click(agentRow("agent b")!, { metaKey: true });
   expect(view.inspection.navigateCalls).toEqual([
     { method: "toThread", threadId: "thr_a", options: { split: false } },
     { method: "toThread", threadId: "thr_b", options: { split: true } },

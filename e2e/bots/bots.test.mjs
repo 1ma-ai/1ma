@@ -923,7 +923,9 @@ describe("1ma-sidebar with the bots block", () => {
     const script = [
       'export const meta = { name: "e2e-review", description: "One agent at work", phases: [{ title: "Look" }] };',
       'phase("Look");',
-      'return await agent("[stub:until workflow-agent] look around", { label: "Looker" });',
+      // Split so the stub does not hold the origin's own turn on this marker:
+      // it looks for markers anywhere in a prompt. The worker gets it whole.
+      'return await agent("[stub:" + "until workflow-agent] look around", { label: "Looker" });',
     ].join("\n");
     let context;
     try {

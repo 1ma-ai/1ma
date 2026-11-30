@@ -87,6 +87,7 @@ function WorkflowRunRow({ run, depth }: { run: WorkflowRun; depth: number }) {
             <button
               key={agent.id}
               type="button"
+              aria-label={agent.label || strings.workflowAgent}
               className={ROW_CLASS}
               style={{ paddingLeft: getSidebarThreadRowPaddingLeft(depth + 1) }}
               onClick={(event) =>
