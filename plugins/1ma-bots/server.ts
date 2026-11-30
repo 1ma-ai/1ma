@@ -46,6 +46,7 @@ import {
   type WaitingLetter,
 } from "./src/letters.js";
 import {
+  ARCHIVE_KEPT_DAYS,
   CHAIN_LETTERS_DEFAULT,
   CLI_ROWS_MAX,
   DAY_MS,
@@ -75,6 +76,7 @@ import {
 
 export const AUTO_COMPLETE_SCHEDULE = "auto-complete";
 export const UPKEEP_SCHEDULE = "upkeep";
+export const ARCHIVE_SCHEDULE = "archive-cleanup";
 export const RECONCILE_SERVICE = "reconcile";
 const START_TOKEN = "startToken";
 const SPAWN_FIELDS = [
@@ -106,6 +108,9 @@ const TOOLS = [
   "bot_update_identity",
   "bot_find",
   "bot_message",
+  "bot_threads",
+  "bot_archive_thread",
+  "bot_restore_thread",
 ] as const;
 
 const positiveCount = (fallback: number) => z.number().int().min(1).max(1000).catch(fallback);
@@ -149,6 +154,13 @@ function messageOf(error: unknown): string {
 }
 
 const threadNotFoundSchema = z.object({ code: z.literal("thread_not_found") });
+
+const isoOf = (ms: number) => new Date(ms).toISOString();
+
+// When an archived thread is deleted: a month after its last change, which
+// archiving itself is.
+const deletedAfter = (row: { archivedAt: number | null; updatedAt: number }) =>
+  Math.max(row.archivedAt ?? 0, row.updatedAt) + ARCHIVE_KEPT_DAYS * DAY_MS;
 
 const untilAborted = (signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -873,6 +885,107 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     },
   });
 
+  // A coworker archives and restores only its own conversations: those bound
+  // to it, with everything bb keeps under them.
+  const ownThread = (botId: string, threadId: string) => {
+    if (store.botOfThread(threadId) !== botId)
+      throw new BotsError("forbidden", agentText.notOwnThread);
+  };
+
+  // Every thread under a conversation, archived and hidden ones too when asked:
+  // what archiving or deleting it takes along.
+  const allBelow = async (threadId: string, includeArchived = false) =>
+    (
+      await bb.sdk.threads.experimental_listDescendants({
+        threadIds: [threadId],
+        includeArchived,
+        includeHidden: true,
+      })
+    ).threads[0]?.descendantIds ?? [];
+
+  bb.agents.registerTool({
+    name: "bot_threads",
+    description: agentText.tools.threads,
+    parameters: z.object({ archived: z.boolean().optional() }),
+    execute: async ({ archived = false }, ctx) => {
+      const botId = requireBot(ctx.threadId);
+      const rows = [
+        ...(await rowsOf(store.threadIdsOf(botId), { archived, includeHidden: true })).values(),
+      ].toSorted((a, b) => b.updatedAt - a.updatedAt);
+      return JSON.stringify({
+        threads: rows.slice(0, FOUND_MAX).map((row) => ({
+          threadId: row.id,
+          title: row.title ?? row.titleFallback,
+          status: row.status,
+          done: store.completedAt(row.id) !== null,
+          updatedAt: isoOf(row.updatedAt),
+          ...(row.archivedAt === null
+            ? {}
+            : { archivedAt: isoOf(row.archivedAt), deletedAfter: isoOf(deletedAfter(row)) }),
+        })),
+        total: rows.length,
+      });
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "bot_archive_thread",
+    description: agentText.tools.archive,
+    parameters: z.object({ threadId: z.string().min(1).optional() }),
+    execute: async (input, ctx) => {
+      const botId = requireBot(ctx.threadId);
+      const threadId = input.threadId ?? ctx.threadId;
+      const archived = await decide(
+        async (reads) => {
+          const below = await allBelow(threadId);
+          for (const id of [threadId, ...below]) reads.add(tags.thread(id)).add(childrenOf(id));
+          return {
+            owned: store.botOfThread(threadId) === botId,
+            rows: await rowsOf([threadId, ...below], { includeHidden: true }),
+          };
+        },
+        async ({ owned, rows }) => {
+          const row = rows.get(threadId);
+          if (!owned) throw new BotsError("forbidden", agentText.notOwnThread);
+          if (row === undefined) throw new BotsError("not_found", agentText.noSuchThread);
+          if (row.archivedAt !== null) return row;
+          if (row.pinnedAt !== null) throw new BotsError("conflict", agentText.pinnedThread);
+          // The caller's own turn is running: it ends once the thread is archived.
+          const busy = [...rows.values()].some((each) =>
+            each.id === ctx.threadId
+              ? each.hasPendingInteraction || each.queuedWork !== "none"
+              : keepsOpen(each) || each.queuedWork !== "none",
+          );
+          if (busy) throw new BotsError("conflict", agentText.busyThread);
+          await bb.sdk.threads.archive({ threadId });
+          return { archivedAt: now(), updatedAt: now() };
+        },
+      );
+      return agentText.archived(threadId, isoOf(deletedAfter(archived)));
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "bot_restore_thread",
+    description: agentText.tools.restore,
+    parameters: z.object({ threadId: z.string().min(1) }),
+    execute: async ({ threadId }, ctx) => {
+      ownThread(requireBot(ctx.threadId), threadId);
+      const row = (await rowsOf([threadId], { includeHidden: true })).get(threadId);
+      if (row === undefined) throw new BotsError("not_found", agentText.noSuchThread);
+      if (row.archivedAt === null) return agentText.restored(threadId);
+      // bb brings back only the thread itself; the threads archived with it
+      // come back too, parents before children.
+      const below = await allBelow(threadId, true);
+      const rows = await rowsOf(below, { archived: true, includeHidden: true });
+      await bb.sdk.threads.unarchive({ threadId });
+      for (const id of below)
+        if (rows.get(id)?.archivedAt === row.archivedAt)
+          await bb.sdk.threads.unarchive({ threadId: id });
+      return agentText.restored(threadId);
+    },
+  });
+
   // send() confirms immediate delivery; message.dispatched confirms a queued
   // letter, including “Send now”. The dispatch hook runs before bb's waits.
   // Claiming the token once keeps a repeat from showing a bot hidden again.
@@ -1146,6 +1259,47 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           );
         } catch (error) {
           bb.log.warn(`auto-complete skipped ${threadId}: ${messageOf(error)}`);
+        }
+      }
+    }
+  });
+
+  // A coworker's thread that stayed in the archive a month after its last
+  // change is deleted for good with everything under it, unless a thread under
+  // it was brought back.
+  bb.background.schedule(ARCHIVE_SCHEDULE, "37 * * * *", async () => {
+    const expired = (row: ThreadRow | undefined) =>
+      row !== undefined && row.archivedAt !== null && deletedAfter(row) <= now();
+    for (const page of memberPages()) {
+      let due: string[];
+      try {
+        const rows = await rowsOf(
+          page.map((member) => member.threadId),
+          { archived: true, includeHidden: true },
+        );
+        due = [...rows.values()].filter(expired).map((row) => row.id);
+      } catch (error) {
+        bb.log.warn(`archive cleanup skipped ${page.length} threads: ${messageOf(error)}`);
+        continue;
+      }
+      for (const threadId of due) {
+        try {
+          await decide(
+            async (reads) => {
+              const below = await allBelow(threadId);
+              for (const id of [threadId, ...below]) reads.add(tags.thread(id)).add(childrenOf(id));
+              if (below.length > 0 || store.botOfThread(threadId) === null) return false;
+              return expired(
+                (await rowsOf([threadId], { archived: true, includeHidden: true })).get(threadId),
+              );
+            },
+            async (expiredStill) => {
+              if (expiredStill)
+                await bb.sdk.threads.delete({ threadId, childThreadsConfirmed: true });
+            },
+          );
+        } catch (error) {
+          bb.log.warn(`archive cleanup skipped ${threadId}: ${messageOf(error)}`);
         }
       }
     }

@@ -881,6 +881,15 @@ export class BotStore {
       .all(this.owner, after, limit);
   }
 
+  threadIdsOf(botId: string): string[] {
+    return this.db
+      .prepare<[string, string], { thread_id: string }>(
+        "SELECT thread_id FROM bot_threads WHERE owner_id = ? AND bot_id = ? ORDER BY position",
+      )
+      .all(this.owner, botId)
+      .map((row) => row.thread_id);
+  }
+
   threads(
     botId: string,
     page: { from: "first" | "last"; after: Cursor | null; limit: number },

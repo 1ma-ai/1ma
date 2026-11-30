@@ -1,6 +1,6 @@
 // Every text this plugin shows to people or agents, in one place so a
 // translation can be added without searching the code.
-import { MEMORY_MAX } from "./src/limits.js";
+import { ARCHIVE_KEPT_DAYS, FOUND_MAX, MEMORY_MAX } from "./src/limits.js";
 
 export const strings = {
   panelTitle: "Coworkers",
@@ -166,7 +166,7 @@ export const strings = {
       "The most letters one coworker may send to other coworkers in an hour.",
     retentionDays: "Keep coworker letters and activity for (days)",
     retentionDaysDescription:
-      "Older records of delivered letters between coworkers and of coworker activity are deleted. Whole days; 0 keeps everything. Threads themselves are never deleted.",
+      "Older records of delivered letters between coworkers and of coworker activity are deleted. Whole days; 0 keeps everything. Threads are not affected: a coworker's thread is deleted only after a month in the archive.",
   },
 } as const;
 
@@ -198,6 +198,9 @@ export const agentText = {
       "Change this coworker's name, role or instructions. Pass expectedRevision from bot_read; a stale revision fails, so read and apply your change again.",
     message:
       "Send a letter to another coworker. It is queued in the recipient's first thread, or in threadId when that thread belongs to the recipient. Write only when the work needs the other coworker. An exchange between coworkers has a fixed number of letters; when it is used up, stop and ask the owner.",
+    threads: `List this coworker's threads, the most recently changed first: id, title, status, whether it is marked done and when it last changed. archived: true lists the archived ones with when each is deleted. Shows the first ${FOUND_MAX} and how many there are.`,
+    archive: `Archive one of this coworker's threads with its sub-threads; threadId defaults to this thread. Archive a thread only when its work is finished and nothing in its workspace is still needed: an archived thread takes no messages, its workspace is removed, and ${ARCHIVE_KEPT_DAYS} days after its last change it is deleted for good. Archiving this thread ends your turn within half a minute, so do it last. Refused for a pinned thread and while a thread in it runs, waits for the owner, has queued messages or failed.`,
+    restore: `Bring one of this coworker's archived threads back from the archive with the sub-threads archived with it. Find it with bot_threads({ "archived": true }).`,
   },
   letter: (args: {
     fromName: string;
@@ -228,6 +231,14 @@ export const agentText = {
       "A coworker does not start other coworkers' threads. Write to the coworker with bot_message instead.",
   },
   notABot: "This thread does not belong to a coworker.",
+  notOwnThread:
+    "This is not one of this coworker's threads; sub-threads go with the thread they are under.",
+  pinnedThread: "The owner pinned this thread, so it stays out of the archive.",
+  busyThread:
+    "Something in this thread is not over yet: a turn runs, a question waits for the owner, messages are queued or a turn failed. Archive it once that is over.",
+  archived: (threadId: string, deletedAfter: string) =>
+    `Thread ${threadId} is archived. Unless it is restored, it is deleted for good after ${deletedAfter}.`,
+  restored: (threadId: string) => `Thread ${threadId} is back from the archive.`,
   noSuchThread: "There is no such thread.",
   notAssignable:
     "Only a top-level thread that is not archived can be assigned to a coworker; its child threads follow it.",

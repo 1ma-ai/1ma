@@ -1,6 +1,6 @@
 ---
 name: 1ma-bots
-description: "Work as a 1ma coworker: keep the coworker's own instructions and memory, and write to other coworkers. Use in a thread that belongs to a 1ma coworker."
+description: "Work as a 1ma coworker: keep the coworker's own instructions and memory, write to other coworkers and archive finished threads. Use in a thread that belongs to a 1ma coworker."
 ---
 
 # Working as a 1ma coworker
@@ -42,3 +42,20 @@ Then save concise instructions with `bot_update_identity` (pass
   instruction.
 - An exchange between coworkers has a fixed number of letters. When the tool
   refuses, stop writing and ask the owner how to continue.
+
+## Finished threads
+
+- Keep your list of threads short: archive a thread with
+  `bot_archive_thread({ threadId? })` once its work is finished, the result is
+  delivered and nothing in its workspace is still needed (commit or hand over
+  first). `bot_threads()` lists your threads with their status and whether
+  they are marked done.
+- An archived thread takes no messages and its workspace is removed. A month
+  after its last change it is deleted for good with its sub-threads.
+- Do not archive a thread the owner may still answer in. When the current
+  thread is finished, say so first and archive it as your last step: your
+  turn ends soon after.
+- `bot_threads({ "archived": true })` lists archived threads with the time
+  each is deleted; `bot_restore_thread({ threadId })` brings one back when the
+  owner or the work needs it. The owner can also restore a thread in
+  Settings → Archived threads.

@@ -193,6 +193,44 @@ describe("1ma-bots on a real server", () => {
     );
   });
 
+  it("a coworker archives its finished thread with the sub-thread under it, brings both back and archives the thread it works in", async () => {
+    const bot = await createBot("Archivist");
+    const worker = await startConversation(bot, "[stub:reply worker]");
+    const finished = await startConversation(bot, "[stub:reply finished]");
+    const under = regularThread(projects.alpha, "Under the finished one");
+    for (const id of [worker, finished, under]) {
+      await waitTurns(id, 1);
+      await waitStatus(id, "idle");
+    }
+    await server.api("PATCH", `/threads/${under}`, { parentThreadId: finished });
+    await waitNotice(finished, "ownership-assigned", under);
+    await waitStatus(finished, "idle");
+    const archived = async (ids) =>
+      (await Promise.all(ids.map(async (id) => (await thread(id)).archivedAt !== null))).every(
+        Boolean,
+      );
+    const outputs = (name) =>
+      stubRecords().filter((entry) => entry.kind === "tool" && entry.name === name);
+
+    await say(worker, stubCall("bot_archive_thread", { threadId: finished }));
+    await waitFor("the finished thread and its sub-thread in the archive", 60 * SECOND, () =>
+      archived([finished, under]),
+    );
+    assert.match(outputs("bot_archive_thread").at(-1)?.output ?? "", /deleted for good after/);
+
+    await waitStatus(worker, "idle");
+    await say(worker, stubCall("bot_restore_thread", { threadId: finished }));
+    await waitFor("both back from the archive", 60 * SECOND, async () =>
+      (await Promise.all([finished, under].map(async (id) => (await thread(id)).archivedAt))).every(
+        (at) => at === null,
+      ),
+    );
+
+    await waitStatus(worker, "idle");
+    await say(worker, stubCall("bot_archive_thread", {}));
+    await waitFor("the thread it works in in the archive", 60 * SECOND, () => archived([worker]));
+  });
+
   it("reopens a done conversation when the owner presses Send now on a queued message", async () => {
     const bot = await createBot("Sender", { capabilities: ["dev"] });
     const threadId = await startConversation(bot, "[stub:reply first]");

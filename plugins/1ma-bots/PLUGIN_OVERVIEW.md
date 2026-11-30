@@ -10,10 +10,11 @@ Give recurring work a named AI coworker with its own instructions, memory, work 
 - Letters between coworkers, queued in the recipient's thread. The owner chooses whom each coworker may write to, and an exchange stops after a fixed number of letters.
 - A **Coworker** row in a thread's Info tab to assign it to a coworker, and an activity log on each coworker's page.
 - Manual **done** for coworker threads; idle threads can be marked done automatically if you turn it on.
+- Coworkers archive their finished threads themselves and can bring them back. A coworker's thread is deleted for good a month after its last change in the archive; until then you restore it in Settings → Archived threads.
 
 ## How it works
 
-Coworker state lives in the plugin's own database on the 1ma server, never in project files. A thread started from a coworker belongs to the coworker from its first turn. In a coworker's threads 1ma adds the coworker's instructions, memory and the first coworkers it may write to, and gives the agent five tools: `bot_read`, `bot_memory_update`, `bot_update_identity`, `bot_find` and `bot_message`.
+Coworker state lives in the plugin's own database on the 1ma server, never in project files. A thread started from a coworker belongs to the coworker from its first turn. In a coworker's threads 1ma adds the coworker's instructions, memory and the first coworkers it may write to, and gives the agent eight tools: `bot_read`, `bot_memory_update`, `bot_update_identity`, `bot_find`, `bot_message`, `bot_threads`, `bot_archive_thread` and `bot_restore_thread`.
 
 What happened while the plugin was off is caught up with at the next start: deleted threads, continued ones, questions, failures and new work. Removing a coworker deletes its letters, exchanges and activity log; its threads stay.
 
@@ -24,7 +25,7 @@ Other plugins ask `bots.v1.forThread` which coworker a thread belongs to and whi
 - **Mark idle coworker threads done after (hours)**: 0, off by default.
 - **Letters per exchange between coworkers**: 6 by default. Your own message in a thread starts a new exchange.
 - **Letters per coworker per hour**: 20 by default.
-- **Keep coworker letters and activity for (days)**: 30 by default. Older records of coworker activity and of who wrote to whom, and exchanges that ended, are deleted; 0 keeps everything. Threads with the letters in them, memory and instructions are never deleted, and an exchange a thread is still in stays.
+- **Keep coworker letters and activity for (days)**: 0, everything kept, by default. Older records of coworker activity and of who wrote to whom, and exchanges that ended, are deleted. Memory and instructions are never deleted, an exchange a thread is still in stays, and threads go only through the archive.
 
 ## Requirements
 
