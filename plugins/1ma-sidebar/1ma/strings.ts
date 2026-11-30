@@ -23,6 +23,7 @@ export const strings = {
   mainConversationStatus: (status: string | null) => `Main thread: ${status ?? "idle"}`,
   othersWorking: (count: number) => `${count} other thread${count === 1 ? "" : "s"} working`,
   unreadError: "a thread failed",
+  unreadDone: "a finished thread is unread",
   dropFirst: (count: number) => (count === 1 ? "Make first" : `Make these ${count} first`),
   dropLast: (count: number) => (count === 1 ? "Add to end" : `Add these ${count} to end`),
   assigned: (name: string, count: number) =>
