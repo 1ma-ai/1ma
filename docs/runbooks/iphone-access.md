@@ -80,7 +80,10 @@ Linux) и переключается между ними. Своего айфо�
   ],
   "ssh": [],
   "tests": [
-    { "src": "tag:linux", "deny": ["tag:mac:443", "tag:mac:22", "tag:mac:38886", "tag:iphone:443"] },
+    {
+      "src": "tag:linux",
+      "deny": ["tag:mac:443", "tag:mac:22", "tag:mac:38886", "tag:iphone:443"]
+    },
     { "src": "tag:mac", "deny": ["tag:linux:443"] },
     { "src": "tag:iphone", "accept": ["tag:mac:443", "tag:linux:443"] }
   ]
