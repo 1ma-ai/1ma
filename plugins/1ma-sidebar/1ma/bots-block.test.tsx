@@ -369,6 +369,49 @@ describe("the bots block", () => {
       const drawn = await face();
       await waitFor(() => expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("proud"));
     });
+
+    const withTwo = (
+      second: NonNullable<Parameters<typeof makeSidebarThread>[0]> & { id: string },
+      completed: boolean,
+    ) =>
+      render({
+        threads: [
+          makeSidebarThread({ id: "thr_bot", projectId: "proj_app", title: "Creatives" }),
+          makeSidebarThread({ projectId: "proj_app", ...second }),
+        ],
+        bots: () => ({
+          bots: [{ ...marketer(), look, threads: [chat("thr_bot"), chat(second.id, completed)] }],
+        }),
+      });
+
+    it("is working while a thread marked done still runs a command", async () => {
+      withTwo(
+        {
+          id: "thr_done",
+          title: "Report",
+          activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 1, planMode: 0 },
+        },
+        true,
+      );
+      const drawn = await face();
+      await waitFor(() => expect(drawn.getAttribute("data-1ma-coworker-motion")).toBe("working"));
+      expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("proud");
+    });
+
+    it("is awake while a subthread has an unread error", async () => {
+      withTwo(
+        {
+          id: "thr_sub",
+          title: "Banner draft",
+          parentThreadId: "thr_bot",
+          status: "error",
+          isUnread: true,
+        },
+        false,
+      );
+      const drawn = await face();
+      await waitFor(() => expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("proud"));
+    });
   });
 
   it("with only hidden bots it stays, so they can be shown again", async () => {

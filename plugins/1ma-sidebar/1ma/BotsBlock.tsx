@@ -519,7 +519,11 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
     .filter((part) => part !== null)
     .join("; ");
   const dots = others > 3 ? 2 : others;
-  const states = open.map(own);
+  // The face counts every thread of the coworker: one marked done can still
+  // run a command, and bb reports an unread error by its indicator only for
+  // top-level threads.
+  const all = [...open, ...done];
+  const states = all.map(own);
   const working = status.isWorking || states.some((state) => state.isWorking);
   const look = lookOfBot(bot);
   const expression = useCoworkerExpression({
@@ -528,8 +532,11 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
       working ||
       [status, ...states].some(
         (state) => state.indicator === "waiting-for-input" || state.indicator === "unread-error",
+      ) ||
+      all.some(
+        (thread) => thread.hasPendingInteraction || (thread.status === "error" && thread.isUnread),
       ),
-    lastActive: activeAt([...open, ...done]),
+    lastActive: activeAt(all),
   });
   const showMain = !quiet && (status.indicator !== "none" || status.rowStatus !== null);
   return (
