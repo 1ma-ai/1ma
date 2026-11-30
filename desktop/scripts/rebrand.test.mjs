@@ -569,7 +569,7 @@ describe("tests follow only the sources they can reach", () => {
     assert.match(spec, /name: \/Copy the command\|Relaunch 1ma\|Download\/ \}/);
     assert.ok(
       spec.includes(
-        "/Written by 1ma: runs the 1ma command of the 1ma installed on this computer\\./",
+        "/Written by 1ma: runs the bb command of the 1ma installed on this computer\\./",
       ),
     );
   });
@@ -1605,6 +1605,23 @@ describe("a rename with a suffix", () => {
     assert.match(
       readFileSync(path.join(root, "plugins/claude/src/names.ts"), "utf8"),
       /"1ma-skills";\nexport const salt = "bb-global-skills-v1";/,
+    );
+  });
+});
+
+describe("values compared with what earlier builds wrote", () => {
+  const root = tree({
+    "packages/config/package.json": manifest("@bb/config"),
+    "packages/config/src/cli-command.ts":
+      'export const CLI_LAUNCHER_MARKER =\n  "Written by bb: runs the bb command of the bb installed on this computer.";\n',
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+
+  test("the CLI launcher marker stays the one 1ma has written since stage 2", () => {
+    rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+    assert.match(
+      readFileSync(path.join(root, "packages/config/src/cli-command.ts"), "utf8"),
+      /"Written by 1ma: runs the bb command of the 1ma installed on this computer\."/,
     );
   });
 });

@@ -308,6 +308,11 @@
   ],
   "replace": [
     {
+      "text": "Written by bb: runs the bb command of the bb installed on this computer.",
+      "to": "Written by 1ma: runs the bb command of the 1ma installed on this computer.",
+      "reason": "CLI_LAUNCHER_MARKER marks a CLI launcher as written by this app: the launcher writer (packages/bb-app cli-launcher.ts) and the server's Install CLI (apps/server cli-command.ts) look for it in launchers earlier builds wrote, and treat one without it as foreign and never rewrite it; it stays the value 1ma has written since rebrand stage 2"
+    },
+    {
       "text": "BB Community",
       "to": "bb Community",
       "reason": "owner decision 2026-11-16 (rebrand stage 2): bb's community registry stays in the store, named for what it is, a bb registry 1ma does not run"
