@@ -17,7 +17,7 @@ let availableWidth = 320;
 let resize: () => void;
 beforeEach(() => {
   document.body.innerHTML =
-    '<header><button data-sidebar="trigger"></button></header><footer data-sidebar="footer"></footer>';
+    '<header><button data-sidebar="trigger"></button></header><footer data-sidebar="footer"><div data-sidebar="menu"></div></footer>';
   availableWidth = 320;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
@@ -100,12 +100,20 @@ it("uses a dropdown only while three segments overflow", () => {
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "2" } });
   expect(switchTo).toHaveBeenCalledWith("2");
 });
-it.each([true, false])("mounts inside the client chrome (desktop=%s)", (desktop) => {
-  if (desktop) vi.stubGlobal("bbDesktop", {});
-  mount();
-  const region = document.querySelector(desktop ? "header" : "footer")!;
-  expect(within(region as HTMLElement).getByRole("button", { name: "Linux" })).toBeDefined();
-});
+it.each([true, false])(
+  "mounts below the footer actions and leaves the title bar free (desktop=%s)",
+  (desktop) => {
+    if (desktop) vi.stubGlobal("bbDesktop", {});
+    mount();
+    const header = document.querySelector("header")!;
+    expect(Array.from(header.children)).toEqual([header.querySelector('[data-sidebar="trigger"]')]);
+    const footer = document.querySelector("footer")!;
+    const control = within(footer).getByRole("button", { name: "Linux" });
+    expect(
+      footer.querySelector('[data-sidebar="menu"]')?.nextElementSibling?.contains(control),
+    ).toBe(true);
+  },
+);
 it("attaches when the mobile sidebar opens and follows a replacement footer", async () => {
   document.querySelector("footer")?.remove();
   mount();

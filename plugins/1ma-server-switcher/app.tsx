@@ -7,6 +7,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { optionLabel } from "./labels";
 import { strings } from "./strings";
+import "./footer.css";
 
 // FilePreview's Preview / Raw group and its small ghost Button.
 const groupClass = "inline-flex items-center gap-0.5 rounded-md border border-border p-0.5";
@@ -119,23 +120,17 @@ function Choices({ servers, switchTo }: ExperimentalServers) {
   );
 }
 
-function findAnchor() {
-  return isDesktop()
-    ? (document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.parentElement ?? null)
-    : document.querySelector<HTMLElement>('[data-sidebar="footer"]');
+function findFooter() {
+  return document.querySelector<HTMLElement>('[data-sidebar="footer"]');
 }
 
-function isDesktop() {
-  return "bbDesktop" in window && Boolean(window.bbDesktop);
-}
-
-function watchAnchor(notify: () => void) {
-  let anchor = findAnchor();
+function watchFooter(notify: () => void) {
+  let footer = findFooter();
   const observer = new MutationObserver(() => {
-    if (anchor?.isConnected) return;
-    const next = findAnchor();
-    if (next !== anchor) {
-      anchor = next;
+    if (footer?.isConnected) return;
+    const next = findFooter();
+    if (next !== footer) {
+      footer = next;
       notify();
     }
   });
@@ -143,33 +138,20 @@ function watchAnchor(notify: () => void) {
   return () => observer.disconnect();
 }
 
-function PlacedSwitcher({ choices }: { choices: ExperimentalServers }) {
-  const desktop = isDesktop();
-  const anchor = useSyncExternalStore(watchAnchor, findAnchor);
-  if (!anchor) return null;
+function FooterSwitcher({ choices }: { choices: ExperimentalServers }) {
+  const footer = useSyncExternalStore(watchFooter, findFooter);
+  if (!footer) return null;
   return createPortal(
-    <div
-      data-bb-plugin="1ma-server-switcher"
-      data-bb-plugin-root=""
-      className={desktop ? "ml-2 min-w-0" : "min-w-0"}
-      style={
-        desktop
-          ? ({
-              maxWidth: "min(40vw, var(--sidebar-width, 16rem))",
-              WebkitAppRegion: "no-drag",
-            } as React.CSSProperties)
-          : undefined
-      }
-    >
+    <div data-bb-plugin="1ma-server-switcher" data-bb-plugin-root="" className="min-w-0">
       <Choices key={choices.servers.find((item) => item.active)?.id} {...choices} />
     </div>,
-    anchor,
+    footer,
   );
 }
 
 function ServerSwitcher() {
   const choices = experimental_useServers();
-  return choices && choices.servers.length >= 2 ? <PlacedSwitcher choices={choices} /> : null;
+  return choices && choices.servers.length >= 2 ? <FooterSwitcher choices={choices} /> : null;
 }
 
 export default definePluginApp((app) => {
