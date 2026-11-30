@@ -25,6 +25,7 @@ import { BotStore } from "./src/store.js";
 import { assignmentOf, seenThread, topMove, type TreeRow } from "./src/ui/seen.js";
 import { agentText, strings } from "./strings.js";
 import botsPlugin, {
+  ARCHIVE_SCHEDULE,
   AUTO_COMPLETE_SCHEDULE,
   RECONCILE_SERVICE,
   UPKEEP_SCHEDULE,
@@ -161,7 +162,17 @@ function setup(settings: Record<string, number> = {}) {
   // Conversations bb has no row of any more, and the code it answers with.
   const missing = new Map<string, string>();
   const failedQueues = new Set<string>();
+  // Conversations bb fails to delete.
+  const undeletable = new Set<string>();
   const threadOf = (id: string) => threads.get(id) ?? makeThreadResponse({ id });
+  // Every thread under this one that is not deleted, children first.
+  const below = (threadId: string) => {
+    const ids = [threadId];
+    for (const id of ids)
+      for (const thread of threads.values())
+        if (thread.parentThreadId === id && thread.deletedAt === null) ids.push(thread.id);
+    return ids.slice(1);
+  };
   // What happens elsewhere right before bb answers one of the plugin's calls.
   const bbCalls: {
     before?: (
@@ -231,24 +242,46 @@ function setup(settings: Record<string, number> = {}) {
             return { threadId, ancestorIds };
           }),
         }),
-        experimental_listDescendants: async ({ threadIds }) => {
-          const trees = threadIds.map((threadId) => {
-            const below = [threadId];
-            for (const id of below)
-              for (const thread of threads.values())
-                if (thread.parentThreadId === id && thread.deletedAt === null)
-                  below.push(thread.id);
-            return {
-              threadId,
-              descendantIds: below
-                .slice(1)
-                .filter(
-                  (id) => threadOf(id).archivedAt === null && threadOf(id).visibility === "visible",
-                ),
-            };
-          });
+        experimental_listDescendants: async ({ threadIds, includeArchived, includeHidden }) => {
+          const trees = threadIds.map((threadId) => ({
+            threadId,
+            descendantIds: below(threadId).filter(
+              (id) =>
+                (includeArchived === true || threadOf(id).archivedAt === null) &&
+                (includeHidden === true || threadOf(id).visibility === "visible"),
+            ),
+          }));
           await bbCalls.after?.("descendants", threadIds);
           return { threads: trees };
+        },
+        // bb archives a thread first and then, one by one and each a moment
+        // later, everything under it; it brings back only the thread itself
+        // and deletes it with everything under it.
+        archive: async ({ threadId }) => {
+          const archivedThreadIds = [];
+          for (const id of [threadId, ...below(threadId)])
+            if (threadOf(id).archivedAt === null) {
+              const at = clock + archivedThreadIds.length;
+              threads.set(id, { ...threadOf(id), archivedAt: at, updatedAt: at });
+              archivedThreadIds.push(id);
+            }
+          return { archivedThreadIds };
+        },
+        unarchive: async ({ threadId }) => {
+          threads.set(threadId, { ...threadOf(threadId), archivedAt: null, updatedAt: clock });
+          return { ok: true };
+        },
+        delete: async ({ threadId, childThreadsConfirmed }) => {
+          if (undeletable.has(threadId)) throw new Error("server busy");
+          const gone = [threadId, ...below(threadId)];
+          if (gone.length > 1 && !childThreadsConfirmed) throw new Error("children not confirmed");
+          for (const id of gone) {
+            threads.set(id, { ...threadOf(id), deletedAt: clock });
+            await host.harness.behavior.emitThreadEvent("thread.deleted", {
+              thread: threadOf(id),
+            });
+          }
+          return { ok: true };
         },
         // bb gives a conversation that leaves its parent the parent's section
         // unless the call names one.
@@ -443,6 +476,7 @@ function setup(settings: Record<string, number> = {}) {
     askedAt,
     missing,
     failedQueues,
+    undeletable,
     bbCalls,
     advance: (ms: number) => {
       clock += ms;
@@ -764,10 +798,13 @@ describe("an old conversation bound to a bot", () => {
     expect(await t.assign("thr_old", bot.id)).toEqual({ botId: bot.id, startedFromBot: false });
     const config = await t.configure("thr_old");
     expect(config.tools.map((tool) => tool.name).sort()).toEqual([
+      "bot_archive_thread",
       "bot_find",
       "bot_memory_update",
       "bot_message",
       "bot_read",
+      "bot_restore_thread",
+      "bot_threads",
       "bot_update_identity",
     ]);
     expect(config.instructions).toContain("Write landing copy.");
@@ -1525,6 +1562,212 @@ describe("auto-complete when turned on", () => {
       thr_gone: false,
       thr_old: true,
     });
+  });
+});
+
+describe("a coworker's archive", () => {
+  async function coworker() {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    const other = await t.create("Writer");
+    for (const id of ["thr_here", "thr_old", "thr_pinned"]) await t.assign(id, bot.id);
+    await t.assign("thr_theirs", other.id);
+    const base = { status: "idle" as const, updatedAt: START - DAY, deletedAt: null };
+    t.threads.set("thr_here", makeThreadResponse({ ...base, id: "thr_here", status: "active" }));
+    t.threads.set("thr_old", makeThreadResponse({ ...base, id: "thr_old", title: "Old post" }));
+    t.threads.set(
+      "thr_sub",
+      makeThreadResponse({ ...base, id: "thr_sub", parentThreadId: "thr_old" }),
+    );
+    t.threads.set(
+      "thr_fork",
+      makeThreadResponse({
+        ...base,
+        id: "thr_fork",
+        parentThreadId: "thr_old",
+        visibility: "hidden",
+      }),
+    );
+    t.threads.set("thr_pinned", makeThreadResponse({ ...base, id: "thr_pinned", pinnedAt: 1 }));
+    const tool = (name: string, input: Record<string, unknown> = {}, threadId = "thr_here") =>
+      t.harness.behavior.callAgentTool(name, input, { threadId });
+    const listed = async (archived?: boolean) =>
+      JSON.parse(String(await tool("bot_threads", archived === undefined ? {} : { archived }))) as {
+        threads: Array<{ threadId: string; title: string; deletedAfter?: string }>;
+        total: number;
+      };
+    const archivedAt = (id: string) => t.threads.get(id)?.archivedAt ?? null;
+    return { ...t, bot, tool, listed, archivedAt };
+  }
+
+  it("lists its own threads, archives a finished one with what is under it and brings it all back", async () => {
+    const t = await coworker();
+    expect((await t.listed()).threads.map((thread) => thread.threadId).sort()).toEqual([
+      "thr_here",
+      "thr_old",
+      "thr_pinned",
+    ]);
+    expect(String(await t.tool("bot_archive_thread", { threadId: "thr_old" }))).toContain(
+      new Date(START + 30 * DAY).toISOString(),
+    );
+    expect(["thr_old", "thr_sub", "thr_fork"].map(t.archivedAt)).toEqual([
+      START,
+      START + 1,
+      START + 2,
+    ]);
+    expect(await t.listed(true)).toEqual({
+      threads: [
+        expect.objectContaining({
+          threadId: "thr_old",
+          title: "Old post",
+          deletedAfter: new Date(START + 30 * DAY).toISOString(),
+        }),
+      ],
+      total: 1,
+    });
+    t.advance(DAY);
+    await t.tool("bot_restore_thread", { threadId: "thr_old" });
+    expect(["thr_old", "thr_sub", "thr_fork"].map(t.archivedAt)).toEqual([null, null, null]);
+  });
+
+  it("brings back only what was archived with the thread", async () => {
+    const t = await coworker();
+    t.threads.set("thr_sub", { ...t.threads.get("thr_sub")!, archivedAt: START - DAY });
+    await t.tool("bot_archive_thread", { threadId: "thr_old" });
+    await t.tool("bot_restore_thread", { threadId: "thr_old" });
+    expect(["thr_old", "thr_sub", "thr_fork"].map(t.archivedAt)).toEqual([null, START - DAY, null]);
+  });
+
+  it("archives the thread it works in, but not while the owner's next message waits in it", async () => {
+    const t = await coworker();
+    t.threads.set("thr_here", { ...t.threads.get("thr_here")!, queuedMessageCount: 1 });
+    await expect(t.tool("bot_archive_thread")).rejects.toThrow(/not over yet/);
+    t.threads.set("thr_here", { ...t.threads.get("thr_here")!, queuedMessageCount: 0 });
+    await t.tool("bot_archive_thread");
+    expect(t.archivedAt("thr_here")).toBe(START);
+  });
+
+  it.each([
+    ["runs", { status: "active" }],
+    ["failed", { status: "error" }],
+    ["has a message queued", { queuedMessageCount: 1 }],
+  ] as const)("leaves a thread out of the archive while a sub-thread %s", async (_name, patch) => {
+    const t = await coworker();
+    t.threads.set("thr_fork", { ...t.threads.get("thr_fork")!, ...patch });
+    await expect(t.tool("bot_archive_thread", { threadId: "thr_old" })).rejects.toThrow(
+      /not over yet/,
+    );
+    expect(t.archivedAt("thr_old")).toBeNull();
+  });
+
+  it("leaves a thread out of the archive while the owner is asked something in it", async () => {
+    const t = await coworker();
+    t.waiting.add("thr_sub");
+    await expect(t.tool("bot_archive_thread", { threadId: "thr_old" })).rejects.toThrow(
+      /not over yet/,
+    );
+  });
+
+  it("touches only its own whole threads, and never a pinned one", async () => {
+    const t = await coworker();
+    for (const threadId of ["thr_theirs", "thr_sub", "thr_nobody"]) {
+      await expect(t.tool("bot_archive_thread", { threadId })).rejects.toMatchObject({
+        code: "forbidden",
+      });
+      await expect(t.tool("bot_restore_thread", { threadId })).rejects.toMatchObject({
+        code: "forbidden",
+      });
+    }
+    await expect(t.tool("bot_archive_thread", { threadId: "thr_pinned" })).rejects.toThrow(
+      /pinned/,
+    );
+    expect(["thr_theirs", "thr_sub", "thr_pinned"].map(t.archivedAt)).toEqual([null, null, null]);
+  });
+});
+
+describe("deleting what stayed in the archive", () => {
+  async function archive() {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    const ids = ["thr_old", "thr_month", "thr_touched", "thr_open", "thr_partly", "thr_broken"];
+    for (const id of ids) await t.assign(id, bot.id);
+    const old = START - 30 * DAY;
+    const archived = { status: "idle" as const, archivedAt: old, updatedAt: old, deletedAt: null };
+    for (const id of ids) t.threads.set(id, makeThreadResponse({ ...archived, id }));
+    t.threads.set(
+      "thr_month",
+      makeThreadResponse({ ...archived, id: "thr_month", archivedAt: old + 1, updatedAt: old + 1 }),
+    );
+    t.threads.set(
+      "thr_touched",
+      makeThreadResponse({ ...archived, id: "thr_touched", updatedAt: START - DAY }),
+    );
+    t.threads.set(
+      "thr_open",
+      makeThreadResponse({ ...archived, id: "thr_open", archivedAt: null }),
+    );
+    t.threads.set(
+      "thr_back",
+      makeThreadResponse({
+        ...archived,
+        id: "thr_back",
+        parentThreadId: "thr_partly",
+        archivedAt: null,
+      }),
+    );
+    t.threads.set(
+      "thr_under",
+      makeThreadResponse({ ...archived, id: "thr_under", parentThreadId: "thr_old" }),
+    );
+    t.threads.set("thr_unbound", makeThreadResponse({ ...archived, id: "thr_unbound" }));
+    const deleted = () =>
+      [...t.threads.values()]
+        .filter((thread) => thread.deletedAt !== null)
+        .map((thread) => thread.id)
+        .sort();
+    return { ...t, bot, deleted };
+  }
+
+  it("deletes a coworker's thread a month after its last change in the archive, with what is under it", async () => {
+    const t = await archive();
+    t.undeletable.add("thr_broken");
+    await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
+    expect(t.deleted()).toEqual(["thr_old", "thr_under"]);
+    expect((await t.list()).bots[0]!.threads.map((thread) => thread.threadId).sort()).toEqual([
+      "thr_broken",
+      "thr_month",
+      "thr_open",
+      "thr_partly",
+      "thr_touched",
+    ]);
+  });
+
+  it("keeps a thread while one under it, brought back and archived again, has its month to run", async () => {
+    const t = await archive();
+    const again = START - 5 * DAY;
+    t.threads.set("thr_under", {
+      ...t.threads.get("thr_under")!,
+      archivedAt: again,
+      updatedAt: again,
+    });
+    await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
+    expect(t.deleted()).toEqual(["thr_broken"]);
+  });
+
+  it("keeps a thread brought back after the pass found it", async () => {
+    const t = await archive();
+    let found = false;
+    t.bbCalls.after = async (call, ids) => {
+      if (call !== "list" || found || !ids.includes("thr_old")) return;
+      found = true;
+      t.threads.set("thr_old", {
+        ...t.threads.get("thr_old")!,
+        archivedAt: null,
+        updatedAt: START,
+      });
+    };
+    await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
+    expect(t.deleted()).not.toContain("thr_old");
   });
 });
 
