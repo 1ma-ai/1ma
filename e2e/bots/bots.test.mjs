@@ -1061,6 +1061,10 @@ describe("1ma-sidebar with the bots block", () => {
       await drag(rowOf(side.id), sectionBox.x + 60, sectionBox.y + 12);
       await page.mouse.up();
       await inSection(side.id).waitFor({ timeout: 30 * SECOND });
+      await settled();
+      // The sidebar swallows a click within 350 ms of a drop: the click that
+      // ends a drag must not open what it was dropped on.
+      await page.waitForTimeout(500);
 
       await page.getByRole("button", { name: "Collapse Research section", exact: true }).click();
       await inSection(side.id).waitFor({ state: "detached", timeout: 10 * SECOND });
