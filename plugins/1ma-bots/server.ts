@@ -275,18 +275,22 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     throw new BotsError("conflict", agentText.keepsChanging);
   };
 
-  // A thread that comes under another one, or into its lifecycle, changes
-  // what that one takes along.
+  // A thread that comes under another one, into its lifecycle or as its
+  // hidden fork changes what that one takes along.
   const noteThread = (thread: {
     id: string;
     parentThreadId: string | null;
     lifecycleOwnerThreadId: string | null;
+    sourceThreadId: string | null;
+    visibility: string;
   }) =>
     store.noteChange(
       tags.thread(thread.id),
-      ...[thread.parentThreadId, thread.lifecycleOwnerThreadId].flatMap((above) =>
-        above === null ? [] : [childrenOf(above)],
-      ),
+      ...[
+        thread.parentThreadId,
+        thread.lifecycleOwnerThreadId,
+        thread.visibility === "hidden" ? thread.sourceThreadId : null,
+      ].flatMap((above) => (above === null ? [] : [childrenOf(above)])),
     );
 
   // What the readings below take from bb: where a conversation stands (archived,
@@ -904,7 +908,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         : null;
 
   // Every thread under a conversation, archived and hidden ones too when asked:
-  // what archiving or deleting it takes along.
+  // what bringing it back can bring back with it.
   const allBelow = async (threadId: string, includeArchived = false) =>
     (
       await bb.sdk.threads.experimental_listDescendants({
@@ -913,6 +917,45 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         includeHidden: true,
       })
     ).threads[0]?.descendantIds ?? [];
+
+  // Every thread bb has, archived and hidden ones too, as bb's own retention
+  // reads them.
+  const allThreads = async () => {
+    const rows: ThreadRow[] = [];
+    for (let offset = 0; ; offset += THREAD_IDS_MAX) {
+      const page = await bb.sdk.threads.list({
+        includeHidden: true,
+        offset,
+        limit: THREAD_IDS_MAX,
+      });
+      rows.push(...page);
+      if (page.length < THREAD_IDS_MAX) return rows;
+    }
+  };
+
+  // What bb takes along when it archives or deletes a thread, down the whole
+  // chain: the threads under it and those whose lifecycle it owns (a
+  // workflow's hidden agents); archiving takes its hidden forks too. No SDK
+  // list gives this whole: experimental_listDescendants follows only the
+  // first link and experimental_listCascade leaves hidden threads out.
+  const takenAlong = (rows: readonly ThreadRow[], threadId: string, by: "archive" | "delete") => {
+    const under = new Map<string, ThreadRow[]>();
+    for (const row of rows) {
+      const above = [row.parentThreadId, row.lifecycleOwnerThreadId];
+      if (by === "archive" && row.visibility === "hidden") above.push(row.sourceThreadId);
+      for (const id of new Set(above))
+        if (id !== null) under.set(id, [...(under.get(id) ?? []), row]);
+    }
+    const taken = new Map<string, ThreadRow>();
+    const reached = [threadId];
+    for (const id of reached)
+      for (const row of under.get(id) ?? [])
+        if (row.id !== threadId && !taken.has(row.id)) {
+          taken.set(row.id, row);
+          reached.push(row.id);
+        }
+    return [...taken.values()];
+  };
 
   bb.agents.registerTool({
     name: "bot_threads",
@@ -948,11 +991,21 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       const threadId = input.threadId ?? ctx.threadId;
       const archived = await decide(
         async (reads) => {
-          const below = await allBelow(threadId);
-          for (const id of [threadId, ...below]) reads.add(tags.thread(id)).add(childrenOf(id));
+          const all = await allThreads();
+          const below = takenAlong(all, threadId, "archive").filter(
+            (row) => row.archivedAt === null,
+          );
+          const rows = new Map(
+            [...all.filter((row) => row.id === threadId), ...below].map((row) => [row.id, row]),
+          );
+          for (const id of rows.keys()) reads.add(tags.thread(id)).add(childrenOf(id));
           return {
-            refused: notOwnTree(botId, threadId, below),
-            rows: await rowsOf([threadId, ...below], { includeHidden: true }),
+            refused: notOwnTree(
+              botId,
+              threadId,
+              below.map((row) => row.id),
+            ),
+            rows,
           };
         },
         async ({ refused, rows }) => {
@@ -1279,41 +1332,6 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     }
   });
 
-  // bb deletes a thread with every thread under it and every thread whose
-  // lifecycle it owns (a workflow's hidden agents), down the whole chain.
-  // experimental_listDescendants follows only the first link and
-  // experimental_listCascade leaves hidden threads out, so this reads every
-  // thread and follows both.
-  const deletedWith = async (threadId: string) => {
-    const under = new Map<string, ThreadRow[]>();
-    for (const archived of [false, true])
-      for (let offset = 0; ; offset += THREAD_IDS_MAX) {
-        const page = await bb.sdk.threads.list({
-          archived,
-          includeHidden: true,
-          offset,
-          limit: THREAD_IDS_MAX,
-        });
-        for (const row of page)
-          for (const above of new Set([row.parentThreadId, row.lifecycleOwnerThreadId]))
-            if (above !== null) {
-              const rows = under.get(above);
-              if (rows === undefined) under.set(above, [row]);
-              else rows.push(row);
-            }
-        if (page.length < THREAD_IDS_MAX) break;
-      }
-    const taken = new Map<string, ThreadRow>();
-    const reached = [threadId];
-    for (const id of reached)
-      for (const row of under.get(id) ?? [])
-        if (row.id !== threadId && !taken.has(row.id)) {
-          taken.set(row.id, row);
-          reached.push(row.id);
-        }
-    return [...taken.values()];
-  };
-
   // A coworker's thread that stayed in the archive a month after its last
   // change is deleted for good with everything bb deletes with it, once all of
   // that is archived, past its own month and no other coworker's: one brought
@@ -1321,45 +1339,43 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   bb.background.schedule(ARCHIVE_SCHEDULE, "37 * * * *", async () => {
     const expired = (row: ThreadRow | undefined) =>
       row !== undefined && row.archivedAt !== null && deletedAfter(row) <= now();
-    for (const page of memberPages()) {
-      let due: string[];
-      try {
-        const rows = await rowsOf(
-          page.map((member) => member.threadId),
-          { archived: true, includeHidden: true },
-        );
-        due = [...rows.values()].filter(expired).map((row) => row.id);
-      } catch (error) {
-        bb.log.warn(`archive cleanup skipped ${page.length} threads: ${messageOf(error)}`);
-        continue;
-      }
-      for (const threadId of due) {
+    const deletable = (all: readonly ThreadRow[], threadId: string) => {
+      const botId = store.botOfThread(threadId);
+      const taken = takenAlong(all, threadId, "delete");
+      return {
+        taken,
+        due:
+          botId !== null &&
+          expired(all.find((row) => row.id === threadId)) &&
+          taken.every((row) => expired(row) && [null, botId].includes(store.botOfThread(row.id))),
+      };
+    };
+    let all: ThreadRow[];
+    try {
+      all = await allThreads();
+    } catch (error) {
+      bb.log.warn(`archive cleanup skipped: ${messageOf(error)}`);
+      return;
+    }
+    for (const page of memberPages())
+      for (const { threadId } of page) {
+        if (!deletable(all, threadId).due) continue;
         try {
           await decide(
             async (reads) => {
-              reads.add(tags.thread(threadId)).add(childrenOf(threadId));
-              const botId = store.botOfThread(threadId);
-              if (botId === null) return false;
-              const root = (await rowsOf([threadId], { archived: true, includeHidden: true })).get(
-                threadId,
-              );
-              if (!expired(root)) return false;
-              const taken = await deletedWith(threadId);
-              for (const { id } of taken) reads.add(tags.thread(id)).add(childrenOf(id));
-              return taken.every(
-                (row) => expired(row) && [null, botId].includes(store.botOfThread(row.id)),
-              );
+              const { taken, due } = deletable(await allThreads(), threadId);
+              for (const id of [threadId, ...taken.map((row) => row.id)])
+                reads.add(tags.thread(id)).add(childrenOf(id));
+              return due;
             },
-            async (expiredStill) => {
-              if (expiredStill)
-                await bb.sdk.threads.delete({ threadId, childThreadsConfirmed: true });
+            async (due) => {
+              if (due) await bb.sdk.threads.delete({ threadId, childThreadsConfirmed: true });
             },
           );
         } catch (error) {
           bb.log.warn(`archive cleanup skipped ${threadId}: ${messageOf(error)}`);
         }
       }
-    }
   });
 
   const isDeleted = async (threadId: string) => {

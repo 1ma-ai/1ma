@@ -174,13 +174,16 @@ function setup(settings: Record<string, number> = {}) {
     return ids.slice(1);
   };
   // Everything bb deletes with a thread: what is under it and the hidden
-  // workers it owns, and the same for each of those.
-  const deletedWith = (threadId: string) => {
+  // workers it owns, and the same for each of those; archiving also takes
+  // its hidden forks.
+  const takenAlong = (threadId: string, by: "archive" | "delete") => {
     const ids = [threadId];
     for (const id of ids)
       for (const thread of threads.values())
         if (
-          (thread.parentThreadId === id || thread.lifecycleOwnerThreadId === id) &&
+          (thread.parentThreadId === id ||
+            thread.lifecycleOwnerThreadId === id ||
+            (by === "archive" && thread.visibility === "hidden" && thread.sourceThreadId === id)) &&
           thread.deletedAt === null &&
           !ids.includes(thread.id)
         )
@@ -273,7 +276,7 @@ function setup(settings: Record<string, number> = {}) {
         // and deletes it with everything under it.
         archive: async ({ threadId }) => {
           const archivedThreadIds = [];
-          for (const id of [threadId, ...below(threadId)])
+          for (const id of [threadId, ...takenAlong(threadId, "archive")])
             if (threadOf(id).archivedAt === null) {
               const at = clock + archivedThreadIds.length;
               threads.set(id, { ...threadOf(id), archivedAt: at, updatedAt: at });
@@ -287,7 +290,7 @@ function setup(settings: Record<string, number> = {}) {
         },
         delete: async ({ threadId, childThreadsConfirmed }) => {
           if (undeletable.has(threadId)) throw new Error("server busy");
-          const gone = [threadId, ...deletedWith(threadId)];
+          const gone = [threadId, ...takenAlong(threadId, "delete")];
           if (gone.length > 1 && !childThreadsConfirmed) throw new Error("children not confirmed");
           for (const id of gone) {
             threads.set(id, { ...threadOf(id), deletedAt: clock });
@@ -335,7 +338,7 @@ function setup(settings: Record<string, number> = {}) {
               hasPendingInteraction: waiting.has(thread.id),
               queuedWork: queuedWorkOf(thread),
             }));
-          await bbCalls.after?.("list", filter.threadIds ?? []);
+          await bbCalls.after?.("list", filter.threadIds ?? rows.map((row) => row.id));
           return rows;
         },
         interactions: {
@@ -1701,6 +1704,51 @@ describe("a coworker's archive", () => {
     expect(["thr_old", "thr_theirs"].map(t.archivedAt)).toEqual([START - DAY, START - DAY]);
   });
 
+  it("leaves a thread out of the archive while a workflow it started still runs", async () => {
+    const t = await coworker();
+    t.threads.set(
+      "thr_agent",
+      makeThreadResponse({
+        id: "thr_agent",
+        status: "active",
+        visibility: "hidden",
+        lifecycleOwnerThreadId: "thr_old",
+        deletedAt: null,
+      }),
+    );
+    await expect(t.tool("bot_archive_thread", { threadId: "thr_old" })).rejects.toThrow(
+      /not over yet/,
+    );
+    expect(["thr_old", "thr_agent"].map(t.archivedAt)).toEqual([null, null]);
+  });
+
+  it.each(["lifecycle", "hidden fork"])(
+    "leaves alone a thread another coworker's thread goes with by its %s",
+    async (link) => {
+      const t = await coworker();
+      const theirs = t.threads.get("thr_theirs") ?? makeThreadResponse({ id: "thr_theirs" });
+      if (link === "lifecycle")
+        t.threads.set("thr_theirs", { ...theirs, lifecycleOwnerThreadId: "thr_old" });
+      else {
+        t.threads.set(
+          "thr_hidden",
+          makeThreadResponse({
+            id: "thr_hidden",
+            visibility: "hidden",
+            sourceThreadId: "thr_old",
+            deletedAt: null,
+          }),
+        );
+        t.threads.set("thr_theirs", { ...theirs, parentThreadId: "thr_hidden" });
+      }
+      await expect(t.tool("bot_archive_thread", { threadId: "thr_old" })).rejects.toMatchObject({
+        code: "forbidden",
+        message: expect.stringMatching(/Another coworker's thread/),
+      });
+      expect(["thr_old", "thr_theirs"].map(t.archivedAt)).toEqual([null, null]);
+    },
+  );
+
   it("touches only its own whole threads, and never a pinned one", async () => {
     const t = await coworker();
     for (const threadId of ["thr_theirs", "thr_sub", "thr_nobody"]) {
@@ -1805,6 +1853,27 @@ describe("deleting what stayed in the archive", () => {
       await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
       expect(t.deleted()).toEqual(["thr_broken"]);
     }
+  });
+
+  it("finds a working workflow agent past the first page of threads", async () => {
+    const t = await archive();
+    for (let i = 0; i < 200; i++)
+      t.threads.set(
+        `thr_filler${i}`,
+        makeThreadResponse({ id: `thr_filler${i}`, deletedAt: null }),
+      );
+    t.threads.set(
+      "thr_worker",
+      makeThreadResponse({
+        id: "thr_worker",
+        status: "active",
+        visibility: "hidden",
+        lifecycleOwnerThreadId: "thr_old",
+        deletedAt: null,
+      }),
+    );
+    await t.harness.behavior.runSchedule(ARCHIVE_SCHEDULE);
+    expect(t.deleted()).toEqual(["thr_broken"]);
   });
 
   it("deletes a workflow agent whose month is over with the thread that owns it", async () => {
