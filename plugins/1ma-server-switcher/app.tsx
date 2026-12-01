@@ -1,159 +1,202 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   definePluginApp,
+  experimental_Icon as Icon,
   experimental_useServers,
   type ExperimentalServers,
 } from "@get-bb/plugin-sdk/app";
 import { optionLabel } from "./labels";
 import { strings } from "./strings";
-import "./footer.css";
 
 // FilePreview's Preview / Raw group and its small ghost Button.
 const groupClass = "inline-flex items-center gap-0.5 rounded-md border border-border p-0.5";
-const buttonClass =
-  "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-sm h-5 px-2 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:duration-0 hover:bg-state-hover hover:text-foreground aria-pressed:bg-state-active aria-pressed:text-foreground aria-pressed:hover:bg-state-active focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm";
+const segmentClass =
+  "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-sm h-5 px-2 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:duration-0 hover:bg-state-hover hover:text-foreground aria-pressed:bg-state-active aria-pressed:text-foreground aria-pressed:hover:bg-state-active focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+const rowClass =
+  "flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-sm text-foreground transition-colors duration-150 hover:duration-0 hover:bg-state-hover aria-pressed:bg-state-active focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+const GAP = 10;
 
-function Choices({ servers, switchTo }: ExperimentalServers) {
-  const frame = useRef<HTMLDivElement>(null);
-  const group = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(false);
+// The tapped server lights up at once; the app reloads onto it, so no
+// connecting text is shown. A switch that never happens is undone silently.
+function useSwitch({ servers, switchTo }: ExperimentalServers) {
   const [pending, setPending] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const current = servers.find((item) => item.active);
-  useLayoutEffect(() => {
-    const container = frame.current;
-    const row = group.current;
-    if (!container || !row || servers.length < 3) return;
-    const measure = () =>
-      setOverflow(row.getBoundingClientRect().width > container.getBoundingClientRect().width);
-    const observer = new ResizeObserver(measure);
-    observer.observe(container);
-    observer.observe(row);
-    measure();
-    return () => observer.disconnect();
-  }, [servers.length]);
   useEffect(() => {
     if (pending === null) return;
-    const timer = window.setTimeout(() => {
-      setPending(null);
-      setFailed(true);
-    }, 15000);
+    const timer = window.setTimeout(() => setPending(null), 15000);
     return () => window.clearTimeout(timer);
   }, [pending]);
-
+  const current = servers.find((item) => item.active)?.id;
   function select(id: string) {
-    if (pending !== null || id === current?.id) return;
-    setFailed(false);
+    if (pending !== null || id === current) return;
     setPending(id);
     try {
       switchTo(id);
     } catch {
       setPending(null);
-      setFailed(true);
     }
   }
+  return { selected: pending ?? current, select };
+}
 
-  const dropdown = servers.length > 2 && overflow;
+function Segments(choices: ExperimentalServers) {
+  const { selected, select } = useSwitch(choices);
   return (
-    <div>
-      <div
-        ref={frame}
-        className="relative min-w-0 overflow-hidden"
-        title={failed ? strings.switchFailed : strings.hint}
-        aria-busy={pending !== null}
-      >
-        <div
-          ref={group}
-          role="group"
-          aria-label={strings.label}
-          inert={dropdown}
-          style={{
-            width: "max-content",
-            maxWidth: servers.length === 2 ? "100%" : undefined,
-            visibility: dropdown ? "hidden" : undefined,
-          }}
-          className={groupClass}
+    <div role="group" aria-label={strings.label} className={groupClass}>
+      {choices.servers.map((item) => (
+        <button
+          type="button"
+          key={item.id}
+          aria-pressed={item.id === selected}
+          title={item.name}
+          className={segmentClass}
+          onClick={() => select(item.id)}
         >
-          {servers.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              aria-pressed={item.active}
-              title={item.name}
-              className={buttonClass + " min-w-0"}
-              disabled={pending !== null}
-              onClick={() => select(item.id)}
-            >
-              <span className="truncate">{optionLabel(servers, item)}</span>
-            </button>
-          ))}
-        </div>
-        {dropdown && (
-          <select
-            aria-label={strings.label}
-            className="absolute inset-0 max-w-full cursor-pointer rounded-md bg-transparent px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-            disabled={pending !== null}
-            value={current?.id ?? ""}
-            onChange={(event) => select(event.currentTarget.value)}
-          >
-            {!current && (
-              <option value="" disabled>
-                {strings.label}
-              </option>
-            )}
-            {servers.map((item) => (
-              <option key={item.id} value={item.id}>
-                {optionLabel(servers, item)}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      <span
-        role="status"
-        className={failed ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
-      >
-        {pending !== null ? strings.connecting : failed ? strings.switchFailed : ""}
-      </span>
+          {optionLabel(choices.servers, item)}
+        </button>
+      ))}
     </div>
   );
 }
 
-function findFooter() {
-  return document.querySelector<HTMLElement>('[data-sidebar="footer"]');
-}
+type Place = { left: number; top: number };
 
-function watchFooter(notify: () => void) {
-  let footer = findFooter();
-  const observer = new MutationObserver(() => {
-    if (footer?.isConnected) return;
-    const next = findFooter();
-    if (next !== footer) {
-      footer = next;
-      notify();
+// Right after the sidebar button, over the open thread list. When the list is
+// collapsed or too narrow, bb puts the thread title there, so it hides.
+function findPlace(box: HTMLElement | null): Place | null {
+  const trigger = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-sidebar="trigger"]'),
+  ).find((item) => item.getBoundingClientRect().width > 0);
+  const sidebar = document.querySelector<HTMLElement>('[data-side="left"][data-state]');
+  const panel = sidebar?.querySelector<HTMLElement>('[data-sidebar="panel"]');
+  if (!box || !trigger || !panel || sidebar?.dataset.state !== "expanded") return null;
+  const button = trigger.getBoundingClientRect();
+  const left = button.right + GAP;
+  const top = button.top + button.height / 2;
+  // Without the framed title bar, bb puts Back and Forward in the same row.
+  let right = panel.getBoundingClientRect().right;
+  for (const control of panel.querySelectorAll<HTMLElement>("button, a[href]")) {
+    const rect = control.getBoundingClientRect();
+    if (rect.width > 0 && rect.left >= button.right && rect.top <= top && rect.bottom >= top) {
+      right = Math.min(right, rect.left);
     }
-  });
-  observer.observe(document.body, { childList: true, subtree: true });
-  return () => observer.disconnect();
+  }
+  if (left + box.getBoundingClientRect().width > right - GAP) return null;
+  return { left, top };
 }
 
-function FooterSwitcher({ choices }: { choices: ExperimentalServers }) {
-  const footer = useSyncExternalStore(watchFooter, findFooter);
-  if (!footer) return null;
-  return createPortal(
-    <div data-bb-plugin="1ma-server-switcher" data-bb-plugin-root="" className="min-w-0">
-      <Choices key={choices.servers.find((item) => item.active)?.id} {...choices} />
-    </div>,
-    footer,
+function TitleBarSwitcher() {
+  const choices = experimental_useServers();
+  const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<Place | null>(null);
+  const shown = choices !== null && choices.servers.length >= 2;
+  useEffect(() => {
+    if (!shown) return;
+    const measure = () => {
+      const next = findPlace(box.current);
+      setPlace((old) =>
+        old === next || (old && next && old.left === next.left && old.top === next.top)
+          ? old
+          : next,
+      );
+    };
+    // bb's page changes on every streamed token; measure at most once a frame.
+    let frame = 0;
+    const schedule = () => {
+      if (frame !== 0) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+      });
+    };
+    measure();
+    const observer = new MutationObserver(schedule);
+    // A class swap moves the trigger (leaving full screen); a renamed server
+    // changes the switcher's width in place.
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["data-state", "style", "class"],
+    });
+    window.addEventListener("resize", schedule);
+    document.addEventListener("transitionend", schedule, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("transitionend", schedule, true);
+      if (frame !== 0) window.cancelAnimationFrame(frame);
+    };
+  }, [shown]);
+  if (!shown) return null;
+  return (
+    <div
+      ref={box}
+      inert={place === null}
+      style={
+        {
+          position: "fixed",
+          left: place?.left ?? 0,
+          top: place?.top ?? 0,
+          transform: "translateY(-50%)",
+          zIndex: 40,
+          visibility: place === null ? "hidden" : undefined,
+          WebkitAppRegion: "no-drag",
+        } as CSSProperties
+      }
+    >
+      <Segments key={choices.servers.find((item) => item.active)?.id} {...choices} />
+    </div>
   );
 }
 
-function ServerSwitcher() {
+function ServerRows(choices: ExperimentalServers) {
+  const { selected, select } = useSwitch(choices);
+  return (
+    <div role="group" aria-label={strings.label} className="flex flex-col gap-0.5 p-1">
+      {choices.servers.map((item) => (
+        <button
+          type="button"
+          key={item.id}
+          aria-pressed={item.id === selected}
+          title={item.name}
+          className={rowClass}
+          onClick={() => select(item.id)}
+        >
+          <span className="truncate">{optionLabel(choices.servers, item)}</span>
+          {item.id === selected && <Icon name="Check" aria-hidden className="size-4 shrink-0" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function FooterServerList() {
   const choices = experimental_useServers();
-  return choices && choices.servers.length >= 2 ? <FooterSwitcher choices={choices} /> : null;
+  if (choices === null || choices.servers.length < 2) {
+    return <p className="px-2 py-1.5 text-xs text-muted-foreground">{strings.unavailable}</p>;
+  }
+  return <ServerRows key={choices.servers.find((item) => item.active)?.id} {...choices} />;
+}
+
+// The 1ma phone app injects its bridge before the page loads; a plain browser
+// tab has neither it nor the desktop API and cannot switch servers.
+function insidePhoneApp(): boolean {
+  const root = (window as { bb?: { native?: unknown } }).bb;
+  return typeof root?.native === "object" && root.native !== null;
 }
 
 export default definePluginApp((app) => {
-  app.slots.experimental_appOverlay({ id: "server-switcher", component: ServerSwitcher });
+  if ("bbDesktop" in window) {
+    app.slots.experimental_appOverlay({ id: "server-switcher", component: TitleBarSwitcher });
+    return;
+  }
+  if (!insidePhoneApp()) return;
+  app.experimental_sidebarFooter.register({
+    kind: "disclosure",
+    id: "servers",
+    label: strings.footer,
+    icon: "ComputerCloud",
+    component: FooterServerList,
+  });
 });
