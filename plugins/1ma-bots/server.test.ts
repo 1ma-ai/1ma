@@ -48,6 +48,7 @@ interface TurnExtra {
   target?: { kind: "new-turn" } | { kind: "auto" | "steer"; expectedTurnId: string | null };
   input?: unknown[];
   inputGroups?: unknown[][];
+  originPluginId?: string;
 }
 
 function setup(settings: Record<string, number> = {}) {
@@ -1000,12 +1001,16 @@ describe("an old conversation bound to a bot", () => {
 describe("a thread that already ran, handed to a coworker", () => {
   const cli = (t: ReturnType<typeof setup>, argv: string[], threadId?: string) =>
     t.harness.behavior.runCli(argv, threadId === undefined ? {} : { threadId });
+  const setupOf = async (t: ReturnType<typeof setup>, threadId: string) =>
+    (await t.configure(threadId)).instructions!;
 
   it("is told it now works as the coworker and how to reach its setup from any provider", async () => {
     const t = setup();
     const bot = await t.create("Marketer");
     await t.assign("thr_old", bot.id);
-    expect(t.notes).toEqual([{ threadId: "thr_old", text: agentText.handover(bot) }]);
+    expect(t.notes).toEqual([
+      { threadId: "thr_old", text: agentText.handover(bot, await setupOf(t, "thr_old")) },
+    ]);
     const [note] = t.notes;
     expect(note!.text).toContain('"Marketer"');
     expect(note!.text).toContain("1ma 1ma-bots whoami");
@@ -1013,11 +1018,36 @@ describe("a thread that already ran, handed to a coworker", () => {
     expect(note!.text).toMatch(/instructions are empty/);
   });
 
+  it("carries the coworker's setup in the note, for a session that has no terminal", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer", { instructions: "Write landing copy." });
+    await t.rpc("bots.v1.update", {
+      botId: bot.id,
+      expectedRevision: bot.revision,
+      memory: "Ship on Fridays",
+    });
+    await t.assign("thr_old", bot.id);
+    expect(t.notes[0]!.text).toContain("Write landing copy.");
+    expect(t.notes[0]!.text).toContain("Ship on Fridays");
+  });
+
+  it("the note opens no new exchange of letters: only the owner's own message does", async () => {
+    const t = await threeBots();
+    for (let i = 0; i < 4; i++) await t.letter("thr_a", t.b.id);
+    t.recordTurn("thr_a", "user", null, "start", { originPluginId: "1ma-bots" });
+    await t.settle("thr_a");
+    await expect(t.letter("thr_a", t.b.id)).rejects.toThrow(/limit/);
+    await t.dispatch("thr_a", "user", null);
+    expect(await t.letter("thr_a", t.b.id)).toContain("Letter 1/4");
+  });
+
   it("with instructions already written, takes over without setting up again", async () => {
     const t = setup();
     const bot = await t.create("Marketer", { instructions: "Write landing copy." });
     await t.assign("thr_old", bot.id);
-    expect(t.notes.map((note) => note.text)).toEqual([agentText.handover(bot)]);
+    expect(t.notes.map((note) => note.text)).toEqual([
+      agentText.handover(bot, await setupOf(t, "thr_old")),
+    ]);
     expect(t.notes[0]!.text).not.toMatch(/instructions are empty/);
   });
 
@@ -1034,11 +1064,13 @@ describe("a thread that already ran, handed to a coworker", () => {
     const marketer = await t.create("Marketer");
     const editor = await t.create("Editor", { instructions: "Edit." });
     await t.assign("thr_old", marketer.id);
+    const marketerSetup = await setupOf(t, "thr_old");
     await t.assign("thr_old", editor.id);
+    const editorSetup = await setupOf(t, "thr_old");
     await t.assign("thr_old", null);
     expect(t.notes.map((note) => note.text)).toEqual([
-      agentText.handover(marketer),
-      agentText.handover(editor),
+      agentText.handover(marketer, marketerSetup),
+      agentText.handover(editor, editorSetup),
       agentText.handedBack("Editor"),
     ]);
   });

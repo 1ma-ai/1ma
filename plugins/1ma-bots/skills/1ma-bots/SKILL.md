@@ -12,8 +12,9 @@ directory is only where the current task happens.
 ## A thread handed to a coworker
 
 When the owner assigns a thread that already ran to a coworker, 1ma posts a
-note into it. The running session may still lack the coworker's instructions
-and `bot_*` tools until it restarts, so:
+note into it with the coworker's setup: name, role, instructions, memory and
+the coworkers you may write to. The running session may still lack the
+coworker's instructions and `bot_*` tools until it restarts, so:
 
 - `1ma 1ma-bots whoami` prints who you are now: name, role, instructions,
   memory and the coworkers you may write to. Follow it from then on.

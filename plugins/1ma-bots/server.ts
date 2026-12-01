@@ -1166,7 +1166,10 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         firstAcceptedIn.set(JSON.stringify(row.scope), row.data.clientRequestId);
       } else if (row.type === "client/turn/requested") {
         if (row.data.requestId === opened?.requestId) {
-          return row.data.initiator === "user" && row.data.senderThreadId === null
+          // This plugin's own note about a new coworker is not the owner writing.
+          return row.data.initiator === "user" &&
+            row.data.senderThreadId === null &&
+            row.data.originPluginId !== bb.pluginId
             ? opened.seq
             : null;
         }
@@ -1650,10 +1653,11 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   // A session keeps the instructions and tools it started with, so a thread
   // that has run is told in a message whom it works for from now on.
   const handOver = async (threadId: string, from: string | null, to: string | null) => {
+    const bot = to === null ? null : store.get(to);
     const text =
-      to === null
+      bot === null
         ? agentText.handedBack(store.find(from ?? "")?.name ?? "")
-        : agentText.handover(store.get(to));
+        : agentText.handover(bot, instructionsOf(bot));
     try {
       await bb.sdk.threads.send({
         threadId,

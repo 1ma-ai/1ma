@@ -213,7 +213,8 @@ describe("1000 bots and 50 000 conversations", () => {
       },
       20,
     );
-    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 15);
+    // Two of them read the new coworker's setup for the note to the thread.
+    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 17);
     await write("bots.v1.setCompleted", { threadId: thread, completed: true }, 8);
     await write("bots.v1.setCompleted", { threadId: thread, completed: false }, 8);
     expect(

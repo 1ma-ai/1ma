@@ -227,14 +227,16 @@ export const agentText = {
     notFromBot:
       "A coworker does not start other coworkers' threads. Write to the coworker with bot_message instead.",
   },
-  handover: (bot: { name: string; instructions: string }) =>
+  handover: (bot: { name: string; instructions: string }, setup: string) =>
     [
-      `This thread now belongs to the 1ma coworker ${JSON.stringify(bot.name)}: from here on you work as that coworker.`,
-      "Run `1ma 1ma-bots whoami` now; it prints who you are, your instructions and your memory. The 1ma-bots skill says how a coworker works.",
-      "When a bot_* tool is not available in this session, run it in the terminal instead: `1ma 1ma-bots call <tool> --input '<arguments as JSON>'`, for example `1ma 1ma-bots call bot_read`.",
+      `This thread now belongs to the 1ma coworker ${JSON.stringify(bot.name)}: from here on you work as that coworker, with the setup below.`,
+      "`1ma 1ma-bots whoami` prints the latest setup. When a bot_* tool is not available in this session, run it in the terminal instead: `1ma 1ma-bots call <tool> --input '<arguments as JSON>'`, for example `1ma 1ma-bots call bot_read`.",
       bot.instructions.trim() === ""
-        ? "Your instructions are empty: set them up from this conversation as the skill describes, ask the owner only about what it leaves open, and tell the owner in two or three lines what you saved."
-        : "Then tell the owner in one line that you took over, and go on with what the owner asks.",
+        ? "Your instructions are empty: set them up from this conversation as the 1ma-bots skill describes, ask the owner only about what it leaves open, and tell the owner in two or three lines what you saved."
+        : "Tell the owner in one line that you took over, and go on with what the owner asks.",
+      "--- Coworker setup ---",
+      setup,
+      "--- End of coworker setup ---",
     ].join("\n\n"),
   handedBack: (name: string) =>
     `This thread no longer belongs to the 1ma coworker ${JSON.stringify(name)}. Stop working as that coworker here: do not use its instructions, memory or bot_* tools. Reply in one line that you understood.`,
