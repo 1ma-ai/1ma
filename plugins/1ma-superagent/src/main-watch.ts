@@ -1,9 +1,10 @@
 import type Database from "better-sqlite3";
-import { strings } from "../strings.js";
+import { strings as diagnostics } from "../strings.js";
 import { describeError } from "./executors/paging.js";
 import type { GitHubReader } from "./github/reader.js";
 import type { JournalTail } from "./host-contract.js";
 import { judgeMainMove, parseJournal } from "./journal.js";
+import type { ReadLanguage } from "./owner-language.js";
 import type { QuestionKind, QuestionStore } from "./questions.js";
 import type { RepoPolicy } from "./repos.js";
 
@@ -27,6 +28,7 @@ export interface MainWatchDeps {
   readonly enabled: () => boolean;
   readonly policy: () => RepoPolicy;
   readonly questions: QuestionStore;
+  readonly readLanguage?: ReadLanguage;
   readonly now: number;
   readonly signal: AbortSignal;
   readonly recordJournal?: (observation: JournalObservation) => Promise<void>;
@@ -116,27 +118,34 @@ export function bypassKind(db: Database.Database): QuestionKind {
   };
 }
 
-function askBaseline(questions: QuestionStore, repo: string, head: string, now: number): void {
+async function askBaseline(
+  questions: QuestionStore,
+  repo: string,
+  head: string,
+  now: number,
+  readLanguage?: ReadLanguage,
+): Promise<void> {
   const key = `${BYPASS_KIND}:${BASELINE}${repo}:${head}`;
   for (const waiting of questions.waiting())
     if (waiting.subject.startsWith(`${BASELINE}${repo}@`) && waiting.key !== key)
       questions.cancel(waiting.key);
-  questions.ask(
+  await questions.askLocalized(
     {
       key,
       kind: BYPASS_KIND,
       subject: `${BASELINE}${repo}@${head}`,
       expectedVersion: transition({ anchor: null, observedHead: head }),
-      card: {
+      card: (strings) => ({
         title: strings.baselineTitle(repo),
         observed: strings.baselineObserved(repo, head),
         affected: strings.baselineAffected,
         recommendation: strings.baselineRecommendation,
         options: [{ id: "ok", label: strings.baselineSet, recommended: false }],
-      },
+      }),
       priority: 50,
     },
     now,
+    readLanguage,
   );
 }
 
@@ -197,10 +206,10 @@ export async function runMainWatch(deps: MainWatchDeps): Promise<string[]> {
       journal.status === "error"
         ? journal.message
         : journal.status === "unconfigured"
-          ? strings.mainCheckNoJournal
+          ? diagnostics.mainCheckNoJournal
           : null,
   });
-  if (journal.status === "unconfigured") return [...problems, strings.mainCheckNoJournal];
+  if (journal.status === "unconfigured") return [...problems, diagnostics.mainCheckNoJournal];
   if (journal.status === "error") return [...problems, `train journal: ${journal.message}`];
   if (!deps.enabled()) return problems;
   const current = deps.policy();
@@ -208,6 +217,7 @@ export async function runMainWatch(deps: MainWatchDeps): Promise<string[]> {
   const previous = new Map(mainWatchRows(deps.db).map((row) => [row.repo, row]));
   const save = saver(deps.db);
   for (const [repo, head] of heads) {
+    if (!deps.enabled()) return problems;
     if (!current.connected.has(repo)) continue;
     const before = previous.get(repo);
     if (before === undefined) {
@@ -217,7 +227,7 @@ export async function runMainWatch(deps: MainWatchDeps): Promise<string[]> {
     const anchor = before.anchor;
     if (anchor === null) {
       save(repo, null, head, "needs_reconcile", "no confirmed head to compare with", deps.now);
-      askBaseline(deps.questions, repo, head, deps.now);
+      await askBaseline(deps.questions, repo, head, deps.now, deps.readLanguage);
       continue;
     }
     if (before.state !== "needs_reconcile" && before.observedHead === head) continue;
@@ -235,13 +245,13 @@ export async function runMainWatch(deps: MainWatchDeps): Promise<string[]> {
         `main moved to ${head.slice(0, 12)} after attempt ${verdict.attempt} was rolled back; waiting for the owner`,
         deps.now,
       );
-      deps.questions.ask(
+      await deps.questions.askLocalized(
         {
           key: `${ROLLBACK_KIND}:${repo}:${anchor}>${head}`,
           kind: ROLLBACK_KIND,
           subject: `${repo}@${head}`,
           expectedVersion: transition({ anchor, observedHead: head }),
-          card: {
+          card: (strings) => ({
             title: strings.rollbackTitle(repo),
             observed: strings.rollbackObserved(repo, anchor, head, verdict.attempt),
             affected: strings.rollbackAffected,
@@ -250,29 +260,31 @@ export async function runMainWatch(deps: MainWatchDeps): Promise<string[]> {
               { id: "yes", label: strings.rollbackYes, recommended: false },
               { id: "no", label: strings.rollbackNo, recommended: false },
             ],
-          },
+          }),
           priority: 50,
         },
         deps.now,
+        deps.readLanguage,
       );
     } else {
       save(repo, head, head, "bypass", verdict.detail, deps.now);
-      deps.questions.ask(
+      await deps.questions.askLocalized(
         {
           key: `${BYPASS_KIND}:${repo}:${head}`,
           kind: BYPASS_KIND,
           subject: `${repo}@${head}`,
           expectedVersion: "1",
-          card: {
+          card: (strings) => ({
             title: strings.bypassTitle(repo),
             observed: strings.bypassObserved(repo, head),
             affected: strings.bypassAffected,
             recommendation: strings.bypassRecommendation,
             options: [{ id: "ok", label: strings.bypassAck, recommended: true }],
-          },
+          }),
           priority: 50,
         },
         deps.now,
+        deps.readLanguage,
       );
     }
   }

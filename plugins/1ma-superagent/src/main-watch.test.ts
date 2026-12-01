@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { GitHubReader } from "./github/reader.js";
 import { bypassKind, mainWatchRows, rollbackKind, runMainWatch } from "./main-watch.js";
+import type { ReadLanguage } from "./owner-language.js";
 import { QuestionStore } from "./questions.js";
 import { repoPolicy } from "./repos.js";
 import { MIGRATIONS } from "./schema.js";
@@ -26,7 +27,7 @@ function train(base: string, finalSha: string) {
   ].join("\n");
 }
 
-function setup(initialJournal: string) {
+function setup(initialJournal: string, readLanguage?: ReadLanguage) {
   let journal = initialJournal;
   const db = new Database(":memory:");
   for (const statement of MIGRATIONS) db.exec(statement);
@@ -52,6 +53,7 @@ function setup(initialJournal: string) {
       policy: () =>
         repoPolicy([{ repo: "example/app", accounts: { mac: [], linux: [] } }], watch.excluded),
       questions,
+      readLanguage,
       now: 1_000,
       signal: new AbortController().signal,
     });
@@ -82,7 +84,7 @@ function answer(t: ReturnType<typeof setup>, optionId: string, subject?: string)
 
 describe("main watch", () => {
   it("takes the first head as a baseline and asks once about a head the train did not write", async () => {
-    const t = setup(train(A, B));
+    const t = setup(train(A, B), async () => "ru");
     await t.run();
     expect(t.questions.waiting()).toEqual([]);
     t.setHead(B);
@@ -93,6 +95,7 @@ describe("main watch", () => {
     await t.run();
     expect(t.questions.waiting().map((question) => question.kind)).toEqual(["main_bypass"]);
     expect(mainWatchRows(t.db)[0]?.state).toBe("bypass");
+    expect(t.questions.waiting()[0]?.card.title).toBe("Коммит в main мимо поезда: example/app");
   });
 
   it("marks an unconfirmed push as needing a reconcile and keeps the confirmed head", async () => {

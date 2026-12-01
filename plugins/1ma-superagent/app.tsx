@@ -7,7 +7,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { questionPayloadSchema, questionRpcContract } from "./src/card.js";
 import { cardView, closeRequest, initialCard, reduceCard, shouldClose } from "./src/card-model.js";
-import { strings } from "./strings.js";
+import { cardStrings } from "./strings.js";
 
 function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionProps) {
   const rpc = useRpc<typeof questionRpcContract>();
@@ -46,18 +46,19 @@ function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionP
   if (!parsed.success) {
     return (
       <div className="space-y-2 text-sm">
-        <p className="text-muted-foreground">{strings.cardBroken}</p>
+        <p className="text-muted-foreground">{cardStrings.en.cardBroken}</p>
         <button
           type="button"
           className="rounded-md border px-3 py-1"
           onClick={() => void cancel().catch(() => {})}
         >
-          {strings.cardDismiss}
+          {cardStrings.en.cardDismiss}
         </button>
       </div>
     );
   }
   const card = parsed.data;
+  const strings = cardStrings[card.language ?? "en"];
   const choose = (optionId: string) => {
     if (model.phase !== "choosing") return;
     send({ type: "choose", optionId });

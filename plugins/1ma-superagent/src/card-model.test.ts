@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { strings } from "../strings.js";
+import { cardStrings } from "../strings.js";
 import {
   type CardEvent,
   type CardModel,
@@ -10,6 +10,8 @@ import {
   reduceCard,
   shouldClose,
 } from "./card-model.js";
+
+const strings = cardStrings.en;
 
 const card = {
   options: [
@@ -31,6 +33,15 @@ function play(start: CardModel, events: readonly CardEvent[]) {
 }
 
 describe("question card", () => {
+  it("uses the card's language for the waiting count and a recorded answer", () => {
+    const russianCard = { ...card, language: "ru" as const };
+    expect(cardView(initialCard(2), russianCard).waiting).toBe("Ещё ждут ответа: 2");
+    const { model } = play(initialCard(0), [
+      { type: "state", state: { ...openState, open: false, decided: "yes" } },
+    ]);
+    expect(cardView(model, russianCard).notice).toBe("Решение уже записано: Да");
+  });
+
   it("retries the close of a recorded decision with that option and never says it was not recorded", () => {
     const recorded = play(initialCard(0), [
       { type: "choose", optionId: "no" },

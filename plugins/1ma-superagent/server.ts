@@ -7,6 +7,7 @@ import { createLocalExecutor } from "./src/executors/local.js";
 import { type GhApi, type GitHubReader, createGitHubReader } from "./src/github/reader.js";
 import { hostContract } from "./src/host-contract.js";
 import { createRemoteHttpExecutor } from "./src/executors/remote-http.js";
+import { ownerLanguage } from "./src/owner-language.js";
 import type { Executor } from "./src/observation.js";
 import { type GitHubPassState, runPass } from "./src/pass.js";
 import { FULL_SCOPE, PassRunner, threadScope } from "./src/pass-runner.js";
@@ -207,20 +208,30 @@ export function createPlugin(options: SuperagentOptions = {}) {
             github: () => github,
             mainBotThreadId: () => config.mainBotThreadId,
             recordGitHub: (state) => bb.storage.kv.set(GITHUB_STATE_KEY, state),
-            afterFullPass: (now, read, observed, admit) =>
-              runSteps(
+            afterFullPass: (now, read, observed, admit) => {
+              const readLanguage = ownerLanguage(
+                bb.sdk.threads.events,
+                config.mainBotThreadId,
+                lifecycle.signal,
+              );
+              return runSteps(
                 [
                   [
                     "unlinked PR questions",
-                    () => askAboutUnlinked(prStore, questions, read.policy, now),
+                    () =>
+                      askAboutUnlinked(prStore, questions, read.policy, now, readLanguage, admit),
                   ],
-                  ["PR claim conflicts", () => askAboutConflicts(prStore, questions, now)],
+                  [
+                    "PR claim conflicts",
+                    () => askAboutConflicts(prStore, questions, now, readLanguage, admit),
+                  ],
                   [
                     "bot actions",
                     () =>
                       runActions({
                         actions,
                         questions,
+                        readLanguage,
                         read,
                         settings: currentSettings,
                         observed,
@@ -240,6 +251,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
                         enabled: () => config.mainCheckEnabled && admit(),
                         policy,
                         questions,
+                        readLanguage,
                         now,
                         signal: lifecycle.signal,
                         recordJournal: (observation) =>
@@ -256,6 +268,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
                         store,
                         actions,
                         questions,
+                        readLanguage,
                         executors: read.executors,
                         observed,
                         now: Date.now(),
@@ -268,7 +281,8 @@ export function createPlugin(options: SuperagentOptions = {}) {
                 ],
                 (message) => bb.log.warn(message),
                 admit,
-              ),
+              );
+            },
             now: Date.now,
             signal: lifecycle.signal,
           },

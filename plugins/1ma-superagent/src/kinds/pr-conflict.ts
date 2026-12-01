@@ -1,4 +1,5 @@
-import { strings } from "../../strings.js";
+import type { CardStrings } from "../../strings.js";
+import type { ReadLanguage } from "../owner-language.js";
 import type { PrLinkRow, PrStore } from "../pr-store.js";
 import type { Card, QuestionKind, QuestionStore } from "../questions.js";
 import type { Store } from "../store.js";
@@ -25,7 +26,7 @@ function participants(link: PrLinkRow): string[] {
   return link.conflictChat === null ? [] : link.conflictChat.split(",");
 }
 
-export function conflictCard(link: PrLinkRow): Card {
+function conflictCard(link: PrLinkRow, strings: CardStrings): Card {
   const pr = subject(link);
   const current = linked(link);
   const others = participants(link);
@@ -45,9 +46,16 @@ export function conflictCard(link: PrLinkRow): Card {
   };
 }
 
-export function askAboutConflicts(prStore: PrStore, questions: QuestionStore, now: number): void {
+export async function askAboutConflicts(
+  prStore: PrStore,
+  questions: QuestionStore,
+  now: number,
+  readLanguage?: ReadLanguage,
+  admitted?: () => boolean,
+): Promise<void> {
   const waiting = questions.waiting().filter((question) => question.kind === CONFLICT_KIND);
   for (const link of prStore.all()) {
+    if (admitted?.() === false) return;
     const live = link.conflictChat !== null && link.linkKind === "claim" && link.prState === "open";
     const key = live
       ? `${CONFLICT_KIND}:${subject(link)}:${linked(link)}:${link.conflictChat}:${link.conflictSince ?? ""}`
@@ -56,16 +64,18 @@ export function askAboutConflicts(prStore: PrStore, questions: QuestionStore, no
       if (question.subject === subject(link) && question.key !== key)
         questions.cancel(question.key);
     if (key === null) continue;
-    questions.ask(
+    await questions.askLocalized(
       {
         key,
         kind: CONFLICT_KIND,
         subject: subject(link),
         expectedVersion: version(link),
-        card: conflictCard(link),
+        card: (strings) => conflictCard(link, strings),
         priority: 15,
       },
       now,
+      readLanguage,
+      admitted,
     );
   }
 }
