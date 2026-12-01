@@ -11,6 +11,7 @@ export const optionSchema = z
 
 export const cardSchema = z
   .object({
+    language: z.enum(["en", "ru"]).optional(),
     title: z.string().min(1).max(120),
     observed: z.string().max(600),
     affected: z.string().max(300),

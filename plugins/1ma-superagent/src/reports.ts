@@ -1,8 +1,9 @@
 import type Database from "better-sqlite3";
-import { strings } from "../strings.js";
+import { cardStrings } from "../strings.js";
 import type { ActionStore } from "./actions.js";
 import { describeError } from "./executors/paging.js";
 import type { Completeness, Executor, ServerId, TaskOutcome } from "./observation.js";
+import type { ReadLanguage } from "./owner-language.js";
 import type { QuestionStore } from "./questions.js";
 import type { Store } from "./store.js";
 
@@ -20,14 +21,24 @@ export interface ReportDeps {
   readonly signal: AbortSignal;
   readonly warn: (message: string) => void;
   readonly admitted: () => boolean;
+  readonly readLanguage?: ReadLanguage;
 }
 
 export function reportKey(actionId: string, outcome: TaskOutcome): string {
   return `${actionId}:${outcome.key}:${outcome.kind}`;
 }
 
-function record(deps: ReportDeps, actionId: string, chat: string, outcome: TaskOutcome): void {
+async function record(
+  deps: ReportDeps,
+  actionId: string,
+  chat: string,
+  outcome: TaskOutcome,
+): Promise<void> {
   const key = reportKey(actionId, outcome);
+  if (deps.db.prepare("SELECT 1 FROM reports WHERE key = ?").get(key) !== undefined) return;
+  const language = (await deps.readLanguage?.()) ?? "en";
+  if (!deps.admitted()) return;
+  const strings = cardStrings[language];
   const apply = deps.db.transaction(() => {
     const inserted = deps.db
       .prepare(
@@ -42,6 +53,7 @@ function record(deps: ReportDeps, actionId: string, chat: string, outcome: TaskO
         subject: actionId,
         expectedVersion: "1",
         card: {
+          language,
           title: strings.resultTitle(outcome.kind, chat),
           observed: strings.resultObserved(outcome.kind, chat),
           affected: strings.resultAffected,
@@ -82,7 +94,7 @@ export async function runReports(deps: ReportDeps): Promise<void> {
         return;
       }
       if (outcome === null || !deps.admitted()) return;
-      record(deps, action.id, `${action.serverId}:${threadId}`, outcome);
+      await record(deps, action.id, `${action.serverId}:${threadId}`, outcome);
     }),
   );
 }

@@ -273,10 +273,11 @@ describe("runPrPass", () => {
         await t.run(20_000);
         expectContested(t.prStore);
         const questions = new QuestionStore(t.db);
-        askAboutConflicts(t.prStore, questions, 20_000);
-        askAboutConflicts(t.prStore, questions, 21_000);
+        await askAboutConflicts(t.prStore, questions, 20_000, async () => "ru");
+        await askAboutConflicts(t.prStore, questions, 21_000);
         const [question] = questions.waiting();
         expect(question?.kind).toBe("pr_conflict");
+        expect(question?.card.title).toBe("Второй тред заявил example/app#7");
         expect(questions.waiting()).toHaveLength(1);
         if (question === undefined) throw new Error("no question");
         expect(
@@ -501,7 +502,7 @@ describe("a second claim on a linked PR", () => {
     const questions = new QuestionStore(t.db);
     const pass = async (now: number, observed: Partial<Record<ServerId, Completeness>> = {}) => {
       await t.run(now, observed);
-      askAboutConflicts(t.prStore, questions, now);
+      await askAboutConflicts(t.prStore, questions, now);
     };
     const conflicts = () =>
       questions.waiting().filter((question) => question.kind === "pr_conflict");

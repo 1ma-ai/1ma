@@ -1,4 +1,6 @@
-import { strings } from "../../strings.js";
+import type { CardStrings } from "../../strings.js";
+import { claimProblemCode } from "../claims.js";
+import type { ReadLanguage } from "../owner-language.js";
 import type { PrLinkRow, PrStore } from "../pr-store.js";
 import type { Card, QuestionKind, QuestionStore } from "../questions.js";
 import { repoFromRemoteUrl } from "../github/names.js";
@@ -55,9 +57,10 @@ function candidates(link: PrLinkRow): string[] {
   return (link.branchHint === null ? [] : link.branchHint.split(",")).slice(0, 2);
 }
 
-export function unlinkedCard(link: PrLinkRow): Card {
+function unlinkedCard(link: PrLinkRow, strings: CardStrings): Card {
   const pr = subject(link);
   const chats = candidates(link);
+  const problem = link.claimProblem;
   const linkOptions = chats.map((chat, index) => ({
     id: chatOption(index),
     label: strings.unlinkedLink(chat),
@@ -66,7 +69,12 @@ export function unlinkedCard(link: PrLinkRow): Card {
   const leave = { id: LEAVE, label: strings.unlinkedLeave, recommended: chats.length !== 1 };
   return {
     title: strings.unlinkedTitle(pr),
-    observed: strings.unlinkedObserved(pr, link.author ?? "?", link.headRef, link.claimProblem),
+    observed: strings.unlinkedObserved(
+      pr,
+      link.author ?? "?",
+      link.headRef,
+      problem === null ? null : strings.unlinkedProblem(claimProblemCode(problem), problem),
+    ),
     affected: strings.unlinkedAffected,
     recommendation:
       chats.length === 1 && chats[0] !== undefined
@@ -76,14 +84,22 @@ export function unlinkedCard(link: PrLinkRow): Card {
   };
 }
 
-export function askAboutUnlinked(
+export async function askAboutUnlinked(
   prStore: PrStore,
   questions: QuestionStore,
   policy: RepoPolicy,
   now: number,
-): void {
-  const waiting = questions.waiting().filter((question) => question.kind === UNLINKED_KIND);
+  readLanguage?: ReadLanguage,
+  admitted?: () => boolean,
+): Promise<void> {
+  const waiting = questions.waiting().filter((question) => {
+    if (question.kind !== UNLINKED_KIND) return false;
+    if (question.card.options.some((option) => option.id !== LEAVE)) return true;
+    questions.retire(question.key);
+    return false;
+  });
   for (const link of prStore.all()) {
+    if (admitted?.() === false) return;
     const key = `${UNLINKED_KIND}:${subject(link)}:${link.unlinkedSince ?? ""}`;
     const ours = [...policy.connected.values()].some(
       (repo) =>
@@ -94,20 +110,23 @@ export function askAboutUnlinked(
     const unlinked =
       link.prState === "open" && link.deliveryThreadId === null && link.unlinkedSince !== null;
     const live = unlinked && ours;
+    const hasCandidate = candidates(link).length > 0;
     for (const question of waiting)
       if (question.subject === subject(link) && (!live || question.key !== key))
         questions.cancel(question.key);
-    if (!live || now - (link.unlinkedSince ?? now) < UNLINKED_GRACE_MS) continue;
-    questions.ask(
+    if (!live || !hasCandidate || now - (link.unlinkedSince ?? now) < UNLINKED_GRACE_MS) continue;
+    await questions.askLocalized(
       {
         key,
         kind: UNLINKED_KIND,
         subject: subject(link),
         expectedVersion: version(link),
-        card: unlinkedCard(link),
+        card: (strings) => unlinkedCard(link, strings),
         priority: 10,
       },
       now,
+      readLanguage,
+      admitted,
     );
   }
 }

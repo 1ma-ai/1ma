@@ -1,6 +1,6 @@
 import type { BbPluginApi, PluginAgentToolResult } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { strings } from "../strings.js";
+import { cardStrings, strings } from "../strings.js";
 import { START_KIND, startCard } from "./action-runner.js";
 import type { BotGate } from "./bot.js";
 import type { ActionStore } from "./actions.js";
@@ -8,6 +8,7 @@ import { type Admission, admitted } from "./admission.js";
 import { describeError } from "./executors/paging.js";
 import { repoFromRemoteUrl } from "./github/names.js";
 import type { Executor, ServerId } from "./observation.js";
+import { ownerLanguage } from "./owner-language.js";
 import type { QuestionStore } from "./questions.js";
 import { type RepoPolicy, isExcludedRepo } from "./repos.js";
 
@@ -62,6 +63,9 @@ export function registerStartTool(deps: StartToolDeps): void {
       const repo = repoFromRemoteUrl(remote);
       if (isExcludedRepo(deps.policy(), repo)) return refuse(strings.projectExcluded);
       if (!admitted(read, deps.settings())) return refuse(strings.settingsChanged);
+      const language = await ownerLanguage(deps.bb.sdk.threads.events, ctx.threadId, ctx.signal)();
+      if (ctx.signal.aborted || !admitted(read, deps.settings()))
+        return refuse(strings.settingsChanged);
       const now = deps.now();
       const action = deps.actions.propose(
         input.server,
@@ -82,7 +86,7 @@ export function registerStartTool(deps: StartToolDeps): void {
           kind: START_KIND,
           subject: action.id,
           expectedVersion: action.state,
-          card: startCard(action, repo ?? input.projectId),
+          card: { ...startCard(action, repo ?? input.projectId, cardStrings[language]), language },
           priority: 20,
         },
         now,

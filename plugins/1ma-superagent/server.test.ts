@@ -1,5 +1,8 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import { describe, expect, it } from "vitest";
+import { PrStore } from "./src/pr-store.js";
+import { QuestionStore } from "./src/questions.js";
 import type { Executor, ServerId } from "./src/observation.js";
 import {
   answerCard,
@@ -181,8 +184,134 @@ describe("default executors", () => {
   });
 });
 
+type EventRow = Awaited<ReturnType<PluginBbSdk["threads"]["events"]["list"]>>[number];
+
+function message(seq: number, text: string, initiator: "user" | "agent" | "system"): EventRow {
+  return {
+    id: `event-${seq}`,
+    seq,
+    createdAt: seq,
+    threadId: "thr_bot",
+    scope: { kind: "thread" },
+    type: "client/turn/requested",
+    data: {
+      direction: "outbound",
+      execution: {
+        model: "test",
+        permissionMode: "auto",
+        reasoningLevel: "default",
+        serviceTier: "default",
+        source: "client/turn/requested",
+      },
+      initiator,
+      input: [{ type: "text", text, mentions: [] }],
+      request: { method: "turn/start", params: {} },
+      requestId: `request-${seq}`,
+      senderThreadId: null,
+      source: "tell",
+      target: { kind: "new-turn" },
+    },
+  };
+}
+
+it("reads the pinned owner's language once for new questions and keeps open cards in their original language", async () => {
+  let reads = 0;
+  let messages = [
+    message(3, "The child thread finished", "system"),
+    message(2, "Свяжи PR с этим тредом", "user"),
+    message(1, "Use this thread", "user"),
+  ];
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "1ma-superagent",
+    settings: {
+      role: "control",
+      mainBotThreadId: "thr_bot",
+      repos: JSON.stringify([{ repo: "example/app", accounts: { mac: ["bot"] } }]),
+    },
+    sdk: {
+      threads: {
+        events: {
+          list: async ({ threadId, types, order }) => {
+            expect(threadId).toBe("thr_bot");
+            expect(types).toContain("client/turn/requested");
+            expect(order).toBe("desc");
+            reads++;
+            return messages;
+          },
+        },
+      },
+    },
+  });
+  await createPlugin({
+    executors: () => [makeExecutor("mac", { snapshot: async () => snapshot([]) })],
+    gh: () => async () => ({ status: "error", message: "offline" }),
+  })(bb);
+  const pass = () => harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+  await pass();
+  expect(reads).toBe(0);
+
+  const db = bb.storage.database();
+  const prs = new PrStore(db);
+  const questions = new QuestionStore(db);
+  const record = (number: number, hint: string | null) =>
+    prs.record(
+      {
+        repo: "example/app",
+        number,
+        state: "open",
+        author: "bot",
+        headRepo: "example/app",
+        headRef: "feature/x",
+        headSha: "abc",
+        createdAt: 0,
+        updatedAt: 1,
+      },
+      { kind: "none", problem: "the claim is older than the pull request" },
+      hint,
+      Date.now() - 11 * 60_000,
+    );
+  record(1, "mac:thr_one");
+  record(2, "mac:thr_two");
+  record(3, null);
+  await pass();
+  expect(harness.inspection.pendingInteractions[0]?.title).toBe("PR без заявки: example/app#1");
+  expect(questions.waiting().map(({ card }) => card.language)).toEqual(["ru", "ru"]);
+  expect(questions.waiting()[0]?.card.observed).toContain("заявка старше PR");
+  expect(reads).toBe(1);
+  expect(
+    await harness.behavior.callRpc("work.v1.pullRequests", { unlinkedOnly: true }),
+  ).toMatchObject({
+    pullRequests: expect.arrayContaining([expect.objectContaining({ number: 3 })]),
+  });
+
+  messages = [
+    message(5, "Результат из другого треда", "agent"),
+    message(4, "Switch to English please", "user"),
+    ...messages,
+  ];
+  record(4, "mac:thr_four");
+  await pass();
+  expect(reads).toBe(2);
+  expect(harness.inspection.pendingInteractions[0]?.title).toBe("PR без заявки: example/app#1");
+  expect(questions.waiting().at(-1)?.card.title).toBe("PR without a claim: example/app#4");
+  await pass();
+  expect(reads).toBe(2);
+  await harness.lifecycle.dispose();
+});
+
 describe("a pass whose train journal read throws", () => {
-  it("still shows the questions the pass raised", async () => {
+  it.each([
+    {
+      messages: [],
+      start: "Start a thread on linux?",
+      notice: "Two threads found for one attempt",
+    },
+    {
+      messages: [message(1, "Запусти ещё один тред", "user")],
+      start: "Запустить тред на linux?",
+      notice: "Найдено два треда одной попытки",
+    },
+  ])("still shows the questions the pass raised ($start)", async ({ messages, start, notice }) => {
     const BOT = "thr_bot";
     const labels: unknown[] = [];
     const { bb, harness } = createFakePluginHost({
@@ -194,6 +323,7 @@ describe("a pass whose train journal read throws", () => {
         repos: JSON.stringify([{ repo: "example/app" }]),
       },
       sdk: {
+        threads: { events: { list: async () => messages } },
         projects: {
           get: async () => ({ id: "proj_bot", gitRemoteUrl: "https://github.com/example/bot.git" }),
         },
@@ -225,6 +355,7 @@ describe("a pass whose train journal read throws", () => {
         throw new Error("host RPC rejected");
       },
     })(bb);
+    const prompt = "Keep this wording,  дословно.\n";
     await harness.behavior.callAgentTool(
       "sa_start_chat",
       {
@@ -232,18 +363,18 @@ describe("a pass whose train journal read throws", () => {
         projectId: "proj_app",
         providerId: "claude-code",
         model: "m",
-        prompt: "do it",
+        prompt,
       },
       { threadId: BOT, projectId: "proj_bot" },
     );
     const [card] = harness.inspection.pendingInteractions;
     if (card === undefined) throw new Error("no start card");
+    expect(card.title).toBe(start);
+    expect(card.payload).toMatchObject({ quote: prompt });
     await answerCard(harness, card, "start");
     const deadline = Date.now() + 5_000;
     const ambiguous = () =>
-      harness.inspection.pendingInteractions.find(
-        (pending) => pending.title === "Two threads found for one attempt",
-      );
+      harness.inspection.pendingInteractions.find((pending) => pending.title === notice);
     while (ambiguous() === undefined && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 20));
     expect(ambiguous()).toBeDefined();

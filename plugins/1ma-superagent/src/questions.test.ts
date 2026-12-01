@@ -11,7 +11,9 @@ import {
   questionPayloadSchema,
 } from "./questions.js";
 import { MIGRATIONS } from "./schema.js";
-import { strings } from "../strings.js";
+import { type CardLanguage, cardStrings } from "../strings.js";
+
+const strings = cardStrings.en;
 
 const CHAT = "thr_bot";
 
@@ -65,10 +67,17 @@ function setup() {
     const { questionId, token } = payloadOf(request);
     return store.answer(questionId, token, optionId, kinds, 1_500);
   };
-  const ask = (key: string, subject = key) => {
+  const ask = (key: string, subject = key, language?: CardLanguage) => {
     versions.set(subject, "v1");
     return store.ask(
-      { key, kind: "test", subject, expectedVersion: "v1", card: card(key), priority: 1 },
+      {
+        key,
+        kind: "test",
+        subject,
+        expectedVersion: "v1",
+        card: { ...card(key), language },
+        priority: 1,
+      },
       1_000,
     );
   };
@@ -248,6 +257,19 @@ describe("question dispatcher", () => {
     });
     expect(described).toEqual({ title: strings.cardClosedUnrecorded("first") });
     expect(JSON.stringify(described)).not.toContain("Yes");
+  });
+
+  it("writes the closed card's unrecorded-answer notice in the card's language", () => {
+    const { makeDispatcher, ask, pending } = setup();
+    ask("Вопрос", "task", "ru");
+    makeDispatcher().dispatch();
+    const request = pending()[0];
+    if (request?.describeSubmission === undefined) throw new Error("no card");
+    expect(
+      request.describeSubmission({ token: payloadOf(request).token, optionId: "yes" }),
+    ).toEqual({
+      title: "Вопрос: решение не записано",
+    });
   });
 
   it("titles the closed card with the recorded decision, not with the option the closing answer carries", () => {

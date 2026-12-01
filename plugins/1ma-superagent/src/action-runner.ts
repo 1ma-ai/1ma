@@ -1,4 +1,4 @@
-import { strings } from "../strings.js";
+import { type CardStrings, cardStrings } from "../strings.js";
 import { type ActionRow, type ActionStore, labelOf, labelSchema } from "./actions.js";
 import { type Guard, type PluginSettings, guardOf } from "./admission.js";
 import { describeError } from "./executors/paging.js";
@@ -11,6 +11,7 @@ import {
   type SpawnedThread,
   isRunningStatus,
 } from "./observation.js";
+import type { ReadLanguage } from "./owner-language.js";
 import type { Card, QuestionKind, QuestionStore } from "./questions.js";
 import { isExcludedRepo } from "./repos.js";
 
@@ -62,6 +63,7 @@ export interface ActionDeps {
   readonly now: () => number;
   readonly signal: AbortSignal;
   readonly warn: (message: string) => void;
+  readonly readLanguage?: ReadLanguage;
 }
 
 function unknownKey(action: ActionRow): string {
@@ -72,7 +74,7 @@ function chatRef(serverId: ServerId, threadId: string): string {
   return `${serverId}:${threadId}`;
 }
 
-export function startCard(action: ActionRow, projectName: string): Card {
+export function startCard(action: ActionRow, projectName: string, strings: CardStrings): Card {
   const server = action.serverId;
   return {
     title: strings.startTitle(server),
@@ -91,7 +93,13 @@ export function startCard(action: ActionRow, projectName: string): Card {
   };
 }
 
-function ackCard(title: string, observed: string, affected: string, recommendation: string): Card {
+function ackCard(
+  strings: CardStrings,
+  title: string,
+  observed: string,
+  affected: string,
+  recommendation: string,
+): Card {
   return {
     title,
     observed,
@@ -168,26 +176,35 @@ export function ambiguousKind(): QuestionKind {
   return { currentVersion: () => "1", onAnswer: () => {} };
 }
 
-function cancelForTarget(deps: ActionDeps, action: ActionRow, reason: string): void {
+async function cancelForTarget(
+  deps: ActionDeps,
+  action: ActionRow,
+  reason: "targetExcluded" | "targetMoved",
+): Promise<void> {
   if (
-    !deps.actions.transition(action.id, ["confirmed"], "canceled", deps.now(), { result: reason })
+    !deps.actions.transition(action.id, ["confirmed"], "canceled", deps.now(), {
+      result: cardStrings.en[reason],
+    })
   )
     return;
-  deps.questions.ask(
+  await deps.questions.askLocalized(
     {
       key: `${NOTICE_KIND}:target:${action.id}`,
       kind: NOTICE_KIND,
       subject: action.id,
       expectedVersion: "1",
-      card: ackCard(
-        strings.targetChangedTitle,
-        strings.targetChangedObserved(action.serverId, reason),
-        strings.targetChangedAffected,
-        strings.targetChangedRecommendation,
-      ),
+      card: (strings) =>
+        ackCard(
+          strings,
+          strings.targetChangedTitle,
+          strings.targetChangedObserved(action.serverId, strings[reason]),
+          strings.targetChangedAffected,
+          strings.targetChangedRecommendation,
+        ),
       priority: 40,
     },
     deps.now(),
+    deps.readLanguage,
   );
 }
 
@@ -202,7 +219,7 @@ async function send(deps: ActionDeps, action: ActionRow, admit: Guard): Promise<
   }
   const proposed = action.params.repo ?? null;
   if (isExcludedRepo(read.policy, proposed)) {
-    cancelForTarget(deps, action, strings.targetExcluded);
+    await cancelForTarget(deps, action, "targetExcluded");
     return;
   }
   let repo: string | null;
@@ -214,11 +231,11 @@ async function send(deps: ActionDeps, action: ActionRow, admit: Guard): Promise<
   }
   if (deps.signal.aborted || !admit()) return;
   if (repo !== proposed) {
-    cancelForTarget(deps, action, strings.targetMoved);
+    await cancelForTarget(deps, action, "targetMoved");
     return;
   }
   if (isExcludedRepo(read.policy, repo)) {
-    cancelForTarget(deps, action, strings.targetExcluded);
+    await cancelForTarget(deps, action, "targetExcluded");
     return;
   }
   if (!deps.actions.claim(action.id, deps.claimant, deps.now())) return;
@@ -309,6 +326,7 @@ export async function runActions(deps: ActionDeps): Promise<void> {
 
   const now = deps.now();
   for (const listed of unknown) {
+    if (!admit()) return;
     const action = deps.actions.get(listed.id);
     if (action?.state !== "unknown") continue;
     const rows = spawned.get(action.serverId);
@@ -320,52 +338,55 @@ export async function runActions(deps: ActionDeps): Promise<void> {
     } else if (found.length > 1) {
       if (!deps.actions.transition(action.id, ["unknown"], "ambiguous", now)) continue;
       deps.questions.cancel(unknownKey(action));
-      deps.questions.ask(
+      await deps.questions.askLocalized(
         {
           key: `${AMBIGUOUS_KIND}:${action.id}`,
           kind: AMBIGUOUS_KIND,
           subject: action.id,
           expectedVersion: "1",
-          card: ackCard(
-            strings.ambiguousTitle,
-            strings.ambiguousObserved(
-              action.serverId,
-              found.map((id) => chatRef(action.serverId, id)).join(", "),
+          card: (strings) =>
+            ackCard(
+              strings,
+              strings.ambiguousTitle,
+              strings.ambiguousObserved(
+                action.serverId,
+                found.map((id) => chatRef(action.serverId, id)).join(", "),
+              ),
+              strings.ambiguousAffected,
+              strings.ambiguousRecommendation,
             ),
-            strings.ambiguousAffected,
-            strings.ambiguousRecommendation,
-          ),
           priority: 30,
         },
         now,
+        deps.readLanguage,
       );
     } else if (
       action.sentAt !== null &&
       now - action.sentAt >= UNKNOWN_AFTER_MS &&
       (action.remindAt === null || action.remindAt <= now)
     ) {
-      deps.questions.ask(
+      const sentAt = action.sentAt;
+      await deps.questions.askLocalized(
         {
           key: unknownKey(action),
           kind: UNKNOWN_KIND,
           subject: action.id,
           expectedVersion: `${action.state}|${action.remindAt ?? ""}`,
-          card: {
+          card: (strings) => ({
             title: strings.unknownTitle,
-            observed: strings.unknownObserved(
-              action.serverId,
-              Math.round((now - action.sentAt) / 60_000),
-            ),
+            observed: strings.unknownObserved(action.serverId, Math.round((now - sentAt) / 60_000)),
             affected: strings.unknownAffected,
             recommendation: strings.unknownRecommendation,
             options: [
               { id: "wait", label: strings.unknownWait, recommended: true },
               { id: "retry", label: strings.unknownRetry, recommended: false },
             ],
-          },
+          }),
           priority: 30,
         },
         now,
+        deps.readLanguage,
+        admit,
       );
     }
   }
@@ -431,21 +452,24 @@ export async function runActions(deps: ActionDeps): Promise<void> {
             })
           )
             return;
-          deps.questions.ask(
+          await deps.questions.askLocalized(
             {
               key: `${NOTICE_KIND}:late:${action.id}:${at}`,
               kind: NOTICE_KIND,
               subject: action.id,
               expectedVersion: "1",
-              card: ackCard(
-                strings.lateTitle,
-                strings.lateObserved(chats(matching)),
-                strings.lateAffected,
-                strings.lateRecommendation,
-              ),
+              card: (strings) =>
+                ackCard(
+                  strings,
+                  strings.lateTitle,
+                  strings.lateObserved(chats(matching)),
+                  strings.lateAffected,
+                  strings.lateRecommendation,
+                ),
               priority: 40,
             },
             deps.now(),
+            deps.readLanguage,
           );
           return;
         }
@@ -483,13 +507,13 @@ export async function runActions(deps: ActionDeps): Promise<void> {
         )
           return;
         if (revived)
-          deps.questions.ask(
+          await deps.questions.askLocalized(
             {
               key: `${REVIVED_KIND}:${action.id}:${at}`,
               kind: REVIVED_KIND,
               subject: action.id,
               expectedVersion: "1",
-              card: {
+              card: (strings) => ({
                 title: strings.revivedTitle,
                 observed: strings.revivedObserved(chats(running)),
                 affected: strings.revivedAffected,
@@ -498,10 +522,11 @@ export async function runActions(deps: ActionDeps): Promise<void> {
                   { id: "ok", label: strings.acknowledge, recommended: true },
                   { id: "keep", label: strings.revivedKeep, recommended: false },
                 ],
-              },
+              }),
               priority: 40,
             },
             deps.now(),
+            deps.readLanguage,
           );
         return;
       }
@@ -514,21 +539,24 @@ export async function runActions(deps: ActionDeps): Promise<void> {
         })
       )
         return;
-      deps.questions.ask(
+      await deps.questions.askLocalized(
         {
           key: `${NOTICE_KIND}:stopping:${action.id}:${since}`,
           kind: NOTICE_KIND,
           subject: action.id,
           expectedVersion: "1",
-          card: ackCard(
-            strings.stoppingTitle,
-            strings.stoppingObserved(chats(targets)),
-            strings.lateAffected,
-            strings.stoppingRecommendation,
-          ),
+          card: (strings) =>
+            ackCard(
+              strings,
+              strings.stoppingTitle,
+              strings.stoppingObserved(chats(targets)),
+              strings.lateAffected,
+              strings.stoppingRecommendation,
+            ),
           priority: 40,
         },
         deps.now(),
+        deps.readLanguage,
       );
     }),
   );

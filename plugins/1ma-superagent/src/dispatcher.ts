@@ -1,5 +1,5 @@
 import type { PluginUi } from "@get-bb/plugin-sdk";
-import { strings } from "../strings.js";
+import { cardStrings } from "../strings.js";
 import type { Background } from "./background.js";
 import {
   QUESTION_RENDERER,
@@ -56,6 +56,7 @@ export class QuestionDispatcher {
     const now = this.#deps.now();
     const question = this.#deps.store.next(now);
     if (question === null) return;
+    const strings = cardStrings[question.card.language ?? "en"];
     const token = newToken();
     if (!this.#deps.store.markOpen(question.id, chat, token, now)) return;
     const live: LiveCard = {

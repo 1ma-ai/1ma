@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { ActionStore } from "./actions.js";
+import type { ReadLanguage } from "./owner-language.js";
 import type { TaskOutcome } from "./observation.js";
 import { QuestionStore } from "./questions.js";
 import { runReports } from "./reports.js";
@@ -8,7 +9,7 @@ import { MIGRATIONS } from "./schema.js";
 import { Store } from "./store.js";
 import { fakeExecutor, snapshot, threadSummary } from "./test-helpers.js";
 
-function setup(status = "idle") {
+function setup(status = "idle", readLanguage?: ReadLanguage) {
   const db = new Database(":memory:");
   for (const statement of MIGRATIONS) db.exec(statement);
   const store = new Store(db);
@@ -41,6 +42,7 @@ function setup(status = "idle") {
       store,
       actions,
       questions,
+      readLanguage,
       executors: new Map([["linux", executor]]),
       observed: new Map([["linux", "complete"]]),
       now: 2_000,
@@ -59,6 +61,24 @@ function setup(status = "idle") {
 }
 
 describe("bot task results", () => {
+  it("localizes a result but preserves the executor's message and skips language reads for duplicates", async () => {
+    let reads = 0;
+    const t = setup("idle", async () => {
+      reads++;
+      return "ru";
+    });
+    const text = "Done.\nOutput stays as written.";
+    t.setOutcome({ kind: "done", key: "evt_1", text });
+    await t.run();
+    await t.run();
+    expect(t.questions.waiting()[0]?.card).toMatchObject({
+      title: "Задача готова: linux:thr_task",
+      quote: text,
+      options: [{ id: "ok", label: "Понятно", recommended: true }],
+    });
+    expect(reads).toBe(1);
+  });
+
   it("show one card per finished turn and kind of result, never twice", async () => {
     const t = setup();
     t.setOutcome({

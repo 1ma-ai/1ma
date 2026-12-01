@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import { type CardLanguage, cardStrings } from "../strings.js";
 import { type AnswerOutcome, type Card, type CardState, cardSchema } from "./card.js";
+import type { ReadLanguage } from "./owner-language.js";
 
 export { answerSchema, cardSchema, questionPayloadSchema } from "./card.js";
 export type { AnswerOutcome, Card, QuestionPayload } from "./card.js";
@@ -94,6 +96,10 @@ export interface AskInput {
   readonly priority: number;
 }
 
+type LocalizedAskInput = Omit<AskInput, "card"> & {
+  readonly card: (strings: (typeof cardStrings)[CardLanguage]) => Card;
+};
+
 export interface QuestionKind {
   currentVersion(subject: string): string | null;
   onAnswer(question: QuestionRow, optionId: string, now: number): void | "stale";
@@ -106,16 +112,33 @@ export class QuestionStore {
     this.#db = db;
   }
 
+  async askLocalized(
+    input: LocalizedAskInput,
+    now: number,
+    readLanguage?: ReadLanguage,
+    admitted?: () => boolean,
+  ): Promise<string | null> {
+    if (this.#alreadyAsked(input.key)) return null;
+    const language = (await readLanguage?.()) ?? "en";
+    if (admitted?.() === false) return null;
+    return this.ask({ ...input, card: { ...input.card(cardStrings[language]), language } }, now);
+  }
+
+  #alreadyAsked(key: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM questions WHERE key = ? AND state IN ('queued', 'open', 'answered', 'dismissed') LIMIT 1`,
+        )
+        .get(key) !== undefined
+    );
+  }
+
   ask(input: AskInput, now: number): string | null {
     const card = cardSchema.parse(input.card);
     const id = `q_${randomUUID()}`;
     const insert = this.#db.transaction((): string | null => {
-      const asked = this.#db
-        .prepare(
-          `SELECT 1 FROM questions WHERE key = ? AND state IN ('queued', 'open', 'answered', 'dismissed') LIMIT 1`,
-        )
-        .get(input.key);
-      if (asked !== undefined) return null;
+      if (this.#alreadyAsked(input.key)) return null;
       this.#db
         .prepare(
           `INSERT INTO questions (id, key, kind, chat_thread_id, subject, expected_version, card, priority, state, created_at, expires_at)

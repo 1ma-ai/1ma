@@ -1,4 +1,4 @@
-import { strings } from "../strings.js";
+import { cardStrings } from "../strings.js";
 import type { AnswerOutcome, CardState, QuestionPayload } from "./card.js";
 
 export type OutdatedReason = "stale" | "expired" | "closed";
@@ -113,13 +113,16 @@ export interface CardView {
   readonly waiting: string | null;
 }
 
-const OUTDATED: Record<OutdatedReason, string> = {
-  stale: strings.cardOutdatedStale,
-  expired: strings.cardOutdatedExpired,
-  closed: strings.cardOutdatedClosed,
-};
-
-export function cardView(model: CardModel, card: Pick<QuestionPayload, "options">): CardView {
+export function cardView(
+  model: CardModel,
+  card: Pick<QuestionPayload, "options" | "language">,
+): CardView {
+  const strings = cardStrings[card.language ?? "en"];
+  const outdatedText: Record<OutdatedReason, string> = {
+    stale: strings.cardOutdatedStale,
+    expired: strings.cardOutdatedExpired,
+    closed: strings.cardOutdatedClosed,
+  };
   const label = card.options.find((option) => option.id === model.optionId)?.label ?? "";
   const waiting = model.waiting > 0 ? strings.moreWaiting(model.waiting) : null;
   const problem =
@@ -149,7 +152,7 @@ export function cardView(model: CardModel, card: Pick<QuestionPayload, "options"
     case "outdated":
       return {
         options: "hidden",
-        notice: OUTDATED[model.reason ?? "closed"],
+        notice: outdatedText[model.reason ?? "closed"],
         problem,
         closeLabel: model.closing ? null : strings.cardDismiss,
         waiting,
