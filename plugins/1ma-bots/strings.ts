@@ -249,6 +249,29 @@ export const agentText = {
     input: "The tool's arguments as one JSON object; {} when left out",
     notJson: "--input must be one JSON object.",
     noTool: (name: string) => `There is no tool ${JSON.stringify(name)}.`,
+    outsideThread:
+      "Run this from the 1ma thread where the owner asked for it: the command learns the thread from BB_THREAD_ID.",
+    notFromBot:
+      "A coworker changes only itself, with bot_update_identity. Create, change or assign coworkers from a thread that is not a coworker's, or the owner does it on the Coworkers page.",
+    create: "Create a coworker, only when the owner asks for one; prints its id",
+    update: "Change a coworker's name, role, work areas, instructions or section",
+    assign:
+      "Hand a top-level thread to a coworker, or take it back with none; the thread is told at once",
+    sections: "List the coworker sections, or add one",
+    coworker: "Coworker id, or its name when only one has it",
+    assignee: "Coworker id or name, or none to take the thread back",
+    name: "The coworker's name",
+    role: "One line on what the coworker does",
+    areas: "Work areas, comma-separated: lowercase words such as marketing,landing",
+    instructions: "How the coworker works: its job, sources and what needs the owner's approval",
+    section: "Section name or id; sections are listed by the sections command",
+    noSection: "Move the coworker out of its section",
+    thread: "Thread id; this thread when left out",
+    add: "Name of a new section",
+    nothingToChange: "Nothing to change: give at least one option.",
+    sectionAndNoSection: "Give --section or --no-section, not both.",
+    sectionNamedTwice: (name: string) =>
+      `Several sections are named ${JSON.stringify(name)}; use the section id.`,
   },
   notABot: "This thread does not belong to a coworker.",
   notOwnThread:

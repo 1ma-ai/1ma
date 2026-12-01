@@ -18,6 +18,8 @@ Coworker state lives in the plugin's own database on the 1ma server, never in pr
 
 A thread that already ran becomes the coworker's in place, with its sub-threads: 1ma posts a note into it, and the agent reads its setup with `1ma 1ma-bots whoami` and runs the same tools with `1ma 1ma-bots call <tool>` until its session restarts with them. This works with any provider.
 
+Ask any agent outside a coworker's threads to create a coworker, change one or hand a thread to it: it uses `1ma 1ma-bots create`, `update`, `assign` and `sections`, taking the role and instructions from the conversation. A coworker's own thread can change only that coworker.
+
 What happened while the plugin was off is caught up with at the next start: deleted threads, continued ones, questions, failures and new work. Removing a coworker deletes its letters, exchanges and activity log; its threads stay.
 
 Other plugins ask `bots.v1.forThread` which coworker a thread belongs to and which work areas it has. The plugin works on its own: without a coworkers sidebar the regular 1ma panel stays as it is, and without plugins that read work areas the labels simply do nothing.

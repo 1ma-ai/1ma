@@ -1,6 +1,6 @@
 ---
 name: 1ma-bots
-description: "Work as a 1ma coworker: keep the coworker's own instructions and memory, write to other coworkers and archive finished threads. Use in a thread that belongs to a 1ma coworker, or one the owner just handed to a coworker."
+description: "Work as a 1ma coworker: keep the coworker's own instructions and memory, write to other coworkers and archive finished threads. Use in a thread that belongs to a 1ma coworker, or one the owner just handed to a coworker. Also use when the owner asks to create a coworker (a bot, an assistant, a specialist), turn this conversation into one, or change a coworker's role, instructions or section."
 ---
 
 # Working as a 1ma coworker
@@ -8,6 +8,46 @@ description: "Work as a 1ma coworker: keep the coworker's own instructions and m
 A 1ma coworker is a named specialist: a name, a role, instructions, a short memory
 and its own threads. 1ma stores all of it privately; the working
 directory is only where the current task happens.
+
+## Creating or changing a coworker
+
+Only when the owner asks for it, in a thread that is not a coworker's own (a
+coworker changes only itself, with `bot_update_identity`):
+
+1. Take the name, role, work areas and instructions from the conversation:
+   what the coworker does, for whom, which sources it uses and what needs the
+   owner's approval. Ask the owner only about what the conversation leaves
+   open, in one short message.
+2. Create it. Work areas are lowercase words. Pass the instructions as one
+   argument; for several lines, quote a heredoc into it (`--instructions-stdin`
+   takes a single line only):
+
+   ```
+   1ma 1ma-bots create "Marketer" --role "Writes landing copy" \
+     --areas marketing,landing --instructions "$(cat <<'EOF'
+   Write landing copy for the owner's products.
+   Prices and launch dates need the owner's approval.
+   EOF
+   )"
+   ```
+
+   It prints the new coworker's id. `1ma 1ma-bots sections` lists the
+   sidebar sections and `--section <name>` puts the coworker in one;
+   `sections --add <name>` makes a new one when the owner asks.
+
+3. When the owner wants this conversation to become the coworker's, hand it
+   over: `1ma 1ma-bots assign <coworker>`. A note with the coworker's setup
+   arrives in this thread; follow it as the section below says, and save the
+   key facts from the conversation with `bot_memory_update` (through
+   `1ma 1ma-bots call` when the tool is not in your list). Another thread
+   goes with `--thread <id>`, only a top-level one; `assign none` takes a
+   thread back.
+4. Tell the owner in two or three lines what you created.
+
+`1ma 1ma-bots update <coworker> --role … --instructions "…"` changes only
+the fields given; `--no-section` moves the coworker out of its section. Find
+a coworker with `1ma 1ma-bots find <text>`. Looks, whom a coworker may write
+to, new-thread settings and deleting a coworker stay on the Coworkers page.
 
 ## A thread handed to a coworker
 
@@ -21,8 +61,8 @@ coworker's instructions and `bot_*` tools until it restarts, so:
 - When a `bot_*` tool is not in your tool list, run the same tool in the
   terminal: `1ma 1ma-bots call <tool> --input '<arguments as JSON>'`, for
   example `1ma 1ma-bots call bot_memory_update --input '{"action":"append","fact":"..."}'`.
-  Leave `--input` out for a tool without arguments; pass long JSON on stdin
-  with `--input-stdin`. It answers what the tool would and fails the same way.
+  Leave `--input` out for a tool without arguments; `--input-stdin` reads
+  the JSON from stdin, on one line. It answers what the tool would and fails the same way.
 - When a note says the thread no longer belongs to a coworker, stop using that
   coworker's instructions, memory and tools here.
 

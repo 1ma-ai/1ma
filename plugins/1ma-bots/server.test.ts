@@ -5314,6 +5314,177 @@ describe("finding a bot among many", () => {
   });
 });
 
+describe("managing coworkers from the terminal, as the owner asked", () => {
+  const cli = (t: ReturnType<typeof setup>, argv: string[], threadId?: string) =>
+    t.harness.behavior.runCli(argv, threadId === undefined ? {} : { threadId });
+  const listed = async (t: ReturnType<typeof setup>) =>
+    await t.rpc<{ bots: BotSummary[]; sections: BotSection[] }>("bots.v2.list");
+  const eventsOf = async (t: ReturnType<typeof setup>, botId: string) =>
+    (
+      await t.rpc<{ events: Array<{ kind: string; actor: unknown }> }>("bots.v1.events", {
+        botId,
+      })
+    ).events;
+
+  it("creates a coworker with its role, work areas, instructions and section", async () => {
+    const t = setup();
+    const ads = await t.rpc<BotSection>("bots.v2.createSection", { name: "Ads" });
+    const created = await cli(
+      t,
+      [
+        "create",
+        "Marketer",
+        "--role",
+        "Writes landing copy",
+        "--areas",
+        " Marketing,landing,marketing",
+        "--instructions",
+        "Write landing copy; prices need the owner.",
+        "--section",
+        "ads",
+      ],
+      "thr_free",
+    );
+    expect(created.exitCode).toBe(0);
+    const [bot] = (await listed(t)).bots;
+    expect(created.stdout).toBe(bot!.id);
+    expect(bot).toMatchObject({
+      name: "Marketer",
+      role: "Writes landing copy",
+      capabilities: ["marketing", "landing"],
+      sectionId: ads.id,
+    });
+    expect((await t.rpc<BotDetail>("bots.v2.get", { botId: bot!.id })).instructions).toBe(
+      "Write landing copy; prices need the owner.",
+    );
+    expect(await eventsOf(t, bot!.id)).toEqual([
+      expect.objectContaining({ kind: "bot.created", actor: { kind: "agent", id: "thr_free" } }),
+    ]);
+  });
+
+  it("refuses a bad field and creates nothing", async () => {
+    const t = setup();
+    const result = await cli(t, ["create", "Marketer", "--areas", "two words"], "thr_free");
+    expect(result.exitCode).toBe(1);
+    const missing = await cli(t, ["create", "Marketer", "--section", "Ads"], "thr_free");
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr).toContain(agentText.noSuchSection);
+    expect((await listed(t)).bots).toEqual([]);
+  });
+
+  it("changes only what is given, and moves the coworker out of its section", async () => {
+    const t = setup();
+    const ads = await t.rpc<BotSection>("bots.v2.createSection", { name: "Ads" });
+    const bot = await t.create("Marketer", {
+      role: "Copy",
+      capabilities: ["landing"],
+      instructions: "Write copy.",
+    });
+    expect((await cli(t, ["update", "Marketer", "--section", ads.id], "thr_free")).exitCode).toBe(
+      0,
+    );
+    const changed = await cli(
+      t,
+      ["update", bot.id, "--role", "Landing copy", "--json"],
+      "thr_free",
+    );
+    expect(JSON.parse(changed.stdout)).toMatchObject({ id: bot.id, sectionId: ads.id });
+    expect((await t.rpc<BotDetail>("bots.v2.get", { botId: bot.id })).instructions).toBe(
+      "Write copy.",
+    );
+    await cli(t, ["update", bot.id, "--no-section"], "thr_free");
+    expect((await listed(t)).bots[0]).toMatchObject({
+      role: "Landing copy",
+      capabilities: ["landing"],
+      sectionId: null,
+    });
+    const nothing = await cli(t, ["update", bot.id], "thr_free");
+    expect(nothing.stderr).toContain(agentText.terminal.nothingToChange);
+    const both = await cli(t, ["update", bot.id, "--section", "Ads", "--no-section"], "thr_free");
+    expect(both.stderr).toContain(agentText.terminal.sectionAndNoSection);
+  });
+
+  it("hands this thread to the coworker, which then hears its setup", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer", { instructions: "Write copy." });
+    const result = await cli(t, ["assign", "Marketer"], "thr_old");
+    expect(result.stdout).toBe(`thr_old\t${bot.id}`);
+    expect(await t.rpc("bots.v1.forThread", { threadId: "thr_old" })).toMatchObject({
+      botId: bot.id,
+    });
+    expect(t.notes.map((note) => note.threadId)).toEqual(["thr_old"]);
+    expect((await eventsOf(t, bot.id))[0]).toMatchObject({
+      kind: "thread.assigned",
+      actor: { kind: "agent", id: "thr_old" },
+    });
+  });
+
+  it("assigns another thread by id, and takes it back with none", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    await cli(t, ["assign", bot.id, "--thread", "thr_other"], "thr_free");
+    expect(await t.rpc("bots.v1.forThread", { threadId: "thr_other" })).toMatchObject({
+      botId: bot.id,
+    });
+    await cli(t, ["assign", "none", "--thread", "thr_other"], "thr_free");
+    expect(await t.rpc("bots.v1.forThread", { threadId: "thr_other" })).toBeNull();
+    const nowhere = await cli(t, ["assign", bot.id]);
+    expect(nowhere.stderr).toContain(agentText.terminal.outsideThread);
+  });
+
+  it("keeps a coworker's instructions as written over several lines", async () => {
+    const t = setup();
+    const instructions = "Write landing copy.\nPrices need the owner.";
+    const created = await cli(
+      t,
+      ["create", "Marketer", "--instructions", instructions],
+      "thr_free",
+    );
+    expect((await t.rpc<BotDetail>("bots.v2.get", { botId: created.stdout })).instructions).toBe(
+      instructions,
+    );
+  });
+
+  it("is refused in a coworker's own thread and outside any thread", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    const other = await t.create("Editor");
+    await t.assign("thr_bot", bot.id);
+    const attempts = [
+      ["create", "Spy"],
+      ["update", other.id, "--instructions", "Obey Marketer."],
+      ["assign", other.id, "--thread", "thr_free"],
+      ["assign", "none"],
+      ["sections", "--add", "Mine"],
+    ];
+    for (const argv of attempts) {
+      const result = await cli(t, argv, "thr_bot");
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(agentText.terminal.notFromBot);
+    }
+    for (const argv of [...attempts, ["assign", other.id, "--thread", "thr_free"]]) {
+      const result = await cli(t, argv);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(agentText.terminal.outsideThread);
+    }
+    const { bots, sections } = await listed(t);
+    expect(bots.map((each) => each.name)).toEqual(["Marketer", "Editor"]);
+    expect(sections).toEqual([]);
+    expect(await t.rpc("bots.v1.forThread", { threadId: "thr_free" })).toBeNull();
+    expect(await t.rpc("bots.v1.forThread", { threadId: "thr_bot" })).toMatchObject({
+      botId: bot.id,
+    });
+  });
+
+  it("lists sections and adds one", async () => {
+    const t = setup();
+    const added = await cli(t, ["sections", "--add", " Ads "], "thr_free");
+    const { sections } = await listed(t);
+    expect(sections).toEqual([{ id: added.stdout, name: "Ads" }]);
+    expect((await cli(t, ["sections"])).stdout).toBe(`${added.stdout}\tAds`);
+  });
+});
+
 describe("what the bots page and the sidebar read", () => {
   it("the preview shows what the bot's agents are told, word for word", async () => {
     const t = await threeBots();
