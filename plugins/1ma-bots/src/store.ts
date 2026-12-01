@@ -1206,7 +1206,7 @@ export class BotStore {
       .run(this.owner, token);
   }
 
-  // Binds a thread created by startThread or continueInBot the first time it is seen.
+  // Binds a thread created by startThread the first time it is seen.
   claimPendingStart(threadId: string, token: string, sourceThreadId: string | null): string | null {
     return this.transaction(() => {
       const pending = this.db

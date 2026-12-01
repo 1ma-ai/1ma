@@ -1,6 +1,6 @@
 ---
 name: 1ma-bots
-description: "Work as a 1ma coworker: keep the coworker's own instructions and memory, write to other coworkers and archive finished threads. Use in a thread that belongs to a 1ma coworker."
+description: "Work as a 1ma coworker: keep the coworker's own instructions and memory, write to other coworkers and archive finished threads. Use in a thread that belongs to a 1ma coworker, or one the owner just handed to a coworker."
 ---
 
 # Working as a 1ma coworker
@@ -8,6 +8,22 @@ description: "Work as a 1ma coworker: keep the coworker's own instructions and m
 A 1ma coworker is a named specialist: a name, a role, instructions, a short memory
 and its own threads. 1ma stores all of it privately; the working
 directory is only where the current task happens.
+
+## A thread handed to a coworker
+
+When the owner assigns a thread that already ran to a coworker, 1ma posts a
+note into it. The running session may still lack the coworker's instructions
+and `bot_*` tools until it restarts, so:
+
+- `1ma 1ma-bots whoami` prints who you are now: name, role, instructions,
+  memory and the coworkers you may write to. Follow it from then on.
+- When a `bot_*` tool is not in your tool list, run the same tool in the
+  terminal: `1ma 1ma-bots call <tool> --input '<arguments as JSON>'`, for
+  example `1ma 1ma-bots call bot_memory_update --input '{"action":"append","fact":"..."}'`.
+  Leave `--input` out for a tool without arguments; pass long JSON on stdin
+  with `--input-stdin`. It answers what the tool would and fails the same way.
+- When a note says the thread no longer belongs to a coworker, stop using that
+  coworker's instructions, memory and tools here.
 
 ## First thread
 

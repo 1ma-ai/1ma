@@ -67,7 +67,6 @@ async function threadRow(
         "bots.v2.instructions": (input) => ({
           text: `${botsRpc["bots.v2.instructions"].input.parse(input).botId}: ${text}`,
         }),
-        "bots.v2.continueInBot": () => ({ threadId: "thr_continued" }),
         "bots.v2.assign": () => ({ botId: null, startedFromBot: false }),
       },
     },
@@ -75,29 +74,17 @@ async function threadRow(
 }
 
 describe("the thread's bot row", () => {
-  it("warns that a conversation bound later may lack the coworker's setup and offers to continue", async () => {
-    const view = await threadRow(
+  it("shows a conversation bound later like any other, without a copy to continue in", async () => {
+    await threadRow(
       "thr_old",
       [bot("bot_a", "Marketer")],
       membersOf("bot_a", ["thr_old"], [], false),
     );
-    const note = await screen.findByText(strings.threadBot.notStartedFromBot);
-    expect(note.textContent).not.toMatch(/main coworker|all of them/);
-    fireEvent.click(screen.getByRole("button", { name: strings.threadBot.continueInBot }));
-    await waitFor(() =>
-      expect(view.inspection.navigateCalls).toContainEqual(
-        expect.objectContaining({ threadId: "thr_continued" }),
-      ),
-    );
-    expect(view.inspection.rpcCalls).toContainEqual(
-      expect.objectContaining({
-        method: "bots.v2.continueInBot",
-        input: {
-          threadId: "thr_old",
-          seen: { botId: "bot_a", assignment: "joined_thr_old" },
-        },
-      }),
-    );
+    await screen.findByText("Marketer");
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Marketer",
+      strings.threadBot.preview,
+    ]);
   });
 
   it.each([
@@ -133,12 +120,6 @@ describe("the thread's bot row", () => {
       name: strings.threadBot.instructionsFrom("Marketer"),
     });
     await waitFor(() => expect(dialog.textContent).toContain("bot_a: Write a short brief."));
-  });
-
-  it("says nothing more for a conversation started from the bot", async () => {
-    await threadRow("thr_new", [bot("bot_a", "Marketer")], membersOf("bot_a", ["thr_new"]));
-    await screen.findByText("Marketer");
-    expect(screen.queryByText(strings.threadBot.notStartedFromBot)).toBeNull();
   });
 });
 

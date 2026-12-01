@@ -148,9 +148,6 @@ export const strings = {
     moveToTop: "Move to top",
     markDone: "Mark as done",
     markNotDone: "Mark as not done",
-    notStartedFromBot:
-      "This thread was not started from the coworker. Its running session may keep working without the coworker's instructions and tools until it restarts. A coworker thread continues this conversation with them.",
-    continueInBot: "Continue in a coworker thread",
   },
   completed: (count: number) => `Done: ${count}`,
   moreInList: (count: number) => `${count} more; narrow it down with find <text>`,
@@ -229,6 +226,27 @@ export const agentText = {
     noFolder: (name: string) => `The project ${name} has no folder on any machine.`,
     notFromBot:
       "A coworker does not start other coworkers' threads. Write to the coworker with bot_message instead.",
+  },
+  handover: (bot: { name: string; instructions: string }) =>
+    [
+      `This thread now belongs to the 1ma coworker ${JSON.stringify(bot.name)}: from here on you work as that coworker.`,
+      "Run `1ma 1ma-bots whoami` now; it prints who you are, your instructions and your memory. The 1ma-bots skill says how a coworker works.",
+      "When a bot_* tool is not available in this session, run it in the terminal instead: `1ma 1ma-bots call <tool> --input '<arguments as JSON>'`, for example `1ma 1ma-bots call bot_read`.",
+      bot.instructions.trim() === ""
+        ? "Your instructions are empty: set them up from this conversation as the skill describes, ask the owner only about what it leaves open, and tell the owner in two or three lines what you saved."
+        : "Then tell the owner in one line that you took over, and go on with what the owner asks.",
+    ].join("\n\n"),
+  handedBack: (name: string) =>
+    `This thread no longer belongs to the 1ma coworker ${JSON.stringify(name)}. Stop working as that coworker here: do not use its instructions, memory or bot_* tools. Reply in one line that you understood.`,
+  terminal: {
+    noThread: "Run this from a coworker's thread: the command learns the thread from BB_THREAD_ID.",
+    whoami:
+      "Print who this coworker is: name, role, instructions, memory and the coworkers it may write to",
+    call: "Run one of this coworker's bot_* tools from the terminal",
+    tool: (names: readonly string[]) => `Tool name: ${names.join(", ")}`,
+    input: "The tool's arguments as one JSON object; {} when left out",
+    notJson: "--input must be one JSON object.",
+    noTool: (name: string) => `There is no tool ${JSON.stringify(name)}.`,
   },
   notABot: "This thread does not belong to a coworker.",
   notOwnThread:

@@ -207,6 +207,7 @@ function setup(settings: Record<string, number> = {}) {
   } = {};
   const queuedWorkOf = (thread: { id: string; queuedMessageCount: number }) =>
     failedQueues.has(thread.id) ? "failed" : thread.queuedMessageCount > 0 ? "waiting" : "none";
+  const notes: Array<{ threadId: string; text: string }> = [];
   const host = createFakePluginHost({
     pluginId: "1ma-bots",
     agentSkillIds: ["1ma-bots"],
@@ -214,6 +215,16 @@ function setup(settings: Record<string, number> = {}) {
     sdk: {
       threads: {
         send: async (args) => {
+          // The plugin's own note to a thread it handed over is not a letter.
+          if (args.senderThreadId === undefined) {
+            notes.push({
+              threadId: args.threadId,
+              text: args.input
+                .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                .join(""),
+            });
+            return { delivery: "sent" };
+          }
           const letter: SentLetter = {
             threadId: args.threadId,
             senderThreadId: args.senderThreadId,
@@ -472,8 +483,14 @@ function setup(settings: Record<string, number> = {}) {
       ),
     };
   };
+  const letters = () =>
+    harness.sdk
+      .callsTo("threads.send")
+      .filter(([args]) => (args as { senderThreadId?: string }).senderThreadId !== undefined);
   return {
     bb: host.bb,
+    notes,
+    letters,
     recordTurn,
     startTurn,
     acceptIntoRunningTurn,
@@ -830,72 +847,19 @@ describe("an old conversation bound to a bot", () => {
     expect(config.instructions).toContain("Write landing copy.");
   });
 
-  it("continue in a bot conversation forks it with this plugin as origin", async () => {
-    const t = setup();
-    const bot = await t.create("Marketer");
-    await t.assign("thr_old", bot.id);
-    const { threadId } = await t.rpc<{ threadId: string }>("bots.v2.continueInBot", {
-      threadId: "thr_old",
-      seen: assignmentOf((await t.view()).members, "thr_old"),
-    });
-    const [args] = t.harness.sdk.callsTo("threads.fork")[0] as [Record<string, unknown>];
-    expect(args).toMatchObject({
-      sourceThreadId: "thr_old",
-      pluginMetadata: { startToken: expect.any(String) },
-    });
-    const threads = (await t.list()).bots[0]!.threads;
-    const assignment = expect.any(String);
-    expect(threads).toContainEqual({
-      threadId,
-      startedFromBot: true,
-      completed: false,
-      assignment,
-    });
-    expect(threads).toContainEqual({
-      threadId: "thr_old",
-      startedFromBot: false,
-      completed: false,
-      assignment,
-    });
-  });
-
-  it.each(["native fork", "native handoff", "bot action", "configure during fork"] as const)(
+  it.each(["native fork", "native handoff"] as const)(
     "%s puts the continuation immediately before its reopened source",
     async (path) => {
       const t = setup();
       const bot = await t.create("Marketer");
       for (const id of ["thr_first", "thr_source", "thr_last"]) await t.assign(id, bot.id);
       await t.rpc("bots.v1.setCompleted", { threadId: "thr_source", completed: true });
-      const fromBot = path === "bot action" || path === "configure during fork";
       const continuation = makeThreadResponse({
         id: "thr_continued",
         sourceThreadId: "thr_source",
         originKind: path === "native handoff" ? null : "fork",
-        originPluginId: fromBot ? "1ma-bots" : null,
       });
-      const created = () =>
-        t.harness.behavior.emitThreadEvent("thread.created", { thread: continuation });
-      if (fromBot) {
-        t.harness.sdk.stub(
-          "threads.fork",
-          async ({ pluginMetadata }: { pluginMetadata: Record<string, string> }) => {
-            await created();
-            if (path === "configure during fork") {
-              const config = await t.harness.behavior.resolveAgentConfiguration(
-                makePluginAgentConfigurationContext({ thread: continuation, pluginMetadata }),
-              );
-              expect(config.instructions).toContain("Marketer");
-            }
-            return continuation;
-          },
-        );
-        await t.rpc("bots.v2.continueInBot", {
-          threadId: "thr_source",
-          seen: assignmentOf((await t.view()).members, "thr_source"),
-        });
-      } else {
-        await created();
-      }
+      await t.harness.behavior.emitThreadEvent("thread.created", { thread: continuation });
       const [listed] = (await t.list()).bots;
       expect(listed!.threads.map((row) => row.threadId)).toEqual([
         "thr_first",
@@ -903,7 +867,7 @@ describe("an old conversation bound to a bot", () => {
         "thr_source",
         "thr_last",
       ]);
-      expect(listed!.threads[1]).toMatchObject({ startedFromBot: fromBot, completed: false });
+      expect(listed!.threads[1]).toMatchObject({ startedFromBot: false, completed: false });
       expect(listed!.threads[2]!.completed).toBe(false);
       expect((await t.configure(continuation.id)).instructions).toContain("Marketer");
       await t.assign(continuation.id, null);
@@ -1022,10 +986,152 @@ describe("an old conversation bound to a bot", () => {
     },
   );
 
-  it("an unbound conversation gets nothing", async () => {
+  it("an unbound conversation gets only the skill that tells it how to become a coworker", async () => {
     const t = setup();
     await t.create("Marketer");
-    expect(await t.configure("thr_free")).toMatchObject({ tools: [], instructions: null });
+    expect(await t.configure("thr_free")).toMatchObject({
+      tools: [],
+      instructions: null,
+      skills: ["1ma-bots"],
+    });
+  });
+});
+
+describe("a thread that already ran, handed to a coworker", () => {
+  const cli = (t: ReturnType<typeof setup>, argv: string[], threadId?: string) =>
+    t.harness.behavior.runCli(argv, threadId === undefined ? {} : { threadId });
+
+  it("is told it now works as the coworker and how to reach its setup from any provider", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    await t.assign("thr_old", bot.id);
+    expect(t.notes).toEqual([{ threadId: "thr_old", text: agentText.handover(bot) }]);
+    const [note] = t.notes;
+    expect(note!.text).toContain('"Marketer"');
+    expect(note!.text).toContain("1ma 1ma-bots whoami");
+    expect(note!.text).toContain("1ma 1ma-bots call");
+    expect(note!.text).toMatch(/instructions are empty/);
+  });
+
+  it("with instructions already written, takes over without setting up again", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer", { instructions: "Write landing copy." });
+    await t.assign("thr_old", bot.id);
+    expect(t.notes.map((note) => note.text)).toEqual([agentText.handover(bot)]);
+    expect(t.notes[0]!.text).not.toMatch(/instructions are empty/);
+  });
+
+  it("a thread that never ran gets no note: its first turn starts with the setup", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    t.threads.set("thr_draft", makeThreadResponse({ id: "thr_draft", status: "pending" }));
+    await t.assign("thr_draft", bot.id);
+    expect(t.notes).toEqual([]);
+  });
+
+  it("moved to another coworker hears about the new one, and taken off hears it is free", async () => {
+    const t = setup();
+    const marketer = await t.create("Marketer");
+    const editor = await t.create("Editor", { instructions: "Edit." });
+    await t.assign("thr_old", marketer.id);
+    await t.assign("thr_old", editor.id);
+    await t.assign("thr_old", null);
+    expect(t.notes.map((note) => note.text)).toEqual([
+      agentText.handover(marketer),
+      agentText.handover(editor),
+      agentText.handedBack("Editor"),
+    ]);
+  });
+
+  it("assigned again to the coworker it has hears nothing new", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    await t.assign("thr_old", bot.id);
+    await t.assign("thr_old", bot.id);
+    expect(t.notes).toHaveLength(1);
+  });
+
+  it("stays assigned when the note cannot be delivered", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    t.harness.sdk.stub("threads.send", async () => {
+      throw new Error("thread is archived");
+    });
+    expect(await t.assign("thr_old", bot.id)).toEqual({ botId: bot.id, startedFromBot: false });
+    expect(await t.rpc("bots.v1.forThread", { threadId: "thr_old" })).toMatchObject({
+      botId: bot.id,
+    });
+    expect(
+      t.harness.inspection.logEntries.filter((entry) => entry.level === "warn"),
+    ).toContainEqual(expect.objectContaining({ message: expect.stringContaining("thr_old") }));
+  });
+
+  it("prints the coworker's setup for its thread, and nothing for any other", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer", { instructions: "Write landing copy." });
+    await t.assign("thr_old", bot.id);
+    const mine = await cli(t, ["whoami"], "thr_old");
+    expect(mine.exitCode).toBe(0);
+    expect(mine.stdout).toContain("Write landing copy.");
+    expect(mine.stdout).toBe((await t.configure("thr_old")).instructions);
+    const other = await cli(t, ["whoami"], "thr_free");
+    expect(other.exitCode).toBe(1);
+    expect(other.stderr).toContain(agentText.notABot);
+    const nowhere = await cli(t, ["whoami"]);
+    expect(nowhere.exitCode).toBe(1);
+    expect(nowhere.stderr).toContain(agentText.terminal.noThread);
+  });
+
+  it("runs a coworker's tool from the terminal of its thread", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    await t.assign("thr_old", bot.id);
+    const saved = await cli(
+      t,
+      ["call", "bot_memory_update", "--input", '{"action":"append","fact":"Ship on Fridays"}'],
+      "thr_old",
+    );
+    expect(saved.exitCode).toBe(0);
+    expect((await t.rpc<BotDetail>("bots.v1.get", { botId: bot.id })).memory).toContain(
+      "Ship on Fridays",
+    );
+    const read = await cli(t, ["call", "bot_read"], "thr_old");
+    expect(read.exitCode).toBe(0);
+    expect(read.stdout).toContain("Ship on Fridays");
+  });
+
+  it("refuses a tool call from a thread that is not the coworker's, and bad input", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    await t.assign("thr_old", bot.id);
+    const fact = '{"action":"append","fact":"Ship on Fridays"}';
+    const stranger = await cli(t, ["call", "bot_memory_update", "--input", fact], "thr_free");
+    expect(stranger.exitCode).toBe(1);
+    expect(stranger.stderr).toContain(agentText.notABot);
+    const nowhere = await cli(t, ["call", "bot_memory_update", "--input", fact]);
+    expect(nowhere.exitCode).toBe(1);
+    expect(nowhere.stderr).toContain(agentText.terminal.noThread);
+    const unknown = await cli(t, ["call", "bot_launch_rockets"], "thr_old");
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.stderr).toContain(agentText.terminal.noTool("bot_launch_rockets"));
+    const broken = await cli(t, ["call", "bot_memory_update", "--input", "{action:"], "thr_old");
+    expect(broken.exitCode).toBe(1);
+    expect(broken.stderr).toContain(agentText.terminal.notJson);
+    const invalid = await cli(
+      t,
+      ["call", "bot_memory_update", "--input", '{"action":"append"}'],
+      "thr_old",
+    );
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.stderr).toMatch(/append needs fact/);
+    const mistyped = await cli(
+      t,
+      ["call", "bot_memory_update", "--input", '{"action":"append","fact":42}'],
+      "thr_old",
+    );
+    expect(mistyped.exitCode).toBe(1);
+    expect(mistyped.stderr).toMatch(/expected string, received number[\s\S]*fact/);
+    expect((await t.rpc<BotDetail>("bots.v1.get", { botId: bot.id })).memory).toBe("");
   });
 });
 
@@ -1126,7 +1232,7 @@ describe("letters between bots", () => {
     await t.letter("thr_c", t.a.id);
     expect(await t.letter("thr_a", t.b.id)).toContain("Letter 4/4");
     await expect(t.letter("thr_b", t.a.id)).rejects.toThrow(/limit of 4 letters/);
-    expect(t.harness.sdk.callsTo("threads.send")).toHaveLength(4);
+    expect(t.letters()).toHaveLength(4);
   });
 
   it("sending again from the same conversation does not reset the count", async () => {
@@ -1155,7 +1261,7 @@ describe("letters between bots", () => {
   it("the sender comes from the tool call and is named in the delivered letter", async () => {
     const t = await threeBots();
     await t.letter("thr_a", "Beta");
-    const [args] = t.harness.sdk.callsTo("threads.send")[0] as [
+    const [args] = t.letters()[0] as [
       { threadId: string; senderThreadId: string; input: Array<{ text: string }> },
     ];
     expect(args.threadId).toBe("thr_b");
@@ -1435,7 +1541,7 @@ describe("review fixes", () => {
   it("a letter's body sits between markers after the warning that it is not the owner's instruction", async () => {
     const t = await threeBots();
     await t.letter("thr_a", t.b.id);
-    const [args] = t.harness.sdk.callsTo("threads.send")[0] as [{ input: Array<{ text: string }> }];
+    const [args] = t.letters()[0] as [{ input: Array<{ text: string }> }];
     const text = args.input[0]!.text;
     expect(text.indexOf("not from the owner")).toBeLessThan(text.indexOf("<<<letter"));
     expect(text.trimEnd()).toMatch(/\nletter [0-9a-f-]{36}>>>$/u);
@@ -2083,7 +2189,7 @@ describe("Codex review of stage 1", () => {
       },
       { threadId: "thr_a" },
     );
-    const [args] = t.harness.sdk.callsTo("threads.send")[0] as [{ input: Array<{ text: string }> }];
+    const [args] = t.letters()[0] as [{ input: Array<{ text: string }> }];
     const text = args.input[0]!.text;
     const token = /<<<letter ([0-9a-f-]{36})\n/u.exec(text)![1]!;
     expect(token).not.toBe("00000000-0000-0000-0000-000000000000");
@@ -2873,7 +2979,7 @@ describe("nested conversations", () => {
       const from = `thr_from_${sender.id}`;
       await t.assign(from, sender.id);
       await t.letter(from, bot.id);
-      const [args] = t.harness.sdk.callsTo("threads.send").at(-1) as [{ threadId: string }];
+      const [args] = t.letters().at(-1) as [{ threadId: string }];
       return args.threadId;
     };
     const ask = async (thread = grand) => {
@@ -3045,7 +3151,7 @@ describe("nested conversations", () => {
       await t.assign("thr_late", t.b.id);
     };
     await t.letter("thr_a", t.b.id);
-    expect(t.harness.sdk.callsTo("threads.send")[0]).toMatchObject([{ threadId: "thr_late" }]);
+    expect(t.letters()[0]).toMatchObject([{ threadId: "thr_late" }]);
   });
 
   it("finds the main conversation behind more than one page of archived ones", async () => {
@@ -3063,7 +3169,7 @@ describe("nested conversations", () => {
     await t.letter("thr_sender", bot.id);
     for (const [args] of t.harness.sdk.callsTo("threads.list") as Array<[{ threadIds: string[] }]>)
       expect(args.threadIds.length).toBeLessThanOrEqual(200);
-    expect(t.harness.sdk.callsTo("threads.send")[0]).toMatchObject([{ threadId: "thr_200" }]);
+    expect(t.letters()[0]).toMatchObject([{ threadId: "thr_200" }]);
   });
 
   it("a new conversation stands right after the main one", async () => {
@@ -3082,37 +3188,25 @@ describe("nested conversations", () => {
     ]);
   });
 
-  it.each(["native fork", "bot action"])(
-    "%s of a sub-thread stands before its branch and reopens it",
-    async (path) => {
-      const t = await botWithBranch();
-      for (const id of ["thr_child", "thr_parent", "thr_other"]) await t.mark(id);
-      const fork = makeThreadResponse({
-        id: "thr_fork",
-        sourceThreadId: "thr_child",
-        originKind: "fork",
-        originPluginId: path === "bot action" ? "1ma-bots" : null,
-      });
-      if (path === "bot action") {
-        t.harness.sdk.stub("threads.fork", async () => fork);
-        await t.rpc("bots.v2.continueInBot", {
-          threadId: "thr_child",
-          seen: assignmentOf((await t.view()).members, "thr_child"),
-        });
-      } else {
-        await t.harness.behavior.emitThreadEvent("thread.created", { thread: fork });
-      }
-      expect(await t.order()).toEqual([
-        "thr_child",
-        "thr_main",
-        "thr_fork",
-        "thr_parent",
-        "thr_sibling",
-        "thr_other",
-      ]);
-      expect(await t.done()).toEqual(["thr_other"]);
-    },
-  );
+  it("a native fork of a sub-thread stands before its branch and reopens it", async () => {
+    const t = await botWithBranch();
+    for (const id of ["thr_child", "thr_parent", "thr_other"]) await t.mark(id);
+    const fork = makeThreadResponse({
+      id: "thr_fork",
+      sourceThreadId: "thr_child",
+      originKind: "fork",
+    });
+    await t.harness.behavior.emitThreadEvent("thread.created", { thread: fork });
+    expect(await t.order()).toEqual([
+      "thr_child",
+      "thr_main",
+      "thr_fork",
+      "thr_parent",
+      "thr_sibling",
+      "thr_other",
+    ]);
+    expect(await t.done()).toEqual(["thr_other"]);
+  });
 
   it.each(["interaction.pending", "thread.failed", "turn"])(
     "%s in a sub-thread brings its whole branch back",
@@ -4133,7 +4227,7 @@ describe("nested conversations", () => {
     const sender = await t.create("Sender");
     await t.assign("thr_sender", sender.id);
     await t.letter("thr_sender", other.id);
-    expect(t.harness.sdk.callsTo("threads.send")[0]).toMatchObject([{ threadId: "thr_guest" }]);
+    expect(t.letters()[0]).toMatchObject([{ threadId: "thr_guest" }]);
   });
 
   it("auto-complete protects the main conversation and leaves a branch until all of it is quiet", async () => {
@@ -4671,17 +4765,6 @@ describe("nested conversations", () => {
         refusals: { bot: "not_found" },
         arrange: (t) => t.mark("thr_other"),
         input: (_t, view) => toTop(view, "thr_spare"),
-      },
-      {
-        method: "bots.v2.continueInBot",
-        does: "continues in a conversation of the bot",
-        source: "thr_child",
-        ancestor: "thr_parent",
-        needs: ["source", "bot"],
-        input: (_t, { members }) => ({
-          threadId: "thr_child",
-          seen: assignmentOf(members, "thr_child"),
-        }),
       },
     ];
 
@@ -5352,9 +5435,9 @@ describe("a change made while a request reads bb", () => {
     await expect(t.letter("thr_s", "Recipient")).rejects.toThrow(
       agentText.addresseeChanged("Recipient"),
     );
-    expect(t.harness.sdk.callsTo("threads.send")).toEqual([]);
+    expect(t.letters()).toEqual([]);
     await t.letter("thr_s", "Recipient");
-    expect(t.harness.sdk.callsTo("threads.send")).toMatchObject([[{ threadId: "thr_o" }]]);
+    expect(t.letters()).toMatchObject([[{ threadId: "thr_o" }]]);
   });
 
   it("a page after the order changed asks to read from the beginning", async () => {
