@@ -2,17 +2,6 @@ name: Bots end-to-end
 
 on:
   pull_request:
-    paths:
-      - "plugins/1ma-bots/**"
-      - "plugins/1ma-sidebar/**"
-      - "e2e/bots/**"
-      - "e2e/lib/**"
-      - ".github/workflows/bots-e2e.yml"
-      # How the plugins are installed and built: bb-app's own SDK comes from
-      # packageExtensions in pnpm-workspace.yaml.
-      - "package.json"
-      - "pnpm-workspace.yaml"
-      - "pnpm-lock.yaml"
   workflow_dispatch:
 
 concurrency:
@@ -26,8 +15,42 @@ env:
   PLAYWRIGHT_VERSION: 1.55.0
 
 jobs:
+  changes:
+    name: Bots end-to-end paths changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.paths.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: paths
+        name: Does this pull request touch what the workflow checks
+        env:
+          # package.json, pnpm-workspace.yaml, pnpm-lock.yaml and .nvmrc are how
+          # the plugins are installed and built: bb-app's own SDK comes from
+          # packageExtensions in pnpm-workspace.yaml. The two scripts decide
+          # whether this workflow runs and what its result is.
+          PATHS: |
+            plugins/1ma-bots/**
+            plugins/1ma-sidebar/**
+            e2e/bots/**
+            e2e/lib/**
+            .github/workflows/bots-e2e.yml
+            scripts/lib/changed-paths.mjs
+            scripts/lib/workflow-result.mjs
+            package.json
+            pnpm-workspace.yaml
+            pnpm-lock.yaml
+            .nvmrc
+        run: node scripts/lib/changed-paths.mjs
+
   e2e:
     name: One 1ma server with the bots and sidebar plugins
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -35,11 +58,11 @@ jobs:
         run: |
           echo "E2E_ROOT=$RUNNER_TEMP/bots-e2e" >> "$GITHUB_ENV"
           echo "E2E_PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -51,6 +74,20 @@ jobs:
       - name: Build the plugins with the server's own bb
         run: |
           bb="$E2E_ROOT/server-package/node_modules/bb-app/dist/bb.js"
+          for plugin in 1ma-bots 1ma-sidebar; do
+            (cd "plugins/$plugin" && node "$bb" plugin build)
+          done
+      # The tests install the released and the new versions one at a time, as
+      # the Linux release does; main is what that release ships.
+      - name: Build the released plugins from main
+        run: |
+          released="$RUNNER_TEMP/released"
+          git fetch --no-tags --depth=1 origin main
+          git worktree add --detach "$released" FETCH_HEAD
+          echo "E2E_RELEASED_DIR=$released" >> "$GITHUB_ENV"
+          bb="$E2E_ROOT/server-package/node_modules/bb-app/dist/bb.js"
+          cd "$released"
+          pnpm install --frozen-lockfile
           for plugin in 1ma-bots 1ma-sidebar; do
             (cd "plugins/$plugin" && node "$bb" plugin build)
           done
@@ -74,8 +111,27 @@ jobs:
           done
       - name: Sidebar screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bots-sidebar-screenshots
           path: ${{ env.E2E_ROOT }}/bots/screenshots
           if-no-files-found: warn
+
+  # The one check of this workflow that a merge into main requires: it reports on
+  # every pull request. Touched paths need every job to succeed, untouched paths
+  # need every job skipped; scripts/lib/workflow-result.mjs spells the verdict out,
+  # because GitHub itself takes a skipped job for a passed one.
+  result:
+    name: Bots end-to-end result
+    if: always()
+    needs: [changes, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every job the event calls for passed, or the paths are untouched
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/lib/workflow-result.mjs

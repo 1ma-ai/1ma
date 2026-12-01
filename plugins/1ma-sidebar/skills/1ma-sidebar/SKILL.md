@@ -12,7 +12,7 @@ The Thread list plugin owns the sidebar's layout state. Read it with
 built-in `threads` group), `rowActions`,
 `collapsedSections`, `collapsedProjects`, `collapsedThreads`,
 `collapsedEnvironments`, `collapsedThreadSections`, `collapsedMachines`, and
-`collapsedBots` (bot ids, and `bots` for the whole Bots block).
+`collapsedBots` (coworker ids, and `bots` for the whole Coworkers block).
 
 ```sh
 bb 1ma-sidebar prefs list [--json]

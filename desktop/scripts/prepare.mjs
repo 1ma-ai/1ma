@@ -80,10 +80,17 @@ console.log(`replaced ${ASSETS.length} bb assets with 1ma assets`);
 
 let rebranded = null;
 if (rebrand) {
-  const { REBRAND_DIR, diffInventory, formatInventory, loadRules, rebrandTree } =
-    await import("./rebrand.mjs");
+  const {
+    REBRAND_DIR,
+    diffInventory,
+    formatInventory,
+    loadRules,
+    rebrandTree,
+    requireEveryRuleMatches,
+  } = await import("./rebrand.mjs");
   const rules = loadRules();
   const result = rebrandTree(out, rules, { write: true });
+  requireEveryRuleMatches(result.unmatched);
   for (const { run, writes } of rules.derived) {
     if (!existsSync(path.join(out, run))) {
       throw new Error(`bb no longer has ${run}; update "derived" in desktop/rebrand/rules.json`);
@@ -123,7 +130,7 @@ if (rebrand) {
     inventorySha256: createHash("sha256").update(inventory).digest("hex"),
   };
   console.log(
-    `rebranded ${result.changed.length} files: ${result.counts.product} mentions of bb became 1ma; kept ${result.counts.command} commands, ${result.counts.code} code spans, ${result.counts.cloud} bb cloud mentions, ${result.counts.identifier} identifiers`,
+    `rebranded ${result.changed.length} files: ${result.counts.product} mentions and ${result.counts.command} commands became 1ma, ${result.counts.name} name references renamed; kept ${result.counts.package} npm package bins, ${result.counts.code} code spans, ${result.counts.cloud} bb cloud mentions, ${result.counts.identifier} identifiers`,
   );
 }
 

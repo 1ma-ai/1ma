@@ -14,13 +14,15 @@ import {
 } from "@/components/ui/confirm-delete-dialog";
 import { EmptyStatePanel } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { strings } from "../../strings.js";
-import { avatarDataUrl } from "../avatar.js";
-import { botsRpc, type Appearance, type BotDetail, type BotSummary } from "../contract.js";
+import { lookOfBot } from "../avatar.js";
+import { botsRpc, type BotDetail, type Look, type BotSummary, type NewChat } from "../contract.js";
 import { MEMORY_MAX } from "../limits.js";
-import { randomAppearance } from "../appearance.js";
+import { randomLook } from "../appearance.js";
+import { Field } from "./field.js";
+import { LookImage, LookPicker } from "./look-picker.js";
+import { NewChatFields } from "./new-chat-fields.js";
 
 export const PANEL_PATH = "bots";
 
@@ -37,10 +39,14 @@ export function parseRoute(subPath: string): Route {
   return second === "chat" ? { page: "chat", botId: first } : { page: "edit", botId: first };
 }
 
-function BotAvatar({ appearance, size = 32 }: { appearance: Appearance; size?: number }) {
-  return (
-    <img src={avatarDataUrl(appearance)} width={size} height={size} alt="" className="shrink-0" />
-  );
+export function BotAvatar({
+  bot,
+  size = 32,
+}: {
+  bot: Pick<BotSummary, "appearance" | "look">;
+  size?: number;
+}) {
+  return <LookImage look={lookOfBot(bot)} size={size} />;
 }
 
 function BotList({ bots }: { bots: readonly BotSummary[] }) {
@@ -65,7 +71,7 @@ function BotList({ bots }: { bots: readonly BotSummary[] }) {
                 onClick={() => open(bot.id)}
                 className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-state-hover"
               >
-                <BotAvatar appearance={bot.appearance} />
+                <BotAvatar bot={bot} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{bot.name}</span>
                   <span className="block truncate text-xs text-muted-foreground">
@@ -90,9 +96,13 @@ interface Draft {
   capabilities: string;
   instructions: string;
   memory: string;
-  appearance: Appearance;
+  look: Look;
   hidden: boolean;
   reach: string[] | null;
+  // Undefined until chosen here: the sidebar moves coworkers between
+  // sections without a new revision, so the page shows the latest one.
+  sectionId?: string | null;
+  newChat: NewChat;
 }
 
 export function parseCapabilities(text: string): string[] {
@@ -113,30 +123,17 @@ function draftOf(bot: BotDetail | null): Draft {
     capabilities: bot?.capabilities.join(", ") ?? "",
     instructions: bot?.instructions ?? "",
     memory: bot?.memory ?? "",
-    appearance: bot?.appearance ?? randomAppearance(),
+    look: bot ? lookOfBot(bot) : randomLook(),
     hidden: bot?.hidden ?? false,
     reach: bot?.reach ?? null,
+    newChat: bot?.newChat ?? {},
   };
 }
 
-function Field({
-  id,
-  label,
-  hint,
-  children,
-}: {
-  id: string;
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
-    </div>
-  );
+// The new-thread fields as sent: a blank first message is no first message.
+function newChatOf({ firstMessage, ...rest }: Draft["newChat"]): Draft["newChat"] {
+  const trimmed = firstMessage?.trim();
+  return trimmed ? { ...rest, firstMessage: trimmed } : rest;
 }
 
 export function BotEditor({ bot }: { bot: BotDetail | null }) {
@@ -158,10 +155,20 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
     setError(null);
   };
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const create = useRpcMutation({ contract: botsRpc, method: "bots.v1.create" });
-  const update = useRpcMutation({ contract: botsRpc, method: "bots.v1.update" });
+  const create = useRpcMutation({ contract: botsRpc, method: "bots.v2.create" });
+  const update = useRpcMutation({ contract: botsRpc, method: "bots.v2.update" });
   const remove = useRpcMutation({ contract: botsRpc, method: "bots.v1.remove" });
   const pending = create.isPending || update.isPending || remove.isPending;
+  const sections = useRpcQuery({ contract: botsRpc, method: "bots.v2.list", input: {} }).data
+    ?.sections;
+  // A section chosen here and deleted before saving is no choice any more:
+  // the coworker stays where it is.
+  const sectionId =
+    typeof draft.sectionId === "string" &&
+    sections !== undefined &&
+    !sections.some((section) => section.id === draft.sectionId)
+      ? undefined
+      : draft.sectionId;
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
     setDirty(true);
     setDraft((current) => ({ ...current, [key]: value }));
@@ -174,7 +181,8 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       role: draft.role.trim(),
       capabilities: parseCapabilities(draft.capabilities),
       instructions: draft.instructions,
-      appearance: draft.appearance,
+      look: draft.look,
+      newChat: newChatOf(draft.newChat),
     };
     try {
       if (bot === null) {
@@ -188,6 +196,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           memory: draft.memory,
           hidden: draft.hidden,
           reach: draft.reach,
+          ...(sectionId !== undefined && { sectionId }),
         });
         setDirty(false);
       }
@@ -211,15 +220,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       }}
     >
       <div className="flex items-center gap-3">
-        <BotAvatar appearance={draft.appearance} size={48} />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => set("appearance", randomAppearance())}
-        >
-          {strings.randomAppearance}
-        </Button>
+        <LookImage look={draft.look} size={48} />
         {bot ? (
           <Button
             type="button"
@@ -232,6 +233,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           </Button>
         ) : null}
       </div>
+      <LookPicker look={draft.look} onChange={(look) => set("look", look)} />
       <Field id="bot-name" label={strings.fields.name}>
         <Input
           id="bot-name"
@@ -272,6 +274,36 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           onChange={(event) => set("instructions", event.target.value)}
         />
       </Field>
+      <NewChatFields
+        value={draft.newChat}
+        last={bot?.defaults ?? null}
+        onChange={(newChat) => set("newChat", newChat)}
+        lastTime={
+          bot?.defaults ? (
+            <div className="flex items-center gap-2">
+              {strings.newChat.last(
+                [bot.defaults.providerId, bot.defaults.model].filter(Boolean).join(" · ") || "—",
+              )}
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={() =>
+                  void update.mutate({
+                    botId: bot.id,
+                    expectedRevision: bot.revision,
+                    clearDefaults: true,
+                  })
+                }
+              >
+                {strings.newChat.reset}
+              </Button>
+            </div>
+          ) : (
+            <p>{strings.newChat.noLast}</p>
+          )
+        }
+      />
       {bot ? (
         <>
           <Field
@@ -287,35 +319,11 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
               onChange={(event) => set("memory", event.target.value)}
             />
           </Field>
-          <Field id="bot-defaults" label={strings.fields.defaults}>
-            <div
-              id="bot-defaults"
-              className="flex items-center gap-2 text-sm text-muted-foreground"
-            >
-              {bot.defaults
-                ? strings.fields.defaultsSaved(
-                    [bot.defaults.providerId, bot.defaults.model].filter(Boolean).join(" · ") ||
-                      "—",
-                  )
-                : strings.fields.defaultsNone}
-              {bot.defaults ? (
-                <Button
-                  type="button"
-                  variant="link"
-                  size="sm"
-                  onClick={() =>
-                    void update.mutate({
-                      botId: bot.id,
-                      expectedRevision: bot.revision,
-                      clearDefaults: true,
-                    })
-                  }
-                >
-                  {strings.fields.defaultsReset}
-                </Button>
-              ) : null}
-            </div>
-          </Field>
+          <SectionField
+            sections={sections ?? []}
+            value={sectionId === undefined ? (bot.sectionId ?? null) : sectionId}
+            onChange={(id) => set("sectionId", id)}
+          />
           <ReachField
             botId={bot.id}
             reach={draft.reach}
@@ -341,7 +349,11 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       ) : null}
       {error ? <p className="text-sm text-destructive-text">{error}</p> : null}
       <div className="flex items-center gap-2">
-        <Button type="submit" disabled={pending || draft.name.trim() === ""}>
+        <Button
+          type="submit"
+          // An empty model is one bb's picker has not chosen yet.
+          disabled={pending || draft.name.trim() === "" || draft.newChat.execution?.model === ""}
+        >
           {pending ? strings.saving : bot ? strings.save : strings.create}
         </Button>
         <Button type="button" variant="ghost" onClick={() => navigate.toPluginPanel(PANEL_PATH)}>
@@ -378,6 +390,39 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
   );
 }
 
+const NO_SECTION = "";
+
+function SectionField({
+  sections,
+  value,
+  onChange,
+}: {
+  sections: readonly { id: string; name: string }[];
+  value: string | null;
+  onChange: (sectionId: string | null) => void;
+}) {
+  if (sections.length === 0 && value === null) return null;
+  return (
+    <Field id="bot-section" label={strings.fields.section} hint={strings.fields.sectionHint}>
+      <select
+        id="bot-section"
+        value={value ?? NO_SECTION}
+        onChange={(event) =>
+          onChange(event.target.value === NO_SECTION ? null : event.target.value)
+        }
+        className="h-8 min-w-0 self-start rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base"
+      >
+        <option value={NO_SECTION}>{strings.fields.noSection}</option>
+        {sections.map((section) => (
+          <option key={section.id} value={section.id}>
+            {section.name}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
 function ReachField({
   botId,
   reach,
@@ -387,7 +432,7 @@ function ReachField({
   reach: string[] | null;
   onChange: (reach: string[] | null) => void;
 }) {
-  const list = useRpcQuery({ contract: botsRpc, method: "bots.v1.list", input: {} });
+  const list = useRpcQuery({ contract: botsRpc, method: "bots.v2.list", input: {} });
   const others = (list.data?.bots ?? []).filter((other) => other.id !== botId);
   if (others.length === 0) return null;
   return (
@@ -418,7 +463,7 @@ function ReachField({
                   )
                 }
               />
-              <img src={other.avatar} width={16} height={16} alt="" />
+              <BotAvatar bot={other} size={16} />
               {other.name}
             </label>
           ))}
@@ -443,7 +488,7 @@ function Activity({ botId }: { botId: string }) {
         <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
           {events.map((event) => (
             <li key={event.id}>
-              {new Date(event.at).toLocaleString()} · {event.kind} ·{" "}
+              {new Date(event.at).toLocaleString()} · {strings.activity.kind(event.kind)} ·{" "}
               {strings.activity.actor(event.actor.kind, event.actor.id)}
             </li>
           ))}
@@ -453,46 +498,63 @@ function Activity({ botId }: { botId: string }) {
   );
 }
 
-export function BotChat({ bot }: { bot: BotDetail }) {
+export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boolean }) {
   const navigate = useBbNavigate();
   const start = useRpcMutation({ contract: botsRpc, method: "bots.v1.startThread" });
+  // The composer takes every changed default over the owner's choices, so it
+  // opens with the fields as they are now and keeps them.
+  const [fields, setFields] = useState<BotDetail["start"] | null>(null);
+  if (fields === null && !isFetching) setFields(bot.start);
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex items-center gap-3">
-        <BotAvatar appearance={bot.appearance} />
+        <BotAvatar bot={bot} />
         <div className="min-w-0">
           <div className="truncate text-sm font-medium">{bot.name}</div>
           <div className="truncate text-xs text-muted-foreground">{bot.role}</div>
         </div>
       </div>
-      <NewThreadComposer
-        draftKey={`1ma-bots:${bot.id}`}
-        defaultProjectId={bot.defaults?.projectId ?? undefined}
-        defaultProviderId={bot.defaults?.providerId}
-        defaultModel={bot.defaults?.model}
-        initialPrompt={bot.threads.length === 0 ? strings.firstPrompt(bot.name) : undefined}
-        placeholder={strings.composerPlaceholder(bot.name)}
-        onSubmit={async (request) => {
-          const { threadId } = await start.mutate({ botId: bot.id, request: { ...request } });
-          navigate.toThread(threadId);
-        }}
-      />
+      {fields === null ? null : (
+        <NewThreadComposer
+          draftKey={`1ma-bots:${bot.id}`}
+          defaultProjectId={fields.projectId}
+          defaultProviderId={fields.providerId}
+          defaultModel={fields.model}
+          defaultReasoningLevel={fields.reasoningLevel}
+          defaultServiceTier={fields.serviceTier}
+          defaultPermissionMode={fields.permissionMode}
+          defaultEnvironment={fields.environment}
+          initialPrompt={
+            fields.firstMessage ??
+            (bot.conversations === 0 ? strings.firstPrompt(bot.name) : undefined)
+          }
+          placeholder={strings.composerPlaceholder(bot.name)}
+          onSubmit={async (request) => {
+            const { threadId } = await start.mutate({ botId: bot.id, request: { ...request } });
+            navigate.toThread(threadId);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 function BotRoute({ botId, chat }: { botId: string; chat: boolean }) {
-  const query = useRpcQuery({ contract: botsRpc, method: "bots.v1.get", input: { botId } });
+  const query = useRpcQuery({ contract: botsRpc, method: "bots.v2.get", input: { botId } });
   if (query.error) return <p className="text-sm text-muted-foreground">{strings.unavailable}</p>;
   if (!query.data) return <p className="text-sm text-muted-foreground">{strings.loading}</p>;
-  return chat ? <BotChat bot={query.data} /> : <BotEditor key={query.data.id} bot={query.data} />;
+  return chat ? (
+    <BotChat key={query.data.id} bot={query.data} isFetching={query.isFetching} />
+  ) : (
+    <BotEditor key={query.data.id} bot={query.data} />
+  );
 }
 
 export function BotsPanel({ subPath }: PluginNavPanelProps) {
   const route = parseRoute(subPath);
   const list = useRpcQuery({
     contract: botsRpc,
-    method: "bots.v1.list",
+    method: "bots.v2.list",
     input: {},
     enabled: route.page === "list",
   });

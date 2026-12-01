@@ -333,3 +333,24 @@ describe("the 1ma sidebar is the default thread list", () => {
     expect(t.preference).toEqual({ revision: 1, value: "1ma-sidebar/thread-list" });
   });
 });
+
+describe("whether the Workflows plugin is on", () => {
+  const enabled = async (plugins: { id: string; enabled: boolean }[]) => {
+    const t = createFakePluginHost({
+      pluginId: "1ma-sidebar",
+      sdk: {
+        plugins: { list: async () => ({ plugins }) },
+        system: { uiPreferences: { list: async () => ({ preferences: {} }) } },
+      },
+    });
+    await plugin(t.bb);
+    return ((await t.harness.behavior.callRpc("1ma.workflowsEnabled", {})) as { enabled: boolean })
+      .enabled;
+  };
+
+  it("is read from bb's plugin list", async () => {
+    expect(await enabled([{ id: "workflows", enabled: true }])).toBe(true);
+    expect(await enabled([{ id: "workflows", enabled: false }])).toBe(false);
+    expect(await enabled([{ id: "thread-list", enabled: true }])).toBe(false);
+  });
+});

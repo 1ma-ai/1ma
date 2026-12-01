@@ -21,6 +21,15 @@ export const pluginDirs = {
   sidebar: path.resolve(import.meta.dirname, "../../plugins/1ma-sidebar"),
 };
 
+// The plugins as released, built by the workflow from main.
+export function releasedDirs() {
+  const released = requireEnv("E2E_RELEASED_DIR");
+  return {
+    bots: path.join(released, "plugins/1ma-bots"),
+    sidebar: path.join(released, "plugins/1ma-sidebar"),
+  };
+}
+
 export const fleet = new Fleet({ root, packageDir: path.join(scratch, "server-package") });
 // bb's custom ACP agents have no fork support. Exercise its fork-capable omp
 // registration against the same offline agent used for ordinary conversations.
@@ -92,13 +101,10 @@ export function regularThread(projectId, title, prompt = "[stub:reply plain]", m
 export const rename = (threadId, title) => server.api("PATCH", `/threads/${threadId}`, { title });
 export const thread = (threadId) => server.api("GET", `/threads/${threadId}`);
 
-export async function turnsDone(threadId) {
-  const events = await server.api(
-    "GET",
-    `/threads/${threadId}/events?types=turn/completed&limit=100`,
-  );
-  return events.length;
-}
+const eventsOf = (threadId, ...types) =>
+  server.api("GET", `/threads/${threadId}/events?types=${types.join(",")}&limit=100`);
+
+export const turnsDone = async (threadId) => (await eventsOf(threadId, "turn/completed")).length;
 
 export const waitTurns = (threadId, count, timeoutMs = 120_000) =>
   waitFor(
@@ -106,6 +112,30 @@ export const waitTurns = (threadId, count, timeoutMs = 120_000) =>
     timeoutMs,
     async () => (await turnsDone(threadId)) >= count,
   );
+
+// The turn bb itself gives a conversation to tell it about its sub-thread.
+export const waitNotice = (threadId, kind, childId) =>
+  waitFor(`the end of the ${kind} turn of ${threadId} about ${childId}`, 120_000, async () => {
+    const events = await eventsOf(
+      threadId,
+      "client/turn/requested",
+      "turn/input/accepted",
+      "turn/completed",
+    );
+    const notice = events.find(
+      ({ type, data }) =>
+        type === "client/turn/requested" &&
+        data.systemMessageKind === kind &&
+        data.systemMessageSubject?.threadId === childId,
+    );
+    const taken = events.find(
+      ({ type, data }) =>
+        type === "turn/input/accepted" && data.clientRequestId === notice?.data.requestId,
+    );
+    return events.some(
+      ({ type, scope }) => type === "turn/completed" && scope.turnId === taken?.scope.turnId,
+    );
+  });
 
 export const waitStatus = (threadId, status, timeoutMs = 60_000) =>
   waitFor(
@@ -121,9 +151,18 @@ export function say(threadId, text) {
   });
 }
 
+// A bot's conversations in its order.
+export async function conversations(botId) {
+  const { threads } = await rpc("bots.v2.threads", { botId });
+  return threads.map(({ threadId, completed, startedFromBot }) => ({
+    threadId,
+    completed,
+    startedFromBot,
+  }));
+}
+
 export async function completedOf(botId, threadId) {
-  const { bots } = await rpc("bots.v1.list", {});
-  const row = bots.find((bot) => bot.id === botId)?.threads.find((t) => t.threadId === threadId);
+  const row = (await conversations(botId)).find((t) => t.threadId === threadId);
   if (row === undefined) throw new Error(`${threadId} is not listed under bot ${botId}`);
   return row.completed;
 }
@@ -160,6 +199,18 @@ function pluginDatabase() {
     db.close();
   }
   throw new Error(`no 1ma-bots database under ${server.dataDir}`);
+}
+
+export function hiddenOf(botId) {
+  const db = pluginDatabase();
+  try {
+    const row = db
+      .prepare("SELECT hidden, hidden_at AS hiddenAt FROM bots WHERE id = ?")
+      .get(botId);
+    return { hidden: row.hidden === 1, hiddenAt: row.hiddenAt };
+  } finally {
+    db.close();
+  }
 }
 
 // The exchange a conversation belongs to and the letters waiting for it, read

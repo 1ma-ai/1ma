@@ -161,6 +161,8 @@ import {
 import { getSidebarItemKey } from "../rows/sidebarItemKeys.js";
 import { useNestDropPreview } from "../dnd/useNestDropPreview.js";
 import { useChronologicalSectionThreadDnd } from "../dnd/SectionThreadDndContext.js";
+import { BotDropTargets } from "../../1ma/BotDrops.js";
+import { WorkflowRuns } from "../../1ma/WorkflowRuns.js";
 import {
   renderBuiltInSidebarSection,
   type BuiltInSidebarSectionOptions,
@@ -1227,15 +1229,22 @@ export function SectionThreadDragOverlayPortal({
   activeThread: SidebarThread | null;
 }) {
   const modifiers = useSidebarThreadDragOverlayModifiers();
-  return createPortal(
-    <DragOverlay
-      className="cursor-grabbing"
-      dropAnimation={null}
-      modifiers={modifiers}
-    >
-      {activeThread ? <SectionThreadDragOverlay thread={activeThread} /> : null}
-    </DragOverlay>,
-    document.body,
+  return (
+    <>
+      <BotDropTargets />
+      {createPortal(
+        <DragOverlay
+          className="cursor-grabbing"
+          dropAnimation={null}
+          modifiers={modifiers}
+        >
+          {activeThread ? (
+            <SectionThreadDragOverlay thread={activeThread} />
+          ) : null}
+        </DragOverlay>,
+        document.body,
+      )}
+    </>
   );
 }
 
@@ -1551,13 +1560,20 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       selectedThreadId,
     });
   const row = (
-    <ThreadRow
-      thread={node.thread}
-      crossProjectId={crossProjectId}
-      isActive={selectedThreadId === node.thread.id}
-      onProjectSelect={onProjectSelect}
-      options={options}
-    />
+    <>
+      <ThreadRow
+        thread={node.thread}
+        crossProjectId={crossProjectId}
+        isActive={selectedThreadId === node.thread.id}
+        onProjectSelect={onProjectSelect}
+        options={options}
+      />
+      <WorkflowRuns
+        thread={node.thread}
+        depth={parentRowDepth + 1}
+        onProjectSelect={onProjectSelect}
+      />
+    </>
   );
 
   if (!hasChildren && !sortableRef && nestPreviewThread === null) {
@@ -1737,7 +1753,7 @@ function useWindowedThreadItems({
   return { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys };
 }
 
-function SectionThreadTreeItems({
+export function SectionThreadTreeItems({
   items,
   sectionDnd,
   projectId,

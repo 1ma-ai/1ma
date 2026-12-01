@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <hello@1ma.ai>
+Date: Wed, 25 Nov 2026 15:36:30 +0100
+Subject: [PATCH] 1ma: turning automatic updates off stops an update the server
+ started itself
+
+A check that was reading the releases when automatic updates were turned
+off went on to schedule and install what it found: the setting was read
+once, before the wait. Turning the setting off dropped only an update
+that was still waiting for idle threads, so one that had begun to
+download restarted the server when it was ready.
+
+The setting is read again after the wait, before an automatic update is
+scheduled, and turning it off also lets go of an automatic update that
+is starting, which makes the running attempt defer instead of restart.
+An update a person asked for is not affected.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../services/system/app-update-schedule.ts    | 12 ++++
+ apps/server/test/system/app-update.test.ts    | 62 ++++++++++++++++++-
+ 2 files changed, 71 insertions(+), 3 deletions(-)
+
+diff --git a/apps/server/src/services/system/app-update-schedule.ts b/apps/server/src/services/system/app-update-schedule.ts
+index bcef34a..2974947 100644
+--- a/apps/server/src/services/system/app-update-schedule.ts
++++ b/apps/server/src/services/system/app-update-schedule.ts
+@@ -261,6 +261,12 @@ export function createScheduledAppUpdateService(args: {
+     const current = withSchedule(
+       await args.inner.getStatus({ forceRefresh: false }),
+     );
++    if (origin === "automatic" && !args.autoUpdate.get()) {
++      args.logger.info(
++        "Not scheduling the automatic bb update because automatic updates are off",
++      );
++      return current;
++    }
+     if (origin === "requested" && waiting?.origin === "automatic") {
+       waiting = { ...waiting, origin };
+       clearSettleTimer();
+@@ -428,6 +434,12 @@ export function createScheduledAppUpdateService(args: {
+           "Dropped the waiting bb update because automatic updates are off",
+         );
+       }
++      if (!autoUpdate && starting?.origin === "automatic") {
++        starting = null;
++        args.logger.info(
++          "Stopped the automatic bb update that was starting because automatic updates are off",
++        );
++      }
+       args.notifyChanged();
+       if (autoUpdate) runAutomaticCheck();
+       return withSchedule(await args.inner.getStatus({ forceRefresh: false }));
+diff --git a/apps/server/test/system/app-update.test.ts b/apps/server/test/system/app-update.test.ts
+index 59dbb08..27c77f5 100644
+--- a/apps/server/test/system/app-update.test.ts
++++ b/apps/server/test/system/app-update.test.ts
+@@ -635,6 +635,7 @@ function createScheduledService(args: {
+   const latest = { version: "1.1.0" };
+   const skipped = { key: null as string | null };
+   const auto = { enabled: args.autoCheck === true };
++  const feed = { hold: null as Promise<void> | null };
+   const countRunningThreads = vi.fn(() => running.count);
+   const listeners = new Set<(message: ServerChangedMessage) => void>();
+   const launcher = new FakeLauncher();
+@@ -642,11 +643,15 @@ function createScheduledService(args: {
+     currentCommit: null,
+     appSurface: "web",
+     appVersion: {
+-      getSystemVersion: async () =>
+-        await appVersion({
++      getSystemVersion: async () => {
++        const hold = feed.hold;
++        feed.hold = null;
++        await hold;
++        return await appVersion({
+           latestVersion: latest.version,
+           updateAvailable: latest.version !== "1.0.0",
+-        }).getSystemVersion({ forceRefresh: true }),
++        }).getSystemVersion({ forceRefresh: true });
++      },
+     },
+     config: { appVersion: "1.0.0", isDevelopment: false },
+     countRunningThreads: () => running.count,
+@@ -712,6 +717,7 @@ function createScheduledService(args: {
+     auto,
+     countRunningThreads,
+     emitThreadChange,
++    feed,
+     latest,
+     launcher,
+     notifyChanged,
+@@ -856,6 +862,56 @@ describe("checking for bb updates automatically", () => {
+     expect(applyRequests()).toEqual([]);
+   });
+ 
++  it("does not start the update a check found after automatic updates were turned off", async () => {
++    const { applyRequests, feed, service } = createScheduledService({
++      autoCheck: true,
++      runningThreads: 0,
++    });
++    let answer = (): void => {};
++    feed.hold = new Promise<void>((resolve) => {
++      answer = resolve;
++    });
++    await vi.advanceTimersByTimeAsync(AUTO_UPDATE_IDLE_MS);
++
++    await service.setAutoUpdate(false);
++    answer();
++    await vi.advanceTimersByTimeAsync(AUTO_UPDATE_IDLE_MS);
++
++    expect(await scheduledAt(service)).toBeNull();
++    expect(applyRequests()).toEqual([]);
++  });
++
++  it("stops an automatic update that is already downloading when automatic updates are turned off", async () => {
++    const { applyRequests, launcher, service } = createScheduledService({
++      autoCheck: true,
++      runningThreads: 0,
++    });
++    await vi.advanceTimersByTimeAsync(AUTO_UPDATE_IDLE_MS);
++    expect(applyRequests()).toHaveLength(1);
++    launcher.push(PREPARING_STATUS);
++
++    const status = await service.setAutoUpdate(false);
++    expect(status.scheduled).toBeNull();
++    launcher.push(READY_STATUS);
++
++    expect(launcher.requests.at(-1)).toEqual({ type: "defer" });
++  });
++
++  it("leaves an update someone asked for when automatic updates are turned off while it downloads", async () => {
++    const { launcher, service } = createScheduledService({
++      autoCheck: true,
++      runningThreads: 0,
++    });
++    await service.schedule();
++    launcher.push(PREPARING_STATUS);
++
++    const status = await service.setAutoUpdate(false);
++    expect(status.scheduled).not.toBeNull();
++    launcher.push(READY_STATUS);
++
++    expect(launcher.requests.at(-1)).toEqual({ type: "restart" });
++  });
++
+   it("skips a version whose update failed until a newer one appears", async () => {
+     const { applyRequests, latest, launcher } = createScheduledService({
+       autoCheck: true,

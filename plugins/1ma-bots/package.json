@@ -2,11 +2,12 @@
   "name": "bb-plugin-1ma-bots",
   "version": "0.1.0",
   "private": true,
-  "description": "Боты 1ma: сущность бота с инструкциями, памятью, областями работы и своими чатами.",
+  "description": "Сотрудники 1ma: ИИ-сотрудник с инструкциями, памятью, областями работы и своими тредами.",
   "license": "MIT",
   "files": [
     "skills",
-    "PLUGIN_OVERVIEW.md"
+    "PLUGIN_OVERVIEW.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
   "scripts": {
@@ -43,8 +44,8 @@
     "bbPluginSdk": ">=0.6.132"
   },
   "bb": {
-    "name": "1ma Bots",
-    "description": "Named bots with their own instructions, memory, work areas and conversations.",
+    "name": "1ma Coworkers",
+    "description": "Named AI coworkers with their own instructions, memory, work areas and threads.",
     "branding": {
       "icon": "Bot"
     },

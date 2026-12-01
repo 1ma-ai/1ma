@@ -1,8 +1,8 @@
 {
   "name": "bb-plugin-1ma-server-switcher",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
-  "description": "Переключатель серверов 1ma в десктоп-приложении, рядом с кнопкой сайдбара.",
+  "description": "Switch between saved 1ma servers on desktop and mobile.",
   "license": "MIT",
   "files": [
     "PLUGIN_OVERVIEW.md"
@@ -14,19 +14,25 @@
     "build": "bb plugin build"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.6.79",
+    "@get-bb/plugin-sdk": "0.6.157",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^29.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.0",
     "vitest": "^4.1.0"
   },
   "engines": {
-    "bb": ">=0.47",
-    "bbPluginSdk": ">=0.6.79"
+    "bb": ">=0.50.1",
+    "bbPluginSdk": ">=0.6.157"
   },
   "bb": {
     "name": "1ma Server Switcher",
-    "description": "Switch between saved 1ma servers in the desktop app without sharing server data.",
+    "description": "Switch between saved 1ma servers on desktop and mobile.",
     "branding": {
       "icon": "Monitor"
     },

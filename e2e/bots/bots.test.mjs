@@ -1,26 +1,32 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { waitFor } from "../lib/servers.mjs";
+import { STUB_PROVIDER, waitFor } from "../lib/servers.mjs";
 import {
   BOTS,
   screenshotDir,
   completedOf,
+  conversations,
   diagnose,
   exchangeOf,
   createBot,
   fleet,
+  hiddenOf,
+  pluginDirs,
   projects,
   regularThread,
+  releasedDirs,
   rename,
   rpc,
   say,
   server,
   setUp,
+  SIDEBAR,
   signal,
   startConversation,
   stubCall,
   stubRecords,
   thread,
+  waitNotice,
   waitStatus,
   waitTurns,
 } from "./harness.mjs";
@@ -90,6 +96,51 @@ describe("1ma-bots on a real server", () => {
     );
   });
 
+  // bb opens a git project like Alpha in a separate branch by default, so the
+  // bot asks for the project's folder: only the bot's setting gives that.
+  it("starts a bot's conversation from its settings in the project's folder with bb 1ma-bots start", async () => {
+    const created = await rpc("bots.v2.create", {
+      name: "Launcher",
+      newChat: { workplace: "folder", firstMessage: "[stub:reply launched-from-settings]" },
+    });
+    // The model and the project come from the bot's last conversation.
+    const first = await startConversation(created, "[stub:reply before-launch]");
+    await waitTurns(first, 1);
+    const before = (await rpc("bots.v2.get", { botId: created.id })).defaults;
+
+    const threadId = server.bb([BOTS, "start", created.id]).trim();
+    assert.match(threadId, /^thr_/);
+    await waitTurns(threadId, 1);
+    const row = await thread(threadId);
+    assert.equal(row.projectId, projects.alpha);
+    assert.equal(row.providerId, STUB_PROVIDER);
+    assert.ok(row.environmentId, `the conversation has a workplace: ${diagnose({ row })}`);
+    const environment = await server.api("GET", `/environments/${row.environmentId}`);
+    assert.equal(environment.isWorktree, false, diagnose({ environment }));
+    assert.ok(
+      stubRecords().some(
+        (entry) => entry.kind === "prompt" && entry.text.includes("launched-from-settings"),
+      ),
+      "the first message from the settings reached the agent",
+    );
+    assert.deepEqual(
+      (await conversations(created.id)).map(({ threadId: id, startedFromBot }) => [
+        id,
+        startedFromBot,
+      ]),
+      [
+        [first, true],
+        [threadId, true],
+      ],
+      "the new conversation stands right after the main one",
+    );
+    assert.deepEqual(
+      (await rpc("bots.v2.get", { botId: created.id })).defaults,
+      before,
+      "a start without a person leaves the last conversation's choices",
+    );
+  });
+
   it("refuses to mark a conversation done while a question waits, and allows it after the answer", async () => {
     const bot = await createBot("Asker", { capabilities: ["dev"] });
     const threadId = await startConversation(bot, "[stub:ask Run the build]", projects.alpha, {
@@ -116,6 +167,71 @@ describe("1ma-bots on a real server", () => {
     await waitStatus(threadId, "idle");
     await rpc("bots.v1.setCompleted", { threadId, completed: true });
     assert.equal(await completedOf(bot.id, threadId), true);
+  });
+
+  it("keeps a conversation done when bb tells it about its new sub-thread", async () => {
+    const bot = await createBot("Parent Bot");
+    const ids = [];
+    for (const name of ["parent", "child"]) {
+      const id = await startConversation(bot, `[stub:reply ${name}]`);
+      ids.push(id);
+      await waitTurns(id, 1);
+      await waitStatus(id, "idle");
+    }
+    const [parent, child] = ids;
+    await rpc("bots.v1.setCompleted", { threadId: parent, completed: true });
+    await server.api("PATCH", `/threads/${child}`, { parentThreadId: parent });
+    await waitNotice(parent, "ownership-assigned", child);
+    await waitStatus(parent, "idle");
+    assert.equal(await completedOf(bot.id, parent), true);
+
+    await say(parent, "[stub:reply again]");
+    await waitFor(
+      "the owner's message brings it back",
+      60 * SECOND,
+      async () => (await completedOf(bot.id, parent)) === false,
+    );
+  });
+
+  it("a coworker archives its finished thread with the sub-thread under it, brings both back and archives the thread it works in", async () => {
+    const bot = await createBot("Archivist");
+    const worker = await startConversation(bot, "[stub:reply worker]");
+    const finished = await startConversation(bot, "[stub:reply finished]");
+    const under = regularThread(projects.alpha, "Under the finished one");
+    for (const id of [worker, finished, under]) {
+      await waitTurns(id, 1);
+      await waitStatus(id, "idle");
+    }
+    await server.api("PATCH", `/threads/${under}`, { parentThreadId: finished });
+    await waitNotice(finished, "ownership-assigned", under);
+    await waitStatus(finished, "idle");
+    const archived = async (ids) =>
+      (await Promise.all(ids.map(async (id) => (await thread(id)).archivedAt !== null))).every(
+        Boolean,
+      );
+    const outputs = (name) =>
+      stubRecords().filter((entry) => entry.kind === "tool" && entry.name === name);
+
+    await say(worker, stubCall("bot_archive_thread", { threadId: finished }));
+    await waitFor("the finished thread and its sub-thread in the archive", 60 * SECOND, () =>
+      archived([finished, under]),
+    );
+    assert.match(
+      outputs("bot_archive_thread").at(-1)?.output ?? "",
+      /deleted for good once .* not before /,
+    );
+
+    await waitStatus(worker, "idle");
+    await say(worker, stubCall("bot_restore_thread", { threadId: finished }));
+    await waitFor("both back from the archive", 60 * SECOND, async () =>
+      (await Promise.all([finished, under].map(async (id) => (await thread(id)).archivedAt))).every(
+        (at) => at === null,
+      ),
+    );
+
+    await waitStatus(worker, "idle");
+    await say(worker, stubCall("bot_archive_thread", {}));
+    await waitFor("the thread it works in in the archive", 60 * SECOND, () => archived([worker]));
   });
 
   it("reopens a done conversation when the owner presses Send now on a queued message", async () => {
@@ -224,6 +340,59 @@ describe("1ma-bots on a real server", () => {
     );
     assert.equal(exchangeOf(brunoThread).chain?.id, alicesExchange.id);
   });
+
+  it("catches up with what happened while it was disabled", async () => {
+    const bot = await createBot("Sleeper");
+    const worked = await startConversation(bot, "[stub:reply worked]", projects.alpha, {
+      providerId: "acp-omp",
+    });
+    const quiet = await startConversation(bot, "[stub:reply quiet]");
+    const deleted = await startConversation(bot, "[stub:reply deleted]");
+    for (const id of [worked, quiet, deleted]) {
+      await waitTurns(id, 1);
+      await waitStatus(id, "idle");
+    }
+    for (const threadId of [worked, quiet])
+      await rpc("bots.v1.setCompleted", { threadId, completed: true });
+    await rpc("bots.v1.setHidden", { botId: bot.id, hidden: true });
+    server.bb(["plugin", "disable", BOTS]);
+    let fork;
+    try {
+      await say(worked, "[stub:reply while-disabled]");
+      await waitTurns(worked, 2);
+      await waitStatus(worked, "idle");
+      fork = await server.api("POST", "/threads/fork", {
+        sourceThreadId: worked,
+        title: "Continued while disabled",
+        input: [{ type: "text", text: "[stub:reply continued]", mentions: [] }],
+      });
+      await waitTurns(fork.id, 1);
+      await rename(quiet, "Renamed while disabled");
+      server.bb(["thread", "delete", deleted, "--yes"]);
+    } finally {
+      server.bb(["plugin", "enable", BOTS]);
+    }
+    const state = async () => ({
+      hidden: (await rpc("bots.v1.get", { botId: bot.id })).hidden,
+      conversations: (await conversations(bot.id))
+        .map(({ threadId, completed }) => [threadId, completed])
+        .toSorted(),
+    });
+    const expected = {
+      hidden: false,
+      conversations: [
+        [worked, false],
+        [quiet, true],
+        [fork.id, false],
+      ].toSorted(),
+    };
+    await waitFor(
+      "the bot to show what happened",
+      60 * SECOND,
+      async () => JSON.stringify(await state()) === JSON.stringify(expected),
+    ).catch(() => undefined);
+    assert.deepEqual(await state(), expected);
+  });
 });
 
 describe("1ma-sidebar with the bots block", () => {
@@ -234,7 +403,12 @@ describe("1ma-sidebar with the bots block", () => {
     // Earlier scenarios left bots behind; the layout checks need their own.
     const { bots } = await rpc("bots.v1.list", {});
     await Promise.all(bots.map((bot) => rpc("bots.v1.remove", { botId: bot.id })));
-    fixture.visible = await createBot("Visual Bot", { role: "Researcher", capabilities: ["dev"] });
+    fixture.visible = await createBot("Visual Bot", {
+      role: "Researcher",
+      capabilities: ["dev"],
+      // A look that moves, so the face test sees the plugin's styles applied.
+      look: { shape: "circle", expression: "proud", color: "#3b93f0", motion: "calm" },
+    });
     fixture.hidden = await createBot("Hidden Bot", { role: "Sleeper" });
     fixture.plain = regularThread(projects.alpha, "Regular thread");
     fixture.parent = regularThread(projects.alpha, "Stock parent");
@@ -287,13 +461,13 @@ describe("1ma-sidebar with the bots block", () => {
 
         const layout = await groupsOf(
           page,
-          ["Bots", "Alpha", "Beta"],
+          ["Coworkers", "Alpha", "Beta"],
           [fixture.v1, fixture.v2, fixture.plain, fixture.h1],
         );
-        assert.deepEqual(layout.order, ["Bots", "Alpha", "Beta"], "the bots block is on top");
+        assert.deepEqual(layout.order, ["Coworkers", "Alpha", "Beta"], "the bots block is on top");
         assert.deepEqual(layout.groupOf, {
-          [fixture.v1]: "Bots",
-          [fixture.v2]: "Bots",
+          [fixture.v1]: "Coworkers",
+          [fixture.v2]: "Coworkers",
           [fixture.plain]: "Alpha",
           [fixture.h1]: "Beta",
         });
@@ -372,7 +546,7 @@ describe("1ma-sidebar with the bots block", () => {
         row: botRow,
         title: botRow.locator(".bb-thread-title"),
         chevron: botRow.getByRole("button", {
-          name: "Collapse Visual Bot conversations",
+          name: "Collapse Visual Bot threads",
           exact: true,
         }),
         child: threadLink(page, fixture.v1),
@@ -404,14 +578,14 @@ describe("1ma-sidebar with the bots block", () => {
       const projectNew = page.getByRole("button", { name: "New thread in Alpha", exact: true });
       const [stockIcon, botIcon, headerIcon] = await Promise.all([
         iconOf(projectNew),
-        iconOf(page.getByRole("button", { name: "New conversation with Visual Bot", exact: true })),
-        iconOf(page.getByRole("button", { name: "New bot", exact: true })),
+        iconOf(page.getByRole("button", { name: "New thread with Visual Bot", exact: true })),
+        iconOf(page.getByRole("button", { name: "New coworker or section", exact: true })),
       ]);
       assert.ok(stockIcon !== null);
       assert.equal(botIcon, stockIcon, "the bot's + is bb's new-thread icon");
       assert.equal(headerIcon, stockIcon, "the Bots header's + is bb's new-thread icon");
 
-      const botsHeader = page.getByText("Bots", { exact: true }).first();
+      const botsHeader = page.getByText("Coworkers", { exact: true }).first();
       const alphaHeader = page.getByText("Alpha", { exact: true }).first();
       await botsHeader.hover();
       await page.screenshot({
@@ -425,14 +599,290 @@ describe("1ma-sidebar with the bots block", () => {
       });
 
       await botRow.hover();
-      await page.getByRole("button", { name: "Visual Bot actions" }).click();
-      await page.getByRole("menuitem", { name: "Bot settings" }).click();
+      await page.getByRole("button", { name: "Visual Bot actions", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Coworker settings" }).click();
       await page.locator("ul li button", { hasText: "Visual Bot" }).first().click();
       await page
         .getByText("Instructions", { exact: true })
         .first()
         .waitFor({ timeout: 30 * SECOND });
       await screenshot(page, "bot-settings-page");
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("opens a bot's conversation in a separate branch from the bot's menu", async () => {
+    const { context, page, problems } = await openApp(browser, "light");
+    try {
+      await waitDrawn(page, threadLink(page, fixture.plain), "plain-thread");
+      const botRow = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-bot-row]`);
+      await botRow.hover();
+      await page.getByRole("button", { name: "Visual Bot actions", exact: true }).click();
+      await page
+        .getByRole("menuitem", { name: "New thread in a separate branch…", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "New thread with Visual Bot in a separate branch",
+      });
+      await dialog.waitFor({ timeout: 30 * SECOND });
+      await dialog
+        .locator("textarea, [contenteditable='true']")
+        .first()
+        .waitFor({ timeout: 30 * SECOND });
+      await screenshot(page, "bot-new-conversation-branch");
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("orders, completes and nests conversations in the bot tree", async () => {
+    const { context, page } = await openApp(browser, "light");
+    try {
+      await expandBot(page, "Visual Bot");
+      const group = page.locator(`[data-bot-id="${fixture.visible.id}"]`);
+      const row = threadLink(group, fixture.v2);
+      await row.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Move to top", exact: true }).click();
+      const order = () =>
+        group
+          .locator("a[data-sidebar-thread-id]")
+          .evaluateAll((rows) => rows.map((link) => link.dataset.sidebarThreadId));
+      await waitFor(
+        "the menu moves the second conversation to the top",
+        30 * SECOND,
+        async () => (await order())[0] === fixture.v2,
+      );
+      await row.click({ button: "right" });
+      const markDone = page.getByRole("menuitem", { name: "Mark as done", exact: true });
+      await markDone.waitFor();
+      await screenshot(page, "bot-conversation-menu");
+      await markDone.click();
+      await row.waitFor({ state: "detached" });
+      await group.getByRole("button", { name: "Done: 1", exact: true }).click();
+      await row.waitFor();
+      assert.equal(await completedOf(fixture.visible.id, fixture.v2), true);
+      await screenshot(page, "bot-conversation-done");
+      await row.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Mark as not done", exact: true }).click();
+      await group
+        .getByRole("button", { name: "Done: 1", exact: true })
+        .waitFor({ state: "detached" });
+      await row.waitFor();
+      assert.equal(await completedOf(fixture.visible.id, fixture.v2), false);
+      const overParent = (selector) =>
+        group.locator(selector).filter({ has: threadLink(page, fixture.v1) });
+      const drag = async (placement, hint, shot) => {
+        const from = await row.boundingBox();
+        const parent = threadLink(group, fixture.v1);
+        const to = await parent.boundingBox();
+        assert.ok(from && to);
+        const x = to.x + 36;
+        const y = placement === "inside" ? to.y + to.height / 2 : to.y + to.height - 2;
+        await page.mouse.move(from.x + 36, from.y + from.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(from.x + 46, from.y + from.height / 2 + 3, { steps: 4 });
+        await page.mouse.move(x, y, { steps: 18 });
+        await hint.waitFor({ timeout: 10 * SECOND });
+        await screenshot(page, shot);
+        await page.mouse.up();
+      };
+      await drag(
+        "after",
+        overParent('[data-sidebar-reorder-placement="after"]'),
+        "bot-conversation-reorder",
+      );
+      await waitFor(
+        "the drag changes the saved bot order",
+        30 * SECOND,
+        async () =>
+          (await conversations(fixture.visible.id))[0].threadId === fixture.v1 &&
+          (await order())[0] === fixture.v1,
+      );
+      await drag(
+        "inside",
+        overParent('[data-sidebar-nest-target="valid"]'),
+        "bot-conversation-nest",
+      );
+      await waitFor(
+        "the dragged conversation has a real parent",
+        30 * SECOND,
+        async () => (await thread(fixture.v2)).parentThreadId === fixture.v1,
+      );
+      // bb tells the new parent about its child two seconds later; until that
+      // turn ends, its branch does not go to Done.
+      await waitNotice(fixture.v1, "ownership-assigned", fixture.v2);
+      await waitStatus(fixture.v1, "idle");
+      await page.reload();
+      await expandBot(page, "Visual Bot");
+      await group
+        .getByRole("button", { name: "Collapse Bot conversation one threads", exact: true })
+        .waitFor();
+      assert.deepEqual(await order(), [fixture.v1, fixture.v2]);
+      await screenshot(page, "bot-conversation-subchat");
+
+      await threadLink(group, fixture.v1).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Mark as done", exact: true }).click();
+      await row.waitFor({ state: "detached" });
+      assert.deepEqual(await order(), [], "the sub-chat leaves with its parent");
+      await group.getByRole("button", { name: "Done: 1", exact: true }).click();
+      await row.waitFor();
+      assert.deepEqual(await order(), [fixture.v1, fixture.v2]);
+      await screenshot(page, "bot-conversation-branch-done");
+      await row.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Mark as not done", exact: true }).click();
+      await group
+        .getByRole("button", { name: "Done: 1", exact: true })
+        .waitFor({ state: "detached" });
+      await row.waitFor();
+      assert.deepEqual(await order(), [fixture.v1, fixture.v2]);
+      assert.equal(await completedOf(fixture.visible.id, fixture.v1), false);
+
+      // Below an open branch the line is drawn under all of it, not under its first row.
+      await drag(
+        "after",
+        overParent(".after\\:bg-sidebar-ring").filter({ has: threadLink(page, fixture.v2) }),
+        "bot-conversation-below-branch",
+      );
+      await waitFor(
+        "the edge of a top-level conversation takes the sub-chat out",
+        30 * SECOND,
+        async () => (await thread(fixture.v2)).parentThreadId === null,
+      );
+      await group
+        .getByRole("button", { name: "Collapse Bot conversation one threads", exact: true })
+        .waitFor({ state: "detached" });
+      assert.deepEqual(await order(), [fixture.v1, fixture.v2]);
+      await screenshot(page, "bot-conversation-out-of-parent");
+    } finally {
+      await context.close();
+      await rpc("bots.v1.setCompleted", { threadId: fixture.v1, completed: false });
+      await server.api("PATCH", `/threads/${fixture.v2}`, { parentThreadId: null });
+    }
+  });
+
+  it("leaves conversations where they are when dragged between the open list and Done, and their parents when dragged inside Done", async () => {
+    const bot = await createBot("Order Bot");
+    const ids = [];
+    for (const name of ["one", "two", "three", "four"]) {
+      const id = await startConversation(bot, `[stub:reply order-${name}]`);
+      ids.push(id);
+      await rename(id, `Order ${name}`);
+      await waitTurns(id, 1);
+      await waitStatus(id, "idle");
+    }
+    const members = () => conversations(bot.id);
+    const [open1, open2, done1, done2] = (await members()).map((member) => member.threadId);
+    const parents = () =>
+      Promise.all(
+        [open1, open2, done1, done2].map(async (id) => (await thread(id)).parentThreadId ?? null),
+      );
+    for (const threadId of [done1, done2]) {
+      await rpc("bots.v1.setCompleted", { threadId, completed: true });
+    }
+    // Its parent is open, so Done draws it at the top level.
+    await server.api("PATCH", `/threads/${done1}`, { parentThreadId: open1 });
+    const before = await members();
+    const { context, page } = await openApp(browser, "light");
+    try {
+      await expandBot(page, "Order Bot");
+      const group = page.locator(`[data-bot-id="${bot.id}"]`);
+      await group.getByRole("button", { name: "Done: 2", exact: true }).click();
+      await threadLink(group, done2).waitFor();
+      const chip = page.locator(
+        "[data-sidebar-section-drag-overlay]:not([data-sidebar-touch-armed-chip])",
+      );
+      const drag = async (fromId, toId, offset, held) => {
+        const from = await threadLink(group, fromId).boundingBox();
+        const to = await threadLink(group, toId).boundingBox();
+        assert.ok(from && to);
+        await page.mouse.move(from.x + 36, from.y + from.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(from.x + 46, from.y + from.height / 2 + 3, { steps: 4 });
+        await page.mouse.move(to.x + 36, to.y + offset(to.height), { steps: 18 });
+        await chip.waitFor({ timeout: 10 * SECOND });
+        await held();
+        await page.mouse.up();
+        await chip.waitFor({ state: "detached" });
+      };
+      const hints = group.locator(
+        '[data-sidebar-reorder-placement], [data-sidebar-nest-target="valid"]',
+      );
+      const places = {
+        top: () => 2,
+        middle: (height) => height / 2,
+        bottom: (height) => height - 2,
+      };
+      for (const [from, to, shot] of [
+        [open2, done1, "bot-conversation-open-over-done"],
+        [done1, open2, "bot-conversation-done-over-open"],
+      ]) {
+        for (const [place, offset] of Object.entries(places)) {
+          await drag(from, to, offset, async () => {
+            // Longer than a row needs under the pointer to become the parent.
+            await page.waitForTimeout(SECOND);
+            if (place === "middle") await screenshot(page, shot);
+            assert.equal(await hints.count(), 0, `${shot} offers nothing at the ${place}`);
+          });
+        }
+      }
+      // The same gesture inside the open list does move, so the ones above were drags.
+      await drag(open1, open2, places.bottom, () =>
+        group.locator('[data-sidebar-reorder-placement="after"]').waitFor(),
+      );
+      await waitFor(
+        "the drag inside the open list is saved",
+        30 * SECOND,
+        async () => (await members())[0].threadId === open2,
+      );
+      const [first, second, ...rest] = before;
+      assert.deepEqual(await members(), [second, first, ...rest]);
+      assert.deepEqual(await parents(), [null, null, open1, null]);
+      await drag(done2, done1, places.top, async () => {
+        await group.locator('[data-sidebar-reorder-placement="before"]').waitFor();
+        await screenshot(page, "bot-conversation-order-in-done");
+      });
+      await waitFor(
+        "the drag inside Done is saved",
+        30 * SECOND,
+        async () => (await members())[2].threadId === done2,
+      );
+      assert.deepEqual(await members(), [second, first, rest[1], rest[0]]);
+      assert.deepEqual(await parents(), [null, null, open1, null]);
+      assert.equal(
+        await group.getByRole("button", { name: "Done: 2", exact: true }).count(),
+        1,
+        "both done conversations are still there",
+      );
+      await rpc("bots.v1.setCompleted", { threadId: done2, completed: false });
+      await group.getByRole("button", { name: "Done: 1", exact: true }).waitFor();
+      assert.deepEqual(await parents(), [null, null, open1, null]);
+    } finally {
+      await context.close();
+      await server.api("PATCH", `/threads/${done1}`, { parentThreadId: null });
+      await rpc("bots.v1.remove", { botId: bot.id });
+      for (const id of ids) server.bb(["thread", "archive", id]);
+    }
+  });
+
+  it("draws a coworker's face that moves by the plugin's own styles", async () => {
+    const { context, page, problems } = await openApp(browser, "light");
+    try {
+      const face = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-coworker-face]`);
+      await face.waitFor({ timeout: 30 * SECOND });
+      const motion = await face.getAttribute("data-1ma-coworker-motion");
+      const animation = await face
+        .locator(".ma-coworker-body")
+        .evaluate((element) => getComputedStyle(element).animationName);
+      // The coworker's look is calm; it is working while a fixture thread still runs.
+      const expected = { working: "ma-coworker-bob", calm: "ma-coworker-look" }[motion];
+      assert.ok(expected !== undefined, `motion ${motion}`);
+      assert.equal(animation, expected, `motion ${motion}`);
+      await screenshot(page, "coworker-face");
       assert.deepEqual(problems, []);
     } finally {
       await context.close();
@@ -468,11 +918,7 @@ describe("1ma-sidebar with the bots block", () => {
         .evaluateAll((links) => links.map((link) => link.getAttribute("data-sidebar-thread-id")));
       assert.equal(ids[0], fixture.plain, "the dropped conversation is the bot's first");
       assert.equal(await threadLink(page, fixture.plain).count(), 1, "it left its project");
-      const { bots } = await rpc("bots.v1.list", {});
-      assert.equal(
-        bots.find((bot) => bot.id === fixture.visible.id).threads[0].threadId,
-        fixture.plain,
-      );
+      assert.equal((await conversations(fixture.visible.id))[0].threadId, fixture.plain);
       assert.deepEqual(problems, []);
     } finally {
       await context.close();
@@ -497,6 +943,56 @@ describe("1ma-sidebar with the bots block", () => {
     } finally {
       signal("hidden-bot-working");
       await context.close();
+    }
+  });
+
+  it("shows a coworker's running workflow under its thread and opens the agent at work", async () => {
+    server.bb(["plugin", "enable", "workflows"]);
+    const bot = await createBot("Runner", { role: "Orchestrator" });
+    const origin = await startConversation(bot, "[stub:reply ready]", projects.alpha);
+    await waitTurns(origin, 1);
+    await waitStatus(origin, "idle");
+    await rename(origin, "Workflow origin");
+    const runs = async () =>
+      (await server.rpc("workflows", "workflowActiveRuns", { threadId: origin })).runs;
+    await waitFor("the Workflows plugin answers", 60 * SECOND, () =>
+      runs().then(
+        () => true,
+        () => false,
+      ),
+    );
+    const script = [
+      'export const meta = { name: "e2e-review", description: "One agent at work", phases: [{ title: "Look" }] };',
+      'phase("Look");',
+      // Split so the stub does not hold the origin's own turn on this marker:
+      // it looks for markers anywhere in a prompt. The worker gets it whole.
+      'return await agent("[stub:" + "until workflow-agent] look around", { label: "Looker" });',
+    ].join("\n");
+    let context;
+    try {
+      await say(origin, stubCall("bb_workflow_run", { script }));
+      let workerId = null;
+      await waitFor("the workflow agent at work", 120 * SECOND, async () => {
+        const calls = (await runs()).flatMap((run) => run.phases.flatMap((phase) => phase.calls));
+        workerId = calls.find((call) => call.status === "running")?.childThreadId ?? null;
+        return workerId !== null;
+      }).catch((error) => {
+        throw new Error(`${error.message}\n${diagnose()}`, { cause: error });
+      });
+      const app = await openApp(browser, "light");
+      context = app.context;
+      const { page, problems } = app;
+      await expandBot(page, "Runner");
+      const run = page.getByRole("button", { name: "e2e-review, 1 running", exact: true });
+      await waitDrawn(page, run, "workflow-run");
+      await run.click();
+      await screenshot(page, "workflow-run-agents");
+      await page.getByRole("button", { name: "Looker", exact: true }).click();
+      await page.waitForURL((url) => url.href.includes(workerId), { timeout: 30 * SECOND });
+      assert.deepEqual(problems, []);
+    } finally {
+      signal("workflow-agent");
+      await context?.close();
     }
   });
 
@@ -556,7 +1052,7 @@ describe("1ma-sidebar with the bots block", () => {
       );
       await threadLink(group, fork.id).click();
       const info = page.getByRole("button", { name: "Show thread info panel" });
-      const preview = page.getByRole("button", { name: "View bot instructions" });
+      const preview = page.getByRole("button", { name: "View coworker instructions" });
       if (!(await preview.isVisible())) {
         if (!(await info.isVisible()))
           await page.getByRole("button", { name: "Show right panel" }).click();
@@ -571,17 +1067,134 @@ describe("1ma-sidebar with the bots block", () => {
       });
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Editor", exact: true }).click();
-      await page.getByRole("menuitem", { name: "No bot" }).click();
+      await page.getByRole("menuitem", { name: "No coworker" }).click();
       await threadLink(group, fork.id).waitFor({ state: "detached" });
       await threadLink(page, fork.id).waitFor();
       assert.equal(
-        (await groupsOf(page, ["Bots", "Alpha", "Beta"], [fork.id])).groupOf[fork.id],
+        (await groupsOf(page, ["Coworkers", "Alpha", "Beta"], [fork.id])).groupOf[fork.id],
         "Beta",
       );
       assert.equal(await rpc("bots.v1.forThread", { threadId: fork.id }), null);
     } finally {
       await context.close();
       await rpc("bots.v1.remove", { botId: bot.id });
+    }
+  });
+
+  it("creates a section, moves coworkers dragged onto it or next to another one, and folds it", async () => {
+    const side = await createBot("Side Bot", { role: "Neighbour" });
+    const { context, page, problems } = await openApp(browser, "light");
+    let sectionId = null;
+    const rowOf = (botId) => page.locator(`[data-bot-id="${botId}"] [data-1ma-bot-row]`);
+    // dnd-kit starts after a short move; then travel to the target in steps.
+    const drag = async (row, x, y) => {
+      const from = await row.boundingBox();
+      assert.ok(from !== null);
+      await page.mouse.move(from.x + 60, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 66, from.y + from.height / 2 + 10, { steps: 4 });
+      await page
+        .locator('[data-1ma-bot-row][aria-pressed="true"]')
+        .waitFor({ timeout: 5 * SECOND });
+      await page.mouse.move(x, y, { steps: 20 });
+      await page.mouse.move(x + 2, y + 1, { steps: 2 });
+    };
+    // Coworkers can be dragged again once the list has read the last move.
+    const settled = () =>
+      waitFor(
+        "the last move is read",
+        10 * SECOND,
+        async () =>
+          (await page
+            .locator('[aria-roledescription="sortable"][aria-disabled="true"]')
+            .count()) === 0,
+        200,
+      );
+    // Only the two coworkers this test moves: an earlier test may have shown
+    // the hidden one again.
+    const listed = async () => {
+      const { bots, sections } = await rpc("bots.v2.list", {});
+      return {
+        sections,
+        bots: bots
+          .filter((bot) => bot.id === side.id || bot.id === fixture.visible.id)
+          .map(({ id, sectionId: inSection }) => [id, inSection]),
+      };
+    };
+    try {
+      const visual = fixture.visible.id;
+      await waitDrawn(page, rowOf(side.id), "side-bot");
+      await expandBot(page, "Visual Bot");
+      await threadLink(page, fixture.v1).waitFor({ timeout: 30 * SECOND });
+
+      await page.getByText("Coworkers", { exact: true }).first().hover();
+      await page.getByRole("button", { name: "New coworker or section", exact: true }).click();
+      await page.getByRole("menuitem", { name: "New section" }).click();
+      await page.getByRole("textbox", { name: "Section name" }).fill("Research");
+      await page.getByRole("button", { name: "Create section" }).click();
+      // The dialog covers the page until it closes.
+      await page.getByRole("dialog").waitFor({ state: "detached", timeout: 30 * SECOND });
+      const section = page.locator("[data-1ma-coworker-section]", { hasText: "Research" });
+      await section.waitFor({ timeout: 30 * SECOND });
+      sectionId = await section.getAttribute("data-1ma-coworker-section");
+      const inSection = (botId) =>
+        page.locator(`[data-1ma-coworker-section="${sectionId}"] [data-bot-id="${botId}"]`);
+
+      // Onto a section's header: to the end of the section.
+      const header = await section.boundingBox();
+      await drag(rowOf(visual), header.x + 60, header.y + 12);
+      await screenshot(page, "drag-coworker-into-section");
+      await page.mouse.up();
+      await inSection(visual).waitFor({ timeout: 30 * SECOND });
+      assert.deepEqual(await listed(), {
+        sections: [{ id: sectionId, name: "Research" }],
+        bots: [
+          [side.id, null],
+          [visual, sectionId],
+        ],
+      });
+      await settled();
+
+      // An expanded coworker onto the top half of another one's row: before
+      // it, though the dragged block with its threads reaches below that row.
+      const target = await rowOf(side.id).boundingBox();
+      await drag(rowOf(visual), target.x + 60, target.y + target.height / 4);
+      await page.mouse.up();
+      await inSection(visual).waitFor({ state: "detached", timeout: 30 * SECOND });
+      await waitFor("the coworker is saved before the other", 10 * SECOND, async () => {
+        const { bots } = await listed();
+        return (
+          JSON.stringify(bots) ===
+          JSON.stringify([
+            [visual, null],
+            [side.id, null],
+          ])
+        );
+      });
+      await settled();
+
+      const sectionBox = await section.boundingBox();
+      await drag(rowOf(side.id), sectionBox.x + 60, sectionBox.y + 12);
+      await page.mouse.up();
+      await inSection(side.id).waitFor({ timeout: 30 * SECOND });
+      await settled();
+      // The sidebar swallows a click within 350 ms of a drop: the click that
+      // ends a drag must not open what it was dropped on.
+      await page.waitForTimeout(500);
+
+      await page.getByRole("button", { name: "Collapse Research section", exact: true }).click();
+      await inSection(side.id).waitFor({ state: "detached", timeout: 10 * SECOND });
+      await screenshot(page, "coworker-section-folded");
+      await waitFor("the folded section is remembered", 10 * SECOND, () =>
+        JSON.parse(server.bb([SIDEBAR, "prefs", "get", "collapsedBots"])).includes(
+          `section:${sectionId}`,
+        ),
+      );
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+      if (sectionId !== null) await rpc("bots.v2.removeSection", { sectionId });
+      await rpc("bots.v1.remove", { botId: side.id });
     }
   });
 
@@ -612,6 +1225,116 @@ describe("1ma-sidebar with the bots block", () => {
     } finally {
       await context.close();
       server.bb(["plugin", "enable", BOTS]);
+    }
+  });
+});
+
+// The Linux release installs the plugins one at a time, so either one can run
+// beside the other's released version, and Bots can be put back after an
+// update. bb keeps a plugin's data when it is installed from another folder.
+describe("released and new plugins installed one at a time", () => {
+  const fixture = {};
+  let browser;
+  const sidebarOf = async (theme = "light") => {
+    const opened = await openApp(browser, theme);
+    await waitDrawn(opened.page, threadLink(opened.page, fixture.plain), "plain-thread");
+    return opened;
+  };
+
+  before(async () => {
+    fixture.bot = await createBot("Rollout Bot", { role: "Steady" });
+    fixture.first = await startConversation(fixture.bot, "[stub:reply first]", projects.alpha);
+    fixture.plain = regularThread(projects.alpha, "Rollout plain");
+    await Promise.all([fixture.first, fixture.plain].map((id) => waitTurns(id, 1)));
+    browser = await launch();
+  });
+
+  after(async () => {
+    await browser?.close();
+  });
+
+  // The released Bots is main's, so it serves everything the sidebar reads:
+  // the block is drawn, and a hidden bot leaves its conversations in their
+  // projects.
+  it("keeps working and leaves a hidden bot's conversations in their projects with the released Bots put back", async () => {
+    server.installPlugin(releasedDirs().bots);
+    assert.equal(
+      (await rpc("bots.v1.forThread", { threadId: fixture.first }))?.botId,
+      fixture.bot.id,
+    );
+    fixture.second = await startConversation(fixture.bot, "[stub:reply second]", projects.alpha);
+    await waitTurns(fixture.second, 1);
+    await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: true });
+    const { context, page, problems } = await sidebarOf();
+    try {
+      await waitDrawn(page, page.locator("[data-1ma-hidden-bots]"), "released-bots-hidden-line");
+      await threadLink(page, fixture.second).waitFor({ timeout: 30 * SECOND });
+      const layout = await groupsOf(
+        page,
+        ["Coworkers", "Alpha", "Beta"],
+        [fixture.first, fixture.second],
+      );
+      assert.deepEqual(layout.groupOf, { [fixture.first]: "Alpha", [fixture.second]: "Alpha" });
+      assert.equal(await page.locator(`[data-bot-id="${fixture.bot.id}"]`).count(), 0);
+      assert.equal(
+        await page.getByText("Coworkers are unavailable right now.", { exact: false }).count(),
+        0,
+      );
+      await screenshot(page, "rollout-new-sidebar-released-bots");
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("shows in the released sidebar what the new Bots keeps, and follows its changes", async () => {
+    server.installPlugin(releasedDirs().sidebar);
+    server.installPlugin(pluginDirs.bots);
+    const kept = hiddenOf(fixture.bot.id);
+    assert.equal(kept.hidden, true);
+    assert.equal(typeof kept.hiddenAt, "number", "the database kept when the released Bots hid it");
+    const { context, page, problems } = await sidebarOf();
+    const bot = page.locator(`[data-bot-id="${fixture.bot.id}"]`);
+    try {
+      await page.locator("[data-1ma-hidden-bots]").waitFor();
+      assert.equal(await bot.count(), 0, "the bot hidden by the released Bots stays hidden");
+      await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: false });
+      await expandBot(page, "Rollout Bot");
+      await waitDrawn(page, threadLink(bot, fixture.second), "released-sidebar-bot");
+      await threadLink(bot, fixture.first).waitFor();
+      await rpc("bots.v1.assign", { threadId: fixture.plain, botId: fixture.bot.id });
+      await waitDrawn(page, threadLink(bot, fixture.plain), "released-sidebar-assigned");
+      await threadLink(bot, fixture.first).click();
+      await page.waitForURL(new RegExp(fixture.first));
+      await screenshot(page, "rollout-released-sidebar-new-bots");
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("draws the block again once both are new", async () => {
+    server.installPlugin(pluginDirs.sidebar);
+    const { context, page, problems } = await sidebarOf();
+    const bot = page.locator(`[data-bot-id="${fixture.bot.id}"]`);
+    try {
+      await expandBot(page, "Rollout Bot");
+      await waitDrawn(page, threadLink(bot, fixture.plain), "new-sidebar-bot");
+      assert.deepEqual(
+        await counts(page, {
+          first: [`[data-bot-id="${fixture.bot.id}"]`, fixture.first],
+          second: [`[data-bot-id="${fixture.bot.id}"]`, fixture.second],
+          plain: [`[data-bot-id="${fixture.bot.id}"]`, fixture.plain],
+        }),
+        { first: 1, second: 1, plain: 1 },
+      );
+      assert.equal(
+        await page.getByText("Coworkers are unavailable right now.", { exact: false }).count(),
+        0,
+      );
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
     }
   });
 });

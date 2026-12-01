@@ -6,6 +6,7 @@ import {
   type PreferenceKey,
 } from "../shared/preferences.js";
 import { strings } from "./strings.js";
+import { registerWorkflowsEnabled } from "./workflows-enabled.js";
 
 export const BUILT_IN_THREAD_LIST = "thread-list";
 const COPIED_KV_KEY = "1ma/copied-built-in-preferences";
@@ -43,6 +44,8 @@ export function register1maSidebar<Store extends PreferenceStore>(bb: BbPluginAp
       return reset;
     },
   };
+
+  registerWorkflowsEnabled(bb);
 
   bb.settings.define({
     showBots: {
