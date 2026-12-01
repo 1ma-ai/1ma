@@ -7,6 +7,8 @@ import {
   type ExperimentalPluginRpcHandlerContext,
   type MessageDispatchHookContext,
   type PluginAgentConfigurationContext,
+  type PluginAgentToolContext,
+  type PluginAgentToolRegistrationBase,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { agentText, strings } from "./strings.js";
@@ -696,7 +698,9 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   bb.agents.configure((ctx) => {
     const botId = botOf(ctx.thread.id, ctx.pluginMetadata, ctx.thread.sourceThreadId);
     const bot = botId === null ? null : store.find(botId);
-    if (bot === null) return { tools: [], skills: [] };
+    // The skill goes to every thread: a thread assigned while its session runs
+    // keeps the skills it started with, and follows the handover note to it.
+    if (bot === null) return { tools: [], skills: [agentText.skill] };
     return {
       tools: [...TOOLS],
       skills: [agentText.skill],
@@ -704,7 +708,30 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     };
   });
 
-  bb.agents.registerTool({
+  // Every tool also runs from the terminal with `call`: a session started
+  // before its thread joined a coworker has none of the tools, and any agent
+  // of any provider can run a command.
+  // Every tool also runs from the terminal: a session that started before its
+  // thread joined a coworker has no bot_* tools until it restarts.
+  const terminalTools = new Map<
+    string,
+    (input: unknown, ctx: PluginAgentToolContext) => Promise<string>
+  >();
+  const registerTool = <Schema extends z.ZodType>(
+    tool: PluginAgentToolRegistrationBase & {
+      parameters: Schema;
+      execute(params: z.output<Schema>, ctx: PluginAgentToolContext): string | Promise<string>;
+    },
+  ) => {
+    bb.agents.registerTool(tool);
+    terminalTools.set(tool.name, async (input, ctx) => {
+      const parsed = tool.parameters.safeParse(input);
+      if (!parsed.success) throw new BotsError("invalid", z.prettifyError(parsed.error));
+      return await tool.execute(parsed.data, ctx);
+    });
+  };
+
+  registerTool({
     name: "bot_read",
     description: agentText.tools.memoryRead,
     parameters: z.object({}),
@@ -724,7 +751,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     },
   });
 
-  bb.agents.registerTool({
+  registerTool({
     name: "bot_memory_update",
     description: agentText.tools.memoryUpdate,
     parameters: memoryChangeSchema,
@@ -756,7 +783,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     },
   });
 
-  bb.agents.registerTool({
+  registerTool({
     name: "bot_update_identity",
     description: agentText.tools.identityUpdate,
     parameters: z.object({
@@ -781,7 +808,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     },
   });
 
-  bb.agents.registerTool({
+  registerTool({
     name: "bot_find",
     description: agentText.tools.find,
     parameters: z.object({ query: z.string() }),
@@ -800,7 +827,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     },
   });
 
-  bb.agents.registerTool({
+  registerTool({
     name: "bot_message",
     description: agentText.tools.message,
     parameters: z.object({
@@ -959,7 +986,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     return [...taken.values()];
   };
 
-  bb.agents.registerTool({
+  registerTool({
     name: "bot_threads",
     description: agentText.tools.threads,
     parameters: z.object({ archived: z.boolean().optional() }),
@@ -984,7 +1011,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     },
   });
 
-  bb.agents.registerTool({
+  registerTool({
     name: "bot_archive_thread",
     description: agentText.tools.archive,
     parameters: z.object({ threadId: z.string().min(1).optional() }),
@@ -1035,7 +1062,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     },
   });
 
-  bb.agents.registerTool({
+  registerTool({
     name: "bot_restore_thread",
     description: agentText.tools.restore,
     parameters: z.object({ threadId: z.string().min(1) }),
@@ -1139,7 +1166,10 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         firstAcceptedIn.set(JSON.stringify(row.scope), row.data.clientRequestId);
       } else if (row.type === "client/turn/requested") {
         if (row.data.requestId === opened?.requestId) {
-          return row.data.initiator === "user" && row.data.senderThreadId === null
+          // This plugin's own note about a new coworker is not the owner writing.
+          return row.data.initiator === "user" &&
+            row.data.senderThreadId === null &&
+            row.data.originPluginId !== bb.pluginId
             ? opened.seq
             : null;
         }
@@ -1573,10 +1603,13 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   // an existing, top-level, unarchived conversation joins a bot. Every refusal
   // comes before the write: the sidebar takes a refusal as proof that a dropped
   // conversation did not move.
-  const assign = ({ threadId, botId, place }: AssignInput, seen: Assignment | null, actor: Actor) =>
-    decide(
+  const assign = async (
+    { threadId, botId, place }: AssignInput,
+    seen: Assignment | null,
+    actor: Actor,
+  ) => {
+    const { thread, assigned } = await decide(
       async (reads) => {
-        if (botId === null) return null;
         reads.add(tags.thread(threadId));
         return await bb.sdk.threads.get({ threadId }).catch(() => null);
       },
@@ -1609,9 +1642,32 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           store.record({ botId, kind: "thread.assigned", actor, detail: { threadId } });
           return startedFromBot;
         });
-        return { botId, startedFromBot };
+        return { thread, assigned: { botId, startedFromBot } };
       },
     );
+    if (thread !== null && thread.status !== "pending" && botId !== (seen?.botId ?? null))
+      await handOver(threadId, seen?.botId ?? null, botId);
+    return assigned;
+  };
+
+  // A session keeps the instructions and tools it started with, so a thread
+  // that has run is told in a message whom it works for from now on.
+  const handOver = async (threadId: string, from: string | null, to: string | null) => {
+    const bot = to === null ? null : store.get(to);
+    const text =
+      bot === null
+        ? agentText.handedBack(store.find(from ?? "")?.name ?? "")
+        : agentText.handover(bot, instructionsOf(bot));
+    try {
+      await bb.sdk.threads.send({
+        threadId,
+        mode: "queue-if-active",
+        input: [{ type: "text", mentions: [], text }],
+      });
+    } catch (error) {
+      bb.log.warn(`Could not tell ${threadId} about its coworker: ${messageOf(error)}`);
+    }
+  };
 
   const setCompleted = (
     threadId: string,
@@ -1818,25 +1874,6 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       }),
     "bots.v2.moveThreads": (input) => moveInTurn(input.botId, () => moveThreads(input)),
     "bots.v2.moveToTop": (input) => moveInTurn(input.botId, () => moveToTop(input)),
-    "bots.v2.continueInBot": async ({ threadId, seen }) => {
-      const token = await decide(
-        (reads) => membersAbove(threadId, reads),
-        (branch) => {
-          if (!isDeepStrictEqual(store.assignmentOf(threadId), seen))
-            throw new BotsError("conflict", agentText.reassigned);
-          return store.addPendingStart(seen.botId, branch);
-        },
-      );
-      return startWith(
-        token,
-        (startToken) =>
-          bb.sdk.threads.fork({
-            sourceThreadId: threadId,
-            pluginMetadata: { [START_TOKEN]: startToken },
-          }),
-        threadId,
-      );
-    },
     "bots.v2.launch": ({ botId, message }, ctx) => launch(botId, message, actorOf(ctx)),
     "bots.v2.reorderBots": ({ botIds, seen }) => {
       store.reorderBots(botIds, seen);
@@ -1885,7 +1922,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   bb.cli.register(
     defineCli({
       name: bb.pluginId,
-      summary: "List 1ma coworkers and start their threads",
+      summary: "List 1ma coworkers, start their threads and run a coworker's tools",
       description:
         "Public facts about 1ma coworkers: id, name, role, work areas and number of threads. Coworkers write to each other with their bot_message tool. An automation starts a coworker with the start command.",
       commands: {
@@ -1923,6 +1960,52 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
                   : []),
               ].join("\n"),
             };
+          },
+        }),
+        whoami: cliCommand({
+          summary: agentText.terminal.whoami,
+          run(_input, ctx) {
+            if (ctx.threadId === undefined)
+              throw new BotsError("invalid", agentText.terminal.noThread);
+            return { exitCode: 0, stdout: instructionsOf(store.get(requireBot(ctx.threadId))) };
+          },
+        }),
+        call: cliCommand({
+          summary: agentText.terminal.call,
+          positionals: [
+            {
+              name: "tool",
+              description: agentText.terminal.tool([...terminalTools.keys()]),
+              required: true,
+            },
+          ],
+          options: {
+            input: {
+              type: "string",
+              placeholder: "json",
+              stdin: true,
+              description: agentText.terminal.input,
+            },
+          },
+          async run(input, ctx) {
+            if (ctx.threadId === undefined)
+              throw new BotsError("invalid", agentText.terminal.noThread);
+            const tool = terminalTools.get(input.positionals.tool);
+            if (tool === undefined)
+              throw new BotsError("not_found", agentText.terminal.noTool(input.positionals.tool));
+            const text = input.options.input?.trim() || "{}";
+            let params: unknown;
+            try {
+              params = JSON.parse(text);
+            } catch {
+              throw new BotsError("invalid", agentText.terminal.notJson);
+            }
+            const stdout = await tool(params, {
+              threadId: ctx.threadId,
+              projectId: ctx.projectId ?? "",
+              signal: ctx.signal ?? new AbortController().signal,
+            });
+            return { exitCode: 0, stdout };
           },
         }),
         start: cliCommand({

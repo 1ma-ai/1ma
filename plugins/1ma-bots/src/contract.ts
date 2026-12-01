@@ -455,10 +455,6 @@ export const botsWrites = {
   "bots.v2.moveThreads": { input: moveThreadsInput, output: ok },
   // First under its own parent.
   "bots.v2.moveToTop": { input: moveToTopInput, output: ok },
-  "bots.v2.continueInBot": {
-    input: z.object({ threadId: z.string(), seen: seenAssignment }),
-    output: threadId,
-  },
   "bots.v2.reorderBots": {
     input: z.object({ botIds: z.array(z.string()), seen: z.array(z.string()) }),
     output: ok,

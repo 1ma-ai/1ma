@@ -4,7 +4,6 @@ import {
   experimental_useRpcKeyedQuery as useRpcKeyedQuery,
   experimental_useRpcMutation as useRpcMutation,
   experimental_useRpcQuery as useRpcQuery,
-  useBbNavigate,
   type ExperimentalThreadInfoProps,
 } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -46,10 +45,8 @@ function InstructionPreview({ bot }: { bot: BotSummary }) {
 }
 
 export function ThreadBotRow({ threadId }: ExperimentalThreadInfoProps) {
-  const navigate = useBbNavigate();
   const list = useRpcQuery({ contract: botsRpc, method: "bots.v2.list", input: {} });
   const assign = useRpcMutation({ contract: botsRpc, method: "bots.v2.assign" });
-  const continueInBot = useRpcMutation({ contract: botsRpc, method: "bots.v2.continueInBot" });
   const member = useRpcKeyedQuery({
     contract: botsRpc,
     method: "bots.v2.forThreads",
@@ -99,24 +96,6 @@ export function ThreadBotRow({ threadId }: ExperimentalThreadInfoProps) {
           </DropdownMenuContent>
         </DropdownMenu>
         {current && <InstructionPreview key={current.id} bot={current} />}
-        {current && seen && member?.startedFromBot === false ? (
-          <>
-            <p className="text-xs text-muted-foreground">{strings.threadBot.notStartedFromBot}</p>
-            <Button
-              variant="link"
-              size="sm"
-              className="h-auto p-0"
-              disabled={continueInBot.isPending}
-              onClick={() =>
-                void continueInBot
-                  .mutate({ threadId, seen })
-                  .then(({ threadId: next }) => navigate.toThread(next))
-              }
-            >
-              {strings.threadBot.continueInBot}
-            </Button>
-          </>
-        ) : null}
       </div>
     </DetailRow>
   );
