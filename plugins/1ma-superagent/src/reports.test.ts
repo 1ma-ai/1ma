@@ -72,7 +72,7 @@ describe("bot task results", () => {
     expect(cards).toHaveLength(1);
     expect(cards[0]?.kind).toBe("task_result");
     expect(cards[0]?.card.quote).toContain("rm -rf");
-    expect(cards[0]?.card.options).toEqual([{ id: "ok", label: "Понятно", recommended: true }]);
+    expect(cards[0]?.card.options).toEqual([{ id: "ok", label: "Got it", recommended: true }]);
     const [card] = cards;
     if (card === undefined) throw new Error("no card");
     t.questions.markOpen(card.id, "thr_bot", "tok", 3_000);
@@ -110,7 +110,7 @@ describe("bot task results", () => {
     await t.run();
     await t.run();
     expect(t.questions.waiting().map((question) => question.card.title)).toEqual([
-      "Исполнитель задал вопрос: linux:thr_task",
+      "The executor asked a question: linux:thr_task",
     ]);
   });
 });

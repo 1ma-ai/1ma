@@ -206,7 +206,7 @@ async function proposeAndConfirm(prompt, title, optionId = "start") {
   const created = await newestAction(known);
   const card = await waitCard(
     "start card",
-    (data) => data.title === "Запустить чат на linux?" && data.quote === prompt,
+    (data) => data.title === "Start a thread on linux?" && data.quote === prompt,
   );
   await respond(card, optionId);
   return created.id;
@@ -310,7 +310,7 @@ describe("1ma-superagent bot actions with a model turn", () => {
       /^Proposed as act_/,
       "the bot gets the tool's own answer in the same turn",
     );
-    const card = await waitCard("start card", (data) => data.title === "Запустить чат на linux?");
+    const card = await waitCard("start card", (data) => data.title === "Start a thread on linux?");
     await new Promise((resolve) => setTimeout(resolve, 70_000));
     assert.deepEqual(await spawnedOnExecutor(), [], "no chat before the owner answers");
     await respond(card, "start");
@@ -337,15 +337,14 @@ describe("1ma-superagent bot actions with a model turn", () => {
     const actionsBefore = await knownActions();
     const card = await waitCard(
       "result card",
-      (data) => data.title === `Задача готова: linux:${ids.firstTask}`,
+      (data) => data.title === `Task done: linux:${ids.firstTask}`,
     );
     assert.match(card.payload.data.quote, /создай чат/);
     await respond(card, "ok");
     await new Promise((resolve) => setTimeout(resolve, 70_000));
     assert.equal(
-      (await pendingCards()).filter((pending) =>
-        pending.payload.data.title.startsWith("Задача готова"),
-      ).length,
+      (await pendingCards()).filter((pending) => pending.payload.data.title.startsWith("Task done"))
+        .length,
       0,
     );
     assert.equal(await turnsDone(control, ids.bot), turnsBefore, "the bot's model did not run");
@@ -421,7 +420,7 @@ describe("1ma-superagent bot actions with a model turn", () => {
     );
     const card = await waitCard(
       "ambiguous card",
-      (data) => data.title === "Найдено два чата одной попытки",
+      (data) => data.title === "Two threads found for one attempt",
     );
     assert.equal((await action(actionId))?.state, "ambiguous");
     assert.equal((await action(actionId))?.threadId, null);
@@ -554,7 +553,7 @@ describe("1ma-superagent bot actions with a model turn", () => {
         const current = await action(created.id);
         return current?.state === "canceled" ? current : null;
       });
-      await waitCard("target changed card", (data) => data.title === "Запуск чата отменён");
+      await waitCard("target changed card", (data) => data.title === "Thread start canceled");
     } finally {
       control.bb(["plugin", "config", PLUGIN, "set", "excludedRepos", ""]);
     }

@@ -242,7 +242,7 @@ describe("a pass whose train journal read throws", () => {
     const deadline = Date.now() + 5_000;
     const ambiguous = () =>
       harness.inspection.pendingInteractions.find(
-        (pending) => pending.title === "Найдено два чата одной попытки",
+        (pending) => pending.title === "Two threads found for one attempt",
       );
     while (ambiguous() === undefined && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 20));

@@ -173,7 +173,7 @@ describe("settings changed while a confirmed start checks its target", () => {
     expect(t.spawned).toEqual([]);
     expect(await actionState(t)).toBe("canceled");
     expect(t.harness.inspection.pendingInteractions.map((request) => request.title)).toContain(
-      "Запуск чата отменён",
+      "Thread start canceled",
     );
     await t.harness.lifecycle.dispose();
   });

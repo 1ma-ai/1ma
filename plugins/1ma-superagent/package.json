@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-superagent",
   "version": "0.1.0",
   "private": true,
-  "description": "Суперагент 1ma: запись работ по чатам и PR на двух серверах 1ma и действия Главного бота.",
+  "description": "1ma superagent: a work record of threads and PRs on two 1ma servers, and the main coworker's actions.",
   "license": "MIT",
   "type": "module",
   "scripts": {

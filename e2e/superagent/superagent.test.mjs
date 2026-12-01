@@ -207,7 +207,8 @@ describe("1ma-superagent on two 1ma servers", () => {
       return pending.find(
         (interaction) =>
           interaction.status === "pending" &&
-          interaction.payload?.data?.title === "Коммит в main мимо поезда: example/app",
+          interaction.payload?.data?.title ===
+            "Commit to main outside the release train: example/app",
       );
     });
     assert.equal(card.origin.pluginId, PLUGIN);
