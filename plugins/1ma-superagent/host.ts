@@ -3,6 +3,8 @@ import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { GH_OUTPUT_LIMIT, type GhRequest, ghArgs, hostContract } from "./src/host-contract.js";
 import { readTrainJournal } from "./src/host-journal.js";
 
+import { inspectCheckout, checkoutOrigins } from "./src/host-checkouts.js";
+
 const GH_TIMEOUT_MS = 20_000;
 
 function gh(
@@ -34,6 +36,9 @@ function gh(
 export default experimental_defineHostEntry({
   contract: hostContract,
   handlers: {
+    inspectCheckout: ({ environmentPath, checkout }, ctx) =>
+      inspectCheckout(environmentPath, checkout, ctx.signal),
+    checkoutOrigins: ({ environmentPath }, ctx) => checkoutOrigins(environmentPath, ctx.signal),
     gh: async (request, context) => gh(request, context.signal),
     readJournal: async (_input, context) => readTrainJournal(context.experimental_paths.dataDir),
   },

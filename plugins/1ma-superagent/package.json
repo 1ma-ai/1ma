@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-1ma-superagent",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "1ma superagent: a work record of threads and PRs on two 1ma servers, and the main coworker's actions.",
   "license": "MIT",

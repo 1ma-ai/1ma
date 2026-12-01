@@ -49,7 +49,8 @@ import { UNLINKED_KIND, askAboutUnlinked, unlinkedKind } from "./src/kinds/unlin
 import { CONFLICT_KIND, askAboutConflicts, conflictKind } from "./src/kinds/pr-conflict.js";
 import { PrStore } from "./src/pr-store.js";
 import { type QuestionKind, QuestionStore } from "./src/questions.js";
-import { repoPolicy } from "./src/repos.js";
+import { repoFromRemoteUrl } from "./src/github/names.js";
+import { isWatchedRepo, repoPolicy } from "./src/repos.js";
 import { MIGRATIONS } from "./src/schema.js";
 import { type Config, defineSettings, reposProblem, toConfig } from "./src/settings.js";
 import { Store } from "./src/store.js";
@@ -175,10 +176,54 @@ export function createPlugin(options: SuperagentOptions = {}) {
       chat: config.mainBotThreadId,
       control: config.role === "control",
     });
+    let watchedFolders = new Map<string, Set<string>>();
+    const folderKey = (projectId: string, hostId: string) => JSON.stringify([projectId, hostId]);
+    const discovery = new PassRunner(
+      async () => {
+        const current = generation;
+        const watched = policy();
+        const found = new Map<string, Set<string>>();
+        const signal = AbortSignal.any([lifecycle.signal, AbortSignal.timeout(30000)]);
+        if (watched.connected.size > 0) {
+          const projects = await bb.sdk.projects.list({ signal });
+          for (const project of projects) {
+            if (project.gitRemoteUrl !== null) continue;
+            for (const source of project.sources) {
+              const key = folderKey(project.id, source.hostId);
+              let eligible = watchedFolders.get(key)?.has(source.path) === true;
+              if (!signal.aborted) {
+                try {
+                  const origins = await host.call(
+                    "checkoutOrigins",
+                    { environmentPath: source.path },
+                    { hostId: source.hostId, signal },
+                  );
+                  eligible = origins.some((origin) =>
+                    isWatchedRepo(watched, repoFromRemoteUrl(origin)),
+                  );
+                } catch {
+                  if (!signal.aborted) eligible = false;
+                }
+              }
+              if (eligible) {
+                const paths = found.get(key) ?? new Set<string>();
+                paths.add(source.path);
+                found.set(key, paths);
+              }
+            }
+          }
+        }
+        if (generation === current && !lifecycle.signal.aborted) watchedFolders = found;
+      },
+      () => bb.log.warn("Could not refresh checkout discovery"),
+      background,
+    );
     settings.onChange((next) => {
       const pinned = config.mainBotThreadId;
       config = toConfig(next);
       generation += 1;
+      watchedFolders.clear();
+      void discovery.request(FULL_SCOPE);
       warnRepos(next.repos);
       retireForeignProposals(actions, questions, proposalOwner(), Date.now());
       if (config.mainBotThreadId !== pinned) questions.moveOpenCards(config.mainBotThreadId);
@@ -296,7 +341,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
     );
     bb.onDispose(async () => {
       lifecycle.abort();
-      await runner.dispose();
+      await Promise.all([runner.dispose(), discovery.dispose()]);
     });
 
     const isControl = () => config.role === "control";
@@ -314,13 +359,15 @@ export function createPlugin(options: SuperagentOptions = {}) {
     });
 
     bb.background.schedule(PASS_SCHEDULE_NAME, PASS_SCHEDULE_CRON, async () => {
-      if (!isActive()) return;
-      await runner.request(FULL_SCOPE);
+      await Promise.all([discovery.request(FULL_SCOPE), isActive() && runner.request(FULL_SCOPE)]);
     });
 
     bb.background.service(STARTUP_SERVICE_NAME, {
       async start(signal) {
-        if (isActive()) await runner.request(FULL_SCOPE);
+        await Promise.all([
+          discovery.request(FULL_SCOPE),
+          isActive() && runner.request(FULL_SCOPE),
+        ]);
         await new Promise<void>((resolve) => {
           if (signal.aborted) resolve();
           else signal.addEventListener("abort", () => resolve(), { once: true });
@@ -340,9 +387,15 @@ export function createPlugin(options: SuperagentOptions = {}) {
     bb.events.on("thread.deleted", onLocalThread);
     bb.events.on("interaction.pending", onLocalThread);
 
-    registerClaimTool(bb, policy, (threadId) => {
-      if (isActive()) void runner.request(threadScope("mac", threadId));
-    });
+    registerClaimTool(
+      bb,
+      policy,
+      (threadId) => {
+        if (isActive()) void runner.request(threadScope("mac", threadId));
+      },
+      (hostId, environmentPath, checkout, signal) =>
+        host.call("inspectCheckout", { environmentPath, checkout }, { hostId, signal }),
+    );
     const botAllowed: BotGate = async ({ threadId, projectId, signal }) => {
       if (!isControl() || threadId !== config.mainBotThreadId) return false;
       try {
@@ -386,7 +439,11 @@ export function createPlugin(options: SuperagentOptions = {}) {
       now: Date.now,
     });
     bb.agents.configure((context) => {
-      const claim = claimSelection(policy(), context.project.gitRemoteUrl);
+      const claim = claimSelection(
+        policy(),
+        context.project.gitRemoteUrl,
+        watchedFolders.has(folderKey(context.project.id, context.host.id)),
+      );
       const bot =
         isControl() &&
         isBotChat(

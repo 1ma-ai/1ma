@@ -99,7 +99,7 @@ export function conflictKind(prStore: PrStore, store: Store): QuestionKind {
       const index = optionId.startsWith(MOVE) ? Number(optionId.slice(MOVE.length)) : Number.NaN;
       const other = Number.isInteger(index) ? participants(link)[index] : undefined;
       if (other === undefined) return "stale";
-      const chat = freshChat(store, link, other, now);
+      const chat = freshChat(store, prStore, link, other, now);
       if (chat === null) return "stale";
       prStore.setManualLink(ref.repo, ref.number, chat.serverId, chat.threadId);
     },
