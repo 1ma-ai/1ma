@@ -9,7 +9,6 @@ import {
   READING_GRACE_MS,
   type Answer,
   type DispatchQuestion,
-  type Due,
   type GateSettings,
   type RunningThread,
   type Sample,
@@ -20,7 +19,7 @@ import { strings } from "./strings.js";
 
 export const SAMPLER_NAME = "memory-sampler";
 
-const RUNNING_TIMEOUT_MS = 2_000;
+const SERVER_TIMEOUT_MS = 2_000;
 const MAX_STATUS_HOSTS = 50;
 
 const DEFAULTS = { enabled: true, reserveMb: 600, pressurePercent: 10, minRunning: 1 };
@@ -46,6 +45,12 @@ function gateSettings(stored: StoredSettings): GateSettings {
   };
 }
 
+/** A queued row whose wait this plugin holds. */
+interface HeldRow {
+  id: string;
+  threadId: string;
+}
+
 const monotonic = () => performance.now();
 
 function errorMessage(error: unknown): string {
@@ -60,6 +65,7 @@ function readingLine(sample: Sample | undefined, neededBytes: number): string {
     neededBytes,
     sample.reading.pressureFullAvg10,
     Math.max(0, Math.round((monotonic() - sample.takenAt) / 1000)),
+    sample.reading.outer,
   );
 }
 
@@ -108,6 +114,14 @@ export default function plugin(bb: BbPluginApi): void {
     warn: (message) => bb.log.warn(message),
     changed: () => reconsider(),
   });
+  const waitHolder = `plugin:${bb.pluginId}` as const;
+  // The sampler service: bb does not start a service again whose start
+  // returned, and starts a crashed one again only after a pause.
+  let samplerState: "not-started" | "running" | "stopped" = "not-started";
+  // The machine of each thread, as the hook last saw it.
+  const hostOf = new Map<string, string>();
+  // The ids of the rows held in the last list read.
+  let known = new Set<string>();
 
   async function currentSettings(): Promise<StoredSettings> {
     return storedSettingsSchema.parse(await settings.get());
@@ -117,9 +131,26 @@ export default function plugin(bb: BbPluginApi): void {
     const running = await withDeadline(
       (signal) => bb.sdk.threads.listRunning({ signal }),
       lifetime.signal,
-      RUNNING_TIMEOUT_MS,
+      SERVER_TIMEOUT_MS,
     ).answer;
     return running.map((thread) => ({ id: thread.id, hostId: thread.hostId }));
+  }
+
+  async function heldRows(): Promise<HeldRow[]> {
+    const rows = await withDeadline(
+      (signal) => bb.sdk.threads.queue.list({ waitHolder, signal }),
+      lifetime.signal,
+      SERVER_TIMEOUT_MS,
+    ).answer;
+    return rows.map((row) => ({ id: row.id, threadId: row.threadId }));
+  }
+
+  function machineView(hostId: string) {
+    return {
+      sample: sampler.get(hostId),
+      unreadableFrom: sampler.unreadableFrom(hostId),
+      samplerStopped: samplerState === "stopped",
+    };
   }
 
   function noteReadings(host: string, readings: Answer["readings"]): void {
@@ -127,48 +158,77 @@ export default function plugin(bb: BbPluginApi): void {
     if (readings === "back") bb.log.info(strings.logReadingsBack(host));
   }
 
-  // Each failure is warned about once until the call works again.
+  // Each failure is warned about once until the call works again. The hook
+  // and the check of held messages ask the server the same things, so they
+  // share one streak.
   let recheckFailing = false;
   let checkFailing = false;
 
-  async function recheck(): Promise<boolean> {
-    if (lifetime.signal.aborted) return false;
+  function checkFailed(message: string): void {
+    if (!checkFailing) bb.log.warn(message);
+    checkFailing = true;
+  }
+
+  async function recheck(): Promise<void> {
+    if (lifetime.signal.aborted) return;
     try {
       await bb.experimental_hooks.recheck("message.dispatch");
       recheckFailing = false;
-      return true;
     } catch (error) {
       if (!lifetime.signal.aborted && !recheckFailing)
         bb.log.warn(strings.logRecheckFailed(errorMessage(error)));
       recheckFailing = true;
-      return false;
     }
+  }
+
+  /** Whether one of the held messages would go ahead now, or its machine is not known. */
+  async function someDue(rows: readonly HeldRow[]): Promise<boolean> {
+    const [stored, running] = await Promise.all([currentSettings(), runningThreads()]);
+    const current = gateSettings(stored);
+    for (const threadId of new Set(rows.map((row) => row.threadId))) {
+      const hostId = hostOf.get(threadId);
+      if (hostId === undefined) return true;
+      const verdict = gate.preview({
+        question: {
+          attempt: "start-turn",
+          threadId,
+          threadStatus: "idle",
+          host: { id: hostId, name: hostId },
+          rows: [],
+        },
+        settings: current,
+        ...machineView(hostId),
+        running,
+      });
+      if (verdict.action === "proceed") return true;
+    }
+    return false;
   }
 
   async function reconsiderOnce(): Promise<void> {
     for (const hostId of gate.readingsBack(sampler))
       noteReadings(hostLabel({ id: hostId, name: sampler.name(hostId) ?? "" }), "back");
-    if (!gate.hasWaiting()) return;
-    let due: Due;
+    let due: boolean;
     try {
-      const [stored, running] = await Promise.all([currentSettings(), runningThreads()]);
-      due = gate.due(gateSettings(stored), sampler, running);
+      const rows = await heldRows();
+      known = new Set(rows.map((row) => row.id));
+      const holding = new Set(rows.map((row) => row.threadId));
+      for (const threadId of hostOf.keys()) if (!holding.has(threadId)) hostOf.delete(threadId);
+      due = rows.length > 0 && (await someDue(rows));
       checkFailing = false;
     } catch (error) {
       if (lifetime.signal.aborted) return;
-      // The hook lets turns through when it cannot check; the waiting ones get the same chance.
-      if (!checkFailing) bb.log.warn(strings.logReconsiderFailed(errorMessage(error)));
-      checkFailing = true;
-      due = gate.allWaiting();
+      // The hook lets turns through when it cannot check; the held ones get the same chance.
+      checkFailed(strings.logReconsiderFailed(errorMessage(error)));
+      due = true;
     }
-    if (due.size === 0 || lifetime.signal.aborted) return;
-    if (await recheck()) gate.rechecked(due);
+    if (due && !lifetime.signal.aborted) await recheck();
   }
 
   let reconsidering = false;
   let reconsiderAgain = false;
 
-  /** Asks core to re-attempt held turns when one of them would go ahead now. */
+  /** Asks core to re-attempt held messages when one of them would go ahead now. */
   function reconsider(): void {
     if (lifetime.signal.aborted) return;
     if (reconsidering) {
@@ -188,18 +248,18 @@ export default function plugin(bb: BbPluginApi): void {
     })();
   }
 
-  // A chat can have further messages held under this plugin's name that the
-  // gate was not asked about again, and core's own drain at the end of a turn
-  // leaves held messages out: every thread that ends asks for a re-attempt.
+  // Core's own drain at the end of a turn leaves held messages out, and an
+  // ended turn frees memory and a chat: every thread that ends is a reason to look.
   function threadEnded(threadId: string, removed: boolean): void {
-    if (removed) gate.removed(threadId);
-    else gate.ended(threadId);
-    if (gate.hasWaiting()) sampler.requestRefresh();
-    void recheck();
+    gate.ended(threadId);
+    if (removed) hostOf.delete(threadId);
+    if (known.size > 0) sampler.requestRefresh();
+    reconsider();
   }
 
   bb.background.service(SAMPLER_NAME, {
     async start(signal) {
+      samplerState = "running";
       const unsubscribe = bb.sdk.subscribe({
         event: "host:changed",
         callback: (event) => {
@@ -208,12 +268,15 @@ export default function plugin(bb: BbPluginApi): void {
           else sampler.reconnected(event.id);
         },
       });
-      // Turns an earlier instance held are asked about again, so the waiting set rebuilds.
-      void recheck();
       try {
         await sampler.run(signal);
       } finally {
         unsubscribe();
+        if (!lifetime.signal.aborted) {
+          samplerState = "stopped";
+          bb.log.warn(strings.logSamplerStopped);
+          reconsider();
+        }
       }
     },
   });
@@ -224,36 +287,36 @@ export default function plugin(bb: BbPluginApi): void {
   bb.events.on("thread.archived", ({ thread }) => threadEnded(thread.id, true));
   bb.events.on("thread.deleted", ({ thread }) => threadEnded(thread.id, true));
   bb.events.on("thread.active", ({ thread }) => gate.active(thread.id));
-  bb.events.on("message.queued", ({ entry }) => gate.queued(entry.threadId));
-  bb.events.on("message.dispatched", ({ entry }) => gate.dispatched(entry.threadId));
-  bb.events.on("message.cancelled", ({ entry }) => {
-    gate.cancelled(entry.threadId);
+  bb.events.on("message.queued", ({ entry }) => {
+    gate.queued(entry.threadId, entry.id);
+    const wait = entry.waitingOn;
+    if (wait?.kind !== "plugin" || wait.pluginId !== bb.pluginId || known.has(entry.id)) return;
+    // A row newly held, perhaps stored after slow later hooks. A row already
+    // known is a re-attempt put back, and must not cause the next one.
+    known.add(entry.id);
     reconsider();
   });
 
   bb.experimental_hooks.on("message.dispatch", async (context) => {
     const threadId = context.thread.id;
+    if (context.host !== null) hostOf.set(threadId, context.host.id);
     try {
       const question: DispatchQuestion = {
         attempt: context.attempt,
         threadId,
         threadStatus: context.thread.status,
         host: context.host === null ? null : { id: context.host.id, name: context.host.name },
+        rows: context.queuedMessages.map((row) => row.id),
       };
-      if (!isNewTurnOnHost(question)) {
-        gate.passed(threadId);
-        return { action: "proceed" };
-      }
+      if (!isNewTurnOnHost(question)) return { action: "proceed" };
       const stored = await currentSettings();
-      if (!stored.enabled) {
-        gate.passed(threadId);
-        return { action: "proceed" };
-      }
+      if (!stored.enabled) return { action: "proceed" };
       const running = await runningThreads();
+      checkFailing = false;
       const answer = gate.answer({
         question,
         settings: gateSettings(stored),
-        sample: sampler.get(question.host.id),
+        ...machineView(question.host.id),
         running,
       });
       noteReadings(hostLabel(question.host), answer.readings);
@@ -261,8 +324,7 @@ export default function plugin(bb: BbPluginApi): void {
       if (answer.why === "no-reading") sampler.requestRefresh();
       return { action: "wait", reason: answer.reason };
     } catch (error) {
-      gate.passed(threadId);
-      if (!lifetime.signal.aborted) bb.log.warn(strings.logCheckFailed(errorMessage(error)));
+      if (!lifetime.signal.aborted) checkFailed(strings.logCheckFailed(errorMessage(error)));
       return { action: "proceed" };
     }
   });
@@ -278,71 +340,91 @@ export default function plugin(bb: BbPluginApi): void {
           options: { json: { type: "boolean", description: strings.jsonOption } },
           async run(input) {
             const stored = await currentSettings();
-            const [hosts, listed] = await Promise.all([
+            const [hosts, listed, held] = await Promise.all([
               bb.sdk.hosts.list(),
               bb.sdk.threads.listRunning(),
+              heldRows().then(
+                (rows) => ({ rows }),
+                (error: unknown) => ({ error: errorMessage(error) }),
+              ),
             ]);
             const running = listed.map((thread) => ({ id: thread.id, hostId: thread.hostId }));
+            const heldOn = (hostId: string | undefined) =>
+              "rows" in held
+                ? held.rows.filter((row) => hostOf.get(row.threadId) === hostId).length
+                : null;
             const hiddenHosts = Math.max(0, hosts.length - MAX_STATUS_HOSTS);
             const shown = hosts.slice(0, MAX_STATUS_HOSTS).map((host) => {
               const gateHost = { id: host.id, name: hostLabel({ id: host.id, name: host.name }) };
-              const sample = sampler.get(host.id);
+              const view = machineView(host.id);
               const verdict = gate.preview({
                 question: {
                   attempt: "start-turn",
                   threadId: "",
                   threadStatus: "idle",
                   host: gateHost,
+                  rows: [],
                 },
                 settings: gateSettings(stored),
-                sample,
+                ...view,
                 running,
               });
               return {
                 host: gateHost,
                 status: host.status,
-                sample,
+                sample: view.sample,
                 neededBytes: gate.neededBytes(host.id, gateSettings(stored), running),
-                waiting: gate.waitingOn(host.id),
+                heldMessages: heldOn(host.id),
                 verdict,
               };
             });
+            const heldElsewhere = heldOn(undefined);
             if (input.options.json)
               return {
                 exitCode: 0,
                 stdout: JSON.stringify({
                   settings: stored,
-                  hosts: shown.map(({ host, status, sample, neededBytes, waiting, verdict }) => ({
-                    id: host.id,
-                    name: host.name,
-                    status,
-                    reading: sample?.reading ?? null,
-                    ageMs:
-                      sample === undefined || sample.reading === null
-                        ? null
-                        : Math.round(monotonic() - sample.takenAt),
-                    neededBytes,
-                    waiting,
-                    answer:
-                      verdict.action === "proceed"
-                        ? { action: "start", why: verdict.why }
-                        : { action: "wait", why: verdict.why, reason: verdict.reason },
-                  })),
+                  hosts: shown.map(
+                    ({ host, status, sample, neededBytes, heldMessages, verdict }) => ({
+                      id: host.id,
+                      name: host.name,
+                      status,
+                      reading: sample?.reading ?? null,
+                      ageMs:
+                        sample === undefined || sample.reading === null
+                          ? null
+                          : Math.round(monotonic() - sample.takenAt),
+                      neededBytes,
+                      heldMessages,
+                      answer:
+                        verdict.action === "proceed"
+                          ? { action: "start", why: verdict.why }
+                          : { action: "wait", why: verdict.why, reason: verdict.reason },
+                    }),
+                  ),
                   hiddenHosts,
+                  heldMessages: "rows" in held ? held.rows.length : null,
+                  heldMessagesMachineUnknown: heldElsewhere,
+                  heldMessagesError: "error" in held ? held.error : null,
                 }),
               };
-            const lines = shown.map(({ host, status, sample, neededBytes, waiting, verdict }) =>
-              strings.statusHostLine(
-                host.name,
-                status,
-                readingLine(sample, neededBytes),
-                verdict.action === "wait"
-                  ? strings.statusWait(verdict.reason)
-                  : verdict.why === "reading-unavailable"
-                    ? strings.statusStartUnchecked
-                    : strings.statusStart,
-                strings.statusWaiting(waiting),
-              ),
+            const lines = shown.map(
+              ({ host, status, sample, neededBytes, heldMessages, verdict }) =>
+                strings.statusHostLine(
+                  host.name,
+                  status,
+                  readingLine(sample, neededBytes),
+                  verdict.action === "wait"
+                    ? strings.statusWait(verdict.reason)
+                    : verdict.why === "reading-unavailable"
+                      ? strings.statusStartUnchecked
+                      : verdict.why === "sampler-stopped"
+                        ? strings.statusStartSamplerStopped
+                        : strings.statusStart,
+                  heldMessages === null
+                    ? strings.statusHeldUnknown
+                    : strings.statusHeld(heldMessages),
+                ),
             );
             return {
               exitCode: 0,
@@ -355,6 +437,10 @@ export default function plugin(bb: BbPluginApi): void {
                 ),
                 ...(lines.length === 0 ? [strings.statusNoHosts] : lines),
                 ...(hiddenHosts > 0 ? [strings.statusMoreHosts(hiddenHosts)] : []),
+                ...("error" in held ? [strings.statusHeldUnavailable(held.error)] : []),
+                ...(heldElsewhere !== null && heldElsewhere > 0
+                  ? [strings.statusHeldElsewhere(heldElsewhere)]
+                  : []),
               ].join("\n"),
             };
           },

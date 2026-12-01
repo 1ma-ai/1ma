@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { MemoryReading } from "./contract.js";
+import type { MemoryReading, OuterBudget } from "./contract.js";
 import {
   ADMISSION_WINDOW_MS,
   createGate,
-  FORGET_AFTER_MS,
   MAX_REASON_LENGTH,
   PENDING_MAX_MS,
   READING_GRACE_MS,
@@ -33,6 +32,7 @@ function linux(freeBytes: number, pressure: number | null = 0): MemoryReading {
     cgroup: { limitBytes: 8 * GIB, workingSetBytes: 8 * GIB - freeBytes },
     machineAvailableBytes: 16 * GIB,
     pressureFullAvg10: pressure,
+    outer: { state: "absent" },
   };
 }
 
@@ -58,9 +58,11 @@ function input(
 ): GateInput {
   const { threadId = "thr_new", runningOnHost = ["thr_running"], ...rest } = overrides;
   return {
-    question: { attempt: "start-turn", threadId, threadStatus: "idle", host: HOST },
+    question: { attempt: "start-turn", threadId, threadStatus: "idle", host: HOST, rows: [] },
     settings,
     sample: taken(linux(4 * GIB)),
+    unreadableFrom: NOW,
+    samplerStopped: false,
     running: runningOnHost.map((id) => ({ id, hostId: HOST.id })),
     ...rest,
   };
@@ -92,6 +94,7 @@ it("takes the smaller of the container room and the machine's available memory",
     cgroup: { limitBytes: 8 * GIB, workingSetBytes: 2 * GIB },
     machineAvailableBytes: 500 * MIB,
     pressureFullAvg10: 0,
+    outer: { state: "absent" },
   };
   expect(gate.answer(input({ sample: taken(reading) }))).toMatchObject({
     action: "wait",
@@ -301,27 +304,88 @@ describe("a turn it let through before core starts it", () => {
     expect(ask("thr_b").action).toBe("proceed");
   });
 
-  it("frees its share when another check held the attempt", () => {
+  const retrying = (threadId: string, rows: string[], sample: Sample) => {
+    const asked = input({ threadId, sample });
+    return { ...asked, question: { ...asked.question, rows } };
+  };
+
+  it("frees its share when a row of the attempt it let through is held again", () => {
     const gate = createGate(clock().now);
     const sample = taken(linux(1000 * MIB));
-    expect(gate.answer(input({ threadId: "thr_a", sample })).action).toBe("proceed");
-    gate.queued("thr_a");
+    expect(gate.answer(retrying("thr_a", ["row_1", "row_2"], sample)).action).toBe("proceed");
+    gate.queued("thr_a", "row_2");
     expect(gate.answer(input({ threadId: "thr_b", sample }))).toEqual({
       action: "proceed",
       why: "enough-memory",
     });
   });
 
-  it("keeps its share when an attempt is held while the server lists it as running", () => {
+  it("keeps its share when another row of the thread is held", () => {
     const gate = createGate(clock().now);
     const sample = taken(linux(1000 * MIB));
-    const runningOnHost = ["thr_running", "thr_a"];
+    expect(gate.answer(retrying("thr_a", ["row_1"], sample)).action).toBe("proceed");
+    gate.queued("thr_a", "row_timed");
+    expect(gate.answer(input({ threadId: "thr_b", sample })).action).toBe("wait");
     expect(gate.answer(input({ threadId: "thr_a", sample })).action).toBe("proceed");
-    gate.queued("thr_a");
-    expect(gate.answer(input({ threadId: "thr_b", sample, runningOnHost })).action).toBe("wait");
+    gate.queued("thr_a", "row_1");
+    expect(gate.answer(input({ threadId: "thr_b", sample })).action).toBe("wait");
+  });
+
+  it("keeps its share when a row of its attempt is held after the turn started", () => {
+    const gate = createGate(clock().now);
+    const sample = taken(linux(1000 * MIB));
+    expect(gate.answer(retrying("thr_a", ["row_1"], sample)).action).toBe("proceed");
     gate.active("thr_a");
-    gate.queued("thr_a");
-    expect(gate.answer(input({ threadId: "thr_b", sample, runningOnHost })).action).toBe("wait");
+    gate.queued("thr_a", "row_1");
+    expect(gate.answer(input({ threadId: "thr_b", sample })).action).toBe("wait");
+  });
+
+  it("keeps its share for 45 s from the start even when the running list does not show it", () => {
+    const time = clock();
+    const gate = createGate(time.now);
+    const ask = (threadId: string) =>
+      gate.answer(
+        input({
+          threadId,
+          settings: { ...settings, minRunning: 0 },
+          sample: taken(linux(1000 * MIB), time.now()),
+          runningOnHost: [],
+        }),
+      ).action;
+    expect(ask("thr_a")).toBe("proceed");
+    gate.active("thr_a");
+    time.advance(ADMISSION_WINDOW_MS - 1);
+    expect(ask("thr_b")).toBe("wait");
+    time.advance(1);
+    expect(ask("thr_b")).toBe("proceed");
+  });
+
+  it("keeps the start of the turn when the thread is let through again", () => {
+    const time = clock();
+    const gate = createGate(time.now);
+    const runningOnHost = ["thr_running", "thr_a"];
+    const ask = (threadId: string) =>
+      gate.answer(input({ threadId, sample: taken(linux(1000 * MIB), time.now()), runningOnHost }))
+        .action;
+    expect(ask("thr_a")).toBe("proceed");
+    gate.active("thr_a");
+    time.advance(ADMISSION_WINDOW_MS - 5_000);
+    expect(ask("thr_a")).toBe("proceed");
+    expect(ask("thr_b")).toBe("wait");
+    time.advance(5_000);
+    expect(ask("thr_b")).toBe("proceed");
+  });
+
+  it("counts a started turn that still holds its share as a chat on its machine", () => {
+    const gate = createGate(clock().now);
+    const empty = taken(linux(0));
+    expect(gate.answer(input({ threadId: "thr_a", sample: empty, runningOnHost: [] })).why).toBe(
+      "few-running",
+    );
+    gate.active("thr_a");
+    expect(
+      gate.answer(input({ threadId: "thr_b", sample: empty, runningOnHost: [] })),
+    ).toMatchObject({ action: "wait" });
   });
 
   it("keeps its share while listed as starting past 2 minutes, and 45 s more once it started", () => {
@@ -344,11 +408,11 @@ describe("a turn it let through before core starts it", () => {
     expect(ask()).toBe("proceed");
   });
 
-  it.each(["ended", "removed"] as const)("frees its share when the thread is %s", (end) => {
+  it("frees its share when the thread's turn ended", () => {
     const gate = createGate(clock().now);
     const sample = taken(linux(1000 * MIB));
     expect(gate.answer(input({ threadId: "thr_a", sample })).action).toBe("proceed");
-    gate[end]("thr_a");
+    gate.ended("thr_a");
     expect(gate.answer(input({ threadId: "thr_b", sample })).action).toBe("proceed");
   });
 
@@ -381,15 +445,12 @@ it("lets the only chat start with no reading at all", () => {
   });
 });
 
-describe("patience without a reading", () => {
-  it("lets a turn through once one waited 30 s and the machine gave no reading for 30 s", () => {
+describe("a machine without a reading", () => {
+  it("lets a turn through once the machine was unreadable for 30 s", () => {
     const time = clock();
     const gate = createGate(time.now);
-    expect(gate.answer(input({ sample: undefined }))).toMatchObject({ why: "no-reading" });
     time.advance(READING_GRACE_MS - 1);
-    expect(gate.answer(input({ threadId: "thr_b", sample: undefined }))).toMatchObject({
-      why: "no-reading",
-    });
+    expect(gate.answer(input({ sample: undefined }))).toMatchObject({ why: "no-reading" });
     time.advance(1);
     expect(gate.answer(input({ threadId: "thr_b", sample: undefined }))).toEqual({
       action: "proceed",
@@ -398,32 +459,23 @@ describe("patience without a reading", () => {
     });
   });
 
-  it("lets a turn that waited long for memory through 30 s after the readings stop being usable", () => {
+  it("counts from when the machine became unreadable, not from when a turn first waited", () => {
     const time = clock();
     const gate = createGate(time.now);
-    expect(gate.answer(input({ sample: taken(linux(100 * MIB)) }))).toMatchObject({
-      why: "short-of-memory",
-    });
-    time.advance(10 * 60_000);
-    const last = taken(linux(100 * MIB), time.now());
+    const last = taken(linux(100 * MIB));
+    const unreadableFrom = NOW + SAMPLE_MAX_AGE_MS;
     time.advance(SAMPLE_MAX_AGE_MS + READING_GRACE_MS - 1);
-    expect(gate.answer(input({ sample: last }))).toMatchObject({ why: "no-reading" });
+    expect(gate.answer(input({ sample: last, unreadableFrom }))).toMatchObject({
+      why: "no-reading",
+    });
     time.advance(1);
-    expect(gate.answer(input({ sample: last }))).toMatchObject({
+    expect(gate.answer(input({ threadId: "thr_b", sample: last, unreadableFrom }))).toMatchObject({
       action: "proceed",
       why: "reading-unavailable",
     });
   });
 
-  it("holds the first turn after a quiet time even when the readings are long gone", () => {
-    const time = clock();
-    const gate = createGate(time.now);
-    const old = taken(linux(4 * GIB));
-    time.advance(10 * 60_000);
-    expect(gate.answer(input({ sample: old }))).toMatchObject({ why: "no-reading" });
-  });
-
-  it("counts a reading without a free figure as no reading, and keeps the last usable one's time", () => {
+  it("counts a reading without a free figure as no reading", () => {
     const time = clock();
     const gate = createGate(time.now);
     const blank: MemoryReading = {
@@ -431,32 +483,34 @@ describe("patience without a reading", () => {
       cgroup: null,
       machineAvailableBytes: null,
       pressureFullAvg10: null,
+      outer: { state: "absent" },
     };
-    expect(gate.answer(input({ sample: taken(blank) }))).toMatchObject({ why: "no-reading" });
-    time.advance(READING_GRACE_MS);
-    expect(
-      gate.answer(input({ sample: { reading: blank, takenAt: time.now(), usableAt: NOW } })),
-    ).toMatchObject({ why: "no-reading" });
-    expect(gate.answer(input({ sample: { ...taken(blank), takenAt: time.now() } }))).toEqual({
-      action: "proceed",
-      why: "reading-unavailable",
-      readings: "lost",
+    time.advance(READING_GRACE_MS - 1);
+    expect(gate.answer(input({ sample: taken(blank, time.now()) }))).toMatchObject({
+      why: "no-reading",
     });
   });
 
-  it("previews an answer without starting to wait", () => {
-    const time = clock();
-    const gate = createGate(time.now);
-    gate.preview(input({ sample: undefined }));
-    time.advance(READING_GRACE_MS);
-    expect(gate.answer(input({ sample: undefined }))).toMatchObject({ action: "wait" });
+  it("lets every checked turn through at once while the sampler is stopped, without a note", () => {
+    const gate = createGate(clock().now);
+    const stopped = { samplerStopped: true };
+    expect(gate.answer(input({ ...stopped, sample: undefined }))).toEqual({
+      action: "proceed",
+      why: "sampler-stopped",
+    });
+    expect(gate.answer(input({ ...stopped, sample: taken(linux(0)) }))).toEqual({
+      action: "proceed",
+      why: "sampler-stopped",
+    });
+    expect(gate.answer(input({ ...stopped, sample: undefined, runningOnHost: [] }))).toEqual({
+      action: "proceed",
+      why: "few-running",
+    });
   });
 });
 
 describe("the note on unchecked turns", () => {
   function unchecked(gate: ReturnType<typeof createGate>, time: ReturnType<typeof clock>) {
-    gate.answer(input({ sample: undefined }));
-    gate.answer(input({ threadId: "thr_next", sample: undefined }));
     time.advance(READING_GRACE_MS);
     const answer = gate.answer(input({ sample: undefined }));
     time.advance(1);
@@ -518,6 +572,7 @@ describe("the note on unchecked turns", () => {
             usableAt === null
               ? undefined
               : { reading: linux(100 * MIB), takenAt: usableAt, usableAt },
+          unreadableFrom: usableAt === null ? 0 : usableAt + SAMPLE_MAX_AGE_MS,
           runningOnHost: [],
         }),
       );
@@ -557,7 +612,6 @@ describe("the note on unchecked turns", () => {
   it("previews an unchecked start without saying that readings were lost", () => {
     const time = clock();
     const gate = createGate(time.now);
-    gate.answer(input({ sample: undefined }));
     time.advance(READING_GRACE_MS);
     expect(gate.preview(input({ sample: undefined }))).toEqual({
       action: "proceed",
@@ -567,88 +621,46 @@ describe("the note on unchecked turns", () => {
   });
 });
 
-describe("turns it holds", () => {
-  const short = taken(linux(100 * MIB));
-  const due = (gate: ReturnType<typeof createGate>, sample: Sample = short) => [
-    ...gate
-      .due(settings, readings({ [HOST.id]: sample }), [{ id: "thr_running", hostId: HOST.id }])
-      .keys(),
-  ];
-
-  it("are due when they would go ahead now", () => {
-    const gate = createGate(clock().now);
-    expect(gate.answer(input({ threadId: "thr_a", sample: short })).action).toBe("wait");
-    expect(gate.hasWaiting()).toBe(true);
-    expect(gate.waitingOn(HOST.id)).toBe(1);
-    expect(due(gate)).toEqual([]);
-    expect(due(gate, taken(linux(4 * GIB)))).toEqual(["thr_a"]);
+describe("the budget of the group around the machine", () => {
+  const withOuter = (outer: OuterBudget): MemoryReading => ({
+    supported: true,
+    cgroup: { limitBytes: 8 * GIB, workingSetBytes: 4 * GIB },
+    machineAvailableBytes: 16 * GIB,
+    pressureFullAvg10: 0,
+    outer,
   });
 
-  it.each([
-    [
-      "any other answer",
-      (gate: ReturnType<typeof createGate>) => gate.answer(input({ threadId: "thr_a" })),
-    ],
-    ["an answer without the gate", (gate: ReturnType<typeof createGate>) => gate.passed("thr_a")],
-    ["a dispatched row", (gate: ReturnType<typeof createGate>) => gate.dispatched("thr_a")],
-    ["a started turn", (gate: ReturnType<typeof createGate>) => gate.active("thr_a")],
-    ["a removed thread", (gate: ReturnType<typeof createGate>) => gate.removed("thr_a")],
-  ])("are forgotten on %s", (_case, forget) => {
-    const gate = createGate(clock().now);
-    gate.answer(input({ threadId: "thr_a", sample: short }));
-    forget(gate);
-    expect(gate.hasWaiting()).toBe(false);
+  it("joins the smaller of the free figures when it is known", () => {
+    expect(freeBytes(withOuter({ state: "ok", freeBytes: GIB }))).toBe(GIB);
+    expect(freeBytes(withOuter({ state: "ok", freeBytes: 6 * GIB }))).toBe(4 * GIB);
+    expect(freeBytes(withOuter({ state: "absent" }))).toBe(4 * GIB);
   });
 
-  it("stay when the thread's turn ends", () => {
-    const gate = createGate(clock().now);
-    gate.answer(input({ threadId: "thr_a", sample: short }));
-    gate.ended("thr_a");
-    expect(gate.hasWaiting()).toBe(true);
+  it("makes the reading unusable when it is published but cannot be trusted", () => {
+    expect(freeBytes(withOuter({ state: "unavailable" }))).toBeNull();
   });
 
-  it("in doubt are due until a re-attempt 10 s later, then forgotten", () => {
+  it("holds a new turn when the container has room but the group around it does not", () => {
+    const gate = createGate(clock().now);
+    expect(
+      gate.answer(input({ sample: taken(withOuter({ state: "ok", freeBytes: 100 * MIB })) })),
+    ).toMatchObject({ action: "wait", why: "short-of-memory" });
+  });
+
+  it("holds a turn for 30 s while it is unavailable, then lets it through unchecked", () => {
     const time = clock();
     const gate = createGate(time.now);
-    gate.answer(input({ threadId: "thr_a", sample: short }));
-    gate.cancelled("thr_a");
-    for (let waited = 0; waited < FORGET_AFTER_MS; waited += 5_000) {
-      const now = gate.due(settings, readings({ [HOST.id]: short }), []);
-      expect([...now.keys()]).toEqual(["thr_a"]);
-      gate.rechecked(now);
-      expect(gate.hasWaiting()).toBe(true);
-      time.advance(5_000);
-    }
-    gate.rechecked(gate.due(settings, readings({ [HOST.id]: short }), []));
-    expect(gate.hasWaiting()).toBe(false);
-  });
-
-  it("asked again after a re-attempt are no longer in doubt", () => {
-    const time = clock();
-    const gate = createGate(time.now);
-    gate.answer(input({ threadId: "thr_a", sample: short }));
-    gate.cancelled("thr_a");
-    time.advance(FORGET_AFTER_MS);
-    const last = gate.due(settings, readings({ [HOST.id]: short }), []);
-    gate.answer(input({ threadId: "thr_a", sample: short }));
-    gate.rechecked(last);
-    expect(gate.hasWaiting()).toBe(true);
-    time.advance(FORGET_AFTER_MS);
-    expect(due(gate)).toEqual([]);
-    expect(gate.hasWaiting()).toBe(true);
-  });
-
-  it("re-attempted because they would go ahead are forgotten after 10 s", () => {
-    const time = clock();
-    const gate = createGate(time.now);
-    gate.answer(input({ threadId: "thr_a", sample: short }));
-    const enough = taken(linux(4 * GIB));
-    gate.rechecked(gate.due(settings, readings({ [HOST.id]: enough }), []));
-    time.advance(FORGET_AFTER_MS - 1);
-    gate.rechecked(gate.due(settings, readings({ [HOST.id]: enough }), []));
-    expect(gate.hasWaiting()).toBe(true);
+    const unavailable = withOuter({ state: "unavailable" });
+    time.advance(READING_GRACE_MS - 1);
+    expect(gate.answer(input({ sample: taken(unavailable, time.now()) }))).toMatchObject({
+      action: "wait",
+      why: "no-reading",
+    });
     time.advance(1);
-    gate.rechecked(gate.due(settings, readings({ [HOST.id]: enough }), []));
-    expect(gate.hasWaiting()).toBe(false);
+    expect(gate.answer(input({ sample: taken(unavailable, time.now()) }))).toEqual({
+      action: "proceed",
+      why: "reading-unavailable",
+      readings: "lost",
+    });
   });
 });

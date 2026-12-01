@@ -5,7 +5,6 @@ export const SAMPLE_MAX_AGE_MS = 15_000;
 export const READING_GRACE_MS = 30_000;
 export const PENDING_MAX_MS = 120_000;
 export const ADMISSION_WINDOW_MS = 45_000;
-export const FORGET_AFTER_MS = 10_000;
 export const MAX_REASON_LENGTH = 200;
 
 export interface GateSettings {
@@ -45,12 +44,18 @@ export interface DispatchQuestion {
   threadId: string;
   threadStatus: string;
   host: GateHost | null;
+  /** The queued rows this attempt re-tries; none for an inline send. */
+  rows: readonly string[];
 }
 
 export interface GateInput {
   question: DispatchQuestion;
   settings: GateSettings;
   sample: Sample | undefined;
+  /** Monotonic milliseconds from which the machine counts as unreadable. */
+  unreadableFrom: number;
+  /** The sampler ran and stopped: nothing reads memory or wakes held turns. */
+  samplerStopped: boolean;
   /** The threads the server lists as running, on every machine. */
   running: readonly RunningThread[];
 }
@@ -63,6 +68,7 @@ export type Verdict =
         | "disabled"
         | "unsupported"
         | "reading-unavailable"
+        | "sampler-stopped"
         | "few-running"
         | "enough-memory";
     }
@@ -78,28 +84,19 @@ export type Verdict =
  */
 export type Answer = Verdict & { readings?: "lost" | "back" };
 
-/** Waiting turns that are to be asked about again. */
-export type Due = ReadonlyMap<string, Waiting>;
-
 interface Admitted {
   hostId: string;
   at: number;
-  /** Another plugin or core held the attempt; the gate is asked again when it is re-tried. */
-  queued: boolean;
+  /** The queued rows of the attempt that took the share. */
+  rows: ReadonlySet<string>;
   runningAt: number | null;
-}
-
-interface Waiting {
-  hostId: string;
-  since: number;
-  /** Set when a re-attempt was asked for without the hook being asked again. */
-  recheckedAt: number | null;
 }
 
 const ADMITTING: ReadonlySet<Verdict["why"]> = new Set([
   "few-running",
   "enough-memory",
   "reading-unavailable",
+  "sampler-stopped",
 ]);
 
 export function isNewTurnOnHost(
@@ -123,9 +120,12 @@ function bounded(reason: string): string {
 
 export function freeBytes(reading: MemoryReading | null): number | null {
   if (reading === null || !reading.supported) return null;
+  // An outer budget that is published but cannot be trusted makes the reading unusable.
+  if (reading.outer.state === "unavailable") return null;
   const room = [
     reading.cgroup === null ? null : reading.cgroup.limitBytes - reading.cgroup.workingSetBytes,
     reading.machineAvailableBytes,
+    reading.outer.state === "ok" ? reading.outer.freeBytes : null,
   ].filter((value): value is number => value !== null);
   return room.length === 0 ? null : Math.min(...room);
 }
@@ -142,33 +142,20 @@ export function createGate(now: () => number) {
   // The turns this gate let through. A thread's memory does not show in a
   // reading until it has loaded, so it holds a share meanwhile.
   const admitted = new Map<string, Admitted>();
-  // The turns whose latest answer from this gate was to wait.
-  const waiting = new Map<string, Waiting>();
   // Since when each machine's turns have gone ahead without a reading.
   const unchecked = new Map<string, number>();
 
   function holdsShare(entry: Admitted, listed: boolean, at: number): boolean {
-    if (entry.runningAt !== null) return listed && at - entry.runningAt < ADMISSION_WINDOW_MS;
+    // A running list read before the turn started may not show it yet.
+    if (entry.runningAt !== null) return at - entry.runningAt < ADMISSION_WINDOW_MS;
     // bb reports nothing when a cleared turn fails while core prepares it, so a
     // turn that never shows as running stops holding its share at some point.
-    return listed || (!entry.queued && at - entry.at < PENDING_MAX_MS);
+    return listed || at - entry.at < PENDING_MAX_MS;
   }
 
   function forgetSpent(listed: ReadonlySet<string>, at: number): void {
-    for (const [id, entry] of admitted) {
-      const spent =
-        entry.runningAt === null
-          ? !listed.has(id) && (entry.queued || at - entry.at >= PENDING_MAX_MS)
-          : at - entry.runningAt >= ADMISSION_WINDOW_MS;
-      if (spent) admitted.delete(id);
-    }
-  }
-
-  function waitingSince(hostId: string): number | null {
-    let since: number | null = null;
-    for (const entry of waiting.values())
-      if (entry.hostId === hostId && (since === null || entry.since < since)) since = entry.since;
-    return since;
+    for (const [id, entry] of admitted)
+      if (!holdsShare(entry, listed.has(id), at)) admitted.delete(id);
   }
 
   /** The other chats on a host, and how many of them hold a share. */
@@ -189,7 +176,7 @@ export function createGate(now: () => number) {
       if (id === threadId || entry.hostId !== hostId) continue;
       if (!holdsShare(entry, listed.has(id), at)) continue;
       shares += 1;
-      if (entry.runningAt === null) chats.add(id);
+      chats.add(id);
     }
     return { count: chats.size, shares };
   }
@@ -201,16 +188,14 @@ export function createGate(now: () => number) {
     if (sample?.reading?.supported === false) return { action: "proceed", why: "unsupported" };
     const others = chatsOnHost(question.host.id, question.threadId, input.running, at);
     if (others.count < settings.minRunning) return { action: "proceed", why: "few-running" };
+    // A turn held now would wait for a wake that nothing sends.
+    if (input.samplerStopped) return { action: "proceed", why: "sampler-stopped" };
     const host = hostLabel(question.host);
     const free = freshFreeBytes(sample, at);
     if (free === null) {
       // A reading that stays away must not hold chats forever: the thread-count
       // limit still guards a machine this gate cannot see.
-      const usableAt = sample?.usableAt ?? null;
-      const since = waitingSince(question.host.id);
-      const waited = since === null ? 0 : at - since;
-      const unreadable = usableAt === null ? waited : at - (usableAt + SAMPLE_MAX_AGE_MS);
-      if (waited >= READING_GRACE_MS && unreadable >= READING_GRACE_MS)
+      if (at - input.unreadableFrom >= READING_GRACE_MS)
         return { action: "proceed", why: "reading-unavailable" };
       return {
         action: "wait",
@@ -257,66 +242,40 @@ export function createGate(now: () => number) {
       const at = now();
       forgetSpent(new Set(input.running.map((thread) => thread.id)), at);
       const verdict = decide(input, at);
-      const { host, threadId } = input.question;
-      if (host === null) {
-        waiting.delete(threadId);
-        return verdict;
-      }
+      const { host, threadId, rows } = input.question;
+      if (host === null) return verdict;
       let readings: Answer["readings"] = endUnchecked(host.id, input.sample) ? "back" : undefined;
-      if (verdict.action === "wait") {
-        const since = waiting.get(threadId)?.since ?? at;
-        waiting.set(threadId, { hostId: host.id, since, recheckedAt: null });
-      } else {
-        waiting.delete(threadId);
-        if (ADMITTING.has(verdict.why))
-          admitted.set(threadId, { hostId: host.id, at, queued: false, runningAt: null });
-      }
+      if (verdict.action === "proceed" && ADMITTING.has(verdict.why))
+        admitted.set(threadId, {
+          hostId: host.id,
+          at,
+          rows: new Set(rows),
+          runningAt: admitted.get(threadId)?.runningAt ?? null,
+        });
       if (verdict.why === "reading-unavailable" && !unchecked.has(host.id)) {
         unchecked.set(host.id, at);
         readings = "lost";
       }
       return readings === undefined ? verdict : { ...verdict, readings };
     },
-    /** The hook let the turn through without asking the gate. */
-    passed(threadId: string): void {
-      waiting.delete(threadId);
-    },
-    /** An attempt of the thread was stored as a waiting row. */
-    queued(threadId: string): void {
+    /**
+     * A row was stored as waiting. Only a row of the attempt this gate let
+     * through means that attempt went back to the queue; any other row of the
+     * thread is another message, whose dispatch the gate is asked about anew.
+     */
+    queued(threadId: string, rowId: string): void {
       const entry = admitted.get(threadId);
-      if (entry !== undefined && entry.runningAt === null) entry.queued = true;
-    },
-    /** A queued row of the thread dispatched. */
-    dispatched(threadId: string): void {
-      waiting.delete(threadId);
+      if (entry !== undefined && entry.runningAt === null && entry.rows.has(rowId))
+        admitted.delete(threadId);
     },
     /** The thread's turn started running. */
     active(threadId: string): void {
       const entry = admitted.get(threadId);
       if (entry !== undefined) entry.runningAt ??= now();
-      waiting.delete(threadId);
     },
-    /** The thread's turn ended. */
+    /** The thread's turn ended, or the thread is gone. */
     ended(threadId: string): void {
       admitted.delete(threadId);
-    },
-    /** The thread is gone with all its rows. */
-    removed(threadId: string): void {
-      admitted.delete(threadId);
-      waiting.delete(threadId);
-    },
-    /** A user removed one row of the thread; others may remain. */
-    cancelled(threadId: string): void {
-      const entry = waiting.get(threadId);
-      if (entry !== undefined) entry.recheckedAt ??= now();
-    },
-    hasWaiting(): boolean {
-      return waiting.size > 0;
-    },
-    waitingOn(hostId: string): number {
-      let count = 0;
-      for (const entry of waiting.values()) if (entry.hostId === hostId) count += 1;
-      return count;
     },
     /** The machines whose unchecked time ended, each reported once. */
     readingsBack(readings: Readings): string[] {
@@ -326,49 +285,6 @@ export function createGate(now: () => number) {
         else if (endUnchecked(hostId, readings.get(hostId))) back.push(hostId);
       }
       return back;
-    },
-    /** Every waiting turn. */
-    allWaiting(): Due {
-      return new Map(waiting);
-    },
-    /** The waiting turns that would go ahead now, or whose rows are in doubt. */
-    due(settings: GateSettings, readings: Readings, running: readonly RunningThread[]): Due {
-      const at = now();
-      const due = new Map<string, Waiting>();
-      for (const [threadId, entry] of waiting) {
-        const verdict = decide(
-          {
-            question: {
-              attempt: "start-turn",
-              threadId,
-              threadStatus: "idle",
-              host: { id: entry.hostId, name: entry.hostId },
-            },
-            settings,
-            sample: readings.get(entry.hostId),
-            running,
-          },
-          at,
-        );
-        if (verdict.action === "proceed" || entry.recheckedAt !== null) due.set(threadId, entry);
-      }
-      return due;
-    },
-    /**
-     * Core was asked to re-attempt the due turns. One re-attempted for 10 s
-     * is forgotten, its last chance spent: that is bb's time limit for a hook
-     * pass, so a row whose attempt had begun before the first re-attempt is
-     * stored by then, and a turn that is gone is not asked about again. If its
-     * row still exists, the hook is asked and the turn comes back.
-     */
-    rechecked(due: Due): void {
-      const at = now();
-      for (const [threadId, entry] of due) {
-        if (waiting.get(threadId) !== entry) continue;
-        if (entry.recheckedAt !== null && at - entry.recheckedAt >= FORGET_AFTER_MS)
-          waiting.delete(threadId);
-        else entry.recheckedAt ??= at;
-      }
     },
   };
 }

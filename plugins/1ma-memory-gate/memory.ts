@@ -1,4 +1,5 @@
-import type { MemoryReading } from "./contract.js";
+import { z } from "zod";
+import type { MemoryReading, OuterBudget } from "./contract.js";
 
 export const CGROUP_MOUNT = "/sys/fs/cgroup";
 export const MEMORY_FILES = {
@@ -9,11 +10,25 @@ export const MEMORY_FILES = {
 } as const;
 export const MAX_MOUNTINFO_BYTES = 2 ** 20;
 export const MAX_CGROUP_LEVELS = 64;
+/** The outer budget file, under the home directory of the machine process's user. */
+export const OUTER_STATUS_PATH = [".1ma-host-resources", "status.json"] as const;
+export const OUTER_STATUS_MAX_SKEW_MS = 5_000;
 
 /** Resolves to null when the file is missing, unreadable or over the bound. */
 export type ReadFile = (path: string, maxBytes?: number) => Promise<string | null>;
 
+/**
+ * Resolves to undefined when the file does not exist, and to null when it
+ * exists but is unreadable or over the bound.
+ */
+export type ReadOptionalFile = (
+  path: string,
+  maxBytes?: number,
+) => Promise<string | null | undefined>;
+
 export type LinuxReading = Extract<MemoryReading, { supported: true }>;
+/** What the machine's own kernel files tell. */
+export type KernelReading = Omit<LinuxReading, "outer">;
 type Budget = NonNullable<LinuxReading["cgroup"]>;
 
 interface Level {
@@ -162,8 +177,49 @@ function room(budget: Budget): number {
   return budget.limitBytes - budget.workingSetBytes;
 }
 
+// zod refuses an integer past the safe range.
+const byteCount = z.number().int().nonnegative();
+
+const outerStatusSchema = z.object({
+  version: z.literal(1),
+  updated_at_unix_ms: byteCount,
+  parent_free_bytes: byteCount,
+  check_budget_bytes: byteCount,
+  active_check_budget_bytes: byteCount,
+  active_check_working_set_bytes: byteCount,
+  host_available_bytes: byteCount,
+});
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The outer budget from the text of its file: undefined when the file does not
+ * exist, null when it could not be read. `wallNow` is the wall clock in ms.
+ */
+export function outerBudget(text: string | null | undefined, wallNow: number): OuterBudget {
+  if (text === undefined) return { state: "absent" };
+  const status = text === null ? null : outerStatusSchema.safeParse(parseJson(text)).data;
+  if (status == null || Math.abs(wallNow - status.updated_at_unix_ms) > OUTER_STATUS_MAX_SKEW_MS)
+    return { state: "unavailable" };
+  // A running check keeps the rest of its reserve.
+  const kept = Math.max(
+    0,
+    status.active_check_budget_bytes - status.active_check_working_set_bytes,
+  );
+  return {
+    state: "ok",
+    freeBytes: Math.min(status.host_available_bytes, Math.max(0, status.parent_free_bytes - kept)),
+  };
+}
+
 /** A memory reading of this Linux machine from kernel files, never throwing. */
-export async function readMemory(read: ReadFile): Promise<LinuxReading> {
+export async function readMemory(read: ReadFile): Promise<KernelReading> {
   const [cgroupFile, mountinfo, meminfo, machinePressure] = await Promise.all([
     readOrNull(read, MEMORY_FILES.selfCgroup),
     readOrNull(read, MEMORY_FILES.mountinfo, MAX_MOUNTINFO_BYTES),

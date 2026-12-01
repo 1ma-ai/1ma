@@ -1,3 +1,5 @@
+import { strings } from "./strings.js";
+
 /**
  * Starts a call that is aborted when `outer` aborts or after `ms`, by the
  * plugin's own timer, whether or not the call honours its signal. `answer`
@@ -16,8 +18,8 @@ export function withDeadline<T>(
       reject(new Error(why));
       controller.abort();
     };
-    const stopped = () => giveUp("stopped");
-    const timer = setTimeout(() => giveUp(`no answer in ${String(ms / 1000)} s`), ms);
+    const stopped = () => giveUp(strings.callStopped);
+    const timer = setTimeout(() => giveUp(strings.callTimedOut(ms / 1000)), ms);
     outer.addEventListener("abort", stopped, { once: true });
     release = () => {
       clearTimeout(timer);

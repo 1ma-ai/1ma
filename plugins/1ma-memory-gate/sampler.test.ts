@@ -1,7 +1,7 @@
 import { getEventListeners } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MemoryReading } from "./contract.js";
-import type { GateHost } from "./gate.js";
+import { SAMPLE_MAX_AGE_MS, type GateHost } from "./gate.js";
 import {
   createSampler,
   READ_DEADLINE_MS,
@@ -19,6 +19,7 @@ function linux(freeBytes: number | null): MemoryReading {
     cgroup: null,
     machineAvailableBytes: freeBytes,
     pressureFullAvg10: 0,
+    outer: { state: "absent" },
   };
 }
 
@@ -304,6 +305,69 @@ it("takes no machine for gone before the machine list first answered", async () 
   try {
     await vi.advanceTimersByTimeAsync(0);
     expect(run.sampler.gone(HEALTHY.id)).toBe(false);
+  } finally {
+    await run.stop();
+  }
+});
+
+it("counts a machine that never gave a usable reading as unreadable from its first read", async () => {
+  const run = setup({
+    read: async () => {
+      throw new Error("daemon went away");
+    },
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(run.sampler.unreadableFrom(HEALTHY.id)).toBe(0);
+  } finally {
+    await run.stop();
+  }
+});
+
+it("counts a machine asked about before any read from the first ask", async () => {
+  const run = setup({ connectedHosts: () => new Promise(() => {}) });
+  try {
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(run.sampler.unreadableFrom("hst_9")).toBe(7_000);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(run.sampler.unreadableFrom("hst_9")).toBe(7_000);
+  } finally {
+    await run.stop();
+  }
+});
+
+it("counts a machine as unreadable 15 s after its last usable reading", async () => {
+  let failing = false;
+  const run = setup({
+    read: async () => {
+      if (failing) throw new Error("daemon went away");
+      return linux(MIB);
+    },
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    failing = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(run.sampler.unreadableFrom(HEALTHY.id)).toBe(SAMPLE_MAX_AGE_MS);
+  } finally {
+    await run.stop();
+  }
+});
+
+it("counts a machine as unreadable from its last reconnect", async () => {
+  let failing = false;
+  const run = setup({
+    read: async () => {
+      if (failing) throw new Error("daemon went away");
+      return linux(MIB);
+    },
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    failing = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    run.sampler.reconnected(HEALTHY.id);
+    expect(run.sampler.unreadableFrom(HEALTHY.id)).toBe(20_000);
   } finally {
     await run.stop();
   }

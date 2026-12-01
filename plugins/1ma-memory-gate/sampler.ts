@@ -1,6 +1,6 @@
 import type { MemoryReading } from "./contract.js";
 import { withDeadline } from "./deadline.js";
-import { freeBytes, type GateHost, type Sample } from "./gate.js";
+import { freeBytes, SAMPLE_MAX_AGE_MS, type GateHost, type Sample } from "./gate.js";
 import { strings } from "./strings.js";
 
 export const SAMPLE_INTERVAL_MS = 5_000;
@@ -27,6 +27,7 @@ interface Machine {
   failures: number;
   retryAt: number;
   sample: Sample | undefined;
+  reconnectedAt: number | null;
 }
 
 function errorMessage(error: unknown): string {
@@ -40,6 +41,16 @@ export function createSampler(deps: SamplerDeps) {
   let wake: (() => void) | null = null;
   let listFailing = false;
   let listed = false;
+  // When each machine without a usable reading was first tried or asked about.
+  const firstSeen = new Map<string, number>();
+
+  function seen(id: string): number {
+    const known = firstSeen.get(id);
+    if (known !== undefined) return known;
+    const at = deps.now();
+    firstSeen.set(id, at);
+    return at;
+  }
 
   function machineFor(id: string, name: string): Machine {
     const known = machines.get(id);
@@ -51,12 +62,14 @@ export function createSampler(deps: SamplerDeps) {
       failures: 0,
       retryAt: 0,
       sample: undefined,
+      reconnectedAt: null,
     };
     machines.set(id, machine);
     return machine;
   }
 
   function startRead(id: string, machine: Machine, signal: AbortSignal): void {
+    seen(id);
     if (machine.pending === machine.connection || deps.now() < machine.retryAt) return;
     const connection = machine.connection;
     machine.pending = connection;
@@ -75,10 +88,12 @@ export function createSampler(deps: SamplerDeps) {
       (reading) => {
         if (!current()) return;
         const takenAt = deps.now();
+        const usable = freeBytes(reading) !== null;
+        if (usable) firstSeen.delete(id);
         machine.sample = {
           reading,
           takenAt,
-          usableAt: freeBytes(reading) === null ? (machine.sample?.usableAt ?? null) : takenAt,
+          usableAt: usable ? takenAt : (machine.sample?.usableAt ?? null),
         };
         machine.failures = 0;
         machine.retryAt = 0;
@@ -144,6 +159,17 @@ export function createSampler(deps: SamplerDeps) {
     gone(hostId: string): boolean {
       return listed && !machines.has(hostId);
     },
+    /**
+     * From when the machine counts as unreadable: the latest of 15 s after
+     * its last usable reading, or, if it never gave one, the moment it was
+     * first tried or asked about; and its last reconnect.
+     */
+    unreadableFrom(hostId: string): number {
+      const machine = machines.get(hostId);
+      const usableAt = machine?.sample?.usableAt ?? null;
+      const from = usableAt === null ? seen(hostId) : usableAt + SAMPLE_MAX_AGE_MS;
+      return Math.max(from, machine?.reconnectedAt ?? from);
+    },
     /** Sample again now instead of at the next interval. */
     requestRefresh(): void {
       requested = true;
@@ -158,6 +184,7 @@ export function createSampler(deps: SamplerDeps) {
       if (active === null) return;
       const machine = machineFor(hostId, hostId);
       machine.connection += 1;
+      machine.reconnectedAt = deps.now();
       if (machine.sample !== undefined) machine.sample = { ...machine.sample, reading: null };
       machine.failures = 0;
       machine.retryAt = 0;
