@@ -57,6 +57,7 @@ export interface ActionRow {
   replacedBy: string | null;
   botThreadId: string | null;
   label: string;
+  stopFailedSince: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -76,6 +77,7 @@ interface RawAction {
   replaced_by: string | null;
   bot_thread_id: string | null;
   label: string | null;
+  stop_failed_since: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -100,6 +102,7 @@ function toRow(raw: RawAction): ActionRow {
     replacedBy: raw.replaced_by,
     botThreadId: raw.bot_thread_id,
     label: raw.label ?? raw.id,
+    stopFailedSince: raw.stop_failed_since,
     createdAt: raw.created_at,
     updatedAt: raw.updated_at,
   };
@@ -189,6 +192,7 @@ export class ActionStore {
       result?: string;
       remindAt?: number | null;
       replacedBy?: string;
+      stopFailedSince?: number | null;
     } = {},
   ): boolean {
     const states = "states" in from ? from.states : from;
@@ -210,6 +214,10 @@ export class ActionStore {
     if (fields.replacedBy !== undefined) {
       sets.push("replaced_by = ?");
       values.push(fields.replacedBy);
+    }
+    if (fields.stopFailedSince !== undefined) {
+      sets.push("stop_failed_since = ?");
+      values.push(fields.stopFailedSince);
     }
     const where = [`id = ?`, `state IN (${placeholders})`];
     const expected: Array<string | null> = [id, ...states];

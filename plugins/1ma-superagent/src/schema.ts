@@ -131,4 +131,5 @@ export const MIGRATIONS: string[] = [
   `UPDATE questions SET state = 'canceled'
    WHERE kind = 'main_rollback' AND state IN ('queued', 'open') AND instr(expected_version, '>') = 0`,
   `ALTER TABLE pr_links ADD COLUMN conflict_since INTEGER`,
+  `ALTER TABLE actions ADD COLUMN stop_failed_since INTEGER`,
 ];

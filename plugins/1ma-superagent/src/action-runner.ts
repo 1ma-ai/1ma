@@ -64,6 +64,10 @@ export interface ActionDeps {
   readonly warn: (message: string) => void;
 }
 
+function unknownKey(action: ActionRow): string {
+  return `${UNKNOWN_KIND}:${action.id}:${action.remindAt ?? "first"}`;
+}
+
 function chatRef(serverId: ServerId, threadId: string): string {
   return `${serverId}:${threadId}`;
 }
@@ -312,10 +316,10 @@ export async function runActions(deps: ActionDeps): Promise<void> {
     const [only] = found;
     if (found.length === 1 && only !== undefined) {
       if (deps.actions.transition(action.id, ["unknown"], "bound", now, { threadId: only }))
-        deps.questions.cancel(`${UNKNOWN_KIND}:${action.id}`);
+        deps.questions.cancel(unknownKey(action));
     } else if (found.length > 1) {
       if (!deps.actions.transition(action.id, ["unknown"], "ambiguous", now)) continue;
-      deps.questions.cancel(`${UNKNOWN_KIND}:${action.id}`);
+      deps.questions.cancel(unknownKey(action));
       deps.questions.ask(
         {
           key: `${AMBIGUOUS_KIND}:${action.id}`,
@@ -342,7 +346,7 @@ export async function runActions(deps: ActionDeps): Promise<void> {
     ) {
       deps.questions.ask(
         {
-          key: `${UNKNOWN_KIND}:${action.id}`,
+          key: unknownKey(action),
           kind: UNKNOWN_KIND,
           subject: action.id,
           expectedVersion: `${action.state}|${action.remindAt ?? ""}`,
@@ -417,17 +421,19 @@ export async function runActions(deps: ActionDeps): Promise<void> {
             return;
           }
           if (deps.signal.aborted || statuses.some(isRunningStatus)) return;
+          const at = deps.now();
           if (
             !admit() ||
-            !deps.actions.transition(action.id, position, "canceled", deps.now(), {
+            !deps.actions.transition(action.id, position, "canceled", at, {
               threadId: first,
               result: STOPPED_LATE,
+              stopFailedSince: null,
             })
           )
             return;
           deps.questions.ask(
             {
-              key: `${NOTICE_KIND}:late:${action.id}`,
+              key: `${NOTICE_KIND}:late:${action.id}:${at}`,
               kind: NOTICE_KIND,
               subject: action.id,
               expectedVersion: "1",
@@ -459,19 +465,27 @@ export async function runActions(deps: ActionDeps): Promise<void> {
       }
       const revived = seenStopped && running.length > 0;
       if (requested.every(Boolean)) {
-        if (seenStopped && !revived) return;
+        if (seenStopped && !revived) {
+          if (action.stopFailedSince !== null && admit())
+            deps.actions.transition(action.id, position, "canceled", deps.now(), {
+              stopFailedSince: null,
+            });
+          return;
+        }
+        const at = deps.now();
         if (
           !admit() ||
-          !deps.actions.transition(action.id, position, "canceled", deps.now(), {
+          !deps.actions.transition(action.id, position, "canceled", at, {
             threadId: first,
             result: STOPPING_LATE,
+            stopFailedSince: null,
           })
         )
           return;
         if (revived)
           deps.questions.ask(
             {
-              key: `${REVIVED_KIND}:${action.id}`,
+              key: `${REVIVED_KIND}:${action.id}:${at}`,
               kind: REVIVED_KIND,
               subject: action.id,
               expectedVersion: "1",
@@ -491,23 +505,31 @@ export async function runActions(deps: ActionDeps): Promise<void> {
           );
         return;
       }
-      if (stillAsRead())
-        deps.questions.ask(
-          {
-            key: `${NOTICE_KIND}:stopping:${action.id}`,
-            kind: NOTICE_KIND,
-            subject: action.id,
-            expectedVersion: "1",
-            card: ackCard(
-              strings.stoppingTitle,
-              strings.stoppingObserved(chats(targets)),
-              strings.lateAffected,
-              strings.stoppingRecommendation,
-            ),
-            priority: 40,
-          },
-          deps.now(),
-        );
+      if (!stillAsRead()) return;
+      const since = action.stopFailedSince ?? deps.now();
+      if (
+        action.stopFailedSince === null &&
+        !deps.actions.transition(action.id, position, "canceled", since, {
+          stopFailedSince: since,
+        })
+      )
+        return;
+      deps.questions.ask(
+        {
+          key: `${NOTICE_KIND}:stopping:${action.id}:${since}`,
+          kind: NOTICE_KIND,
+          subject: action.id,
+          expectedVersion: "1",
+          card: ackCard(
+            strings.stoppingTitle,
+            strings.stoppingObserved(chats(targets)),
+            strings.lateAffected,
+            strings.stoppingRecommendation,
+          ),
+          priority: 40,
+        },
+        deps.now(),
+      );
     }),
   );
 }

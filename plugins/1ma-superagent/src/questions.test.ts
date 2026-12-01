@@ -327,6 +327,27 @@ describe("question dispatcher", () => {
     expect(store.waiting()).toHaveLength(1);
   });
 
+  it("asks a key again only after its earlier card was canceled or expired", () => {
+    const { store, ask } = setup();
+    const kinds = kindsOf([]);
+    const answered = ask("answered");
+    const dismissed = ask("dismissed");
+    const expired = ask("expired");
+    if (answered === null || dismissed === null || expired === null) throw new Error("not asked");
+    expect(ask("answered")).toBeNull();
+    for (const id of [answered, dismissed, expired]) store.markOpen(id, CHAT, `t_${id}`, 1_000);
+    expect(ask("dismissed")).toBeNull();
+    expect(store.answer(answered, `t_${answered}`, "yes", kinds, 1_500)).toBe("applied");
+    store.closeAs(dismissed, `t_${dismissed}`, "dismissed");
+    store.closeAs(expired, `t_${expired}`, "expired");
+    expect(ask("answered")).toBeNull();
+    expect(ask("dismissed")).toBeNull();
+    expect(ask("expired")).not.toBeNull();
+    ask("canceled");
+    store.cancel("canceled");
+    expect(ask("canceled")).not.toBeNull();
+  });
+
   it("closes a card the owner dismissed", async () => {
     const { makeDispatcher, ask, pending, harness, store, settle } = setup();
     ask("first");

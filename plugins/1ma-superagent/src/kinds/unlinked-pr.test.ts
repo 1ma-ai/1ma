@@ -113,6 +113,32 @@ describe("unlinked PR questions", () => {
     expect(again[0]?.id).not.toBe(first?.id);
   });
 
+  it("asks again about a PR that lost its link after the owner closed the card of an earlier spell", () => {
+    const { prStore, questions } = setup();
+    const at = 1_000 + UNLINKED_GRACE_MS;
+    askAboutUnlinked(prStore, questions, policy, at);
+    const id = questions.waiting()[0]?.id ?? "";
+    questions.markOpen(id, "thr_bot", "t", at);
+    questions.closeAs(id, "t", "dismissed");
+    const pull = {
+      repo: "example/app",
+      number: 7,
+      state: "open" as const,
+      author: "mac-bot",
+      headRepo: "example/app",
+      headRef: "feature/x",
+      headSha: "abc",
+      createdAt: 0,
+      updatedAt: 1,
+    };
+    prStore.record(pull, { kind: "claim", serverId: "mac", threadId: "thr_a" }, null, at + 1_000);
+    askAboutUnlinked(prStore, questions, policy, at + 1_000);
+    prStore.record(pull, { kind: "none", problem: null }, "mac:thr_a", at + 2_000);
+    askAboutUnlinked(prStore, questions, policy, at + 2_000 + UNLINKED_GRACE_MS);
+    askAboutUnlinked(prStore, questions, policy, at + 3_000 + UNLINKED_GRACE_MS);
+    expect(questions.waiting()).toHaveLength(1);
+  });
+
   it("does not ask about a PR by someone else's account", () => {
     const { prStore, questions } = setup("stranger");
     askAboutUnlinked(prStore, questions, policy, 1_000 + UNLINKED_GRACE_MS);

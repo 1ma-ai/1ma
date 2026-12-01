@@ -109,24 +109,32 @@ export class QuestionStore {
   ask(input: AskInput, now: number): string | null {
     const card = cardSchema.parse(input.card);
     const id = `q_${randomUUID()}`;
-    const result = this.#db
-      .prepare(
-        `INSERT INTO questions (id, key, kind, chat_thread_id, subject, expected_version, card, priority, state, created_at, expires_at)
-         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'queued', ?, ?)
-         ON CONFLICT DO NOTHING`,
-      )
-      .run(
-        id,
-        input.key,
-        input.kind,
-        input.subject,
-        input.expectedVersion,
-        JSON.stringify(card),
-        input.priority,
-        now,
-        now + QUESTION_TIMEOUT_MS,
-      );
-    return result.changes === 1 ? id : null;
+    const insert = this.#db.transaction((): string | null => {
+      const asked = this.#db
+        .prepare(
+          `SELECT 1 FROM questions WHERE key = ? AND state IN ('queued', 'open', 'answered', 'dismissed') LIMIT 1`,
+        )
+        .get(input.key);
+      if (asked !== undefined) return null;
+      this.#db
+        .prepare(
+          `INSERT INTO questions (id, key, kind, chat_thread_id, subject, expected_version, card, priority, state, created_at, expires_at)
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'queued', ?, ?)`,
+        )
+        .run(
+          id,
+          input.key,
+          input.kind,
+          input.subject,
+          input.expectedVersion,
+          JSON.stringify(card),
+          input.priority,
+          now,
+          now + QUESTION_TIMEOUT_MS,
+        );
+      return id;
+    });
+    return insert();
   }
 
   live(key: string): QuestionRow | null {
@@ -134,16 +142,6 @@ export class QuestionStore {
       .prepare(`SELECT * FROM questions WHERE key = ? AND state IN ('queued', 'open')`)
       .get(key) as RawQuestion | undefined;
     return raw === undefined ? null : toRow(raw);
-  }
-
-  isPendingOrDecided(key: string): boolean {
-    return (
-      this.#db
-        .prepare(
-          `SELECT 1 FROM questions WHERE key = ? AND state IN ('queued', 'open', 'answered', 'dismissed') LIMIT 1`,
-        )
-        .get(key) !== undefined
-    );
   }
 
   latest(key: string): QuestionRow | null {

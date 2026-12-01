@@ -82,8 +82,9 @@ export function askAboutUnlinked(
   policy: RepoPolicy,
   now: number,
 ): void {
+  const waiting = questions.waiting().filter((question) => question.kind === UNLINKED_KIND);
   for (const link of prStore.all()) {
-    const key = `${UNLINKED_KIND}:${subject(link)}`;
+    const key = `${UNLINKED_KIND}:${subject(link)}:${link.unlinkedSince ?? ""}`;
     const ours = [...policy.connected.values()].some(
       (repo) =>
         repo.repo === link.repo &&
@@ -92,12 +93,11 @@ export function askAboutUnlinked(
     );
     const unlinked =
       link.prState === "open" && link.deliveryThreadId === null && link.unlinkedSince !== null;
-    if (!unlinked || !ours) {
-      questions.cancel(key);
-      continue;
-    }
-    if (now - (link.unlinkedSince ?? now) < UNLINKED_GRACE_MS) continue;
-    if (questions.isPendingOrDecided(key)) continue;
+    const live = unlinked && ours;
+    for (const question of waiting)
+      if (question.subject === subject(link) && (!live || question.key !== key))
+        questions.cancel(question.key);
+    if (!live || now - (link.unlinkedSince ?? now) < UNLINKED_GRACE_MS) continue;
     questions.ask(
       {
         key,

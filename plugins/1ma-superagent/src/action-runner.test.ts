@@ -1,16 +1,21 @@
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import {
   LATE_WINDOW_MS,
+  NOTICE_KIND,
   RELEASED_LATE,
   REVIVED_KIND,
   UNKNOWN_AFTER_MS,
   UNKNOWN_KIND,
   WAIT_MS,
+  noticeKind,
   revivedKind,
   runActions,
   unknownKind,
 } from "./action-runner.js";
+import { inPlace } from "./background.js";
+import { QuestionDispatcher } from "./dispatcher.js";
 import { ActionStore, type SpawnParams } from "./actions.js";
 import type { PluginSettings } from "./admission.js";
 import {
@@ -20,7 +25,7 @@ import {
   type SpawnedThread,
   type ThreadMetadataRow,
 } from "./observation.js";
-import { QuestionStore } from "./questions.js";
+import { type QuestionKind, QuestionStore, questionPayloadSchema } from "./questions.js";
 import { repoPolicy } from "./repos.js";
 import { MIGRATIONS } from "./schema.js";
 import { createRemoteHttpExecutor } from "./executors/remote-http.js";
@@ -385,6 +390,109 @@ describe("spawn actions", () => {
   const titles = (t: ReturnType<typeof setup>) =>
     t.questions.waiting().map((item) => item.card.title);
 
+  function ownerCards(t: ReturnType<typeof setup>) {
+    const { bb, harness } = createFakePluginHost({ pluginId: "1ma-superagent" });
+    const dispatcher = new QuestionDispatcher({
+      requestInput: (request, options) => bb.ui.requestInput(request, options),
+      warn: () => {},
+      background: inPlace,
+      store: t.questions,
+      chat: () => "thr_bot",
+      now: t.now,
+      signal: new AbortController().signal,
+    });
+    const kinds = new Map<string, QuestionKind>([
+      [NOTICE_KIND, noticeKind()],
+      [UNKNOWN_KIND, unknownKind(t.actions)],
+      [REVIVED_KIND, revivedKind(t.actions)],
+    ]);
+    const shown = () => {
+      dispatcher.dispatch();
+      const request = harness.inspection.pendingInteractions[0];
+      if (request === undefined) throw new Error("no card shown");
+      return { request, ...questionPayloadSchema.parse(request.payload) };
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      async close() {
+        const { request } = shown();
+        harness.behavior.cancelInteraction(request.id);
+        await settle();
+      },
+      async press(optionId: string) {
+        const { request, questionId, token } = shown();
+        expect(t.questions.answer(questionId, token, optionId, kinds, t.now())).toBe("applied");
+        harness.behavior.submitInteraction(request.id, { token, optionId });
+        await settle();
+      },
+    };
+  }
+
+  for (const [how, label] of [
+    ["close", "closes"],
+    ["ok", "acknowledges"],
+  ] as const)
+    it(`keeps stopping and asks nothing more about a stop that keeps failing once the owner ${label} the notice`, async () => {
+      const t = setup();
+      const { chat } = await lateChat(t);
+      chat.status = "active";
+      t.stopping.failures = 4;
+      const cards = ownerCards(t);
+      await t.run();
+      expect(titles(t)).toEqual(["Отменённый чат создан, остановить пока не удалось"]);
+      if (how === "close") await cards.close();
+      else await cards.press("ok");
+      expect(t.questions.waiting()).toEqual([]);
+      for (let pass = 0; pass < 3; pass += 1) {
+        t.advance(60_000);
+        await t.run();
+        expect(t.questions.waiting()).toEqual([]);
+      }
+      expect(t.stopping.failures).toBe(0);
+    });
+
+  it("asks again about a stop that fails after a pass in which every stop was answered", async () => {
+    const t = setup();
+    const { id, chat } = await lateChat(t);
+    chat.status = "active";
+    t.stopping.failures = 1;
+    const cards = ownerCards(t);
+    await t.run();
+    await cards.close();
+    t.advance(60_000);
+    await t.run();
+    expect(t.stopped).toEqual(["thr_late"]);
+    expect(t.actions.get(id)?.result).toBe("stopping late");
+    t.stopping.failures = 2;
+    t.advance(60_000);
+    await t.run();
+    expect(titles(t)).toEqual(["Отменённый чат создан, остановить пока не удалось"]);
+    t.advance(60_000);
+    await t.run();
+    expect(t.questions.waiting()).toHaveLength(1);
+  });
+
+  it("asks about every return of a late chat and every stop confirmed after it", async () => {
+    const t = setup();
+    const { chat } = await lateChat(t);
+    const cards = ownerCards(t);
+    await t.run();
+    await t.run();
+    await cards.press("ok");
+    for (let round = 0; round < 2; round += 1) {
+      chat.status = "active";
+      t.advance(60_000);
+      await t.run();
+      expect(titles(t)).toEqual(["Остановленный чат отменённого запуска снова ожил"]);
+      await cards.press("ok");
+      chat.status = "idle";
+      t.advance(60_000);
+      await t.run();
+      expect(titles(t)).toEqual(["Отменённый чат всё-таки создан"]);
+      await cards.press("ok");
+    }
+  });
+
   it("says nothing about a stop when the chat started running while its queue was read", async () => {
     const t = setup();
     const { id, chat } = await lateChat(t);
@@ -422,6 +530,31 @@ describe("spawn actions", () => {
     await t.run();
     expect(t.actions.get(id)?.result).toBe("stopped late");
     expect(titles(t)).toEqual(["Отменённый чат всё-таки создан"]);
+  });
+
+  it("asks nothing more about an unknown start whose card the owner closed, and once at the reminder after Wait", async () => {
+    const t = setup();
+    t.confirmed();
+    t.setSpawn(async () => {
+      throw new Error("timeout");
+    });
+    await t.run();
+    t.advance(UNKNOWN_AFTER_MS);
+    await t.run();
+    const cards = ownerCards(t);
+    await cards.press("wait");
+    await t.run();
+    expect(t.questions.waiting()).toEqual([]);
+    t.advance(WAIT_MS);
+    await t.run();
+    await t.run();
+    expect(t.questions.waiting()).toHaveLength(1);
+    await cards.close();
+    for (let pass = 0; pass < 3; pass += 1) {
+      t.advance(60_000);
+      await t.run();
+    }
+    expect(t.questions.waiting()).toEqual([]);
   });
 
   it("keeps stopping a found late chat after the search window has passed", async () => {
