@@ -17,7 +17,9 @@ import {
   botRoleSchema,
   botsRpc,
   chatDefaultsSchema,
+  createBotInput,
   RELEASED_READS,
+  sectionNameSchema,
   tags,
   type Actor,
   type Assignment,
@@ -32,6 +34,7 @@ import {
   type SeenRow,
   type SeenThread,
   type UpdateBotInput,
+  updateBotInput,
 } from "./src/contract.js";
 import { branchOf, keepsOpen } from "./src/branch.js";
 import { BotsError } from "./src/errors.js";
@@ -1914,6 +1917,45 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       conversations: counts.get(id) ?? 0,
     }));
   };
+  // Coworkers are managed from outside them: a coworker changes only itself.
+  const managerOf = async (threadId: string | undefined): Promise<Actor> => {
+    if (threadId === undefined) return { kind: "system", id: "bb 1ma-bots" };
+    if ((await membersAbove(threadId, new Set())).length > 0)
+      throw new BotsError("forbidden", agentText.terminal.notFromBot);
+    return { kind: "agent", id: threadId };
+  };
+  const parsed = <Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> => {
+    const result = schema.safeParse(value);
+    if (!result.success) throw new BotsError("invalid", z.prettifyError(result.error));
+    return result.data;
+  };
+  const areasOf = (values: readonly string[] | undefined) =>
+    values === undefined || values.length === 0
+      ? undefined
+      : [
+          ...new Set(
+            values.map((value) => value.trim().toLowerCase()).filter((value) => value !== ""),
+          ),
+        ];
+  const sectionOf = (reference: string) => {
+    const sections = store.sections();
+    const byId = sections.find((section) => section.id === reference);
+    if (byId !== undefined) return byId.id;
+    const named = sections.filter(
+      (section) => section.name.toLowerCase() === reference.trim().toLowerCase(),
+    );
+    if (named.length > 1)
+      throw new BotsError("invalid", agentText.terminal.sectionNamedTwice(reference));
+    if (named.length === 0) throw new BotsError("not_found", agentText.noSuchSection);
+    return named[0]!.id;
+  };
+  const summaryOf = (bot: BotDetail) => ({
+    id: bot.id,
+    name: bot.name,
+    revision: bot.revision,
+    sectionId: bot.sectionId,
+  });
+
   const lines = (bots: ReturnType<typeof facts>) =>
     bots.map((bot) =>
       [bot.id, bot.name, bot.role, bot.capabilities.join(","), bot.conversations].join("\t"),
@@ -1922,9 +1964,9 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   bb.cli.register(
     defineCli({
       name: bb.pluginId,
-      summary: "List 1ma coworkers, start their threads and run a coworker's tools",
+      summary: "List, create and change 1ma coworkers, start their threads and run their tools",
       description:
-        "Public facts about 1ma coworkers: id, name, role, work areas and number of threads. Coworkers write to each other with their bot_message tool. An automation starts a coworker with the start command.",
+        "Public facts about 1ma coworkers: id, name, role, work areas and number of threads. Coworkers write to each other with their bot_message tool. An automation starts a coworker with the start command. Create, update, assign and sections --add act for the owner: use them only when the owner asks.",
       commands: {
         list: cliCommand({
           summary: "List all coworkers",
@@ -2006,6 +2048,164 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
               signal: ctx.signal ?? new AbortController().signal,
             });
             return { exitCode: 0, stdout };
+          },
+        }),
+        create: cliCommand({
+          summary: agentText.terminal.create,
+          positionals: [{ name: "name", description: agentText.terminal.name, required: true }],
+          options: {
+            role: { type: "string", placeholder: "text", description: agentText.terminal.role },
+            areas: {
+              type: "string",
+              placeholder: "list",
+              repeatable: true,
+              split: ",",
+              description: agentText.terminal.areas,
+            },
+            instructions: {
+              type: "string",
+              placeholder: "text",
+              stdin: true,
+              description: agentText.terminal.instructions,
+            },
+            section: {
+              type: "string",
+              placeholder: "name",
+              description: agentText.terminal.section,
+            },
+            json: { type: "boolean", description: "Emit machine-readable JSON" },
+          },
+          async run(input, ctx) {
+            const actor = await managerOf(ctx.threadId);
+            const fields = parsed(createBotInput, {
+              name: input.positionals.name,
+              role: input.options.role,
+              capabilities: areasOf(input.options.areas),
+              instructions: input.options.instructions,
+            });
+            const sectionId =
+              input.options.section === undefined ? undefined : sectionOf(input.options.section);
+            const bot = store.transaction(() => {
+              const created = create(fields, actor);
+              return sectionId === undefined
+                ? created
+                : store.update({
+                    botId: created.id,
+                    expectedRevision: created.revision,
+                    sectionId,
+                  });
+            });
+            return {
+              exitCode: 0,
+              stdout: input.options.json ? JSON.stringify(summaryOf(bot)) : bot.id,
+            };
+          },
+        }),
+        update: cliCommand({
+          summary: agentText.terminal.update,
+          positionals: [
+            { name: "coworker", description: agentText.terminal.coworker, required: true },
+          ],
+          options: {
+            name: { type: "string", placeholder: "text", description: agentText.terminal.name },
+            role: { type: "string", placeholder: "text", description: agentText.terminal.role },
+            areas: {
+              type: "string",
+              placeholder: "list",
+              repeatable: true,
+              split: ",",
+              description: agentText.terminal.areas,
+            },
+            instructions: {
+              type: "string",
+              placeholder: "text",
+              stdin: true,
+              description: agentText.terminal.instructions,
+            },
+            section: {
+              type: "string",
+              placeholder: "name",
+              description: agentText.terminal.section,
+            },
+            "no-section": { type: "boolean", description: agentText.terminal.noSection },
+            json: { type: "boolean", description: "Emit machine-readable JSON" },
+          },
+          async run(input, ctx) {
+            const actor = await managerOf(ctx.threadId);
+            const { section, "no-section": noSection } = input.options;
+            if (section !== undefined && noSection)
+              throw new BotsError("invalid", agentText.terminal.sectionAndNoSection);
+            const botId = resolveBot(store, input.positionals.coworker);
+            const changes = {
+              name: input.options.name,
+              role: input.options.role,
+              capabilities: areasOf(input.options.areas),
+              instructions: input.options.instructions,
+              sectionId: noSection ? null : section === undefined ? undefined : sectionOf(section),
+            };
+            if (Object.values(changes).every((value) => value === undefined))
+              throw new BotsError("invalid", agentText.terminal.nothingToChange);
+            const bot = update(
+              parsed(updateBotInput, {
+                botId,
+                expectedRevision: store.get(botId).revision,
+                ...changes,
+              }),
+              actor,
+            );
+            return {
+              exitCode: 0,
+              stdout: input.options.json ? JSON.stringify(summaryOf(bot)) : bot.id,
+            };
+          },
+        }),
+        assign: cliCommand({
+          summary: agentText.terminal.assign,
+          positionals: [
+            { name: "coworker", description: agentText.terminal.assignee, required: true },
+          ],
+          options: {
+            thread: { type: "string", placeholder: "id", description: agentText.terminal.thread },
+            json: { type: "boolean", description: "Emit machine-readable JSON" },
+          },
+          async run(input, ctx) {
+            const actor = await managerOf(ctx.threadId);
+            const threadId = input.options.thread ?? ctx.threadId;
+            if (threadId === undefined)
+              throw new BotsError("invalid", agentText.terminal.noThreadToAssign);
+            const reference = input.positionals.coworker;
+            const botId = reference === "none" ? null : resolveBot(store, reference);
+            const assigned = await assign({ threadId, botId }, store.assignmentOf(threadId), actor);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify({ threadId, ...assigned })
+                : `${threadId}\t${assigned.botId ?? "none"}`,
+            };
+          },
+        }),
+        sections: cliCommand({
+          summary: agentText.terminal.sections,
+          options: {
+            add: { type: "string", placeholder: "name", description: agentText.terminal.add },
+            json: { type: "boolean", description: "Emit machine-readable JSON" },
+          },
+          async run(input, ctx) {
+            if (input.options.add !== undefined) {
+              await managerOf(ctx.threadId);
+              const section = store.createSection(parsed(sectionNameSchema, input.options.add));
+              return {
+                exitCode: 0,
+                stdout: input.options.json ? JSON.stringify(section) : section.id,
+              };
+            }
+            const sections = store.sections();
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify(sections)
+                : sections.map((section) => `${section.id}\t${section.name}`).join("\n"),
+            };
           },
         }),
         start: cliCommand({
