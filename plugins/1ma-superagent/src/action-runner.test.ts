@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import {
+  LATE_WINDOW_MS,
   RELEASED_LATE,
   REVIVED_KIND,
   UNKNOWN_AFTER_MS,
@@ -423,6 +424,44 @@ describe("spawn actions", () => {
     expect(titles(t)).toEqual(["Отменённый чат всё-таки создан"]);
   });
 
+  it("keeps stopping a found late chat after the search window has passed", async () => {
+    const t = setup();
+    const { id, chat } = await lateChat(t);
+    chat.status = "active";
+    t.advance(LATE_WINDOW_MS - 60 * 60 * 1000);
+    t.stopping.failures = 1;
+    await t.run();
+    expect(t.stopped).toEqual([]);
+    t.advance(60 * 60 * 1000 + 1);
+    await t.run();
+    expect(t.stopped).toEqual(["thr_late"]);
+    expect(t.actions.get(id)?.result).toBe("stopping late");
+  });
+
+  it("stops searching for the chat of a canceled start after the search window", async () => {
+    const t = setup();
+    const { id } = await lateChat(t);
+    const chat = t.existing.pop();
+    t.advance(LATE_WINDOW_MS);
+    if (chat !== undefined) t.existing.push(chat);
+    await t.run();
+    expect(t.stopped).toEqual([]);
+    expect(t.actions.get(id)).toMatchObject({ threadId: null, result: "replaced" });
+  });
+
+  it("stores the found chat of a canceled start once", async () => {
+    const t = setup();
+    const { id, chat } = await lateChat(t);
+    chat.status = "active";
+    t.stopping.failures = 2;
+    await t.run();
+    const stored = t.actions.get(id);
+    expect(stored).toMatchObject({ threadId: "thr_late", result: "replaced" });
+    t.advance(1000);
+    await t.run();
+    expect(t.actions.get(id)).toEqual(stored);
+  });
+
   it("keeps stopping a late chat until it is seen stopped", async () => {
     const t = setup();
     const { id, chat } = await lateChat(t);
@@ -430,7 +469,7 @@ describe("spawn actions", () => {
     t.stopping.failures = 1;
     await t.run();
     expect(t.stopped).toEqual([]);
-    expect(t.actions.get(id)).toMatchObject({ threadId: null, result: "replaced" });
+    expect(t.actions.get(id)).toMatchObject({ threadId: "thr_late", result: "replaced" });
     expect(titles(t)).toEqual(["Отменённый чат создан, остановить пока не удалось"]);
     await t.run();
     expect(t.stopped).toEqual(["thr_late"]);
@@ -679,7 +718,7 @@ describe("admission of changes made by a pass", () => {
     t.actions.transition(t.action.id, ["unknown"], "canceled", 1_000_000, { result: "replaced" });
     await t.run();
     expect(t.changes()).toEqual([]);
-    expect(t.actions.get(t.action.id)).toMatchObject({ threadId: null, result: "replaced" });
+    expect(t.actions.get(t.action.id)).toMatchObject({ threadId: "thr_late", result: "replaced" });
   });
 
   it("sends no stop when the settings change while a queued message is being deleted", async () => {

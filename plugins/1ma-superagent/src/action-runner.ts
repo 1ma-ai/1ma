@@ -266,9 +266,8 @@ function isLate(action: ActionRow, now: number): boolean {
   return (
     action.state === "canceled" &&
     action.sentAt !== null &&
-    (action.result === STOPPING_LATE ||
-      action.result === STOPPED_LATE ||
-      (action.threadId === null && now - action.sentAt < LATE_WINDOW_MS))
+    action.result !== RELEASED_LATE &&
+    (action.threadId !== null || now - action.sentAt < LATE_WINDOW_MS)
   );
 }
 
@@ -380,6 +379,14 @@ export async function runActions(deps: ActionDeps): Promise<void> {
       const chats = (list: readonly SpawnedThread[]) =>
         list.map((row) => chatRef(action.serverId, row.threadId)).join(", ");
       const position = { states: ["canceled"], result: action.result } as const;
+      if (
+        action.threadId === null &&
+        (!admit() ||
+          !deps.actions.transition(action.id, position, "canceled", deps.now(), {
+            threadId: first,
+          }))
+      )
+        return;
       const stillAsRead = () => admit() && deps.actions.isAt(action.id, position);
       const running = matching.filter((row) => isRunningStatus(row.status));
       const seenStopped = action.result === STOPPED_LATE;
