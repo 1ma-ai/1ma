@@ -411,28 +411,17 @@ describe("the budget of the group around the machine", () => {
     expect(outerBudget(status(), WALL)).toEqual({ state: "ok", freeBytes: 7 * GIB });
   });
 
-  it("keeps the rest of a running check's reserve out", () => {
+  it("is the memory really free while a check runs, not less its unused reserve", () => {
     expect(
       outerBudget(
-        status({ active_check_budget_bytes: 2 * GIB, active_check_working_set_bytes: 512 * MIB }),
+        status({
+          parent_free_bytes: 5 * GIB,
+          active_check_budget_bytes: 6 * GIB,
+          active_check_working_set_bytes: 512 * MIB,
+        }),
         WALL,
       ),
-    ).toEqual({ state: "ok", freeBytes: 7 * GIB - 1536 * MIB });
-  });
-
-  it("keeps nothing for a check that uses more than its reserve", () => {
-    expect(
-      outerBudget(
-        status({ active_check_budget_bytes: GIB, active_check_working_set_bytes: 2 * GIB }),
-        WALL,
-      ),
-    ).toEqual({ state: "ok", freeBytes: 7 * GIB });
-  });
-
-  it("is never below zero", () => {
-    expect(
-      outerBudget(status({ parent_free_bytes: GIB, active_check_budget_bytes: 3 * GIB }), WALL),
-    ).toEqual({ state: "ok", freeBytes: 0 });
+    ).toEqual({ state: "ok", freeBytes: 5 * GIB });
   });
 
   it("is never more than the machine has available", () => {

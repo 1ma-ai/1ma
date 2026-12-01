@@ -207,14 +207,12 @@ export function outerBudget(text: string | null | undefined, wallNow: number): O
   const status = text === null ? null : outerStatusSchema.safeParse(parseJson(text)).data;
   if (status == null || Math.abs(wallNow - status.updated_at_unix_ms) > OUTER_STATUS_MAX_SKEW_MS)
     return { state: "unavailable" };
-  // A running check keeps the rest of its reserve.
-  const kept = Math.max(
-    0,
-    status.active_check_budget_bytes - status.active_check_working_set_bytes,
-  );
+  // What is free now. The unused part of a running check's reserve is not held
+  // back: it is several times what a check uses, and threads would wait through
+  // every check with memory to spare.
   return {
     state: "ok",
-    freeBytes: Math.min(status.host_available_bytes, Math.max(0, status.parent_free_bytes - kept)),
+    freeBytes: Math.min(status.host_available_bytes, status.parent_free_bytes),
   };
 }
 

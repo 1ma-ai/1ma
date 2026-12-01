@@ -43,8 +43,11 @@ outer memory group shared with other jobs, which cannot be seen from inside.
 Whatever runs the container may publish that group's budget in
 `.1ma-host-resources/status.json` in the home directory of the machine
 process's user; the plugin only reads it. Free outer memory is
-`min(host_available_bytes, max(0, parent_free_bytes − max(0, active_check_budget_bytes − active_check_working_set_bytes)))`,
-so a running check keeps the rest of its reserve. Three outcomes:
+`min(host_available_bytes, parent_free_bytes)`: what is free now. The unused
+part of a running check's reserve is not held back, because the reserve is
+several times what a check uses and new turns would wait through every check
+with memory to spare; if a check grows later and the outer group runs short,
+whatever runs the container decides. Three outcomes:
 
 - no file: the machine has no outer budget and nothing changes;
 - a valid file (JSON object, `version` 1, every field a non-negative whole
