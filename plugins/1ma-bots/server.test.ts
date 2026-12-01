@@ -5429,10 +5429,23 @@ describe("managing coworkers from the terminal, as the owner asked", () => {
     await cli(t, ["assign", "none", "--thread", "thr_other"], "thr_free");
     expect(await t.rpc("bots.v1.forThread", { threadId: "thr_other" })).toBeNull();
     const nowhere = await cli(t, ["assign", bot.id]);
-    expect(nowhere.stderr).toContain(agentText.terminal.noThreadToAssign);
+    expect(nowhere.stderr).toContain(agentText.terminal.outsideThread);
   });
 
-  it("is refused in a coworker's own thread: a coworker changes only itself", async () => {
+  it("keeps a coworker's instructions as written over several lines", async () => {
+    const t = setup();
+    const instructions = "Write landing copy.\nPrices need the owner.";
+    const created = await cli(
+      t,
+      ["create", "Marketer", "--instructions", instructions],
+      "thr_free",
+    );
+    expect((await t.rpc<BotDetail>("bots.v2.get", { botId: created.stdout })).instructions).toBe(
+      instructions,
+    );
+  });
+
+  it("is refused in a coworker's own thread and outside any thread", async () => {
     const t = setup();
     const bot = await t.create("Marketer");
     const other = await t.create("Editor");
@@ -5448,6 +5461,11 @@ describe("managing coworkers from the terminal, as the owner asked", () => {
       const result = await cli(t, argv, "thr_bot");
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain(agentText.terminal.notFromBot);
+    }
+    for (const argv of [...attempts, ["assign", other.id, "--thread", "thr_free"]]) {
+      const result = await cli(t, argv);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(agentText.terminal.outsideThread);
     }
     const { bots, sections } = await listed(t);
     expect(bots.map((each) => each.name)).toEqual(["Marketer", "Editor"]);

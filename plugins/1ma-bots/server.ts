@@ -1918,11 +1918,11 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     }));
   };
   // Coworkers are managed from outside them: a coworker changes only itself.
-  const managerOf = async (threadId: string | undefined): Promise<Actor> => {
-    if (threadId === undefined) return { kind: "system", id: "bb 1ma-bots" };
+  const managerOf = async (threadId: string | undefined) => {
+    if (threadId === undefined) throw new BotsError("invalid", agentText.terminal.outsideThread);
     if ((await membersAbove(threadId, new Set())).length > 0)
       throw new BotsError("forbidden", agentText.terminal.notFromBot);
-    return { kind: "agent", id: threadId };
+    return { kind: "agent", id: threadId } satisfies Actor;
   };
   const parsed = <Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> => {
     const result = schema.safeParse(value);
@@ -2170,9 +2170,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           },
           async run(input, ctx) {
             const actor = await managerOf(ctx.threadId);
-            const threadId = input.options.thread ?? ctx.threadId;
-            if (threadId === undefined)
-              throw new BotsError("invalid", agentText.terminal.noThreadToAssign);
+            const threadId = input.options.thread ?? actor.id;
             const reference = input.positionals.coworker;
             const botId = reference === "none" ? null : resolveBot(store, reference);
             const assigned = await assign({ threadId, botId }, store.assignmentOf(threadId), actor);

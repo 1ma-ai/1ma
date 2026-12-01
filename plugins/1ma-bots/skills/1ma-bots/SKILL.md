@@ -18,13 +18,17 @@ coworker changes only itself, with `bot_update_identity`):
    what the coworker does, for whom, which sources it uses and what needs the
    owner's approval. Ask the owner only about what the conversation leaves
    open, in one short message.
-2. Create it. Work areas are lowercase words; pass long instructions on stdin.
+2. Create it. Work areas are lowercase words. Pass the instructions as one
+   argument; for several lines, quote a heredoc into it (`--instructions-stdin`
+   takes a single line only):
 
    ```
    1ma 1ma-bots create "Marketer" --role "Writes landing copy" \
-     --areas marketing,landing --instructions-stdin <<'EOF'
-   …
+     --areas marketing,landing --instructions "$(cat <<'EOF'
+   Write landing copy for the owner's products.
+   Prices and launch dates need the owner's approval.
    EOF
+   )"
    ```
 
    It prints the new coworker's id. `1ma 1ma-bots sections` lists the
@@ -40,7 +44,7 @@ coworker changes only itself, with `bot_update_identity`):
    thread back.
 4. Tell the owner in two or three lines what you created.
 
-`1ma 1ma-bots update <coworker> --role … --instructions-stdin` changes only
+`1ma 1ma-bots update <coworker> --role … --instructions "…"` changes only
 the fields given; `--no-section` moves the coworker out of its section. Find
 a coworker with `1ma 1ma-bots find <text>`. Looks, whom a coworker may write
 to, new-thread settings and deleting a coworker stay on the Coworkers page.
@@ -57,8 +61,8 @@ coworker's instructions and `bot_*` tools until it restarts, so:
 - When a `bot_*` tool is not in your tool list, run the same tool in the
   terminal: `1ma 1ma-bots call <tool> --input '<arguments as JSON>'`, for
   example `1ma 1ma-bots call bot_memory_update --input '{"action":"append","fact":"..."}'`.
-  Leave `--input` out for a tool without arguments; pass long JSON on stdin
-  with `--input-stdin`. It answers what the tool would and fails the same way.
+  Leave `--input` out for a tool without arguments; `--input-stdin` reads
+  the JSON from stdin, on one line. It answers what the tool would and fails the same way.
 - When a note says the thread no longer belongs to a coworker, stop using that
   coworker's instructions, memory and tools here.
 

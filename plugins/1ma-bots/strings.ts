@@ -249,6 +249,8 @@ export const agentText = {
     input: "The tool's arguments as one JSON object; {} when left out",
     notJson: "--input must be one JSON object.",
     noTool: (name: string) => `There is no tool ${JSON.stringify(name)}.`,
+    outsideThread:
+      "Run this from the 1ma thread where the owner asked for it: the command learns the thread from BB_THREAD_ID.",
     notFromBot:
       "A coworker changes only itself, with bot_update_identity. Create, change or assign coworkers from a thread that is not a coworker's, or the owner does it on the Coworkers page.",
     create: "Create a coworker, only when the owner asks for one; prints its id",
@@ -270,7 +272,6 @@ export const agentText = {
     sectionAndNoSection: "Give --section or --no-section, not both.",
     sectionNamedTwice: (name: string) =>
       `Several sections are named ${JSON.stringify(name)}; use the section id.`,
-    noThreadToAssign: "Name the thread with --thread, or run this from the thread itself.",
   },
   notABot: "This thread does not belong to a coworker.",
   notOwnThread:
