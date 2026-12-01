@@ -1308,6 +1308,23 @@ describe("bot state", () => {
     expect((await t.rpc<BotDetail>("bots.v1.get", { botId: bot.id })).memory).toBe("- Kept fact");
   });
 
+  it("forgets only the line it names, not its twin with a list marker", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    await t.assign("thr_m", bot.id);
+    const update = (change: unknown) =>
+      t.harness.behavior.callAgentTool("bot_memory_update", change, { threadId: "thr_m" });
+    const { sha256 } = JSON.parse(
+      String(await t.harness.behavior.callAgentTool("bot_read", {}, { threadId: "thr_m" })),
+    ) as { sha256: string };
+    await update({ action: "overwrite", content: "Friday\n- Keep", expectedSha256: sha256 });
+    await update({ action: "append", fact: "Friday" });
+    await update({ action: "forget", fact: "Friday" });
+    expect((await t.rpc<BotDetail>("bots.v1.get", { botId: bot.id })).memory).toBe(
+      "- Keep\n- Friday",
+    );
+  });
+
   it("an edit against a stale revision fails instead of overwriting", async () => {
     const t = setup();
     const bot = await t.create("Marketer");

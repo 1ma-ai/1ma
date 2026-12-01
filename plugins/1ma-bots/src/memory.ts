@@ -68,12 +68,15 @@ export function appendFact(memory: string, fact: string): string {
 }
 
 export function forgetFact(memory: string, fact: string): string {
-  const exact = fact.trim();
-  const line = normalizeFact(fact);
   const current = lines(memory);
-  const forgotten = (item: string) => item.trim() === exact || item.trim() === line;
-  if (!current.some(forgotten)) {
+  const exact = fact.trim();
+  let index = current.findIndex((item) => item.trim() === exact);
+  if (index === -1) {
+    const line = normalizeFact(fact);
+    index = current.findIndex((item) => item.trim() === line);
+  }
+  if (index === -1) {
     throw new BotsError("not_found", "No such fact in memory; read memory for the exact line");
   }
-  return current.filter((item) => !forgotten(item)).join("\n");
+  return current.toSpliced(index, 1).join("\n");
 }

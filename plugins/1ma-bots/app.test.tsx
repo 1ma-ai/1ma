@@ -75,13 +75,14 @@ async function threadRow(
 }
 
 describe("the thread's bot row", () => {
-  it("warns that a conversation bound later lacks other plugins' bot tools and offers to continue", async () => {
+  it("warns that a conversation bound later may lack the coworker's setup and offers to continue", async () => {
     const view = await threadRow(
       "thr_old",
       [bot("bot_a", "Marketer")],
       membersOf("bot_a", ["thr_old"], [], false),
     );
-    await screen.findByText(strings.threadBot.notStartedFromBot);
+    const note = await screen.findByText(strings.threadBot.notStartedFromBot);
+    expect(note.textContent).not.toMatch(/main coworker|all of them/);
     fireEvent.click(screen.getByRole("button", { name: strings.threadBot.continueInBot }));
     await waitFor(() =>
       expect(view.inspection.navigateCalls).toContainEqual(

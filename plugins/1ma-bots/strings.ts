@@ -149,7 +149,7 @@ export const strings = {
     markDone: "Mark as done",
     markNotDone: "Mark as not done",
     notStartedFromBot:
-      "This thread was not started from the coworker. Its running session may keep working without the coworker's instructions and tools until it restarts, and tools other plugins give this coworker (for example the main coworker's actions) are not available here. A coworker thread continues this conversation with all of them.",
+      "This thread was not started from the coworker. Its running session may keep working without the coworker's instructions and tools until it restarts. A coworker thread continues this conversation with them.",
     continueInBot: "Continue in a coworker thread",
   },
   completed: (count: number) => `Done: ${count}`,
@@ -199,7 +199,7 @@ export const agentText = {
     message:
       "Send a letter to another coworker. It is queued in the recipient's first thread, or in threadId when that thread belongs to the recipient. Write only when the work needs the other coworker. An exchange between coworkers has a fixed number of letters; when it is used up, stop and ask the owner.",
     threads: `List this coworker's threads, the most recently changed first: id, title, status, whether it is marked done and when it last changed. archived: true lists the archived ones with the earliest time each can be deleted. Shows the first ${FOUND_MAX} and how many there are.`,
-    archive: `Archive one of this coworker's threads with its sub-threads; threadId defaults to this thread. Archive a thread only when its work is finished and nothing in its workspace is still needed: an archived thread takes no messages, its workspace is removed, and once it and everything archived with it have stayed there ${ARCHIVE_KEPT_DAYS} days without a change, it is deleted for good. Archiving this thread ends your turn within half a minute, so do it last. Refused for a pinned thread and while a thread in it runs, waits for the owner, has queued messages or failed.`,
+    archive: `Archive one of this coworker's threads with its sub-threads; threadId defaults to this thread. Archive a thread only when its work is finished and nothing in its workspace is still needed: an archived thread takes no messages, its workspace is released, and once it and everything archived with it have stayed there ${ARCHIVE_KEPT_DAYS} days without a change, it is deleted for good. Archiving this thread ends your turn within half a minute, so do it last. Refused for a pinned thread and while a thread in it runs, waits for the owner, has queued messages or failed.`,
     restore: `Bring one of this coworker's archived threads back from the archive with the sub-threads archived with it. Find it with bot_threads({ "archived": true }).`,
   },
   letter: (args: {
