@@ -1266,6 +1266,48 @@ describe("bot state", () => {
     ).rejects.toThrow(/changed since it was read/);
   });
 
+  it("publishes the memory change as one object the model can see, and checks each action's fields", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    await t.assign("thr_m", bot.id);
+    const tool = (await t.configure("thr_m")).tools.find(
+      (each) => each.name === "bot_memory_update",
+    );
+    expect(tool?.inputSchema).toMatchObject({
+      type: "object",
+      properties: {
+        action: { enum: ["append", "forget", "overwrite"] },
+        fact: { type: "string" },
+        content: { type: "string" },
+        expectedSha256: { type: "string" },
+      },
+    });
+    const update = (change: unknown) =>
+      t.harness.behavior.callAgentTool("bot_memory_update", change, { threadId: "thr_m" });
+    await expect(update({ action: "append" })).rejects.toThrow(/append needs fact/);
+    await expect(update({ action: "overwrite", content: "x" })).rejects.toThrow(
+      /overwrite needs content and expectedSha256/,
+    );
+  });
+
+  it("forgets a fact stored as a plain line by an overwrite", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer");
+    await t.assign("thr_m", bot.id);
+    const update = (change: unknown) =>
+      t.harness.behavior.callAgentTool("bot_memory_update", change, { threadId: "thr_m" });
+    const { sha256 } = JSON.parse(
+      String(await t.harness.behavior.callAgentTool("bot_read", {}, { threadId: "thr_m" })),
+    ) as { sha256: string };
+    await update({
+      action: "overwrite",
+      content: "Plain fact\n- Kept fact",
+      expectedSha256: sha256,
+    });
+    await update({ action: "forget", fact: "Plain fact" });
+    expect((await t.rpc<BotDetail>("bots.v1.get", { botId: bot.id })).memory).toBe("- Kept fact");
+  });
+
   it("an edit against a stale revision fails instead of overwriting", async () => {
     const t = setup();
     const bot = await t.create("Marketer");
@@ -1769,6 +1811,15 @@ describe("a coworker's archive", () => {
       expect(["thr_old", "thr_theirs"].map(t.archivedAt)).toEqual([null, null]);
     },
   );
+
+  it("leaves a thread out of the archive while the owner pinned a sub-thread under it", async () => {
+    const t = await coworker();
+    t.threads.set("thr_sub", { ...t.threads.get("thr_sub")!, pinnedAt: 1 });
+    await expect(t.tool("bot_archive_thread", { threadId: "thr_old" })).rejects.toThrow(
+      /pinned thr_sub/,
+    );
+    expect(["thr_old", "thr_sub"].map(t.archivedAt)).toEqual([null, null]);
+  });
 
   it("touches only its own whole threads, and never a pinned one", async () => {
     const t = await coworker();

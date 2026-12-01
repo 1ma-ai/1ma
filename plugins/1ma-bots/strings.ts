@@ -149,7 +149,7 @@ export const strings = {
     markDone: "Mark as done",
     markNotDone: "Mark as not done",
     notStartedFromBot:
-      "This thread was not started from the coworker. Tools other plugins give this coworker (for example the main coworker's actions) are not available here.",
+      "This thread was not started from the coworker. Its running session may keep working without the coworker's instructions and tools until it restarts, and tools other plugins give this coworker (for example the main coworker's actions) are not available here. A coworker thread continues this conversation with all of them.",
     continueInBot: "Continue in a coworker thread",
   },
   completed: (count: number) => `Done: ${count}`,
@@ -180,7 +180,7 @@ export const agentText = {
       : `# You are the coworker ${JSON.stringify(name)}, role ${JSON.stringify(role)}`,
   instructionsTitle: "## Your instructions",
   emptyInstructions:
-    "You have no instructions yet. Ask the owner what your job is, then save concise instructions with bot_update_identity and key facts with bot_memory_update.",
+    "You have no instructions yet. Set them up first, as your 1ma-bots skill describes: take your job from this conversation if the owner handed one over, ask the owner only about what is left open (or about all of it in a new thread), then save concise instructions with bot_update_identity and key facts with bot_memory_update.",
   memoryTitle: (characters: number) => `## Your memory (${characters}/${MEMORY_MAX} characters)`,
   emptyMemory: "(empty)",
   othersTitle: "## Other coworkers you can write to with bot_message",
@@ -236,6 +236,8 @@ export const agentText = {
   othersThreadUnder:
     "Another coworker's thread is under this one, so it stays as it is; the owner can archive or restore it.",
   pinnedThread: "The owner pinned this thread, so it stays out of the archive.",
+  pinnedBelow: (threadId: string) =>
+    `The owner pinned ${threadId} under this thread, so the thread stays out of the archive.`,
   busyThread:
     "Something in this thread is not over yet: a turn runs, a question waits for the owner, messages are queued or a turn failed. Archive it once that is over.",
   archived: (threadId: string, deletedAfter: string) =>

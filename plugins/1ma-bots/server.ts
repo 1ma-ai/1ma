@@ -62,7 +62,13 @@ import {
   RETENTION_DAYS_DEFAULT,
   THREAD_IDS_MAX,
 } from "./src/limits.js";
-import { appendFact, checkMemorySize, forgetFact, memoryChangeSchema } from "./src/memory.js";
+import {
+  appendFact,
+  checkMemorySize,
+  forgetFact,
+  memoryChangeOf,
+  memoryChangeSchema,
+} from "./src/memory.js";
 import { rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
 import {
   BotStore,
@@ -701,7 +707,6 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   bb.agents.registerTool({
     name: "bot_read",
     description: agentText.tools.memoryRead,
-    instructions: agentText.guidance,
     parameters: z.object({}),
     execute: (_input, ctx) => {
       const bot = store.get(requireBot(ctx.threadId));
@@ -723,7 +728,8 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     name: "bot_memory_update",
     description: agentText.tools.memoryUpdate,
     parameters: memoryChangeSchema,
-    execute: (change, ctx) => {
+    execute: (input, ctx) => {
+      const change = memoryChangeOf(input);
       const botId = requireBot(ctx.threadId);
       const bot = store.transaction(() => {
         const current = store.get(botId);
@@ -1010,6 +1016,10 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           if (row === undefined) throw new BotsError("not_found", agentText.noSuchThread);
           if (row.archivedAt !== null) return row;
           if (row.pinnedAt !== null) throw new BotsError("conflict", agentText.pinnedThread);
+          const pinned = [...rows.values()].find((each) => each.pinnedAt !== null);
+          if (pinned !== undefined) {
+            throw new BotsError("conflict", agentText.pinnedBelow(pinned.id));
+          }
           // The caller's own turn is running: it ends once the thread is archived.
           const busy = [...rows.values()].some((each) =>
             each.id === ctx.threadId
