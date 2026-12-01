@@ -71,10 +71,17 @@ function findPlace(box: HTMLElement | null): Place | null {
   if (!box || !trigger || !panel || sidebar?.dataset.state !== "expanded") return null;
   const button = trigger.getBoundingClientRect();
   const left = button.right + GAP;
-  if (left + box.getBoundingClientRect().width > panel.getBoundingClientRect().right - GAP) {
-    return null;
+  const top = button.top + button.height / 2;
+  // Without the framed title bar, bb puts Back and Forward in the same row.
+  let right = panel.getBoundingClientRect().right;
+  for (const control of panel.querySelectorAll<HTMLElement>("button, a[href]")) {
+    const rect = control.getBoundingClientRect();
+    if (rect.width > 0 && rect.left >= button.right && rect.top <= top && rect.bottom >= top) {
+      right = Math.min(right, rect.left);
+    }
   }
-  return { left, top: button.top + button.height / 2 };
+  if (left + box.getBoundingClientRect().width > right - GAP) return null;
+  return { left, top };
 }
 
 function TitleBarSwitcher() {
@@ -103,11 +110,14 @@ function TitleBarSwitcher() {
     };
     measure();
     const observer = new MutationObserver(schedule);
+    // A class swap moves the trigger (leaving full screen); a renamed server
+    // changes the switcher's width in place.
     observer.observe(document.body, {
       childList: true,
       subtree: true,
+      characterData: true,
       attributes: true,
-      attributeFilter: ["data-state", "style"],
+      attributeFilter: ["data-state", "style", "class"],
     });
     window.addEventListener("resize", schedule);
     document.addEventListener("transitionend", schedule, true);
@@ -169,11 +179,19 @@ function FooterServerList() {
   return <ServerRows key={choices.servers.find((item) => item.active)?.id} {...choices} />;
 }
 
+// The 1ma phone app injects its bridge before the page loads; a plain browser
+// tab has neither it nor the desktop API and cannot switch servers.
+function insidePhoneApp(): boolean {
+  const root = (window as { bb?: { native?: unknown } }).bb;
+  return typeof root?.native === "object" && root.native !== null;
+}
+
 export default definePluginApp((app) => {
   if ("bbDesktop" in window) {
     app.slots.experimental_appOverlay({ id: "server-switcher", component: TitleBarSwitcher });
     return;
   }
+  if (!insidePhoneApp()) return;
   app.experimental_sidebarFooter.register({
     kind: "disclosure",
     id: "servers",

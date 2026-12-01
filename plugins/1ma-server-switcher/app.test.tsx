@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +38,12 @@ async function mountDesktop() {
   return switchTo;
 }
 
+// Lets the measurements queued by mounting finish, so a later change is the
+// only thing that can move the switcher.
+async function settle() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+}
+
 function frame() {
   return screen.getByRole("group", { hidden: true }).parentElement!;
 }
@@ -48,22 +54,32 @@ async function loadPhone() {
   return app.experimentalSidebarFooterItems;
 }
 
+function panelControl(x: number, y: number) {
+  const control = document.createElement("button");
+  control.dataset.rect = JSON.stringify({ x, y, width: 28, height: 28 });
+  document.querySelector('[data-sidebar="panel"]')!.append(control);
+}
+
 describe("desktop", () => {
   let panelRight = 320;
+  let triggerX = 140;
   beforeEach(() => {
     vi.stubGlobal("bbDesktop", {});
     vi.stubGlobal("requestAnimationFrame", (callback: () => void) => setTimeout(callback, 0));
     panelRight = 320;
+    triggerX = 140;
     document.body.innerHTML =
       '<div data-side="left" data-state="expanded"><div data-sidebar="panel"></div></div>' +
       '<div><button data-sidebar="trigger"></button></div>';
+    // Text is 10px a character, so the switcher grows with its labels.
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
         if (this.dataset.sidebar === "trigger") {
-          return DOMRect.fromRect({ x: 140, y: 8, width: 28, height: 28 });
+          return DOMRect.fromRect({ x: triggerX, y: 8, width: 28, height: 28 });
         }
         if (this.dataset.sidebar === "panel") return DOMRect.fromRect({ width: panelRight });
-        return DOMRect.fromRect({ width: 100 });
+        if (this.dataset.rect) return DOMRect.fromRect(JSON.parse(this.dataset.rect));
+        return DOMRect.fromRect({ width: (this.textContent ?? "").length * 10 });
       },
     );
   });
@@ -100,6 +116,30 @@ describe("desktop", () => {
     expect(frame().style.visibility).toBe("hidden");
   });
 
+  it("follows the sidebar button when a class change moves it", async () => {
+    await mountDesktop();
+    await settle();
+    triggerX = 160;
+    document.querySelector('[data-side="left"]')!.setAttribute("class", "full-screen-left");
+    await waitFor(() => expect(frame().style.left).toBe("198px"));
+  });
+
+  it("hides when a renamed server no longer fits", async () => {
+    await mountDesktop();
+    await settle();
+    screen.getByRole("button", { name: "Mac" }).firstChild!.nodeValue = "Build server Europe";
+    await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
+  });
+
+  it("keeps clear of Back and Forward in the same row", async () => {
+    panelControl(150, 300);
+    await mountDesktop();
+    await settle();
+    expect(frame().style.visibility).toBe("");
+    panelControl(230, 8);
+    await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
+  });
+
   it("undoes the highlight when the app cannot switch", async () => {
     const switchTo = await mountDesktop();
     switchTo.mockImplementationOnce(() => {
@@ -112,7 +152,17 @@ describe("desktop", () => {
   });
 });
 
+it("adds nothing in a plain browser tab, which cannot switch", async () => {
+  const app = await loadPluginApp(() => import("./app"));
+  expect(app.appOverlays).toEqual([]);
+  expect(app.experimentalSidebarFooterItems).toEqual([]);
+});
+
 describe("phone", () => {
+  beforeEach(() => {
+    vi.stubGlobal("bb", { native: {} });
+  });
+
   it("adds one icon to the sidebar footer", async () => {
     const items = await loadPhone();
     expect(items).toHaveLength(1);
