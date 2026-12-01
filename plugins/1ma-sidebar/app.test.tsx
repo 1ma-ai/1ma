@@ -212,7 +212,11 @@ describe("thread-list plugin", () => {
     const { rpcCalls } = renderList({ organizationMode: "chronological" });
 
     await screen.findByText("Pinned thread");
-    expect(rpcCalls.map((call) => call.method)).toEqual(["listPreferences"]);
+    // 1ma: one read of whether Workflows is on, for the whole list.
+    expect(rpcCalls.map((call) => call.method)).toEqual([
+      "listPreferences",
+      "1ma.workflowsEnabled",
+    ]);
     expect(sectionHeaders()).toEqual(["Pinned", "Later", "Review", "Threads"]);
     expect(threadIds()).toEqual([
       "thr_pinned",

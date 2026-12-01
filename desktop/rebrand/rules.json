@@ -13,19 +13,51 @@
     "packages/connect-db/"
   ],
   "exclude": [
-    "apps/cli/",
     "apps/server/src/assets/",
-    "packages/templates/",
-    "plugins/bb-guide/introduction.ts",
-    "plugins/plugin-api-docs/",
-    "plugins/plugin-api-tester/",
     "plugins/bb-account/",
     "plugins/bb-ai/",
     "plugins/connect/",
     "plugins/connect-next/"
   ],
-  "excludeSegments": ["/skills/"],
-  "$excludeReason": "Phase 3 renames the bb command together with the developer and agent texts that describe it (CLI, the agent introduction of the bb guide plugin, plugin API docs, scaffold templates, skills, machine install scripts); phase 2 replaces the bb cloud plugins (account, AI, connect).",
+  "excludeSegments": [],
+  "$excludeReason": "The machine install scripts stay bb after phase 3: they set up remote machines, which 1ma has none of yet, and their bb shim would contend with a bb on the same machine as it does now (docs/plan/2026-11-29-rebrand-stage-3.md); phase 2 replaces the bb cloud plugins (account, AI, connect).",
+  "markdown": {
+    "names": ["PLUGIN_OVERVIEW.md"],
+    "prefixes": ["packages/templates/src/templates/"],
+    "segments": ["/skills/"],
+    "$reason": "texts agents and the app read as they are: plugin overviews, the bb guide chapters and system messages that packages/templates generates its templates from, and skills with their references"
+  },
+  "packageRunners": ["npx", "bunx", "pnpx", "pnpm dlx", "pnpm exec", "npm exec", "yarn dlx"],
+  "$packageRunnersReason": "a package runner starts the bin of an npm package (npx --package bb-app bb server install-machine-service); that bb is the bin of the bb-app package on npm, which is bb itself, and there is no npm package 1ma",
+  "renameFiles": ["turbo.json", ".gitignore"],
+  "$renameFilesReason": "bb's build files outside the package folders name the skill folders the tree preparation moves (turbo task inputs and outputs, the ignored generated API indexes); their paths follow the move so the build caches and ignores the moved files",
+  "renames": [
+    {
+      "name": "bb-cli",
+      "to": "1ma-cli",
+      "directories": ["plugins/bb-guide/skills/bb-cli"],
+      "reason": "the skill that teaches agents the command, renamed with the command (phase 3); the tree preparation moves its folder so no bb patch carries files bb changes in every release"
+    },
+    {
+      "name": "bb-plugin-authoring",
+      "to": "1ma-plugin-authoring",
+      "directories": ["plugins/bb-guide/skills/bb-plugin-authoring"],
+      "reason": "the plugin authoring skill, named for the product (phase 3)"
+    },
+    {
+      "name": "bb-theme-authoring",
+      "to": "1ma-theme-authoring",
+      "directories": ["plugins/theme-preview/skills/bb-theme-authoring"],
+      "reason": "the theme authoring skill, named for the product (phase 3)"
+    },
+    {
+      "name": "bb-global-skills",
+      "to": "1ma-skills",
+      "suffix": "-(?:[0-9a-f]{8}|\\[0-9a-f\\]\\{8\\})",
+      "suffixReason": "a second skill plugin is named with the first eight hex digits of its folder hash (skill-plugins.ts: `${CLAUDE_SKILL_PLUGIN_NAME}-${…}`, matched by -[0-9a-f]{8}); the name in it follows the rename",
+      "reason": "the Claude Code plugin name every injected skill is listed under (bb-global-skills:bb-cli becomes 1ma-skills:1ma-cli); the plan names it 1ma-skills"
+    }
+  ],
   "cloudWords": ["account", "connect", "connect-next", "cloud", "ai"],
   "determiners": [
     "the",
@@ -58,7 +90,6 @@
     "call",
     "execute",
     "invoke",
-    "npx",
     "run",
     "see",
     "through",
@@ -70,6 +101,11 @@
   ],
   "strongCommandLeads": ["command", "usage"],
   "commandMarkers": ["--help", "<command>", "CLI", "command", "commands", "launcher", "subcommand"],
+  "bareCommand": {
+    "before": ["another", "bare", "find", "have", "resolves"],
+    "after": ["call", "entrypoints", "executable"]
+  },
+  "$bareCommandReason": "A bare `bb` code span is the plugin API object in plugin docs and the executable in CLI docs; besides a command marker or on PATH, these words before or after it name the executable, which is renamed with the command",
   "cli": {
     "automation": ["list", "update", "delete", "create", "show", "pause", "resume", "run", "due"],
     "automations": ["list", "update", "delete", "create", "show", "pause", "resume", "run"],
@@ -254,34 +290,6 @@
   },
   "keep": [
     {
-      "text": " moved to bb git ",
-      "reason": "names the bb git command, which keeps its name until the CLI is renamed (phase 3)"
-    },
-    {
-      "text": "Moved to bb git ",
-      "reason": "names the bb git command, which keeps its name until the CLI is renamed (phase 3)"
-    },
-    {
-      "text": "A thread id is required: bb provider-retry ",
-      "reason": "CLI usage hint for the bb provider-retry command"
-    },
-    {
-      "text": "bb exited with",
-      "reason": "names the bb CLI process, which keeps its name until phase 3"
-    },
-    {
-      "text": "bb is already on your PATH",
-      "reason": "names the bb command on PATH, which keeps its name until the CLI is renamed (phase 3)"
-    },
-    {
-      "text": "Another bb at ",
-      "reason": "names the bb command on PATH, which keeps its name until the CLI is renamed (phase 3)"
-    },
-    {
-      "text": "to use bb outside",
-      "reason": "names the bb command on PATH, which keeps its name until the CLI is renamed (phase 3)"
-    },
-    {
       "text": "submit a BB plugin to the Community marketplace",
       "reason": "the Community marketplace is bb's community registry, a bb cloud service (phase 2)"
     },
@@ -291,10 +299,19 @@
     },
     {
       "text": "A star on GitHub helps bb grow.",
-      "reason": "bb's GitHub star prompt links to github.com/get-bb/bb; it is off by default in 1ma (patch 0007) and, when turned on, must name the product whose repository it asks to star"
+      "reason": "bb's GitHub star prompt links to github.com/get-bb/bb; it is off by default in 1ma (the star prompt patch) and, when turned on, must name the product whose repository it asks to star"
+    },
+    {
+      "text": "No installed bb machine CLI is available.",
+      "reason": "the server recognizes the machine CLI shim by this exact line, which the install script prints (apps/server/src/assets/install-machine.sh, which stays bb); renamed in the server alone, the shim is no longer detected"
     }
   ],
   "replace": [
+    {
+      "text": "Written by bb: runs the bb command of the bb installed on this computer.",
+      "to": "Written by 1ma: runs the bb command of the 1ma installed on this computer.",
+      "reason": "CLI_LAUNCHER_MARKER marks a CLI launcher as written by this app: the launcher writer (packages/bb-app cli-launcher.ts) and the server's Install CLI (apps/server cli-command.ts) look for it in launchers earlier builds wrote, and treat one without it as foreign and never rewrite it; it stays the value 1ma has written since rebrand stage 2"
+    },
     {
       "text": "BB Community",
       "to": "bb Community",
@@ -304,21 +321,6 @@
       "text": "Plugins published to the BB registry and reviewed by the BB team.",
       "to": "Plugins from the bb community registry. 1ma does not review them.",
       "reason": "owner decision 2026-11-16 (rebrand stage 2): the store says plainly that this third-party catalog is not reviewed by 1ma"
-    },
-    {
-      "text": "bb connect is turned off on this server. Enable its plugin to get a private getbb.app address.",
-      "to": "1ma Connect is not available on this server yet. It will give this 1ma a private address that only you can open.",
-      "reason": "owner decision 2026-11-16 (rebrand stage 2): the onboarding Devices row stays and is renamed; bb connect is not shipped in 1ma, so there is no plugin to enable until 1ma Connect exists"
-    },
-    {
-      "text": "bb connect gives this bb a private getbb.app address that only you can open.",
-      "to": "1ma Connect gives this 1ma a private address that only you can open.",
-      "reason": "owner decision 2026-11-16 (rebrand stage 2): the onboarding Devices row stays and is renamed for 1ma Connect"
-    },
-    {
-      "text": "Written by bb: runs the bb command of the bb installed on this computer.",
-      "to": "Written by 1ma: runs the bb command of the 1ma installed on this computer.",
-      "reason": "CLI launcher marker: 1ma must not take over the bb command of a bb installed on the same computer; the CLI keeps its bb name until phase 3"
     },
     {
       "text": "BB Official",
@@ -344,9 +346,30 @@
       "text": "bb-managed workspace",
       "to": "1ma-managed workspace",
       "reason": "a workspace the app manages; bb joined to a word by a hyphen is never matched as the product, and the same messages go on with When 1ma removes that workspace"
+    },
+    {
+      "file": "plugins/plugin-api-docs/src/surfaces.ts",
+      "text": "restore, archive, and split threads",
+      "to": "restore, archive and split threads",
+      "reason": "the end of a bullet of the thread-list card in the plugin API docs (Use optimistic SDK writes and 1ma's actions to move, pin, …); bb holds a card bullet to 100 characters (plugins/plugin-api-docs/test/surfaces.test.ts), the longer name makes it 101, so the last serial comma goes"
     }
   ],
   "product": [
+    {
+      "file": "packages/templates/src/templates/bb-guide-plugins.md",
+      "text": "With --range bb confirms",
+      "reason": "the product confirms the release; the flag before bb makes it read as the value of --range otherwise"
+    },
+    {
+      "file": "packages/templates/src/templates/bb-guide-machines.md",
+      "text": "sending after bb restarts to update",
+      "reason": "the guide quotes the queue status the CLI prints (apps/cli/src/commands/thread/actions.ts), which is renamed with the product; quoted in a code span it reads as code otherwise"
+    },
+    {
+      "file": "apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx",
+      "text": "bb ${…}",
+      "reason": "the heading of the app's own row in the sidebar updates card, the product and the version it updates to; bb followed by a value at the start of a text reads as a command line otherwise"
+    },
     {
       "file": "apps/app/src/components/settings/ReleaseNotesPanel.tsx",
       "text": "bb ${…} changelog",
@@ -386,6 +409,11 @@
       "text": "BB",
       "exact": true,
       "reason": "the sender shown on a message the app itself added to a thread"
+    },
+    {
+      "file": "packages/templates/src/plugin-scaffold.ts",
+      "text": "Run \"bb ${…} list\" to see ids.",
+      "reason": "the error a scaffolded plugin prints for an unknown todo names the plugin's own list command, as its usage lines above do; the escaped backticks of the generated code around it read as a code span otherwise"
     }
   ],
   "testReplace": [
@@ -408,22 +436,22 @@
       "reason": "the updates card for the app itself is labelled with the product name; single words in tests are data elsewhere (project names, provider filters) and never follow automatically"
     },
     {
+      "file": "apps/app/src/components/sidebar/SidebarUpdatesBadge.test.tsx",
+      "find": "\"bb 0.49.0\"",
+      "replace": "\"1ma 0.49.0\"",
+      "reason": "the heading of the app's own row in the sidebar updates card is the product and the version it updates to; the product followed by a value shares one word with the source and never follows automatically"
+    },
+    {
+      "file": "apps/app/src/components/sidebar/SidebarUpdatesBadge.test.tsx",
+      "find": "\"bb 5c1cf4e\"",
+      "replace": "\"1ma 5c1cf4e\"",
+      "reason": "the same heading for an update built from source, where the version is a commit"
+    },
+    {
       "file": "plugins/bb-guide/app.test.ts",
       "find": "label: \"spec\", from: 34, to: 39 }",
       "replace": "label: \"spec\", from: 35, to: 40 }",
       "reason": "the mention offsets count the characters of the renamed prompt prefix, which is one character longer"
-    },
-    {
-      "file": "apps/app/src/views/ToolsView.plugin-detail.test.tsx",
-      "find": "expect(alerts[0]?.textContent).not.toContain(\"Restart bb\");",
-      "replace": "expect(alerts[0]?.textContent).not.toContain(\"Restart 1ma\");",
-      "reason": "the degraded banner must not tell the user to restart the app; in 1ma that text would read Restart 1ma, so the old wording would make the check pass without testing anything"
-    },
-    {
-      "file": "apps/app/src/components/plugin/management/PluginUpdatesCard.test.tsx",
-      "find": "expect(blockedStatus.textContent).not.toContain(\"Update bb\");",
-      "replace": "expect(blockedStatus.textContent).not.toContain(\"Update 1ma\");",
-      "reason": "a blocked plugin update must not suggest updating the app; in 1ma that advice reads Update 1ma., so the old wording would make the check pass without testing anything"
     },
     {
       "file": "apps/server/test/services/plugin-catalog/bb-official-generator.test.ts",
@@ -438,43 +466,41 @@
       "reason": "the count of notices the app itself queued (· 1 from 1ma); from bb is too short to follow the source"
     },
     {
-      "file": "apps/app/src/lib/queued-message-wait.test.ts",
-      "find": "reason: \"bb restarted\",",
-      "replace": "reason: \"1ma restarted\",",
-      "reason": "the retry reason of a restart resume is the shared constant RESTART_RESUME_RETRY_REASON, renamed with the product; the agent's restart notice (packages/templates, phase 3) still says bb restarted, so the short phrase ties and stays"
-    },
-    {
-      "file": "apps/app/src/lib/queued-message-wait.test.ts",
-      "find": ".toBe(\"Resume after bb restarted\");",
-      "replace": ".toBe(\"Resume after 1ma restarted\");",
-      "reason": "the title of a restart resume is built from the renamed constant"
-    },
-    {
-      "file": "apps/server/test/threads/restart-resume.test.ts",
-      "find": "reason: \"bb restarted\",",
-      "replace": "reason: \"1ma restarted\",",
-      "reason": "the server stores the renamed constant RESTART_RESUME_RETRY_REASON as the retry reason"
-    },
-    {
-      "file": "apps/cli/src/__tests__/command-output/thread-organization.test.ts",
-      "find": "reason: \"bb restarted\",",
-      "replace": "reason: \"1ma restarted\",",
-      "reason": "the CLI reads the restart reason from the renamed constant of @bb/domain"
-    },
-    {
-      "file": "apps/cli/src/__tests__/command-output/thread-organization.test.ts",
-      "find": "toContain(\"Resume after bb restarted\")",
-      "replace": "toContain(\"Resume after 1ma restarted\")",
-      "reason": "the CLI titles a restart resume with the renamed constant"
-    },
-    {
       "file": "apps/server/test/services/plugin-catalog/plugin-catalog-service.test.ts",
       "find": "author: { name: \"BB\", url: null },",
       "replace": "author: { name: \"1ma\", url: null },",
       "reason": "the catalog lists 1ma as the author of the built-in plugins (generate-bb-official-marketplace.ts); a two-letter name does not follow the source automatically"
+    },
+    {
+      "file": "plugins/connect/src/connect.test.ts",
+      "find": "expect(result.stdout).toContain(\"bb connect status\");",
+      "replace": "expect(result.stdout).toContain(\"1ma connect status\");",
+      "reason": "the connect plugin is a bb cloud service and stays bb (phase 2), but the command list of its help comes from the SDK's defineCli, which prints the command as 1ma (1ma connect status); the plugin's own how-to above it keeps bb, so no source ties the test to the list"
+    },
+    {
+      "file": "plugins/connect/src/connect.test.ts",
+      "find": "expect(result.stdout).toContain(\"bb connect expose\");",
+      "replace": "expect(result.stdout).toContain(\"1ma connect expose\");",
+      "reason": "the same command list (1ma connect expose)"
+    },
+    {
+      "file": "apps/cli/src/__tests__/cli-entry-errors.e2e.test.ts",
+      "find": "expect(legacy.stdout).toBe(\"bb legacy add --name NAME\\n\");",
+      "replace": "expect(legacy.stdout).toBe(\"1ma legacy add --name NAME\\n\");",
+      "reason": "the fixture plugin declares its usage as `bb ${name} add --name NAME`, a command line that becomes 1ma as the CLI prints it, and the CLI echoes that usage for the legacy plugin verbatim; legacy is the fixture's own command name, which no source knows, so no rule ties the expectation to the fixture"
     }
   ],
   "testKeep": [
+    {
+      "file": "packages/thread-view/test/tool-call-parsing.test.ts",
+      "text": "bb thread",
+      "reason": "the parser reads both command names (patch 0021); patch 0021 adds the 1ma cases next to these, which test bb, the second name"
+    },
+    {
+      "file": "apps/server/test/services/plugins/heroes.test.ts",
+      "text": "bb plugin config slack-bot",
+      "reason": "the hero plugin is bb's example examples/plugins/slack-bot, outside the renamed tree, and its setup hint keeps bb; the test loads it by path, so no package link ties the test to it"
+    },
     {
       "file": "apps/app/src/components/settings/ProjectsSettingsSection.test.tsx",
       "text": "Open bb settings",

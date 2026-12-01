@@ -1,12 +1,11 @@
 name: Superagent end-to-end
 
+# Not a required check of main, so it does not start on pull requests (every
+# workflow that does carries a required check): it runs on pushes to the branch
+# that develops the plugin and by hand.
 on:
-  pull_request:
-    paths:
-      - "plugins/1ma-superagent/**"
-      - "e2e/superagent/**"
-      - "e2e/lib/**"
-      - ".github/workflows/superagent-e2e.yml"
+  push:
+    branches: [superagent]
   workflow_dispatch:
 
 concurrency:
@@ -19,17 +18,16 @@ permissions:
 jobs:
   e2e:
     name: Two 1ma servers with the superagent plugin
-    if: github.event_name != 'pull_request' || github.head_ref == 'superagent'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Choose the scratch directory
         run: echo "E2E_ROOT=$RUNNER_TEMP/superagent-e2e" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: pnpm

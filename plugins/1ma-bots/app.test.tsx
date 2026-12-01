@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
-import type { BotDetail, BotSummary } from "./src/contract.js";
-import { avatarDataUrl } from "./src/avatar.js";
+import { lookOf } from "./src/avatar.js";
+import {
+  botsRpc,
+  type BotDetail,
+  type BotMember,
+  type BotSummary,
+  type Look,
+} from "./src/contract.js";
 import { parseCapabilities, parseRoute } from "./src/ui/bot-pages.js";
 import { strings } from "./strings.js";
 
@@ -11,21 +17,43 @@ afterEach(cleanup);
 
 const appearance = { shape: "circle", face: "calm", color: "#7c6cf0" } as const;
 
-function bot(id: string, name: string, threads: BotSummary["threads"]): BotSummary {
-  return {
-    id,
-    name,
-    role: "",
-    appearance,
-    avatar: avatarDataUrl(appearance),
-    capabilities: [],
-    hidden: false,
-    reach: null,
-    threads,
-  };
+function bot(id: string, name: string): BotSummary {
+  return { id, name, role: "", appearance, capabilities: [], hidden: false };
 }
 
-async function threadRow(threadId: string, bots: BotSummary[], detail?: BotDetail) {
+function membersOf(
+  botId: string,
+  threadIds: readonly string[],
+  done: readonly string[] = [],
+  startedFromBot = true,
+): Map<string, BotMember> {
+  return new Map(
+    threadIds.map((threadId, position) => [
+      threadId,
+      {
+        botId,
+        position,
+        startedFromBot,
+        completed: done.includes(threadId),
+        assignment: `joined_${threadId}`,
+      },
+    ]),
+  );
+}
+
+const membersFor = (members: ReadonlyMap<string, BotMember>, input: unknown) =>
+  Object.fromEntries(
+    botsRpc["bots.v2.forThreads"].input
+      .parse(input)
+      .keys.map((key) => [key, members.get(key) ?? null]),
+  );
+
+async function threadRow(
+  threadId: string,
+  bots: BotSummary[],
+  members: ReadonlyMap<string, BotMember>,
+  text = "",
+) {
   const app = await loadPluginApp(() => import("./app.js"));
   const registration = app.threadInfoRows.find((row) => row.id === "thread-bot")!;
   return renderSlot(
@@ -34,9 +62,13 @@ async function threadRow(threadId: string, bots: BotSummary[], detail?: BotDetai
     {
       pluginId: "1ma-bots",
       rpc: {
-        "bots.v1.list": () => ({ bots }),
-        "bots.v1.get": () => detail,
-        "bots.v1.continueInBot": () => ({ threadId: "thr_continued" }),
+        "bots.v2.list": () => ({ bots }),
+        "bots.v2.forThreads": (input) => membersFor(members, input),
+        "bots.v2.instructions": (input) => ({
+          text: `${botsRpc["bots.v2.instructions"].input.parse(input).botId}: ${text}`,
+        }),
+        "bots.v2.continueInBot": () => ({ threadId: "thr_continued" }),
+        "bots.v2.assign": () => ({ botId: null, startedFromBot: false }),
       },
     },
   );
@@ -44,9 +76,11 @@ async function threadRow(threadId: string, bots: BotSummary[], detail?: BotDetai
 
 describe("the thread's bot row", () => {
   it("warns that a conversation bound later lacks other plugins' bot tools and offers to continue", async () => {
-    const view = await threadRow("thr_old", [
-      bot("bot_a", "Marketer", [{ threadId: "thr_old", startedFromBot: false, completed: false }]),
-    ]);
+    const view = await threadRow(
+      "thr_old",
+      [bot("bot_a", "Marketer")],
+      membersOf("bot_a", ["thr_old"], [], false),
+    );
     await screen.findByText(strings.threadBot.notStartedFromBot);
     fireEvent.click(screen.getByRole("button", { name: strings.threadBot.continueInBot }));
     await waitFor(() =>
@@ -54,36 +88,54 @@ describe("the thread's bot row", () => {
         expect.objectContaining({ threadId: "thr_continued" }),
       ),
     );
+    expect(view.inspection.rpcCalls).toContainEqual(
+      expect.objectContaining({
+        method: "bots.v2.continueInBot",
+        input: {
+          threadId: "thr_old",
+          seen: { botId: "bot_a", assignment: "joined_thr_old" },
+        },
+      }),
+    );
   });
 
-  it("previews the instructions, memory and reachable peers contributed by this bot", async () => {
-    const current = bot("bot_a", "Marketer", [
-      { threadId: "thr_a", startedFromBot: true, completed: false },
-    ]);
-    const peer = bot("bot_b", "Analyst", []);
-    const hidden = { ...bot("bot_c", "Hidden peer", []), hidden: true };
-    await threadRow("thr_a", [current, peer, hidden], {
-      ...current,
-      instructions: "Write a short brief.",
-      memory: "Use the approved glossary.",
-      revision: 1,
-      defaults: null,
-      memorySha256: "",
-    });
+  it.each([
+    ["Editor", "bot_b"],
+    [strings.threadBot.none, null],
+  ])("names the assignment it shows when it assigns to %s", async (choice, botId) => {
+    const view = await threadRow(
+      "thr_a",
+      [bot("bot_a", "Marketer"), bot("bot_b", "Editor")],
+      membersOf("bot_a", ["thr_a"]),
+    );
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Marketer" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: choice }));
+    await waitFor(() =>
+      expect(view.inspection.rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "bots.v2.assign",
+          input: { threadId: "thr_a", botId, seen: { botId: "bot_a", assignment: "joined_thr_a" } },
+        }),
+      ),
+    );
+  });
+
+  it("previews the instructions this bot's agents get", async () => {
+    await threadRow(
+      "thr_a",
+      [bot("bot_a", "Marketer"), bot("bot_b", "Analyst")],
+      new Map([...membersOf("bot_a", ["thr_a"]), ...membersOf("bot_b", ["thr_b"])]),
+      "Write a short brief.",
+    );
     fireEvent.click(await screen.findByRole("button", { name: strings.threadBot.preview }));
     const dialog = await screen.findByRole("dialog", {
       name: strings.threadBot.instructionsFrom("Marketer"),
     });
-    await waitFor(() => expect(dialog.textContent).toContain("Write a short brief."));
-    expect(dialog.textContent).toContain("Use the approved glossary.");
-    expect(dialog.textContent).toContain("Analyst");
-    expect(dialog.textContent).not.toContain("Hidden peer");
+    await waitFor(() => expect(dialog.textContent).toContain("bot_a: Write a short brief."));
   });
 
   it("says nothing more for a conversation started from the bot", async () => {
-    await threadRow("thr_new", [
-      bot("bot_a", "Marketer", [{ threadId: "thr_new", startedFromBot: true, completed: false }]),
-    ]);
+    await threadRow("thr_new", [bot("bot_a", "Marketer")], membersOf("bot_a", ["thr_new"]));
     await screen.findByText("Marketer");
     expect(screen.queryByText(strings.threadBot.notStartedFromBot)).toBeNull();
   });
@@ -107,22 +159,59 @@ describe("bot page helpers", () => {
 });
 
 describe("the bot page", () => {
+  it("names what happened in the activity in words, not by its code", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const detail: BotDetail = {
+      ...bot("bot_1", "Marketer"),
+      reach: null,
+      conversations: 0,
+      instructions: "",
+      memory: "",
+      memorySha256: "",
+      defaults: null,
+      newChat: {},
+      start: {},
+      revision: 1,
+    };
+    renderSlot(panel, { subPath: "bot_1" } as never, {
+      pluginId: "1ma-bots",
+      rpc: {
+        "bots.v2.get": () => detail,
+        "bots.v2.list": () => ({ bots: [] }),
+        "bots.v1.events": () => ({
+          events: [
+            { id: 1, at: 0, kind: "bot.created", actor: { kind: "owner", id: null }, detail: {} },
+            { id: 2, at: 0, kind: "future.kind", actor: { kind: "owner", id: null }, detail: {} },
+          ],
+        }),
+      },
+    });
+    await screen.findByText((text) => text.includes(strings.activity.kinds["bot.created"]!));
+    expect(screen.queryByText((text) => text.includes("bot.created"))).toBeNull();
+    expect(screen.getByText((text) => text.includes("future.kind"))).toBeTruthy();
+  });
+
   it("keeps unsaved edits when the bot changes elsewhere and says so", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;
-    let detail = {
-      ...bot("bot_1", "Marketer", []),
+    let detail: BotDetail = {
+      ...bot("bot_1", "Marketer"),
+      reach: null,
+      conversations: 0,
       instructions: "Write posts.",
       memory: "",
       memorySha256: "",
       defaults: null,
+      newChat: {},
+      start: {},
       revision: 1,
     };
     const view = renderSlot(panel, { subPath: "bot_1" } as never, {
       pluginId: "1ma-bots",
       rpc: {
-        "bots.v1.get": () => detail,
-        "bots.v1.list": () => ({ bots: [] }),
+        "bots.v2.get": () => detail,
+        "bots.v2.list": () => ({ bots: [] }),
         "bots.v1.events": () => ({ events: [] }),
       },
     });
@@ -137,20 +226,99 @@ describe("the bot page", () => {
   });
 });
 
+const detailOf = (sectionId: string | null, look?: Look): BotDetail => ({
+  ...bot("bot_1", "Marketer"),
+  ...(look && { look }),
+  sectionId,
+  reach: null,
+  conversations: 0,
+  instructions: "Write posts.",
+  memory: "",
+  memorySha256: "",
+  defaults: null,
+  newChat: {},
+  start: {},
+  revision: 1,
+});
+const SECTIONS = [
+  { id: "sec_ads", name: "Ads" },
+  { id: "sec_dev", name: "Dev" },
+];
+
+async function openPage(read: () => BotDetail, sections: () => typeof SECTIONS = () => SECTIONS) {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const panel = app.navPanels.find((item) => item.id === "bots")!;
+  const updates: Record<string, unknown>[] = [];
+  const view = renderSlot(panel, { subPath: "bot_1" } as never, {
+    pluginId: "1ma-bots",
+    rpc: {
+      "bots.v2.get": () => read(),
+      "bots.v2.list": () => ({ bots: [], sections: sections() }),
+      "bots.v1.events": () => ({ events: [] }),
+      "bots.v2.update": (input: unknown) => {
+        updates.push(input as Record<string, unknown>);
+        return read();
+      },
+    },
+  });
+  const select = await screen.findByLabelText<HTMLSelectElement>(strings.fields.section);
+  return { view, updates, select };
+}
+
+describe("the coworker page's section", () => {
+  it("moves the coworker to the section chosen here", async () => {
+    const { updates, select } = await openPage(() => detailOf("sec_ads"));
+    expect(select.value).toBe("sec_ads");
+    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ sectionId: null });
+  });
+
+  it("does not put back a coworker the sidebar moved meanwhile", async () => {
+    let detail = detailOf("sec_ads");
+    const { view, updates, select } = await openPage(() => detail);
+    fireEvent.change(screen.getByLabelText(strings.fields.instructions), {
+      target: { value: "Write short posts." },
+    });
+    detail = detailOf("sec_dev");
+    await view.behavior.experimental_invalidateRpc(null);
+    await waitFor(() => expect(select.value).toBe("sec_dev"));
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).not.toHaveProperty("sectionId");
+  });
+
+  it("keeps the coworker where it is when the section chosen here is deleted before saving", async () => {
+    let sections = SECTIONS;
+    const { view, updates, select } = await openPage(
+      () => detailOf(null),
+      () => sections,
+    );
+    fireEvent.change(select, { target: { value: "sec_dev" } });
+    fireEvent.change(screen.getByLabelText(strings.fields.instructions), {
+      target: { value: "Write short posts." },
+    });
+    sections = [SECTIONS[0]!];
+    await view.behavior.experimental_invalidateRpc(null);
+    await waitFor(() => expect(select.value).toBe(""));
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ instructions: "Write short posts." });
+    expect(updates[0]).not.toHaveProperty("sectionId");
+  });
+});
+
 describe("Assign to bot in a thread's menu", () => {
   const thread = { id: "thr_1", parentThreadId: null, archivedAt: null } as never;
 
   it("offers every bot, marks the current one and can take the thread out", async () => {
     const { assignToBotAction } = await import("./src/ui/assign-action.js");
-    const calls: Array<[string, string | null]> = [];
+    const assign = vi.fn();
     const data = {
-      bots: [
-        bot("bot_a", "Marketer", [{ threadId: "thr_1", startedFromBot: false, completed: false }]),
-        bot("bot_b", "Accountant", []),
-      ],
-      assign: async (threadId: string, botId: string | null) => {
-        calls.push([threadId, botId]);
-      },
+      bots: [bot("bot_a", "Marketer"), bot("bot_b", "Accountant")],
+      members: membersOf("bot_a", ["thr_1"], [], false),
+      assign,
     };
     const item = assignToBotAction.item({ thread, data } as never)!;
     expect(item.choices!.items.map((choice) => [choice.id, choice.selected ?? false])).toEqual([
@@ -160,15 +328,59 @@ describe("Assign to bot in a thread's menu", () => {
     ]);
     await item.run({ value: "bot_b" } as never);
     await item.run({ value: "none" } as never);
-    expect(calls).toEqual([
-      ["thr_1", "bot_b"],
-      ["thr_1", null],
+    const seen = { botId: "bot_a", assignment: "joined_thr_1" };
+    expect(assign.mock.calls).toEqual([
+      ["thr_1", "bot_b", seen],
+      ["thr_1", null, seen],
     ]);
+    const other = { id: "thr_2", parentThreadId: null, archivedAt: null } as never;
+    await assignToBotAction
+      .item({ thread: other, data } as never)!
+      .run({ value: "bot_a" } as never);
+    expect(assign).toHaveBeenLastCalledWith("thr_2", "bot_a", null);
+  });
+
+  it("names the assignment it shows in the request", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const action = app.threadActions.find(({ id }) => id === "assign-to-bot")!;
+    function Probe() {
+      const data = action.useData!({ threadIds: ["thr_1"] } as never);
+      const item = action.item({ thread, data } as never);
+      return (
+        <button onClick={() => void item?.run({ value: "none" } as never)}>{item?.label}</button>
+      );
+    }
+    const view = renderSlot({ component: Probe as never }, {} as never, {
+      pluginId: "1ma-bots",
+      rpc: {
+        "bots.v2.list": () => ({ bots: [bot("bot_a", "Marketer")] }),
+        "bots.v2.forThreads": (input) => membersFor(membersOf("bot_a", ["thr_1"]), input),
+        "bots.v2.assign": () => ({ botId: null, startedFromBot: false }),
+      },
+    });
+    fireEvent.click(await screen.findByText(strings.threadBot.choose));
+    await waitFor(() =>
+      expect(view.inspection.rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "bots.v2.assign",
+          input: {
+            threadId: "thr_1",
+            botId: null,
+            place: "last",
+            seen: { botId: "bot_a", assignment: "joined_thr_1" },
+          },
+        }),
+      ),
+    );
   });
 
   it("is absent for child conversations and when there are no bots", async () => {
     const { assignToBotAction } = await import("./src/ui/assign-action.js");
-    const data = { bots: [bot("bot_a", "Marketer", [])], assign: async () => undefined };
+    const data = {
+      bots: [bot("bot_a", "Marketer")],
+      members: new Map(),
+      assign: async () => undefined,
+    };
     expect(
       assignToBotAction.item({
         thread: { id: "c", parentThreadId: "p", archivedAt: null },
@@ -176,5 +388,208 @@ describe("Assign to bot in a thread's menu", () => {
       } as never),
     ).toBeNull();
     expect(assignToBotAction.item({ thread, data: { ...data, bots: [] } } as never)).toBeNull();
+  });
+});
+
+describe("bot conversation menu", () => {
+  const thread = { id: "thr_b", parentThreadId: null, archivedAt: null };
+  const members = membersOf("bot_a", ["thr_a", "thr_b", "thr_c"], ["thr_b"]);
+  const row = (id: string, parentThreadId: string | null = null, state = {}) => ({
+    id,
+    parentThreadId,
+    isArchived: false,
+    isHidden: false,
+    status: "idle",
+    hasPendingInteraction: false,
+    queuedWork: "none",
+    ...state,
+  });
+  const rowsOf = (threads: ReturnType<typeof row>[]) =>
+    new Map(threads.map((thread) => [thread.id, thread]));
+  async function moveToTop(
+    threads: ReturnType<typeof row>[],
+    threadId = thread.id,
+    of: ReadonlyMap<string, BotMember> = members,
+  ) {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const move = { mutate: vi.fn() };
+    const item = app.threadActions
+      .find((action) => action.id === "move-to-top")!
+      .item({
+        thread: { ...thread, id: threadId },
+        data: { members: of, move, rows: rowsOf(threads) },
+      } as never);
+    return { item, move };
+  }
+  const seen = (threadId: string, above: string[] = [], done: string[] = []) => ({
+    threadId,
+    parentThreadId: above[0] ?? null,
+    branch: [threadId, ...above].map((id) => ({
+      threadId: id,
+      assignment: id === "thr_spawned" ? null : `joined_${id}`,
+      completed: done.includes(id),
+    })),
+  });
+  const toTop = (thread: ReturnType<typeof seen>, shownDone = false) => ({
+    botId: "bot_a",
+    thread: { ...thread, shownDone },
+  });
+  it("moves the selected conversation ahead of the others", async () => {
+    const { item, move } = await moveToTop([row("thr_a"), row("thr_b"), row("thr_c")], "thr_c");
+    await item!.run({} as never);
+    expect(move.mutate).toHaveBeenCalledExactlyOnceWith(toTop(seen("thr_c")));
+    expect((await moveToTop([row("thr_project")], "thr_project")).item).toBeNull();
+  });
+  it("names the parent in bb of a conversation it moves, outside the bot too", async () => {
+    const tree = [row("thr_a"), row("thr_b"), row("thr_c", "thr_elsewhere"), row("thr_elsewhere")];
+    const { item, move } = await moveToTop(tree, "thr_c");
+    await item!.run({} as never);
+    expect(move.mutate).toHaveBeenCalledExactlyOnceWith(
+      toTop({ ...seen("thr_c"), parentThreadId: "thr_elsewhere" }),
+    );
+  });
+  it("offers Move to top among the conversations under the same parent", async () => {
+    const tree = [row("thr_a"), row("thr_b", "thr_a"), row("thr_c", "thr_a")];
+    const open = membersOf("bot_a", ["thr_a", "thr_b", "thr_c"]);
+    expect((await moveToTop(tree, "thr_b", open)).item).toBeNull();
+    const { item, move } = await moveToTop(tree, "thr_c", open);
+    await item!.run({} as never);
+    expect(move.mutate).toHaveBeenCalledExactlyOnceWith(toTop(seen("thr_c", ["thr_a"])));
+    expect((await moveToTop(tree, "thr_a", open)).item).toBeNull();
+  });
+  it("offers Move to top only when it changes the place in its group of the tree", async () => {
+    const tree = [row("thr_a"), row("thr_b"), row("thr_c")];
+    // thr_b is the only done one and stands first in Done.
+    expect((await moveToTop(tree, "thr_b")).item).toBeNull();
+    const doneFirst = membersOf("bot_a", ["thr_b", "thr_a", "thr_c"], ["thr_b", "thr_c"]);
+    expect((await moveToTop(tree, "thr_a", doneFirst)).item).toBeNull();
+    const { item, move } = await moveToTop(tree, "thr_c", doneFirst);
+    await item!.run({} as never);
+    expect(move.mutate).toHaveBeenCalledExactlyOnceWith(toTop(seen("thr_c", [], ["thr_c"]), true));
+  });
+  it("counts a done conversation kept open by its sub-thread among the open ones", async () => {
+    const tree = [row("thr_a"), row("thr_b"), row("thr_c"), row("thr_low", "thr_b")];
+    expect((await moveToTop(tree, "thr_b")).item).toBeNull();
+    const working = [...tree.slice(0, 3), row("thr_low", "thr_b", { status: "active" })];
+    const { item, move } = await moveToTop(working, "thr_b");
+    await item!.run({} as never);
+    expect(move.mutate).toHaveBeenCalledExactlyOnceWith(toTop(seen("thr_b", [], ["thr_b"])));
+  });
+  it.each([{ isArchived: true }, { isHidden: true }])(
+    "a working sub-thread the list does not show (%o) keeps no done conversation open",
+    async (state) => {
+      const low = row("thr_low", "thr_b", { status: "active", ...state });
+      const tree = [row("thr_a"), row("thr_b"), row("thr_c"), low];
+      expect((await moveToTop(tree, "thr_b")).item).toBeNull();
+    },
+  );
+  it.each([{ isArchived: true }, { isHidden: true }])(
+    "does not count a conversation the list does not show (%o) as the top",
+    async (state) => {
+      const tree = [row("thr_a", null, state), row("thr_b", "thr_a"), row("thr_c")];
+      const open = membersOf("bot_a", ["thr_a", "thr_b", "thr_c"]);
+      expect((await moveToTop(tree, "thr_b", open)).item).toBeNull();
+      const { item, move } = await moveToTop(tree, "thr_c", open);
+      await item!.run({} as never);
+      expect(move.mutate).toHaveBeenCalledExactlyOnceWith(toTop(seen("thr_c")));
+    },
+  );
+  it("reopens a completed conversation from the same menu", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const toggle = app.threadActions.find((action) => action.id === "toggle-done")!;
+    const mutate = vi.fn();
+    const action = toggle.item({
+      thread,
+      data: { members, rows: rowsOf([row("thr_b")]), setCompleted: { mutate } },
+    } as never)!;
+    expect(action.label).toBe(strings.threadBot.markNotDone);
+    await action.run({} as never);
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      botId: "bot_a",
+      thread: seen("thr_b", [], ["thr_b"]),
+      completed: false,
+    });
+    expect(
+      toggle.item({
+        thread: { ...thread, id: "thr_project" },
+        data: { members, rows: rowsOf([row("thr_b")]) },
+      } as never),
+    ).toBeNull();
+  });
+  it("says Not done for a sub-chat that is done with the conversation above it", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const toggle = app.threadActions.find((action) => action.id === "toggle-done")!;
+    const mutate = vi.fn();
+    const item = (id: string) =>
+      toggle.item({
+        thread: { id, archivedAt: null },
+        data: {
+          members: new Map([...members, ...membersOf("bot_g", ["thr_guest"])]),
+          rows: rowsOf([
+            row("thr_b"),
+            row("thr_c", "thr_spawned"),
+            row("thr_spawned", "thr_b"),
+            row("thr_guest", "thr_b"),
+            row("thr_a"),
+          ]),
+          setCompleted: { mutate },
+        },
+      } as never)!;
+    expect(item("thr_c").label).toBe(strings.threadBot.markNotDone);
+    await item("thr_c").run({} as never);
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      botId: "bot_a",
+      thread: seen("thr_c", ["thr_spawned", "thr_b"], ["thr_b"]),
+      completed: false,
+    });
+    expect(item("thr_guest").label).toBe(strings.threadBot.markDone);
+    expect(item("thr_a").label).toBe(strings.threadBot.markDone);
+  });
+  it("says Done for a conversation brought back under an archived done one", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const toggle = app.threadActions.find((action) => action.id === "toggle-done")!;
+    const rows = rowsOf([row("thr_b", null, { isArchived: true }), row("thr_c", "thr_b")]);
+    const item = toggle.item({
+      thread: { ...thread, id: "thr_c" },
+      data: { members, rows, setCompleted: { mutate: vi.fn() } },
+    } as never)!;
+    expect(item.label).toBe(strings.threadBot.markDone);
+  });
+});
+
+describe("the coworker page's look", () => {
+  const look: Look = { shape: "circle", expression: "proud", color: "#3b93f0", motion: "calm" };
+  const pick = (tab: string, name: string) => {
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("button", { name }));
+  };
+
+  it("saves the shape, expression, colour and motion picked here", async () => {
+    const { updates } = await openPage(() => detailOf(null, look));
+    pick(strings.look.tabs.shape, strings.look.shapes.triangle);
+    pick(strings.look.tabs.expression, strings.look.expressions.sleepy);
+    pick(strings.look.tabs.motion, strings.look.motions.still);
+    fireEvent.click(screen.getByRole("button", { name: strings.look.tabs.color }));
+    expect(
+      screen
+        .getByRole("button", { name: strings.look.colors["#3b93f0"] })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    fireEvent.change(screen.getByLabelText(strings.look.customColor), {
+      target: { value: "#123abc" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({
+      look: { shape: "triangle", expression: "sleepy", color: "#123abc", motion: "still" },
+    });
+    expect(updates[0]).not.toHaveProperty("appearance");
+  });
+
+  it("starts from the nearest look for a coworker saved before looks", async () => {
+    const { updates } = await openPage(() => detailOf(null));
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ look: lookOf(appearance) });
   });
 });

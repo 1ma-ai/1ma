@@ -4,6 +4,6 @@
     "types": ["node"],
     "paths": { "@/*": ["./*"] }
   },
-  "include": ["server.ts", "app.tsx", "*.ts"],
+  "include": ["server.ts", "*.tsx", "*.ts"],
   "exclude": ["dist", "node_modules"]
 }

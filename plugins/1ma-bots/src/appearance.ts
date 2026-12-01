@@ -1,6 +1,11 @@
-import { COLORS, FACES, SHAPES, type Appearance } from "./contract.js";
+import { COLORS, EXPRESSIONS, MOTIONS, SHAPES, type Look } from "./contract.js";
 
-export function randomAppearance(random: () => number = Math.random): Appearance {
+export function randomLook(random: () => number = Math.random): Look {
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
-  return { shape: pick(SHAPES), face: pick(FACES), color: pick(COLORS) };
+  return {
+    shape: pick(SHAPES),
+    expression: pick(EXPRESSIONS),
+    color: pick(COLORS),
+    motion: pick(MOTIONS),
+  };
 }

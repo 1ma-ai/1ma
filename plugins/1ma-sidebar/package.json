@@ -7,7 +7,8 @@
   "type": "module",
   "files": [
     "skills",
-    "PLUGIN_OVERVIEW.md"
+    "PLUGIN_OVERVIEW.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
     "bb": ">=0.49",
@@ -15,7 +16,7 @@
   },
   "bb": {
     "name": "1ma Sidebar",
-    "description": "1ma's sidebar: bb's thread list with a bots block above the projects.",
+    "description": "1ma's sidebar: bb's thread list with a coworkers block above the projects.",
     "branding": {
       "icon": "ListView"
     },
