@@ -176,30 +176,39 @@ export function createPlugin(options: SuperagentOptions = {}) {
       chat: config.mainBotThreadId,
       control: config.role === "control",
     });
-    let watchedFolders = new Set<string>();
+    let watchedFolders = new Map<string, Set<string>>();
     const folderKey = (projectId: string, hostId: string) => JSON.stringify([projectId, hostId]);
     const discovery = new PassRunner(
       async () => {
         const current = generation;
         const watched = policy();
-        const found = new Set<string>();
+        const found = new Map<string, Set<string>>();
         const signal = AbortSignal.any([lifecycle.signal, AbortSignal.timeout(30000)]);
         if (watched.connected.size > 0) {
           const projects = await bb.sdk.projects.list({ signal });
           for (const project of projects) {
             if (project.gitRemoteUrl !== null) continue;
             for (const source of project.sources) {
-              signal.throwIfAborted();
-              try {
-                const origins = await host.call(
-                  "checkoutOrigins",
-                  { environmentPath: source.path },
-                  { hostId: source.hostId, signal },
-                );
-                if (origins.some((origin) => isWatchedRepo(watched, repoFromRemoteUrl(origin))))
-                  found.add(folderKey(project.id, source.hostId));
-              } catch {
-                // An offline source cannot confirm a watched checkout.
+              const key = folderKey(project.id, source.hostId);
+              let eligible = watchedFolders.get(key)?.has(source.path) === true;
+              if (!signal.aborted) {
+                try {
+                  const origins = await host.call(
+                    "checkoutOrigins",
+                    { environmentPath: source.path },
+                    { hostId: source.hostId, signal },
+                  );
+                  eligible = origins.some((origin) =>
+                    isWatchedRepo(watched, repoFromRemoteUrl(origin)),
+                  );
+                } catch {
+                  if (!signal.aborted) eligible = false;
+                }
+              }
+              if (eligible) {
+                const paths = found.get(key) ?? new Set<string>();
+                paths.add(source.path);
+                found.set(key, paths);
               }
             }
           }

@@ -23,6 +23,7 @@ function version(link: PrLinkRow): string {
 
 export function freshChat(
   store: Store,
+  prStore: PrStore,
   link: PrLinkRow,
   chat: string | undefined,
   now: number,
@@ -33,11 +34,10 @@ export function freshChat(
   const threadId = match?.[2];
   if ((serverId !== "mac" && serverId !== "linux") || threadId === undefined) return null;
   const seen = store.chatSeen(serverId, threadId);
+  if (seen === null || seen.state === "closed" || now - seen.observedAt > FRESH_MS) return null;
   if (
-    seen === null ||
-    seen.state === "closed" ||
-    now - seen.observedAt > FRESH_MS ||
-    repoFromRemoteUrl(seen.remoteUrl) !== link.repo
+    repoFromRemoteUrl(seen.remoteUrl) !== link.repo &&
+    !(seen.remoteUrl === null && prStore.hasCheckoutClaim(link, serverId, threadId))
   )
     return null;
   return { serverId, threadId };
@@ -144,7 +144,7 @@ export function unlinkedKind(prStore: PrStore, store: Store): QuestionKind {
       const link = ref === null ? null : prStore.get(ref.repo, ref.number);
       if (ref === null || link === null) return "stale";
       const index = Number.parseInt(optionId.replace("link", ""), 10);
-      const chat = freshChat(store, link, candidates(link)[index], now);
+      const chat = freshChat(store, prStore, link, candidates(link)[index], now);
       if (chat === null) return "stale";
       prStore.setManualLink(ref.repo, ref.number, chat.serverId, chat.threadId);
     },

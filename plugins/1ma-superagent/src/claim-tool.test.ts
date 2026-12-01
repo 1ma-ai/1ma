@@ -3,7 +3,7 @@ import {
   makePluginAgentConfigurationContext,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PASS_SCHEDULE_NAME, createPlugin } from "../server.js";
 import { CLAIM_TOOL } from "./claim-tool.js";
 
@@ -157,6 +157,61 @@ describe("claim instructions", () => {
 });
 
 describe("folder projects", () => {
+  it("publishes completed sources when a slow source exhausts the refresh budget", async () => {
+    const origin = "https://github.com/example/app";
+    const budget = new AbortController();
+    const calls: string[] = [];
+    let slow = false;
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: { repos: REPOS },
+      experimental_callHostRpc: ({ input }) => {
+        const { environmentPath } = input as { environmentPath: string };
+        calls.push(environmentPath);
+        if (slow && environmentPath === "/slow") {
+          budget.abort();
+          throw budget.signal.reason;
+        }
+        return (slow ? environmentPath === "/first" : environmentPath === "/last") ? [origin] : [];
+      },
+      sdk: {
+        projects: {
+          list: async () =>
+            ["first", "slow", "last"].map((id) => ({
+              id,
+              gitRemoteUrl: null,
+              sources: [{ hostId: "host_folder", path: "/" + id }],
+            })),
+        },
+      },
+    });
+    await createPlugin()(bb);
+    const selection = (id: string) =>
+      harness.behavior.resolveAgentConfiguration(
+        makePluginAgentConfigurationContext({
+          project: { id, gitRemoteUrl: null },
+          host: { id: "host_folder" },
+        }),
+      );
+    try {
+      await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+      expect((await selection("first")).tools).toEqual([]);
+      expect((await selection("last")).instructions).toContain("checkout");
+      calls.length = 0;
+      slow = true;
+      const timeout = AbortSignal.timeout;
+      using _timeoutMock = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockImplementation((ms) => (ms === 30_000 ? budget.signal : timeout(ms)));
+      await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+      expect(calls).toEqual(["/first", "/slow"]);
+      expect((await selection("first")).instructions ?? "").toContain("checkout");
+      expect((await selection("last")).instructions).toContain("checkout");
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
   it.each([
     ["app", "feat-a"],
     ["site", "feat-b"],

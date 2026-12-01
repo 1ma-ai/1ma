@@ -48,7 +48,8 @@ function setup(options: {
   const db = new Database(":memory:");
   for (const statement of MIGRATIONS) db.exec(statement);
   const store = new Store(db);
-  const prStore = new PrStore(db);
+  const settings = { policy: options.policy ?? policy };
+  const prStore = new PrStore(db, () => settings.policy);
   for (const [serverId, threads] of Object.entries(options.threads) as Array<
     [ServerId, Array<{ id: string; branch?: string }>]
   >) {
@@ -107,7 +108,7 @@ function setup(options: {
       store,
       prStore,
       github,
-      policy: options.policy ?? policy,
+      policy: settings.policy,
       executors: new Map([
         ["mac", executor("mac")],
         ["linux", executor("linux")],
@@ -137,6 +138,7 @@ function setup(options: {
     failing,
     archive,
     admission,
+    settings,
     metadata: options.metadata,
   };
 }
@@ -489,8 +491,9 @@ describe("runPrPass", () => {
 });
 
 describe("a second claim on a linked PR", () => {
-  const contested = (others: string[]) => {
-    const metadata: Record<string, unknown> = { thr_old: claimsOf(7) };
+  const folderClaim = { claims: [{ ...claimsOf(7).claims[0]!, checkoutConfirmed: true }] };
+  const contested = (others: string[], folder = false) => {
+    const metadata: Record<string, unknown> = { thr_old: folder ? folderClaim : claimsOf(7) };
     const pulls = [pull(7)];
     const t = setup({
       threads: {
@@ -502,6 +505,7 @@ describe("a second claim on a linked PR", () => {
       },
       metadata,
       pulls,
+      folder,
     });
     const questions = new QuestionStore(t.db);
     const pass = async (now: number, observed: Partial<Record<ServerId, Completeness>> = {}) => {
@@ -512,6 +516,40 @@ describe("a second claim on a linked PR", () => {
       questions.waiting().filter((question) => question.kind === "pr_conflict");
     return { ...t, metadata, pulls, questions, pass, conflicts };
   };
+
+  it.each(["current claim", "unread claim", "author removed from settings"])(
+    "checks a folder thread before moving delivery (%s)",
+    async (claimState) => {
+      const t = contested(["thr_new"], true);
+      await t.pass(10_000);
+      expect(t.prStore.get("example/app", 7)?.deliveryThreadId).toBe("thr_old");
+      t.metadata.thr_new = folderClaim;
+      await t.pass(20_000);
+      expect(t.prStore.get("example/app", 7)?.conflictChat).toBe("linux:thr_new");
+      const [question] = t.conflicts();
+      if (question === undefined) throw new Error("no conflict card");
+      expect(t.questions.markOpen(question.id, "thr_bot", "token", 20_500)).toBe(true);
+      if (claimState === "unread claim") {
+        delete t.metadata.thr_new;
+        t.failing.add("linux");
+        await t.pass(21_000);
+        expect(t.prStore.get("example/app", 7)?.conflictChat).toBe("linux:thr_new");
+      }
+      if (claimState === "author removed from settings")
+        t.settings.policy = repoPolicy(
+          [{ repo: "example/app", accounts: { mac: [], linux: ["other-bot"] } }],
+          [],
+        );
+      const kinds = new Map([["pr_conflict", conflictKind(t.prStore, t.store)]]);
+      const outcome = t.questions.answer(question.id, "token", "move:0", kinds, 22_000);
+      const move = claimState === "current claim";
+      expect(t.prStore.get("example/app", 7)).toMatchObject({
+        linkKind: move ? "manual" : "claim",
+        deliveryThreadId: move ? "thr_new" : "thr_old",
+      });
+      expect(outcome).toBe(move ? "applied" : "stale");
+    },
+  );
 
   it("keeps the link while the linked chat is read again with its claim, and calls the other a conflict", async () => {
     const t = contested(["thr_new"]);

@@ -1,7 +1,8 @@
 import type Database from "better-sqlite3";
+import { type Claim, type ClaimingChat, checkClaim } from "./claims.js";
 import type { PullRequest } from "./github/reader.js";
 import type { ServerId } from "./observation.js";
-import { type RepoPolicy, isExcludedRepo } from "./repos.js";
+import { type RepoPolicy, isExcludedRepo, repoPolicy } from "./repos.js";
 
 export interface PrLinkRow {
   repo: string;
@@ -89,14 +90,18 @@ export type LinkDecision =
   | { kind: "kept"; conflict: string | null }
   | { kind: "none"; problem: string | null };
 
+export interface CheckoutClaimObservation {
+  readonly pull: PullRequest;
+  readonly candidates: readonly { chat: ClaimingChat; claim: Claim }[];
+}
+
 export class PrStore {
   readonly #db: Database.Database;
-  readonly #policy: () => Pick<RepoPolicy, "excluded">;
+  readonly #policy: () => RepoPolicy;
+  #checkoutClaims = new Map<string, CheckoutClaimObservation>();
+  #checkoutClaimsAt: number | null = null;
 
-  constructor(
-    db: Database.Database,
-    policy: () => Pick<RepoPolicy, "excluded"> = () => ({ excluded: new Set() }),
-  ) {
+  constructor(db: Database.Database, policy: () => RepoPolicy = () => repoPolicy([], [])) {
     this.#db = db;
     this.#policy = policy;
   }
@@ -108,6 +113,27 @@ export class PrStore {
 
   batch<T>(work: () => T): T {
     return this.#db.transaction(work)();
+  }
+
+  observeCheckoutClaims(observations: readonly CheckoutClaimObservation[], at: number): void {
+    this.#checkoutClaims = new Map(
+      observations.map((seen) => [`${seen.pull.repo}#${seen.pull.number}`, seen]),
+    );
+    this.#checkoutClaimsAt = at;
+  }
+
+  hasCheckoutClaim(link: PrLinkRow, serverId: ServerId, threadId: string): boolean {
+    if (this.#checkoutClaimsAt !== link.observedAt) return false;
+    const seen = this.#checkoutClaims.get(`${link.repo}#${link.number}`);
+    const policy = this.#policy();
+    return (
+      seen?.candidates.some(
+        ({ chat, claim }) =>
+          chat.serverId === serverId &&
+          chat.threadId === threadId &&
+          checkClaim(policy, chat, claim, seen.pull).ok,
+      ) ?? false
+    );
   }
 
   cursor(repo: string): number | null {

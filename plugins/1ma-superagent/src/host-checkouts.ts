@@ -7,6 +7,11 @@ import type { Checkout } from "./host-contract.js";
 const run = promisify(execFile);
 const MAX_ENTRIES = 128;
 
+function contains(root: string, path: string): boolean {
+  const offset = relative(root, path);
+  return offset !== ".." && !offset.startsWith(".." + sep) && !isAbsolute(offset);
+}
+
 export async function inspectCheckout(
   environmentPath: string,
   checkout: string,
@@ -16,8 +21,7 @@ export async function inspectCheckout(
     if (!isAbsolute(environmentPath)) return null;
     const root = await realpath(environmentPath);
     const cwd = await realpath(resolve(environmentPath, checkout));
-    const offset = relative(root, cwd);
-    if (offset === ".." || offset.startsWith(".." + sep) || isAbsolute(offset)) return null;
+    if (!contains(root, cwd)) return null;
     // Avoid Git discovering a repository above the supplied folder.
     await lstat(join(cwd, ".git"));
     const git = async (...args: string[]) =>
@@ -33,9 +37,15 @@ export async function inspectCheckout(
             GIT_TERMINAL_PROMPT: "0",
           },
         })
-      ).stdout.trimEnd();
+      ).stdout.replace(/\n$/, "");
     if ((await realpath(await git("rev-parse", "--show-toplevel"))) !== cwd) return null;
-    const origin = await git("config", "--local", "--get", "remote.origin.url");
+    const gitDir = await realpath(await git("rev-parse", "--absolute-git-dir"));
+    if (!contains(root, gitDir)) return null;
+    const commonDir = await realpath(
+      await git("rev-parse", "--path-format=absolute", "--git-common-dir"),
+    );
+    if (!contains(root, commonDir)) return null;
+    const origin = await git("remote", "get-url", "origin");
     const ref = await git("symbolic-ref", "--quiet", "HEAD").catch(() => null);
     return {
       origin,

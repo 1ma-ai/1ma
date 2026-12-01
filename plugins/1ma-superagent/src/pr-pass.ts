@@ -3,7 +3,7 @@ import { describeError } from "./executors/paging.js";
 import { repoFromRemoteUrl } from "./github/names.js";
 import type { GitHubReader, PullRequest } from "./github/reader.js";
 import type { Completeness, Executor, ServerId } from "./observation.js";
-import type { LinkDecision, PrStore } from "./pr-store.js";
+import type { CheckoutClaimObservation, LinkDecision, PrStore } from "./pr-store.js";
 import { type RepoPolicy, isWatchedRepo } from "./repos.js";
 import type { SeenThread, Store } from "./store.js";
 
@@ -173,7 +173,7 @@ async function pullsOfRepo(
 function recordLink(
   deps: PrPassDeps,
   pull: PullRequest,
-  candidates: ReadonlyMap<string, readonly Candidate[]>,
+  candidates: readonly Candidate[],
   read: ReadonlySet<string>,
   threads: readonly ClaimThread[],
 ): void {
@@ -187,7 +187,7 @@ function recordLink(
   const decision = decideLink(
     deps.policy,
     pull,
-    candidates.get(key(pull.repo, pull.number)) ?? [],
+    candidates,
     linked === null
       ? null
       : {
@@ -268,16 +268,25 @@ export async function runPrPass(deps: PrPassDeps): Promise<{ problems: string[] 
     }),
   );
   if (!deps.admitted()) return { problems };
+  const checkoutClaims: CheckoutClaimObservation[] = [];
   const modelReads = deps.prStore.batch(() => {
     for (const batch of batches)
       if (batch.cursor !== null) deps.prStore.setCursor(batch.repo, batch.cursor);
     return batches.flatMap((batch) =>
       batch.pulls.flatMap((pull) => {
-        recordLink(deps, pull, candidates, read, threads);
+        const claims = candidates.get(key(pull.repo, pull.number)) ?? [];
+        recordLink(deps, pull, claims, read, threads);
+        if (pull.state === "open") {
+          const folderClaims = claims.filter(
+            ({ chat, claim }) => chat.projectRepo === null && claim.checkoutConfirmed,
+          );
+          if (folderClaims.length > 0) checkoutClaims.push({ pull, candidates: folderClaims });
+        }
         return modelReadOf(deps, pull, threads, problems) ?? [];
       }),
     );
   });
+  deps.prStore.observeCheckoutClaims(checkoutClaims, deps.now);
   await Promise.all(modelReads.map((start) => start()));
   return { problems };
 }
