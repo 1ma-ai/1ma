@@ -45,7 +45,6 @@ import {
 } from "@/components/ui/sidebar-row-classes";
 import { cn } from "@/lib/utils";
 import { usePluginThreadRowStatusForThreads } from "../app/list/groupRollups.js";
-import { useThreadsHaveDraft } from "../app/list/sidebarDraftPresence.js";
 import { BotThreadTree } from "./BotThreadTree.js";
 import { ThreadTreeGroupLine } from "../app/list/ProjectRow.js";
 import { TopLevelSidebarSection } from "../app/list/TopLevelSidebarSection.js";
@@ -478,7 +477,8 @@ export function useMainThread(
 }
 
 // The bot's state at a glance, drawn on its image: the glyph bb draws for its
-// main conversation (the one a click opens) on the corner, a dot for each
+// main conversation (the one a click opens) on the corner, except a draft,
+// which that conversation's own row shows, a dot for each
 // other conversation that is working (two and a plus past three, the count in
 // the tooltip), and a mark for an unread reply elsewhere: red when it failed,
 // bb's unread dot when it finished, so it shows with the list folded too.
@@ -487,12 +487,11 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
   const face = useBotDropPlace(bot, "first");
   const main = useMainThread(bot, conversations);
   const mainThreads = useMemo(() => (main === null ? NO_THREADS : [main]), [main]);
-  const hasDraft = useThreadsHaveDraft(mainThreads);
   const rowStatus = usePluginThreadRowStatusForThreads(mainThreads);
   const status = resolveThreadStatus({
     thread: main,
     hiddenThreads: NO_THREADS,
-    hasUnsubmittedDraft: hasDraft,
+    hasUnsubmittedDraft: false,
     rowStatus,
   });
   // A hidden bot's conversations show in their projects, so its row stays quiet.

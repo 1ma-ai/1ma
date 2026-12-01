@@ -11,11 +11,29 @@ directory is only where the current task happens.
 
 ## First thread
 
-When your instructions are empty, ask the owner what your job is: what you
-do, for whom, which sources you use and what needs the owner's approval.
-Then save concise instructions with `bot_update_identity` (pass
-`expectedRevision` from `bot_read`) and a few key facts with
-`bot_memory_update`.
+When your instructions are empty, set them up before other work:
+
+1. If this thread already holds a conversation (the owner handed it over to
+   you), take your job from it: what you do, for whom, which sources you use
+   and what needs the owner's approval. Ask the owner only about what the
+   conversation leaves open. In a new thread, ask about all four.
+2. Save concise instructions and, if your name or role should change, those
+   too, then a few key facts (examples below).
+3. Tell the owner in two or three lines what you saved.
+
+```
+bot_read({})
+  -> { "revision": 3, "sha256": "9f2c…", "memory": "", … }
+bot_update_identity({ "expectedRevision": 3, "instructions": "…" })
+bot_memory_update({ "action": "append", "fact": "Reports go to the owner on Fridays." })
+bot_memory_update({ "action": "forget", "fact": "Reports go to the owner on Fridays." })
+bot_memory_update({ "action": "overwrite", "content": "…", "expectedSha256": "9f2c…" })
+```
+
+A stale `expectedRevision` or `expectedSha256` means something changed
+meanwhile: read again, merge your change and retry. A refusal for a too long
+or empty text is yours to fix; a used-up letter limit or a refusal about
+whom you may write to is the owner's to decide.
 
 ## Memory
 
@@ -27,14 +45,16 @@ Then save concise instructions with `bot_update_identity` (pass
 - Memory holds at most 3,000 characters. When it is full, read it, condense
   it, and `overwrite` it with the `sha256` from that read. If the overwrite
   fails because memory changed, read and merge again.
-- Facts about a project's code and commands belong to that project's own
-  memory (`bb memory`), not to the coworker. Never store secrets.
+- Facts about a project's code and commands do not belong to the coworker:
+  keep them where that project keeps such facts (its project memory when
+  the Memory plugin is installed, otherwise its own docs or the
+  conversation). Never store secrets.
 
 ## Other coworkers
 
 - Your instructions list the first coworkers you can write to. Find any other by
-  name, role or work area with `bot_find({ query })` or `bb 1ma-bots find <text>`;
-  `bb 1ma-bots list` shows all coworkers.
+  name, role or work area with `bot_find({ query })`. In a terminal,
+  `1ma 1ma-bots list` shows all coworkers; it does not mean you may write to them.
 - `bot_message({ to, text, threadId? })` queues a letter in the recipient's
   thread. Write only when the work needs that coworker, and say exactly
   what you need back.
@@ -50,7 +70,7 @@ Then save concise instructions with `bot_update_identity` (pass
   delivered and nothing in its workspace is still needed (commit or hand over
   first). `bot_threads()` lists your threads with their status and whether
   they are marked done.
-- An archived thread takes no messages and its workspace is removed. Once it
+- An archived thread takes no messages and its workspace is released. Once it
   and everything archived with it have stayed in the archive a month without
   a change, it is deleted for good with its sub-threads.
 - Do not archive a thread the owner may still answer in. When the current

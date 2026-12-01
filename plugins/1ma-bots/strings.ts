@@ -149,7 +149,7 @@ export const strings = {
     markDone: "Mark as done",
     markNotDone: "Mark as not done",
     notStartedFromBot:
-      "This thread was not started from the coworker. Tools other plugins give this coworker (for example the main coworker's actions) are not available here.",
+      "This thread was not started from the coworker. Its running session may keep working without the coworker's instructions and tools until it restarts. A coworker thread continues this conversation with them.",
     continueInBot: "Continue in a coworker thread",
   },
   completed: (count: number) => `Done: ${count}`,
@@ -180,7 +180,7 @@ export const agentText = {
       : `# You are the coworker ${JSON.stringify(name)}, role ${JSON.stringify(role)}`,
   instructionsTitle: "## Your instructions",
   emptyInstructions:
-    "You have no instructions yet. Ask the owner what your job is, then save concise instructions with bot_update_identity and key facts with bot_memory_update.",
+    "You have no instructions yet. Set them up first, as your 1ma-bots skill describes: take your job from this conversation if the owner handed one over, ask the owner only about what is left open (or about all of it in a new thread), then save concise instructions with bot_update_identity and key facts with bot_memory_update.",
   memoryTitle: (characters: number) => `## Your memory (${characters}/${MEMORY_MAX} characters)`,
   emptyMemory: "(empty)",
   othersTitle: "## Other coworkers you can write to with bot_message",
@@ -199,7 +199,7 @@ export const agentText = {
     message:
       "Send a letter to another coworker. It is queued in the recipient's first thread, or in threadId when that thread belongs to the recipient. Write only when the work needs the other coworker. An exchange between coworkers has a fixed number of letters; when it is used up, stop and ask the owner.",
     threads: `List this coworker's threads, the most recently changed first: id, title, status, whether it is marked done and when it last changed. archived: true lists the archived ones with the earliest time each can be deleted. Shows the first ${FOUND_MAX} and how many there are.`,
-    archive: `Archive one of this coworker's threads with its sub-threads; threadId defaults to this thread. Archive a thread only when its work is finished and nothing in its workspace is still needed: an archived thread takes no messages, its workspace is removed, and once it and everything archived with it have stayed there ${ARCHIVE_KEPT_DAYS} days without a change, it is deleted for good. Archiving this thread ends your turn within half a minute, so do it last. Refused for a pinned thread and while a thread in it runs, waits for the owner, has queued messages or failed.`,
+    archive: `Archive one of this coworker's threads with its sub-threads; threadId defaults to this thread. Archive a thread only when its work is finished and nothing in its workspace is still needed: an archived thread takes no messages, its workspace is released, and once it and everything archived with it have stayed there ${ARCHIVE_KEPT_DAYS} days without a change, it is deleted for good. Archiving this thread ends your turn within half a minute, so do it last. Refused for a pinned thread and while a thread in it runs, waits for the owner, has queued messages or failed.`,
     restore: `Bring one of this coworker's archived threads back from the archive with the sub-threads archived with it. Find it with bot_threads({ "archived": true }).`,
   },
   letter: (args: {
@@ -236,6 +236,8 @@ export const agentText = {
   othersThreadUnder:
     "Another coworker's thread is under this one, so it stays as it is; the owner can archive or restore it.",
   pinnedThread: "The owner pinned this thread, so it stays out of the archive.",
+  pinnedBelow: (threadId: string) =>
+    `The owner pinned ${threadId} under this thread, so the thread stays out of the archive.`,
   busyThread:
     "Something in this thread is not over yet: a turn runs, a question waits for the owner, messages are queued or a turn failed. Archive it once that is over.",
   archived: (threadId: string, deletedAfter: string) =>
