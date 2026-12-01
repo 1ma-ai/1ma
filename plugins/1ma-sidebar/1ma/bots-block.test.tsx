@@ -142,6 +142,7 @@ function render(options: {
   startThread?: (input: unknown) => unknown;
   preferences?: Partial<ReturnType<typeof defaultPreferences>>;
   activeThreadId?: string;
+  drafts?: string[];
 }) {
   return renderSlot(
     registration,
@@ -159,6 +160,7 @@ function render(options: {
         threads: options.threads ?? THREADS,
       },
       sidebarNavigation: { items: options.botsInstalled === false ? [] : [BOTS_PANEL] },
+      sidebarDraftThreadIds: options.drafts,
       settings: options.settings,
       rpc: {
         listPreferences: () => ({
@@ -1065,8 +1067,10 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     chats: Bot["threads"];
     activeThreadId?: string;
     hidden?: boolean;
+    drafts?: string[];
   }) {
     render({
+      drafts: options.drafts,
       main: () => ({ threadId: "thr_main" }),
       threads: [...THREADS, ...options.items],
       activeThreadId: options.activeThreadId,
@@ -1099,6 +1103,15 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     await screen.findByText("Marketer");
     expect(row().classList.contains("bg-sidebar-accent")).toBe(false);
     expect(avatar().querySelector("[data-1ma-bot-unread-done]")).toBeNull();
+  });
+
+  it("leaves an unsent draft to the thread's own row, off the face", async () => {
+    show({ items: [item("thr_main", read)], chats: [chat("thr_main")], drafts: ["thr_main"] });
+    await screen.findByText("Marketer");
+    await waitFor(() =>
+      expect(avatar().getAttribute("title")).toContain(strings.mainConversationStatus("")),
+    );
+    expect(avatar().querySelector("[data-1ma-bot-main-status]")).toBeNull();
   });
 
   it("puts bb's unread dot on the face for a finished reply not read yet", async () => {
