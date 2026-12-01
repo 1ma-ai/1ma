@@ -12,6 +12,8 @@ server has not been seen.
 - Serves the record read-only over RPC (`work.v1.list`, `work.v1.get`,
   `work.v1.waiting`) for the bot and for other views.
 
+In projects without a remote, threads get the claim tool once the machine finds a watched, non-excluded checkout at the project root or directly below it. Pass `checkout` relative to the thread’s environment to claim a PR with that checkout’s origin and branch. Omitting it selects the environment root.
+
 ## Settings
 
 - **Server role**: `executor` by default, which only lets its chats claim

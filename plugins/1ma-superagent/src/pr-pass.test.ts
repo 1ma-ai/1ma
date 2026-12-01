@@ -39,6 +39,7 @@ function claimsOf(number: number, branch = `feature/${number}`, claimedAt = 1) {
 
 function setup(options: {
   threads: Record<ServerId, Array<{ id: string; branch?: string }>>;
+  folder?: boolean;
   metadata?: Record<string, unknown>;
   pulls: PullRequest[];
   models?: Record<string, string>;
@@ -59,7 +60,7 @@ function setup(options: {
         items: {
           threads: [threadSummary({ threadId: thread.id, environmentId })],
           environments: [{ environmentId, projectId: "proj_app", branch: thread.branch ?? "main" }],
-          projects: [{ projectId: "proj_app", gitRemoteUrl: REMOTE }],
+          projects: [{ projectId: "proj_app", gitRemoteUrl: options.folder ? null : REMOTE }],
         },
       };
       store.applySnapshot(serverId, result.items, { observedAt: 1, completeness: "partial" }, null);
@@ -78,10 +79,12 @@ function setup(options: {
     async mainHead() {
       throw new Error("not used");
     },
-    async recentPulls(_repo, since) {
+    async recentPulls(repo, since) {
       reads.push(`recent ${since}`);
       return {
-        pulls: options.pulls.filter((candidate) => candidate.updatedAt >= since),
+        pulls: options.pulls.filter(
+          (candidate) => candidate.repo === repo && candidate.updatedAt >= since,
+        ),
         complete: true,
       };
     },
@@ -109,6 +112,7 @@ function setup(options: {
         ["mac", executor("mac")],
         ["linux", executor("linux")],
       ]),
+      remotelessProjects: new Map([["linux", new Set(options.folder ? ["proj_app"] : [])]]),
       observed: new Map([
         ["mac", observed.mac ?? "complete"],
         ["linux", observed.linux ?? "complete"],
@@ -645,4 +649,40 @@ describe("a second claim on a linked PR", () => {
       conflictChat: null,
     });
   });
+});
+
+it("links each checkout's PR in a shared folder", async () => {
+  const repos = ["example/app", "example/site"];
+  const branches = ["feat-a", "feat-b"];
+  const pulls = repos.map((repo, i) =>
+    pull(i + 1, { repo, headRepo: repo, headRef: branches[i]! }),
+  );
+  const { run, prStore } = setup({
+    folder: true,
+    threads: { mac: [], linux: [{ id: "first" }, { id: "second" }] },
+    policy: repoPolicy(
+      repos.map((repo) => ({ repo, accounts: { mac: [], linux: ["linux-bot"] } })),
+      [],
+    ),
+    pulls,
+    metadata: Object.fromEntries(
+      pulls.map((pr, i) => [
+        i === 0 ? "first" : "second",
+        {
+          claims: [
+            {
+              repo: pr.repo,
+              number: pr.number,
+              branch: pr.headRef,
+              claimedAt: 1,
+              checkoutConfirmed: true,
+            },
+          ],
+        },
+      ]),
+    ),
+  });
+  await run(10000);
+  for (const [i, pr] of pulls.entries())
+    expect(prStore.get(pr.repo, pr.number)?.deliveryThreadId).toBe(i === 0 ? "first" : "second");
 });

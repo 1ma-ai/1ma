@@ -17,6 +17,7 @@ export interface PrPassDeps {
   readonly github: GitHubReader | null;
   readonly policy: RepoPolicy;
   readonly executors: ReadonlyMap<ServerId, Executor>;
+  readonly remotelessProjects: ReadonlyMap<ServerId, ReadonlySet<string>>;
   readonly observed: ReadonlyMap<ServerId, Completeness>;
   readonly now: number;
   readonly signal: AbortSignal;
@@ -28,9 +29,9 @@ interface Candidate {
   readonly claim: Claim;
 }
 
-interface WatchedThread extends SeenThread {
+interface ClaimThread extends SeenThread {
   readonly serverId: ServerId;
-  readonly repo: string;
+  readonly repo: string | null;
 }
 
 function key(repo: string, number: number): string {
@@ -39,7 +40,7 @@ function key(repo: string, number: number): string {
 
 async function collectClaims(
   deps: PrPassDeps,
-  threads: readonly WatchedThread[],
+  threads: readonly ClaimThread[],
   problems: string[],
 ) {
   const candidates = new Map<string, Candidate[]>();
@@ -123,7 +124,7 @@ export function decideLink(
   };
 }
 
-function branchHint(threads: readonly WatchedThread[], pull: PullRequest): string | null {
+function branchHint(threads: readonly ClaimThread[], pull: PullRequest): string | null {
   const matches = threads
     .filter((thread) => thread.repo === pull.repo && thread.branch === pull.headRef)
     .map((thread) => `${thread.serverId}:${thread.threadId}`);
@@ -174,7 +175,7 @@ function recordLink(
   pull: PullRequest,
   candidates: ReadonlyMap<string, readonly Candidate[]>,
   read: ReadonlySet<string>,
-  threads: readonly WatchedThread[],
+  threads: readonly ClaimThread[],
 ): void {
   const current = deps.prStore.get(pull.repo, pull.number);
   const linked =
@@ -203,7 +204,7 @@ function recordLink(
 function modelReadOf(
   deps: PrPassDeps,
   pull: PullRequest,
-  threads: readonly WatchedThread[],
+  threads: readonly ClaimThread[],
   problems: string[],
 ): (() => Promise<void>) | null {
   const link = deps.prStore.get(pull.repo, pull.number);
@@ -244,11 +245,15 @@ export async function runPrPass(deps: PrPassDeps): Promise<{ problems: string[] 
   const problems: string[] = [];
   const { github } = deps;
   if (github === null || deps.policy.connected.size === 0) return { problems };
-  const threads: WatchedThread[] = [];
+  const threads: ClaimThread[] = [];
   for (const serverId of deps.executors.keys()) {
     for (const thread of deps.store.threadsSeen(serverId)) {
       const repo = repoFromRemoteUrl(thread.remoteUrl);
-      if (isWatchedRepo(deps.policy, repo)) threads.push({ ...thread, serverId, repo });
+      if (
+        isWatchedRepo(deps.policy, repo) ||
+        (thread.remoteUrl === null && deps.remotelessProjects.get(serverId)?.has(thread.projectId))
+      )
+        threads.push({ ...thread, serverId, repo });
     }
   }
   const { candidates, read } = await collectClaims(deps, threads, problems);

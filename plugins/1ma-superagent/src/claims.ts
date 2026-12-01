@@ -11,6 +11,7 @@ export const claimSchema = z
     number: z.number().int().positive(),
     branch: z.string().nullable(),
     claimedAt: z.number(),
+    checkoutConfirmed: z.literal(true).optional(),
   })
   .strict();
 
@@ -72,7 +73,7 @@ export function checkClaim(
   if (isExcludedRepo(policy, claim.repo)) {
     return { ok: false, problem: "the pull request is in an excluded project" };
   }
-  if (chat.projectRepo !== claim.repo) {
+  if (chat.projectRepo !== claim.repo && !(chat.projectRepo === null && claim.checkoutConfirmed)) {
     return { ok: false, problem: "the chat's project is not the pull request's repository" };
   }
   if (!isWatchedRepo(policy, claim.repo)) {

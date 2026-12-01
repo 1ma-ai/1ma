@@ -281,8 +281,13 @@ export const strings = {
   invalidRepos: (problem: string) => `Watched repositories: ${problem}.`,
   invalidServerUrl: "Use an http:// or https:// address without a path.",
   invalidThreadId: "Use a thread id that starts with thr_.",
+  claimNeedsCheckout:
+    "Pass checkout, the folder you worked in relative to this thread’s environment.",
+  claimCheckoutMismatch: (repo: string) =>
+    `The checkout must belong to the watched repository ${repo} to claim this PR.`,
+  claimNeedsBranch: "Switch the checkout to the pull request branch before claiming it.",
   claimInstruction:
-    "This repository is watched by the 1ma superagent. After you open a pull request here, call sa_claim_pr once with its URL so that review results come back to this thread.",
+    "After you open a PR in a watched repository, call sa_claim_pr with its URL. In a project folder holding several repositories, pass checkout, the path to the checkout you worked in relative to the thread’s environment.",
   claimToolDescription:
     "Tell the 1ma superagent that this thread opened the given pull request, so that review results and questions about it come back here. Call it once per pull request, right after opening it.",
   claimPending: "Claiming the pull request",

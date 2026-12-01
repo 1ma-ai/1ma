@@ -107,6 +107,16 @@ export async function runPass(deps: PassDeps, scope: PassScope): Promise<PassOut
     policy: read.policy,
     executors: read.executors,
     observed,
+    remotelessProjects: new Map(
+      results.map(({ executor, result }) => [
+        executor.serverId,
+        new Set(
+          result.items.projects
+            .filter((project) => project.gitRemoteUrl === null)
+            .map((project) => project.projectId),
+        ),
+      ]),
+    ),
     now,
     signal: deps.signal,
     admitted: admit,

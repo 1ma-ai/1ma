@@ -4,22 +4,48 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
-import { createPlugin } from "../server.js";
+import { PASS_SCHEDULE_NAME, createPlugin } from "../server.js";
 import { CLAIM_TOOL } from "./claim-tool.js";
 
 const REPOS = JSON.stringify([
   { repo: "example/app", accounts: { mac: ["mac-bot"] } },
+  { repo: "example/site" },
   { repo: "example/private" },
 ]);
 
-async function setup(remoteUrl: string | null) {
+async function setup(remoteUrl: string | null, rootRepo = false) {
   const metadata: Record<string, unknown> = {};
   const reading = { during: async () => {} };
   const { bb, harness } = createFakePluginHost({
     pluginId: "1ma-superagent",
     settings: { repos: REPOS, excludedRepos: "example/private" },
+    experimental_callHostRpc: ({ method, hostId, input }) => {
+      expect(hostId).toBe("host_folder");
+      if (method === "checkoutOrigins") {
+        return JSON.stringify(input).includes("/empty") ? [] : ["https://github.com/example/app"];
+      }
+      expect(method).toBe("inspectCheckout");
+      const { environmentPath, checkout } = input as { environmentPath: string; checkout: string };
+      expect(environmentPath).toBe("/folder");
+      if (checkout === ".")
+        return rootRepo ? { origin: "https://github.com/example/app", branch: "feat-a" } : null;
+      if (checkout === "detached")
+        return { origin: "https://github.com/example/app", branch: null };
+      return {
+        origin: `https://github.com/example/${checkout}`,
+        branch: checkout === "app" ? "feat-a" : checkout === "site" ? "feat-b" : null,
+      };
+    },
     sdk: {
-      projects: { get: async () => ({ id: "proj_app", gitRemoteUrl: remoteUrl }) },
+      projects: {
+        list: async () =>
+          ["folder", "empty"].map((name) => ({
+            id: name,
+            gitRemoteUrl: null,
+            sources: [{ hostId: "host_folder", path: "/" + name }],
+          })),
+        get: async () => ({ id: "proj_app", gitRemoteUrl: remoteUrl }),
+      },
       threads: {
         get: async () => makeThreadResponse({ id: "thr_1", environmentId: "env_1" }),
         getPluginMetadata: async () => {
@@ -29,7 +55,14 @@ async function setup(remoteUrl: string | null) {
         updatePluginMetadata: async (args: { set?: Record<string, unknown> }) =>
           Object.assign(metadata, args.set),
       },
-      environments: { get: async () => ({ id: "env_1", branchName: "feature/x" }) },
+      environments: {
+        get: async () => ({
+          id: "env_1",
+          branchName: "feature/x",
+          path: "/folder",
+          hostId: "host_folder",
+        }),
+      },
     },
   });
   await createPlugin({
@@ -119,6 +152,80 @@ describe("claim instructions", () => {
       expect(other.tools).toEqual([]);
       expect(other.instructions ?? null).toBeNull();
     }
+    await harness.lifecycle.dispose();
+  });
+});
+
+describe("folder projects", () => {
+  it.each([
+    ["app", "feat-a"],
+    ["site", "feat-b"],
+  ])("records the host-confirmed checkout of %s", async (checkout, branch) => {
+    const { harness, metadata } = await setup(null);
+    await harness.behavior.callAgentTool(
+      CLAIM_TOOL,
+      { url: `https://github.com/example/${checkout}/pull/7`, checkout },
+      { threadId: "thr_1", projectId: "folder" },
+    );
+    expect(metadata.claims).toEqual([
+      {
+        repo: "example/" + checkout,
+        number: 7,
+        branch,
+        checkoutConfirmed: true,
+        claimedAt: expect.any(Number),
+      },
+    ]);
+    await harness.lifecycle.dispose();
+  });
+
+  it.each([
+    [undefined, "app", "checkout"],
+    ["app", "site", "watched repository"],
+    ["private", "private", "excluded"],
+    ["other", "other", "watched repository"],
+    ["detached", "app", "branch"],
+  ])("refuses checkout %s for %s", async (checkout, repo, problem) => {
+    const { harness, metadata } = await setup(null);
+    const result = await harness.behavior.callAgentTool(
+      CLAIM_TOOL,
+      { url: `https://github.com/example/${repo}/pull/7`, ...(checkout ? { checkout } : {}) },
+      { threadId: "thr_1", projectId: "folder" },
+    );
+    expect(JSON.stringify(result)).toContain(problem);
+    expect(result).toMatchObject({ isError: true });
+    expect(metadata).toEqual({});
+    await harness.lifecycle.dispose();
+  });
+
+  it("uses the environment root when it is a checkout and the parameter is omitted", async () => {
+    const { harness, metadata } = await setup(null, true);
+    await harness.behavior.callAgentTool(
+      CLAIM_TOOL,
+      { url: "https://github.com/example/app/pull/7" },
+      { threadId: "thr_1", projectId: "folder" },
+    );
+    expect(metadata.claims).toMatchObject([
+      { repo: "example/app", branch: "feat-a", checkoutConfirmed: true },
+    ]);
+    await harness.lifecycle.dispose();
+  });
+
+  it("offers claims only after discovering a watched checkout in the project", async () => {
+    const { harness } = await setup(null);
+    const selection = (id: string) =>
+      harness.behavior.resolveAgentConfiguration(
+        makePluginAgentConfigurationContext({
+          project: { id, gitRemoteUrl: null },
+          host: { id: "host_folder" },
+        }),
+      );
+    expect((await selection("folder")).tools).toEqual([]);
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect((await selection("folder")).instructions).toContain("checkout");
+    expect((await selection("empty")).tools).toEqual([]);
+    await harness.behavior.setSettings({ excludedRepos: "example/app" });
+    expect((await selection("folder")).tools).toEqual([]);
     await harness.lifecycle.dispose();
   });
 });

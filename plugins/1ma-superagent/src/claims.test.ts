@@ -85,3 +85,30 @@ describe("claims metadata", () => {
     expect(updated).toEqual([{ ...claim, branch: "feature/y", claimedAt: 2 }]);
   });
 });
+
+it.each([
+  [{ repo: "example/site" }, "the pull request does not match the claim"],
+  [{ headRef: "main" }, "the chat was not on the pull request's branch when it claimed it"],
+  [{ author: "other" }, "the pull request author is not a GitHub account of the linux server"],
+])("checks checkout claim against PR %j", (change, problem) => {
+  expect(
+    checkClaim(
+      policy,
+      { ...chat, projectRepo: null },
+      { ...claim, checkoutConfirmed: true },
+      { ...pull, ...change },
+    ),
+  ).toEqual({ ok: false, problem });
+});
+
+it("requires checkout confirmation in a folder and honors a project's own remote", () => {
+  expect(checkClaim(policy, { ...chat, projectRepo: null }, claim, pull).ok).toBe(false);
+  expect(
+    checkClaim(
+      policy,
+      { ...chat, projectRepo: "example/site" },
+      { ...claim, checkoutConfirmed: true },
+      pull,
+    ).ok,
+  ).toBe(false);
+});

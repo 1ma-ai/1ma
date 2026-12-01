@@ -52,7 +52,23 @@ export const journalTailSchema = z.discriminatedUnion("status", [
 
 export type JournalTail = z.infer<typeof journalTailSchema>;
 
+const pathField = z.string().min(1).max(4096);
+const checkoutSchema = z
+  .object({ origin: z.string().max(8192), branch: z.string().nullable() })
+  .strict();
+export type Checkout = z.infer<typeof checkoutSchema>;
+
 export const hostContract = defineRpcContract({
+  inspectCheckout: {
+    experimental_retryable: true,
+    input: z.object({ environmentPath: pathField, checkout: pathField }).strict(),
+    output: checkoutSchema.nullable(),
+  },
+  checkoutOrigins: {
+    experimental_retryable: true,
+    input: z.object({ environmentPath: pathField }).strict(),
+    output: z.array(z.string().max(8192)).max(129),
+  },
   readJournal: {
     experimental_retryable: true,
     input: z.object({}).strict(),
