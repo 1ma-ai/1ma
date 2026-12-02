@@ -240,6 +240,25 @@ describe("desktop", () => {
     await waitFor(() => expect(frame().style.visibility).toBe(""));
   });
 
+  // bb's own geometry without the framed title bar: the sidebar button sits at
+  // the window's left edge and the Rail header slot fills the row after the rail.
+  it("leaves the Rail's New thread row alone without the framed title bar", async () => {
+    const row = plainHeader();
+    triggerX = 10;
+    const slot = document.createElement("div");
+    slot.setAttribute("data-sidebar-header-slot", "");
+    setRect(slot, 56, 0, 194, 44);
+    const mount = document.createElement("div");
+    mount.setAttribute("data-bb-plugin-root", "");
+    slot.append(mount);
+    row.prepend(slot);
+    await mountDesktop();
+    expect(frame().style.visibility).toBe("");
+    expect(frame().style.left).toBe("48px");
+    mount.append(document.createElement("button"));
+    await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
+  });
+
   it("waits for recognizable history chrome when a non-framed header is replaced", async () => {
     const row = plainHeader();
     row.remove();
