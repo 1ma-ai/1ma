@@ -97,7 +97,8 @@ Organize → Threads per project (By project only) picks 5, 10 or All:
 `threadsPerProject` defaults to `5`, and `0` shows every thread. A project
 shows that many top-level threads and a Show N more row that opens the rest;
 the open thread and threads that are working or need an answer stay visible
-past the limit. Folding the project folds the list back. A coworker's open
+past the limit; a dot on the Show N more row marks an unread reply among the
+hidden threads. Folding the project folds the list back. A coworker's open
 threads follow the same limit.
 
 Organize → Rows → Metadata adds a line under each thread's title where plugins

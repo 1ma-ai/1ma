@@ -121,10 +121,11 @@ describe("threads per project", () => {
       ["thr_0", "thr_1", "thr_2", "thr_3", RUNNING, OPEN].sort(),
     );
     expect(more.getAttribute("aria-expanded")).toBe("false");
-    // An unread reply alone folds away, and the row adds no status mark.
+    // An unread reply alone folds away and marks the row.
     expect(shownIn1ma()).not.toContain(UNREAD);
-    expect(more.querySelector("[data-thread-status-glyph]")).toBeNull();
-    expect(more.textContent).toBe("Show 6 more");
+    expect(
+      more.querySelector('[data-thread-status-glyph="unread-success"]'),
+    ).not.toBeNull();
     // Website has two threads and no row.
     expect(showMoreRows()).toHaveLength(1);
   });
@@ -134,6 +135,9 @@ describe("threads per project", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Show 6 more" }));
     const less = await screen.findByRole("button", { name: "Show less" });
     expect(less.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      less.querySelector('[data-thread-status-glyph="unread-success"]'),
+    ).toBeNull();
     expect(shownIn1ma()).toEqual([...ALL_1MA].sort());
     fireEvent.click(less);
     await screen.findByRole("button", { name: "Show 6 more" });
@@ -171,6 +175,12 @@ describe("threads per project", () => {
     render({ drafts: ["thr_11"] });
     await screen.findByRole("button", { name: "Show 5 more" });
     expect(shownIn1ma()).toContain("thr_11");
+  });
+
+  it("keeps a thread with a draft even when its reply is unread", async () => {
+    render({ drafts: [UNREAD] });
+    await screen.findByRole("button", { name: "Show 5 more" });
+    expect(shownIn1ma()).toContain(UNREAD);
   });
 
   it("keeps an unread thread whose background command still runs", async () => {

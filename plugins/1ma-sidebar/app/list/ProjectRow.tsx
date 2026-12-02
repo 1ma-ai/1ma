@@ -50,7 +50,11 @@ import {
   useEnvironmentProviders,
   useSdk,
 } from "@get-bb/plugin-sdk/app";
-import { NO_HIDDEN_THREADS, useHiddenThreadsStatus } from "./groupRollups.js";
+import {
+  NO_HIDDEN_THREADS,
+  useHiddenThreadsStatus,
+  usePluginThreadRowStatusForThreads,
+} from "./groupRollups.js";
 import {
   findEnvironmentDisplayProvider,
   getEnvironmentLabelIconName,
@@ -1839,7 +1843,7 @@ export function SectionThreadTreeItems({
 }
 
 // Working, holding a draft, or waiting on the owner for more than a read: an
-// unread reply alone folds away with the rest.
+// unread reply alone folds away and marks the Show more row.
 function itemNeedsAttention(
   item: ProjectThreadItem,
   draftThreadIds: ReadonlySet<string>,
@@ -1852,22 +1856,31 @@ function itemNeedsAttention(
       rowStatus: null,
     });
     return (
-      isWorking || (indicator !== "none" && indicator !== "unread-success")
+      isWorking ||
+      draftThreadIds.has(thread.id) ||
+      (indicator !== "none" && indicator !== "unread-success")
     );
   });
 }
 
 function ShowMoreThreadsRow({
+  hiddenThreads,
   hiddenCount,
   expanded,
   depth,
   onToggle,
 }: {
+  hiddenThreads: readonly SidebarThread[];
   hiddenCount: number;
   expanded: boolean;
   depth: number;
   onToggle: () => void;
 }) {
+  const pluginStatus = usePluginThreadRowStatusForThreads(hiddenThreads);
+  const rollup = useHiddenThreadsStatus(
+    expanded ? NO_HIDDEN_THREADS : hiddenThreads,
+    pluginStatus,
+  );
   return (
     <button
       type="button"
@@ -1890,6 +1903,17 @@ function ShowMoreThreadsRow({
       </span>
       <span data-sidebar-show-more-label="" className="min-w-0 flex-1 truncate">
         {expanded ? "Show less" : `Show ${hiddenCount} more`}
+      </span>
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center justify-center",
+          COARSE_POINTER_ROW_ACTION_SIZE_CLASS,
+        )}
+      >
+        <ThreadStatusGlyph
+          indicator={rollup.indicator}
+          rowStatus={rollup.rowStatus}
+        />
       </span>
     </button>
   );
@@ -1926,11 +1950,18 @@ export function useLimitedThreadItems({
       ),
     [items, limit, selectedThreadId, draftThreadIds],
   );
+  const hiddenThreads = useMemo(() => {
+    const shown = new Set(limited.items);
+    return getProjectThreadItemDescendants(
+      items.filter((item) => !shown.has(item)),
+    );
+  }, [items, limited.items]);
   if (limited.hiddenCount === 0) return { items, footer: null };
   return {
     items: expanded ? items : limited.items,
     footer: (
       <ShowMoreThreadsRow
+        hiddenThreads={hiddenThreads}
         hiddenCount={limited.hiddenCount}
         expanded={expanded}
         depth={depth}
