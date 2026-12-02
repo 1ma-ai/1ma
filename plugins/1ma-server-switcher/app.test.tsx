@@ -55,21 +55,27 @@ async function loadPhone() {
   return app.experimentalSidebarFooterItems;
 }
 
-// A clipped control (a thread row scrolled up out of the list) has a box but
-// cannot be hit, as in a browser.
-function panelControl(x: number, y: number, clipped = false) {
-  const control = document.createElement("button");
-  control.dataset.rect = JSON.stringify({ x, y, width: 28, height: 28 });
-  if (clipped) control.dataset.clipped = "";
-  document.querySelector('[data-sidebar="panel"]')!.append(control);
+const pointHits = vi.fn<(x: number, y: number) => Element[]>();
+
+function host(selector: string) {
+  const element = document.querySelector<HTMLElement>(selector);
+  if (!element) throw new Error(`Missing host fixture ${selector}`);
+  return element;
 }
 
-function hitTest(x: number, y: number): Element[] {
-  return Array.from(document.querySelectorAll<HTMLElement>("[data-rect]")).filter((item) => {
-    const { x: left, y: top, width, height } = JSON.parse(item.dataset.rect!);
-    const inside = x >= left && x <= left + width && y >= top && y <= top + height;
-    return inside && item.dataset.clipped === undefined;
-  });
+function setRect(element: HTMLElement, x: number, y: number, width = 28, height = 28) {
+  element.dataset.rect = JSON.stringify({ x, y, width, height });
+}
+
+function plainHeader() {
+  host("[data-framed]").removeAttribute("data-framed");
+  const row = host('[data-testid="app-sidebar-top-reserve-row"]');
+  setRect(row, 0, 0, 320, 44);
+  row.innerHTML =
+    '<div><button aria-label="Go back" aria-disabled="true"></button><button aria-label="Go forward"></button></div>';
+  setRect(row.querySelector("button")!, 272, 8);
+  setRect(row.querySelectorAll("button")[1]!, 300, 8);
+  return row;
 }
 
 const resizeObservers: Array<() => void> = [];
@@ -78,6 +84,7 @@ class FakeResizeObserver {
     resizeObservers.push(callback);
   }
   observe() {}
+  unobserve() {}
   disconnect() {}
 }
 
@@ -89,12 +96,17 @@ describe("desktop", () => {
     vi.stubGlobal("requestAnimationFrame", (callback: () => void) => setTimeout(callback, 0));
     vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     resizeObservers.length = 0;
-    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: hitTest });
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: pointHits.mockReset().mockReturnValue([]),
+    });
     panelRight = 320;
     triggerX = 140;
     document.body.innerHTML =
-      '<div data-side="left" data-state="expanded"><div data-sidebar="panel"></div></div>' +
-      '<div><button data-sidebar="trigger"></button></div>';
+      '<div data-testid="app-layout-root" data-framed><div data-side="left" data-state="expanded">' +
+      '<div data-sidebar="panel"><div data-testid="app-sidebar-body">' +
+      '<div data-testid="app-sidebar-top-reserve-row"></div><div data-sidebar="content"></div></div></div></div>' +
+      '<div><button data-sidebar="trigger"></button></div><main></main></div>';
     // Text is 10px a character, so the switcher grows with its labels.
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
@@ -103,7 +115,7 @@ describe("desktop", () => {
         }
         if (this.dataset.sidebar === "panel") return DOMRect.fromRect({ width: panelRight });
         if (this.dataset.rect) return DOMRect.fromRect(JSON.parse(this.dataset.rect));
-        return DOMRect.fromRect({ width: (this.textContent ?? "").length * 10 });
+        return DOMRect.fromRect({ width: (this.textContent ?? "").length * 10, height: 24 });
       },
     );
   });
@@ -156,37 +168,122 @@ describe("desktop", () => {
     await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
   });
 
-  it("keeps clear of Back and Forward in the same row", async () => {
-    panelControl(150, 300);
+  it.each(["clipped", "hit behind the overlay"])(
+    "keeps both segments usable after a thread action scrolls under the title bar (%s)",
+    async (kind) => {
+      const list = host('[data-sidebar="content"]');
+      const action = document.createElement("button");
+      action.setAttribute("aria-label", "Go back");
+      action.innerHTML = "<svg><path /></svg>";
+      list.append(action);
+      setRect(action, 230, 120);
+      const switchTo = await mountDesktop();
+      expect(screen.getByRole("button", { name: "Linux" })).toBeDefined();
+      await settle();
+      pointHits.mockClear();
+      setRect(action, 230, 8);
+      if (kind !== "clipped") {
+        pointHits.mockImplementation((x) =>
+          x >= 230 && x < 258 ? [frame(), action.querySelector("path")!, action] : [],
+        );
+      }
+      fireEvent.scroll(list);
+      fireEvent(window, new Event("resize"));
+      await settle();
+      expect(frame().style.visibility).toBe("");
+      expect(frame().hasAttribute("inert")).toBe(false);
+      expect(screen.getByRole("button", { name: "Mac", pressed: true })).toBeDefined();
+      fireEvent.click(screen.getByRole("button", { name: "Linux" }));
+      expect(switchTo.mock.calls).toEqual([["1"]]);
+      expect(pointHits).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reserves the entire disabled history control and releases its space", async () => {
+    const row = plainHeader();
+    const back = row.querySelector("button")!;
     await mountDesktop();
-    await settle();
     expect(frame().style.visibility).toBe("");
-    panelControl(230, 8);
+    // Its upper edge overlaps the switcher's lower half, below the centre line.
+    setRect(back, 250, 30);
+    back.className = "moved";
+    await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
+    setRect(back, 272, 30);
+    back.className = "";
+    await waitFor(() => expect(frame().style.visibility).toBe(""));
+  });
+
+  it("reserves a populated provider slot only in the active sidebar header", async () => {
+    const row = plainHeader();
+    const hidden = row.cloneNode(true) as HTMLElement;
+    hidden.hidden = true;
+    setRect(hidden.querySelector("button")!, 230, 8);
+    row.before(hidden);
+    const slot = document.createElement("div");
+    slot.setAttribute("data-sidebar-header-slot", "");
+    setRect(slot, 196, 0, 68, 44);
+    const mount = document.createElement("div");
+    mount.setAttribute("data-bb-plugin-root", "");
+    slot.append(mount);
+    row.prepend(slot);
+    await mountDesktop();
+    expect(frame().style.visibility).toBe("");
+    mount.append(document.createElement("input"));
+    await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
+    hidden.hidden = false;
+    row.hidden = true;
+    hidden.dataset.testid = "settings-sidebar-top-reserve-row";
+    await settle();
+    expect(frame().style.visibility).toBe("hidden");
+    setRect(hidden.querySelector("button")!, 272, 8);
+    fireEvent(window, new Event("resize"));
+    await waitFor(() => expect(frame().style.visibility).toBe(""));
+  });
+
+  // bb's own geometry without the framed title bar: the sidebar button sits at
+  // the window's left edge and the Rail header slot fills the row after the rail.
+  it("leaves the Rail's New thread row alone without the framed title bar", async () => {
+    const row = plainHeader();
+    triggerX = 10;
+    const slot = document.createElement("div");
+    slot.setAttribute("data-sidebar-header-slot", "");
+    setRect(slot, 56, 0, 194, 44);
+    const mount = document.createElement("div");
+    mount.setAttribute("data-bb-plugin-root", "");
+    slot.append(mount);
+    row.prepend(slot);
+    await mountDesktop();
+    expect(frame().style.visibility).toBe("");
+    expect(frame().style.left).toBe("48px");
+    mount.append(document.createElement("button"));
     await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
   });
 
-  it("ignores thread rows scrolled up under the title bar", async () => {
-    panelControl(230, 8, true);
+  it("waits for recognizable history chrome when a non-framed header is replaced", async () => {
+    const row = plainHeader();
+    row.remove();
     await mountDesktop();
-    await settle();
-    expect(frame().style.visibility).toBe("");
+    expect(frame().style.visibility).toBe("hidden");
+    host('[data-testid="app-sidebar-body"]').prepend(row);
+    await waitFor(() => expect(frame().style.visibility).toBe(""));
+    row.querySelector("button")!.setAttribute("aria-label", "Unknown");
+    await waitFor(() => expect(frame().hasAttribute("inert")).toBe(true));
   });
 
-  it("does not read every thread row while a reply streams", async () => {
-    for (let row = 0; row < 20; row += 1) panelControl(280, 60 + row * 30);
-    const rowReads = () =>
-      vi
-        .mocked(HTMLElement.prototype.getBoundingClientRect)
-        .mock.contexts.filter((item) => (item as HTMLElement).dataset.rect !== undefined).length;
+  it("performs no layout reads for list updates or streamed reply mutations", async () => {
+    const reply = host("main");
+    const list = host('[data-sidebar="content"]');
     await mountDesktop();
-    const reply = document.createElement("p");
-    document.body.append(reply);
-    for (let token = 0; token < 10; token += 1) {
-      reply.append(`token ${token} `);
-      await settle();
-    }
+    await settle();
+    const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    reads.mockClear();
+    reply.append(document.createElement("p"));
+    list.append(document.createElement("a"));
+    list.className = "scrolled";
+    fireEvent.transitionEnd(list);
+    await settle();
+    expect(reads).not.toHaveBeenCalled();
     expect(frame().style.visibility).toBe("");
-    expect(rowReads()).toBe(0);
   });
 
   it("undoes the highlight when the app cannot switch", async () => {
