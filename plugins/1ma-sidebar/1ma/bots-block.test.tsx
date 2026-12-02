@@ -305,6 +305,13 @@ describe("the bots block", () => {
     const face = () => botElement("bot_m").querySelector("[data-1ma-coworker-face]");
     expect(face()?.getAttribute("data-1ma-coworker-face")).toBe("neutral");
     expect(face()?.classList.contains("size-8")).toBe(true);
+    expect(botElement("bot_m").querySelector("[data-1ma-bot-avatar]")).not.toBeNull();
+    expect(
+      (captured.drop as BotDrop)
+        .places()
+        .map(({ target }) => target.place)
+        .sort(),
+    ).toEqual(["first", "last"]);
     const group = within(botElement("bot_m"));
     expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
     expect(group.queryByText(/no (threads|conversations)/iu)).toBeNull();
@@ -1366,6 +1373,34 @@ describe("dragging conversations onto a bot", () => {
       { threadId: "thr_plain", botId: "bot_m", place: "first", seen: null },
       { threadId: "thr_last", botId: "bot_m", place: "last", seen: null },
     ]);
+  });
+
+  it("takes no drop until it knows whose the conversations are", async () => {
+    const calls: unknown[] = [];
+    const bots = () => ({ bots: [marketer()] });
+    let answer = () => {};
+    const membership = new Promise<void>((resolve) => (answer = resolve));
+    render({
+      bots,
+      reads: {
+        "bots.v2.forThreads": async (input) => {
+          await membership;
+          return readsOf(bots)["bots.v2.forThreads"](input);
+        },
+      },
+      assign: (input) => {
+        calls.push(input);
+        return { botId: "bot_m", startedFromBot: false };
+      },
+    });
+    await screen.findByText("Marketer");
+    drag(["thr_bot"], on("first")).end();
+    answer();
+    await within(botElement("bot_m")).findByText("Creatives");
+    expect(calls).toEqual([]);
+    drag(["thr_bot"], on("first")).end();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toMatchObject({ seen: { botId: "bot_m", assignment: "joined_thr_bot" } });
   });
 
   it("names the bot and the assignment each dropped conversation showed", async () => {

@@ -149,8 +149,12 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
     onDrop.current = {
       // Only top-level conversations belong to a bot; a dragged sub-thread
       // follows its parent, so it is not part of what a drop moves.
+      // Until the first membership answer nobody knows whose a conversation
+      // is, and an assignment needs the place it is seen in.
       accept: (threadIds) =>
-        threadIds.filter((threadId) => conversations.parentOf(threadId) === null),
+        state.awaitingMembers
+          ? []
+          : threadIds.filter((threadId) => conversations.parentOf(threadId) === null),
       drop: (threadIds, target) => {
         const bot = state.bots.find((item) => item.id === target.botId);
         if (bot === undefined) return;
@@ -487,10 +491,19 @@ export function useMainThread(
 // other conversation that is working (two and a plus past three, the count in
 // the tooltip), and a mark for an unread reply elsewhere: red when it failed,
 // bb's unread dot when it finished, so it shows with the list folded too.
-function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: BotConversations }) {
+function BotAvatar({
+  bot,
+  conversations,
+  awaitingMembers,
+}: {
+  bot: BotSummary;
+  conversations: BotConversations;
+  awaitingMembers: boolean;
+}) {
   const { open, done } = conversations;
   const face = useBotDropPlace(bot, "first");
-  const main = useMainThread(bot, conversations);
+  const read = useMainThread(bot, conversations);
+  const main = awaitingMembers ? undefined : read;
   const mainThreads = useMemo(() => (main ? [main] : NO_THREADS), [main]);
   const rowStatus = usePluginThreadRowStatusForThreads(mainThreads);
   const status = resolveThreadStatus({
@@ -777,16 +790,7 @@ function BotRow({
           onClick={() => void openBot()}
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 self-stretch py-1">
-          {awaitingMembers ? (
-            <CoworkerFace
-              look={lookOfBot(bot)}
-              expression="neutral"
-              working={false}
-              className="size-8 shrink-0"
-            />
-          ) : (
-            <BotAvatar bot={bot} conversations={conversations} />
-          )}
+          <BotAvatar bot={bot} conversations={conversations} awaitingMembers={awaitingMembers} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span
               data-1ma-bot-title-line=""
