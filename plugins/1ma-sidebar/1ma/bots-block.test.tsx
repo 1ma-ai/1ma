@@ -1206,13 +1206,18 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     const actions = row()
       .querySelector("[data-sidebar-row-controls]")!
       .closest<HTMLElement>("[data-sidebar-hover-actions-mobile]")!;
+    // At the top, a one-line row's height, and on a phone exactly the buttons'
+    // height, so the role's row does not pull them down and they do not reach
+    // into the row above.
     expect(actions.className.split(" ")).toEqual(
-      expect.arrayContaining(["top-0", "h-[var(--bb-sidebar-row-height)]"]),
+      expect.arrayContaining([
+        "top-0",
+        "self-start",
+        "h-[var(--bb-sidebar-row-height)]",
+        "max-md:pointer-coarse:h-9",
+      ]),
     );
     expect(actions.className).not.toContain("inset-y-0");
-    // A coarse pointer's taller row must not pull them down to the role.
-    expect(actions.className.split(" ")).toContain("self-start");
-    expect(actions.className).not.toContain("pointer-coarse:h-");
     // Without hover they always show, so they take their own room in the row.
     expect(actions.className.split(" ")).toEqual(
       expect.arrayContaining(["[@media(hover:none)]:static", "[@media(hover:none)]:shrink-0"]),
@@ -1220,7 +1225,7 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     expect(actions.querySelectorAll("[data-sidebar-row-controls] button")).toHaveLength(2);
   });
 
-  it("centres the hover buttons on a one-line row, at a coarse pointer's height too", async () => {
+  it("centres the hover buttons on a one-line row, whatever its height", async () => {
     render({
       main: () => ({ threadId: "thr_main" }),
       threads: THREADS,
@@ -1231,12 +1236,8 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     const actions = row()
       .querySelector("[data-sidebar-row-controls]")!
       .closest<HTMLElement>("[data-sidebar-hover-actions-mobile]")!;
-    expect(actions.className.split(" ")).toEqual(
-      expect.arrayContaining([
-        "h-[var(--bb-sidebar-row-height)]",
-        "max-md:pointer-coarse:h-[var(--bb-sidebar-row-height-coarse)]",
-      ]),
-    );
+    expect(actions.className.split(" ")).toContain("inset-y-0");
+    expect(actions.className).not.toMatch(/\b(top-0|self-start|h-\[)/);
   });
 
   it("leaves an unsent draft to the thread's own row, off the face", async () => {

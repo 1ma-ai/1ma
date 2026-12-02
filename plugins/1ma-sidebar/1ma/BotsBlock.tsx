@@ -804,9 +804,12 @@ function BotRow({
           data-sidebar-hover-actions-mobile={SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE}
           className={cn(
             SIDEBAR_HOVER_ACTIONS_CLASS,
-            // Level with the name: a one-line row's height, at the top.
-            "absolute top-0 right-0 z-10 flex h-[var(--bb-sidebar-row-height)] items-center justify-end self-start",
-            !twoLines && "max-md:pointer-coarse:h-[var(--bb-sidebar-row-height-coarse)]",
+            "absolute right-0 z-10 flex items-center justify-end",
+            // Level with the name: under a role, a one-line row's height at the
+            // top, no taller than the buttons so they stay inside the row.
+            twoLines
+              ? "top-0 h-[var(--bb-sidebar-row-height)] self-start max-md:pointer-coarse:h-9"
+              : "inset-y-0",
             // Always shown without hover, so they take their own room there.
             "[@media(hover:none)]:static [@media(hover:none)]:shrink-0",
           )}
