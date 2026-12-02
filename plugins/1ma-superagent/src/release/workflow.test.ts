@@ -62,6 +62,7 @@ it("delivers a verdict after Linux reconnects and consumes its author's metadata
     },
   });
   const reviewers: Record<string, { review: { attemptId: string } }> = {};
+  let deleteUnavailable = true;
   const deleted: string[] = [];
   const removed: string[] = [];
   const prompts = new Map<string, string>();
@@ -127,7 +128,9 @@ it("delivers a verdict after Linux reconnects and consumes its author's metadata
         get: async ({ threadId }) =>
           makeThreadResponse({ id: threadId, originPluginId: "1ma-superagent" }),
         getPluginMetadata: async ({ threadId }) => reviewers[threadId],
-        delete: async ({ threadId }) => {
+        delete: async ({ threadId, childThreadsConfirmed }) => {
+          if (!childThreadsConfirmed) throw Error("child_threads_confirmation_required");
+          if (deleteUnavailable) throw Error("offline");
           deleted.push(threadId);
           return { ok: true };
         },
@@ -167,9 +170,11 @@ it("delivers a verdict after Linux reconnects and consumes its author's metadata
     );
     expect(session.tools.map((tool) => tool.name)).toContain("sa_review_verdict");
     expect(await verdict()).toBe("ok");
-    expect(deleted).toEqual(["thr_review1"]);
-    expect(removed).toHaveLength(1);
+    expect.soft(removed).toHaveLength(1);
+    expect(deleted).toEqual([]);
+    deleteUnavailable = false;
     await pass();
+    expect(deleted).toEqual(["thr_review1"]);
     expect(sent).toHaveLength(0);
     offline = false;
     mac.bb.storage.database().prepare("UPDATE release_messages SET next_at=0").run();

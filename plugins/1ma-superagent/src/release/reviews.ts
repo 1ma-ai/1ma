@@ -321,7 +321,7 @@ export class Reviews {
     row.model_key = JSON.stringify([model.providerId, model.model]);
     const reserved = this.db
       .prepare(
-        `UPDATE release_reviews SET state='spawning',owner_attention=NULL,model_index=?,model_key=?,updated_at=? WHERE attempt_id=? AND state IN ('queued','waiting_models') AND (SELECT COUNT(*) FROM release_reviews WHERE state IN ('spawning','running') OR (state='failed' AND cleaned=0 AND thread_id IS NOT NULL))<2`,
+        `UPDATE release_reviews SET state='spawning',owner_attention=NULL,model_index=?,model_key=?,updated_at=? WHERE attempt_id=? AND state IN ('queued','waiting_models') AND (SELECT COUNT(*) FROM release_reviews WHERE state IN ('spawning','running'))<2`,
       )
       .run(eligible, row.model_key, this.now(), row.attempt_id);
     if (!reserved.changes) return;
@@ -440,7 +440,7 @@ export class Reviews {
     for (const target of this.targets()) {
       const pulls = this.db
         .prepare<[string, number], { number: number; head_sha: string }>(
-          `SELECT number,head_sha FROM pr_links WHERE repo=? AND observed_at=? AND link_confirmed_at=observed_at AND ${ready} ORDER BY number`,
+          `SELECT number,head_sha FROM pr_links WHERE repo=? AND observed_at=? AND link_confirmed_at IS NOT NULL AND ${ready} ORDER BY number`,
         )
         .all(target.repo, observedAt);
       for (const pull of pulls) {

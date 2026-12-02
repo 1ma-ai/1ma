@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join, matchesGlob } from "node:path";
-import { mkdir, lstat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { mkdir, realpath } from "node:fs/promises";
 import type { z } from "zod";
 import type { reviewContract } from "./review-contract.js";
 
@@ -27,12 +28,11 @@ function git(repo: string, args: string[], signal: AbortSignal) {
 }
 export async function prepareReview(
   input: z.infer<typeof reviewContract.prepareReview.input>,
-  dataDir: string,
   signal: AbortSignal,
 ) {
-  const parent = join(dataDir, "review");
+  const parent = join(tmpdir(), "1ma-superagent-review");
   const path = join(parent, input.attemptId);
-  await mkdir(parent, { recursive: true });
+  await mkdir(parent, { recursive: true, mode: 0o700 });
   await git(
     input.repoPath,
     [
@@ -52,14 +52,10 @@ export async function prepareReview(
   await git(input.repoPath, ["worktree", "add", "--detach", path, input.head], signal);
   return { path, ownerNeeded: ownerPathChanged(stdout, input.ownerPaths) };
 }
-export async function removeReview(input: Location, dataDir: string, signal: AbortSignal) {
-  const path = join(dataDir, "review", input.attemptId);
-  if (
-    await lstat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    })
-  )
+export async function removeReview(input: Location, signal: AbortSignal) {
+  const path = join(await realpath(tmpdir()), "1ma-superagent-review", input.attemptId);
+  const { stdout } = await git(input.repoPath, ["worktree", "list", "--porcelain", "-z"], signal);
+  if (stdout.split("\0").includes(`worktree ${path}`))
     await git(input.repoPath, ["worktree", "remove", "--force", path], signal);
   return null;
 }

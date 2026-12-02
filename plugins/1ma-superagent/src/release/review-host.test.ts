@@ -9,6 +9,8 @@ import { prepareReview, removeReview } from "./review-host.js";
 
 it("checks out the exact head and compares it with published main when local main is behind", async () => {
   const root = await mkdtemp(join(tmpdir(), "review-"));
+  const attemptId = randomUUID();
+  const expectedPath = join(tmpdir(), "1ma-superagent-review", attemptId);
   const git = (...args: string[]) =>
     promisify(execFile)(
       "git",
@@ -37,20 +39,27 @@ it("checks out the exact head and compares it with published main when local mai
     const head = (await git("-C", "origin", "rev-parse", "HEAD")).stdout.trim();
     await git("-C", "origin", "update-ref", "refs/pull/1/head", head);
     const input = {
-      attemptId: randomUUID(),
+      attemptId,
       repoPath: join(root, "checkout"),
       pr: 1,
       head,
       ownerPaths: ["prices"],
     };
     const signal = new AbortController().signal;
-    const work = await prepareReview(input, root, signal);
+    const work = await prepareReview(input, signal);
+    expect.soft(work.path).toBe(expectedPath);
     expect(work.ownerNeeded).toBe(false);
     expect((await git("-C", work.path, "rev-parse", "HEAD")).stdout.trim()).toBe(head);
     expect((await git("-C", work.path, "branch", "--show-current")).stdout.trim()).toBe("");
-    await removeReview(input, root, signal);
+    await removeReview(input, signal);
     await expect(access(work.path)).rejects.toMatchObject({ code: "ENOENT" });
+    await prepareReview(input, signal);
+    await rm(work.path, { recursive: true });
+    await removeReview(input, signal);
+    expect((await git("-C", "checkout", "worktree", "list")).stdout).not.toContain(input.attemptId);
+    await removeReview(input, signal);
   } finally {
+    await rm(expectedPath, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -118,8 +118,8 @@ export function registerRelease(
         });
     },
     clean: async (row) => {
-      if (row.thread_id) {
-        try {
+      try {
+        if (row.thread_id) {
           const thread = await bb.sdk.threads.get({ threadId: row.thread_id, signal });
           const metadata = await bb.sdk.threads.getPluginMetadata({ threadId: thread.id, signal });
           if (
@@ -127,16 +127,17 @@ export function registerRelease(
             reviewMetadata.safeParse(metadata).data?.review.attemptId !== row.attempt_id
           )
             throw Error("review_identity_mismatch");
-          await bb.sdk.threads.delete({ threadId: thread.id, childThreadsConfirmed: false });
-        } catch (error) {
-          if (!missingThread(error)) throw error;
+          await bb.sdk.threads.delete({ threadId: thread.id, childThreadsConfirmed: true });
         }
+      } catch (error) {
+        if (!missingThread(error)) throw error;
+      } finally {
+        await host.call(
+          "removeReview",
+          { repoPath: row.repo_path, attemptId: row.attempt_id },
+          await machine(),
+        );
       }
-      await host.call(
-        "removeReview",
-        { repoPath: row.repo_path, attemptId: row.attempt_id },
-        await machine(),
-      );
     },
     language: () => ownerLanguage(bb.sdk.threads.events, config().mainBotThreadId, signal)(),
     send: async (message, row) => {

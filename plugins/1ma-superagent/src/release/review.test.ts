@@ -41,6 +41,7 @@ function fixture() {
   const db = new Database(":memory:");
   MIGRATIONS.forEach((sql) => db.exec(sql));
   const links = new PrStore(db);
+  let now = 2;
   const record = (change: Partial<typeof pull> = {}, claim = true) =>
     links.record(
       { ...pull, ...change },
@@ -48,10 +49,9 @@ function fixture() {
         ? { kind: "claim", serverId: "linux", threadId: "author" }
         : { kind: "none", problem: null },
       null,
-      2,
+      now,
     );
   record();
-  let now = 2;
   const io = {
     warn: vi.fn(),
     prepare: vi.fn(async () => ({ ownerNeeded: true, path: "/tree" })),
@@ -85,7 +85,8 @@ function fixture() {
     reviews,
     rows,
     message,
-    pass: () => reviews.pass(2),
+    keep: () => links.record(pull, { kind: "kept", conflict: null }, null, now),
+    pass: () => reviews.pass(now),
     advance: (minutes: number) => {
       now += minutes * 60000;
     },
@@ -104,6 +105,25 @@ it("skips drafts, wrong bases, closed and unclaimed pulls and reserves two slots
   expect(
     f.db.prepare("select pr from release_reviews where state='running' order by pr").all(),
   ).toEqual([{ pr: 1 }, { pr: 6 }]);
+});
+it("reviews a ready pull whose claim was confirmed in an earlier pass", async () => {
+  const f = fixture();
+  f.advance(1);
+  f.keep();
+  await f.pass();
+  expect(f.io.spawn).toHaveBeenCalledOnce();
+});
+it("admits a new review while two failed reviewers await cleanup", async () => {
+  const f = fixture();
+  f.record({ number: 2 });
+  await f.pass();
+  f.db.prepare("UPDATE release_reviews SET state='failed'").run();
+  f.io.clean.mockRejectedValue(Error("offline"));
+  f.record({ number: 3 });
+  await f.pass();
+  expect(f.db.prepare("SELECT pr FROM release_reviews WHERE state='running'").all()).toEqual([
+    { pr: 3 },
+  ]);
 });
 it("recovers a lost spawn answer from its label", async () => {
   const f = fixture();
@@ -149,6 +169,7 @@ it("cools down exhausted models for an hour without consuming the ordinary retry
   await f.pass();
   expect(f.rows().at(-1)?.state).toBe("waiting_models");
   f.advance(60);
+  f.keep();
   await f.pass();
   expect(f.rows().at(-1)?.state).toBe("running");
   f.reviews.failed("reviewer", "crash");

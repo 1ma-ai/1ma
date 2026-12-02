@@ -39,8 +39,8 @@ function gh(
 export default experimental_defineHostEntry({
   contract: { ...hostContract, ...reviewContract },
   handlers: {
-    prepareReview: (input, ctx) => prepareReview(input, ctx.experimental_paths.dataDir, ctx.signal),
-    removeReview: (input, ctx) => removeReview(input, ctx.experimental_paths.dataDir, ctx.signal),
+    prepareReview: (input, ctx) => prepareReview(input, ctx.signal),
+    removeReview: (input, ctx) => removeReview(input, ctx.signal),
     inspectCheckout: ({ environmentPath, checkout }, ctx) =>
       inspectCheckout(environmentPath, checkout, ctx.signal),
     checkoutOrigins: ({ environmentPath }, ctx) => checkoutOrigins(environmentPath, ctx.signal),
