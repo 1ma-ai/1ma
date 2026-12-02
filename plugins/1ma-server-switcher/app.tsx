@@ -15,6 +15,7 @@ const segmentClass =
 const rowClass =
   "flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-sm text-foreground transition-colors duration-150 hover:duration-0 hover:bg-state-hover aria-pressed:bg-state-active focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 const GAP = 10;
+const PROBE_STEP = 8;
 
 // The tapped server lights up at once; the app reloads onto it, so no
 // connecting text is shown. A switch that never happens is undone silently.
@@ -72,15 +73,16 @@ function findPlace(box: HTMLElement | null): Place | null {
   const button = trigger.getBoundingClientRect();
   const left = button.right + GAP;
   const top = button.top + button.height / 2;
+  const end = left + box.getBoundingClientRect().width + GAP;
+  if (end > panel.getBoundingClientRect().right) return null;
   // Without the framed title bar, bb puts Back and Forward in the same row.
-  let right = panel.getBoundingClientRect().right;
-  for (const control of panel.querySelectorAll<HTMLElement>("button, a[href]")) {
-    const rect = control.getBoundingClientRect();
-    if (rect.width > 0 && rect.left >= button.right && rect.top <= top && rect.bottom >= top) {
-      right = Math.min(right, rect.left);
+  // Hit testing finds them and skips thread rows scrolled out of the list.
+  for (let x = left; x <= end; x += PROBE_STEP) {
+    const hits = document.elementsFromPoint(x, top);
+    if (hits.some((item) => !box.contains(item) && item.closest("button, a[href]") !== null)) {
+      return null;
     }
   }
-  if (left + box.getBoundingClientRect().width > right - GAP) return null;
   return { left, top };
 }
 
@@ -110,19 +112,21 @@ function TitleBarSwitcher() {
     };
     measure();
     const observer = new MutationObserver(schedule);
-    // A class swap moves the trigger (leaving full screen); a renamed server
-    // changes the switcher's width in place.
+    // A class swap moves the trigger (leaving full screen).
     observer.observe(document.body, {
       childList: true,
       subtree: true,
-      characterData: true,
       attributes: true,
       attributeFilter: ["data-state", "style", "class"],
     });
+    // A renamed server changes the switcher's width in place.
+    const resize = new ResizeObserver(schedule);
+    if (box.current) resize.observe(box.current);
     window.addEventListener("resize", schedule);
     document.addEventListener("transitionend", schedule, true);
     return () => {
       observer.disconnect();
+      resize.disconnect();
       window.removeEventListener("resize", schedule);
       document.removeEventListener("transitionend", schedule, true);
       if (frame !== 0) window.cancelAnimationFrame(frame);
