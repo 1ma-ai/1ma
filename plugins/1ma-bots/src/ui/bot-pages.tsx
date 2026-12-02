@@ -190,7 +190,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
     try {
       if (bot === null) {
         const created = await create.mutate(fields);
-        openDraft(created);
+        navigate.toPluginPanel(PANEL_PATH, { subPath: created.id + "/chat", replace: true });
       } else {
         await update.mutate({
           botId: bot.id,

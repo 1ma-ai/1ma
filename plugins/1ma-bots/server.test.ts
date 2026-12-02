@@ -5836,6 +5836,38 @@ describe("coworker mentions", () => {
     await t.rpc("bots.v1.remove", { botId: bot.id });
     await expect(async () => provider.resolve(bot.id)).rejects.toThrow(strings.missingCoworker);
   });
+  it("binds a previously picked hidden coworker on the first send", async () => {
+    const t = setup();
+    const bot = await t.create("SEO");
+    await t.rpc("bots.v1.setHidden", { botId: bot.id, hidden: true });
+    const ctx = pending(["coworkers:" + bot.id]);
+    expect(await t.harness.registrations.hooks["message.dispatch"]!(ctx)).toEqual({
+      action: "proceed",
+    });
+    expect(await t.rpc("bots.v2.forThreads", { keys: [ctx.thread.id] })).toMatchObject({
+      thr_mention: { botId: bot.id, startedFromBot: true },
+    });
+  });
+  it("reads at most one placement page on first send across a large coworker history", async () => {
+    const t = setup();
+    const bot = await t.create("SEO");
+    for (let i = 0; i < 401; i++) {
+      const id = "thr_history_" + i;
+      await t.assign(id, bot.id);
+      t.threads.set(id, makeThreadResponse({ id, archivedAt: i > 0 && i < 400 ? START : null }));
+    }
+    await t.rpc("bots.v1.setCompleted", { threadId: "thr_history_0", completed: true });
+    const pages = vi.spyOn(BotStore.prototype, "threads");
+    const bind = vi.spyOn(BotStore.prototype, "bindNewConversation");
+    try {
+      await t.harness.registrations.hooks["message.dispatch"]!(pending(["coworkers:" + bot.id]));
+      expect(pages).toHaveBeenCalledTimes(1);
+      expect(bind).toHaveBeenCalledWith("thr_mention", bot.id, undefined);
+    } finally {
+      pages.mockRestore();
+      bind.mockRestore();
+    }
+  });
   it("binds once before configure beside the main and cleans up a rejected creation", async () => {
     const t = setup();
     const bot = await t.create("Renamed", { instructions: "private-instructions" });

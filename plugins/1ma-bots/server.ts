@@ -500,11 +500,15 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
 
   // Each bot's first open conversation at the top of its tree, in its order; the
   // first done one when all are done.
-  const mainThreads = async (botIds: readonly string[], reads: Reads = new Set()) => {
+  const mainThreads = async (
+    botIds: readonly string[],
+    reads: Reads = new Set(),
+    maxPages = Infinity,
+  ) => {
     for (const botId of botIds) reads.add(tags.conversations(botId));
     const mains = new Map<string, { threadId: string; open: boolean }>();
     let unread = botIds.map((botId) => ({ botId, after: null as Cursor | null }));
-    while (unread.length > 0) {
+    for (let pageIndex = 0; unread.length > 0 && pageIndex < maxPages; pageIndex++) {
       const limit = Math.max(1, Math.floor(THREAD_IDS_MAX / unread.length));
       const read = unread.map(({ botId, after }) => {
         // In another order by now: read from its beginning.
@@ -1310,8 +1314,9 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       if (id !== undefined) {
         if (!store.find(id)) return { action: "reject", message: strings.missingCoworker };
         await decide(
-          (reads) => mainThread(id, reads),
-          (main) => store.bindNewConversation(thread.id, id, main?.threadId),
+          async (reads) => (await mainThreads([id], reads, 1)).get(id),
+          (main) =>
+            store.bindNewConversation(thread.id, id, main?.open ? main.threadId : undefined),
         );
       }
     }

@@ -602,22 +602,42 @@ describe("opening a coworker draft", () => {
   it("seeds the new coworker returned by Create", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;
-    const view = renderSlot(panel, { subPath: "new" } as never, {
-      pluginId: "1ma-bots",
-      rpc: {
-        "bots.v2.list": () => ({ bots: [], sections: [] }),
-        "bots.v2.create": () => ({ ...detailOf(null), instructions: "" }),
+    const view = renderSlot(
+      { ...panel, component: StrictPanel },
+      { subPath: "new" },
+      {
+        pluginId: "1ma-bots",
+        rpc: {
+          "bots.v2.list": () => ({ bots: [], sections: [] }),
+          "bots.v2.get": () => ({ ...detailOf(null), instructions: "" }),
+          "bots.v1.events": () => ({ events: [] }),
+          "bots.v2.create": () => ({ ...detailOf(null), instructions: "" }),
+        },
       },
-    });
+    );
     fireEvent.change(await screen.findByLabelText(strings.fields.name), {
       target: { value: "Marketer" },
     });
     fireEvent.click(screen.getByRole("button", { name: strings.create }));
     await waitFor(() =>
       expect(view.inspection.navigateCalls).toEqual([
-        { method: "toCompose", options: { focusPrompt: true } },
+        {
+          method: "toPluginPanel",
+          path: "bots",
+          options: { subPath: "bot_1/chat", replace: true },
+        },
       ]),
     );
+    view.rerender(<StrictPanel subPath="bot_1/chat" />);
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls.at(-1)).toEqual({
+        method: "toPluginPanel",
+        path: "bots",
+        options: { subPath: "bot_1", replace: true },
+      }),
+    );
+    view.rerender(<StrictPanel subPath="bot_1" />);
+    await waitFor(() => expect(view.inspection.navigateCalls.at(-1)?.method).toBe("toCompose"));
     expect(view.inspection.composer.draft.text).toContain(strings.firstPrompt("Marketer"));
   });
   it("abandons a chat route left before the coworker detail arrives", async () => {

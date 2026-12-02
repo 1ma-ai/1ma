@@ -620,28 +620,40 @@ describe("1ma-sidebar with the bots block", () => {
   });
 
   it("starts from the compact sidebar and the standard mention menu with first-turn tools", async () => {
-    server.installPlugin(fileURLToPath(new URL("./mention-observer/", import.meta.url)));
-    const coworker = await rpc("bots.v2.create", {
-      name: "Mention Specialist",
-      instructions: "PRIVATE-INSTRUCTIONS-MENTION",
-      newChat: { projectId: projects.alpha, firstMessage: "Editable starter" },
-    });
-    await rpc("bots.v2.update", {
-      botId: coworker.id,
-      expectedRevision: coworker.revision,
-      memory: "PRIVATE-MEMORY-MENTION",
-    });
-    // The root pickers use the last app-selected execution in this project.
-    await server.api("POST", "/threads", {
-      projectId: projects.alpha,
-      providerId: STUB_PROVIDER,
-      model: STUB_MODEL,
-      origin: "app",
-      environment: { type: "project-default" },
-      input: [{ type: "text", text: "[stub:reply seed]", mentions: [] }],
-    });
-    const { context, page, problems } = await openApp(browser, "light");
+    const previousThreads = await activeThreadIds();
+    const cleanup = new AsyncDisposableStack();
     try {
+      server.installPlugin(fileURLToPath(new URL("./mention-observer/", import.meta.url)));
+      cleanup.defer(() => server.bb(["plugin", "remove", "mention-observer", "--yes"]));
+      const coworker = await rpc("bots.v2.create", {
+        name: "Mention Specialist",
+        instructions: "PRIVATE-INSTRUCTIONS-MENTION",
+        newChat: { projectId: projects.alpha, firstMessage: "Editable starter" },
+      });
+      cleanup.defer(() => rpc("bots.v1.remove", { botId: coworker.id }));
+      cleanup.defer(async () => {
+        // The suite is serial. Include sends that created a thread before an assertion failed.
+        for (const id of await activeThreadIds()) {
+          if (!previousThreads.has(id)) server.bb(["thread", "delete", id, "--yes"]);
+        }
+        assert.deepEqual(await activeThreadIds(), previousThreads);
+      });
+      await rpc("bots.v2.update", {
+        botId: coworker.id,
+        expectedRevision: coworker.revision,
+        memory: "PRIVATE-MEMORY-MENTION",
+      });
+      // The root pickers use the last app-selected execution in this project.
+      await server.api("POST", "/threads", {
+        projectId: projects.alpha,
+        providerId: STUB_PROVIDER,
+        model: STUB_MODEL,
+        origin: "app",
+        environment: { type: "project-default" },
+        input: [{ type: "text", text: "[stub:reply seed]", mentions: [] }],
+      });
+      const { context, page, problems } = await openApp(browser, "light");
+      cleanup.defer(() => context.close());
       const root = page.locator("#root-compose-prompt");
       const pill = root.locator('[data-prompt-mention="true"]');
       const send = async (label, selected) => {
@@ -703,7 +715,7 @@ describe("1ma-sidebar with the bots block", () => {
       };
       await threadLink(page, fixture.h1).click();
       await page.waitForURL(new RegExp(fixture.h1));
-      const origin = page.locator('[contenteditable="true"][role="textbox"]:visible').first();
+      const origin = page.locator("#thread-detail-follow-up-composer");
       await origin.fill("Keep my unsent draft");
       const plus = page.getByRole("link", {
         name: "New thread with Mention Specialist",
@@ -713,6 +725,7 @@ describe("1ma-sidebar with the bots block", () => {
       await plus.click();
       await pill.waitFor();
       assert.match(await root.innerText(), /Editable starter/);
+      assert.doesNotMatch(await root.innerText(), /Keep my unsent draft/);
       await page.goBack();
       await page.waitForURL("**/bots/" + coworker.id);
       await page
@@ -724,7 +737,8 @@ describe("1ma-sidebar with the bots block", () => {
       await page.goBack();
       await page.waitForURL("**/bots/" + coworker.id);
       await page.goBack();
-      await origin.waitFor();
+      await page.waitForURL(new RegExp(fixture.h1));
+      assert.equal(await origin.innerText(), "Keep my unsent draft");
       const device = await context.newCDPSession(page);
       await device.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
       await page.setViewportSize({ width: 390, height: 844 });
@@ -741,6 +755,7 @@ describe("1ma-sidebar with the bots block", () => {
         "coworkers:" + coworker.id,
       );
       assert.match(await root.innerText(), /Editable starter/);
+      assert.doesNotMatch(await root.innerText(), /Keep my unsent draft/);
       assert.equal(await drawer.getAttribute("aria-expanded"), "false");
       await device.send("Emulation.setTouchEmulationEnabled", { enabled: false });
       await device.detach();
@@ -753,7 +768,7 @@ describe("1ma-sidebar with the bots block", () => {
       );
       await threadLink(page, fixture.plain).click();
       await page.waitForURL(new RegExp(fixture.plain));
-      const newThread = page.getByRole("button", { name: "New thread", exact: true }).first();
+      const newThread = page.getByRole("button", { name: /^New thread(?: \([^)]+\))?$/ });
       await newThread.click();
       await root.click();
       await root.pressSequentially("@Mention");
@@ -766,8 +781,7 @@ describe("1ma-sidebar with the bots block", () => {
       await send("text", false);
       assert.deepEqual(problems, []);
     } finally {
-      await context.close();
-      await rpc("bots.v1.remove", { botId: coworker.id });
+      await cleanup.disposeAsync();
     }
   });
 
