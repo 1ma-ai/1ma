@@ -149,8 +149,12 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
     onDrop.current = {
       // Only top-level conversations belong to a bot; a dragged sub-thread
       // follows its parent, so it is not part of what a drop moves.
+      // Until the first membership answer nobody knows whose a conversation
+      // is, and an assignment needs the place it is seen in.
       accept: (threadIds) =>
-        threadIds.filter((threadId) => conversations.parentOf(threadId) === null),
+        state.awaitingMembers
+          ? []
+          : threadIds.filter((threadId) => conversations.parentOf(threadId) === null),
       drop: (threadIds, target) => {
         const bot = state.bots.find((item) => item.id === target.botId);
         if (bot === undefined) return;
@@ -272,6 +276,7 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
       key={bot.id}
       bot={bot}
       sortable={sortable}
+      awaitingMembers={state.awaitingMembers}
       members={state.members}
       conversations={conversations.of(bot)}
       collapsed={collapsed.includes(bot.id)}
@@ -457,8 +462,8 @@ export function useBotConversations(members: Members, threads: readonly PluginSi
 export function useMainThread(
   bot: BotSummary,
   { open, done }: Pick<BotConversations, "open" | "done">,
-): PluginSidebarThread | null {
-  const { data, isFetching, refetch } = useRpcKeyedQuery({
+): PluginSidebarThread | null | undefined {
+  const { data, error, isFetching, refetch } = useRpcKeyedQuery({
     contract: botsRpc,
     pluginId: BOTS_PLUGIN_ID,
     method: "bots.v2.mains",
@@ -476,7 +481,8 @@ export function useMainThread(
     asked.current = seen;
     void refetch();
   }, [isFetching, refetch, seen]);
-  return rows.find((thread) => thread.id === data?.[bot.id]) ?? null;
+  if (data?.[bot.id] === undefined) return error ? null : undefined;
+  return rows.find((thread) => thread.id === data[bot.id]) ?? null;
 }
 
 // The bot's state at a glance, drawn on its image: the glyph bb draws for its
@@ -485,20 +491,29 @@ export function useMainThread(
 // other conversation that is working (two and a plus past three, the count in
 // the tooltip), and a mark for an unread reply elsewhere: red when it failed,
 // bb's unread dot when it finished, so it shows with the list folded too.
-function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: BotConversations }) {
+function BotAvatar({
+  bot,
+  conversations,
+  awaitingMembers,
+}: {
+  bot: BotSummary;
+  conversations: BotConversations;
+  awaitingMembers: boolean;
+}) {
   const { open, done } = conversations;
   const face = useBotDropPlace(bot, "first");
-  const main = useMainThread(bot, conversations);
-  const mainThreads = useMemo(() => (main === null ? NO_THREADS : [main]), [main]);
+  const read = useMainThread(bot, conversations);
+  const main = awaitingMembers ? undefined : read;
+  const mainThreads = useMemo(() => (main ? [main] : NO_THREADS), [main]);
   const rowStatus = usePluginThreadRowStatusForThreads(mainThreads);
   const status = resolveThreadStatus({
-    thread: main,
+    thread: main ?? null,
     hiddenThreads: NO_THREADS,
     hasUnsubmittedDraft: false,
     rowStatus,
   });
   // A hidden bot's conversations show in their projects, so its row stays quiet.
-  const quiet = bot.hidden;
+  const quiet = bot.hidden || main === undefined;
   // Each conversation's own state, worked out the way bb's rows do.
   const own = (thread: PluginSidebarThread) =>
     resolveThreadStatus({
@@ -521,7 +536,7 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
     status.indicator !== "unread-success" &&
     open.some((thread) => own(thread).indicator === "unread-success");
   const label = [
-    main === null ? null : strings.mainConversationStatus(status.label),
+    main ? strings.mainConversationStatus(status.label) : null,
     others > 0 ? strings.othersWorking(others) : null,
     unreadError ? strings.unreadError : null,
     unreadDone ? strings.unreadDone : null,
@@ -558,7 +573,12 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
       aria-label={label === "" ? bot.name : `${bot.name}: ${label}`}
       title={label === "" ? undefined : label}
     >
-      <CoworkerFace look={look} expression={expression} working={working} className="size-8" />
+      <CoworkerFace
+        look={look}
+        expression={main === undefined ? "neutral" : expression}
+        working={main !== undefined && working}
+        className="size-8"
+      />
       {unreadError ? (
         <span
           data-1ma-bot-unread-error=""
@@ -625,6 +645,7 @@ const TWO_ACTIONS_INSET = {
 function BotRow({
   bot,
   sortable,
+  awaitingMembers,
   members,
   conversations,
   collapsed,
@@ -638,6 +659,7 @@ function BotRow({
   bot: BotSummary;
   // Set where the coworker can be dragged into place.
   sortable?: CoworkerSortable;
+  awaitingMembers: boolean;
   members: Members;
   conversations: BotConversations;
   collapsed: boolean;
@@ -768,7 +790,7 @@ function BotRow({
           onClick={() => void openBot()}
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 self-stretch py-1">
-          <BotAvatar bot={bot} conversations={conversations} />
+          <BotAvatar bot={bot} conversations={conversations} awaitingMembers={awaitingMembers} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span
               data-1ma-bot-title-line=""

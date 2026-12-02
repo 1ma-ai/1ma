@@ -18,6 +18,7 @@ export interface SidebarBotsState {
   // Null while 1ma-bots is a version without sections.
   sections: readonly BotSection[] | null;
   members: Members;
+  awaitingMembers: boolean;
 }
 
 const NO_BOTS: readonly BotSummary[] = [];
@@ -52,18 +53,23 @@ export function useSidebarBots(
     ),
     enabled,
   });
-  const nothing = { bots: NO_BOTS, sections: null, members: NO_MEMBERS, panelId };
+  const nothing = {
+    bots: NO_BOTS,
+    sections: null,
+    members: NO_MEMBERS,
+    awaitingMembers: false,
+    panelId,
+  };
   if (!enabled) return { status: "off", ...nothing };
   if (list.error ?? members.error) return { status: "unavailable", ...nothing };
-  // Only the first reading is a wait; a new conversation does not hide the rest.
   const read = members.data ?? NO_MEMBERS;
-  const first = members.isLoading && Object.keys(read).length === 0;
-  if (!list.data || first) return { status: "loading", ...nothing };
+  if (!list.data) return { status: "loading", ...nothing };
   return {
     status: "ready",
     bots: list.data.bots,
     sections: list.data.sections ?? null,
     members: read,
+    awaitingMembers: threads.length > 0 && Object.keys(read).length === 0,
     panelId,
   };
 }
@@ -73,9 +79,9 @@ export function useSidebarBots(
 // that a new conversation waits for its bot to be read, so it does not show in
 // its project first and then jump to the bot.
 export function useWithoutBotThreads(state: PluginSidebarThreadsState): PluginSidebarThreadsState {
-  const { status, bots, members } = useSidebarBots(state.threads);
+  const { status, bots, members, awaitingMembers } = useSidebarBots(state.threads);
   return useMemo(() => {
-    if (status !== "ready") return state;
+    if (status !== "ready" || awaitingMembers) return state;
     const shown = threadsShownUnderBots(bots, members, state.threads);
     const isRead = (id: string | null) => id === null || id in members;
     const unread = state.threads.filter(
@@ -85,5 +91,5 @@ export function useWithoutBotThreads(state: PluginSidebarThreadsState): PluginSi
     return removed.size === 0
       ? state
       : { ...state, threads: withoutThreads(state.threads, removed) };
-  }, [status, bots, members, state]);
+  }, [status, bots, members, awaitingMembers, state]);
 }
