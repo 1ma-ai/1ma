@@ -141,6 +141,25 @@ describe("bot page helpers", () => {
 });
 
 describe("the bot page", () => {
+  it.each([
+    ["", 0, strings.firstPrompt("Marketer"), "1ma-bots:bot_1"],
+    ["Write posts.", 0, "", "1ma-bots:bot_1:chat"],
+    ["", 2, "", "1ma-bots:bot_1:chat"],
+  ] as const)(
+    "seeds the chat for instructions %j and %i conversations",
+    async (instructions, conversations, prompt, draftKey) => {
+      const app = await loadPluginApp(() => import("./app.js"));
+      const panel = app.navPanels.find((item) => item.id === "bots")!;
+      renderSlot(panel, { subPath: "bot_1/chat" } as never, {
+        pluginId: "1ma-bots",
+        rpc: { "bots.v2.get": () => ({ ...detailOf(null), instructions, conversations }) },
+      });
+      const input = await screen.findByTestId<HTMLTextAreaElement>("bb-new-thread-composer-input");
+      expect(input.value).toBe(prompt);
+      expect(screen.getByTestId("bb-new-thread-composer").dataset.draftKey).toBe(draftKey);
+    },
+  );
+
   it("names what happened in the activity in words, not by its code", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;

@@ -505,6 +505,7 @@ export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boole
   // opens with the fields as they are now and keeps them.
   const [fields, setFields] = useState<BotDetail["start"] | null>(null);
   if (fields === null && !isFetching) setFields(bot.start);
+  const onboarding = bot.conversations === 0 && !bot.instructions.trim();
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex items-center gap-3">
@@ -516,7 +517,7 @@ export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boole
       </div>
       {fields === null ? null : (
         <NewThreadComposer
-          draftKey={`1ma-bots:${bot.id}`}
+          draftKey={`1ma-bots:${bot.id}${onboarding ? "" : ":chat"}`}
           defaultProjectId={fields.projectId}
           defaultProviderId={fields.providerId}
           defaultModel={fields.model}
@@ -525,8 +526,7 @@ export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boole
           defaultPermissionMode={fields.permissionMode}
           defaultEnvironment={fields.environment}
           initialPrompt={
-            fields.firstMessage ??
-            (bot.conversations === 0 ? strings.firstPrompt(bot.name) : undefined)
+            fields.firstMessage ?? (onboarding ? strings.firstPrompt(bot.name) : undefined)
           }
           placeholder={strings.composerPlaceholder(bot.name)}
           onSubmit={async (request) => {
