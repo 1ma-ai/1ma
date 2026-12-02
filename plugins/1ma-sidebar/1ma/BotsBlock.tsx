@@ -676,6 +676,7 @@ function BotRow({
     [activator, dropRow],
   );
   const dropPlace = useBotDropTarget(bot.id);
+  const twoLines = dropPlace !== null || bot.role !== "";
   const dropCount = useBotDropCount();
 
   // As in Bots Sidebar, the coworker whose thread is open stays marked, so a
@@ -803,7 +804,9 @@ function BotRow({
           data-sidebar-hover-actions-mobile={SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE}
           className={cn(
             SIDEBAR_HOVER_ACTIONS_CLASS,
-            "absolute top-0 right-0 z-10 flex h-[var(--bb-sidebar-row-height)] items-center justify-end max-md:pointer-coarse:h-[var(--bb-sidebar-row-height-coarse)]",
+            // Level with the name: a one-line row's height, at the top.
+            "absolute top-0 right-0 z-10 flex h-[var(--bb-sidebar-row-height)] items-center justify-end self-start",
+            !twoLines && "max-md:pointer-coarse:h-[var(--bb-sidebar-row-height-coarse)]",
             // Always shown without hover, so they take their own room there.
             "[@media(hover:none)]:static [@media(hover:none)]:shrink-0",
           )}

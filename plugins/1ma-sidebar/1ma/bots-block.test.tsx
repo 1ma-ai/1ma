@@ -1210,11 +1210,33 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
       expect.arrayContaining(["top-0", "h-[var(--bb-sidebar-row-height)]"]),
     );
     expect(actions.className).not.toContain("inset-y-0");
+    // A coarse pointer's taller row must not pull them down to the role.
+    expect(actions.className.split(" ")).toContain("self-start");
+    expect(actions.className).not.toContain("pointer-coarse:h-");
     // Without hover they always show, so they take their own room in the row.
     expect(actions.className.split(" ")).toEqual(
       expect.arrayContaining(["[@media(hover:none)]:static", "[@media(hover:none)]:shrink-0"]),
     );
     expect(actions.querySelectorAll("[data-sidebar-row-controls] button")).toHaveLength(2);
+  });
+
+  it("centres the hover buttons on a one-line row, at a coarse pointer's height too", async () => {
+    render({
+      main: () => ({ threadId: "thr_main" }),
+      threads: THREADS,
+      bots: () => ({ bots: [{ ...marketer(), role: "", threads: [chat("thr_bot")] }] }),
+    });
+    await screen.findByText("Marketer");
+    expect(row().querySelector("[data-1ma-bot-role]")).toBeNull();
+    const actions = row()
+      .querySelector("[data-sidebar-row-controls]")!
+      .closest<HTMLElement>("[data-sidebar-hover-actions-mobile]")!;
+    expect(actions.className.split(" ")).toEqual(
+      expect.arrayContaining([
+        "h-[var(--bb-sidebar-row-height)]",
+        "max-md:pointer-coarse:h-[var(--bb-sidebar-row-height-coarse)]",
+      ]),
+    );
   });
 
   it("leaves an unsent draft to the thread's own row, off the face", async () => {
