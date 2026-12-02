@@ -30,7 +30,7 @@ export async function prepareReview(
   input: z.infer<typeof reviewContract.prepareReview.input>,
   signal: AbortSignal,
 ) {
-  const parent = join(tmpdir(), "1ma-superagent-review");
+  const parent = join(await realpath(tmpdir()), "1ma-superagent-review");
   const path = join(parent, input.attemptId);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   await git(
