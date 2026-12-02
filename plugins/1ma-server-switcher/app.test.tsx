@@ -25,6 +25,7 @@ function expectNoConnectingText() {
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(document, "elementsFromPoint");
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -54,10 +55,30 @@ async function loadPhone() {
   return app.experimentalSidebarFooterItems;
 }
 
-function panelControl(x: number, y: number) {
+// A clipped control (a thread row scrolled up out of the list) has a box but
+// cannot be hit, as in a browser.
+function panelControl(x: number, y: number, clipped = false) {
   const control = document.createElement("button");
   control.dataset.rect = JSON.stringify({ x, y, width: 28, height: 28 });
+  if (clipped) control.dataset.clipped = "";
   document.querySelector('[data-sidebar="panel"]')!.append(control);
+}
+
+function hitTest(x: number, y: number): Element[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("[data-rect]")).filter((item) => {
+    const { x: left, y: top, width, height } = JSON.parse(item.dataset.rect!);
+    const inside = x >= left && x <= left + width && y >= top && y <= top + height;
+    return inside && item.dataset.clipped === undefined;
+  });
+}
+
+const resizeObservers: Array<() => void> = [];
+class FakeResizeObserver {
+  constructor(callback: () => void) {
+    resizeObservers.push(callback);
+  }
+  observe() {}
+  disconnect() {}
 }
 
 describe("desktop", () => {
@@ -66,6 +87,9 @@ describe("desktop", () => {
   beforeEach(() => {
     vi.stubGlobal("bbDesktop", {});
     vi.stubGlobal("requestAnimationFrame", (callback: () => void) => setTimeout(callback, 0));
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    resizeObservers.length = 0;
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: hitTest });
     panelRight = 320;
     triggerX = 140;
     document.body.innerHTML =
@@ -128,6 +152,7 @@ describe("desktop", () => {
     await mountDesktop();
     await settle();
     screen.getByRole("button", { name: "Mac" }).firstChild!.nodeValue = "Build server Europe";
+    for (const resized of resizeObservers) resized();
     await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
   });
 
@@ -138,6 +163,30 @@ describe("desktop", () => {
     expect(frame().style.visibility).toBe("");
     panelControl(230, 8);
     await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
+  });
+
+  it("ignores thread rows scrolled up under the title bar", async () => {
+    panelControl(230, 8, true);
+    await mountDesktop();
+    await settle();
+    expect(frame().style.visibility).toBe("");
+  });
+
+  it("does not read every thread row while a reply streams", async () => {
+    for (let row = 0; row < 20; row += 1) panelControl(280, 60 + row * 30);
+    const rowReads = () =>
+      vi
+        .mocked(HTMLElement.prototype.getBoundingClientRect)
+        .mock.contexts.filter((item) => (item as HTMLElement).dataset.rect !== undefined).length;
+    await mountDesktop();
+    const reply = document.createElement("p");
+    document.body.append(reply);
+    for (let token = 0; token < 10; token += 1) {
+      reply.append(`token ${token} `);
+      await settle();
+    }
+    expect(frame().style.visibility).toBe("");
+    expect(rowReads()).toBe(0);
   });
 
   it("undoes the highlight when the app cannot switch", async () => {
