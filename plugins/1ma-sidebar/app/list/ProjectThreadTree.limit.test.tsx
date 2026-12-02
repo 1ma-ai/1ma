@@ -202,9 +202,10 @@ describe("threads per project", () => {
     cleanup();
     resetPreferencesSyncForTest();
 
-    render({ rowStatuses, threads: changed(UNREAD, { lastReadAt: 1_000 }) });
+    render({ rowStatuses, threads: changed(UNREAD, { lastReadAt: 1_000, isUnread: false }) });
     const read = await screen.findByRole("button", { name: "Show 6 more" });
     expect(read.querySelector("[data-row-status]")).toBeNull();
+    expect(read.querySelector("[data-thread-status-glyph]")).toBeNull();
   });
 
   it("keeps a thread with a draft even when its reply is unread", async () => {
