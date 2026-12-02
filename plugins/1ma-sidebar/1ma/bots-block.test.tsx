@@ -288,13 +288,70 @@ describe("the bots block", () => {
     expect(document.querySelector("[data-1ma-bots-block]")).toBeNull();
   });
 
-  it("draws nothing while it is not yet known which conversations are the bots'", async () => {
+  it("draws the coworker before membership arrives and keeps project threads visible", async () => {
+    const bots = () => ({ bots: [marketer()] });
+    let answer = () => {};
+    const membership = new Promise<void>((resolve) => (answer = resolve));
     render({
-      bots: () => ({ bots: [marketer()] }),
-      reads: { "bots.v2.forThreads": () => new Promise<never>(() => undefined) },
+      bots,
+      reads: {
+        "bots.v2.forThreads": async (input) => {
+          await membership;
+          return readsOf(bots)["bots.v2.forThreads"](input);
+        },
+      },
     });
-    await screen.findByText("Creatives");
-    expect(document.querySelector("[data-1ma-bots-block]")).toBeNull();
+    const row = await screen.findByText("Marketer");
+    const face = () => botElement("bot_m").querySelector("[data-1ma-coworker-face]");
+    expect(face()?.getAttribute("data-1ma-coworker-face")).toBe("neutral");
+    expect(face()?.classList.contains("size-8")).toBe(true);
+    const group = within(botElement("bot_m"));
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+    expect(group.queryByText(/no (threads|conversations)/iu)).toBeNull();
+    expect(group.queryByRole("button", { name: /show .*more/iu })).toBeNull();
+    expect(threadIdsInList().sort()).toEqual(THREADS.map(({ id }) => id).sort());
+    answer();
+    await within(botElement("bot_m")).findByText("Creatives");
+    expect(screen.getByText("Marketer")).toBe(row);
+    expect(face()?.classList.contains("size-8")).toBe(true);
+    expect(threadIdsInList().filter((id) => id === "thr_bot")).toHaveLength(1);
+  });
+
+  it("reads main conversations together and keeps their badges quiet until the answer", async () => {
+    let answer = () => {};
+    const mains = new Promise<void>((resolve) => (answer = resolve));
+    const read = vi.fn(async (input: unknown) => {
+      await mains;
+      return eachKey(input, (key) => (key === "bot_m" ? "thr_bot" : "thr_plain"));
+    });
+    render({
+      bots: () => ({
+        bots: [
+          marketer(),
+          { ...marketer(), id: "bot_a", name: "Analyst", threads: [chat("thr_plain")] },
+        ],
+      }),
+      threads: THREADS.map((row) => ({
+        ...row,
+        status: "active" as const,
+        runtimeStatus: "active" as const,
+      })),
+      writes: { "bots.v2.mains": read },
+    });
+    await screen.findByText("Analyst");
+    await within(botElement("bot_a")).findByText("Plain chat");
+    await waitFor(() =>
+      expect(read.mock.calls).toEqual([[{ keys: expect.arrayContaining(["bot_m", "bot_a"]) }]]),
+    );
+    const face = botElement("bot_m").querySelector("[data-1ma-coworker-face]");
+    expect(face?.getAttribute("data-1ma-coworker-face")).toBe("neutral");
+    expect(face?.getAttribute("data-1ma-coworker-motion")).not.toBe("working");
+    expect(document.querySelector("[data-1ma-bot-status-badge]")).toBeNull();
+    answer();
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-1ma-bot-main-status]")).toHaveLength(2),
+    );
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it("when the bots' conversations cannot be read, it says so and the projects show them", async () => {
