@@ -13,6 +13,9 @@ import {
   releaseRevertCommit,
 } from "./src/release/host-git.js";
 
+import { reviewContract } from "./src/release/review-contract.js";
+import { prepareReview, removeReview } from "./src/release/review-host.js";
+
 const GH_TIMEOUT_MS = 20_000;
 
 function gh(
@@ -42,8 +45,10 @@ function gh(
 }
 
 export default experimental_defineHostEntry({
-  contract: hostContract,
+  contract: { ...hostContract, ...reviewContract },
   handlers: {
+    prepareReview: (input, ctx) => prepareReview(input, ctx.signal),
+    removeReview: (input, ctx) => removeReview(input, ctx.signal),
     inspectCheckout: ({ environmentPath, checkout }, ctx) =>
       inspectCheckout(environmentPath, checkout, ctx.signal),
     checkoutOrigins: ({ environmentPath }, ctx) => checkoutOrigins(environmentPath, ctx.signal),

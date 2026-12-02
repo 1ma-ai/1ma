@@ -3,6 +3,8 @@ import { z } from "zod";
 import { strings } from "../strings.js";
 import { type ConnectedRepo, parseExcludedSetting, parseReposSetting } from "./repos.js";
 
+import { parseTargets, type Target } from "./release/contract.js";
+
 export const ROLES = ["control", "executor"] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -27,6 +29,15 @@ const threadIdSchema = z
 
 export function defineSettings(bb: BbPluginApi) {
   return bb.settings.define({
+    releaseTargets: {
+      type: "string",
+      label: strings.releaseTargets,
+      experimental_multiline: true,
+      experimental_schema: z
+        .string()
+        .refine((value) => parseTargets(value) !== null, strings.invalidReleaseTargets),
+      default: "[]",
+    },
     role: {
       type: "select",
       label: strings.roleLabel,
@@ -87,6 +98,7 @@ export function reposProblem(raw: string): string | null {
 }
 
 export interface Config {
+  releaseTargets: Target[];
   role: Role;
   linuxServerUrl: string | null;
   mainBotThreadId: string | null;
@@ -97,6 +109,7 @@ export interface Config {
 }
 
 export function toConfig(values: {
+  releaseTargets?: string;
   role: string;
   linuxServerUrl: string;
   mainBotThreadId: string;
@@ -108,6 +121,7 @@ export function toConfig(values: {
   const repos = parseReposSetting(values.repos);
   const role: Role = values.role === "control" ? "control" : "executor";
   return {
+    releaseTargets: parseTargets(values.releaseTargets ?? "[]") ?? [],
     role,
     linuxServerUrl: values.linuxServerUrl === "" ? null : values.linuxServerUrl.replace(/\/$/, ""),
     mainBotThreadId: values.mainBotThreadId === "" ? null : values.mainBotThreadId,

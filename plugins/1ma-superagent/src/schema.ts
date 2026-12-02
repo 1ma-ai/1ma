@@ -160,4 +160,19 @@ export const MIGRATIONS: string[] = [
     reason TEXT,
     updated_at INTEGER NOT NULL
   )`,
+  `ALTER TABLE pr_links ADD COLUMN draft INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE pr_links ADD COLUMN base_ref TEXT NOT NULL DEFAULT ''`,
+  `CREATE TABLE release_reviews (
+    attempt_id TEXT PRIMARY KEY, target_id TEXT NOT NULL, repo TEXT NOT NULL, pr INTEGER NOT NULL,
+    head_sha TEXT NOT NULL, attempt INTEGER NOT NULL, model_index INTEGER NOT NULL, model_key TEXT,
+    repo_path TEXT NOT NULL, thread_id TEXT, state TEXT NOT NULL CHECK(state IN ('queued','spawning','running','done','failed','waiting_models')),
+    blockers_json TEXT NOT NULL DEFAULT '[]', owner_needed INTEGER NOT NULL DEFAULT 0, owner_reason TEXT,
+    dispute_text TEXT, dispute_attempt_id TEXT, retries INTEGER NOT NULL DEFAULT 0, owner_attention TEXT,
+    cleaned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    UNIQUE(repo,pr,head_sha,attempt))`,
+  `CREATE TABLE release_model_limits(model_key TEXT PRIMARY KEY,available_at INTEGER NOT NULL)`,
+  `CREATE TABLE release_messages(message_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL,server_id TEXT NOT NULL,thread_id TEXT NOT NULL,
+    repo TEXT NOT NULL,pr INTEGER NOT NULL,head_sha TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','sent','queued','failed_retrying','undeliverable')),attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,next_at INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)`,
 ];

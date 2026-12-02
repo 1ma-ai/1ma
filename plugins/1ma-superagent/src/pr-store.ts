@@ -201,15 +201,15 @@ export class PrStore {
       decision.kind === "claim" && !manual ? now : kept ? current.linkConfirmedAt : null;
     this.#db
       .prepare(
-        `INSERT INTO pr_links (repo, number, head_repo, head_ref, head_sha, author, pr_state, pr_updated_at,
+        `INSERT INTO pr_links (repo, number, head_repo, head_ref, head_sha, author, pr_state, pr_updated_at, draft,base_ref,
            delivery_server_id, delivery_thread_id, link_kind, link_confirmed_at, conflict_chat, conflict_since,
            claim_problem, claim_checked_at, branch_hint, observed_at, unlinked_since)
-         VALUES (@repo, @number, @headRepo, @headRef, @headSha, @author, @state, @updatedAt, @server, @thread,
+         VALUES (@repo, @number, @headRepo, @headRef, @headSha, @author, @state, @updatedAt,@draft,@baseRef, @server, @thread,
            @kind, @confirmedAt, @conflict, CASE WHEN @conflict IS NULL THEN NULL ELSE @now END, @problem, @now,
            @hint, @now, CASE WHEN @thread IS NULL THEN @now ELSE NULL END)
          ON CONFLICT (repo, number) DO UPDATE SET
            head_repo = @headRepo, head_ref = @headRef, head_sha = @headSha, author = @author,
-           pr_state = @state, pr_updated_at = @updatedAt, delivery_server_id = @server,
+           draft=@draft,base_ref=@baseRef,pr_state = @state, pr_updated_at = @updatedAt, delivery_server_id = @server,
            delivery_thread_id = @thread, link_kind = @kind, link_confirmed_at = @confirmedAt,
            conflict_chat = @conflict,
            conflict_since = CASE WHEN @conflict IS NULL THEN NULL
@@ -219,6 +219,8 @@ export class PrStore {
            unlinked_since = CASE WHEN @thread IS NULL THEN COALESCE(pr_links.unlinked_since, @now) ELSE NULL END`,
       )
       .run({
+        draft: pull.draft === false ? 0 : 1,
+        baseRef: pull.baseRef ?? "",
         repo: pull.repo,
         number: pull.number,
         headRepo: pull.headRepo,

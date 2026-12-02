@@ -10,7 +10,8 @@ function apiPull(number: number, updatedAt: string, overrides: Record<string, un
     updated_at: updatedAt,
     user: { login: "Mac-Bot" },
     head: { ref: `feature/${number}`, sha: `sha${number}`, repo: { full_name: "Example/App" } },
-    base: { repo: { full_name: "Example/App" } },
+    draft: true,
+    base: { ref: "dev", repo: { full_name: "Example/App" } },
     ...overrides,
   };
 }
@@ -27,6 +28,8 @@ describe("GitHub reader", () => {
       repo: "example/app",
       number: 3,
       state: "merged",
+      draft: true,
+      baseRef: "dev",
       author: "mac-bot",
       headRepo: "example/app",
       headRef: "feature/3",

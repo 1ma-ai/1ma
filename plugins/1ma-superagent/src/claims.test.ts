@@ -19,6 +19,8 @@ const pull: PullRequest = {
   headRepo: "example/app",
   headRef: "feature/x",
   headSha: "abc",
+  draft: false,
+  baseRef: "main",
   createdAt: 0,
   updatedAt: 1,
 };
