@@ -50,11 +50,7 @@ import {
   useEnvironmentProviders,
   useSdk,
 } from "@get-bb/plugin-sdk/app";
-import {
-  NO_HIDDEN_THREADS,
-  useHiddenThreadsStatus,
-  usePluginThreadRowStatusForThreads,
-} from "./groupRollups.js";
+import { NO_HIDDEN_THREADS, useHiddenThreadsStatus } from "./groupRollups.js";
 import {
   findEnvironmentDisplayProvider,
   getEnvironmentLabelIconName,
@@ -1876,10 +1872,11 @@ function ShowMoreThreadsRow({
   depth: number;
   onToggle: () => void;
 }) {
-  const pluginStatus = usePluginThreadRowStatusForThreads(hiddenThreads);
+  // Only the hidden threads' own status: a plugin's row badge belongs to its
+  // thread's row, not to this one.
   const rollup = useHiddenThreadsStatus(
     expanded ? NO_HIDDEN_THREADS : hiddenThreads,
-    pluginStatus,
+    null,
   );
   return (
     <button

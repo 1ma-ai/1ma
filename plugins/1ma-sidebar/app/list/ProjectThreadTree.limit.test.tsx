@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PluginSidebarThreadRowStatus } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { makePluginProject, makeSidebarThread } from "../model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../preferences/preferences-sync.js";
@@ -49,6 +50,7 @@ function render(
     threads?: typeof THREADS;
     drafts?: string[];
     activeThreadId?: string;
+    rowStatuses?: Record<string, PluginSidebarThreadRowStatus>;
   } = {},
 ) {
   return renderSlot(
@@ -70,6 +72,7 @@ function render(
         threads: options.threads ?? THREADS,
       },
       sidebarDraftThreadIds: options.drafts,
+      sidebarRowStatuses: options.rowStatuses ?? {},
       rpc: {
         listPreferences: () => ({
           preferences: {
@@ -175,6 +178,33 @@ describe("threads per project", () => {
     render({ drafts: ["thr_11"] });
     await screen.findByRole("button", { name: "Show 5 more" });
     expect(shownIn1ma()).toContain("thr_11");
+  });
+
+  it("marks only an unread reply on the row, not a hidden row's plugin badge", async () => {
+    const rowStatuses: Record<string, PluginSidebarThreadRowStatus> = {
+      thr_11: { icon: "Check", label: "Review complete", tone: "success" },
+    };
+    render({ rowStatuses });
+    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const glyph = more.querySelector("[data-thread-status-glyph]");
+    expect(glyph?.getAttribute("data-thread-status-glyph")).toBe(
+      "unread-success",
+    );
+    expect(glyph?.hasAttribute("data-row-status")).toBe(false);
+    fireEvent.click(more);
+    const less = await screen.findByRole("button", { name: "Show less" });
+    expect(
+      less.querySelector("[data-thread-status-glyph]")?.getAttribute(
+        "data-thread-status-glyph",
+      ) ?? "none",
+    ).toBe("none");
+    expect(less.querySelector("[data-row-status]")).toBeNull();
+    cleanup();
+    resetPreferencesSyncForTest();
+
+    render({ rowStatuses, threads: changed(UNREAD, { lastReadAt: 1_000 }) });
+    const read = await screen.findByRole("button", { name: "Show 6 more" });
+    expect(read.querySelector("[data-row-status]")).toBeNull();
   });
 
   it("keeps a thread with a draft even when its reply is unread", async () => {
