@@ -43,11 +43,18 @@ const THREADS = [
 ];
 const ALL_1MA = THREADS.slice(0, 12).map(({ id }) => id);
 
-function render(threadsPerProject?: number) {
+function render(
+  options: {
+    preferences?: Partial<ReturnType<typeof defaultPreferences>>;
+    threads?: typeof THREADS;
+    drafts?: string[];
+    activeThreadId?: string;
+  } = {},
+) {
   return renderSlot(
     registration,
     {
-      activeThreadId: OPEN,
+      activeThreadId: options.activeThreadId ?? OPEN,
       activeProjectId: "proj_1ma",
       isCompactViewport: false,
       onNavigate: vi.fn(),
@@ -60,14 +67,15 @@ function render(threadsPerProject?: number) {
           makePluginProject({ id: "proj_web", name: "Website" }),
         ],
         sections: [],
-        threads: THREADS,
+        threads: options.threads ?? THREADS,
       },
+      sidebarDraftThreadIds: options.drafts,
       rpc: {
         listPreferences: () => ({
           preferences: {
             ...defaultPreferences(),
             organizationMode: "project",
-            ...(threadsPerProject !== undefined && { threadsPerProject }),
+            ...options.preferences,
           },
         }),
         setPreference: (input: unknown) => input,
@@ -75,6 +83,18 @@ function render(threadsPerProject?: number) {
     },
   );
 }
+
+const changed = (
+  id: string,
+  extra: Partial<Parameters<typeof makeSidebarThread>[0]>,
+) =>
+  THREADS.map((thread) =>
+    thread.id === id
+      ? makeSidebarThread({ ...thread, ...extra } as Parameters<
+          typeof makeSidebarThread
+        >[0])
+      : thread,
+  );
 
 function shownIn1ma(): string[] {
   return Array.from(
@@ -132,10 +152,49 @@ describe("threads per project", () => {
   });
 
   it("shows every thread at 0", async () => {
-    render(0);
+    render({ preferences: { threadsPerProject: 0 } });
     await screen.findByText("Thread 11");
     expect(shownIn1ma()).toEqual([...ALL_1MA].sort());
     expect(showMoreRows()).toHaveLength(0);
     expect(within(document.body).queryByText(/^Show \d+ more$/)).toBeNull();
+  });
+
+  it("keeps a running thread past the limit in creation order", async () => {
+    render({ preferences: { chronologicalSort: "created" } });
+    await screen.findByRole("button", { name: "Show 5 more" });
+    expect(shownIn1ma()).toEqual(
+      ["thr_0", "thr_1", "thr_2", "thr_3", "thr_4", RUNNING, OPEN].sort(),
+    );
+  });
+
+  it("keeps a thread with an unsent draft past the limit", async () => {
+    render({ drafts: ["thr_11"] });
+    await screen.findByRole("button", { name: "Show 5 more" });
+    expect(shownIn1ma()).toContain("thr_11");
+  });
+
+  it("keeps an unread thread whose background command still runs", async () => {
+    render({
+      threads: changed(UNREAD, {
+        activity: { backgroundCommands: 1 },
+      } as Partial<Parameters<typeof makeSidebarThread>[0]>),
+    });
+    await screen.findByRole("button", { name: "Show 5 more" });
+    expect(shownIn1ma()).toContain(UNREAD);
+  });
+
+  it("applies to a project opened from More projects", async () => {
+    render({
+      preferences: { hiddenGroups: ["project:proj_1ma"] },
+      activeThreadId: "thr_web_0",
+    });
+    const more = await screen.findByRole("button", { name: "More projects" });
+    fireEvent.keyDown(more, { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: /1ma/ }), {
+      key: "ArrowRight",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Show 7 more" }));
+    await screen.findByRole("button", { name: "Show less" });
+    expect(shownIn1ma()).toEqual([...ALL_1MA].sort());
   });
 });

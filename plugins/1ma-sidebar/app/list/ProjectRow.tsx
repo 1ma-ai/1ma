@@ -137,6 +137,7 @@ import {
   sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
 import { limitItems } from "../model/thread-limit.js";
+import { useDraftThreadIds } from "./sidebarDraftPresence.js";
 import {
   SIDEBAR_ROW_BASE_CLASS,
   getSidebarThreadGroupLineLeft,
@@ -1837,17 +1838,22 @@ export function SectionThreadTreeItems({
   );
 }
 
-// Working, or waiting on the owner for more than a read: an unread reply
-// alone folds away with the rest.
-function itemNeedsAttention(item: ProjectThreadItem): boolean {
+// Working, holding a draft, or waiting on the owner for more than a read: an
+// unread reply alone folds away with the rest.
+function itemNeedsAttention(
+  item: ProjectThreadItem,
+  draftThreadIds: ReadonlySet<string>,
+): boolean {
   return getProjectThreadItemDescendants([item]).some((thread) => {
-    const { indicator } = experimental_resolveThreadStatus({
+    const { indicator, isWorking } = experimental_resolveThreadStatus({
       thread,
       hiddenThreads: NO_HIDDEN_THREADS,
-      hasUnsubmittedDraft: false,
+      hasUnsubmittedDraft: draftThreadIds.has(thread.id),
       rowStatus: null,
     });
-    return indicator !== "none" && indicator !== "unread-success";
+    return (
+      isWorking || (indicator !== "none" && indicator !== "unread-success")
+    );
   });
 }
 
@@ -1907,6 +1913,7 @@ export function useLimitedThreadItems({
   depth: number;
 }): { items: readonly ProjectThreadItem[]; footer: ReactNode } {
   const [expanded, setExpanded] = useState(false);
+  const draftThreadIds = useDraftThreadIds();
   const limited = useMemo(
     () =>
       limitItems(
@@ -1915,9 +1922,9 @@ export function useLimitedThreadItems({
         (item) =>
           (selectedThreadId !== undefined &&
             projectThreadItemContainsThread(item, selectedThreadId)) ||
-          itemNeedsAttention(item),
+          itemNeedsAttention(item, draftThreadIds),
       ),
-    [items, limit, selectedThreadId],
+    [items, limit, selectedThreadId, draftThreadIds],
   );
   if (limited.hiddenCount === 0) return { items, footer: null };
   return {
