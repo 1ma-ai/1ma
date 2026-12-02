@@ -522,6 +522,73 @@ describe("a click on a bot", () => {
     expect(view.inspection.navigateCalls).toEqual([]);
   });
 
+  // Owner, 02.12: opening the coworker's thread by its row must not unfold
+  // the list, as opening a parent thread does not unfold its sub-threads.
+  it("leaves a folded bot folded when it opens its thread, but shows another one opened elsewhere", async () => {
+    const props = (activeThreadId: string | null) => ({
+      activeThreadId,
+      activeProjectId: null,
+      isCompactViewport: false,
+      onNavigate: vi.fn(),
+      searchQuery: "",
+    });
+    const view = render({
+      bots: () => ({ bots: [{ ...marketer(), threads: [chat("thr_bot"), chat("thr_other")] }] }),
+      threads: [
+        ...THREADS,
+        makeSidebarThread({ id: "thr_other", projectId: "proj_app", title: "Other" }),
+      ],
+      main: () => ({ threadId: "thr_bot" }),
+      preferences: { collapsedBots: ["bot_m"] },
+    });
+    await screen.findByText("Marketer");
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+    open();
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls).toContainEqual(
+        expect.objectContaining({ threadId: "thr_bot" }),
+      ),
+    );
+    view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
+    await screen.findByText("Marketer");
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+    view.lifecycle.rerender(<registration.component {...props("thr_other")} />);
+    await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_other"));
+  });
+
+  it("shows the bot's thread again when it is reopened later from elsewhere", async () => {
+    const props = (activeThreadId: string | null) => ({
+      activeThreadId,
+      activeProjectId: null,
+      isCompactViewport: false,
+      onNavigate: vi.fn(),
+      searchQuery: "",
+    });
+    const view = render({
+      bots: () => ({ bots: [{ ...marketer(), threads: [chat("thr_bot")] }] }),
+      threads: [
+        ...THREADS,
+        makeSidebarThread({ id: "thr_plain", projectId: "proj_app", title: "Plain" }),
+      ],
+      main: () => ({ threadId: "thr_bot" }),
+      preferences: { collapsedBots: ["bot_m"] },
+    });
+    await screen.findByText("Marketer");
+    open();
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls).toContainEqual(
+        expect.objectContaining({ threadId: "thr_bot" }),
+      ),
+    );
+    view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
+    await screen.findByText("Marketer");
+    view.lifecycle.rerender(<registration.component {...props("thr_plain")} />);
+    await screen.findByText("Marketer");
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+    view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
+    await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_bot"));
+  });
+
   it("says why it could not open", async () => {
     const view = render({
       bots: () => ({ bots: [marketer()] }),
@@ -1103,6 +1170,74 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     await screen.findByText("Marketer");
     expect(row().classList.contains("bg-sidebar-accent")).toBe(false);
     expect(avatar().querySelector("[data-1ma-bot-unread-done]")).toBeNull();
+  });
+
+  // Owner, 02.12: the spinner sat in a white oval.
+  it("draws the main thread's state alone in a round badge", async () => {
+    show({
+      items: [item("thr_main", { status: "active", runtimeStatus: "active" })],
+      chats: [chat("thr_main")],
+    });
+    await screen.findByText("Marketer");
+    await waitFor(() =>
+      expect(avatar().querySelector("[data-1ma-bot-main-status]")).not.toBeNull(),
+    );
+    const badge = avatar().querySelector<HTMLElement>("[data-1ma-bot-status-badge]")!;
+    expect(badge.className).toContain("rounded-full");
+    expect(badge.className).not.toMatch(/\b(pl|pr|px)-/);
+    expect(avatar().querySelector("[data-1ma-bot-main-status]")!.className).toContain("size-4");
+  });
+
+  // Owner, 02.12: the new-thread button sat over the role line.
+  // Owner, 02.12: the hover buttons sit beside the name, not in the middle
+  // of the two lines, and only the name makes room for them.
+  it("puts both hover buttons beside the name and leaves the role its full width", async () => {
+    show({ items: [], chats: [chat("thr_bot")] });
+    await screen.findByText("Marketer");
+    const insets = row().querySelectorAll<HTMLElement>(".bb-sidebar-hover-actions-inset");
+    expect(insets).toHaveLength(1);
+    const titleLine = insets[0]!;
+    expect(titleLine.hasAttribute("data-1ma-bot-title-line")).toBe(true);
+    expect(titleLine.textContent).toContain("Marketer");
+    expect(titleLine.contains(row().querySelector("[data-1ma-bot-role]"))).toBe(false);
+    expect(titleLine.style.getPropertyValue("--bb-sidebar-hover-actions-inset")).toBe(
+      "calc(var(--spacing) * 15)",
+    );
+    const actions = row()
+      .querySelector("[data-sidebar-row-controls]")!
+      .closest<HTMLElement>("[data-sidebar-hover-actions-mobile]")!;
+    // At the top, a one-line row's height, and on a phone exactly the buttons'
+    // height, so the role's row does not pull them down and they do not reach
+    // into the row above.
+    expect(actions.className.split(" ")).toEqual(
+      expect.arrayContaining([
+        "top-0",
+        "self-start",
+        "h-[var(--bb-sidebar-row-height)]",
+        "max-md:pointer-coarse:h-9",
+      ]),
+    );
+    expect(actions.className).not.toContain("inset-y-0");
+    // Without hover they always show, so they take their own room in the row.
+    expect(actions.className.split(" ")).toEqual(
+      expect.arrayContaining(["[@media(hover:none)]:static", "[@media(hover:none)]:shrink-0"]),
+    );
+    expect(actions.querySelectorAll("[data-sidebar-row-controls] button")).toHaveLength(2);
+  });
+
+  it("centres the hover buttons on a one-line row, whatever its height", async () => {
+    render({
+      main: () => ({ threadId: "thr_main" }),
+      threads: THREADS,
+      bots: () => ({ bots: [{ ...marketer(), role: "", threads: [chat("thr_bot")] }] }),
+    });
+    await screen.findByText("Marketer");
+    expect(row().querySelector("[data-1ma-bot-role]")).toBeNull();
+    const actions = row()
+      .querySelector("[data-sidebar-row-controls]")!
+      .closest<HTMLElement>("[data-sidebar-hover-actions-mobile]")!;
+    expect(actions.className.split(" ")).toContain("inset-y-0");
+    expect(actions.className).not.toMatch(/\b(top-0|self-start|h-\[)/);
   });
 
   it("leaves an unsent draft to the thread's own row, off the face", async () => {

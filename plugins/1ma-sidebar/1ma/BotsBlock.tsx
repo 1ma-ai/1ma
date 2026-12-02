@@ -573,7 +573,13 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
         </span>
       ) : null}
       {showMain || dots > 0 ? (
-        <span className="absolute -right-1.5 -bottom-1 flex items-center gap-px rounded-full bg-sidebar pl-0.5">
+        <span
+          data-1ma-bot-status-badge=""
+          className={cn(
+            "absolute -right-1.5 -bottom-1 flex items-center gap-px rounded-full bg-sidebar",
+            dots > 0 && "pl-1",
+          )}
+        >
           {Array.from({ length: dots }, (_, index) => (
             <span
               key={index}
@@ -587,7 +593,10 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
             </span>
           ) : null}
           {showMain ? (
-            <span data-1ma-bot-main-status={status.indicator}>
+            <span
+              data-1ma-bot-main-status={status.indicator}
+              className="flex size-4 items-center justify-center"
+            >
               <ThreadStatusGlyph indicator={status.indicator} rowStatus={status.rowStatus} />
             </span>
           ) : null}
@@ -599,9 +608,11 @@ function BotAvatar({ bot, conversations }: { bot: BotSummary; conversations: Bot
 
 const NO_THREADS: readonly PluginSidebarThread[] = [];
 
-// The stock thread row's room for one quick action before its menu.
-const ONE_ACTION_INSET = {
-  "--bb-sidebar-hover-actions-inset": "calc(var(--spacing) * 7.5)",
+// Room for the row's two buttons, new thread and menu, beside the name: a
+// stock thread row has one quick action and keeps the menu's room in its
+// trailing slot, which this row does not have. The role below runs under them.
+const TWO_ACTIONS_INSET = {
+  "--bb-sidebar-hover-actions-inset": "calc(var(--spacing) * 15)",
 } as CSSProperties;
 
 // A bot is drawn as bb's parent thread row with its metadata line: the bot's
@@ -665,6 +676,7 @@ function BotRow({
     [activator, dropRow],
   );
   const dropPlace = useBotDropTarget(bot.id);
+  const twoLines = dropPlace !== null || bot.role !== "";
   const dropCount = useBotDropCount();
 
   // As in Bots Sidebar, the coworker whose thread is open stays marked, so a
@@ -672,11 +684,17 @@ function BotRow({
   const current =
     !bot.hidden && [...open, ...done].some((thread) => thread.id === selectedThreadId);
 
-  // Like bb's thread reveal: opening a conversation of a collapsed bot shows it.
+  // Like bb's thread reveal: opening a conversation of a collapsed bot shows it,
+  // except the one a click on the bot opens: the bot's row stands for it, as a
+  // parent thread's row does, and bb does not unfold a parent opened that way.
   const lastSelected = useRef(selectedThreadId);
+  const openedByClick = useRef<string | null>(null);
   useEffect(() => {
     if (lastSelected.current === selectedThreadId) return;
     lastSelected.current = selectedThreadId;
+    const byClick = selectedThreadId !== undefined && selectedThreadId === openedByClick.current;
+    openedByClick.current = null;
+    if (byClick) return;
     const inside = [...open, ...(showDone ? done : [])];
     if (collapsed && inside.some((thread) => thread.id === selectedThreadId)) onToggle();
   }, [collapsed, done, onToggle, open, selectedThreadId, showDone]);
@@ -689,6 +707,7 @@ function BotRow({
         compose("usual");
         return;
       }
+      openedByClick.current = threadId;
       navigate.toThread(threadId);
       onProjectSelect?.();
     } catch (error) {
@@ -744,16 +763,14 @@ function BotRow({
           className="absolute inset-0 rounded-md outline-none"
           onClick={() => void openBot()}
         />
-        <span
-          className={cn(
-            "pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 self-stretch py-1",
-            SIDEBAR_HOVER_ACTIONS_INSET_CLASS,
-          )}
-          style={ONE_ACTION_INSET}
-        >
+        <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 self-stretch py-1">
           <BotAvatar bot={bot} conversations={conversations} />
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              data-1ma-bot-title-line=""
+              className={cn("flex min-w-0 items-center gap-1.5", SIDEBAR_HOVER_ACTIONS_INSET_CLASS)}
+              style={TWO_ACTIONS_INSET}
+            >
               <span className="bb-thread-title min-w-0 truncate" title={bot.name}>
                 {bot.name}
               </span>
@@ -787,7 +804,14 @@ function BotRow({
           data-sidebar-hover-actions-mobile={SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE}
           className={cn(
             SIDEBAR_HOVER_ACTIONS_CLASS,
-            "absolute inset-y-0 right-0 z-10 flex items-center justify-end",
+            "absolute right-0 z-10 flex items-center justify-end",
+            // Level with the name: under a role, a one-line row's height at the
+            // top, no taller than the buttons so they stay inside the row.
+            twoLines
+              ? "top-0 h-[var(--bb-sidebar-row-height)] self-start max-md:pointer-coarse:h-9"
+              : "inset-y-0",
+            // Always shown without hover, so they take their own room there.
+            "[@media(hover:none)]:static [@media(hover:none)]:shrink-0",
           )}
         >
           <SidebarRowControls
