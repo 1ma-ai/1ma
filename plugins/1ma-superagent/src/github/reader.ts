@@ -11,6 +11,7 @@ export type GhApi = (
 const pullSchema = z.object({
   number: z.number().int().positive(),
   state: z.enum(["open", "closed"]),
+  draft: z.boolean().default(true),
   merged_at: z.string().nullable().optional(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -20,10 +21,12 @@ const pullSchema = z.object({
     sha: z.string(),
     repo: z.object({ full_name: z.string() }).nullable(),
   }),
-  base: z.object({ repo: z.object({ full_name: z.string() }) }),
+  base: z.object({ ref: z.string().default(""), repo: z.object({ full_name: z.string() }) }),
 });
 
 export interface PullRequest {
+  readonly draft: boolean;
+  readonly baseRef: string;
   readonly repo: string;
   readonly number: number;
   readonly state: "open" | "closed" | "merged";
@@ -44,6 +47,8 @@ export class GitHubError extends Error {
 
 function toPullRequest(raw: z.infer<typeof pullSchema>): PullRequest {
   return {
+    draft: raw.draft,
+    baseRef: raw.base.ref,
     repo: raw.base.repo.full_name.toLowerCase(),
     number: raw.number,
     state: raw.merged_at ? "merged" : raw.state,

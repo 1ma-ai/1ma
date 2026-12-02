@@ -1,0 +1,401 @@
+import Database from "better-sqlite3";
+import { describe, expect, it } from "vitest";
+import type { ReleaseCommandState } from "../host-contract.js";
+import { MIGRATIONS } from "../schema.js";
+import {
+  type AdvanceResult,
+  DEFAULT_TIMEOUTS,
+  type PullState,
+  type QueuedHead,
+  type ReleaseDeps,
+  type ReleaseHost,
+  advanceRun,
+} from "./run.js";
+import { ReleaseStore } from "./store.js";
+
+const BASE = "a".repeat(40);
+const HEAD_1 = "1".repeat(40);
+const HEAD_2 = "2".repeat(40);
+const CANDIDATE = "c".repeat(40);
+const REVERT = "e".repeat(40);
+const OTHER = "f".repeat(40);
+const TARGET = "app";
+
+const finished = (exitCode: number | null, signal: string | null = null, tail = "") =>
+  ({ status: "finished", exitCode, signal, tail }) satisfies ReleaseCommandState;
+const green = finished(0);
+
+function harness() {
+  const db = new Database(":memory:");
+  for (const statement of MIGRATIONS) db.exec(statement);
+  const store = new ReleaseStore(db);
+  const state = {
+    main: BASE,
+    clock: 1_000,
+    prepares: 0,
+    pushCalls: 0,
+    pushes: 0,
+    reverts: 0,
+    starts: [] as string[],
+    pushFault: null as "before" | "after" | null,
+    commands: new Map<string, ReleaseCommandState>(),
+    queue: [
+      { pr: 1, sha: HEAD_1 },
+      { pr: 2, sha: HEAD_2 },
+    ] as QueuedHead[],
+    pulls: null as ((heads: readonly QueuedHead[]) => (PullState | null)[]) | null,
+  };
+  const host: ReleaseHost = {
+    async releasePrepare(input) {
+      state.prepares++;
+      await Promise.resolve();
+      return {
+        merged: input.heads.map((head) => head.pr),
+        conflicts: [],
+        candidateSha: CANDIDATE,
+        worktree: "/data/release/app/tree",
+      };
+    },
+    async releaseStartCommand(input) {
+      const key = `${input.step}.${input.run ?? 0}`;
+      state.starts.push(key);
+      return state.commands.get(key) ?? { status: "running", tail: "" };
+    },
+    async releaseCommandStatus(input) {
+      return (
+        state.commands.get(`${input.step}.${input.run ?? 0}`) ?? { status: "absent", tail: "" }
+      );
+    },
+    async releaseReadRemote() {
+      return { sha: state.main };
+    },
+    async releasePush(input) {
+      state.pushCalls++;
+      if (state.pushFault === "before") {
+        state.pushFault = null;
+        throw new Error("connection reset");
+      }
+      if (state.main !== input.expectedOldSha) {
+        return { status: "rejected", message: "! [rejected] (stale info)" };
+      }
+      state.main = input.newSha;
+      state.pushes++;
+      if (state.pushFault === "after") {
+        state.pushFault = null;
+        throw new Error("connection reset");
+      }
+      return { status: "pushed", message: "" };
+    },
+    async releaseRevertCommit() {
+      state.reverts++;
+      return { revertSha: REVERT };
+    },
+    async releaseCleanup() {
+      return {};
+    },
+  };
+  let attempts = 0;
+  const deps: ReleaseDeps = {
+    store,
+    host,
+    config: {
+      repoPath: "/repos/app",
+      remote: "origin",
+      branch: "main",
+      verify: ["./verify"],
+      deploy: ["./deploy"],
+      deployed: ["./deployed"],
+      timeouts: { ...DEFAULT_TIMEOUTS },
+    },
+    queue: async () => state.queue,
+    readPulls: async (heads) =>
+      state.pulls
+        ? state.pulls(heads)
+        : heads.map((head) => ({ open: true, draft: false, headSha: head.sha, base: "main" })),
+    newAttemptId: () => `a${++attempts}`,
+    now: () => state.clock,
+  };
+  const advance = () => advanceRun(deps, TARGET);
+  const untilFinished = async () => {
+    const results: AdvanceResult[] = [];
+    for (let index = 0; index < 20; index++) {
+      const result = await advance();
+      results.push(result);
+      if (result.action === "finished") return results;
+    }
+    throw new Error(`no finish: ${results.map((result) => result.action).join(", ")}`);
+  };
+  return { state, store, deps, advance, untilFinished };
+}
+
+const actions = (results: AdvanceResult[]) => results.map((result) => result.action);
+
+describe("advanceRun", () => {
+  it("releases a batch along the happy path", async () => {
+    const { state, store, untilFinished } = harness();
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", green);
+    const results = await untilFinished();
+    expect(actions(results)).toEqual([
+      "started",
+      "prepared",
+      "verified",
+      "pushed",
+      "deploy_finished",
+      "finished",
+    ]);
+    expect(results.at(-1)).toMatchObject({ step: "done", outcome: "released", needsOwner: false });
+    expect(state.main).toBe(CANDIDATE);
+    expect(state.pushes).toBe(1);
+    expect(store.getRun(TARGET, "a1")).toMatchObject({
+      step: "done",
+      outcome: "released",
+      intent: null,
+      candidateSha: CANDIDATE,
+      publishedShaBefore: BASE,
+    });
+    expect(store.liveRun(TARGET)).toBeNull();
+  });
+
+  it("does not push again when the answer to a successful push is lost", async () => {
+    const { state, untilFinished } = harness();
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", green);
+    state.pushFault = "after";
+    const results = await untilFinished();
+    expect(actions(results)).toEqual([
+      "started",
+      "prepared",
+      "verified",
+      "waiting",
+      "pushed",
+      "deploy_finished",
+      "finished",
+    ]);
+    expect(results.at(-1)?.outcome).toBe("released");
+    expect(state.pushCalls).toBe(1);
+    expect(state.pushes).toBe(1);
+  });
+
+  it("pushes once when the push was lost before it reached the remote", async () => {
+    const { state, store, advance, untilFinished } = harness();
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", green);
+    state.pushFault = "before";
+    for (let index = 0; index < 3; index++) await advance();
+    expect(await advance()).toMatchObject({ action: "waiting", detail: "connection reset" });
+    expect(store.liveRun(TARGET)?.intent).toEqual({ action: "push", old: BASE, new: CANDIDATE });
+    const results = await untilFinished();
+    expect(results.at(-1)?.outcome).toBe("released");
+    expect(state.pushCalls).toBe(2);
+    expect(state.pushes).toBe(1);
+  });
+
+  it.each(["preparing", "pushing", "deploying", "checking_deploy", "reverting"] as const)(
+    "holds the target after a persistent %s error reaches its limit",
+    async (step) => {
+      const { deps, state, store, advance } = harness();
+      state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", finished(2));
+      await advance();
+      for (let index = 0; index < 5 && store.liveRun(TARGET)?.step !== step; index++) {
+        await advance();
+      }
+      expect(store.liveRun(TARGET)?.step).toBe(step);
+      const detail = `persistent ${step} error`;
+      const fail = async () => {
+        throw new Error(detail);
+      };
+      deps.host.releasePrepare = fail;
+      deps.host.releasePush = async () => ({ status: "error", message: detail });
+      deps.host.releaseStartCommand = fail;
+      deps.host.releaseRevertCommit = fail;
+      state.clock += 30 * 60_000 - 1;
+      expect(await advance()).toMatchObject({ action: "waiting", detail, needsOwner: false });
+      expect(store.isHeld(TARGET)).toBe(false);
+      state.clock += 3 * 60_000;
+      expect(await advance()).toMatchObject({
+        outcome: "stopped_unknown",
+        detail,
+        needsOwner: true,
+      });
+      expect(store.isHeld(TARGET)).toBe(true);
+      expect(store.liveRun(TARGET)).toBeNull();
+    },
+  );
+
+  it("retries an unreadable verification once with a fresh deadline", async () => {
+    const { deps, state, advance } = harness();
+    await advance();
+    await advance();
+    deps.host.releaseStartCommand = async () => {
+      throw new Error("host unavailable");
+    };
+    for (const action of ["verify_retry", "finished"]) {
+      expect((await advance()).action).toBe("waiting");
+      state.clock += DEFAULT_TIMEOUTS.verify + 3 * 60_000;
+      expect(await advance()).toMatchObject({
+        action,
+        detail: expect.stringContaining("host unavailable"),
+        outcome: action === "finished" ? "nothing" : null,
+      });
+    }
+  });
+
+  it("retries verification killed by a signal once on the same tree", async () => {
+    const { state, untilFinished } = harness();
+    state.commands
+      .set("verify.0", finished(null, "SIGKILL"))
+      .set("verify.1", finished(null, "SIGKILL"));
+    const results = await untilFinished();
+    expect(state.starts).toEqual(["verify.0", "verify.1"]);
+    expect(state.prepares).toBe(1);
+    expect(results.at(-1)?.outcome).toBe("nothing");
+  });
+
+  it("stops the target for the owner when main moved during a lost push", async () => {
+    const { state, store, advance } = harness();
+    state.commands.set("verify.0", green);
+    state.pushFault = "before";
+    for (let index = 0; index < 4; index++) await advance();
+    state.main = OTHER;
+    expect(await advance()).toMatchObject({
+      action: "finished",
+      step: "failed",
+      outcome: "stopped_unknown",
+      needsOwner: true,
+    });
+    expect(store.isHeld(TARGET)).toBe(true);
+    expect(state.pushes).toBe(0);
+    expect(await advance()).toMatchObject({ action: "held" });
+  });
+
+  it("gives the batch up without a hold when the push is rejected because main moved", async () => {
+    const { state, store, advance } = harness();
+    state.commands.set("verify.0", green);
+    for (let index = 0; index < 3; index++) await advance();
+    state.main = OTHER;
+    expect(await advance()).toMatchObject({
+      action: "finished",
+      outcome: "nothing",
+      needsOwner: false,
+    });
+    expect(store.isHeld(TARGET)).toBe(false);
+    expect(state.main).toBe(OTHER);
+  });
+
+  it("gives up with nothing when a pull request got a new head during verification", async () => {
+    const { state, advance } = harness();
+    state.commands.set("verify.0", green);
+    state.pulls = (heads) =>
+      heads.map((head) => ({
+        open: true,
+        draft: false,
+        headSha: head.pr === 2 ? OTHER : head.sha,
+        base: "main",
+      }));
+    for (let index = 0; index < 3; index++) await advance();
+    expect(await advance()).toMatchObject({
+      action: "finished",
+      outcome: "nothing",
+      detail: "#2 has a new head",
+    });
+    expect(state.pushCalls).toBe(0);
+  });
+
+  it("waits without changes when the pull requests were read partially", async () => {
+    const { state, store, advance } = harness();
+    state.commands.set("verify.0", green);
+    state.pulls = (heads) =>
+      heads.map((head) =>
+        head.pr === 1 ? null : { open: true, draft: false, headSha: head.sha, base: "main" },
+      );
+    for (let index = 0; index < 3; index++) await advance();
+    expect(await advance()).toMatchObject({ action: "waiting" });
+    expect(store.liveRun(TARGET)).toMatchObject({ step: "pushing", intent: null });
+    expect(state.pushCalls).toBe(0);
+  });
+
+  it("retries a lost verification once on the same tree", async () => {
+    const { state, untilFinished } = harness();
+    state.commands
+      .set("verify.0", { status: "lost", tail: "" })
+      .set("verify.1", green)
+      .set("deploy.0", green)
+      .set("deployed.0", green);
+    const results = await untilFinished();
+    expect(actions(results).slice(0, 4)).toEqual([
+      "started",
+      "prepared",
+      "verify_retry",
+      "verified",
+    ]);
+    expect(results.at(-1)?.outcome).toBe("released");
+    expect(state.prepares).toBe(1);
+  });
+
+  it("gives up after a second lost verification", async () => {
+    const { state, untilFinished } = harness();
+    state.commands
+      .set("verify.0", finished(null, "timeout"))
+      .set("verify.1", { status: "lost", tail: "" });
+    const results = await untilFinished();
+    expect(results.at(-1)).toMatchObject({ step: "failed", outcome: "nothing" });
+    expect(state.pushCalls).toBe(0);
+  });
+
+  it("fails red with the log tail when verification fails", async () => {
+    const { state, untilFinished } = harness();
+    state.commands.set("verify.0", finished(1, null, "test failed: boom\n"));
+    const results = await untilFinished();
+    expect(results.at(-1)).toMatchObject({
+      step: "failed",
+      outcome: "red",
+      tail: "test failed: boom\n",
+    });
+    expect(state.pushCalls).toBe(0);
+  });
+
+  it("reverts main when the deploy failed before going live", async () => {
+    const { state, untilFinished } = harness();
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", finished(2));
+    const results = await untilFinished();
+    expect(actions(results).slice(-2)).toEqual(["deploy_failed", "finished"]);
+    expect(results.at(-1)).toMatchObject({ step: "done", outcome: "reverted", needsOwner: false });
+    expect(state.main).toBe(REVERT);
+    expect(state.pushes).toBe(2);
+  });
+
+  it("stops the target for the owner when the deploy outcome is unknown", async () => {
+    const { state, store, untilFinished } = harness();
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", finished(1));
+    const results = await untilFinished();
+    expect(results.at(-1)).toMatchObject({ outcome: "stopped_unknown", needsOwner: true });
+    expect(store.isHeld(TARGET)).toBe(true);
+    expect(state.main).toBe(CANDIDATE);
+  });
+
+  it("stops the target for the owner when the deploy check runs past its limit", async () => {
+    const { state, store, advance } = harness();
+    state.commands.set("verify.0", green).set("deploy.0", green);
+    for (let index = 0; index < 5; index++) await advance();
+    expect(await advance()).toMatchObject({ action: "waiting", step: "checking_deploy" });
+    state.clock += DEFAULT_TIMEOUTS.deployed + 10 * 60_000;
+    expect(await advance()).toMatchObject({ outcome: "stopped_unknown", needsOwner: true });
+    expect(store.isHeld(TARGET)).toBe(true);
+  });
+
+  it("does not start a new attempt while the target is on hold", async () => {
+    const { state, store, advance } = harness();
+    store.setHold(TARGET, true, "owner", state.clock);
+    expect(await advance()).toMatchObject({ action: "held" });
+    expect(store.liveRun(TARGET)).toBeNull();
+    store.setHold(TARGET, false, null, state.clock);
+    expect(await advance()).toMatchObject({ action: "started" });
+  });
+
+  it("takes one step when called twice at once", async () => {
+    const { state, advance } = harness();
+    const starts = await Promise.all([advance(), advance()]);
+    expect(starts.map((result) => result.action).toSorted()).toEqual(["busy", "started"]);
+    const steps = await Promise.all([advance(), advance()]);
+    expect(steps.map((result) => result.action).toSorted()).toEqual(["busy", "prepared"]);
+    expect(state.prepares).toBe(1);
+  });
+});

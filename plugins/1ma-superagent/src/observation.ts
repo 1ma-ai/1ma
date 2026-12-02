@@ -61,6 +61,13 @@ export function isRunningStatus(status: string): boolean {
 
 export interface Executor {
   readonly serverId: ServerId;
+  send?(threadId: string, text: string, signal: AbortSignal): Promise<"queued" | "sent">;
+  reviewTicket?(
+    threadId: string,
+    key: string,
+    ticket: { head: string; attemptId: string } | null,
+    signal: AbortSignal,
+  ): Promise<void>;
   snapshot(signal: AbortSignal): Promise<ObservationResult<ServerSnapshot>>;
   readMetadata(threadIds: readonly string[], signal: AbortSignal): Promise<ThreadMetadataRow[]>;
   threadModel(threadId: string, signal: AbortSignal): Promise<string | null>;

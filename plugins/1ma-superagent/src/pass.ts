@@ -6,6 +6,7 @@ import {
   type QueuedWait,
   type ServerId,
   type ThreadSummary,
+  type ThreadMetadataRow,
   waitingReasonOf,
 } from "./observation.js";
 import type { PassScope } from "./pass-runner.js";
@@ -30,6 +31,7 @@ export interface PassDeps {
     read: PluginSettings,
     observed: ReadonlyMap<ServerId, Completeness>,
     admit: Guard,
+    linuxMetadata: ThreadMetadataRow[],
   ) => Promise<void>;
   readonly now: () => number;
   readonly signal: AbortSignal;
@@ -100,7 +102,7 @@ export async function runPass(deps: PassDeps, scope: PassScope): Promise<PassOut
   if (!admit()) return "superseded";
   if (!scope.full) return "done";
   const now = deps.now();
-  const { problems } = await runPrPass({
+  const { problems, linuxMetadata } = await runPrPass({
     store: deps.store,
     prStore: deps.prStore,
     github: deps.github(),
@@ -124,6 +126,6 @@ export async function runPass(deps: PassDeps, scope: PassScope): Promise<PassOut
   if (!admit()) return "superseded";
   await deps.recordGitHub({ at: now, problems: problems.slice(0, 20) });
   if (!admit()) return "superseded";
-  await deps.afterFullPass(now, read, observed, admit);
+  await deps.afterFullPass(now, read, observed, admit, linuxMetadata);
   return admit() ? "done" : "superseded";
 }

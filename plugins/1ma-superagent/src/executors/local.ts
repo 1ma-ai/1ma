@@ -19,6 +19,16 @@ export function createLocalExecutor(
 ): Executor {
   return {
     serverId: "mac",
+    async send(threadId, text, signal) {
+      signal.throwIfAborted();
+      return (
+        await sdk.threads.send({
+          threadId,
+          mode: "queue-if-active",
+          input: [{ type: "text", mentions: [], text }],
+        })
+      ).delivery;
+    },
     async snapshot(signal): Promise<ObservationResult<ServerSnapshot>> {
       const observedAt = now();
       const [threads, environments, projects] = await Promise.all([

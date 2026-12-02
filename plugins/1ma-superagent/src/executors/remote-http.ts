@@ -134,6 +134,28 @@ export function createRemoteHttpExecutor(options: RemoteHttpOptions): Executor {
 
   return {
     serverId: options.serverId,
+    async send(threadId, text, signal) {
+      return (
+        await getJson(
+          `/threads/${encodeURIComponent(threadId)}/send`,
+          z.object({ delivery: z.enum(["sent", "queued"]) }),
+          signal,
+          { mode: "queue-if-active", input: [{ type: "text", mentions: [], text }] },
+        )
+      ).delivery;
+    },
+    async reviewTicket(threadId, key, ticket, signal) {
+      await getJson(
+        `/threads/${encodeURIComponent(threadId)}/plugin-metadata`,
+        z.record(z.string(), z.unknown()),
+        signal,
+        {
+          pluginId: PLUGIN_ID,
+          ...(ticket ? { set: { [key]: ticket } } : { remove: [key, key + ".reply"] }),
+        },
+        "PATCH",
+      );
+    },
     async snapshot(signal): Promise<ObservationResult<ServerSnapshot>> {
       const observedAt = now();
       const [threads, environments, projects] = await Promise.all([

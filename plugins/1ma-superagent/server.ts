@@ -1,3 +1,4 @@
+import { registerRelease } from "./src/release/plugin.js";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { PluginSettings } from "./src/admission.js";
 import { type BotGate, isBotChat } from "./src/bot.js";
@@ -237,6 +238,14 @@ export function createPlugin(options: SuperagentOptions = {}) {
         built = { generation, executors: executorsFor(config, bb) };
       return built.executors;
     };
+    const release = registerRelease(
+      bb,
+      db,
+      () => config,
+      currentExecutors,
+      github,
+      lifecycle.signal,
+    );
     const currentSettings = (): PluginSettings => ({
       generation,
       active: isActive(),
@@ -253,7 +262,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
             github: () => github,
             mainBotThreadId: () => config.mainBotThreadId,
             recordGitHub: (state) => bb.storage.kv.set(GITHUB_STATE_KEY, state),
-            afterFullPass: (now, read, observed, admit) => {
+            afterFullPass: (now, read, observed, admit, linuxMetadata) => {
               const readLanguage = ownerLanguage(
                 bb.sdk.threads.events,
                 config.mainBotThreadId,
@@ -322,6 +331,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
                         admitted: admit,
                       }),
                   ],
+                  ["release reviews", () => release.pass(now, admit, linuxMetadata)],
                   ["questions", () => dispatcher.dispatch()],
                 ],
                 (message) => bb.log.warn(message),
@@ -381,7 +391,13 @@ export function createPlugin(options: SuperagentOptions = {}) {
     };
     bb.events.on("thread.created", onLocalThread);
     bb.events.on("thread.idle", onLocalThread);
-    bb.events.on("thread.failed", onLocalThread);
+    bb.events.on("thread.failed", (event) => {
+      if (isActive()) release.reviews.failed(event.thread.id, event.error ?? "thread_failed");
+      onLocalThread(event);
+    });
+    bb.events.on("turn.failed", (event) => {
+      if (isActive()) release.reviews.failed(event.threadId, JSON.stringify(event.errorInfo));
+    });
     bb.events.on("thread.archived", onLocalThread);
     bb.events.on("thread.unarchived", onLocalThread);
     bb.events.on("thread.deleted", onLocalThread);
@@ -451,7 +467,12 @@ export function createPlugin(options: SuperagentOptions = {}) {
           config.mainBotThreadId,
           policy(),
         );
-      const tools = [...claim.tools, ...(bot ? [...READ_TOOLS, START_TOOL] : [])];
+      const releaseTools = release.tools(
+        context.thread.id,
+        context.pluginMetadata,
+        context.origin.pluginId,
+      );
+      const tools = [...releaseTools, ...claim.tools, ...(bot ? [...READ_TOOLS, START_TOOL] : [])];
       const instructions = [claim.instructions, bot ? strings.botInstruction : undefined].filter(
         (value): value is string => value !== undefined,
       );
