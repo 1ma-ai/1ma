@@ -12,6 +12,8 @@ Give recurring work a named AI coworker with its own instructions, memory, work 
 - Manual **done** for coworker threads; idle threads can be marked done automatically if you turn it on.
 - Coworkers archive their finished threads themselves and can bring them back. A coworker's thread is deleted for good a month after its last change in the archive; until then you restore it in Settings → Archived threads.
 
+Type `@` and the first letters of a coworker’s name in New thread to start with that coworker’s memory, instructions and tools. The sidebar **+** and the coworker page’s **New thread** also select its project and seed an empty draft. Use the normal model and workplace pickers. In an existing thread a mention supplies the coworker’s name and role for that turn. Use **Assign** to transfer the thread.
+
 ## How it works
 
 Coworker state lives in the plugin's own database on the 1ma server, never in project files. A thread started from a coworker belongs to the coworker from its first turn. In a coworker's threads 1ma adds the coworker's instructions, memory and the first coworkers it may write to, and gives the agent eight tools: `bot_read`, `bot_memory_update`, `bot_update_identity`, `bot_find`, `bot_message`, `bot_threads`, `bot_archive_thread` and `bot_restore_thread`.

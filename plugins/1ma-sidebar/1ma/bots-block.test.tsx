@@ -19,7 +19,7 @@ import { makePluginProject, makeSidebarThread } from "../app/model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../app/preferences/preferences-sync.js";
 import { defaultPreferences } from "../shared/preferences.js";
 import { bodyPath } from "./bots/avatar.js";
-import type { BotMember, BotSection, BotSummary, BotThread, ChatStart } from "./bots/contract.js";
+import type { BotMember, BotSection, BotSummary, BotThread } from "./bots/contract.js";
 import { strings } from "./strings.js";
 import type * as ThreadDrop from "./thread-drop.js";
 import type { BotDrop, BotDropTarget } from "./thread-drop.js";
@@ -138,8 +138,7 @@ function render(options: {
   main?: () => { threadId: string | null };
   threads?: typeof THREADS;
   projects?: typeof PROJECTS;
-  start?: ChatStart;
-  startThread?: (input: unknown) => unknown;
+  compact?: boolean;
   preferences?: Partial<ReturnType<typeof defaultPreferences>>;
   activeThreadId?: string;
   drafts?: string[];
@@ -149,7 +148,7 @@ function render(options: {
     {
       activeThreadId: options.activeThreadId ?? null,
       activeProjectId: null,
-      isCompactViewport: false,
+      isCompactViewport: options.compact ?? false,
       onNavigate: vi.fn(),
       searchQuery: "",
     },
@@ -174,8 +173,6 @@ function render(options: {
           eachKey(input, () => options.main?.().threadId ?? null),
         "bots.v1.setHidden": options.setHidden ?? (() => ({ ok: true })),
         "bots.v2.assign": options.assign ?? (() => ({ botId: "bot_m", startedFromBot: false })),
-        "bots.v2.get": () => ({ start: options.start ?? {} }),
-        "bots.v1.startThread": options.startThread ?? (() => ({ threadId: "thr_started" })),
         ...options.writes,
       },
     },
@@ -582,8 +579,12 @@ describe("a click on a bot", () => {
     const view = render({ bots: () => ({ bots: [marketer()] }) });
     await screen.findByText("Marketer");
     open();
-    await screen.findByRole("dialog", { name: strings.newConversation("Marketer") });
-    expect(view.inspection.navigateCalls).toEqual([]);
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls).toContainEqual({
+        method: "openUrl",
+        url: "/plugins/1ma-bots/bots/bot_m/chat",
+      }),
+    );
   });
 
   // Owner, 02.12: opening the coworker's thread by its row must not unfold
@@ -937,12 +938,20 @@ describe("the owner's review of the bots block: a bot is drawn like a parent thr
     expect(role?.textContent).toBe("Landing pages");
   });
 
-  it("offers a new conversation with the stock new-thread button on the bot's row", async () => {
-    render({ bots: () => ({ bots: [marketer()] }) });
-    await screen.findByText("Marketer");
-    fireEvent.click(screen.getByRole("button", { name: strings.newConversation("Marketer") }));
-    await screen.findByRole("dialog");
-  });
+  it.each([false, true])(
+    "links the coworker plus to its chat route (compact %s)",
+    async (compact) => {
+      const view = render({ compact, bots: () => ({ bots: [marketer()] }) });
+      const link = await screen.findByRole("link", { name: strings.newConversation("Marketer") });
+      expect(link.getAttribute("href")).toBe("/plugins/1ma-bots/bots/bot_m/chat");
+      fireEvent.click(link);
+      expect(view.inspection.navigateCalls).toContainEqual({
+        method: "openUrl",
+        url: link.getAttribute("href"),
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
 });
 
 async function openBotMenu(name: string) {
@@ -952,156 +961,18 @@ async function openBotMenu(name: string) {
   await screen.findByRole("menuitem", { name: strings.botSettings });
 }
 
-describe("a bot's new conversation opens with the bot's settings", () => {
-  const SITE = makePluginProject({ id: "proj_site", name: "Site" });
-  const START: ChatStart = {
-    projectId: "proj_site",
-    providerId: "claude-code",
-    model: "opus",
-    reasoningLevel: "low",
-    permissionMode: "auto",
-    environment: {
-      type: "provider",
-      environmentProviderId: "project-checkout",
-      machine: { type: "existing", hostId: "host_mac" },
-      inputs: null,
-    },
-    firstMessage: "Check the landing",
-  };
-  const composer = () => screen.findByTestId("bb-new-thread-composer");
-  const environmentOf = (element: HTMLElement) =>
-    JSON.parse(element.getAttribute("data-default-environment") || "null") as unknown;
-
-  it("the menu names a project or a separate branch only when there is a project", async () => {
-    render({
-      bots: () => ({ bots: [marketer()] }),
-      projects: [makePluginProject({ id: "proj_me", isPersonal: true })],
-    });
-    await screen.findByText("Marketer");
-    await openBotMenu("Marketer");
-    expect(screen.getByRole("menuitem", { name: strings.newConversationItem })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: strings.newProjectConversationItem })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: strings.newBranchConversationItem })).toBeNull();
-  });
-
-  it("a new conversation takes every field and the first message, and sends what was chosen", async () => {
-    const startThread = vi.fn((_input: unknown) => ({ threadId: "thr_started" }));
-    const view = render({
-      bots: () => ({ bots: [marketer()] }),
-      projects: [...PROJECTS, SITE],
-      start: START,
-      startThread,
-    });
-    await screen.findByText("Marketer");
-    fireEvent.click(screen.getByRole("button", { name: strings.newConversation("Marketer") }));
-    const element = await composer();
-    expect(element.dataset).toMatchObject({
-      defaultProjectId: "proj_site",
-      defaultProviderId: "claude-code",
-      defaultModel: "opus",
-      defaultReasoningLevel: "low",
-      defaultPermissionMode: "auto",
-    });
-    expect(environmentOf(element)).toStrictEqual(START.environment);
-    expect(screen.getByTestId<HTMLTextAreaElement>("bb-new-thread-composer-input").value).toBe(
-      "Check the landing",
-    );
-    fireEvent.click(screen.getByTestId("bb-new-thread-composer-submit"));
-    await waitFor(() =>
-      expect(view.inspection.navigateCalls).toContainEqual(
-        expect.objectContaining({ threadId: "thr_started" }),
-      ),
-    );
-    expect(startThread.mock.calls[0]![0]).toMatchObject({
-      botId: "bot_m",
-      request: {
-        projectId: "proj_site",
-        providerId: "claude-code",
-        environment: START.environment,
-      },
-    });
-  });
-
-  it.each([
-    [strings.newBranchConversationItem, "git-worktree"],
-    [strings.newProjectConversationItem, "project-checkout"],
-  ])("%s puts it in the bot's project with that workplace", async (item, provider) => {
-    render({
-      bots: () => ({ bots: [marketer()] }),
-      projects: [...PROJECTS, SITE],
-      start: { projectId: "proj_site", providerId: "claude-code" },
-    });
-    await screen.findByText("Marketer");
-    await openBotMenu("Marketer");
-    fireEvent.click(screen.getByRole("menuitem", { name: item }));
-    const element = await composer();
-    expect(element.dataset.defaultProjectId).toBe("proj_site");
-    expect(environmentOf(element)).toStrictEqual({
-      type: "provider",
-      environmentProviderId: provider,
-      inputs: null,
-    });
-  });
-
-  it("a branch in the bot's project stays on the bot's machine", async () => {
-    render({
-      bots: () => ({ bots: [marketer()] }),
-      projects: [...PROJECTS, SITE],
-      start: START,
-    });
-    await screen.findByText("Marketer");
-    await openBotMenu("Marketer");
-    fireEvent.click(screen.getByRole("menuitem", { name: strings.newBranchConversationItem }));
-    expect(environmentOf(await composer())).toStrictEqual({
-      type: "provider",
-      environmentProviderId: "git-worktree",
-      machine: { type: "existing", hostId: "host_mac" },
-      inputs: null,
-    });
-  });
-
-  it("a branch in another project than the bot's leaves the machine to bb", async () => {
-    render({
-      bots: () => ({ bots: [marketer()] }),
-      projects: [...PROJECTS, SITE],
-      start: { ...START, projectId: "proj_gone" },
-    });
-    await screen.findByText("Marketer");
-    await openBotMenu("Marketer");
-    fireEvent.click(screen.getByRole("menuitem", { name: strings.newBranchConversationItem }));
-    const element = await composer();
-    expect(element.dataset.defaultProjectId).not.toBe("proj_gone");
-    expect(environmentOf(element)).toStrictEqual({
-      type: "provider",
-      environmentProviderId: "git-worktree",
-      inputs: null,
-    });
-  });
-
-  it("without a project of its own, a branch goes to the open conversation's project", async () => {
-    render({
-      bots: () => ({ bots: [marketer()] }),
-      projects: [...PROJECTS, SITE],
-      threads: [...THREADS, makeSidebarThread({ id: "thr_site", projectId: "proj_site" })],
-      activeThreadId: "thr_site",
-      start: { providerId: "codex" },
-    });
-    await screen.findByText("Marketer");
-    await openBotMenu("Marketer");
-    fireEvent.click(screen.getByRole("menuitem", { name: strings.newBranchConversationItem }));
-    expect((await composer()).dataset.defaultProjectId).toBe("proj_site");
-  });
-
-  it("without a project of its own or an open conversation, a branch goes to the first project", async () => {
-    render({
-      bots: () => ({ bots: [marketer()] }),
-      projects: [makePluginProject({ id: "proj_me", isPersonal: true }), SITE, ...PROJECTS],
-      start: { providerId: "codex" },
-    });
-    await screen.findByText("Marketer");
-    await openBotMenu("Marketer");
-    fireEvent.click(screen.getByRole("menuitem", { name: strings.newBranchConversationItem }));
-    expect((await composer()).dataset.defaultProjectId).toBe("proj_site");
+it("offers the same compose destination in the menu without workplace shortcuts", async () => {
+  const view = render({ bots: () => ({ bots: [marketer()] }) });
+  await screen.findByText("Marketer");
+  await openBotMenu("Marketer");
+  expect(
+    screen.getByRole("menuitem", { name: strings.newConversationItem }).getAttribute("href"),
+  ).toBe("/plugins/1ma-bots/bots/bot_m/chat");
+  expect(screen.queryByRole("menuitem", { name: /separate branch|in project/i })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: strings.newConversationItem }));
+  expect(view.inspection.navigateCalls).toContainEqual({
+    method: "openUrl",
+    url: "/plugins/1ma-bots/bots/bot_m/chat",
   });
 });
 
@@ -1255,7 +1126,7 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
   // Owner, 02.12: the new-thread button sat over the role line.
   // Owner, 02.12: the hover buttons sit beside the name, not in the middle
   // of the two lines, and only the name makes room for them.
-  it("puts both hover buttons beside the name and leaves the role its full width", async () => {
+  it("puts both hover controls beside the name and leaves the role its full width", async () => {
     show({ items: [], chats: [chat("thr_bot")] });
     await screen.findByText("Marketer");
     const insets = row().querySelectorAll<HTMLElement>(".bb-sidebar-hover-actions-inset");
@@ -1286,7 +1157,7 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     expect(actions.className.split(" ")).toEqual(
       expect.arrayContaining(["[@media(hover:none)]:static", "[@media(hover:none)]:shrink-0"]),
     );
-    expect(actions.querySelectorAll("[data-sidebar-row-controls] button")).toHaveLength(2);
+    expect(actions.querySelectorAll("[data-sidebar-row-controls] :is(button, a)")).toHaveLength(2);
   });
 
   it("centres the hover buttons on a one-line row, whatever its height", async () => {
