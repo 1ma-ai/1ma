@@ -65,8 +65,53 @@
    (только блокеры), опись `--update-rebrand-lock` построчно; затем
    выпуск по обычным правилам.
 
+## Решения владельца (02.12.2026)
+
+1. Трекер bb Tasks (`plugins/tasks`, команда `1ma tasks`) у пользователей 1ma
+   не установлен (`autoInstall: false`), поэтому выключать нечего; его тексты и
+   команда не меняются. В планах агентов пункты списка дел называются to-do.
+2. Имена команд меняет одна новая правка серии `0022`.
+3. Всё переименование ведёт координатор: ядро и свои плагины одним PR, 1ma Bots
+   и 1ma Sidebar — вторым. Тред ботов занимается ботами.
+4. Тексты, которые код сравнивает буквально (например, «A requested tab does
+   not belong to this thread», который разбирает Browser Automation), остаются,
+   чтобы не сломать старые копии плагинов; правило `keep` с причиной.
+5. Приложение выпускается один раз, после обеих частей; Mac обновляется один
+   раз.
+
+## Как сделано
+
+- Правила: `desktop/scripts/rebrand.mjs` меняет слова `thread`/`threads` с
+  учётом регистра в тексте, который читает человек или агент, и в примерах
+  команд. Идентификаторы, ключи JSON, SQL, пути, составные слова через дефис и
+  код в обратных кавычках остаются. Новая строка bb со словом thread попадает
+  в опись `inventory.json`; при следующем выпуске bb подготовка дерева
+  остановится на расхождении, и её решение просматривается построчно, как на
+  этапе 3.
+- Правка `0022`: канонические `1ma task …`, флаги `--task`, `--parent-task`,
+  `--source-task`, `--lifecycle-owner-task`, `--confirm-child-tasks`, главы
+  справки `tasks`, `task-inspection`, `task-messaging`, `task-lifecycle`;
+  разбор ленты понимает `task tell` и `thread tell`; список команд только для
+  чтения встроенного плагина MCP переведён на `task …`.
+- Свои плагины: тексты superagent, memory-gate, home-dashboard,
+  auto-updates и server-switcher.
+- Старые имена работают месяц, список ниже.
+
 ## Через месяц после выпуска
 
-Убрать вторые имена `1ma thread` и `1ma bot`, переписать старые упоминания
-в инструкциях агентам, памяти и автоматизациях владельца (как
-«Через месяц» этапа 3).
+Убрать вторые имена и переписать старые упоминания в инструкциях агентам,
+памяти и автоматизациях владельца (как «Через месяц» этапа 3):
+
+- группы CLI `1ma thread`, `1ma threads` и старые имена глав справки
+  (`thread`, `threads`, `thread-inspection`, `thread-messaging`,
+  `thread-lifecycle`);
+- флаги ядра `--thread`, `--parent-thread`, `--clear-parent-thread`,
+  `--source-thread`, `--lifecycle-owner-thread`, `--confirm-child-threads`
+  (`apps/cli/src/task-option.ts`);
+- `--target-thread` в Automations; `--thread` в Browser Automation, Prompt
+  Library, Push Notifications и Storage Retention; команды
+  `push-notifications thread` и `storage clear-thread`;
+- имена `thread`/`threads` в разборе команд встроенного плагина MCP;
+- `1ma 1ma-bots` и старые инструменты `bot_*` плагина 1ma Bots;
+- e2e superagent вызывает `thread spawn` у закреплённой сборки
+  0.49.1-1ma.43515096970.1; переписать при обновлении закрепления.
