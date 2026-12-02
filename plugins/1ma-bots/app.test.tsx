@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { StrictMode } from "react";
+import { toast } from "sonner";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { loadPluginApp, renderSlot, type RenderSlotOptions } from "@get-bb/plugin-sdk/testing/app";
 import { lookOf } from "./src/avatar.js";
 import {
   botsRpc,
@@ -10,9 +12,10 @@ import {
   type BotSummary,
   type Look,
 } from "./src/contract.js";
-import { parseCapabilities, parseRoute } from "./src/ui/bot-pages.js";
+import { BotsPanel, parseCapabilities, parseRoute } from "./src/ui/bot-pages.js";
 import { strings } from "./strings.js";
 
+vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 afterEach(cleanup);
 
 const appearance = { shape: "circle", face: "calm", color: "#7c6cf0" } as const;
@@ -141,40 +144,6 @@ describe("bot page helpers", () => {
 });
 
 describe("the bot page", () => {
-  it.each([
-    ["", 0, strings.firstPrompt("Marketer"), "1ma-bots:bot_1"],
-    ["Write posts.", 0, "", "1ma-bots:bot_1:chat"],
-    ["", 2, "", "1ma-bots:bot_1:chat"],
-  ] as const)(
-    "seeds the chat for instructions %j and %i conversations",
-    async (instructions, conversations, prompt, draftKey) => {
-      const app = await loadPluginApp(() => import("./app.js"));
-      const panel = app.navPanels.find((item) => item.id === "bots")!;
-      renderSlot(panel, { subPath: "bot_1/chat" } as never, {
-        pluginId: "1ma-bots",
-        rpc: { "bots.v2.get": () => ({ ...detailOf(null), instructions, conversations }) },
-      });
-      const input = await screen.findByTestId<HTMLTextAreaElement>("bb-new-thread-composer-input");
-      expect(input.value).toBe(prompt);
-      expect(screen.getByTestId("bb-new-thread-composer").dataset.draftKey).toBe(draftKey);
-    },
-  );
-
-  it("keeps the chat's draft while the new coworker gets its instructions", async () => {
-    const app = await loadPluginApp(() => import("./app.js"));
-    const panel = app.navPanels.find((item) => item.id === "bots")!;
-    let detail = { ...detailOf(null), instructions: "", conversations: 0 };
-    const view = renderSlot(panel, { subPath: "bot_1/chat" } as never, {
-      pluginId: "1ma-bots",
-      rpc: { "bots.v2.get": () => detail },
-    });
-    await screen.findByTestId("bb-new-thread-composer-input");
-    detail = { ...detail, role: "Saved role", instructions: "Write posts.", conversations: 1 };
-    await view.behavior.experimental_invalidateRpc(null);
-    await screen.findByText("Saved role");
-    expect(screen.getByTestId("bb-new-thread-composer").dataset.draftKey).toBe("1ma-bots:bot_1");
-  });
-
   it("names what happened in the activity in words, not by its code", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;
@@ -607,5 +576,175 @@ describe("the coworker page's look", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.save }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]).toMatchObject({ look: lookOf(appearance) });
+  });
+});
+
+function StrictPanel({ subPath }: { subPath: string }) {
+  return (
+    <StrictMode>
+      <BotsPanel subPath={subPath} />
+    </StrictMode>
+  );
+}
+
+describe("opening a coworker draft", () => {
+  it("opens the normal screen directly from the coworker editor", async () => {
+    const { view } = await openPage(() => detailOf(null));
+    fireEvent.click(screen.getByRole("button", { name: strings.newConversation }));
+    expect(view.inspection.navigateCalls).toEqual([
+      { method: "toCompose", options: { focusPrompt: true } },
+    ]);
+    expect(view.inspection.composer.draft.mentions).toMatchObject([
+      { id: "bot_1", pluginId: "1ma-bots" },
+    ]);
+    expect(view.inspection.composer.submits).toEqual([]);
+  });
+  it("seeds the new coworker returned by Create", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const view = renderSlot(panel, { subPath: "new" } as never, {
+      pluginId: "1ma-bots",
+      rpc: {
+        "bots.v2.list": () => ({ bots: [], sections: [] }),
+        "bots.v2.create": () => ({ ...detailOf(null), instructions: "" }),
+      },
+    });
+    fireEvent.change(await screen.findByLabelText(strings.fields.name), {
+      target: { value: "Marketer" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.create }));
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls).toEqual([
+        { method: "toCompose", options: { focusPrompt: true } },
+      ]),
+    );
+    expect(view.inspection.composer.draft.text).toContain(strings.firstPrompt("Marketer"));
+  });
+  it("abandons a chat route left before the coworker detail arrives", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    let finish!: (bot: BotDetail) => void;
+    const detail = new Promise<BotDetail>((resolve) => {
+      finish = resolve;
+    });
+    const view = renderSlot(panel, { subPath: "bot_1/chat" } as never, {
+      pluginId: "1ma-bots",
+      rpc: { "bots.v2.get": () => detail },
+    });
+    await waitFor(() =>
+      expect(view.inspection.rpcCalls.some((call) => call.method === "bots.v2.get")).toBe(true),
+    );
+    view.unmount();
+    finish(detailOf(null));
+    await detail;
+    expect(view.inspection.navigateCalls).toEqual([]);
+    expect(view.inspection.composer.draft.text).toBe("");
+  });
+  async function entry(
+    detail: BotDetail,
+    composer: NonNullable<RenderSlotOptions["composer"]> = {},
+  ) {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const view = renderSlot(
+      { ...panel, component: StrictPanel },
+      { subPath: "bot_1/chat" },
+      {
+        pluginId: "1ma-bots",
+        composer: { scope: { kind: "new-thread", projectId: null }, ...composer },
+        rpc: {
+          "bots.v2.get": () => detail,
+          "bots.v2.list": () => ({ bots: [] }),
+          "bots.v1.events": () => ({ events: [] }),
+        },
+      },
+    );
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls).toEqual([
+        { method: "toPluginPanel", path: "bots", options: { subPath: "bot_1", replace: true } },
+      ]),
+    );
+    view.rerender(<StrictPanel subPath="bot_1" />);
+    await waitFor(() => expect(view.inspection.navigateCalls.at(-1)?.method).toBe("toCompose"));
+    return view;
+  }
+  it.each([
+    ["", 0, undefined, strings.firstPrompt("Marketer")],
+    ["", 0, "Custom starter", "Custom starter"],
+    ["Prior instructions", 0, undefined, ""],
+    ["", 2, undefined, ""],
+  ] as const)(
+    "seeds once and replaces the chat history entry (%s, %i, %s)",
+    async (instructions, conversations, firstMessage, starter) => {
+      const view = await entry({
+        ...detailOf(null),
+        instructions,
+        conversations,
+        start: {
+          projectId: "proj_a",
+          providerId: "coworker-provider",
+          model: "coworker-model",
+          reasoningLevel: "high",
+          ...(firstMessage !== undefined && { firstMessage }),
+        },
+      });
+      const log = view.inspection.composer;
+      expect(log.draft.text.trim()).toBe(("@Marketer " + starter).trim());
+      expect(log.draft.mentions).toMatchObject([
+        { from: 0, to: 9, pluginId: "1ma-bots", provider: "coworkers", id: "bot_1" },
+      ]);
+      expect(view.inspection.navigateCalls.at(-1)).toEqual({
+        method: "toCompose",
+        options: { projectId: "proj_a", focusPrompt: true },
+      });
+      expect(log.submits).toEqual([]);
+      expect(log.selections).toEqual([]);
+      view.rerender(<StrictPanel subPath="bot_1" />);
+      expect(view.inspection.navigateCalls).toHaveLength(2);
+    },
+  );
+  it("keeps the seeded onboarding draft when instructions arrive", async () => {
+    const detail = { ...detailOf(null), instructions: "", conversations: 0 };
+    const view = await entry(detail);
+    const before = view.inspection.composer.draft;
+    detail.instructions = "Write posts.";
+    detail.conversations = 1;
+    await view.behavior.experimental_invalidateRpc(null);
+    expect(view.inspection.composer.draft).toEqual(before);
+    expect(view.inspection.navigateCalls).toHaveLength(2);
+  });
+  it("appends only the pill and keeps the existing attachment and mention", async () => {
+    const file = { type: "localImage" as const, name: "draft.png", path: "/tmp/draft.png" };
+    const existing = { kind: "thread" as const, threadId: "thr_x", from: 0, to: 6, label: "Brief" };
+    const view = await entry(
+      { ...detailOf(null), start: { firstMessage: "Unwanted starter" } },
+      { text: "@Brief notes", mentions: [existing], attachments: [file] },
+    );
+    expect(view.inspection.composer.draft).toMatchObject({
+      text: "@Brief notes @Marketer ",
+      attachments: [file],
+      mentions: [existing, { id: "bot_1", from: 13, to: 22 }],
+    });
+  });
+  it.each(["bot_1", "bot_other"])("preserves the draft with coworker %s", async (id) => {
+    const mention = {
+      kind: "plugin" as const,
+      pluginId: "1ma-bots",
+      provider: "coworkers",
+      id,
+      label: "Existing",
+      icon: null,
+      from: 0,
+      to: 9,
+    };
+    vi.mocked(toast.error).mockClear();
+    const view = await entry(detailOf(null), { text: "@Existing work", mentions: [mention] });
+    expect(vi.mocked(toast.error).mock.calls.map(([message]) => message)).toEqual(
+      id === "bot_1" ? [] : [strings.otherCoworker],
+    );
+    expect(view.inspection.composer.draft).toMatchObject({
+      text: "@Existing work",
+      mentions: [mention],
+    });
   });
 });

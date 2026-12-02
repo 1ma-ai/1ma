@@ -38,6 +38,7 @@ import {
 } from "./src/contract.js";
 import { branchOf, keepsOpen } from "./src/branch.js";
 import { BotsError } from "./src/errors.js";
+import { coworkerProvider, isNewAppThread, mentionedCoworkers } from "./src/coworker-mention.js";
 import { botInstructions } from "./src/instructions.js";
 import {
   acceptDelivery,
@@ -1285,8 +1286,35 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       Infinity,
     );
   };
+  bb.ui.registerMentionProvider({
+    id: coworkerProvider,
+    label: strings.panelTitle,
+    search: ({ query }) =>
+      matching(store.list(), query)
+        .filter((bot) => !bot.hidden)
+        .slice(0, FOUND_MAX)
+        .map((bot) => ({ id: bot.id, title: bot.name, subtitle: bot.role })),
+    resolve: (id) => {
+      const bot = store.find(id);
+      if (!bot) throw new Error(strings.missingCoworker);
+      return { context: strings.coworkerContext(bot.name, bot.role) };
+    },
+  });
   bb.events.on("thread.created", ({ thread }) => inheritBot(thread));
-  bb.experimental_hooks.on("message.dispatch", async ({ thread }) => {
+  bb.experimental_hooks.on("message.dispatch", async (ctx) => {
+    const { thread } = ctx;
+    if (isNewAppThread(ctx) && !store.hasAssignmentDecision(thread.id)) {
+      const ids = mentionedCoworkers(ctx.input, bb.pluginId);
+      if (ids.size > 1) return { action: "reject", message: strings.oneCoworker };
+      const [id] = ids;
+      if (id !== undefined) {
+        if (!store.find(id)) return { action: "reject", message: strings.missingCoworker };
+        await decide(
+          (reads) => mainThread(id, reads),
+          (main) => store.bindNewConversation(thread.id, id, main?.threadId),
+        );
+      }
+    }
     try {
       if (thread.status === "pending") await inheritBot(thread);
     } catch (error) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
-import { STUB_PROVIDER, waitFor } from "../lib/servers.mjs";
+import { STUB_MODEL, STUB_PROVIDER, waitFor } from "../lib/servers.mjs";
 import {
   BOTS,
   screenshotDir,
@@ -46,6 +47,11 @@ import {
 } from "./sidebar.mjs";
 
 const SECOND = 1000;
+async function activeThreadIds() {
+  const threads = await server.api("GET", "/threads?limit=200&archived=false");
+  return new Set(threads.map((row) => row.id));
+}
+
 async function counts(page, places) {
   const entries = await Promise.all(
     Object.entries(places).map(async ([name, [scope, threadId]]) => [
@@ -578,7 +584,7 @@ describe("1ma-sidebar with the bots block", () => {
       const projectNew = page.getByRole("button", { name: "New thread in Alpha", exact: true });
       const [stockIcon, botIcon, headerIcon] = await Promise.all([
         iconOf(projectNew),
-        iconOf(page.getByRole("button", { name: "New thread with Visual Bot", exact: true })),
+        iconOf(page.getByRole("link", { name: "New thread with Visual Bot", exact: true })),
         iconOf(page.getByRole("button", { name: "New coworker or section", exact: true })),
       ]);
       assert.ok(stockIcon !== null);
@@ -613,30 +619,155 @@ describe("1ma-sidebar with the bots block", () => {
     }
   });
 
-  it("opens a bot's conversation in a separate branch from the bot's menu", async () => {
+  it("starts from the compact sidebar and the standard mention menu with first-turn tools", async () => {
+    server.installPlugin(fileURLToPath(new URL("./mention-observer/", import.meta.url)));
+    const coworker = await rpc("bots.v2.create", {
+      name: "Mention Specialist",
+      instructions: "PRIVATE-INSTRUCTIONS-MENTION",
+      newChat: { projectId: projects.alpha, firstMessage: "Editable starter" },
+    });
+    await rpc("bots.v2.update", {
+      botId: coworker.id,
+      expectedRevision: coworker.revision,
+      memory: "PRIVATE-MEMORY-MENTION",
+    });
+    // The root pickers use the last app-selected execution in this project.
+    await server.api("POST", "/threads", {
+      projectId: projects.alpha,
+      providerId: STUB_PROVIDER,
+      model: STUB_MODEL,
+      origin: "app",
+      environment: { type: "project-default" },
+      input: [{ type: "text", text: "[stub:reply seed]", mentions: [] }],
+    });
     const { context, page, problems } = await openApp(browser, "light");
     try {
-      await waitDrawn(page, threadLink(page, fixture.plain), "plain-thread");
-      const botRow = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-bot-row]`);
-      await botRow.hover();
-      await page.getByRole("button", { name: "Visual Bot actions", exact: true }).click();
-      await page
-        .getByRole("menuitem", { name: "New thread in a separate branch…", exact: true })
-        .click();
-      const dialog = page.getByRole("dialog", {
-        name: "New thread with Visual Bot in a separate branch",
+      const root = page.locator("#root-compose-prompt");
+      const pill = root.locator('[data-prompt-mention="true"]');
+      const send = async (label, selected) => {
+        const before = await activeThreadIds();
+        await root.press("End");
+        await page.keyboard.insertText(" [stub:reply mention-e2e-" + label + "]");
+        await root.press("Enter");
+        const id = await waitFor("one new thread", 30000, async () => {
+          const added = [...(await activeThreadIds())].filter((key) => !before.has(key));
+          return added.length === 1 && added[0];
+        });
+        await waitTurns(id, 1);
+        assert.deepEqual(
+          [...(await activeThreadIds())].filter((key) => !before.has(key)),
+          [id],
+        );
+        const created = await thread(id);
+        assert.equal(created.originPluginId, null);
+        if (selected) assert.equal(created.projectId, projects.alpha);
+        const first = await waitFor("first stub input", 30000, () =>
+          stubRecords().find(
+            (row) => row.kind === "prompt" && row.text.includes("mention-e2e-" + label),
+          ),
+        );
+        assert.equal(
+          stubRecords().find((row) => row.kind === "prompt" && row.sessionId === first.sessionId)
+            ?.text,
+          first.text,
+        );
+        const member = await rpc("bots.v2.forThreads", { keys: [id] });
+        assert.equal(member[id]?.botId ?? null, selected ? coworker.id : null);
+        const seen = await server.api("GET", "/plugins/mention-observer/http/starts");
+        assert.deepEqual(
+          seen.filter((row) => row.threadId === id),
+          [
+            {
+              threadId: id,
+              status: "pending",
+              submission: null,
+              mentions: selected ? [{ pluginId: BOTS, itemId: "coworkers:" + coworker.id }] : [],
+            },
+          ],
+        );
+        if (selected) {
+          assert.equal(member[id].startedFromBot, true);
+          assert.match(first.text, /PRIVATE-INSTRUCTIONS-MENTION/);
+          assert.match(first.text, /PRIVATE-MEMORY-MENTION/);
+          await waitFor("bot_read in this first session", 30000, () =>
+            stubRecords().some(
+              (row) =>
+                row.kind === "tools" &&
+                row.sessionId === first.sessionId &&
+                row.tools?.includes("bot_read"),
+            ),
+          );
+        } else {
+          assert.doesNotMatch(first.text, /PRIVATE-(INSTRUCTIONS|MEMORY)-MENTION/);
+        }
+      };
+      await threadLink(page, fixture.h1).click();
+      await page.waitForURL(new RegExp(fixture.h1));
+      const origin = page.locator('[contenteditable="true"][role="textbox"]:visible').first();
+      await origin.fill("Keep my unsent draft");
+      const plus = page.getByRole("link", {
+        name: "New thread with Mention Specialist",
+        exact: true,
       });
-      await dialog.waitFor({ timeout: 30 * SECOND });
-      await dialog
-        .locator("textarea, [contenteditable='true']")
-        .first()
-        .waitFor({ timeout: 30 * SECOND });
-      await screenshot(page, "bot-new-conversation-branch");
-      await page.keyboard.press("Escape");
-      await dialog.waitFor({ state: "detached" });
+      await page.locator(`[data-bot-id="${coworker.id}"] [data-1ma-bot-row]`).hover();
+      await plus.click();
+      await pill.waitFor();
+      assert.match(await root.innerText(), /Editable starter/);
+      await page.goBack();
+      await page.waitForURL("**/bots/" + coworker.id);
+      await page
+        .getByTestId("plugin-panel-body")
+        .getByRole("button", { name: "New thread", exact: true })
+        .click();
+      await pill.waitFor();
+      assert.equal(await pill.count(), 1);
+      await page.goBack();
+      await page.waitForURL("**/bots/" + coworker.id);
+      await page.goBack();
+      await origin.waitFor();
+      const device = await context.newCDPSession(page);
+      await device.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.equal(
+        await page.evaluate(() => matchMedia("(hover:none) and (pointer:coarse)").matches),
+        true,
+      );
+      const drawer = page.locator('[data-sidebar="trigger"]:visible').first();
+      if ((await drawer.getAttribute("aria-expanded")) !== "true") await drawer.click();
+      await plus.click();
+      await pill.waitFor();
+      assert.equal(
+        JSON.parse(await pill.getAttribute("data-prompt-mention-resource")).itemId,
+        "coworkers:" + coworker.id,
+      );
+      assert.match(await root.innerText(), /Editable starter/);
+      assert.equal(await drawer.getAttribute("aria-expanded"), "false");
+      await device.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      await device.detach();
+      await page.setViewportSize({ width: 1440, height: 960 });
+      await send("plus", true);
+      await threadLink(page, fixture.h1).click();
+      await page.waitForURL(new RegExp(fixture.h1));
+      await waitFor("source draft survived", 30000, async () =>
+        (await origin.innerText()).includes("Keep my unsent draft"),
+      );
+      await threadLink(page, fixture.plain).click();
+      await page.waitForURL(new RegExp(fixture.plain));
+      const newThread = page.getByRole("button", { name: "New thread", exact: true }).first();
+      await newThread.click();
+      await root.click();
+      await root.pressSequentially("@Mention");
+      await page.getByRole("button", { name: "Mention Specialist", exact: true }).click();
+      await pill.waitFor();
+      assert.equal(await pill.count(), 1);
+      await send("menu", true);
+      await newThread.click();
+      await root.fill("Reference in plain text: @Mention Specialist ");
+      await send("text", false);
       assert.deepEqual(problems, []);
     } finally {
       await context.close();
+      await rpc("bots.v1.remove", { botId: coworker.id });
     }
   });
 
@@ -1281,6 +1412,21 @@ describe("released and new plugins installed one at a time", () => {
         0,
       );
       await screenshot(page, "rollout-new-sidebar-released-bots");
+      await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: false });
+      try {
+        await page.locator(`[data-bot-id="${fixture.bot.id}"] [data-1ma-bot-row]`).hover();
+        await page.getByRole("link", { name: "New thread with Rollout Bot", exact: true }).click();
+        // On main before the migration the chat route owns its composer. After the
+        // migration the same route redirects to the root and supplies the pill.
+        await page
+          .locator(
+            '[data-testid="plugin-panel-body"] [contenteditable="true"], #root-compose-prompt [data-prompt-mention="true"]',
+          )
+          .first()
+          .waitFor();
+      } finally {
+        await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: true });
+      }
       assert.deepEqual(problems, []);
     } finally {
       await context.close();

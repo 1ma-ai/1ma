@@ -1,0 +1,14 @@
+{
+  "name": "bb-plugin-mention-observer",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "bb": {
+    "name": "Mention observer fixture",
+    "description": "Records the mention identities in first messages during the coworker browser test.",
+    "branding": {
+      "icon": "Bot"
+    },
+    "server": "./server.mjs"
+  }
+}

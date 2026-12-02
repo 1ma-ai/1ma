@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  experimental_NewThreadComposer as NewThreadComposer,
+  useComposer,
   experimental_PluginRpcCallError as PluginRpcCallError,
   experimental_useRpcMutation as useRpcMutation,
   experimental_useRpcQuery as useRpcQuery,
   useBbNavigate,
   type PluginNavPanelProps,
 } from "@get-bb/plugin-sdk/app";
+import { toast } from "sonner";
+import { coworkerProvider } from "../coworker-mention.js";
 import { Button } from "@/components/ui/button";
 import {
   ConfirmDeleteDialog,
@@ -137,6 +139,7 @@ function newChatOf({ firstMessage, ...rest }: Draft["newChat"]): Draft["newChat"
 }
 
 export function BotEditor({ bot }: { bot: BotDetail | null }) {
+  const openDraft = useOpenCoworkerDraft();
   const navigate = useBbNavigate();
   const [draft, setDraft] = useState<Draft>(() => draftOf(bot));
   const [baseRevision, setBaseRevision] = useState(bot?.revision ?? 0);
@@ -187,7 +190,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
     try {
       if (bot === null) {
         const created = await create.mutate(fields);
-        navigate.toPluginPanel(PANEL_PATH, { subPath: `${created.id}/chat` });
+        openDraft(created);
       } else {
         await update.mutate({
           botId: bot.id,
@@ -227,7 +230,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
             variant="ghost"
             size="sm"
             className="ml-auto"
-            onClick={() => navigate.toPluginPanel(PANEL_PATH, { subPath: `${bot.id}/chat` })}
+            onClick={() => openDraft(bot)}
           >
             {strings.newConversation}
           </Button>
@@ -498,65 +501,74 @@ function Activity({ botId }: { botId: string }) {
   );
 }
 
-export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boolean }) {
+function useOpenCoworkerDraft() {
   const navigate = useBbNavigate();
-  const start = useRpcMutation({ contract: botsRpc, method: "bots.v1.startThread" });
-  // The composer takes every changed default over the owner's choices, so it
-  // opens with the fields as they are now and keeps them. The draft key stays
-  // too: a new key under an open composer drops the text typed there.
-  const [opened, setOpened] = useState<{
-    fields: BotDetail["start"];
-    onboarding: boolean;
-  } | null>(null);
-  if (opened === null && !isFetching) {
-    setOpened({
-      fields: bot.start,
-      onboarding: bot.conversations === 0 && !bot.instructions.trim(),
-    });
-  }
-  return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex items-center gap-3">
-        <BotAvatar bot={bot} />
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium">{bot.name}</div>
-          <div className="truncate text-xs text-muted-foreground">{bot.role}</div>
-        </div>
-      </div>
-      {opened === null ? null : (
-        <NewThreadComposer
-          draftKey={`1ma-bots:${bot.id}${opened.onboarding ? "" : ":chat"}`}
-          defaultProjectId={opened.fields.projectId}
-          defaultProviderId={opened.fields.providerId}
-          defaultModel={opened.fields.model}
-          defaultReasoningLevel={opened.fields.reasoningLevel}
-          defaultServiceTier={opened.fields.serviceTier}
-          defaultPermissionMode={opened.fields.permissionMode}
-          defaultEnvironment={opened.fields.environment}
-          initialPrompt={
-            opened.fields.firstMessage ??
-            (opened.onboarding ? strings.firstPrompt(bot.name) : undefined)
-          }
-          placeholder={strings.composerPlaceholder(bot.name)}
-          onSubmit={async (request) => {
-            const { threadId } = await start.mutate({ botId: bot.id, request: { ...request } });
-            navigate.toThread(threadId);
-          }}
-        />
-      )}
-    </div>
+  const composer = useComposer();
+  return useCallback(
+    (bot: BotDetail) => {
+      if (composer.scope.kind !== "new-thread") {
+        toast.error(strings.unavailable);
+        return;
+      }
+      const coworkers = composer.draft.mentions.filter(
+        (mention) =>
+          mention.kind === "plugin" &&
+          mention.pluginId === "1ma-bots" &&
+          mention.provider === coworkerProvider,
+      );
+      if (coworkers.some((mention) => mention.kind === "plugin" && mention.id !== bot.id)) {
+        toast.error(strings.otherCoworker);
+        navigate.toCompose({ focusPrompt: true });
+        return;
+      }
+      if (coworkers.length === 0) {
+        const onboarding = bot.conversations === 0 && !bot.instructions.trim();
+        const starter = composer.isEmpty
+          ? (bot.start.firstMessage ?? (onboarding ? strings.firstPrompt(bot.name) : ""))
+          : "";
+        const separator = composer.text && !/\s$/u.test(composer.text) ? " " : "";
+        composer.insert(
+          [
+            separator,
+            { provider: coworkerProvider, id: bot.id, label: bot.name },
+            starter ? " " + starter : " ",
+          ],
+          { at: "end" },
+        );
+      }
+      navigate.toCompose({ projectId: bot.start.projectId, focusPrompt: true });
+    },
+    [composer, navigate],
   );
 }
 
 function BotRoute({ botId, chat }: { botId: string; chat: boolean }) {
+  const navigate = useBbNavigate();
+  const openDraft = useOpenCoworkerDraft();
   const query = useRpcQuery({ contract: botsRpc, method: "bots.v2.get", input: { botId } });
+  const opening = useRef<BotDetail | null>(null);
+  useEffect(() => {
+    if (chat) {
+      if (
+        !query.isFetching &&
+        !query.error &&
+        query.data?.id === botId &&
+        opening.current === null
+      ) {
+        opening.current = query.data;
+        navigate.toPluginPanel(PANEL_PATH, { subPath: botId, replace: true });
+      }
+      return;
+    }
+    const bot = opening.current;
+    opening.current = null;
+    if (bot === null || bot.id !== botId) return;
+    openDraft(bot);
+  }, [botId, chat, openDraft, navigate, query.data, query.error, query.isFetching]);
   if (query.error) return <p className="text-sm text-muted-foreground">{strings.unavailable}</p>;
   if (!query.data) return <p className="text-sm text-muted-foreground">{strings.loading}</p>;
-  return chat ? (
-    <BotChat key={query.data.id} bot={query.data} isFetching={query.isFetching} />
-  ) : (
-    <BotEditor key={query.data.id} bot={query.data} />
-  );
+  if (chat) return null;
+  return <BotEditor key={query.data.id} bot={query.data} />;
 }
 
 export function BotsPanel({ subPath }: PluginNavPanelProps) {
@@ -580,7 +592,7 @@ export function BotsPanel({ subPath }: PluginNavPanelProps) {
       ) : route.page === "new" ? (
         <BotEditor bot={null} />
       ) : (
-        <BotRoute botId={route.botId} chat={route.page === "chat"} />
+        <BotRoute key={route.botId} botId={route.botId} chat={route.page === "chat"} />
       )}
     </div>
   );

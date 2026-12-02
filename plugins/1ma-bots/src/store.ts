@@ -1206,6 +1206,13 @@ export class BotStore {
       .run(this.owner, token);
   }
 
+  bindNewConversation(threadId: string, botId: string, after: string | undefined): void {
+    this.transaction(() => {
+      if (this.recordAssignmentDecision(threadId))
+        this.bind(threadId, botId, { startedFromBot: true, place: { after } });
+    });
+  }
+
   // Binds a thread created by startThread the first time it is seen.
   claimPendingStart(threadId: string, token: string, sourceThreadId: string | null): string | null {
     return this.transaction(() => {
@@ -1220,11 +1227,8 @@ export class BotStore {
         const beside = JSON.parse(pending.beside) as string[];
         if (sourceThreadId !== null && this.botOfThread(sourceThreadId) === pending.bot_id) {
           this.bindContinuation(threadId, sourceThreadId, beside, true);
-        } else if (this.recordAssignmentDecision(threadId)) {
-          this.bind(threadId, pending.bot_id, {
-            startedFromBot: true,
-            place: { after: beside[0] },
-          });
+        } else {
+          this.bindNewConversation(threadId, pending.bot_id, beside[0]);
         }
       }
       return this.botOfThread(threadId);

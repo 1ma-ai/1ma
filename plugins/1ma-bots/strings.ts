@@ -3,6 +3,11 @@
 import { ARCHIVE_KEPT_DAYS, FOUND_MAX, MEMORY_MAX } from "./src/limits.js";
 
 export const strings = {
+  oneCoworker: "Keep one coworker in the first message.",
+  otherCoworker: "Remove the other coworker from the draft first.",
+  missingCoworker: "This coworker no longer exists. Remove the mention and try again.",
+  coworkerContext: (name: string, role: string) =>
+    role ? `Coworker: ${name}. Role: ${role}.` : `Coworker: ${name}.`,
   panelTitle: "Coworkers",
   newBot: "New coworker",
   noBots: "No coworkers yet. Create one and tell it about its job in its first thread.",
@@ -138,7 +143,6 @@ export const strings = {
   loadLatest: "Load latest (discards your edits)",
   firstPrompt: (name: string) =>
     `You are ${name}, a new coworker. Ask me what your job is, then save your instructions and the key facts.`,
-  composerPlaceholder: (name: string) => `Message ${name}…`,
   threadBot: {
     title: "Coworker",
     none: "No coworker",

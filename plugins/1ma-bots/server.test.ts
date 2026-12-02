@@ -5799,3 +5799,165 @@ describe("a change made while a request reads bb", () => {
     );
   });
 });
+
+describe("coworker mentions", () => {
+  const block = (ids: string[], pluginId = "1ma-bots") => ({
+    type: "text" as const,
+    text: ids.map(() => "@SEO").join(" "),
+    mentions: ids.map((itemId, index) => ({
+      start: index * 5,
+      end: index * 5 + 4,
+      resource: {
+        kind: "plugin" as const,
+        pluginId,
+        itemId,
+        label: "SEO",
+        icon: null,
+      },
+    })),
+  });
+  const pending = (ids: string[]) =>
+    makeMessageDispatchHookContext({
+      thread: makeThreadResponse({ id: "thr_mention", status: "pending" }),
+      origin: "app",
+      input: { text: "@SEO", blocks: [block(ids)] },
+    });
+  it("searches visible coworkers and resolves only current public context", async () => {
+    const t = setup();
+    const bot = await t.create("SEO", { role: "Analytics", instructions: "private" });
+    const hidden = await t.create("SEO hidden");
+    await t.rpc("bots.v1.setHidden", { botId: hidden.id, hidden: true });
+    const provider = t.harness.registrations.mentionProviders.find((p) => p.id === "coworkers")!;
+    expect(
+      await provider.search({ trigger: "@", query: "Seo", projectId: null, threadId: null }),
+    ).toEqual([{ id: bot.id, title: "SEO", subtitle: "Analytics" }]);
+    expect(await provider.resolve(bot.id)).toEqual({ context: "Coworker: SEO. Role: Analytics." });
+    expect(await provider.resolve(hidden.id)).toEqual({ context: "Coworker: SEO hidden." });
+    await t.rpc("bots.v1.remove", { botId: bot.id });
+    await expect(async () => provider.resolve(bot.id)).rejects.toThrow(strings.missingCoworker);
+  });
+  it("binds once before configure beside the main and cleans up a rejected creation", async () => {
+    const t = setup();
+    const bot = await t.create("Renamed", { instructions: "private-instructions" });
+    await t.assign("thr_main", bot.id);
+    const detail = await t.rpc<BotDetail>("bots.v2.get", { botId: bot.id });
+    await t.rpc("bots.v2.update", {
+      botId: bot.id,
+      expectedRevision: detail.revision,
+      memory: "Private memory for first turn",
+    });
+    const sent = t.harness.sdk.callsTo("threads.send").length;
+    const ctx = pending([`coworkers:${bot.id}`, `coworkers:${bot.id}`]);
+    const dispatch = t.harness.registrations.hooks["message.dispatch"]!;
+    expect(await dispatch(ctx)).toEqual({ action: "proceed" });
+    const config = await t.configure(ctx.thread.id);
+    expect(config.instructions).toContain("private-instructions");
+    expect(config.instructions).toContain("Private memory for first turn");
+    expect(config.tools.map((tool) => tool.name)).toContain("bot_read");
+    const keys = { keys: [ctx.thread.id] };
+    const membership = await t.rpc("bots.v2.forThreads", keys);
+    expect(membership).toMatchObject({ thr_mention: { botId: bot.id, startedFromBot: true } });
+    await dispatch(ctx);
+    expect(await t.rpc("bots.v2.forThreads", keys)).toEqual(membership);
+    expect((await t.list()).bots[0]!.threads.map((row) => row.threadId)).toEqual([
+      "thr_main",
+      "thr_mention",
+    ]);
+    expect(t.harness.sdk.callsTo("threads.send")).toHaveLength(sent);
+    expect((await t.rpc<BotDetail>("bots.v2.get", { botId: bot.id })).defaults).toBeNull();
+    await t.harness.behavior.emitThreadEvent("thread.deleted", { thread: ctx.thread });
+    await dispatch(ctx);
+    expect(await t.rpc("bots.v2.forThreads", keys)).toEqual({ thr_mention: null });
+  });
+  it("keeps a decision made while the main thread is being read", async () => {
+    const t = setup();
+    const bot = await t.create("SEO");
+    await t.assign("thr_main", bot.id);
+    const ctx = pending(["coworkers:" + bot.id]);
+    t.bbCalls.after = async (call, ids) => {
+      if (call === "list" && ids.includes("thr_main")) {
+        delete t.bbCalls.after;
+        await t.harness.behavior.emitThreadEvent("thread.deleted", { thread: ctx.thread });
+      }
+    };
+    await t.harness.registrations.hooks["message.dispatch"]!(ctx);
+    expect(await t.rpc("bots.v2.forThreads", { keys: [ctx.thread.id] })).toEqual({
+      thr_mention: null,
+    });
+  });
+  it("fails the first dispatch if the new membership cannot be committed", async () => {
+    const t = setup();
+    const bot = await t.create("SEO");
+    const bind = vi.spyOn(BotStore.prototype, "bindNewConversation").mockImplementationOnce(() => {
+      throw new Error("write failed");
+    });
+    try {
+      await expect(
+        t.harness.registrations.hooks["message.dispatch"]!(pending(["coworkers:" + bot.id])),
+      ).rejects.toThrow("write failed");
+      expect((await t.configure("thr_mention")).tools).toEqual([]);
+    } finally {
+      bind.mockRestore();
+    }
+  });
+  it("rejects ambiguous or deleted coworkers before making an assignment", async () => {
+    const t = setup();
+    const bot = await t.create("SEO");
+    const second = await t.create("Other");
+    const dispatch = t.harness.registrations.hooks["message.dispatch"]!;
+    expect(await dispatch(pending([bot.id, second.id].map((id) => "coworkers:" + id)))).toEqual({
+      action: "reject",
+      message: strings.oneCoworker,
+    });
+    await t.rpc("bots.v1.remove", { botId: second.id });
+    expect(await dispatch(pending(["coworkers:" + second.id]))).toEqual({
+      action: "reject",
+      message: strings.missingCoworker,
+    });
+    expect(await t.rpc("bots.v2.forThreads", { keys: ["thr_mention"] })).toEqual({
+      thr_mention: null,
+    });
+  });
+  it("assigns only a visible selected resource on a new human root", async () => {
+    const t = setup();
+    const bot = await t.create("SEO");
+    const ids = ["coworkers:" + bot.id];
+    const ctx = pending(ids);
+    const dispatch = t.harness.registrations.hooks["message.dispatch"]!;
+    for (const input of [
+      block(ids, "other"),
+      block(["other:" + bot.id]),
+      { ...block(ids), visibility: "agent-only" as const },
+      { ...block([]), text: "@SEO" },
+    ]) {
+      await dispatch({ ...ctx, input: { ...ctx.input, blocks: [input] } });
+    }
+    for (const thread of [
+      { visibility: "hidden" as const },
+      { parentThreadId: "thr_parent" },
+      { status: "idle" as const },
+      { sourceThreadId: "thr_source" },
+    ]) {
+      await dispatch({ ...ctx, thread: { ...ctx.thread, ...thread } });
+    }
+    await dispatch({ ...ctx, origin: null });
+    await dispatch({ ...ctx, attempt: "join-turn" });
+    await dispatch({
+      ...ctx,
+      queuedMessages: [
+        makeQueueEntry({ threadId: ctx.thread.id, origin: "app", content: [...ctx.input.blocks] }),
+      ],
+    });
+    await dispatch({ ...ctx, origin: "plugin", originPluginId: "1ma-bots" });
+    await dispatch({ ...ctx, initiator: "agent" });
+    expect(await t.rpc("bots.v2.forThreads", { keys: ["thr_mention"] })).toEqual({
+      thr_mention: null,
+    });
+    const other = await t.create("Editor");
+    await t.assign("thr_mention", other.id);
+    await dispatch({ ...ctx, thread: { ...ctx.thread, status: "idle" } });
+    expect(await t.rpc("bots.v2.forThreads", { keys: ["thr_mention"] })).toMatchObject({
+      thr_mention: { botId: other.id },
+    });
+  });
+});
