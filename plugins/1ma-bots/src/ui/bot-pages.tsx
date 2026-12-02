@@ -502,10 +502,18 @@ export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boole
   const navigate = useBbNavigate();
   const start = useRpcMutation({ contract: botsRpc, method: "bots.v1.startThread" });
   // The composer takes every changed default over the owner's choices, so it
-  // opens with the fields as they are now and keeps them.
-  const [fields, setFields] = useState<BotDetail["start"] | null>(null);
-  if (fields === null && !isFetching) setFields(bot.start);
-  const onboarding = bot.conversations === 0 && !bot.instructions.trim();
+  // opens with the fields as they are now and keeps them. The draft key stays
+  // too: a new key under an open composer drops the text typed there.
+  const [opened, setOpened] = useState<{
+    fields: BotDetail["start"];
+    onboarding: boolean;
+  } | null>(null);
+  if (opened === null && !isFetching) {
+    setOpened({
+      fields: bot.start,
+      onboarding: bot.conversations === 0 && !bot.instructions.trim(),
+    });
+  }
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex items-center gap-3">
@@ -515,18 +523,19 @@ export function BotChat({ bot, isFetching }: { bot: BotDetail; isFetching: boole
           <div className="truncate text-xs text-muted-foreground">{bot.role}</div>
         </div>
       </div>
-      {fields === null ? null : (
+      {opened === null ? null : (
         <NewThreadComposer
-          draftKey={`1ma-bots:${bot.id}${onboarding ? "" : ":chat"}`}
-          defaultProjectId={fields.projectId}
-          defaultProviderId={fields.providerId}
-          defaultModel={fields.model}
-          defaultReasoningLevel={fields.reasoningLevel}
-          defaultServiceTier={fields.serviceTier}
-          defaultPermissionMode={fields.permissionMode}
-          defaultEnvironment={fields.environment}
+          draftKey={`1ma-bots:${bot.id}${opened.onboarding ? "" : ":chat"}`}
+          defaultProjectId={opened.fields.projectId}
+          defaultProviderId={opened.fields.providerId}
+          defaultModel={opened.fields.model}
+          defaultReasoningLevel={opened.fields.reasoningLevel}
+          defaultServiceTier={opened.fields.serviceTier}
+          defaultPermissionMode={opened.fields.permissionMode}
+          defaultEnvironment={opened.fields.environment}
           initialPrompt={
-            fields.firstMessage ?? (onboarding ? strings.firstPrompt(bot.name) : undefined)
+            opened.fields.firstMessage ??
+            (opened.onboarding ? strings.firstPrompt(bot.name) : undefined)
           }
           placeholder={strings.composerPlaceholder(bot.name)}
           onSubmit={async (request) => {

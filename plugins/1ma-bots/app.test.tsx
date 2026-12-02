@@ -160,6 +160,21 @@ describe("the bot page", () => {
     },
   );
 
+  it("keeps the chat's draft while the new coworker gets its instructions", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    let detail = { ...detailOf(null), instructions: "", conversations: 0 };
+    const view = renderSlot(panel, { subPath: "bot_1/chat" } as never, {
+      pluginId: "1ma-bots",
+      rpc: { "bots.v2.get": () => detail },
+    });
+    await screen.findByTestId("bb-new-thread-composer-input");
+    detail = { ...detail, role: "Saved role", instructions: "Write posts.", conversations: 1 };
+    await view.behavior.experimental_invalidateRpc(null);
+    await screen.findByText("Saved role");
+    expect(screen.getByTestId("bb-new-thread-composer").dataset.draftKey).toBe("1ma-bots:bot_1");
+  });
+
   it("names what happened in the activity in words, not by its code", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;
