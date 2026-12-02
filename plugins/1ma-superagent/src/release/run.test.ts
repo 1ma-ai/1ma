@@ -188,6 +188,67 @@ describe("advanceRun", () => {
     expect(state.pushes).toBe(1);
   });
 
+  it.each(["preparing", "pushing", "deploying", "checking_deploy", "reverting"] as const)(
+    "holds the target after a persistent %s error reaches its limit",
+    async (step) => {
+      const { deps, state, store, advance } = harness();
+      state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", finished(2));
+      await advance();
+      for (let index = 0; index < 5 && store.liveRun(TARGET)?.step !== step; index++) {
+        await advance();
+      }
+      expect(store.liveRun(TARGET)?.step).toBe(step);
+      const detail = `persistent ${step} error`;
+      const fail = async () => {
+        throw new Error(detail);
+      };
+      deps.host.releasePrepare = fail;
+      deps.host.releasePush = async () => ({ status: "error", message: detail });
+      deps.host.releaseStartCommand = fail;
+      deps.host.releaseRevertCommit = fail;
+      state.clock += 30 * 60_000 - 1;
+      expect(await advance()).toMatchObject({ action: "waiting", detail, needsOwner: false });
+      expect(store.isHeld(TARGET)).toBe(false);
+      state.clock += 3 * 60_000;
+      expect(await advance()).toMatchObject({
+        outcome: "stopped_unknown",
+        detail,
+        needsOwner: true,
+      });
+      expect(store.isHeld(TARGET)).toBe(true);
+      expect(store.liveRun(TARGET)).toBeNull();
+    },
+  );
+
+  it("retries an unreadable verification once with a fresh deadline", async () => {
+    const { deps, state, advance } = harness();
+    await advance();
+    await advance();
+    deps.host.releaseStartCommand = async () => {
+      throw new Error("host unavailable");
+    };
+    for (const action of ["verify_retry", "finished"]) {
+      expect((await advance()).action).toBe("waiting");
+      state.clock += DEFAULT_TIMEOUTS.verify + 3 * 60_000;
+      expect(await advance()).toMatchObject({
+        action,
+        detail: expect.stringContaining("host unavailable"),
+        outcome: action === "finished" ? "nothing" : null,
+      });
+    }
+  });
+
+  it("retries verification killed by a signal once on the same tree", async () => {
+    const { state, untilFinished } = harness();
+    state.commands
+      .set("verify.0", finished(null, "SIGKILL"))
+      .set("verify.1", finished(null, "SIGKILL"));
+    const results = await untilFinished();
+    expect(state.starts).toEqual(["verify.0", "verify.1"]);
+    expect(state.prepares).toBe(1);
+    expect(results.at(-1)?.outcome).toBe("nothing");
+  });
+
   it("stops the target for the owner when main moved during a lost push", async () => {
     const { state, store, advance } = harness();
     state.commands.set("verify.0", green);

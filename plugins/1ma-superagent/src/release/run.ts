@@ -22,6 +22,9 @@ import type {
 } from "./store.js";
 
 export const DEFAULT_TIMEOUTS = {
+  preparing: 30 * 60_000,
+  pushing: 30 * 60_000,
+  reverting: 30 * 60_000,
   verify: 60 * 60_000,
   deploy: 30 * 60_000,
   deployed: 30 * 60_000,
@@ -47,7 +50,7 @@ export interface ReleaseTargetConfig {
   verify: string[];
   deploy: string[];
   deployed: string[];
-  timeouts: { verify: number; deploy: number; deployed: number };
+  timeouts: Record<keyof typeof DEFAULT_TIMEOUTS, number>;
 }
 
 export interface PullState {
@@ -163,10 +166,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function overdue(turn: Turn, timeoutMs: number): boolean {
-  return turn.deps.now() - turn.run.stepStartedAt > timeoutMs + STEP_GRACE_MS;
-}
-
 function candidateOf(run: RunRow): string {
   if (run.candidateSha === null) throw new Error("release run has no candidate");
   return run.candidateSha;
@@ -247,33 +246,36 @@ function conflictDetail(conflicts: number[]): string {
   return `conflict: ${conflicts.map((pr) => `#${pr}`).join(", ")}`;
 }
 
+function retryVerify(turn: Turn, detail: string, tail: string | null): AdvanceResult {
+  return turn.run.verifyRetries < 1
+    ? move(turn, "verify_retry", { verifyRetries: 1, stepStartedAt: turn.deps.now(), detail }, tail)
+    : finish(turn, "failed", "nothing", `${detail} twice`, tail);
+}
+
 async function verify(turn: Turn): Promise<AdvanceResult> {
   const state = await command(turn, "verify", turn.run.verifyRetries);
-  const retry = (detail: string) =>
-    turn.run.verifyRetries < 1
-      ? move(
-          turn,
-          "verify_retry",
-          { verifyRetries: turn.run.verifyRetries + 1, stepStartedAt: turn.deps.now(), detail },
-          state.tail,
-        )
-      : finish(turn, "failed", "nothing", `${detail} twice`, state.tail);
   switch (state.status) {
     case "absent":
     case "running":
-      return overdue(turn, turn.deps.config.timeouts.verify)
-        ? retry("verification did not finish in time")
-        : waiting(turn);
+      return waiting(turn, null, state.tail);
     case "lost":
-      return retry("verification process was lost");
+      return retryVerify(turn, "verification process was lost", state.tail);
     case "finished":
-      if (state.signal === "timeout") return retry("verification timed out");
-      if (state.exitCode === 0 && state.signal === null) return next(turn, "pushing", "verified");
+      if (state.signal === "timeout")
+        return retryVerify(turn, "verification timed out", state.tail);
+      if (state.signal !== null || state.exitCode === null) {
+        return retryVerify(
+          turn,
+          `verification interrupted (${state.signal ?? "no exit code"})`,
+          state.tail,
+        );
+      }
+      if (state.exitCode === 0) return next(turn, "pushing", "verified");
       return finish(
         turn,
         "failed",
         "red",
-        `verification failed (${state.signal ?? `exit ${state.exitCode}`})`,
+        `verification failed (exit ${state.exitCode})`,
         state.tail,
       );
   }
@@ -358,9 +360,7 @@ async function deploy(turn: Turn): Promise<AdvanceResult> {
   }
   const state = await command(turn, "deploy");
   if (state.status === "running" || state.status === "absent") {
-    return overdue(turn, deps.config.timeouts.deploy)
-      ? stopForOwner(turn, "deploy did not finish in time", state.tail)
-      : waiting(turn, null, state.tail);
+    return waiting(turn, null, state.tail);
   }
   if (state.status === "lost") return stopForOwner(turn, "deploy process was lost", state.tail);
   if (state.signal === "timeout") return stopForOwner(turn, "deploy timed out", state.tail);
@@ -378,12 +378,9 @@ async function deploy(turn: Turn): Promise<AdvanceResult> {
 }
 
 async function checkDeploy(turn: Turn): Promise<AdvanceResult> {
-  const { deps } = turn;
   const state = await command(turn, "deployed");
   if (state.status === "running" || state.status === "absent") {
-    return overdue(turn, deps.config.timeouts.deployed)
-      ? stopForOwner(turn, "deploy outcome did not arrive in time", state.tail)
-      : waiting(turn, null, state.tail);
+    return waiting(turn, null, state.tail);
   }
   if (state.status === "lost") {
     return stopForOwner(turn, "deploy outcome check was lost", state.tail);
@@ -395,7 +392,7 @@ async function checkDeploy(turn: Turn): Promise<AdvanceResult> {
     return move(
       turn,
       "deploy_failed",
-      { step: "reverting", intent: null, stepStartedAt: deps.now(), detail: "deploy failed" },
+      { step: "reverting", intent: null, stepStartedAt: turn.deps.now(), detail: "deploy failed" },
       state.tail,
     );
   }
@@ -428,17 +425,14 @@ async function revert(turn: Turn): Promise<AdvanceResult> {
   return push(turn, plan(intent));
 }
 
-const STEPS: Record<RunStep, (turn: Turn) => Promise<AdvanceResult>> = {
-  preparing: prepare,
-  verifying: verify,
-  pushing: advancePush,
-  deploying: deploy,
-  checking_deploy: checkDeploy,
-  reverting: revert,
-  done: async (turn) => result("idle", turn.run),
-  failed: async (turn) => result("idle", turn.run),
-  stopped: async (turn) => result("idle", turn.run),
-};
+const STEPS = {
+  preparing: [prepare, "preparing"],
+  verifying: [verify, "verify"],
+  pushing: [advancePush, "pushing"],
+  deploying: [deploy, "deploy"],
+  checking_deploy: [checkDeploy, "deployed"],
+  reverting: [revert, "reverting"],
+} as const;
 
 export async function advanceRun(deps: ReleaseDeps, targetId: string): Promise<AdvanceResult> {
   const run = deps.store.liveRun(targetId);
@@ -449,13 +443,22 @@ export async function advanceRun(deps: ReleaseDeps, targetId: string): Promise<A
       return result("waiting", null, { detail: messageOf(error) });
     }
   }
+  if (run.step === "done" || run.step === "failed" || run.step === "stopped")
+    return result("idle", run);
   const token = randomUUID();
   if (!deps.store.claim(run, token, deps.now(), CLAIM_LEASE_MS)) return result("busy", run);
   const turn: Turn = { deps, run, token };
   try {
-    return await STEPS[run.step](turn);
-  } catch (error) {
-    return waiting(turn, messageOf(error));
+    const [advance, timeout] = STEPS[run.step];
+    const progress = await advance(turn).catch((error: unknown) => waiting(turn, messageOf(error)));
+    if (progress.action !== "waiting") return progress;
+    const grace =
+      timeout === "verify" || timeout === "deploy" || timeout === "deployed" ? STEP_GRACE_MS : 0;
+    if (deps.now() - run.stepStartedAt <= deps.config.timeouts[timeout] + grace) return progress;
+    const detail = progress.detail ?? `${timeout} did not finish in time`;
+    return run.step === "verifying"
+      ? retryVerify(turn, detail, progress.tail)
+      : stopForOwner(turn, detail, progress.tail);
   } finally {
     deps.store.release(run, token);
   }

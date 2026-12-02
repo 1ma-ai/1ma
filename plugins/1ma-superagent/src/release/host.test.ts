@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -219,6 +219,15 @@ describe("detached commands", () => {
     (step: "verify" | "deploy" = "verify") =>
     () =>
       releaseCommandStatus(dataDir, { targetId: "app", attemptId: "a1", step });
+
+  it.each(["verify.pid", "verify.result.json"])("reports an empty %s as lost", async (name) => {
+    const dir = join(dataDir, "release", "app", "a1");
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, name);
+    await writeFile(path, "");
+    expect((await releaseStartCommand(dataDir, command(""))).status).toBe("lost");
+    expect(await readFile(path, "utf8")).toBe("");
+  });
 
   it("writes the result after the starting call is gone", async () => {
     const starting = releaseStartCommand(

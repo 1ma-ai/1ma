@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { link, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const ID = /^[a-z0-9-]{1,64}$/;
@@ -28,8 +28,20 @@ export async function readJsonFile(path: string): Promise<unknown> {
   }
 }
 
-export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
+export async function writeJsonAtomic(
+  path: string,
+  value: unknown,
+  options: { exclusive?: boolean } = {},
+): Promise<void> {
   const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
   await writeFile(temp, JSON.stringify(value));
-  await rename(temp, path);
+  if (options.exclusive) {
+    try {
+      await link(temp, path);
+    } finally {
+      await unlink(temp);
+    }
+  } else {
+    await rename(temp, path);
+  }
 }

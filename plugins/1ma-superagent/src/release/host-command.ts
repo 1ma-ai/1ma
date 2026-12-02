@@ -143,19 +143,23 @@ function alive(pid: number): boolean {
 }
 
 async function readResult(path: string) {
-  const raw = await readJsonFile(path);
-  return raw === undefined ? null : resultRecord.parse(raw);
+  const raw = await readJsonFile(path).catch(() => null);
+  if (raw === undefined) return null;
+  const parsed = resultRecord.safeParse(raw);
+  if (!parsed.success) return { status: "lost" } as const;
+  const { exitCode, signal } = parsed.data;
+  return { status: "finished", exitCode, signal } as const;
 }
 
 async function commandState(files: CommandFiles): Promise<ReleaseCommandState> {
   const finished = await readResult(files.result);
   const tail = await logTail(files.log);
-  if (finished) {
-    return { status: "finished", exitCode: finished.exitCode, signal: finished.signal, tail };
-  }
-  const raw = await readJsonFile(files.pid);
+  if (finished) return { ...finished, tail };
+  const raw = await readJsonFile(files.pid).catch(() => null);
   if (raw === undefined) return { status: "absent", tail };
-  const pid = pidRecord.parse(raw);
+  const parsed = pidRecord.safeParse(raw);
+  if (!parsed.success) return { status: "lost", tail };
+  const pid = parsed.data;
   if (pid.pid === null) {
     return Date.now() - pid.claimedAt < CLAIM_GRACE_MS
       ? { status: "running", tail }
@@ -165,8 +169,7 @@ async function commandState(files: CommandFiles): Promise<ReleaseCommandState> {
     return { status: "running", tail };
   }
   const late = await readResult(files.result);
-  if (late) return { status: "finished", exitCode: late.exitCode, signal: late.signal, tail };
-  return { status: "lost", tail };
+  return late ? { ...late, tail } : { status: "lost", tail };
 }
 
 export async function releaseCommandStatus(
@@ -184,17 +187,11 @@ export async function releaseStartCommand(
   await mkdir(files.dir, { recursive: true });
   const existing = await commandState(files);
   if (existing.status !== "absent") return existing;
-  let claim;
   try {
-    claim = await open(files.pid, "wx");
+    await writeJsonAtomic(files.pid, { pid: null, claimedAt: Date.now() }, { exclusive: true });
   } catch (error) {
     if (errorCode(error) === "EEXIST") return commandState(files);
     throw error;
-  }
-  try {
-    await claim.writeFile(JSON.stringify({ pid: null, claimedAt: Date.now() }));
-  } finally {
-    await claim.close();
   }
   if (!(await stat(input.cwd).catch(() => null))?.isDirectory()) {
     await writeJsonAtomic(files.result, {
