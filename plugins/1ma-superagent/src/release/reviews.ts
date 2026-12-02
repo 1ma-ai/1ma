@@ -1,0 +1,465 @@
+import { randomUUID } from "node:crypto";
+import type Database from "better-sqlite3";
+import { strings, type CardLanguage } from "../../strings.js";
+import type { ServerId } from "../observation.js";
+import type { Target, Verdict } from "./contract.js";
+
+const MINUTE = 60000;
+export function usageLimit(text: string) {
+  return /\b(rate[-_ ]limit(?:ed|ing| exceeded)?|usage[-_ ]limit|insufficient_quota|quota (?:has been )?exceeded|exceeded your current quota|usage_limit_reached)\b/i.test(
+    text,
+  );
+}
+export function missingThread(error: unknown) {
+  return (
+    (typeof error === "object" &&
+      error !== null &&
+      (("status" in error && error.status === 404) ||
+        ("statusCode" in error && error.statusCode === 404))) ||
+    /\bthread(?:[_ -]not[_ -]found| does not exist)\b/i.test(String(error))
+  );
+}
+export interface Review {
+  attempt_id: string;
+  target_id: string;
+  repo: string;
+  pr: number;
+  head_sha: string;
+  attempt: number;
+  model_index: number;
+  model_key: string | null;
+  repo_path: string;
+  thread_id: string | null;
+  state: string;
+  blockers_json: string;
+  owner_needed: number;
+  dispute_text: string | null;
+  dispute_attempt_id: string | null;
+  retries: number;
+  updated_at: number;
+}
+export interface Address {
+  server_id: ServerId;
+  thread_id: string;
+}
+interface Message extends Address {
+  message_id: string;
+  attempt_id: string;
+  text: string;
+  attempts: number;
+}
+export interface ReviewIO {
+  warn(message: string): void;
+  prepare(row: Review, target: Target): Promise<{ path: string; ownerNeeded: boolean }>;
+  spawn(row: Review, target: Target, path: string): Promise<string>;
+  find(attemptId: string): Promise<string | null>;
+  resume(thread: string, row: Review): Promise<void>;
+  clean(row: Review): Promise<void>;
+  language(): Promise<CardLanguage>;
+  send(message: Message, row: Review): Promise<"sent" | "queued">;
+}
+const ready = `pr_state='open' AND draft=0 AND base_ref='main' AND link_kind='claim' AND conflict_chat IS NULL AND delivery_server_id IS NOT NULL AND delivery_thread_id IS NOT NULL`;
+export class Reviews {
+  constructor(
+    private db: Database.Database,
+    private targets: () => Target[],
+    private io: ReviewIO,
+    private now: () => number = Date.now,
+  ) {}
+  private current(row: Review) {
+    if (!this.targets().some((t) => t.id === row.target_id && t.repo === row.repo)) return;
+    return this.db
+      .prepare<[string, number, string], Address>(
+        `SELECT delivery_thread_id AS thread_id,delivery_server_id AS server_id FROM pr_links WHERE repo=? AND number=? AND head_sha=? AND ${ready}`,
+      )
+      .get(row.repo, row.pr, row.head_sha);
+  }
+  private latest(repo: string, pr: number, head: string) {
+    return this.db
+      .prepare<[string, number, string], Review>(
+        "SELECT * FROM release_reviews WHERE repo=? AND pr=? AND head_sha=? ORDER BY attempt DESC LIMIT 1",
+      )
+      .get(repo, pr, head);
+  }
+  private add(
+    target: Target,
+    repo: string,
+    pr: number,
+    head: string,
+    prior?: Review,
+    dispute?: string,
+  ) {
+    const now = this.now();
+    this.db
+      .prepare(`INSERT INTO release_reviews(attempt_id,target_id,repo,pr,head_sha,attempt,model_index,repo_path,state,created_at,updated_at,retries,dispute_attempt_id,dispute_text,blockers_json)
+ VALUES(?,?,?,?,?,?,?,?,'queued',?,?,?,?,?,?)`)
+      .run(
+        randomUUID(),
+        target.id,
+        repo,
+        pr,
+        head,
+        (prior?.attempt ?? 0) + 1,
+        prior ? (prior.model_index + 1) % target.reviewModels.length : 0,
+        target.macRepoPath,
+        now,
+        now,
+        prior?.retries ?? 0,
+        dispute ? prior?.attempt_id : (prior?.dispute_attempt_id ?? null),
+        dispute ?? prior?.dispute_text ?? null,
+        prior?.blockers_json ?? "[]",
+      );
+  }
+  running(thread: string) {
+    return this.db
+      .prepare<[string], Review>(
+        "SELECT * FROM release_reviews WHERE thread_id=? AND state='running'",
+      )
+      .get(thread);
+  }
+  matches(thread: string, attempt: string) {
+    const row = this.running(thread);
+    return row?.attempt_id === attempt && !!this.current(row);
+  }
+  openTicket(attemptId: string, thread: string) {
+    const row = this.db
+      .prepare<[string], Review>(
+        "SELECT * FROM release_reviews WHERE attempt_id=? AND state='done' AND blockers_json<>'[]' AND dispute_text IS NULL",
+      )
+      .get(attemptId);
+    return row && this.author(row, thread, "linux") ? row : null;
+  }
+  canReply(thread: string) {
+    return this.db
+      .prepare<[string], Review>(
+        `SELECT r.* FROM pr_links p JOIN release_reviews r ON p.repo=r.repo AND p.number=r.pr AND p.head_sha=r.head_sha WHERE p.delivery_server_id='mac' AND p.delivery_thread_id=? AND r.state='done' AND r.blockers_json<>'[]' AND r.dispute_text IS NULL`,
+      )
+      .all(thread)
+      .some((row) => this.author(row, thread, "mac"));
+  }
+  private author(row: Review, thread: string, server: ServerId) {
+    const address = this.current(row);
+    return (
+      address?.thread_id === thread &&
+      address.server_id === server &&
+      this.latest(row.repo, row.pr, row.head_sha)?.attempt_id === row.attempt_id
+    );
+  }
+  dispute(
+    repo: string,
+    pr: number,
+    thread: string,
+    server: ServerId,
+    text: string,
+    id?: string,
+    head?: string,
+  ) {
+    const target = this.targets().find((t) => t.repo === repo);
+    const row = this.db
+      .prepare<[string, number], Review>(
+        "SELECT r.* FROM release_reviews r JOIN pr_links p ON p.repo=r.repo AND p.number=r.pr AND p.head_sha=r.head_sha WHERE r.repo=? AND pr=? ORDER BY attempt DESC LIMIT 1",
+      )
+      .get(repo, pr);
+    if (
+      !target ||
+      !row ||
+      (head !== undefined && row.head_sha !== head) ||
+      row.state !== "done" ||
+      row.blockers_json === "[]" ||
+      row.dispute_text !== null ||
+      (id !== undefined && row.attempt_id !== id) ||
+      !this.author(row, thread, server)
+    )
+      return false;
+    this.db.transaction(() => {
+      this.add(target, repo, pr, row.head_sha, row, text);
+      const child = this.latest(repo, pr, row.head_sha);
+      this.db
+        .prepare(
+          "UPDATE release_reviews SET dispute_text=?,dispute_attempt_id=?,owner_attention=NULL WHERE attempt_id=?",
+        )
+        .run(text, child?.attempt_id, row.attempt_id);
+    })();
+    return true;
+  }
+  private fail(row: Review, error: string) {
+    const target = this.targets().find((t) => t.repo === row.repo && t.id === row.target_id);
+    const quota = usageLimit(error);
+    this.db.transaction(() => {
+      const changed = this.db
+        .prepare(
+          "UPDATE release_reviews SET state='failed',updated_at=?,owner_attention=? WHERE attempt_id=? AND state IN ('running','spawning')",
+        )
+        .run(this.now(), quota || row.retries === 0 ? null : "review_failed", row.attempt_id);
+      if (!changed.changes) return;
+      if (quota && row.model_key)
+        this.db
+          .prepare("INSERT OR REPLACE INTO release_model_limits VALUES(?,?)")
+          .run(row.model_key, this.now() + 60 * MINUTE);
+      if (target && this.current(row) && (quota || row.retries === 0))
+        this.add(target, row.repo, row.pr, row.head_sha, {
+          ...row,
+          retries: row.retries + (quota ? 0 : 1),
+        });
+    })();
+  }
+  failed(thread: string, error: string) {
+    const row = this.running(thread);
+    if (row) this.fail(row, error);
+  }
+  async verdict(thread: string, result: Verdict) {
+    const language = await this.io.language();
+    const row = this.running(thread);
+    if (!row) return false;
+    const address = this.current(row);
+    if (!address) return false;
+    const now = this.now();
+    const accepted = this.db.transaction(() => {
+      const changed = this.db
+        .prepare(
+          "UPDATE release_reviews SET state='done',updated_at=?,blockers_json=?,owner_needed=MAX(owner_needed,?),owner_reason=? WHERE attempt_id=? AND state='running'",
+        )
+        .run(
+          now,
+          JSON.stringify(result.blockers),
+          Number(result.ownerNeeded),
+          result.ownerReason ?? null,
+          row.attempt_id,
+        );
+      if (!changed.changes) return false;
+      if (result.blockers.length) {
+        const id = randomUUID();
+        const quote = result.blockers.map((b) => "> " + JSON.stringify(b)).join("\n");
+        const text =
+          strings.findings(
+            language,
+            `${row.repo}#${row.pr} ${row.head_sha}`,
+            quote,
+            !!row.dispute_text,
+          ) +
+          "\n[" +
+          id +
+          "]";
+        this.db
+          .prepare(
+            "INSERT INTO release_messages(message_id,attempt_id,server_id,thread_id,repo,pr,head_sha,kind,text,state,next_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'blockers',?,'pending',?,?,?)",
+          )
+          .run(
+            id,
+            row.attempt_id,
+            address.server_id,
+            address.thread_id,
+            row.repo,
+            row.pr,
+            row.head_sha,
+            text,
+            now,
+            now,
+            now,
+          );
+      }
+      return true;
+    })();
+    if (accepted) await this.clean(row);
+    return accepted;
+  }
+  private async clean(row: Review) {
+    try {
+      await this.io.clean(row);
+    } catch (error) {
+      this.io.warn(`Review cleanup ${row.attempt_id}: ${String(error).slice(0, 400)}`);
+      return;
+    }
+    this.db.prepare("UPDATE release_reviews SET cleaned=1 WHERE attempt_id=?").run(row.attempt_id);
+  }
+  private async find(row: Review) {
+    try {
+      return await this.io.find(row.attempt_id);
+    } catch (error) {
+      this.io.warn(`Review lookup ${row.attempt_id}: ${String(error).slice(0, 400)}`);
+      return undefined;
+    }
+  }
+  private bind(row: Review, id: string) {
+    this.db
+      .prepare(
+        "UPDATE release_reviews SET state='running',thread_id=?,updated_at=? WHERE attempt_id=? AND state='spawning'",
+      )
+      .run(id, this.now(), row.attempt_id);
+  }
+  private async resume(thread: string, row: Review) {
+    try {
+      await this.io.resume(thread, row);
+    } catch (error) {
+      if (missingThread(error) || usageLimit(String(error))) this.fail(row, String(error));
+      else this.io.warn(`Review dispatch ${row.attempt_id}: ${String(error).slice(0, 400)}`);
+    }
+  }
+  private async start(row: Review, target: Target) {
+    const models = target.reviewModels;
+    const eligible = models
+      .map((_, i) => (i + row.model_index) % models.length)
+      .find((i) => {
+        const m = models[i];
+        return (
+          m &&
+          !this.db
+            .prepare("SELECT 1 FROM release_model_limits WHERE model_key=? AND available_at>?")
+            .get(JSON.stringify([m.providerId, m.model]), this.now())
+        );
+      });
+    const model = eligible === undefined ? undefined : models[eligible];
+    if (eligible === undefined || !model) {
+      this.db
+        .prepare(
+          "UPDATE release_reviews SET state='waiting_models',owner_attention='waiting_models' WHERE attempt_id=?",
+        )
+        .run(row.attempt_id);
+      return;
+    }
+    row.model_index = eligible;
+    row.model_key = JSON.stringify([model.providerId, model.model]);
+    const reserved = this.db
+      .prepare(
+        `UPDATE release_reviews SET state='spawning',owner_attention=NULL,model_index=?,model_key=?,updated_at=? WHERE attempt_id=? AND state IN ('queued','waiting_models') AND (SELECT COUNT(*) FROM release_reviews WHERE state IN ('spawning','running') OR (state='failed' AND cleaned=0 AND thread_id IS NOT NULL))<2`,
+      )
+      .run(eligible, row.model_key, this.now(), row.attempt_id);
+    if (!reserved.changes) return;
+    let work;
+    try {
+      work = await this.io.prepare(row, target);
+    } catch (error) {
+      this.fail(row, String(error));
+      return;
+    }
+    this.db
+      .prepare("UPDATE release_reviews SET owner_needed=? WHERE attempt_id=?")
+      .run(Number(work.ownerNeeded), row.attempt_id);
+    if (!this.current(row)) {
+      this.fail(row, "stale");
+      return;
+    }
+    let id: string | null;
+    try {
+      id = await this.io.spawn(row, target, work.path);
+    } catch (error) {
+      const found = await this.find(row);
+      if (found === undefined) return;
+      id = found;
+      if (!id) {
+        const message = String(error);
+        if (
+          !/timeout|timed out|abort|network|fetch failed|connection (lost|reset)|response lost|ECONNRESET|socket hang up/i.test(
+            message,
+          )
+        )
+          this.fail(row, message);
+        return;
+      }
+    }
+    this.bind(row, id);
+    await this.resume(id, row);
+  }
+  private async deliver(admitted: () => boolean) {
+    const messages = this.db
+      .prepare<[number], Message>(
+        "SELECT * FROM release_messages WHERE state IN ('pending','failed_retrying') AND next_at<=? ORDER BY created_at",
+      )
+      .all(this.now());
+    for (const message of messages) {
+      if (!admitted()) return;
+      const row = this.db
+        .prepare<[string], Review>("SELECT * FROM release_reviews WHERE attempt_id=?")
+        .get(message.attempt_id);
+      if (!row || !this.author(row, message.thread_id, message.server_id)) continue;
+      const attempt = message.attempts + 1;
+      const next = this.now() + ([1, 5, 15][attempt - 1] ?? 30) * MINUTE;
+      if (
+        !this.db
+          .prepare(
+            "UPDATE release_messages SET attempts=?,next_at=? WHERE message_id=? AND attempts=?",
+          )
+          .run(attempt, next, message.message_id, message.attempts).changes
+      )
+        continue;
+      try {
+        const state = await this.io.send(message, row);
+        this.db
+          .prepare(
+            "UPDATE release_messages SET state=?,updated_at=?,last_error=NULL WHERE message_id=?",
+          )
+          .run(state, this.now(), message.message_id);
+      } catch (error) {
+        const missing = missingThread(error);
+        this.db.transaction(() => {
+          this.db
+            .prepare(
+              "UPDATE release_messages SET state=?,updated_at=?,last_error=? WHERE message_id=?",
+            )
+            .run(
+              missing ? "undeliverable" : "failed_retrying",
+              this.now(),
+              String(error).slice(0, 500),
+              message.message_id,
+            );
+          if (missing)
+            this.db
+              .prepare(
+                "UPDATE release_reviews SET owner_attention='undeliverable' WHERE attempt_id=?",
+              )
+              .run(row.attempt_id);
+        })();
+      }
+    }
+  }
+  async pass(observedAt: number, admitted: () => boolean = () => true) {
+    if (!admitted()) return;
+    const now = this.now();
+    for (const row of this.db
+      .prepare<[], Review>("SELECT * FROM release_reviews WHERE state IN ('spawning','running')")
+      .all()) {
+      if (!admitted()) return;
+      if (row.state === "spawning") {
+        const id = await this.find(row);
+        if (id === undefined) continue;
+        if (id) {
+          this.bind(row, id);
+          row.thread_id = id;
+        }
+      }
+      if (!this.current(row) || row.updated_at <= now - 30 * MINUTE)
+        this.fail(row, "review timeout");
+      else if (row.thread_id) await this.resume(row.thread_id, row);
+    }
+    for (const row of this.db
+      .prepare<[], Review>(
+        "SELECT * FROM release_reviews WHERE cleaned=0 AND state IN ('done','failed')",
+      )
+      .all())
+      await this.clean(row);
+    for (const target of this.targets()) {
+      const pulls = this.db
+        .prepare<[string, number], { number: number; head_sha: string }>(
+          `SELECT number,head_sha FROM pr_links WHERE repo=? AND observed_at=? AND link_confirmed_at=observed_at AND ${ready} ORDER BY number`,
+        )
+        .all(target.repo, observedAt);
+      for (const pull of pulls) {
+        if (!admitted()) return;
+        let row = this.latest(target.repo, pull.number, pull.head_sha);
+        if (!row) {
+          this.add(target, target.repo, pull.number, pull.head_sha);
+          row = this.latest(target.repo, pull.number, pull.head_sha);
+        }
+        if (row?.state === "queued" || row?.state === "waiting_models")
+          await this.start(row, target);
+      }
+    }
+    await this.deliver(admitted);
+    if (!admitted()) return;
+    this.db
+      .prepare(
+        `UPDATE release_reviews AS r SET owner_attention='author_silent' WHERE state='done' AND owner_attention IS NULL AND NOT EXISTS (SELECT 1 FROM release_reviews newer WHERE newer.repo=r.repo AND newer.pr=r.pr AND newer.head_sha=r.head_sha AND newer.attempt>r.attempt) AND EXISTS (SELECT 1 FROM pr_links p WHERE p.repo=r.repo AND p.number=r.pr AND p.head_sha=r.head_sha AND p.pr_state='open') AND EXISTS (SELECT 1 FROM release_messages m WHERE m.attempt_id=r.attempt_id AND m.state IN ('sent','queued') AND m.updated_at<=?)`,
+      )
+      .run(now - 60 * MINUTE);
+  }
+}

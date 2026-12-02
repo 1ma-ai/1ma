@@ -2,7 +2,7 @@ import { type Claim, type ClaimingChat, checkClaim, readClaims } from "./claims.
 import { describeError } from "./executors/paging.js";
 import { repoFromRemoteUrl } from "./github/names.js";
 import type { GitHubReader, PullRequest } from "./github/reader.js";
-import type { Completeness, Executor, ServerId } from "./observation.js";
+import type { Completeness, Executor, ServerId, ThreadMetadataRow } from "./observation.js";
 import type { CheckoutClaimObservation, LinkDecision, PrStore } from "./pr-store.js";
 import { type RepoPolicy, isWatchedRepo } from "./repos.js";
 import type { SeenThread, Store } from "./store.js";
@@ -45,6 +45,7 @@ async function collectClaims(
 ) {
   const candidates = new Map<string, Candidate[]>();
   const read = new Set<string>();
+  const linuxMetadata: ThreadMetadataRow[] = [];
   await Promise.all(
     [...deps.executors.values()].map(async (executor) => {
       if ((deps.observed.get(executor.serverId) ?? "failed") === "failed") return;
@@ -59,6 +60,7 @@ async function collectClaims(
         problems.push(`${executor.serverId} claims: ${describeError(error)}`);
         return;
       }
+      if (executor.serverId === "linux") linuxMetadata.push(...rows);
       for (const id of ids) read.add(`${executor.serverId}:${id}`);
       const byId = new Map(
         threads.map((thread) => [`${thread.serverId}:${thread.threadId}`, thread]),
@@ -77,7 +79,7 @@ async function collectClaims(
       }
     }),
   );
-  return { candidates, read };
+  return { candidates, read, linuxMetadata };
 }
 
 export interface CurrentLink {
@@ -241,10 +243,12 @@ function modelReadOf(
     );
 }
 
-export async function runPrPass(deps: PrPassDeps): Promise<{ problems: string[] }> {
+export async function runPrPass(
+  deps: PrPassDeps,
+): Promise<{ problems: string[]; linuxMetadata: ThreadMetadataRow[] }> {
   const problems: string[] = [];
   const { github } = deps;
-  if (github === null || deps.policy.connected.size === 0) return { problems };
+  if (github === null || deps.policy.connected.size === 0) return { problems, linuxMetadata: [] };
   const threads: ClaimThread[] = [];
   for (const serverId of deps.executors.keys()) {
     for (const thread of deps.store.threadsSeen(serverId)) {
@@ -256,7 +260,7 @@ export async function runPrPass(deps: PrPassDeps): Promise<{ problems: string[] 
         threads.push({ ...thread, serverId, repo });
     }
   }
-  const { candidates, read } = await collectClaims(deps, threads, problems);
+  const { candidates, read, linuxMetadata } = await collectClaims(deps, threads, problems);
   const repos = [...deps.policy.connected.keys()];
   const batches = await Promise.all(
     repos.map(async (repo) => {
@@ -267,7 +271,7 @@ export async function runPrPass(deps: PrPassDeps): Promise<{ problems: string[] 
       return pullsOfRepo(deps, github, repo, claimed, problems);
     }),
   );
-  if (!deps.admitted()) return { problems };
+  if (!deps.admitted()) return { problems, linuxMetadata: [] };
   const checkoutClaims: CheckoutClaimObservation[] = [];
   const modelReads = deps.prStore.batch(() => {
     for (const batch of batches)
@@ -288,5 +292,5 @@ export async function runPrPass(deps: PrPassDeps): Promise<{ problems: string[] 
   });
   deps.prStore.observeCheckoutClaims(checkoutClaims, deps.now);
   await Promise.all(modelReads.map((start) => start()));
-  return { problems };
+  return { problems, linuxMetadata };
 }

@@ -27,6 +27,8 @@ function pull(number: number, overrides: Partial<PullRequest> = {}): PullRequest
     headRepo: "example/app",
     headRef: `feature/${number}`,
     headSha: `sha${number}`,
+    draft: false,
+    baseRef: "main",
     createdAt: 0,
     updatedAt: 5_000,
     ...overrides,

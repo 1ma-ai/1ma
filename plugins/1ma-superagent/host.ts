@@ -5,6 +5,9 @@ import { readTrainJournal } from "./src/host-journal.js";
 
 import { inspectCheckout, checkoutOrigins } from "./src/host-checkouts.js";
 
+import { reviewContract } from "./src/release/review-contract.js";
+import { prepareReview, removeReview } from "./src/release/review-host.js";
+
 const GH_TIMEOUT_MS = 20_000;
 
 function gh(
@@ -34,8 +37,10 @@ function gh(
 }
 
 export default experimental_defineHostEntry({
-  contract: hostContract,
+  contract: { ...hostContract, ...reviewContract },
   handlers: {
+    prepareReview: (input, ctx) => prepareReview(input, ctx.experimental_paths.dataDir, ctx.signal),
+    removeReview: (input, ctx) => removeReview(input, ctx.experimental_paths.dataDir, ctx.signal),
     inspectCheckout: ({ environmentPath, checkout }, ctx) =>
       inspectCheckout(environmentPath, checkout, ctx.signal),
     checkoutOrigins: ({ environmentPath }, ctx) => checkoutOrigins(environmentPath, ctx.signal),
