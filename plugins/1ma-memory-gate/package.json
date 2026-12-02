@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-1ma-memory-gate",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Новый ход чата ждёт в очереди, пока на машине не хватает памяти.",
   "license": "MIT",

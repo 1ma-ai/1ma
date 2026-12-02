@@ -10,7 +10,7 @@ export const strings = {
   hoursAgo: (hours: number) => `${hours}h ago`,
   daysAgo: (days: number) => `${days}d ago`,
   showMore: (count: number) => `Show ${count} more`,
-  threadsUnavailable: "Треды 1ma недоступны. Обновите страницу.",
+  threadsUnavailable: "Задачи 1ma недоступны. Обновите страницу.",
   loading: "Загружаем задачи…",
   focusBoardUnavailable:
     "Статус задач Focus Board недоступен. Включите Focus Board и обновите страницу.",

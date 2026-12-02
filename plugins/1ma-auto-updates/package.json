@@ -1,8 +1,8 @@
 {
   "name": "bb-plugin-1ma-auto-updates",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
-  "description": "Ставит обновления CLI провайдеров и плагинов, только когда ни один тред 1ma не работает.",
+  "description": "Ставит обновления CLI провайдеров и плагинов, только когда ни одна задача 1ma не работает.",
   "license": "MIT",
   "files": [
     "PLUGIN_OVERVIEW.md"
@@ -28,7 +28,7 @@
   },
   "bb": {
     "name": "1ma Auto Updates",
-    "description": "Installs provider CLI and plugin updates only while no thread is running.",
+    "description": "Installs provider CLI and plugin updates only while no task is running.",
     "branding": {
       "icon": "RefreshCw"
     },

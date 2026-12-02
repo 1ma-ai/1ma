@@ -136,10 +136,10 @@ const behindALink = (folder) => folder.replace("/home/dev/.local/opt", "/mnt/dis
 
 const outside = (state) => state.table.filter((one) => one.pid === 1 || one.pid === 900);
 
-/** `bb thread list` run by the agent on the host: bb's CLI hands the work to the one beside the daemon. */
+/** `1ma task list` run by the agent on the host: bb's CLI hands the work to the one beside the daemon. */
 const bbCommand = () => [
-  p(950, 900, 9950, NODE, `${INSTALLED}/node_modules/bb-app/dist/bb.js`, "thread", "list"),
-  p(951, 950, 9951, NODE, `${INSTALLED}/node_modules/bb-app/host-daemon/dist/bb`, "thread", "list"),
+  p(950, 900, 9950, NODE, `${INSTALLED}/node_modules/bb-app/dist/bb.js`, "task", "list"),
+  p(951, 950, 9951, NODE, `${INSTALLED}/node_modules/bb-app/host-daemon/dist/bb`, "task", "list"),
   p(952, 951, 9952, "/usr/bin/git", "status"),
 ];
 
@@ -510,7 +510,7 @@ describe("what is left after the stop", () => {
     const state = updated();
     const table = [
       ...outside(state),
-      p(960, 900, 9960, NODE, `${INSTALLED}/node_modules/.bin/1ma`, "thread", "list"),
+      p(960, 900, 9960, NODE, `${INSTALLED}/node_modules/.bin/1ma`, "task", "list"),
       p(961, 1, 9961, NODE, `${INSTALLED}/node_modules/bb-app/host-daemon/dist/1ma`, "status"),
     ];
     assert.deepEqual(kinds(after(state, table)), [

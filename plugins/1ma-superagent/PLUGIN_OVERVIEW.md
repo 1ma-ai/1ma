@@ -12,7 +12,7 @@ server has not been seen.
 - Serves the record read-only over RPC (`work.v1.list`, `work.v1.get`,
   `work.v1.waiting`) for the bot and for other views.
 
-In projects without a remote, threads get the claim tool once the machine finds a watched, non-excluded checkout at the project root or directly below it. Pass `checkout` relative to the thread’s environment to claim a PR with that checkout’s origin and branch. Omitting it selects the environment root.
+In projects without a remote, tasks get the claim tool once the machine finds a watched, non-excluded checkout at the project root or directly below it. Pass `checkout` relative to the task’s environment to claim a PR with that checkout’s origin and branch. Omitting it selects the environment root.
 
 - On the control server, releases the reviewed pull requests of each release
   target: every pass takes one step of a run (prepare, verify, push, deploy,
@@ -28,5 +28,5 @@ In projects without a remote, threads get the claim tool once the machine finds 
 - **Server role**: `executor` by default, which only lets its chats claim
   pull requests; choose `control` on the one server that keeps the record.
 - **Executor server URL**: the other 1ma server, empty while there is none.
-- **Main coworker thread**: the pinned chat that acts as the main bot.
+- **Main coworker task**: the pinned chat that acts as the main bot.
 - **Watch servers every minute**: on by default.

@@ -150,7 +150,7 @@ export default function plugin(bb: BbPluginApi): void {
           return threadStates(await bb.sdk.threads.list({ includeHidden: true }));
         } catch (error) {
           bb.log.warn(
-            `could not list threads: ${error instanceof Error ? error.message : String(error)}`,
+            strings.listTasksFailed(error instanceof Error ? error.message : String(error)),
           );
           return null;
         }

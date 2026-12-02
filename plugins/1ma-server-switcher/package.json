@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-1ma-server-switcher",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "description": "Switch between saved 1ma servers on desktop and mobile.",
   "license": "MIT",

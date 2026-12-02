@@ -209,7 +209,7 @@ describe("unlinked PR questions", async () => {
   it("recommends leaving the PR unlinked when several threads share its branch", async () => {
     const { prStore, questions } = setup("mac-bot", "mac:thr_a,mac:thr_b");
     await askAboutUnlinked(prStore, questions, policy, 1_000 + UNLINKED_GRACE_MS);
-    expect(questions.waiting()[0]?.card.recommendation).toContain("more than one thread");
+    expect(questions.waiting()[0]?.card.recommendation).toContain("more than one task");
     expect(questions.waiting()[0]?.card.options[0]).toMatchObject({
       id: "leave",
       recommended: true,

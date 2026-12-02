@@ -305,13 +305,13 @@ describe("a pass whose train journal read throws", () => {
   it.each([
     {
       messages: [],
-      start: "Start a thread on linux?",
-      notice: "Two threads found for one attempt",
+      start: "Start a task on linux?",
+      notice: "Two tasks found for one attempt",
     },
     {
       messages: [message(1, "Запусти ещё один тред", "user")],
-      start: "Запустить тред на linux?",
-      notice: "Найдено два треда одной попытки",
+      start: "Запустить задачу на linux?",
+      notice: "Найдены две задачи одной попытки",
     },
   ])("still shows the questions the pass raised ($start)", async ({ messages, start, notice }) => {
     const BOT = "thr_bot";

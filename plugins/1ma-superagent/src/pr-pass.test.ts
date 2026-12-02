@@ -285,7 +285,7 @@ describe("runPrPass", () => {
         await askAboutConflicts(t.prStore, questions, 21_000);
         const [question] = questions.waiting();
         expect(question?.kind).toBe("pr_conflict");
-        expect(question?.card.title).toBe("Второй тред заявил example/app#7");
+        expect(question?.card.title).toBe("Вторая задача заявила example/app#7");
         expect(questions.waiting()).toHaveLength(1);
         if (question === undefined) throw new Error("no question");
         expect(

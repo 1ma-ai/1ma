@@ -1,3 +1,4 @@
+import { strings } from "../../strings.js";
 import type {
   EnvironmentSummary,
   ObservationResult,
@@ -15,7 +16,7 @@ export function combineSnapshot(
   projects: Collected<ProjectSummary>,
 ): ObservationResult<ServerSnapshot> {
   const errors = [
-    threads.error === undefined ? null : `threads: ${threads.error}`,
+    threads.error === undefined ? null : strings.snapshotTasksError(threads.error),
     environments.error === undefined ? null : `environments: ${environments.error}`,
     projects.error === undefined ? null : `projects: ${projects.error}`,
   ].filter((value): value is string => value !== null);
