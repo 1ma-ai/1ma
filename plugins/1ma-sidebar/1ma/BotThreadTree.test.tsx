@@ -27,6 +27,7 @@ vi.mock("../app/list/ProjectRow.js", () => ({
     return null;
   },
   SectionThreadDragOverlayPortal: () => null,
+  useLimitedThreadItems: ({ items }: { items: unknown }) => ({ items, footer: null }),
 }));
 installTestPluginRuntime();
 const { BotThreadTree } = await import("./BotThreadTree.js");

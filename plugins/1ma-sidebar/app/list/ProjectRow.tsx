@@ -43,6 +43,7 @@ import { createPortal } from "react-dom";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import { toast } from "sonner";
 import {
+  experimental_resolveThreadStatus,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_useArchiveEnvironmentThreads,
   useBbNavigate,
@@ -89,6 +90,7 @@ import {
   COARSE_POINTER_GLYPH_BOX_CLASS,
   COARSE_POINTER_ICON_SIZE_CLASS,
   COARSE_POINTER_ROW_ACTION_SIZE_CLASS,
+  COARSE_POINTER_ROW_HEIGHT_CLASS,
 } from "@/components/ui/coarse-pointer-sizing";
 import {
   SIDEBAR_HOVER_ACTIONS_CLASS,
@@ -132,7 +134,10 @@ import { TopLevelSidebarSection } from "./TopLevelSidebarSection.js";
 import {
   sidebarCollapsedThreadSectionsAtom,
   sidebarGroupThreadsByEnvironmentAtom,
+  sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
+import { limitItems } from "../model/thread-limit.js";
+import { useDraftThreadIds } from "./sidebarDraftPresence.js";
 import {
   SIDEBAR_ROW_BASE_CLASS,
   getSidebarThreadGroupLineLeft,
@@ -222,6 +227,8 @@ interface ProjectThreadTreeProps {
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
   depthOffset?: number;
+  /** Top-level items shown before a Show more row; 0 or absent shows all. */
+  limit?: number;
 }
 
 interface SectionThreadTreeProps {
@@ -1669,6 +1676,7 @@ interface SectionThreadTreeItemsProps {
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
   onCreateThreadInSection?: (sectionId: string) => void;
   onRemoveSection?: (section: SidebarSectionDefinition) => void;
+  footer?: ReactNode;
 }
 
 function itemContainsRename(
@@ -1767,6 +1775,7 @@ export function SectionThreadTreeItems({
   onToggleEnvironmentCollapsed,
   onCreateThreadInSection,
   onRemoveSection,
+  footer,
 }: SectionThreadTreeItemsProps) {
   const { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys } =
     useWindowedThreadItems({
@@ -1824,8 +1833,139 @@ export function SectionThreadTreeItems({
       ) : (
         rows
       )}
+      {footer}
     </ProjectThreadTreeGroup>
   );
+}
+
+// Working, holding a draft, or waiting on the owner for more than a read: an
+// unread reply alone folds away and marks the Show more row.
+function itemNeedsAttention(
+  item: ProjectThreadItem,
+  draftThreadIds: ReadonlySet<string>,
+): boolean {
+  return getProjectThreadItemDescendants([item]).some((thread) => {
+    const { indicator, isWorking } = experimental_resolveThreadStatus({
+      thread,
+      hiddenThreads: NO_HIDDEN_THREADS,
+      hasUnsubmittedDraft: draftThreadIds.has(thread.id),
+      rowStatus: null,
+    });
+    return (
+      isWorking ||
+      draftThreadIds.has(thread.id) ||
+      (indicator !== "none" && indicator !== "unread-success")
+    );
+  });
+}
+
+function ShowMoreThreadsRow({
+  hiddenThreads,
+  hiddenCount,
+  expanded,
+  depth,
+  onToggle,
+}: {
+  hiddenThreads: readonly SidebarThread[];
+  hiddenCount: number;
+  expanded: boolean;
+  depth: number;
+  onToggle: () => void;
+}) {
+  // Only the hidden threads' own status: a plugin's row badge belongs to its
+  // thread's row, not to this one.
+  const rollup = useHiddenThreadsStatus(
+    expanded ? NO_HIDDEN_THREADS : hiddenThreads,
+    null,
+  );
+  return (
+    <button
+      type="button"
+      data-sidebar-show-more-threads=""
+      aria-expanded={expanded}
+      onClick={onToggle}
+      className={cn(
+        SIDEBAR_ROW_BASE_CLASS,
+        COARSE_POINTER_ROW_HEIGHT_CLASS,
+        "cursor-pointer text-left text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
+      )}
+      style={{ paddingLeft: getSidebarThreadRowPaddingLeft(depth) }}
+    >
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        <Icon
+          name="ChevronRight"
+          aria-hidden
+          className={cn("size-3.5", expanded ? "-rotate-90" : "rotate-90")}
+        />
+      </span>
+      <span data-sidebar-show-more-label="" className="min-w-0 flex-1 truncate">
+        {expanded ? "Show less" : `Show ${hiddenCount} more`}
+      </span>
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center justify-center",
+          COARSE_POINTER_ROW_ACTION_SIZE_CLASS,
+        )}
+      >
+        <ThreadStatusGlyph
+          indicator={rollup.indicator}
+          rowStatus={rollup.rowStatus}
+        />
+      </span>
+    </button>
+  );
+}
+
+/**
+ * The first `limit` top-level items and a Show more row for the rest; the
+ * open thread and threads that are working or need attention stay visible.
+ * The list folds back when the tree unmounts, as its project or coworker
+ * folds.
+ */
+export function useLimitedThreadItems({
+  items,
+  limit,
+  selectedThreadId,
+  depth,
+}: {
+  items: readonly ProjectThreadItem[];
+  limit: number;
+  selectedThreadId?: string;
+  depth: number;
+}): { items: readonly ProjectThreadItem[]; footer: ReactNode } {
+  const [expanded, setExpanded] = useState(false);
+  const draftThreadIds = useDraftThreadIds();
+  const limited = useMemo(
+    () =>
+      limitItems(
+        items,
+        limit,
+        (item) =>
+          (selectedThreadId !== undefined &&
+            projectThreadItemContainsThread(item, selectedThreadId)) ||
+          itemNeedsAttention(item, draftThreadIds),
+      ),
+    [items, limit, selectedThreadId, draftThreadIds],
+  );
+  const hiddenThreads = useMemo(() => {
+    const shown = new Set(limited.items);
+    return getProjectThreadItemDescendants(
+      items.filter((item) => !shown.has(item)),
+    );
+  }, [items, limited.items]);
+  if (limited.hiddenCount === 0) return { items, footer: null };
+  return {
+    items: expanded ? items : limited.items,
+    footer: (
+      <ShowMoreThreadsRow
+        hiddenThreads={hiddenThreads}
+        hiddenCount={limited.hiddenCount}
+        expanded={expanded}
+        depth={depth}
+        onToggle={() => setExpanded((value) => !value)}
+      />
+    ),
+  };
 }
 
 export const ProjectThreadTree = memo(function ProjectThreadTree({
@@ -1841,6 +1981,7 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
   onToggleThreadCollapsed,
   onToggleEnvironmentCollapsed,
   depthOffset,
+  limit = 0,
 }: ProjectThreadTreeProps) {
   const projectThreads =
     threadListState.status === "ready"
@@ -1866,6 +2007,13 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
     ],
   );
 
+  const limited = useLimitedThreadItems({
+    items: rootItems,
+    limit,
+    selectedThreadId,
+    depth: depthOffset ?? 0,
+  });
+
   if (threadListState.status === "loading") {
     return <ThreadTreeLoadingSkeleton />;
   }
@@ -1885,7 +2033,8 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
 
   return (
     <SectionThreadTreeItems
-      items={rootItems}
+      items={limited.items}
+      footer={limited.footer}
       sectionDnd={dndParentKey !== undefined ? sectionDnd : null}
       projectId={projectId}
       sortableParentKey={projectId}
@@ -2190,6 +2339,7 @@ function ProjectRowComponent({
   const [isRemoveDialogOpen, setIsRemoveDialogOpen] = useState(false);
   const [isRemovePending, setIsRemovePending] = useState(false);
   const isActionsOpen = isDropdownActionsOpen || isContextActionsOpen;
+  const threadsPerProject = useAtomValue(sidebarThreadsPerProjectAtom);
   const projectThreads = useMemo(
     () =>
       isCollapsed && threadListState.status === "ready"
@@ -2286,6 +2436,7 @@ function ProjectRowComponent({
               onProjectSelect={onProjectSelect}
               onToggleThreadCollapsed={onToggleThreadCollapsed}
               onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
+              limit={threadsPerProject}
             />
           </TopLevelSidebarSection>
         </div>

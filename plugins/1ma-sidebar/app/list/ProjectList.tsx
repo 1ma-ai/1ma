@@ -102,6 +102,7 @@ import {
   sidebarManualSectionOrderAtom,
   sidebarOrganizationModeAtom,
   sidebarShowEmptyProjectsAtom,
+  sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
 import type {
   ChronologicalSort as SidebarChronologicalSort,
@@ -579,6 +580,7 @@ function ProjectModeSections({
     return grouped;
   }, [effectivePinnedThreadIds, threads]);
   const showEmptyProjects = useAtomValue(sidebarShowEmptyProjectsAtom);
+  const threadsPerProject = useAtomValue(sidebarThreadsPerProjectAtom);
   const projectRows = useMemo<ProjectListRowModel[]>(
     () =>
       projects
@@ -752,6 +754,7 @@ function ProjectModeSections({
           <ProjectThreadTree
             projectId={row.project.id}
             rootItems={items}
+            limit={threadsPerProject}
             threadListState={row.threadListState}
             selectedThreadId={selectedThreadId}
             collapsedThreadIds={collapsedThreadIds}

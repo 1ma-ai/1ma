@@ -25,6 +25,7 @@ import {
   sidebarSortDirectionAtom,
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
+  sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
 import type { OrganizationMode } from "../../shared/preferences.js";
 
@@ -277,6 +278,38 @@ describe("sidebar header controls", () => {
     fireEvent.click(toggle);
     expect(store.get(sidebarShowProviderIconsAtom)).toBe(true);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("sets how many threads each project shows, in project mode only", async () => {
+    const { store } = setup();
+    act(() => store.set(sidebarThreadsPerProjectAtom, 5));
+    await openMenu();
+    await openSubmenu("Organize");
+    const group = await screen.findByRole("group", {
+      name: "Threads per project",
+    });
+    const options = Array.from(
+      group.querySelectorAll('[role="menuitemradio"]'),
+      (item) => [item.textContent, item.getAttribute("aria-checked")],
+    );
+    expect(options).toEqual([
+      ["5", "true"],
+      ["10", "false"],
+      ["All", "false"],
+    ]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "All" }));
+    expect(store.get(sidebarThreadsPerProjectAtom)).toBe(0);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "10" }));
+    expect(store.get(sidebarThreadsPerProjectAtom)).toBe(10);
+    cleanup();
+
+    setup("Pinned", false, "chronological");
+    await openMenu();
+    await openSubmenu("Organize");
+    await screen.findByRole("menuitemcheckbox", { name: "Provider icons" });
+    expect(
+      screen.queryByRole("group", { name: "Threads per project" }),
+    ).toBeNull();
   });
 
   it("offers row metadata only while its experiment is on", async () => {

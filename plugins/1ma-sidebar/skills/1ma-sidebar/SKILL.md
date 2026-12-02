@@ -6,7 +6,7 @@ description: "Inspect or change the sidebar thread list's layout preferences: or
 # Thread list preferences
 
 The Thread list plugin owns the sidebar's layout state. Read it with
-`bb 1ma-sidebar prefs list --json`; keys are `showProviderIcons`, `showRowMetadata`, `showEmptyProjects`, `threadLifecycles`, `organizationMode`,
+`bb 1ma-sidebar prefs list --json`; keys are `showProviderIcons`, `showRowMetadata`, `showEmptyProjects`, `threadsPerProject`, `threadLifecycles`, `organizationMode`,
 `environmentGrouping`, `groupByReadStatus`, `chronologicalSort`, `sortDirection`, `sectionOrder`,
 `manualSectionOrder`, `machineSectionOrder`, `hiddenGroups` (including the
 built-in `threads` group), `rowActions`,
@@ -92,6 +92,14 @@ Organize → Rows → Provider icons toggles the icon before each thread title.
 `showProviderIcons` defaults to `true`; use
 `bb 1ma-sidebar prefs set showProviderIcons false` to hide them. Unknown
 provider ids have no icon.
+
+Organize → Threads per project (By project only) picks 5, 10 or All:
+`threadsPerProject` defaults to `5`, and `0` shows every thread. A project
+shows that many top-level threads and a Show N more row that opens the rest;
+the open thread and threads that are working or need an answer stay visible
+past the limit; a dot on the Show N more row marks an unread reply among the
+hidden threads. Folding the project folds the list back. A coworker's open
+threads follow the same limit.
 
 Organize → Rows → Metadata adds a line under each thread's title where plugins
 draw metadata, such as GitHub PR Status's pull request number. Rows grow to

@@ -108,6 +108,12 @@ export const preferenceDefinitions = {
     "Show project groups that have no visible threads when organized by project.",
     null,
   ),
+  threadsPerProject: definePreference(
+    z.number().int().min(0).max(1_000),
+    5,
+    "Top-level threads each project shows before a Show more row; 0 shows them all. The open thread and threads that are working or need attention stay visible beyond it.",
+    null,
+  ),
   threadLifecycles: definePreference(
     z
       .array(z.enum(["active", "archived"]))

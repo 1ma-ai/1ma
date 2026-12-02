@@ -3,7 +3,11 @@ import { DndContext } from "@dnd-kit/core";
 import { experimental_useRpcMutation as useRpcMutation } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { useSectionThreadDnd } from "../app/dnd/useSectionThreadDnd.js";
-import { SectionThreadTreeItems, SectionThreadDragOverlayPortal } from "../app/list/ProjectRow.js";
+import {
+  SectionThreadTreeItems,
+  SectionThreadDragOverlayPortal,
+  useLimitedThreadItems,
+} from "../app/list/ProjectRow.js";
 import {
   buildProjectThreadGroups,
   type ThreadComparator,
@@ -25,6 +29,7 @@ export function BotThreadTree({
   compareThreads,
   parentOf,
   seenOf,
+  limit = 0,
   ...tree
 }: Omit<
   ComponentProps<typeof SectionThreadTreeItems>,
@@ -38,11 +43,19 @@ export function BotThreadTree({
   // these threads have it.
   parentOf: (threadId: string) => string | null;
   seenOf: ReadonlyMap<string, SeenRow>;
+  /** Top-level conversations shown before a Show more row; 0 shows all. */
+  limit?: number;
 }) {
   const rootItems = useMemo(
     () => buildProjectThreadGroups(threads, compareThreads, false, ({ id }) => parentOf(id)),
     [threads, compareThreads, parentOf],
   );
+  const limited = useLimitedThreadItems({
+    items: rootItems,
+    limit,
+    selectedThreadId: tree.selectedThreadId,
+    depth: tree.depthOffset ?? 0,
+  });
   const move = useRpcMutation({
     contract: botsRpc,
     pluginId: BOTS_PLUGIN_ID,
@@ -96,7 +109,8 @@ export function BotThreadTree({
       <SectionThreadTreeItems
         {...tree}
         sectionDnd={dnd}
-        items={rootItems}
+        items={limited.items}
+        footer={limited.footer}
         sortableParentKey={bot.id}
       />
       <SectionThreadDragOverlayPortal activeThread={dnd?.activeThread ?? null} />
