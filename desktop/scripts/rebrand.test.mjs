@@ -340,7 +340,7 @@ describe("rebrandTree edits only string contents", () => {
     const view = readFileSync(path.join(root, "apps/app/src/view.tsx"), "utf8");
     assert.match(view, /from "@bb\/domain"/);
     assert.match(view, /"line one\\n1ma restores it"/);
-    assert.match(view, /in 1ma or run 1ma thread list/);
+    assert.match(view, /in 1ma or run 1ma task list/);
     assert.match(view, /title="1ma">Reload 1ma now</);
     assert.match(view, /\{ "bb": 1 \}/);
     assert.match(view, /which inspects 1ma`/);
@@ -352,10 +352,10 @@ describe("rebrandTree edits only string contents", () => {
     const overview = readFileSync(path.join(root, "plugins/demo/PLUGIN_OVERVIEW.md"), "utf8");
     assert.equal(
       overview,
-      "Run 1ma threads here.\n\n```\nconst x = bb.cli;\n1ma thread list --json\n```\n",
+      "Run 1ma tasks here.\n\n```\nconst x = bb.cli;\n1ma task list --json\n```\n",
     );
     const manifest = JSON.parse(readFileSync(path.join(root, "plugins/demo/package.json"), "utf8"));
-    assert.equal(manifest.bb.description, "Run 1ma threads.");
+    assert.equal(manifest.bb.description, "Run 1ma tasks.");
     assert.equal(manifest.description, "Run bb threads.");
   });
 
@@ -1325,7 +1325,7 @@ describe("agent texts and renamed skills", () => {
         "name: 1ma-cli",
         "description: Inspect 1ma state with the 1ma CLI.",
         "---",
-        "Run `1ma thread list` and read `bb.server`; see the 1ma-plugin-authoring skill.",
+        "Run `1ma task list` and read `bb.server`; see the 1ma-plugin-authoring skill.",
         "",
         "```bash",
         "1ma status --json",
@@ -1337,11 +1337,11 @@ describe("agent texts and renamed skills", () => {
     );
     assert.equal(
       read("plugins/bb-guide/skills/1ma-cli/references/commands.md"),
-      "1ma thread tell <id> answers.\n",
+      "1ma task tell <id> answers.\n",
     );
     assert.equal(
       read("packages/templates/src/templates/bb-guide-threads.md"),
-      "Use 1ma thread spawn for a child.\n",
+      "Use 1ma task spawn for a child.\n",
     );
     assert.equal(read("packages/templates/README.md"), "Run bb thread spawn here.\n");
   });
@@ -1437,7 +1437,7 @@ describe("a code span that goes on past the end of a markdown line", () => {
     assert.equal(
       readFileSync(path.join(root, "plugins/demo/PLUGIN_OVERVIEW.md"), "utf8"),
       [
-        "Run `1ma thread",
+        "Run `1ma task",
         "list --json` when 1ma restarts.",
         "Pair it with `await",
         "bb.sdk.files` in 1ma plugins.",
@@ -1453,6 +1453,8 @@ describe("a code span that goes on past the end of a markdown line", () => {
 
 describe("tests follow the commands the CLI prints", () => {
   const root = tree({
+    "apps/cli/src/commands/task.ts": 'program.command("task");',
+
     "packages/plugin-sdk/package.json": manifest("@get-bb/plugin-sdk"),
     "packages/plugin-sdk/src/help.ts": [
       "export const line = (name, path) => `bb ${name} ${path}`;",
@@ -1488,7 +1490,7 @@ describe("tests follow the commands the CLI prints", () => {
 
   test("a command line in a test becomes 1ma as the CLI prints it", () => {
     assert.match(spec, /"Usage:\\n {2}1ma memory catalog"/);
-    assert.match(spec, /"1ma thread tell\|message <id>"/);
+    assert.match(spec, /"1ma task tell\|message <id>"/);
     assert.match(spec, /\/1ma plugin \(\?:install\|build\) docs\//);
     assert.ok(spec.includes("new RegExp(`\\\\n  1ma ${path}[^\\\\n]* --json\\\\n`)"));
   });
@@ -1504,7 +1506,7 @@ describe("tests follow the commands the CLI prints", () => {
   });
 
   test("a doc the rebrand leaves alone does not hold a command at bb", () => {
-    assert.match(spec, /"1ma thread list {3}List threads"/);
+    assert.match(spec, /"1ma task list {3}List threads"/);
   });
 
   test("a bare value, the product and a test 1ma leaves alone keep bb", () => {
@@ -1570,11 +1572,11 @@ describe("a markdown line that starts inside a code span", () => {
     rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
     assert.match(
       readFileSync(path.join(root, "packages/templates/src/templates/guide.md"), "utf8"),
-      /`1ma thread spawn --prompt-file <path>`/,
+      /`1ma task spawn --prompt-file <path>`/,
     );
     assert.match(
       readFileSync(path.join(root, "packages/templates/test/suggest.test.ts"), "utf8"),
-      /toBe\("1ma thread spawn"\)/,
+      /toBe\("1ma task spawn"\)/,
     );
   });
 });
@@ -1624,4 +1626,62 @@ describe("values compared with what earlier builds wrote", () => {
       /"Written by 1ma: runs the bb command of the 1ma installed on this computer\."/,
     );
   });
+});
+
+test("conversation labels change while routes, mentions and operating-system threads keep their names", () => {
+  const ui = { kind: "jsx-text", file: "apps/app/src/Test.tsx" };
+  const convert = (value) => rebrandString(value, ui, rules).result;
+  assert.equal(convert("Archive threads?"), "Archive tasks?");
+  assert.equal(convert("Thread not found"), "Task not found");
+  assert.equal(convert("Threads"), "Tasks");
+  assert.equal(
+    convert("CREATE INDEX example ON threads (status)"),
+    "CREATE INDEX example ON threads (status)",
+  );
+  assert.equal(convert("Thread-scoped terminal"), "Task-scoped terminal");
+  assert.equal(convert("Show per-thread state"), "Show per-task state");
+  assert.equal(convert("Use the `per-thread` option"), "Use the `per-thread` option");
+  assert.equal(convert("Open thread-storage"), "Open thread-storage");
+  assert.equal(convert("Open thread @thread:thr_abc"), "Open task @thread:thr_abc");
+  assert.equal(convert("Visit /api/v1/threads"), "Visit /api/v1/threads");
+  assert.equal(
+    rebrandString(
+      "on a background thread",
+      { ...ui, file: "apps/app/src/views/SettingsView.tsx" },
+      loaded,
+    ).result,
+    "on a background thread",
+  );
+});
+
+test("the guide describes returned tasks and retains the actual JSON keys", () => {
+  const guide = { kind: "jsx-text", file: "packages/templates/src/templates/bb-guide-json.md" };
+  const input = "{thread: {id}, threads: [threadId]} (the thread is archived)";
+  assert.equal(
+    rebrandString(input, guide, rules).result,
+    "{thread: {id}, threads: [threadId]} (the task is archived)",
+  );
+});
+
+test("guide examples preserve API arguments and name the current CLI paths", () => {
+  const ui = { kind: "jsx-text", file: "plugins/example/skills/example/SKILL.md" };
+  const convert = (value) => rebrandString(value, ui, rules).result;
+  assert.equal(
+    convert("Render <Row thread={thread} /> for this thread."),
+    "Render <Row thread={thread} /> for this task.",
+  );
+  assert.equal(
+    convert("Use `thread get|view|status` and `bb push-notifications thread <thread>`."),
+    "Use `task get|view|status` and `1ma push-notifications task <task>`.",
+  );
+  assert.equal(convert("Use `thread stop` to end a run."), "Use `task stop` to end a run.");
+  const example = { ...ui, kind: "code-block" };
+  assert.equal(
+    rebrandString('description: "Newest thread on top."', example, rules).result,
+    'description: "Newest task on top."',
+  );
+  assert.equal(
+    rebrandString('id: "thread", // thread rows persist it', example, rules).result,
+    'id: "thread", // task rows persist it',
+  );
 });

@@ -286,6 +286,89 @@ export function withRenames(text, outcome, rules) {
   return { result: compose(text, decisions, rules.replacement), decisions };
 }
 
+const PRODUCT_TEXT = /bb|\bthreads?\b|\btasks?\b/iu;
+const CONVERSATION_WORD = /\b([Tt])hread(s?)\b/gu;
+
+function conversationDecisions(text, context, rules, ranges) {
+  if (context.file?.startsWith("plugins/tasks/") || !PRODUCT_TEXT.test(text)) return [];
+  const visible =
+    context.kind === "jsx-text" ||
+    (context.kind === "property" && VISIBLE_PROPERTIES.has(context.name)) ||
+    (context.kind === "jsx-attribute" && VISIBLE_ATTRIBUTES.has(context.name));
+  const prose = visible || /^Threads?$/u.test(text) || /\s/u.test(text.trim());
+  const sql =
+    /^\s*(?:SELECT|INSERT|CREATE|ALTER|DELETE|DROP|PRAGMA)\b/u.test(text) ||
+    /\b(?:FROM|JOIN|INTO|TABLE|UPDATE|REFERENCES)\s+["`]?threads?\b/u.test(text);
+  const decisions = [];
+  for (const match of text.matchAll(CONVERSATION_WORD)) {
+    const index = match.index;
+    if (ranges.some((range) => range.start <= index && index < range.end)) continue;
+    const before = text.slice(0, index);
+    const after = text.slice(index + match[0].length);
+    const compound = before.endsWith("-") || after.startsWith("-");
+    const adjective =
+      /(?:^|\s)(?:per|new|in|non|single|sub|child|fresh|completed|failed|interrupted)-$/iu.test(
+        before,
+      ) || /^-(?:scoped|management|only|relative)\b/u.test(after);
+    if (/[@./\\]$/u.test(before) || /^(?:[/]|\.\w)/u.test(after)) continue;
+    const span = codeSpan(text, index);
+    const subcommand = firstWord(after.trimStart() || context.followingLine?.trimStart() || "");
+    const command =
+      /(?:\b(?:bb|1ma)(?: guide(?: commands)?| push-notifications)?|\$BB_CLI"?) $/u.test(before) ||
+      (span?.start === index &&
+        (rules.cli.thread?.includes(subcommand) ||
+          rules.vocabulary?.get("task")?.has(subcommand) ||
+          /^ [a-z-]+\|[a-z-]+/u.test(after) ||
+          /^thread [a-z][a-z-]*$/u.test(text.slice(span.start, span.end)))) ||
+      (before.endsWith("<") && /^(?: id)?>/iu.test(after)) ||
+      /push-notifications [^\n`]*\|$/u.test(before);
+    const quotedKey = match[1] === "t" && /["']$/u.test(before) && /^["']/u.test(after);
+    const objectField =
+      (before.lastIndexOf("{") > before.lastIndexOf("}") && /^\s*[:,}]/u.test(after)) ||
+      (/[,{]\s*$/u.test(before) && /^\s*:/u.test(after)) ||
+      after.startsWith("={") ||
+      (/^\s*\/\/\s*$/u.test(before) && /^:\s*[A-Z]/u.test(after));
+    const exampleProse =
+      context.prose ||
+      /(?:^|\s)\/\/\s+[^\n]*$/u.test(before) ||
+      /^\s*(?:title|description|summary|label|placeholder):\s*["'][^"']*$/u.test(before) ||
+      /^\s*--[a-z-]+\s+["']<[^>]*$/u.test(before);
+    const code = (context.kind === "code-block" && !exampleProse) || span !== null;
+    const rename =
+      prose && (!compound || adjective) && !sql && !quotedKey && !objectField && (!code || command);
+    decisions.push(
+      rename
+        ? {
+            index,
+            length: match[0].length,
+            kind: "replace",
+            to: (match[1] === "T" ? "Task" : "task") + match[2],
+          }
+        : { index, kind: "identifier" },
+    );
+  }
+  if (prose && !sql && !text.includes("bb tasks ")) {
+    for (const match of text.matchAll(
+      /--(?:parent-|clear-parent-|source-|lifecycle-owner-|target-)?thread\b|--confirm-child-threads\b|(?<![\w/.-])thread-(?:inspection|lifecycle|messaging)\b|(?<=storage )[Cc]lear-thread\b|^[Cc]lear-thread(?=[ ,])|(?<=[<[])(?:source-)?thread(?:Id|-id)(?=[>\]])/gu,
+    )) {
+      if (ranges.some((range) => range.start <= match.index && match.index < range.end)) continue;
+      if (
+        text[match.index - 1] === "[" &&
+        !/\b(?:bb|1ma) [^\n`]*\[$/u.test(text.slice(0, match.index))
+      )
+        continue;
+      const name = /threads?/u.exec(match[0]);
+      decisions.push({
+        index: match.index + name.index,
+        kind: "replace",
+        length: name[0].length,
+        to: name[0].replace("thread", "task"),
+      });
+    }
+  }
+  return decisions;
+}
+
 export function rebrandString(text, context, rules) {
   const ranges = overrideRanges(text, rules, context.file);
   const decisions = ranges.flatMap((range) => {
@@ -299,6 +382,7 @@ export function rebrandString(text, context, rules) {
         .map((index) => ({ index, kind: "product" }));
     return [{ index: range.start, kind: "keep" }];
   });
+  decisions.push(...conversationDecisions(text, context, rules, ranges));
   if (LINK.test(text)) decisions.push({ kind: "link" });
   const found = occurrences(text).filter(
     (index) => !ranges.some((range) => range.start <= index && index < range.end),
@@ -467,7 +551,14 @@ function editsFor(file, text, segment, decisions, replacement) {
       if (end - start !== decision.length)
         throw new Error(`${file}: an override covers escaped text at ${start}`);
       const unsafe = segment.regex ? /(?<!\\)\/|[\n\r]/u : /["'`\\$]/u;
-      if (unsafe.test(decision.to))
+      if (
+        unsafe.test(decision.to) &&
+        !(
+          segment.escapes &&
+          ['"', "'"].includes(text[segment.rawStart - 1]) &&
+          /^[^"'\\$\r\n]+$/u.test(decision.to)
+        )
+      )
         throw new Error(`${file}: an override result needs escaping: ${decision.to}`);
       edits.push({ start, end, text: decision.to });
     }
@@ -525,7 +616,7 @@ function literalEdits(file, text, options) {
   const edits = [];
   const handle = (segments, context, display) => {
     const full = segments.map((segment) => segment.cooked).join(PLACEHOLDER);
-    if (!/bb/i.test(full)) return;
+    if (!PRODUCT_TEXT.test(full)) return;
     if (context.kind === "module" || context.kind === "key") return;
     let offset = 0;
     const local = segments.map((segment) => {
@@ -558,6 +649,25 @@ function literalEdits(file, text, options) {
       );
   };
   const visit = (node) => {
+    if (wholeTemplates && /^packages\/(?:plugin-sdk|sdk)\/src\//u.test(file)) {
+      for (const comment of node.jsDoc ?? []) {
+        let start = comment.pos;
+        let fenced = false;
+        for (const raw of text.slice(start, comment.end).split("\n")) {
+          const line = raw.replace(/^\s*(?:\/\*\*|\*) ?/u, "");
+          const prefix = raw.length - line.length;
+          if (/^\s*```/u.test(line)) fenced = !fenced;
+          else if (!fenced && /\bthreads?\b/iu.test(line)) {
+            const { result, decisions } = rebrandString(line, { file, kind: "jsx-text" }, rules);
+            record?.(file, line, result, decisions);
+            learn?.(line, decisions);
+            if (result !== line)
+              edits.push({ start: start + prefix, end: start + raw.length, text: result });
+          }
+          start += raw.length + 1;
+        }
+      }
+    }
     if (wholeTemplates && ts.isTemplateExpression(node)) {
       const parts = [node.head, ...node.templateSpans.map((span) => span.literal)];
       handle(
@@ -571,7 +681,7 @@ function literalEdits(file, text, options) {
     if (regexes && node.kind === ts.SyntaxKind.RegularExpressionLiteral) {
       const literal = node.getText(source);
       const pattern = literal.slice(1, literal.lastIndexOf("/"));
-      if (/bb/i.test(pattern)) {
+      if (PRODUCT_TEXT.test(pattern)) {
         const segment = {
           cooked: pattern,
           rawStart: node.getStart(source) + 1,
@@ -649,18 +759,40 @@ function escapedRegex(text) {
   return { text: out, map };
 }
 
+function terminologyOffsets(text) {
+  return [
+    ...occurrences(text),
+    ...Array.from(
+      text.matchAll(/\bthreads?\b|(?<=[<[])thread(?=Id[>\]])/giu),
+      (match) => match.index,
+    ),
+  ];
+}
+
+function wordLength(text, index) {
+  return /^threads?/iu.exec(text.slice(index, index + 7))?.[0].length ?? 2;
+}
+
 function anchorKeys(text) {
   const keys = new Set();
-  for (const index of occurrences(text)) {
+  for (const index of terminologyOffsets(text)) {
     const previous = /([\p{L}\p{N}']+)[^\p{L}\p{N}]*$/u.exec(
       text.slice(Math.max(0, index - 40), index),
     );
-    const following = /^[^\p{L}\p{N}]*([\p{L}\p{N}']+)/u.exec(text.slice(index + 2, index + 42));
+    const following = /^[^\p{L}\p{N}]*([\p{L}\p{N}']+)/u.exec(
+      text.slice(index + wordLength(text, index), index + 42),
+    );
     const before = previous ? previous[1].toLowerCase() : "";
     const after = following ? following[1].toLowerCase() : "";
-    keys.add(`${before}>${after}`);
-    keys.add(`>${after}`);
-    keys.add(`${before}>`);
+    const noun = text.slice(index, index + wordLength(text, index)).toLowerCase();
+    keys.add(`${noun}:${before}>${after}`);
+    keys.add(`${noun}:>${after}`);
+    keys.add(`${noun}:${before}>`);
+    if (
+      /^threads?$/u.test(noun) &&
+      /^:\s|^\s+(?:thread[-_]|thr_|th_)/u.test(text.slice(index + noun.length))
+    )
+      keys.add(`${noun}:>`);
   }
   return keys;
 }
@@ -674,13 +806,20 @@ function wordCount(text) {
   return text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
 }
 
-// Where the rules changed bb in a source text (product) and where it stays (kept).
+// Source offsets let tests follow the same product and conversation wording.
 function marked(text, decisions) {
   const product = decisions
-    .filter((d) => d.kind === "product" || d.kind === "command")
+    .filter(
+      (d) =>
+        d.kind === "product" ||
+        d.kind === "command" ||
+        (d.kind === "replace" &&
+          /^[Tt]hreads?$/u.test(text.slice(d.index, d.index + d.length)) &&
+          /^tasks?$/iu.test(d.to)),
+    )
     .map((d) => d.index);
   const replaced = decisions.filter((d) => d.kind === "replace" || d.kind === "name");
-  const kept = occurrences(text).filter(
+  const kept = terminologyOffsets(text).filter(
     (offset) =>
       !product.includes(offset) &&
       !replaced.some((d) => d.index <= offset && offset < d.index + d.length),
@@ -751,7 +890,8 @@ export function createIndex(rules) {
     const cut = trimmed(squashed.text);
     const forms = [base, squashed, { text: cut.text, map: cut.map.map((i) => squashed.map[i]) }];
     for (const form of forms) {
-      if (form.text.length < 8 || !/\s/.test(form.text.trim())) continue;
+      if (!/^Threads?$/u.test(form.text) && (form.text.length < 8 || !/\s/.test(form.text.trim())))
+        continue;
       const position = new Map(form.map.map((original, index) => [original, index]));
       const move = (offsets) =>
         offsets.filter((offset) => position.has(offset)).map((offset) => position.get(offset));
@@ -822,7 +962,7 @@ export function createIndex(rules) {
     },
     keepTemplate(parts, scope = null) {
       template(
-        parts.map(({ text }) => ({ text, product: [], kept: occurrences(text) })),
+        parts.map(({ text }) => ({ text, product: [], kept: terminologyOffsets(text) })),
         scope,
         false,
       );
@@ -838,7 +978,7 @@ export function createIndex(rules) {
       }
     },
     keep(text, scope = null, explicit = false, rule = null, docs = false) {
-      variants(text, [], occurrences(text), scope, explicit, false, rule, docs);
+      variants(text, [], terminologyOffsets(text), scope, explicit, false, rule, docs);
     },
     used: rules.used,
   };
@@ -848,7 +988,7 @@ export function createIndex(rules) {
   return index;
 }
 
-// Decides each bb of a test string from the source strings it shares text with.
+// Decides each product or conversation word from the source strings the test shares text with.
 // A source text and the test string are aligned on a bb they share; the overlap
 // must read the same and, without surrounding whitespace, span two words and at
 // least 8 characters, so a test can repeat a source text, quote part of it, or cut
@@ -881,7 +1021,7 @@ export function propagate(text, index, options = {}) {
     without = null,
   } = options;
   const haystack = lowered(text);
-  const marks = occurrences(haystack);
+  const marks = terminologyOffsets(haystack);
   const evidence = new Map();
   const partialWords = relaxed ? 2 : 3;
   const rank = (found) => [
@@ -905,7 +1045,7 @@ export function propagate(text, index, options = {}) {
   for (const phrase of keep) {
     const needle = lowered(phrase);
     for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1))
-      for (const offset of occurrences(needle))
+      for (const offset of terminologyOffsets(needle))
         consider(at + offset, { length: needle.length, kind: "kept", explicit: true });
   }
   const replaces = [];
@@ -945,12 +1085,13 @@ export function propagate(text, index, options = {}) {
         while (start < end && /\s/u.test(haystack[start])) start += 1;
         while (end > start && /\s/u.test(haystack[end - 1])) end -= 1;
         const overlap = haystack.slice(start, end);
-        if (!followable(overlap)) continue;
+        if (!followable(overlap) && !(entry.match === haystack && /^Threads?$/u.test(text)))
+          continue;
         const words = wordCount(overlap);
         if (!whole && words < partialWords) continue;
         for (const [offset, kind] of own) {
           const at = offset + shift;
-          if (at < start || at + 2 > end) continue;
+          if (at < start || at + wordLength(haystack, at) > end) continue;
           consider(at, {
             length: overlap.length,
             words,
@@ -996,13 +1137,22 @@ export function propagate(text, index, options = {}) {
   const decisions = [...chosen];
   for (const [offset, found] of evidence) {
     if (found.kind !== "product") continue;
-    if (text.slice(offset, offset + 2).toLowerCase() !== "bb") continue;
+    if (!marks.includes(offset)) continue;
     if (
       chosen.some((replace) => replace.index <= offset && offset < replace.index + replace.length)
     )
       continue;
-    if (veto?.(text, offset)) continue;
-    decisions.push({ index: offset, kind: "product" });
+    const word = text.slice(offset, offset + wordLength(text, offset));
+    if (/^[Tt]hreads?$/u.test(word)) {
+      decisions.push({
+        index: offset,
+        length: word.length,
+        kind: "replace",
+        to: word.replace(/([Tt])hread/u, "$1ask"),
+      });
+    } else if (word.toLowerCase() === "bb" && !veto?.(text, offset)) {
+      decisions.push({ index: offset, kind: "product" });
+    }
   }
   if (command)
     for (const offset of occurrences(text))
@@ -1014,6 +1164,22 @@ export function propagate(text, index, options = {}) {
         command(text, offset)
       )
         decisions.push({ index: offset, kind: "command" });
+  if (options.taskCommand)
+    for (const match of text.matchAll(/\b(bb|1ma)(\s+)thread\b/gu)) {
+      const brand = match.index;
+      const noun = brand + match[1].length + match[2].length;
+      const probe = match[1] === "bb" ? text : text.slice(0, brand) + "bb" + text.slice(brand + 3);
+      if (!command?.(probe, brand) || evidence.get(brand)?.explicit || evidence.get(noun)?.explicit)
+        continue;
+      const covered = (offset) =>
+        decisions.some(
+          (decision) =>
+            decision.index <= offset && offset < decision.index + (decision.length ?? 2),
+        );
+      if (!covered(noun)) decisions.push({ index: noun, length: 6, kind: "replace", to: "task" });
+      if (match[1] === "bb" && !covered(brand) && !veto?.(text, brand))
+        decisions.push({ index: brand, kind: "command" });
+    }
   const result = compose(text, decisions, index.replacement);
   if (without === null)
     for (const rule of new Set([...evidence.values()].map((found) => found.rule)))
@@ -1040,6 +1206,16 @@ function templateEvidence(haystack, marks, parts, at, minWords, fill) {
     const end = Math.min(haystack.length, shift + part.match.length);
     if (start >= end) continue;
     if (haystack.slice(start, end) !== part.match.slice(start - shift, end - shift)) continue;
+    if (
+      fill &&
+      at === 0 &&
+      shift === 0 &&
+      /^\s*thread:?\s+$/u.test(part.match) &&
+      /^(?:thread[-_]|thr_|th_)[\w-]+(?:\s|$)/u.test(haystack.slice(end))
+    ) {
+      for (const offset of part.product)
+        found.push({ offset, length: end, words: 2, kind: "product" });
+    }
     const pieces = [core(haystack, start, end)];
     const covered = [[start, end]];
     let ends = 0;
@@ -1107,7 +1283,7 @@ function templateEvidence(haystack, marks, parts, at, minWords, fill) {
     if (words < minWords) continue;
     for (const [offset, kind] of own) {
       const position = offset + shift;
-      if (position >= start && position + 2 <= end)
+      if (position >= start && position + wordLength(haystack, position) <= end)
         found.push({ offset: position, length, words, kind });
     }
   }
@@ -1165,9 +1341,9 @@ const DOCS_FILE = /\.(?:md|mdx|txt)$/i;
 export function keptPhrases(text) {
   const phrases = [];
   for (const line of text.split("\n")) {
-    if (!/bb/i.test(line)) continue;
+    if (!PRODUCT_TEXT.test(line)) continue;
     for (const piece of line.split(SCRIPT_BREAK))
-      if (/bb/i.test(piece) && /\s/.test(piece.trim())) phrases.push(piece);
+      if (PRODUCT_TEXT.test(piece) && /\s/.test(piece.trim())) phrases.push(piece);
   }
   return phrases;
 }
@@ -1229,23 +1405,31 @@ export function packageGraph(root, files) {
   return { packageOf, scopeOf };
 }
 
-// A line inside a fenced block is code: only its commands change.
+// Fenced examples distinguish commands, prose and code on each line.
 function markdownEdits(file, text, rules, record) {
   const edits = [];
   let fenced = false;
+  let textFence = false;
   // A code span may go on past a line break, but not past the paragraph.
-  let spanOpen = false;
+  let spanTicks = 0;
   let offset = 0;
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n");
+  for (const [position, line] of lines.entries()) {
     if (/^\s*(?:```|~~~)/.test(line)) {
       fenced = !fenced;
-      spanOpen = false;
-    } else if (line.trim() === "") spanOpen = false;
+      textFence = fenced && /^\s*(?:```|~~~)(?:text|plaintext)\s*$/iu.test(line);
+      spanTicks = 0;
+    } else if (line.trim() === "") spanTicks = 0;
     else {
-      if (/bb/i.test(line)) {
+      if (PRODUCT_TEXT.test(line)) {
         const kind = fenced ? "code-block" : "jsx-text";
-        const lead = !fenced && spanOpen ? "`" : "";
-        const decided = rebrandString(lead + line, { kind, file }, rules);
+        const lead = !fenced && spanTicks !== 0 ? "`" : "";
+        const prose = textFence || /^\s*(?:\/\/|\/\*\*?|\*) ?/u.test(line);
+        const decided = rebrandString(
+          lead + line,
+          { kind, file, prose, followingLine: lines[position + 1] },
+          rules,
+        );
         const result = decided.result.slice(lead.length);
         const decisions = decided.decisions.map((decision) =>
           decision.index === undefined
@@ -1255,7 +1439,11 @@ function markdownEdits(file, text, rules, record) {
         record(file, line, result, decisions);
         if (result !== line) edits.push({ start: offset, end: offset + line.length, text: result });
       }
-      if (!fenced && (line.match(/`/g)?.length ?? 0) % 2 === 1) spanOpen = !spanOpen;
+      if (!fenced)
+        for (const [ticks] of line.matchAll(/`+/gu)) {
+          if (spanTicks === 0) spanTicks = ticks.length;
+          else if (spanTicks === ticks.length) spanTicks = 0;
+        }
     }
     offset += line.length + 1;
   }
@@ -1403,7 +1591,10 @@ export function collectVocabulary(root, files) {
     };
     visit(source);
   }
-  for (const [receiver, name] of unresolved) if (tree.has(receiver)) add(receiver, name);
+  for (const [receiver, name] of unresolved) {
+    const group = receiver === "thread" && tree.has("task") ? "task" : receiver;
+    if (tree.has(group)) add(group, name);
+  }
   return tree;
 }
 
@@ -1498,6 +1689,21 @@ export function rebrandTree(root, rules, { write = false } = {}) {
   const note = (scope) => (file, original, result, decisions) => {
     record(file, original, result, decisions);
     index.learn(original, decisions, scope);
+    if (file.startsWith("packages/templates/src/templates/")) {
+      const variables = [...original.matchAll(/\{\{\w+\}\}/gu)];
+      if (variables.length === 0) return;
+      const starts = [0, ...variables.map((variable) => variable.index + variable[0].length)];
+      const ends = [...variables.map((variable) => variable.index), original.length];
+      index.learnTemplate(
+        starts.map((start, part) => ({
+          text: original.slice(start, ends[part]),
+          decisions: decisions
+            .filter((decision) => decision.index >= start && decision.index < ends[part])
+            .map((decision) => ({ ...decision, index: decision.index - start })),
+        })),
+        scope,
+      );
+    }
   };
   const graph = packageGraph(root, files);
   const shipped = (file) => !rules.notShipped.some((prefix) => file.startsWith(prefix));
@@ -1523,7 +1729,7 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     const leftAlone = excluded(file, rules) || !shipped(file);
     if (!kind && !TEXT_FILE.test(file)) continue;
     const text = readFileSync(path.join(root, file), "utf8");
-    if (!/bb/i.test(text)) continue;
+    if (!PRODUCT_TEXT.test(text)) continue;
     const scope = graph.packageOf(file);
     if (kind !== "source" && (leftAlone || !kind)) {
       const docs = DOCS_FILE.test(file);
@@ -1596,7 +1802,7 @@ export function rebrandTree(root, rules, { write = false } = {}) {
   const suspicious = [];
   for (const file of sorted.filter((name) => TEST_PATH.test(name) && SOURCE.test(name))) {
     let text = readFileSync(path.join(root, file), "utf8");
-    if (!/bb/i.test(text) && !testEdits.has(file) && !testKeeps.has(file)) continue;
+    if (!PRODUCT_TEXT.test(text) && !testEdits.has(file) && !testKeeps.has(file)) continue;
     const keep = testKeeps.get(file) ?? [];
     for (const phrase of keep)
       if (!text.includes(phrase))
@@ -1619,10 +1825,11 @@ export function rebrandTree(root, rules, { write = false } = {}) {
     const options = {
       scope,
       home: graph.packageOf(file),
-      keep,
+      keep: rebranded && !file.startsWith("plugins/tasks/") ? keep : [...keep, "thread", "threads"],
       rebranded,
       veto: (literal, offset) => kept.has(decideOccurrence(literal, offset, own)),
       command: commandIn(false),
+      taskCommand: rebranded && own.vocabulary.has("task"),
     };
     const continuedOptions = { ...options, command: commandIn(true) };
     const byAlternative = (pattern, more) => {
