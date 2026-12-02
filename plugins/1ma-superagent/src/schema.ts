@@ -132,4 +132,32 @@ export const MIGRATIONS: string[] = [
    WHERE kind = 'main_rollback' AND state IN ('queued', 'open') AND instr(expected_version, '>') = 0`,
   `ALTER TABLE pr_links ADD COLUMN conflict_since INTEGER`,
   `ALTER TABLE actions ADD COLUMN stop_failed_since INTEGER`,
+  `CREATE TABLE release_runs (
+    target_id TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    heads_json TEXT NOT NULL,
+    candidate_sha TEXT,
+    worktree TEXT,
+    published_sha_before TEXT NOT NULL,
+    step TEXT NOT NULL,
+    intent_json TEXT,
+    verify_retries INTEGER NOT NULL DEFAULT 0,
+    step_started_at INTEGER NOT NULL,
+    outcome TEXT,
+    detail TEXT,
+    claim_token TEXT,
+    claimed_until INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (target_id, attempt_id)
+  )`,
+  `CREATE UNIQUE INDEX release_runs_live ON release_runs (target_id)
+   WHERE step NOT IN ('done', 'failed', 'stopped')`,
+  `CREATE TABLE release_hold (
+    target_id TEXT PRIMARY KEY,
+    held INTEGER NOT NULL,
+    reason TEXT,
+    updated_at INTEGER NOT NULL
+  )`,
 ];
