@@ -522,6 +522,40 @@ describe("a click on a bot", () => {
     expect(view.inspection.navigateCalls).toEqual([]);
   });
 
+  // Owner, 02.12: opening the coworker's thread by its row must not unfold
+  // the list, as opening a parent thread does not unfold its sub-threads.
+  it("leaves a folded bot folded when it opens its thread, but shows another one opened elsewhere", async () => {
+    const props = (activeThreadId: string | null) => ({
+      activeThreadId,
+      activeProjectId: null,
+      isCompactViewport: false,
+      onNavigate: vi.fn(),
+      searchQuery: "",
+    });
+    const view = render({
+      bots: () => ({ bots: [{ ...marketer(), threads: [chat("thr_bot"), chat("thr_other")] }] }),
+      threads: [
+        ...THREADS,
+        makeSidebarThread({ id: "thr_other", projectId: "proj_app", title: "Other" }),
+      ],
+      main: () => ({ threadId: "thr_bot" }),
+      preferences: { collapsedBots: ["bot_m"] },
+    });
+    await screen.findByText("Marketer");
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+    open();
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls).toContainEqual(
+        expect.objectContaining({ threadId: "thr_bot" }),
+      ),
+    );
+    view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
+    await screen.findByText("Marketer");
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+    view.lifecycle.rerender(<registration.component {...props("thr_other")} />);
+    await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_other"));
+  });
+
   it("says why it could not open", async () => {
     const view = render({
       bots: () => ({ bots: [marketer()] }),
@@ -1103,6 +1137,34 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     await screen.findByText("Marketer");
     expect(row().classList.contains("bg-sidebar-accent")).toBe(false);
     expect(avatar().querySelector("[data-1ma-bot-unread-done]")).toBeNull();
+  });
+
+  // Owner, 02.12: the spinner sat in a white oval.
+  it("draws the main thread's state alone in a round badge", async () => {
+    show({
+      items: [item("thr_main", { status: "active", runtimeStatus: "active" })],
+      chats: [chat("thr_main")],
+    });
+    await screen.findByText("Marketer");
+    await waitFor(() =>
+      expect(avatar().querySelector("[data-1ma-bot-main-status]")).not.toBeNull(),
+    );
+    const badge = avatar().querySelector<HTMLElement>("[data-1ma-bot-status-badge]")!;
+    expect(badge.className).toContain("rounded-full");
+    expect(badge.className).not.toMatch(/\b(pl|pr|px)-/);
+    expect(avatar().querySelector("[data-1ma-bot-main-status]")!.className).toContain("size-4");
+  });
+
+  // Owner, 02.12: the new-thread button sat over the role line.
+  it("keeps the name and role clear of both hover buttons", async () => {
+    show({ items: [], chats: [chat("thr_bot")] });
+    await screen.findByText("Marketer");
+    const content = row().querySelector<HTMLElement>(".bb-sidebar-hover-actions-inset")!;
+    expect(content.contains(row().querySelector("[data-1ma-bot-role]"))).toBe(true);
+    expect(content.style.getPropertyValue("--bb-sidebar-hover-actions-inset")).toBe(
+      "calc(var(--spacing) * 15)",
+    );
+    expect(row().querySelectorAll("[data-sidebar-row-controls] button")).toHaveLength(2);
   });
 
   it("leaves an unsent draft to the thread's own row, off the face", async () => {
