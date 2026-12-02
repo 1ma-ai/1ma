@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1941,3 +1941,42 @@ it.each(["empty main", "another coworker"])(
     });
   },
 );
+
+describe("a coworker's open conversations", () => {
+  const ids = Array.from({ length: 7 }, (_, index) => `thr_c${index}`);
+  const threads = [...ids, "thr_c_done"].map((id, index) =>
+    makeSidebarThread({
+      id,
+      projectId: "proj_app",
+      title: id,
+      createdAt: 100 - index,
+      latestAttentionAt: 100 - index,
+      lastReadAt: 100 - index,
+    }),
+  );
+  const bot: Bot = {
+    ...marketer(),
+    threads: [...ids.map((id) => chat(id)), chat("thr_c_done", true)],
+  };
+
+  it("stop at the threads-per-project limit with a Show more row", async () => {
+    render({ bots: () => ({ bots: [bot] }), threads });
+    await screen.findByText("Marketer");
+    const more = await within(botElement("bot_m")).findByRole("button", {
+      name: "Show 2 more",
+    });
+    expect(threadIdsIn(botElement("bot_m"))).toEqual(ids.slice(0, 5));
+    expect(screen.getByText(/^Done: /u).textContent).toBe(strings.done(1));
+    fireEvent.click(more);
+    await within(botElement("bot_m")).findByRole("button", { name: "Show less" });
+    expect(threadIdsIn(botElement("bot_m"))).toEqual(ids);
+  });
+
+  it("show them all at 0", async () => {
+    render({ bots: () => ({ bots: [bot] }), threads, preferences: { threadsPerProject: 0 } });
+    await screen.findByText("Marketer");
+    await screen.findByText("thr_c6");
+    expect(threadIdsIn(botElement("bot_m"))).toEqual(ids);
+    expect(document.querySelector("[data-sidebar-show-more-threads]")).toBeNull();
+  });
+});

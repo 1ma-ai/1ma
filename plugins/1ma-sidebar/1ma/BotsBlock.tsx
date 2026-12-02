@@ -49,7 +49,10 @@ import { BotThreadTree } from "./BotThreadTree.js";
 import { ThreadTreeGroupLine } from "../app/list/ProjectRow.js";
 import { TopLevelSidebarSection } from "../app/list/TopLevelSidebarSection.js";
 import type { ThreadComparator } from "../app/model/project-thread-groups.js";
-import { sidebarThreadLifecyclesAtom } from "../app/preferences/atoms.js";
+import {
+  sidebarThreadLifecyclesAtom,
+  sidebarThreadsPerProjectAtom,
+} from "../app/preferences/atoms.js";
 import { createSyncedPreferenceAtom } from "../app/preferences/synced-preference-atom.js";
 import { SidebarChildToggleChevron } from "../app/rows/SidebarChildToggleChevron.js";
 import { SidebarControlButton, SidebarRowControls } from "../app/rows/SidebarRowControls.js";
@@ -716,6 +719,7 @@ function BotRow({
       );
     }
   };
+  const threadLimit = useAtomValue(sidebarThreadsPerProjectAtom);
   const treeProps = {
     members,
     compareThreads: compare,
@@ -869,7 +873,9 @@ function BotRow({
       {hasChildren && !isCollapsed ? (
         <div className="relative space-y-px">
           <ThreadTreeGroupLine parentRowDepth={0} />
-          {open.length > 0 ? <BotThreadTree bot={bot} threads={open} {...treeProps} /> : null}
+          {open.length > 0 ? (
+            <BotThreadTree bot={bot} threads={open} limit={threadLimit} {...treeProps} />
+          ) : null}
           {doneCount > 0 ? (
             <button
               type="button"

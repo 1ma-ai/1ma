@@ -26,6 +26,7 @@ import {
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
   sidebarShowEmptyProjectsAtom,
+  sidebarThreadsPerProjectAtom,
   THREAD_ROW_METADATA_EXPERIMENT,
 } from "../preferences/atoms.js";
 
@@ -33,6 +34,12 @@ const SIDEBAR_ORGANIZE_OPTIONS = [
   { label: "By project", mode: "project" },
   { label: "By machine", mode: "machine" },
   { label: "Custom", mode: "chronological" },
+] as const;
+
+const THREADS_PER_PROJECT_OPTIONS = [
+  { label: "5", limit: 5 },
+  { label: "10", limit: 10 },
+  { label: "All", limit: 0 },
 ] as const;
 
 const SIDEBAR_SORT_OPTIONS = [
@@ -158,6 +165,9 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
   );
   const [showEmptyProjects, setShowEmptyProjects] = useAtom(
     sidebarShowEmptyProjectsAtom,
+  );
+  const [threadsPerProject, setThreadsPerProject] = useAtom(
+    sidebarThreadsPerProjectAtom,
   );
   const selectedSort = sort === "none" ? "updated" : sort;
   if (page === "filter") {
@@ -294,6 +304,32 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
             </DropdownMenuItem>
           ) : null}
         </DropdownMenuGroup>
+        {organization === "project" && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup aria-label="Threads per project">
+              <DropdownMenuLabel>Threads per project</DropdownMenuLabel>
+              {THREADS_PER_PROJECT_OPTIONS.map((option) => (
+                <DropdownMenuItem
+                  key={option.limit}
+                  role="menuitemradio"
+                  aria-checked={threadsPerProject === option.limit}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    setThreadsPerProject(option.limit);
+                  }}
+                >
+                  {option.label}
+                  <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
+                    {threadsPerProject === option.limit && (
+                      <Icon name="Check" className="size-4" />
+                    )}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </>
+        )}
       </>
     );
   }
