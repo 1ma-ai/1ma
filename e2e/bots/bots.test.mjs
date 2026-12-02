@@ -624,7 +624,7 @@ describe("1ma-sidebar with the bots block", () => {
     const cleanup = new AsyncDisposableStack();
     try {
       server.installPlugin(fileURLToPath(new URL("./mention-observer/", import.meta.url)));
-      cleanup.defer(() => server.bb(["plugin", "remove", "mention-observer", "--yes"]));
+      cleanup.defer(() => server.bb(["plugin", "remove", "mention-observer"]));
       const coworker = await rpc("bots.v2.create", {
         name: "Mention Specialist",
         instructions: "PRIVATE-INSTRUCTIONS-MENTION",
