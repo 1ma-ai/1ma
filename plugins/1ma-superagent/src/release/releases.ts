@@ -122,7 +122,7 @@ export class Releases {
            AND (r.owner_needed = 0 OR EXISTS (SELECT 1 FROM release_approvals a
              WHERE a.repo = p.repo AND a.pr = p.number AND a.head_sha = p.head_sha))
            AND NOT EXISTS (SELECT 1 FROM release_runs run, json_each(run.heads_json) j
-             WHERE run.target_id = ? AND run.outcome = 'released'
+             WHERE run.target_id = ? AND run.outcome IN ('released', 'reverted')
                AND json_extract(j.value, '$.pr') = p.number
                AND json_extract(j.value, '$.sha') = p.head_sha
                AND json_extract(j.value, '$.merge') = 'merged')
@@ -208,13 +208,14 @@ export class Releases {
     for (const run of runs) {
       const target = this.targets().find((t) => t.id === run.targetId);
       if (!target) continue;
-      this.db.transaction(() => {
-        if (run.mode === "live") this.tellAuthors(target, run, language);
-        this.store.markReported(run);
-      })();
-      if (run.mode !== "live") continue;
-      const notice = this.runNotice(target, run, language);
-      if (notice) await this.notice(`run:${run.targetId}:${run.attemptId}`, ...notice);
+      if (run.mode === "live") {
+        this.db.transaction(() => this.tellAuthors(target, run, language))();
+        const notice = this.runNotice(target, run, language);
+        if (notice && !(await this.notice(`run:${run.targetId}:${run.attemptId}`, ...notice))) {
+          continue;
+        }
+      }
+      this.store.markReported(run);
     }
   }
 
@@ -247,6 +248,7 @@ export class Releases {
         for (const head of conflicts) failed(head, conflict, null);
         break;
       case "red":
+        if (merged.length > 1) break;
         for (const head of merged) failed(head, reason, tail);
         break;
       case "conflict_only":
@@ -308,6 +310,11 @@ export class Releases {
           `${prs} → ${(run.candidateSha ?? "").slice(0, 12)}`,
         ];
       case "red":
+        if (run.heads.filter((head) => head.merge === "merged").length > 1) return null;
+        return [
+          strings.noticeFailed(language, target.repo),
+          `${prs}: ${run.detail ?? run.outcome}`,
+        ];
       case "conflict_only":
       case "reverted":
       case "unverified":
@@ -340,19 +347,23 @@ export class Releases {
     }
   }
 
-  private async notice(key: string, title: string, body: string) {
-    const fresh = this.db
-      .prepare("INSERT OR IGNORE INTO release_notices(key, sent_at) VALUES(?, ?)")
-      .run(key, this.now()).changes;
-    if (fresh !== 1) return;
+  private async notice(key: string, title: string, body: string): Promise<boolean> {
+    if (this.db.prepare("SELECT 1 FROM release_notices WHERE key = ?").get(key)) return true;
+    let delivered: boolean;
     try {
-      if (!(await this.io.notify(title, body)) && !this.undelivered) {
-        this.undelivered = true;
-        this.io.warn("release notification reached no device or open client");
-      }
+      delivered = await this.io.notify(title, body);
     } catch (error) {
       this.io.warn(`release notification failed: ${String(error).slice(0, 300)}`);
+      return false;
     }
+    this.db
+      .prepare("INSERT OR IGNORE INTO release_notices(key, sent_at) VALUES(?, ?)")
+      .run(key, this.now());
+    if (!delivered && !this.undelivered) {
+      this.undelivered = true;
+      this.io.warn("release notification reached no device or open client");
+    }
+    return true;
   }
 
   private async bindHelpers() {

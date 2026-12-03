@@ -201,10 +201,23 @@ async function start(deps: ReleaseDeps, targetId: string): Promise<AdvanceResult
   const { repoPath, remote, branch } = deps.config;
   const { sha } = await deps.host.releaseReadRemote({ repoPath, remote, branch });
   if (sha === null) return result("waiting", null, { detail: `${branch} was not found` });
-  if (deps.store.unchanged(targetId, sha, queue)) return result("unchanged", null);
+  const { mode } = deps.config;
+  const split = deps.store.splitHeads(targetId, mode);
+  const single = queue.find(
+    (head) =>
+      split.some((one) => one.pr === head.pr && one.sha === head.sha) &&
+      !deps.store.unchanged(targetId, mode, sha, [head]),
+  );
+  if (!single && deps.store.unchanged(targetId, mode, sha, queue)) {
+    return result("unchanged", null);
+  }
   const attemptId = deps.newAttemptId();
-  const heads: RunHead[] = queue.map(({ pr, sha: head }) => ({ pr, sha: head, merge: "pending" }));
-  const run = { targetId, attemptId, baseSha: sha, heads, mode: deps.config.mode };
+  const heads: RunHead[] = (single ? [single] : queue).map(({ pr, sha: head }) => ({
+    pr,
+    sha: head,
+    merge: "pending",
+  }));
+  const run = { targetId, attemptId, baseSha: sha, heads, mode };
   if (!deps.store.insertRun(run, deps.now())) {
     return result(deps.store.isHeld(targetId) ? "held" : "busy", null);
   }
@@ -235,6 +248,14 @@ async function prepare(turn: Turn): Promise<AdvanceResult> {
       step: "failed",
       outcome: "conflict_only",
       detail: conflictDetail(prepared.conflicts),
+    });
+  }
+  if (prepared.candidateSha === run.baseSha) {
+    return move(turn, "finished", {
+      heads,
+      step: "failed",
+      outcome: "nothing",
+      detail: "nothing to release: the heads are already in main",
     });
   }
   return move(turn, "prepared", {
@@ -339,6 +360,7 @@ async function advancePush(turn: Turn): Promise<AdvanceResult> {
       const { repoPath, remote, branch } = deps.config;
       const { sha } = await deps.host.releaseReadRemote({ repoPath, remote, branch });
       if (sha === candidate) return plan.landed();
+      if (sha === run.baseSha) return stopForOwner(turn, `push rejected: ${message}`);
       return finish(turn, "failed", "nothing", `${branch} moved: ${message}`);
     },
   };

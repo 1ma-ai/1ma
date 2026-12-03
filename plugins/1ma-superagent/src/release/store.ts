@@ -190,25 +190,53 @@ export class ReleaseStore {
     return raw ? toRun(raw) : null;
   }
 
-  unchanged(targetId: string, baseSha: string, heads: readonly { pr: number; sha: string }[]) {
-    const last = this.lastFinished(targetId);
-    return (
-      last !== null &&
-      last.retriedAt === null &&
-      last.baseSha === baseSha &&
-      headKey(last.heads) === headKey(heads)
-    );
+  unchanged(
+    targetId: string,
+    mode: ReleaseMode,
+    baseSha: string,
+    heads: readonly { pr: number; sha: string }[],
+  ): boolean {
+    const key = headKey(heads);
+    return this.db
+      .prepare<[string, string, string], { heads_json: string }>(
+        `SELECT heads_json FROM release_runs WHERE target_id = ? AND mode = ? AND base_sha = ?
+           AND retried_at IS NULL AND step IN ${FINISHED}`,
+      )
+      .all(targetId, mode, baseSha)
+      .some((run) => headKey(z.array(runHeadSchema).parse(JSON.parse(run.heads_json))) === key);
+  }
+
+  splitHeads(targetId: string, mode: ReleaseMode): RunHead[] {
+    const raw = this.db
+      .prepare(
+        `SELECT * FROM release_runs WHERE target_id = ? AND mode = ? AND step IN ${FINISHED}
+           AND (SELECT COUNT(*) FROM json_each(heads_json) j
+             WHERE json_extract(j.value, '$.merge') = 'merged') > 1
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(targetId, mode) as RawRun | undefined;
+    const batch = raw ? toRun(raw) : null;
+    if (batch?.outcome !== "red" || batch.retriedAt !== null) return [];
+    return batch.heads.filter((head) => head.merge === "merged");
   }
 
   retryRun(targetId: string, attemptId: string, now: number): boolean {
-    return (
-      this.db
+    return this.db.transaction(() => {
+      const retried = this.db
         .prepare(
           `UPDATE release_runs SET retried_at = ? WHERE target_id = ? AND attempt_id = ?
              AND retried_at IS NULL AND step IN ${FINISHED}`,
         )
-        .run(now, targetId, attemptId).changes === 1
-    );
+        .run(now, targetId, attemptId).changes;
+      if (retried !== 1) return false;
+      this.db
+        .prepare(
+          `UPDATE release_runs SET retried_at = ? WHERE target_id = ?
+             AND retried_at IS NULL AND step IN ${FINISHED}`,
+        )
+        .run(now, targetId);
+      return true;
+    })();
   }
 
   unreported(): RunRow[] {

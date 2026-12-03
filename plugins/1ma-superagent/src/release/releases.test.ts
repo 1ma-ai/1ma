@@ -97,28 +97,39 @@ function fixture(mode: "shadow" | "live" = "live") {
     pushes: 0,
     cleanups: 0,
     prepareFails: false,
+    rejectPush: null as string | null,
+    red: new Set<number>(),
     commands: new Map<string, ReleaseCommandState>([
       ["verify", finished(0)],
       ["deploy", finished(0)],
       ["deployed", finished(0)],
     ]),
   };
+  const trees = new Map<string, { prs: number[]; candidate: string }>();
   const host: ReleaseHost = {
     releasePrepare: async (input) => {
       if (state.prepareFails) throw Error("host unavailable");
+      const tree = trees.get(input.attemptId) ?? {
+        prs: input.heads.map((head) => head.pr),
+        candidate: trees.size === 0 ? CANDIDATE : String(trees.size).padStart(40, "d"),
+      };
+      trees.set(input.attemptId, tree);
       return {
-        merged: input.heads.map((head) => head.pr),
+        merged: tree.prs,
         conflicts: [],
-        candidateSha: CANDIDATE,
+        candidateSha: tree.candidate,
         worktree: "/data/tree",
       };
     },
     releaseStartCommand: async (input) =>
-      state.commands.get(input.step) ?? { status: "running", tail: "" },
+      input.step === "verify" && trees.get(input.attemptId)?.prs.some((pr) => state.red.has(pr))
+        ? finished(1, "red")
+        : (state.commands.get(input.step) ?? { status: "running", tail: "" }),
     releaseCommandStatus: async (input) =>
       state.commands.get(input.step) ?? { status: "absent", tail: "" },
     releaseReadRemote: async () => ({ sha: state.main }),
     releasePush: async (input) => {
+      if (state.rejectPush !== null) return { status: "rejected", message: state.rejectPush };
       if (state.main !== input.expectedOldSha) return { status: "rejected", message: "stale" };
       state.main = input.newSha;
       state.pushes++;
@@ -168,6 +179,16 @@ function fixture(mode: "shadow" | "live" = "live") {
     db.prepare("UPDATE pr_links SET observed_at = ?").run(now);
     return releases.pass(now, () => true);
   };
+  const runs = () =>
+    (
+      db.prepare("SELECT outcome, heads_json FROM release_runs ORDER BY rowid").all() as {
+        outcome: string | null;
+        heads_json: string;
+      }[]
+    ).map((run) => ({
+      outcome: run.outcome,
+      prs: (JSON.parse(run.heads_json) as { pr: number }[]).map((head) => head.pr),
+    }));
   const passes = async (count: number) => {
     for (let index = 0; index < count; index++) await pass();
   };
@@ -183,6 +204,7 @@ function fixture(mode: "shadow" | "live" = "live") {
     messages,
     pass,
     passes,
+    runs,
     store: new ReleaseStore(db),
     links,
     tick: (ms: number) => {
@@ -507,4 +529,111 @@ it("delivers a release message after the pull request was merged", async () => {
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0]).toEqual([expect.objectContaining({ kind: "released" }), null]);
   expect(f.db.prepare("SELECT state FROM release_messages").get()).toEqual({ state: "sent" });
+});
+
+it("does not queue a reverted head again or call it released", async () => {
+  const f = fixture();
+  f.state.commands.set("deployed", finished(2));
+  f.record(1, H1);
+  f.review(1, H1);
+  await f.passes(8);
+  expect(f.runs()).toEqual([{ outcome: "reverted", prs: [1] }]);
+  f.state.commands.set("deployed", finished(0));
+  await f.passes(8);
+  expect(f.runs()).toHaveLength(1);
+  expect(f.messages().map((message) => message.kind)).toEqual(["failed"]);
+});
+
+it("stops for the owner when the push is rejected while main is still at the base", async () => {
+  const f = fixture();
+  f.state.rejectPush = "protected branch hook declined";
+  f.record(1, H1);
+  f.review(1, H1);
+  await f.passes(5);
+  expect(f.state.main).toBe(BASE);
+  expect(f.runs()).toEqual([{ outcome: "stopped_unknown", prs: [1] }]);
+  expect(f.store.isHeld("app")).toBe(true);
+  expect(f.io.notify.mock.calls.map((call) => call[0])).toEqual(["Needs your decision: a/b"]);
+  expect(f.io.notify.mock.calls[0]?.[1]).toContain("protected branch hook declined");
+});
+
+it("sends an owner notice again after a failed attempt and only once in total", async () => {
+  const f = fixture();
+  f.io.notify.mockRejectedValueOnce(Error("rpc unavailable"));
+  f.record(1, H1);
+  f.review(1, H1, { ownerNeeded: true });
+  await f.pass();
+  expect(f.io.notify).toHaveBeenCalledOnce();
+  await f.passes(2);
+  expect(f.io.notify).toHaveBeenCalledTimes(2);
+});
+
+it("sends a run notice again after a failed attempt and messages the author once", async () => {
+  const f = fixture();
+  f.io.notify.mockRejectedValueOnce(Error("rpc unavailable"));
+  f.state.commands.set("verify", finished(1));
+  f.record(1, H1);
+  f.review(1, H1);
+  await f.passes(3);
+  expect(f.io.notify).toHaveBeenCalledOnce();
+  await f.passes(2);
+  expect(f.io.notify.mock.calls.map((call) => call[0])).toEqual([
+    "Release failed: a/b",
+    "Release failed: a/b",
+  ]);
+  expect(f.messages()).toEqual([expect.objectContaining({ pr: 1, kind: "failed" })]);
+});
+
+it("releases heads verified in shadow once the target turns live", async () => {
+  const f = fixture("shadow");
+  f.record(1, H1);
+  f.review(1, H1);
+  await f.passes(4);
+  expect(f.runs()).toEqual([{ outcome: "shadow", prs: [1] }]);
+  f.target.mode = "live";
+  await f.pass();
+  expect(f.store.liveRun("app")).toMatchObject({ mode: "live" });
+});
+
+it("splits a red batch and decides each head by its own run", async () => {
+  const f = fixture();
+  f.state.red.add(2);
+  f.record(1, H1);
+  f.review(1, H1);
+  f.record(2, H2);
+  f.review(2, H2);
+  await f.passes(20);
+  expect(f.runs()).toEqual([
+    { outcome: "red", prs: [1, 2] },
+    { outcome: "released", prs: [1] },
+    { outcome: "red", prs: [2] },
+  ]);
+  expect(f.messages().map(({ pr, kind }) => ({ pr, kind }))).toEqual([
+    { pr: 1, kind: "released" },
+    { pr: 2, kind: "failed" },
+  ]);
+  expect(f.io.notify.mock.calls.map((call) => call[0])).toEqual([
+    "Released: a/b",
+    "Release failed: a/b",
+  ]);
+});
+
+it("fails each head once and stops splitting when the base itself is red", async () => {
+  const f = fixture();
+  f.state.commands.set("verify", finished(1, "base is red"));
+  f.record(1, H1);
+  f.review(1, H1);
+  f.record(2, H2);
+  f.review(2, H2);
+  await f.passes(20);
+  expect(f.runs()).toEqual([
+    { outcome: "red", prs: [1, 2] },
+    { outcome: "red", prs: [1] },
+    { outcome: "red", prs: [2] },
+  ]);
+  expect(f.messages().map(({ pr, kind }) => ({ pr, kind }))).toEqual([
+    { pr: 1, kind: "failed" },
+    { pr: 2, kind: "failed" },
+  ]);
+  expect(f.state.main).toBe(BASE);
 });

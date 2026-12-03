@@ -423,6 +423,7 @@ describe("advanceRun", () => {
 
   it("does not run the same heads on the same main again until the owner retries", async () => {
     const { state, store, advance, untilFinished } = harness();
+    state.queue = [{ pr: 2, sha: HEAD_2 }];
     state.commands.set("verify.0", finished(1));
     await untilFinished();
     expect(await advance()).toMatchObject({ action: "unchanged" });
@@ -433,6 +434,7 @@ describe("advanceRun", () => {
 
   it("runs the same heads again after the owner retries the last run", async () => {
     const { state, store, advance, untilFinished } = harness();
+    state.queue = [{ pr: 1, sha: HEAD_1 }];
     state.commands.set("verify.0", finished(1));
     await untilFinished();
     expect(await advance()).toMatchObject({ action: "unchanged" });
@@ -446,6 +448,16 @@ describe("advanceRun", () => {
     await untilFinished();
     state.main = OTHER;
     expect(await advance()).toMatchObject({ action: "started" });
+  });
+
+  it("has nothing to release when the heads are already in main", async () => {
+    const { state, untilFinished } = harness();
+    state.main = CANDIDATE;
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", green);
+    const results = await untilFinished();
+    expect(results.at(-1)).toMatchObject({ step: "failed", outcome: "nothing" });
+    expect(state.starts).toEqual([]);
+    expect(state.pushCalls).toBe(0);
   });
 
   it("takes one step when called twice at once", async () => {
