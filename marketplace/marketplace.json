@@ -96,7 +96,7 @@
     {
       "id": "1ma-auto-updates",
       "displayName": "1ma Auto Updates",
-      "description": "Обновляет CLI провайдеров и плагины, только когда треды не работают.",
+      "description": "Обновляет CLI провайдеров и плагины, только когда нет запущенных задач.",
       "icon": {
         "url": "./icons/1ma.svg"
       },

@@ -163,7 +163,7 @@ describe("remote-http executor", () => {
     });
     const result = await executor.snapshot(new AbortController().signal);
     expect(result.completeness).toBe("failed");
-    expect(result.error).toMatch(/threads: .*unexpected shape at 0\.updatedAt/);
+    expect(result.error).toMatch(/tasks: .*unexpected shape at 0\.updatedAt/);
   });
 
   it("is partial when chats are listed but environments are not", async () => {

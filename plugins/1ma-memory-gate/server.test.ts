@@ -293,7 +293,7 @@ it("lets turns through unchecked, and says so, when a machine gives no reading f
       }),
     );
     const status = await harness.runCli(["status"]);
-    expect(status.stdout).toContain("a new thread turn starts unchecked: no memory reading");
+    expect(status.stdout).toContain("a new task turn starts unchecked: no memory reading");
     expect(JSON.parse((await harness.runCli(["status", "--json"])).stdout)).toMatchObject({
       hosts: [{ id: "hst_1", answer: { action: "start", why: "reading-unavailable" } }, {}],
     });
@@ -342,7 +342,7 @@ it("uses the stored settings and falls back to defaults on an out-of-range value
     const decide = harness.registrations.hooks["message.dispatch"]!;
     expect(await decide(newChat())).toMatchObject({ action: "wait" });
     expect((await harness.runCli(["status"])).stdout).toContain(
-      "4.0 GB free, 4.9 GB needed for a new thread turn",
+      "4.0 GB free, 4.9 GB needed for a new task turn",
     );
   } finally {
     await harness.lifecycle.dispose();
@@ -356,7 +356,7 @@ it("uses the stored settings and falls back to defaults on an out-of-range value
       await fallback.harness.registrations.hooks["message.dispatch"]!(newChat()),
     ).toMatchObject({ action: "wait" });
     expect((await fallback.harness.runCli(["status"])).stdout).toContain(
-      "0.5 GB free, 0.6 GB needed for a new thread turn",
+      "0.5 GB free, 0.6 GB needed for a new task turn",
     );
   } finally {
     await fallback.harness.lifecycle.dispose();
@@ -415,9 +415,9 @@ it("prints each machine's reading and the answer for a new chat", async () => {
     await startSampler(harness);
     const text = await harness.runCli(["status"]);
     expect(text.exitCode).toBe(0);
-    expect(text.stdout).toContain("Memory gate: on; 600 MB per thread");
+    expect(text.stdout).toContain("Memory gate: on; 600 MB per task");
     expect(text.stdout).toContain(
-      "Build box (connected): 4.0 GB free, 0.6 GB needed for a new thread turn, pressure 0%, read 0 s ago; a new thread turn starts; 0 messages held here",
+      "Build box (connected): 4.0 GB free, 0.6 GB needed for a new task turn, pressure 0%, read 0 s ago; a new task turn starts; 0 messages held here",
     );
     expect(text.stdout).toContain("Old (disconnected): no reading yet");
     const json = await harness.runCli(["status", "--json"]);
@@ -820,7 +820,7 @@ it("lets held messages and new turns go while the sampler is stopped, saying so 
     expect(stops()).toEqual([expect.objectContaining({ level: "warn" })]);
     expect(await s.harness.runCli(["status"])).toMatchObject({
       stdout: expect.stringContaining(
-        "a new thread turn starts unchecked: the memory sampler is stopped",
+        "a new task turn starts unchecked: the memory sampler is stopped",
       ),
     });
 

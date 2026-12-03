@@ -1,4 +1,4 @@
-Holds new thread turns in the queue while their machine is short of memory.
+Holds new task turns in the queue while their machine is short of memory.
 
 ## What it does
 
@@ -13,28 +13,28 @@ Holds new thread turns in the queue while their machine is short of memory.
 - Finds the container's limit through the process's own group and the groups
   above it, so a limit set on a parent group counts; the group with the least
   room left is the one that applies.
-- While fewer threads run or are starting on a machine than **Always allow
-  this many threads** (1 by default), a new one starts without the memory
+- While fewer tasks run or are starting on a machine than **Always allow
+  this many tasks** (1 by default), a new one starts without the memory
   check, even before the first reading: memory held by something else never
-  stops the only thread.
-- Otherwise a new thread turn starts when its machine has enough free memory
-  for one more thread (600 MB by default) and memory pressure is under the
+  stops the only task.
+- Otherwise a new task turn starts when its machine has enough free memory
+  for one more task (600 MB by default) and memory pressure is under the
   limit (10%). If not, it waits in the queue.
-- A thread it let through holds its share until its own memory shows in the
-  reading, so several queued threads do not all start on the same free
+- A task it let through holds its share until its own memory shows in the
+  reading, so several queued tasks do not all start on the same free
   memory: until its turn starts (at most 2 minutes, or as long as bb lists it
   as starting), and for 45 seconds from the start of the turn. If the very
   messages it let through are put back in the queue by another check (for
-  example the thread-count limit), the share is freed; the thread is checked
-  again when they are tried again. Other messages of the same thread change
+  example the task-count limit), the share is freed; the task is checked
+  again when they are tried again. Other messages of the same task change
   nothing.
 - Which messages it holds is read from bb's queue each time, never
   remembered. Held messages are tried again when one of them would go ahead
   now: after a reading, at the end of each sampling round, when the settings
-  change, when any thread finishes, fails, is archived or deleted, and when a
+  change, when any task finishes, fails, is archived or deleted, and when a
   newly held message appears. A message put back after such a retry does not
   cause the next one.
-- The thread-count limit stays as it is; this adds memory on top of it.
+- The task-count limit stays as it is; this adds memory on top of it.
 
 ## Budget of the group around the container
 
@@ -62,10 +62,10 @@ whatever runs the container decides. Three outcomes:
 - Works on Linux only. A machine that is not Linux lets every turn through
   once its first answer says so; before that the ordinary no-reading rule
   applies. `bb memory-gate status` says so.
-- A running thread is never stopped, and a reply to a running turn never
+- A running task is never stopped, and a reply to a running turn never
   waits.
 - **Send now** skips this plugin's wait, but bb's core can still hold the
-  message (for example in a paused thread).
+  message (for example in a paused task).
 - Memory used outside the container is seen only through the machine's
   available memory and the outer budget, when one is published.
 - A machine counts as unreadable from the latest of: 15 seconds after its
@@ -80,28 +80,28 @@ whatever runs the container decides. Three outcomes:
   says so once per stop. bb stops the sampler before it tells the plugin it is
   unloading, so every unload writes this line once as well.
 - bb does not report a turn that fails while it is being prepared, so a
-  thread that was let through but never starts stops holding its share after
+  task that was let through but never starts stops holding its share after
   2 minutes.
 - An inline send this plugin let through and a later check then held keeps
   its share until that message is tried again, at most 2 minutes: bb reports
   nothing that ties the new queued message to the attempt.
-- `bb memory-gate status` counts held messages (not threads) per machine, and
+- `bb memory-gate status` counts held messages (not tasks) per machine, and
   says so when the held list cannot be had. Its "needed" figure is the
-  threshold of the memory check; it does not apply when a thread goes ahead
-  under **Always allow this many threads** or the gate is off. It lists at
+  threshold of the memory check; it does not apply when a task goes ahead
+  under **Always allow this many tasks** or the gate is off. It lists at
   most 50 machines and counts the rest.
 
 ## Settings
 
 - **Wait for free memory**, on by default.
-- **Memory per thread (MB)**, 600 by default.
+- **Memory per task (MB)**, 600 by default.
 - **Memory pressure limit (%)**, 10 by default.
-- **Always allow this many threads**, 1 by default.
+- **Always allow this many tasks**, 1 by default.
 
 ## What it reads and changes
 
 It reads memory files of the Linux kernel and the outer budget file on each
-machine, the machine list, the list of running threads and the messages bb
-holds for this plugin, and follows bb's thread and queue events. It changes
+machine, the machine list, the list of running tasks and the messages bb
+holds for this plugin, and follows bb's task and queue events. It changes
 nothing; it only answers whether a new turn may start now, and asks bb to try
 held messages again.

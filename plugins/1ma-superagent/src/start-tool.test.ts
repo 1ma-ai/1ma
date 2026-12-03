@@ -173,7 +173,7 @@ describe("settings changed while a confirmed start checks its target", () => {
     expect(t.spawned).toEqual([]);
     expect(await actionState(t)).toBe("canceled");
     expect(t.harness.inspection.pendingInteractions.map((request) => request.title)).toContain(
-      "Thread start canceled",
+      "Task start canceled",
     );
     await t.harness.lifecycle.dispose();
   });

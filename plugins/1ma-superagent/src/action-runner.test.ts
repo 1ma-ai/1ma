@@ -209,7 +209,7 @@ describe("spawn actions", () => {
     expect(t.spawned).toEqual([]);
     expect(t.actions.get(id)).toMatchObject({ state: "canceled" });
     expect(t.questions.waiting().map((question) => question.card.title)).toEqual([
-      "Thread start canceled",
+      "Task start canceled",
     ]);
   });
 
@@ -439,7 +439,7 @@ describe("spawn actions", () => {
       t.stopping.failures = 4;
       const cards = ownerCards(t);
       await t.run();
-      expect(titles(t)).toEqual(["Canceled thread was created, could not be stopped yet"]);
+      expect(titles(t)).toEqual(["Canceled task was created, could not be stopped yet"]);
       if (how === "close") await cards.close();
       else await cards.press("ok");
       expect(t.questions.waiting()).toEqual([]);
@@ -466,7 +466,7 @@ describe("spawn actions", () => {
     t.stopping.failures = 2;
     t.advance(60_000);
     await t.run();
-    expect(titles(t)).toEqual(["Canceled thread was created, could not be stopped yet"]);
+    expect(titles(t)).toEqual(["Canceled task was created, could not be stopped yet"]);
     t.advance(60_000);
     await t.run();
     expect(t.questions.waiting()).toHaveLength(1);
@@ -483,12 +483,12 @@ describe("spawn actions", () => {
       chat.status = "active";
       t.advance(60_000);
       await t.run();
-      expect(titles(t)).toEqual(["Stopped thread of a canceled start came back to life"]);
+      expect(titles(t)).toEqual(["Stopped task of a canceled start came back to life"]);
       await cards.press("ok");
       chat.status = "idle";
       t.advance(60_000);
       await t.run();
-      expect(titles(t)).toEqual(["Canceled thread was created after all"]);
+      expect(titles(t)).toEqual(["Canceled task was created after all"]);
       await cards.press("ok");
     }
   });
@@ -529,7 +529,7 @@ describe("spawn actions", () => {
     await t.run();
     await t.run();
     expect(t.actions.get(id)?.result).toBe("stopped late");
-    expect(titles(t)).toEqual(["Canceled thread was created after all"]);
+    expect(titles(t)).toEqual(["Canceled task was created after all"]);
   });
 
   it("asks nothing more about an unknown start whose card the owner closed, and once at the reminder after Wait", async () => {
@@ -603,7 +603,7 @@ describe("spawn actions", () => {
     await t.run();
     expect(t.stopped).toEqual([]);
     expect(t.actions.get(id)).toMatchObject({ threadId: "thr_late", result: "replaced" });
-    expect(titles(t)).toEqual(["Canceled thread was created, could not be stopped yet"]);
+    expect(titles(t)).toEqual(["Canceled task was created, could not be stopped yet"]);
     await t.run();
     expect(t.stopped).toEqual(["thr_late"]);
     expect(t.actions.get(id)?.result).toBe("stopping late");
@@ -627,13 +627,13 @@ describe("spawn actions", () => {
     await t.run();
     expect(t.stopped).toEqual(["thr_late", "thr_late"]);
     expect(t.actions.get(id)).toMatchObject({ state: "canceled", result: "stopping late" });
-    expect(titles(t)).toEqual(["Stopped thread of a canceled start came back to life"]);
+    expect(titles(t)).toEqual(["Stopped task of a canceled start came back to life"]);
 
     chat.status = "idle";
     t.queues.set("thr_late", 1);
     await t.run();
     expect(t.stopped).toEqual(["thr_late", "thr_late", "thr_late"]);
-    expect(titles(t)).toEqual(["Stopped thread of a canceled start came back to life"]);
+    expect(titles(t)).toEqual(["Stopped task of a canceled start came back to life"]);
 
     await t.run();
     await t.run();
@@ -651,11 +651,11 @@ describe("spawn actions", () => {
     await t.run();
     const card = t.questions
       .waiting()
-      .find((item) => item.card.title === "Stopped thread of a canceled start came back to life");
+      .find((item) => item.card.title === "Stopped task of a canceled start came back to life");
     if (card === undefined) throw new Error("no revived card");
     expect(card.card.options.map((option) => [option.id, option.label])).toEqual([
       ["ok", "Got it"],
-      ["keep", "Keep this thread"],
+      ["keep", "Keep this task"],
     ]);
     t.questions.markOpen(card.id, "thr_bot", "tok", t.now());
     expect(
@@ -690,7 +690,7 @@ describe("spawn actions", () => {
     expect(titles(t)).toEqual([]);
     await t.run();
     expect(t.actions.get(id)?.result).toBe("stopped late");
-    expect(titles(t)).toEqual(["Canceled thread was created after all"]);
+    expect(titles(t)).toEqual(["Canceled task was created after all"]);
   });
 
   it("confirms no stop that was never sent after the first attempt failed", async () => {
@@ -731,7 +731,7 @@ describe("spawn actions", () => {
     await t.run();
     const card = t.questions
       .waiting()
-      .find((item) => item.card.title === "Stopped thread of a canceled start came back to life");
+      .find((item) => item.card.title === "Stopped task of a canceled start came back to life");
     if (card === undefined) throw new Error("no revived card");
     t.questions.markOpen(card.id, "thr_bot", "tok", t.now());
     t.questions.answer(
@@ -1005,10 +1005,10 @@ describe("a stop answered before the chat stopped", () => {
     thread.status = "idle";
     await run();
     expect(actions.get(action.id)?.result).toBe("stopped late");
-    expect(titles()).toEqual(["Canceled thread was created after all"]);
+    expect(titles()).toEqual(["Canceled task was created after all"]);
     await run();
     expect(stops).toHaveLength(1);
-    expect(titles()).toEqual(["Canceled thread was created after all"]);
+    expect(titles()).toEqual(["Canceled task was created after all"]);
   });
 });
 

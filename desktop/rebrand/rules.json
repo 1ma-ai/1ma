@@ -290,6 +290,67 @@
   },
   "keep": [
     {
+      "file": "plugins/provider-codex/src/bridge/fake-codex-app-server.mjs",
+      "text": "no rollout found for thread id",
+      "reason": "the fixture reproduces the external Codex app-server diagnostic consumed by the bridge"
+    },
+    {
+      "file": "plugins/provider-codex/src/bridge/fake-codex-app-server.mjs",
+      "text": "no archived rollout found for thread id",
+      "reason": "the fixture reproduces the external Codex app-server diagnostic consumed by the bridge"
+    },
+    {
+      "file": "plugins/provider-codex/src/bridge/fake-codex-app-server.mjs",
+      "text": "thread ${…} already has an active writer",
+      "reason": "the fixture reproduces the external Codex app-server diagnostic consumed by the bridge"
+    },
+    {
+      "text": "thread CPU time",
+      "reason": "the operating system measures CPU time for an execution thread"
+    },
+    {
+      "text": "provider thread",
+      "reason": "the agent provider calls its own session object a thread, distinct from the 1ma task hosting it"
+    },
+    {
+      "file": "plugins/prompt-library/server.ts",
+      "text": "new-thread favors",
+      "reason": "the prompt search help names the accepted --composer enum value new-thread"
+    },
+    {
+      "file": "packages/templates/src/templates/bb-guide-customization.md",
+      "text": "background thread instead of during a commit",
+      "reason": "the guide describes SQLite checkpointing on an operating-system thread"
+    },
+    {
+      "file": "apps/app/src/views/thread-detail/ThreadDetailWorkerPoolProvider.tsx",
+      "text": "diffs highlight on the main thread",
+      "reason": "the diff worker pool falls back to the browser's main execution thread"
+    },
+    {
+      "text": "message from thread:",
+      "reason": "the envelope parser uses this prefix in both 1ma and historical bb messages"
+    },
+    {
+      "text": "Provisioning thread failed",
+      "reason": "the app recognizes this exact system-row title from stored timelines and server responses, including those from an older client or server"
+    },
+    {
+      "file": "apps/server/src/services/desktop-browsers.ts",
+      "text": "A requested tab does not belong to this thread",
+      "reason": "matched by text in browser-automation's classifier, including older installed copies"
+    },
+    {
+      "file": "plugins/browser-automation/server.ts",
+      "text": "Session does not belong to this thread",
+      "reason": "matched by text in browser-automation's classifier, including older installed copies"
+    },
+    {
+      "file": "apps/app/src/views/SettingsView.tsx",
+      "text": "on a background thread",
+      "reason": "database checkpoints run on an operating-system thread"
+    },
+    {
       "text": "submit a BB plugin to the Community marketplace",
       "reason": "the Community marketplace is bb's community registry, a bb cloud service (phase 2)"
     },
@@ -307,6 +368,92 @@
     }
   ],
   "replace": [
+    {
+      "file": "plugins/push-notifications/skills/push-notifications/SKILL.md",
+      "text": "`thread` prints",
+      "to": "`task` prints",
+      "reason": "the skill names the push notification subcommand on its own"
+    },
+    {
+      "file": "packages/plugin-sdk/src/testing/app.tsx",
+      "text": "Actions for N threads",
+      "to": "Actions for N tasks",
+      "reason": "the SDK documentation quotes the visible menu caption in a code span"
+    },
+    {
+      "file": "packages/plugin-sdk/src/app-contract.ts",
+      "text": "Thread: Fix login",
+      "to": "Task: Fix login",
+      "reason": "the SDK documentation quotes a visible pill label in a code span"
+    },
+    {
+      "file": "plugins/bb-guide/introduction.ts",
+      "text": "projects, threads, and environments.",
+      "to": "projects, tasks, and environments. A task is one agent conversation. The API calls it a thread and its ID starts with `thr_`.",
+      "reason": "introduce the conversation name and its API spelling to agents"
+    },
+    {
+      "file": "packages/templates/src/templates/bb-guide-overview.md",
+      "text": "Thread — a single agent conversation. The fundamental unit of work.",
+      "to": "A task is one agent conversation. The API calls it a thread and its ID starts with `thr_`.",
+      "reason": "introduce the conversation name and its API spelling in the guide"
+    },
+    {
+      "file": "plugins/provider-claude-code/src/presentation.ts",
+      "exact": true,
+      "text": "Creating task",
+      "to": "Creating to-do",
+      "reason": "Claude plan items appear as to-dos within a conversation"
+    },
+    {
+      "file": "plugins/provider-claude-code/src/presentation.ts",
+      "exact": true,
+      "text": "Created task",
+      "to": "Created to-do",
+      "reason": "Claude plan items appear as to-dos within a conversation"
+    },
+    {
+      "file": "plugins/provider-claude-code/src/presentation.ts",
+      "exact": true,
+      "text": "Updating task",
+      "to": "Updating to-do",
+      "reason": "Claude plan items appear as to-dos within a conversation"
+    },
+    {
+      "file": "plugins/provider-claude-code/src/presentation.ts",
+      "exact": true,
+      "text": "Updated task",
+      "to": "Updated to-do",
+      "reason": "Claude plan items appear as to-dos within a conversation"
+    },
+    {
+      "file": "plugins/provider-claude-code/src/presentation.ts",
+      "exact": true,
+      "text": "Listing tasks",
+      "to": "Listing to-dos",
+      "reason": "Claude plan items appear as to-dos within a conversation"
+    },
+    {
+      "file": "plugins/provider-claude-code/src/presentation.ts",
+      "exact": true,
+      "text": "Listed tasks",
+      "to": "Listed to-dos",
+      "reason": "Claude plan items appear as to-dos within a conversation"
+    },
+    {
+      "file": "plugins/provider-claude-code/src/presentation.ts",
+      "exact": true,
+      "text": "Reading task",
+      "to": "Reading to-do",
+      "reason": "Claude plan items appear as to-dos within a conversation"
+    },
+    {
+      "file": "plugins/provider-claude-code/src/presentation.ts",
+      "exact": true,
+      "text": "Read task",
+      "to": "Read to-do",
+      "reason": "Claude plan items appear as to-dos within a conversation"
+    },
     {
       "text": "Written by bb: runs the bb command of the bb installed on this computer.",
       "to": "Written by 1ma: runs the bb command of the 1ma installed on this computer.",
@@ -346,12 +493,6 @@
       "text": "bb-managed workspace",
       "to": "1ma-managed workspace",
       "reason": "a workspace the app manages; bb joined to a word by a hyphen is never matched as the product, and the same messages go on with When 1ma removes that workspace"
-    },
-    {
-      "file": "plugins/plugin-api-docs/src/surfaces.ts",
-      "text": "restore, archive, and split threads",
-      "to": "restore, archive and split threads",
-      "reason": "the end of a bullet of the thread-list card in the plugin API docs (Use optimistic SDK writes and 1ma's actions to move, pin, …); bb holds a card bullet to 100 characters (plugins/plugin-api-docs/test/surfaces.test.ts), the longer name makes it 101, so the last serial comma goes"
     }
   ],
   "product": [
@@ -417,6 +558,108 @@
     }
   ],
   "testReplace": [
+    {
+      "file": "plugins/thread-list/app/list/ProjectList.sectionCreate.test.tsx",
+      "find": "Threads actions",
+      "replace": "Tasks actions",
+      "reason": "the section action menu composes its name from the built-in section title imported by the fixture and the menu suffix"
+    },
+    {
+      "file": "plugins/thread-list/app/rows/SidebarInlineRename.test.tsx",
+      "find": "{ name: \"Rename thread\" }",
+      "replace": "{ name: \"Rename task\" }",
+      "reason": "the shared rename dialog composes its submit button from Rename and the noun of the session kind, a separate JSX text in shared-ui, so no whole phrase links this fixture to the source"
+    },
+    {
+      "file": "apps/server/test/public/public-thread-data.test.ts",
+      "find": "stringContaining(`thread ${thread.id}`)",
+      "replace": "stringContaining(`task ${thread.id}`)",
+      "reason": "the diagnostic quotes an interpolated conversation ID; this assertion checks just the noun and the runtime ID"
+    },
+    {
+      "file": "apps/server/test/services/pending-interactions.test.ts",
+      "find": "reason: `Thread ${thread.id} belongs",
+      "replace": "reason: `Task ${thread.id} belongs",
+      "reason": "this expected provider mismatch reason interpolates its test ID between the noun and the rest of the diagnostic"
+    },
+    {
+      "file": "apps/app/src/components/commands/CommandPalette.cold-open.test.tsx",
+      "find": "\"new thr\"",
+      "replace": "\"new tas\"",
+      "reason": "the fixture types a partial search query for the New task command"
+    },
+    {
+      "file": "plugins/provider-retry/server.test.ts",
+      "find": "[<thread-id>]",
+      "replace": "[<task-id>]",
+      "reason": "the plugin command builds help from its registered positional name"
+    },
+    {
+      "file": "apps/server/test/services/environments/provider-orchestration.test.ts",
+      "find": "Workspace is being prepared by another thread",
+      "replace": "Workspace is being prepared by another task",
+      "reason": "the message originates in the environment-project-checkout plugin outside the server dependency graph"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-groups.test.ts",
+      "find": "selectCommandGroups(\"thread\").map((group) => group.name)).toEqual([\n      \"thread\",",
+      "replace": "selectCommandGroups(\"task\").map((group) => group.name)).toEqual([\n      \"task\",",
+      "reason": "the lazy loader receives the canonical name after entry-point argument normalization"
+    },
+    {
+      "file": "plugins/mcp/src/mcp-handler.test.ts",
+      "find": "message to a thread\"",
+      "replace": "message to a task\"",
+      "reason": "the search fixture describes its canonical command and the simulated client searches with the same product vocabulary"
+    },
+    {
+      "file": "apps/cli/src/__tests__/plugin-cli-proxy.test.ts",
+      "find": "group.name), \"help\"].sort()",
+      "replace": "group.name), \"help\", \"thread\"].sort()",
+      "reason": "the legacy group is also reserved while Commander accepts it alongside every canonical group and help"
+    },
+    {
+      "file": "apps/cli/src/__tests__/commander-errors.test.ts",
+      "find": "Commands: thread, browser, terminal",
+      "replace": "Commands: task, browser, terminal",
+      "reason": "the fixture formats its command list from Commander registrations"
+    },
+    {
+      "file": "packages/sdk/test/guide-area-attachment.test.ts",
+      "find": "chapter: \"threads\" }).content).toContain(\n      \"thread\",",
+      "replace": "chapter: \"tasks\" }).content).toContain(\n      \"Task commands\",",
+      "reason": "the SDK attachment test renders the canonical chapter and checks its heading; the old noun can also appear in machine-readable names"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/thread-list.test.ts",
+      "find": "Error: Invalid ID from --parent-thread:",
+      "replace": "Error: Invalid ID from --parent-task:",
+      "reason": "the CLI builds this diagnostic from the canonical option passed to its shared ID validator"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/thread-spawn.test.ts",
+      "find": "Error: Invalid ID from --parent-thread:",
+      "replace": "Error: Invalid ID from --parent-task:",
+      "reason": "the CLI builds this diagnostic from the canonical option passed to its shared ID validator"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/thread-update.test.ts",
+      "find": "Error: Invalid ID from --parent-thread:",
+      "replace": "Error: Invalid ID from --parent-task:",
+      "reason": "the CLI builds this diagnostic from the canonical option passed to its shared ID validator"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/guide.test.ts",
+      "find": "Available: threads, thread-inspection, thread-messaging, thread-lifecycle,",
+      "replace": "Available: tasks, task-inspection, task-messaging, task-lifecycle,",
+      "reason": "the SDK constructs this error by joining the keys of the chapter registry"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/guide.test.ts",
+      "find": "expect(chapters).toEqual([\"threads\", \"machines\"])",
+      "replace": "expect(chapters).toEqual([\"tasks\", \"machines\"])",
+      "reason": "the returned chapter field uses the canonical chapter name even when invoked with a legacy input"
+    },
     {
       "file": "apps/app/src/views/ToolsView.plugin-detail.test.tsx",
       "find": "/^BB/u",
@@ -491,6 +734,56 @@
     }
   ],
   "testKeep": [
+    {
+      "file": "apps/app/src/components/dialogs/RenameDialog.test.tsx",
+      "text": "Thread name",
+      "reason": "the fixture passes its own noun thread as entityLabel, and the dialog derives the textbox label from it"
+    },
+    {
+      "file": "apps/app/src/lib/command-palette/palette-thread-search.test.ts",
+      "text": "Search the thread list",
+      "reason": "the fixture title contains the tokens from the synthetic search query thread_search"
+    },
+    {
+      "file": "plugins/thread-list/sidebarRowRenders.test.tsx",
+      "text": "Thread e",
+      "reason": "the fixture interpolates its row letter into the synthetic title Thread followed by a letter"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/plugin-updates.test.ts",
+      "text": "thread\" takes precedence",
+      "reason": "the fixture intentionally shadows the reserved legacy name thread; the command displayed is the actual colliding name"
+    },
+    {
+      "file": "apps/server/test/services/plugins/plugin-cli.test.ts",
+      "text": "thread\"; core keeps",
+      "reason": "the plugin fixture registers the reserved legacy group and the collision diagnostic quotes its actual name"
+    },
+    {
+      "file": "apps/server/test/services/plugins/plugin-cli.test.ts",
+      "text": "thread inspect\"",
+      "reason": "the fixture's usage line names its own registered group thread; the commands skill rewrites usage by that registered name"
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginAppOverlays.test.tsx",
+      "text": "keeps sidebar thread actions available through a portal and route change",
+      "reason": "the product anatomy manifest uses this exact test title as its source anchor"
+    },
+    {
+      "file": "apps/server/test/perf/request-path-statements.test.ts",
+      "text": "thread history",
+      "reason": "the benchmark uses this literal as its growth-axis key in types, measurements and expected exceptions"
+    },
+    {
+      "file": "apps/server/test/threads/thread-title-regeneration.test.ts",
+      "text": "Message from another thread",
+      "reason": "the fixture supplies this exact agent message and checks that regeneration excludes it"
+    },
+    {
+      "file": "packages/thread-view/test/tool-call-parsing.test.ts",
+      "text": "1ma thread",
+      "reason": "the timeline parses saved transcripts from stage 3, including 1ma thread tell commands"
+    },
     {
       "file": "packages/thread-view/test/tool-call-parsing.test.ts",
       "text": "bb thread",
