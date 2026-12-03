@@ -1,80 +1,81 @@
-From 1ff0eeb0da187081e01b9161c5e8f3b914ac7ccb Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <hello@1ma.ai>
 Date: Wed, 2 Dec 2026 20:16:04 +0100
 Subject: [PATCH] 1ma: name the conversation command task and accept legacy
  invocations
 
 ---
- .../__tests__/cli-entry-errors.e2e.test.ts    | 10 +-
- .../src/__tests__/cli-error-output.test.ts    | 12 +--
- .../__tests__/command-output/browser.test.ts  |  2 +-
- .../__tests__/command-output/terminal.test.ts | 20 ++--
- .../command-output/thread-actions.test.ts     | 45 ++++-----
- .../command-output/thread-context.test.ts     |  4 +-
- .../command-output/thread-count.test.ts       | 17 ++--
- .../command-output/thread-fork.test.ts        | 16 +--
- .../thread-interactions.test.ts               | 44 ++++-----
- .../command-output/thread-list.test.ts        | 30 +++---
- .../command-output/thread-log.test.ts         | 34 +++----
- .../command-output/thread-open.test.ts        | 22 ++---
- .../thread-organization.test.ts               | 73 +++++++-------
- .../command-output/thread-output.test.ts      |  6 +-
- .../command-output/thread-pane.test.ts        |  8 +-
- .../command-output/thread-show.test.ts        | 29 +++---
- .../command-output/thread-spawn.test.ts       | 80 +++++++--------
- .../command-output/thread-tell.test.ts        | 32 +++---
- .../command-output/thread-update.test.ts      | 28 +++---
- .../command-output/thread-wait.test.ts        | 18 ++--
- .../src/__tests__/command-resolution.test.ts  | 36 +++----
- .../src/__tests__/commander-errors.test.ts    | 12 +--
- .../src/__tests__/plugin-cli-proxy.test.ts    |  2 +-
- apps/cli/src/__tests__/startup-graph.test.ts  | 46 +++++----
- apps/cli/src/__tests__/task-cli.test.ts       | 68 +++++++++++++
- apps/cli/src/command-groups.ts                |  7 +-
- apps/cli/src/command-resolution.ts            | 11 ++-
- apps/cli/src/commander-errors.ts              |  3 +-
- apps/cli/src/commands/browser.ts              |  9 +-
- apps/cli/src/commands/guide.ts                |  4 +-
- apps/cli/src/commands/terminal.ts             | 13 +--
- apps/cli/src/commands/thread/actions.ts       | 35 ++++---
- apps/cli/src/commands/thread/fork.ts          | 17 ++--
- apps/cli/src/commands/thread/index.ts         |  2 +-
- apps/cli/src/commands/thread/list.ts          | 28 +++---
- apps/cli/src/commands/thread/organization.ts  | 18 ++--
- apps/cli/src/commands/thread/spawn.ts         | 44 +++++----
- apps/cli/src/index.ts                         |  3 +
- apps/cli/src/json-shapes.ts                   | 16 +--
- apps/cli/src/task-option.ts                   |  7 ++
- apps/server/src/services/ai/ai-reply.ts       |  2 +-
- .../services/threads/thread-execution-plan.ts |  8 +-
- apps/server/test/ai/ai-reply.test.ts          |  2 +
- packages/bb-app/test/index.test.ts            |  4 +-
- packages/domain/src/plugin-cli.ts             |  1 +
- packages/scripts/test/run-cli.test.ts         |  4 +-
- packages/sdk/src/areas/guide.ts               | 54 +++++-----
- packages/thread-view/src/tool-call-parsing.ts |  4 +-
- .../tool-call-parsing-performance.test.ts     | 14 +--
- .../test/tool-call-parsing.test.ts            |  2 +
- plugins/account-pool/src/cli.ts               |  4 +-
- plugins/automations/src/automations.test.ts   |  2 +-
- plugins/automations/src/cli.ts                | 34 ++++---
- .../automations/src/server-harness.test.ts    | 10 +-
- plugins/browser-automation/cli.ts             | 33 ++++---
- plugins/browser-automation/server.test.ts     |  2 +-
- plugins/mcp/src/cli-runner.test.ts            |  4 +-
- plugins/mcp/src/command-index.test.ts         |  8 +-
- plugins/mcp/src/mcp-handler.test.ts           | 28 +++---
- plugins/mcp/src/mcp-handler.ts                |  4 +-
- plugins/mcp/src/policy.test.ts                | 98 ++++++++++---------
- plugins/mcp/src/policy.ts                     | 33 ++++---
- plugins/mcp/src/tools.ts                      |  2 +-
- plugins/prompt-library/server.ts              | 11 +--
- plugins/provider-retry/src/cli.ts             | 20 ++--
- plugins/push-notifications/server.test.ts     | 20 ++--
- plugins/push-notifications/server.ts          | 16 +--
- plugins/storage-retention/src/cli.ts          | 11 ++-
- tests/qa/scripts/environment-recovery.py      |  4 +-
- 69 files changed, 734 insertions(+), 616 deletions(-)
+ .../__tests__/cli-entry-errors.e2e.test.ts    |  10 +-
+ .../src/__tests__/cli-error-output.test.ts    |  12 +-
+ .../__tests__/command-output/browser.test.ts  |   2 +-
+ .../__tests__/command-output/terminal.test.ts |  20 ++--
+ .../command-output/thread-actions.test.ts     |  45 ++++----
+ .../command-output/thread-context.test.ts     |   4 +-
+ .../command-output/thread-count.test.ts       |  17 ++-
+ .../command-output/thread-fork.test.ts        |  16 +--
+ .../thread-interactions.test.ts               |  44 ++++----
+ .../command-output/thread-list.test.ts        |  30 ++---
+ .../command-output/thread-log.test.ts         |  34 +++---
+ .../command-output/thread-open.test.ts        |  22 ++--
+ .../thread-organization.test.ts               |  73 ++++++------
+ .../command-output/thread-output.test.ts      |   6 +-
+ .../command-output/thread-pane.test.ts        |   8 +-
+ .../command-output/thread-show.test.ts        |  29 +++--
+ .../command-output/thread-spawn.test.ts       |  80 +++++++-------
+ .../command-output/thread-tell.test.ts        |  32 +++---
+ .../command-output/thread-update.test.ts      |  28 ++---
+ .../command-output/thread-wait.test.ts        |  18 +--
+ .../src/__tests__/command-resolution.test.ts  |  36 +++---
+ .../src/__tests__/commander-errors.test.ts    |  12 +-
+ .../src/__tests__/plugin-cli-proxy.test.ts    |   2 +-
+ apps/cli/src/__tests__/startup-graph.test.ts  |  46 ++++----
+ apps/cli/src/__tests__/task-cli.test.ts       |  68 ++++++++++++
+ apps/cli/src/command-groups.ts                |   7 +-
+ apps/cli/src/command-resolution.ts            |  11 +-
+ apps/cli/src/commander-errors.ts              |   3 +-
+ apps/cli/src/commands/browser.ts              |   9 +-
+ apps/cli/src/commands/guide.ts                |   4 +-
+ apps/cli/src/commands/terminal.ts             |  13 ++-
+ apps/cli/src/commands/thread/actions.ts       |  35 +++---
+ apps/cli/src/commands/thread/fork.ts          |  17 +--
+ apps/cli/src/commands/thread/index.ts         |   2 +-
+ apps/cli/src/commands/thread/list.ts          |  28 ++---
+ apps/cli/src/commands/thread/organization.ts  |  18 +--
+ apps/cli/src/commands/thread/spawn.ts         |  44 +++++---
+ apps/cli/src/index.ts                         |   3 +
+ apps/cli/src/json-shapes.ts                   |  16 +--
+ apps/cli/src/task-option.ts                   |   7 ++
+ apps/server/src/services/ai/ai-reply.ts       |   2 +-
+ .../services/threads/thread-execution-plan.ts |   8 +-
+ apps/server/test/ai/ai-reply.test.ts          |   2 +
+ packages/bb-app/test/index.test.ts            |   4 +-
+ packages/domain/src/plugin-cli.ts             |   1 +
+ packages/scripts/test/run-cli.test.ts         |   4 +-
+ packages/sdk/src/areas/guide.ts               |  54 +++++----
+ .../components/ui/rename-session-dialog.tsx   |   7 +-
+ packages/thread-view/src/tool-call-parsing.ts |   4 +-
+ .../tool-call-parsing-performance.test.ts     |  14 ++-
+ .../test/tool-call-parsing.test.ts            |   2 +
+ plugins/account-pool/src/cli.ts               |   4 +-
+ plugins/automations/src/automations.test.ts   |   2 +-
+ plugins/automations/src/cli.ts                |  34 +++---
+ .../automations/src/server-harness.test.ts    |  10 +-
+ plugins/browser-automation/cli.ts             |  33 +++---
+ plugins/browser-automation/server.test.ts     |   2 +-
+ plugins/mcp/src/cli-runner.test.ts            |   4 +-
+ plugins/mcp/src/command-index.test.ts         |   8 +-
+ plugins/mcp/src/mcp-handler.test.ts           |  28 +++--
+ plugins/mcp/src/mcp-handler.ts                |   4 +-
+ plugins/mcp/src/policy.test.ts                | 104 ++++++++++--------
+ plugins/mcp/src/policy.ts                     |  37 ++++---
+ plugins/mcp/src/tools.ts                      |   2 +-
+ plugins/prompt-library/server.ts              |  11 +-
+ plugins/provider-retry/src/cli.ts             |  20 +---
+ plugins/push-notifications/server.test.ts     |  20 ++--
+ plugins/push-notifications/server.ts          |  16 +--
+ plugins/storage-retention/src/cli.ts          |  11 +-
+ tests/qa/scripts/environment-recovery.py      |   4 +-
+ 70 files changed, 746 insertions(+), 621 deletions(-)
  create mode 100644 apps/cli/src/__tests__/task-cli.test.ts
  create mode 100644 apps/cli/src/task-option.ts
 
@@ -3473,6 +3474,39 @@ index 5079101..09a85af 100644
    environment: "environments",
    env: "environments",
    worktree: "environments",
+diff --git a/packages/shared-ui/src/components/ui/rename-session-dialog.tsx b/packages/shared-ui/src/components/ui/rename-session-dialog.tsx
+index ee49617..509cd3a 100644
+--- a/packages/shared-ui/src/components/ui/rename-session-dialog.tsx
++++ b/packages/shared-ui/src/components/ui/rename-session-dialog.tsx
+@@ -53,6 +53,7 @@ function RenameSessionDialogContent({
+ }) {
+   const inputId = useId();
+   const errorId = useId();
++  const noun = session.kind === "thread" ? <>thread</> : session.kind;
+   const isPending = Boolean(session.pending);
+   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+     event.preventDefault();
+@@ -62,9 +63,9 @@ function RenameSessionDialogContent({
+   return (
+     <>
+       <DialogHeader>
+-        <DialogTitle>Rename {session.kind}</DialogTitle>
++        <DialogTitle>Rename {noun}</DialogTitle>
+         <DialogDescription>
+-          Choose a new name for this {session.kind}.
++          Choose a new name for this {noun}.
+         </DialogDescription>
+       </DialogHeader>
+       <form className="space-y-3" onSubmit={handleSubmit}>
+@@ -101,7 +102,7 @@ function RenameSessionDialogContent({
+             </Button>
+           ) : null}
+           <Button type="submit" disabled={isPending || session.cannotRetry}>
+-            Rename {session.kind}
++            Rename {noun}
+           </Button>
+         </DialogFooter>
+       </form>
 diff --git a/packages/thread-view/src/tool-call-parsing.ts b/packages/thread-view/src/tool-call-parsing.ts
 index 31aa741..7e74437 100644
 --- a/packages/thread-view/src/tool-call-parsing.ts
@@ -4086,7 +4120,7 @@ index 30e201c..d8483f1 100644
        ].join("\n\n"),
        inputSchema: codeSchema,
 diff --git a/plugins/mcp/src/policy.test.ts b/plugins/mcp/src/policy.test.ts
-index 89fd8be..5af5801 100644
+index 89fd8be..d92e3b9 100644
 --- a/plugins/mcp/src/policy.test.ts
 +++ b/plugins/mcp/src/policy.test.ts
 @@ -8,14 +8,14 @@ import {
@@ -4171,8 +4205,16 @@ index 89fd8be..5af5801 100644
      [["docs", "list"]],
      [["unknown-plugin-command"]],
      [[]],
-@@ -93,26 +103,24 @@ describe("evaluateCliAccess in read mode", () => {
+@@ -91,28 +101,32 @@ describe("evaluateCliAccess in read mode", () => {
+     expect(allowed(argv, "read")).toBe(false);
+   });
  
++  it("accepts the reserved legacy group for reads and denies its writes", () => {
++    expect(allowed(["thread", "list"], "read")).toBe(true);
++    expect(allowed(["thread", "list", "--help"], "read")).toBe(true);
++    expect(allowed(["thread", "spawn", "--prompt", "test"], "read")).toBe(false);
++  });
++
    it("refuses aliases, which a plugin could shadow", () => {
      expect(allowed(["threads", "list"], "read")).toBe(false);
 -    expect(allowed(["thread", "get", "thr_1"], "read")).toBe(false);
@@ -4204,7 +4246,7 @@ index 89fd8be..5af5801 100644
        false,
      );
      expect(allowed(["docs", "--help"], "read")).toBe(false);
-@@ -171,26 +179,26 @@ describe("READ_ONLY_COMMAND_PATHS", () => {
+@@ -171,26 +185,26 @@ describe("READ_ONLY_COMMAND_PATHS", () => {
        "skill search",
        "skill show",
        "status",
@@ -4246,7 +4288,7 @@ index 89fd8be..5af5801 100644
        "updates status",
      ]);
    });
-@@ -198,7 +206,7 @@ describe("READ_ONLY_COMMAND_PATHS", () => {
+@@ -198,7 +212,7 @@ describe("READ_ONLY_COMMAND_PATHS", () => {
  
  describe("evaluateCliAccess in write mode", () => {
    it.each([
@@ -4255,7 +4297,7 @@ index 89fd8be..5af5801 100644
      [["file", "write", "/tmp/x"]],
      [["docs", "list"]],
      [["plugin", "run", "docs", "list"]],
-@@ -228,10 +236,8 @@ describe("evaluateCliAccess in write mode", () => {
+@@ -228,10 +242,8 @@ describe("evaluateCliAccess in write mode", () => {
  
    it("refuses oversized or malformed argument lists", () => {
      expect(allowed(new Array(65).fill("x"), "write")).toBe(false);
@@ -4269,7 +4311,7 @@ index 89fd8be..5af5801 100644
  });
  
 diff --git a/plugins/mcp/src/policy.ts b/plugins/mcp/src/policy.ts
-index d71c146..f2afb5f 100644
+index d71c146..d5d9e0f 100644
 --- a/plugins/mcp/src/policy.ts
 +++ b/plugins/mcp/src/policy.ts
 @@ -31,21 +31,21 @@ export const READ_ONLY_COMMAND_PATHS: ReadonlySet<string> = new Set([
@@ -4309,16 +4351,34 @@ index d71c146..f2afb5f 100644
    "environment list",
    "environment show",
    "environment status",
-@@ -100,7 +100,8 @@ const TOP_LEVEL_ALIASES: ReadonlyMap<string, string> = new Map([
+@@ -100,7 +100,7 @@ const TOP_LEVEL_ALIASES: ReadonlyMap<string, string> = new Map([
    ["env", "environment"],
    ["envs", "environment"],
    ["environments", "environment"],
 -  ["threads", "thread"],
 +  ["threads", "task"],
-+  ["thread", "task"],
    ["projects", "project"],
    ["terminals", "terminal"],
    ["providers", "provider"],
+@@ -179,7 +179,8 @@ export function evaluateCliAccess(
+     return deny("The arguments are too long; pass long text through stdin.");
+   }
+ 
+-  const words = leadingWords(argv);
++  const reservedGroupArgv = argv[0] === "thread" ? ["task", ...argv.slice(1)] : argv;
++  const words = leadingWords(reservedGroupArgv);
+   const canonicalFirst =
+     words[0] === undefined
+       ? undefined
+@@ -201,7 +202,7 @@ export function evaluateCliAccess(
+     ...knownPaths,
+     ...READ_ONLY_BUNDLED_PLUGIN_COMMAND_PATHS,
+   ]);
+-  if (isHelpRequest(argv, readablePaths)) return { allowed: true };
++  if (isHelpRequest(reservedGroupArgv, readablePaths)) return { allowed: true };
+   const path = longestKnownPath(words, readablePaths);
+   if (
+     path !== null &&
 diff --git a/plugins/mcp/src/tools.ts b/plugins/mcp/src/tools.ts
 index b8954ef..a70c1cc 100644
 --- a/plugins/mcp/src/tools.ts
@@ -4630,6 +4690,3 @@ index a5bad11..010fa87 100644
      wait_for(lambda: thread_status() not in ("active", "stopping"))
      for attempt in range(1, 6):
          if row(environment_id)["teardown_attempt"] < attempt:
--- 
-2.47.3
-

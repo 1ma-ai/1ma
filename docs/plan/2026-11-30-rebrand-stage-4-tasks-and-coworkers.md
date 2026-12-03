@@ -111,7 +111,8 @@
 - `--target-thread` в Automations; `--thread` в Browser Automation, Prompt
   Library, Push Notifications и Storage Retention; команды
   `push-notifications thread` и `storage clear-thread`;
-- имена `thread`/`threads` в разборе команд встроенного плагина MCP;
+- имена `thread`/`threads` в разборе команд встроенного плагина MCP, включая
+  преобразование зарезервированного `thread` в `task` при проверке команд чтения;
 - `1ma 1ma-bots` и старые инструменты `bot_*` плагина 1ma Bots;
 - e2e superagent вызывает `thread spawn` у закреплённой сборки
   0.49.1-1ma.43515096970.1; переписать при обновлении закрепления.

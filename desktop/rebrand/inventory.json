@@ -6016,6 +6016,7 @@
 ["thread with `bb thread options --set daybreak=true`; it applies from the next","task with `1ma task options --set daybreak=true`; it applies from the next"],
 ["thread with tabs","task with tabs"],
 ["thread with two plugin namespaces","task with two plugin namespaces"],
+["thread","task"],
 ["thread"],
 ["thread's Goal, whatever its status, and waits for provider confirmation.","task's Goal, whatever its status, and waits for provider confirmation."],
 ["thread's configuration (`thread.start` and `turn.submit`), so keep them fast.","task's configuration (`thread.start` and `turn.submit`), so keep them fast."],
