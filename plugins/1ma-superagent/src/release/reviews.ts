@@ -227,6 +227,7 @@ export class Reviews {
     if (!row) return false;
     const address = this.current(row);
     if (!address) return false;
+    const live = this.targets().some((t) => t.id === row.target_id && t.mode === "live");
     const now = this.now();
     const accepted = this.db.transaction(() => {
       const changed = this.db
@@ -241,7 +242,7 @@ export class Reviews {
           row.attempt_id,
         );
       if (!changed.changes) return false;
-      if (result.blockers.length) {
+      if (live && result.blockers.length) {
         const id = randomUUID();
         const quote = result.blockers.map((b) => "> " + JSON.stringify(b)).join("\n");
         const text =
