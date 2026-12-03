@@ -7,7 +7,8 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { questionPayloadSchema, questionRpcContract } from "./src/card.js";
 import { cardView, closeRequest, initialCard, reduceCard, shouldClose } from "./src/card-model.js";
-import { cardStrings } from "./strings.js";
+import { RELEASES_PANEL_PATH, ReleasesPanel } from "./src/release/panel.js";
+import { cardStrings, releasePanelStrings } from "./strings.js";
 
 function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionProps) {
   const rpc = useRpc<typeof questionRpcContract>();
@@ -130,4 +131,11 @@ function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionP
 
 export default definePluginApp((app) => {
   app.slots.pendingInteraction({ id: "question", component: QuestionCard });
+  app.slots.navPanel({
+    id: "releases",
+    title: releasePanelStrings.title,
+    icon: "Rocket",
+    path: RELEASES_PANEL_PATH,
+    component: ReleasesPanel,
+  });
 });
