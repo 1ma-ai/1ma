@@ -152,24 +152,26 @@ async function readResult(path: string) {
 }
 
 async function commandState(files: CommandFiles): Promise<ReleaseCommandState> {
+  const state = await commandStatus(files);
+  return { ...state, tail: await logTail(files.log) };
+}
+
+type CommandStatus = DistributiveOmit<ReleaseCommandState, "tail">;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+async function commandStatus(files: CommandFiles): Promise<CommandStatus> {
   const finished = await readResult(files.result);
-  const tail = await logTail(files.log);
-  if (finished) return { ...finished, tail };
+  if (finished) return finished;
   const raw = await readJsonFile(files.pid).catch(() => null);
-  if (raw === undefined) return { status: "absent", tail };
+  if (raw === undefined) return { status: "absent" };
   const parsed = pidRecord.safeParse(raw);
-  if (!parsed.success) return { status: "lost", tail };
+  if (!parsed.success) return { status: "lost" };
   const pid = parsed.data;
   if (pid.pid === null) {
-    return Date.now() - pid.claimedAt < CLAIM_GRACE_MS
-      ? { status: "running", tail }
-      : { status: "lost", tail };
+    return Date.now() - pid.claimedAt < CLAIM_GRACE_MS ? { status: "running" } : { status: "lost" };
   }
-  if (alive(pid.pid) && (await processStart(pid.pid)) === pid.start) {
-    return { status: "running", tail };
-  }
-  const late = await readResult(files.result);
-  return late ? { ...late, tail } : { status: "lost", tail };
+  if (alive(pid.pid) && (await processStart(pid.pid)) === pid.start) return { status: "running" };
+  return (await readResult(files.result)) ?? { status: "lost" };
 }
 
 export async function releaseCommandStatus(

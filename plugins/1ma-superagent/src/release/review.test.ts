@@ -13,6 +13,7 @@ const target = {
   id: "app",
   repo: "a/b",
   macRepoPath: "/repo",
+  mode: "live" as "live" | "shadow",
   ownerPaths: [],
   reviewModels: [
     { providerId: "codex", model: "gpt-6.2-sol" },
@@ -37,7 +38,7 @@ const pull: PullRequest = {
   baseRef: "main",
 };
 const result = { blockers: [{ file: "x", line: 1, scenario: "lost data" }], ownerNeeded: false };
-function fixture() {
+function fixture(mode: "live" | "shadow" = "live") {
   const db = new Database(":memory:");
   MIGRATIONS.forEach((sql) => db.exec(sql));
   const links = new PrStore(db);
@@ -64,7 +65,7 @@ function fixture() {
   };
   const reviews = new Reviews(
     db,
-    () => [target],
+    () => [{ ...target, mode }],
     io,
     () => now,
   );
@@ -210,6 +211,15 @@ it("retries unknown delivery after a minute, then flags a silent author after an
   await f.pass();
   expect(f.rows()[0]?.owner_attention).toBe("author_silent");
   expect(f.io.send).toHaveBeenCalledTimes(2);
+});
+it("records shadow findings without writing to the author", async () => {
+  const f = fixture("shadow");
+  await f.pass();
+  expect(await f.reviews.verdict("reviewer", result)).toBe(true);
+  await f.pass();
+  expect(f.rows()[0]?.state).toBe("done");
+  expect(f.message()).toBeUndefined();
+  expect(f.io.send).not.toHaveBeenCalled();
 });
 it("flags a deleted author", async () => {
   const f = fixture();

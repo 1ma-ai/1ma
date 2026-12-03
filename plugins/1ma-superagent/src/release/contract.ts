@@ -2,6 +2,17 @@ import { z } from "zod";
 import { isRepoName } from "../github/names.js";
 
 const name = z.string().trim().min(1).max(200);
+const command = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(4096)
+      .refine((value) => !value.includes("\0")),
+  )
+  .min(1)
+  .max(64);
+export const RELEASE_MODES = ["shadow", "live"] as const;
 export const targetSchema = z.object({
   id: name,
   repo: name.toLowerCase().refine(isRepoName),
@@ -11,6 +22,10 @@ export const targetSchema = z.object({
     .min(1)
     .max(32),
   ownerPaths: z.array(z.string().min(1).max(1024)).max(256),
+  mode: z.enum(RELEASE_MODES).default("shadow"),
+  verify: command.optional(),
+  deploy: command.optional(),
+  deployed: command.optional(),
 });
 export type Target = z.infer<typeof targetSchema>;
 const targets = z

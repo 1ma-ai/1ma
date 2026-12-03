@@ -14,6 +14,15 @@ server has not been seen.
 
 In projects without a remote, threads get the claim tool once the machine finds a watched, non-excluded checkout at the project root or directly below it. Pass `checkout` relative to the thread’s environment to claim a PR with that checkout’s origin and branch. Omitting it selects the environment root.
 
+- On the control server, releases the reviewed pull requests of each release
+  target: every pass takes one step of a run (prepare, verify, push, deploy,
+  check). A target starts in `shadow` mode, which only prepares and verifies;
+  `live` also pushes, deploys and tells each author how their PR ended.
+- Sends the owner one push notification per release, failure or decision.
+- The **Releases** panel shows each target's queue, the running step, the last
+  published commit and why it waits, with stop, continue, retry, approve and
+  helper buttons.
+
 ## Settings
 
 - **Server role**: `executor` by default, which only lets its chats claim

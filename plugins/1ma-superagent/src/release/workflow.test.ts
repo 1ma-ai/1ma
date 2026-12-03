@@ -82,6 +82,7 @@ it("delivers a verdict after Linux reconnects and consumes its author's metadata
         {
           repo,
           id: "app",
+          mode: "live",
           macRepoPath: "/repo",
           ownerPaths: [],
           reviewModels: [

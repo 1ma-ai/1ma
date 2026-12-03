@@ -42,9 +42,11 @@ export interface Address {
   server_id: ServerId;
   thread_id: string;
 }
+export const RUN_MESSAGE_KINDS = ["released", "failed", "stopped"] as const;
 interface Message extends Address {
   message_id: string;
   attempt_id: string;
+  kind: string;
   text: string;
   attempts: number;
 }
@@ -56,9 +58,9 @@ export interface ReviewIO {
   resume(thread: string, row: Review): Promise<void>;
   clean(row: Review): Promise<void>;
   language(): Promise<CardLanguage>;
-  send(message: Message, row: Review): Promise<"sent" | "queued">;
+  send(message: Message, row: Review | null): Promise<"sent" | "queued">;
 }
-const ready = `pr_state='open' AND draft=0 AND base_ref='main' AND link_kind='claim' AND conflict_chat IS NULL AND delivery_server_id IS NOT NULL AND delivery_thread_id IS NOT NULL`;
+export const ready = `pr_state='open' AND draft=0 AND base_ref='main' AND link_kind='claim' AND conflict_chat IS NULL AND delivery_server_id IS NOT NULL AND delivery_thread_id IS NOT NULL`;
 export class Reviews {
   constructor(
     private db: Database.Database,
@@ -109,6 +111,18 @@ export class Reviews {
         dispute ?? prior?.dispute_text ?? null,
         prior?.blockers_json ?? "[]",
       );
+  }
+  retry(repo: string, pr: number, head: string) {
+    const row = this.latest(repo, pr, head);
+    const target = this.targets().find((t) => t.repo === repo && t.id === row?.target_id);
+    if (!row || !target || row.state !== "failed" || !this.current(row)) return false;
+    this.db.transaction(() => {
+      this.add(target, repo, pr, head, row);
+      this.db
+        .prepare("UPDATE release_reviews SET owner_attention=NULL WHERE attempt_id=?")
+        .run(row.attempt_id);
+    })();
+    return true;
   }
   running(thread: string) {
     return this.db
@@ -213,6 +227,7 @@ export class Reviews {
     if (!row) return false;
     const address = this.current(row);
     if (!address) return false;
+    const live = this.targets().some((t) => t.id === row.target_id && t.mode === "live");
     const now = this.now();
     const accepted = this.db.transaction(() => {
       const changed = this.db
@@ -227,7 +242,7 @@ export class Reviews {
           row.attempt_id,
         );
       if (!changed.changes) return false;
-      if (result.blockers.length) {
+      if (live && result.blockers.length) {
         const id = randomUUID();
         const quote = result.blockers.map((b) => "> " + JSON.stringify(b)).join("\n");
         const text =
@@ -368,10 +383,13 @@ export class Reviews {
       .all(this.now());
     for (const message of messages) {
       if (!admitted()) return;
-      const row = this.db
-        .prepare<[string], Review>("SELECT * FROM release_reviews WHERE attempt_id=?")
-        .get(message.attempt_id);
-      if (!row || !this.author(row, message.thread_id, message.server_id)) continue;
+      const fromRun = (RUN_MESSAGE_KINDS as readonly string[]).includes(message.kind);
+      const row = fromRun
+        ? null
+        : this.db
+            .prepare<[string], Review>("SELECT * FROM release_reviews WHERE attempt_id=?")
+            .get(message.attempt_id);
+      if (!fromRun && (!row || !this.author(row, message.thread_id, message.server_id))) continue;
       const attempt = message.attempts + 1;
       const next = this.now() + ([1, 5, 15][attempt - 1] ?? 30) * MINUTE;
       if (
@@ -383,7 +401,7 @@ export class Reviews {
       )
         continue;
       try {
-        const state = await this.io.send(message, row);
+        const state = await this.io.send(message, row ?? null);
         this.db
           .prepare(
             "UPDATE release_messages SET state=?,updated_at=?,last_error=NULL WHERE message_id=?",
@@ -402,7 +420,7 @@ export class Reviews {
               String(error).slice(0, 500),
               message.message_id,
             );
-          if (missing)
+          if (missing && row)
             this.db
               .prepare(
                 "UPDATE release_reviews SET owner_attention='undeliverable' WHERE attempt_id=?",
