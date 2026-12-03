@@ -386,7 +386,7 @@ export function rebrandString(text, context, rules) {
       return occurrences(text)
         .filter((index) => range.start <= index && index < range.end)
         .map((index) => ({ index, kind: "product" }));
-    return [{ index: range.start, kind: "keep" }];
+    return [{ index: range.start, length: range.end - range.start, kind: "keep" }];
   });
   decisions.push(...conversationDecisions(text, context, rules, ranges));
   if (LINK.test(text)) decisions.push({ kind: "link" });
@@ -883,7 +883,27 @@ function marked(text, decisions) {
       !product.includes(offset) &&
       !replaced.some((d) => d.index <= offset && offset < d.index + d.length),
   );
-  return { product, kept, replaced };
+  // A word a keep rule holds stays only within the rule's whole phrase.
+  const held = decisions
+    .filter((d) => d.kind === "keep" && d.length !== undefined)
+    .map((d) => [d.index, Math.min(text.length, d.index + d.length)]);
+  return { product, kept, replaced, held };
+}
+
+// A span of original offsets in a form that drops or moves some characters.
+function movedSpan(position, [start, end]) {
+  const inside = [];
+  for (let offset = start; offset < end; offset += 1)
+    if (position.has(offset)) inside.push(position.get(offset));
+  return inside.length === 0 ? null : [Math.min(...inside), Math.max(...inside) + 1];
+}
+
+// Whether a kept word counts for a match of start..end shifted by shift: a word
+// a keep rule holds counts only when the match covers the rule's phrase.
+function heldOutside(held, offset, shift, start, end) {
+  return held.some(
+    ([from, to]) => from <= offset && offset < to && (from + shift < start || to + shift > end),
+  );
 }
 
 // Matching ignores case: a component may capitalise the text a test passes in.
@@ -897,7 +917,7 @@ function lowered(text) {
 }
 
 // The same text as a regular expression would spell it, with the bb offsets moved.
-function escapedForm(text, product, kept) {
+function escapedForm(text, product, kept, held = []) {
   const escaped = escapedRegex(text);
   const position = new Map();
   escaped.map.forEach((original, index) => {
@@ -907,6 +927,7 @@ function escapedForm(text, product, kept) {
     match: lowered(escaped.text),
     product: product.map((offset) => position.get(offset)),
     kept: kept.map((offset) => position.get(offset)),
+    held: held.map((span) => movedSpan(position, span)).filter(Boolean),
   };
 }
 
@@ -932,6 +953,7 @@ export function createIndex(rules) {
       entry.match,
       entry.product.join(","),
       entry.kept.join(","),
+      (entry.held ?? []).join(";"),
       entry.rebranded ? "r" : "",
       entry.docs ? "d" : "",
     ].join("\u0001");
@@ -943,7 +965,17 @@ export function createIndex(rules) {
       byKey.set(key, list);
     }
   };
-  const variants = (text, product, kept, scope, explicit, rebranded, rule = null, docs = false) => {
+  const variants = (
+    text,
+    product,
+    kept,
+    scope,
+    explicit,
+    rebranded,
+    rule = null,
+    docs = false,
+    held = [],
+  ) => {
     const base = { text, map: Array.from({ length: text.length }, (_, i) => i) };
     const squashed = collapsed(text);
     const cut = trimmed(squashed.text);
@@ -963,8 +995,9 @@ export function createIndex(rules) {
         match: lowered(form.text),
         product: move(product),
         kept: move(kept),
+        held: held.map((span) => movedSpan(position, span)).filter(Boolean),
       };
-      entry.escaped = escapedForm(form.text, entry.product, entry.kept);
+      entry.escaped = escapedForm(form.text, entry.product, entry.kept, entry.held);
       add(entry);
     }
   };
@@ -987,16 +1020,17 @@ export function createIndex(rules) {
   };
   const templateKeys = new Map();
   const template = (parts, scope, rebranded) => {
-    const forms = parts.map(({ text, product, kept }) => ({
+    const forms = parts.map(({ text, product, kept, held = [] }) => ({
       match: lowered(text),
       product,
       kept,
-      escaped: escapedForm(text, product, kept),
+      held,
+      escaped: escapedForm(text, product, kept, held),
     }));
     const entry = {
       scope,
       rebranded,
-      parts: forms.map(({ match, product, kept }) => ({ match, product, kept })),
+      parts: forms.map(({ match, product, kept, held }) => ({ match, product, kept, held })),
       escaped: forms.map((form) => form.escaped),
     };
     const keys = new Set();
@@ -1027,8 +1061,8 @@ export function createIndex(rules) {
       );
     },
     learn(text, decisions, scope = null) {
-      const { product, kept, replaced } = marked(text, decisions);
-      variants(text, product, kept, scope, false, true);
+      const { product, kept, replaced, held } = marked(text, decisions);
+      variants(text, product, kept, scope, false, true, null, false, held);
       // A replaced text reaches tests as a plain substring, so only a phrase
       // may: a two-letter override would rewrite every bb of those tests.
       for (const decision of replaced) {
@@ -1174,6 +1208,7 @@ export function propagate(text, index, options = {}) {
         for (const [offset, kind] of own) {
           const at = offset + shift;
           if (at < start || at + wordLength(haystack, at) > end) continue;
+          if (kind === "kept" && heldOutside(form.held, offset, shift, start, end)) continue;
           consider(at, {
             length: overlap.length,
             words,
@@ -1289,6 +1324,8 @@ function templateEvidence(haystack, marks, parts, at, minWords, fill) {
   if (at > 0 && /^\s+threads?\b/u.test(part.match)) {
     for (const [offset, kind] of own) {
       if (!/^threads?\b/u.test(part.match.slice(offset))) continue;
+      if (kind === "kept" && part.held.some(([from, to]) => from <= offset && offset < to))
+        continue;
       for (const match of haystack.matchAll(/(?<![\w:.])\d+\s+(threads?)\b/gu))
         found.push({
           offset: match.index + match[0].length - match[1].length,
@@ -1399,6 +1436,7 @@ function templateEvidence(haystack, marks, parts, at, minWords, fill) {
     if (words < minWords) continue;
     for (const [offset, kind] of own) {
       const position = offset + shift;
+      if (kind === "kept" && heldOutside(part.held, offset, shift, start, end)) continue;
       if (position >= start && position + wordLength(haystack, position) <= end)
         found.push({ offset: position, length, words, kind });
     }

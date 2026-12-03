@@ -1751,6 +1751,28 @@ test("rendered expectations follow counts and composed row titles without changi
   assert.match(result, /"delay:500 thread A should stop"/u);
 });
 
+test("a word a keep rule holds stays only where the test quotes the rule's whole phrase", () => {
+  const root = tree({
+    "packages/runtime/package.json": manifest("@bb/runtime"),
+    "packages/runtime/src/runtime.ts": [
+      'log(`Deferring the restart for thread "${id}": thread "${busy}" is mid-turn.`);',
+      'log(`Cannot resume thread "${id}": provider thread "${providerId}" is hosted elsewhere`);',
+    ].join("\n"),
+    "packages/runtime/src/runtime.test.ts": [
+      "expect(line.includes('thread \"t-busy\"')).toBe(true);",
+      "expect(line.includes('provider thread \"p-1\"')).toBe(true);",
+    ].join("\n"),
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+  rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+  const source = readFileSync(path.join(root, "packages/runtime/src/runtime.ts"), "utf8");
+  assert.match(source, /: task "\$\{busy\}"/u);
+  assert.match(source, /provider thread "\$\{providerId\}"/u);
+  const result = readFileSync(path.join(root, "packages/runtime/src/runtime.test.ts"), "utf8");
+  assert.match(result, /'task "t-busy"'/u);
+  assert.match(result, /'provider thread "p-1"'/u);
+});
+
 test("expected text follows renamed ID placeholders but keeps protocol methods and IDs", () => {
   const root = tree({
     "apps/cli/package.json": manifest("@bb/cli"),
