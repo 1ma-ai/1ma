@@ -1,3 +1,4 @@
+import { agentText } from "../strings.js";
 import { z } from "zod";
 import { BotsError } from "./errors.js";
 import { FACT_MAX, MEMORY_MAX } from "./limits.js";
@@ -16,16 +17,13 @@ export const memoryChangeSchema = z.object({
     .describe("append or forget one fact; overwrite replaces the whole memory"),
   fact: z.string().optional().describe("append and forget: the fact, one line"),
   content: z.string().optional().describe("overwrite: the whole new memory"),
-  expectedSha256: z
-    .string()
-    .optional()
-    .describe("overwrite: sha256 from the bot_read this memory was based on"),
+  expectedSha256: z.string().optional().describe(agentText.memoryHashHint),
 });
 
 export function memoryChangeOf(input: z.infer<typeof memoryChangeSchema>): MemoryChange {
   if (input.action === "overwrite") {
     if (input.content === undefined || input.expectedSha256 === undefined) {
-      throw new BotsError("invalid", "overwrite needs content and expectedSha256 from bot_read");
+      throw new BotsError("invalid", agentText.missingOverwriteFields);
     }
     return { action: "overwrite", content: input.content, expectedSha256: input.expectedSha256 };
   }

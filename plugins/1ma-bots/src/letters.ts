@@ -26,7 +26,7 @@ export function resolveBot(store: BotStore, reference: string): string {
   if (named.length > 1) {
     throw new BotsError("invalid", `Several coworkers are named ${reference}; use the coworker id`);
   }
-  throw new BotsError("not_found", `No coworker ${reference}; find it with bot_find`);
+  throw new BotsError("not_found", agentText.unknownCoworker(reference));
 }
 
 // One transaction: the limit check and the count it guards cannot interleave.
@@ -48,7 +48,7 @@ export function routeLetter(
     const { database: db, owner } = store;
     const fromBotId = store.botOfThread(args.fromThreadId);
     if (fromBotId === null) {
-      throw new BotsError("forbidden", "Only a coworker's thread can write to another coworker");
+      throw new BotsError("forbidden", agentText.needsSenderTask);
     }
     const { toBotId, toThreadId } = args;
     if (resolveBot(store, args.to) !== toBotId)
@@ -62,10 +62,10 @@ export function routeLetter(
       );
     }
     if (toThreadId === null) {
-      throw new BotsError("not_found", "The recipient coworker has no thread yet");
+      throw new BotsError("not_found", agentText.noRecipientTask);
     }
     if (store.botOfThread(toThreadId) !== toBotId) {
-      throw new BotsError("invalid", "That thread does not belong to the recipient coworker");
+      throw new BotsError("invalid", agentText.wrongRecipientTask);
     }
 
     dropSpend(store, args.now);
