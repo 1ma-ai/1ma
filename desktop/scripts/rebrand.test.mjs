@@ -1720,6 +1720,58 @@ describe("conversation wording in reviewed contexts", () => {
   }
 });
 
+test("rendered expectations follow counts and composed row titles without changing resource IDs", () => {
+  const root = tree({
+    "apps/app/package.json": manifest("@bb/app"),
+    "apps/app/src/rows.ts": [
+      'const countLabel = `${count} thread${count === 1 ? "" : "s"} selected`;',
+      'const caption = "Parent thread";',
+      "const disclosure = `Collapse ${title} threads`;",
+      "const reveal = `Expand ${title} threads`;",
+    ].join("\n"),
+    "apps/app/src/rows.test.ts": [
+      'const row = { title: "Parent thread" };',
+      'expect(countLabel).toBe("3 threads selected");',
+      'expect(disclosure).toBe("Collapse Parent thread threads");',
+      'expect(label).toBe(`${open ? "Expand" : "Collapse"} Parent thread threads`);',
+      'expect(other).toBe(`${open ? "Expand" : wording} Parent thread threads`);',
+      'expect(row.id).toBe("thread-test");',
+      'send({ text: "delay:500 thread A should stop" });',
+      "type Rendered = `Collapse ${string} threads`;",
+    ].join("\n"),
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+  rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+  const result = readFileSync(path.join(root, "apps/app/src/rows.test.ts"), "utf8");
+  assert.match(result, /"3 tasks selected"/u);
+  assert.match(result, /"Collapse Parent task tasks"/u);
+  assert.match(result, /`\$\{open \? "Expand" : "Collapse"\} Parent task tasks`/u);
+  assert.match(result, /`\$\{open \? "Expand" : wording\} Parent task threads`/u);
+  assert.match(result, /"thread-test"/u);
+  assert.match(result, /"delay:500 thread A should stop"/u);
+});
+
+test("expected text follows renamed ID placeholders but keeps protocol methods and IDs", () => {
+  const root = tree({
+    "apps/cli/package.json": manifest("@bb/cli"),
+    "apps/cli/src/guide.ts": [
+      'export const usage = "List this thread with bb terminal list --thread <thread-id>";',
+      'export const scope = "for thread";',
+    ].join("\n"),
+    "apps/cli/src/guide.test.ts": [
+      'expect(out).toContain("List this thread with bb terminal list --thread <thread-id>");',
+      "expect(error).toThrow(/Invalid JSON-RPC result for thread\\/fork/);",
+      'expect(lookup("thread-test")).toBe("hi for thread-test");',
+    ].join("\n"),
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+  rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+  const result = readFileSync(path.join(root, "apps/cli/src/guide.test.ts"), "utf8");
+  assert.match(result, /"List this task with 1ma terminal list --task <task-id>"/u);
+  assert.match(result, /result for thread\\\/fork/u);
+  assert.match(result, /"hi for thread-test"/u);
+});
+
 test("a lone noun the UI displays is product text, the same word as a value stays code", () => {
   const root = tree({
     "apps/app/package.json": manifest("@bb/app"),

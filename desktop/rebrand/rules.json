@@ -559,6 +559,48 @@
   ],
   "testReplace": [
     {
+      "file": "plugins/thread-list/app/list/ProjectList.sectionCreate.test.tsx",
+      "find": "Threads actions",
+      "replace": "Tasks actions",
+      "reason": "the section action menu composes its name from the built-in section title imported by the fixture and the menu suffix"
+    },
+    {
+      "file": "plugins/thread-list/app/rows/SidebarInlineRename.test.tsx",
+      "find": "{ name: \"Rename thread\" }",
+      "replace": "{ name: \"Rename task\" }",
+      "reason": "the shared rename dialog composes its submit button from Rename and the noun of the session kind, a separate JSX text in shared-ui, so no whole phrase links this fixture to the source"
+    },
+    {
+      "file": "apps/server/test/public/public-thread-data.test.ts",
+      "find": "stringContaining(`thread ${thread.id}`)",
+      "replace": "stringContaining(`task ${thread.id}`)",
+      "reason": "the diagnostic quotes an interpolated conversation ID; this assertion checks just the noun and the runtime ID"
+    },
+    {
+      "file": "apps/server/test/services/pending-interactions.test.ts",
+      "find": "reason: `Thread ${thread.id} belongs",
+      "replace": "reason: `Task ${thread.id} belongs",
+      "reason": "this expected provider mismatch reason interpolates its test ID between the noun and the rest of the diagnostic"
+    },
+    {
+      "file": "apps/app/src/components/commands/CommandPalette.cold-open.test.tsx",
+      "find": "\"new thr\"",
+      "replace": "\"new tas\"",
+      "reason": "the fixture types a partial search query for the New task command"
+    },
+    {
+      "file": "plugins/provider-retry/server.test.ts",
+      "find": "[<thread-id>]",
+      "replace": "[<task-id>]",
+      "reason": "the plugin command builds help from its registered positional name"
+    },
+    {
+      "file": "apps/server/test/services/environments/provider-orchestration.test.ts",
+      "find": "Workspace is being prepared by another thread",
+      "replace": "Workspace is being prepared by another task",
+      "reason": "the message originates in the environment-project-checkout plugin outside the server dependency graph"
+    },
+    {
       "file": "apps/cli/src/__tests__/command-groups.test.ts",
       "find": "selectCommandGroups(\"thread\").map((group) => group.name)).toEqual([\n      \"thread\",",
       "replace": "selectCommandGroups(\"task\").map((group) => group.name)).toEqual([\n      \"task\",",
@@ -692,6 +734,41 @@
     }
   ],
   "testKeep": [
+    {
+      "file": "apps/app/src/components/dialogs/RenameDialog.test.tsx",
+      "text": "Thread name",
+      "reason": "the fixture passes its own noun thread as entityLabel, and the dialog derives the textbox label from it"
+    },
+    {
+      "file": "apps/app/src/lib/command-palette/palette-thread-search.test.ts",
+      "text": "Search the thread list",
+      "reason": "the fixture title contains the tokens from the synthetic search query thread_search"
+    },
+    {
+      "file": "plugins/thread-list/sidebarRowRenders.test.tsx",
+      "text": "Thread e",
+      "reason": "the fixture interpolates its row letter into the synthetic title Thread followed by a letter"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/plugin-updates.test.ts",
+      "text": "thread\" takes precedence",
+      "reason": "the fixture intentionally shadows the reserved legacy name thread; the command displayed is the actual colliding name"
+    },
+    {
+      "file": "apps/server/test/services/plugins/plugin-cli.test.ts",
+      "text": "thread\"; core keeps",
+      "reason": "the plugin fixture registers the reserved legacy group and the collision diagnostic quotes its actual name"
+    },
+    {
+      "file": "apps/server/test/services/plugins/plugin-cli.test.ts",
+      "text": "thread inspect\"",
+      "reason": "the fixture's usage line names its own registered group thread; the commands skill rewrites usage by that registered name"
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginAppOverlays.test.tsx",
+      "text": "keeps sidebar thread actions available through a portal and route change",
+      "reason": "the product anatomy manifest uses this exact test title as its source anchor"
+    },
     {
       "file": "apps/server/test/perf/request-path-statements.test.ts",
       "text": "thread history",

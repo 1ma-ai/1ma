@@ -507,6 +507,15 @@ function negativeAssertion(node) {
   return false;
 }
 
+// The strings an expression can evaluate to, when each branch is a literal.
+function knownStrings(node) {
+  if (ts.isParenthesizedExpression(node)) return knownStrings(node.expression);
+  if (ts.isStringLiteralLike(node)) return [node.text];
+  if (!ts.isConditionalExpression(node)) return null;
+  const [whenTrue, whenFalse] = [knownStrings(node.whenTrue), knownStrings(node.whenFalse)];
+  return whenTrue && whenFalse ? [...whenTrue, ...whenFalse] : null;
+}
+
 // A literal shown as it is: a JSX child, possibly through conditional branches,
 // a branch whose other branch is prose, or the noun a plural helper counts.
 function displayed(node) {
@@ -748,6 +757,10 @@ function literalEdits(file, text, options) {
           ...contextOf(node),
           negative: negativeAssertion(node),
           continued: ts.isTemplateHead(node) || ts.isTemplateMiddle(node),
+          lead:
+            node.parent && ts.isTemplateSpan(node.parent)
+              ? knownStrings(node.parent.expression)
+              : null,
         },
         false,
       );
@@ -832,6 +845,8 @@ function anchorKeys(text) {
     keys.add(`${noun}:${before}>${after}`);
     keys.add(`${noun}:>${after}`);
     keys.add(`${noun}:${before}>`);
+    if (/^threads?$/u.test(noun) && /(?:^|(?<![\w:.])\d+)\s*$/u.test(text.slice(0, index)))
+      keys.add("counted conversation");
     if (
       /^threads?$/u.test(noun) &&
       /^:\s|^\s+(?:thread[-_]|thr_|th_)/u.test(text.slice(index + noun.length))
@@ -1094,6 +1109,20 @@ export function propagate(text, index, options = {}) {
   }
   const replaces = [];
   const visible = (entry) => entry.scope === null || scope === null || scope.has(entry.scope);
+  for (const [label, offsets] of options.fixtureLabels ?? []) {
+    for (let at = text.indexOf(label); at >= 0; at = text.indexOf(label, at + label.length)) {
+      if (/[\w./-]/u.test(text[at - 1] ?? "") || /[\w/-]/u.test(text[at + label.length] ?? ""))
+        continue;
+      for (const offset of offsets)
+        consider(at + offset, {
+          kind: "product",
+          length: label.length,
+          repeated: true,
+          words: wordCount(label),
+          rebranded,
+        });
+    }
+  }
   const candidates = new Set();
   for (const key of anchorKeys(haystack))
     for (const entry of index.byKey.get(key) ?? [])
@@ -1106,8 +1135,17 @@ export function propagate(text, index, options = {}) {
         let at = haystack.indexOf(form.match);
         at !== -1;
         at = haystack.indexOf(form.match, at + 1)
-      )
-        replaces.push({ index: at, length: form.length, to: form.to });
+      ) {
+        const value = text.slice(at, at + form.length);
+        const nounChange = form.match.replace(/\bthreads?\b/gu, (word) =>
+          word.replace("thread", "task"),
+        );
+        const to =
+          nounChange !== form.match && nounChange === lowered(form.to)
+            ? value.replace(/\b([Tt])hread(s?)\b/gu, "$1ask$2")
+            : form.to;
+        replaces.push({ index: at, length: form.length, to });
+      }
     }
   }
   for (const entry of candidates) {
@@ -1188,6 +1226,10 @@ export function propagate(text, index, options = {}) {
       continue;
     const word = text.slice(offset, offset + wordLength(text, offset));
     if (/^[Tt]hreads?$/u.test(word)) {
+      const placeholder = [...text.matchAll(ID_PLACEHOLDER)].some(
+        (match) => match.index + match[0].indexOf("thread") === offset,
+      );
+      if (/^(?:\\?\/|-[a-z])/u.test(text.slice(offset + word.length)) && !placeholder) continue;
       decisions.push({
         index: offset,
         length: word.length,
@@ -1243,6 +1285,36 @@ function templateEvidence(haystack, marks, parts, at, minWords, fill) {
   ];
   const found = [];
   if (own.length === 0) return found;
+  // Count templates may interpolate the plural suffix or the following verb.
+  if (at > 0 && /^\s+threads?\b/u.test(part.match)) {
+    for (const [offset, kind] of own) {
+      if (!/^threads?\b/u.test(part.match.slice(offset))) continue;
+      for (const match of haystack.matchAll(/(?<![\w:.])\d+\s+(threads?)\b/gu))
+        found.push({
+          offset: match.index + match[0].length - match[1].length,
+          length: match[0].length,
+          words: 2,
+          kind,
+        });
+    }
+  }
+  if (
+    parts.length === 2 &&
+    at === 1 &&
+    parts[0].match.trim() &&
+    part.match.trim() &&
+    haystack.startsWith(parts[0].match) &&
+    haystack.endsWith(part.match) &&
+    haystack.length > parts[0].match.length + part.match.length
+  ) {
+    for (const [offset, kind] of own)
+      found.push({
+        offset: haystack.length - part.match.length + offset,
+        length: haystack.length,
+        words: wordCount(haystack),
+        kind,
+      });
+  }
   const shifts = new Set();
   for (const mark of marks) for (const [offset] of own) shifts.add(mark - offset);
   for (const shift of shifts) {
@@ -1450,7 +1522,7 @@ export function packageGraph(root, files) {
 }
 
 // Fenced examples distinguish commands, prose and code on each line.
-function markdownEdits(file, text, rules, record) {
+function markdownEdits(file, text, rules, record, learn) {
   const edits = [];
   let fenced = false;
   let textFence = false;
@@ -1481,6 +1553,21 @@ function markdownEdits(file, text, rules, record) {
             : { ...decision, index: decision.index - lead.length },
         );
         record(file, line, result, decisions);
+        const previous = lines[position - 1]
+          ?.trim()
+          .split(/\b(?:bb|threads?)\b/iu)
+          .at(-1)
+          ?.trim();
+        if (!fenced && previous && /^\s+\S/u.test(line) && result !== line) {
+          const prefix = previous + " ";
+          const leading = line.length - line.trimStart().length;
+          learn(
+            prefix + line.trimStart(),
+            decisions
+              .filter((d) => d.index >= leading)
+              .map((d) => ({ ...d, index: prefix.length + d.index - leading })),
+          );
+        }
         if (result !== line) edits.push({ start: offset, end: offset + line.length, text: result });
       }
       if (!fenced)
@@ -1806,7 +1893,9 @@ export function rebrandTree(root, rules, { write = false } = {}) {
             wholeTemplates: true,
           })
         : kind === "markdown"
-          ? markdownEdits(file, text, rules, note(scope))
+          ? markdownEdits(file, text, rules, note(scope), (line, decisions) =>
+              index.learn(line, decisions, scope),
+            )
           : manifestEdits(file, text, rules, note(scope));
     rewrite(file, edits, text, changed);
   }
@@ -1884,15 +1973,66 @@ export function rebrandTree(root, rules, { write = false } = {}) {
           decisions.push({ ...decision, index: decision.index + start });
       return { result: compose(pattern, decisions, rules.replacement), decisions };
     };
+    // Text after an interpolation of known strings renders after each of them; it
+    // follows the source only where every rendering agrees.
+    const afterKnown = (cooked, values, chosen) => {
+      const outcomes = values.map((value) => {
+        const decisions = propagate(value + cooked, index, chosen)
+          .decisions.filter((decision) => decision.index >= value.length)
+          .map((decision) => ({ ...decision, index: decision.index - value.length }));
+        return { result: compose(cooked, decisions, rules.replacement), decisions };
+      });
+      return outcomes.every((outcome) => outcome.result === outcomes[0].result)
+        ? outcomes[0]
+        : propagate(cooked, index, chosen);
+    };
+    // A rendered name can include a fixture title or label that followed a source.
+    const fixtureLabels = new Map();
+    literalEdits(file, text, {
+      rules,
+      decide: (literal, context) => {
+        if (
+          rebranded &&
+          /\b[Tt]hreads?\b/u.test(literal) &&
+          (/^(?:title|displayTitle|label|message)$/u.test(context.name ?? "") ||
+            /^Threads?$/u.test(literal) ||
+            /^[A-Z][\w-]*(?: [\w-]+)+$/u.test(literal))
+        ) {
+          const outcome = propagate(literal, index, options);
+          const nouns = outcome.decisions.filter(
+            (decision) =>
+              decision.kind === "replace" &&
+              /^[Tt]hreads?$/u.test(
+                literal.slice(decision.index, decision.index + decision.length),
+              ) &&
+              /^tasks?$/iu.test(decision.to),
+          );
+          if (nouns.length && compose(literal, nouns, rules.replacement) === outcome.result)
+            fixtureLabels.set(
+              literal,
+              nouns.map((decision) => decision.index),
+            );
+        }
+        return { result: literal, decisions: [] };
+      },
+    });
+    options.fixtureLabels = fixtureLabels;
+    continuedOptions.fixtureLabels = fixtureLabels;
     const edits = literalEdits(file, text, {
       rules,
-      decide: (cooked, context) =>
-        named(cooked) ??
-        withRenames(
-          cooked,
-          propagate(cooked, index, context.continued ? continuedOptions : options),
-          rules,
-        ),
+      decide: (cooked, context) => {
+        const chosen = context.continued ? continuedOptions : options;
+        return (
+          named(cooked) ??
+          withRenames(
+            cooked,
+            context.lead
+              ? afterKnown(cooked, context.lead, chosen)
+              : propagate(cooked, index, chosen),
+            rules,
+          )
+        );
+      },
       regexes: (pattern) => withRenames(pattern, byAlternative(pattern, {}), rules),
     });
     text = rewrite(file, edits, text, testsChanged);
