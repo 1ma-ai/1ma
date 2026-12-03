@@ -17,7 +17,7 @@ let session events wake stale discovery without publishing their lists.
 ---
  .../promptbox/FollowUpPromptBox.tsx           |  49 +-
  .../cache-owners/realtime-cache-registry.ts   |  10 +-
- .../cache-owners/system-cache-effects.ts      |  20 +-
+ .../cache-owners/system-cache-effects.ts      |  19 +-
  apps/app/src/hooks/queries/query-keys.ts      |  28 +-
  .../src/hooks/queries/system-queries.test.ts  |  20 +
  apps/app/src/hooks/queries/system-queries.ts  |  79 +++-
@@ -27,7 +27,7 @@ let session events wake stale discovery without publishing their lists.
  .../selection-state.ts                        |   2 +
  .../app/src/hooks/useThreadCreationOptions.ts | 106 ++++-
  .../thread-detail-prompt-area-harness.tsx     |  36 +-
- .../ThreadDetailPromptArea.test.tsx           | 424 +++++++++++++++++-
+ .../ThreadDetailPromptArea.test.tsx           | 423 +++++++++++++++++-
  .../thread-detail/ThreadDetailPromptArea.tsx  | 150 +++++--
  apps/server/src/internal/events.ts            |   6 +-
  .../server/src/services/plugins/plugin-api.ts |  16 +
@@ -42,6 +42,7 @@ let session events wake stale discovery without publishing their lists.
  .../plugin-provider-registration.test.ts      |  17 +
  .../provider-model-catalog-store.test.ts      | 291 +++++++++---
  .../providers/session-model-catalog.test.ts   | 227 +++++++---
+ .../first-party-provider-plugins.test.ts      |   1 +
  packages/domain/src/provider-types.ts         |   1 +
  packages/plugin-sdk/src/backend-contract.ts   |   9 +-
  .../plugin-sdk/src/internal/host-policy.ts    |  11 +-
@@ -49,11 +50,12 @@ let session events wake stale discovery without publishing their lists.
  packages/sdk/src/areas/common.ts              |   5 +-
  packages/sdk/src/areas/system.ts              |   3 +-
  packages/server-contract/src/api/system.ts    |  20 +
+ .../server-contract/test/contract.test.ts     |   4 +-
  plugins/account-pool/src/operations.ts        |   2 +
  plugins/account-pool/src/server.test.ts       |  35 ++
  plugins/account-pool/src/server.ts            |  15 +-
- plugins/provider-codex/server.ts              |   3 +-
- 38 files changed, 1706 insertions(+), 370 deletions(-)
+ plugins/provider-codex/server.ts              |   2 +-
+ 40 files changed, 1707 insertions(+), 371 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/FollowUpPromptBox.tsx b/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
 index 5f6b470..0fd523b 100644
@@ -174,7 +176,7 @@ index e7c5ffb..f7a6279 100644
  }
  
 diff --git a/apps/app/src/hooks/cache-owners/system-cache-effects.ts b/apps/app/src/hooks/cache-owners/system-cache-effects.ts
-index be91957..b292818 100644
+index be91957..1642ded 100644
 --- a/apps/app/src/hooks/cache-owners/system-cache-effects.ts
 +++ b/apps/app/src/hooks/cache-owners/system-cache-effects.ts
 @@ -1,4 +1,4 @@
@@ -213,12 +215,11 @@ index be91957..b292818 100644
        const [, environmentId, routedHostId] = query.queryKey;
        if (typeof routedHostId === "string") return routedHostId === hostId;
        if (typeof environmentId === "string") {
-@@ -199,7 +201,17 @@ export function invalidateSystemExecutionOptions({
+@@ -199,7 +201,16 @@ export function invalidateSystemExecutionOptions({
        }
        return primaryHostId === null || primaryHostId === hostId;
      },
 +  };
-+  // Refetch normally joins a pending first read. A task may already use new credentials.
 +  void queryClient.cancelQueries({
 +    ...filters,
 +    predicate: (query) =>
@@ -1126,7 +1127,7 @@ index b10705c..7f86d3e 100644
  
  vi.mock("@/hooks/mutations/project-mutations", () => ({
 diff --git a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
-index b6ae08f..fd8aacf 100644
+index b6ae08f..2b938c5 100644
 --- a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 @@ -10,6 +10,7 @@ import type {
@@ -1433,7 +1434,7 @@ index b6ae08f..fd8aacf 100644
    });
  
    async function settledSelection(
-@@ -2329,3 +2547,197 @@ describe("ThreadDetailPromptArea", () => {
+@@ -2329,3 +2547,196 @@ describe("ThreadDetailPromptArea", () => {
      });
    });
  });
@@ -1481,7 +1482,6 @@ index b6ae08f..fd8aacf 100644
 +    if (mock === undefined) throw new Error("Missing selection hook fixture");
 +    stub.mockImplementation(actual.useThreadCreationOptions);
 +    vi.spyOn(sdk.hosts, "list").mockResolvedValue([]);
-+    // Keep the mock for the other prompt-area tests.
 +    return () => {
 +      stub.mockImplementation(mock);
 +      vi.restoreAllMocks();
@@ -3372,6 +3372,18 @@ index 53a43c5..947f482 100644
 +    });
 +  });
  });
+diff --git a/apps/server/test/services/plugins/first-party-provider-plugins.test.ts b/apps/server/test/services/plugins/first-party-provider-plugins.test.ts
+index 392d556..ce9b43b 100644
+--- a/apps/server/test/services/plugins/first-party-provider-plugins.test.ts
++++ b/apps/server/test/services/plugins/first-party-provider-plugins.test.ts
+@@ -260,6 +260,7 @@ describe("first-party provider plugins", () => {
+             supportsFork: true,
+             supportsSessionRewind: true,
+             modelCatalogScope: "host",
++            modelCatalogIsAdvisoryForResume: true,
+           },
+           composerActions: [skills, explicitSkills, plan, goal],
+         });
 diff --git a/packages/domain/src/provider-types.ts b/packages/domain/src/provider-types.ts
 index d024d8d..1f9f879 100644
 --- a/packages/domain/src/provider-types.ts
@@ -3549,6 +3561,28 @@ index e878ace..e2e638b 100644
      if (query.projectId !== undefined && query.environmentId !== undefined) {
        context.addIssue({
          code: "custom",
+diff --git a/packages/server-contract/test/contract.test.ts b/packages/server-contract/test/contract.test.ts
+index 7804b5d..8c95a4b 100644
+--- a/packages/server-contract/test/contract.test.ts
++++ b/packages/server-contract/test/contract.test.ts
+@@ -498,14 +498,16 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
+   },
+   {
+     reason:
+-      "System provider lookups may target a host indirectly or directly, omit provider id to use the host default, omit the project when no project checkout should scope the model list, omit preferCached to wait for model discovery instead of answering a cached model-load failure, and omit capability to return the full roster.",
++      "System provider lookups may target a host indirectly or directly, omit provider id to use the host default, omit the project when no project checkout should scope the model list, omit preferCached to wait for model discovery instead of answering a cached model-load failure, and omit capability to return the full roster. With a task ID, the server resolves the saved provider and workspace. An explicit retry flag lets current reads retry failed discovery.",
+     fields: [
+       "systemExecutionOptionsQuerySchema.environmentId",
+       "systemExecutionOptionsQuerySchema.hostId",
+       "systemExecutionOptionsQuerySchema.preferCached",
+       "systemExecutionOptionsQuerySchema.projectId",
+       "systemExecutionOptionsQuerySchema.providerId",
++      "systemExecutionOptionsQuerySchema.retryFailed",
+       "systemExecutionOptionsQuerySchema.selectedModel",
++      "systemExecutionOptionsQuerySchema.threadId",
+       "systemProvidersQuerySchema.capability",
+       "systemProvidersQuerySchema.environmentId",
+       "systemProvidersQuerySchema.hostId",
 diff --git a/plugins/account-pool/src/operations.ts b/plugins/account-pool/src/operations.ts
 index ea6611f..344d99f 100644
 --- a/plugins/account-pool/src/operations.ts
@@ -3682,15 +3716,14 @@ index a176888..8d7d9d7 100644
          }
          return parentPool === null ? [] : neutralized(provider);
 diff --git a/plugins/provider-codex/server.ts b/plugins/provider-codex/server.ts
-index 83791ca..581a573 100644
+index 83791ca..d47ec4d 100644
 --- a/plugins/provider-codex/server.ts
 +++ b/plugins/provider-codex/server.ts
-@@ -37,7 +37,8 @@ export default function plugin(bb: BbPluginApi) {
+@@ -37,7 +37,7 @@ export default function plugin(bb: BbPluginApi) {
        installUrl: "https://developers.openai.com/codex/cli",
        brandPrefix: "GPT-",
      },
 -    models: { scope: "host" },
-+    // Discovery lists the maintenance child's provider. A resumed session can retain another.
 +    models: { scope: "host", advisoryForResume: true },
      ...CODEX_NATIVE_ROOTS_DECLARATION,
      maintenance: { health: true, usage: true, installation: true },
