@@ -1802,6 +1802,8 @@ test("a lone noun the UI displays is product text, the same word as a value stay
       'export const usage = `in ${plural(report.count, "thread")}`;',
       'export const archived = <span>{n} {n === 1 ? "thread" : "threads"}</span>;',
       'const label = single ? "thread" : `${n} threads`;',
+      'const noun = (ids: string[]) => (ids.length === 1 ? "thread" : "threads");',
+      'const route = nested ? "thread" : "project";',
       'const kind = lookup(project, "thread");',
       'const surface = compact ? "thread-compact" : "thread";',
       'const aliases = ["clear-thread"];',
@@ -1814,6 +1816,8 @@ test("a lone noun the UI displays is product text, the same word as a value stay
   assert.match(result, /plural\(report\.count, "task"\)/u);
   assert.match(result, /n === 1 \? "task" : "tasks"/u);
   assert.match(result, /single \? "task" : `\$\{n\} tasks`/u);
+  assert.match(result, /ids\.length === 1 \? "task" : "tasks"/u);
+  assert.match(result, /nested \? "thread" : "project"/u);
   assert.match(result, /lookup\(project, "thread"\)/u);
   assert.match(result, /compact \? "thread-compact" : "thread"/u);
   assert.match(result, /\["clear-thread"\]/u);

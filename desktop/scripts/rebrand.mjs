@@ -517,7 +517,8 @@ function knownStrings(node) {
 }
 
 // A literal shown as it is: a JSX child, possibly through conditional branches,
-// a branch whose other branch is prose, or the noun a plural helper counts.
+// a branch whose other branch is prose or the same noun in the other number, or
+// the noun a plural helper counts.
 function displayed(node) {
   let current = node;
   let sibling = null;
@@ -544,6 +545,13 @@ function displayed(node) {
     sibling &&
     (ts.isStringLiteralLike(sibling) || ts.isTemplateExpression(sibling)) &&
     /\S\s+\S/u.test(sibling.getText())
+  )
+    return true;
+  if (
+    sibling &&
+    ts.isStringLiteralLike(sibling) &&
+    ts.isStringLiteralLike(node) &&
+    (sibling.text === `${node.text}s` || node.text === `${sibling.text}s`)
   )
     return true;
   return (
