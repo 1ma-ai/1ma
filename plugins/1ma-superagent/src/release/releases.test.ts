@@ -325,7 +325,7 @@ it("asks the owner once per review decision and per head awaiting approval", asy
   f.review(2, H2, { ownerNeeded: true });
   await f.passes(3);
   expect(f.io.notify.mock.calls.map((call) => call[1]).toSorted()).toEqual([
-    `a/b#1 ${H1.slice(0, 10)}: the author thread is gone, findings were not delivered`,
+    `a/b#1 ${H1.slice(0, 10)}: the author task is gone, findings were not delivered`,
     `a/b#2 ${H2.slice(0, 10)}: owner approval is needed at this head`,
   ]);
   f.record(2, OLD);
