@@ -106,6 +106,7 @@ function harness() {
       deploy: ["./deploy"],
       deployed: ["./deployed"],
       timeouts: { ...DEFAULT_TIMEOUTS },
+      mode: "live",
     },
     queue: async () => state.queue,
     readPulls: async (heads) =>
@@ -233,7 +234,7 @@ describe("advanceRun", () => {
       expect(await advance()).toMatchObject({
         action,
         detail: expect.stringContaining("host unavailable"),
-        outcome: action === "finished" ? "nothing" : null,
+        outcome: action === "finished" ? "unverified" : null,
       });
     }
   });
@@ -246,7 +247,7 @@ describe("advanceRun", () => {
     const results = await untilFinished();
     expect(state.starts).toEqual(["verify.0", "verify.1"]);
     expect(state.prepares).toBe(1);
-    expect(results.at(-1)?.outcome).toBe("nothing");
+    expect(results.at(-1)?.outcome).toBe("unverified");
   });
 
   it("stops the target for the owner when main moved during a lost push", async () => {
@@ -336,7 +337,7 @@ describe("advanceRun", () => {
       .set("verify.0", finished(null, "timeout"))
       .set("verify.1", { status: "lost", tail: "" });
     const results = await untilFinished();
-    expect(results.at(-1)).toMatchObject({ step: "failed", outcome: "nothing" });
+    expect(results.at(-1)).toMatchObject({ step: "failed", outcome: "unverified" });
     expect(state.pushCalls).toBe(0);
   });
 
@@ -387,6 +388,63 @@ describe("advanceRun", () => {
     expect(await advance()).toMatchObject({ action: "held" });
     expect(store.liveRun(TARGET)).toBeNull();
     store.setHold(TARGET, false, null, state.clock);
+    expect(await advance()).toMatchObject({ action: "started" });
+  });
+
+  it("keeps the failure tail on the finished run", async () => {
+    const { state, store, untilFinished } = harness();
+    state.commands.set("verify.0", finished(1, null, "test failed: boom\n"));
+    await untilFinished();
+    expect(store.getRun(TARGET, "a1")).toMatchObject({ tail: "test failed: boom\n" });
+  });
+
+  it("finishes a shadow run after verification without pushing", async () => {
+    const { deps, state, store, untilFinished } = harness();
+    deps.config.mode = "shadow";
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", green);
+    const results = await untilFinished();
+    expect(actions(results)).toEqual(["started", "prepared", "finished"]);
+    expect(results.at(-1)).toMatchObject({ step: "done", outcome: "shadow" });
+    expect(state.pushCalls).toBe(0);
+    expect(state.starts).toEqual(["verify.0"]);
+    expect(store.getRun(TARGET, "a1")).toMatchObject({ mode: "shadow" });
+  });
+
+  it("keeps the mode a run started with when the setting changes", async () => {
+    const { deps, state, advance, untilFinished } = harness();
+    deps.config.mode = "shadow";
+    state.commands.set("verify.0", green);
+    expect(await advance()).toMatchObject({ action: "started" });
+    deps.config.mode = "live";
+    const results = await untilFinished();
+    expect(results.at(-1)).toMatchObject({ outcome: "shadow" });
+    expect(state.pushCalls).toBe(0);
+  });
+
+  it("does not run the same heads on the same main again until the owner retries", async () => {
+    const { state, store, advance, untilFinished } = harness();
+    state.commands.set("verify.0", finished(1));
+    await untilFinished();
+    expect(await advance()).toMatchObject({ action: "unchanged" });
+    expect(store.liveRun(TARGET)).toBeNull();
+    state.queue = [{ pr: 1, sha: HEAD_1 }];
+    expect(await advance()).toMatchObject({ action: "started" });
+  });
+
+  it("runs the same heads again after the owner retries the last run", async () => {
+    const { state, store, advance, untilFinished } = harness();
+    state.commands.set("verify.0", finished(1));
+    await untilFinished();
+    expect(await advance()).toMatchObject({ action: "unchanged" });
+    expect(store.retryRun(TARGET, "a1", state.clock)).toBe(true);
+    expect(await advance()).toMatchObject({ action: "started" });
+  });
+
+  it("runs the same heads again once main moved", async () => {
+    const { state, advance, untilFinished } = harness();
+    state.commands.set("verify.0", finished(1));
+    await untilFinished();
+    state.main = OTHER;
     expect(await advance()).toMatchObject({ action: "started" });
   });
 

@@ -9,14 +9,29 @@ import type { Executor, ServerId, ThreadMetadataRow } from "../observation.js";
 import { ownerLanguage } from "../owner-language.js";
 import { repoPolicy } from "../repos.js";
 import type { Config } from "../settings.js";
+import { hostContract } from "../host-contract.js";
 import { reviewContract } from "./review-contract.js";
-import { ticketSchema, ticketKey, replySchema, reviewMetadata, verdictSchema } from "./contract.js";
+import { RELEASES_TAG, releasesRpcContract } from "./panel-contract.js";
+import { Releases } from "./releases.js";
+import type { ReleaseHost } from "./run.js";
+import {
+  ticketSchema,
+  ticketKey,
+  replySchema,
+  reviewMetadata,
+  verdictSchema,
+  type Target,
+} from "./contract.js";
 import { Reviews, missingThread, type Review } from "./reviews.js";
 
 const verdictTool = "sa_review_verdict";
 const replyTool = "sa_review_reply";
 const refused = { isError: true, content: [{ type: "text" as const, text: "review_not_current" }] };
 const metadataSchema = z.record(z.string(), z.unknown());
+const helperMetadata = z.object({
+  helper: z.object({ repo: z.string(), pr: z.number(), head: z.string() }),
+});
+const LONG_HOST_CALL_MS = 10 * 60000;
 function ticketFor(metadata: unknown, repo: string, pr: number) {
   const fields = metadataSchema.safeParse(metadata);
   const ticket = ticketSchema.safeParse(fields.data?.[ticketKey(repo, pr)]);
@@ -48,6 +63,17 @@ export function registerRelease(
     if (!result) throw Error("server_offline");
     return result;
   };
+  const projectFor = async (hostId: string, repoPath: string, repo: string) => {
+    const projects = await bb.sdk.projects.list({ signal });
+    const project =
+      projects.find((p) => p.sources.some((s) => s.hostId === hostId && s.path === repoPath)) ??
+      projects.find((p) => repoFromRemoteUrl(p.gitRemoteUrl) === repo) ??
+      projects.find((p) =>
+        p.sources.some((s) => s.hostId === hostId && repoPath.startsWith(s.path + "/")),
+      );
+    if (!project) throw Error("review_project_missing");
+    return project;
+  };
   const find = async (id: string) => {
     const rows = await executor("mac").findSpawned(signal);
     return (
@@ -61,6 +87,7 @@ export function registerRelease(
         ? null
         : JSON.stringify({ findings: JSON.parse(row.blockers_json), reply: row.dispute_text }),
     );
+  const language = () => ownerLanguage(bb.sdk.threads.events, config().mainBotThreadId, signal)();
   const reviews = new Reviews(db, targets, {
     warn: (message) => bb.log.warn(message),
     prepare: async (row, target) =>
@@ -77,16 +104,7 @@ export function registerRelease(
       ),
     spawn: async (row, target, path) => {
       const { hostId } = await machine();
-      const projects = await bb.sdk.projects.list({ signal });
-      const project =
-        projects.find((p) =>
-          p.sources.some((s) => s.hostId === hostId && s.path === row.repo_path),
-        ) ??
-        projects.find((p) => repoFromRemoteUrl(p.gitRemoteUrl) === row.repo) ??
-        projects.find((p) =>
-          p.sources.some((s) => s.hostId === hostId && row.repo_path.startsWith(s.path + "/")),
-        );
-      if (!project) throw Error("review_project_missing");
+      const project = await projectFor(hostId, row.repo_path, row.repo);
       const model = target.reviewModels[row.model_index];
       if (!model) throw Error("review_model_missing");
       if (!control()) throw Error("review_disabled");
@@ -139,11 +157,11 @@ export function registerRelease(
         );
       }
     },
-    language: () => ownerLanguage(bb.sdk.threads.events, config().mainBotThreadId, signal)(),
+    language,
     send: async (message, row) => {
       const client = executor(message.server_id);
       if (!client.send) throw Error("send_unavailable");
-      if (message.server_id === "linux" && !row.dispute_text) {
+      if (message.server_id === "linux" && row && !row.dispute_text) {
         if (!client.reviewTicket) throw Error("metadata_unavailable");
         await client.reviewTicket(
           message.thread_id,
@@ -154,6 +172,92 @@ export function registerRelease(
       }
       return client.send(message.thread_id, message.text, signal);
     },
+  });
+  const releaseClient = bb.hosts.experimental_client({ contract: hostContract });
+  const long = async () => ({ ...(await machine()), timeoutMs: LONG_HOST_CALL_MS });
+  const releaseHost: ReleaseHost = {
+    releasePrepare: async (input) => releaseClient.call("releasePrepare", input, await long()),
+    releaseStartCommand: async (input) =>
+      releaseClient.call("releaseStartCommand", input, await machine()),
+    releaseCommandStatus: async (input) =>
+      releaseClient.call("releaseCommandStatus", input, await machine()),
+    releaseReadRemote: async (input) =>
+      releaseClient.call("releaseReadRemote", input, await machine()),
+    releasePush: async (input) => releaseClient.call("releasePush", input, await long()),
+    releaseRevertCommit: async (input) =>
+      releaseClient.call("releaseRevertCommit", input, await long()),
+    releaseCleanup: async (input) => releaseClient.call("releaseCleanup", input, await long()),
+  };
+  const helperModel = (target: Target) =>
+    target.reviewModels.find(
+      (m) =>
+        !db
+          .prepare("SELECT 1 FROM release_model_limits WHERE model_key=? AND available_at>?")
+          .get(JSON.stringify([m.providerId, m.model]), Date.now()),
+    );
+  const releases = new Releases(
+    db,
+    targets,
+    {
+      host: releaseHost,
+      readPull: (repo, pr) => github.pull(repo, pr, signal),
+      notify: async (title, body) => {
+        try {
+          const { channels } = await bb.sdk.plugins.callRpc({
+            pluginId: "push-notifications",
+            method: "notifications.send",
+            input: { title, body },
+            outputSchema: z.object({
+              ok: z.literal(true),
+              channels: z.array(z.enum(["web", "desktop", "mobile"])),
+            }),
+            signal,
+          });
+          return channels.length > 0;
+        } catch (error) {
+          if (/not_delivered/.test(String(error))) return false;
+          throw error;
+        }
+      },
+      language,
+      spawnHelper: async (target, request) => {
+        if (!control()) throw Error("release_disabled");
+        const { hostId } = await machine();
+        const project = await projectFor(hostId, target.macRepoPath, target.repo);
+        const model = helperModel(target);
+        if (!model) throw Error("helper_models_unavailable");
+        const thread = await bb.sdk.threads.spawn({
+          projectId: project.id,
+          ...model,
+          environment: {
+            type: "host",
+            hostId,
+            workspace: { type: "managed-worktree", baseBranch: { kind: "default" } },
+          },
+          title: strings.helperTitle(request.repo, request.pr),
+          prompt: strings.helperPrompt(request.repo, request.pr, request.head, request.findings),
+          pluginMetadata: { helper: { repo: request.repo, pr: request.pr, head: request.head } },
+        });
+        return thread.id;
+      },
+      findHelper: async (repo, pr, head) => {
+        const rows = await executor("mac").findSpawned(signal);
+        return (
+          rows.find((row) => {
+            const helper = helperMetadata.safeParse(row.metadata).data?.helper;
+            return helper?.repo === repo && helper.pr === pr && helper.head === head;
+          })?.threadId ?? null
+        );
+      },
+      warn: (message) => bb.log.warn(message),
+      changed: () => bb.rpc.experimental_invalidate([RELEASES_TAG]),
+    },
+    reviews,
+  );
+  bb.rpc.register(releasesRpcContract, {
+    "releases.v1.view": () => releases.view(control()),
+    "releases.v1.act": async (input) =>
+      control() ? releases.act(input) : { ok: false, refusal: "not_control" as const },
   });
   bb.agents.registerTool({
     name: verdictTool,
@@ -249,6 +353,7 @@ export function registerRelease(
         }
       }
       await reviews.pass(now, admit);
+      if (control() && admit()) await releases.pass(now, admit);
     },
     tools: (thread: string, metadata: unknown, origin: string | null) => {
       const review = reviewMetadata.safeParse(metadata).data;

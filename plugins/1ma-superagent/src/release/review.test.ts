@@ -13,6 +13,7 @@ const target = {
   id: "app",
   repo: "a/b",
   macRepoPath: "/repo",
+  mode: "shadow" as const,
   ownerPaths: [],
   reviewModels: [
     { providerId: "codex", model: "gpt-6.2-sol" },

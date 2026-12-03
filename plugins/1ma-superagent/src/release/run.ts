@@ -13,6 +13,7 @@ import type {
 } from "../host-contract.js";
 import type {
   Intent,
+  ReleaseMode,
   ReleaseStore,
   RunHead,
   RunOutcome,
@@ -51,6 +52,7 @@ export interface ReleaseTargetConfig {
   deploy: string[];
   deployed: string[];
   timeouts: Record<keyof typeof DEFAULT_TIMEOUTS, number>;
+  mode: ReleaseMode;
 }
 
 export interface PullState {
@@ -77,6 +79,7 @@ export interface ReleaseDeps {
 
 export type AdvanceAction =
   | "idle"
+  | "unchanged"
   | "held"
   | "busy"
   | "started"
@@ -144,11 +147,11 @@ function finish(
   detail: string | null,
   tail: string | null = null,
 ): AdvanceResult {
-  return move(turn, "finished", { step, outcome, detail, intent: null }, tail);
+  return move(turn, "finished", { step, outcome, detail, intent: null, tail }, tail);
 }
 
 function stopForOwner(turn: Turn, detail: string, tail: string | null = null): AdvanceResult {
-  turn.deps.store.stopForOwner(turn.run, turn.token, detail, turn.deps.now());
+  turn.deps.store.stopForOwner(turn.run, turn.token, detail, tail, turn.deps.now());
   return result("finished", turn.run, {
     step: "failed",
     outcome: "stopped_unknown",
@@ -198,9 +201,11 @@ async function start(deps: ReleaseDeps, targetId: string): Promise<AdvanceResult
   const { repoPath, remote, branch } = deps.config;
   const { sha } = await deps.host.releaseReadRemote({ repoPath, remote, branch });
   if (sha === null) return result("waiting", null, { detail: `${branch} was not found` });
+  if (deps.store.unchanged(targetId, sha, queue)) return result("unchanged", null);
   const attemptId = deps.newAttemptId();
   const heads: RunHead[] = queue.map(({ pr, sha: head }) => ({ pr, sha: head, merge: "pending" }));
-  if (!deps.store.insertRun({ targetId, attemptId, baseSha: sha, heads }, deps.now())) {
+  const run = { targetId, attemptId, baseSha: sha, heads, mode: deps.config.mode };
+  if (!deps.store.insertRun(run, deps.now())) {
     return result(deps.store.isHeld(targetId) ? "held" : "busy", null);
   }
   return result("started", deps.store.getRun(targetId, attemptId));
@@ -249,7 +254,7 @@ function conflictDetail(conflicts: number[]): string {
 function retryVerify(turn: Turn, detail: string, tail: string | null): AdvanceResult {
   return turn.run.verifyRetries < 1
     ? move(turn, "verify_retry", { verifyRetries: 1, stepStartedAt: turn.deps.now(), detail }, tail)
-    : finish(turn, "failed", "nothing", `${detail} twice`, tail);
+    : finish(turn, "failed", "unverified", `${detail} twice`, tail);
 }
 
 async function verify(turn: Turn): Promise<AdvanceResult> {
@@ -270,7 +275,11 @@ async function verify(turn: Turn): Promise<AdvanceResult> {
           state.tail,
         );
       }
-      if (state.exitCode === 0) return next(turn, "pushing", "verified");
+      if (state.exitCode === 0) {
+        return turn.run.mode === "shadow"
+          ? finish(turn, "done", "shadow", null, state.tail)
+          : next(turn, "pushing", "verified");
+      }
       return finish(
         turn,
         "failed",
