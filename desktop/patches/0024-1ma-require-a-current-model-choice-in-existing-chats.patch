@@ -4,22 +4,56 @@ Date: Thu, 3 Dec 2026 10:02:14 +0100
 Subject: [PATCH] 1ma: require a current model choice in existing chats
 
 Co-Authored-By: GPT-6.2-Sol <noreply@openai.com>
+
+Keep pending drafts and restore source selection on cancelled handoff.
+Retry discovery in place and use the thread's execution credentials for
+its model catalogue and model override validation.
+
+Restart pending reads on route changes. Keep session catalogues local
+and treat Codex maintenance discovery as advisory for resume.
+
+Honor known session mode compatibility for advisory catalogues and
+let session events wake stale discovery without publishing their lists.
 ---
- .../promptbox/FollowUpPromptBox.tsx           |  49 ++---
- apps/app/src/hooks/queries/query-keys.ts      |  14 +-
- .../src/hooks/queries/system-queries.test.ts  |  20 ++
- apps/app/src/hooks/queries/system-queries.ts  |  11 +-
- .../model-catalog-selection.test.ts           |  22 +++
- .../model-catalog-selection.ts                |  22 ++-
- .../selection-state.ts                        |   1 +
- .../app/src/hooks/useThreadCreationOptions.ts |  14 ++
- .../thread-detail-prompt-area-harness.tsx     |  17 +-
- .../ThreadDetailPromptArea.test.tsx           | 183 +++++++++++++++++-
- .../thread-detail/ThreadDetailPromptArea.tsx  |  61 +++++-
- .../providers/provider-model-catalog-store.ts |  17 +-
- .../src/services/system/execution-options.ts  |  19 +-
- .../provider-model-catalog-store.test.ts      |  36 ++++
- 14 files changed, 430 insertions(+), 56 deletions(-)
+ .../promptbox/FollowUpPromptBox.tsx           |  49 +-
+ .../cache-owners/realtime-cache-registry.ts   |  10 +-
+ .../cache-owners/system-cache-effects.ts      |  20 +-
+ apps/app/src/hooks/queries/query-keys.ts      |  28 +-
+ .../src/hooks/queries/system-queries.test.ts  |  20 +
+ apps/app/src/hooks/queries/system-queries.ts  |  79 +++-
+ .../src/hooks/realtime-cache-effects.test.ts  |  53 +++
+ .../model-catalog-selection.test.ts           |  53 +++
+ .../model-catalog-selection.ts                |  42 +-
+ .../selection-state.ts                        |   2 +
+ .../app/src/hooks/useThreadCreationOptions.ts | 106 ++++-
+ .../thread-detail-prompt-area-harness.tsx     |  36 +-
+ .../ThreadDetailPromptArea.test.tsx           | 424 +++++++++++++++++-
+ .../thread-detail/ThreadDetailPromptArea.tsx  | 150 +++++--
+ apps/server/src/internal/events.ts            |   6 +-
+ .../server/src/services/plugins/plugin-api.ts |  16 +
+ .../src/services/plugins/plugin-runtime.ts    |   2 +
+ .../plugins/plugin-service-internal.ts        |   2 +-
+ .../providers/plugin-provider-registration.ts |   3 +
+ .../providers/provider-model-catalog-store.ts | 213 +++++----
+ .../providers/session-model-catalog.ts        |  36 +-
+ .../src/services/system/execution-options.ts  |  39 +-
+ .../threads/thread-execution-override.ts      |   5 +-
+ .../test/helpers/provider-model-catalogs.ts   |  40 +-
+ .../plugin-provider-registration.test.ts      |  17 +
+ .../provider-model-catalog-store.test.ts      | 291 +++++++++---
+ .../providers/session-model-catalog.test.ts   | 227 +++++++---
+ packages/domain/src/provider-types.ts         |   1 +
+ packages/plugin-sdk/src/backend-contract.ts   |   9 +-
+ .../plugin-sdk/src/internal/host-policy.ts    |  11 +-
+ .../src/testing/fake-plugin-host.ts           |   3 +
+ packages/sdk/src/areas/common.ts              |   5 +-
+ packages/sdk/src/areas/system.ts              |   3 +-
+ packages/server-contract/src/api/system.ts    |  20 +
+ plugins/account-pool/src/operations.ts        |   2 +
+ plugins/account-pool/src/server.test.ts       |  35 ++
+ plugins/account-pool/src/server.ts            |  15 +-
+ plugins/provider-codex/server.ts              |   3 +-
+ 38 files changed, 1706 insertions(+), 370 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/FollowUpPromptBox.tsx b/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
 index 5f6b470..0fd523b 100644
@@ -106,8 +140,99 @@ index 5f6b470..0fd523b 100644
            isRunning: canStopRuntime,
          }}
          typeahead={typeahead}
+diff --git a/apps/app/src/hooks/cache-owners/realtime-cache-registry.ts b/apps/app/src/hooks/cache-owners/realtime-cache-registry.ts
+index e7c5ffb..f7a6279 100644
+--- a/apps/app/src/hooks/cache-owners/realtime-cache-registry.ts
++++ b/apps/app/src/hooks/cache-owners/realtime-cache-registry.ts
+@@ -44,7 +44,6 @@ import {
+   allThreadStorageFilesQueryKeyPrefix,
+   allThreadStorageLocationsQueryKeyPrefix,
+   allThreadStoragePathsQueryKeyPrefix,
+-  allSystemExecutionOptionsQueryKeyPrefix,
+   allSystemThemesQueryKeyPrefix,
+   allTerminalsQueryKeyPrefix,
+   environmentFilePreviewQueryKeyPrefix,
+@@ -1151,15 +1150,16 @@ function dirtySystemProviderQueries(): QueryKey[] {
+   return [allSystemProvidersQueryKeyPrefix()];
+ }
+ 
+-function dirtySystemExecutionOptionQueries(): QueryKey[] {
+-  return [allSystemExecutionOptionsQueryKeyPrefix()];
++function dirtySystemExecutionOptionQueries({
++  queryClient,
++}: RealtimeDirtyContext): void {
++  void invalidateSystemExecutionOptions({ queryClient });
+ }
+ 
+ function dirtyHostSystemExecutionOptionQueries({
+   hostId,
+   queryClient,
+-}: HostRealtimeDirtyContext): QueryKey[] | void {
+-  if (hostId === undefined) return [allSystemExecutionOptionsQueryKeyPrefix()];
++}: HostRealtimeDirtyContext): void {
+   void invalidateSystemExecutionOptions({ hostId, queryClient });
+ }
+ 
+diff --git a/apps/app/src/hooks/cache-owners/system-cache-effects.ts b/apps/app/src/hooks/cache-owners/system-cache-effects.ts
+index be91957..b292818 100644
+--- a/apps/app/src/hooks/cache-owners/system-cache-effects.ts
++++ b/apps/app/src/hooks/cache-owners/system-cache-effects.ts
+@@ -1,4 +1,4 @@
+-import type { QueryKey } from "@tanstack/react-query";
++import type { Query, QueryKey } from "@tanstack/react-query";
+ import type { Environment, Host } from "@bb/domain";
+ import type {
+   SystemConfigResponse,
+@@ -30,6 +30,7 @@ import {
+   environmentQueryKey,
+   hostPathExistenceQueryKeyPrefix,
+   hostsQueryKey,
++  isThreadScopedSystemExecutionOptionsQueryKey,
+   projectsQueryKey,
+   serverMoveStatusQueryKey,
+   uiPreferencesQueryKey,
+@@ -53,7 +54,7 @@ import {
+ } from "./cache-effect-utils";
+ 
+ interface SystemExecutionOptionsInvalidationArgs extends QueryClientArg {
+-  hostId: string;
++  hostId?: string;
+ }
+ 
+ interface ServerReconnectInvalidationArgs extends QueryClientArg {
+@@ -186,9 +187,10 @@ export function invalidateSystemExecutionOptions({
+   const primaryHostId =
+     queryClient.getQueryData<SystemConfigResponse>(systemConfigQueryKey())
+       ?.primaryHostId ?? null;
+-  return queryClient.invalidateQueries({
++  const filters = {
+     queryKey: allSystemExecutionOptionsQueryKeyPrefix(),
+-    predicate: (query) => {
++    predicate: (query: Query) => {
++      if (hostId === undefined) return true;
+       const [, environmentId, routedHostId] = query.queryKey;
+       if (typeof routedHostId === "string") return routedHostId === hostId;
+       if (typeof environmentId === "string") {
+@@ -199,7 +201,17 @@ export function invalidateSystemExecutionOptions({
+       }
+       return primaryHostId === null || primaryHostId === hostId;
+     },
++  };
++  // Refetch normally joins a pending first read. A task may already use new credentials.
++  void queryClient.cancelQueries({
++    ...filters,
++    predicate: (query) =>
++      isThreadScopedSystemExecutionOptionsQueryKey(query.queryKey) &&
++      query.state.data === undefined &&
++      query.state.fetchStatus === "fetching" &&
++      filters.predicate(query),
+   });
++  return queryClient.invalidateQueries(filters);
+ }
+ 
+ export function invalidateGeneralSettingsDependencies({
 diff --git a/apps/app/src/hooks/queries/query-keys.ts b/apps/app/src/hooks/queries/query-keys.ts
-index 67c1e2e..d8881af 100644
+index 67c1e2e..8779830 100644
 --- a/apps/app/src/hooks/queries/query-keys.ts
 +++ b/apps/app/src/hooks/queries/query-keys.ts
 @@ -109,7 +109,8 @@ export interface ArchivedThreadsListFilters {
@@ -120,45 +245,62 @@ index 67c1e2e..d8881af 100644
  type HostQueryId = string | null | undefined;
  type HostQueryKey = readonly [typeof HOST_QUERY_KEY, HostQueryId];
  type AllHostQueryKeyPrefix = readonly [typeof HOST_QUERY_KEY];
-@@ -451,6 +452,7 @@ type SystemExecutionOptionsQueryKey = readonly [
+@@ -451,6 +452,8 @@ type SystemExecutionOptionsQueryKey = readonly [
    string | null,
    string | null,
    selectedModel?: string,
 +  preferCached?: false,
++  threadId?: string,
  ];
  type AllSystemExecutionOptionsQueryKeyPrefix = readonly [
    typeof SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
-@@ -1066,6 +1068,7 @@ interface SystemExecutionOptionsQueryKeyArgs {
+@@ -1066,6 +1069,8 @@ interface SystemExecutionOptionsQueryKeyArgs {
    providerId: string | null;
    projectId?: string | null;
    selectedModel?: string;
 +  preferCached?: boolean;
++  threadId?: string;
  }
  
  export function systemExecutionOptionsQueryKey({
-@@ -1074,6 +1077,7 @@ export function systemExecutionOptionsQueryKey({
+@@ -1074,6 +1079,8 @@ export function systemExecutionOptionsQueryKey({
    providerId,
    projectId = null,
    selectedModel,
 +  preferCached = true,
++  threadId,
  }: SystemExecutionOptionsQueryKeyArgs): SystemExecutionOptionsQueryKey {
    return [
      SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
-@@ -1081,9 +1085,11 @@ export function systemExecutionOptionsQueryKey({
+@@ -1081,12 +1088,25 @@ export function systemExecutionOptionsQueryKey({
      hostId,
      providerId,
      projectId,
 -    ...(selectedModel === undefined
 -      ? ([] as const)
 -      : ([selectedModel] as const)),
-+    ...(!preferCached
-+      ? ([selectedModel, false] as const)
-+      : selectedModel === undefined
-+        ? ([] as const)
-+        : ([selectedModel] as const)),
++    ...(threadId !== undefined
++      ? ([selectedModel, false, threadId] as const)
++      : !preferCached
++        ? ([selectedModel, false] as const)
++        : selectedModel === undefined
++          ? ([] as const)
++          : ([selectedModel] as const)),
    ];
  }
  
++export function isThreadScopedSystemExecutionOptionsQueryKey(
++  queryKey: readonly unknown[],
++): boolean {
++  const [kind, , , , , , , threadId] = queryKey;
++  return (
++    kind === SYSTEM_EXECUTION_OPTIONS_QUERY_KEY && typeof threadId === "string"
++  );
++}
++
+ export function allSystemExecutionOptionsQueryKeyPrefix(): AllSystemExecutionOptionsQueryKeyPrefix {
+   return [SYSTEM_EXECUTION_OPTIONS_QUERY_KEY];
+ }
 diff --git a/apps/app/src/hooks/queries/system-queries.test.ts b/apps/app/src/hooks/queries/system-queries.test.ts
 index 882e383..cf5f1a1 100644
 --- a/apps/app/src/hooks/queries/system-queries.test.ts
@@ -191,39 +333,64 @@ index 882e383..cf5f1a1 100644
      ["failed", true, true, "codex", "codex"],
      ["failed", false, false, "codex", "codex"],
 diff --git a/apps/app/src/hooks/queries/system-queries.ts b/apps/app/src/hooks/queries/system-queries.ts
-index de0fede..cd3849a 100644
+index de0fede..9e16e7d 100644
 --- a/apps/app/src/hooks/queries/system-queries.ts
 +++ b/apps/app/src/hooks/queries/system-queries.ts
-@@ -71,6 +71,7 @@ import {
+@@ -71,6 +71,8 @@ import {
  
  interface UseSystemExecutionOptionsArgs {
    selectedModel?: string;
 +  preferCached?: boolean;
++  threadId?: string;
    enabled?: boolean;
    environmentId?: string;
    hostId?: string;
-@@ -80,6 +81,7 @@ interface UseSystemExecutionOptionsArgs {
+@@ -80,11 +82,14 @@ interface UseSystemExecutionOptionsArgs {
  
  interface SystemExecutionOptionsQueryArgs {
    selectedModel?: string;
 +  preferCached?: boolean;
++  threadId?: string;
    environmentId: string | null;
    hostId: string | null;
    providerId: string | null;
-@@ -361,6 +363,7 @@ async function requestOfferedProviderExecutionOptions({
+   projectId: string | null;
+   writeLastKnown: boolean;
++  retryFailed?: boolean;
+ }
+ 
+ interface UseSystemProviderStatesOptions extends QueryOptions {
+@@ -361,6 +366,9 @@ async function requestOfferedProviderExecutionOptions({
    providerId,
    projectId,
    selectedModel,
 +  preferCached = true,
++  threadId,
++  retryFailed,
    signal,
  }: Omit<SystemExecutionOptionsQueryArgs, "writeLastKnown"> & {
    signal: AbortSignal;
-@@ -376,12 +379,13 @@ async function requestOfferedProviderExecutionOptions({
-       projectId: projectId ?? undefined,
+@@ -370,18 +378,24 @@ async function requestOfferedProviderExecutionOptions({
+ }> {
+   const request = (requestedProviderId: string | null) =>
+     sdk.system.executionOptions({
+-      environmentId: environmentId ?? undefined,
+-      hostId: hostId ?? undefined,
+-      providerId: requestedProviderId ?? undefined,
+-      projectId: projectId ?? undefined,
++      ...(threadId === undefined
++        ? {
++            environmentId: environmentId ?? undefined,
++            hostId: hostId ?? undefined,
++            providerId: requestedProviderId ?? undefined,
++            projectId: projectId ?? undefined,
++          }
++        : { threadId }),
        selectedModel:
          requestedProviderId === providerId ? selectedModel : undefined,
 -      preferCached: true,
 +      preferCached,
++      ...(retryFailed ? { retryFailed } : {}),
        signal,
      });
    const response = await request(providerId);
@@ -233,48 +400,189 @@ index de0fede..cd3849a 100644
      providerId === null ||
      fallbackProviderId === undefined ||
      response.providers.some((provider) => provider.id === providerId)
-@@ -401,6 +405,7 @@ function systemExecutionOptionsQueryOptions({
+@@ -401,6 +415,9 @@ function systemExecutionOptionsQueryOptions({
    projectId,
    writeLastKnown,
    selectedModel,
 +  preferCached = true,
++  threadId,
++  retryFailed,
  }: SystemExecutionOptionsQueryArgs) {
    return queryOptions<SystemExecutionOptionsResponse>({
      queryKey: systemExecutionOptionsQueryKey({
-@@ -409,6 +414,7 @@ function systemExecutionOptionsQueryOptions({
+@@ -409,6 +426,8 @@ function systemExecutionOptionsQueryOptions({
        providerId,
        projectId,
        selectedModel,
 +      preferCached,
++      threadId,
      }),
      queryFn: async ({ signal }) => {
        const { response, loadedProviderId } =
-@@ -419,6 +425,7 @@ function systemExecutionOptionsQueryOptions({
+@@ -419,10 +438,13 @@ function systemExecutionOptionsQueryOptions({
            projectId,
            signal,
            selectedModel,
 +          preferCached,
++          threadId,
++          retryFailed,
          });
        const modelsProviderId =
          loadedProviderId ?? response.providers[0]?.id ?? null;
-@@ -455,6 +462,7 @@ function systemExecutionOptionsQueryOptions({
+-      if (writeLastKnown) {
++      if (writeLastKnown && threadId === undefined) {
+         writeCachedProviderList(
+           providerListCacheKey({ environmentId, hostId }),
+           response.providers,
+@@ -455,6 +477,8 @@ function systemExecutionOptionsQueryOptions({
          }
        }
        if (
++        threadId === undefined &&
 +        preferCached &&
          writeLastKnown &&
          response.modelLoadError?.providerId === modelsProviderId &&
          response.models.length === 0 &&
-@@ -534,6 +542,7 @@ function executionOptionsWithPlaceholderQueryOptions(
+@@ -500,6 +524,20 @@ export function prefetchSystemExecutionOptions(
+   );
+ }
+ 
++export function retrySystemModelDiscovery(
++  queryClient: QueryClient,
++  args: UseSystemExecutionOptionsArgs,
++) {
++  return queryClient.fetchQuery({
++    ...executionOptionsWithPlaceholderQueryOptions(
++      { ...args, preferCached: false },
++      true,
++      true,
++    ),
++    staleTime: 0,
++  });
++}
++
+ export function liveSystemExecutionOptionsQueryOptions(
+   args: UseSystemExecutionOptionsArgs = {},
+ ) {
+@@ -509,6 +547,7 @@ export function liveSystemExecutionOptionsQueryOptions(
+ function executionOptionsWithPlaceholderQueryOptions(
+   args: UseSystemExecutionOptionsArgs,
+   writeLastKnown: boolean,
++  retryFailed?: boolean,
+ ) {
+   const environmentId = args.environmentId ?? null;
+   const hostId = args.hostId ?? null;
+@@ -534,19 +573,27 @@ function executionOptionsWithPlaceholderQueryOptions(
        projectId,
        writeLastKnown,
        selectedModel: args.selectedModel,
 +      preferCached: args.preferCached,
++      threadId: args.threadId,
++      retryFailed,
      }),
      enabled: args.enabled ?? true,
++    ...(args.threadId !== undefined
++      ? { refetchOnMount: "always" as const }
++      : {}),
      placeholderData: (previousData, previousQuery) =>
+-      resolveExecutionOptionsPlaceholder({
+-        previousData,
+-        previousQueryKey: previousQuery?.queryKey,
+-        environmentId,
+-        hostId,
+-        providerId,
+-        catalogCacheKey,
+-        machineCatalogCacheKey,
+-        providersCacheKey,
+-      }),
++      args.threadId === undefined
++        ? resolveExecutionOptionsPlaceholder({
++            previousData,
++            previousQueryKey: previousQuery?.queryKey,
++            environmentId,
++            hostId,
++            providerId,
++            catalogCacheKey,
++            machineCatalogCacheKey,
++            providersCacheKey,
++          })
++        : undefined,
+   });
+ }
+ 
+diff --git a/apps/app/src/hooks/realtime-cache-effects.test.ts b/apps/app/src/hooks/realtime-cache-effects.test.ts
+index 143e18c..9a54640 100644
+--- a/apps/app/src/hooks/realtime-cache-effects.test.ts
++++ b/apps/app/src/hooks/realtime-cache-effects.test.ts
+@@ -45,6 +45,7 @@ import {
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { QueryObserver, type QueryClient } from "@tanstack/react-query";
+ import { SYSTEM_CHANGE_KINDS } from "@bb/domain";
++import { createDeferredPromise } from "@bb/test-helpers";
+ import { makeEnvironment } from "@bb/test-helpers/domain-fixtures";
+ import { createAppQueryClient } from "@/lib/query-client";
+ import { makeSystemConfig } from "@/test/fixtures/system-config";
+@@ -630,6 +631,58 @@ describe("createRealtimeCacheEffects", () => {
+       },
+     );
+ 
++    it.each(["host", "system"] as const)(
++      "discards a first catalogue fetch started before %s invalidated the task route",
++      async (entity) => {
++        const { effects, queryClient } = createRealtimeEffectsTestContext();
++        const queryKey = systemExecutionOptionsQueryKey({
++          environmentId: null,
++          hostId: "host-a",
++          providerId: "claude-code",
++          preferCached: false,
++          threadId: "thr_fixture",
++        });
++        const pooled = createDeferredPromise<string[]>();
++        const direct = createDeferredPromise<string[]>();
++        const queryFn = vi
++          .fn()
++          .mockReturnValueOnce(pooled.promise)
++          .mockReturnValueOnce(direct.promise);
++        const observer = new QueryObserver(queryClient, { queryKey, queryFn });
++        const unsubscribe = observer.subscribe(() => {});
++        try {
++          expect(queryFn).toHaveBeenCalledOnce();
++          expect(queryClient.getQueryData(queryKey)).toBeUndefined();
++          effects.handleChanged(
++            entity === "host"
++              ? {
++                  type: "changed",
++                  entity,
++                  id: "host-a",
++                  changes: ["provider-model-catalog-changed"],
++                }
++              : { type: "changed", entity, changes: ["config-changed"] },
++          );
++
++          await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
++          direct.resolve(["direct-model"]);
++          await vi.waitFor(() =>
++            expect(queryClient.getQueryData(queryKey)).toEqual([
++              "direct-model",
++            ]),
++          );
++          pooled.resolve(["pooled-model"]);
++          await pooled.promise;
++          expect(queryClient.getQueryData(queryKey)).toEqual(["direct-model"]);
++        } finally {
++          unsubscribe();
++          effects.dispose();
++          pooled.resolve([]);
++          direct.resolve([]);
++        }
++      },
++    );
++
+     it("refreshes hosts and providers but not catalogs when a host disconnects", () => {
+       const { effects, queryClient } = createRealtimeEffectsTestContext();
+       const invalidated = seedExecutionOptions(queryClient, "host-a");
 diff --git a/apps/app/src/hooks/thread-creation-options/model-catalog-selection.test.ts b/apps/app/src/hooks/thread-creation-options/model-catalog-selection.test.ts
-index a896084..1e98d5e 100644
+index a896084..d25d1c3 100644
 --- a/apps/app/src/hooks/thread-creation-options/model-catalog-selection.test.ts
 +++ b/apps/app/src/hooks/thread-creation-options/model-catalog-selection.test.ts
 @@ -83,6 +83,28 @@ function daybreakModel(
@@ -306,19 +614,58 @@ index a896084..1e98d5e 100644
  function selectWithDaybreak(
    selectedModel: string,
    sessionOptionSelections: Record<string, string | boolean>,
+@@ -144,6 +166,37 @@ describe("resolveModelCatalogSelection with agent options", () => {
+     ]);
+   });
+ 
++  it.each([
++    { verified: true, model: "astra", expected: "sol", switched: true },
++    { verified: false, model: "astra", expected: "astra", switched: false },
++    {
++      verified: true,
++      model: "historical-model",
++      expected: "historical-model",
++      switched: false,
++    },
++  ])(
++    "respects known Daybreak compatibility for an advisory catalog: $model ($verified)",
++    ({ verified, model, expected, switched }) => {
++      const selection = resolveModelCatalogSelection({
++        models: [
++          daybreakModel("astra", { value: false, fixed: true }),
++          daybreakModel("sol", { value: false, fixed: false }, true),
++        ],
++        selectedOnlyModels: [],
++        selectedModel: model,
++        sessionOptionSelections: { daybreak: true },
++        provider: undefined,
++        catalogIsVerified: verified,
++        preserveSelectedModel: true,
++        formatModelLabel: (name) => name,
++      });
++      expect(selection.selectedModel).toBe(expected);
++      expect(selection.isSessionOptionModelSwitch).toBe(switched);
++      expect(selection.isUnavailableModelRecovery).toBe(false);
++    },
++  );
++
+   it("keeps a compatible model and greys out the one that needs the option on", () => {
+     const selection = selectWithDaybreak("luna", { daybreak: false });
+     expect(selection.selectedModel).toBe("luna");
 diff --git a/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts b/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
-index 1bbefdd..5971377 100644
+index 1bbefdd..f36a021 100644
 --- a/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
 +++ b/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
-@@ -24,6 +24,7 @@ interface ResolveModelCatalogSelectionArgs {
+@@ -24,6 +24,8 @@ interface ResolveModelCatalogSelectionArgs {
    sessionOptionSelections?: SessionOptionSelections;
    provider: ReasoningLabelSource | undefined;
    catalogIsVerified: boolean;
 +  requireModelConfirmation?: boolean;
++  preserveSelectedModel?: boolean;
    formatModelLabel: (displayName: string) => string;
  }
  
-@@ -37,6 +38,7 @@ interface ResolvedModelCatalogSelection {
+@@ -37,6 +39,7 @@ interface ResolvedModelCatalogSelection {
    declaredSessionOptions: ThreadSessionOption[];
    sessionOptionSelections: SessionOptionSelections;
    isUnavailableModelRecovery: boolean;
@@ -326,15 +673,25 @@ index 1bbefdd..5971377 100644
    isSessionOptionModelSwitch: boolean;
  }
  
-@@ -85,6 +87,7 @@ export function resolveModelCatalogSelection({
+@@ -85,6 +88,8 @@ export function resolveModelCatalogSelection({
    sessionOptionSelections: requestedSessionOptionSelections,
    provider,
    catalogIsVerified,
 +  requireModelConfirmation = false,
++  preserveSelectedModel = false,
    formatModelLabel,
  }: ResolveModelCatalogSelectionArgs): ResolvedModelCatalogSelection {
    const fullCatalog = [...models, ...selectedOnlyModels];
-@@ -117,7 +120,16 @@ export function resolveModelCatalogSelection({
+@@ -94,7 +99,7 @@ export function resolveModelCatalogSelection({
+     requestedSessionOptionSelections ?? {},
+   );
+   const selectedModelSelection = (() => {
+-    if (!rawSelectedModel) return rawSelectedModel;
++    if (!rawSelectedModel || preserveSelectedModel) return rawSelectedModel;
+     if (fullCatalog.some((model) => model.model === rawSelectedModel)) {
+       return rawSelectedModel;
+     }
+@@ -117,8 +122,20 @@ export function resolveModelCatalogSelection({
      }
    }
  
@@ -345,29 +702,60 @@ index 1bbefdd..5971377 100644
 +    !availableModels.some((model) => model.model === selectedModelSelection);
 +
    const catalogSelectedModel = (() => {
+-    if (!catalogIsVerified && selectedModelSelection) {
 +    if (modelNeedsConfirmation) {
 +      return selectedModelSelection;
 +    }
-     if (!catalogIsVerified && selectedModelSelection) {
++    if (
++      (preserveSelectedModel || !catalogIsVerified) &&
++      selectedModelSelection
++    ) {
        return selectedModelSelection;
      }
-@@ -155,10 +167,11 @@ export function resolveModelCatalogSelection({
+     if (availableModels.length === 0) {
+@@ -140,14 +157,20 @@ export function resolveModelCatalogSelection({
+       (model) => model.model === catalogSelectedModel,
+     );
+     if (
++      (preserveSelectedModel && !catalogIsVerified) ||
+       chosen === undefined ||
+       modelSessionOptionConflict(chosen, sessionOptionSelections) === null
+     ) {
+       return catalogSelectedModel;
+     }
++    const selectedOptionIds = Object.keys(sessionOptionSelections);
+     const compatible = availableModels.filter(
+       (model) =>
+-        modelSessionOptionConflict(model, sessionOptionSelections) === null,
++        modelSessionOptionConflict(model, sessionOptionSelections) === null &&
++        (!preserveSelectedModel ||
++          selectedOptionIds.every((id) =>
++            model.sessionOptions?.some((option) => option.id === id),
++          )),
+     );
+     return (
+       (compatible.find((model) => model.isDefault) ?? compatible[0])?.model ??
+@@ -155,10 +178,16 @@ export function resolveModelCatalogSelection({
      );
    })();
  
--  const activeModel =
++  const matchingModel = availableModels.find(
++    (model) => model.model === selectedModel,
++  );
+   const activeModel =
 -    availableModels.find((model) => model.model === selectedModel) ??
 -    availableModels.find((model) => model.isDefault) ??
 -    availableModels[0];
-+  const activeModel = modelNeedsConfirmation
-+    ? undefined
-+    : (availableModels.find((model) => model.model === selectedModel) ??
-+      availableModels.find((model) => model.isDefault) ??
-+      availableModels[0]);
++    modelNeedsConfirmation ||
++    (preserveSelectedModel && selectedModel.length > 0)
++      ? matchingModel
++      : (matchingModel ??
++        availableModels.find((model) => model.isDefault) ??
++        availableModels[0]);
  
    const seenReasoningLevels = new Set<ReasoningLevel>();
    const reasoningEfforts = (
-@@ -204,6 +217,7 @@ export function resolveModelCatalogSelection({
+@@ -204,6 +233,7 @@ export function resolveModelCatalogSelection({
        catalogIsVerified &&
        rawSelectedModel.length > 0 &&
        catalogSelectedModel !== rawSelectedModel,
@@ -376,43 +764,116 @@ index 1bbefdd..5971377 100644
    };
  }
 diff --git a/apps/app/src/hooks/thread-creation-options/selection-state.ts b/apps/app/src/hooks/thread-creation-options/selection-state.ts
-index 7dab2c9..04b1526 100644
+index 7dab2c9..9dde952 100644
 --- a/apps/app/src/hooks/thread-creation-options/selection-state.ts
 +++ b/apps/app/src/hooks/thread-creation-options/selection-state.ts
-@@ -42,6 +42,7 @@ export interface UsePromptModelReasoningOptions {
+@@ -42,6 +42,8 @@ export interface UsePromptModelReasoningOptions {
    initialProviderId?: string;
    preferReadyProviderWhenUnset?: boolean;
    initialModel?: string;
 +  requireModelConfirmation?: boolean;
++  catalogThreadId?: string;
    initialServiceTier?: ServiceTier;
    initialReasoningLevel?: ReasoningLevel;
    initialPermissionMode?: PermissionMode;
 diff --git a/apps/app/src/hooks/useThreadCreationOptions.ts b/apps/app/src/hooks/useThreadCreationOptions.ts
-index c0e057a..36cc31a 100644
+index c0e057a..200643a 100644
 --- a/apps/app/src/hooks/useThreadCreationOptions.ts
 +++ b/apps/app/src/hooks/useThreadCreationOptions.ts
-@@ -136,6 +136,7 @@ interface UseThreadCreationOptionsResult<TExecutionInputSources> {
+@@ -1,4 +1,5 @@
+ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
++import { useQueryClient } from "@tanstack/react-query";
+ import type {
+   AvailableModel,
+   PermissionMode,
+@@ -42,6 +43,7 @@ import {
+ } from "@bb/domain";
+ import { selectPrimaryHost, useHosts } from "./queries/host-queries";
+ import {
++  retrySystemModelDiscovery,
+   useKnownProviderModelCatalogScope,
+   useSystemProviderStates,
+   useSystemConfig,
+@@ -107,11 +109,21 @@ type ProviderModelReasoningSelectionSetter = (
+   selection: ProviderModelReasoningSelection,
+ ) => void;
+ 
++export interface ThreadSelectionSnapshot {
++  selections: ThreadPromptSelections;
++  touchedFields: ReadonlySet<ThreadPromptField>;
++  providersUsingDefaults: ReadonlySet<string>;
++  providerSelections: ReadonlyMap<string, ModelReasoningSelection>;
++  providerServiceTiers: ReadonlyMap<string, ServiceTier | undefined>;
++}
++
+ interface UseThreadCreationOptionsResult<TExecutionInputSources> {
+   executionOptionsRouting: SystemProvidersQuery;
+   selectedProviderId: string;
+   setSelectedProviderId: StringSelectionSetter;
+   setProviderModelReasoning: ProviderModelReasoningSelectionSetter;
++  captureLocalSelection: () => ThreadSelectionSnapshot;
++  restoreLocalSelection: (snapshot: ThreadSelectionSnapshot) => void;
+   providers: readonly ProviderInfo[];
+   providerOptions: ProviderPickerOption[];
+   hasMultipleProviders: boolean;
+@@ -133,9 +145,13 @@ interface UseThreadCreationOptionsResult<TExecutionInputSources> {
+   moreModelOptions: ModelPickerOption[];
+   isLoadingModels: boolean;
+   modelLoadFailed: boolean;
++  modelCatalogIsRefreshing: boolean;
++  retryModelDiscovery: () => void;
    modelLoadError: SystemExecutionOptionsModelLoadError | null;
    modelCatalogIsVerified: boolean;
++  modelCatalogIsAdvisoryForResume: boolean;
    modelCatalogIsSettled: boolean;
 +  modelNeedsConfirmation: boolean;
    reasoningOptions: PickerOption<ReasoningLevel>[];
    isLoadingReasoning: boolean;
    resolveReasoningForModel: (
-@@ -248,6 +249,7 @@ export function useThreadCreationOptions(
+@@ -248,6 +264,8 @@ export function useThreadCreationOptions(
      environmentHostId,
      initialEnvironmentSelectionValue,
      initialModel,
 +    requireModelConfirmation = false,
++    catalogThreadId,
      initialProviderId,
      initialPermissionMode,
      initialReasoningLevel,
-@@ -455,10 +457,13 @@ export function useThreadCreationOptions(
-     ...executionOptionsRouting,
-     providerId: executionOptionsProviderId,
-     projectId: executionOptionsProjectId,
-+    preferCached: !requireModelConfirmation,
-   });
+@@ -450,15 +468,36 @@ export function useThreadCreationOptions(
+     selectedProviderCatalogScope === "workspace"
+       ? catalogProjectId
+       : undefined;
+-  const executionOptionsQuery = useSystemExecutionOptions({
+-    enabled: executionOptionsQueryEnabled,
+-    ...executionOptionsRouting,
+-    providerId: executionOptionsProviderId,
+-    projectId: executionOptionsProjectId,
+-  });
++  const catalogQueryArgs = useMemo(
++    () => ({
++      enabled: executionOptionsQueryEnabled,
++      ...executionOptionsRouting,
++      providerId: executionOptionsProviderId,
++      projectId: executionOptionsProjectId,
++      preferCached: !requireModelConfirmation,
++      threadId: catalogThreadId,
++    }),
++    [
++      catalogThreadId,
++      executionOptionsProjectId,
++      executionOptionsProviderId,
++      executionOptionsQueryEnabled,
++      executionOptionsRouting,
++      requireModelConfirmation,
++    ],
++  );
++  const executionOptionsQuery = useSystemExecutionOptions(catalogQueryArgs);
++  const queryClient = useQueryClient();
++  const retryModelDiscovery = useCallback(() => {
++    void retrySystemModelDiscovery(queryClient, catalogQueryArgs).catch(
++      () => undefined,
++    );
++  }, [catalogQueryArgs, queryClient]);
    const hostsQuery = useHosts();
    const systemConfig = useSystemConfig();
    const providers = executionOptionsQuery.data?.providers ?? EMPTY_PROVIDERS;
@@ -421,7 +882,7 @@ index c0e057a..36cc31a 100644
    const isLoadingModels =
      executionOptionsQueryEnabled &&
      (executionOptionsQuery.isLoading ||
-@@ -470,6 +475,7 @@ export function useThreadCreationOptions(
+@@ -470,6 +509,7 @@ export function useThreadCreationOptions(
      executionOptionsQuery.isError || modelLoadError !== null;
    const modelCatalogIsVerified =
      executionOptionsQuery.data !== undefined &&
@@ -429,7 +890,7 @@ index c0e057a..36cc31a 100644
      !executionOptionsQuery.isPlaceholderData &&
      !executionOptionsQuery.isError &&
      modelLoadError === null;
-@@ -477,6 +483,7 @@ export function useThreadCreationOptions(
+@@ -477,6 +517,7 @@ export function useThreadCreationOptions(
      !executionOptionsQueryEnabled ||
      executionOptionsQuery.isError ||
      (executionOptionsQuery.data !== undefined &&
@@ -437,31 +898,63 @@ index c0e057a..36cc31a 100644
        !executionOptionsQuery.isPlaceholderData);
    const permissionModeIsVerified =
      executionOptionsQuery.data !== undefined &&
-@@ -578,6 +585,7 @@ export function useThreadCreationOptions(
+@@ -567,6 +608,10 @@ export function useThreadCreationOptions(
+     [providers],
+   );
+ 
++  const modelCatalogIsAdvisoryForResume =
++    requireModelConfirmation &&
++    selectedProviderInfo?.capabilities.modelCatalogIsAdvisoryForResume === true;
++
+   const baseCatalogSelection = useMemo(
+     () =>
+       resolveModelCatalogSelection({
+@@ -578,14 +623,19 @@ export function useThreadCreationOptions(
          sessionOptionSelections: requestedSessionOptionSelections,
          provider: selectedProviderInfo,
          catalogIsVerified: modelCatalogIsVerified,
-+        requireModelConfirmation,
++        requireModelConfirmation:
++          requireModelConfirmation && !modelCatalogIsAdvisoryForResume,
++        preserveSelectedModel: modelCatalogIsAdvisoryForResume,
          formatModelLabel,
        }),
      [
-@@ -586,6 +594,7 @@ export function useThreadCreationOptions(
+       executionOptionsQuery.data?.models,
+       executionOptionsQuery.data?.selectedOnlyModels,
        modelCatalogIsVerified,
++      modelCatalogIsAdvisoryForResume,
        preferredReasoningLevel,
        rawSelectedModel,
 +      requireModelConfirmation,
        requestedSessionOptionSelections,
        selectedProviderInfo,
      ],
-@@ -627,6 +636,7 @@ export function useThreadCreationOptions(
+@@ -598,6 +648,7 @@ export function useThreadCreationOptions(
+         selectedOnlyModels:
+           executionOptionsQuery.data?.selectedOnlyModels ?? [],
+         selectedModel: model,
++        preserveSelectedModel: modelCatalogIsAdvisoryForResume,
+         preferredReasoningLevel: preferred,
+         sessionOptionSelections: requestedSessionOptionSelections,
+         provider: selectedProviderInfo,
+@@ -613,6 +664,7 @@ export function useThreadCreationOptions(
+       executionOptionsQuery.data?.models,
+       executionOptionsQuery.data?.selectedOnlyModels,
+       modelCatalogIsVerified,
++      modelCatalogIsAdvisoryForResume,
+       requestedSessionOptionSelections,
+       selectedProviderInfo,
+     ],
+@@ -627,6 +679,8 @@ export function useThreadCreationOptions(
      providerId: effectiveProviderId,
      projectId: executionOptionsProjectId,
      selectedModel: baseCatalogSelection.selectedModel || undefined,
 +    preferCached: !requireModelConfirmation,
++    threadId: catalogThreadId,
    });
    const isLoadingReasoning =
      executionOptionsQueryEnabled &&
-@@ -717,6 +727,7 @@ export function useThreadCreationOptions(
+@@ -717,6 +771,7 @@ export function useThreadCreationOptions(
      declaredSessionOptions,
      sessionOptionSelections,
      isUnavailableModelRecovery,
@@ -469,35 +962,90 @@ index c0e057a..36cc31a 100644
      isSessionOptionModelSwitch,
    } = useMemo(
      () =>
-@@ -730,6 +741,7 @@ export function useThreadCreationOptions(
+@@ -730,6 +785,9 @@ export function useThreadCreationOptions(
              sessionOptionSelections: requestedSessionOptionSelections,
              provider: selectedProviderInfo,
              catalogIsVerified: modelCatalogIsVerified,
-+            requireModelConfirmation,
++            requireModelConfirmation:
++              requireModelConfirmation && !modelCatalogIsAdvisoryForResume,
++            preserveSelectedModel: modelCatalogIsAdvisoryForResume,
              formatModelLabel,
            }),
      [
-@@ -739,6 +751,7 @@ export function useThreadCreationOptions(
+@@ -737,8 +795,10 @@ export function useThreadCreationOptions(
+       executionOptionsQuery.data,
+       selectedCatalog,
        modelCatalogIsVerified,
++      modelCatalogIsAdvisoryForResume,
        preferredReasoningLevel,
        rawSelectedModel,
 +      requireModelConfirmation,
        requestedSessionOptionSelections,
        selectedProviderInfo,
      ],
-@@ -1188,6 +1201,7 @@ export function useThreadCreationOptions(
+@@ -866,6 +926,34 @@ export function useThreadCreationOptions(
+     localProviderServiceTiersRef.current = new Map();
+   }, [resetKey, usesLocalThreadSelections]);
+ 
++  const captureLocalSelection = useCallback(
++    (): ThreadSelectionSnapshot => ({
++      selections: renderedThreadSelections,
++      touchedFields: touchedThreadFields,
++      providersUsingDefaults: localProvidersUsingDefaults,
++      providerSelections: new Map(localProviderSelectionsRef.current),
++      providerServiceTiers: new Map(localProviderServiceTiersRef.current),
++    }),
++    [
++      localProvidersUsingDefaults,
++      renderedThreadSelections,
++      touchedThreadFields,
++    ],
++  );
++
++  const restoreLocalSelection = useCallback(
++    (snapshot: ThreadSelectionSnapshot) => {
++      setThreadSelections(snapshot.selections);
++      setTouchedThreadFields(snapshot.touchedFields);
++      setLocalProvidersUsingDefaults(snapshot.providersUsingDefaults);
++      localProviderSelectionsRef.current = new Map(snapshot.providerSelections);
++      localProviderServiceTiersRef.current = new Map(
++        snapshot.providerServiceTiers,
++      );
++    },
++    [],
++  );
++
+   const setSelectedProviderId = useCallback(
+     (value: string) => {
+       setTouchedThreadFields((current) =>
+@@ -1163,6 +1251,8 @@ export function useThreadCreationOptions(
+     selectedProviderId: effectiveProviderId,
+     setSelectedProviderId,
+     setProviderModelReasoning,
++    captureLocalSelection,
++    restoreLocalSelection,
+     providers,
+     providerOptions,
+     hasMultipleProviders,
+@@ -1185,9 +1275,13 @@ export function useThreadCreationOptions(
+     moreModelOptions,
+     isLoadingModels,
+     modelLoadFailed,
++    modelCatalogIsRefreshing: isRefreshingCurrentModels,
++    retryModelDiscovery,
      modelLoadError,
      modelCatalogIsVerified,
++    modelCatalogIsAdvisoryForResume,
      modelCatalogIsSettled,
 +    modelNeedsConfirmation,
      reasoningOptions,
      isLoadingReasoning,
      resolveReasoningForModel,
 diff --git a/apps/app/src/test/thread-detail-prompt-area-harness.tsx b/apps/app/src/test/thread-detail-prompt-area-harness.tsx
-index b10705c..bd84b98 100644
+index b10705c..7f86d3e 100644
 --- a/apps/app/src/test/thread-detail-prompt-area-harness.tsx
 +++ b/apps/app/src/test/thread-detail-prompt-area-harness.tsx
-@@ -22,6 +22,9 @@ import type {
+@@ -22,9 +22,15 @@ import type {
  
  export const promptAreaMocks = {
    unknownReasoning: false,
@@ -506,8 +1054,15 @@ index b10705c..bd84b98 100644
 +  availableModel: "gpt-5-mini",
    cancelThreadPlanMutateAsync: vi.fn(),
    createThreadMutateAsync: vi.fn(),
-   defaultExecutionOptions: null as ResolvedThreadExecutionOptions | null,
-@@ -259,9 +262,11 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
+-  defaultExecutionOptions: null as ResolvedThreadExecutionOptions | null,
++  defaultExecutionOptions: null as
++    | ResolvedThreadExecutionOptions
++    | null
++    | undefined,
+   executionInputSources: {} as ExistingThreadExecutionInputSources,
+   deleteQueuedMessageMutateAsync: vi.fn(),
+   navigate: vi.fn(),
+@@ -259,9 +265,11 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
          {execution.model.onChange ? (
            <button
              type="button"
@@ -521,11 +1076,30 @@ index b10705c..bd84b98 100644
            </button>
          ) : null}
          {permission.onChange ? (
-@@ -616,13 +621,19 @@ vi.mock("@/hooks/useThreadCreationOptions", async () => {
+@@ -603,7 +611,7 @@ vi.mock("@/hooks/usePromptMentions", async () =>
+ 
+ vi.mock("@/hooks/useThreadCreationOptions", async () => {
+   const { useState } = await import("react");
+-  return {
++  const fixtures = {
+     useThreadCreationOptions: (options: {
+       initialProviderId: string;
+       initialPermissionMode?: PermissionMode;
+@@ -616,13 +624,29 @@ vi.mock("@/hooks/useThreadCreationOptions", async () => {
        const isClaude = selectedProviderId === "claude-code";
        return {
          activeModel: null,
 -        executionInputSources: promptAreaMocks.executionInputSources,
++        captureLocalSelection: () => ({ selectedProviderId, explicitModel }),
++        restoreLocalSelection: (selection: {
++          selectedProviderId: string;
++          explicitModel: string | null;
++        }) => {
++          setSelectedProviderId(selection.selectedProviderId);
++          setExplicitModel(selection.explicitModel);
++        },
++        modelCatalogIsRefreshing: false,
++        retryModelDiscovery: () => {},
 +        executionInputSources:
 +          explicitModel === null
 +            ? promptAreaMocks.executionInputSources
@@ -542,11 +1116,51 @@ index b10705c..bd84b98 100644
          modelLoadError: null,
          modelLoadFailed: false,
          modelOptions: [],
+@@ -670,6 +694,8 @@ vi.mock("@/hooks/useThreadCreationOptions", async () => {
+       };
+     },
+   };
++  fixtures.useThreadCreationOptions = vi.fn(fixtures.useThreadCreationOptions);
++  return fixtures;
+ });
+ 
+ vi.mock("@/hooks/mutations/project-mutations", () => ({
 diff --git a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
-index b6ae08f..a7acffe 100644
+index b6ae08f..fd8aacf 100644
 --- a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
-@@ -384,6 +384,9 @@ beforeEach(() => {
+@@ -10,6 +10,7 @@ import type {
+   ThreadTimelineActivePromptMode,
+   ThreadTimelineModelFallback,
+   ThreadWithRuntime,
++  ResolvedThreadExecutionOptions,
+ } from "@bb/domain";
+ import {
+   cleanup,
+@@ -22,10 +23,12 @@ import {
+ } from "@testing-library/react";
+ import type {
+   TimelineWorkflowWorkRow,
++  SystemExecutionOptionsResponse,
+   ThreadTimelineSessionOption,
+ } from "@bb/server-contract";
+ import { createDeferredPromise } from "@bb/test-helpers";
+ import {
++  makeProviderInfo,
+   makeThreadQueuedMessage as makeThreadQueuedMessageFixture,
+   makeThreadWithRuntime as makeThreadWithRuntimeFixture,
+ } from "@bb/test-helpers/domain-fixtures";
+@@ -39,7 +42,8 @@ import {
+   usePromptDraftController,
+   type PromptDraftController,
+ } from "@/hooks/usePromptDraftStorage";
+-import { BbHttpError } from "@/lib/sdk";
++import { BbHttpError, sdk } from "@/lib/sdk";
++import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
+ import type { ExperimentalComposerSelection } from "@get-bb/plugin-sdk";
+ import { setComposerTextEffect } from "@/lib/composer-text-effects";
+ import {
+@@ -384,6 +388,9 @@ beforeEach(() => {
    mocks.defaultExecutionOptions = null;
    mocks.executionInputSources = {};
    mocks.unknownReasoning = false;
@@ -556,10 +1170,51 @@ index b6ae08f..a7acffe 100644
    mocks.pluginComposerHost = null;
    mocks.composerSubmit = null;
    mocks.composerModifierSubmit = null;
-@@ -691,6 +694,65 @@ describe("ThreadDetailPromptArea", () => {
+@@ -691,6 +698,106 @@ describe("ThreadDetailPromptArea", () => {
      expect(request.executionInputSources.reasoningLevel).toBe("explicit");
    });
  
++  it.each(["queue", "steer"])(
++    "keeps the active draft on %s until defaults resolve, including a null result",
++    async (action) => {
++      mocks.defaultExecutionOptions = undefined;
++      mocks.promptDraft.text = "Keep this active draft";
++      const thread = makeThread({
++        providerId: "acp-opencode",
++        runtime: { displayStatus: "active" },
++        status: "active",
++      });
++      const mounted = renderPromptArea({ thread });
++      const submit = () => {
++        fireEvent.click(
++          screen.getByRole("button", { name: "Capture plugin host" }),
++        );
++        return (
++          action === "queue"
++            ? mocks.composerSubmit
++            : mocks.composerModifierSubmit
++        )?.();
++      };
++      await expect(submit()).rejects.toThrow();
++      expect(mocks.sendMessageMutateAsync).not.toHaveBeenCalled();
++      expect(mocks.promptDraft.clearIfCurrentMatches).not.toHaveBeenCalled();
++
++      mocks.defaultExecutionOptions = null;
++      mounted.rerender(buildPromptAreaElement({ thread }));
++      await act(async () => {
++        await submit();
++      });
++      expect(mocks.sendMessageMutateAsync).toHaveBeenCalledExactlyOnceWith(
++        expect.objectContaining({
++          mode: action === "queue" ? "queue-if-active" : "steer-if-active",
++          input: [
++            { type: "text", text: "Keep this active draft", mentions: [] },
++          ],
++        }),
++      );
++    },
++  );
++
 +  it.each(["loading", "removed"])(
 +    "keeps the draft until the user can choose the exact Go model when the catalogue is %s",
 +    async (catalog) => {
@@ -622,7 +1277,7 @@ index b6ae08f..a7acffe 100644
    it("preserves plugin submission data through a follow-up composer", async () => {
      mocks.defaultExecutionOptions = {
        model: "gpt-5",
-@@ -881,6 +943,71 @@ describe("ThreadDetailPromptArea", () => {
+@@ -881,6 +988,71 @@ describe("ThreadDetailPromptArea", () => {
      expect(onSubmit).toHaveBeenCalledTimes(1);
    });
  
@@ -694,7 +1349,7 @@ index b6ae08f..a7acffe 100644
    it("keeps the queued drawer adjacent to the bottom composer", () => {
      mocks.queuedMessages = [makeQueuedMessage()];
  
-@@ -1751,7 +1878,8 @@ describe("ThreadDetailPromptArea", () => {
+@@ -1751,7 +1923,8 @@ describe("ThreadDetailPromptArea", () => {
      ).toEqual(["Plan banner", "Pending interaction"]);
    });
  
@@ -704,7 +1359,7 @@ index b6ae08f..a7acffe 100644
      mocks.defaultExecutionOptions = {
        model: "claude-fable-5",
        permissionMode: "full",
-@@ -1759,8 +1887,14 @@ describe("ThreadDetailPromptArea", () => {
+@@ -1759,8 +1932,14 @@ describe("ThreadDetailPromptArea", () => {
        serviceTier: "default",
        source: "client/turn/requested",
      };
@@ -720,7 +1375,7 @@ index b6ae08f..a7acffe 100644
        modelFallback: {
          sourceSeq: 42,
          detectedAt: 123,
-@@ -1769,15 +1903,54 @@ describe("ThreadDetailPromptArea", () => {
+@@ -1769,15 +1948,54 @@ describe("ThreadDetailPromptArea", () => {
          reason: "refusal",
          message: "Switched to Opus.",
        },
@@ -778,14 +1433,234 @@ index b6ae08f..a7acffe 100644
    });
  
    async function settledSelection(
+@@ -2329,3 +2547,197 @@ describe("ThreadDetailPromptArea", () => {
+     });
+   });
+ });
++
++describe("existing-chat model confirmation with the real selection hook", () => {
++  const providerId = "codex";
++  const savedModel = "fixture-saved-model";
++  const replacement = "fixture-replacement";
++  const defaults: ResolvedThreadExecutionOptions = {
++    model: savedModel,
++    permissionMode: "auto",
++    reasoningLevel: "medium",
++    serviceTier: "default",
++    source: "client/turn/requested",
++  };
++  const catalogue = (...models: string[]): SystemExecutionOptionsResponse => ({
++    providers: [makeProviderInfo({ id: providerId })],
++    models: models.map((model) => ({
++      id: model,
++      model,
++      displayName: model,
++      description: "",
++      reasoningDiscovery: "known",
++      isDefault: model === replacement,
++      supportedReasoningEfforts: [],
++      defaultReasoningEffort: "medium",
++    })),
++    selectedOnlyModels: [],
++    permissionCeiling: "full",
++    modelLoadError: null,
++  });
++  const click = (name: string) =>
++    fireEvent.click(screen.getByRole("button", { name }));
++  const submit = () => {
++    click("Capture plugin host");
++    return mocks.composerSubmit?.();
++  };
++
++  beforeEach(async () => {
++    const actual = await vi.importActual<
++      typeof import("@/hooks/useThreadCreationOptions")
++    >("@/hooks/useThreadCreationOptions");
++    const stub = vi.mocked(useThreadCreationOptions);
++    const mock = stub.getMockImplementation();
++    if (mock === undefined) throw new Error("Missing selection hook fixture");
++    stub.mockImplementation(actual.useThreadCreationOptions);
++    vi.spyOn(sdk.hosts, "list").mockResolvedValue([]);
++    // Keep the mock for the other prompt-area tests.
++    return () => {
++      stub.mockImplementation(mock);
++      vi.restoreAllMocks();
++    };
++  });
++
++  it.each(["missing", "inherited", "explicit"])(
++    "restores a %s source model after cancelling handoff",
++    async (source) => {
++      mocks.defaultExecutionOptions = defaults;
++      mocks.promptDraft.text = "Keep my source draft";
++      mocks.availableModel = replacement;
++      vi.spyOn(sdk.system, "executionOptions").mockResolvedValue(
++        source === "missing"
++          ? catalogue(replacement)
++          : catalogue(savedModel, replacement),
++      );
++      renderPromptArea();
++      if (source === "missing") {
++        await screen.findByText(/This model is no longer available/);
++      } else {
++        await waitFor(() =>
++          expect(screen.getByTestId("selected-model").textContent).toBe(
++            savedModel,
++          ),
++        );
++      }
++      if (source === "explicit") click(`Choose model ${replacement}`);
++      click("Complete handoff flow");
++      click("Exit handoff");
++
++      if (source === "missing") {
++        await screen.findByText(/This model is no longer available/);
++        await expect(submit()).rejects.toThrow(/choose/i);
++        expect(mocks.sendMessageMutateAsync).not.toHaveBeenCalled();
++        expect(mocks.promptDraft.clearIfCurrentMatches).not.toHaveBeenCalled();
++        return;
++      }
++      await waitFor(() =>
++        expect(screen.getByTestId("selected-model").textContent).toBe(
++          source === "explicit" ? replacement : savedModel,
++        ),
++      );
++      await act(async () => {
++        await submit();
++      });
++      const request = mocks.sendMessageMutateAsync.mock.lastCall?.[0];
++      expect(request?.model).toBe(
++        source === "explicit" ? replacement : savedModel,
++      );
++      expect(request?.executionInputSources.model).toBe(
++        source === "explicit" ? "explicit" : undefined,
++      );
++      expect(request?.input).toEqual([
++        { type: "text", text: "Keep my source draft", mentions: [] },
++      ]);
++    },
++  );
++
++  it.each(["default-provider-list", "discovery-failed"])(
++    "keeps the saved resume model when Codex supplies an advisory %s",
++    async (discovery) => {
++      mocks.defaultExecutionOptions = defaults;
++      mocks.promptDraft.text = "Resume with the saved provider";
++      const result = catalogue(replacement);
++      vi.spyOn(sdk.system, "executionOptions").mockResolvedValue({
++        ...result,
++        providers: result.providers.map((provider) => ({
++          ...provider,
++          capabilities: {
++            ...provider.capabilities,
++            modelCatalogIsAdvisoryForResume: true,
++          },
++        })),
++        modelLoadError:
++          discovery === "discovery-failed"
++            ? { providerId, code: "timeout", detail: null }
++            : null,
++      });
++      renderPromptArea({
++        thread: makeThread({ environmentId: "env_fixture" }),
++      });
++      await waitFor(() =>
++        expect(screen.getByTestId("selected-model").textContent).toBe(
++          savedModel,
++        ),
++      );
++      await act(async () => {
++        await submit();
++      });
++      expect(mocks.sendMessageMutateAsync).toHaveBeenCalledExactlyOnceWith(
++        expect.objectContaining({
++          model: savedModel,
++          executionInputSources: {},
++          input: [
++            {
++              type: "text",
++              text: "Resume with the saved provider",
++              mentions: [],
++            },
++          ],
++        }),
++      );
++    },
++  );
++
++  it("recovers the open composer and submits the same model after retrying discovery", async () => {
++    mocks.defaultExecutionOptions = defaults;
++    mocks.promptDraft.text = "Keep this during a timeout";
++    const discovery = vi
++      .spyOn(sdk.system, "executionOptions")
++      .mockResolvedValue({
++        ...catalogue(),
++        modelLoadError: { providerId, code: "timeout", detail: null },
++      });
++    renderPromptArea({ thread: makeThread({ environmentId: "env_fixture" }) });
++    const retry = await screen.findByRole("button", {
++      name: "Retry loading models",
++    });
++    await expect(submit()).rejects.toThrow();
++    expect(mocks.promptDraft.clearIfCurrentMatches).not.toHaveBeenCalled();
++
++    discovery.mockResolvedValue(catalogue(savedModel));
++    fireEvent.click(retry);
++    await waitFor(() =>
++      expect(
++        screen.queryByRole("button", { name: "Retry loading models" }),
++      ).toBeNull(),
++    );
++    expect(discovery).toHaveBeenLastCalledWith(
++      expect.objectContaining({
++        threadId: "thr_1",
++        preferCached: false,
++        retryFailed: true,
++      }),
++    );
++    await act(async () => {
++      await submit();
++    });
++    expect(mocks.sendMessageMutateAsync).toHaveBeenCalledExactlyOnceWith(
++      expect.objectContaining({
++        model: savedModel,
++        input: [
++          { type: "text", text: "Keep this during a timeout", mentions: [] },
++        ],
++      }),
++    );
++  });
++});
 diff --git a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
-index 8e1ecd4..40bc385 100644
+index 8e1ecd4..fd01a35 100644
 --- a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
-@@ -165,6 +165,11 @@ import {
+@@ -14,6 +14,7 @@ import {
+   type RefObject,
+ } from "react";
+ import { createPortal } from "react-dom";
++import { Button } from "@bb/shared-ui/button";
+ import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
+ import type { IconName } from "@bb/shared-ui/icon";
+ import type { PromptMentionLinkResolver } from "@bb/client-core";
+@@ -96,7 +97,10 @@ import type { MachineProviderPresentation } from "@/components/plugin/MachinePro
+ import type { WorkspaceCheckoutDisplay } from "@bb/shared-ui/lib/workspace-checkout-display";
+ import { useComposerTextEffects } from "@/lib/composer-text-effects";
+ import { useLatestRef } from "@/hooks/useLatestRef";
+-import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
++import {
++  useThreadCreationOptions,
++  type ThreadSelectionSnapshot,
++} from "@/hooks/useThreadCreationOptions";
+ import { useProjectDisplayName } from "@/hooks/queries/sidebar-navigation-query";
+ import {
+   useActiveComposerDraft,
+@@ -165,6 +169,13 @@ import {
  } from "@bb/client-core";
  
  const ignoreReportedSubmitError = () => {};
++const FOLLOW_UP_DEFAULTS_LOADING = "Loading execution options...";
++const FOLLOW_UP_DEFAULTS_UNAVAILABLE = "Could not load the execution options.";
 +const FOLLOW_UP_MODEL_LOADING = "Loading models...";
 +const FOLLOW_UP_MODEL_CATALOG_UNAVAILABLE =
 +  "Could not load the current models.";
@@ -794,7 +1669,7 @@ index 8e1ecd4..40bc385 100644
  const ignorePermissionModeChange = () => {};
  
  export interface ThreadDetailSentMessageEdit {
-@@ -232,6 +237,7 @@ interface InlineDraftComposerOptions {
+@@ -232,6 +243,7 @@ interface InlineDraftComposerOptions {
    compactPromptPlaceholder: string;
    composerId: string;
    draft: ComposerDraftStore;
@@ -802,7 +1677,7 @@ index 8e1ecd4..40bc385 100644
    editFocusNonce: number;
    execution: FollowUpPromptBoxProps["execution"];
    executionReadOnly: boolean;
-@@ -269,6 +275,7 @@ function buildInlineDraftComposer(options: InlineDraftComposerOptions) {
+@@ -269,6 +281,7 @@ function buildInlineDraftComposer(options: InlineDraftComposerOptions) {
          },
          isFollowUpSubmitting: options.isSubmitting,
          draft: options.draft,
@@ -810,24 +1685,63 @@ index 8e1ecd4..40bc385 100644
          onModifierSubmit: options.submit,
          onSubmit: options.submit,
          onEscape: options.onEscape,
-@@ -775,6 +782,8 @@ export function ThreadDetailPromptArea({
+@@ -522,6 +535,10 @@ export function ThreadDetailPromptArea({
+       enabled: true,
+     },
+   );
++  const {
++    isFetching: isFetchingDefaultExecutionOptions,
++    refetch: refetchDefaultExecutionOptions,
++  } = defaultExecutionOptionsQuery;
+   const defaultExecutionOptions = defaultExecutionOptionsQuery.data;
+   const verifiedDefaultExecutionOptions =
+     defaultExecutionOptionsQuery.isPlaceholderData
+@@ -721,9 +738,7 @@ export function ThreadDetailPromptArea({
+   );
+   const [handoffSourceSelection, setHandoffSourceSelection] = useState<{
+     threadId: string;
+-    execution: ModelReasoningPickerHandoffSelection;
+-    serviceTier: ServiceTier | undefined;
+-    permissionMode: PermissionMode;
++    selection: ThreadSelectionSnapshot;
+     overriddenFallbackIdentity: string | null;
+   } | null>(null);
+   const isHandoffSelection = handoffSourceSelection?.threadId === thread.id;
+@@ -758,6 +773,8 @@ export function ThreadDetailPromptArea({
+     selectedProviderId,
+     setSelectedProviderId,
+     setProviderModelReasoning,
++    captureLocalSelection,
++    restoreLocalSelection,
+     providers,
+     providerOptions,
+     hasMultipleProviders,
+@@ -775,7 +792,12 @@ export function ThreadDetailPromptArea({
      moreModelOptions,
      isLoadingModels,
      modelCatalogIsSettled,
 +    modelCatalogIsVerified,
++    modelCatalogIsAdvisoryForResume,
 +    modelNeedsConfirmation,
      modelLoadFailed,
++    modelCatalogIsRefreshing,
++    retryModelDiscovery,
      modelLoadError,
      reasoningOptions,
-@@ -796,6 +805,7 @@ export function ThreadDetailPromptArea({
+     isLoadingReasoning,
+@@ -796,6 +818,11 @@ export function ThreadDetailPromptArea({
      initialProviderId: thread.providerId,
      initialModel:
        modelFallback?.fallbackModel ?? defaultExecutionOptions?.model,
 +    requireModelConfirmation: !isHandoffSelection,
++    catalogThreadId:
++      !isHandoffSelection && thread.environmentId !== null
++        ? thread.id
++        : undefined,
      initialServiceTier: defaultExecutionOptions?.serviceTier,
      initialReasoningLevel: defaultExecutionOptions?.reasoningLevel,
      initialPermissionMode: defaultExecutionOptions?.permissionMode,
-@@ -821,7 +831,27 @@ export function ThreadDetailPromptArea({
+@@ -821,7 +848,37 @@ export function ThreadDetailPromptArea({
      overriddenFallbackIdentity !== fallbackIdentity;
    const effectiveSelectedModel = isFallbackModelActive
      ? modelFallback.fallbackModel
@@ -836,13 +1750,18 @@ index 8e1ecd4..40bc385 100644
 +      ? ""
 +      : (activeModel?.model ?? selectedModel);
 +  const followUpModelBlockReason = (() => {
-+    if (
-+      isHandoffSelection ||
-+      isFallbackModelActive ||
-+      !hasConcreteDefaultExecutionOptions
-+    ) {
-+      return null;
++    if (isHandoffSelection) return null;
++    if (!hasResolvedDefaultExecutionOptions) {
++      return defaultExecutionOptionsQuery.isError
++        ? FOLLOW_UP_DEFAULTS_UNAVAILABLE
++        : FOLLOW_UP_DEFAULTS_LOADING;
 +    }
++    if (
++      isFallbackModelActive ||
++      !hasConcreteDefaultExecutionOptions ||
++      modelCatalogIsAdvisoryForResume
++    )
++      return null;
 +    if (!modelCatalogIsVerified) {
 +      return modelLoadFailed
 +        ? FOLLOW_UP_MODEL_CATALOG_UNAVAILABLE
@@ -853,10 +1772,83 @@ index 8e1ecd4..40bc385 100644
 +    }
 +    return modelNeedsConfirmation ? FOLLOW_UP_MODEL_REPLACEMENT : null;
 +  })();
++  const modelNotice =
++    followUpModelBlockReason ??
++    (modelCatalogIsAdvisoryForResume && modelLoadFailed
++      ? FOLLOW_UP_MODEL_CATALOG_UNAVAILABLE
++      : null);
    const handleModelChange = useCallback(
      (model: string) => {
        if (fallbackIdentity !== null) {
-@@ -1255,6 +1285,7 @@ export function ThreadDetailPromptArea({
+@@ -852,18 +909,13 @@ export function ThreadDetailPromptArea({
+   );
+   const beginHandoff = useCallback(
+     (baseDraft?: PromptDraftState) => {
++      const sourceSelection = captureLocalSelection();
+       setHandoffSourceSelection((current) =>
+         current?.threadId === thread.id
+           ? current
+           : {
+               threadId: thread.id,
+-              execution: {
+-                providerId: thread.providerId,
+-                model: effectiveSelectedModel,
+-                reasoningLevel,
+-              },
+-              serviceTier,
+-              permissionMode,
++              selection: sourceSelection,
+               overriddenFallbackIdentity,
+             },
+       );
+@@ -877,22 +929,16 @@ export function ThreadDetailPromptArea({
+       }
+     },
+     [
+-      effectiveSelectedModel,
++      captureLocalSelection,
+       handoffSeed,
+       overriddenFallbackIdentity,
+-      permissionMode,
+       promptDraft,
+-      reasoningLevel,
+-      serviceTier,
+       thread.id,
+-      thread.providerId,
+     ],
+   );
+   const exitHandoff = useCallback(() => {
+     if (handoffSourceSelection?.threadId !== thread.id) return;
+-    setProviderModelReasoning(handoffSourceSelection.execution);
+-    setServiceTier(handoffSourceSelection.serviceTier);
+-    setPermissionMode(handoffSourceSelection.permissionMode);
++    restoreLocalSelection(handoffSourceSelection.selection);
+     setOverriddenFallbackIdentity(
+       handoffSourceSelection.overriddenFallbackIdentity,
+     );
+@@ -908,9 +954,7 @@ export function ThreadDetailPromptArea({
+     handoffSeed,
+     handoffSourceSelection,
+     promptDraft,
+-    setPermissionMode,
+-    setProviderModelReasoning,
+-    setServiceTier,
++    restoreLocalSelection,
+     thread.id,
+   ]);
+   const handleProviderChange = useCallback(
+@@ -968,9 +1012,7 @@ export function ThreadDetailPromptArea({
+   }
+   const restoreHandoffSourceSelection = useEffectEvent(
+     (selection: NonNullable<typeof handoffSourceSelection>) => {
+-      setProviderModelReasoning(selection.execution);
+-      setServiceTier(selection.serviceTier);
+-      setPermissionMode(selection.permissionMode);
++      restoreLocalSelection(selection.selection);
+     },
+   );
+   useEffect(() => {
+@@ -1255,6 +1297,7 @@ export function ThreadDetailPromptArea({
  
    const canSubmitModifierShortcut =
      !shouldHideComposer &&
@@ -864,7 +1856,7 @@ index 8e1ecd4..40bc385 100644
      canSubmitFollowUpShortcut({
        hasPromptDraftInput,
        isFollowUpSubmitting,
-@@ -1273,12 +1304,15 @@ export function ThreadDetailPromptArea({
+@@ -1273,12 +1316,15 @@ export function ThreadDetailPromptArea({
        serviceTier,
        reasoningLevel,
        permissionMode,
@@ -881,25 +1873,27 @@ index 8e1ecd4..40bc385 100644
      permissionMode,
      reasoningLevel,
      serviceTier,
-@@ -1392,6 +1426,9 @@ export function ThreadDetailPromptArea({
-       if (!isQueuingMessage && isDefaultExecutionOptionsLoading) {
-         throw new Error("This thread's model options are still loading.");
+@@ -1389,8 +1435,8 @@ export function ThreadDetailPromptArea({
+       if (submittedInput.length === 0) {
+         throw new Error("Type a message before submitting it.");
        }
+-      if (!isQueuingMessage && isDefaultExecutionOptionsLoading) {
+-        throw new Error("This thread's model options are still loading.");
 +      if (followUpModelBlockReason !== null) {
 +        throw new Error(followUpModelBlockReason);
-+      }
+       }
  
        promptDraft.clearIfCurrentMatches(submittedDraft);
-       setBottomAttachmentError(null);
-@@ -1437,6 +1474,7 @@ export function ThreadDetailPromptArea({
+@@ -1437,7 +1483,7 @@ export function ThreadDetailPromptArea({
        createHandoffThread,
        effectiveSelectedModel,
        followUpExecutionSelection,
+-      isDefaultExecutionOptionsLoading,
 +      followUpModelBlockReason,
-       isDefaultExecutionOptionsLoading,
        isHandoffSelection,
        promptDraft,
-@@ -1598,6 +1636,7 @@ export function ThreadDetailPromptArea({
+       sendMessage,
+@@ -1598,6 +1644,7 @@ export function ThreadDetailPromptArea({
        draft: normalPluginComposerHost,
        onModifierSubmit: handleModifierSubmit,
        onSubmit: handleSend,
@@ -907,7 +1901,7 @@ index 8e1ecd4..40bc385 100644
        ...(isHandoffSelection
          ? {
              submitLabel: "New thread",
-@@ -1615,6 +1654,7 @@ export function ThreadDetailPromptArea({
+@@ -1615,6 +1662,7 @@ export function ThreadDetailPromptArea({
      [
        canSubmitModifierShortcut,
        compactPromptPlaceholder,
@@ -915,7 +1909,7 @@ index 8e1ecd4..40bc385 100644
        handleModifierSubmit,
        handleSend,
        isFollowUpSubmitting,
-@@ -1637,6 +1677,7 @@ export function ThreadDetailPromptArea({
+@@ -1637,6 +1685,7 @@ export function ThreadDetailPromptArea({
      sentMessageEdit !== undefined &&
      sentMessageEditInput.length > 0 &&
      submitMode.kind === "ready" &&
@@ -923,7 +1917,7 @@ index 8e1ecd4..40bc385 100644
      !shouldHideComposer &&
      !isDefaultExecutionOptionsLoading &&
      !isAttachingSentMessageFiles &&
-@@ -1682,7 +1723,8 @@ export function ThreadDetailPromptArea({
+@@ -1682,7 +1731,8 @@ export function ThreadDetailPromptArea({
          active: effectiveSelectedModel
            ? { model: effectiveSelectedModel }
            : null,
@@ -933,7 +1927,7 @@ index 8e1ecd4..40bc385 100644
          options: modelOptions,
          moreOptions: moreModelOptions,
          isLoading: isLoadingModels,
-@@ -1735,6 +1777,8 @@ export function ThreadDetailPromptArea({
+@@ -1735,6 +1785,8 @@ export function ThreadDetailPromptArea({
        modelLoadFailed,
        modelLoadError,
        modelOptions,
@@ -942,7 +1936,7 @@ index 8e1ecd4..40bc385 100644
        moreModelOptions,
        providerOptions,
        reasoningLevel,
-@@ -2158,6 +2202,7 @@ export function ThreadDetailPromptArea({
+@@ -2158,6 +2210,7 @@ export function ThreadDetailPromptArea({
            compactPromptPlaceholder: "Edit message",
            composerId: `${composerId}-sent-${operationId}`,
            draft: sentMessagePluginComposerHost,
@@ -950,7 +1944,7 @@ index 8e1ecd4..40bc385 100644
            editFocusNonce,
            execution: compactExecutionConfig,
            executionReadOnly: true,
-@@ -2192,6 +2237,7 @@ export function ThreadDetailPromptArea({
+@@ -2192,6 +2245,7 @@ export function ThreadDetailPromptArea({
      compactExecutionConfig,
      composerId,
      editFocusNonce,
@@ -958,48 +1952,334 @@ index 8e1ecd4..40bc385 100644
      handleAttachSentMessageFiles,
      handleSentMessageEditSubmit,
      isAttachingSentMessageFiles,
-@@ -2298,6 +2344,14 @@ export function ThreadDetailPromptArea({
+@@ -2298,6 +2352,35 @@ export function ThreadDetailPromptArea({
              threadId={thread.id}
            />
          ) : null}
-+        {followUpModelBlockReason === FOLLOW_UP_MODEL_REPLACEMENT ? (
-+          <div
-+            role="status"
-+            className="px-3 py-2 text-sm text-muted-foreground"
-+          >
-+            {FOLLOW_UP_MODEL_REPLACEMENT}
++        {!shouldHideComposer &&
++        (modelNotice === FOLLOW_UP_MODEL_REPLACEMENT ||
++          modelNotice === FOLLOW_UP_MODEL_CATALOG_UNAVAILABLE ||
++          modelNotice === FOLLOW_UP_DEFAULTS_UNAVAILABLE) ? (
++          <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
++            <span role="status">{modelNotice}</span>
++            {modelNotice === FOLLOW_UP_DEFAULTS_UNAVAILABLE ? (
++              <Button
++                type="button"
++                size="sm"
++                variant="ghost"
++                disabled={isFetchingDefaultExecutionOptions}
++                onClick={() => void refetchDefaultExecutionOptions()}
++              >
++                Retry loading execution options
++              </Button>
++            ) : modelNotice === FOLLOW_UP_MODEL_CATALOG_UNAVAILABLE ? (
++              <Button
++                type="button"
++                size="sm"
++                variant="ghost"
++                disabled={modelCatalogIsRefreshing}
++                onClick={retryModelDiscovery}
++              >
++                Retry loading models
++              </Button>
++            ) : null}
 +          </div>
 +        ) : null}
          {shouldHideComposer ? null : queuedMessagesPending ? (
            <QueuedMessagesPendingCard queuedMessageCount={queuedMessageCount} />
          ) : (
-@@ -2365,6 +2419,7 @@ export function ThreadDetailPromptArea({
+@@ -2365,6 +2448,11 @@ export function ThreadDetailPromptArea({
        activeBackgroundCommands,
        isBackgroundCommandsExpanded,
        modelFallback,
-+      followUpModelBlockReason,
++      modelNotice,
++      isFetchingDefaultExecutionOptions,
++      refetchDefaultExecutionOptions,
++      modelCatalogIsRefreshing,
++      retryModelDiscovery,
        parentThreadSection,
        childThreadsSection,
        pendingTodos,
+diff --git a/apps/server/src/internal/events.ts b/apps/server/src/internal/events.ts
+index eca9ddd..a8c0ae2 100644
+--- a/apps/server/src/internal/events.ts
++++ b/apps/server/src/internal/events.ts
+@@ -30,8 +30,8 @@ import {
+   type HostDaemonRejectedEvent,
+ } from "@bb/host-daemon-contract";
+ import {
+-  THREAD_SESSION_OPTIONS_STATE_KIND,
+   THREAD_PROVIDER_MODEL_CATALOG_STATE_KIND,
++  THREAD_SESSION_OPTIONS_STATE_KIND,
+   requireThreadEventScopeTurnId,
+   type ClientTurnRequestId,
+   type ThreadEventType,
+@@ -60,8 +60,8 @@ import {
+ import { finishThreadLifecycle } from "../services/threads/lifecycle/finish.js";
+ import { deferAfterResponse } from "../services/lib/response-deferral.js";
+ import { runtimeErrorLogFields } from "../services/lib/error-log-fields.js";
++import { hintSessionModelCatalogRefresh } from "../services/providers/session-model-catalog.js";
+ import { dropSettledThreadSessionOptionSelections } from "../services/threads/thread-session-options.js";
+-import { rememberSessionModelCatalog } from "../services/providers/session-model-catalog.js";
+ import {
+   applyGeneratedThreadTitle,
+   sanitizeGeneratedTitle,
+@@ -387,7 +387,7 @@ async function applyEventEffects(
+ 
+       if (event.type === "thread/extensionState/updated") {
+         if (event.kind === THREAD_PROVIDER_MODEL_CATALOG_STATE_KIND) {
+-          await rememberSessionModelCatalog(deps, entry);
++          hintSessionModelCatalogRefresh(deps, entry.threadId, event);
+         }
+         if (event.kind === THREAD_SESSION_OPTIONS_STATE_KIND) {
+           dropSettledThreadSessionOptionSelections(deps, {
+diff --git a/apps/server/src/services/plugins/plugin-api.ts b/apps/server/src/services/plugins/plugin-api.ts
+index 45d9415..8bbb905 100644
+--- a/apps/server/src/services/plugins/plugin-api.ts
++++ b/apps/server/src/services/plugins/plugin-api.ts
+@@ -21,6 +21,8 @@ import {
+   deletePluginKvValue,
+   getPluginKvValue,
+   getHost,
++  getEnvironment,
++  getThread,
+   listPluginKvKeys,
+   setPluginKvValue,
+   type DbConnection,
+@@ -503,6 +505,7 @@ export function createPluginApi(options: {
+    */
+   rpcCaller: PluginRpcCallerCredential;
+   invalidateRpc: (tags: readonly string[] | null) => void;
++  invalidateHostModelCatalog?: (hostId: string) => void;
+   whileRpcWatched?: (
+     method: string,
+     handler: Parameters<PluginRpc["experimental_whileWatched"]>[1],
+@@ -1272,6 +1275,19 @@ export function createPluginApi(options: {
+       );
+       providerEnvResolvers.set(providerId, resolve);
+     },
++    experimental_invalidateThreadModelCatalog(threadId) {
++      assertLive();
++      const thread = getThread(db, threadId);
++      if (
++        !thread?.environmentId ||
++        thread.deletedAt !== null ||
++        !providerEnvResolvers.has(thread.providerId)
++      )
++        return;
++      const environment = getEnvironment(db, thread.environmentId);
++      if (environment !== null)
++        options.invalidateHostModelCatalog?.(environment.hostId);
++    },
+     experimental_contributeEnvHealth(providerId, resolve) {
+       assertLive();
+       validateProviderEnvContribution(
+diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
+index e890776..52d34e2 100644
+--- a/apps/server/src/services/plugins/plugin-runtime.ts
++++ b/apps/server/src/services/plugins/plugin-runtime.ts
+@@ -1828,6 +1828,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+       getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
+       rpcCaller: rpcCallers.issue(row.id),
+       invalidateRpc: (tags) => deps.hub.notifyPluginChanged(row.id, tags),
++      invalidateHostModelCatalog: (hostId) =>
++        deps.hub.notifyHost?.(hostId, ["provider-model-catalog-changed"]),
+       whileRpcWatched: (method, handler) => {
+         const active = new Map<string, AbortController>();
+         const isWatchedRead = (target: PluginReadSubscriptionTarget) =>
+diff --git a/apps/server/src/services/plugins/plugin-service-internal.ts b/apps/server/src/services/plugins/plugin-service-internal.ts
+index e2a94d6..8794dff 100644
+--- a/apps/server/src/services/plugins/plugin-service-internal.ts
++++ b/apps/server/src/services/plugins/plugin-service-internal.ts
+@@ -108,7 +108,7 @@ export interface PluginServiceDeps {
+     | "notifySystem"
+     | "notifyPluginChanged"
+     | "onWatchedTargets"
+-  >;
++  > & Partial<Pick<NotificationHub, "notifyHost">>;
+   logger: ServerLogger;
+   walCheckpointer?: Pick<WalCheckpointer, "attach" | "detach">;
+   telemetry: TelemetryService;
+diff --git a/apps/server/src/services/providers/plugin-provider-registration.ts b/apps/server/src/services/providers/plugin-provider-registration.ts
+index c3dbd71..a1cfa60 100644
+--- a/apps/server/src/services/providers/plugin-provider-registration.ts
++++ b/apps/server/src/services/providers/plugin-provider-registration.ts
+@@ -187,6 +187,9 @@ export function buildPluginProviderRegistration(args: {
+       supportsFork: capabilities.fork !== "none",
+       supportsSessionRewind: capabilities.fork === "checkpoint",
+       modelCatalogScope: declaration.models.scope,
++      ...(declaration.models.advisoryForResume
++        ? { modelCatalogIsAdvisoryForResume: true as const }
++        : {}),
+     },
+     composerActions,
+     completedTurnDisplay: declaration.completedTurnDisplay,
 diff --git a/apps/server/src/services/providers/provider-model-catalog-store.ts b/apps/server/src/services/providers/provider-model-catalog-store.ts
-index ff4840d..4d00e77 100644
+index ff4840d..0610baa 100644
 --- a/apps/server/src/services/providers/provider-model-catalog-store.ts
 +++ b/apps/server/src/services/providers/provider-model-catalog-store.ts
-@@ -50,7 +50,7 @@ type ProviderModelCatalogFailureCode = Exclude<
- >;
+@@ -30,6 +30,10 @@ import {
+   expectedFallbackErrorLogFields,
+   runtimeErrorLogFields,
+ } from "../lib/error-log-fields.js";
++import {
++  mergeHostAndProviderEnvironment,
++  resolveHostEnvironment,
++} from "../hosts/host-environment.js";
+ import { resolvePluginProviderEnv } from "../plugins/plugin-agent-contributions.js";
+ import {
+   requireBridgeLaunchForProviderId,
+@@ -38,6 +42,7 @@ import {
+ 
+ export const PROVIDER_MODEL_CATALOG_PUSH_COALESCE_MS = 250;
+ export const PROVIDER_MODEL_CATALOG_MEMORY_ENTRY_LIMIT = 256;
++const MAINTENANCE_CATALOG_FINGERPRINT_PREFIX = "maintenance:";
+ const FRESH_MS = 60_000;
+ const FAILURE_TTL_MS = 30_000;
+ const FAILURE_DETAIL_MAX_LENGTH = 300;
+@@ -51,6 +56,7 @@ type ProviderModelCatalogFailureCode = Exclude<
  
  export type ProviderModelCatalogAccess =
--  | { kind: "picker"; selectedModel?: string }
-+  | { kind: "picker" | "current"; selectedModel?: string }
+   | { kind: "picker"; selectedModel?: string }
++  | { kind: "current"; selectedModel?: string; retryFailed?: boolean }
    | {
        kind: "validation";
        requiredModel: string | null;
-@@ -323,12 +323,23 @@ function evaluate(
+@@ -69,17 +75,12 @@ type ProviderModelCatalogReadResult =
+       detail: string | null;
+     };
+ 
++export interface ModelCatalogThreadContext {
++  threadId: string;
++  projectId: string;
++}
++
+ export interface ProviderModelCatalogStore {
+-  remember(
+-    deps: WorkSessionDeps,
+-    args: {
+-      hostId: string;
+-      provider: ProviderInfo;
+-      cwd: string | null;
+-      models: AvailableModel[];
+-      selectedOnlyModels: AvailableModel[];
+-    },
+-  ): Promise<void>;
+   getCachedModel(
+     deps: Pick<WorkSessionDeps, "db" | "providerRegistry">,
+     args: {
+@@ -96,8 +97,13 @@ export interface ProviderModelCatalogStore {
+       provider: ProviderInfo;
+       cwd: string | null;
+       access: ProviderModelCatalogAccess;
++      threadContext?: ModelCatalogThreadContext;
+     },
+   ): Promise<ProviderModelCatalogReadResult>;
++  hintStale(
++    deps: WorkSessionDeps,
++    args: { hostId: string; provider: ProviderInfo; cwd: string | null },
++  ): void;
+   refreshForPrewarm(
+     deps: WorkSessionDeps,
+     args: { hostId: string; provider: ProviderInfo },
+@@ -133,6 +139,8 @@ interface CatalogRefresh {
+ 
+ interface CatalogEntry {
+   key: ProviderModelCatalogRowKey;
++  routeFingerprint?: string;
++  lastSessionHintAt: number;
+   good: CatalogGood | null;
+   failure: CatalogFailure | null;
+   unavailableDetail: string | null;
+@@ -190,17 +198,32 @@ interface CatalogLaunch {
+   fingerprint: string;
+ }
+ 
+-async function resolveCatalogLaunch(args: {
+-  hostId: string;
+-  providerId: string;
+-  bridgeLaunch: HostDaemonBridgeLaunch;
+-}): Promise<CatalogLaunch> {
+-  const { bridgeLaunch } = args;
+-  const contributedEnv = await resolvePluginProviderEnv({
++async function resolveCatalogLaunch(
++  deps: WorkSessionDeps,
++  args: {
++    hostId: string;
++    threadContext?: ModelCatalogThreadContext;
++    providerId: string;
++    bridgeLaunch: HostDaemonBridgeLaunch;
++  },
++): Promise<CatalogLaunch> {
++  const { bridgeLaunch, hostId, threadContext } = args;
++  const providerEnv = await resolvePluginProviderEnv({
+     providerId: args.providerId,
+-    context: { threadId: null, projectId: null, hostId: args.hostId },
++    context: threadContext
++      ? { ...threadContext, hostId, purpose: "model-catalog" }
++      : { threadId: null, projectId: null, hostId },
+   });
+-  const fingerprint = createHash("sha256")
++  const contributedEnv = threadContext
++    ? mergeHostAndProviderEnvironment(
++        await resolveHostEnvironment(deps, {
++          hostId,
++          projectId: threadContext.projectId,
++        }),
++        providerEnv,
++      )
++    : providerEnv;
++  const digest = createHash("sha256")
+     .update(
+       JSON.stringify([
+         args.providerId,
+@@ -212,7 +235,11 @@ async function resolveCatalogLaunch(args: {
+       ]),
+     )
+     .digest("hex");
+-  return { bridgeLaunch, contributedEnv, fingerprint };
++  return {
++    bridgeLaunch,
++    contributedEnv,
++    fingerprint: MAINTENANCE_CATALOG_FINGERPRINT_PREFIX + digest,
++  };
+ }
+ 
+ function parseStoredModels(json: string): AvailableModel[] | null {
+@@ -224,8 +251,25 @@ function parseStoredModels(json: string): AvailableModel[] | null {
+   }
+ }
+ 
+-function entryMapKey(key: ProviderModelCatalogRowKey): string {
+-  return JSON.stringify([key.hostId, key.providerId, key.scopeKey]);
++function catalogScopeKey(provider: ProviderInfo, cwd: string | null): string {
++  return cwd !== null &&
++    providerModelCatalogDependsOnWorkspace(
++      provider.capabilities.modelCatalogScope,
++    )
++    ? cwd
++    : "";
++}
++
++function entryMapKey(
++  key: ProviderModelCatalogRowKey,
++  routeFingerprint?: string,
++): string {
++  return JSON.stringify([
++    key.hostId,
++    key.providerId,
++    key.scopeKey,
++    routeFingerprint,
++  ]);
+ }
+ 
+ function keepDiscoveredReasoning(
+@@ -323,12 +367,23 @@ function evaluate(
  ): CatalogDecision {
    const { failure, servable } = currentState(entry, fingerprint);
    const active = failure !== null && now - failure.failedAt < FAILURE_TTL_MS;
 +  if (access.kind === "current" && failure !== null) {
-+    if (!active && !refreshed) {
++    if ((!active || access.retryFailed) && !refreshed) {
 +      return { kind: "wait" };
 +    }
 +    return {
@@ -1020,11 +2300,279 @@ index ff4840d..4d00e77 100644
      ) {
        return { kind: "wait" };
      }
+@@ -378,7 +433,11 @@ export function createProviderModelCatalogStore(options: {
+     key: ProviderModelCatalogRowKey,
+   ): CatalogGood | null {
+     const row = getStoredProviderModelCatalog(deps.db, key);
+-    if (row === null) {
++    // Older rows could have been populated by a session with unknown credentials.
++    if (
++      row === null ||
++      !row.fingerprint.startsWith(MAINTENANCE_CATALOG_FINGERPRINT_PREFIX)
++    ) {
+       return null;
+     }
+     const models = parseStoredModels(row.modelsJson);
+@@ -399,8 +458,9 @@ export function createProviderModelCatalogStore(options: {
+   function loadEntry(
+     deps: Pick<WorkSessionDeps, "db">,
+     key: ProviderModelCatalogRowKey,
++    routeFingerprint?: string,
+   ): CatalogEntry {
+-    const mapKey = entryMapKey(key);
++    const mapKey = entryMapKey(key, routeFingerprint);
+     const existing = entries.get(mapKey);
+     if (existing !== undefined) {
+       entries.delete(mapKey);
+@@ -409,7 +469,9 @@ export function createProviderModelCatalogStore(options: {
+     }
+     const entry: CatalogEntry = {
+       key,
+-      good: loadStoredGood(deps, key),
++      routeFingerprint,
++      lastSessionHintAt: Number.NEGATIVE_INFINITY,
++      good: routeFingerprint === undefined ? loadStoredGood(deps, key) : null,
+       failure: null,
+       unavailableDetail: null,
+       refresh: null,
+@@ -442,10 +504,11 @@ export function createProviderModelCatalogStore(options: {
+ 
+   function persistGood(
+     deps: WorkSessionDeps,
+-    key: ProviderModelCatalogRowKey,
++    entry: CatalogEntry,
+     good: CatalogGood,
+   ): void {
+-    if (isServerMoveFrozen(deps.db)) {
++    const { key } = entry;
++    if (entry.routeFingerprint !== undefined || isServerMoveFrozen(deps.db)) {
+       return;
+     }
+     try {
+@@ -511,6 +574,9 @@ export function createProviderModelCatalogStore(options: {
+     }
+     entry.refresh = null;
+     const before = pickerView(entry, refresh.fingerprint);
++    const wasUnavailable =
++      currentState(entry, refresh.fingerprint).failure !== null ||
++      entry.unavailableDetail !== null;
+     let level: "info" | "warn" | "error" = "info";
+     let fields: Record<string, unknown>;
+     if (settlement.ok) {
+@@ -522,7 +588,7 @@ export function createProviderModelCatalogStore(options: {
+       });
+       entry.failure = null;
+       entry.unavailableDetail = null;
+-      persistGood(deps, entry.key, entry.good);
++      persistGood(deps, entry, entry.good);
+       fields = {
+         outcome: "success",
+         modelCount:
+@@ -561,7 +627,9 @@ export function createProviderModelCatalogStore(options: {
+       level = code === null ? "error" : "warn";
+       fields = { outcome: code ?? "failed", ...errorFields };
+     }
+-    const changed = before !== pickerView(entry, refresh.fingerprint);
++    const changed =
++      before !== pickerView(entry, refresh.fingerprint) ||
++      (settlement.ok && wasUnavailable);
+     if (changed) {
+       schedulePush(deps, hostId);
+     }
+@@ -696,7 +764,7 @@ export function createProviderModelCatalogStore(options: {
+           modelsJson: JSON.stringify(models),
+           selectedOnlyModelsJson: JSON.stringify(selectedOnlyModels),
+         };
+-        persistGood(deps, entry.key, entry.good);
++        persistGood(deps, entry, entry.good);
+         schedulePush(deps, entry.key.hostId);
+       } catch (error) {
+         deps.logger.warn(
+@@ -742,57 +810,23 @@ export function createProviderModelCatalogStore(options: {
+       return null;
+     },
+ 
+-    async remember(deps, args) {
+-      const launch = await resolveCatalogLaunch({
+-        hostId: args.hostId,
+-        providerId: args.provider.id,
+-        bridgeLaunch: requireBridgeLaunchForProviderId(deps, args.provider.id),
+-      });
+-      const entry = loadEntry(deps, {
+-        hostId: args.hostId,
+-        providerId: args.provider.id,
+-        scopeKey:
+-          args.cwd !== null &&
+-          providerModelCatalogDependsOnWorkspace(
+-            args.provider.capabilities.modelCatalogScope,
+-          )
+-            ? args.cwd
+-            : "",
+-      });
+-      const before = pickerView(entry, launch.fingerprint);
+-      entry.refresh = null;
+-      entry.failure = null;
+-      entry.unavailableDetail = null;
+-      entry.good = nextGood(entry, {
+-        fingerprint: launch.fingerprint,
+-        models: args.models,
+-        selectedOnlyModels: args.selectedOnlyModels,
+-        fetchedAt: options.now(),
+-      });
+-      persistGood(deps, entry.key, entry.good);
+-      if (before !== pickerView(entry, launch.fingerprint)) {
+-        schedulePush(deps, args.hostId);
+-      }
+-    },
+-
+     async read(deps, args) {
+-      const launch = await resolveCatalogLaunch({
++      const launch = await resolveCatalogLaunch(deps, {
++        threadContext: args.threadContext,
+         hostId: args.hostId,
+         providerId: args.provider.id,
+         bridgeLaunch: requireBridgeLaunchForProviderId(deps, args.provider.id),
+       });
+       const { fingerprint } = launch;
+-      const entry = loadEntry(deps, {
+-        hostId: args.hostId,
+-        providerId: args.provider.id,
+-        scopeKey:
+-          args.cwd !== null &&
+-          providerModelCatalogDependsOnWorkspace(
+-            args.provider.capabilities.modelCatalogScope,
+-          )
+-            ? args.cwd
+-            : "",
+-      });
++      const entry = loadEntry(
++        deps,
++        {
++          hostId: args.hostId,
++          providerId: args.provider.id,
++          scopeKey: catalogScopeKey(args.provider, args.cwd),
++        },
++        args.threadContext === undefined ? undefined : fingerprint,
++      );
+       for (let refreshed = false; ; refreshed = true) {
+         const decision = evaluate(
+           entry,
+@@ -826,6 +860,29 @@ export function createProviderModelCatalogStore(options: {
+       }
+     },
+ 
++    hintStale(deps, { hostId, provider, cwd }) {
++      const now = options.now();
++      const scopeKey = catalogScopeKey(provider, cwd);
++      let shouldNotify = false;
++      for (const entry of entries.values()) {
++        if (
++          entry.key.hostId !== hostId ||
++          entry.key.providerId !== provider.id ||
++          entry.key.scopeKey !== scopeKey ||
++          entry.good === null ||
++          entry.refresh !== null ||
++          now - Math.max(entry.good.fetchedAt, entry.lastSessionHintAt) <
++            FRESH_MS ||
++          (entry.failure !== null &&
++            now - entry.failure.failedAt < FAILURE_TTL_MS)
++        )
++          continue;
++        entry.lastSessionHintAt = now;
++        shouldNotify = true;
++      }
++      if (shouldNotify) schedulePush(deps, hostId);
++    },
++
+     async refreshForPrewarm(deps, args) {
+       const bridgeLaunch = resolveBridgeLaunchForProviderId(
+         deps,
+@@ -834,7 +891,7 @@ export function createProviderModelCatalogStore(options: {
+       if (bridgeLaunch === null) {
+         return;
+       }
+-      const launch = await resolveCatalogLaunch({
++      const launch = await resolveCatalogLaunch(deps, {
+         hostId: args.hostId,
+         providerId: args.provider.id,
+         bridgeLaunch,
+diff --git a/apps/server/src/services/providers/session-model-catalog.ts b/apps/server/src/services/providers/session-model-catalog.ts
+index 29be663..ccf5e00 100644
+--- a/apps/server/src/services/providers/session-model-catalog.ts
++++ b/apps/server/src/services/providers/session-model-catalog.ts
+@@ -1,35 +1,31 @@
+ import { getEnvironment, getThread } from "@bb/db";
+-import { threadProviderModelCatalogStateSchema } from "@bb/domain";
+ import type { HostDaemonEventEnvelope } from "@bb/host-daemon-contract";
+ import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+ import { getLastProviderThreadId } from "../threads/thread-events.js";
+ 
+-export async function rememberSessionModelCatalog(
++export function hintSessionModelCatalogRefresh(
+   deps: LoggedPendingInteractionWorkSessionDeps,
+-  entry: HostDaemonEventEnvelope,
+-): Promise<void> {
+-  const thread = getThread(deps.db, entry.threadId);
++  threadId: string,
++  event: Extract<
++    HostDaemonEventEnvelope["event"],
++    { type: "thread/extensionState/updated" }
++  >,
++): void {
+   if (
+-    thread === null ||
+-    thread.environmentId === null ||
+-    entry.event.scope.kind !== "thread" ||
+-    entry.event.type !== "thread/extensionState/updated" ||
+-    getLastProviderThreadId(deps, thread.id) !== entry.event.providerThreadId
+-  ) {
++    event.scope.kind !== "thread" ||
++    getLastProviderThreadId(deps, threadId) !== event.providerThreadId
++  )
+     return;
+-  }
++  const thread = getThread(deps.db, threadId);
++  if (!thread?.environmentId || thread.deletedAt !== null) return;
+   const environment = getEnvironment(deps.db, thread.environmentId);
+   const provider = deps.providerRegistry.get(thread.providerId);
+-  const catalog = threadProviderModelCatalogStateSchema.safeParse(
+-    entry.event.payload,
+-  );
+-  if (environment === null || provider === null || !catalog.success) {
+-    return;
+-  }
+-  await deps.lifecycleDedupers.providerModelCatalogs.remember(deps, {
++  if (environment === null || provider === null) return;
++
++  // A session event can wake discovery, but cannot identify its launch credentials.
++  deps.lifecycleDedupers.providerModelCatalogs.hintStale(deps, {
+     hostId: environment.hostId,
+     provider: provider.info,
+     cwd: environment.path,
+-    ...catalog.data,
+   });
+ }
 diff --git a/apps/server/src/services/system/execution-options.ts b/apps/server/src/services/system/execution-options.ts
-index f8fccd7..3956e7a 100644
+index f8fccd7..609b971 100644
 --- a/apps/server/src/services/system/execution-options.ts
 +++ b/apps/server/src/services/system/execution-options.ts
-@@ -454,17 +454,16 @@ export function resolveSystemExecutionOptions(
+@@ -20,6 +20,7 @@ import {
+   requireConnectedHostSession,
+   requireEnvironment,
+   requireProject,
++  requirePublicThreadEnvironment,
+ } from "../lib/entity-lookup.js";
+ import { expectedFallbackErrorLogFields } from "../lib/error-log-fields.js";
+ import { isSuspendedHostUnavailableError } from "../lib/lifecycle-api-errors.js";
+@@ -31,6 +32,7 @@ import {
+ import {
+   toProviderModelCatalogFailureCode,
+   toProviderModelCatalogFailureDetail,
++  type ModelCatalogThreadContext,
+   type ProviderModelCatalogAccess,
+ } from "../providers/provider-model-catalog-store.js";
+ import type {
+@@ -454,17 +456,22 @@ export function resolveSystemExecutionOptions(
    deps: LoggedWorkSessionDeps,
    query: SystemExecutionOptionsRequest,
  ): Promise<SystemExecutionOptionsResponse> {
@@ -1034,7 +2582,7 @@ index f8fccd7..3956e7a 100644
 -    query.preferCached === "true"
 -      ? { kind: "picker", selectedModel: query.selectedModel }
 -      : {
-+  const { preferCached, selectedModel } = query;
++  const { preferCached, selectedModel, retryFailed } = query;
 +  const access: ProviderModelCatalogAccess =
 +    preferCached === undefined
 +      ? {
@@ -1046,16 +2594,299 @@ index f8fccd7..3956e7a 100644
 +          requiredModel: selectedModel ?? null,
 +          selectedModel,
 +        }
-+      : { kind: preferCached === "true" ? "picker" : "current", selectedModel };
++      : preferCached === "true"
++        ? { kind: "picker", selectedModel }
++        : {
++            kind: "current",
++            selectedModel,
++            retryFailed: retryFailed === "true",
++          };
 +  return resolveExecutionOptions(deps, query, access);
  }
  
  export function resolveSystemExecutionOptionsForValidation(
+@@ -483,6 +490,15 @@ async function resolveExecutionOptions(
+   query: SystemExecutionOptionsRequest,
+   access: ProviderModelCatalogAccess,
+ ): Promise<SystemExecutionOptionsResponse> {
++  let threadContext: ModelCatalogThreadContext | undefined;
++  if (query.threadId !== undefined) {
++    const { thread, environment } = requirePublicThreadEnvironment(
++      deps.db,
++      query.threadId,
++    );
++    threadContext = { threadId: thread.id, projectId: thread.projectId };
++    query = { providerId: thread.providerId, environmentId: environment.id };
++  }
+   if (query.providerId === undefined) {
+     await deps.providerRegistry.whenRegistrationsSettled();
+   } else {
+@@ -513,6 +529,7 @@ async function resolveExecutionOptions(
+           hostId,
+           provider: configuredRequestedProvider,
+           access,
++          threadContext,
+         })
+       : null;
+   let providers: ProviderInfo[];
+@@ -590,6 +607,7 @@ async function resolveExecutionOptions(
+           hostId,
+           provider: modelsProvider,
+           access,
++          threadContext,
+         });
+ 
+   const { models, selectedOnlyModels } = appendCustomModels(
+@@ -618,6 +636,7 @@ async function loadSystemProviderModels(
+     hostId: string;
+     provider: ProviderInfo;
+     access: ProviderModelCatalogAccess;
++    threadContext?: ModelCatalogThreadContext;
+   },
+ ): Promise<ModelListResult> {
+   if (!args.provider.available) {
+diff --git a/apps/server/src/services/threads/thread-execution-override.ts b/apps/server/src/services/threads/thread-execution-override.ts
+index 4383c28..5f6fbea 100644
+--- a/apps/server/src/services/threads/thread-execution-override.ts
++++ b/apps/server/src/services/threads/thread-execution-override.ts
+@@ -184,10 +184,9 @@ async function loadThreadProviderModels(
+   const result = await resolveSystemExecutionOptionsForValidation(
+     deps,
+     {
+-      providerId: thread.providerId,
+       ...(thread.environmentId !== null
+-        ? { environmentId: thread.environmentId }
+-        : {}),
++        ? { threadId: thread.id }
++        : { providerId: thread.providerId }),
+     },
+     requiredModel,
+   );
+diff --git a/apps/server/test/helpers/provider-model-catalogs.ts b/apps/server/test/helpers/provider-model-catalogs.ts
+index e19ddd5..7aeb682 100644
+--- a/apps/server/test/helpers/provider-model-catalogs.ts
++++ b/apps/server/test/helpers/provider-model-catalogs.ts
+@@ -6,7 +6,11 @@ import {
+ } from "../../src/services/providers/provider-model-catalog-store.js";
+ import type { ProviderRegistration } from "../../src/services/providers/provider-registry.js";
+ import { availableModelFixture } from "./available-models.js";
+-import type { HostRpcHandlerResult } from "./host-rpc.js";
++import { registerTestHostRpcCapture } from "./commands.js";
++import {
++  registerProviderHostRpcResponder,
++  type HostRpcHandlerResult,
++} from "./host-rpc.js";
+ import type { TestAppHarness } from "./test-app.js";
+ 
+ export function installCatalogStore(
+@@ -110,14 +114,28 @@ export async function seedModelCatalog(
+   harness: TestAppHarness,
+   args: { hostId: string; providerId: string; models: AvailableModel[] },
+ ): Promise<void> {
+-  await harness.deps.lifecycleDedupers.providerModelCatalogs.remember(
+-    harness.deps,
+-    {
+-      hostId: args.hostId,
+-      provider: requireRegistration(harness, args.providerId).info,
+-      cwd: null,
+-      models: args.models,
+-      selectedOnlyModels: [],
+-    },
+-  );
++  const { hostId, providerId, models } = args;
++  const sessionId = harness.hub.getDaemonSessionIdForHost(hostId);
++  if (sessionId === null) throw new Error("Missing fixture host session");
++  registerProviderHostRpcResponder(harness, {
++    hostId,
++    sessionId,
++    modelsByProviderId: { [providerId]: { models, selectedOnlyModels: [] } },
++  });
++  try {
++    const result =
++      await harness.deps.lifecycleDedupers.providerModelCatalogs.read(
++        harness.deps,
++        {
++          hostId,
++          provider: requireRegistration(harness, providerId).info,
++          cwd: null,
++          access: { kind: "current" },
++        },
++      );
++    if (result.kind !== "catalog")
++      throw new Error("Failed to seed fixture catalogue");
++  } finally {
++    registerTestHostRpcCapture(harness, { hostId, sessionId });
++  }
+ }
+diff --git a/apps/server/test/providers/plugin-provider-registration.test.ts b/apps/server/test/providers/plugin-provider-registration.test.ts
+index 82d80b1..14e032f 100644
+--- a/apps/server/test/providers/plugin-provider-registration.test.ts
++++ b/apps/server/test/providers/plugin-provider-registration.test.ts
+@@ -107,6 +107,23 @@ describe("buildPluginProviderRegistration", () => {
+     ).toStrictEqual({});
+   });
+ 
++  it("advertises that Codex discovery is advisory for existing sessions", async () => {
++    const declarations = await loadFirstPartyProviderDeclarations();
++    const pluginId = "provider-codex";
++    const codex = declarations.get(pluginId)?.find(({ id }) => id === "codex");
++    if (codex === undefined) throw new Error("Missing bundled Codex provider");
++    const registration = buildPluginProviderRegistration({
++      pluginId,
++      declaration: codex,
++      available: true,
++      iconHash: null,
++      readSettings: NO_SETTINGS,
++    });
++    expect(registration.info.capabilities.modelCatalogIsAdvisoryForResume).toBe(
++      true,
++    );
++  });
++
+   it("projects the target-state declaration fields onto ProviderInfo", () => {
+     const registration = buildPluginProviderRegistration({
+       iconHash: null,
 diff --git a/apps/server/test/providers/provider-model-catalog-store.test.ts b/apps/server/test/providers/provider-model-catalog-store.test.ts
-index f042667..d78a2c4 100644
+index f042667..cf8367f 100644
 --- a/apps/server/test/providers/provider-model-catalog-store.test.ts
 +++ b/apps/server/test/providers/provider-model-catalog-store.test.ts
-@@ -832,6 +832,42 @@ describe("provider model catalog store", () => {
+@@ -1,4 +1,8 @@
+-import { getStoredProviderModelCatalog, updateHost } from "@bb/db";
++import {
++  getStoredProviderModelCatalog,
++  replaceStoredProviderModelCatalog,
++  updateHost,
++} from "@bb/db";
+ import type { JsonValue, ProviderFork } from "@bb/domain";
+ import type { HostDaemonOnlineRpcRequestMessage } from "@bb/host-daemon-contract";
+ import { createDeferredPromise } from "@bb/test-helpers";
+@@ -30,6 +34,7 @@ import {
+   seedProjectWithSource,
+   seedSession,
+   seedThread,
++  seedThreadFixture,
+ } from "../helpers/seed.js";
+ import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+ import { setServerMoveFrozen } from "../../src/services/server-move/freeze-state.js";
+@@ -154,61 +159,6 @@ function seedEnvironmentPath(
+ }
+ 
+ describe("provider model catalog store", () => {
+-  it("uses a session catalog immediately and pushes picker invalidation", async () => {
+-    await withTestHarness(async (harness) => {
+-      const host = setupCatalogHost(harness, { id: "host-session-catalog" });
+-      await host.read("codex");
+-      await settleTimers();
+-      const pushes = capturePushes(harness);
+-      await host.store.remember(harness.deps, {
+-        hostId: host.hostId,
+-        provider: requireRegistration(harness, "codex").info,
+-        cwd: null,
+-        models: modelList("new-session-model"),
+-        selectedOnlyModels: modelList("hidden-session-model"),
+-      });
+-      const response = await host.read("codex");
+-      expect(modelIds(response)).toEqual(["new-session-model"]);
+-      expect(response.selectedOnlyModels.map((model) => model.model)).toEqual([
+-        "hidden-session-model",
+-      ]);
+-      expect(host.listRequests()).toHaveLength(1);
+-      await settleTimers();
+-      expect(pushes).toEqual([host.hostId]);
+-      const row = getStoredProviderModelCatalog(harness.db, {
+-        hostId: host.hostId,
+-        providerId: "codex",
+-        scopeKey: "",
+-      });
+-      expect(JSON.parse(row?.modelsJson ?? "[]")).toMatchObject([
+-        { model: "new-session-model" },
+-      ]);
+-    });
+-  });
+-
+-  it("does not overwrite a session catalog with an older in-flight refresh", async () => {
+-    await withTestHarness(async (harness) => {
+-      const host = setupCatalogHost(harness, {
+-        id: "host-session-catalog-race",
+-      });
+-      await host.read("codex");
+-      const held = createDeferredPromise<HostRpcHandlerResult>();
+-      host.setAnswer(() => held.promise);
+-      host.clock.now += MINUTE;
+-      await host.read("codex");
+-      await vi.waitFor(() => expect(host.listRequests()).toHaveLength(2));
+-      await host.store.remember(harness.deps, {
+-        hostId: host.hostId,
+-        provider: requireRegistration(harness, "codex").info,
+-        cwd: null,
+-        models: modelList("session-model"),
+-        selectedOnlyModels: [],
+-      });
+-      held.resolve(catalogAnswer(modelList("old-discovery-model")));
+-      await settleTimers();
+-      expect(modelIds(await host.read("codex"))).toEqual(["session-model"]);
+-    });
+-  });
+   it("deduplicates selected-model probes and merges out-of-order results without changing catalog defaults", async () => {
+     await withTestHarness(async (harness) => {
+       const host = setupCatalogHost(harness, { id: "host-selected-race" });
+@@ -308,7 +258,7 @@ describe("provider model catalog store", () => {
+     });
+   });
+ 
+-  it("keeps discovered reasoning when a later full or live catalog reports the model unknown", async () => {
++  it("keeps discovered reasoning when a later full catalog reports the model unknown", async () => {
+     await withTestHarness(async (harness) => {
+       const host = setupCatalogHost(harness, { id: "host-keep-discovered" });
+       const unknown = modelList("a").map((model) => ({
+@@ -327,13 +277,6 @@ describe("provider model catalog store", () => {
+       await vi.waitFor(() => expect(host.listRequests()).toHaveLength(3));
+       await settleTimers();
+       expect((await host.read("codex")).models[0]).toEqual(discovered);
+-      await host.store.remember(harness.deps, {
+-        hostId: host.hostId,
+-        provider: requireRegistration(harness, "codex").info,
+-        cwd: null,
+-        models: unknown,
+-        selectedOnlyModels: [],
+-      });
+       expect((await host.read("codex")).models[0]).toEqual(discovered);
+     });
+   });
+@@ -378,10 +321,10 @@ describe("provider model catalog store", () => {
+     });
+   });
+ 
+-  it("does not replace a live session catalog with an older selected-model probe", async () => {
++  it("does not replace a newer catalog with an older selected-model probe", async () => {
+     await withTestHarness(async (harness) => {
+       const host = setupCatalogHost(harness, {
+-        id: "host-selected-session-race",
++        id: "host-selected-refresh-race",
+       });
+       const unknown = modelList("a").map((model) => ({
+         ...model,
+@@ -402,13 +345,14 @@ describe("provider model catalog store", () => {
+         ],
+         defaultReasoningEffort: "high",
+       }));
+-      await host.store.remember(harness.deps, {
++      host.setAnswer(() => catalogAnswer(live));
++      host.clock.now += MINUTE;
++      const refreshed = await resolveSystemExecutionOptions(harness.deps, {
+         hostId: host.hostId,
+-        provider: requireRegistration(harness, "codex").info,
+-        cwd: null,
+-        models: live,
+-        selectedOnlyModels: [],
++        providerId: "codex",
++        preferCached: "false",
+       });
++      expect(refreshed.models).toEqual(live);
+       probe.resolve(catalogAnswer(modelList("a")));
+       await pending;
+       expect((await host.read("codex")).models).toEqual(live);
+@@ -832,6 +776,190 @@ describe("provider model catalog store", () => {
      });
    });
  
@@ -1095,6 +2926,772 @@ index f042667..d78a2c4 100644
 +    });
 +  });
 +
++  it("retries a current failure on demand and announces recovery with an unchanged list", async () => {
++    await withTestHarness(async (harness) => {
++      const host = setupCatalogHost(harness, { id: "host-current-recovery" });
++      const query = {
++        hostId: host.hostId,
++        providerId: "claude-code",
++        preferCached: "false",
++      } as const;
++      const read = () => resolveSystemExecutionOptions(harness.deps, query);
++      await read();
++      await settleTimers();
++      const pushes = capturePushes(harness);
++
++      host.clock.now += MINUTE;
++      host.setAnswer(() => errorAnswer("command_timeout"));
++      expect((await read()).modelLoadError?.code).toBe("timeout");
++      host.setAnswer(() => catalogAnswer(modelList("claude-code-model")));
++      expect((await read()).modelLoadError?.code).toBe("timeout");
++      expect(host.listRequests()).toHaveLength(2);
++
++      const retry = { ...query, retryFailed: "true" } as const;
++      const recovered = await resolveSystemExecutionOptions(
++        harness.deps,
++        retry,
++      );
++      expect(recovered.modelLoadError).toBeNull();
++      expect(modelIds(recovered)).toEqual(["claude-code-model"]);
++      expect(host.listRequests()).toHaveLength(3);
++      await settleTimers();
++      expect(pushes).toEqual([host.hostId]);
++    });
++  });
++
++  it.each(["claude-code", "codex"])(
++    "verifies %s on the saved task's route while isolating direct and pool catalogues",
++    async (providerId) => {
++      await withTestHarness(async (harness) => {
++        const { host, session, environment, thread } = seedThreadFixture(
++          harness,
++          {
++            thread: { providerId },
++          },
++        );
++        let bypassed = true;
++        let poolUnavailable = false;
++        const contexts: unknown[] = [];
++        const clock = { now: BASE_NOW };
++        installCatalogStore(harness, { clock });
++        const responder = registerHostRpcResponder(harness, {
++          hostId: host.id,
++          sessionId: session.id,
++          handle: (request) => {
++            if (request.command.type === "provider.health")
++              return healthAnswer("not_installed");
++            if (request.command.type !== "provider.list_models")
++              throw new Error("Unexpected RPC");
++            const pooled = request.command.contributedEnv.some(
++              (entry) => entry.name === "FIXTURE_POOL_TOKEN",
++            );
++            if (pooled && poolUnavailable) return errorAnswer("command_failed");
++            return pooled
++              ? catalogAnswer(modelList("pooled-model"))
++              : catalogAnswer(modelList("direct-model"));
++          },
++        });
++        setPluginAgentContributions({
++          listSkillRootContributions: () => [],
++          listAgentTools: () => [],
++          listInstructionContributions: () => [],
++          findAgentTool: () => undefined,
++          resolveMention: async () => ({ ok: false, error: "unused" }),
++          invokeAgentTool: async () => ({ success: false, contentItems: [] }),
++          resolveProviderEnv: async ({ context }) => {
++            contexts.push(context);
++            return {
++              entries:
++                bypassed && context.threadId === thread.id
++                  ? []
++                  : [
++                      {
++                        name: "FIXTURE_POOL_TOKEN",
++                        value: "private-fixture-token",
++                        source: { plugin: "account-pool" },
++                        reason: "fixture pool route",
++                      },
++                    ],
++            };
++          },
++        });
++        try {
++          const genericUrl = `/api/v1/system/execution-options?environmentId=${environment.id}&providerId=${providerId}&preferCached=false`;
++          const taskUrl = `/api/v1/system/execution-options?threadId=${thread.id}&preferCached=false`;
++          const read = async (url: string) => {
++            const response = await harness.app.request(url);
++            expect(response.status).toBe(200);
++            return response.json();
++          };
++          expect(modelIds(await read(genericUrl))).toEqual(["pooled-model"]);
++          expect(modelIds(await read(taskUrl))).toEqual(["direct-model"]);
++          expect(modelIds(await read(genericUrl))).toEqual(["pooled-model"]);
++          expect(contexts).toContainEqual({
++            threadId: thread.id,
++            projectId: thread.projectId,
++            hostId: host.id,
++            purpose: "model-catalog",
++          });
++          expect(
++            getStoredProviderModelCatalog(harness.db, {
++              hostId: host.id,
++              providerId,
++              scopeKey: "",
++            })?.modelsJson,
++          ).not.toContain("direct-model");
++          expect(
++            (
++              await harness.app.request(
++                `${taskUrl}&environmentId=${environment.id}`,
++              )
++            ).status,
++          ).toBe(400);
++          expect(
++            (
++              await harness.app.request(
++                "/api/v1/system/execution-options?threadId=absent",
++              )
++            ).status,
++          ).toBe(404);
++
++          bypassed = false;
++          expect(modelIds(await read(taskUrl))).toEqual(["pooled-model"]);
++          bypassed = true;
++          expect(modelIds(await read(taskUrl))).toEqual(["direct-model"]);
++          const modelCalls = responder.requests.filter(
++            ({ command }) => command.type === "provider.list_models",
++          );
++          expect(modelCalls.length).toBeLessThanOrEqual(3);
++
++          clock.now += MINUTE;
++          poolUnavailable = true;
++          expect((await read(genericUrl)).modelLoadError?.code).toBe("failed");
++          expect(modelIds(await read(taskUrl))).toEqual(["direct-model"]);
++        } finally {
++          setPluginAgentContributions(undefined);
++        }
++      });
++    },
++  );
++
    it("waits through recorded failures for validation and refreshes a catalog at least a minute old that lacks the override's model", async () => {
      await withTestHarness(async (harness) => {
        const host = setupCatalogHost(harness, { id: "host-catalog-validation" });
+@@ -895,6 +1023,27 @@ describe("provider model catalog store", () => {
+     });
+   });
+ 
++  it("refreshes persisted lists whose origin predates maintenance-only discovery", async () => {
++    await withTestHarness(async (harness) => {
++      const host = setupCatalogHost(harness, { id: "host-catalog-legacy" });
++      await host.read("codex");
++      const key = { hostId: host.hostId, providerId: "codex", scopeKey: "" };
++      const row = getStoredProviderModelCatalog(harness.db, key);
++      if (row === null) throw new Error("Missing persisted catalogue");
++      replaceStoredProviderModelCatalog(harness.db, {
++        row: {
++          ...row,
++          fingerprint: row.fingerprint.replace(/^maintenance:/, ""),
++          modelsJson: JSON.stringify(modelList("legacy-session-model")),
++        },
++        pruneWorkspaceRowsFetchedBefore: null,
++      });
++      installCatalogStore(harness, { clock: host.clock });
++      expect(modelIds(await host.read("codex"))).toEqual(["codex-model"]);
++      expect(host.listRequests()).toHaveLength(2);
++    });
++  });
++
+   it("serves a persisted catalog to a new store and treats a corrupt row as missing", async () => {
+     await withTestHarness(async (harness) => {
+       const host = setupCatalogHost(harness, {
+diff --git a/apps/server/test/providers/session-model-catalog.test.ts b/apps/server/test/providers/session-model-catalog.test.ts
+index 53a43c5..947f482 100644
+--- a/apps/server/test/providers/session-model-catalog.test.ts
++++ b/apps/server/test/providers/session-model-catalog.test.ts
+@@ -1,57 +1,147 @@
++import { getStoredProviderModelCatalog } from "@bb/db";
+ import { threadScope } from "@bb/domain";
+ import { groupHostDaemonEvents } from "@bb/host-daemon-contract";
+-import { describe, expect, it } from "vitest";
++import { describe, expect, it, vi } from "vitest";
+ import { resolveSystemExecutionOptions } from "../../src/services/system/execution-options.js";
+ import { internalAuthHeaders } from "../helpers/commands.js";
+ import { registerHostRpcResponder } from "../helpers/host-rpc.js";
+ import {
+-  healthAnswer,
++  capturePushes,
++  catalogAnswer,
+   installCatalogStore,
++  settleTimers,
++  healthAnswer,
+   modelList,
+-  requireRegistration,
+ } from "../helpers/provider-model-catalogs.js";
+ import { seedThreadFixture, seedThreadIdentity } from "../helpers/seed.js";
++import { replaceMachineEnvironment } from "../../src/services/machines/environment-storage.js";
+ import { withTestHarness } from "../helpers/test-app.js";
+ 
+ describe("session model catalogs", () => {
+-  it.each([
+-    { providerThreadId: "current-session", expectedModel: "live-model" },
+-    { providerThreadId: "retired-session", expectedModel: "cached-model" },
+-  ])(
+-    "accepts catalog updates only from the current session: $providerThreadId",
+-    async (scenario) => {
+-      await withTestHarness(async (harness) => {
+-        const { host, session, environment, thread } = seedThreadFixture(
+-          harness,
+-          {
+-            thread: { providerId: "codex" },
+-          },
+-        );
+-        const responder = registerHostRpcResponder(harness, {
+-          hostId: host.id,
++  it("does not promote a late session catalog after its project credentials are removed", async () => {
++    await withTestHarness(async (harness) => {
++      const { host, session, environment, thread } = seedThreadFixture(
++        harness,
++        {
++          thread: { providerId: "codex" },
++        },
++      );
++      registerHostRpcResponder(harness, {
++        hostId: host.id,
++        sessionId: session.id,
++        handle: ({ command }) => {
++          if (command.type === "provider.health")
++            return healthAnswer("not_installed");
++          if (command.type === "provider.list_models")
++            return catalogAnswer(modelList("maintenance-model"));
++          throw new Error(`Unexpected RPC ${command.type}`);
++        },
++      });
++      await replaceMachineEnvironment(
++        harness.db,
++        harness.config.dataDir,
++        {
++          variables: [
++            { name: "CODEX_HOME", value: "/fixture/old-profile", note: null },
++          ],
++        },
++        thread.projectId,
++      );
++      seedThreadIdentity(harness.deps, {
++        threadId: thread.id,
++        environmentId: environment.id,
++        providerThreadId: "still-open-session",
++      });
++      await replaceMachineEnvironment(
++        harness.db,
++        harness.config.dataDir,
++        { variables: [] },
++        thread.projectId,
++      );
++      const pickerQuery = {
++        environmentId: environment.id,
++        providerId: "codex",
++      };
++      await resolveSystemExecutionOptions(harness.deps, pickerQuery);
++
++      const response = await harness.app.request("/internal/session/events", {
++        method: "POST",
++        headers: internalAuthHeaders(harness),
++        body: JSON.stringify({
+           sessionId: session.id,
+-          handle: (request) => {
+-            if (request.command.type === "provider.health") {
+-              return healthAnswer("not_installed");
+-            }
+-            throw new Error(`Unexpected RPC ${request.command.type}`);
+-          },
+-        });
+-        seedThreadIdentity(harness.deps, {
+-          threadId: thread.id,
+-          environmentId: environment.id,
+-          providerThreadId: "current-session",
+-        });
+-        const store = installCatalogStore(harness, {
+-          clock: { now: Date.now() },
+-        });
+-        await store.remember(harness.deps, {
++          eventGroups: groupHostDaemonEvents([
++            {
++              threadId: thread.id,
++              event: {
++                type: "thread/extensionState/updated",
++                threadId: thread.id,
++                providerThreadId: "still-open-session",
++                scope: threadScope(),
++                kind: "bb/provider-model-catalog",
++                payload: {
++                  models: modelList("old-profile-model"),
++                  selectedOnlyModels: [],
++                },
++              },
++            },
++          ]),
++        }),
++      });
++      expect(response.status).toBe(200);
++      const picker = await resolveSystemExecutionOptions(
++        harness.deps,
++        pickerQuery,
++      );
++      expect(picker.models.map(({ model }) => model)).toEqual([
++        "maintenance-model",
++      ]);
++      expect(
++        getStoredProviderModelCatalog(harness.db, {
+           hostId: host.id,
+-          provider: requireRegistration(harness, "codex").info,
+-          cwd: environment.path,
+-          models: modelList("cached-model"),
+-          selectedOnlyModels: [],
++          providerId: "codex",
++          scopeKey: "",
++        })?.modelsJson,
++      ).not.toContain("old-profile-model");
++    });
++  });
++
++  it("uses a current session event as a coalesced hint to refresh an expired scoped picker", async () => {
++    await withTestHarness(async (harness) => {
++      const { host, session, environment, thread } = seedThreadFixture(
++        harness,
++        {
++          thread: { providerId: "codex" },
++        },
++      );
++      const clock = { now: 1_800_000_000_000 };
++      installCatalogStore(harness, { clock });
++      seedThreadIdentity(harness.deps, {
++        threadId: thread.id,
++        environmentId: environment.id,
++        providerThreadId: "current-session",
++      });
++      let maintenanceModel = "old-maintenance-model";
++      const responder = registerHostRpcResponder(harness, {
++        hostId: host.id,
++        sessionId: session.id,
++        handle: ({ command }) => {
++          if (command.type === "provider.health")
++            return healthAnswer("not_installed");
++          if (command.type === "provider.list_models")
++            return catalogAnswer(modelList(maintenanceModel));
++          throw new Error(`Unexpected RPC ${command.type}`);
++        },
++      });
++      const readPicker = () =>
++        resolveSystemExecutionOptions(harness.deps, {
++          threadId: thread.id,
++          preferCached: "false",
+         });
++      const listCalls = () =>
++        responder.requests.filter(
++          ({ command }) => command.type === "provider.list_models",
++        );
++      const sendHint = async (providerThreadId = "current-session") => {
+         const response = await harness.app.request("/internal/session/events", {
+           method: "POST",
+           headers: internalAuthHeaders(harness),
+@@ -63,11 +153,11 @@ describe("session model catalogs", () => {
+                 event: {
+                   type: "thread/extensionState/updated",
+                   threadId: thread.id,
+-                  providerThreadId: scenario.providerThreadId,
++                  providerThreadId,
+                   scope: threadScope(),
+                   kind: "bb/provider-model-catalog",
+                   payload: {
+-                    models: modelList("live-model"),
++                    models: modelList("other-credential-model"),
+                     selectedOnlyModels: [],
+                   },
+                 },
+@@ -76,19 +166,48 @@ describe("session model catalogs", () => {
+           }),
+         });
+         expect(response.status).toBe(200);
+-        const picker = await resolveSystemExecutionOptions(harness.deps, {
+-          environmentId: environment.id,
++      };
++      expect((await readPicker()).models.map(({ model }) => model)).toEqual([
++        "old-maintenance-model",
++      ]);
++      await settleTimers();
++      const pushes = capturePushes(harness);
++
++      await sendHint();
++      await settleTimers();
++      expect(pushes).toEqual([]);
++
++      clock.now += 60_000;
++      maintenanceModel = "new-maintenance-model";
++      await sendHint("retired-session");
++      await settleTimers();
++      expect(pushes).toEqual([]);
++      await sendHint();
++      await sendHint();
++      await vi.waitFor(() => expect(pushes).toEqual([host.id]));
++      await sendHint();
++      await settleTimers();
++      expect(pushes).toEqual([host.id]);
++      expect(listCalls()).toHaveLength(1);
++      expect(
++        getStoredProviderModelCatalog(harness.db, {
++          hostId: host.id,
+           providerId: "codex",
+-        });
+-        expect(picker.models.map((model) => model.model)).toEqual([
+-          scenario.expectedModel,
+-        ]);
+-        expect(
+-          responder.requests.filter(
+-            (request) => request.command.type === "provider.list_models",
+-          ),
+-        ).toHaveLength(0);
+-      });
+-    },
+-  );
++          scopeKey: "",
++        }),
++      ).toBeNull();
++
++      const refreshed = await readPicker();
++      expect(refreshed.models.map(({ model }) => model)).toEqual([
++        "new-maintenance-model",
++      ]);
++      expect(listCalls()).toHaveLength(2);
++      await settleTimers();
++      const afterRefresh = [...pushes];
++      await sendHint();
++      await settleTimers();
++      expect(pushes).toEqual(afterRefresh);
++      expect(listCalls()).toHaveLength(2);
++    });
++  });
+ });
+diff --git a/packages/domain/src/provider-types.ts b/packages/domain/src/provider-types.ts
+index d024d8d..1f9f879 100644
+--- a/packages/domain/src/provider-types.ts
++++ b/packages/domain/src/provider-types.ts
+@@ -53,6 +53,7 @@ const providerCapabilitiesSchema = z.object({
+   supportsSessionRewind: z.boolean(),
+   permissionModes: z.array(permissionModeSchema).min(1),
+   modelCatalogScope: providerModelCatalogScopeSchema,
++  modelCatalogIsAdvisoryForResume: z.literal(true).optional(),
+ });
+ export type ProviderCapabilities = z.infer<typeof providerCapabilitiesSchema>;
+ 
+diff --git a/packages/plugin-sdk/src/backend-contract.ts b/packages/plugin-sdk/src/backend-contract.ts
+index 6aaaa00..701a449 100644
+--- a/packages/plugin-sdk/src/backend-contract.ts
++++ b/packages/plugin-sdk/src/backend-contract.ts
+@@ -1617,6 +1617,8 @@ export interface PluginProviderDeclaration {
+      * redundant probe. The default is therefore the safe one.
+      */
+     scope?: PluginProviderModelCatalogScope;
++    /** Set when discovery cannot establish whether a saved session's model is available. */
++    advisoryForResume?: boolean;
+   };
+   /**
+    * Daemon environment variables this provider's bridge may read. Provider
+@@ -1785,6 +1787,8 @@ export interface PluginProviders {
+       | readonly ExperimentalPluginProviderEnvEntry[]
+       | Promise<readonly ExperimentalPluginProviderEnvEntry[]>,
+   ): void;
++  /** Refresh model discovery after this plugin changes the thread's provider environment. */
++  experimental_invalidateThreadModelCatalog(threadId: string): void;
+   experimental_contributeEnvHealth(
+     providerId: string,
+     resolve: (
+@@ -1797,13 +1801,14 @@ export interface PluginProviders {
+ }
+ 
+ /**
+- * `threadId` and `projectId` are `null` when bb resolves the environment for a
+- * provider process that serves no thread, such as model catalog listing.
++ * Unscoped provider processes have a null thread and project. A model catalog
++ * can use a thread's credentials without starting or updating its session.
+  */
+ export interface ExperimentalPluginProviderEnvContext {
+   threadId: string | null;
+   projectId: string | null;
+   hostId: string;
++  purpose?: "model-catalog";
+ }
+ 
+ export interface ExperimentalPluginProviderEnvEntry {
+diff --git a/packages/plugin-sdk/src/internal/host-policy.ts b/packages/plugin-sdk/src/internal/host-policy.ts
+index 4eee2a2..a3c90c7 100644
+--- a/packages/plugin-sdk/src/internal/host-policy.ts
++++ b/packages/plugin-sdk/src/internal/host-policy.ts
+@@ -1292,6 +1292,7 @@ export type NormalizedPluginProviderDeclaration = Omit<
+   readonly models: {
+     readonly fallback?: readonly PluginProviderFallbackModel[];
+     readonly scope: PluginProviderModelCatalogScope;
++    readonly advisoryForResume?: true;
+   };
+ };
+ 
+@@ -1648,6 +1649,9 @@ export function validatePluginProviderDeclaration(
+     models: Object.freeze({
+       ...(fallbackModels === undefined ? {} : { fallback: fallbackModels }),
+       scope: modelCatalogScope,
++      ...(declaration.models?.advisoryForResume === true
++        ? { advisoryForResume: true as const }
++        : {}),
+     }),
+     ...(envPassthrough === undefined
+       ? {}
+@@ -2842,10 +2846,9 @@ export function runPluginStorageMigrations(
+     database.exec("ALTER TABLE _bb_migrations ADD COLUMN statement_hash TEXT");
+   }
+   const rows = database
+-    .prepare<
+-      [],
+-      { id: number; statement_hash: string | null }
+-    >("SELECT id, statement_hash FROM _bb_migrations ORDER BY id")
++    .prepare<[], { id: number; statement_hash: string | null }>(
++      "SELECT id, statement_hash FROM _bb_migrations ORDER BY id",
++    )
+     .all();
+   const applied = new Map<number, string | null>();
+   for (const row of rows) applied.set(row.id, row.statement_hash);
+diff --git a/packages/plugin-sdk/src/testing/fake-plugin-host.ts b/packages/plugin-sdk/src/testing/fake-plugin-host.ts
+index 6721b18..a62eee4 100644
+--- a/packages/plugin-sdk/src/testing/fake-plugin-host.ts
++++ b/packages/plugin-sdk/src/testing/fake-plugin-host.ts
+@@ -1535,6 +1535,9 @@ function createFakePluginHostInternal(
+       );
+       providerEnvResolvers.set(providerId, resolve);
+     },
++    experimental_invalidateThreadModelCatalog() {
++      assertLive();
++    },
+     experimental_contributeEnvHealth(providerId, resolve) {
+       assertLive();
+       validateProviderEnvContribution(
+diff --git a/packages/sdk/src/areas/common.ts b/packages/sdk/src/areas/common.ts
+index bf191a8..20fe5e7 100644
+--- a/packages/sdk/src/areas/common.ts
++++ b/packages/sdk/src/areas/common.ts
+@@ -18,8 +18,9 @@ export function signalRequestArgs(
+ 
+ export async function readExecutionOptions(
+   transport: BbSdkTransport,
+-  input: Omit<SystemExecutionOptionsQuery, "preferCached"> & {
++  input: Omit<SystemExecutionOptionsQuery, "preferCached" | "retryFailed"> & {
+     preferCached?: boolean;
++    retryFailed?: boolean;
+     signal?: AbortSignal;
+   },
+ ): Promise<SystemExecutionOptionsResponse> {
+@@ -32,6 +33,8 @@ export async function readExecutionOptions(
+           projectId: input.projectId,
+           providerId: input.providerId,
+           selectedModel: input.selectedModel,
++          threadId: input.threadId,
++          retryFailed: input.retryFailed ? "true" : undefined,
+           preferCached:
+             input.preferCached === undefined
+               ? undefined
+diff --git a/packages/sdk/src/areas/system.ts b/packages/sdk/src/areas/system.ts
+index fdc4ae6..0e9014b 100644
+--- a/packages/sdk/src/areas/system.ts
++++ b/packages/sdk/src/areas/system.ts
+@@ -60,9 +60,10 @@ export interface SystemConfigArgs {
+ 
+ export interface SystemExecutionOptionsArgs extends Omit<
+   SystemExecutionOptionsQuery,
+-  "preferCached"
++  "preferCached" | "retryFailed"
+ > {
+   preferCached?: boolean;
++  retryFailed?: boolean;
+   signal?: AbortSignal;
+ }
+ 
+diff --git a/packages/server-contract/src/api/system.ts b/packages/server-contract/src/api/system.ts
+index e878ace..e2e638b 100644
+--- a/packages/server-contract/src/api/system.ts
++++ b/packages/server-contract/src/api/system.ts
+@@ -122,11 +122,31 @@ export const systemExecutionOptionsQuerySchema = z
+     providerId: z.string().min(1),
+     projectId: z.string().min(1),
+     selectedModel: z.string().min(1),
++    threadId: z.string().min(1),
++    retryFailed: z.literal("true"),
+     preferCached: z.enum(["true", "false"]),
+   })
+   .partial()
+   .superRefine(rejectMultipleWorkspaceSelectors)
+   .superRefine((query, context) => {
++    if (
++      query.threadId !== undefined &&
++      (query.projectId !== undefined ||
++        query.environmentId !== undefined ||
++        query.hostId !== undefined ||
++        query.providerId !== undefined)
++    ) {
++      context.addIssue({
++        code: "custom",
++        message: "threadId selects its own provider and workspace",
++      });
++    }
++    if (query.retryFailed !== undefined && query.preferCached !== "false") {
++      context.addIssue({
++        code: "custom",
++        message: "retryFailed requires preferCached=false",
++      });
++    }
+     if (query.projectId !== undefined && query.environmentId !== undefined) {
+       context.addIssue({
+         code: "custom",
+diff --git a/plugins/account-pool/src/operations.ts b/plugins/account-pool/src/operations.ts
+index ea6611f..344d99f 100644
+--- a/plugins/account-pool/src/operations.ts
++++ b/plugins/account-pool/src/operations.ts
+@@ -84,6 +84,7 @@ export class PoolOperations {
+     private readonly parentStatus: () => Promise<
+       PoolStatus["parent"]
+     > = async () => null,
++    private readonly onBypassChanged: (threadId: string) => void = () => {},
+   ) {}
+ 
+   async add(input: AccountAddInput): Promise<Account> {
+@@ -346,6 +347,7 @@ export class PoolOperations {
+     bypassed: boolean;
+   }> {
+     await this.routing.setBypassed(threadId, bypassed);
++    this.onBypassChanged(threadId);
+     return { threadId, bypassed };
+   }
+ 
+diff --git a/plugins/account-pool/src/server.test.ts b/plugins/account-pool/src/server.test.ts
+index fc52b05..a5ff36d 100644
+--- a/plugins/account-pool/src/server.test.ts
++++ b/plugins/account-pool/src/server.test.ts
+@@ -1824,6 +1824,30 @@ describe("Account Pool plugin", () => {
+     });
+     cleanups.push(upstream.close);
+     const fixture = await createFixture({ upstreamUrl: upstream.url });
++    const invalidateCatalog = vi.spyOn(
++      fixture.host.bb.providers,
++      "experimental_invalidateThreadModelCatalog",
++    );
++    const catalogContext = {
++      threadId: "thread-one",
++      projectId: "project-one",
++      hostId: "host-one",
++      purpose: "model-catalog",
++    } as const;
++    expect(
++      await fixture.host.harness.behavior.resolveProviderEnv(
++        "claude-code",
++        { ...catalogContext, threadId: "catalog-probe" },
++      ),
++    ).toContainEqual(
++      expect.objectContaining({
++        name: "ANTHROPIC_AUTH_TOKEN",
++        value: fixture.key,
++      }),
++    );
++    expect(
++      await fixture.host.bb.storage.kv.get("retry-route:catalog-probe"),
++    ).toBeUndefined();
+     const first = await fixture.host.harness.behavior.resolveProviderEnv(
+       "claude-code",
+       {
+@@ -1900,6 +1924,16 @@ describe("Account Pool plugin", () => {
+         bypassed: true,
+       }),
+     ).toEqual({ threadId: "thread-one", bypassed: true });
++    expect(invalidateCatalog).toHaveBeenLastCalledWith("thread-one");
++    expect(
++      await fixture.host.harness.behavior.resolveProviderEnv(
++        "claude-code",
++        catalogContext,
++      ),
++    ).toEqual([]);
++    expect(await fixture.host.bb.storage.kv.get("retry-route:thread-one")).toBe(
++      "claude",
++    );
+     expect(
+       await fixture.host.harness.behavior.resolveProviderEnv("claude-code", {
+         threadId: "thread-one",
+@@ -1913,6 +1947,7 @@ describe("Account Pool plugin", () => {
+       "--off",
+     ]);
+     expect(off.exitCode).toBe(0);
++    expect(invalidateCatalog).toHaveBeenCalledTimes(2);
+     expect(await resolveToken(fixture.host)).toBe(fixture.key);
+   });
+ 
+diff --git a/plugins/account-pool/src/server.ts b/plugins/account-pool/src/server.ts
+index a176888..8d7d9d7 100644
+--- a/plugins/account-pool/src/server.ts
++++ b/plugins/account-pool/src/server.ts
+@@ -12,7 +12,10 @@ import {
+ } from "./upstream-transport.js";
+ import path from "node:path";
+ import { z } from "zod";
+-import type { BbPluginApi } from "@get-bb/plugin-sdk";
++import type {
++  BbPluginApi,
++  ExperimentalPluginProviderEnvContext,
++} from "@get-bb/plugin-sdk";
+ import { registerPoolCli } from "./cli.js";
+ import {
+   accountPoolConfigSchema,
+@@ -216,6 +219,8 @@ export function createAccountPoolPlugin(
+       () => bb.realtime.publish(ACCOUNT_POOL_ACCOUNTS_CHANGED, {}),
+       (accountId) => hub.refreshUsage(accountId, true),
+       parentStatus,
++      (threadId) =>
++        bb.providers.experimental_invalidateThreadModelCatalog(threadId),
+     );
+     const login = new ClaudeOAuthLogin({
+       fetch: upstreamFetch,
+@@ -315,13 +320,15 @@ export function createAccountPoolPlugin(
+         provider: PoolProvider,
+         serving: (token: string) => Promise<PoolEnvEntry[]>,
+       ) =>
+-      async (context: { threadId: string | null; hostId: string }) => {
++      async (context: ExperimentalPluginProviderEnvContext) => {
+         const { threadId } = context;
++        const isExecution =
++          threadId !== null && context.purpose !== "model-catalog";
+         const bypassed =
+           threadId !== null && (await routing.isBypassed(threadId));
+         if (!bypassed && (await canServe(provider))) {
+           const token = await hubTokens.forHost(context.hostId);
+-          if (threadId !== null) {
++          if (isExecution) {
+             await bb.storage.kv.set(`retry-route:${threadId}`, provider);
+             if (provider === "claude") {
+               await routing.recordRouted(threadId, context.hostId);
+@@ -329,7 +336,7 @@ export function createAccountPoolPlugin(
+           }
+           return [...(await serving(token)), ...markerEntries(token)];
+         }
+-        if (threadId !== null) {
++        if (isExecution) {
+           await bb.storage.kv.delete(`retry-route:${threadId}`);
+         }
+         return parentPool === null ? [] : neutralized(provider);
+diff --git a/plugins/provider-codex/server.ts b/plugins/provider-codex/server.ts
+index 83791ca..581a573 100644
+--- a/plugins/provider-codex/server.ts
++++ b/plugins/provider-codex/server.ts
+@@ -37,7 +37,8 @@ export default function plugin(bb: BbPluginApi) {
+       installUrl: "https://developers.openai.com/codex/cli",
+       brandPrefix: "GPT-",
+     },
+-    models: { scope: "host" },
++    // Discovery lists the maintenance child's provider. A resumed session can retain another.
++    models: { scope: "host", advisoryForResume: true },
+     ...CODEX_NATIVE_ROOTS_DECLARATION,
+     maintenance: { health: true, usage: true, installation: true },
+     capabilities: {
