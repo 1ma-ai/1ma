@@ -54,10 +54,10 @@ export const threadLink = (page, threadId) =>
   page.locator(`a[data-sidebar-thread-id="${threadId}"]`);
 
 // Bots start expanded, like bb's parent threads; a collapsed one opens here.
-export async function expandBot(page, botName) {
+export async function expandBot(page, botName, label = `Expand ${botName} tasks`) {
   const name = page.locator("[data-1ma-bot-row] .bb-thread-title", { hasText: botName });
   await name.waitFor({ timeout: 30_000 });
-  const expand = page.getByRole("button", { name: `Expand ${botName} threads`, exact: true });
+  const expand = page.getByRole("button", { name: label, exact: true });
   if ((await expand.count()) > 0) await expand.click();
 }
 
@@ -159,6 +159,6 @@ export async function gapAbove(page, header) {
     .locator("[data-sidebar-thread-id], [data-sidebar-show-more-threads], [data-1ma-hidden-bots]")
     .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().bottom));
   const above = bottoms.filter((bottom) => bottom <= top);
-  if (above.length === 0) throw new Error(`no thread row above ${header}`);
+  if (above.length === 0) throw new Error(`no task row above ${header}`);
   return top - Math.max(...above);
 }
