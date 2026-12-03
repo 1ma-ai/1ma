@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import {
   ThreadCreationPlacementScope,
   useThreadCreationPlacement,
@@ -678,7 +679,7 @@ function EnvironmentThreadGroupHeaderActions({
     <SidebarRowControls
       primaryAction={
         <SidebarControlButton
-          label="New thread in environment"
+          label={strings.newInEnvironment}
           icon="MessageSquarePlus"
           onClick={onCreateNewThread}
         />
@@ -851,8 +852,8 @@ function EnvironmentThreadGroupHeader({
           disabled={rename.isEditing}
           className={rename.isEditing ? "hidden" : undefined}
           isCollapsed={isCollapsed}
-          expandLabel={`Expand ${displayName} threads`}
-          collapseLabel={`Collapse ${displayName} threads`}
+          expandLabel={strings.expand(displayName)}
+          collapseLabel={strings.collapse(displayName)}
           onToggle={() => onToggleCollapsed(environmentId)}
           revealOnHover={!isCollapsed}
         />
@@ -2023,7 +2024,7 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
       <ThreadListEmptyState
         message={
           threadListState.status === "unavailable"
-            ? "Threads unavailable"
+            ? strings.tasksUnavailable
             : undefined
         }
         className={PROJECT_THREAD_TREE_EMPTY_STATE_CLASS}
@@ -2148,7 +2149,7 @@ export const ChronologicalSectionThreadSections = memo(
       <ThreadListEmptyState
         message={
           threadListState.status === "unavailable"
-            ? "Threads unavailable"
+            ? strings.tasksUnavailable
             : undefined
         }
         className={PROJECT_THREAD_TREE_EMPTY_STATE_CLASS}
@@ -2197,7 +2198,7 @@ export const ChronologicalSectionThreadSections = memo(
     const visibilityGroups: ThreadListVisibilityGroup[] = [
       {
         id: "threads",
-        title: "Threads",
+        title: strings.tasks,
         threads: looseThreads,
         onNewThread: onCreateThread,
         renderContent: (close: () => void) => (
@@ -2447,7 +2448,7 @@ function ProjectRowComponent({
       >
         <ConfirmDeleteDialogContent
           title={`Remove ${project.name}?`}
-          description="The project and its threads are removed from bb. This cannot be undone."
+          description={strings.removeProjectHint}
           confirmLabel="Remove project"
           pending={isRemovePending}
           onConfirm={confirmRemove}

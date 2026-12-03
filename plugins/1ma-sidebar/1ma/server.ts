@@ -67,7 +67,7 @@ export function register1maSidebar<Store extends PreferenceStore>(bb: BbPluginAp
     pending ??= copyOnce(bb, raw, chosen).catch((error: unknown) => {
       pending = null;
       bb.log.warn(
-        `could not read the built-in thread list's preferences: ${
+        `could not read the built-in task list's preferences: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
@@ -77,7 +77,7 @@ export function register1maSidebar<Store extends PreferenceStore>(bb: BbPluginAp
   const chooseDefaultThreadList = () =>
     chooseDefaultOnce(bb).catch((error: unknown) => {
       bb.log.warn(
-        `could not make the 1ma sidebar the default thread list: ${
+        `could not make the 1ma sidebar the default task list: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );

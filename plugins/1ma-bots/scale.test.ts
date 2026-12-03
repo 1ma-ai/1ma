@@ -40,7 +40,7 @@ function setup() {
     });
   const host = createFakePluginHost({
     pluginId: "1ma-bots",
-    agentSkillIds: ["1ma-bots"],
+    agentSkillIds: ["1ma-coworkers"],
     settings: { autoCompleteHours: 72 },
     sdk: {
       threads: {
@@ -182,7 +182,11 @@ describe("1000 bots and 50 000 conversations", () => {
     expect(result.instructions).toContain(`${BOTS - 1 - 20} more`);
     const found = JSON.parse(
       String(
-        await t.harness.behavior.callAgentTool("bot_find", { query: '"""' }, { threadId: thread }),
+        await t.harness.behavior.callAgentTool(
+          "coworker_find",
+          { query: '"""' },
+          { threadId: thread },
+        ),
       ),
     ) as { bots: unknown[]; total: number };
     expect(found.bots).toHaveLength(20);

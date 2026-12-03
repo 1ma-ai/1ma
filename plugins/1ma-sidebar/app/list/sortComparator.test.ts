@@ -342,7 +342,7 @@ describe("getThreadSidebarExpansion", () => {
     ).toEqual({ projectId: "proj_app" });
   });
 
-  it("expands the threads section for unsectioned project threads in sections mode", () => {
+  it("expands the tasks section for unsectioned project tasks in sections mode", () => {
     expect(
       getThreadSidebarExpansion({
         organizationMode: "chronological",
@@ -354,7 +354,7 @@ describe("getThreadSidebarExpansion", () => {
     ).toEqual({ sidebarSectionId: "threads" });
   });
 
-  it("expands the containing section for sectioned threads in sections mode", () => {
+  it("expands the containing section for sectioned tasks in sections mode", () => {
     expect(
       getThreadSidebarExpansion({
         organizationMode: "chronological",
@@ -395,7 +395,7 @@ describe("getThreadSidebarExpansion", () => {
     ).toEqual({ machineKey: "no-machine" });
   });
 
-  it("expands the pinned section for pinned threads", () => {
+  it("expands the pinned section for pinned tasks", () => {
     expect(
       getThreadSidebarExpansion({
         organizationMode: "chronological",

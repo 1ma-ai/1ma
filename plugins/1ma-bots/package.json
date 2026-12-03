@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-bots",
   "version": "0.1.0",
   "private": true,
-  "description": "Сотрудники 1ma: ИИ-сотрудник с инструкциями, памятью, областями работы и своими тредами.",
+  "description": "Коллеги 1ma с инструкциями, памятью, областями работы и своими задачами.",
   "license": "MIT",
   "files": [
     "skills",
@@ -46,7 +46,7 @@
   },
   "bb": {
     "name": "1ma Coworkers",
-    "description": "Named AI coworkers with their own instructions, memory, work areas and threads.",
+    "description": "Named AI coworkers with their own instructions, memory, work areas and tasks.",
     "branding": {
       "icon": "Bot"
     },

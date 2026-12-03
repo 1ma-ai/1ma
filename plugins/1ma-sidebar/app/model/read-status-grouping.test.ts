@@ -99,7 +99,7 @@ describe("collapseParentThreads", () => {
 describe("resolveHeldReadStatus", () => {
   afterEach(() => rememberHeldReadStatus(null));
 
-  it("keeps the open thread unread until another thread opens", () => {
+  it("keeps the open task unread until another task opens", () => {
     const opened = resolveHeldReadStatus(
       null,
       [thread("opened"), thread("other", read)],

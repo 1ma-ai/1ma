@@ -142,7 +142,7 @@ describe("sidebar header controls", () => {
   it("keeps the primary before overflow and applies the shared control state", async () => {
     const { newThread } = setup("Pinned", false, "chronological");
     const primary = screen.getByRole("button", {
-      name: "New thread in Pinned",
+      name: "New task in Pinned",
     });
     expect(primary.nextElementSibling?.getAttribute("aria-label")).toBe(
       "Pinned actions",
@@ -286,7 +286,7 @@ describe("sidebar header controls", () => {
     await openMenu();
     await openSubmenu("Organize");
     const group = await screen.findByRole("group", {
-      name: "Threads per project",
+      name: "Tasks per project",
     });
     const options = Array.from(
       group.querySelectorAll('[role="menuitemradio"]'),
@@ -308,7 +308,7 @@ describe("sidebar header controls", () => {
     await openSubmenu("Organize");
     await screen.findByRole("menuitemcheckbox", { name: "Provider icons" });
     expect(
-      screen.queryByRole("group", { name: "Threads per project" }),
+      screen.queryByRole("group", { name: "Tasks per project" }),
     ).toBeNull();
   });
 

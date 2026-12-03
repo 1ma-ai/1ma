@@ -2,33 +2,61 @@
 // added without searching the code.
 export const strings = {
   title: "Coworkers",
+  cliSummary: "Inspect and change the sidebar task list's layout preferences",
+  cliDescription:
+    "Organization mode, sort, section order, hidden groups, and collapsed groups for the sidebar task list. Values are JSON; a bare word is read as a string.",
+  listDescription: "Pinned tasks, custom sections, projects, machines, and nested tasks.",
+  emptyList: "No tasks",
+  taskCount: (count: number) => `${count} tasks`,
+  worktreeTasks: (name: string, count: number) => `${name} (${count} tasks)`,
+  splitGroup: (label: string) => `${label} — contains a task open in split`,
+  createSectionHint: "Create a section for tasks.",
+  tasksPerProject: "Tasks per project",
+  newTaskIn: (label: string) => `New task in ${label}`,
+  task: "task",
+  tasks: "Tasks",
+  newInEnvironment: "New task in environment",
+  tasksUnavailable: "Tasks unavailable",
+  removeProjectHint: "The project and its tasks are removed from 1ma. This cannot be undone.",
+  reorderPinnedFailed: "Failed to reorder pinned task.",
+  removeSectionHint: "Tasks in this section will move back to Tasks.",
+  archivedUnavailable: "Archived tasks unavailable",
+  loadingArchived: "Loading archived tasks…",
+  loadMoreArchived: "Load more archived tasks",
+  unpinFailed: "Failed to unpin task.",
+  unpinAndMoveFailed: "Failed to unpin and move task.",
+  taskActionFailed: (action: "move" | "pin", count: number) =>
+    `Failed to ${action} ${count === 1 ? "task" : "tasks"}.`,
+  taskActions: "Task actions",
+  taskName: "Task name",
+
   newBot: "New coworker",
-  unavailable: "Coworkers are unavailable right now. Threads are in their projects.",
-  newConversation: (name: string) => `New thread with ${name}`,
+  unavailable: "Coworkers are unavailable right now. Tasks are in their projects.",
+  newConversation: (name: string) => `New task with ${name}`,
   openBot: (name: string) => `Open ${name}`,
   openFailed: (name: string) => `Could not open ${name}`,
-  expand: (name: string) => `Expand ${name} threads`,
-  collapse: (name: string) => `Collapse ${name} threads`,
+  expand: (name: string) => `Expand ${name} tasks`,
+  collapse: (name: string) => `Collapse ${name} tasks`,
   botActions: (name: string) => `${name} actions`,
   botSettings: "Coworker settings",
-  newConversationItem: "New thread",
+  newConversationItem: "New task",
   hideBot: "Hide until next activity",
   showBot: "Show in sidebar",
   hiddenBots: (count: number) => `${count} hidden`,
-  mainConversationStatus: (status: string | null) => `Main thread: ${status ?? "idle"}`,
-  othersWorking: (count: number) => `${count} other thread${count === 1 ? "" : "s"} working`,
-  unreadError: "a thread failed",
-  unreadDone: "a finished thread is unread",
+  mainConversationStatus: (status: string | null) => `Main task: ${status ?? "idle"}`,
+  othersWorking: (count: number) => `${count} other task${count === 1 ? "" : "s"} working`,
+  unreadError: "a task failed",
+  unreadDone: "a finished task is unread",
   dropFirst: (count: number) => (count === 1 ? "Make first" : `Make these ${count} first`),
   dropLast: (count: number) => (count === 1 ? "Add to end" : `Add these ${count} to end`),
   assigned: (name: string, count: number) =>
-    count === 1 ? `Moved to ${name}` : `${count} threads moved to ${name}`,
-  assignFailed: (name: string) => `Could not move the thread to ${name}`,
+    count === 1 ? `Moved to ${name}` : `${count} tasks moved to ${name}`,
+  assignFailed: (name: string) => `Could not move the task to ${name}`,
   partlyAssigned: (name: string, moved: number, total: number) =>
-    `Moved ${moved} of ${total} threads to ${name}`,
+    `Moved ${moved} of ${total} tasks to ${name}`,
   unconfirmedAssigned: (name: string, moved: number, total: number) =>
-    `Moved ${moved} of ${total} threads to ${name}; could not check the rest. Reload the list to see where they are.`,
-  reorderFailed: "Could not reorder the threads",
+    `Moved ${moved} of ${total} tasks to ${name}; could not check the rest. Reload the list to see where they are.`,
+  reorderFailed: "Could not reorder the tasks",
   workflowRunning: (count: number) => `${count} running`,
   workflowQueued: "queued",
   workflowStarting: "starting",
@@ -56,11 +84,34 @@ export const strings = {
   sectionFailed: "Could not change the section",
   outOfSections: "Move out of sections",
   arrangeFailed: "Could not move it",
+  preferences: {
+    showProviderIcons: "Show each task's agent provider icon before its title.",
+    showRowMetadata: "Show plugin metadata, such as pull request status, on each task row.",
+    showEmptyProjects: "Show project groups that have no visible tasks when organized by project.",
+    threadsPerProject:
+      "Top-level tasks each project shows before a Show more row; 0 shows them all. The open task and tasks that are working or need attention stay visible beyond it.",
+    threadLifecycles:
+      "Task lifecycles shown in the list: active, archived, or both. At least one is required.",
+    organizationMode:
+      "How the list groups tasks: by project, chronologically with custom sections, or by machine.",
+    environmentGrouping:
+      "Whether sibling tasks sharing a worktree collapse into one row. auto groups them in every organization except chronological.",
+    groupByReadStatus:
+      "List tasks that show an unread dot above the rest, keeping the selected sort within each group. The open task keeps its place until another task is opened.",
+    hiddenGroups: "Groups moved into More: threads, project:<id>, section:<id>, or machine:<id>.",
+    rowActions: (limit: number) =>
+      `Up to ${limit} quick actions shown on a task row's hover, left to right before its actions menu, as task action keys: bb--core/split, bb--core/copyLink, bb--core/read, bb--core/pin, 1ma-sidebar/move, bb--core/rename, bb--core/archive, or a plugin's <pluginId>/<actionId>. Bare legacy ids such as archive and core/<id> keys are accepted. An empty list shows only the menu.`,
+    collapsedSections: "Built-in sections (pinned, threads) that are collapsed.",
+    collapsedThreads: "Task ids whose child tasks are collapsed.",
+    collapsedBots:
+      '1ma: coworker ids with collapsed task lists, "section:<id>" for collapsed coworker sections; "bots" collapses the whole Coworkers block.',
+    actionKeyHint: "Row actions are task action keys: <owner>/<id>",
+  },
   settings: {
     showBots: "Show coworkers",
     showBotsDescription:
       "Show the coworkers block above the projects when the 1ma Coworkers plugin is installed. Off, the standard list is shown.",
   },
   migratedPreferences: (keys: readonly string[]) =>
-    `copied the built-in thread list's preferences: ${keys.join(", ")}`,
+    `copied the built-in task list's preferences: ${keys.join(", ")}`,
 } as const;

@@ -114,16 +114,17 @@ const OWNERSHIP_NOTICES: ReadonlySet<string | undefined> = new Set([
   "ownership-removed",
   "ownership-batch",
 ]);
-const TOOLS = [
-  "bot_read",
-  "bot_memory_update",
-  "bot_update_identity",
-  "bot_find",
-  "bot_message",
-  "bot_threads",
-  "bot_archive_thread",
-  "bot_restore_thread",
-] as const;
+const legacyToolNames = {
+  coworker_read: "bot_read",
+  coworker_memory_update: "bot_memory_update",
+  coworker_update_identity: "bot_update_identity",
+  coworker_find: "bot_find",
+  coworker_message: "bot_message",
+  coworker_tasks: "bot_threads",
+  coworker_archive_task: "bot_archive_thread",
+  coworker_restore_task: "bot_restore_thread",
+} as const;
+const TOOLS = Object.keys(legacyToolNames);
 
 const positiveCount = (fallback: number) => z.number().int().min(1).max(1000).catch(fallback);
 
@@ -719,28 +720,31 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   // Every tool also runs from the terminal with `call`: a session started
   // before its thread joined a coworker has none of the tools, and any agent
   // of any provider can run a command.
-  // Every tool also runs from the terminal: a session that started before its
-  // thread joined a coworker has no bot_* tools until it restarts.
   const terminalTools = new Map<
     string,
     (input: unknown, ctx: PluginAgentToolContext) => Promise<string>
   >();
   const registerTool = <Schema extends z.ZodType>(
     tool: PluginAgentToolRegistrationBase & {
+      name: keyof typeof legacyToolNames;
       parameters: Schema;
       execute(params: z.output<Schema>, ctx: PluginAgentToolContext): string | Promise<string>;
     },
   ) => {
     bb.agents.registerTool(tool);
-    terminalTools.set(tool.name, async (input, ctx) => {
+    const legacyName = legacyToolNames[tool.name];
+    bb.agents.registerTool({ ...tool, name: legacyName });
+    const call = async (input: unknown, ctx: PluginAgentToolContext) => {
       const parsed = tool.parameters.safeParse(input);
       if (!parsed.success) throw new BotsError("invalid", z.prettifyError(parsed.error));
       return await tool.execute(parsed.data, ctx);
-    });
+    };
+    terminalTools.set(tool.name, call);
+    terminalTools.set(legacyName, call);
   };
 
   registerTool({
-    name: "bot_read",
+    name: "coworker_read",
     description: agentText.tools.memoryRead,
     parameters: z.object({}),
     execute: (_input, ctx) => {
@@ -760,7 +764,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   });
 
   registerTool({
-    name: "bot_memory_update",
+    name: "coworker_memory_update",
     description: agentText.tools.memoryUpdate,
     parameters: memoryChangeSchema,
     execute: (input, ctx) => {
@@ -792,7 +796,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   });
 
   registerTool({
-    name: "bot_update_identity",
+    name: "coworker_update_identity",
     description: agentText.tools.identityUpdate,
     parameters: z.object({
       expectedRevision: z.number().int(),
@@ -817,7 +821,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   });
 
   registerTool({
-    name: "bot_find",
+    name: "coworker_find",
     description: agentText.tools.find,
     parameters: z.object({ query: z.string() }),
     execute: ({ query }, ctx) => {
@@ -836,7 +840,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   });
 
   registerTool({
-    name: "bot_message",
+    name: "coworker_message",
     description: agentText.tools.message,
     parameters: z.object({
       to: z.string().min(1),
@@ -995,7 +999,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   };
 
   registerTool({
-    name: "bot_threads",
+    name: "coworker_tasks",
     description: agentText.tools.threads,
     parameters: z.object({ archived: z.boolean().optional() }),
     execute: async ({ archived = false }, ctx) => {
@@ -1020,7 +1024,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   });
 
   registerTool({
-    name: "bot_archive_thread",
+    name: "coworker_archive_task",
     description: agentText.tools.archive,
     parameters: z.object({ threadId: z.string().min(1).optional() }),
     execute: async (input, ctx) => {
@@ -1071,7 +1075,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   });
 
   registerTool({
-    name: "bot_restore_thread",
+    name: "coworker_restore_task",
     description: agentText.tools.restore,
     parameters: z.object({ threadId: z.string().min(1) }),
     execute: async ({ threadId }, ctx) => {
@@ -1375,7 +1379,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
         const below = await treesBelow(quiet.map((member) => member.threadId));
         quiet = quiet.filter(({ threadId }) => (below.get(threadId) ?? []).every(isQuiet));
       } catch (error) {
-        bb.log.warn(`auto-complete skipped ${page.length} threads: ${messageOf(error)}`);
+        bb.log.warn(`auto-complete skipped ${page.length} tasks: ${messageOf(error)}`);
         continue;
       }
       for (const { threadId } of quiet) {
@@ -1996,10 +2000,9 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
 
   bb.cli.register(
     defineCli({
-      name: bb.pluginId,
-      summary: "List, create and change 1ma coworkers, start their threads and run their tools",
-      description:
-        "Public facts about 1ma coworkers: id, name, role, work areas and number of threads. Coworkers write to each other with their bot_message tool. An automation starts a coworker with the start command. Create, update, assign and sections --add act for the owner: use them only when the owner asks.",
+      name: "coworker",
+      summary: agentText.terminal.summary,
+      description: agentText.terminal.description,
       commands: {
         list: cliCommand({
           summary: "List all coworkers",
@@ -2050,7 +2053,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           positionals: [
             {
               name: "tool",
-              description: agentText.terminal.tool([...terminalTools.keys()]),
+              description: agentText.terminal.tool(TOOLS),
               required: true,
             },
           ],
@@ -2240,7 +2243,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           },
         }),
         start: cliCommand({
-          summary: "Start a thread with a coworker",
+          summary: agentText.terminal.start,
           description: agentText.launch.help,
           positionals: [
             {

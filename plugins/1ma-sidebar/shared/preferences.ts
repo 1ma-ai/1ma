@@ -1,3 +1,4 @@
+import { strings } from "../1ma/strings.js";
 import { z } from "zod";
 
 const STRING_MAX_LENGTH = 1_024;
@@ -64,7 +65,7 @@ export const threadRowActionKeySchema = z
   .transform(migrateThreadRowActionKey)
   .pipe(
     z.string().regex(/^[^/\s]+\/[^/\s]+$/, {
-      message: "Row actions are thread action keys: <owner>/<id>",
+      message: strings.preferences.actionKeyHint,
     }),
   );
 
@@ -93,25 +94,25 @@ export const preferenceDefinitions = {
   showProviderIcons: definePreference(
     z.boolean(),
     true,
-    "Show each thread's agent provider icon before its title.",
+    strings.preferences.showProviderIcons,
     null,
   ),
   showRowMetadata: definePreference(
     z.boolean(),
     false,
-    "Show plugin metadata, such as pull request status, on each thread row.",
+    strings.preferences.showRowMetadata,
     null,
   ),
   showEmptyProjects: definePreference(
     z.boolean(),
     true,
-    "Show project groups that have no visible threads when organized by project.",
+    strings.preferences.showEmptyProjects,
     null,
   ),
   threadsPerProject: definePreference(
     z.number().int().min(0).max(1_000),
     5,
-    "Top-level threads each project shows before a Show more row; 0 shows them all. The open thread and threads that are working or need attention stay visible beyond it.",
+    strings.preferences.threadsPerProject,
     null,
   ),
   threadLifecycles: definePreference(
@@ -121,25 +122,25 @@ export const preferenceDefinitions = {
       .max(2)
       .refine((value) => new Set(value).size === value.length),
     ["active"],
-    "Thread lifecycles shown in the list: active, archived, or both. At least one is required.",
+    strings.preferences.threadLifecycles,
     null,
   ),
   organizationMode: definePreference(
     organizationModeSchema,
     "chronological",
-    "How the list groups threads: by project, chronologically with custom sections, or by machine.",
+    strings.preferences.organizationMode,
     "sidebar.organizationMode",
   ),
   environmentGrouping: definePreference(
     environmentGroupingSchema,
     "auto",
-    "Whether sibling threads sharing a worktree collapse into one row. auto groups them in every organization except chronological.",
+    strings.preferences.environmentGrouping,
     "sidebar.threadGrouping.environment",
   ),
   groupByReadStatus: definePreference(
     z.boolean(),
     false,
-    "List threads that show an unread dot above the rest, keeping the selected sort within each group. The open thread keeps its place until another thread is opened.",
+    strings.preferences.groupByReadStatus,
     null,
   ),
   chronologicalSort: definePreference(
@@ -175,7 +176,7 @@ export const preferenceDefinitions = {
   hiddenGroups: definePreference(
     hiddenGroupsSchema,
     [],
-    "Groups moved into More: threads, project:<id>, section:<id>, or machine:<id>.",
+    strings.preferences.hiddenGroups,
     "sidebar.hiddenGroups",
   ),
   rowActions: definePreference(
@@ -187,13 +188,13 @@ export const preferenceDefinitions = {
         message: `Choose at most ${THREAD_ROW_ACTION_LIMIT} row actions`,
       }),
     ["bb--core/archive"],
-    `Up to ${THREAD_ROW_ACTION_LIMIT} quick actions shown on a thread row's hover, left to right before its actions menu, as thread action keys: bb--core/split, bb--core/copyLink, bb--core/read, bb--core/pin, 1ma-sidebar/move, bb--core/rename, bb--core/archive, or a plugin's <pluginId>/<actionId>. Bare legacy ids such as archive and core/<id> keys are accepted. An empty list shows only the menu.`,
+    strings.preferences.rowActions(THREAD_ROW_ACTION_LIMIT),
     null,
   ),
   collapsedSections: definePreference(
     z.array(collapsibleSectionIdSchema).max(LIST_MAX_LENGTH),
     [],
-    "Built-in sections (pinned, threads) that are collapsed.",
+    strings.preferences.collapsedSections,
     null,
   ),
   collapsedProjects: definePreference(
@@ -205,7 +206,7 @@ export const preferenceDefinitions = {
   collapsedThreads: definePreference(
     stringListSchema,
     [],
-    "Thread ids whose child threads are collapsed.",
+    strings.preferences.collapsedThreads,
     null,
   ),
   collapsedEnvironments: definePreference(
@@ -229,7 +230,7 @@ export const preferenceDefinitions = {
   collapsedBots: definePreference(
     stringListSchema,
     [],
-    '1ma: coworker ids with collapsed thread lists, "section:<id>" for collapsed coworker sections; "bots" collapses the whole Coworkers block.',
+    strings.preferences.collapsedBots,
     null,
   ),
 } as const;

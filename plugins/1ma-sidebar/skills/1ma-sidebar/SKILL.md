@@ -1,12 +1,12 @@
 ---
 name: 1ma-sidebar
-description: "Inspect or change the sidebar thread list's layout preferences: organization mode, sort, section order, hidden groups, collapsed groups, and thread row actions."
+description: "Inspect or change the sidebar task list's layout preferences: organization mode, sort, section order, hidden groups, collapsed groups, and task row actions."
 ---
 
-# Thread list preferences
+# Task list preferences
 
-The Thread list plugin owns the sidebar's layout state. Read it with
-`bb 1ma-sidebar prefs list --json`; keys are `showProviderIcons`, `showRowMetadata`, `showEmptyProjects`, `threadsPerProject`, `threadLifecycles`, `organizationMode`,
+1ma Sidebar stores its layout preferences. Read it with
+`1ma 1ma-sidebar prefs list --json`; keys are `showProviderIcons`, `showRowMetadata`, `showEmptyProjects`, `threadsPerProject`, `threadLifecycles`, `organizationMode`,
 `environmentGrouping`, `groupByReadStatus`, `chronologicalSort`, `sortDirection`, `sectionOrder`,
 `manualSectionOrder`, `machineSectionOrder`, `hiddenGroups` (including the
 built-in `threads` group), `rowActions`,
@@ -15,28 +15,29 @@ built-in `threads` group), `rowActions`,
 `collapsedBots` (coworker ids, and `bots` for the whole Coworkers block).
 
 ```sh
-bb 1ma-sidebar prefs list [--json]
-bb 1ma-sidebar prefs get <key> [--json]
-bb 1ma-sidebar prefs set <key> <value> [--json]
-bb 1ma-sidebar prefs reset <key> [--json]
+1ma 1ma-sidebar prefs list [--json]
+1ma 1ma-sidebar prefs get <key> [--json]
+1ma 1ma-sidebar prefs set <key> <value> [--json]
+1ma 1ma-sidebar prefs reset <key> [--json]
 ```
 
 `set` takes JSON; a bare word is read as a string, so
-`bb 1ma-sidebar prefs set organizationMode machine` and
-`bb 1ma-sidebar prefs set manualSectionOrder '["pinned","sections","threads"]'`
+`1ma 1ma-sidebar prefs set organizationMode machine` and
+`1ma 1ma-sidebar prefs set manualSectionOrder '["pinned","sections","threads"]'`
 both work. A value the key's schema rejects fails with
 `invalid_preference_value` and leaves the stored value alone. Every open
-window applies a change immediately. Sections themselves and a thread's
-section are bb core state: use `bb thread section` and `bb thread update`.
+window applies a change immediately. Sections themselves and a task's
+section are core 1ma state. List sections with `1ma task section list` and move a
+task with `1ma task update <id> --section <section-id>`.
 
 On first load the plugin copies any non-default `sidebar.*` values from
-`bb settings ui` once; after that the two are independent.
+`1ma settings ui` once; after that the two are independent.
 
-Collapsed groups stay collapsed when background threads appear or become
-unread. Their headers retain activity indicators. Opening a thread reveals
+Collapsed groups stay collapsed when background tasks appear or become
+unread. Their headers retain activity indicators. Opening a task reveals
 its containing groups; background activity does not change collapse preferences.
 
-`environmentGrouping` decides whether sibling threads sharing one worktree
+`environmentGrouping` decides whether sibling tasks sharing one worktree
 collapse into a single row: `"auto"` (default) groups them in every
 organization except chronological, `false` never groups, and `true` always
 groups. Children sharing their parent’s worktree stay directly beneath the
@@ -47,78 +48,78 @@ for dates, A–Z for titles), `ascending`, or `descending`.
 menu's Hide from list. Keys are `threads`, `project:<projectId>`,
 `section:<sectionId>`, and `machine:<hostId>` (`machine:no-machine` for the
 unassigned group); `threads` applies in every organization. Pinned cannot be
-hidden, hiding keeps a group's threads, order, and collapse state, and IDs that
+hidden, hiding keeps a group's tasks, order, and collapse state, and IDs that
 no longer exist stay saved without producing rows. `set` replaces the whole
 list across organizations, so include existing keys to keep them hidden;
 `reset` shows every group:
 
 ```sh
-bb 1ma-sidebar prefs set hiddenGroups '["threads","project:proj_example"]'
+1ma 1ma-sidebar prefs set hiddenGroups '["threads","project:proj_example"]'
 ```
 
 The header's Filter menu selects Active, Archived, or both; at least one must
-remain selected. `bb 1ma-sidebar prefs set threadLifecycles '["archived"]'`
-shows archived threads, and `'["active","archived"]'` shows both. The default
+remain selected. `1ma 1ma-sidebar prefs set threadLifecycles '["archived"]'`
+shows archived tasks, and `'["active","archived"]'` shows both. The default
 is `'["active"]'`. Archived results load in pages; use Show more at the end
 of the list. The same preference is available through `setPreference` RPC.
 
 Organized by project, the Filter menu's Empty projects item toggles
 `showEmptyProjects` (default `true`). With
-`bb 1ma-sidebar prefs set showEmptyProjects false`, project groups with no
-visible threads are left out; hidden threads and threads shown under Pinned
-do not count. A project reappears once it has a visible thread.
+`1ma 1ma-sidebar prefs set showEmptyProjects false`, project groups with no
+visible tasks are left out; hidden tasks and tasks shown under Pinned
+do not count. A project reappears once it has a visible task.
 
 Every write is broadcast on the plugin's `preferences` realtime channel as
 `{ key, value, origin }`. `setPreference` takes an optional `origin` string
 that the broadcast repeats, so an open window can ignore the echo of its own
 write; CLI writes and resets broadcast `origin: null`.
 
-`rowActions` picks up to three quick-action buttons a thread row shows on
-hover, left to right before its actions menu, as thread action keys: bb's
+`rowActions` picks up to three quick-action buttons a task row shows on
+hover, left to right before its actions menu, as task action keys: the built-in
 `bb--core/split`, `bb--core/copyLink`, `bb--core/read`, `bb--core/pin`,
 `bb--core/rename`, `bb--core/archive`, `bb--core/delete`, the list's
 `1ma-sidebar/move` (opens a section menu), or another plugin's
 `<pluginId>/<actionId>`. Bare legacy ids such as `archive` and `core/<id>`
 keys still work. The default is `'["bb--core/archive"]'` and `'[]'` leaves
 only the menu. For example,
-`bb 1ma-sidebar prefs set rowActions '["bb--core/pin","bb--core/archive"]'`.
-In the app, a thread
+`1ma 1ma-sidebar prefs set rowActions '["bb--core/pin","bb--core/archive"]'`.
+In the app, a task
 row's actions menu has Customize actions, which turns that row's quick
 actions into three editable slots in place; each slot picks an action, a filled
 slot can Hide, and filled slots drag to reorder. Done, Escape, or a click
 elsewhere finishes.
 
-Organize → Rows → Provider icons toggles the icon before each thread title.
+Organize → Rows → Provider icons toggles the icon before each task title.
 `showProviderIcons` defaults to `true`; use
-`bb 1ma-sidebar prefs set showProviderIcons false` to hide them. Unknown
+`1ma 1ma-sidebar prefs set showProviderIcons false` to hide them. Unknown
 provider ids have no icon.
 
-Organize → Threads per project (By project only) picks 5, 10 or All:
-`threadsPerProject` defaults to `5`, and `0` shows every thread. A project
-shows that many top-level threads and a Show N more row that opens the rest;
-the open thread and threads that are working or need an answer stay visible
+Organize → Tasks per project (By project only) picks 5, 10 or All:
+`threadsPerProject` defaults to `5`, and `0` shows every task. A project
+shows that many top-level tasks and a Show N more row that opens the rest;
+the open task and tasks that are working or need an answer stay visible
 past the limit; a dot on the Show N more row marks an unread reply among the
-hidden threads. Folding the project folds the list back. A coworker's open
-threads follow the same limit.
+hidden tasks. Folding the project folds the list back. A coworker's open
+tasks follow the same limit.
 
-Organize → Rows → Metadata adds a line under each thread's title where plugins
+Organize → Rows → Metadata adds a line under each task's title where plugins
 draw metadata, such as GitHub PR Status's pull request number. Rows grow to
 two lines only when a plugin shows something for them. The option appears only
 while the `threadRowMetadata` experiment is on
-(`bb settings experiment threadRowMetadata true`); while it is off the sidebar
+(`1ma settings experiment threadRowMetadata true`); while it is off the sidebar
 ignores `showRowMetadata`. `showRowMetadata` defaults to `false`; use
-`bb 1ma-sidebar prefs set showRowMetadata true` to turn it on.
+`1ma 1ma-sidebar prefs set showRowMetadata true` to turn it on.
 
-Organize → Groups → By read status lists threads that show the unread dot above
+Organize → Groups → By read status lists tasks that show the unread dot above
 the rest, keeping the selected sort within each group. `groupByReadStatus`
-defaults to `false`; use `bb 1ma-sidebar prefs set groupByReadStatus true` to
+defaults to `false`; use `1ma 1ma-sidebar prefs set groupByReadStatus true` to
 turn it on. Parents start collapsed while it is on, without changing
-`collapsedThreads`, and `environmentGrouping` is ignored. The open thread keeps
-its place until another thread is opened.
+`collapsedThreads`, and `environmentGrouping` is ignored. The open task keeps
+its place until another task is opened.
 
-New threads inherit the sidebar group where creation was invoked. Pinned
-creates pinned threads; custom sections supply their section; project, machine,
-and general thread groups start unsectioned and unpinned. Environment rows
+New tasks inherit the sidebar group where creation was invoked. Pinned
+creates pinned tasks; custom sections supply their section; project, machine,
+and general task groups start unsectioned and unpinned. Environment rows
 reuse their environment and the containing group's placement. In Pinned,
 they retain the group's common underlying section for unpinning; mixed-section
 groups use no underlying section.
