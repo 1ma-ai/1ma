@@ -1685,3 +1685,62 @@ test("guide examples preserve API arguments and name the current CLI paths", () 
     'id: "thread", // task rows persist it',
   );
 });
+
+describe("conversation wording in reviewed contexts", () => {
+  const productText = (text) => rebrandString(text, { kind: "jsx-text" }, rules).result;
+  for (const statement of [
+    "UPDATE runs SET notification_error = 'Origin thread is archived or deleted'",
+    "REPLACE INTO errors VALUES ('Origin thread is archived or deleted')",
+  ]) {
+    test(`keeps literals in ${statement.split(" ")[0]} statements`, () => {
+      assert.equal(productText(statement), statement);
+    });
+  }
+
+  test("keeps the CPU clock's operating-system thread", () => {
+    const clock = "thread CPU time (process.threadCpuUsage)";
+    assert.equal(productText(clock), clock);
+  });
+
+  test("distinguishes a provider session from its hosting conversation", () => {
+    assert.equal(
+      productText("Cannot resume thread A: provider thread B is already hosted by thread C"),
+      "Cannot resume task A: provider thread B is already hosted by task C",
+    );
+  });
+
+  for (const [before, after] of [
+    ["parent-thread triage", "parent-task triage"],
+    ["just like clear-thread. Each clear", "just like clear-task. Each clear"],
+    ["Clear-thread, clear-archived-files", "Clear-task, clear-archived-files"],
+  ]) {
+    test(`renames ${before} in prose`, () => {
+      assert.equal(productText(before), after);
+    });
+  }
+});
+
+test("a lone noun the UI displays is product text, the same word as a value stays code", () => {
+  const root = tree({
+    "apps/app/package.json": manifest("@bb/app"),
+    "apps/app/src/nouns.tsx": [
+      'export const count = <span>{pluralize(project.threads.length, "thread")}</span>;',
+      'export const usage = `in ${plural(report.count, "thread")}`;',
+      'export const archived = <span>{n} {n === 1 ? "thread" : "threads"}</span>;',
+      'const label = single ? "thread" : `${n} threads`;',
+      'const kind = lookup(project, "thread");',
+      'const surface = compact ? "thread-compact" : "thread";',
+      'const aliases = ["clear-thread"];',
+    ].join("\n"),
+  });
+  after(() => rmSync(root, { recursive: true, force: true }));
+  rebrandTree(root, { ...rules, testReplace: [], testKeep: [] }, { write: true });
+  const result = readFileSync(path.join(root, "apps/app/src/nouns.tsx"), "utf8");
+  assert.match(result, /pluralize\(project\.threads\.length, "task"\)/u);
+  assert.match(result, /plural\(report\.count, "task"\)/u);
+  assert.match(result, /n === 1 \? "task" : "tasks"/u);
+  assert.match(result, /single \? "task" : `\$\{n\} tasks`/u);
+  assert.match(result, /lookup\(project, "thread"\)/u);
+  assert.match(result, /compact \? "thread-compact" : "thread"/u);
+  assert.match(result, /\["clear-thread"\]/u);
+});

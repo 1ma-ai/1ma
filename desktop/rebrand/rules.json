@@ -290,6 +290,29 @@
   },
   "keep": [
     {
+      "file": "plugins/provider-codex/src/bridge/fake-codex-app-server.mjs",
+      "text": "no rollout found for thread id",
+      "reason": "the fixture reproduces the external Codex app-server diagnostic consumed by the bridge"
+    },
+    {
+      "file": "plugins/provider-codex/src/bridge/fake-codex-app-server.mjs",
+      "text": "no archived rollout found for thread id",
+      "reason": "the fixture reproduces the external Codex app-server diagnostic consumed by the bridge"
+    },
+    {
+      "file": "plugins/provider-codex/src/bridge/fake-codex-app-server.mjs",
+      "text": "thread ${…} already has an active writer",
+      "reason": "the fixture reproduces the external Codex app-server diagnostic consumed by the bridge"
+    },
+    {
+      "text": "thread CPU time",
+      "reason": "the operating system measures CPU time for an execution thread"
+    },
+    {
+      "text": "provider thread",
+      "reason": "the agent provider calls its own session object a thread, distinct from the 1ma task hosting it"
+    },
+    {
       "file": "plugins/prompt-library/server.ts",
       "text": "new-thread favors",
       "reason": "the prompt search help names the accepted --composer enum value new-thread"

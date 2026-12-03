@@ -36,6 +36,7 @@ const VISIBLE_ATTRIBUTES = new Set([
   "placeholder",
   "description",
 ]);
+const DISPLAY_NOUN_CALLS = /^plural(?:i[sz]e)?$/u;
 const VISIBLE_PROPERTIES = new Set([
   "title",
   "label",
@@ -288,16 +289,18 @@ export function withRenames(text, outcome, rules) {
 
 const PRODUCT_TEXT = /bb|\bthreads?\b|\btasks?\b/iu;
 const CONVERSATION_WORD = /\b([Tt])hread(s?)\b/gu;
+const ID_PLACEHOLDER = /(?<=[<[])(?:source-)?thread(?:Id|-id)(?=[>\]])/gu;
 
 function conversationDecisions(text, context, rules, ranges) {
   if (context.file?.startsWith("plugins/tasks/") || !PRODUCT_TEXT.test(text)) return [];
   const visible =
     context.kind === "jsx-text" ||
+    context.kind === "display-noun" ||
     (context.kind === "property" && VISIBLE_PROPERTIES.has(context.name)) ||
     (context.kind === "jsx-attribute" && VISIBLE_ATTRIBUTES.has(context.name));
   const prose = visible || /^Threads?$/u.test(text) || /\s/u.test(text.trim());
   const sql =
-    /^\s*(?:SELECT|INSERT|CREATE|ALTER|DELETE|DROP|PRAGMA)\b/u.test(text) ||
+    /^\s*(?:SELECT|INSERT|UPDATE|REPLACE|CREATE|ALTER|DELETE|DROP|PRAGMA)\b/u.test(text) ||
     /\b(?:FROM|JOIN|INTO|TABLE|UPDATE|REFERENCES)\s+["`]?threads?\b/u.test(text);
   const decisions = [];
   for (const match of text.matchAll(CONVERSATION_WORD)) {
@@ -307,7 +310,7 @@ function conversationDecisions(text, context, rules, ranges) {
     const after = text.slice(index + match[0].length);
     const compound = before.endsWith("-") || after.startsWith("-");
     const adjective =
-      /(?:^|\s)(?:per|new|in|non|single|sub|child|fresh|completed|failed|interrupted)-$/iu.test(
+      /(?:^|\s)(?:per|new|in|non|single|sub|child|parent|fresh|completed|failed|interrupted)-$/iu.test(
         before,
       ) || /^-(?:scoped|management|only|relative)\b/u.test(after);
     if (/[@./\\]$/u.test(before) || /^(?:[/]|\.\w)/u.test(after)) continue;
@@ -348,9 +351,12 @@ function conversationDecisions(text, context, rules, ranges) {
     );
   }
   if (prose && !sql && !text.includes("bb tasks ")) {
-    for (const match of text.matchAll(
-      /--(?:parent-|clear-parent-|source-|lifecycle-owner-|target-)?thread\b|--confirm-child-threads\b|(?<![\w/.-])thread-(?:inspection|lifecycle|messaging)\b|(?<=storage )[Cc]lear-thread\b|^[Cc]lear-thread(?=[ ,])|(?<=[<[])(?:source-)?thread(?:Id|-id)(?=[>\]])/gu,
-    )) {
+    for (const match of [
+      ...text.matchAll(
+        /--(?:parent-|clear-parent-|source-|lifecycle-owner-|target-)?thread\b|--confirm-child-threads\b|(?<![\w/.-])thread-(?:inspection|lifecycle|messaging)\b|(?<![\w/.-])[Cc]lear-thread(?![\w-])/gu,
+      ),
+      ...text.matchAll(ID_PLACEHOLDER),
+    ]) {
       if (ranges.some((range) => range.start <= match.index && match.index < range.end)) continue;
       if (
         text[match.index - 1] === "[" &&
@@ -501,10 +507,48 @@ function negativeAssertion(node) {
   return false;
 }
 
+// A literal shown as it is: a JSX child, possibly through conditional branches,
+// a branch whose other branch is prose, or the noun a plural helper counts.
+function displayed(node) {
+  let current = node;
+  let sibling = null;
+  for (
+    let parent = current.parent;
+    parent &&
+    (ts.isParenthesizedExpression(parent) ||
+      (ts.isConditionalExpression(parent) && parent.condition !== current));
+    parent = current.parent
+  ) {
+    if (ts.isConditionalExpression(parent))
+      sibling ??= parent.whenTrue === current ? parent.whenFalse : parent.whenTrue;
+    current = parent;
+  }
+  const holder = current.parent;
+  if (
+    holder &&
+    ts.isJsxExpression(holder) &&
+    holder.parent &&
+    (ts.isJsxElement(holder.parent) || ts.isJsxFragment(holder.parent))
+  )
+    return true;
+  if (
+    sibling &&
+    (ts.isStringLiteralLike(sibling) || ts.isTemplateExpression(sibling)) &&
+    /\S\s+\S/u.test(sibling.getText())
+  )
+    return true;
+  return (
+    ts.isCallExpression(node.parent) &&
+    DISPLAY_NOUN_CALLS.test(calleeName(node.parent)) &&
+    node.parent.arguments[1] === node
+  );
+}
+
 function contextOf(node) {
   const parent = node.parent;
   if (ts.isJsxText(node)) return { kind: "jsx-text" };
   if (!parent) return { kind: "value" };
+  if (displayed(node)) return { kind: "display-noun" };
   if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) return { kind: "module" };
   if (ts.isExternalModuleReference(parent)) return { kind: "module" };
   if (ts.isLiteralTypeNode(parent) && parent.parent && ts.isImportTypeNode(parent.parent))
