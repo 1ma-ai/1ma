@@ -57,7 +57,7 @@ describe("buildMachineThreadGroups", () => {
     ]);
   });
 
-  it("shows machines that have no threads and omits the no-machine group when empty", () => {
+  it("shows machines that have no tasks and omits the no-machine group when empty", () => {
     const hosts = [
       createHost({ id: "host_a", name: "Laptop" }),
       createHost({ id: "host_b", name: "Desktop" }),

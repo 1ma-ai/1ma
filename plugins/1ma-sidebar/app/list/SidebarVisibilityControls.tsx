@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import {
   createContext,
   useCallback,
@@ -255,7 +256,7 @@ export function SidebarOverflowItem({
             }}
           >
             <Icon name="MessageSquarePlus" aria-hidden="true" />
-            New thread
+            {strings.newConversationItem}
           </Button>
         ) : null
       ) : (

@@ -285,7 +285,7 @@ describe("the bots block", () => {
     expect(document.querySelector("[data-1ma-bots-block]")).toBeNull();
   });
 
-  it("draws the coworker before membership arrives and keeps project threads visible", async () => {
+  it("draws the coworker before membership arrives and keeps project tasks visible", async () => {
     const bots = () => ({ bots: [marketer()] });
     let answer = () => {};
     const membership = new Promise<void>((resolve) => (answer = resolve));
@@ -311,7 +311,7 @@ describe("the bots block", () => {
     ).toEqual(["first", "last"]);
     const group = within(botElement("bot_m"));
     expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
-    expect(group.queryByText(/no (threads|conversations)/iu)).toBeNull();
+    expect(group.queryByText(/no (tasks|threads|conversations)/iu)).toBeNull();
     expect(group.queryByRole("button", { name: /show .*more/iu })).toBeNull();
     expect(threadIdsInList().sort()).toEqual(THREADS.map(({ id }) => id).sort());
     answer();
@@ -405,7 +405,7 @@ describe("the bots block", () => {
       return botElement("bot_m").querySelector("[data-1ma-coworker-face]")!;
     };
 
-    it("is asleep long after its last thread moved", async () => {
+    it("is asleep long after its last task moved", async () => {
       withThread({ updatedAt: 1, latestAttentionAt: 1 });
       const drawn = await face();
       expect(drawn.getAttribute("data-1ma-coworker-face")).toBe("sleepy");
@@ -747,7 +747,7 @@ describe("nested conversations of a bot", () => {
     return { view, open, count };
   }
 
-  it("stand in the bot's order inside their parent, sub-threads without a place after them", async () => {
+  it("stand in the bot's order inside their parent, subtasks without a place after them", async () => {
     expect((await rows([])).open).toEqual([
       "thr_main",
       "thr_parent",
@@ -1108,7 +1108,7 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
   });
 
   // Owner, 02.12: the spinner sat in a white oval.
-  it("draws the main thread's state alone in a round badge", async () => {
+  it("draws the main task's state alone in a round badge", async () => {
     show({
       items: [item("thr_main", { status: "active", runtimeStatus: "active" })],
       chats: [chat("thr_main")],
@@ -1213,7 +1213,7 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
       [item("thr_main", read), item("thr_new", { status: "error" }), item("thr_ok")],
       [chat("thr_new"), chat("thr_ok")],
     ],
-    ["the main thread shows its own", [item("thr_main"), item("thr_new")], [chat("thr_new")]],
+    ["the main task shows its own", [item("thr_main"), item("thr_new")], [chat("thr_new")]],
   ])("puts no dot on the face when %s", async (_name, items, chats) => {
     show({ items, chats: [chat("thr_main"), ...chats] });
     await screen.findByText("Marketer");

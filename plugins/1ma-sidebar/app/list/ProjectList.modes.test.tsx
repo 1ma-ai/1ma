@@ -176,7 +176,7 @@ function MachineModeProbe({
         pinnedRootNodes={[]}
         pinnedThreads={[]}
         onReorderPinnedThread={vi.fn()}
-        threadsSection={{ label: "Threads" }}
+        threadsSection={{ label: "Tasks" }}
         collapsedSectionIds={collapsedSectionIdSet}
         collapsedThreadIds={new Set()}
         collapsedEnvironmentIds={new Set()}
@@ -322,16 +322,16 @@ describe("sidebar organization mode sections", () => {
 
     renderMachineMode(store);
 
-    expect(screen.getByText("No threads")).not.toBeNull();
+    expect(screen.getByText("No tasks")).not.toBeNull();
     fireEvent.click(
-      screen.getByRole("button", { name: "Collapse Threads section" }),
+      screen.getByRole("button", { name: "Collapse Tasks section" }),
     );
-    expect(screen.queryByText("No threads")).toBeNull();
+    expect(screen.queryByText("No tasks")).toBeNull();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Expand Threads section" }),
+      screen.getByRole("button", { name: "Expand Tasks section" }),
     );
-    expect(screen.getByText("No threads")).not.toBeNull();
+    expect(screen.getByText("No tasks")).not.toBeNull();
     expect(mockBuildMachineThreadGroups).toHaveBeenCalledWith([], []);
   });
 
@@ -389,7 +389,7 @@ describe("sidebar organization mode sections", () => {
     ).toEqual(["plan-mode"]);
   });
 
-  it("marks More and the hidden section as the breadcrumb to the selected thread", async () => {
+  it("marks More and the hidden section as the breadcrumb to the selected task", async () => {
     const store = createStore();
     store.set(sidebarMachineSectionOrderAtom, ["machine:no-machine", "pinned"]);
     store.set(sidebarHiddenGroupsAtom, ["machine:no-machine"]);
@@ -405,7 +405,7 @@ describe("sidebar organization mode sections", () => {
     expect(section.getAttribute("data-selected")).toBe("true");
   });
 
-  it("leaves More unselected when the selected thread is visible elsewhere", () => {
+  it("leaves More unselected when the selected task is visible elsewhere", () => {
     const store = createStore();
     store.set(sidebarMachineSectionOrderAtom, ["machine:no-machine", "pinned"]);
     store.set(sidebarHiddenGroupsAtom, ["machine:no-machine"]);

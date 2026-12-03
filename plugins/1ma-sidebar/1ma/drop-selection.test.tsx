@@ -111,7 +111,7 @@ describe("a drag that starts in a project and is dropped on a bot", () => {
 
     expect(drops).toHaveLength(1);
     const moved = drops[0]!;
-    expect(preview).toBe(`${moved.length} threads`);
+    expect(preview).toBe(`${moved.length} tasks`);
     expect(moved).toEqual(["project-a"]);
   });
 });

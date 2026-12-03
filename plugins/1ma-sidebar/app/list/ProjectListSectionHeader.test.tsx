@@ -90,16 +90,16 @@ describe("SidebarControlButton", () => {
     let triggerWasFocused = true;
     renderTree(
       <SidebarControlButton
-        label="New thread"
+        label="New task"
         icon="MessageSquarePlus"
         onClick={() => {
           triggerWasFocused =
             document.activeElement ===
-            screen.getByRole("button", { name: "New thread" });
+            screen.getByRole("button", { name: "New task" });
         }}
       />,
     );
-    const trigger = screen.getByRole("button", { name: "New thread" });
+    const trigger = screen.getByRole("button", { name: "New task" });
     trigger.focus();
 
     fireEvent.click(trigger, { detail: 1 });
@@ -111,12 +111,12 @@ describe("SidebarControlButton", () => {
   it("retains section-action focus for keyboard activation", () => {
     renderTree(
       <SidebarControlButton
-        label="New thread"
+        label="New task"
         icon="MessageSquarePlus"
         onClick={vi.fn()}
       />,
     );
-    const trigger = screen.getByRole("button", { name: "New thread" });
+    const trigger = screen.getByRole("button", { name: "New task" });
     trigger.focus();
 
     fireEvent.click(trigger, { detail: 0 });
@@ -135,7 +135,7 @@ describe("TopLevelSidebarSection", () => {
           label="Pinned"
           collapseControl={{ isCollapsed: false, onToggleCollapsed }}
         >
-          <div>Pinned thread</div>
+          <div>Pinned task</div>
         </TopLevelSidebarSection>
       </div>,
     );
@@ -212,7 +212,7 @@ describe("TopLevelSidebarSection", () => {
           <>
             <button type="button">Display</button>
             <button type="button">Actions</button>
-            <button type="button">New thread</button>
+            <button type="button">New task</button>
           </>
         }
         actionsAlwaysVisible
@@ -255,7 +255,7 @@ describe("TopLevelSidebarSection", () => {
         ]}
         collapseControl={{ isCollapsed: true, onToggleCollapsed: vi.fn() }}
       >
-        <div>Pinned thread</div>
+        <div>Pinned task</div>
       </TopLevelSidebarSection>,
       {
         splitLayout: {
@@ -279,10 +279,10 @@ describe("TopLevelSidebarSection", () => {
 
     expect(
       screen.getByRole("img", {
-        name: "Pinned — contains a thread open in split",
+        name: "Pinned — contains a task open in split",
       }),
     ).not.toBeNull();
-    expect(screen.queryByText("Pinned thread")).toBeNull();
+    expect(screen.queryByText("Pinned task")).toBeNull();
   });
 
   it("rolls up a hidden plugin status only while the section is collapsed", () => {

@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-sidebar",
   "version": "0.1.0",
   "private": true,
-  "description": "Боковая панель 1ma: штатный список чатов bb и блок ботов 1ma над проектами.",
+  "description": "Боковая панель 1ma: список задач и блок коллег над проектами.",
   "license": "MIT",
   "type": "module",
   "files": [
@@ -16,7 +16,7 @@
   },
   "bb": {
     "name": "1ma Sidebar",
-    "description": "1ma's sidebar: bb's thread list with a coworkers block above the projects.",
+    "description": "1ma's sidebar: tasks and coworkers above the projects.",
     "branding": {
       "icon": "ListView"
     },

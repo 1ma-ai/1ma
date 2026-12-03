@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import {
   useCallback,
   useEffect,
@@ -660,7 +661,7 @@ function getSelectionDragPreviewThread(
   thread: SidebarThread,
   count: number,
 ): SidebarThread & { displayTitle: string } {
-  const title = `${count} threads`;
+  const title = strings.taskCount(count);
   return { ...thread, title, titleFallback: title, displayTitle: title };
 }
 
@@ -668,7 +669,7 @@ function getGroupDragPreviewThread(
   thread: SidebarThread,
   groupThreads: readonly SidebarThread[],
 ): SidebarThread & { displayTitle: string } {
-  const title = `${thread.environment?.name ?? thread.environment?.branchName ?? "Worktree group"} (${groupThreads.length} threads)`;
+  const title = strings.worktreeTasks(thread.environment?.name ?? thread.environment?.branchName ?? "Worktree group", groupThreads.length);
   return { ...thread, title, titleFallback: title, displayTitle: title };
 }
 
@@ -785,10 +786,6 @@ export function resolveSectionThreadDropDecision(
     updates,
     pinThreadIds: [],
   };
-}
-
-function describeThreadCount(threadIds: readonly string[]): string {
-  return threadIds.length === 1 ? "thread" : "threads";
 }
 
 function insertPinnedThreads(
@@ -1517,7 +1514,7 @@ export function useSectionThreadDnd({
               ? botReorder.nest(decision.threadIds, decision.parentThreadId)
               : commitDropChanges(
                   decision,
-                  `Failed to move ${describeThreadCount(decision.threadIds)}.`,
+                  strings.taskActionFailed("move", decision.threadIds.length),
                 ),
           );
           break;
@@ -1528,7 +1525,7 @@ export function useSectionThreadDnd({
           settle(
             commitDropChanges(
               decision,
-              `Failed to pin ${describeThreadCount(decision.threadIds)}.`,
+              strings.taskActionFailed("pin", decision.threadIds.length),
             ).then(() => {
               void insertPinnedThreads(insertRequests, onReorderPinnedThread);
             }),

@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import type { ReactNode } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { experimental_useExperiment } from "@get-bb/plugin-sdk/app";
@@ -307,8 +308,8 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
         {organization === "project" && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuGroup aria-label="Threads per project">
-              <DropdownMenuLabel>Threads per project</DropdownMenuLabel>
+            <DropdownMenuGroup aria-label={strings.tasksPerProject}>
+              <DropdownMenuLabel>{strings.tasksPerProject}</DropdownMenuLabel>
               {THREADS_PER_PROJECT_OPTIONS.map((option) => (
                 <DropdownMenuItem
                   key={option.limit}

@@ -1,6 +1,7 @@
+import { strings } from "../../1ma/strings.js";
 import { EmptyState } from "./empty-state";
 
-export const NO_THREADS_MESSAGE = "No threads";
+export const NO_THREADS_MESSAGE = strings.emptyList;
 
 export function ThreadListEmptyState({
   message = NO_THREADS_MESSAGE,

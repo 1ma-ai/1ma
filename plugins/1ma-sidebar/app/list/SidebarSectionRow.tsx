@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import {
   SidebarHeaderControls,
   SidebarSectionMenuItems,
@@ -108,7 +109,7 @@ function SidebarSectionRowComponent({
     collapsedSplitIndicator.miniMap ? (
       <SplitPaneMiniMap
         slots={collapsedSplitIndicator.miniMap}
-        label={`${label} — contains a thread open in split`}
+        label={strings.splitGroup(label)}
         isWorking={rollup.isWorking}
       />
     ) : (

@@ -421,7 +421,7 @@ describe("dialog menu rename", () => {
       expect(dialog.contains(input)).toBe(true);
       expect(input.value).toBe("Original name");
       fireEvent.change(input, { target: { value: "  From dialog  " } });
-      fireEvent.click(screen.getByRole("button", { name: "Rename thread" }));
+      fireEvent.click(screen.getByRole("button", { name: "Rename task" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(onSave).toHaveBeenCalledExactlyOnceWith("From dialog");
     },
@@ -433,7 +433,7 @@ describe("dialog menu rename", () => {
     fireEvent.click(screen.getByRole("button", { name: "Menu rename first" }));
     const input = await screen.findByRole("textbox", { name: "first name" });
     fireEvent.change(input, { target: { value: "Unsaved" } });
-    fireEvent.click(screen.getByRole("button", { name: "Rename thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename task" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Could not save the name. Try again.",
     );

@@ -116,7 +116,7 @@ afterEach(() => {
   resetPreferencesSyncForTest();
 });
 
-describe("threads per project", () => {
+describe("tasks per project", () => {
   it("shows five, the open one and a running one, then Show N more", async () => {
     render();
     const more = await screen.findByRole("button", { name: "Show 6 more" });
@@ -174,7 +174,7 @@ describe("threads per project", () => {
     );
   });
 
-  it("keeps a thread with an unsent draft past the limit", async () => {
+  it("keeps a task with an unsent draft past the limit", async () => {
     render({ drafts: ["thr_11"] });
     await screen.findByRole("button", { name: "Show 5 more" });
     expect(shownIn1ma()).toContain("thr_11");
@@ -208,7 +208,7 @@ describe("threads per project", () => {
     expect(read.querySelector("[data-thread-status-glyph]")).toBeNull();
   });
 
-  it("keeps a thread with a draft even when its reply is unread", async () => {
+  it("keeps a task with a draft even when its reply is unread", async () => {
     render({ drafts: [UNREAD] });
     await screen.findByRole("button", { name: "Show 5 more" });
     expect(shownIn1ma()).toContain(UNREAD);

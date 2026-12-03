@@ -188,7 +188,7 @@ describe("a drop on the edge of a bot's conversation", () => {
 });
 
 describe("a drop on the middle of a bot's conversation", () => {
-  it("goes to the bot's server like the edge, also for a sub-thread without a place", async () => {
+  it("goes to the bot's server like the edge, also for a subtask without a place", async () => {
     const { nest, moves, inspection } = renderTree();
     await nest(["spawned", "guest"], "first");
     expect(moves).toEqual([

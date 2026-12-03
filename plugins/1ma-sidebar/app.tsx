@@ -1,3 +1,4 @@
+import { strings } from "./1ma/strings.js";
 import {
   definePluginApp,
   type PluginThreadListProps,
@@ -39,7 +40,7 @@ export default definePluginApp((app) => {
     id: "thread-list",
     title: "1ma Sidebar",
     description:
-      "Pinned threads, custom sections, projects, machines, and nested threads.",
+      strings.listDescription,
     component: ThreadList,
   });
   app.slots.experimental_threadAction(moveThreadAction);

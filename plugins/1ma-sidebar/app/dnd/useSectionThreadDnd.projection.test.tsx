@@ -18,6 +18,7 @@ import {
 } from "../model/fixtures.js";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import {
   buildSectionThreadList,
   CHRONOLOGICAL_CONTAINER_ID,
@@ -244,6 +245,7 @@ describe("useSectionThreadDnd pin mutations", () => {
   it("does not pin a worktree group whose roots failed to unparent", async () => {
     const { activeId, rootItems } = nestedWorktreeGroup();
     updateThreadFake.mockResolvedValueOnce(undefined as never);
+    using errorToast = vi.spyOn(toast, "error");
     updateThreadFake.mockRejectedValueOnce(new Error("update failed"));
     const { inspection, result } = renderSectionThreadDnd(rootItems);
     const props = () => result.current!.dndContextProps;
@@ -258,6 +260,7 @@ describe("useSectionThreadDnd pin mutations", () => {
     expect(
       inspection.sdkCalls.filter((call) => call.method === "threads.pin"),
     ).toEqual([]);
+    expect(errorToast).toHaveBeenCalledWith("Failed to pin tasks.");
     expect(result.current!.activeItemId).toBeNull();
   });
 
@@ -714,14 +717,14 @@ describe("worktree group drop collisions", () => {
     const props = () => result.current!.dndContextProps;
     act(() => props().onDragStart?.(dragStart(activeId)));
     expect(result.current?.activeThread?.title).toBe(
-      "Reviewer worktree group (3 threads)",
+      "Reviewer worktree group (3 tasks)",
     );
     expect(
       result.current?.activeThread &&
         "displayTitle" in result.current.activeThread
         ? result.current.activeThread.displayTitle
         : null,
-    ).toBe("Reviewer worktree group (3 threads)");
+    ).toBe("Reviewer worktree group (3 tasks)");
     act(() => props().onDragOver?.(dragOver(activeId, "threads")));
     expect(result.current?.dragOverParentKey).toBe(CHRONOLOGICAL_CONTAINER_ID);
 
