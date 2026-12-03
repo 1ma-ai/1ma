@@ -756,7 +756,7 @@ describe("1ma-sidebar with the bots block", () => {
       );
       assert.match(await root.innerText(), /Editable starter/);
       assert.doesNotMatch(await root.innerText(), /Keep my unsent draft/);
-      assert.equal(await drawer.getAttribute("aria-expanded"), "false");
+      await drawer.and(page.locator('[aria-expanded="false"]')).waitFor();
       await device.send("Emulation.setTouchEmulationEnabled", { enabled: false });
       await device.detach();
       await page.setViewportSize({ width: 1440, height: 960 });
