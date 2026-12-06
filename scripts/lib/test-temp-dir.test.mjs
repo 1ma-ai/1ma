@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -12,10 +12,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { after, describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
-import { RUN_PREFIX, STALE_AFTER_MS, removeStaleRuns } from "./test-temp-dir.mjs";
+import { MARKER, RUN_PREFIX, STALE_AFTER_MS, removeStaleRuns } from "./test-temp-dir.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const helper = fileURLToPath(new URL("./test-temp-dir.mjs", import.meta.url));
@@ -49,11 +50,21 @@ function project(files) {
       encoding: "utf8",
       env: { ...env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
     });
+  const start = (command, args) =>
+    spawn(command, args, {
+      cwd: directory,
+      stdio: "ignore",
+      env: { ...env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
+    });
   const left = () => readdirSync(temporary);
   const clear = () => {
     for (const name of left()) rmSync(path.join(temporary, name), { recursive: true });
   };
-  return { run, left, clear };
+  const leaked = () =>
+    left().some((name) =>
+      readdirSync(path.join(temporary, name)).some((entry) => entry.startsWith("leak-")),
+    );
+  return { run, start, left, clear, leaked };
 }
 
 const vitestProject = (globalSetup) =>
@@ -97,23 +108,57 @@ describe("a test run leaves nothing in the temporary directory", () => {
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.deepEqual(left(), []);
   });
+
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    test(`Vitest stopped with ${signal} removes what a test leaks`, async () => {
+      const { start, left, leaked } = project({
+        "vitest.config.mjs": `export default ${JSON.stringify({
+          test: { globals: true, include: ["wait.test.mjs"], globalSetup: [helper] },
+        })};\n`,
+        "wait.test.mjs": `${leak}test("waits", () => new Promise((resolve) => setTimeout(resolve, 60_000)), 120_000);\n`,
+      });
+      const child = start(vitest, ["run"]);
+      const exited = new Promise((resolve) => child.on("exit", resolve));
+      for (let waited = 0; !leaked(); waited += 100) {
+        assert.ok(waited < 60_000, "the test never started");
+        await delay(100);
+      }
+      child.kill(signal);
+      await exited;
+      // Vitest itself leaves its own module cache folder when stopped by a signal.
+      const ours = left().filter((name) => name.startsWith(RUN_PREFIX) || name.startsWith("leak-"));
+      assert.deepEqual(ours, []);
+    });
+  }
 });
 
-test("folders of runs that ended without cleanup go once they are older than a day", () => {
+test("a later run removes only folders of runs that are over a day old and gone", () => {
   const parent = mkdtempSync(path.join(scratch, "parent-"));
   const now = Date.now();
-  const make = (name, ageMs) => {
+  const [dead, live] = [111, 222];
+  const make = (name, { ageMs, owner }) => {
     const folder = path.join(parent, name);
     mkdirSync(folder);
     writeFileSync(path.join(folder, "data.db"), "");
+    if (owner !== undefined) writeFileSync(path.join(folder, MARKER), String(owner));
     const time = new Date(now - ageMs);
     utimesSync(folder, time, time);
   };
-  make(`${RUN_PREFIX}killed`, STALE_AFTER_MS + 60_000);
-  make(`${RUN_PREFIX}running`, STALE_AFTER_MS - 60_000);
-  make("someone-else-old", 7 * STALE_AFTER_MS);
-  removeStaleRuns(parent, now);
-  assert.deepEqual(readdirSync(parent).toSorted(), [`${RUN_PREFIX}running`, "someone-else-old"]);
+  const old = STALE_AFTER_MS + 60_000;
+  make(`${RUN_PREFIX}killed`, { ageMs: old, owner: dead });
+  make(`${RUN_PREFIX}recent`, { ageMs: STALE_AFTER_MS - 60_000, owner: dead });
+  make(`${RUN_PREFIX}watchs`, { ageMs: old, owner: live });
+  make(`${RUN_PREFIX}nomark`, { ageMs: old });
+  make(`${RUN_PREFIX}manual-backup`, { ageMs: old, owner: dead });
+  make("someone-else-old", { ageMs: 7 * STALE_AFTER_MS, owner: dead });
+  removeStaleRuns(parent, { now, alive: (pid) => pid === live });
+  assert.deepEqual(readdirSync(parent).toSorted(), [
+    `${RUN_PREFIX}manual-backup`,
+    `${RUN_PREFIX}nomark`,
+    `${RUN_PREFIX}recent`,
+    `${RUN_PREFIX}watchs`,
+    "someone-else-old",
+  ]);
 });
 
 describe("every test command of the repository runs with its own temporary folder", () => {

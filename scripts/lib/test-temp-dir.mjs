@@ -4,26 +4,41 @@
 // Vitest loads this file as `test.globalSetup`; workers inherit TMPDIR from the
 // main process. Commands that are not Vitest run through it as a wrapper:
 //   node scripts/lib/test-temp-dir.mjs node --test …
-// A run that is killed before its end leaves its folder behind; the next run
-// removes such folders once they are older than a day, which no live run is.
+// A run that is killed before its end leaves its folder behind. A later run
+// removes it once it is older than a day and the process named in its marker
+// file is gone; folders without the marker are not ours and stay.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const RUN_PREFIX = "1ma-test-run-";
+export const MARKER = ".1ma-test-run-owner";
 export const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+const RUN_NAME = /^1ma-test-run-[A-Za-z0-9]{6}$/u;
 const VARIABLES = ["TMPDIR", "TMP", "TEMP"];
 
-export function removeStaleRuns(parent, now = Date.now()) {
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+export function removeStaleRuns(parent, { now = Date.now(), alive = isAlive } = {}) {
   for (const name of readdirSync(parent)) {
-    if (!name.startsWith(RUN_PREFIX)) continue;
+    if (!RUN_NAME.test(name)) continue;
     const folder = path.join(parent, name);
     try {
-      if (now - statSync(folder).mtimeMs > STALE_AFTER_MS) removeFolder(folder);
+      const owner = Number(readFileSync(path.join(folder, MARKER), "utf8"));
+      if (!Number.isSafeInteger(owner) || owner <= 0) continue;
+      if (now - statSync(folder).mtimeMs <= STALE_AFTER_MS || alive(owner)) continue;
+      removeFolder(folder);
     } catch {
-      // Another run removed it first.
+      // Not a run folder of ours, or another run removed it first.
     }
   }
 }
@@ -40,19 +55,28 @@ export function openRun() {
   const parent = tmpdir();
   removeStaleRuns(parent);
   const folder = mkdtempSync(path.join(parent, RUN_PREFIX));
+  writeFileSync(path.join(folder, MARKER), String(process.pid));
   return { folder, env: Object.fromEntries(VARIABLES.map((name) => [name, folder])) };
 }
 
 let current;
 
+// Vitest skips global teardown when Ctrl-C or SIGTERM stops it, but it still
+// leaves through process.exit, so the folder also goes on exit.
+const removeOnExit = () => {
+  if (current !== undefined) removeFolder(current.folder);
+};
+
 export function setup() {
   const run = openRun();
   current = { folder: run.folder, saved: VARIABLES.map((name) => [name, process.env[name]]) };
   Object.assign(process.env, run.env);
+  process.on("exit", removeOnExit);
 }
 
 export function teardown() {
   if (current === undefined) return;
+  process.off("exit", removeOnExit);
   for (const [name, value] of current.saved) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
