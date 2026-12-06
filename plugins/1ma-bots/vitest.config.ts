@@ -6,5 +6,5 @@ export default defineConfig({
     alias: { "@": fileURLToPath(new URL(".", import.meta.url)) },
     dedupe: ["react", "react-dom"],
   },
-  test: { maxWorkers: 2 },
+  test: { maxWorkers: 2, globalSetup: ["../../scripts/lib/test-temp-dir.mjs"] },
 });
