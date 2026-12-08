@@ -11,6 +11,7 @@
 Research: `research-*.md`, `research2-*.md`, `research3-automations-seams.md` and the independent
 review `fable-plan-review.md` in the bots thread's storage (thr_cyn4p5s7r3). Revision 2 of this plan
 takes in that review: all six blockers and the important findings, each checked against the code.
+Revision 4 takes in the code spikes `spike-a-report.md` and `spike-b-report.md` (same storage).
 
 ## Owner's decisions (08.12.2026)
 
@@ -27,6 +28,11 @@ takes in that review: all six blockers and the important findings, each checked 
 - The plan is reviewed deeply and independently before any code (Fable, done 08.12).
 - First users: the Marketing project (`proj_v2xkjge6nt`) with the SEO, Таргет, Крео and Рассылка
   coworkers.
+- Agents set routines up from chat, and a routine an agent creates waits for one click on a
+  confirmation card in that chat (08.12, «Да, с карточкой»).
+- The sidebar keeps coworkers in their own block at the top: they are permanent, while tasks are
+  grouped by project and deleted when no longer needed (08.12). Showing coworkers inside their
+  project is backlog issue #68.
 
 ## Why not bb Automations, and what we take from it
 
@@ -58,10 +64,13 @@ Owner's rule (08.12): «критически важно, чтобы все ра�
 таргетингу». The chat is the main way to create and change routines; the page is for seeing them,
 switching them off and on, and running one now.
 
-- **Tools in every 1ma task**, whatever the provider and model (registered for all tasks, not only a
-  coworker's): `routine_list`, `routine_create`, `routine_update`, `routine_pause`,
-  `routine_delete`, `routine_run_now`, and for events `routine_event_address` (a new address, shown
-  once). Tool descriptions carry the rules, so the agent needs no knowledge of how routines work.
+- **Tools in every 1ma task**, whatever the provider and model: `routine_list`, `routine_create`,
+  `routine_update`, `routine_pause`, `routine_delete`, `routine_run_now`, and for events
+  `routine_event_address` (a new address, shown once). Tool descriptions carry the rules, so the agent
+  needs no knowledge of how routines work. 1ma-bots' `configure` today returns tools only for coworker
+  tasks (`server.ts:707-718`); it returns the `routine_*` tools in both branches. bb hands the selected
+  tools to Claude Code, Codex and ACP providers alike (spike A, §2). A running session gets them only
+  when it next starts or resumes; until then `1ma coworker call routine_…` covers it.
 - **Flow:** the owner writes «сделай еженедельный отчёт по таргетингу». The agent finds the right
   coworker (`coworker_find`; it suggests creating one when none fits), drafts the routine (name,
   coworker, schedule in the owner's time zone, what to do) and calls `routine_create`. 1ma shows the
@@ -71,8 +80,10 @@ switching them off and on, and running one now.
   Connections step exists, registers it in the other system itself.
 - **Who may not:** a task started by a routine or an event, every task below it, and a task working
   on a letter from another coworker can only create routines that are off (proposals). They never
-  turn one on, change a trigger or delete. The check follows task ancestry and survives history
-  pruning.
+  turn one on, change a trigger or delete. Only a turn the owner opened (`ownerTurnOf`) in a task
+  outside routine lineage may turn a routine on. Lineage is 1ma-bots' own record
+  (`routine_run_threads`), not bb's parent links or `pluginMetadata`: the task's own agent can change
+  both, and archiving a parent detaches its children (spike A, §3).
 - **Plain automations** (not tied to a coworker) stay bb's own: agents already create them with the
   `1ma automation` CLI and its skill.
 
@@ -114,6 +125,8 @@ storage).
   (`queued` | `running` | `succeeded` | `failed` | `skipped` | `timed_out`), skip_reason, thread_id,
   start settings used (project, provider, model, permission mode), event_id, payload (capped, kept 30
   days), scheduled_for, started_at, finished_at. History: the last 200 per routine.
+- `routine_run_threads`: owner_id, thread_id, run_id. Written at `thread.created` for the run's task
+  and for every task created below a task already in it; rows live as long as the run.
 - Removing a coworker deletes its routines and runs in the store's `remove`. A hidden coworker's
   routines pause (a routine task would show it again).
 
@@ -123,24 +136,39 @@ storage).
   per routine (unique partial index); at most 2 routine tasks running on the server at once; due
   routines start a few seconds apart.
 - Catch-up after downtime: missed slots collapse into one run, and only if it is late by less than the
-  routine's catch-up window (default: one interval, at most 24 h); otherwise `skipped: missed`.
+  routine's catch-up window (default: one interval, at most 24 h); otherwise `skipped: missed`. bb
+  Automations coalesces the same way (`sweep.ts` sets the next run from now); missed slots are never
+  replayed.
+- Time zones: a schedule is stored as cron plus an IANA zone and computed by `cron-parser` as bb's
+  `computeNextScheduledTime` does. The wanted behaviour at the clock changes is fixed by tests, not by
+  the library: a local time that does not exist (spring, 02:00–02:59 in Europe/Warsaw) runs once, right
+  after the gap; a local time that happens twice (autumn) runs once; hourly and 15-minute schedules
+  keep real-time spacing. Where `cron-parser` differs, `schedule.ts` corrects it. Spike B could not run
+  these cases (the heavy queue stayed busy), so they are first written as part 1's unit tests.
 - A run starts through `launch` (`plugins/1ma-bots/server.ts`) with the coworker's New tasks
   settings, the routine's name as title, actor kind `routine`, and `routineRunId` in `pluginMetadata`
   beside the start token, so a crash between spawn and saving re-attaches the task at startup.
 - A run is done when the coworker's task is quiet by the plugin's existing test (idle, no question
-  card, empty queue, sub-tasks quiet), not at the first `thread.idle`.
+  card, empty queue, sub-tasks quiet), not at the first `thread.idle`. A task with an open plugin card
+  can be `idle`, so "no question card" means `hasPendingInteraction` is false (as `keepsOpen` in
+  `src/branch.ts`). bb has an event only for a card opening (`interaction.pending`), none for its
+  answer, so the plugin re-reads the task on `experimental_thread.events`.
 - Timeout: 60 minutes counted from `thread.active`, not from the claim. On timeout the task is
   stopped (`threads.stop`), then the routine is released. A task still `pending` (held by the task
   limit or the memory gate) does not time out; the next slot is recorded `skipped: previous run still
   waiting`. A task waiting on a question card holds its routine and pushes the owner once.
 - Failures: a failed turn is not re-run by us. provider-retry already retries it in the same task
-  (also after a subscription limit); the run stays `running` until provider-retry's decision says no
-  retry is coming (`retry-handoff.ts`). We retry only a start that created no task (twice, after 30 s
-  and 60 s). Configuration errors (no project, no folder, no message) pause at once. After 3 final
+  (also after a subscription limit). On `turn.failed` the scheduler asks provider-retry's
+  `decision.get` for that `requestId`: `retry` keeps the run open, `decline` ends it as failed, and
+  no plugin or no decision within 60 s ends it as failed. That RPC is experimental and unversioned, so
+  the call lives in one module (`retry-handoff.ts`, after bb's) with its own tests; in bb's copy
+  `re-run` means "no retry coming", which for us is a final failure. We retry only a start that
+  created no task (twice, after 30 s and 60 s). Configuration errors (no project, no folder, no message) pause at once. After 3 final
   failures in a row the routine pauses and the owner gets a push (`notifications.send`).
 - Limits: custom schedules at least 15 minutes apart; a daily cap of routine runs per installation
   (default 50); at most 20 routines and 5 pending proposals per coworker.
 - Succeeded routine tasks are marked done automatically, so a daily routine does not fill the list.
+  They are never archived by the scheduler: archiving would detach their sub-tasks.
   Workplace "branch" makes a new worktree per run: the form warns and suggests "folder".
 
 ### Events
@@ -169,8 +197,9 @@ storage).
   (frp `https` proxy, SNI pass-through), so the VPS never sees addresses, secrets or payloads; a
   compromised VPS means an outage, not forged events. Set up by a cloud-init script the owner pastes
   when ordering.
-- bb itself ships an frp client (`packages/frp-client`, MIT, used by its own Connect). The spike reads
-  it; if it fits, its code is reused instead of a separate `frpc` binary.
+- bb's own frp client (`packages/frp-client`) is not reused (spike A, §6): it is a private workspace
+  package that downloads and supervises `frpc` inside the bb server with a fixed `http` proxy for bb's
+  Connect. We run the upstream `frpc` binary, pinned by checksum as bb does.
 - Linux server: `frpc` connects out to the VPS with a token; a local Caddy (Apache-2.0) ends TLS
   (certificate by TLS-ALPN-01 through the same tunnel), allows only `POST /hooks/<id>/<secret>` (and
   the reserved GET), caps the body at 64 KB, limits the rate per source, retries while the plugin
@@ -183,10 +212,11 @@ storage).
 
 ### Agent side (details)
 
-- The confirmation card is a pending interaction in the task that called the tool. How a plugin tool
-  raises one is checked in the spike; if the SDK cannot, the routine is created off and the agent's
-  answer carries a one-click **Turn on** that the plugin renders, so the owner still never fills a
-  form.
+- The confirmation card is `bb.ui.requestInput` in the task that called the tool, rendered by a
+  `pendingInteraction` slot in 1ma-bots' app, as bb's `ask-user-question` plugin does (spike A, §1).
+  `routine_create` saves the routine off and opens the card; the tool call is detached, so the agent
+  gets "shown to the user" at once and the real result later. Confirm turns the routine on; Cancel,
+  a timeout (24 h) or a server restart leave it off. Changes and deletions use the same card.
 - Coworkers keep `coworker_routines` (its routines and last runs) in their own toolset.
 - CLI for the owner and the superagent: `1ma coworker routines <coworker>` and
   `1ma coworker routine run|pause|resume <id>`; turning a routine on is never possible from a task
@@ -195,12 +225,12 @@ storage).
 
 ## Order of work
 
-0. **Spike, one day, no product code:** prove on this server a task held `pending` by the limit and
-   the memory gate, a task waiting on a question card, provider-retry's decision after a failed turn,
-   how a plugin tool asks the owner to confirm in chat, the tools reaching Claude, Codex and OpenCode tasks,
-   `cron-parser` at the DST changes in Europe/Warsaw, and a certificate through frp SNI pass-through
-   (in GitHub Actions with frps, frpc, Caddy and a test certificate authority; the real certificate
-   is proven in part 3).
+0. **Spike (done 08.12, from code):** task states, the confirmation card, tools for every provider,
+   provider-retry's decision, lineage and frp-client are settled in `spike-a-report.md`. Still open
+   and moved into the parts: the DST cases (part 1 unit tests), a live card in a Codex and an
+   OpenCode task (part 1 e2e), what `threads.stop` does to a task still `pending` (part 1; the plan
+   never stops a pending task), and a certificate through frp SNI pass-through (part 3, first in
+   GitHub Actions with frps, frpc, Caddy and a test certificate authority).
 1. **Schedules.** Data, scheduler, the Routines section, tools, CLI, limits, tests, release. Then the
    owner turns on the SEO weekly check.
 2. **Events.** The hooks route, the queue, field allow-list, limits, duplicates, tests, release.
@@ -217,7 +247,11 @@ the routine; a pending task does not time out and the next slot is skipped; time
 before releasing; a question card notifies once and holds; a crash after spawn re-attaches by run id;
 downtime of 3 slots gives one run, outside the window none; DST spring and autumn in Europe/Warsaw; a
 run uses New tasks and never the last conversation; a removed or hidden coworker; a routine task cannot
-turn a routine on; a create from the owner's chat waits for the confirmation; a routine task and its sub-tasks create only proposals that are off; minimum interval and daily cap.
+turn a routine on; a create from the owner's chat waits for the confirmation; a cancelled, timed-out
+or restart-lost card leaves the routine off; a routine task and its sub-tasks create only proposals
+that are off, also after a sub-task's parent link is changed or the run's task is archived; a letter
+turn cannot turn a routine on; an idle task with an open card is not done; `decision.get` absent or
+silent for 60 s ends the run as failed; minimum interval and daily cap.
 
 Part 2: an event during a run is queued, not lost; wrong id and wrong secret answer the same 404; a
 body over 64 KB is cut before parsing; hourly cap; only allowed fields reach the coworker; event runs
@@ -231,6 +265,7 @@ Part 3: the listener forwards nothing but `POST /hooks/…` (and the reserved GE
 - Approvals and the audit of outward actions: step 3.
 - Budgets in money per coworker: needs per-task cost data, later.
 - Moving routines between servers, and clients' gateways: the cloud-and-teams plan.
+- Showing coworkers inside their project in the sidebar: backlog issue #68.
 
 ## Owner checks
 
