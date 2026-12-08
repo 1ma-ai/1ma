@@ -50,38 +50,58 @@ would cost work at every bb release.
 Heavier open-source schedulers were weighed and rejected: Temporal (needs its own cluster), BullMQ
 (needs Redis), Trigger.dev (a whole platform), n8n (not open source for embedding).
 
+## Agents set everything up
+
+Owner's rule (08.12): «критически важно, чтобы все расписания, хуки, автоматизации могли настраивать
+сами агенты внутри 1ма. Потому что никто не хочет разбираться как это все работает. Все хотят просто
+открыть новый тред в 1ма, выбрать опус и написать — сделай автоматический еженедельный отчет по
+таргетингу». The chat is the main way to create and change routines; the page is for seeing them,
+switching them off and on, and running one now.
+
+- **Tools in every 1ma task**, whatever the provider and model (registered for all tasks, not only a
+  coworker's): `routine_list`, `routine_create`, `routine_update`, `routine_pause`,
+  `routine_delete`, `routine_run_now`, and for events `routine_event_address` (a new address, shown
+  once). Tool descriptions carry the rules, so the agent needs no knowledge of how routines work.
+- **Flow:** the owner writes «сделай еженедельный отчёт по таргетингу». The agent finds the right
+  coworker (`coworker_find`; it suggests creating one when none fits), drafts the routine (name,
+  coworker, schedule in the owner's time zone, what to do) and calls `routine_create`. 1ma shows the
+  owner a confirmation card in that chat with exactly what will run: coworker, schedule, project,
+  model, permission mode and the message. One click turns it on. Changes and deletions go the same
+  way. For an event routine the agent then tells the owner where to paste the address, or, once the
+  Connections step exists, registers it in the other system itself.
+- **Who may not:** a task started by a routine or an event, every task below it, and a task working
+  on a letter from another coworker can only create routines that are off (proposals). They never
+  turn one on, change a trigger or delete. The check follows task ancestry and survives history
+  pruning.
+- **Plain automations** (not tied to a coworker) stay bb's own: agents already create them with the
+  `1ma automation` CLI and its skill.
+
 ## What the owner sees
 
-A new section **Routines** on the coworker's page, below the Save bar, next to **Activity**. It has
-its own buttons and saves each change at once; it is not part of the page's form. Components are the
-ones the page already uses: `Field`, `Input`, `Textarea`, the native select of the Section field,
-`Button`, `ConfirmDeleteDialog`, the checkbox rows of "Can write to" and the Activity list. Words
-follow bb Automations: Schedule, One time, Run now, Pause, Resume, Next run, Succeeded, Failed,
-Skipped.
+The look copies bb's own Automations pages: the same list rows, switch, menu, detail page and runs
+list, with no new components. The mockup is two screenshots of the real Automations pages with
+routine data put in (`reports/routines-list.jpg`, `reports/routine-detail.jpg` in the bots thread's
+storage).
 
-- **The list:** one row per routine: name, when it runs, next run, a checkbox **On**, and a state
-  when it is not plain: Waiting for you, Queued, Paused (with the reason). A row opens to show the
-  last runs (date, status, link to the task) and **Run now**, **Edit**, **Delete**.
-- **Add routine** opens in place:
-  - Name.
-  - When: Every day, Every week, Every month (days 1–28 or Last day), One time, Custom schedule
-    (cron, at least 15 minutes apart, with the next three run times shown), or Event from another
-    system.
-  - Time and day. Time zone: the browser's, stored with the routine and shown under the field.
-  - What to do: the message the coworker gets, like the First message field.
-  - For events: which fields of the event the coworker may read (none by default), and at most N
-    runs an hour (default 10).
+- **Coworkers → Routines:** a tab next to the coworkers list (as Installed and Browse on
+  Automations), with the same search, filter and sort. One row per routine: the coworker's avatar,
+  name, "coworker · project", when it runs, the next run or a state (Waiting for you, Queued, Paused
+  with the reason, Proposed by the coworker), a switch, a menu (Run now, Pause, Delete) and an arrow
+  to the detail. **New routine** opens a new task with that coworker, already asking what to do and
+  when.
+- **The routine's page**, as an automation's page: name, coworker and project, schedule, next run,
+  the switch; **What to do** with the message and below it the coworker, project, model and the time
+  limit; **Runs** with date, status, length and a link to the task. For an event routine: the address
+  (shown once), Copy, New address, and which event fields the coworker may read.
+- **The coworker's page** shows a line with its routines and a link to the tab.
 - **Turning on** needs the coworker's New tasks to name a project, a model and a permission mode;
-  otherwise the checkbox explains what to set. A routine never takes "the last time" values.
-- **Event routines** show, after saving, the address to paste into the other system
-  (`https://hooks.1ma.ai/…`) once in full, a **Copy** button and **New address**, which invalidates
-  the old one.
-- **A routine proposed by the coworker** is off and shows "Proposed by the coworker" with what it
-  will do: the message, the schedule, the project and the permission mode. The owner turns it on
-  with the same checkbox.
+  otherwise the switch says what to set. A routine never takes "the last time" values.
 - **Settings → 1ma Coworkers:** one switch **Pause all routines**.
-- **Each run** is a normal task in the coworker's list, titled with the routine's name. A routine task
-  that asks a question sends the owner a push and its row shows Waiting for you.
+- **Each run** is a normal task in the coworker's list, titled with the routine's name. A routine
+  task that asks a question sends the owner a push and its row shows Waiting for you.
+- Limits from the owner's view: schedules at least 15 minutes apart; Every month on days 1–28 or the
+  last day; time zone of the browser, stored with the routine; events at most N runs an hour
+  (default 10).
 
 ## How it works
 
@@ -149,6 +169,8 @@ Skipped.
   (frp `https` proxy, SNI pass-through), so the VPS never sees addresses, secrets or payloads; a
   compromised VPS means an outage, not forged events. Set up by a cloud-init script the owner pastes
   when ordering.
+- bb itself ships an frp client (`packages/frp-client`, MIT, used by its own Connect). The spike reads
+  it; if it fits, its code is reused instead of a separate `frpc` binary.
 - Linux server: `frpc` connects out to the VPS with a token; a local Caddy (Apache-2.0) ends TLS
   (certificate by TLS-ALPN-01 through the same tunnel), allows only `POST /hooks/<id>/<secret>` (and
   the reserved GET), caps the body at 64 KB, limits the rate per source, retries while the plugin
@@ -159,22 +181,23 @@ Skipped.
   reachable. Plugins run inside the bb server process and the SDK has no listen API, so no
   plugin-owned port.
 
-### Agent side
+### Agent side (details)
 
-- Coworker tools `coworker_routines` (its routines and last runs) and `coworker_routine_propose`
-  (create a routine, always off).
-- Only the owner turns a routine on, edits its trigger or deletes it, from the page. Accepting a
-  proposal has no CLI command. CLI for the owner and the superagent: `1ma coworker routines
-  <coworker>` and `1ma coworker routine run|pause|resume <id>`; these refuse when called from a
-  coworker's task. Until login and approvals exist this check is advisory (the caller states its
-  task), and the plan says so.
-- A task started by a routine, and every task below it, cannot propose routines; the check follows
-  task ancestry, not the run's status, and survives history pruning.
+- The confirmation card is a pending interaction in the task that called the tool. How a plugin tool
+  raises one is checked in the spike; if the SDK cannot, the routine is created off and the agent's
+  answer carries a one-click **Turn on** that the plugin renders, so the owner still never fills a
+  form.
+- Coworkers keep `coworker_routines` (its routines and last runs) in their own toolset.
+- CLI for the owner and the superagent: `1ma coworker routines <coworker>` and
+  `1ma coworker routine run|pause|resume <id>`; turning a routine on is never possible from a task
+  that may not do it (above). Until login and approvals exist, the task identity a caller states is
+  advisory, and the plan says so.
 
 ## Order of work
 
 0. **Spike, one day, no product code:** prove on this server a task held `pending` by the limit and
    the memory gate, a task waiting on a question card, provider-retry's decision after a failed turn,
+   how a plugin tool asks the owner to confirm in chat, the tools reaching Claude, Codex and OpenCode tasks,
    `cron-parser` at the DST changes in Europe/Warsaw, and a certificate through frp SNI pass-through
    (in GitHub Actions with frps, frpc, Caddy and a test certificate authority; the real certificate
    is proven in part 3).
@@ -193,8 +216,8 @@ Part 1: a failed turn with a queued provider retry is not re-run; a subscription
 the routine; a pending task does not time out and the next slot is skipped; timeout stops the task
 before releasing; a question card notifies once and holds; a crash after spawn re-attaches by run id;
 downtime of 3 slots gives one run, outside the window none; DST spring and autumn in Europe/Warsaw; a
-run uses New tasks and never the last conversation; a removed or hidden coworker; a proposal cannot be
-enabled from a task; a routine task and its sub-tasks cannot propose; minimum interval and daily cap.
+run uses New tasks and never the last conversation; a removed or hidden coworker; a routine task cannot
+turn a routine on; a create from the owner's chat waits for the confirmation; a routine task and its sub-tasks create only proposals that are off; minimum interval and daily cap.
 
 Part 2: an event during a run is queued, not lost; wrong id and wrong secret answer the same 404; a
 body over 64 KB is cut before parsing; hourly cap; only allowed fields reach the coworker; event runs
