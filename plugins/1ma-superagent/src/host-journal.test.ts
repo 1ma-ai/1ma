@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ghArgs, ghRequestSchema, hostContract } from "./host-contract.js";
+import { ghArgs, ghRequestSchema, hostContract, splitIncluded } from "./host-contract.js";
 import { HOST_SETTINGS_FILE, readTrainJournal } from "./host-journal.js";
 
 let root: string;
@@ -68,6 +68,7 @@ describe("gh on the host", () => {
   it("builds a read request from an operation and typed parameters", () => {
     expect(ghArgs({ op: "pull", repo: "example/app", number: 7 })).toEqual([
       "api",
+      "--include",
       "--method",
       "GET",
       "-H",
@@ -87,7 +88,33 @@ describe("gh on the host", () => {
       { op: "pull", repo: "example/app", number: 1, method: "POST" },
       { op: "recentPulls", repo: "example/app", page: 50 },
       { op: "graphql", repo: "example/app" },
+      { op: "workflowRuns", repo: "example/app", workflow: "../ci.yml", sha: "a".repeat(40) },
+      { op: "workflowRuns", repo: "example/app", workflow: "ci.yml", sha: "main" },
+      { op: "runJobs", repo: "example/app", runId: 0 },
     ])
       expect(ghRequestSchema.safeParse(input).success).toBe(false);
+  });
+
+  it("separates the HTTP status from the body on success and on an HTTP error", () => {
+    expect(splitIncluded('HTTP/2.0 200 OK\nContent-Type: application/json\n\n{"sha":"x"}')).toEqual(
+      { httpStatus: 200, body: '{"sha":"x"}' },
+    );
+    expect(
+      splitIncluded(
+        'HTTP/2.0 404 Not Found\r\nX-Github-Request-Id: 1\r\n\r\n{"message":"Not Found"}',
+      ),
+    ).toEqual({ httpStatus: 404, body: '{"message":"Not Found"}' });
+  });
+
+  it("skips an interim response and keeps a body that contains blank lines", () => {
+    expect(
+      splitIncluded("HTTP/1.1 100 Continue\n\nHTTP/1.1 200 OK\nA: b\n\nline one\n\nline two"),
+    ).toEqual({ httpStatus: 200, body: "line one\n\nline two" });
+  });
+
+  it("reads a response without a body and refuses output without a status line", () => {
+    expect(splitIncluded("HTTP/2.0 204 No Content\nA: b")).toEqual({ httpStatus: 204, body: "" });
+    expect(splitIncluded('{"sha":"x"}')).toBeNull();
+    expect(splitIncluded("HTTP/1.1 100 Continue\n\n")).toBeNull();
   });
 });

@@ -71,4 +71,24 @@ describe("GitHub reader", () => {
       "unexpected shape",
     );
   });
+
+  it("reads a build: a removed workflow is a missing build, any other failure is unreadable", async () => {
+    const sha = "c".repeat(40);
+    const build = { repo: "example/app", workflow: "ci.yml", sha, buildJobs: ["check"] };
+    const signal = new AbortController().signal;
+    const removed = createGitHubReader(async () => ({
+      status: "error",
+      message: "HTTP 404",
+      httpStatus: 404,
+    }));
+    expect(await removed.buildVerdict(build, signal)).toBe("none");
+    const forbidden = createGitHubReader(async () => ({
+      status: "error",
+      message: "HTTP 403",
+      httpStatus: 403,
+    }));
+    await expect(forbidden.buildVerdict(build, signal)).rejects.toThrow("HTTP 403");
+    const offline = createGitHubReader(async () => ({ status: "error", message: "network" }));
+    await expect(offline.buildVerdict(build, signal)).rejects.toThrow("network");
+  });
 });

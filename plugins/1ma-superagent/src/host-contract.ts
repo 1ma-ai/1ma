@@ -1,5 +1,6 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { runJobsPath, workflowRunsPath } from "./release/build-verdict.mjs";
 
 export const GH_OUTPUT_LIMIT = 4 * 1024 * 1024;
 export const JOURNAL_TAIL_BYTES = 2 * 1024 * 1024;
@@ -15,6 +16,9 @@ const repoName = z.string().refine((value) => {
   return parts.length === 2 && parts.every((part) => repoPart.safeParse(part).success);
 });
 
+export const workflowFile = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.ya?ml$/);
+const commitSha = z.string().regex(/^[0-9a-f]{40}$/);
+
 export const ghRequestSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("pull"), repo: repoName, number: z.number().int().positive() }).strict(),
   z
@@ -25,6 +29,17 @@ export const ghRequestSchema = z.discriminatedUnion("op", [
     })
     .strict(),
   z.object({ op: z.literal("mainHead"), repo: repoName }).strict(),
+  z
+    .object({
+      op: z.literal("workflowRuns"),
+      repo: repoName,
+      workflow: workflowFile,
+      sha: commitSha,
+    })
+    .strict(),
+  z
+    .object({ op: z.literal("runJobs"), repo: repoName, runId: z.number().int().positive() })
+    .strict(),
 ]);
 
 export type GhRequest = z.infer<typeof ghRequestSchema>;
@@ -37,11 +52,43 @@ export function ghPath(request: GhRequest): string {
       return `/repos/${request.repo}/pulls?state=all&sort=updated&direction=desc&per_page=${RECENT_PAGE_SIZE}&page=${request.page}`;
     case "mainHead":
       return `/repos/${request.repo}/commits?sha=main&per_page=1`;
+    case "workflowRuns":
+      return workflowRunsPath(request.repo, request.workflow, request.sha);
+    case "runJobs":
+      return runJobsPath(request.repo, request.runId);
   }
 }
 
 export function ghArgs(request: GhRequest): string[] {
-  return ["api", "--method", "GET", "-H", "Accept: application/vnd.github+json", ghPath(request)];
+  return [
+    "api",
+    "--include",
+    "--method",
+    "GET",
+    "-H",
+    "Accept: application/vnd.github+json",
+    ghPath(request),
+  ];
+}
+
+export type GhResult =
+  | { status: "ok"; body: string; httpStatus?: number | undefined }
+  | { status: "error"; message: string; httpStatus?: number | undefined };
+
+// `gh api --include` prints the status line and headers before the body, on
+// success and on an HTTP error alike. Only the final response counts when an
+// interim one (1xx) comes first.
+export function splitIncluded(stdout: string): { httpStatus: number; body: string } | null {
+  let rest = stdout;
+  for (;;) {
+    const status = /^HTTP\/[0-9.]+ ([0-9]{3})[^\n]*\n/.exec(rest);
+    if (status === null) return null;
+    const end = /\r?\n\r?\n/.exec(rest);
+    const httpStatus = Number(status[1]);
+    if (end === null) return httpStatus >= 200 ? { httpStatus, body: "" } : null;
+    rest = rest.slice(end.index + end[0].length);
+    if (httpStatus >= 200) return { httpStatus, body: rest };
+  }
 }
 
 export const journalTailSchema = z.discriminatedUnion("status", [
@@ -167,6 +214,8 @@ export type ReleasePushOutput = z.infer<typeof releasePushOutput>;
 export type ReleaseRevertInput = z.infer<typeof releaseRevertInput>;
 export type ReleaseCleanupInput = z.infer<typeof releaseCleanupInput>;
 
+const httpStatus = z.number().int().min(100).max(599).optional();
+
 export const hostContract = defineRpcContract({
   inspectCheckout: {
     experimental_retryable: true,
@@ -187,8 +236,8 @@ export const hostContract = defineRpcContract({
     experimental_retryable: true,
     input: ghRequestSchema,
     output: z.discriminatedUnion("status", [
-      z.object({ status: z.literal("ok"), body: z.string() }).strict(),
-      z.object({ status: z.literal("error"), message: z.string() }).strict(),
+      z.object({ status: z.literal("ok"), body: z.string(), httpStatus }).strict(),
+      z.object({ status: z.literal("error"), message: z.string(), httpStatus }).strict(),
     ]),
   },
   releasePrepare: {

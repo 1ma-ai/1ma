@@ -1,12 +1,17 @@
 import { z } from "zod";
-import { type GhRequest, RECENT_MAX_PAGES, RECENT_PAGE_SIZE, ghPath } from "../host-contract.js";
+import { describeError } from "../executors/paging.js";
+import { type BuildVerdict, readBuildVerdict } from "../release/build-verdict.mjs";
+import {
+  type GhRequest,
+  type GhResult,
+  RECENT_MAX_PAGES,
+  RECENT_PAGE_SIZE,
+  ghPath,
+} from "../host-contract.js";
 
 export { RECENT_MAX_PAGES, RECENT_PAGE_SIZE };
 
-export type GhApi = (
-  request: GhRequest,
-  signal: AbortSignal,
-) => Promise<{ status: "ok"; body: string } | { status: "error"; message: string }>;
+export type GhApi = (request: GhRequest, signal: AbortSignal) => Promise<GhResult>;
 
 const pullSchema = z.object({
   number: z.number().int().positive(),
@@ -69,6 +74,10 @@ export interface GitHubReader {
     signal: AbortSignal,
   ): Promise<{ pulls: PullRequest[]; complete: boolean }>;
   mainHead(repo: string, signal: AbortSignal): Promise<string>;
+  buildVerdict(
+    build: { repo: string; workflow: string; sha: string; buildJobs: readonly string[] },
+    signal: AbortSignal,
+  ): Promise<BuildVerdict>;
 }
 
 export function createGitHubReader(gh: GhApi): GitHubReader {
@@ -122,6 +131,18 @@ export function createGitHubReader(gh: GhApi): GitHubReader {
         return collect(page + 1, all);
       };
       return collect(1, []);
+    },
+    async buildVerdict(build, signal) {
+      try {
+        return await readBuildVerdict(async (request) => {
+          const result = await gh(request, signal);
+          if (result.status === "ok") return result;
+          if (result.httpStatus === 404) return { status: "missing" };
+          return result;
+        }, build);
+      } catch (error) {
+        throw new GitHubError(`build of ${build.sha}: ${describeError(error)}`);
+      }
     },
   };
 }

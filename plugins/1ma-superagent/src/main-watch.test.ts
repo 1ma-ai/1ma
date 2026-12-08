@@ -37,6 +37,9 @@ function setup(initialJournal: string, readLanguage?: ReadLanguage) {
     pull: async () => {
       throw new Error("unused");
     },
+    buildVerdict: async () => {
+      throw new Error("unused");
+    },
     recentPulls: async () => ({ pulls: [], complete: true }),
     mainHead: async () => head,
   };
@@ -190,6 +193,9 @@ describe("main watch", () => {
         pull: async () => {
           throw new Error("unused");
         },
+        buildVerdict: async () => {
+          throw new Error("unused");
+        },
         recentPulls: async () => ({ pulls: [], complete: true }),
         mainHead: async () => A,
       },
@@ -253,6 +259,9 @@ function watchOnce(db: Database.Database, head: string, journal: string) {
     db,
     github: {
       pull: async () => {
+        throw new Error("unused");
+      },
+      buildVerdict: async () => {
         throw new Error("unused");
       },
       recentPulls: async () => ({ pulls: [], complete: true }),
