@@ -153,6 +153,9 @@ describe("a database of an earlier version", () => {
       "letters",
       "pending_letters",
       "pending_starts",
+      "routine_run_threads",
+      "routine_runs",
+      "routines",
       "thread_assignment_decisions",
       "thread_chains",
     ]);

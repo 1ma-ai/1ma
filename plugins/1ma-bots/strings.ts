@@ -172,6 +172,9 @@ export const strings = {
     retentionDays: "Keep coworker letters and activity for (days)",
     retentionDaysDescription:
       "Older records of delivered letters between coworkers and of coworker activity are deleted. Whole days; 0 keeps everything. Tasks are not affected: a coworker's task is deleted only after a month in the archive.",
+    pauseRoutines: "Pause all routines",
+    pauseRoutinesDescription:
+      "No routine starts a task while this is on. When it is off, a routine runs once for the time it missed within its interval, at most a day back, and goes on from its next time.",
   },
 } as const;
 
@@ -231,6 +234,16 @@ export const agentText = {
     ].join("\n"),
   sent: (name: string, threadId: string, number: number, limit: number) =>
     `Letter ${number}/${limit} queued for ${name} in task ${threadId}. Delivery means it was accepted, not answered.`,
+  routines: {
+    onceInPast: "A one-time run must be in the future.",
+    hashed: "A schedule names its times: H (a random time) is not taken.",
+    monthDay:
+      "A day of the month is 1 to 28, or L for the last day: days after the 28th are missing in some months.",
+    minInterval: (minutes: number) => `Runs of a routine are at least ${minutes} minutes apart.`,
+    tooMany: (max: number) => `A coworker has at most ${max} routines.`,
+    notConfigured: (name: string, missing: readonly string[]) =>
+      `${name} has no ${missing.join(", ")} in its New tasks settings. A routine starts only with the settings chosen there.`,
+  },
   launch: {
     help: "Opens the task in the project, with the model, permissions and workplace from the coworker's settings; a field left empty there is taken from the coworker's last task. Use it in a script automation to run a coworker on a schedule. Prints the task's id.",
     noMessage: (name: string) =>
@@ -324,4 +337,37 @@ export const agentText = {
   tooManySections: (max: number) => `There can be at most ${max} sections.`,
   moveNotUndone: (reason: string, titles: readonly string[]) =>
     `${reason}. These may not be where they were: ${titles.join(", ")}`,
+} as const;
+
+// What the owner gets on the phone about a routine, in the language the
+// routine is written in.
+export const routinePush = {
+  en: {
+    waiting: (routine: string) => ({
+      title: `${routine} waits for you`,
+      body: "The routine's task asks a question.",
+    }),
+    paused: (routine: string, reason: string) => ({
+      title: `${routine} is paused`,
+      body: reason,
+    }),
+    failures: (count: number) => `It failed ${count} times in a row.`,
+    notConfigured:
+      "It cannot start: choose the project, model and permission mode in the coworker's New tasks settings.",
+    badSchedule: "Its next time cannot be worked out: set its schedule again.",
+  },
+  ru: {
+    waiting: (routine: string) => ({
+      title: `${routine} ждёт вас`,
+      body: "Задача по расписанию задала вопрос.",
+    }),
+    paused: (routine: string, reason: string) => ({
+      title: `${routine} на паузе`,
+      body: reason,
+    }),
+    failures: (count: number) => `Она не удалась ${count} раза подряд.`,
+    notConfigured:
+      "Она не может начаться: выберите проект, модель и режим разрешений в настройках новых задач сотрудника.",
+    badSchedule: "Её следующее время не вычисляется: задайте расписание заново.",
+  },
 } as const;
