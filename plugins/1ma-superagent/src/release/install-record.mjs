@@ -248,9 +248,57 @@ export function isAccepted(plugin) {
   );
 }
 
+function liveState(entry) {
+  if (!entry.enabled) return "disabled";
+  if (entry.status === "running") return "running";
+  if (entry.status === "needs-configuration") return "needs-configuration";
+  return "other";
+}
+
+function sourceKind(source) {
+  if (typeof source === "string" && source.startsWith("builtin:")) return "builtin";
+  if (typeof source === "string" && source.startsWith("path:")) return "path";
+  return "managed";
+}
+
+// `1ma plugin list --json`, read the same way by the script and the plugin. A list that cannot
+// be read whole is null: the server's state is then unknown, never "nothing installed".
+export function livePlugins(json) {
+  let value;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (!isObject(value) || !Array.isArray(value.plugins)) return null;
+  const plugins = [];
+  const ids = new Set();
+  for (const entry of value.plugins) {
+    if (!isObject(entry)) return null;
+    const id = text(entry.id);
+    if (id === undefined || ids.has(id)) return null;
+    if (typeof entry.status !== "string" || typeof entry.enabled !== "boolean") return null;
+    ids.add(id);
+    plugins.push({
+      id,
+      rootDir: text(entry.rootDir) ?? null,
+      source: sourceKind(entry.source),
+      state: liveState(entry),
+      reloadFailed:
+        entry.enabled &&
+        entry.status === "running" &&
+        typeof entry.statusDetail === "string" &&
+        entry.statusDetail.startsWith("reload failed"),
+    });
+  }
+  return plugins;
+}
+
+// A plugin built into the app comes and goes with the app: no release installs, checks or
+// returns it, whatever the repository holds.
 function listedFrom(repository, live) {
   const ids = new Set(repository);
-  return live.filter((plugin) => ids.has(plugin.id));
+  return live.filter((plugin) => ids.has(plugin.id) && plugin.source !== "builtin");
 }
 
 export function matchesServer(expected, live) {
@@ -267,22 +315,27 @@ export function trusted(record, commit, live) {
   return live === null || matchesServer(record.verified, live);
 }
 
-export function serverAt({ repository, live, atTarget }) {
+// `installed` are the plugins this attempt installed: each must be listed afterwards, or the
+// install did not register and the attempt fails its check.
+export function serverAt({ repository, live, atTarget, installed = [] }) {
   const listed = listedFrom(repository, live);
   if (listed.length === 0) return null;
+  if (!installed.every((id) => listed.some((plugin) => plugin.id === id))) return null;
   if (!listed.every((plugin) => isAccepted(plugin) && atTarget(plugin))) return null;
   return Object.fromEntries(listed.map((plugin) => [plugin.id, plugin.rootDir]));
 }
 
 export function pluginsToInstall({ record, live, repository, changed, add, target, atTarget }) {
   const listed = new Map(listedFrom(repository, live).map((plugin) => [plugin.id, plugin]));
+  const builtIn = new Set(live.filter((p) => p.source === "builtin").map((p) => p.id));
   const mixed = record === null || isMixed(record);
   return repository.filter((id) => {
+    if (builtIn.has(id)) return false;
     const plugin = listed.get(id);
     const entry = record?.plugins[id];
     if (plugin === undefined)
       return add.includes(id) || (entry !== undefined && entry.commit === null);
-    if (changed.includes(id) || add.includes(id)) return true;
+    if (changed.includes(id)) return true;
     if (mixed && entry?.commit !== target) return true;
     return !isAccepted(plugin) || !atTarget(plugin);
   });

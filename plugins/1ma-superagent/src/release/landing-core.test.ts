@@ -281,10 +281,11 @@ function liveAt(at: string, broken = false): LivePlugin[] {
     {
       id: "one",
       rootDir: `/r/${at}/one`,
+      source: "path",
       state: broken ? "other" : "running",
       reloadFailed: false,
     },
-    { id: "two", rootDir: `/r/${at}/two`, state: "running", reloadFailed: false },
+    { id: "two", rootDir: `/r/${at}/two`, source: "path", state: "running", reloadFailed: false },
   ];
 }
 

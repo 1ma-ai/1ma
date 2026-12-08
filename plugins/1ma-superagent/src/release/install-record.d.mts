@@ -32,9 +32,12 @@ export interface InstallRecord {
 export interface LivePlugin {
   readonly id: string;
   readonly rootDir: string | null;
+  readonly source: "path" | "builtin" | "managed";
   readonly state: "running" | "disabled" | "needs-configuration" | "other";
   readonly reloadFailed: boolean;
 }
+
+export function livePlugins(json: string): LivePlugin[] | null;
 
 export const PHASES: readonly Phase[];
 export const OUTCOMES: readonly Outcome[];
@@ -61,6 +64,7 @@ export function serverAt(input: {
   repository: readonly string[];
   live: readonly LivePlugin[];
   atTarget: (plugin: LivePlugin) => boolean;
+  installed?: readonly string[];
 }): Record<string, string> | null;
 export function pluginsToInstall(input: {
   record: InstallRecord | null;

@@ -8,6 +8,7 @@ import {
   isAccepted,
   isMixed,
   lastChange,
+  livePlugins,
   matchesServer,
   parseRecord,
   pluginsToInstall,
@@ -66,8 +67,15 @@ function record(
 }
 
 const live = (at: string, overrides: Partial<LivePlugin> = {}): LivePlugin[] => [
-  { id: "one", rootDir: dir(at, "one"), state: "running", reloadFailed: false, ...overrides },
-  { id: "two", rootDir: dir(at, "two"), state: "running", reloadFailed: false },
+  {
+    id: "one",
+    rootDir: dir(at, "one"),
+    source: "path",
+    state: "running",
+    reloadFailed: false,
+    ...overrides,
+  },
+  { id: "two", rootDir: dir(at, "two"), source: "path", state: "running", reloadFailed: false },
 ];
 
 describe("reading the install record", () => {
@@ -338,7 +346,7 @@ describe("derived states", () => {
 
 describe("the server matches its record", () => {
   it("accepts a running, disabled or unconfigured plugin and nothing else", () => {
-    const base = { id: "one", rootDir: "/x", reloadFailed: false } as const;
+    const base = { id: "one", rootDir: "/x", source: "path", reloadFailed: false } as const;
     expect(isAccepted({ ...base, state: "running" })).toBe(true);
     expect(isAccepted({ ...base, state: "running", reloadFailed: true })).toBe(false);
     expect(isAccepted({ ...base, state: "disabled" })).toBe(true);
@@ -365,17 +373,66 @@ describe("the server matches its record", () => {
     const extra = {
       id: "three",
       rootDir: "/elsewhere/three",
+      source: "path",
       state: "running",
       reloadFailed: false,
     } as const;
     const unrelated = {
       id: "other-repo",
       rootDir: "/x",
+      source: "path",
       state: "other",
       reloadFailed: true,
     } as const;
     expect(trusted(value, A, [...live(A), extra])).toBe(false);
     expect(trusted(value, A, [...live(A), unrelated])).toBe(true);
+  });
+});
+
+describe("reading the server's plugin list", () => {
+  const entry = (more: Record<string, unknown>) => ({
+    id: "one",
+    rootDir: "/r/one",
+    source: "path:/r/one",
+    status: "running",
+    statusDetail: null,
+    enabled: true,
+    ...more,
+  });
+  const read = (...plugins: unknown[]) => {
+    const live = livePlugins(JSON.stringify({ plugins }));
+    if (live === null) throw new Error("the list was not read");
+    return live;
+  };
+
+  it("maps bb's status, detail, enabled flag and source once for both readers", () => {
+    expect(read(entry({}))).toEqual([
+      { id: "one", rootDir: "/r/one", source: "path", state: "running", reloadFailed: false },
+    ]);
+    expect(read(entry({ statusDetail: "reload failed: boom" }))[0]).toMatchObject({
+      state: "running",
+      reloadFailed: true,
+    });
+    expect(read(entry({ enabled: false, status: "disabled" }))[0]?.state).toBe("disabled");
+    expect(read(entry({ enabled: true, status: "disabled" }))[0]?.state).toBe("other");
+    expect(read(entry({ status: "needs-configuration" }))[0]?.state).toBe("needs-configuration");
+    expect(read(entry({ status: "error" }))[0]?.state).toBe("other");
+    expect(read(entry({ source: "builtin:one" }))[0]?.source).toBe("builtin");
+    expect(read(entry({ source: "git:https://example.invalid/one" }))[0]?.source).toBe("managed");
+    expect(read(entry({ source: undefined }))[0]?.source).toBe("managed");
+    expect(read(entry({ rootDir: null }))[0]?.rootDir).toBeNull();
+  });
+
+  it("gives null for a list it cannot read whole, never an empty server", () => {
+    const parse = (...plugins: unknown[]) => livePlugins(JSON.stringify({ plugins }));
+    expect(livePlugins("not json")).toBeNull();
+    expect(livePlugins(JSON.stringify([entry({})]))).toBeNull();
+    expect(parse(entry({}), entry({}))).toBeNull();
+    expect(parse(entry({ enabled: undefined }))).toBeNull();
+    expect(parse(entry({ status: 3 }))).toBeNull();
+    expect(parse(entry({ id: "" }))).toBeNull();
+    expect(parse({})).toBeNull();
+    expect(livePlugins(JSON.stringify({ plugins: [] }))).toEqual([]);
   });
 });
 
@@ -385,6 +442,7 @@ describe("what an attempt installs (design step 2 §5 step 8)", () => {
   const running = (id: string, rootDir: string, more: Partial<LivePlugin> = {}): LivePlugin => ({
     id,
     rootDir,
+    source: "path",
     state: "running",
     reloadFailed: false,
     ...more,
@@ -430,6 +488,32 @@ describe("what an attempt installs (design step 2 §5 step 8)", () => {
     ).toEqual(["two"]);
   });
 
+  it("leaves a plugin built into the app alone, even when its files changed or it is added", () => {
+    const theme = running("two", "/app/builtin-plugins/two", { source: "builtin" });
+    const server = [running("one", dir(G, "one")), theme];
+    expect(
+      pluginsToInstall({ ...base, live: server, changed: ["one", "two"], add: ["two"] }),
+    ).toEqual(["one"]);
+    expect(serverAt({ repository: base.repository, live: server, atTarget: atG })).toEqual({
+      one: dir(G, "one"),
+    });
+    expect(
+      matchesServer({ plugins: { one: dir(G, "one") }, repository: ["one", "two"] }, server),
+    ).toBe(true);
+  });
+
+  it("does not reinstall a listed plugin because it is named with --add", () => {
+    const server = [running("one", dir(G, "one")), running("two", dir(G, "two"))];
+    expect(pluginsToInstall({ ...base, live: server, add: ["one"] })).toEqual([]);
+  });
+
+  it("fails the check when a plugin the attempt installed is not listed afterwards", () => {
+    const server = [running("one", dir(G, "one"))];
+    const check = { repository: base.repository, live: server, atTarget: atG };
+    expect(serverAt({ ...check, installed: ["one"] })).toEqual({ one: dir(G, "one") });
+    expect(serverAt({ ...check, installed: ["one", "two"] })).toBeNull();
+  });
+
   function rng(seed: number) {
     let state = seed;
     return () => {
@@ -455,6 +539,7 @@ describe("what an attempt installs (design step 2 §5 step 8)", () => {
         if (folder !== null)
           server.push(
             running(id, folder, {
+              source: choose(["path", "path", "path", "builtin"] as const),
               state: choose(["running", "running", "disabled", "other"] as const),
               reloadFailed: random() < 0.15,
             }),
@@ -474,10 +559,14 @@ describe("what an attempt installs (design step 2 §5 step 8)", () => {
         atTarget,
       };
       const selected = select(input);
+      const builtIn = selected.find((id) =>
+        server.some((p) => p.id === id && p.source === "builtin"),
+      );
+      if (builtIn !== undefined) return `selected ${builtIn}, which is built into the app`;
       const after = server.map((p) => (selected.includes(p.id) ? running(p.id, dir(G, p.id)) : p));
       for (const id of selected)
         if (!after.some((p) => p.id === id)) after.push(running(id, dir(G, id)));
-      const listed = after.filter((p) => repository.includes(p.id));
+      const listed = after.filter((p) => repository.includes(p.id) && p.source !== "builtin");
       if (listed.length > 0 && serverAt({ repository, live: after, atTarget }) === null)
         return JSON.stringify({ input: { ...input, atTarget: undefined }, selected });
       for (const id of selected)

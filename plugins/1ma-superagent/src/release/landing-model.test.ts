@@ -60,6 +60,7 @@ type Event =
   | { kind: "pulls_down"; on: boolean }
   | { kind: "hand_install" }
   | { kind: "extra_install" }
+  | { kind: "owner_removes"; during: boolean }
   | { kind: "busy"; on: boolean }
   | { kind: "managed"; on: boolean }
   | { kind: "prepare_fails"; on: boolean }
@@ -125,6 +126,7 @@ function generate(seed: number): Event[][] {
           [3, { kind: "pulls_down", on: random() < 0.5 }],
           [1, { kind: "hand_install" }],
           [1, { kind: "extra_install" }],
+          [1, { kind: "owner_removes", during: random() < 0.5 }],
           [2, { kind: "busy", on: random() < 0.5 }],
           [1, { kind: "managed", on: random() < 0.5 }],
           [1, { kind: "prepare_fails", on: random() < 0.5 }],
@@ -185,6 +187,8 @@ class Model {
   managed = false;
   prepareFails = false;
   refuseNext = false;
+  removed = new Set<string>();
+  removeDuring: string | null = null;
   hold: { reason: string | null } | null = null;
   landing: Landing | null = null;
   permissions = new Set<string>();
@@ -202,6 +206,8 @@ class Model {
   messages = new Set<string>();
   merges = 0;
   deployStarts = 0;
+  deployed: string[] = [];
+  variant: Variant | null = null;
   log: string[] = [];
   private sequence = 0;
   private containsCache = new Map<string, boolean>();
@@ -228,6 +234,7 @@ class Model {
     this.live = PLUGINS.map((id) => ({
       id,
       rootDir: dir(root, id),
+      source: "path",
       state: "running",
       reloadFailed: false,
     }));
@@ -365,11 +372,10 @@ class Model {
     if (this.busy) return end("not_run", "resources");
     if (variant === "killed_preparing") return;
     if (this.prepareFails) return end("failed", "prepare", { reason: "dependencies" });
-    this.admit(commit, id, retryOf);
-    this.record = {
-      ...this.record,
-      attempts: this.record.attempts.map((a) => (a.id === id ? { ...a, phase: "installing" } : a)),
-    };
+    if (this.removeDuring !== null) {
+      this.removePlugin(this.removeDuring);
+      this.removeDuring = null;
+    }
     const atTarget = (p: LivePlugin) => p.rootDir === dir(commit, p.id);
     const selected = pluginsToInstall({
       record: this.record,
@@ -380,8 +386,15 @@ class Model {
       target: commit,
       atTarget,
     });
+    this.admit(commit, id, retryOf);
+    this.record = {
+      ...this.record,
+      attempts: this.record.attempts.map((a) => (a.id === id ? { ...a, phase: "installing" } : a)),
+    };
+    const victim = selected[0];
     if (variant === "killed_installing") {
-      this.setPlugin("one", null, "other");
+      if (victim === undefined) return;
+      this.setPlugin(victim, null, "other");
       this.truth = { commit: null };
       return;
     }
@@ -389,20 +402,32 @@ class Model {
     const verified = this.record.verified!.commit;
     const before = this.live;
     for (const plugin of selected) this.setPlugin(plugin, commit, "running");
-    const checked = serverAt({ repository: REPOSITORY, live: this.live, atTarget });
-    if (install === "ok" && checked !== null) {
+    const checked = serverAt({
+      repository: REPOSITORY,
+      live: this.live,
+      atTarget,
+      installed: selected,
+    });
+    if (install === "ok") {
+      if (checked === null)
+        throw new Violation(
+          `${commit.slice(-4)} installs cleanly, yet its check failed: the selection missed a plugin`,
+        );
       this.record = {
         ...this.record,
+        plugins: Object.fromEntries(
+          Object.entries(checked).map(([plugin, rootDir]) => [plugin, { commit, rootDir }]),
+        ),
         baseline: commit,
         verified: { commit, plugins: checked, repository: REPOSITORY, at: "t", attempt: id },
       };
       this.truth = { commit };
       return end("done", null);
     }
-    if (install === "not_restored") {
-      this.setPlugin("one", null, "other");
+    if (install === "not_restored" && victim !== undefined) {
+      this.setPlugin(victim, null, "other");
       this.truth = { commit: null };
-      return end("not_restored", null, { plugins: ["one"] });
+      return end("not_restored", null, { plugins: [victim] });
     }
     for (const plugin of selected) {
       const earlier = before.find((p) => p.id === plugin);
@@ -446,17 +471,29 @@ class Model {
       },
     };
     if (!this.live.some((p) => p.id === id))
-      this.live = [...this.live, { id, rootDir: null, state: "other", reloadFailed: false }];
+      this.live = [
+        ...this.live,
+        { id, rootDir: null, source: "path", state: "other", reloadFailed: false },
+      ];
     this.live = this.live.map((p) =>
       p.id === id
         ? {
             ...p,
             rootDir: commit === null ? p.rootDir : dir(commit, id),
+            source: "path",
             state,
             reloadFailed: false,
           }
         : p,
     );
+  }
+
+  // A plugin removed while its install was cut keeps its null entry, and the next deploy finishes
+  // that install: accepted in design step 3 §9 (r1-9, 1 × 4), so the property does not cover it.
+  removePlugin(id: string) {
+    if (!this.live.some((p) => p.id === id)) return;
+    this.live = this.live.filter((p) => p.id !== id);
+    if (this.record.plugins[id]?.commit !== null) this.removed.add(id);
   }
 
   scriptRunning(): boolean {
@@ -504,12 +541,22 @@ class Model {
           p.id === "one" ? { ...p, rootDir: `/elsewhere/${this.pass}/one` } : p,
         );
         return;
+      case "owner_removes": {
+        const listed = this.live.filter((p) => p.id !== "superagent" && REPOSITORY.includes(p.id));
+        const target = listed[Math.floor(this.random() * listed.length)];
+        if (target === undefined) return;
+        if (event.during) this.removeDuring = target.id;
+        else this.removePlugin(target.id);
+        return;
+      }
       case "extra_install":
+        this.removed.delete("three");
         this.live = [
           ...this.live.filter((p) => p.id !== "three"),
           {
             id: "three",
             rootDir: `/elsewhere/${this.pass}/three`,
+            source: "path",
             state: "running",
             reloadFailed: false,
           },
@@ -741,6 +788,9 @@ class Model {
     )
       return;
     await this.act(decision);
+    for (const id of this.removed)
+      if (this.live.some((p) => p.id === id))
+        throw new Violation(`${id}, removed by the owner, is listed again without --add`);
   }
 
   // A red or missing head is reported in the pass that establishes it; a report that cannot be
@@ -794,6 +844,7 @@ class Model {
     if (action.kind === "deploy") {
       this.checkDeploy(action.commit, action.retryOf);
       this.deployStarts += 1;
+      this.deployed.push(action.commit);
       const id = `landing-${this.pass}`;
       this.retryAt = null;
       this.landing = {
@@ -802,11 +853,13 @@ class Model {
         attempt: id,
         endsAt: this.now + Math.floor(this.random() * 3) * MINUTE,
       };
-      const variant = pick<Variant>(this.random, [
-        [10, "normal"],
-        [1, "killed_preparing"],
-        [1, "killed_installing"],
-      ]);
+      const variant =
+        this.variant ??
+        pick<Variant>(this.random, [
+          [10, "normal"],
+          [1, "killed_preparing"],
+          [1, "killed_installing"],
+        ]);
       this.script(action.commit, id, action.retryOf, variant);
     }
   }
@@ -929,6 +982,56 @@ async function shrink(seed: number, passes: Event[][], failure: string): Promise
 }
 
 const SEEDS = Array.from({ length: 30 }, (_, i) => 1000 + i);
+
+describe("a plugin the owner removes", () => {
+  const settled = async (model: Model) => {
+    for (let pass = 0; pass < 40; pass += 1) await model.step([]);
+  };
+  const leftOnlyTheRest = (model: Model) => {
+    expect(model.live.map((p) => p.id)).toEqual(["superagent"]);
+    expect(Object.keys(model.record.plugins)).toEqual(["superagent"]);
+    expect(model.restProblem()).toBeNull();
+  };
+
+  it("is not brought back, and leaves the record with the next deploy that ends done", async () => {
+    const model = new Model(1);
+    model.variant = "normal";
+    await settled(model);
+    model.removePlugin("one");
+    await settled(model);
+    expect(model.deployStarts).toBe(0);
+    expect(model.live.map((p) => p.id)).toEqual(["superagent"]);
+    model.main = model.newCommit([model.main], "green", "ok");
+    await settled(model);
+    expect(model.deployStarts).toBe(1);
+    leftOnlyTheRest(model);
+  });
+
+  it("costs one deploy of the installed commit when a merge finds the server changed", async () => {
+    const model = new Model(1);
+    model.variant = "normal";
+    await settled(model);
+    const installed = model.main;
+    model.removePlugin("one");
+    await model.step([{ kind: "pr", mergeable: "clean", onMain: true }]);
+    for (const commit of model.commits.values()) commit.verdict = "green";
+    await settled(model);
+    expect(model.deployed.filter((commit) => commit === installed)).toHaveLength(1);
+    expect(model.merges).toBe(1);
+    leftOnlyTheRest(model);
+  });
+
+  it("is not installed again when removed while the next attempt prepares", async () => {
+    const model = new Model(1);
+    model.variant = "normal";
+    await settled(model);
+    model.main = model.newCommit([model.main], "green", "ok");
+    model.removeDuring = "one";
+    await settled(model);
+    expect(model.deployStarts).toBe(1);
+    leftOnlyTheRest(model);
+  });
+});
 
 describe("the landing rule under generated event sequences", () => {
   it.each(SEEDS)("seed %i keeps every property and comes to rest", async (seed) => {
