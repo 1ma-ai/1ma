@@ -1,0 +1,386 @@
+import type { BotStore } from "../store.js";
+import { routinePush } from "../../strings.js";
+import { RETRY_DECISION_WAIT_MS, type RetryHandoff } from "./retry-handoff.js";
+import { dueSlot, type DueSlot } from "./schedule.js";
+import * as data from "./store.js";
+import type { Routine, RoutineRun, StartSettings } from "./store.js";
+
+export const SWEEP_MS = 15_000;
+export const STAGGER_MS = 5_000;
+export const RUNNING_MAX = 2;
+export const DAILY_RUNS_MAX = 50;
+export const RUN_TIMEOUT_MS = 60 * 60_000;
+export const START_RETRY_MS = [30_000, 60_000] as const;
+export const FAILURES_TO_PAUSE = 3;
+const DUE_BATCH = 20;
+
+export interface TaskRow {
+  status: "active" | "error" | "idle" | "pending" | "starting" | "stopping";
+  hasPendingInteraction: boolean;
+  queuedWork: "failed" | "none" | "waiting";
+  archivedAt: number | null;
+}
+
+// A run's task, and what is shown below it in its coworker's tree.
+export interface RoutineTask {
+  row: TaskRow | null;
+  below: readonly TaskRow[];
+}
+
+// The coworker's settings cannot start a routine; trying again will not help.
+export class RoutineConfigurationError extends Error {}
+
+export interface RoutineHost {
+  store: BotStore;
+  now(): number;
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
+  pausedAll(): Promise<boolean>;
+  start(routine: Routine, runId: string): Promise<{ threadId: string; settings: StartSettings }>;
+  findStarted(runId: string): Promise<string | null>;
+  task(threadId: string): Promise<RoutineTask>;
+  stop(threadId: string): Promise<void>;
+  retryHandoff(threadId: string, failedAt: number): Promise<RetryHandoff>;
+  notify(push: { title: string; body: string; threadId?: string }): Promise<void>;
+  markDone(threadId: string): void;
+  warn(message: string): void;
+}
+
+export type TaskState = "gone" | "failed" | "pending" | "asking" | "done" | "working";
+
+// Done is the plugin's quiet test: idle, nothing queued, no question card, on
+// the task and on everything below it. An idle task can still hold a card.
+export function taskState({ row, below }: RoutineTask): TaskState {
+  if (row === null || row.archivedAt !== null) return "gone";
+  if (row.status === "error") return "failed";
+  if (row.status === "pending") return "pending";
+  const all = [row, ...below];
+  if (all.some((each) => each.hasPendingInteraction)) return "asking";
+  return all.every((each) => each.status === "idle" && each.queuedWork === "none")
+    ? "done"
+    : "working";
+}
+
+const CYRILLIC = /\p{Script=Cyrillic}/gu;
+const LETTER = /\p{L}/gu;
+
+// The owner writes a routine in their own language.
+export function languageOf(text: string): keyof typeof routinePush {
+  const letters = text.match(LETTER)?.length ?? 0;
+  const cyrillic = text.match(CYRILLIC)?.length ?? 0;
+  return letters > 0 && cyrillic * 2 > letters ? "ru" : "en";
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export function createRoutineScheduler(host: RoutineHost) {
+  const { store } = host;
+  const seen = new Map<string, TaskState>();
+  const chains = new Map<string, Promise<void>>();
+  // The tasks of running runs, so that an event of any other task costs no
+  // query. Each sweep reads them again; an event only brings a check sooner.
+  const tracked = new Map<string, { runId: string; own: boolean }>();
+  const track = () => {
+    tracked.clear();
+    for (const { threadId, runId, own } of data.tasksOfRunningRuns(store))
+      tracked.set(threadId, { runId, own: own === 1 });
+  };
+
+  // One reading of a run at a time; the store's compare-and-set covers the rest.
+  const serial = (runId: string, work: () => Promise<void>): Promise<void> => {
+    const next = (chains.get(runId) ?? Promise.resolve()).then(work).catch((error: unknown) => {
+      host.warn(`routine run ${runId}: ${messageOf(error)}`);
+    });
+    chains.set(runId, next);
+    void next.finally(() => {
+      if (chains.get(runId) === next) chains.delete(runId);
+    });
+    return next;
+  };
+
+  const pushFor = (routine: Routine) =>
+    routinePush[languageOf(`${routine.name}\n${routine.message}`)];
+
+  const notify = async (push: { title: string; body: string; threadId?: string }) => {
+    try {
+      await host.notify(push);
+    } catch (error) {
+      host.warn(`routine push not delivered: ${messageOf(error)}`);
+    }
+  };
+
+  const pause = async (
+    routine: Routine,
+    reason: data.PausedReason,
+    why: string,
+    threadId?: string,
+  ) => {
+    if (!data.pauseRoutine(store, routine.id, reason, host.now())) return;
+    await notify({ ...pushFor(routine).paused(routine.name, why), ...(threadId && { threadId }) });
+  };
+
+  const fail = async (run: RoutineRun, outcome: "failed" | "timed_out", error: string) => {
+    const failures = data.finishRun(store, run.id, outcome, host.now(), { error });
+    seen.delete(run.id);
+    if (failures === null || failures < FAILURES_TO_PAUSE) return;
+    const routine = data.getRoutine(store, run.routineId);
+    if (routine === null) return;
+    await pause(
+      routine,
+      "failures",
+      pushFor(routine).failures(failures),
+      run.threadId ?? undefined,
+    );
+  };
+
+  const refuse = async (run: RoutineRun, routine: Routine, error: string) => {
+    data.finishRun(store, run.id, "failed", host.now(), { error, uncounted: true });
+    await pause(routine, "configuration", pushFor(routine).notConfigured);
+  };
+
+  const attach = (run: RoutineRun, threadId: string, settings: StartSettings | null) => {
+    if (data.attachThread(store, run.id, threadId, settings))
+      tracked.set(threadId, { runId: run.id, own: true });
+  };
+
+  const startRun = async (run: RoutineRun) => {
+    const routine = data.getRoutine(store, run.routineId);
+    if (routine === null) return;
+    if (run.startAttempts > 0) {
+      const found = await host.findStarted(run.id);
+      if (found !== null) {
+        attach(run, found, null);
+        return;
+      }
+    }
+    if (!data.noteStartAttempt(store, run.id, host.now())) return;
+    const attempt = run.startAttempts + 1;
+    try {
+      const started = await host.start(routine, run.id);
+      attach(run, started.threadId, started.settings);
+    } catch (error) {
+      if (error instanceof RoutineConfigurationError) {
+        await refuse(run, routine, error.message);
+        return;
+      }
+      host.warn(`routine ${routine.id} did not start: ${messageOf(error)}`);
+      let found: string | null;
+      try {
+        found = await host.findStarted(run.id);
+      } catch (lookup) {
+        host.warn(`routine run ${run.id} not looked up: ${messageOf(lookup)}`);
+        return;
+      }
+      if (found !== null) attach(run, found, null);
+      else if (attempt > START_RETRY_MS.length) await fail(run, "failed", messageOf(error));
+      else data.retryStartAt(store, run.id, host.now() + START_RETRY_MS[attempt - 1]!);
+    }
+  };
+
+  // provider-retry retries a failed turn in the same task, after a limit too:
+  // the run waits for its decision and never starts the turn again itself.
+  const handOff = async (run: RoutineRun, threadId: string) => {
+    const now = host.now();
+    const failedAt = run.failedAt ?? now;
+    if (run.failedAt === null) data.noteFailure(store, run.id, null, now);
+    let decision: RetryHandoff;
+    try {
+      decision = await host.retryHandoff(threadId, failedAt);
+    } catch (error) {
+      host.warn(`provider-retry decision for ${threadId} not read: ${messageOf(error)}`);
+      decision = now - failedAt >= RETRY_DECISION_WAIT_MS ? { kind: "re-run" } : { kind: "wait" };
+    }
+    if (decision.kind === "re-run") await fail(run, "failed", "turn-failed");
+  };
+
+  const check = async (runId: string) => {
+    const run = data.getRun(store, runId);
+    if (run === null || run.status !== "running" || run.threadId === null) return;
+    const { threadId } = run;
+    const state = taskState(await host.task(threadId));
+    seen.set(run.id, state);
+    const now = host.now();
+    switch (state) {
+      case "gone":
+        data.finishRun(store, run.id, "failed", now, { error: "task-gone", uncounted: true });
+        seen.delete(run.id);
+        return;
+      case "done":
+        if (data.finishRun(store, run.id, "succeeded", now) !== null) host.markDone(threadId);
+        seen.delete(run.id);
+        return;
+      case "pending":
+        return;
+      case "failed":
+        await handOff(run, threadId);
+        return;
+      case "asking": {
+        const routine = data.getRoutine(store, run.routineId);
+        if (routine !== null && data.noteNotified(store, run.id, now))
+          await notify({ ...pushFor(routine).waiting(routine.name), threadId });
+        return;
+      }
+      case "working":
+        if (run.failedAt !== null) return;
+        if (run.activeAt === null) {
+          data.noteActive(store, run.id, now);
+          return;
+        }
+        if (now - run.activeAt < RUN_TIMEOUT_MS) return;
+        await host.stop(threadId);
+        await fail(run, "timed_out", "timeout");
+    }
+  };
+
+  const checkRun = (runId: string) => serial(runId, () => check(runId));
+
+  const startQueued = (run: RoutineRun) =>
+    serial(run.id, async () => {
+      const fresh = data.getRun(store, run.id);
+      if (fresh?.status !== "queued") return;
+      if (fresh.startAttempts > 0 && fresh.retryAt === null) return;
+      if (fresh.retryAt !== null && fresh.retryAt > host.now()) return;
+      await startRun(fresh);
+    });
+
+  const skipReasonFor = (open: RoutineRun): data.SkipReason =>
+    open.status === "queued" || seen.get(open.id) === "pending"
+      ? "previous-waiting"
+      : "previous-running";
+
+  const sweep = async (signal?: AbortSignal) => {
+    const pausedAll = await host.pausedAll();
+    track();
+    for (const run of data.openRuns(store)) {
+      if (signal?.aborted) return;
+      if (run.status === "running") await checkRun(run.id);
+      else if (!pausedAll) await startQueued(run);
+    }
+    if (pausedAll) return;
+    let started = 0;
+    for (const routine of data.dueRoutines(store, host.now(), DUE_BATCH)) {
+      if (signal?.aborted) return;
+      const now = host.now();
+      let slot: DueSlot | null;
+      try {
+        slot = dueSlot(routine.trigger, routine.nextRunAt!, now);
+      } catch (error) {
+        host.warn(`routine ${routine.id} has no next time: ${messageOf(error)}`);
+        await pause(routine, "configuration", pushFor(routine).badSchedule);
+        continue;
+      }
+      if (slot === null) continue;
+      const open = data.openRunOf(store, routine.id);
+      if (open !== null) {
+        data.skipSlot(store, routine, slot, skipReasonFor(open), now);
+        continue;
+      }
+      if (slot.missed) {
+        data.skipSlot(store, routine, slot, "missed", now);
+        continue;
+      }
+      if (data.runsInLastDay(store, now) >= DAILY_RUNS_MAX) {
+        data.skipSlot(store, routine, slot, "daily-cap", now);
+        continue;
+      }
+      if (data.openRuns(store).length >= RUNNING_MAX) continue;
+      if (started > 0) {
+        await host.sleep(STAGGER_MS, signal);
+        if (signal?.aborted) return;
+      }
+      const run = data.claimRun(store, routine, slot, now);
+      if (run === null) continue;
+      started += 1;
+      await serial(run.id, () => startRun(run));
+    }
+  };
+
+  // After a restart: a start that may have created its task is looked up by
+  // its run id before anything is started again.
+  const reattach = async () => {
+    for (const run of data.openRuns(store)) {
+      if (run.status !== "queued" || run.startAttempts === 0 || run.retryAt !== null) continue;
+      await serial(run.id, async () => {
+        const found = await host.findStarted(run.id);
+        if (found !== null) attach(run, found, null);
+        else if (run.startAttempts > START_RETRY_MS.length)
+          await fail(run, "failed", "start-failed");
+        else data.retryStartAt(store, run.id, host.now() + START_RETRY_MS[run.startAttempts - 1]!);
+      });
+    }
+  };
+
+  const runOf = (threadId: string, ownOnly = false) => {
+    const entry = tracked.get(threadId);
+    if (entry === undefined || (ownOnly && !entry.own)) return null;
+    const run = data.getRun(store, entry.runId);
+    if (run?.status === "running") return run;
+    tracked.delete(threadId);
+    return null;
+  };
+
+  return {
+    sweep,
+    reattach,
+    async serve(signal: AbortSignal) {
+      try {
+        await reattach();
+      } catch (error) {
+        host.warn(`routine runs not re-attached: ${messageOf(error)}`);
+      }
+      while (!signal.aborted) {
+        try {
+          await sweep(signal);
+        } catch (error) {
+          host.warn(`routine sweep failed: ${messageOf(error)}`);
+        }
+        await host.sleep(SWEEP_MS, signal);
+      }
+    },
+    // A task created by a run, or below a task already in one.
+    noteCreated(
+      thread: {
+        id: string;
+        parentThreadId: string | null;
+        lifecycleOwnerThreadId: string | null;
+        sourceThreadId: string | null;
+      },
+      runId: string | null,
+    ) {
+      if (runId !== null) {
+        const run = data.getRun(store, runId);
+        if (run !== null && (run.status === "queued" || run.status === "running"))
+          attach(run, thread.id, null);
+        return;
+      }
+      for (const above of [
+        thread.parentThreadId,
+        thread.lifecycleOwnerThreadId,
+        thread.sourceThreadId,
+      ]) {
+        const inRun = above === null ? undefined : tracked.get(above);
+        if (inRun !== undefined) {
+          data.recordLineage(store, thread.id, inRun.runId);
+          tracked.set(thread.id, { runId: inRun.runId, own: false });
+          return;
+        }
+      }
+    },
+    noteActive(threadId: string) {
+      const run = runOf(threadId, true);
+      if (run !== null) data.noteActive(store, run.id, host.now());
+    },
+    noteFailed(threadId: string, requestId: string | null) {
+      const run = runOf(threadId, true);
+      if (run === null) return Promise.resolve();
+      data.noteFailure(store, run.id, requestId, host.now());
+      return checkRun(run.id);
+    },
+    // Something changed in a task of a run: it may be done, asking or failed.
+    noteChange(threadId: string) {
+      const run = runOf(threadId);
+      return run === null ? Promise.resolve() : checkRun(run.id);
+    },
+  };
+}
+
+export type RoutineScheduler = ReturnType<typeof createRoutineScheduler>;

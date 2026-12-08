@@ -1,0 +1,480 @@
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { describe, expect, it } from "vitest";
+import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
+import { HOUR_MS } from "../limits.js";
+import type { RetryHandoff } from "./retry-handoff.js";
+import {
+  createRoutineScheduler,
+  DAILY_RUNS_MAX,
+  RoutineConfigurationError,
+  STAGGER_MS,
+  type RoutineHost,
+  type RoutineTask,
+  type TaskRow,
+} from "./scheduler.js";
+import { createRoutine, getRoutine, getRun, runOfLineage, runsOf, type Routine } from "./store.js";
+
+const START = Date.parse("2026-12-08T09:30:00Z");
+const MINUTE = 60_000;
+
+const row = (status: TaskRow["status"], extra: Partial<TaskRow> = {}): TaskRow => ({
+  status,
+  hasPendingInteraction: false,
+  queuedWork: "none",
+  archivedAt: null,
+  ...extra,
+});
+
+function setup() {
+  const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
+  const db = bb.storage.database();
+  bb.storage.migrate(db, MIGRATIONS);
+  const clock = { now: START };
+  const store = new BotStore(
+    db,
+    () => clock.now,
+    INSTALLATION_OWNER,
+    () => {},
+  );
+  const tasks = new Map<string, RoutineTask>();
+  const created = new Map<string, string>();
+  const calls = {
+    starts: [] as Array<{ runId: string; at: number }>,
+    stops: [] as Array<{ threadId: string; status: string | undefined }>,
+    pushes: [] as Array<{ title: string; body: string; threadId?: string }>,
+    done: [] as string[],
+    handoffs: 0,
+  };
+  let nextThread = 1;
+  const behaviour = {
+    pausedAll: false,
+    start: async (_routine: Routine, runId: string) => {
+      const threadId = `thr_${nextThread++}`;
+      created.set(runId, threadId);
+      tasks.set(threadId, { row: row("pending"), below: [] });
+      return { threadId };
+    },
+    stop: async (_threadId: string) => {},
+    handoff: async (): Promise<RetryHandoff> => ({ kind: "re-run" }),
+  };
+  const host: RoutineHost = {
+    store,
+    now: () => clock.now,
+    sleep: async (ms) => {
+      clock.now += ms;
+    },
+    pausedAll: async () => behaviour.pausedAll,
+    start: async (routine, runId) => {
+      calls.starts.push({ runId, at: clock.now });
+      const { threadId } = await behaviour.start(routine, runId);
+      return {
+        threadId,
+        settings: {
+          projectId: "proj_site",
+          providerId: "codex",
+          model: "gpt",
+          permissionMode: "auto",
+        },
+      };
+    },
+    findStarted: async (runId) => created.get(runId) ?? null,
+    task: async (threadId) => tasks.get(threadId) ?? { row: null, below: [] },
+    stop: async (threadId) => {
+      const run = runsOf(store, routineId()).find((each) => each.threadId === threadId);
+      calls.stops.push({ threadId, status: run?.status });
+      await behaviour.stop(threadId);
+    },
+    retryHandoff: async () => {
+      calls.handoffs += 1;
+      return behaviour.handoff();
+    },
+    notify: async (push) => {
+      calls.pushes.push(push);
+    },
+    markDone: (threadId) => calls.done.push(threadId),
+    warn: () => {},
+  };
+  const scheduler = createRoutineScheduler(host);
+  const bot = store.create({ name: "Marketer" });
+  let first: Routine | null = null;
+  const routine = (cron = "0 * * * *", name = "Site check", message = "Check the site") => {
+    const made = createRoutine(
+      store,
+      {
+        botId: bot.id,
+        name,
+        trigger: { type: "schedule", cron, timezone: "Europe/Warsaw" },
+        message,
+        enabled: true,
+      },
+      clock.now,
+    );
+    first ??= made;
+    return made;
+  };
+  const routineId = () => first!.id;
+  const runs = (id = routineId()) => runsOf(store, id);
+  const set = (threadId: string, task: TaskRow, below: TaskRow[] = []) =>
+    tasks.set(threadId, { row: task, below });
+  // The clock reaches the routine's next time, plus a little.
+  const reachNext = (id = routineId(), late = 1_000) => {
+    clock.now = getRoutine(store, id)!.nextRunAt! + late;
+  };
+  return {
+    bb,
+    db,
+    clock,
+    store,
+    tasks,
+    created,
+    calls,
+    behaviour,
+    host,
+    scheduler,
+    bot,
+    routine,
+    routineId,
+    runs,
+    set,
+    reachNext,
+  };
+}
+
+type Setup = ReturnType<typeof setup>;
+
+// The routine's first run is started and its task is working.
+async function working(t: Setup) {
+  t.routine();
+  t.reachNext();
+  await t.scheduler.sweep();
+  const [run] = t.runs();
+  t.set(run!.threadId!, row("active"));
+  t.scheduler.noteActive(run!.threadId!);
+  return run!;
+}
+
+describe("a failed turn", () => {
+  it("with a retry queued by provider-retry is not run again, and a subscription limit does not pause the routine", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.behaviour.handoff = async () => ({ kind: "stand-down", reason: "a retry (limit) is queued" });
+    t.set(run.threadId!, row("error"));
+    await t.scheduler.noteFailed(run.threadId!, "req_1");
+    for (let hour = 0; hour < 5; hour += 1) {
+      t.reachNext();
+      await t.scheduler.sweep();
+    }
+    expect(t.calls.starts).toHaveLength(1);
+    expect(getRun(t.store, run.id)).toMatchObject({ status: "running", failedRequestId: "req_1" });
+    expect(getRoutine(t.store, t.routineId())).toMatchObject({
+      pausedReason: null,
+      consecutiveFailures: 0,
+    });
+    expect(
+      t
+        .runs()
+        .slice(1)
+        .map((each) => each.skipReason),
+    ).toEqual(Array(5).fill("previous-running"));
+
+    t.set(run.threadId!, row("active"));
+    t.scheduler.noteActive(run.threadId!);
+    t.set(run.threadId!, row("idle"));
+    await t.scheduler.noteChange(run.threadId!);
+    expect(getRun(t.store, run.id)).toMatchObject({ status: "succeeded", failedAt: null });
+    expect(t.calls.done).toEqual([run.threadId]);
+  });
+
+  it("ends the run as failed when provider-retry is absent or declines", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.set(run.threadId!, row("error"));
+    await t.scheduler.noteFailed(run.threadId!, "req_1");
+    expect(getRun(t.store, run.id)).toMatchObject({ status: "failed", error: "turn-failed" });
+    expect(getRoutine(t.store, t.routineId())!.consecutiveFailures).toBe(1);
+  });
+
+  it("ends the run as failed when provider-retry stays silent for 60 seconds", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.behaviour.handoff = async () => {
+      throw new Error("decision.get timed out");
+    };
+    t.set(run.threadId!, row("error"));
+    await t.scheduler.noteFailed(run.threadId!, "req_1");
+    t.clock.now += 59_000;
+    await t.scheduler.noteChange(run.threadId!);
+    expect(getRun(t.store, run.id)!.status).toBe("running");
+    t.clock.now += 1_000;
+    await t.scheduler.noteChange(run.threadId!);
+    expect(getRun(t.store, run.id)).toMatchObject({ status: "failed", error: "turn-failed" });
+  });
+
+  it("three final failures in a row pause the routine and tell the owner once", async () => {
+    const t = setup();
+    const id = t.routine("*/15 * * * *").id;
+    for (let round = 0; round < 3; round += 1) {
+      t.reachNext(id);
+      await t.scheduler.sweep();
+      const open = t.runs(id).at(-1)!;
+      t.set(open.threadId!, row("error"));
+      await t.scheduler.noteFailed(open.threadId!, `req_${round}`);
+    }
+    t.clock.now += HOUR_MS;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(3);
+    expect(getRoutine(t.store, id)).toMatchObject({
+      pausedReason: "failures",
+      nextRunAt: null,
+      consecutiveFailures: 3,
+    });
+    expect(t.calls.pushes).toEqual([
+      expect.objectContaining({
+        title: "Site check is paused",
+        body: "It failed 3 times in a row.",
+      }),
+    ]);
+  });
+});
+
+describe("a run's task", () => {
+  it("still pending does not time out, and the next slot is skipped as waiting", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    await t.scheduler.sweep();
+    const [run] = t.runs();
+    for (let hour = 0; hour < 3; hour += 1) {
+      t.reachNext();
+      await t.scheduler.sweep();
+    }
+    expect(getRun(t.store, run!.id)!.status).toBe("running");
+    expect(t.calls.stops).toEqual([]);
+    expect(
+      t
+        .runs()
+        .slice(1)
+        .map((each) => [each.status, each.skipReason]),
+    ).toEqual(Array(3).fill(["skipped", "previous-waiting"]));
+  });
+
+  it("times out 60 minutes after it became active, stopped before the routine is released", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.clock.now += 59 * MINUTE;
+    await t.scheduler.noteChange(run.threadId!);
+    expect(t.calls.stops).toEqual([]);
+    t.clock.now += MINUTE;
+    t.behaviour.stop = async () => {
+      throw new Error("host unreachable");
+    };
+    await t.scheduler.noteChange(run.threadId!);
+    expect(getRun(t.store, run.id)!.status).toBe("running");
+    t.behaviour.stop = async () => {};
+    await t.scheduler.noteChange(run.threadId!);
+    expect(t.calls.stops).toEqual([
+      { threadId: run.threadId, status: "running" },
+      { threadId: run.threadId, status: "running" },
+    ]);
+    expect(getRun(t.store, run.id)).toMatchObject({ status: "timed_out" });
+  });
+
+  it("with a question card tells the owner once and holds the routine, without a timeout", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.set(run.threadId!, row("active", { hasPendingInteraction: true }));
+    await t.scheduler.noteChange(run.threadId!);
+    for (let hour = 0; hour < 3; hour += 1) {
+      t.reachNext();
+      await t.scheduler.sweep();
+    }
+    expect(t.calls.pushes).toEqual([
+      {
+        title: "Site check waits for you",
+        body: "The routine's task asks a question.",
+        threadId: run.threadId,
+      },
+    ]);
+    expect(getRun(t.store, run.id)!.status).toBe("running");
+    expect(t.calls.stops).toEqual([]);
+    expect(t.calls.starts).toHaveLength(1);
+  });
+
+  it("idle with a card open on it or below it is not done", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.set(run.threadId!, row("idle", { hasPendingInteraction: true }));
+    await t.scheduler.noteChange(run.threadId!);
+    t.set(run.threadId!, row("idle"), [row("idle", { hasPendingInteraction: true })]);
+    await t.scheduler.noteChange(run.threadId!);
+    t.set(run.threadId!, row("idle"), [row("active")]);
+    await t.scheduler.noteChange(run.threadId!);
+    expect(getRun(t.store, run.id)!.status).toBe("running");
+    expect(t.calls.done).toEqual([]);
+    t.set(run.threadId!, row("idle"), [row("idle")]);
+    await t.scheduler.noteChange(run.threadId!);
+    expect(getRun(t.store, run.id)!.status).toBe("succeeded");
+    expect(t.calls.done).toEqual([run.threadId]);
+  });
+
+  it("of a run cut short by a restart after spawn is found again by its run id", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    t.behaviour.start = async (_routine, runId) => {
+      t.created.set(runId, "thr_spawned");
+      t.set("thr_spawned", row("pending"));
+      return new Promise<never>(() => {});
+    };
+    void t.scheduler.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const restarted = createRoutineScheduler(t.host);
+    await restarted.reattach();
+    await restarted.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.runs()[0]).toMatchObject({ status: "running", threadId: "thr_spawned" });
+  });
+
+  it("created although the start call failed is taken, not started again", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    t.behaviour.start = async (_routine, runId) => {
+      t.created.set(runId, "thr_spawned");
+      t.set("thr_spawned", row("pending"));
+      throw new Error("connection reset");
+    };
+    await t.scheduler.sweep();
+    expect(t.runs()[0]).toMatchObject({
+      status: "running",
+      threadId: "thr_spawned",
+      retryAt: null,
+    });
+    t.clock.now += 5 * MINUTE;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.runs()[0]).toMatchObject({ status: "running", threadId: "thr_spawned" });
+  });
+
+  it("below the run's task joins its run, whatever happens to the links later", async () => {
+    const t = setup();
+    const run = await working(t);
+    const links = { lifecycleOwnerThreadId: null, sourceThreadId: null };
+    t.scheduler.noteCreated({ id: "thr_child", parentThreadId: run.threadId, ...links }, null);
+    t.scheduler.noteCreated({ id: "thr_grandchild", parentThreadId: "thr_child", ...links }, null);
+    t.scheduler.noteCreated({ id: "thr_other", parentThreadId: "thr_elsewhere", ...links }, null);
+    expect(runOfLineage(t.store, "thr_grandchild")).toBe(run.id);
+    expect(runOfLineage(t.store, "thr_other")).toBeNull();
+    t.set(run.threadId!, row("idle", { hasPendingInteraction: true }));
+    await t.scheduler.noteChange("thr_grandchild");
+    expect(t.calls.pushes).toHaveLength(1);
+  });
+});
+
+describe("starting a run", () => {
+  it("is tried again only when no task was created, after 30 and 60 seconds", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    t.behaviour.start = async () => {
+      throw new Error("server busy");
+    };
+    await t.scheduler.sweep();
+    const startedAt = t.calls.starts[0]!.at;
+    t.clock.now = startedAt + 29_000;
+    await t.scheduler.sweep();
+    t.clock.now = startedAt + 30_000;
+    await t.scheduler.sweep();
+    t.clock.now = startedAt + 89_000;
+    await t.scheduler.sweep();
+    t.clock.now = startedAt + 90_000;
+    await t.scheduler.sweep();
+    t.clock.now += 10 * MINUTE;
+    await t.scheduler.sweep();
+    expect(t.calls.starts.map(({ at }) => at - startedAt)).toEqual([0, 30_000, 90_000]);
+    expect(t.runs()[0]).toMatchObject({ status: "failed", error: "server busy" });
+  });
+
+  it("without a project, model or permission mode pauses the routine at once", async () => {
+    const t = setup();
+    t.routine("0 * * * *", "Проверка сайта", "Проверь сайт");
+    t.reachNext();
+    t.behaviour.start = async () => {
+      throw new RoutineConfigurationError("Marketer has no permission mode");
+    };
+    await t.scheduler.sweep();
+    t.clock.now += 5 * MINUTE;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.runs()[0]).toMatchObject({
+      status: "failed",
+      error: "Marketer has no permission mode",
+    });
+    expect(getRoutine(t.store, t.routineId())).toMatchObject({
+      pausedReason: "configuration",
+      consecutiveFailures: 0,
+    });
+    expect(t.calls.pushes).toEqual([expect.objectContaining({ title: "Проверка сайта на паузе" })]);
+  });
+
+  it("after downtime gives one run for three missed slots", async () => {
+    const t = setup();
+    const id = t.routine().id;
+    const first = getRoutine(t.store, id)!.nextRunAt!;
+    t.clock.now = first + 2 * HOUR_MS + 20 * MINUTE;
+    await t.scheduler.sweep();
+    expect(t.runs()).toMatchObject([{ status: "running", scheduledFor: first + 2 * HOUR_MS }]);
+    expect(getRoutine(t.store, id)!.nextRunAt).toBe(first + 3 * HOUR_MS);
+  });
+
+  it("after downtime longer than the catch-up window gives none", async () => {
+    const t = setup();
+    const id = t.routine("0 9 * * 1").id;
+    t.reachNext(id, 2 * 24 * HOUR_MS);
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toEqual([]);
+    expect(t.runs()).toMatchObject([{ status: "skipped", skipReason: "missed" }]);
+  });
+
+  it("keeps at most two routine tasks at once, started a few seconds apart", async () => {
+    const t = setup();
+    const ids = [t.routine().id, t.routine("5 * * * *").id, t.routine("10 * * * *").id];
+    t.reachNext(ids[2]);
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(2);
+    expect(t.calls.starts[1]!.at - t.calls.starts[0]!.at).toBeGreaterThanOrEqual(STAGGER_MS);
+    expect(t.runs(ids[2])).toEqual([]);
+    const [done] = t.runs(ids[0]);
+    t.set(done!.threadId!, row("idle"));
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(3);
+  });
+
+  it("stops at the daily cap", async () => {
+    const t = setup();
+    const id = t.routine().id;
+    const insert = t.db.prepare(
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at)
+       VALUES (?, ?, ?, 'schedule', 'succeeded', ?)`,
+    );
+    for (let index = 0; index < DAILY_RUNS_MAX; index += 1)
+      insert.run(INSTALLATION_OWNER, `run_old${index}`, id, t.clock.now - HOUR_MS);
+    t.reachNext(id);
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toEqual([]);
+    expect(t.runs().at(-1)).toMatchObject({ status: "skipped", skipReason: "daily-cap" });
+  });
+
+  it("waits while all routines are paused", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    t.behaviour.pausedAll = true;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toEqual([]);
+    expect(t.runs()).toEqual([]);
+    t.behaviour.pausedAll = false;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+  });
+});

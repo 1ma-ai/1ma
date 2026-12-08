@@ -21,13 +21,15 @@ import {
 import { CLI_ROWS_MAX, RETENTION_BATCH, RETENTION_BUDGET_MS, SECTIONS_MAX } from "./src/limits.js";
 import { botsRpc as sidebar5cf684b } from "./src/released/sidebar-5cf684b.js";
 import { botsRpc as sidebar8f7db7d } from "./src/released/sidebar-8f7db7d.js";
-import { BotStore } from "./src/store.js";
+import { createRoutine, getRoutine, runsOf } from "./src/routines/store.js";
+import { BotStore, INSTALLATION_OWNER } from "./src/store.js";
 import { assignmentOf, seenThread, topMove, type TreeRow } from "./src/ui/seen.js";
 import { agentText, strings } from "./strings.js";
 import botsPlugin, {
   ARCHIVE_SCHEDULE,
   AUTO_COMPLETE_SCHEDULE,
   RECONCILE_SERVICE,
+  ROUTINES_SERVICE,
   UPKEEP_SCHEDULE,
 } from "./server.js";
 
@@ -6020,5 +6022,72 @@ describe("coworker mentions", () => {
     expect(await t.rpc("bots.v2.forThreads", { keys: ["thr_mention"] })).toMatchObject({
       thr_mention: { botId: other.id },
     });
+  });
+});
+
+describe("a routine's task", () => {
+  async function due(newChat: Record<string, unknown>) {
+    const t = await botSettings(newChat);
+    await t.started(LAST_TIME);
+    const store = new BotStore(
+      t.bb.storage.database(),
+      () => START,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+    const routine = createRoutine(
+      store,
+      {
+        botId: t.bot.id,
+        name: "Landing check",
+        trigger: { type: "schedule", cron: "0 * * * *", timezone: "Europe/Warsaw" },
+        message: "Check the landing",
+        enabled: true,
+      },
+      START - 30 * 60 * 1000,
+    );
+    const spawnsBefore = t.harness.sdk.callsTo("threads.spawn").length;
+    const spawns = () => t.harness.sdk.callsTo("threads.spawn").length - spawnsBefore;
+    const run = t.harness.behavior.runService(ROUTINES_SERVICE);
+    const stop = async () => {
+      run.controller.abort();
+      await run.done;
+    };
+    return { ...t, store, routine, stop, spawns };
+  }
+
+  it("starts with the coworker's New tasks settings, never with the last conversation's", async () => {
+    const t = await due({
+      projectId: "proj_site",
+      execution: { providerId: "codex", model: "gpt", reasoningLevel: "high" },
+      permissionMode: "full",
+    });
+    await vi.waitFor(() => expect(t.spawns()).toBe(1));
+    await t.stop();
+    expect(t.spawned()).toMatchObject({
+      projectId: "proj_site",
+      providerId: "codex",
+      model: "gpt",
+      permissionMode: "full",
+      title: "Landing check",
+      prompt: "Check the landing",
+      pluginMetadata: { routineRunId: runsOf(t.store, t.routine.id)[0]!.id },
+    });
+    expect(t.spawned().environment).toEqual({ type: "project-default" });
+  });
+
+  it("is not started, and the routine pauses, while a New tasks setting is missing", async () => {
+    const t = await due({
+      projectId: "proj_site",
+      execution: { providerId: "claude-code", model: "opus", reasoningLevel: "low" },
+    });
+    await vi.waitFor(() =>
+      expect(getRoutine(t.store, t.routine.id)?.pausedReason).toBe("configuration"),
+    );
+    await t.stop();
+    expect(t.spawns()).toBe(0);
+    expect(runsOf(t.store, t.routine.id)).toMatchObject([
+      { status: "failed", error: expect.stringContaining("permission mode") },
+    ]);
   });
 });

@@ -27,6 +27,7 @@ import {
   type BotDetail,
   type BotSummary,
   type ChatDefaults,
+  type ChatStart,
   type CreateBotInput,
   type Cursor,
   type MoveThreadsInput,
@@ -75,7 +76,13 @@ import {
   memoryChangeOf,
   memoryChangeSchema,
 } from "./src/memory.js";
-import { rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
+import { chatStart, rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
+import { readRetryHandoff } from "./src/routines/retry-handoff.js";
+import {
+  createRoutineScheduler,
+  RoutineConfigurationError,
+  type TaskRow,
+} from "./src/routines/scheduler.js";
 import {
   BotStore,
   INSTALLATION_OWNER,
@@ -90,7 +97,9 @@ export const AUTO_COMPLETE_SCHEDULE = "auto-complete";
 export const UPKEEP_SCHEDULE = "upkeep";
 export const ARCHIVE_SCHEDULE = "archive-cleanup";
 export const RECONCILE_SERVICE = "reconcile";
+export const ROUTINES_SERVICE = "routines";
 const START_TOKEN = "startToken";
+export const ROUTINE_RUN = "routineRunId";
 const SPAWN_FIELDS = [
   "projectId",
   "providerId",
@@ -186,6 +195,26 @@ const untilAborted = (signal: AbortSignal) =>
     signal.addEventListener("abort", () => resolve(), { once: true });
   });
 
+const sleepUnlessAborted = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+
+const PUSH_SENT = z.object({
+  ok: z.literal(true),
+  channels: z.array(z.enum(["web", "desktop", "mobile"])),
+});
+
 function defaultsFrom(request: Record<string, unknown>): ChatDefaults {
   // A conversation that joined an existing workplace leaves none to repeat.
   const environment = chatDefaultsSchema.shape.environment.unwrap().safeParse(request.environment);
@@ -208,7 +237,11 @@ const HOST_WORKSPACES: Record<string, HostWorkspace | undefined> = {
   [WORKPLACE_PROVIDERS.branch]: { type: "managed-worktree", baseBranch: { kind: "default" } },
 };
 
-export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now): void {
+export default function botsPlugin(
+  bb: BbPluginApi,
+  now: () => number = Date.now,
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void> = sleepUnlessAborted,
+): void {
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
   let releasedWatches = 0;
@@ -241,6 +274,12 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       label: strings.settings.retentionDays,
       description: strings.settings.retentionDaysDescription,
       default: RETENTION_DAYS_DEFAULT,
+    },
+    pauseRoutines: {
+      type: "boolean",
+      label: strings.settings.pauseRoutines,
+      description: strings.settings.pauseRoutinesDescription,
+      default: false,
     },
   });
 
@@ -1775,10 +1814,15 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   };
 
   // Starts a conversation without a person: the bot's own fields, nothing
-  // remembered as the owner's last choice.
-  const launch = async (botId: string, message: string | undefined, actor: Actor) => {
+  // remembered as the owner's last choice. A routine brings its own start.
+  const launch = async (
+    botId: string,
+    message: string | undefined,
+    actor: Actor,
+    routine?: { start: ChatStart; title: string; runId: string },
+  ) => {
     const bot = store.get(botId);
-    const { projectId, environment, firstMessage, ...execution } = bot.start;
+    const { projectId, environment, firstMessage, ...execution } = routine?.start ?? bot.start;
     const prompt = message ?? firstMessage;
     if (prompt === undefined) throw new BotsError("invalid", agentText.launch.noMessage(bot.name));
     const projects = await bb.sdk.projects.list({ includePersonal: true });
@@ -1799,11 +1843,123 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       (main) => store.addPendingStart(botId, main === undefined ? [] : [main.threadId]),
     );
     const started = await startWith(token, (startToken) =>
-      bb.sdk.threads.spawn({ ...spawnArgs, pluginMetadata: { [START_TOKEN]: startToken } }),
+      bb.sdk.threads.spawn({
+        ...spawnArgs,
+        ...(routine && { title: routine.title }),
+        pluginMetadata: {
+          [START_TOKEN]: startToken,
+          ...(routine && { [ROUTINE_RUN]: routine.runId }),
+        },
+      }),
     );
     store.record({ botId, kind: "thread.launched", actor, detail: started });
     return started;
   };
+
+  const taskRow = (row: ThreadRow): TaskRow => ({
+    status: row.status,
+    hasPendingInteraction: row.hasPendingInteraction,
+    queuedWork: row.queuedWork,
+    archivedAt: row.archivedAt,
+  });
+
+  // A routine starts with the coworker's New tasks settings alone: what the
+  // owner picked last time is no setting for a task nobody watches start.
+  const routines = createRoutineScheduler({
+    store,
+    now,
+    sleep,
+    pausedAll: async () =>
+      z
+        .boolean()
+        .catch(false)
+        .parse((await settings.get()).pauseRoutines),
+    start: async (routine, runId) => {
+      const bot = store.get(routine.botId);
+      const start = chatStart(bot.newChat, null);
+      const { projectId, model, permissionMode } = start;
+      if (projectId === undefined || model === undefined || permissionMode === undefined) {
+        const missing = Object.entries({
+          project: projectId,
+          model,
+          "permission mode": permissionMode,
+        }).flatMap(([name, value]) => (value === undefined ? [name] : []));
+        throw new RoutineConfigurationError(agentText.routines.notConfigured(bot.name, missing));
+      }
+      try {
+        const { threadId } = await launch(
+          bot.id,
+          routine.message,
+          { kind: "system", id: `routine:${routine.id}` },
+          { start, title: routine.name, runId },
+        );
+        return {
+          threadId,
+          settings: { projectId, providerId: start.providerId ?? null, model, permissionMode },
+        };
+      } catch (error) {
+        if (error instanceof BotsError && error.code !== "conflict")
+          throw new RoutineConfigurationError(error.message);
+        throw error;
+      }
+    },
+    findStarted: async (runId) => {
+      const rows = await bb.sdk.threads.list({
+        originPluginId: bb.pluginId,
+        includeHidden: true,
+        limit: THREAD_IDS_MAX,
+      });
+      if (rows.length === 0) return null;
+      const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({
+        threadIds: rows.map((row) => row.id),
+      });
+      return threads.find(({ metadata }) => metadata[ROUTINE_RUN] === runId)?.threadId ?? null;
+    },
+    task: async (threadId) => {
+      const row = (await rowsOf([threadId], { includeHidden: true })).get(threadId);
+      if (row === undefined) return { row: null, below: [] };
+      const below = (await treesBelow([threadId])).get(threadId) ?? [];
+      return { row: taskRow(row), below: below.map(taskRow) };
+    },
+    stop: async (threadId) => {
+      await bb.sdk.threads.stop({ threadId });
+    },
+    retryHandoff: (threadId, failedAt) => readRetryHandoff(bb, { threadId, failedAt, now: now() }),
+    notify: async (push) => {
+      await bb.sdk.plugins.callRpc({
+        pluginId: "push-notifications",
+        method: "notifications.send",
+        input: push,
+        outputSchema: PUSH_SENT,
+      });
+    },
+    markDone: (threadId) => store.complete(threadId),
+    warn: (message) => bb.log.warn(message),
+  });
+
+  bb.events.on("thread.created", async ({ thread }) => {
+    let runId: string | null = null;
+    if (thread.originPluginId === bb.pluginId) {
+      const metadata = await bb.sdk.threads.getPluginMetadata({ threadId: thread.id });
+      const value = metadata[ROUTINE_RUN];
+      runId = typeof value === "string" ? value : null;
+    }
+    routines.noteCreated(thread, runId);
+  });
+  bb.events.on("thread.active", ({ thread }) => routines.noteActive(thread.id));
+  bb.events.on("turn.failed", ({ threadId, requestId }) =>
+    routines.noteFailed(threadId, requestId),
+  );
+  bb.events.on("thread.failed", ({ thread }) => routines.noteFailed(thread.id, null));
+  for (const event of [
+    "thread.idle",
+    "thread.archived",
+    "thread.deleted",
+    "interaction.pending",
+    "experimental_thread.events",
+  ] as const)
+    bb.events.on(event, ({ thread }) => routines.noteChange(thread.id));
+  bb.background.service(ROUTINES_SERVICE, { start: (signal) => routines.serve(signal) });
 
   const create = (input: CreateBotInput, actor: Actor) =>
     store.transaction(() => {
