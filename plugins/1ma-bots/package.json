@@ -19,6 +19,7 @@
     "@get-bb/plugin-sdk": "0.6.132",
     "@radix-ui/react-label": "^2.1.8",
     "@radix-ui/react-slot": "^1.2.4",
+    "cron-parser": "^5.10.3",
     "zod": "^4.3.6"
   },
   "devDependencies": {
