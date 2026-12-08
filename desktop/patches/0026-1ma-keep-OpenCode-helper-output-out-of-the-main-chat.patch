@@ -1,0 +1,826 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <hello@1ma.ai>
+Date: Tue, 8 Dec 2026 23:26:12 +0100
+Subject: [PATCH] 1ma: keep OpenCode helper output out of the main chat in Full
+ Access
+
+Unless the client opts in to child-session updates, OpenCode projects the
+updates of a helper (subagent) into the root ACP session. The translator then
+mixes the helper's text into the main agent's stream: the main answer is cut,
+the helper's text lands inside it and the rest of the answer becomes a second
+message.
+
+An OpenCode task session started in Full Access now opts in with
+clientCapabilities._meta["opencode/child-session-updates"] = true. OpenCode
+then sends helper updates as opencode/session/child_update, which the bridge
+already drops, so the main chat holds only the main agent's work. The main
+agent still receives the helper's report from OpenCode itself.
+
+A helper's permission request still arrives on the root session, marked with
+toolCall._meta["opencode/child-session"]. In an opted-in session whose agent
+advertises the capability, a marked request is answered before
+notePermissionToolCall, whose same-kind fallback would otherwise bind it to an
+open main-agent call and rewrite that row: allow once, as Full Access answers
+every request; cancelled when it names another session or the session has
+already left Full Access (the restart window of a mode switch).
+
+Other modes, other agents and the discovery connections send no opt-in and run
+the code as before, so outside Full Access the cut message remains.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../src/bridge/agent-connection.test.ts       |  59 +++++
+ .../src/bridge/agent-connection.ts            |  15 +-
+ .../src/bridge/bridge.test.ts                 | 234 ++++++++++++++++++
+ .../provider-bridge-acp/src/bridge/bridge.ts  |  30 +++
+ .../src/bridge/fake-acp-agent.mjs             | 166 +++++++++++++
+ .../bridge/opencode-child-permission.test.ts  |  70 ++++++
+ .../src/bridge/opencode-child-permission.ts   |  25 ++
+ 7 files changed, 596 insertions(+), 3 deletions(-)
+ create mode 100644 packages/provider-bridge-acp/src/bridge/opencode-child-permission.test.ts
+ create mode 100644 packages/provider-bridge-acp/src/bridge/opencode-child-permission.ts
+
+diff --git a/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts b/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
+index 623d417..921b20e 100644
+--- a/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
++++ b/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
+@@ -9,6 +9,7 @@ import {
+   AcpAgentExitedError,
+   createAcpAgentConnection,
+   formatAgentError,
++  requestAcpInitialize,
+   type AcpAgentConnection,
+   type AcpAgentExitInfo,
+ } from "./agent-connection.js";
+@@ -304,3 +305,61 @@ describe("ACP agent stdio lifecycle", () => {
+     });
+   });
+ });
++
++describe("requestAcpInitialize", () => {
++  it.each([
++    { picker: false, childUpdates: false, meta: undefined },
++    {
++      picker: true,
++      childUpdates: false,
++      meta: { parameterizedModelPicker: true },
++    },
++    {
++      picker: false,
++      childUpdates: true,
++      meta: { "opencode/child-session-updates": true },
++    },
++    {
++      picker: true,
++      childUpdates: true,
++      meta: {
++        parameterizedModelPicker: true,
++        "opencode/child-session-updates": true,
++      },
++    },
++  ])(
++    "sends client _meta for picker $picker and child updates $childUpdates",
++    async ({ picker, childUpdates, meta }) => {
++      const sent: unknown[] = [];
++      const connection: AcpAgentConnection = {
++        async request(args) {
++          sent.push(args.params);
++          return args.resultSchema.parse({
++            protocolVersion: 1,
++            agentCapabilities: {},
++          });
++        },
++        notify() {},
++        async kill() {},
++        exited: false,
++      };
++
++      await requestAcpInitialize(connection, {
++        parameterizedModelPicker: picker,
++        fsAccess: false,
++        childSessionUpdates: childUpdates,
++      });
++
++      expect(sent).toEqual([
++        expect.objectContaining({
++          clientCapabilities: {
++            fs: { readTextFile: false, writeTextFile: false },
++            terminal: false,
++            auth: { terminal: true },
++            ...(meta === undefined ? {} : { _meta: meta }),
++          },
++        }),
++      ]);
++    },
++  );
++});
+diff --git a/packages/provider-bridge-acp/src/bridge/agent-connection.ts b/packages/provider-bridge-acp/src/bridge/agent-connection.ts
+index 46dda55..d27ee9e 100644
+--- a/packages/provider-bridge-acp/src/bridge/agent-connection.ts
++++ b/packages/provider-bridge-acp/src/bridge/agent-connection.ts
+@@ -12,6 +12,7 @@ import {
+   type AcpAgentCapabilities,
+ } from "../client/capabilities.js";
+ import { z } from "zod";
++import { OPENCODE_CHILD_SESSION_UPDATES } from "./opencode-child-permission.js";
+ 
+ const STDERR_TAIL_MAX_CHUNKS = 40;
+ export interface AcpAgentRequestResponder {
+@@ -358,15 +359,20 @@ function acpClientCapabilities(
+   parameterizedModelPicker: boolean,
+   fsAccess: boolean,
+   elicitation: boolean,
++  childSessionUpdates: boolean,
+ ) {
++  const meta = {
++    ...(parameterizedModelPicker === true
++      ? { parameterizedModelPicker: true }
++      : {}),
++    ...(childSessionUpdates ? { [OPENCODE_CHILD_SESSION_UPDATES]: true } : {}),
++  };
+   return {
+     fs: { readTextFile: fsAccess, writeTextFile: fsAccess },
+     terminal: false,
+     auth: { terminal: true },
+     ...(elicitation ? { elicitation: { form: {} } } : {}),
+-    ...(parameterizedModelPicker === true
+-      ? { _meta: { parameterizedModelPicker: true } }
+-      : {}),
++    ...(Object.keys(meta).length > 0 ? { _meta: meta } : {}),
+   };
+ }
+ 
+@@ -378,10 +384,12 @@ export async function requestAcpInitialize(
+     parameterizedModelPicker,
+     fsAccess,
+     elicitation = false,
++    childSessionUpdates = false,
+   }: {
+     parameterizedModelPicker: boolean;
+     fsAccess: boolean;
+     elicitation?: boolean;
++    childSessionUpdates?: boolean;
+   },
+ ): Promise<AcpAgentCapabilities> {
+   const result = await connection.request({
+@@ -393,6 +401,7 @@ export async function requestAcpInitialize(
+         parameterizedModelPicker,
+         fsAccess,
+         elicitation,
++        childSessionUpdates,
+       ),
+     },
+     resultSchema: z.unknown(),
+diff --git a/packages/provider-bridge-acp/src/bridge/bridge.test.ts b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
+index 7698ef9..c6c4c37 100644
+--- a/packages/provider-bridge-acp/src/bridge/bridge.test.ts
++++ b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
+@@ -514,6 +514,42 @@ function loggedAcpRequests(path: string): LoggedAcpRequest[] {
+     .map((line) => JSON.parse(line) as LoggedAcpRequest);
+ }
+ 
++function initializeMetas(path: string): unknown[] {
++  return loggedAcpRequests(path)
++    .filter((request) => request.method === "initialize")
++    .map((request) => {
++      const capabilities = request.params?.["clientCapabilities"];
++      return typeof capabilities === "object" &&
++        capabilities !== null &&
++        "_meta" in capabilities
++        ? capabilities._meta
++        : undefined;
++    });
++}
++
++async function waitForPermissionCard(
++  index: number,
++): Promise<BridgeJsonRpcOutputMessage> {
++  return waitFor(
++    () =>
++      output.messages.filter(
++        (message) =>
++          message.method === "interaction/request" && message.id !== undefined,
++      )[index],
++    "forwarded permission request",
++  );
++}
++
++function answerPermissionCard(card: BridgeJsonRpcOutputMessage): void {
++  handleLine(
++    JSON.stringify({
++      jsonrpc: "2.0",
++      id: card.id,
++      result: { decision: "allow_once", grantedPermissions: null },
++    }),
++  );
++}
++
+ async function advanceBusyQuietTimer(): Promise<void> {
+   await waitFor(
+     () => (vi.getTimerCount() > 0 ? true : undefined),
+@@ -3416,6 +3452,204 @@ describe("acp bridge", () => {
+     expect(agentMessageTexts()).toContain("permission:yes");
+   });
+ 
++  it.each([
++    { dialectId: "opencode", permissionMode: "full" as const, optedIn: true },
++    {
++      dialectId: "opencode",
++      permissionMode: "accept-edits" as const,
++      optedIn: false,
++    },
++    { dialectId: "acp", permissionMode: "full" as const, optedIn: false },
++  ])(
++    "opts in to helper updates for $dialectId in $permissionMode: $optedIn",
++    async ({ dialectId, permissionMode, optedIn }) => {
++      const requestLog = join(workspaceDir, "child-updates-requests.jsonl");
++      await startThread({
++        dialectId,
++        permissionMode,
++        envVars: {
++          FAKE_ACP_CHILD_UPDATES: "1",
++          FAKE_ACP_REQUEST_LOG: requestLog,
++        },
++      });
++      expect(initializeMetas(requestLog)).toEqual([
++        optedIn ? { "opencode/child-session-updates": true } : undefined,
++      ]);
++    },
++  );
++
++  it.each([
++    { discovery: "session models", modelLines: undefined },
++    { discovery: "session options", modelLines: "fake/default" },
++  ])(
++    "never opts in to helper updates while discovering OpenCode $discovery",
++    async ({ modelLines }) => {
++      const requestLog = join(workspaceDir, "child-updates-discovery.jsonl");
++      const modelListId = sendModelList({
++        dialectId: "opencode",
++        ...(modelLines === undefined ? {} : { modelLines }),
++        envVars: {
++          FAKE_ACP_CHILD_UPDATES: "1",
++          FAKE_ACP_REQUEST_LOG: requestLog,
++        },
++      });
++      expect((await waitForResponse(modelListId)).error).toBeUndefined();
++      expect(initializeMetas(requestLog)).toEqual([undefined]);
++    },
++  );
++
++  it("keeps an OpenCode helper's output out of the main answer in Full Access", async () => {
++    const { providerThreadId } = await startThread({
++      dialectId: "opencode",
++      envVars: { FAKE_ACP_CHILD_UPDATES: "1" },
++    });
++    await completeTurnWith(
++      providerThreadId,
++      "child-stream",
++      executionOptions({}),
++    );
++    expect(agentMessageTexts()).toEqual(["main part one. main part two."]);
++    expect(JSON.stringify(output.messages)).not.toMatch(/helper-|ses_child/);
++  });
++
++  it.each([
++    { mark: "OpenCode's mark", prompt: "child-permission root-open-call" },
++    {
++      mark: "a malformed mark",
++      prompt: "child-permission root-open-call malformed-mark",
++    },
++  ])(
++    "allows a helper's request with $mark in Full Access without touching the main agent's open call",
++    async ({ prompt }) => {
++      const { providerThreadId } = await startThread({
++        dialectId: "opencode",
++        envVars: { FAKE_ACP_CHILD_UPDATES: "1" },
++      });
++      expect(
++        await completeTurnWith(providerThreadId, prompt, executionOptions({})),
++      ).toBe("permission:once");
++      expect(notifications("interaction/request")).toHaveLength(0);
++      const completed = JSON.stringify(threadEventsOfType("item/completed"));
++      expect(completed).toContain("root-title");
++      expect(completed).toContain("root-input");
++      expect(JSON.stringify(output.messages)).not.toContain("helper-");
++    },
++  );
++
++  it.each([
++    { dialectId: "opencode", childUpdates: "1", outcome: "cancelled" },
++    { dialectId: "opencode", childUpdates: "legacy", outcome: "once" },
++    { dialectId: "acp", childUpdates: "1", outcome: "once" },
++  ])(
++    "answers a marked request for another session in Full Access for $dialectId with child updates $childUpdates: $outcome",
++    async ({ dialectId, childUpdates, outcome }) => {
++      const { providerThreadId } = await startThread({
++        dialectId,
++        envVars: { FAKE_ACP_CHILD_UPDATES: childUpdates },
++      });
++      expect(
++        await completeTurnWith(
++          providerThreadId,
++          "child-permission foreign-session",
++          executionOptions({}),
++        ),
++      ).toBe(`permission:${outcome}`);
++      expect(notifications("interaction/request")).toHaveLength(0);
++    },
++  );
++
++  it("asks today's card for a helper's request outside Full Access", async () => {
++    const { bbThreadId, providerThreadId } = await startThread({
++      dialectId: "opencode",
++      permissionMode: "accept-edits",
++      permissionEscalation: "ask",
++      envVars: { FAKE_ACP_CHILD_UPDATES: "1" },
++    });
++    const turnId = sendTurnRequest("turn/start", providerThreadId, {
++      options: executionOptions({ permissionMode: "accept-edits" }),
++      input: [{ type: "text", text: "child-permission", mentions: [] }],
++    });
++    expect((await waitForResponse(turnId)).error).toBeUndefined();
++    const card = await waitForPermissionCard(0);
++    expect(card.params).toMatchObject({
++      threadId: bbThreadId,
++      providerThreadId,
++      turnId: null,
++    });
++    expect((card.params as { payload?: unknown }).payload).toEqual({
++      kind: "approval",
++      subject: {
++        kind: "tool_use",
++        itemId: "ses_child:call_1",
++        tool: "other",
++        presentation: {
++          label: { pending: "Running tool", completed: "Ran tool" },
++          icon: { glyph: "Toolbox" },
++          title: "Helper: helper-title",
++        },
++      },
++      reason: null,
++      availableDecisions: ["allow_once", "allow_for_session", "deny"],
++    });
++    answerPermissionCard(card);
++    await waitForTurnCompleted();
++    expect(agentMessageTexts().at(-1)).toBe("permission:once");
++  });
++
++  it("drops the helper opt-in when a turn leaves Full Access", async () => {
++    const requestLog = join(workspaceDir, "child-updates-switch.jsonl");
++    const envVars = {
++      FAKE_ACP_LOAD_SESSION: "1",
++      FAKE_ACP_CHILD_UPDATES: "1",
++      FAKE_ACP_REQUEST_LOG: requestLog,
++    };
++    const { providerThreadId } = await startThread({
++      dialectId: "opencode",
++      envVars,
++    });
++    const turnId = sendTurnRequest("turn/start", providerThreadId, {
++      options: executionOptions({ permissionMode: "accept-edits", envVars }),
++      input: [{ type: "text", text: "child-permission", mentions: [] }],
++    });
++    expect((await waitForResponse(turnId)).error).toBeUndefined();
++    const card = await waitForPermissionCard(0);
++    expect(initializeMetas(requestLog)).toEqual([
++      { "opencode/child-session-updates": true },
++      undefined,
++    ]);
++    answerPermissionCard(card);
++    await waitForTurnCompleted();
++    expect(agentMessageTexts().at(-1)).toBe("permission:once");
++  });
++
++  it("opts in to helper updates when a turn enters Full Access", async () => {
++    const requestLog = join(workspaceDir, "child-updates-switch.jsonl");
++    const envVars = {
++      FAKE_ACP_LOAD_SESSION: "1",
++      FAKE_ACP_CHILD_UPDATES: "1",
++      FAKE_ACP_REQUEST_LOG: requestLog,
++    };
++    const { providerThreadId } = await startThread({
++      dialectId: "opencode",
++      permissionMode: "accept-edits",
++      permissionEscalation: "ask",
++      envVars,
++    });
++    expect(
++      await completeTurnWith(
++        providerThreadId,
++        "child-permission root-open-call",
++        executionOptions({ permissionMode: "full", envVars }),
++      ),
++    ).toBe("permission:once");
++    expect(initializeMetas(requestLog)).toEqual([
++      undefined,
++      { "opencode/child-session-updates": true },
++    ]);
++    expect(notifications("interaction/request")).toHaveLength(0);
++    expect(JSON.stringify(output.messages)).not.toContain("helper-");
++  });
++
+   it("keeps session grants in the bridge instead of asking the agent to always allow", async () => {
+     const forwardedPermissions = (): BridgeJsonRpcOutputMessage[] =>
+       output.messages.filter(
+diff --git a/packages/provider-bridge-acp/src/bridge/bridge.ts b/packages/provider-bridge-acp/src/bridge/bridge.ts
+index 8389735..6c298e0 100644
+--- a/packages/provider-bridge-acp/src/bridge/bridge.ts
++++ b/packages/provider-bridge-acp/src/bridge/bridge.ts
+@@ -90,6 +90,10 @@ import {
+   applyOpenCodeSessionPermissions,
+   openCodeUsesSessionPermissions,
+ } from "./opencode-session-permissions.js";
++import {
++  answerOpenCodeChildPermission,
++  OPENCODE_CHILD_SESSION_UPDATES,
++} from "./opencode-child-permission.js";
+ import { planAcpElicitation } from "../elicitation.js";
+ import {
+   buildAcpPermissionInteractionPayload,
+@@ -235,6 +239,7 @@ interface AcpThreadSession {
+   turnSettled: Promise<void> | undefined;
+   pendingPermissions: Set<PendingAcpPermission>;
+   sessionGrants: Set<string>;
++  openCodeChildPermissions: boolean;
+   pendingElicitations: Set<AcpAgentRequestResponder>;
+   pendingToolCalls: Set<AbortController>;
+   cursorMcpApproval: CursorMcpApproval | undefined;
+@@ -2006,6 +2011,24 @@ function handlePermissionRequest(
+   }
+ 
+   const toolCall = parsed.data.toolCall;
++  const childAnswer = answerOpenCodeChildPermission({
++    enabled: session.openCodeChildPermissions,
++    permissionMode: session.policy.permissionMode,
++    rootSessionId: session.providerThreadId,
++    sessionId: parsed.data.sessionId,
++    toolCall,
++  });
++  if (childAnswer === "cancelled") {
++    responder.result({ outcome: { outcome: "cancelled" } });
++    return;
++  }
++  if (childAnswer === "allow_once") {
++    respondPermission(
++      { responder, options: parsed.data.options },
++      "allow_once",
++    );
++    return;
++  }
+   const bound =
+     toolCall?.toolCallId !== undefined
+       ? session.translator.notePermissionToolCall(session.bbThreadId, {
+@@ -2445,6 +2468,7 @@ async function startAgentSession(
+     turnSettled: undefined,
+     pendingPermissions: new Set(),
+     sessionGrants: new Set(),
++    openCodeChildPermissions: false,
+     pendingElicitations: new Set(),
+     pendingToolCalls: new Set(),
+     cursorMcpApproval: undefined,
+@@ -2454,12 +2478,18 @@ async function startAgentSession(
+   sessionsByBbThreadId.set(bbThreadId, session);
+ 
+   try {
++    const childSessionUpdates =
++      dialect.id === "opencode" && params.permissionMode === "full";
+     const capabilities = await requestAcpInitialize(connection, {
+       parameterizedModelPicker: params.parameterizedModelPicker,
+       fsAccess: true,
+       elicitation: true,
++      childSessionUpdates,
+     });
+     session.capabilities = capabilities;
++    session.openCodeChildPermissions =
++      childSessionUpdates &&
++      capabilities.meta[OPENCODE_CHILD_SESSION_UPDATES] === true;
+     await authenticateAcpAgent({
+       connection,
+       env: childEnv,
+diff --git a/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs b/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
+index 9572495..a388d70 100755
+--- a/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
++++ b/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
+@@ -96,6 +96,12 @@
+  *                            → write the `--list-models` working directory
+  * - FAKE_ACP_SESSION_DELETE_LOG
+  *                            → append the id passed to `session delete <id>`
++ * - FAKE_ACP_CHILD_UPDATES=1 → advertise OpenCode's child-session updates
++ *                              always; send helper updates as
++ *                              opencode/session/child_update only to a client
++ *                              that opted in, else project them into the root
++ * - FAKE_ACP_CHILD_UPDATES=legacy
++ *                            → never advertise; always project helper updates
+  *
+  * Prompt texts that script agent-initiated work after the turn has ended:
+  * - "then-unprompted-stream"     → message chunks and a finished tool call
+@@ -107,6 +113,11 @@
+  * - "advertise-commands"         → advertise two slash commands, twice
+  * - "ask-form"                   → ask a two-field form question
+  * - "ask-form-too-large"         → ask a form with more fields than bb shows
++ * - "child-stream"               → root text, helper updates, root text
++ * - "child-permission"           → a helper's marked permission request;
++ *                                  "root-open-call" keeps a root call open
++ *                                  around it, "foreign-session" and
++ *                                  "malformed-mark" vary the request
+  */
+ 
+ import { spawn } from "node:child_process";
+@@ -173,6 +184,8 @@ const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1";
+ let sessionBusyPromptsLeft = Number(
+   process.env.FAKE_ACP_SESSION_BUSY_PROMPTS ?? "0",
+ );
++const childUpdatesMode = process.env.FAKE_ACP_CHILD_UPDATES;
++let childUpdatesOptedIn = false;
+ const UNPROMPTED_DELAY_MS = 150;
+ // `--list-models` is the agent's own model-list mode: the bridge derives its
+ // list command from the launch spec's agent binary plus `modelCli.listArgs`,
+@@ -304,6 +317,56 @@ function messageChunk(text) {
+   };
+ }
+ 
++const CHILD_SESSION_ID = "ses_child";
++const CHILD_TITLE = "Helper";
++
++function childMeta() {
++  return {
++    "opencode/child-session": {
++      id: CHILD_SESSION_ID,
++      parentID: activeSessionId,
++      depth: 1,
++      title: CHILD_TITLE,
++    },
++  };
++}
++
++function projectChildUpdate(update) {
++  const projected = { ...update, _meta: childMeta() };
++  if (
++    projected.sessionUpdate === "tool_call" ||
++    projected.sessionUpdate === "tool_call_update"
++  ) {
++    projected.toolCallId = `${CHILD_SESSION_ID}:${update.toolCallId}`;
++    if (update.title) projected.title = `${CHILD_TITLE}: ${update.title}`;
++  }
++  return projected;
++}
++
++function notifyChild(event) {
++  const routed = childUpdatesMode === "1" && childUpdatesOptedIn;
++  if (routed) {
++    send({
++      jsonrpc: "2.0",
++      method: "opencode/session/child_update",
++      params: {
++        rootSessionId: activeSessionId,
++        childSessionId: CHILD_SESSION_ID,
++        parentSessionId: activeSessionId,
++        depth: 1,
++        title: CHILD_TITLE,
++        ...(event.type === "update"
++          ? { type: "update", update: projectChildUpdate(event.update) }
++          : event),
++      },
++    });
++    return;
++  }
++  if (event.type === "update") {
++    notifyUpdate(projectChildUpdate(event.update));
++  }
++}
++
+ function effortOptionForModel(model) {
+   if (unmappedReasoningConfig) {
+     return {
+@@ -763,6 +826,102 @@ async function handlePrompt(message) {
+         () => notifyUpdate(messageChunk("permission:error")),
+       );
+     }, UNPROMPTED_DELAY_MS);
++  } else if (text.includes("child-stream")) {
++    notifyUpdate(messageChunk("main part one. "));
++    notifyChild({ type: "status", status: "running" });
++    notifyChild({ type: "update", update: messageChunk("helper-text") });
++    notifyChild({
++      type: "update",
++      update: {
++        sessionUpdate: "agent_thought_chunk",
++        content: { type: "text", text: "helper-thought" },
++      },
++    });
++    notifyChild({
++      type: "update",
++      update: {
++        sessionUpdate: "tool_call",
++        toolCallId: "call_1",
++        title: "helper-read",
++        kind: "read",
++        status: "in_progress",
++        rawInput: { filePath: "/w/helper-notes.md" },
++      },
++    });
++    notifyChild({
++      type: "update",
++      update: {
++        sessionUpdate: "tool_call_update",
++        toolCallId: "call_1",
++        status: "completed",
++      },
++    });
++    notifyChild({ type: "status", status: "completed" });
++    notifyUpdate(messageChunk("main part two."));
++  } else if (text.includes("child-permission")) {
++    const rootOpenCall = text.includes("root-open-call");
++    if (rootOpenCall) {
++      notifyUpdate({
++        sessionUpdate: "tool_call",
++        toolCallId: "root-job",
++        title: "root-title",
++        kind: "other",
++        status: "in_progress",
++        rawInput: { job: "root-input" },
++      });
++    }
++    notifyChild({
++      type: "update",
++      update: {
++        sessionUpdate: "tool_call",
++        toolCallId: "call_1",
++        title: "helper-title",
++        kind: "other",
++        status: "pending",
++        rawInput: { job: "helper-input" },
++      },
++    });
++    let outcome = "cancelled";
++    try {
++      const result = await requestClient("session/request_permission", {
++        sessionId: text.includes("foreign-session")
++          ? "ses_foreign"
++          : activeSessionId,
++        toolCall: {
++          toolCallId: `${CHILD_SESSION_ID}:call_1`,
++          name: "helper_job",
++          title: `${CHILD_TITLE}: helper-title`,
++          kind: "other",
++          status: "pending",
++          locations: [],
++          rawInput: { job: "helper-input" },
++          _meta: text.includes("malformed-mark")
++            ? { "opencode/child-session": "x" }
++            : childMeta(),
++        },
++        options: [
++          { optionId: "once", name: "Allow once", kind: "allow_once" },
++          { optionId: "always", name: "Always allow", kind: "allow_always" },
++          { optionId: "reject", name: "Reject", kind: "reject_once" },
++        ],
++      });
++      outcome =
++        result?.outcome?.outcome === "selected"
++          ? result.outcome.optionId
++          : result?.outcome?.outcome === "cancelled"
++            ? "cancelled"
++            : "invalid";
++    } catch {
++      outcome = "error";
++    }
++    if (rootOpenCall) {
++      notifyUpdate({
++        sessionUpdate: "tool_call_update",
++        toolCallId: "root-job",
++        status: "completed",
++      });
++    }
++    notifyUpdate(messageChunk(`permission:${outcome}`));
+   } else if (text.includes("advertise-commands")) {
+     const availableCommands = [
+       { name: "review", description: "Review the current diff" },
+@@ -936,6 +1095,10 @@ async function handleMessage(message) {
+           ? "default"
+           : "default[]";
+       }
++      childUpdatesOptedIn =
++        message.params?.clientCapabilities?._meta?.[
++          "opencode/child-session-updates"
++        ] === true;
+       send({
+         jsonrpc: "2.0",
+         id: message.id,
+@@ -944,6 +1107,9 @@ async function handleMessage(message) {
+           agentCapabilities: {
+             loadSession,
+             promptCapabilities: { image: false },
++            ...(childUpdatesMode === "1"
++              ? { _meta: { "opencode/child-session-updates": true } }
++              : {}),
+             ...(forkSession ||
+             resumeSession ||
+             closeSession ||
+diff --git a/packages/provider-bridge-acp/src/bridge/opencode-child-permission.test.ts b/packages/provider-bridge-acp/src/bridge/opencode-child-permission.test.ts
+new file mode 100644
+index 0000000..a8e2f91
+--- /dev/null
++++ b/packages/provider-bridge-acp/src/bridge/opencode-child-permission.test.ts
+@@ -0,0 +1,70 @@
++import { describe, expect, it } from "vitest";
++import { answerOpenCodeChildPermission } from "./opencode-child-permission.js";
++
++const mark = {
++  "opencode/child-session": {
++    id: "ses_child",
++    parentID: "ses_root",
++    depth: 1,
++    title: "Helper",
++  },
++};
++
++function answer(
++  overrides: Partial<Parameters<typeof answerOpenCodeChildPermission>[0]>,
++): ReturnType<typeof answerOpenCodeChildPermission> {
++  return answerOpenCodeChildPermission({
++    enabled: true,
++    permissionMode: "full",
++    rootSessionId: "ses_root",
++    sessionId: "ses_root",
++    toolCall: { toolCallId: "ses_child:call_1", _meta: mark },
++    ...overrides,
++  });
++}
++
++describe("answerOpenCodeChildPermission", () => {
++  it("allows a marked request for the root session in Full Access once", () => {
++    expect(answer({})).toBe("allow_once");
++  });
++
++  it.each([
++    { name: "no tool call", toolCall: undefined },
++    { name: "no _meta", toolCall: { toolCallId: "call_1" } },
++    { name: "an array _meta", toolCall: { _meta: [mark] } },
++    { name: "another _meta key", toolCall: { _meta: { other: true } } },
++    {
++      name: "an undefined mark",
++      toolCall: { _meta: { "opencode/child-session": undefined } },
++    },
++    {
++      name: "an inherited mark",
++      toolCall: { _meta: Object.create(mark) },
++    },
++  ])("leaves a request with $name to today's path", ({ toolCall }) => {
++    expect(answer({ toolCall })).toBeNull();
++  });
++
++  it("leaves every request to today's path when the session did not opt in", () => {
++    expect(answer({ enabled: false })).toBeNull();
++    expect(answer({ enabled: false, sessionId: "ses_other" })).toBeNull();
++  });
++
++  it("cancels a marked request for another session", () => {
++    expect(answer({ sessionId: "ses_other" })).toBe("cancelled");
++  });
++
++  it("cancels a marked request once the session has left Full Access", () => {
++    expect(answer({ permissionMode: "accept-edits" })).toBe("cancelled");
++  });
++
++  it.each([
++    { name: "null", value: null },
++    { name: "a string", value: "x" },
++    { name: "a malformed object", value: { id: 7 } },
++  ])("counts a $name mark as marked", ({ value }) => {
++    const toolCall = { _meta: { "opencode/child-session": value } };
++    expect(answer({ toolCall })).toBe("allow_once");
++    expect(answer({ toolCall, sessionId: "ses_other" })).toBe("cancelled");
++  });
++});
+diff --git a/packages/provider-bridge-acp/src/bridge/opencode-child-permission.ts b/packages/provider-bridge-acp/src/bridge/opencode-child-permission.ts
+new file mode 100644
+index 0000000..b3c17b3
+--- /dev/null
++++ b/packages/provider-bridge-acp/src/bridge/opencode-child-permission.ts
+@@ -0,0 +1,25 @@
++import { isJsonObject } from "../session/decode.js";
++
++export const OPENCODE_CHILD_SESSION_UPDATES = "opencode/child-session-updates";
++export const OPENCODE_CHILD_SESSION_META = "opencode/child-session";
++
++export function answerOpenCodeChildPermission(args: {
++  enabled: boolean;
++  permissionMode: "accept-edits" | "full";
++  rootSessionId: string;
++  sessionId: string;
++  toolCall: Readonly<Record<string, unknown>> | undefined;
++}): "cancelled" | "allow_once" | null {
++  const meta = args.toolCall?.["_meta"];
++  if (
++    !args.enabled ||
++    !isJsonObject(meta) ||
++    !Object.hasOwn(meta, OPENCODE_CHILD_SESSION_META) ||
++    meta[OPENCODE_CHILD_SESSION_META] === undefined
++  ) {
++    return null;
++  }
++  return args.sessionId === args.rootSessionId && args.permissionMode === "full"
++    ? "allow_once"
++    : "cancelled";
++}
