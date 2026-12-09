@@ -53,6 +53,7 @@ export const ROUTINE_TABLES = `
     failed_request_id TEXT,
     failed_at INTEGER,
     notified_at INTEGER,
+    timed_out_at INTEGER,
     created_at INTEGER NOT NULL,
     started_at INTEGER,
     finished_at INTEGER,
@@ -129,6 +130,7 @@ export interface RoutineRun {
   failedRequestId: string | null;
   failedAt: number | null;
   notifiedAt: number | null;
+  timedOutAt: number | null;
   createdAt: number;
   startedAt: number | null;
   finishedAt: number | null;
@@ -144,7 +146,8 @@ export interface StartSettings {
 const RUN_COLUMNS = `id, routine_id AS routineId, trigger, status, skip_reason AS skipReason, error,
   thread_id AS threadId, scheduled_for AS scheduledFor, start_attempts AS startAttempts,
   retry_at AS retryAt, active_at AS activeAt, failed_request_id AS failedRequestId,
-  failed_at AS failedAt, notified_at AS notifiedAt, created_at AS createdAt,
+  failed_at AS failedAt, notified_at AS notifiedAt, timed_out_at AS timedOutAt,
+  created_at AS createdAt,
   started_at AS startedAt, finished_at AS finishedAt`;
 
 const toRoutine = (row: RoutineRow): Routine => ({
@@ -662,8 +665,20 @@ export function runOfLineage(store: BotStore, threadId: string): string | null {
 export function noteActive(store: BotStore, runId: string, at: number): void {
   store.database
     .prepare(
-      `UPDATE routine_runs SET active_at = ?, failed_at = NULL, failed_request_id = NULL
+      `UPDATE routine_runs
+       SET active_at = CASE WHEN active_at IS NULL OR failed_at IS NOT NULL THEN ? ELSE active_at END,
+         failed_at = NULL, failed_request_id = NULL
        WHERE owner_id = ? AND id = ? AND status = 'running'`,
+    )
+    .run(at, store.owner, runId);
+}
+
+// The run's time is up: its tasks are being stopped, and it ends once they are.
+export function noteTimedOut(store: BotStore, runId: string, at: number): void {
+  store.database
+    .prepare(
+      `UPDATE routine_runs SET timed_out_at = ?
+       WHERE owner_id = ? AND id = ? AND status = 'running' AND timed_out_at IS NULL`,
     )
     .run(at, store.owner, runId);
 }

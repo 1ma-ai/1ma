@@ -6103,6 +6103,68 @@ describe("a routine's task", () => {
     expect(launched.at(-1)).toEqual({ actor_kind: "routine", actor_id: t.routine.id });
   });
 
+  it("started before a restart is found again beyond the first 200 of the plugin's tasks", async () => {
+    const t = await botSettings({
+      projectId: "proj_site",
+      execution: { providerId: "codex", model: "gpt", reasoningLevel: "high" },
+      permissionMode: "auto",
+    });
+    const store = new BotStore(
+      t.bb.storage.database(),
+      () => START,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+    const routine = createRoutine(
+      store,
+      {
+        botId: t.bot.id,
+        name: "Landing check",
+        trigger: { type: "schedule", cron: "0 9 * * 1", timezone: "Europe/Warsaw" },
+        message: "Check the landing",
+        enabled: true,
+      },
+      START,
+    );
+    const run = queueManualRun(store, routine.id, START)!;
+    t.bb.storage
+      .database()
+      .prepare("UPDATE routine_runs SET start_attempts = 1 WHERE id = ?")
+      .run(run.id);
+    const ids = Array.from({ length: 201 }, (_, index) => `thr_p${index}`);
+    const rowOf = (id: string) => ({
+      ...makeThreadResponse({ id, status: "active" }),
+      hasPendingInteraction: false,
+      queuedWork: "none" as const,
+    });
+    type ListFilter = { threadIds?: string[]; offset?: number; limit?: number } | undefined;
+    t.harness.sdk.stub("threads.list", async (filter: ListFilter) =>
+      filter?.threadIds !== undefined
+        ? filter.threadIds.map(rowOf)
+        : ids.slice(filter?.offset ?? 0, (filter?.offset ?? 0) + (filter?.limit ?? 200)).map(rowOf),
+    );
+    t.harness.sdk.stub(
+      "threads.experimental_listPluginMetadata",
+      async ({ threadIds }: { threadIds: string[] }) => ({
+        threads: threadIds.map((threadId) => ({
+          threadId,
+          metadata: threadId === "thr_p200" ? { routineRunId: run.id } : {},
+        })),
+      }),
+    );
+    const spawnsBefore = t.harness.sdk.callsTo("threads.spawn").length;
+    const service = t.harness.behavior.runService(ROUTINES_SERVICE);
+    await vi.waitFor(() =>
+      expect(runsOf(store, routine.id)[0]).toMatchObject({
+        status: "running",
+        threadId: "thr_p200",
+      }),
+    );
+    service.controller.abort();
+    await service.done;
+    expect(t.harness.sdk.callsTo("threads.spawn").length).toBe(spawnsBefore);
+  });
+
   it("is not started, and the routine pauses, while a New tasks setting is missing", async () => {
     const t = await due({
       projectId: "proj_site",
@@ -6263,6 +6325,46 @@ describe("routines set up from chat", () => {
     const plain = await chat();
     plain.recordTurn("thr_other", "agent", "thr_sender");
     expect(plain.textOf(await plain.make(WEEKLY, "thr_other"))).not.toContain("worktree");
+  });
+
+  it("stay off when the coworker's New tasks settings change while the card is open", async () => {
+    for (const newChat of [{ ...READY, permissionMode: "full" }, { projectId: "proj_site" }]) {
+      const t = await chat();
+      const result = t.make(WEEKLY);
+      const card = await t.card();
+      await t.rpc("bots.v2.update", {
+        botId: t.bot.id,
+        expectedRevision: (await t.get()).revision,
+        newChat,
+      });
+      t.harness.behavior.submitInteraction(card.id, YES);
+      expect(t.textOf(await result)).toContain("settings changed");
+      expect(t.routines()).toMatchObject([{ enabled: false, proposedByThreadId: "thr_chat" }]);
+    }
+  });
+
+  it("resume a routine paused after failures when the owner asks in chat", async () => {
+    const t = await chat();
+    const routine = createRoutine(
+      t.store,
+      {
+        botId: t.bot.id,
+        name: WEEKLY.name,
+        trigger: { type: "schedule", cron: WEEKLY.cron, timezone: WEEKLY.timezone },
+        message: WEEKLY.message,
+        enabled: true,
+      },
+      START,
+    );
+    pauseRoutine(t.store, routine.id, "failures", START);
+    const result = t.call("routine_update", { routine: routine.id, enable: true });
+    t.harness.behavior.submitInteraction((await t.card()).id, YES);
+    expect(t.textOf(await result)).toContain("turned on");
+    expect(getRoutine(t.store, routine.id)).toMatchObject({
+      enabled: true,
+      pausedReason: null,
+      nextRunAt: expect.any(Number),
+    });
   });
 
   it("stay off when the server restarts while the card is open", async () => {

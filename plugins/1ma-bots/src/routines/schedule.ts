@@ -17,6 +17,7 @@ const SHIFT_SEARCH_MS = 3 * HOUR_MS;
 // Past this, a slot is late beyond any catch-up window.
 const LOOK_BACK_MS = CATCH_UP_MAX_MS + 2 * HOUR_MS;
 const SLOTS_SCANNED_MAX = 10_000;
+const YEAR_MS = 366 * DAY_MS;
 const HASHED = /(^|[\s,])H(?=$|[\s,/(])/iu;
 
 function parse(cron: string, timezone: string): CronExpression {
@@ -70,12 +71,48 @@ export function validateTrigger(trigger: RoutineTrigger, now: number): void {
   const gaps = times.map((time, index) =>
     index === 0 ? time + 24 * 60 - times.at(-1)! : time - times[index - 1]!,
   );
-  if (Math.min(...gaps) * MINUTE_MS < MIN_INTERVAL_MS)
+  if (Math.min(...gaps) * MINUTE_MS < MIN_INTERVAL_MS || tooCloseAtClockChange(cron, timezone, now))
     throw new BotsError("invalid", agentText.routines.minInterval(MIN_INTERVAL_MS / MINUTE_MS));
 }
 
+// A spring change runs the skipped times when the gap ends, which can bring
+// two runs closer than the minimum: the runs around each change of the coming
+// year are checked as they will happen.
+function tooCloseAtClockChange(cron: string, timezone: string, now: number): boolean {
+  for (const change of clockChanges(timezone, now)) {
+    let previous: number | null = null;
+    for (
+      let at = nextScheduled(cron, timezone, change - DAY_MS);
+      at <= change + DAY_MS;
+      at = nextScheduled(cron, timezone, at)
+    ) {
+      if (previous !== null && at - previous < MIN_INTERVAL_MS) return true;
+      previous = at;
+    }
+  }
+  return false;
+}
+
+function clockChanges(timezone: string, from: number): number[] {
+  const changes: number[] = [];
+  let before = offsetMinutes(timezone, from);
+  for (let at = from + SHIFT_SEARCH_MS; at <= from + YEAR_MS; at += SHIFT_SEARCH_MS) {
+    const after = offsetMinutes(timezone, at);
+    if (after !== before) changes.push(offsetChangeBefore(timezone, at) ?? at);
+    before = after;
+  }
+  return changes;
+}
+
+const offsetFormats = new Map<string, Intl.DateTimeFormat>();
+
 function offsetMinutes(timezone: string, at: number): number {
-  const name = new Intl.DateTimeFormat("en-US", { timeZone: timezone, timeZoneName: "longOffset" })
+  let format = offsetFormats.get(timezone);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat("en-US", { timeZone: timezone, timeZoneName: "longOffset" });
+    offsetFormats.set(timezone, format);
+  }
+  const name = format
     .formatToParts(new Date(at))
     .find((part) => part.type === "timeZoneName")!.value;
   const match = /GMT([+-])(\d{2}):(\d{2})/u.exec(name);

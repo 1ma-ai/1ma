@@ -326,6 +326,8 @@ export const agentText = {
     `Letter ${number}/${limit} queued for ${name} in task ${threadId}. Delivery means it was accepted, not answered.`,
   routines: {
     noRoutine: (id: string) => `There is no routine ${id}; list them with routine_list.`,
+    settingsChanged: (name: string, id: string) =>
+      `The coworker's New tasks settings changed while the card for the routine «${name}» (${id}) was open, so nothing changed. Ask again to show the owner the settings it would run with.`,
     timePassed: (name: string, id: string) =>
       `The time of the one-time routine «${name}» (${id}) has passed, so it stays off. Set a new time first.`,
     onceInPast: "A one-time run must be in the future.",

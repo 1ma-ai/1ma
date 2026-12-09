@@ -27,6 +27,7 @@ const START = Date.parse("2026-12-08T09:30:00Z");
 const MINUTE = 60_000;
 
 const row = (status: TaskRow["status"], extra: Partial<TaskRow> = {}): TaskRow => ({
+  threadId: "thr_row",
   status,
   hasPendingInteraction: false,
   queuedWork: "none",
@@ -60,7 +61,7 @@ function setup() {
     start: async (_routine: Routine, runId: string) => {
       const threadId = `thr_${nextThread++}`;
       created.set(runId, threadId);
-      tasks.set(threadId, { row: row("pending"), below: [] });
+      tasks.set(threadId, { row: row("pending", { threadId }), below: [] });
       return { threadId };
     },
     stop: async (_threadId: string) => {},
@@ -125,7 +126,7 @@ function setup() {
   const routineId = () => first!.id;
   const runs = (id = routineId()) => runsOf(store, id);
   const set = (threadId: string, task: TaskRow, below: TaskRow[] = []) =>
-    tasks.set(threadId, { row: task, below });
+    tasks.set(threadId, { row: { ...task, threadId }, below });
   // The clock reaches the routine's next time, plus a little.
   const reachNext = (id = routineId(), late = 1_000) => {
     clock.now = getRoutine(store, id)!.nextRunAt! + late;
@@ -268,7 +269,7 @@ describe("a run's task", () => {
     ).toEqual(Array(3).fill(["skipped", "previous-waiting"]));
   });
 
-  it("times out 60 minutes after it became active, stopped before the routine is released", async () => {
+  it("times out 60 minutes after it became active, and ends only once its task has stopped", async () => {
     const t = setup();
     const run = await working(t);
     t.clock.now += 59 * MINUTE;
@@ -282,11 +283,43 @@ describe("a run's task", () => {
     expect(getRun(t.store, run.id)!.status).toBe("running");
     t.behaviour.stop = async () => {};
     await t.scheduler.noteChange(run.threadId!);
+    t.set(run.threadId!, row("stopping"));
+    await t.scheduler.noteChange(run.threadId!);
+    t.reachNext();
+    await t.scheduler.sweep();
     expect(t.calls.stops).toEqual([
       { threadId: run.threadId, status: "running" },
       { threadId: run.threadId, status: "running" },
     ]);
+    expect(getRun(t.store, run.id)!.status).toBe("running");
+    expect(t.calls.starts).toHaveLength(1);
+    t.set(run.threadId!, row("idle"));
+    await t.scheduler.noteChange(run.threadId!);
+    expect(getRun(t.store, run.id)).toMatchObject({ status: "timed_out", error: "timeout" });
+  });
+
+  it("out of time stops the tasks below it too, and holds the routine until they stopped", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.set(run.threadId!, row("idle"), [row("active", { threadId: "thr_child" })]);
+    t.clock.now += 60 * MINUTE;
+    await t.scheduler.noteChange(run.threadId!);
+    expect(t.calls.stops.map(({ threadId }) => threadId)).toEqual(["thr_child"]);
+    expect(getRun(t.store, run.id)!.status).toBe("running");
+    t.set(run.threadId!, row("idle"), [row("idle", { threadId: "thr_child" })]);
+    await t.scheduler.noteChange(run.threadId!);
     expect(getRun(t.store, run.id)).toMatchObject({ status: "timed_out" });
+    expect(t.calls.done).toEqual([]);
+  });
+
+  it("a later turn does not restart its 60 minutes", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.clock.now += 40 * MINUTE;
+    t.scheduler.noteActive(run.threadId!);
+    t.clock.now += 20 * MINUTE;
+    await t.scheduler.noteChange(run.threadId!);
+    expect(t.calls.stops).toEqual([{ threadId: run.threadId, status: "running" }]);
   });
 
   it("still starting does not count towards its 60 minutes", async () => {
@@ -457,6 +490,47 @@ describe("starting a run", () => {
     }
   });
 
+  it("is not started when the owner pauses it while its earlier start is being looked up", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    t.behaviour.start = async () => {
+      throw new Error("server busy");
+    };
+    await t.scheduler.sweep();
+    t.behaviour.find = async () => {
+      setRoutineEnabled(t.store, t.routineId(), false, t.clock.now);
+      return null;
+    };
+    t.clock.now += 10 * MINUTE;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.runs()[0]).toMatchObject({ status: "skipped", error: "paused" });
+  });
+
+  it("whose task could not be looked up at a restart is attached by a later sweep", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    t.behaviour.start = async (_routine, runId) => {
+      t.created.set(runId, "thr_spawned");
+      t.set("thr_spawned", row("pending"));
+      return new Promise<never>(() => {});
+    };
+    void t.scheduler.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const find = t.behaviour.find;
+    t.behaviour.find = async () => {
+      throw new Error("host unreachable");
+    };
+    const restarted = createRoutineScheduler(t.host);
+    await restarted.reattach();
+    t.behaviour.find = find;
+    await restarted.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.runs()[0]).toMatchObject({ status: "running", threadId: "thr_spawned" });
+  });
+
   it("whose task could not be looked up after a failed start is looked up again without a restart", async () => {
     const t = setup();
     t.routine();
@@ -534,6 +608,33 @@ describe("starting a run", () => {
     t.set(done!.threadId!, row("idle"));
     await t.scheduler.sweep();
     expect(t.calls.starts).toHaveLength(3);
+  });
+
+  it("counts a run the owner starts during the pause between starts", async () => {
+    for (const earlier of [0, DAILY_RUNS_MAX - 2]) {
+      const t = setup();
+      const ids = [t.routine("5 * * * *").id, t.routine("10 * * * *").id];
+      const manual = t.routine("0 0 1 1 *", "Report");
+      const insert = t.db.prepare(
+        `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at)
+         VALUES (?, ?, ?, 'schedule', 'succeeded', ?)`,
+      );
+      for (let index = 0; index < earlier; index += 1)
+        insert.run(INSTALLATION_OWNER, `run_old${index}`, manual.id, t.clock.now - HOUR_MS);
+      t.reachNext(ids[1]);
+      const sleep = t.host.sleep;
+      t.host.sleep = async (ms, signal) => {
+        await t.scheduler.runNow(manual);
+        await sleep(ms, signal);
+      };
+      await t.scheduler.sweep();
+      expect(t.calls.starts).toHaveLength(2);
+      expect(t.runs(ids[1])).toEqual(
+        earlier === 0
+          ? []
+          : [expect.objectContaining({ status: "skipped", skipReason: "daily-cap" })],
+      );
+    }
   });
 
   it("stops at the daily cap", async () => {

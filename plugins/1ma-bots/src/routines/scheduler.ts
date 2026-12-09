@@ -16,6 +16,7 @@ export const FAILURES_TO_PAUSE = 3;
 const DUE_BATCH = 20;
 
 export interface TaskRow {
+  threadId: string;
   status: "active" | "error" | "idle" | "pending" | "starting" | "stopping";
   hasPendingInteraction: boolean;
   queuedWork: "failed" | "none" | "waiting";
@@ -150,9 +151,19 @@ export function createRoutineScheduler(host: RoutineHost) {
     lineage.set(threadId, run.id);
   };
 
+  const retryWait = (attempts: number) =>
+    START_RETRY_MS[Math.min(attempts, START_RETRY_MS.length) - 1]!;
+
+  // A start that may have created its task: the task is looked up by its run
+  // id before anything is started again.
+  const recover = async (run: RoutineRun) => {
+    const found = await host.findStarted(run.id);
+    if (found !== null) attach(run, found, null);
+    else if (run.startAttempts > START_RETRY_MS.length) await fail(run, "failed", "start-failed");
+    else data.retryStartAt(store, run.id, host.now() + retryWait(run.startAttempts));
+  };
+
   const startRun = async (run: RoutineRun) => {
-    const routine = data.getRoutine(store, run.routineId);
-    if (routine === null) return;
     if (run.startAttempts > 0) {
       const found = await host.findStarted(run.id);
       if (found !== null) {
@@ -164,6 +175,8 @@ export function createRoutineScheduler(host: RoutineHost) {
         return;
       }
     }
+    const routine = data.getRoutine(store, run.routineId);
+    if (routine === null) return;
     if (run.trigger === "schedule" && (!routine.enabled || routine.pausedReason !== null)) {
       data.finishRun(store, run.id, "skipped", host.now(), { error: "paused", uncounted: true });
       return;
@@ -184,13 +197,12 @@ export function createRoutineScheduler(host: RoutineHost) {
         found = await host.findStarted(run.id);
       } catch (lookup) {
         host.warn(`routine run ${run.id} not looked up: ${messageOf(lookup)}`);
-        const wait = START_RETRY_MS[Math.min(attempt, START_RETRY_MS.length) - 1]!;
-        data.retryStartAt(store, run.id, host.now() + wait);
+        data.retryStartAt(store, run.id, host.now() + retryWait(attempt));
         return;
       }
       if (found !== null) attach(run, found, null);
       else if (attempt > START_RETRY_MS.length) await fail(run, "failed", messageOf(error));
-      else data.retryStartAt(store, run.id, host.now() + START_RETRY_MS[attempt - 1]!);
+      else data.retryStartAt(store, run.id, host.now() + retryWait(attempt));
     }
   };
 
@@ -210,14 +222,31 @@ export function createRoutineScheduler(host: RoutineHost) {
     if (decision.kind === "re-run") await fail(run, "failed", "turn-failed");
   };
 
+  const liveRows = ({ row, below }: RoutineTask) =>
+    [...(row === null ? [] : [row]), ...below].filter(
+      (each) => each.status !== "idle" && each.status !== "error",
+    );
+
+  const stopAll = async (task: RoutineTask) => {
+    for (const each of liveRows(task))
+      if (each.status !== "stopping") await host.stop(each.threadId);
+  };
+
   const check = async (runId: string) => {
     const run = data.getRun(store, runId);
     if (run === null || run.status !== "running" || run.threadId === null) return;
     const { threadId } = run;
-    const state = taskState(await host.task(threadId));
+    const task = await host.task(threadId);
+    const state = taskState(task);
     if (seen.get(run.id) !== state) store.changed(tags.routines);
     seen.set(run.id, state);
     const now = host.now();
+    // A run out of time ends only once its tasks have stopped.
+    if (run.timedOutAt !== null) {
+      if (liveRows(task).length > 0) await stopAll(task);
+      else await fail(run, "timed_out", "timeout");
+      return;
+    }
     switch (state) {
       case "gone":
         data.finishRun(store, run.id, "failed", now, { error: "task-gone", uncounted: true });
@@ -245,8 +274,8 @@ export function createRoutineScheduler(host: RoutineHost) {
           return;
         }
         if (now - run.activeAt < RUN_TIMEOUT_MS) return;
-        await host.stop(threadId);
-        await fail(run, "timed_out", "timeout");
+        data.noteTimedOut(store, run.id, now);
+        await stopAll(task);
     }
   };
 
@@ -256,7 +285,10 @@ export function createRoutineScheduler(host: RoutineHost) {
     serial(run.id, async () => {
       const fresh = data.getRun(store, run.id);
       if (fresh?.status !== "queued") return;
-      if (fresh.startAttempts > 0 && fresh.retryAt === null) return;
+      if (fresh.startAttempts > 0 && fresh.retryAt === null) {
+        await recover(fresh);
+        return;
+      }
       if (fresh.retryAt !== null && fresh.retryAt > host.now()) return;
       await startRun(fresh);
     });
@@ -297,16 +329,18 @@ export function createRoutineScheduler(host: RoutineHost) {
         data.skipSlot(store, routine, slot, "missed", now);
         continue;
       }
-      if (data.runsInLastDay(store, now) >= DAILY_RUNS_MAX) {
-        data.skipSlot(store, routine, slot, "daily-cap", now);
-        continue;
-      }
-      if (data.openRuns(store).length >= RUNNING_MAX) continue;
-      if (started > 0) {
+      if (started > 0 && data.openRuns(store).length < RUNNING_MAX) {
         await host.sleep(STAGGER_MS, signal);
         if (signal?.aborted) return;
       }
-      const run = data.claimRun(store, routine, slot, now);
+      // Read after the pause between starts: a run the owner started meanwhile counts.
+      const at = host.now();
+      if (data.runsInLastDay(store, at) >= DAILY_RUNS_MAX) {
+        data.skipSlot(store, routine, slot, "daily-cap", at);
+        continue;
+      }
+      if (data.openRuns(store).length >= RUNNING_MAX) continue;
+      const run = data.claimRun(store, routine, slot, at);
       if (run === null) continue;
       started += 1;
       await serial(run.id, () => startRun(run));
@@ -318,13 +352,7 @@ export function createRoutineScheduler(host: RoutineHost) {
   const reattach = async () => {
     for (const run of data.openRuns(store)) {
       if (run.status !== "queued" || run.startAttempts === 0 || run.retryAt !== null) continue;
-      await serial(run.id, async () => {
-        const found = await host.findStarted(run.id);
-        if (found !== null) attach(run, found, null);
-        else if (run.startAttempts > START_RETRY_MS.length)
-          await fail(run, "failed", "start-failed");
-        else data.retryStartAt(store, run.id, host.now() + START_RETRY_MS[run.startAttempts - 1]!);
-      });
+      await serial(run.id, () => recover(run));
     }
   };
 

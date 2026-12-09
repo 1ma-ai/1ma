@@ -82,10 +82,22 @@ describe("a schedule is refused", () => {
     ["0 9 * * 1#1", /plain days/],
     ["0 9 * * MON-FRI", null],
     ["0 9 * *", /5 fields/],
+    ["10,50 1,2 * * *", /15 minutes/],
+    ["*/15 * * * *", null],
+    ["0 * * * *", null],
   ])("%s", (cron, refused) => {
     const check = () => validateTrigger(schedule(cron), now);
     if (refused === null) expect(check).not.toThrow();
     else expect(check).toThrow(refused);
+  });
+
+  it("when the spring change brings two runs closer than 15 minutes", () => {
+    expect(() => validateTrigger(schedule("10,50 1,2 * * *"), at("2026-03-01T10:00:00Z"))).toThrow(
+      /15 minutes/,
+    );
+    expect(() =>
+      validateTrigger(schedule("10,50 1 * * *"), at("2026-03-01T10:00:00Z")),
+    ).not.toThrow();
   });
 
   it("in an unknown zone", () => {

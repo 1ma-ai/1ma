@@ -1881,6 +1881,7 @@ export default function botsPlugin(
   };
 
   const taskRow = (row: ThreadRow): TaskRow => ({
+    threadId: row.id,
     status: row.status,
     hasPendingInteraction: row.hasPendingInteraction,
     queuedWork: row.queuedWork,
@@ -1934,16 +1935,21 @@ export default function botsPlugin(
       }
     },
     findStarted: async (runId) => {
-      const rows = await bb.sdk.threads.list({
-        originPluginId: bb.pluginId,
-        includeHidden: true,
-        limit: THREAD_IDS_MAX,
-      });
-      if (rows.length === 0) return null;
-      const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({
-        threadIds: rows.map((row) => row.id),
-      });
-      return threads.find(({ metadata }) => metadata[ROUTINE_RUN] === runId)?.threadId ?? null;
+      for (let offset = 0; ; offset += THREAD_IDS_MAX) {
+        const rows = await bb.sdk.threads.list({
+          originPluginId: bb.pluginId,
+          includeHidden: true,
+          limit: THREAD_IDS_MAX,
+          offset,
+        });
+        if (rows.length === 0) return null;
+        const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({
+          threadIds: rows.map((row) => row.id),
+        });
+        const found = threads.find(({ metadata }) => metadata[ROUTINE_RUN] === runId);
+        if (found !== undefined) return found.threadId;
+        if (rows.length < THREAD_IDS_MAX) return null;
+      }
     },
     task: async (threadId) => {
       const row = (await rowsOf([threadId], { includeHidden: true })).get(threadId);

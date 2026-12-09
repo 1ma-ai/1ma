@@ -277,6 +277,14 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       const now = data.getRoutine(store, before.id);
       if (now === null || !isDeepStrictEqual(shape(now), shape(before)))
         return agentText.routines.changedMeanwhile(shown.name, shown.id);
+      let current: StartSettings | null;
+      try {
+        current = settingsOf(shown.botId);
+      } catch {
+        current = null;
+      }
+      if (!isDeepStrictEqual(current, settings))
+        return agentText.routines.settingsChanged(shown.name, shown.id);
       try {
         return act();
       } catch (error) {
@@ -398,7 +406,11 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
           ...(input.message !== undefined && { message: input.message }),
           ...(trigger !== undefined && { trigger }),
         };
-        const enable = input.enable === true && !before.enabled;
+        const enable =
+          input.enable === true &&
+          (!before.enabled ||
+            before.pausedReason === "failures" ||
+            before.pausedReason === "configuration");
         if (Object.keys(changes).length === 0 && !enable)
           throw new BotsError("invalid", agentText.routines.nothingToChange);
         if (!(await host.mayConfirm(ctx.threadId))) {
