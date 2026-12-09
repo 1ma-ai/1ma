@@ -119,7 +119,7 @@ storage).
 ### Data (1ma-bots store, migrations in its single list)
 
 - `routines`: id, owner_id, bot_id, name, enabled, paused_reason, trigger (JSON: `schedule {cron,
-  timezone}` | `once {runAt}` | `event {secretHash, fields, maxPerHour}`), message,
+timezone}` | `once {runAt}` | `event {secretHash, fields, maxPerHour}`), message,
   proposed_by_thread_id, next_run_at, last_run_at, consecutive_failures, created_at, updated_at.
 - `routine_runs`: id, owner_id, routine_id, trigger (`schedule` | `manual` | `event`), status
   (`queued` | `running` | `succeeded` | `failed` | `skipped` | `timed_out`), skip_reason, thread_id,
@@ -156,7 +156,7 @@ storage).
 - Timeout: 60 minutes counted from `thread.active`, not from the claim. On timeout the task is
   stopped (`threads.stop`), then the routine is released. A task still `pending` (held by the task
   limit or the memory gate) does not time out; the next slot is recorded `skipped: previous run still
-  waiting`. A task waiting on a question card holds its routine and pushes the owner once.
+waiting`. A task waiting on a question card holds its routine and pushes the owner once.
 - Failures: a failed turn is not re-run by us. provider-retry already retries it in the same task
   (also after a subscription limit). On `turn.failed` the scheduler asks provider-retry's
   `decision.get` for that `requestId`: `retry` keeps the run open, `decline` ends it as failed, and
@@ -266,6 +266,22 @@ Part 3: the listener forwards nothing but `POST /hooks/…` (and the reserved GE
 - Budgets in money per coworker: needs per-task cost data, later.
 - Moving routines between servers, and clients' gateways: the cloud-and-teams plan.
 - Showing coworkers inside their project in the sidebar: backlog issue #68.
+
+## Next step: Connections (direction, 09.12.2026)
+
+Research `research5-oss-connectors.md` (same storage) studied T3 Code, Orca, Hermes Agent, OpenHands,
+LibreChat and others. The owner's rule for this step: «давай сделаем просто и эффективно, усложнить
+успеем в будущем» — 1ma has no outside users yet.
+
+- Tokens live only on the server in the Connections plugin; it relays calls and adds the real token,
+  so the model never sees it (the T3 Code and Orca pattern).
+- The catalog is our own short hand-curated list, each entry pinned to an exact version; entry shape
+  starts from the MIT catalog in `OpenHands/extensions` (`integrations/catalog`).
+- A connection the owner adds is usable by the coworkers it is meant for, with no extra switches.
+  Not now: per-coworker off-by-default grants, approvals that reset on a version change, hosted hubs
+  that keep tokens (Composio and similar), and `public-apis` as a source.
+- The connection-token refresh is guarded so two writers cannot burn a single-use refresh token
+  (Hermes `tools/mcp/auth/storage.py`).
 
 ## Owner checks
 
