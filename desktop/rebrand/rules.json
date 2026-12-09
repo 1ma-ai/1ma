@@ -492,6 +492,13 @@
       "text": "bb-managed workspace",
       "to": "1ma-managed workspace",
       "reason": "a workspace the app manages; bb joined to a word by a hyphen is never matched as the product, and the same messages go on with When 1ma removes that workspace"
+    },
+    {
+      "file": "apps/cli/src/commands/thread/list.ts",
+      "exact": true,
+      "text": "threads",
+      "to": "tasks",
+      "reason": "the page notice of the task list command names what it lists with this single word, which the text pass reads as code"
     }
   ],
   "product": [
@@ -750,6 +757,12 @@
       "reason": "the mention offsets count characters of the seeded prompt, which names the product, and 1ma is one character longer than bb"
     },
     {
+      "file": "apps/app/src/lib/resource-edit-prompt.test.ts",
+      "find": "start: 51,\n          end: 91,",
+      "replace": "start: 52,\n          end: 92,",
+      "reason": "the skill prompt's mention offsets count characters of the seeded prompt, which names the product, and 1ma is one character longer than bb"
+    },
+    {
       "file": "apps/app/src/components/plugin/PluginNewThreadComposer.test.tsx",
       "find": "start: 38,\n        end: 71,",
       "replace": "start: 39,\n        end: 72,",
@@ -844,6 +857,11 @@
       "file": "packages/db/test/data/thread-search-ranking.test.ts",
       "text": "thread title",
       "reason": "the search query looks for the fixture's own thread titles (Thread title fixes); renamed, it matches nothing"
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginThreadRail.test.tsx",
+      "text": "falls back to bb's outline when the picked one crashes",
+      "reason": "a test name bb's docs manifest anchors on in JSON the rebrand does not follow"
     }
   ],
   "derived": [
