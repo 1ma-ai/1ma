@@ -75,7 +75,9 @@ const triggerFields = {
     .trim()
     .min(1)
     .optional()
-    .describe("5-field cron: minute hour day-of-month month day-of-week, in timezone."),
+    .describe(
+      "5-field cron: minute hour day-of-month month day-of-week, in timezone; day-of-week takes plain days only, no L or #.",
+    ),
   runAt: z
     .string()
     .trim()

@@ -1,5 +1,5 @@
 import { CronExpressionParser } from "cron-parser";
-import type { RoutineTrigger } from "./schedule.js";
+import { lastOrNthWeekday, type RoutineTrigger } from "./schedule.js";
 
 export type Language = "en" | "ru";
 
@@ -82,12 +82,18 @@ export function scheduleInWords(trigger: RoutineTrigger, language: Language): st
     return `${text.once(at)} (${timezone})`;
   }
   const written = `cron ${trigger.cron} (${trigger.timezone})`;
-  let fields;
   try {
-    ({ fields } = CronExpressionParser.parse(trigger.cron, { tz: trigger.timezone }));
+    const when = cronInWords(trigger.cron, trigger.timezone, language);
+    return when === null ? written : `${when} (${trigger.timezone})`;
   } catch {
     return written;
   }
+}
+
+function cronInWords(cron: string, timezone: string, language: Language): string | null {
+  if (lastOrNthWeekday(cron)) return null;
+  const text = words[language];
+  const { fields } = CronExpressionParser.parse(cron, { tz: timezone });
   const minutes = fields.minute.values.map(Number);
   const hours = fields.hour.values.map(Number);
   const minuteStep = fields.hour.isWildcard ? evenStep(minutes, 60) : null;
@@ -106,12 +112,12 @@ export function scheduleInWords(trigger: RoutineTrigger, language: Language): st
         .map(clock)
         .join(", "),
     );
-  } else return written;
+  } else return null;
   const dayOfMonth = fields.dayOfMonth;
   const weekdays = [...new Set(fields.dayOfWeek.values.map((day) => Number(day) % 7))].sort();
   let days: string;
   if (dayOfMonth.isWildcard && fields.dayOfWeek.isWildcard) days = text.everyDay;
-  else if (!dayOfMonth.isWildcard && !fields.dayOfWeek.isWildcard) return written;
+  else if (!dayOfMonth.isWildcard && !fields.dayOfWeek.isWildcard) return null;
   else if (!fields.dayOfWeek.isWildcard)
     days =
       weekdays.join() === "1,2,3,4,5"
@@ -122,7 +128,5 @@ export function scheduleInWords(trigger: RoutineTrigger, language: Language): st
   const months = fields.month.isWildcard
     ? ""
     : ` ${text.inMonths(names(language, fields.month.values.map(Number), "month"))}`;
-  const when =
-    interval && days === text.everyDay && months === "" ? times : `${days}${months} ${times}`;
-  return `${when} (${trigger.timezone})`;
+  return interval && days === text.everyDay && months === "" ? times : `${days}${months} ${times}`;
 }

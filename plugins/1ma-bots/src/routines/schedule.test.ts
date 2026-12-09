@@ -78,6 +78,9 @@ describe("a schedule is refused", () => {
     ["0 9 L * *", null],
     ["H 9 * * *", /H/],
     ["0 9 * * THU", null],
+    ["0 9 * * 5L", /plain days/],
+    ["0 9 * * 1#1", /plain days/],
+    ["0 9 * * MON-FRI", null],
     ["0 9 * *", /5 fields/],
   ])("%s", (cron, refused) => {
     const check = () => validateTrigger(schedule(cron), now);

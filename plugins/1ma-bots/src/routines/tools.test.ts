@@ -11,7 +11,12 @@ function setup(mayConfirm: RoutineToolHost["mayConfirm"]) {
   const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
   const db = bb.storage.database();
   bb.storage.migrate(db, [...MIGRATIONS]);
-  const store = new BotStore(db, () => NOW, INSTALLATION_OWNER, () => {});
+  const store = new BotStore(
+    db,
+    () => NOW,
+    INSTALLATION_OWNER,
+    () => {},
+  );
   const bot = store.create({ name: "Marketer" });
   const host: RoutineToolHost = {
     store,

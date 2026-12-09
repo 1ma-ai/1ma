@@ -13,6 +13,8 @@ describe("a schedule in words", () => {
     ["0 18 L * *", "en", "on the last day of the month at 18:00 (Europe/Warsaw)"],
     ["0 7 1,15 * *", "ru", "1, 15 числа каждого месяца в 07:00 (Europe/Warsaw)"],
     ["0 9 1 * 1", "en", "cron 0 9 1 * 1 (Europe/Warsaw)"],
+    ["0 9 * * 5L", "en", "cron 0 9 * * 5L (Europe/Warsaw)"],
+    ["0 9 * * 1#1", "ru", "cron 0 9 * * 1#1 (Europe/Warsaw)"],
   ] as const)("%s in %s", (expression, language, words) => {
     expect(scheduleInWords(cron(expression), language)).toBe(words);
   });

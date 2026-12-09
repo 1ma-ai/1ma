@@ -32,6 +32,11 @@ function minutesOfDay(expression: CronExpression): number[] {
   return hour.values.flatMap((h) => minute.values.map((m) => h * 60 + m)).sort((a, b) => a - b);
 }
 
+// Day-of-week as "the last Friday" (5L) or "the first Monday" (1#1).
+export function lastOrNthWeekday(cron: string): boolean {
+  return /[L#]/iu.test(cron.trim().split(/\s+/u)[4] ?? "");
+}
+
 export function validateTrigger(trigger: RoutineTrigger, now: number): void {
   if (trigger.type === "once") {
     if (!Number.isFinite(trigger.runAt) || trigger.runAt <= now)
@@ -51,6 +56,7 @@ export function validateTrigger(trigger: RoutineTrigger, now: number): void {
     refuse(error);
   }
   if (HASHED.test(cron)) throw new BotsError("invalid", agentText.routines.hashed);
+  if (lastOrNthWeekday(cron)) throw new BotsError("invalid", agentText.routines.plainWeekdays);
   const expression = parse(cron, timezone);
   const days = expression.fields.dayOfMonth;
   const lastDayOnly = days.values.length === 1 && days.values[0] === "L";

@@ -255,6 +255,8 @@ export const agentText = {
     noRoutine: (id: string) => `There is no routine ${id}; list them with routine_list.`,
     onceInPast: "A one-time run must be in the future.",
     hashed: "A schedule names its times: H (a random time) is not taken.",
+    plainWeekdays:
+      "Day-of-week takes plain days (1-5, MON,FRI): L and # (the last or the n-th weekday of a month) are not taken.",
     monthDay:
       "A day of the month is 1 to 28, or L for the last day: days after the 28th are missing in some months.",
     minInterval: (minutes: number) => `Runs of a routine are at least ${minutes} minutes apart.`,
