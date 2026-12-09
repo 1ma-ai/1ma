@@ -50,7 +50,7 @@ const REGISTRATIONS: readonly PluginThreadActionRegistrationInfo[] = [
     icon: "Archive",
   },
   {
-    key: "1ma-sidebar/move",
+    key: "thread-list/move",
     pluginId: "thread-list",
     title: "Move to section",
     icon: "SectionMove",

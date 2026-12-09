@@ -156,7 +156,7 @@ describe("thread-list preferences rpc", () => {
       }),
     ).resolves.toEqual({
       key: "rowActions",
-      value: ["1ma-sidebar/move", "push-notifications/level"],
+      value: ["thread-list/move", "push-notifications/level"],
     });
     await expect(
       harness.behavior.callRpc("setPreference", {
@@ -189,7 +189,7 @@ describe("thread-list preferences rpc", () => {
     };
     expect(listed.preferences.rowActions).toEqual([
       "bb--core/pin",
-      "1ma-sidebar/move",
+      "thread-list/move",
       "bb--core/rename",
     ]);
   });
@@ -251,7 +251,7 @@ describe("migration from bb's sidebar preferences", () => {
   });
 });
 
-describe("bb 1ma-sidebar prefs", () => {
+describe("bb thread-list prefs", () => {
   it("names the CLI after the plugin id", async () => {
     const builtIn = setup();
     await plugin(builtIn.bb);

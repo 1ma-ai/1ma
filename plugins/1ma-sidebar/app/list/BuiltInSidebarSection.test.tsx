@@ -20,7 +20,7 @@ const SECTIONS: BuiltInSidebarSectionOptionsById = {
     content: <div>Pinned content</div>,
   },
   threads: {
-    label: "Tasks",
+    label: "Threads",
     content: <div>Threads content</div>,
   },
 };
@@ -85,11 +85,11 @@ describe("built-in sidebar section renderer", () => {
 
       expect(header("Pinned")?.classList.contains("relative")).toBe(true);
       expect(header("Pinned")?.classList.contains("top-auto")).toBe(true);
-      expect(header("Tasks")?.classList.contains("relative")).toBe(false);
+      expect(header("Threads")?.classList.contains("relative")).toBe(false);
       expect(group("Pinned")?.getAttribute("data-sidebar-sticky-header")).toBe(
         "false",
       );
-      expect(group("Tasks")?.hasAttribute("data-sidebar-sticky-header")).toBe(
+      expect(group("Threads")?.hasAttribute("data-sidebar-sticky-header")).toBe(
         false,
       );
       expect(screen.queryByText("Pinned content") !== null).toBe(!collapsed);

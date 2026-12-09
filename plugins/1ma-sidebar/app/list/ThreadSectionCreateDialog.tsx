@@ -1,4 +1,3 @@
-import { strings } from "../../1ma/strings.js";
 import { useId, useState, type FormEvent, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -81,7 +80,7 @@ function ThreadSectionDialogContent({
     <>
       <DialogHeader>
         <DialogTitle>New section</DialogTitle>
-        <DialogDescription>{strings.createSectionHint}</DialogDescription>
+        <DialogDescription>Create a section for threads.</DialogDescription>
       </DialogHeader>
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-2">

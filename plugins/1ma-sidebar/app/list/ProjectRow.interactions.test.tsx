@@ -71,6 +71,7 @@ function makeSectionDnd(
 ): SectionThreadDndState {
   return {
     activeItemId: null,
+    isDragging: false,
     draggedThreadIds: null,
     activeThread: makeThread({
       id: "thr_dragged",
@@ -264,9 +265,9 @@ function CustomSectionsVisibilityProbe({
         onToggleCollapsed: vi.fn(),
         pinned: { label: "Pinned", content: null },
         threads: {
-          label: "Tasks",
+          label: "Threads",
           actions: (
-            <SidebarHeaderControls label="Tasks" showNewThread={false}>
+            <SidebarHeaderControls label="Threads" showNewThread={false}>
               <ThreadListVisibilityMenuItems />
             </SidebarHeaderControls>
           ),
@@ -301,7 +302,7 @@ function renderCollapsedSection(
         collapsedSectionIds: new Set(),
         onToggleCollapsed: vi.fn(),
         pinned: { label: "Pinned", content: null },
-        threads: { label: "Tasks" },
+        threads: { label: "Threads" },
       }}
     />,
     { threads: [thread], draftThreadIds },
@@ -525,7 +526,7 @@ describe("ProjectRow interactions", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("places the project disclosure after its label and keeps root tasks flush", () => {
+  it("places the project disclosure after its label and keeps root threads flush", () => {
     const result = renderProjectRow(vi.fn(), {
       status: "ready",
       threads: [makeThread()],
@@ -581,7 +582,7 @@ describe("ProjectRow interactions", () => {
     });
 
     const group = screen
-      .getByRole("button", { name: "Collapse Nested workspace tasks" })
+      .getByRole("button", { name: "Collapse Nested workspace threads" })
       .closest("[data-sidebar-sticky-group]");
     const header = group?.querySelector<HTMLElement>(
       ".bb-sidebar-hover-actions-row",
@@ -648,7 +649,7 @@ describe("ProjectRow interactions", () => {
 
     expect(
       screen.getByRole("button", {
-        name: "Expand Feature workspace tasks",
+        name: "Expand Feature workspace threads",
       }),
     ).not.toBeNull();
     expect(renderedIndicators()).toEqual(["runtime"]);
@@ -680,7 +681,7 @@ describe("ProjectRow interactions", () => {
       );
 
       const toggle = screen.getByRole("button", {
-        name: `${isCollapsed ? "Expand" : "Collapse"} Disclosure workspace tasks`,
+        name: `${isCollapsed ? "Expand" : "Collapse"} Disclosure workspace threads`,
       });
       expect(toggle.classList.contains("bb-sidebar-hover-actions")).toBe(
         expectedHoverReveal,
@@ -783,7 +784,7 @@ describe("ProjectRow interactions", () => {
     expect(renderedIndicators()).toEqual(["working-draft"]);
   });
 
-  it("hides loose Tasks in More and restores them", async () => {
+  it("hides loose Threads in More and restores them", async () => {
     const store = createStore();
     const savedOrder = ["section:sec_building", "pinned", "threads"];
     store.set(sidebarOrganizationModeAtom, "chronological");
@@ -806,7 +807,7 @@ describe("ProjectRow interactions", () => {
 
     expect(screen.getByText("Loose thread")).not.toBeNull();
     fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Tasks actions" }),
+      screen.getByRole("button", { name: "Threads actions" }),
       { button: 0 },
     );
     fireEvent.click(
@@ -825,7 +826,7 @@ describe("ProjectRow interactions", () => {
       key: "Enter",
     });
     const threadsGroup = await screen.findByRole("menuitem", {
-      name: "Tasks",
+      name: "Threads",
     });
     fireEvent.keyDown(threadsGroup, { key: "ArrowRight" });
     expect(await screen.findByText("Loose thread")).not.toBeNull();
@@ -1030,7 +1031,7 @@ describe("ProjectRow interactions", () => {
       );
 
       const createButton = screen.getByRole("button", {
-        name: "New task in environment",
+        name: "New thread in environment",
       });
       const actions = createButton.closest(".bb-sidebar-hover-actions");
       expect(actions?.getAttribute("data-sidebar-hover-actions-mobile")).toBe(
@@ -1111,7 +1112,7 @@ describe("ProjectRow interactions", () => {
     });
 
     expect(
-      screen.queryByRole("button", { name: "Collapse main tasks" }),
+      screen.queryByRole("button", { name: "Collapse main threads" }),
     ).toBeNull();
   });
 
@@ -1220,7 +1221,7 @@ describe("environment creation placement", () => {
         { threads },
       );
       fireEvent.click(
-        screen.getByRole("button", { name: "New task in environment" }),
+        screen.getByRole("button", { name: "New thread in environment" }),
       );
       expect(navigateCalls).toEqual([
         {

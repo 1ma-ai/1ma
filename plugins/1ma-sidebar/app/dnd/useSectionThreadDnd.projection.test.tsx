@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
-import {
-  DndContext,
-  useDraggable,
-  useDroppable,
-  type CollisionDetection,
-  type DragCancelEvent,
-  type DragEndEvent,
-  type DragOverEvent,
-  type DragStartEvent,
+import { act, cleanup } from "@testing-library/react";
+import type {
+  CollisionDetection,
+  DragCancelEvent,
+  DragEndEvent,
+  DragOverEvent,
+  DragStartEvent,
 } from "@dnd-kit/core";
 import {
   makeSidebarEnvironment,
@@ -18,7 +15,6 @@ import {
 } from "../model/fixtures.js";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { toast } from "sonner";
 import {
   buildSectionThreadList,
   CHRONOLOGICAL_CONTAINER_ID,
@@ -118,22 +114,23 @@ function dragEnd(activeId: string, overId: string): DragEndEvent {
 
 interface HarnessProps {
   rootItems: readonly ProjectThreadItem[];
+  pinnedThreads?: readonly SidebarThread[];
 }
 
 function renderSectionThreadDnd(
   initialRootItems = ROOT_ITEMS,
   pinnedThreads: readonly SidebarThread[] = [],
-  grouping: Pick<
-    Parameters<typeof useSectionThreadDnd>[0],
-    "groups" | "containerProjectId" | "botReorder"
-  > = {},
+  grouping: { groups?: boolean; containerProjectId?: string } = {},
 ) {
   const result: { current: SectionThreadDndState | null } = { current: null };
-  const pinnedState = buildPinnedSidebarState({
-    groupEnvironmentThreads: true,
-    threads: pinnedThreads,
-  });
-  function Harness({ rootItems }: HarnessProps) {
+  function Harness({
+    rootItems,
+    pinnedThreads: currentPinnedThreads = pinnedThreads,
+  }: HarnessProps) {
+    const pinnedState = buildPinnedSidebarState({
+      groupEnvironmentThreads: true,
+      threads: currentPinnedThreads,
+    });
     result.current = useSectionThreadDnd({
       containerId: CHRONOLOGICAL_CONTAINER_ID,
       enabled: true,
@@ -142,7 +139,7 @@ function renderSectionThreadDnd(
       topLevelSectionOrder: ["pinned", "section:a", "section:b", "threads"],
       onTopLevelSectionOrderChange: vi.fn(),
       pinnedReorderPending: false,
-      pinnedThreads,
+      pinnedThreads: currentPinnedThreads,
       pinnedRootItems: pinnedState.rootItems,
       pinnedRootNodes: pinnedState.rootNodes,
       onReorderPinnedThread: vi.fn(),
@@ -168,6 +165,33 @@ function renderSectionThreadDnd(
     rerender: (props: HarnessProps) => slot.rerender(<Harness {...props} />),
   };
 }
+
+describe("useSectionThreadDnd item order", () => {
+  it("follows a pinned reorder while nothing is being dragged", () => {
+    const first = createThread({
+      id: "pinned-a",
+      pinnedAt: 1,
+      pinSortKey: "a",
+    });
+    const second = createThread({
+      id: "pinned-b",
+      pinnedAt: 1,
+      pinSortKey: "b",
+    });
+    const { result, rerender } = renderSectionThreadDnd(ROOT_ITEMS, [
+      first,
+      second,
+    ]);
+    expect(result.current?.pinnedItemIds).toEqual(["pinned-a", "pinned-b"]);
+
+    rerender({
+      rootItems: ROOT_ITEMS,
+      pinnedThreads: [first, { ...second, pinSortKey: "0" }],
+    });
+
+    expect(result.current?.pinnedItemIds).toEqual(["pinned-b", "pinned-a"]);
+  });
+});
 
 describe("useSectionThreadDnd pin mutations", () => {
   it("pins a dropped thread through the plugin SDK", async () => {
@@ -245,7 +269,6 @@ describe("useSectionThreadDnd pin mutations", () => {
   it("does not pin a worktree group whose roots failed to unparent", async () => {
     const { activeId, rootItems } = nestedWorktreeGroup();
     updateThreadFake.mockResolvedValueOnce(undefined as never);
-    using errorToast = vi.spyOn(toast, "error");
     updateThreadFake.mockRejectedValueOnce(new Error("update failed"));
     const { inspection, result } = renderSectionThreadDnd(rootItems);
     const props = () => result.current!.dndContextProps;
@@ -260,7 +283,6 @@ describe("useSectionThreadDnd pin mutations", () => {
     expect(
       inspection.sdkCalls.filter((call) => call.method === "threads.pin"),
     ).toEqual([]);
-    expect(errorToast).toHaveBeenCalledWith("Failed to pin tasks.");
     expect(result.current!.activeItemId).toBeNull();
   });
 
@@ -367,117 +389,6 @@ function notePointerMove() {
 afterEach(() => {
   cleanup();
   updateThreadDeferred = null;
-});
-
-describe("bot conversation drops", () => {
-  const pinned = createThread({ id: "dragged", pinnedAt: 42, sectionId: "a" });
-  const target = createThread({ id: "peer", sectionId: "b" });
-  const roots = buildSectionThreadList([pinned, target]);
-  const rowId = getSidebarThreadRowDroppableId(target.id);
-
-  it.each([
-    ["edge", "the bot's order has no place for it", false, "peer", false],
-    ["edge", "inside the dragged conversation itself", true, "child", false],
-    ["edge", "accepted", true, "peer", true],
-  ])("the %s, %s", async (_place, _reason, accepts, targetId, accepted) => {
-    const drop = vi.fn();
-    const child = createThread({ id: "child", parentThreadId: pinned.id });
-    const { result, inspection } = renderSectionThreadDnd(
-      buildSectionThreadList([pinned, child, target]),
-      [],
-      { groups: true, botReorder: { accepts: () => accepts, drop, nest: async () => {} } },
-    );
-    const props = () => result.current!.dndContextProps;
-    const rect = { top: 100, left: 0, right: 200, width: 200, height: 28, bottom: 128 };
-    const id = getSidebarThreadRowDroppableId(targetId);
-    // dnd-kit reports the row of the previous move in `over`.
-    const move = (from: string | null, to: string | null) =>
-      act(() =>
-        props().onDragMove?.({
-          active: { id: pinned.id },
-          collisions: to === null ? [] : [{ id: to }],
-          over: from === null ? null : { id: from },
-        } as never),
-      );
-    act(() => props().onDragStart?.(dragStart(pinned.id)));
-    act(() => {
-      props().collisionDetection!({
-        active: { id: pinned.id },
-        collisionRect: rect,
-        droppableRects: new Map([[id, rect], [targetId, rect]]),
-        droppableContainers: [{ id }, { id: targetId }],
-        pointerCoordinates: { x: 20, y: 102 },
-      } as unknown as Parameters<CollisionDetection>[0]);
-    });
-    const place = { threadId: targetId, placement: "before" };
-    move(null, targetId);
-    expect(result.current!.reorderTarget).toEqual(accepted ? place : null);
-    // Away from the rows, over a bot for example, nothing is promised.
-    move(targetId, null);
-    expect(result.current!.reorderTarget).toBeNull();
-    act(() => props().onDragEnd?.(dragEnd(pinned.id, targetId)));
-    await flushTasks();
-    expect(drop.mock.calls).toEqual(accepted ? [[[pinned.id], place]] : []);
-    expect(inspection.sdkCalls).toEqual([]);
-  });
-
-  it("keeps the lower edge available for touch reordering while the finger rests", async () => {
-    const drop = vi.fn();
-    const { result, inspection } = renderSectionThreadDnd(roots, [], {
-      groups: true,
-      botReorder: { accepts: () => true, drop, nest: async () => {} },
-    });
-    const props = () => result.current!.dndContextProps;
-    const rect = { top: 100, left: 0, right: 200, width: 200, height: 28, bottom: 128 };
-    const collision = () =>
-      props().collisionDetection!({
-        active: { id: pinned.id },
-        collisionRect: rect,
-        droppableRects: new Map([[rowId, rect], [target.id, rect]]),
-        droppableContainers: [{ id: rowId }, { id: target.id }],
-        pointerCoordinates: { x: 20, y: 126 },
-      } as unknown as Parameters<CollisionDetection>[0])[0]?.id;
-    act(() => props().onDragStart?.({
-      ...dragStart(pinned.id),
-      activatorEvent: new TouchEvent("touchstart"),
-    }));
-    vi.useFakeTimers();
-    try {
-      collision();
-      act(() => vi.advanceTimersByTime(NEST_HOVER_DELAY_MS));
-      expect(collision()).toBe(target.id);
-    } finally {
-      vi.useRealTimers();
-    }
-    act(() => props().onDragEnd?.(dragEnd(pinned.id, target.id)));
-    await flushTasks();
-    expect(drop).toHaveBeenCalledExactlyOnceWith([pinned.id], {
-      threadId: target.id,
-      placement: "after",
-    });
-    expect(inspection.sdkCalls).toEqual([]);
-  });
-
-  it("leaves the middle drop to the bot, and shows the row there until it answers", async () => {
-    let answer = () => {};
-    const nest = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
-    const drop = vi.fn();
-    const { result, inspection } = renderSectionThreadDnd(roots, [], {
-      groups: true,
-      botReorder: { accepts: () => true, drop, nest },
-    });
-    const props = () => result.current!.dndContextProps;
-    act(() => props().onDragStart?.(dragStart(pinned.id)));
-    act(() => props().onDragOver?.(dragOver(pinned.id, rowId)));
-    act(() => props().onDragEnd?.(dragEnd(pinned.id, rowId)));
-    await flushTasks();
-    expect(nest).toHaveBeenCalledExactlyOnceWith([pinned.id], target.id);
-    expect(result.current!.activeItemId).toBe(pinned.id);
-    await act(async () => answer());
-    expect(result.current!.activeItemId).toBeNull();
-    expect(drop).not.toHaveBeenCalled();
-    expect(inspection.sdkCalls).toEqual([]);
-  });
 });
 
 describe("useSectionThreadDnd project drop targets", () => {
@@ -717,14 +628,14 @@ describe("worktree group drop collisions", () => {
     const props = () => result.current!.dndContextProps;
     act(() => props().onDragStart?.(dragStart(activeId)));
     expect(result.current?.activeThread?.title).toBe(
-      "Reviewer worktree group (3 tasks)",
+      "Reviewer worktree group (3 threads)",
     );
     expect(
       result.current?.activeThread &&
         "displayTitle" in result.current.activeThread
         ? result.current.activeThread.displayTitle
         : null,
-    ).toBe("Reviewer worktree group (3 tasks)");
+    ).toBe("Reviewer worktree group (3 threads)");
     act(() => props().onDragOver?.(dragOver(activeId, "threads")));
     expect(result.current?.dragOverParentKey).toBe(CHRONOLOGICAL_CONTAINER_ID);
 
@@ -920,14 +831,20 @@ describe("useSectionThreadDnd nest hover delay", () => {
 
     act(() => props().onDragStart?.(dragStart("dragged")));
     expect(collide(114, 48)).toEqual([]);
-    act(() => vi.advanceTimersByTime(NEST_HOVER_DELAY_MS - 1));
+    act(() => {
+      vi.advanceTimersByTime(NEST_HOVER_DELAY_MS - 1);
+    });
     expect(collide(114, 48)).toEqual([]);
-    act(() => vi.advanceTimersByTime(1));
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
     expect(collide(114, 48)).toEqual([rowDroppableId]);
 
     expect(collide(140)).toEqual([]);
     expect(collide(114)).toEqual([]);
-    act(() => vi.advanceTimersByTime(NEST_HOVER_DELAY_MS));
+    act(() => {
+      vi.advanceTimersByTime(NEST_HOVER_DELAY_MS);
+    });
     expect(collide(114)).toEqual([rowDroppableId]);
 
     act(() =>
@@ -935,72 +852,5 @@ describe("useSectionThreadDnd nest hover delay", () => {
     );
     act(() => props().onDragStart?.(dragStart("dragged")));
     expect(collide(114)).toEqual([]);
-  });
-
-  it("marks the row while the pointer rests on it without moving", async () => {
-    const result: { current: SectionThreadDndState | null } = { current: null };
-    const at = (top: number) => (element: HTMLElement | null) => {
-      if (element)
-        element.getBoundingClientRect = () => new DOMRect(0, top, 200, 28);
-    };
-    function Rows() {
-      const dragged = useDraggable({ id: "dragged" });
-      const target = useDroppable({ id: rowDroppableId });
-      const item = useDroppable({ id: "in-b" });
-      return (
-        <>
-          <div
-            ref={(element) => {
-              at(200)(element);
-              dragged.setNodeRef(element);
-            }}
-            data-testid="dragged"
-            {...dragged.listeners}
-          />
-          <div
-            ref={(element) => {
-              at(100)(element);
-              target.setNodeRef(element);
-              item.setNodeRef(element);
-            }}
-          />
-        </>
-      );
-    }
-    function Harness() {
-      result.current = useSectionThreadDnd({
-        containerId: CHRONOLOGICAL_CONTAINER_ID,
-        enabled: true,
-        rootItems: ROOT_ITEMS,
-        topLevelSectionOrder: ["pinned", "section:a", "section:b", "threads"],
-        onTopLevelSectionOrderChange: vi.fn(),
-        pinnedReorderPending: false,
-        pinnedThreads: [],
-        pinnedRootItems: [],
-        pinnedRootNodes: [],
-        onReorderPinnedThread: vi.fn(),
-        groups: true,
-        botReorder: { accepts: () => true, drop: vi.fn(), nest: async () => {} },
-      });
-      return (
-        <DndContext {...result.current!.dndContextProps}>
-          <Rows />
-        </DndContext>
-      );
-    }
-    const { getByTestId } = renderSlot({ component: Harness }, {});
-
-    fireEvent.mouseDown(getByTestId("dragged"), { button: 0, clientX: 20, clientY: 214 });
-    fireEvent.mouseMove(document, { clientX: 30, clientY: 214 });
-    await waitFor(() => expect(result.current!.activeThread?.id).toBe("dragged"));
-    fireEvent.mouseMove(document, { clientX: 20, clientY: 114 });
-    await act(() => new Promise((resolve) => setTimeout(resolve, NEST_HOVER_DELAY_MS / 2)));
-    expect(result.current!.nestTarget).toBeNull();
-    expect(result.current!.reorderTarget).toEqual({ threadId: "in-b", placement: "after" });
-    await waitFor(() =>
-      expect(result.current!.nestTarget).toMatchObject({ threadId: "in-b", state: "valid" }),
-    );
-    expect(result.current!.reorderTarget).toBeNull();
-    fireEvent.mouseUp(document);
   });
 });

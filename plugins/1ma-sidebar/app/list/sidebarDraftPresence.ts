@@ -52,12 +52,3 @@ export function useThreadsHaveDraft(
     () => false,
   );
 }
-
-/** Ids of threads with an unsent composer draft. */
-export function useDraftThreadIds(): ReadonlySet<string> {
-  return useSyncExternalStore(
-    subscribeDraftThreadIds,
-    () => publishedDraftThreadIds,
-    () => NO_DRAFT_THREAD_IDS,
-  );
-}

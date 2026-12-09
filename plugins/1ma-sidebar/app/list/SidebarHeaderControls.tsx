@@ -1,4 +1,3 @@
-import { strings } from "../../1ma/strings.js";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { SidebarSectionId } from "../model/sidebar-section-id.js";
 import { Button } from "@/components/ui/button";
@@ -40,7 +39,7 @@ export function SidebarHeaderControls({
 }: {
   label: string;
   sectionId?: SidebarSectionId;
-  onNewThread?: () => void;
+  onNewThread?: (split: boolean) => void;
   showNewThread?: boolean;
   children?: ReactNode;
   open?: boolean;
@@ -59,9 +58,9 @@ export function SidebarHeaderControls({
       primaryAction={
         showNewThread ? (
           <SidebarControlButton
-            label={strings.newTaskIn(label)}
+            label={`New thread in ${label}`}
             icon="MessageSquarePlus"
-            onClick={() => onNewThread?.()}
+            onClick={(event) => onNewThread?.(event.metaKey || event.ctrlKey)}
             disabled={!onNewThread}
           />
         ) : null

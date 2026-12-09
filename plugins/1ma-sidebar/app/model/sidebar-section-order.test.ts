@@ -173,7 +173,7 @@ describe("applyVisibleSidebarSectionOrder", () => {
     ]);
   });
 
-  it("moves only the reordered sections and leaves pinned and Tasks in place", () => {
+  it("moves only the reordered sections and leaves pinned and Threads in place", () => {
     expect(
       applyVisibleSidebarSectionOrder({
         storedOrder: ["pinned", "section:a", "section:b", "threads"],

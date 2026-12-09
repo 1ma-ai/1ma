@@ -25,7 +25,6 @@ import {
   sidebarSortDirectionAtom,
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
-  sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
 import type { OrganizationMode } from "../../shared/preferences.js";
 
@@ -45,7 +44,6 @@ function setup(
   section = false,
   organization: OrganizationMode = "project",
   compact = false,
-  experiments: string[] = [],
 ) {
   const store = createStore();
   store.set(sidebarThreadLifecyclesAtom, ["active"]);
@@ -75,7 +73,7 @@ function setup(
       </CompactViewportOverrideProvider>
     </Provider>
   );
-  renderSlot({ component: Harness }, {}, { experiments });
+  renderSlot({ component: Harness }, {});
   return { store, newThread, newSection };
 }
 
@@ -142,7 +140,7 @@ describe("sidebar header controls", () => {
   it("keeps the primary before overflow and applies the shared control state", async () => {
     const { newThread } = setup("Pinned", false, "chronological");
     const primary = screen.getByRole("button", {
-      name: "New task in Pinned",
+      name: "New thread in Pinned",
     });
     expect(primary.nextElementSibling?.getAttribute("aria-label")).toBe(
       "Pinned actions",
@@ -179,7 +177,14 @@ describe("sidebar header controls", () => {
     await openMenu("Review");
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["New section", "Organize", "Sort by", "Filter", "Rename", "Remove"]);
+    ).toEqual([
+      "New section",
+      "Organize",
+      "Sort by",
+      "Filter",
+      "Rename",
+      "Remove",
+    ]);
     expect(screen.getAllByRole("separator")).toHaveLength(3);
     fireEvent.click(screen.getByRole("menuitem", { name: "New section" }));
     expect(newSection).toHaveBeenCalledOnce();
@@ -280,52 +285,8 @@ describe("sidebar header controls", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("sets how many threads each project shows, in project mode only", async () => {
-    const { store } = setup();
-    act(() => store.set(sidebarThreadsPerProjectAtom, 5));
-    await openMenu();
-    await openSubmenu("Organize");
-    const group = await screen.findByRole("group", {
-      name: "Tasks per project",
-    });
-    const options = Array.from(
-      group.querySelectorAll('[role="menuitemradio"]'),
-      (item) => [item.textContent, item.getAttribute("aria-checked")],
-    );
-    expect(options).toEqual([
-      ["5", "true"],
-      ["10", "false"],
-      ["All", "false"],
-    ]);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "All" }));
-    expect(store.get(sidebarThreadsPerProjectAtom)).toBe(0);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "10" }));
-    expect(store.get(sidebarThreadsPerProjectAtom)).toBe(10);
-    cleanup();
-
-    setup("Pinned", false, "chronological");
-    await openMenu();
-    await openSubmenu("Organize");
-    await screen.findByRole("menuitemcheckbox", { name: "Provider icons" });
-    expect(
-      screen.queryByRole("group", { name: "Tasks per project" }),
-    ).toBeNull();
-  });
-
-  it("offers row metadata only while its experiment is on", async () => {
-    setup();
-    await openMenu();
-    await openSubmenu("Organize");
-    await screen.findByRole("menuitemcheckbox", { name: "Provider icons" });
-    expect(
-      screen.queryByRole("menuitemcheckbox", { name: "Metadata" }),
-    ).toBeNull();
-  });
-
   it("toggles row metadata in the Organize Rows group", async () => {
-    const { store } = setup("Pinned", false, "project", false, [
-      "threadRowMetadata",
-    ]);
+    const { store } = setup();
     await openMenu();
     await openSubmenu("Organize");
     const toggle = await screen.findByRole("menuitemcheckbox", {
@@ -418,7 +379,9 @@ it.each([false, true])(
   async (compact) => {
     const { store } = setup("Pinned", false, "project", compact);
     if (compact) {
-      fireEvent.click(screen.getByRole("button", { name: /^Pinned actions(?:;|$)/ }));
+      fireEvent.click(
+        screen.getByRole("button", { name: /^Pinned actions(?:;|$)/ }),
+      );
       fireEvent.click(await screen.findByRole("menuitem", { name: "Filter" }));
     } else {
       await openMenu();

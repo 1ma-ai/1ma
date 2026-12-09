@@ -44,7 +44,7 @@ import {
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
 } from "../preferences/atoms.js";
-import { SidebarProjectsContext } from "../model/use-sidebar-data.js";
+import { SidebarProjectNamesContext } from "../model/use-sidebar-data.js";
 import type { ThreadRowOptions } from "./ThreadRow.js";
 import {
   preferenceValueAtom,
@@ -128,7 +128,9 @@ function ThreadRowHarness({
     />
   );
   const content = (
-    <SidebarProjectsContext.Provider value={projects}>
+    <SidebarProjectNamesContext.Provider
+      value={new Map(projects.map((project) => [project.id, project.name]))}
+    >
       <SidebarProvidersContext.Provider value={providers}>
         <TooltipProvider>
           <SidebarDraftPresenceSync />
@@ -171,7 +173,7 @@ function ThreadRowHarness({
           </ThreadRowNavigationProvider>
         </TooltipProvider>
       </SidebarProvidersContext.Provider>
-    </SidebarProjectsContext.Provider>
+    </SidebarProjectNamesContext.Provider>
   );
   return isCompactViewport === undefined ? (
     content
@@ -194,7 +196,6 @@ interface RenderThreadRowArgs extends Omit<HarnessProps, "thread"> {
   sdk?: PluginSdkTestFakes;
   threadActions?: TestThreadActionsResolver;
   threadBulkActions?: TestThreadBulkActionsResolver;
-  experiments?: string[];
 }
 
 function renderThreadRow({
@@ -209,11 +210,11 @@ function renderThreadRow({
   sdk,
   threadActions = hostThreadActions(),
   threadBulkActions,
-  experiments,
   ...harness
 }: RenderThreadRowArgs = {}): RenderedSlot & {
   rerenderThreadRow(nextThread: PluginSidebarThread): void;
 } {
+  renderedRowThreads.set(thread.id, thread);
   const slot = renderSlot(
     { component: ThreadRowHarness },
     { thread, projects, providers, ...harness },
@@ -240,11 +241,11 @@ function renderThreadRow({
       sdk,
       threadActions,
       threadBulkActions,
-      experiments,
     },
   );
   return Object.assign(slot, {
     rerenderThreadRow(nextThread: PluginSidebarThread) {
+      renderedRowThreads.set(nextThread.id, nextThread);
       slot.lifecycle.rerender(
         <ThreadRowHarness
           thread={nextThread}
@@ -304,7 +305,7 @@ function statusGlyph(): HTMLElement {
 
 function openActionsMenu() {
   fireEvent.pointerDown(
-    screen.getByRole("button", { name: "Task actions" }),
+    screen.getByRole("button", { name: "Thread actions" }),
     {
       button: 0,
     },
@@ -321,6 +322,8 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+const renderedRowThreads = new Map<string, PluginSidebarThread>();
+
 interface RanThreadAction {
   key: string;
   threadId: string;
@@ -333,7 +336,9 @@ function hostThreadActions({
   ran?: RanThreadAction[];
   archiveRun?: () => Promise<void>;
 } = {}): TestThreadActionsResolver {
-  return (thread, { requestRename }) => {
+  return ({ id }, { requestRename }) => {
+    const thread = renderedRowThreads.get(id);
+    if (thread === undefined) return [];
     const entry = (
       key: string,
       label: string,
@@ -360,7 +365,7 @@ function hostThreadActions({
         thread.pinnedAt === null ? "Pin" : "PinOff",
       ),
       ...(thread.parentThreadId === null && !isArchived
-        ? [entry("1ma-sidebar/move", "Move to section", "SectionMove")]
+        ? [entry("thread-list/move", "Move to section", "SectionMove")]
         : []),
       entry("bb--core/rename", "Rename", "Edit", async () => {
         requestRename(thread.id);
@@ -382,21 +387,22 @@ vi.mock("@/components/ui/hooks/use-pointer-coarse", () => ({
 
 async function expectRenamePresentation(outcome: RenamePresentationOutcome) {
   if (outcome === "none") {
-    expect(screen.queryByRole("textbox", { name: "Task name" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull();
     return;
   }
-  const input = await screen.findByRole("textbox", { name: "Task name" });
+  const input = await screen.findByRole("textbox", { name: "Thread name" });
   expect(input).toHaveProperty("value", "Thread");
   expect(input.closest('[role="dialog"]') === null ? "inline" : "dialog").toBe(
     outcome,
   );
   fireEvent.keyDown(input, { key: "Escape" });
   await waitFor(() =>
-    expect(screen.queryByRole("textbox", { name: "Task name" })).toBeNull(),
+    expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull(),
   );
 }
 
 afterEach(() => {
+  renderedRowThreads.clear();
   cleanup();
   pointerState.coarse = false;
   vi.restoreAllMocks();
@@ -433,11 +439,11 @@ describe("ThreadRow", () => {
     ).toBeTruthy();
 
     fireEvent.doubleClick(screen.getByText("Thread"));
-    const input = await screen.findByRole("textbox", { name: "Task name" });
+    const input = await screen.findByRole("textbox", { name: "Thread name" });
     expect(screen.getByRole("img", { name: "Test Provider" })).toBeTruthy();
     fireEvent.change(input, { target: { value: "Scratch name" } });
     fireEvent.keyDown(input, { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "Task name" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull();
     expect(screen.getByRole("img", { name: "Test Provider" })).toBeTruthy();
     expect(slot.inspection.navigateCalls).toEqual([]);
 
@@ -473,7 +479,7 @@ describe("ThreadRow", () => {
   it.each([
     ["meta", { metaKey: true }],
     ["ctrl", { ctrlKey: true }],
-  ])("opens the task in a split on %s-click", (_label, modifier) => {
+  ])("opens the thread in a split on %s-click", (_label, modifier) => {
     const slot = renderThreadRow();
     const link = screen.getByRole("link", { name: "Open Thread" });
     const event = fireEvent.click(link, modifier);
@@ -563,7 +569,7 @@ describe("ThreadRow", () => {
         for (const keepingTarget of [
           row,
           link,
-          screen.getByRole("button", { name: "Task actions" }),
+          screen.getByRole("button", { name: "Thread actions" }),
           menu,
         ]) {
           fireEvent.pointerDown(keepingTarget);
@@ -664,7 +670,7 @@ describe("ThreadRow", () => {
       Array.from(controls?.querySelectorAll("button") ?? []).map((button) =>
         button.getAttribute("aria-label"),
       ),
-    ).toEqual(["Pin", "Copy link", "Archive", "Task actions"]);
+    ).toEqual(["Pin", "Copy link", "Archive", "Thread actions"]);
     expect(
       document
         .querySelector<HTMLElement>(".bb-sidebar-hover-actions-inset")
@@ -678,7 +684,7 @@ describe("ThreadRow", () => {
 
   it("skips row action keys that have no action for the thread", () => {
     getDefaultStore().set(preferenceValueAtom("rowActions"), [
-      "1ma-sidebar/move",
+      "thread-list/move",
       "plugin-gone/action",
       "bb--core/archive",
     ]);
@@ -700,7 +706,7 @@ describe("ThreadRow", () => {
     getDefaultStore().set(preferenceValueAtom("rowActions"), []);
     renderThreadRow();
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Task actions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Thread actions" })).toBeTruthy();
     expect(
       document
         .querySelector<HTMLElement>(".bb-sidebar-hover-actions-inset")
@@ -733,7 +739,7 @@ describe("ThreadRow", () => {
     renderThreadRow();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     expect(
-      await screen.findByRole("textbox", { name: "Task name" }),
+      await screen.findByRole("textbox", { name: "Thread name" }),
     ).toHaveProperty("value", "Thread");
   });
 
@@ -743,7 +749,7 @@ describe("ThreadRow", () => {
       const customize = vi.fn();
       renderThreadRow({ onCustomizeRowActions: customize });
       if (surface === "dropdown") {
-        fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+        fireEvent.click(screen.getByRole("button", { name: "Thread actions" }));
       } else {
         fireEvent.contextMenu(
           screen.getByRole("link", { name: "Open Thread" }),
@@ -758,7 +764,7 @@ describe("ThreadRow", () => {
 
   it("leaves Customize actions out when the list cannot customize", async () => {
     renderThreadRow();
-    fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Thread actions" }));
     await screen.findByRole("menuitem", { name: "Rename" });
     expect(
       screen.queryByRole("menuitem", { name: "Customize actions" }),
@@ -784,14 +790,14 @@ describe("ThreadRow", () => {
     async (surface) => {
       renderThreadRow();
       if (surface === "dropdown") {
-        fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+        fireEvent.click(screen.getByRole("button", { name: "Thread actions" }));
       } else {
         fireEvent.contextMenu(
           screen.getByRole("link", { name: "Open Thread" }),
         );
       }
       fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
-      const input = await screen.findByRole("textbox", { name: "Task name" });
+      const input = await screen.findByRole("textbox", { name: "Thread name" });
       expect(input).toHaveProperty("value", "Thread");
     },
   );
@@ -804,7 +810,7 @@ describe("ThreadRow", () => {
         "bb--core/rename",
       ]);
       renderThreadRow({ isCompactViewport: compact });
-      fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+      fireEvent.click(screen.getByRole("button", { name: "Thread actions" }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
       await expectRenamePresentation(menu);
       fireEvent.click(screen.getByRole("button", { name: "Rename" }));
@@ -817,7 +823,7 @@ describe("ThreadRow", () => {
   it("suppresses the context menu while the title is being edited", async () => {
     renderThreadRow();
     fireEvent.doubleClick(screen.getByText("Thread"));
-    await screen.findByRole("textbox", { name: "Task name" });
+    await screen.findByRole("textbox", { name: "Thread name" });
     expect(
       screen
         .getByTestId("bb-thread-actions-context-menu")
@@ -1192,7 +1198,7 @@ describe("ThreadRow", () => {
     expect(renderedIndicators()).toEqual(["waiting-for-input"]);
   });
 
-  it("clocks a task with queued work, and drops the clock once it runs", () => {
+  it("clocks a thread with queued work, and drops the clock once it runs", () => {
     const { rerenderThreadRow } = renderThreadRow({
       thread: createThread({
         lastReadAt: 1,
@@ -1227,7 +1233,7 @@ describe("ThreadRow", () => {
     expect(renderedIndicators()).toEqual(["unread-success"]);
   });
 
-  it("tells a failed queued row apart from a failed task", () => {
+  it("tells a failed queued row apart from a failed thread", () => {
     renderThreadRow({
       thread: createThread({
         lastReadAt: 1,
@@ -1248,9 +1254,12 @@ describe("ThreadRow", () => {
     expect(renderedIndicators()).toEqual(["unread-error"]);
   });
 
-  it.each([true, false])(
-    "reserves quick-action space after parent disclosure (collapsed: %s)",
-    (isCollapsed) => {
+  it.each([
+    { isCollapsed: true, reservesAtRest: true },
+    { isCollapsed: false, reservesAtRest: false },
+  ])(
+    "reserves quick-action space at rest only while the parent disclosure is visible (collapsed: $isCollapsed)",
+    ({ isCollapsed, reservesAtRest }) => {
       const onToggleCollapsed = vi.fn();
       renderThreadRow({
         thread: createThread({
@@ -1274,11 +1283,13 @@ describe("ThreadRow", () => {
       const link = screen.getByRole("link", {
         name: "Open Nested discussion with enough text to fill the sidebar width",
       });
+      const content = link.parentElement;
       expect(
-        link.parentElement?.classList.contains(
-          "pr-(--bb-sidebar-hover-actions-inset)",
-        ),
-      ).toBe(true);
+        content?.classList.contains("pr-(--bb-sidebar-hover-actions-inset)"),
+      ).toBe(reservesAtRest);
+      expect(
+        content?.classList.contains("bb-sidebar-hover-actions-inset"),
+      ).toBe(!reservesAtRest);
       const row = link.closest("[data-sidebar-rename-row]");
       expect(
         Array.from(row?.querySelectorAll("button") ?? [], (button) =>
@@ -1287,7 +1298,7 @@ describe("ThreadRow", () => {
       ).toEqual([
         toggle.getAttribute("aria-label"),
         "Archive",
-        "Task actions",
+        "Thread actions",
       ]);
       fireEvent.click(toggle);
       expect(onToggleCollapsed).toHaveBeenCalledWith("thr_test");
@@ -1312,7 +1323,7 @@ describe("ThreadRow", () => {
   });
 
   it("draws other plugins' metadata only while Metadata is on", () => {
-    const slot = renderThreadRow({ experiments: ["threadRowMetadata"] });
+    const slot = renderThreadRow();
     expect(
       slot.container.querySelector("[data-thread-row-metadata]"),
     ).toBeNull();
@@ -1323,19 +1334,51 @@ describe("ThreadRow", () => {
     ).not.toBeNull();
   });
 
-  it("ignores the Metadata preference while its experiment is off", () => {
-    getDefaultStore().set(sidebarShowRowMetadataAtom, true);
-    const slot = renderThreadRow();
-    expect(
-      slot.container.querySelector("[data-thread-row-metadata]"),
-    ).toBeNull();
-  });
+  it.each([
+    { name: "a thread row", options: DEFAULT_OPTIONS },
+    {
+      name: "a compact parent row",
+      options: {
+        kind: "parent",
+        depth: 1,
+        isCompact: true,
+        isCollapsed: false,
+        childCount: 1,
+        hiddenThreads: [],
+        onToggleCollapsed: vi.fn(),
+      } satisfies ThreadRowOptions,
+    },
+  ])(
+    "lays out $name whose metadata line has no items like Metadata off",
+    ({ options }) => {
+      const itemsVariant = "has-[[data-thread-row-metadata][data-has-items]]:";
+      const ungatedClasses = (element: Element) =>
+        [...element.classList]
+          .filter((name) => !name.includes(itemsVariant))
+          .sort();
+      const layout = () => {
+        const link = screen.getByRole("link", { name: "Open Thread" });
+        const row = link.closest("[data-sidebar-rename-row]");
+        expect(row).not.toBeNull();
+        return {
+          row: ungatedClasses(row!),
+          content: ungatedClasses(link.parentElement!),
+        };
+      };
+      const slot = renderThreadRow({ options });
+      const metadataOff = layout();
+
+      act(() => getDefaultStore().set(sidebarShowRowMetadataAtom, true));
+      const line = slot.container.querySelector("[data-thread-row-metadata]");
+      expect(line?.hasAttribute("data-has-items")).toBe(false);
+      expect(layout()).toEqual(metadataOff);
+      expect(ungatedClasses(line!.parentElement!)).toContain("hidden");
+    },
+  );
 
   it("routes a click on other plugins' metadata like the rest of the row", () => {
     getDefaultStore().set(sidebarShowRowMetadataAtom, true);
-    const slot = renderThreadRow({
-      experiments: ["threadRowMetadata"],
-    });
+    const slot = renderThreadRow({});
     const link = screen.getByRole("link", { name: "Open Thread" });
     const row = link.closest("[data-sidebar-rename-row]");
     const items = row?.querySelector("[data-thread-row-metadata]");
@@ -1389,7 +1432,7 @@ describe("ThreadRow", () => {
 
     expect(
       screen
-        .getByRole("button", { name: "Collapse Parent thread tasks" })
+        .getByRole("button", { name: "Collapse Parent thread threads" })
         .getAttribute("data-sidebar-hover-actions-mobile"),
     ).toBe("always");
   });
@@ -1417,7 +1460,7 @@ describe("ThreadRow", () => {
       });
 
       const toggle = screen.getByRole("button", {
-        name: `${isCollapsed ? "Expand" : "Collapse"} Parent thread tasks`,
+        name: `${isCollapsed ? "Expand" : "Collapse"} Parent thread threads`,
       });
       expect(toggle.classList.contains("bb-sidebar-hover-actions")).toBe(
         expectedHoverReveal,
@@ -1482,7 +1525,7 @@ describe("ThreadRow", () => {
     expect(renderedIndicators()).toEqual(["runtime"]);
   });
 
-  it("shows the workflow indicator for an idle task with an active workflow", () => {
+  it("shows the workflow indicator for an idle thread with an active workflow", () => {
     renderThreadRow({
       thread: createThread({
         activity: activity({ workflows: 1 }),
@@ -1682,7 +1725,7 @@ describe("ThreadRow", () => {
     });
 
     fireEvent.doubleClick(screen.getByText("Thread"));
-    const input = await screen.findByRole("textbox", { name: "Task name" });
+    const input = await screen.findByRole("textbox", { name: "Thread name" });
     expect(input).toHaveProperty("value", "Thread");
 
     fireEvent.change(input, { target: { value: "Renamed thread" } });
@@ -1697,7 +1740,7 @@ describe("ThreadRow", () => {
       ]);
     });
     await waitFor(() => {
-      expect(screen.queryByRole("textbox", { name: "Task name" })).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull();
     });
     expect(screen.getByText("Thread")).not.toBeNull();
   });
@@ -1705,10 +1748,12 @@ describe("ThreadRow", () => {
   it("renames inline after a fine-pointer double click on a compact viewport", async () => {
     renderThreadRow({ isCompactViewport: true });
     const link = screen.getByRole("link", { name: "Open Thread" });
-    expect(fireEvent.click(link)).toBe(true);
-    expect(fireEvent.click(link)).toBe(false);
+    expect(fireEvent.click(link, { detail: 0 })).toBe(true);
+    expect(fireEvent.click(link, { detail: 0 })).toBe(true);
+    expect(fireEvent.click(link, { detail: 1 })).toBe(true);
+    expect(fireEvent.click(link, { detail: 2 })).toBe(false);
     expect(
-      await screen.findByRole("textbox", { name: "Task name" }),
+      await screen.findByRole("textbox", { name: "Thread name" }),
     ).toHaveProperty("value", "Thread");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -1737,7 +1782,7 @@ describe("ThreadRow", () => {
 
     fireEvent.doubleClick(screen.getByText("Thread"));
     fireEvent.pointerDown(
-      await screen.findByRole("textbox", { name: "Task name" }),
+      await screen.findByRole("textbox", { name: "Thread name" }),
     );
 
     expect(onPointerDown).not.toHaveBeenCalled();
@@ -1841,7 +1886,7 @@ describe("ThreadRow", () => {
 
     fireEvent.touchStart(screen.getByRole("link", { name: "Open Thread" }));
     expect(onTouchStart).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "Reorder Task" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reorder Thread" })).toBeNull();
   });
 
   it("suppresses the click that follows a drag and drops the suppression afterwards", () => {
@@ -1871,12 +1916,14 @@ describe("ThreadRow", () => {
     const { rerenderThreadRow } = renderThreadRow({ thread });
     const link = screen.getByRole("link", { name: "Open Thread" });
 
-    fireEvent.click(link);
+    fireEvent.click(link, { detail: 1 });
     rerenderThreadRow(thread);
-    fireEvent.click(screen.getByRole("link", { name: "Open Thread" }));
+    fireEvent.click(screen.getByRole("link", { name: "Open Thread" }), {
+      detail: 1,
+    });
 
     expect(
-      await screen.findByRole("textbox", { name: "Task name" }),
+      await screen.findByRole("textbox", { name: "Thread name" }),
     ).toHaveProperty("value", "Thread");
   });
 });

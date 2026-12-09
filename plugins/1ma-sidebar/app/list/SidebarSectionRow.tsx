@@ -1,4 +1,3 @@
-import { strings } from "../../1ma/strings.js";
 import {
   SidebarHeaderControls,
   SidebarSectionMenuItems,
@@ -62,7 +61,7 @@ interface SidebarSectionRowProps {
   consumeClickSuppression?: ConsumeDragClickSuppression;
   dragBindings?: SidebarSortableDragBindings;
   isDropTargetActive?: boolean;
-  onCreateThread?: () => void;
+  onCreateThread?: (split: boolean) => void;
   onRename?: () => void;
   onRenameFromMenu?: () => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -109,7 +108,7 @@ function SidebarSectionRowComponent({
     collapsedSplitIndicator.miniMap ? (
       <SplitPaneMiniMap
         slots={collapsedSplitIndicator.miniMap}
-        label={strings.splitGroup(label)}
+        label={`${label} — contains a thread open in split`}
         isWorking={rollup.isWorking}
       />
     ) : (

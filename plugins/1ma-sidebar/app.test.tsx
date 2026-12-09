@@ -49,7 +49,7 @@ const THREADS = [
   makeSidebarThread({
     id: "thr_pinned",
     projectId: "proj_app",
-    title: "Pinned task",
+    title: "Pinned thread",
     isPinned: true,
     pinnedAt: 10,
     pinSortKey: "a",
@@ -68,7 +68,7 @@ const THREADS = [
   makeSidebarThread({
     id: "thr_child",
     projectId: "proj_app",
-    title: "Child task",
+    title: "Child thread",
     parentThreadId: "thr_parent",
     createdAt: 7,
     updatedAt: 7,
@@ -103,13 +103,15 @@ const THREADS = [
   }),
 ];
 
+const scrollElement = document.createElement("div");
+
 function props(): PluginThreadListProps {
   return {
     activeThreadId: null,
     activeProjectId: null,
     isCompactViewport: false,
+    experimental_scrollElement: scrollElement,
     onNavigate: vi.fn(),
-    searchQuery: "",
   };
 }
 
@@ -207,17 +209,13 @@ describe("thread-list plugin", () => {
     expect(threadIds()).toEqual([]);
   });
 
-  it("renders pinned, custom sections, and loose tasks in chronological mode", async () => {
+  it("renders pinned, custom sections, and loose threads in chronological mode", async () => {
     setPreferencesMirrorStorageForTest(null);
     const { rpcCalls } = renderList({ organizationMode: "chronological" });
 
-    await screen.findByText("Pinned task");
-    // 1ma: one read of whether Workflows is on, for the whole list.
-    expect(rpcCalls.map((call) => call.method)).toEqual([
-      "listPreferences",
-      "1ma.workflowsEnabled",
-    ]);
-    expect(sectionHeaders()).toEqual(["Pinned", "Later", "Review", "Tasks"]);
+    await screen.findByText("Pinned thread");
+    expect(rpcCalls.map((call) => call.method)).toEqual(["listPreferences"]);
+    expect(sectionHeaders()).toEqual(["Pinned", "Later", "Review", "Threads"]);
     expect(threadIds()).toEqual([
       "thr_pinned",
       "thr_later",
@@ -226,7 +224,7 @@ describe("thread-list plugin", () => {
       "thr_personal",
     ]);
     expect(
-      screen.getByRole("button", { name: "Collapse Parent thread tasks" }),
+      screen.getByRole("button", { name: "Collapse Parent thread threads" }),
     ).not.toBeNull();
   });
 
@@ -289,7 +287,7 @@ describe("thread-list plugin", () => {
     setPreferencesMirrorStorageForTest(null);
     renderList({ organizationMode: "machine" });
 
-    await screen.findByText("Pinned task");
+    await screen.findByText("Pinned thread");
     expect(sectionHeaders()).toEqual(["Pinned", "Laptop", "No machine"]);
     const laptop = screen
       .getByTitle("Laptop")
@@ -311,7 +309,7 @@ describe("thread-list plugin", () => {
     const { inspection } = renderList({ organizationMode: "machine" });
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "New task in Laptop" }),
+      await screen.findByRole("button", { name: "New thread in Laptop" }),
     );
 
     expect(inspection.navigateCalls).toContainEqual({
@@ -342,7 +340,7 @@ describe("thread-list plugin", () => {
       },
     );
 
-    await screen.findByText("Pinned task");
+    await screen.findByText("Pinned thread");
     expect(sectionHeaders()).toEqual([
       "Pinned",
       "Laptop",
@@ -355,19 +353,19 @@ describe("thread-list plugin", () => {
     setPreferencesMirrorStorageForTest(null);
     renderList({ organizationMode: "project" });
 
-    await screen.findByText("Pinned task");
-    expect(sectionHeaders()).toEqual(["Pinned", "App", "Web", "Tasks"]);
+    await screen.findByText("Pinned thread");
+    expect(sectionHeaders()).toEqual(["Pinned", "App", "Web", "Threads"]);
     const appGroup = screen
       .getByTitle("App")
       .closest("[data-sidebar-sticky-group]") as HTMLElement;
     expect(within(appGroup).getByText("Parent thread")).not.toBeNull();
-    expect(within(appGroup).getByText("Child task")).not.toBeNull();
+    expect(within(appGroup).getByText("Child thread")).not.toBeNull();
     const webGroup = screen
       .getByTitle("Web")
       .closest("[data-sidebar-sticky-group]") as HTMLElement;
     expect(within(webGroup).getByText("Later thread")).not.toBeNull();
     const threadsGroup = screen
-      .getByTitle("Tasks")
+      .getByTitle("Threads")
       .closest("[data-sidebar-sticky-group]") as HTMLElement;
     expect(within(threadsGroup).getByText("Personal thread")).not.toBeNull();
   });
@@ -377,7 +375,7 @@ describe("thread-list plugin", () => {
     expect(registration.id).toBe("thread-list");
     renderList({ organizationMode: "machine" }, { pluginId: "thread-list" });
 
-    await screen.findByText("Pinned task");
+    await screen.findByText("Pinned thread");
     expect(
       JSON.parse(
         window.localStorage.getItem("bb.thread-list.preferences.v1") ?? "{}",
@@ -405,10 +403,10 @@ describe("thread-list plugin", () => {
         },
       );
 
-      await screen.findByTitle("Tasks");
+      await screen.findByTitle("Threads");
       expect(threadIds()).toEqual(["thr_personal"]);
       expect(sectionHeaders()).toEqual(
-        includeStandardProjects ? ["App", "Web", "Tasks"] : ["Tasks"],
+        includeStandardProjects ? ["App", "Web", "Threads"] : ["Threads"],
       );
     },
   );

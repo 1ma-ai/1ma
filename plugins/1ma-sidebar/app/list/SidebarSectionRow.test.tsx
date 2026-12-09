@@ -114,7 +114,7 @@ describe("SidebarSectionRow", () => {
     );
 
     const splitMaps = screen.getAllByRole("img", {
-      name: "Work / Build — contains a task open in split",
+      name: "Work / Build — contains a thread open in split",
     });
     const splitMap = splitMaps[0];
     if (!splitMap) {

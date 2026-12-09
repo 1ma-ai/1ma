@@ -1,4 +1,3 @@
-import { strings } from "./1ma/strings.js";
 import {
   cliCommand,
   defineCli,
@@ -7,7 +6,6 @@ import {
   type BbPluginApi,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { register1maSidebar } from "./1ma/server.js";
 import {
   defaultPreferences,
   describePreference,
@@ -195,12 +193,10 @@ const JSON_OPTION = {
 } as const;
 
 export default async function threadListPlugin(bb: BbPluginApi) {
-  const oneMa = register1maSidebar(bb, createPreferenceStore(bb));
-  const store = oneMa.store;
+  const store = createPreferenceStore(bb);
 
   bb.rpc.register(threadListRpcContract, {
     async listPreferences() {
-      await oneMa.copyBuiltInPreferences();
       return { preferences: await store.readAll() };
     },
     async setPreference({ key, value, origin }) {
@@ -215,9 +211,9 @@ export default async function threadListPlugin(bb: BbPluginApi) {
     defineCli({
       name: bb.pluginId,
       summary:
-        strings.cliSummary,
+        "Inspect and change the sidebar thread list's layout preferences",
       description:
-        strings.cliDescription,
+        "Organization mode, sort, section order, hidden groups, and collapsed groups for bb's sidebar thread list. Values are JSON; a bare word is read as a string.",
       commands: {
         "prefs list": cliCommand({
           summary: "List every preference and its current value",
@@ -311,9 +307,6 @@ export default async function threadListPlugin(bb: BbPluginApi) {
     }),
   );
 
-  await oneMa.chooseDefaultThreadList();
-  await oneMa.copyBuiltInPreferences();
-  if (await oneMa.copiedFromBuiltIn()) return;
   const { migrated } = await migrateFromUiPreferences(bb);
   if (migrated.length > 0) {
     bb.log.info(

@@ -1,4 +1,3 @@
-import { strings } from "../../1ma/strings.js";
 import { useId, type FormEvent, type RefObject } from "react";
 import { Button } from "./button";
 import {
@@ -52,7 +51,6 @@ function RenameSessionDialogContent({
   controller: RenameController;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
-  const kindLabel = session.kind === "thread" ? strings.task : session.kind;
   const inputId = useId();
   const errorId = useId();
   const isPending = Boolean(session.pending);
@@ -64,9 +62,9 @@ function RenameSessionDialogContent({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Rename {kindLabel}</DialogTitle>
+        <DialogTitle>Rename {session.kind}</DialogTitle>
         <DialogDescription>
-          Choose a new name for this {kindLabel}.
+          Choose a new name for this {session.kind}.
         </DialogDescription>
       </DialogHeader>
       <form className="space-y-3" onSubmit={handleSubmit}>
@@ -103,7 +101,7 @@ function RenameSessionDialogContent({
             </Button>
           ) : null}
           <Button type="submit" disabled={isPending || session.cannotRetry}>
-            Rename {kindLabel}
+            Rename {session.kind}
           </Button>
         </DialogFooter>
       </form>

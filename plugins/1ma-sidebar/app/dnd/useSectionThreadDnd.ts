@@ -1,4 +1,3 @@
-import { strings } from "../../1ma/strings.js";
 import {
   useCallback,
   useEffect,
@@ -8,8 +7,6 @@ import {
   useState,
   type MouseEventHandler,
 } from "react";
-import { useBotDrop } from "../../1ma/BotDrops.js";
-import { splitBotCollisions, splitBotOver } from "../../1ma/thread-drop.js";
 import { useSetAtom } from "jotai";
 import { toast } from "sonner";
 import {
@@ -46,6 +43,7 @@ import {
 } from "@/components/ui/use-reorder-dnd";
 import type { ConsumeDragClickSuppression } from "@/components/ui/use-drag-click-suppression";
 import { useNeighborReorderSortable } from "./useNeighborReorderSortable.js";
+import { canKeepSortableItemIds } from "./useStableItemIds.js";
 import {
   getSidebarThreadRowDroppableId,
   parseSidebarThreadRowDroppableId,
@@ -90,6 +88,7 @@ export interface SectionThreadReorderTarget {
 
 export interface SectionThreadDndState {
   activeItemId: string | null;
+  isDragging: boolean;
   activeThread: SidebarThread | null;
   draggedThreadIds: ReadonlySet<string> | null;
   consumeClickSuppression: ConsumeDragClickSuppression;
@@ -114,17 +113,6 @@ interface UseSectionThreadDndArgs {
   onTopLevelSectionOrderChange: (order: SidebarSectionId[]) => void;
   onExpandThread?: (threadId: string) => void;
   groups?: boolean;
-  botReorder?: {
-    accepts: (threadIds: readonly string[], targetId: string) => boolean;
-    drop: (
-      threadIds: readonly string[],
-      target: SectionThreadReorderTarget,
-    ) => void;
-    nest: (
-      threadIds: readonly string[],
-      parentThreadId: string,
-    ) => Promise<void>;
-  };
   pinnedReorderPending: boolean;
   pinnedThreads: readonly SidebarThread[];
   pinnedRootItems?: readonly ProjectThreadItem[];
@@ -149,6 +137,46 @@ interface SectionThreadDndLookup {
   threadByItemId: Map<string, SidebarThread>;
   nodeByItemId: Map<string, ProjectThreadNode>;
   nestParentIdByItemId: Map<string, string>;
+}
+
+function shareItemIdsByParentKey(
+  previous: ReadonlyMap<string, readonly string[]>,
+  next: ReadonlyMap<string, readonly string[]>,
+  dragging: boolean,
+): ReadonlyMap<string, readonly string[]> {
+  if (previous === next) return previous;
+  let changed = previous.size !== next.size;
+  const shared = new Map<string, readonly string[]>();
+  for (const [parentKey, itemIds] of next) {
+    const previousItemIds = previous.get(parentKey);
+    if (
+      previousItemIds !== undefined &&
+      canKeepSortableItemIds(
+        previousItemIds,
+        itemIds,
+        dragging || parentKey === PINNED_THREAD_PARENT_KEY,
+      )
+    ) {
+      shared.set(parentKey, previousItemIds);
+    } else {
+      shared.set(parentKey, itemIds);
+      changed = true;
+    }
+  }
+  return changed ? shared : previous;
+}
+
+function useSharedItemIdsByParentKey(
+  next: ReadonlyMap<string, readonly string[]>,
+  dragging: boolean,
+): ReadonlyMap<string, readonly string[]> {
+  const [kept, setKept] = useState(next);
+  const shared = useMemo(
+    () => shareItemIdsByParentKey(kept, next, dragging),
+    [dragging, kept, next],
+  );
+  if (shared !== kept) setKept(shared);
+  return shared;
 }
 
 interface SectionThreadUpdate {
@@ -661,7 +689,7 @@ function getSelectionDragPreviewThread(
   thread: SidebarThread,
   count: number,
 ): SidebarThread & { displayTitle: string } {
-  const title = strings.taskCount(count);
+  const title = `${count} threads`;
   return { ...thread, title, titleFallback: title, displayTitle: title };
 }
 
@@ -669,7 +697,7 @@ function getGroupDragPreviewThread(
   thread: SidebarThread,
   groupThreads: readonly SidebarThread[],
 ): SidebarThread & { displayTitle: string } {
-  const title = strings.worktreeTasks(thread.environment?.name ?? thread.environment?.branchName ?? "Worktree group", groupThreads.length);
+  const title = `${thread.environment?.name ?? thread.environment?.branchName ?? "Worktree group"} (${groupThreads.length} threads)`;
   return { ...thread, title, titleFallback: title, displayTitle: title };
 }
 
@@ -786,6 +814,10 @@ export function resolveSectionThreadDropDecision(
     updates,
     pinThreadIds: [],
   };
+}
+
+function describeThreadCount(threadIds: readonly string[]): string {
+  return threadIds.length === 1 ? "thread" : "threads";
 }
 
 function insertPinnedThreads(
@@ -968,7 +1000,6 @@ export function useSectionThreadDnd({
   onTopLevelSectionOrderChange,
   onExpandThread,
   groups = false,
-  botReorder,
   pinnedReorderPending,
   pinnedThreads,
   pinnedRootItems,
@@ -1021,10 +1052,8 @@ export function useSectionThreadDnd({
   const nestCandidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
-  // 1ma: the render that the timer asks for already reads the ref, while the
-  // collision handler it calls is still the one of the render before.
-  const readyNestCandidateRef = useRef<NestHoverCandidate | null>(null);
-  const [, setReadyNestCandidate] = useState<NestHoverCandidate | null>(null);
+  const [readyNestCandidate, setReadyNestCandidate] =
+    useState<NestHoverCandidate | null>(null);
   const clearNestCandidate = useCallback(() => {
     if (nestCandidateTimerRef.current !== null) {
       clearTimeout(nestCandidateTimerRef.current);
@@ -1036,7 +1065,7 @@ export function useSectionThreadDnd({
     (threadId: string | null): boolean => {
       const current = nestCandidateRef.current;
       if (current !== null && current.threadId === threadId) {
-        return current === readyNestCandidateRef.current;
+        return current === readyNestCandidate;
       }
       clearNestCandidate();
       if (threadId === null) return false;
@@ -1044,12 +1073,11 @@ export function useSectionThreadDnd({
       nestCandidateRef.current = candidate;
       nestCandidateTimerRef.current = setTimeout(() => {
         nestCandidateTimerRef.current = null;
-        readyNestCandidateRef.current = candidate;
         setReadyNestCandidate(candidate);
       }, NEST_HOVER_DELAY_MS);
       return false;
     },
-    [clearNestCandidate],
+    [clearNestCandidate, readyNestCandidate],
   );
   const isPinnedItem = useCallback(
     (itemId: string) =>
@@ -1067,21 +1095,9 @@ export function useSectionThreadDnd({
       if (activeId === null || threadId === activeId) return null;
       if (lookup.itemKindById.get(threadId) !== "thread") return null;
       const armed = armedNestThreadIdRef.current === threadId;
-      if (botReorder) return NEST_BAND_FRACTION;
       if (coarsePointerRef.current) return 1;
       return armed ? NEST_BAND_ARMED_FRACTION : NEST_BAND_FRACTION;
     },
-    [botReorder, lookup],
-  );
-  const draggedRootIds = useCallback(
-    (activeId: string) =>
-      (
-        resolveDraggedRootThreads(
-          lookup,
-          activeId,
-          draggedSelectionRef.current ?? undefined,
-        ) ?? []
-      ).map((thread) => thread.id),
     [lookup],
   );
   const handleRowPointer = useCallback(
@@ -1090,12 +1106,8 @@ export function useSectionThreadDnd({
       if (
         activeId === null ||
         nesting ||
-        (botReorder
-          ? !botReorder.accepts(draggedRootIds(activeId), threadId) ||
-            draggedRootIds(activeId).some((id) =>
-              isThreadWithinSubtree(lookup, id, threadId),
-            )
-          : isPinnedRoot(activeId) || !isPinnedRoot(threadId))
+        isPinnedRoot(activeId) ||
+        !isPinnedRoot(threadId)
       ) {
         return;
       }
@@ -1104,7 +1116,7 @@ export function useSectionThreadDnd({
         placement: relativeY < 0.5 ? "before" : "after",
       };
     },
-    [botReorder, draggedRootIds, isPinnedRoot, lookup],
+    [isPinnedRoot],
   );
   const handleResolvedRow = useCallback(
     ({ threadId, rect, retaining }: ResolvedThreadRowInfo) => {
@@ -1211,6 +1223,7 @@ export function useSectionThreadDnd({
   });
   const setCollapsedSections = useSetAtom(sidebarCollapsedThreadSectionsAtom);
   const [activeThread, setActiveThread] = useState<SidebarThread | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [dragOverParentKey, setDragOverParentKey] = useState<string | null>(
     null,
   );
@@ -1262,6 +1275,7 @@ export function useSectionThreadDnd({
 
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
+      setIsDragging(true);
       const activeId =
         typeof event.active.id === "string" ? event.active.id : null;
       const thread = activeId
@@ -1356,8 +1370,7 @@ export function useSectionThreadDnd({
       setDragOverParentKey(targetParentKey);
       setUnchangedParentKey(nextUnchangedParentKey);
       setRowDrop(nextRowDrop);
-      if (isPinnedRoot(activeId) || nextRowDrop !== null)
-        setReorderTarget(nextReorderTarget);
+      if (isPinnedRoot(activeId)) setReorderTarget(nextReorderTarget);
       const expand = resolveDwellExpansion({
         containerId,
         onExpandThread,
@@ -1395,8 +1408,8 @@ export function useSectionThreadDnd({
       if (!enabled || !draggingThreadRef.current) return;
       const activeId =
         typeof event.active.id === "string" ? event.active.id : null;
-      if (activeId === null || (!botReorder && isPinnedRoot(activeId))) return;
-      const next = event.collisions?.length ? pinnedInsertRef.current : null;
+      if (activeId === null || isPinnedRoot(activeId)) return;
+      const next = pinnedInsertRef.current;
       setReorderTarget((current) =>
         current?.threadId === next?.threadId &&
         current?.placement === next?.placement
@@ -1404,7 +1417,7 @@ export function useSectionThreadDnd({
           : next,
       );
     },
-    [botReorder, enabled, isPinnedRoot],
+    [enabled, isPinnedRoot],
   );
 
   const commitDropChanges = useCallback(
@@ -1448,6 +1461,7 @@ export function useSectionThreadDnd({
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
+      setIsDragging(false);
       draggingThreadRef.current = false;
       clearDropDwell();
       clearNestCandidate();
@@ -1485,14 +1499,6 @@ export function useSectionThreadDnd({
         projectedNestParentId,
         decisionOptions,
       );
-      if (botReorder && (overId === null || decision?.kind !== "nest")) {
-        const target = pinnedInsertRef.current;
-        if (target && overId !== null && rowDrop === null) {
-          botReorder.drop(draggedRootIds(activeId), target);
-        }
-        clearProjectedDrag();
-        return;
-      }
       if (!decision) {
         clearProjectedDrag();
         return;
@@ -1510,12 +1516,10 @@ export function useSectionThreadDnd({
         case "move":
         case "nest":
           settle(
-            botReorder && decision.kind === "nest"
-              ? botReorder.nest(decision.threadIds, decision.parentThreadId)
-              : commitDropChanges(
-                  decision,
-                  strings.taskActionFailed("move", decision.threadIds.length),
-                ),
+            commitDropChanges(
+              decision,
+              `Failed to move ${describeThreadCount(decision.threadIds)}.`,
+            ),
           );
           break;
         case "pin": {
@@ -1525,7 +1529,7 @@ export function useSectionThreadDnd({
           settle(
             commitDropChanges(
               decision,
-              strings.taskActionFailed("pin", decision.threadIds.length),
+              `Failed to pin ${describeThreadCount(decision.threadIds)}.`,
             ).then(() => {
               void insertPinnedThreads(insertRequests, onReorderPinnedThread);
             }),
@@ -1545,13 +1549,11 @@ export function useSectionThreadDnd({
       setPendingDropDecision(decision);
     },
     [
-      botReorder,
       clearDropDwell,
       clearNestCandidate,
       clearProjectedDrag,
       commitDropChanges,
       decisionOptions,
-      draggedRootIds,
       dragOverParentKey,
       enabled,
       handlePinnedDragEnd,
@@ -1567,29 +1569,12 @@ export function useSectionThreadDnd({
   );
 
   const handleDragCancel = useCallback(() => {
+    setIsDragging(false);
     draggingThreadRef.current = false;
     clearDropDwell();
     clearProjectedDrag();
   }, [clearDropDwell, clearProjectedDrag]);
 
-  // 1ma: the plain threads a drag carries, for a drop on a bot: the same
-  // set the drag preview counts.
-  const dragThreadIds = useCallback(
-    (activeId: string | null): readonly string[] => {
-      if (activeId === null || lookup.groupThreadsByItemId.has(activeId)) {
-        return [];
-      }
-      const thread = lookup.threadByItemId.get(activeId);
-      if (!thread) return [];
-      const selection = resolveDraggedSelection(
-        lookup,
-        activeId,
-        draggedSelectionRef.current ?? undefined,
-      );
-      return selection === null ? [thread.id] : selection.map(({ id }) => id);
-    },
-    [lookup],
-  );
   const latestDragHandlers = useRef({
     collisionDetection,
     handleDragEnd,
@@ -1597,7 +1582,6 @@ export function useSectionThreadDnd({
     handleDragMove,
     handleDragOver,
     handleDragCancel,
-    dragThreadIds,
   });
   useLayoutEffect(() => {
     latestDragHandlers.current = {
@@ -1607,45 +1591,22 @@ export function useSectionThreadDnd({
       handleDragMove,
       handleDragOver,
       handleDragCancel,
-      dragThreadIds,
     };
   });
-  // 1ma: a bot under the pointer takes the drag from the list.
-  const botDrop = useBotDrop();
   const [dragHandlers] = useState(() => {
-    const detectCollisions: CollisionDetection = (args) => {
-      const { bot, list } = splitBotCollisions(args);
-      return bot.length > 0
-        ? bot
-        : latestDragHandlers.current.collisionDetection(list);
-    };
+    const detectCollisions: CollisionDetection = (args) =>
+      latestDragHandlers.current.collisionDetection(args);
     return {
       collisionDetection: detectCollisions,
-      onDragEnd: (event: DragEndEvent) => {
-        const { bot, list } = splitBotOver(event);
-        botDrop.over(bot);
-        botDrop.end();
-        latestDragHandlers.current.handleDragEnd(list);
-      },
-      onDragStart: (event: DragStartEvent) => {
-        latestDragHandlers.current.handleDragStart(event);
-        botDrop.start(
-          latestDragHandlers.current.dragThreadIds(
-            typeof event.active.id === "string" ? event.active.id : null,
-          ),
-        );
-      },
+      onDragEnd: (event: DragEndEvent) =>
+        latestDragHandlers.current.handleDragEnd(event),
+      onDragStart: (event: DragStartEvent) =>
+        latestDragHandlers.current.handleDragStart(event),
       onDragMove: (event: DragMoveEvent) =>
-        latestDragHandlers.current.handleDragMove(splitBotOver(event).list),
-      onDragOver: (event: DragOverEvent) => {
-        const { bot, list } = splitBotOver(event);
-        botDrop.over(bot);
-        latestDragHandlers.current.handleDragOver(list);
-      },
-      onDragCancel: () => {
-        botDrop.cancel();
-        latestDragHandlers.current.handleDragCancel();
-      },
+        latestDragHandlers.current.handleDragMove(event),
+      onDragOver: (event: DragOverEvent) =>
+        latestDragHandlers.current.handleDragOver(event),
+      onDragCancel: () => latestDragHandlers.current.handleDragCancel(),
     };
   });
   const { consumeClickSuppression, dndContextProps, onClickCapture } =
@@ -1664,14 +1625,19 @@ export function useSectionThreadDnd({
   }, [clearProjectedDrag, dropDecisionLanded]);
 
   const activeItemId = activeIdRef.current;
+  const itemIdsByParentKey = useSharedItemIdsByParentKey(
+    lookup.itemIdsByParentKey,
+    isDragging,
+  );
   const state = useMemo<SectionThreadDndState>(
     () => ({
       activeItemId: dropDecisionLanded ? null : activeItemId,
+      isDragging,
       activeThread: dropDecisionLanded ? null : activeThread,
       draggedThreadIds: dropDecisionLanded ? null : draggedThreadIds,
       consumeClickSuppression,
       dndContextProps,
-      itemIdsByParentKey: lookup.itemIdsByParentKey,
+      itemIdsByParentKey,
       onClickCapture,
       dragOverParentKey:
         dropDecisionLanded || reorderTarget !== null ? null : dragOverParentKey,
@@ -1682,8 +1648,7 @@ export function useSectionThreadDnd({
       nestTarget: dropDecisionLanded ? null : rowDrop,
       nestPreviewBeforeKey: null,
       reorderTarget: dropDecisionLanded ? null : reorderTarget,
-      pinnedItemIds:
-        lookup.itemIdsByParentKey.get(PINNED_THREAD_PARENT_KEY) ?? [],
+      pinnedItemIds: itemIdsByParentKey.get(PINNED_THREAD_PARENT_KEY) ?? [],
       pinnedReorderPending,
     }),
     [
@@ -1694,7 +1659,8 @@ export function useSectionThreadDnd({
       draggedThreadIds,
       dragOverParentKey,
       dropDecisionLanded,
-      lookup,
+      isDragging,
+      itemIdsByParentKey,
       onClickCapture,
       pinnedReorderPending,
       reorderTarget,
