@@ -83,6 +83,9 @@ export const strings = {
     capabilities: "Work areas",
     capabilitiesHint:
       "Comma-separated labels such as dev, marketing, accounting. Other plugins use them to give the coworker their tools.",
+    goal: "Goal",
+    goalHint:
+      "Optional. One or two sentences with a result you can measure. The coworker sees it at the start of every task and routine run.",
     instructions: "Instructions",
     instructionsHint:
       "How the coworker works. Leave empty and the coworker asks you about its job in its first task.",
@@ -272,6 +275,9 @@ export const agentText = {
   instructionsTitle: "## Your instructions",
   emptyInstructions:
     "You have no instructions yet. Set them up first, as your 1ma-coworkers skill describes: take your job from this conversation if the owner handed one over, ask the owner only about what is left open (or about all of it in a new task), then save concise instructions with coworker_update_identity and key facts with coworker_memory_update.",
+  goalTitle: "## Your goal",
+  goalNote:
+    "The owner set this goal. Work toward it in every task and every routine run; only the owner changes it, so suggest a change instead of making it.",
   memoryTitle: (characters: number) => `## Your memory (${characters}/${MEMORY_MAX} characters)`,
   emptyMemory: "(empty)",
   othersTitle: "## Other coworkers you can write to with coworker_message",
@@ -299,7 +305,7 @@ export const agentText = {
       "Read this coworker's memory with its sha256, character count and limit. Read before overwriting.",
     memoryUpdate: `Change this coworker's memory. append adds one single-line fact (duplicates are ignored); forget removes one exact fact line; overwrite replaces the whole memory and needs expectedSha256 from coworker_read. Memory holds at most ${MEMORY_MAX} characters: when full, read, condense and overwrite.`,
     identityUpdate:
-      "Change this coworker's name, role or instructions. Pass expectedRevision from coworker_read; a stale revision fails, so read and apply your change again.",
+      "Change this coworker's name, role or instructions; the goal is the owner's to change. Pass expectedRevision from coworker_read; a stale revision fails, so read and apply your change again.",
     message:
       "Send a letter to another coworker. It is queued in the recipient's first task, or in threadId when that task belongs to the recipient. Write only when the work needs the other coworker. An exchange between coworkers has a fixed number of letters; when it is used up, stop and ask the owner.",
     threads: `List this coworker's tasks, the most recently changed first: id, title, status, whether it is marked done and when it last changed. archived: true lists the archived ones with the earliest time each can be deleted. Shows the first ${FOUND_MAX} and how many there are.`,
@@ -449,6 +455,7 @@ export const agentText = {
     name: "The coworker's name",
     role: "One line on what the coworker does",
     areas: "Work areas, comma-separated: lowercase words such as marketing,landing",
+    goal: "The owner's goal for the coworker: one or two sentences with a measurable result; empty to clear",
     instructions: "How the coworker works: its job, sources and what needs the owner's approval",
     section: "Section name or id; sections are listed by the sections command",
     noSection: "Move the coworker out of its section",

@@ -200,6 +200,7 @@ export const MIGRATIONS = [
   );
   ALTER TABLE bots ADD COLUMN section_id TEXT;`,
   ROUTINE_TABLES,
+  `ALTER TABLE bots ADD COLUMN goal TEXT NOT NULL DEFAULT ''`,
 ];
 
 interface SummaryRow {
@@ -213,6 +214,7 @@ interface SummaryRow {
 }
 
 interface BotRow extends SummaryRow {
+  goal: string;
   instructions: string;
   memory: string;
   defaults: string | null;
@@ -394,6 +396,7 @@ export class BotStore {
           "SELECT COUNT(*) AS n FROM bot_threads WHERE owner_id = ? AND bot_id = ?",
         )
         .get(this.owner, row.id)!.n,
+      goal: row.goal,
       instructions: row.instructions,
       memory: row.memory,
       memorySha256: sha256(row.memory),
@@ -526,8 +529,8 @@ export class BotStore {
       .get(this.owner);
     this.db
       .prepare(
-        `INSERT INTO bots (owner_id, id, name, role, appearance, instructions, capabilities, new_chat, position, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO bots (owner_id, id, name, role, appearance, goal, instructions, capabilities, new_chat, position, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         this.owner,
@@ -535,6 +538,7 @@ export class BotStore {
         input.name,
         input.role ?? "",
         storedLook(lookFrom(input) ?? look),
+        input.goal ?? "",
         input.instructions ?? "",
         JSON.stringify(input.capabilities ?? []),
         JSON.stringify(input.newChat ?? {}),
@@ -564,6 +568,7 @@ export class BotStore {
         capabilities: input.capabilities
           ? JSON.stringify([...new Set(input.capabilities)])
           : row.capabilities,
+        goal: input.goal ?? row.goal,
         instructions: input.instructions ?? row.instructions,
         memory: input.memory ?? row.memory,
         hidden: input.hidden === undefined ? row.hidden : Number(input.hidden),
@@ -585,7 +590,7 @@ export class BotStore {
       }
       this.db
         .prepare(
-          `UPDATE bots SET name = ?, role = ?, appearance = ?, capabilities = ?, instructions = ?,
+          `UPDATE bots SET name = ?, role = ?, appearance = ?, capabilities = ?, goal = ?, instructions = ?,
              memory = ?, hidden = ?, hidden_at = ?, reach = ?, defaults = ?, new_chat = ?,
              section_id = ?, revision = revision + 1, updated_at = ?
            WHERE owner_id = ? AND id = ?`,
@@ -595,6 +600,7 @@ export class BotStore {
           next.role,
           next.appearance,
           next.capabilities,
+          next.goal,
           next.instructions,
           next.memory,
           next.hidden,

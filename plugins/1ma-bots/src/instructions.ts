@@ -8,6 +8,7 @@ export function botInstructions(
   const parts = [
     agentText.header(bot.name, bot.role),
     agentText.guidance,
+    ...(bot.goal ? [agentText.goalTitle, `${bot.goal}\n\n${agentText.goalNote}`] : []),
     agentText.instructionsTitle,
     bot.instructions.trim() === "" ? agentText.emptyInstructions : bot.instructions.trim(),
     agentText.memoryTitle(bot.memory.length),

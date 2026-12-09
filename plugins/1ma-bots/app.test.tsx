@@ -301,6 +301,22 @@ describe("the coworker page's section", () => {
   });
 });
 
+describe("the coworker page's goal", () => {
+  it("shows the goal and saves it trimmed, or empty when cleared", async () => {
+    const { updates } = await openPage(() => ({ ...detailOf(null), goal: "100 leads" }));
+    const field = screen.getByLabelText<HTMLTextAreaElement>(strings.fields.goal);
+    expect(field.value).toBe("100 leads");
+    fireEvent.change(field, { target: { value: "  200 leads by March  " } });
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ goal: "200 leads by March" });
+    fireEvent.change(field, { target: { value: " " } });
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates[1]).toMatchObject({ goal: "" });
+  });
+});
+
 describe("Assign to bot in a thread's menu", () => {
   const thread = { id: "thr_1", parentThreadId: null, archivedAt: null } as never;
 

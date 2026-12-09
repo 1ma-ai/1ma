@@ -246,6 +246,15 @@ waiting`. A task waiting on a question card holds its routine and pushes the own
    learned and how it moved toward its goal; its instructions change only with the owner's yes (the
    rule of the superagent's memory, 06.12). A regular "move toward the goal" run is just another
    routine, not a feature. Mockup in chat before code.
+   **Decided after the mockup (owner, 09.12):** «я хочу не усложнять сейчас этот функционал, чтобы он
+   не тратил много токенов ... По дефолту точно держим отключеным, это экспериментальная функция.
+   Цель сразу делаем всем, но думаю это вариативное поле». So the Goal is an optional field for every
+   coworker (empty adds nothing to its instructions; only the owner changes it). The weekly review
+   gets no code: it is one ordinary routine, "Weekly review", Sundays 20:00, tried first on the Meta
+   ads coworker; it reads only the last turn of each task of the week, not whole tasks. The idea is
+   LangChain's "dreaming" (Building persistent agents, 08.12.2026): a scheduled job that reviews
+   recent work and updates memory so memory stays useful as it grows. After two or three weeks the
+   owner decides whether other coworkers get it.
 2. **Events.** The hooks route, the queue, field allow-list, limits, duplicates, tests, release.
 3. **Gateway.** Cloud-init script, the owner orders the VPS and adds the `hooks` A record at name.com,
    frpc and Caddy on the Linux server, an end-to-end check with a test event from outside.

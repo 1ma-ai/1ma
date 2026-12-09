@@ -5,6 +5,7 @@ export const SECTIONS_MAX = 100;
 export const BOTS_MAX = 1_000;
 export const ROLE_MAX = 160;
 export const INSTRUCTIONS_MAX = 16_000;
+export const GOAL_MAX = 500;
 export const MEMORY_MAX = 3_000;
 export const FACT_MAX = 500;
 export const CAPABILITY_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;

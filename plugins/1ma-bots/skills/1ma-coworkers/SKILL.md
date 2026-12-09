@@ -7,7 +7,7 @@ description: "Work as a 1ma coworker: keep the coworker's own instructions and m
 
 A task is one agent conversation. The API calls it a thread and its ID starts with `thr_`. A coworker is a named specialist, called a bot in the plugin's stored data.
 
-Each coworker has a name, a role, instructions, a short memory and its own tasks. 1ma stores all of it privately; the working
+Each coworker has a name, a role, an optional goal, instructions, a short memory and its own tasks. 1ma stores all of it privately; the working
 directory is only where the current task happens.
 
 ## Creating or changing a coworker
@@ -44,6 +44,10 @@ coworker changes only itself, with `coworker_update_identity`):
    goes with `--thread <id>`, only a top-level one; `assign none` takes a
    task back.
 4. Tell the owner in two or three lines what you created.
+
+The owner may give a coworker a goal, one or two sentences with a measurable
+result: pass it with `--goal "…"` when the owner names one. Only the owner
+changes a goal; a coworker that sees a better one suggests it.
 
 `1ma coworker update <coworker> --role … --instructions "…"` changes only
 the fields given; `--no-section` moves the coworker out of its section. Find
