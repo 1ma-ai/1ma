@@ -233,6 +233,14 @@ waiting`. A task waiting on a question card holds its routine and pushes the own
    GitHub Actions with frps, frpc, Caddy and a test certificate authority).
 1. **Schedules.** Data, scheduler, the Routines section, tools, CLI, limits, tests, release. Then the
    owner turns on the SEO weekly check.
+   **Then, before events (owner, 09.12): a goal and a weekly review for each coworker.** A **Goal**
+   field next to the role and instructions: one or two sentences with a measurable result («я
+   заметил что когда даю агенту цель, работы в разы лучше становится»); the coworker sees it at the
+   start of every task and every routine run. A weekly review routine ready for each coworker: it
+   reads its week's tasks, tidies its memory and writes the owner two or three lines on what it
+   learned and how it moved toward its goal; its instructions change only with the owner's yes (the
+   rule of the superagent's memory, 06.12). A regular "move toward the goal" run is just another
+   routine, not a feature. Mockup in chat before code.
 2. **Events.** The hooks route, the queue, field allow-list, limits, duplicates, tests, release.
 3. **Gateway.** Cloud-init script, the owner orders the VPS and adds the `hooks` A record at name.com,
    frpc and Caddy on the Linux server, an end-to-end check with a test event from outside.
