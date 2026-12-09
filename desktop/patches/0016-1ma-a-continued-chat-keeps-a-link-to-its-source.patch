@@ -39,11 +39,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../src/prompt/thread-handoff-request.ts      |  1 +
  .../test/thread-handoff-request.test.ts       | 12 ++++
  packages/db/src/data/threads.ts               |  1 +
+ .../db/test/data/read-preparation.test.ts     |  1 +
  packages/plugin-sdk/src/app-contract.ts       |  5 +-
  .../src/templates/bb-guide-threads.md         |  2 +-
  plugins/storage-retention/src/policy.ts       |  9 ++-
  .../storage-retention/src/retention.test.ts   | 28 ++++++++++
- 11 files changed, 155 insertions(+), 13 deletions(-)
+ 12 files changed, 156 insertions(+), 13 deletions(-)
 
 diff --git a/apps/cli/src/commands/thread/spawn.ts b/apps/cli/src/commands/thread/spawn.ts
 index 21b618e..7ceef94 100644
@@ -260,6 +261,18 @@ index 718438f..9dbb6e0 100644
        ),
      )
      .prepare();
+diff --git a/packages/db/test/data/read-preparation.test.ts b/packages/db/test/data/read-preparation.test.ts
+index d7eeaee..5ffadd0 100644
+--- a/packages/db/test/data/read-preparation.test.ts
++++ b/packages/db/test/data/read-preparation.test.ts
+@@ -302,6 +302,7 @@ function seedWorld() {
+   ];
+   const hiddenSource = makeThread(fullProject.id, {
+     sourceThreadId: parent.id,
++    originKind: "fork",
+     visibility: "hidden",
+   });
+   const dependent = makeThread(fullProject.id, {
 diff --git a/packages/plugin-sdk/src/app-contract.ts b/packages/plugin-sdk/src/app-contract.ts
 index 5409f74..39b3a34 100644
 --- a/packages/plugin-sdk/src/app-contract.ts

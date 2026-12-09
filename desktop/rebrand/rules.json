@@ -354,6 +354,10 @@
     {
       "text": "No installed bb machine CLI is available.",
       "reason": "the server recognizes the machine CLI shim by this exact line, which the install script prints (apps/server/src/assets/install-machine.sh, which stays bb); renamed in the server alone, the shim is no longer detected"
+    },
+    {
+      "text": "Thread table of contents",
+      "reason": "bb's plugin docs manifest (plugins/plugin-api-docs/src/anatomy-manifest.json, data the rebrand does not follow) anchors the thread rail on this exact aria-label; it is read only by screen readers"
     }
   ],
   "replace": [
@@ -720,6 +724,54 @@
       "find": "expect(legacy.stdout).toBe(\"bb legacy add --name NAME\\n\");",
       "replace": "expect(legacy.stdout).toBe(\"1ma legacy add --name NAME\\n\");",
       "reason": "the fixture plugin declares its usage as `bb ${name} add --name NAME`, a command line that becomes 1ma as the CLI prints it, and the CLI echoes that usage for the legacy plugin verbatim; legacy is the fixture's own command name, which no source knows, so no rule ties the expectation to the fixture"
+    },
+    {
+      "file": "apps/server/test/app/install-machine-script.test.ts",
+      "find": "import { CLI_LAUNCHER_MARKER } from \"@bb/config/cli-command\";",
+      "replace": "const CLI_LAUNCHER_MARKER =\n  \"Written by bb: runs the bb command of the bb installed on this computer.\";",
+      "reason": "the machine install script stays bb (apps/server/src/assets/ is excluded) and writes and recognizes bb's launcher line; the shared constant is renamed for the launcher 1ma itself writes, so this test of the script compares against the line the script prints"
+    },
+    {
+      "file": "apps/app/src/components/secondary-panel/info/ThreadInfo.test.tsx",
+      "find": "\"Child threads1\"",
+      "replace": "\"Child tasks1\"",
+      "reason": "the heading text and its count badge are separate nodes; the fixture reads their joined textContent, so no whole phrase links it to the source"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/status.test.ts",
+      "find": "\"Error: The context project proj-1 and thread thread-1 was not found on the server\"",
+      "replace": "\"Error: The context project proj-1 and task thread-1 was not found on the server\"",
+      "reason": "the CLI joins the missing context parts, each built from a noun and the ID in a template literal"
+    },
+    {
+      "file": "apps/app/src/lib/resource-edit-prompt.test.ts",
+      "find": "start: 38,\n          end: 71,",
+      "replace": "start: 39,\n          end: 72,",
+      "reason": "the mention offsets count characters of the seeded prompt, which names the product, and 1ma is one character longer than bb"
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginNewThreadComposer.test.tsx",
+      "find": "start: 38,\n        end: 71,",
+      "replace": "start: 39,\n        end: 72,",
+      "reason": "the mention offsets count characters of the seeded prompt, which names the product, and 1ma is one character longer than bb"
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginThreadRail.test.tsx",
+      "find": "getByTitle(\"Thread: Archived worker\")",
+      "replace": "getByTitle(\"Task: Archived worker\")",
+      "reason": "the rail composes the tick title from the noun and the task title in a template literal"
+    },
+    {
+      "file": "plugins/environment-modal-sandbox/server.test.ts",
+      "find": "stderr: \"bb modal failed: RUN command failed\"",
+      "replace": "stderr: \"1ma modal failed: RUN command failed\"",
+      "reason": "the SDK's fake plugin host prefixes a failed plugin command with the CLI name and the command's name in a template literal"
+    },
+    {
+      "file": "apps/cli/src/__tests__/cli-entry-errors.e2e.test.ts",
+      "find": "\"Did you mean: bb task?\"",
+      "replace": "\"Did you mean: 1ma task?\"",
+      "reason": "the CLI builds the suggestion from its own name and the nearest command in a template literal"
     }
   ],
   "testKeep": [
@@ -787,6 +839,11 @@
       "file": "apps/app/src/components/settings/ProjectsSettingsSection.test.tsx",
       "text": "Open bb settings",
       "reason": "the project in this test is named bb, and the link reads Open <project> settings"
+    },
+    {
+      "file": "packages/db/test/data/thread-search-ranking.test.ts",
+      "text": "thread title",
+      "reason": "the search query looks for the fixture's own thread titles (Thread title fixes); renamed, it matches nothing"
     }
   ],
   "derived": [

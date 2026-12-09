@@ -5,28 +5,29 @@ Subject: [PATCH] 1ma: name the conversation command task and accept legacy
  invocations
 
 ---
- .../__tests__/cli-entry-errors.e2e.test.ts    |  10 +-
+ .../__tests__/cli-entry-errors.e2e.test.ts    |  16 +--
  .../src/__tests__/cli-error-output.test.ts    |  12 +-
  .../__tests__/command-output/browser.test.ts  |   2 +-
  .../__tests__/command-output/terminal.test.ts |  20 ++--
- .../command-output/thread-actions.test.ts     |  45 ++++----
+ .../command-output/thread-actions.test.ts     |  49 ++++-----
  .../command-output/thread-context.test.ts     |   4 +-
  .../command-output/thread-count.test.ts       |  17 ++-
  .../command-output/thread-fork.test.ts        |  16 +--
  .../thread-interactions.test.ts               |  44 ++++----
- .../command-output/thread-list.test.ts        |  30 ++---
+ .../command-output/thread-list.test.ts        |  32 +++---
  .../command-output/thread-log.test.ts         |  34 +++---
  .../command-output/thread-open.test.ts        |  22 ++--
  .../thread-organization.test.ts               |  73 ++++++------
  .../command-output/thread-output.test.ts      |   6 +-
  .../command-output/thread-pane.test.ts        |   8 +-
- .../command-output/thread-show.test.ts        |  29 +++--
+ .../command-output/thread-show.test.ts        |  33 +++---
  .../command-output/thread-spawn.test.ts       |  80 +++++++-------
  .../command-output/thread-tell.test.ts        |  32 +++---
  .../command-output/thread-update.test.ts      |  28 ++---
  .../command-output/thread-wait.test.ts        |  18 +--
  .../src/__tests__/command-resolution.test.ts  |  36 +++---
  .../src/__tests__/commander-errors.test.ts    |  12 +-
+ .../__tests__/failing-server-guard.test.ts    |  10 +-
  .../src/__tests__/plugin-cli-proxy.test.ts    |   2 +-
  apps/cli/src/__tests__/startup-graph.test.ts  |  46 ++++----
  apps/cli/src/__tests__/task-cli.test.ts       |  68 ++++++++++++
@@ -50,6 +51,7 @@ Subject: [PATCH] 1ma: name the conversation command task and accept legacy
  apps/server/test/ai/ai-reply.test.ts          |   2 +
  packages/bb-app/test/index.test.ts            |   4 +-
  packages/domain/src/plugin-cli.ts             |   1 +
+ .../r/rename-session-dialog.json              |   2 +-
  packages/scripts/test/run-cli.test.ts         |   4 +-
  packages/sdk/src/areas/guide.ts               |  54 +++++----
  .../components/ui/rename-session-dialog.tsx   |   7 +-
@@ -76,12 +78,12 @@ Subject: [PATCH] 1ma: name the conversation command task and accept legacy
  plugins/storage-retention/src/cli.ts          |  39 +++++--
  .../storage-retention/src/retention.test.ts   |   2 +-
  tests/qa/scripts/environment-recovery.py      |   4 +-
- 71 files changed, 767 insertions(+), 630 deletions(-)
+ 73 files changed, 781 insertions(+), 644 deletions(-)
  create mode 100644 apps/cli/src/__tests__/task-cli.test.ts
  create mode 100644 apps/cli/src/task-option.ts
 
 diff --git a/apps/cli/src/__tests__/cli-entry-errors.e2e.test.ts b/apps/cli/src/__tests__/cli-entry-errors.e2e.test.ts
-index 1a43497..166f529 100644
+index 1a43497..f36bb4c 100644
 --- a/apps/cli/src/__tests__/cli-entry-errors.e2e.test.ts
 +++ b/apps/cli/src/__tests__/cli-entry-errors.e2e.test.ts
 @@ -157,7 +157,7 @@ describe.skipIf(process.platform === "win32")("bb entrypoint errors", () => {
@@ -111,6 +113,22 @@ index 1a43497..166f529 100644
  
      expect(result.exitCode).toBe(1);
      expect(result.stdout).toBe("");
+@@ -210,12 +210,12 @@ describe.skipIf(process.platform === "win32")("bb entrypoint errors", () => {
+   }, 30_000);
+ 
+   it("suggests the core command for a top-level name no plugin owns", async () => {
+-    const result = await runCli(["thraed", "list"]);
++    const result = await runCli(["tassk", "list"]);
+ 
+     expect(result.exitCode).toBe(1);
+     expect(result.stdout).toBe("");
+-    expect(result.stderr).toContain("error: unknown command 'thraed'");
+-    expect(result.stderr).toContain("Did you mean: bb thread?");
++    expect(result.stderr).toContain("error: unknown command 'tassk'");
++    expect(result.stderr).toContain("Did you mean: bb task?");
+   }, 30_000);
+ 
+   it("runs bb machine for bb host when no plugin owns that name", async () => {
 @@ -280,7 +280,7 @@ describe.skipIf(process.platform === "win32")("bb entrypoint errors", () => {
  
    it("never records the inline value of an unknown option", async () => {
@@ -253,7 +271,7 @@ index dcab242..0daba67 100644
  
    it("fills in this thread when terminal list has no scope", async () => {
 diff --git a/apps/cli/src/__tests__/command-output/thread-actions.test.ts b/apps/cli/src/__tests__/command-output/thread-actions.test.ts
-index 71562ab..17d460e 100644
+index 71562ab..640ea18 100644
 --- a/apps/cli/src/__tests__/command-output/thread-actions.test.ts
 +++ b/apps/cli/src/__tests__/command-output/thread-actions.test.ts
 @@ -44,7 +44,7 @@ describe("bb thread action command output", () => {
@@ -426,6 +444,24 @@ index 71562ab..17d460e 100644
  
        expect(post).toHaveBeenCalledTimes(1);
        expect(post).toHaveBeenCalledWith({ param: { id: "thread-action" } });
+@@ -482,7 +479,7 @@ describe("bb thread action command output", () => {
+       })),
+     });
+ 
+-    await runCommand(["thread", "stop", "thread-action"], register);
++    await runCommand(["task", "stop", "thread-action"], register);
+ 
+     expect(collectLogLines(vi.mocked(console.log))).toEqual([
+       "Thread thread-action is still stopping; check it with bb thread show thread-action",
+@@ -505,7 +502,7 @@ describe("bb thread action command output", () => {
+     });
+ 
+     await expect(
+-      runCommand(["thread", "stop", "thread-action", "--json"], register),
++      runCommand(["task", "stop", "thread-action", "--json"], register),
+     ).rejects.toThrow("process.exit:1");
+ 
+     expect(
 @@ -522,7 +519,7 @@ describe("bb thread action command output", () => {
      }));
      stubServerApi({ "v1.threads.:id.retry.$post": retryPost });
@@ -810,7 +846,7 @@ index 85dc739..c0e35a2 100644
          "deny",
          "int-permission-deny",
 diff --git a/apps/cli/src/__tests__/command-output/thread-list.test.ts b/apps/cli/src/__tests__/command-output/thread-list.test.ts
-index f5de181..4523302 100644
+index f5de181..ad46e70 100644
 --- a/apps/cli/src/__tests__/command-output/thread-list.test.ts
 +++ b/apps/cli/src/__tests__/command-output/thread-list.test.ts
 @@ -22,11 +22,11 @@ describe("bb thread list command output", () => {
@@ -872,6 +908,15 @@ index f5de181..4523302 100644
  
        expect(list).toHaveBeenCalledWith({ query });
      },
+@@ -125,7 +125,7 @@ describe("bb thread list command output", () => {
+     });
+ 
+     await runCommand(
+-      ["thread", "list", "--limit", "2", "--offset", "4"],
++      ["task", "list", "--limit", "2", "--offset", "4"],
+       register,
+     );
+ 
 @@ -143,7 +143,7 @@ describe("bb thread list command output", () => {
  
      await expect(
@@ -1456,7 +1501,7 @@ index d13a551..87445c0 100644
      expect(paneAction).not.toHaveBeenCalled();
    });
 diff --git a/apps/cli/src/__tests__/command-output/thread-show.test.ts b/apps/cli/src/__tests__/command-output/thread-show.test.ts
-index 357dabc..0940201 100644
+index 357dabc..9bf1b64 100644
 --- a/apps/cli/src/__tests__/command-output/thread-show.test.ts
 +++ b/apps/cli/src/__tests__/command-output/thread-show.test.ts
 @@ -111,7 +111,7 @@ describe("bb thread show command output", () => {
@@ -1477,6 +1522,24 @@ index 357dabc..0940201 100644
  
      expect(get).toHaveBeenCalledWith({
        param: { id: "thread-pinned-1" },
+@@ -174,7 +174,7 @@ describe("bb thread show command output", () => {
+       "v1.threads.:id.default-execution-options.$get": executionOptionsGet,
+     });
+ 
+-    await runCommand(["thread", "show", "thread-execution-1"], register);
++    await runCommand(["task", "show", "thread-execution-1"], register);
+ 
+     expect(executionOptionsGet).toHaveBeenCalledWith({
+       param: { id: "thread-execution-1" },
+@@ -190,7 +190,7 @@ describe("bb thread show command output", () => {
+ 
+     vi.mocked(console.log).mockClear();
+     await runCommand(
+-      ["thread", "show", "thread-execution-1", "--json"],
++      ["task", "show", "thread-execution-1", "--json"],
+       register,
+     );
+ 
 @@ -218,7 +218,7 @@ describe("bb thread show command output", () => {
          fixtures.makeDefaultExecutionOptionsGetMock(),
      });
@@ -2426,6 +2489,27 @@ index 230dc81..bcef7f8 100644
        "commander.unknownCommand",
        "error: unknown command 'info'",
      );
+diff --git a/apps/cli/src/__tests__/failing-server-guard.test.ts b/apps/cli/src/__tests__/failing-server-guard.test.ts
+index 1090032..ddbc6ed 100644
+--- a/apps/cli/src/__tests__/failing-server-guard.test.ts
++++ b/apps/cli/src/__tests__/failing-server-guard.test.ts
+@@ -122,11 +122,11 @@ const ARGUMENTS_BY_COMMAND: Record<string, readonly string[]> = {
+   "terminal list": ["--thread", IDS.thread],
+   "terminal run": ["--thread", IDS.thread, "echo"],
+   "terminal send": [IDS.terminal, "--text", "x"],
+-  "thread edit-message": [IDS.thread, "--message", "x"],
+-  "thread interactions respond": ["x", IDS.thread, "--value", "1"],
+-  "thread pane": ["maximize", IDS.thread],
+-  "thread spawn": ["--project", IDS.project, "--prompt", "x"],
+-  "thread update": [IDS.thread, "--title", "x"],
++  "task edit-message": [IDS.thread, "--message", "x"],
++  "task interactions respond": ["x", IDS.thread, "--value", "1"],
++  "task pane": ["maximize", IDS.thread],
++  "task spawn": ["--project", IDS.project, "--prompt", "x"],
++  "task update": [IDS.thread, "--title", "x"],
+ };
+ 
+ const COMMANDS_THAT_NEED_NO_SERVER = new Map([
 diff --git a/apps/cli/src/__tests__/plugin-cli-proxy.test.ts b/apps/cli/src/__tests__/plugin-cli-proxy.test.ts
 index fc6f04a..ea8948b 100644
 --- a/apps/cli/src/__tests__/plugin-cli-proxy.test.ts
@@ -3384,6 +3468,19 @@ index f7bc29c..e0f7079 100644
    "thread",
    "updates",
    "voice",
+diff --git a/packages/plugin-registry/r/rename-session-dialog.json b/packages/plugin-registry/r/rename-session-dialog.json
+index 30b9033..8253c50 100644
+--- a/packages/plugin-registry/r/rename-session-dialog.json
++++ b/packages/plugin-registry/r/rename-session-dialog.json
+@@ -14,7 +14,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/rename-session-dialog.tsx",
+-      "content": "import { useId, type FormEvent, type RefObject } from \"react\";\nimport { Button } from \"./button\";\nimport {\n  DialogDescription,\n  DialogFooter,\n  DialogHeader,\n  DialogTitle,\n} from \"./dialog\";\nimport { Input } from \"./input\";\nimport { RenameDialog } from \"./rename-dialog\";\nimport {\n  useRenameSession,\n  type RenameController,\n  type RenameSession,\n} from \"./inline-rename\";\n\nexport function RenameSessionDialog({\n  controller,\n}: {\n  controller: RenameController;\n}) {\n  const session = useRenameSession(controller);\n  const open = session?.presentation === \"dialog\";\n  return (\n    <RenameDialog\n      open={open}\n      onOpenChange={(nextOpen) => {\n        if (!nextOpen) controller.cancel();\n      }}\n      shellClassName=\"max-w-[24rem] sm:gap-3 sm:p-5\"\n    >\n      {(inputRef) =>\n        session?.presentation === \"dialog\" ? (\n          <RenameSessionDialogContent\n            session={session}\n            controller={controller}\n            inputRef={inputRef}\n          />\n        ) : null\n      }\n    </RenameDialog>\n  );\n}\n\nfunction RenameSessionDialogContent({\n  session,\n  controller,\n  inputRef,\n}: {\n  session: RenameSession;\n  controller: RenameController;\n  inputRef: RefObject<HTMLInputElement | null>;\n}) {\n  const inputId = useId();\n  const errorId = useId();\n  const isPending = Boolean(session.pending);\n  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {\n    event.preventDefault();\n    void controller.save();\n  };\n\n  return (\n    <>\n      <DialogHeader>\n        <DialogTitle>Rename {session.kind}</DialogTitle>\n        <DialogDescription>\n          Choose a new name for this {session.kind}.\n        </DialogDescription>\n      </DialogHeader>\n      <form className=\"space-y-3\" onSubmit={handleSubmit}>\n        <div className=\"space-y-1.5\">\n          <Input\n            ref={inputRef}\n            id={inputId}\n            aria-label={session.label}\n            aria-invalid={Boolean(session.error)}\n            aria-describedby={session.error ? errorId : undefined}\n            value={session.draft}\n            placeholder={session.placeholder}\n            autoCapitalize=\"sentences\"\n            autoCorrect=\"off\"\n            spellCheck={false}\n            readOnly={isPending || session.cannotRetry}\n            onChange={(event) => controller.change(event.target.value)}\n          />\n          {session.error ? (\n            <p id={errorId} role=\"alert\" className=\"text-sm text-destructive\">\n              {session.error}\n            </p>\n          ) : null}\n        </div>\n        <DialogFooter>\n          {session.onClear && session.name ? (\n            <Button\n              type=\"button\"\n              variant=\"outline\"\n              disabled={isPending || session.cannotRetry}\n              onClick={() => void controller.save(true)}\n            >\n              Clear custom name\n            </Button>\n          ) : null}\n          <Button type=\"submit\" disabled={isPending || session.cannotRetry}>\n            Rename {session.kind}\n          </Button>\n        </DialogFooter>\n      </form>\n    </>\n  );\n}\n",
++      "content": "import { useId, type FormEvent, type RefObject } from \"react\";\nimport { Button } from \"./button\";\nimport {\n  DialogDescription,\n  DialogFooter,\n  DialogHeader,\n  DialogTitle,\n} from \"./dialog\";\nimport { Input } from \"./input\";\nimport { RenameDialog } from \"./rename-dialog\";\nimport {\n  useRenameSession,\n  type RenameController,\n  type RenameSession,\n} from \"./inline-rename\";\n\nexport function RenameSessionDialog({\n  controller,\n}: {\n  controller: RenameController;\n}) {\n  const session = useRenameSession(controller);\n  const open = session?.presentation === \"dialog\";\n  return (\n    <RenameDialog\n      open={open}\n      onOpenChange={(nextOpen) => {\n        if (!nextOpen) controller.cancel();\n      }}\n      shellClassName=\"max-w-[24rem] sm:gap-3 sm:p-5\"\n    >\n      {(inputRef) =>\n        session?.presentation === \"dialog\" ? (\n          <RenameSessionDialogContent\n            session={session}\n            controller={controller}\n            inputRef={inputRef}\n          />\n        ) : null\n      }\n    </RenameDialog>\n  );\n}\n\nfunction RenameSessionDialogContent({\n  session,\n  controller,\n  inputRef,\n}: {\n  session: RenameSession;\n  controller: RenameController;\n  inputRef: RefObject<HTMLInputElement | null>;\n}) {\n  const inputId = useId();\n  const errorId = useId();\n  const noun = session.kind === \"thread\" ? <>thread</> : session.kind;\n  const isPending = Boolean(session.pending);\n  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {\n    event.preventDefault();\n    void controller.save();\n  };\n\n  return (\n    <>\n      <DialogHeader>\n        <DialogTitle>Rename {noun}</DialogTitle>\n        <DialogDescription>\n          Choose a new name for this {noun}.\n        </DialogDescription>\n      </DialogHeader>\n      <form className=\"space-y-3\" onSubmit={handleSubmit}>\n        <div className=\"space-y-1.5\">\n          <Input\n            ref={inputRef}\n            id={inputId}\n            aria-label={session.label}\n            aria-invalid={Boolean(session.error)}\n            aria-describedby={session.error ? errorId : undefined}\n            value={session.draft}\n            placeholder={session.placeholder}\n            autoCapitalize=\"sentences\"\n            autoCorrect=\"off\"\n            spellCheck={false}\n            readOnly={isPending || session.cannotRetry}\n            onChange={(event) => controller.change(event.target.value)}\n          />\n          {session.error ? (\n            <p id={errorId} role=\"alert\" className=\"text-sm text-destructive\">\n              {session.error}\n            </p>\n          ) : null}\n        </div>\n        <DialogFooter>\n          {session.onClear && session.name ? (\n            <Button\n              type=\"button\"\n              variant=\"outline\"\n              disabled={isPending || session.cannotRetry}\n              onClick={() => void controller.save(true)}\n            >\n              Clear custom name\n            </Button>\n          ) : null}\n          <Button type=\"submit\" disabled={isPending || session.cannotRetry}>\n            Rename {noun}\n          </Button>\n        </DialogFooter>\n      </form>\n    </>\n  );\n}\n",
+       "type": "registry:ui",
+       "target": "components/ui/rename-session-dialog.tsx"
+     }
 diff --git a/packages/scripts/test/run-cli.test.ts b/packages/scripts/test/run-cli.test.ts
 index 1c79edd..6a6b98e 100644
 --- a/packages/scripts/test/run-cli.test.ts

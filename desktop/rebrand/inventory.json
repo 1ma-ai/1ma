@@ -4248,7 +4248,7 @@
 ["Thread storage orphan cleanup skipped while app work is active","Task storage orphan cleanup skipped while app work is active"],
 ["Thread storage path escapes the storage root","Task storage path escapes the storage root"],
 ["Thread storage","Task storage"],
-["Thread table of contents","Task table of contents"],
+["Thread table of contents"],
 ["Thread tabs changed on another client","Task tabs changed on another client"],
 ["Thread tabs payload is too large","Task tabs payload is too large"],
 ["Thread terminal scope cannot include environment or host selectors.","Task terminal scope cannot include environment or host selectors."],

@@ -25,6 +25,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../src/services/install/bb-app-artifact.ts   | 14 ++--
  .../server/src/services/system/cli-command.ts |  3 +-
  apps/server/test/app/bb-app-artifact.test.ts  |  7 ++
+ .../test/environments/create-steps.test.ts    | 16 ++---
+ .../environments/environment-holds.test.ts    | 18 ++---
  apps/server/test/system/cli-command.test.ts   | 43 ++++++++----
  .../threads/thread-create-helpers.test.ts     |  6 +-
  packages/bb-app/package.json                  |  3 +
@@ -56,7 +58,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  plugins/bb-guide/introduction.ts              |  2 +-
  plugins/mcp/src/cli-runner.test.ts            | 18 +++++
  plugins/mcp/src/cli-runner.ts                 |  2 +-
- 44 files changed, 305 insertions(+), 118 deletions(-)
+ 46 files changed, 322 insertions(+), 135 deletions(-)
 
 diff --git a/apps/cli/package.json b/apps/cli/package.json
 index 915409b..5e5fc89 100644
@@ -419,6 +421,164 @@ index 596be87..9ff9270 100644
            bb: "dist/bb.js",
            "bb-app": "dist/bb-app.js",
            "bb-host-daemon": "dist/bb-host-daemon.js",
+diff --git a/apps/server/test/environments/create-steps.test.ts b/apps/server/test/environments/create-steps.test.ts
+index a65e064..6ca66e4 100644
+--- a/apps/server/test/environments/create-steps.test.ts
++++ b/apps/server/test/environments/create-steps.test.ts
+@@ -270,7 +270,7 @@ describe("KT1: setup is a durable request inside create", () => {
+       expect(threadStarts(harness, thread.id)).toEqual([]);
+ 
+       title.resolve("Create steps primitives");
+-      const branch = `bb/create-steps-primitives-${thread.id}`;
++      const branch = `1ma/create-steps-primitives-${thread.id}`;
+       const inspect = await attachCommand(harness, environmentId);
+       expect(attachOf(inspect).initiator).toMatchObject({
+         threadId: thread.id,
+@@ -343,7 +343,7 @@ describe("KT1: setup is a durable request inside create", () => {
+         .toBe(false);
+       expect(getEnvironment(harness.db, environmentId)).toMatchObject({
+         status: "error",
+-        resource: { branch: `bb/too-late-${thread.id}` },
++        resource: { branch: `1ma/too-late-${thread.id}` },
+       });
+       expect(threadStarts(harness, thread.id)).toEqual([]);
+     });
+@@ -370,7 +370,7 @@ describe("KT1: a held environment that requests setup", () => {
+         .poll(() => getEnvironment(harness.db, id)?.createPending)
+         .toBe(false);
+       hooks.finish();
+-      await reportAttach(harness, await attachCommand(harness, id), `bb/${id}`);
++      await reportAttach(harness, await attachCommand(harness, id), `1ma/${id}`);
+       await expect
+         .poll(() => getEnvironment(harness.db, id)?.status)
+         .toBe("ready");
+@@ -514,14 +514,14 @@ describe("KT1: restart after setup finished, before create returned", () => {
+       });
+       const inspect = await attachCommand(harness, row.id);
+       expect(hooks.runs).toEqual([]);
+-      await reportAttach(harness, inspect, `bb/${row.id}`);
++      await reportAttach(harness, inspect, `1ma/${row.id}`);
+       await expect
+         .poll(() => getEnvironment(harness.db, row.id)?.status)
+         .toBe("ready");
+       expect(calls).toEqual([`/tmp/steps/${row.id}`]);
+       expect(getEnvironment(harness.db, row.id)).toMatchObject({
+         createPending: false,
+-        resource: { branch: `bb/${row.id}` },
++        resource: { branch: `1ma/${row.id}` },
+       });
+       expect(pendingAttaches(harness)).toEqual([]);
+       expect(setupRows(harness)).toEqual([
+@@ -685,7 +685,7 @@ describe("review fixes", () => {
+       expect(thread.environmentId).toBe(id);
+       hooks.finish();
+       release();
+-      await reportAttach(harness, await attachCommand(harness, id), `bb/${id}`);
++      await reportAttach(harness, await attachCommand(harness, id), `1ma/${id}`);
+       await waitForQueuedCommand(
+         harness,
+         ({ command }) =>
+@@ -807,13 +807,13 @@ describe("review fixes", () => {
+       await new Promise((resolve) => setTimeout(resolve, 50));
+       expect(named).toBe(false);
+       title.resolve("Held title");
+-      expect(await first).toBe(`bb/held-title-${thread.id}`);
++      expect(await first).toBe(`1ma/held-title-${thread.id}`);
+       harness.db
+         .update(threads)
+         .set({ title: "Renamed later" })
+         .where(eq(threads.id, thread.id))
+         .run();
+-      expect(await context.branchName()).toBe(`bb/held-title-${thread.id}`);
++      expect(await context.branchName()).toBe(`1ma/held-title-${thread.id}`);
+     });
+   });
+ });
+diff --git a/apps/server/test/environments/environment-holds.test.ts b/apps/server/test/environments/environment-holds.test.ts
+index 417979f..7527817 100644
+--- a/apps/server/test/environments/environment-holds.test.ts
++++ b/apps/server/test/environments/environment-holds.test.ts
+@@ -252,7 +252,7 @@ async function finishSetup(
+     path: queued.command.path,
+     isGitRepo: true,
+     isWorktree: true,
+-    branchName: `bb/${environmentId}`,
++    branchName: `1ma/${environmentId}`,
+     defaultBranch: "main",
+     transcript: [],
+   });
+@@ -315,7 +315,7 @@ describe("environments created before threads", () => {
+             projectId: project.id,
+           },
+           thread: null,
+-          suggestedBranchName: `bb/review-sandbox-${created.id}`,
++          suggestedBranchName: `1ma/review-sandbox-${created.id}`,
+           pathKey: created.id,
+         },
+       ]);
+@@ -324,7 +324,7 @@ describe("environments created before threads", () => {
+         ownerThreadId: null,
+         claimPath: null,
+         path: `/tmp/holds/${created.id}`,
+-        resource: { branch: `bb/review-sandbox-${created.id}` },
++        resource: { branch: `1ma/review-sandbox-${created.id}` },
+       });
+       expect(setupRows(harness)).toEqual([
+         expect.objectContaining({
+@@ -430,7 +430,7 @@ describe("environments created before threads", () => {
+         path: attach.command.path,
+         isGitRepo: true,
+         isWorktree: true,
+-        branchName: `bb/${id}`,
++        branchName: `1ma/${id}`,
+         defaultBranch: "main",
+         transcript: [],
+       });
+@@ -510,7 +510,7 @@ describe("plugin holds", () => {
+       await expect
+         .poll(() => getThread(harness.db, thread.id)?.environmentId)
+         .toBe(pooled.id);
+-      const branch = `bb/warm-start-${thread.id}`;
++      const branch = `1ma/warm-start-${thread.id}`;
+       expect(getEnvironment(harness.db, pooled.id)).toMatchObject({
+         heldBy: null,
+         status: "ready",
+@@ -750,7 +750,7 @@ describe("plugin holds", () => {
+         heldBy: null,
+         status: "ready",
+         createPending: false,
+-        resource: { branch: `bb/warm-start-${thread.id}` },
++        resource: { branch: `1ma/warm-start-${thread.id}` },
+       });
+     });
+   });
+@@ -1057,7 +1057,7 @@ describe("plugin holds", () => {
+       });
+       await expect
+         .poll(() => removed)
+-        .toEqual([{ branch: `bb/warm-start-${thread.id}` }]);
++        .toEqual([{ branch: `1ma/warm-start-${thread.id}` }]);
+       expect(threadStarts(harness, thread.id)).toEqual([]);
+     });
+   });
+@@ -1091,7 +1091,7 @@ describe("plugin holds", () => {
+         .from(environments)
+         .where(eq(environments.ownerThreadId, thread.id))
+         .get()!;
+-      const placeholder = { branch: `bb/${pooled.id}` };
++      const placeholder = { branch: `1ma/${pooled.id}` };
+       adoptHeldEnvironment(
+         harness.db,
+         reservation,
+@@ -1209,7 +1209,7 @@ describe("plugin holds", () => {
+         .poll(() => getEnvironment(harness.db, pooled.id)?.teardownStatus)
+         .toBe("removed");
+       expect(getEnvironment(harness.db, pooled.id)?.heldBy).toBeNull();
+-      expect(removed).toEqual([{ branch: `bb/warm-start-${thread.id}` }]);
++      expect(removed).toEqual([{ branch: `1ma/warm-start-${thread.id}` }]);
+       expect(threadStarts(harness, thread.id)).toEqual([]);
+     });
+   });
 diff --git a/apps/server/test/system/cli-command.test.ts b/apps/server/test/system/cli-command.test.ts
 index d80ac55..0a06946 100644
 --- a/apps/server/test/system/cli-command.test.ts
