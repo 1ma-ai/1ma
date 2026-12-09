@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <hello@1ma.ai>
-Date: Wed, 9 Dec 2026 14:56:21 +0100
+Date: Wed, 9 Dec 2026 15:21:46 +0100
 Subject: [PATCH] 1ma: show everything the agent says in a collapsed turn
 
 A finished turn shown with completedTurnDisplay "collapse" folded everything
@@ -27,9 +27,10 @@ visible, so the nested and summary views agree.
 
 The timeline keeps turn/mainRun/updated and records the idle points of each
 turn. A fold that follows an idle point of the main run starts at that idle
-point when the point lies after every row and fold before it, so the folds of
-one accepted batch (a helper report, an owner message and another helper
-report, answered at once) usually keep distinct bounds. They can still share
+point, unless a message queued for another turn lies between them, so the
+folds of one accepted batch (a helper report, an owner message and another
+helper report, answered at once) usually keep distinct bounds and work done
+after a queued message stays below it. They can still share
 bounds when a visible row lies between the idle point and the batch, or when
 the provider reports no idle point; opening the later fold then returns the
 earlier one. Telling such folds apart needs the fold's row id in the details
@@ -58,7 +59,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  ...ublic-thread-timeline-turn-details.test.ts |  66 +-
  .../conversation-outline-performance.test.ts  |   8 +-
  .../threads/timeline-guard-coverage.test.ts   |   1 +
- .../threads/timeline-main-run-answers.test.ts | 910 ++++++++++++++++++
+ .../threads/timeline-main-run-answers.test.ts | 915 ++++++++++++++++++
  .../threads/timeline-selection-memo.test.ts   |   6 +-
  .../threads/timeline-visible-messages.test.ts | 372 +++++++
  .../recordings/row-counts.json                |  36 +-
@@ -69,14 +70,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../src/group-event-projection-turns.ts       |  16 +
  .../src/timeline-message-helpers.ts           |  11 +
  .../thread-view/src/timeline-noise-events.ts  |   1 -
- packages/thread-view/src/timeline-row-plan.ts |  10 +
+ packages/thread-view/src/timeline-row-plan.ts |  16 +
  .../test/completed-turn-grouping.test.ts      |  26 +-
  .../completed-turn-main-run-answers.test.ts   | 653 +++++++++++++
  .../completed-turn-summary-rendering.test.ts  |  14 +-
  .../completed-turn-visible-messages.test.ts   | 307 ++++++
  .../timeline-cli-rendering.snapshots.test.ts  |  18 +-
  .../test/timeline-row-plan.test.ts            |   2 +-
- 23 files changed, 2536 insertions(+), 124 deletions(-)
+ 23 files changed, 2547 insertions(+), 124 deletions(-)
  create mode 100644 apps/server/test/services/threads/timeline-main-run-answers.test.ts
  create mode 100644 apps/server/test/services/threads/timeline-visible-messages.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-main-run-answers.test.ts
@@ -430,10 +431,10 @@ index 367749d..a7521c1 100644
    "provider/rateLimits/updated (thread scope)": NOT_GENERATED_YET,
 diff --git a/apps/server/test/services/threads/timeline-main-run-answers.test.ts b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
 new file mode 100644
-index 0000000..1162d04
+index 0000000..27a8144
 --- /dev/null
 +++ b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
-@@ -0,0 +1,910 @@
+@@ -0,0 +1,915 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  encodeClientTurnRequestIdNumber,
@@ -854,6 +855,7 @@ index 0000000..1162d04
 +function insertImageBeforeQueuedMessageTurn(
 +  db: DbConnection,
 +  thread: Thread,
++  withHelperAndImage = true,
 +): void {
 +  const b = eventBuilder(thread);
 +  insertEvents(db, noopNotifier, [
@@ -861,14 +863,15 @@ index 0000000..1162d04
 +    b.event("turn/started", {}),
 +    b.accepted(1),
 +    b.message("answer-1", "Starting the helper."),
-+    b.delegation("item/started", helper),
-+    b.image("image-1"),
++    ...(withHelperAndImage
++      ? [b.delegation("item/started", helper), b.image("image-1")]
++      : []),
 +    b.mainRun("idle"),
 +    b.request(2, "Then write the docs.", { kind: "new-turn" }),
 +    b.mainRun("running"),
 +    b.command("cmd-2", "pnpm test"),
 +    b.message("answer-2", "The logo is ready."),
-+    b.delegation("item/completed", helper),
++    ...(withHelperAndImage ? [b.delegation("item/completed", helper)] : []),
 +    b.event("turn/completed", { status: "completed" }),
 +    ...b.nextTurn(2, "The docs are written."),
 +  ]);
@@ -1054,28 +1057,31 @@ index 0000000..1162d04
 +    }
 +  });
 +
-+  it("keeps work done after a message queued for the next turn below that message", () => {
-+    const { db, thread } = setup();
-+    insertImageBeforeQueuedMessageTurn(db, thread);
++  it.each([true, false])(
++    "keeps work done after a message queued for the next turn below that message (helper and image: %s)",
++    (withHelperAndImage) => {
++      const { db, thread } = setup();
++      insertImageBeforeQueuedMessageTurn(db, thread, withHelperAndImage);
 +
-+    const rows = buildRows(db, thread, true);
-+    const queued = rows.findIndex(
-+      (row) =>
-+        row.kind === "conversation" &&
-+        row.role === "user" &&
-+        row.text === "Then write the docs.",
-+    );
-+    const fold = rows.findIndex(
-+      (row) =>
-+        row.kind === "turn" &&
-+        (row.children ?? []).some(
-+          (child) => child.kind === "work" && child.workKind === "command",
-+        ),
-+    );
++      const rows = buildRows(db, thread, true);
++      const queued = rows.findIndex(
++        (row) =>
++          row.kind === "conversation" &&
++          row.role === "user" &&
++          row.text === "Then write the docs.",
++      );
++      const fold = rows.findIndex(
++        (row) =>
++          row.kind === "turn" &&
++          (row.children ?? []).some(
++            (child) => child.kind === "work" && child.workKind === "command",
++          ),
++      );
 +
-+    expect(queued).toBeGreaterThan(-1);
-+    expect(fold).toBeGreaterThan(queued);
-+  });
++      expect(queued).toBeGreaterThan(-1);
++      expect(fold).toBeGreaterThan(queued);
++    },
++  );
 +
 +  it("answers turn details with the work of one run only", () => {
 +    const { db, thread } = setup();
@@ -2169,34 +2175,40 @@ index 9607a92..16a3625 100644
 -  "turn/mainRun/updated",
  ] as const satisfies readonly ThreadEventType[];
 diff --git a/packages/thread-view/src/timeline-row-plan.ts b/packages/thread-view/src/timeline-row-plan.ts
-index 83d5481..4337146 100644
+index 83d5481..df36a33 100644
 --- a/packages/thread-view/src/timeline-row-plan.ts
 +++ b/packages/thread-view/src/timeline-row-plan.ts
-@@ -39,10 +39,13 @@ function planTurn(
+@@ -39,10 +39,14 @@ function planTurn(
  
    const { summaryItems, terminalMessages, trailingMessages } =
      groupCompletedTurnMessages(turn);
 +  const mainRunIdleSeqs = turn.mainRunIdleSeqs ?? [];
++  const externalBoundarySeqs = turn.externalUserBoundarySeqs ?? [];
    const plan: TimelineRowPlan[] = [];
 +  let previousSeqEnd = -Infinity;
    for (const item of summaryItems) {
      if (item.kind === "ungrouped-message") {
        plan.push(messagePlan(item.message));
-+      previousSeqEnd = Math.max(previousSeqEnd, item.message.sourceSeqEnd);
++      previousSeqEnd = item.message.sourceSeqEnd;
        continue;
      }
      if (item.summaryCount === 0 && item.sourceMessages.length === 0) continue;
-@@ -68,6 +71,13 @@ function planTurn(
+@@ -68,6 +72,18 @@ function planTurn(
          completedAt = Math.max(completedAt ?? -Infinity, message.createdAt);
        }
      }
 +    if (!useTurnBounds) {
++      const start = sourceSeqStart;
++      const lowerBound = Math.max(
++        previousSeqEnd,
++        ...externalBoundarySeqs.filter((seq) => seq < start),
++      );
 +      const idleSeq = mainRunIdleSeqs
-+        .filter((seq) => seq > previousSeqEnd && seq < sourceSeqStart)
++        .filter((seq) => seq > lowerBound && seq < start)
 +        .at(-1);
 +      sourceSeqStart = idleSeq ?? sourceSeqStart;
 +    }
-+    previousSeqEnd = Math.max(previousSeqEnd, sourceSeqEnd);
++    previousSeqEnd = sourceSeqEnd;
      const suffix = item.segmentIndex === null ? "" : `:${item.segmentIndex}`;
      plan.push({
        kind: "summary",
