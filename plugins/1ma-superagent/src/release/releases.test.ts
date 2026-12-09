@@ -149,7 +149,6 @@ function fixture(mode: "shadow" | "live" = "live") {
       number,
       headSha: heads.get(number) ?? H1,
     }),
-    notify: vi.fn(async (_title: string, _body: string) => true),
     language: async () => "en" as const,
     spawnHelper: vi.fn(async () => "thr_helper"),
     findHelper: vi.fn(async (): Promise<string | null> => null),
@@ -248,7 +247,7 @@ it("uses only the latest review attempt at a head", () => {
   expect(f.releases.queue(f.target, f.now())).toEqual([]);
 });
 
-it("releases a live batch, tells each author once with the SHA and the owner once", async () => {
+it("releases a live batch, tells each author once with the SHA and sends no notice", async () => {
   const f = fixture();
   f.record(1, H1);
   f.review(1, H1);
@@ -261,20 +260,18 @@ it("releases a live batch, tells each author once with the SHA and the owner onc
     expect.objectContaining({ pr: 2, kind: "released", thread_id: "author-2" }),
   ]);
   expect(f.messages()[0]?.text).toContain(CANDIDATE);
-  expect(f.io.notify).toHaveBeenCalledOnce();
-  expect(f.io.notify.mock.calls[0]?.[0]).toBe("Released: a/b");
+  expect(f.db.prepare("SELECT COUNT(*) AS n FROM release_notices").get()).toEqual({ n: 0 });
   expect(f.state.cleanups).toBe(1);
   expect(f.io.changed).toHaveBeenCalled();
 });
 
-it("runs a shadow batch without pushing, messages or notifications", async () => {
+it("runs a shadow batch without pushing or messages", async () => {
   const f = fixture("shadow");
   f.record(1, H1);
   f.review(1, H1);
   await f.passes(6);
   expect(f.state.pushes).toBe(0);
   expect(f.messages()).toEqual([]);
-  expect(f.io.notify).not.toHaveBeenCalled();
   expect(f.db.prepare("SELECT outcome FROM release_runs").all()).toEqual([{ outcome: "shadow" }]);
 });
 
@@ -289,58 +286,16 @@ it("tells authors of a red batch the reason with a capped log tail", async () =>
   expect(message?.text).toContain("verification failed");
   expect(message?.text).toContain("the end");
   expect(message?.text.length).toBeLessThan(3000);
-  expect(f.io.notify.mock.calls.map((call) => call[0])).toEqual(["Release failed: a/b"]);
 });
 
-it("tells authors and the owner when a run stops for the owner", async () => {
+it("tells authors when a run stops for the owner", async () => {
   const f = fixture();
   f.state.commands.set("deployed", finished(1));
   f.record(1, H1);
   f.review(1, H1);
   await f.passes(8);
   expect(f.messages()).toEqual([expect.objectContaining({ pr: 1, kind: "stopped" })]);
-  expect(f.io.notify.mock.calls.map((call) => call[0])).toEqual(["Needs your decision: a/b"]);
   expect(f.store.isHeld("app")).toBe(true);
-});
-
-it("does not fail the pass without a device and logs that once", async () => {
-  const f = fixture();
-  f.io.notify.mockResolvedValue(false);
-  f.record(1, H1);
-  f.review(1, H1, { attention: "review_failed", state: "failed" });
-  f.record(2, H2);
-  f.review(2, H2, { ownerNeeded: true });
-  await f.passes(2);
-  expect(f.io.notify).toHaveBeenCalledTimes(2);
-  expect(f.io.warn).toHaveBeenCalledOnce();
-});
-
-it("asks the owner once per review decision and per head awaiting approval", async () => {
-  const f = fixture();
-  f.record(1, H1);
-  f.review(1, H1, {
-    attention: "undeliverable",
-    blockers: [{ file: "x", line: 1, scenario: "s" }],
-  });
-  f.record(2, H2);
-  f.review(2, H2, { ownerNeeded: true });
-  await f.passes(3);
-  expect(f.io.notify.mock.calls.map((call) => call[1]).toSorted()).toEqual([
-    `a/b#1 ${H1.slice(0, 10)}: the author task is gone, findings were not delivered`,
-    `a/b#2 ${H2.slice(0, 10)}: owner approval is needed at this head`,
-  ]);
-  f.record(2, OLD);
-  f.review(2, OLD, { ownerNeeded: true });
-  await f.pass();
-  expect(f.io.notify).toHaveBeenCalledTimes(3);
-});
-
-it("does not notify the owner about a shadow target", async () => {
-  const f = fixture("shadow");
-  f.record(1, H1);
-  f.review(1, H1, { ownerNeeded: true });
-  await f.pass();
-  expect(f.io.notify).not.toHaveBeenCalled();
 });
 
 it("stops and continues a target", async () => {
@@ -554,35 +509,12 @@ it("stops for the owner when the push is rejected while main is still at the bas
   expect(f.state.main).toBe(BASE);
   expect(f.runs()).toEqual([{ outcome: "stopped_unknown", prs: [1] }]);
   expect(f.store.isHeld("app")).toBe(true);
-  expect(f.io.notify.mock.calls.map((call) => call[0])).toEqual(["Needs your decision: a/b"]);
-  expect(f.io.notify.mock.calls[0]?.[1]).toContain("protected branch hook declined");
-});
-
-it("sends an owner notice again after a failed attempt and only once in total", async () => {
-  const f = fixture();
-  f.io.notify.mockRejectedValueOnce(Error("rpc unavailable"));
-  f.record(1, H1);
-  f.review(1, H1, { ownerNeeded: true });
-  await f.pass();
-  expect(f.io.notify).toHaveBeenCalledOnce();
-  await f.passes(2);
-  expect(f.io.notify).toHaveBeenCalledTimes(2);
-});
-
-it("sends a run notice again after a failed attempt and messages the author once", async () => {
-  const f = fixture();
-  f.io.notify.mockRejectedValueOnce(Error("rpc unavailable"));
-  f.state.commands.set("verify", finished(1));
-  f.record(1, H1);
-  f.review(1, H1);
-  await f.passes(3);
-  expect(f.io.notify).toHaveBeenCalledOnce();
-  await f.passes(2);
-  expect(f.io.notify.mock.calls.map((call) => call[0])).toEqual([
-    "Release failed: a/b",
-    "Release failed: a/b",
-  ]);
-  expect(f.messages()).toEqual([expect.objectContaining({ pr: 1, kind: "failed" })]);
+  expect(
+    f
+      .messages()
+      .map((message) => message.text)
+      .join("\n"),
+  ).toContain("protected branch hook declined");
 });
 
 it("releases heads verified in shadow once the target turns live", async () => {
@@ -612,10 +544,6 @@ it("splits a red batch and decides each head by its own run", async () => {
   expect(f.messages().map(({ pr, kind }) => ({ pr, kind }))).toEqual([
     { pr: 1, kind: "released" },
     { pr: 2, kind: "failed" },
-  ]);
-  expect(f.io.notify.mock.calls.map((call) => call[0])).toEqual([
-    "Released: a/b",
-    "Release failed: a/b",
   ]);
 });
 

@@ -35,7 +35,6 @@ export interface HelperRequest {
 export interface ReleaseIO {
   host: ReleaseHost;
   readPull(repo: string, pr: number): Promise<PullRequest>;
-  notify(title: string, body: string): Promise<boolean>;
   language(): Promise<CardLanguage>;
   spawnHelper(target: Target, request: HelperRequest): Promise<string>;
   findHelper(repo: string, pr: number, head: string): Promise<string | null>;
@@ -97,7 +96,6 @@ function ref(repo: string, pr: number, head: string) {
 
 export class Releases {
   readonly store: ReleaseStore;
-  private undelivered = false;
 
   constructor(
     private readonly db: Database.Database,
@@ -139,7 +137,6 @@ export class Releases {
       }
       if (!admitted()) return;
       await this.report();
-      await this.askOwner();
       await this.bindHelpers();
       await this.cleanup(admitted);
     } finally {
@@ -210,10 +207,6 @@ export class Releases {
       if (!target) continue;
       if (run.mode === "live") {
         this.db.transaction(() => this.tellAuthors(target, run, language))();
-        const notice = this.runNotice(target, run, language);
-        if (notice && !(await this.notice(`run:${run.targetId}:${run.attemptId}`, ...notice))) {
-          continue;
-        }
       }
       this.store.markReported(run);
     }
@@ -299,71 +292,6 @@ export class Releases {
           now,
         );
     }
-  }
-
-  private runNotice(target: Target, run: RunRow, language: CardLanguage): [string, string] | null {
-    const prs = run.heads.map((head) => `#${head.pr}`).join(", ");
-    switch (run.outcome) {
-      case "released":
-        return [
-          strings.noticeReleased(language, target.repo),
-          `${prs} → ${(run.candidateSha ?? "").slice(0, 12)}`,
-        ];
-      case "red":
-        if (run.heads.filter((head) => head.merge === "merged").length > 1) return null;
-        return [
-          strings.noticeFailed(language, target.repo),
-          `${prs}: ${run.detail ?? run.outcome}`,
-        ];
-      case "conflict_only":
-      case "reverted":
-      case "unverified":
-        return [
-          strings.noticeFailed(language, target.repo),
-          `${prs}: ${run.detail ?? run.outcome}`,
-        ];
-      case "stopped_unknown":
-        return [strings.noticeDecision(language, target.repo), `${prs}: ${run.detail ?? ""}`];
-      default:
-        return null;
-    }
-  }
-
-  private async askOwner() {
-    let language: CardLanguage | undefined;
-    for (const target of this.targets()) {
-      if (target.mode !== "live") continue;
-      for (const row of this.db.prepare<[string], LatestReview>(latestReviews).all(target.repo)) {
-        const reason =
-          row.owner_attention ?? (reviewState(row) === "owner_needed" ? "owner_needed" : null);
-        if (reason === null || row.attempt_id === null) continue;
-        language ??= await this.io.language();
-        await this.notice(
-          `review:${target.repo}#${row.pr}@${row.head_sha}:${row.attempt_id}:${reason}`,
-          strings.noticeDecision(language, target.repo),
-          strings.noticeAttention(language, ref(target.repo, row.pr, row.head_sha), reason),
-        );
-      }
-    }
-  }
-
-  private async notice(key: string, title: string, body: string): Promise<boolean> {
-    if (this.db.prepare("SELECT 1 FROM release_notices WHERE key = ?").get(key)) return true;
-    let delivered: boolean;
-    try {
-      delivered = await this.io.notify(title, body);
-    } catch (error) {
-      this.io.warn(`release notification failed: ${String(error).slice(0, 300)}`);
-      return false;
-    }
-    this.db
-      .prepare("INSERT OR IGNORE INTO release_notices(key, sent_at) VALUES(?, ?)")
-      .run(key, this.now());
-    if (!delivered && !this.undelivered) {
-      this.undelivered = true;
-      this.io.warn("release notification reached no device or open client");
-    }
-    return true;
   }
 
   private async bindHelpers() {

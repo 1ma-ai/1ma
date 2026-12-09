@@ -18,7 +18,8 @@ In projects without a remote, tasks get the claim tool once the machine finds a 
   target: every pass takes one step of a run (prepare, verify, push, deploy,
   check). A target starts in `shadow` mode, which only prepares and verifies;
   `live` also pushes, deploys and tells each author how their PR ended.
-- Sends the owner one push notification per release, failure or decision.
+- Sends no push notifications: authors are told in their tasks, and the
+  owner sees the state in the **Releases** panel.
 - The **Releases** panel shows each target's queue, the running step, the last
   published commit and why it waits, with stop, continue, retry, approve and
   helper buttons.

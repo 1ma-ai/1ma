@@ -201,24 +201,6 @@ export function registerRelease(
     {
       host: releaseHost,
       readPull: (repo, pr) => github.pull(repo, pr, signal),
-      notify: async (title, body) => {
-        try {
-          const { channels } = await bb.sdk.plugins.callRpc({
-            pluginId: "push-notifications",
-            method: "notifications.send",
-            input: { title, body },
-            outputSchema: z.object({
-              ok: z.literal(true),
-              channels: z.array(z.enum(["web", "desktop", "mobile"])),
-            }),
-            signal,
-          });
-          return channels.length > 0;
-        } catch (error) {
-          if (/not_delivered/.test(String(error))) return false;
-          throw error;
-        }
-      },
       language,
       spawnHelper: async (target, request) => {
         if (!control()) throw Error("release_disabled");
