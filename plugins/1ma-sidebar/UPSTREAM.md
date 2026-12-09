@@ -2,8 +2,9 @@
 
 Копия встроенного плагина `plugins/thread-list` репозитория bb
 (https://github.com/get-bb/bb, MIT, Copyright (c) 2026 Michael Yong), тег
-`desktop-v0.49.0`, коммит `7b26cae79ec978fafd0a5db0e8517e94f12eb8f4`
-(«Prepare bb-app 0.49.0 (#7196)»), снята 14.11.2026.
+`desktop-v0.51.0`, коммит `2f766f523f448b2e2167a5cf8370448e1ab93406`
+(«Prepare bb-app 0.51.0 (#8564)»), перенесена
+09.12.2026 (первая копия — `desktop-v0.49.0`, 14.11.2026).
 
 Копия сделана процедурой bb для копируемых встроенных плагинов
 (`docs/forkable-plugins.md`, `scripts/lib/plugin-fork.mjs` того же

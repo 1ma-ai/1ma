@@ -94,7 +94,7 @@ function renderSelection() {
   return { evaluated, slot };
 }
 
-it("hands the host menu the selected sidebar threads in list order", async () => {
+it("hands the host menu the selected sidebar tasks in list order", async () => {
   const { evaluated } = renderSelection();
   fireEvent.contextMenu(screen.getByText("Second"));
   await screen.findByRole("menu", { name: "Actions for 2 threads" });

@@ -169,7 +169,7 @@ describe("Move to section", () => {
     await hydrated();
     await waitFor(() =>
       expect(item(makeTarget())?.choices?.items).toEqual([
-        { id: "threads", label: "Threads", selected: false, disabled: false },
+        { id: "threads", label: "Tasks", selected: false, disabled: false },
         { id: "sec_b", label: "Beta", selected: false, disabled: false },
         { id: "sec_a", label: "Alpha", selected: true, disabled: true },
       ]),
@@ -177,9 +177,9 @@ describe("Move to section", () => {
   });
 
   it.each([
-    ["a child thread", makeTarget({ parentThreadId: "thr_parent" })],
-    ["an archived thread", makeTarget({ archivedAt: 5 })],
-    ["a hidden thread", makeTarget({ isHidden: true })],
+    ["a child task", makeTarget({ parentThreadId: "thr_parent" })],
+    ["an archived task", makeTarget({ archivedAt: 5 })],
+    ["a hidden task", makeTarget({ isHidden: true })],
   ])("is hidden for %s", async (_label, thread) => {
     const { item, hydrated } = renderMove();
     await hydrated();
@@ -192,7 +192,7 @@ describe("Move to section", () => {
     await waitFor(() => expect(item(makeTarget())).toBeNull());
   });
 
-  it("moves an unpinned thread with one update", async () => {
+  it("moves an unpinned task with one update", async () => {
     const { item, sdkCalls, hydrated } = renderMove();
     await hydrated();
     await run(item(makeTarget()), "sec_b");
@@ -206,7 +206,7 @@ describe("Move to section", () => {
     );
   });
 
-  it("unpins a pinned thread before moving it, and only unpins for its own section", async () => {
+  it("unpins a pinned task before moving it, and only unpins for its own section", async () => {
     const { item, sdkCalls, hydrated } = renderMove();
     await hydrated();
     const pinned = makeTarget({ pinnedAt: 2 });
@@ -272,7 +272,7 @@ describe("Move to section for a selection", () => {
     ]);
   });
 
-  it("marks a section current only when every selected thread is already in it", async () => {
+  it("marks a section current only when every selected task is already in it", async () => {
     const { bulkItem, hydrated } = renderMove();
     await hydrated();
     await waitFor(() =>

@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import {
   ThreadListVisibility,
   ThreadListMore,
@@ -83,6 +84,7 @@ import {
   SortableProjectRow,
   type ProjectListRowModel,
 } from "./ProjectListProjects.js";
+import { BotsBlock } from "../../1ma/BotsBlock.js";
 import {
   PinnedThreadTree,
   type PinnedThreadTreeProps,
@@ -98,6 +100,7 @@ import {
   sidebarManualSectionOrderAtom,
   sidebarOrganizationModeAtom,
   sidebarShowEmptyProjectsAtom,
+  sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
 import type {
   ChronologicalSort as SidebarChronologicalSort,
@@ -570,6 +573,7 @@ function ProjectModeSections({
     return grouped;
   }, [effectivePinnedThreadIds, threads]);
   const showEmptyProjects = useAtomValue(sidebarShowEmptyProjectsAtom);
+  const threadsPerProject = useAtomValue(sidebarThreadsPerProjectAtom);
   const projectRows = useMemo<ProjectListRowModel[]>(
     () =>
       projects
@@ -704,7 +708,7 @@ function ProjectModeSections({
   const visibilityGroups: ThreadListVisibilityGroup[] = [
     {
       id: "threads",
-      title: "Threads",
+      title: strings.tasks,
       threads: personalThreads,
       onNewThread:
         personalProjectId === null
@@ -744,6 +748,7 @@ function ProjectModeSections({
           <ProjectThreadTree
             projectId={row.project.id}
             rootItems={items}
+            limit={threadsPerProject}
             threadListState={row.threadListState}
             selectedThreadId={selectedThreadId}
             collapsedThreadIds={collapsedThreadIds}
@@ -1169,7 +1174,7 @@ export function MachineModeSections({
   const visibilityGroups: ThreadListVisibilityGroup[] = [
     {
       id: "threads",
-      title: "Threads",
+      title: strings.tasks,
       threads: nonPinnedThreads,
       onNewThread: onCreateThread,
       renderContent: (close: () => void) => (
@@ -1343,7 +1348,7 @@ function ProjectListComponent({
           toast.error(
             getMutationErrorMessage({
               error,
-              fallbackMessage: "Failed to reorder pinned thread.",
+              fallbackMessage: strings.reorderPinnedFailed,
             }),
           );
         })
@@ -1671,8 +1676,8 @@ function ProjectListComponent({
     actionsOpen: isSectionDisplayOptionsOpen("pinned"),
   };
   const threadsSection = {
-    label: "Threads",
-    actions: renderSectionDisplayOptions("threads", "Threads"),
+    label: strings.tasks,
+    actions: renderSectionDisplayOptions("threads", strings.tasks),
     actionsOpen: isSectionDisplayOptionsOpen("threads"),
   } satisfies Omit<BuiltInSidebarSectionOptions, "content">;
   const sectionCreateDialog = (
@@ -1692,7 +1697,7 @@ function ProjectListComponent({
       {sectionDeleteDialog.target ? (
         <ConfirmDeleteDialogContent
           title="Remove section?"
-          description="Threads in this section will move back to Threads."
+          description={strings.removeSectionHint}
           confirmLabel="Remove section"
           pending={isDeleteThreadSectionPending}
           onConfirm={handleConfirmRemoveThreadSection}
@@ -1719,6 +1724,14 @@ function ProjectListComponent({
     >
       <ProjectListShell>
         <SidebarDraftPresenceSync />
+        <BotsBlock
+          selectedThreadId={selectedThreadId}
+          onProjectSelect={onProjectSelect}
+          collapsedThreadIds={collapsedThreadIds}
+          collapsedEnvironmentIds={collapsedEnvironmentIds}
+          onToggleThreadCollapsed={toggleThreadCollapsed}
+          onToggleEnvironmentCollapsed={toggleEnvironmentCollapsed}
+        />
         <ActiveSidebarModeSections
           mode={organizationMode}
           renderMachine={() => (
@@ -1815,8 +1828,8 @@ function ProjectListComponent({
             {status === "ready" && archived.status !== "ready" && (
               <div role="status">
                 {archived.status === "error"
-                  ? "Archived threads unavailable"
-                  : "Loading archived threads…"}
+                  ? strings.archivedUnavailable
+                  : strings.loadingArchived}
               </div>
             )}
             {archived.hasNextPage && (
@@ -1825,7 +1838,7 @@ function ProjectListComponent({
                 size="sm"
                 disabled={archived.isFetchingNextPage}
                 onClick={() => void archived.fetchNextPage()}
-                aria-label="Load more archived threads"
+                aria-label={strings.loadMoreArchived}
               >
                 {archived.isFetchingNextPage
                   ? "Loading…"

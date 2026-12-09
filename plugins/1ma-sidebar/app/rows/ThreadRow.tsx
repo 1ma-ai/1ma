@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import {
   memo,
   createContext,
@@ -281,7 +282,7 @@ function ThreadTrailingIndicator({
 }
 
 const ARCHIVED_ROW_ACTION_KEYS = ["bb--core/archive"];
-const CUSTOMIZE_ROW_ACTIONS_KEY = "thread-list/customizeRowActions";
+const CUSTOMIZE_ROW_ACTIONS_KEY = "1ma-sidebar/customizeRowActions";
 
 function renderThreadActionsTrigger(props: PluginThreadActionsTriggerProps) {
   return (
@@ -296,7 +297,7 @@ function renderThreadActionsTrigger(props: PluginThreadActionsTriggerProps) {
         "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
         SIDEBAR_CONTROL_BUTTON_CLASS,
       )}
-      aria-label="Thread actions"
+      aria-label={strings.taskActions}
       data-thread-actions-trigger=""
       onClick={(event) => {
         props.onClick?.(event);
@@ -354,7 +355,7 @@ function ThreadRowComponent({
     kind: "thread",
     id: thread.id,
     name: labelTitle,
-    label: "Thread name",
+    label: strings.taskName,
     onSave: handleRename,
   });
   const { editor, isEditing, startEditing, startEditingFromDoubleClick } =
@@ -667,8 +668,8 @@ function ThreadRowComponent({
               disabled={isEditing}
               className={cn("-my-0.5", isEditing && "hidden")}
               isCollapsed={isParentCollapsed}
-              expandLabel={`Expand ${labelTitle} threads`}
-              collapseLabel={`Collapse ${labelTitle} threads`}
+              expandLabel={strings.expand(labelTitle)}
+              collapseLabel={strings.collapse(labelTitle)}
               onToggle={() => parentOptions.onToggleCollapsed(thread.id)}
               revealOnHover={!isParentCollapsed}
               collapseAtRest={!isParentCollapsed}

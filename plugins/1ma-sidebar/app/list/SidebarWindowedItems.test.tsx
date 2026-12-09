@@ -166,7 +166,7 @@ describe("SidebarWindowedItems", () => {
     expect(document.activeElement).not.toBe(target);
   });
 
-  it("focuses a collapsed group disclosure when no thread link is rendered", () => {
+  it("focuses a collapsed group disclosure when no task link is rendered", () => {
     render(
       withScrollElement(
         scrollElement,

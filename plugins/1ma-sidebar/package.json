@@ -1,16 +1,22 @@
 {
-  "name": "bb-plugin-thread-list",
+  "name": "bb-plugin-1ma-sidebar",
   "version": "0.1.0",
   "private": true,
+  "description": "Боковая панель 1ma: список задач и блок коллег над проектами.",
+  "license": "MIT",
   "type": "module",
-  "description": "bb's sidebar thread list: pinned threads, custom sections, projects, machines, and nested threads.",
+  "files": [
+    "skills",
+    "PLUGIN_OVERVIEW.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "engines": {
-    "bb": ">=0.0",
+    "bb": ">=0.51",
     "bbPluginSdk": ">=0.6.202"
   },
   "bb": {
-    "name": "Thread list",
-    "description": "bb's sidebar thread list: pinned threads, custom sections, projects, machines, and nested threads.",
+    "name": "1ma Sidebar",
+    "description": "1ma's sidebar: tasks and coworkers above the projects.",
     "branding": {
       "icon": "ListView"
     },
@@ -26,8 +32,8 @@
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
     "typecheck": "tsrs --noEmit",
-    "lint:type-aware": "oxlint -c ../../.oxlintrc.type-aware.json",
-    "lint": "oxlint --ignore-pattern node_modules --ignore-pattern dist ."
+    "lint": "oxlint --ignore-pattern node_modules --ignore-pattern dist .",
+    "build": "bb plugin build"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -58,7 +64,6 @@
     "hono": "4.13.16",
     "jsdom": "^29.1.1",
     "oxlint": "^1.91.0",
-    "oxlint-tsgolint": "^7.0.2006",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sonner": "^1.7.4",

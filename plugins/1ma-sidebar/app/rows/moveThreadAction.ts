@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import { useMemo } from "react";
 import { useAtomValue } from "jotai";
 import { toast } from "sonner";
@@ -66,7 +67,7 @@ export function useMoveDestinations():
           legacyEntityAnchor: "sections",
           hasPinnedSection: true,
         }).flatMap<ThreadSectionMoveDestination>((id) => {
-          if (id === "threads") return [{ label: "Threads", sectionId: null }];
+          if (id === "threads") return [{ label: strings.tasks, sectionId: null }];
           const section = sections.find(
             (candidate) =>
               buildSidebarEntitySectionId("section", candidate.id) === id,
@@ -127,7 +128,7 @@ export const moveThreadAction: PluginThreadActionRegistration<
         if (thread.pinnedAt !== null) {
           if (thread.sectionId === sectionId) {
             void sdk.threads.unpin({ threadId }).catch(() => {
-              toast.error("Failed to unpin thread.");
+              toast.error(strings.unpinFailed);
             });
             return;
           }
@@ -135,13 +136,13 @@ export const moveThreadAction: PluginThreadActionRegistration<
             sdk.threads.unpin({ threadId }),
             sdk.threads.update({ threadId, sectionId }),
           ]).catch(() => {
-            toast.error("Failed to unpin and move thread.");
+            toast.error(strings.unpinAndMoveFailed);
           });
           return;
         }
         if (thread.sectionId === sectionId) return;
         void sdk.threads.update({ threadId, sectionId }).catch(() => {
-          toast.error("Failed to move thread.");
+          toast.error(strings.taskActionFailed("move", 1));
         });
       },
     };
@@ -174,7 +175,7 @@ export const moveThreadAction: PluginThreadActionRegistration<
         const { sectionId } = destination;
         const roots = await selectedRoots(sdk, threads).catch(() => null);
         if (roots === null) {
-          toast.error("Failed to move threads.");
+          toast.error(strings.taskActionFailed("move", threads.length));
           return;
         }
         const results = await Promise.allSettled(
@@ -197,7 +198,7 @@ export const moveThreadAction: PluginThreadActionRegistration<
           }),
         );
         if (results.some((result) => result.status === "rejected")) {
-          toast.error("Failed to move threads.");
+          toast.error(strings.taskActionFailed("move", threads.length));
         }
       },
     };

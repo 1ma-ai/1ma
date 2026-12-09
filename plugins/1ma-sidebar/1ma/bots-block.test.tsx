@@ -27,6 +27,7 @@ import type { BotDrop, BotDropTarget } from "./thread-drop.js";
 const app = await loadPluginApp(() => import("../app"));
 const { useBotConversations, useMainThread } = await import("./BotsBlock.js");
 const registration = app.threadLists[0]!;
+const scrollElement = document.createElement("div");
 
 const PROJECTS = [makePluginProject({ id: "proj_app", name: "App" })];
 const THREADS = [
@@ -150,7 +151,7 @@ function render(options: {
       activeProjectId: null,
       isCompactViewport: options.compact ?? false,
       onNavigate: vi.fn(),
-      searchQuery: "",
+      experimental_scrollElement: scrollElement,
     },
     {
       sidebarThreads: {
@@ -595,7 +596,7 @@ describe("a click on a bot", () => {
       activeProjectId: null,
       isCompactViewport: false,
       onNavigate: vi.fn(),
-      searchQuery: "",
+      experimental_scrollElement: scrollElement,
     });
     const view = render({
       bots: () => ({ bots: [{ ...marketer(), threads: [chat("thr_bot"), chat("thr_other")] }] }),
@@ -627,7 +628,7 @@ describe("a click on a bot", () => {
       activeProjectId: null,
       isCompactViewport: false,
       onNavigate: vi.fn(),
-      searchQuery: "",
+      experimental_scrollElement: scrollElement,
     });
     const view = render({
       bots: () => ({ bots: [{ ...marketer(), threads: [chat("thr_bot")] }] }),

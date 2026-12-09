@@ -96,7 +96,7 @@ afterEach(() => {
 });
 
 describe.each<OrganizationMode>(["chronological", "project"])(
-  "selecting a thread in %s mode",
+  "selecting a task in %s mode",
   (organizationMode) => {
     it("redraws only the previously and newly selected rows", async () => {
       setPreferencesMirrorStorageForTest(null);
