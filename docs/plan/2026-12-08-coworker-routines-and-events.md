@@ -222,6 +222,10 @@ waiting`. A task waiting on a question card holds its routine and pushes the own
   `1ma coworker routine run|pause|resume <id>`; turning a routine on is never possible from a task
   that may not do it (above). Until login and approvals exist, the task identity a caller states is
   advisory, and the plan says so.
+- The card guards against mistakes, not against an agent that sets out to get around it: agents run
+  as the same user, can answer a plugin's card from the terminal, and a task they start from the
+  terminal opens with an owner turn. Closing this needs a change in bb; the owner chose to keep it as
+  is until there are client servers (09.12).
 
 ## Order of work
 
