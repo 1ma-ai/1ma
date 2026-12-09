@@ -23,6 +23,6 @@ minimumReleaseAgeExclude:
 # newer runtime exports. Give it the SDK of its own release; update both
 # versions together with devDependencies.bb-app.
 packageExtensions:
-  bb-app@0.50.1:
+  bb-app@0.51.0:
     dependencies:
-      "@get-bb/plugin-sdk": "0.6.157"
+      "@get-bb/plugin-sdk": "0.6.216"
