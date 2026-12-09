@@ -250,7 +250,6 @@ export const NODE_VALUE_OPTIONS = new Set([
   "--allow-fs-write",
   "--build-snapshot-config",
   "--conditions",
-  "--config-file",
   "--cpu-prof-dir",
   "--cpu-prof-interval",
   "--cpu-prof-name",
@@ -262,7 +261,6 @@ export const NODE_VALUE_OPTIONS = new Set([
   "--env-file",
   "--env-file-if-exists",
   "--eval",
-  "--experimental-config-file",
   "--experimental-default-type",
   "--experimental-loader",
   "--experimental-package-map",
@@ -325,6 +323,13 @@ export const NODE_VALUE_OPTIONS = new Set([
   "--watch-kill-signal",
   "--watch-path",
 ]);
+
+/**
+ * The options `node --help` prints with a value that are read alone as well:
+ * bare, they take no value (the default config file), so the next argument
+ * stays the script; the value is given only as `--name=value`.
+ */
+export const NODE_INLINE_VALUE_OPTIONS = new Set(["--config-file", "--experimental-config-file"]);
 
 /**
  * The file a process runs: the program itself, or the script given to node.

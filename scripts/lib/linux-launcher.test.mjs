@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
+  NODE_INLINE_VALUE_OPTIONS,
   NODE_VALUE_OPTIONS,
   checkRecord,
   commandOptions,
@@ -222,14 +223,42 @@ describe("what a process runs", () => {
       ["-r", "/home/dev/pre.cjs", "--import=/home/dev/pre.mjs"],
       ["--title", "PRIVATE-VALUE"],
       ["--conditions", "x", "--inspect", "--max-old-space-size=4096"],
-      // Node 24.23 prints this one with a value.
-      ["--config-file", "/home/dev/node.config.json"],
+      // Bare, these read the default config file and take no value.
+      ["--config-file"],
+      ["--experimental-config-file"],
+      ["--config-file=/home/dev/node.config.json"],
       ["--"],
     ])
       assert.deepEqual(programsOf([NODE, ...options, script, "--port", "1"]), [NODE, script]);
     assert.deepEqual(programsOf([NODE, "--title", "PRIVATE-VALUE"]), [NODE]);
     assert.deepEqual(programsOf([NODE, "-C", "x", "-e", "0"]), [NODE]);
     assert.deepEqual(programsOf([NODE, "-", "/x.js"]), [NODE]);
+  });
+
+  it("is the script this node runs after a config file option, bare or with its value", () => {
+    const help = execFileSync(process.execPath, ["--help"], { encoding: "utf8" });
+    const folder = fs.mkdtempSync(path.join(tmpdir(), "p18r8b-config-"));
+    try {
+      const script = path.join(folder, "script.cjs");
+      const config = path.join(folder, "node.config.json");
+      fs.writeFileSync(script, "process.stdout.write(process.argv[1]);");
+      fs.writeFileSync(config, "{}");
+      for (const name of NODE_INLINE_VALUE_OPTIONS) {
+        if (!help.includes(`${name}=`)) continue;
+        for (const option of [name, `${name}=${config}`]) {
+          const argv = [process.execPath, option, script, "ARG"];
+          const ran = execFileSync(argv[0], argv.slice(1), {
+            cwd: folder,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+          });
+          assert.equal(ran, script, option);
+          assert.deepEqual(programsOf(argv), [process.execPath, script], option);
+        }
+      }
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("knows every option this node prints with a value that must be given", () => {
@@ -246,7 +275,9 @@ describe("what a process runs", () => {
       needed.includes("--require") && needed.includes("-r") && needed.includes("--inspect-port"),
     );
     assert.deepEqual(
-      needed.filter((name) => !NODE_VALUE_OPTIONS.has(name)),
+      needed.filter(
+        (name) => !NODE_VALUE_OPTIONS.has(name) && !NODE_INLINE_VALUE_OPTIONS.has(name),
+      ),
       [],
     );
   });
