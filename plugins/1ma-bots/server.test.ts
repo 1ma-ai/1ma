@@ -68,9 +68,16 @@ interface TurnExtra {
 // Every test's fake host holds an open database file; closing it with the test
 // keeps a thousand of them from piling up until one long garbage collection.
 const hosts: Array<{ dispose(): Promise<void> }> = [];
-afterEach(async () => {
+const closeHosts = async () => {
   for (const harness of hosts.splice(0)) await harness.dispose();
-});
+};
+afterEach(closeHosts);
+// A reload makes a new host on the same folder and closes the old one.
+const reloadHost = async (harness: ReturnType<typeof createFakePluginHost>["harness"]) => {
+  const replaced = await harness.lifecycle.reload(botsPlugin);
+  hosts.push(replaced.harness);
+  return replaced;
+};
 
 function setup(settings: Record<string, number> = {}) {
   const delivery = { immediate: true, queued: [] as SentLetter[] };
@@ -557,6 +564,19 @@ async function threeBots() {
   return { ...t, a, b, c };
 }
 
+describe("a test's hosts", () => {
+  it("close when the test ends, a reloaded one too", async () => {
+    const t = setup();
+    await t.create("Editor");
+    const first = t.harness;
+    const replaced = await reloadHost(first);
+    const database = replaced.bb.storage.database();
+    expect(database.open).toBe(true);
+    await closeHosts();
+    expect(database.open).toBe(false);
+  });
+});
+
 describe("the superagent seam", () => {
   it("forThread returns exactly the bot id and work areas, or null", async () => {
     const t = setup();
@@ -954,8 +974,7 @@ describe("an old conversation bound to a bot", () => {
       await t.harness.registrations.hooks["message.dispatch"]!(
         makeMessageDispatchHookContext({ thread }),
       );
-      const harness =
-        delivery === "lost" ? (await t.harness.lifecycle.reload(botsPlugin)).harness : t.harness;
+      const harness = delivery === "lost" ? (await reloadHost(t.harness)).harness : t.harness;
       const first = await harness.behavior.resolveAgentConfiguration(
         makePluginAgentConfigurationContext({ thread }),
       );
@@ -980,7 +999,7 @@ describe("an old conversation bound to a bot", () => {
         await t.harness.behavior.emitThreadEvent("thread.created", { thread });
       await t.assign(thread.id, null);
       await t.rpc("bots.v1.setCompleted", { threadId: "thr_source", completed: true });
-      const { harness } = await t.harness.lifecycle.reload(botsPlugin);
+      const { harness } = await reloadHost(t.harness);
       if (delivery === "first dispatch") {
         await harness.registrations.hooks["message.dispatch"]!(
           makeMessageDispatchHookContext({ thread }),
@@ -6379,7 +6398,7 @@ describe("routines set up from chat", () => {
     const t = await chat();
     const result = t.make(WEEKLY);
     await t.card();
-    const restarted = await t.harness.lifecycle.reload(botsPlugin);
+    const restarted = await reloadHost(t.harness);
     expect(await result).toMatchObject({ isError: true });
     expect(restarted.harness.inspection.pendingInteractions).toHaveLength(0);
     const store = new BotStore(
