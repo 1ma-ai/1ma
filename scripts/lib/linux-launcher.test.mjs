@@ -222,6 +222,8 @@ describe("what a process runs", () => {
       ["-r", "/home/dev/pre.cjs", "--import=/home/dev/pre.mjs"],
       ["--title", "PRIVATE-VALUE"],
       ["--conditions", "x", "--inspect", "--max-old-space-size=4096"],
+      // Node 24.23 prints this one with a value.
+      ["--config-file", "/home/dev/node.config.json"],
       ["--"],
     ])
       assert.deepEqual(programsOf([NODE, ...options, script, "--port", "1"]), [NODE, script]);

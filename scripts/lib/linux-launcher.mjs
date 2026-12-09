@@ -250,6 +250,7 @@ export const NODE_VALUE_OPTIONS = new Set([
   "--allow-fs-write",
   "--build-snapshot-config",
   "--conditions",
+  "--config-file",
   "--cpu-prof-dir",
   "--cpu-prof-interval",
   "--cpu-prof-name",
