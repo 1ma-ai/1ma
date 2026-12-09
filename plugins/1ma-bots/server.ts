@@ -9,6 +9,7 @@ import {
   type PluginAgentConfigurationContext,
   type PluginAgentToolContext,
   type PluginAgentToolRegistrationBase,
+  type PluginAgentToolResult,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { agentText, strings } from "./strings.js";
@@ -83,6 +84,13 @@ import {
   RoutineConfigurationError,
   type TaskRow,
 } from "./src/routines/scheduler.js";
+import type { StartSettings } from "./src/routines/store.js";
+import {
+  coworkerRoutinesTool,
+  ROUTINE_TOOLS,
+  routineTools,
+  type Via,
+} from "./src/routines/tools.js";
 import {
   BotStore,
   INSTALLATION_OWNER,
@@ -133,7 +141,9 @@ const legacyToolNames = {
   coworker_archive_task: "bot_archive_thread",
   coworker_restore_task: "bot_restore_thread",
 } as const;
-const TOOLS = Object.keys(legacyToolNames);
+const TOOLS = [...Object.keys(legacyToolNames), "coworker_routines"];
+// How far up a task's links are followed to find a routine above it.
+const LINEAGE_WALK_MAX = 50;
 
 const positiveCount = (fallback: number) => z.number().int().min(1).max(1000).catch(fallback);
 
@@ -748,9 +758,9 @@ export default function botsPlugin(
     const bot = botId === null ? null : store.find(botId);
     // The skill goes to every thread: a thread assigned while its session runs
     // keeps the skills it started with, and follows the handover note to it.
-    if (bot === null) return { tools: [], skills: [agentText.skill] };
+    if (bot === null) return { tools: [...ROUTINE_TOOLS], skills: [agentText.skill] };
     return {
-      tools: [...TOOLS],
+      tools: [...TOOLS, ...ROUTINE_TOOLS],
       skills: [agentText.skill],
       instructions: instructionsOf(bot),
     };
@@ -765,21 +775,32 @@ export default function botsPlugin(
   >();
   const registerTool = <Schema extends z.ZodType>(
     tool: PluginAgentToolRegistrationBase & {
-      name: keyof typeof legacyToolNames;
       parameters: Schema;
-      execute(params: z.output<Schema>, ctx: PluginAgentToolContext): string | Promise<string>;
+      execute(
+        params: z.output<Schema>,
+        ctx: PluginAgentToolContext,
+        via: Via,
+      ): PluginAgentToolResult | Promise<PluginAgentToolResult>;
     },
   ) => {
-    bb.agents.registerTool(tool);
-    const legacyName = legacyToolNames[tool.name];
-    bb.agents.registerTool({ ...tool, name: legacyName });
+    const execute = (params: z.output<Schema>, ctx: PluginAgentToolContext) =>
+      tool.execute(params, ctx, "tool");
+    const names = [tool.name];
+    const legacyName = (legacyToolNames as Record<string, string>)[tool.name];
+    if (legacyName !== undefined) names.push(legacyName);
     const call = async (input: unknown, ctx: PluginAgentToolContext) => {
       const parsed = tool.parameters.safeParse(input);
       if (!parsed.success) throw new BotsError("invalid", z.prettifyError(parsed.error));
-      return await tool.execute(parsed.data, ctx);
+      const result = await tool.execute(parsed.data, ctx, "terminal");
+      if (typeof result === "string") return result;
+      const text = result.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+      if (result.isError === true) throw new BotsError("invalid", text.join("\n"));
+      return text.join("\n");
     };
-    terminalTools.set(tool.name, call);
-    terminalTools.set(legacyName, call);
+    for (const name of names) {
+      bb.agents.registerTool({ ...tool, name, execute });
+      terminalTools.set(name, call);
+    }
   };
 
   registerTool({
@@ -1204,7 +1225,7 @@ export default function botsPlugin(
   // new-turn and stores no mark of its version, so a history from before
   // acceptances cannot be told from a request still waiting; its turns read as
   // ones the provider started on its own.
-  const ownerTurnOf = async (threadId: string): Promise<number | null> => {
+  const ownerTurnOf = async (threadId: string, ownerOnly = false): Promise<number | null> => {
     const firstAcceptedIn = new Map<string, string>();
     const recordedLater = new Set<string>();
     let opened: { seq: number; requestId: string } | null = null;
@@ -1220,7 +1241,8 @@ export default function botsPlugin(
           // This plugin's own note about a new coworker is not the owner writing.
           return row.data.initiator === "user" &&
             row.data.senderThreadId === null &&
-            row.data.originPluginId !== bb.pluginId
+            row.data.originPluginId !== bb.pluginId &&
+            (!ownerOnly || row.data.originPluginId == null)
             ? opened.seq
             : null;
         }
@@ -1865,38 +1887,44 @@ export default function botsPlugin(
 
   // A routine starts with the coworker's New tasks settings alone: what the
   // owner picked last time is no setting for a task nobody watches start.
+  const routineStart = (botId: string): { start: ChatStart; settings: StartSettings } => {
+    const bot = store.get(botId);
+    const start = chatStart(bot.newChat, null);
+    const { projectId, model, permissionMode } = start;
+    if (projectId === undefined || model === undefined || permissionMode === undefined) {
+      const missing = Object.entries({
+        project: projectId,
+        model,
+        "permission mode": permissionMode,
+      }).flatMap(([name, value]) => (value === undefined ? [name] : []));
+      throw new RoutineConfigurationError(agentText.routines.notConfigured(bot.name, missing));
+    }
+    return {
+      start,
+      settings: { projectId, providerId: start.providerId ?? null, model, permissionMode },
+    };
+  };
+  const pausedAll = async () =>
+    z
+      .boolean()
+      .catch(false)
+      .parse((await settings.get()).pauseRoutines);
+
   const routines = createRoutineScheduler({
     store,
     now,
     sleep,
-    pausedAll: async () =>
-      z
-        .boolean()
-        .catch(false)
-        .parse((await settings.get()).pauseRoutines),
+    pausedAll,
     start: async (routine, runId) => {
-      const bot = store.get(routine.botId);
-      const start = chatStart(bot.newChat, null);
-      const { projectId, model, permissionMode } = start;
-      if (projectId === undefined || model === undefined || permissionMode === undefined) {
-        const missing = Object.entries({
-          project: projectId,
-          model,
-          "permission mode": permissionMode,
-        }).flatMap(([name, value]) => (value === undefined ? [name] : []));
-        throw new RoutineConfigurationError(agentText.routines.notConfigured(bot.name, missing));
-      }
+      const { start, settings: startSettings } = routineStart(routine.botId);
       try {
         const { threadId } = await launch(
-          bot.id,
+          routine.botId,
           routine.message,
           { kind: "system", id: `routine:${routine.id}` },
           { start, title: routine.name, runId },
         );
-        return {
-          threadId,
-          settings: { projectId, providerId: start.providerId ?? null, model, permissionMode },
-        };
+        return { threadId, settings: startSettings };
       } catch (error) {
         if (error instanceof BotsError && error.code !== "conflict")
           throw new RoutineConfigurationError(error.message);
@@ -1960,6 +1988,48 @@ export default function botsPlugin(
   ] as const)
     bb.events.on(event, ({ thread }) => routines.noteChange(thread.id));
   bb.background.service(ROUTINES_SERVICE, { start: (signal) => routines.serve(signal) });
+
+  // The task and every task above it by bb's links, as far as they reach.
+  const linesUp = async (threadId: string) => {
+    const seen = new Set([threadId]);
+    const queue = [threadId];
+    while (queue.length > 0 && seen.size < LINEAGE_WALK_MAX) {
+      const thread = await bb.sdk.threads.get({ threadId: queue.shift()! }).catch(() => null);
+      if (thread === null) continue;
+      for (const above of [
+        thread.parentThreadId,
+        thread.lifecycleOwnerThreadId,
+        thread.sourceThreadId,
+      ])
+        if (above !== null && !seen.has(above)) {
+          seen.add(above);
+          queue.push(above);
+        }
+    }
+    return [...seen];
+  };
+
+  // Only the owner turns a routine on: in a turn they opened by writing
+  // themselves, in a task no routine started, nor any task above it.
+  const routineHost = {
+    store,
+    now,
+    scheduler: routines,
+    mayConfirm: async (threadId: string) =>
+      (await ownerTurnOf(threadId, true)) !== null && !routines.inLineage(await linesUp(threadId)),
+    startSettings: (botId: string) => routineStart(botId).settings,
+    projectName: async (projectId: string) =>
+      (await bb.sdk.projects.list({ includePersonal: true })).find(
+        (project) => project.id === projectId,
+      )?.name ?? projectId,
+    pausedAll,
+    ask: (request: Parameters<typeof bb.ui.requestInput>[0], signal?: AbortSignal) =>
+      bb.ui.requestInput(request, { ...(signal && { signal }) }),
+    botOfThread: requireBot,
+    warn: (message: string) => bb.log.warn(message),
+  };
+  for (const tool of [...routineTools(routineHost), coworkerRoutinesTool(routineHost)])
+    registerTool(tool);
 
   const create = (input: CreateBotInput, actor: Actor) =>
     store.transaction(() => {
@@ -2209,7 +2279,7 @@ export default function botsPlugin(
           positionals: [
             {
               name: "tool",
-              description: agentText.terminal.tool(TOOLS),
+              description: agentText.terminal.tool([...TOOLS, ...ROUTINE_TOOLS]),
               required: true,
             },
           ],

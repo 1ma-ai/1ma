@@ -768,3 +768,81 @@ describe("opening a coworker draft", () => {
     });
   });
 });
+
+describe("the routine confirmation card", () => {
+  const payload = {
+    prompt: "Turn on the routine «Weekly ads report»?",
+    shortLabel: "Routine",
+    options: [
+      {
+        value: "yes",
+        label: "Turn on",
+        description:
+          "Marketer · every Monday at 09:00 (Europe/Warsaw) · Site · opus · auto. Task: Write the weekly ads report",
+      },
+      {
+        value: "no",
+        label: "Don't turn on",
+        description: "The routine stays saved and off; you can turn it on later.",
+      },
+    ],
+  };
+
+  async function card(
+    shown: unknown,
+    submit = vi.fn(async (_value: unknown) => undefined),
+    cancel = vi.fn(async () => undefined),
+  ) {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+    const app = await loadPluginApp(() => import("./app.js"));
+    const slot = renderSlot(app.pendingInteractions[0]!, {
+      interaction: {
+        id: "pint_routine",
+        threadId: "thr_chat",
+        title: "Turn on the routine «Weekly ads report»?",
+        payload: shown as never,
+        createdAt: 0,
+        expiresAt: null,
+      },
+      submit,
+      cancel,
+    });
+    const button = (text: string) => slot.getByText(text).closest("button")!;
+    return { slot, submit, cancel, button };
+  }
+
+  it("shows what will run and submits the owner's yes", async () => {
+    const t = await card(payload);
+    expect(t.slot.getAllByText("Turn on the routine «Weekly ads report»?").length).toBeGreaterThan(
+      0,
+    );
+    expect(t.slot.getByText(payload.options[0]!.description)).toBeTruthy();
+    fireEvent.click(t.button("Turn on"));
+    fireEvent.click(t.button("Submit answer"));
+    expect(t.submit).toHaveBeenCalledWith({ answers: { routine: { selected: ["yes"] } } });
+  });
+
+  it("cancels, and offers a cancel when the card cannot be read", async () => {
+    const t = await card(payload);
+    fireEvent.click(t.button("Cancel"));
+    expect(t.cancel).toHaveBeenCalledTimes(1);
+    cleanup();
+    const broken = await card({ prompt: "?" });
+    expect(broken.slot.getByText(strings.routineCard.unreadable)).toBeTruthy();
+    fireEvent.click(broken.button(strings.routineCard.cancel));
+    expect(broken.cancel).toHaveBeenCalledTimes(1);
+  });
+});

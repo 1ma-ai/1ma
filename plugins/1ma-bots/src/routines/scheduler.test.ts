@@ -12,7 +12,15 @@ import {
   type RoutineTask,
   type TaskRow,
 } from "./scheduler.js";
-import { createRoutine, getRoutine, getRun, runOfLineage, runsOf, type Routine } from "./store.js";
+import {
+  createRoutine,
+  finishRun,
+  getRoutine,
+  getRun,
+  runOfLineage,
+  runsOf,
+  type Routine,
+} from "./store.js";
 
 const START = Date.parse("2026-12-08T09:30:00Z");
 const MINUTE = 60_000;
@@ -368,6 +376,20 @@ describe("a run's task", () => {
     t.set(run.threadId!, row("idle", { hasPendingInteraction: true }));
     await t.scheduler.noteChange("thr_grandchild");
     expect(t.calls.pushes).toHaveLength(1);
+  });
+
+  it("created after the run ended, or after a restart, still joins its lineage", async () => {
+    const t = setup();
+    const run = await working(t);
+    const links = { lifecycleOwnerThreadId: null, sourceThreadId: null };
+    finishRun(t.store, run.id, "succeeded", t.clock.now);
+    t.scheduler.noteCreated({ id: "thr_later", parentThreadId: run.threadId, ...links }, null);
+    expect(runOfLineage(t.store, "thr_later")).toBe(run.id);
+    const restarted = createRoutineScheduler(t.host);
+    restarted.noteCreated({ id: "thr_below", parentThreadId: "thr_later", ...links }, null);
+    expect(runOfLineage(t.store, "thr_below")).toBe(run.id);
+    expect(restarted.inLineage(["thr_elsewhere", "thr_below"])).toBe(true);
+    expect(restarted.inLineage(["thr_elsewhere"])).toBe(false);
   });
 });
 

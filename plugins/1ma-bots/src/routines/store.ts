@@ -82,7 +82,7 @@ const OPEN = "status IN ('queued', 'running')";
 
 const triggerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("schedule"), cron: z.string(), timezone: z.string() }),
-  z.object({ type: z.literal("once"), runAt: z.number() }),
+  z.object({ type: z.literal("once"), runAt: z.number(), timezone: z.string().optional() }),
 ]);
 
 export interface Routine {
@@ -229,17 +229,19 @@ export function setRoutineEnabled(
 ): Routine {
   return store.transaction(() => {
     const routine = getRoutine(store, routineId);
-    if (routine === null) throw new BotsError("not_found", `No routine with id ${routineId}`);
+    if (routine === null) throw new BotsError("not_found", agentText.routines.noRoutine(routineId));
     const hidden = store.get(routine.botId).hidden;
     const pausedReason: PausedReason | null = hidden ? "coworker-hidden" : null;
     store.database
       .prepare(
         `UPDATE routines SET enabled = ?, paused_reason = ?, consecutive_failures = 0,
+           proposed_by_thread_id = CASE WHEN ? THEN NULL ELSE proposed_by_thread_id END,
            next_run_at = ?, updated_at = ? WHERE owner_id = ? AND id = ?`,
       )
       .run(
         Number(enabled),
         pausedReason,
+        Number(enabled),
         enabled && !hidden ? nextRunAfter(routine.trigger, now) : null,
         now,
         store.owner,
@@ -247,6 +249,71 @@ export function setRoutineEnabled(
       );
     return getRoutine(store, routineId)!;
   });
+}
+
+export function updateRoutine(
+  store: BotStore,
+  routineId: string,
+  changes: { name?: string; trigger?: RoutineTrigger; message?: string },
+  now: number,
+): Routine {
+  if (changes.trigger !== undefined) validateTrigger(changes.trigger, now);
+  return store.transaction(() => {
+    const routine = getRoutine(store, routineId);
+    if (routine === null) throw new BotsError("not_found", agentText.routines.noRoutine(routineId));
+    const trigger = changes.trigger ?? routine.trigger;
+    const scheduled = routine.enabled && routine.pausedReason === null;
+    store.database
+      .prepare(
+        `UPDATE routines SET name = ?, trigger = ?, message = ?, next_run_at = ?, updated_at = ?
+         WHERE owner_id = ? AND id = ?`,
+      )
+      .run(
+        changes.name ?? routine.name,
+        JSON.stringify(trigger),
+        changes.message ?? routine.message,
+        scheduled && changes.trigger !== undefined ? nextRunAfter(trigger, now) : routine.nextRunAt,
+        now,
+        store.owner,
+        routineId,
+      );
+    return getRoutine(store, routineId)!;
+  });
+}
+
+// Its runs and run tasks go with it (routines_removed, routine_runs_removed).
+export function deleteRoutine(store: BotStore, routineId: string): boolean {
+  return (
+    store.database
+      .prepare("DELETE FROM routines WHERE owner_id = ? AND id = ?")
+      .run(store.owner, routineId).changes > 0
+  );
+}
+
+export function allRoutines(
+  store: BotStore,
+  limit: number,
+): { routines: Routine[]; total: number } {
+  const routines = store.database
+    .prepare<[string, number], RoutineRow>(
+      "SELECT * FROM routines WHERE owner_id = ? ORDER BY bot_id, created_at, id LIMIT ?",
+    )
+    .all(store.owner, limit)
+    .map(toRoutine);
+  const { n } = store.database
+    .prepare<[string], { n: number }>("SELECT COUNT(*) AS n FROM routines WHERE owner_id = ?")
+    .get(store.owner)!;
+  return { routines, total: n };
+}
+
+// Routines an agent saved off for the owner to turn on, not turned on yet.
+export function openProposalsOf(store: BotStore, botId: string): number {
+  return store.database
+    .prepare<[string, string], { n: number }>(
+      `SELECT COUNT(*) AS n FROM routines WHERE owner_id = ? AND bot_id = ? AND enabled = 0
+         AND proposed_by_thread_id IS NOT NULL`,
+    )
+    .get(store.owner, botId)!.n;
 }
 
 // A routine task would show a hidden coworker again, so its routines wait
@@ -335,7 +402,12 @@ function moveOn(
 function insertRun(
   store: BotStore,
   routineId: string,
-  fields: { status: RunStatus; skipReason?: SkipReason; scheduledFor: number },
+  fields: {
+    status: RunStatus;
+    skipReason?: SkipReason;
+    scheduledFor: number;
+    trigger?: "schedule" | "manual";
+  },
   now: number,
 ): string {
   const id = newId("run");
@@ -343,12 +415,13 @@ function insertRun(
     .prepare(
       `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, skip_reason,
          scheduled_for, created_at, finished_at)
-       VALUES (?, ?, ?, 'schedule', ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       store.owner,
       id,
       routineId,
+      fields.trigger ?? "schedule",
       fields.status,
       fields.skipReason ?? null,
       fields.scheduledFor,
@@ -368,6 +441,20 @@ export function claimRun(
   return store.transaction(() => {
     if (!moveOn(store, routine, slot.next, now, now)) return null;
     return getRun(store, insertRun(store, routine.id, { status: "queued", ...slot }, now));
+  });
+}
+
+// A run the owner asked for now; null while another run of the routine is open.
+export function queueManualRun(store: BotStore, routineId: string, now: number): RoutineRun | null {
+  return store.transaction(() => {
+    if (openRunOf(store, routineId) !== null) return null;
+    const id = insertRun(
+      store,
+      routineId,
+      { status: "queued", scheduledFor: now, trigger: "manual" },
+      now,
+    );
+    return getRun(store, id);
   });
 }
 
@@ -403,6 +490,15 @@ export function getRun(store: BotStore, runId: string): RoutineRun | null {
       )
       .get(store.owner, runId) ?? null
   );
+}
+
+export function lastRunsOf(store: BotStore, routineId: string, limit: number): RoutineRun[] {
+  return store.database
+    .prepare<[string, string, number], RoutineRun>(
+      `SELECT ${RUN_COLUMNS} FROM routine_runs WHERE owner_id = ? AND routine_id = ?
+       ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+    )
+    .all(store.owner, routineId, limit);
 }
 
 export function runsOf(store: BotStore, routineId: string): RoutineRun[] {
@@ -498,6 +594,27 @@ export function recordLineage(store: BotStore, threadId: string, runId: string):
        ON CONFLICT DO NOTHING`,
     )
     .run(store.owner, threadId, runId);
+}
+
+// Every task ever recorded in a run, finished runs too.
+export function lineageThreads(store: BotStore): Array<{ threadId: string; runId: string }> {
+  return store.database
+    .prepare<[string], { threadId: string; runId: string }>(
+      `SELECT thread_id AS threadId, run_id AS runId FROM routine_run_threads WHERE owner_id = ?`,
+    )
+    .all(store.owner);
+}
+
+export function anyInLineage(store: BotStore, threadIds: readonly string[]): boolean {
+  if (threadIds.length === 0) return false;
+  return (
+    store.database
+      .prepare(
+        `SELECT 1 FROM routine_run_threads WHERE owner_id = ?
+           AND thread_id IN (${threadIds.map(() => "?").join(", ")}) LIMIT 1`,
+      )
+      .get(store.owner, ...threadIds) !== undefined
+  );
 }
 
 // Every task of a running run, its own task marked.

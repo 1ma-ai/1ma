@@ -21,7 +21,16 @@ import {
 import { CLI_ROWS_MAX, RETENTION_BATCH, RETENTION_BUDGET_MS, SECTIONS_MAX } from "./src/limits.js";
 import { botsRpc as sidebar5cf684b } from "./src/released/sidebar-5cf684b.js";
 import { botsRpc as sidebar8f7db7d } from "./src/released/sidebar-8f7db7d.js";
-import { createRoutine, getRoutine, runsOf } from "./src/routines/store.js";
+import {
+  createRoutine,
+  deleteRoutine,
+  finishRun,
+  getRoutine,
+  routinesOf,
+  runsOf,
+  updateRoutine,
+} from "./src/routines/store.js";
+import { ROUTINE_TOOLS } from "./src/routines/tools.js";
 import { BotStore, INSTALLATION_OWNER } from "./src/store.js";
 import { assignmentOf, seenThread, topMove, type TreeRow } from "./src/ui/seen.js";
 import { agentText, strings } from "./strings.js";
@@ -34,6 +43,7 @@ import botsPlugin, {
 } from "./server.js";
 
 const START = Date.parse("2026-11-14T10:00:00Z");
+const nameOf = (tool: { name: string }) => tool.name;
 const DAY = 24 * 60 * 60 * 1000;
 
 interface SentLetter {
@@ -582,7 +592,9 @@ describe("the superagent seam", () => {
   it("a stale start token does not bind a conversation", async () => {
     const t = setup();
     await t.create("Main");
-    expect((await t.configure("thr_x", { startToken: "made-up" })).tools).toEqual([]);
+    expect((await t.configure("thr_x", { startToken: "made-up" })).tools.map(nameOf)).toEqual([
+      ...ROUTINE_TOOLS,
+    ]);
   });
 });
 
@@ -858,15 +870,22 @@ describe("an old conversation bound to a bot", () => {
     const bot = await t.create("Marketer", { instructions: "Write landing copy." });
     expect(await t.assign("thr_old", bot.id)).toEqual({ botId: bot.id, startedFromBot: false });
     const config = await t.configure("thr_old");
-    expect(config.tools.map((tool) => tool.name).sort()).toEqual([
+    expect(config.tools.map(nameOf).sort()).toEqual([
       "coworker_archive_task",
       "coworker_find",
       "coworker_memory_update",
       "coworker_message",
       "coworker_read",
       "coworker_restore_task",
+      "coworker_routines",
       "coworker_tasks",
       "coworker_update_identity",
+      "routine_create",
+      "routine_delete",
+      "routine_list",
+      "routine_pause",
+      "routine_run_now",
+      "routine_update",
     ]);
     expect(config.instructions).toContain("Write landing copy.");
   });
@@ -1010,14 +1029,12 @@ describe("an old conversation bound to a bot", () => {
     },
   );
 
-  it("an unbound conversation gets only the skill that tells it how to become a coworker", async () => {
+  it("an unbound conversation gets only the skill that tells it how to become a coworker, and the routine tools", async () => {
     const t = setup();
     await t.create("Marketer");
-    expect(await t.configure("thr_free")).toMatchObject({
-      tools: [],
-      instructions: null,
-      skills: ["1ma-coworkers"],
-    });
+    const config = await t.configure("thr_free");
+    expect(config).toMatchObject({ instructions: null, skills: ["1ma-coworkers"] });
+    expect(config.tools.map(nameOf)).toEqual([...ROUTINE_TOOLS]);
   });
 });
 
@@ -1220,7 +1237,8 @@ describe("pending bot continuations", () => {
       await dispatch(t);
       const first = await t.configure(thread.id);
       if (detach) {
-        expect(first).toMatchObject({ instructions: null, tools: [] });
+        expect(first).toMatchObject({ instructions: null });
+        expect(first.tools.map(nameOf)).toEqual([...ROUTINE_TOOLS]);
         expect((await t.list()).bots[0]!.threads).toMatchObject([
           { threadId: "thr_source", completed: true },
         ]);
@@ -5958,7 +5976,7 @@ describe("coworker mentions", () => {
       await expect(
         t.harness.registrations.hooks["message.dispatch"]!(pending(["coworkers:" + bot.id])),
       ).rejects.toThrow("write failed");
-      expect((await t.configure("thr_mention")).tools).toEqual([]);
+      expect((await t.configure("thr_mention")).tools.map(nameOf)).toEqual([...ROUTINE_TOOLS]);
     } finally {
       bind.mockRestore();
     }
@@ -6091,3 +6109,323 @@ describe("a routine's task", () => {
     ]);
   });
 });
+
+describe("routines set up from chat", () => {
+  const READY = {
+    projectId: "proj_site",
+    execution: { providerId: "codex", model: "gpt", reasoningLevel: "high" },
+    permissionMode: "auto",
+  };
+  const WEEKLY = {
+    coworker: "Marketer",
+    name: "Weekly ads report",
+    message: "Write the weekly ads report",
+    cron: "0 9 * * 1",
+    timezone: "Europe/Warsaw",
+  };
+  const YES = { answers: { routine: { selected: ["yes"] } } };
+
+  async function chat(newChat: Record<string, unknown> = READY) {
+    const t = await botSettings(newChat);
+    const store = new BotStore(
+      t.bb.storage.database(),
+      () => START,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+    const call = (tool: string, input: Record<string, unknown>, threadId = "thr_chat") =>
+      t.harness.behavior.callAgentTool(tool, input, { threadId });
+    const make = (input: Record<string, unknown>, threadId = "thr_chat") =>
+      call("routine_create", input, threadId);
+    const cards = () => t.harness.inspection.pendingInteractions;
+    const card = async () => {
+      await vi.waitFor(() => expect(cards()).toHaveLength(1));
+      return cards()[0]!;
+    };
+    const routines = () => routinesOf(store, t.bot.id);
+    const textOf = (result: unknown) =>
+      typeof result === "string"
+        ? result
+        : (result as { content: Array<{ text: string }> }).content
+            .map((part) => part.text)
+            .join("");
+    t.recordTurn("thr_chat", "user", null);
+    return { ...t, store, call, make, cards, card, routines, textOf };
+  }
+
+  it("are offered to a task of no coworker and to a coworker's task", async () => {
+    const t = await chat();
+    expect((await t.configure("thr_plain")).tools.map(nameOf)).toEqual([...ROUTINE_TOOLS]);
+    await t.assign("thr_coworker", t.bot.id);
+    expect((await t.configure("thr_coworker")).tools.map(nameOf)).toEqual(
+      expect.arrayContaining([...ROUTINE_TOOLS, "coworker_routines"]),
+    );
+  });
+
+  it("wait off for the owner's card and turn on when the owner says yes", async () => {
+    const t = await chat();
+    const result = t.make(WEEKLY);
+    const card = await t.card();
+    expect(card).toMatchObject({ threadId: "thr_chat", timeoutMs: DAY });
+    expect(card.payload).toStrictEqual({
+      prompt: "Turn on the routine «Weekly ads report»?",
+      shortLabel: "Routine",
+      options: [
+        {
+          value: "yes",
+          label: "Turn on",
+          description:
+            "Marketer · every Monday at 09:00 (Europe/Warsaw) · proj_site · gpt · auto. Task: Write the weekly ads report",
+        },
+        {
+          value: "no",
+          label: "Don't turn on",
+          description: "The routine stays saved and off; you can turn it on later.",
+        },
+      ],
+    });
+    expect(t.routines()).toMatchObject([{ enabled: false, nextRunAt: null }]);
+    t.harness.behavior.submitInteraction(card.id, YES);
+    expect(t.textOf(await result)).toContain("turned on");
+    expect(t.routines()).toMatchObject([
+      { enabled: true, proposedByThreadId: null, nextRunAt: expect.any(Number) },
+    ]);
+  });
+
+  it("show the card in the owner's language", async () => {
+    const t = await chat();
+    void t.make({ ...WEEKLY, name: "Отчёт по рекламе", message: "Собери отчёт по рекламе" });
+    const { payload } = await t.card();
+    expect(payload).toMatchObject({
+      prompt: "Включить расписание «Отчёт по рекламе»?",
+      shortLabel: "Расписание",
+      options: [
+        { label: "Включить", description: expect.stringMatching(/\. Задание: Собери отчёт/u) },
+        {
+          label: "Не включать",
+          description: "Расписание сохранится выключенным, его можно включить позже.",
+        },
+      ],
+    });
+  });
+
+  it("stay off when the owner cancels the card", async () => {
+    const t = await chat();
+    const result = t.make(WEEKLY);
+    t.harness.behavior.cancelInteraction((await t.card()).id);
+    expect(await result).toMatchObject({ isError: true });
+    expect(t.routines()).toMatchObject([{ enabled: false }]);
+  });
+
+  it("stay off when the card times out after a day", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const t = await chat();
+      const result = t.make(WEEKLY);
+      await t.card();
+      await vi.advanceTimersByTimeAsync(DAY);
+      expect(t.textOf(await result)).toContain("timeout");
+      expect(t.routines()).toMatchObject([{ enabled: false }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stay off when the server restarts while the card is open", async () => {
+    const t = await chat();
+    const result = t.make(WEEKLY);
+    await t.card();
+    const restarted = await t.harness.lifecycle.reload(botsPlugin);
+    expect(await result).toMatchObject({ isError: true });
+    expect(restarted.harness.inspection.pendingInteractions).toHaveLength(0);
+    const store = new BotStore(
+      restarted.bb.storage.database(),
+      () => START,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+    expect(routinesOf(store, t.bot.id)).toMatchObject([{ enabled: false }]);
+  });
+
+  it("turn nothing on when the routine changed or was deleted while the card was open", async () => {
+    const t = await chat();
+    const changed = t.make(WEEKLY);
+    const first = await t.card();
+    const [routine] = t.routines();
+    updateRoutine(t.store, routine!.id, { message: "Something else" }, START);
+    t.harness.behavior.submitInteraction(first.id, YES);
+    expect(t.textOf(await changed)).toContain("changed or was deleted");
+    expect(getRoutine(t.store, routine!.id)).toMatchObject({ enabled: false });
+
+    const deleted = t.make({ ...WEEKLY, name: "Daily check" });
+    const second = await t.card();
+    const daily = t.routines().find((each) => each.name === "Daily check")!;
+    deleteRoutine(t.store, daily.id);
+    t.harness.behavior.submitInteraction(second.id, YES);
+    expect(t.textOf(await deleted)).toContain("changed or was deleted");
+    expect(t.routines().filter((each) => each.enabled)).toEqual([]);
+  });
+
+  it("are deleted only after the owner confirms on a card", async () => {
+    const t = await chat();
+    const [routine] = [
+      createRoutine(
+        t.store,
+        {
+          botId: t.bot.id,
+          name: "Weekly ads report",
+          trigger: WEEKLY_TRIGGER,
+          message: "Go",
+          enabled: true,
+        },
+        START,
+      ),
+    ];
+    const result = t.call("routine_delete", { routine: routine!.id });
+    const card = await t.card();
+    expect(card.payload).toMatchObject({ prompt: "Delete the routine «Weekly ads report»?" });
+    expect(getRoutine(t.store, routine!.id)).not.toBeNull();
+    t.harness.behavior.submitInteraction(card.id, YES);
+    expect(t.textOf(await result)).toContain("deleted");
+    expect(getRoutine(t.store, routine!.id)).toBeNull();
+  });
+
+  it("are refused with what to set while the coworker's New tasks miss a setting", async () => {
+    const t = await chat({ ...READY, permissionMode: undefined });
+    await expect(t.make(WEEKLY)).rejects.toThrow(/no permission mode.*New tasks/su);
+    expect(t.routines()).toEqual([]);
+    expect(t.cards()).toHaveLength(0);
+  });
+
+  it.each([
+    ["a letter from another coworker", "agent", null],
+    ["a turn another plugin opened", "user", "someone-else"],
+  ] as const)(
+    "in %s are only proposed, off and without a card",
+    async (_case, initiator, plugin) => {
+      const t = await chat();
+      t.recordTurn("thr_other", initiator, initiator === "agent" ? "thr_sender" : null, "start", {
+        ...(plugin !== null && { originPluginId: plugin }),
+      });
+      expect(t.textOf(await t.make(WEEKLY, "thr_other"))).toContain("proposal");
+      expect(t.cards()).toHaveLength(0);
+      expect(t.routines()).toMatchObject([{ enabled: false, proposedByThreadId: "thr_other" }]);
+    },
+  );
+
+  it("outside the owner's turn are at most five proposals, and pausing one is allowed", async () => {
+    const t = await chat();
+    t.recordTurn("thr_letter", "agent", "thr_sender");
+    for (let index = 1; index <= 5; index += 1)
+      await t.make({ ...WEEKLY, name: `Report ${index}` }, "thr_letter");
+    await expect(t.make({ ...WEEKLY, name: "Report 6" }, "thr_letter")).rejects.toThrow(
+      /5 proposals/,
+    );
+    expect(t.routines()).toHaveLength(5);
+    const [routine] = t.routines();
+    expect(
+      t.textOf(await t.call("routine_pause", { routine: routine!.id }, "thr_letter")),
+    ).toContain("is off");
+  });
+
+  it.each([
+    ["routine_run_now", {}, /Only the owner can run a routine now/],
+    ["routine_delete", {}, /Only the owner can delete a routine/],
+    ["routine_update", { enable: true }, /Only the owner can turn a routine on/],
+    [
+      "routine_update",
+      { cron: "0 10 * * 1", timezone: "Europe/Warsaw" },
+      /Only the owner can change a routine's schedule/,
+    ],
+  ] as const)("outside the owner's turn %s %o is refused", async (tool, input, refusal) => {
+    const t = await chat();
+    t.recordTurn("thr_other", "user", null, "start", { originPluginId: "someone-else" });
+    await t.make(WEEKLY, "thr_other");
+    const [routine] = t.routines();
+    await expect(t.call(tool, { routine: routine!.id, ...input }, "thr_other")).rejects.toThrow(
+      refusal,
+    );
+    expect(t.cards()).toHaveLength(0);
+    expect(t.routines()).toMatchObject([
+      { enabled: false, trigger: WEEKLY_TRIGGER, nextRunAt: null },
+    ]);
+    expect(runsOf(t.store, routine!.id)).toEqual([]);
+  });
+
+  it("are listed to the coworker's own task with their last runs", async () => {
+    const t = await chat();
+    const routine = createRoutine(
+      t.store,
+      {
+        botId: t.bot.id,
+        name: "Weekly ads report",
+        trigger: WEEKLY_TRIGGER,
+        message: "Go",
+        enabled: true,
+      },
+      START,
+    );
+    await t.assign("thr_coworker", t.bot.id);
+    const listed = JSON.parse(t.textOf(await t.call("coworker_routines", {}, "thr_coworker")));
+    expect(listed).toStrictEqual({
+      routines: [
+        {
+          id: routine.id,
+          name: "Weekly ads report",
+          enabled: true,
+          pausedReason: null,
+          schedule: "every Monday at 09:00 (Europe/Warsaw)",
+          message: "Go",
+          nextRunAt: new Date(routine.nextRunAt!).toISOString(),
+          lastRuns: [],
+        },
+      ],
+    });
+  });
+
+  it("from a routine's task and everything below it are only proposed, also after the run ended or a link changed", async () => {
+    const t = await chat();
+    createRoutine(
+      t.store,
+      {
+        botId: t.bot.id,
+        name: "Hourly",
+        trigger: { type: "schedule", cron: "0 * * * *", timezone: "Europe/Warsaw" },
+        message: "Check",
+        enabled: true,
+      },
+      START - 30 * 60 * 1000,
+    );
+    const service = t.harness.behavior.runService(ROUTINES_SERVICE);
+    await vi.waitFor(() =>
+      expect(runsOf(t.store, t.routines()[0]!.id)[0]?.threadId).toEqual(expect.any(String)),
+    );
+    service.controller.abort();
+    await service.done;
+    const run = runsOf(t.store, t.routines()[0]!.id)[0]!;
+    const runTask = run.threadId!;
+    const created = async (id: string, parentThreadId: string) => {
+      t.threads.set(id, makeThreadResponse({ id, parentThreadId }));
+      await t.harness.behavior.emitThreadEvent("thread.created", { thread: t.threads.get(id)! });
+    };
+    await created("thr_sub", runTask);
+    await created("thr_grandchild", "thr_sub");
+    finishRun(t.store, run.id, "succeeded", START);
+    await created("thr_after", runTask);
+    t.threads.set("thr_sub", { ...t.threads.get("thr_sub")!, parentThreadId: null });
+    t.threads.set("thr_unseen", makeThreadResponse({ id: "thr_unseen", parentThreadId: runTask }));
+    for (const threadId of [runTask, "thr_sub", "thr_grandchild", "thr_after", "thr_unseen"]) {
+      t.recordTurn(threadId, "user", null);
+      expect(
+        t.textOf(
+          await t.make({ ...WEEKLY, coworker: t.bot.id, name: `From ${threadId}` }, threadId),
+        ),
+      ).toContain("proposal");
+    }
+    expect(t.cards()).toHaveLength(0);
+    expect(t.routines().filter((each) => each.name.startsWith("From"))).toHaveLength(5);
+    expect(t.routines().filter((each) => each.enabled)).toHaveLength(1);
+  });
+});
+
+const WEEKLY_TRIGGER = { type: "schedule", cron: "0 9 * * 1", timezone: "Europe/Warsaw" } as const;

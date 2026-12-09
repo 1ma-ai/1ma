@@ -6,7 +6,7 @@ import { computeNextScheduledTime, validateScheduleDefinition } from "./schedule
 
 export type RoutineTrigger =
   | { type: "schedule"; cron: string; timezone: string }
-  | { type: "once"; runAt: number };
+  | { type: "once"; runAt: number; timezone?: string };
 
 const MINUTE_MS = 60_000;
 export const MIN_INTERVAL_MS = 15 * MINUTE_MS;
@@ -36,6 +36,12 @@ export function validateTrigger(trigger: RoutineTrigger, now: number): void {
   if (trigger.type === "once") {
     if (!Number.isFinite(trigger.runAt) || trigger.runAt <= now)
       throw new BotsError("invalid", agentText.routines.onceInPast);
+    if (trigger.timezone !== undefined)
+      try {
+        validateScheduleDefinition({ cron: "0 0 * * *", timezone: trigger.timezone });
+      } catch (error) {
+        refuse(error);
+      }
     return;
   }
   const { cron, timezone } = trigger;

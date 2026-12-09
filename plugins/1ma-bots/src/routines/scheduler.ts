@@ -79,6 +79,12 @@ export function createRoutineScheduler(host: RoutineHost) {
   // The tasks of running runs, so that an event of any other task costs no
   // query. Each sweep reads them again; an event only brings a check sooner.
   const tracked = new Map<string, { runId: string; own: boolean }>();
+  // Every task recorded in a run, finished runs too, so that a task created
+  // below one costs no query either. Rows pruned since stay: the set only
+  // ever says too much.
+  const lineage = new Map<string, string>(
+    data.lineageThreads(store).map(({ threadId, runId }) => [threadId, runId]),
+  );
   const track = () => {
     tracked.clear();
     for (const { threadId, runId, own } of data.tasksOfRunningRuns(store))
@@ -138,8 +144,9 @@ export function createRoutineScheduler(host: RoutineHost) {
   };
 
   const attach = (run: RoutineRun, threadId: string, settings: StartSettings | null) => {
-    if (data.attachThread(store, run.id, threadId, settings))
-      tracked.set(threadId, { runId: run.id, own: true });
+    if (!data.attachThread(store, run.id, threadId, settings)) return;
+    tracked.set(threadId, { runId: run.id, own: true });
+    lineage.set(threadId, run.id);
   };
 
   const startRun = async (run: RoutineRun) => {
@@ -357,13 +364,24 @@ export function createRoutineScheduler(host: RoutineHost) {
         thread.lifecycleOwnerThreadId,
         thread.sourceThreadId,
       ]) {
-        const inRun = above === null ? undefined : tracked.get(above);
-        if (inRun !== undefined) {
-          data.recordLineage(store, thread.id, inRun.runId);
-          tracked.set(thread.id, { runId: inRun.runId, own: false });
-          return;
-        }
+        const inRun = above === null ? undefined : lineage.get(above);
+        if (above === null || inRun === undefined) continue;
+        data.recordLineage(store, thread.id, inRun);
+        lineage.set(thread.id, inRun);
+        if (tracked.has(above)) tracked.set(thread.id, { runId: inRun, own: false });
+        return;
       }
+    },
+    // Whether one of these tasks was ever a routine's or under one.
+    inLineage(threadIds: readonly string[]) {
+      return threadIds.some((id) => lineage.has(id)) || data.anyInLineage(store, threadIds);
+    },
+    // A run the owner asked for: started at once, outside the routine's times.
+    async runNow(routine: Routine): Promise<RoutineRun | null> {
+      const run = data.queueManualRun(store, routine.id, host.now());
+      if (run === null) return null;
+      await serial(run.id, () => startRun(run));
+      return data.getRun(store, run.id);
     },
     noteActive(threadId: string) {
       const run = runOf(threadId, true);
