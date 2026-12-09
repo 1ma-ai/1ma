@@ -395,7 +395,11 @@ export default function botsPlugin(
   ) => {
     const rows = new Map<string, ThreadRow>();
     for (const page of pages(threadIds))
-      for (const row of await bb.sdk.threads.list({ threadIds: page, ...filter }))
+      for (const row of await bb.sdk.threads.list({
+        threadIds: page,
+        limit: page.length,
+        ...filter,
+      }))
         rows.set(row.id, row);
     return rows;
   };
@@ -1034,7 +1038,9 @@ export default function botsPlugin(
 
   // Every thread bb has, archived and hidden ones too, in one read: pages
   // read one after another miss a row when a thread is deleted between them.
-  const allThreads = () => bb.sdk.threads.list({ includeHidden: true });
+  // bb's list takes a page size but sets no upper bound on it.
+  const allThreads = () =>
+    bb.sdk.threads.list({ includeHidden: true, limit: Number.MAX_SAFE_INTEGER });
 
   // What bb takes along when it archives or deletes a thread, down the whole
   // chain: the threads under it and those whose lifecycle it owns (a

@@ -48,7 +48,7 @@ function setup() {
           calls.push("get");
           return row(threadId);
         },
-        list: async (filter = {}) => {
+        list: async (filter) => {
           calls.push("list");
           expect(filter.threadIds?.length ?? 0).toBeLessThanOrEqual(200);
           const offset = filter.offset ?? 0;
