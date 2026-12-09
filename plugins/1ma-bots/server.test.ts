@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import {
   createFakePluginHost,
@@ -64,6 +64,13 @@ interface TurnExtra {
   inputGroups?: unknown[][];
   originPluginId?: string;
 }
+
+// Every test's fake host holds an open database file; closing it with the test
+// keeps a thousand of them from piling up until one long garbage collection.
+const hosts: Array<{ dispose(): Promise<void> }> = [];
+afterEach(async () => {
+  for (const harness of hosts.splice(0)) await harness.dispose();
+});
 
 function setup(settings: Record<string, number> = {}) {
   const delivery = { immediate: true, queued: [] as SentLetter[] };
@@ -414,6 +421,7 @@ function setup(settings: Record<string, number> = {}) {
   });
   botsPlugin(host.bb, () => clock);
   const { harness } = host;
+  hosts.push(harness);
   const rpc = <T>(method: string, input: unknown = {}) =>
     harness.behavior.callRpc(method, input) as Promise<T>;
   const create = (name: string, extra: Record<string, unknown> = {}) =>
