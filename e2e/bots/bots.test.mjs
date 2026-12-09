@@ -454,16 +454,20 @@ describe("routines on a real server", () => {
     );
     const card = await pendingCard(owner);
     await server.api("POST", `/threads/${owner}/interactions/${card.id}/respond`, { value: YES });
-    await waitTurns(owner, 2);
+    // The tool call returned when the card opened; its result comes as a new turn.
+    await waitFor("the owner's answer to reach the agent", 60 * SECOND, async () =>
+      stubRecords().some(
+        (entry) =>
+          entry.kind === "prompt" &&
+          /The owner turned on the routine «Morning digest»/.test(entry.text ?? ""),
+      ),
+    );
+    await waitTurns(owner, 3);
     await waitStatus(owner, "idle");
     fixture.confirmed = await routineNamed("Morning digest");
     assert.ok(fixture.confirmed, diagnose({ routines: await rpc("bots.v2.routines", {}) }));
     assert.equal(fixture.confirmed.enabled, true, diagnose({ routine: fixture.confirmed }));
     assert.equal(fixture.confirmed.proposed, false);
-    assert.match(
-      toolOutputs().at(-1)?.output ?? "",
-      /The owner turned on the routine «Morning digest»/,
-    );
 
     await say(
       owner,
@@ -477,12 +481,12 @@ describe("routines on a real server", () => {
     );
     const second = await pendingCard(owner);
     await server.api("POST", `/threads/${owner}/interactions/${second.id}/cancel`);
-    await waitTurns(owner, 3);
+    await waitTurns(owner, 4);
     await waitStatus(owner, "idle");
     fixture.cancelled = await routineNamed("Evening digest");
     assert.ok(fixture.cancelled);
     assert.equal(fixture.cancelled.enabled, false, diagnose({ routine: fixture.cancelled }));
-    assert.match(toolOutputs().at(-1)?.output ?? "", /closed without an answer/);
+    assert.equal(fixture.cancelled.proposed, true);
   });
 
   it("runs a routine from the terminal in a task of its coworker, which a proposal from that task leaves off without a card", async () => {
