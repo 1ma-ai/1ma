@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <hello@1ma.ai>
-Date: Wed, 9 Dec 2026 12:19:53 +0100
+Date: Wed, 9 Dec 2026 14:56:21 +0100
 Subject: [PATCH] 1ma: show everything the agent says in a collapsed turn
 
 A finished turn shown with completedTurnDisplay "collapse" folded everything
@@ -27,8 +27,13 @@ visible, so the nested and summary views agree.
 
 The timeline keeps turn/mainRun/updated and records the idle points of each
 turn. A fold that follows an idle point of the main run starts at that idle
-point, so the folds of one accepted batch (a helper report, an owner message
-and another helper report, answered at once) keep distinct bounds.
+point when the point lies after every row and fold before it, so the folds of
+one accepted batch (a helper report, an owner message and another helper
+report, answered at once) usually keep distinct bounds. They can still share
+bounds when a visible row lies between the idle point and the batch, or when
+the provider reports no idle point; opening the later fold then returns the
+earlier one. Telling such folds apart needs the fold's row id in the details
+request, which is left for later.
 
 Opening a fold returns exactly the steps it holds. A fold asks for its own
 sequence range, and that range can run past a visible text (a background
@@ -36,28 +41,29 @@ delegation that finishes later in the turn) or start after an item it
 depends on. For a completed collapsed turn whose fold bounds differ from the
 turn's own, the details projection therefore reads the whole turn as of the
 request's snapshot and returns the fold whose start and end both equal the
-requested bounds; a turn whose events exceed the timeline data byte limit
-then loads with shortened inline outputs. Bounds that name no fold are
-answered from the requested range, as before. Validation, the details cache
-key and the page cursor keep the caller's bounds. Item details, flat display
-and open turns take the unchanged path.
+requested bounds. The whole-turn plan splits at messages queued for another
+turn the same way the timeline does. A turn whose events exceed the timeline
+data byte limit then loads with shortened inline outputs. Bounds that name no
+fold are answered from the requested range, as before. Validation, the
+details cache key and the page cursor keep the caller's bounds. Item details,
+flat display and open turns take the unchanged path.
 
 The timeline equivalence generator does not produce turn/mainRun/updated, so
 the event type, now displayable, is listed in its NOT_GENERATED table.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- apps/server/src/services/threads/timeline.ts  |  70 +-
+ apps/server/src/services/threads/timeline.ts  |  95 +-
  ...ad-timeline-completed-turn-display.test.ts |   8 +-
  ...ublic-thread-timeline-turn-details.test.ts |  66 +-
  .../conversation-outline-performance.test.ts  |   8 +-
  .../threads/timeline-guard-coverage.test.ts   |   1 +
- .../threads/timeline-main-run-answers.test.ts | 790 ++++++++++++++++++
+ .../threads/timeline-main-run-answers.test.ts | 910 ++++++++++++++++++
  .../threads/timeline-selection-memo.test.ts   |   6 +-
- .../threads/timeline-visible-messages.test.ts | 372 +++++++++
+ .../threads/timeline-visible-messages.test.ts | 372 +++++++
  .../recordings/row-counts.json                |  36 +-
  .../src/apply-turn-message-detail.ts          |   7 +-
- .../thread-view/src/build-thread-timeline.ts  |  31 +-
+ .../thread-view/src/build-thread-timeline.ts  |  42 +-
  .../src/completed-turn-grouping.ts            |  50 +-
  packages/thread-view/src/event-projection.ts  |   1 +
  .../src/group-event-projection-turns.ts       |  16 +
@@ -65,19 +71,19 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../thread-view/src/timeline-noise-events.ts  |   1 -
  packages/thread-view/src/timeline-row-plan.ts |  10 +
  .../test/completed-turn-grouping.test.ts      |  26 +-
- .../completed-turn-main-run-answers.test.ts   | 653 +++++++++++++++
+ .../completed-turn-main-run-answers.test.ts   | 653 +++++++++++++
  .../completed-turn-summary-rendering.test.ts  |  14 +-
- .../completed-turn-visible-messages.test.ts   | 307 +++++++
+ .../completed-turn-visible-messages.test.ts   | 307 ++++++
  .../timeline-cli-rendering.snapshots.test.ts  |  18 +-
  .../test/timeline-row-plan.test.ts            |   2 +-
- 23 files changed, 2380 insertions(+), 124 deletions(-)
+ 23 files changed, 2536 insertions(+), 124 deletions(-)
  create mode 100644 apps/server/test/services/threads/timeline-main-run-answers.test.ts
  create mode 100644 apps/server/test/services/threads/timeline-visible-messages.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-main-run-answers.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-visible-messages.test.ts
 
 diff --git a/apps/server/src/services/threads/timeline.ts b/apps/server/src/services/threads/timeline.ts
-index 96fee5d..0787db4 100644
+index 96fee5d..317930a 100644
 --- a/apps/server/src/services/threads/timeline.ts
 +++ b/apps/server/src/services/threads/timeline.ts
 @@ -99,6 +99,7 @@ import {
@@ -88,18 +94,23 @@ index 96fee5d..0787db4 100644
    listStoredTurnInputAcceptedRowsByClientRequestIds,
    listStoredTurnRejectedRowsByClientRequestIds,
    listStoredTurnStartedRowsByTurnIdsUpToSequence,
-@@ -260,6 +261,10 @@ interface BuildTimelineTurnSummaryDetailsOptions extends TimelineTurnSummarySele
+@@ -260,6 +261,15 @@ interface BuildTimelineTurnSummaryDetailsOptions extends TimelineTurnSummarySele
    providerDisplayName?: string;
  }
  
 +interface TimelineTurnDetailsProjectionOptions extends BuildTimelineTurnSummaryDetailsOptions {
-+  fold?: Pick<TimelineTurnSummarySelection, "sourceSeqEnd" | "sourceSeqStart">;
++  fold?: Pick<
++    TimelineTurnSummarySelection,
++    "sourceSeqEnd" | "sourceSeqStart"
++  > & {
++    externalUserBoundarySeqs: readonly number[];
++  };
 +}
 +
  export const THREAD_TIMELINE_DEFAULT_SEGMENT_LIMIT = 20;
  const MAX_EMPTY_TIMELINE_WINDOWS = 8;
  
-@@ -2486,7 +2491,10 @@ function buildTimelineTurnSummaryDetailsPage(
+@@ -2486,7 +2496,10 @@ function buildTimelineTurnSummaryDetailsPage(
        projectTimelineTurnSummaryDetails(
          db,
          thread,
@@ -111,7 +122,7 @@ index 96fee5d..0787db4 100644
          snapshot,
          Date.now(),
        ),
-@@ -2522,11 +2530,58 @@ function buildTimelineTurnSummaryDetailsPage(
+@@ -2522,11 +2535,74 @@ function buildTimelineTurnSummaryDetailsPage(
    };
  }
  
@@ -153,8 +164,24 @@ index 96fee5d..0787db4 100644
 +  ) {
 +    return null;
 +  }
++  const contextBoundarySeq = getLatestCompletedThreadContextClearSequence(db, {
++    atOrBeforeSequence: snapshot.maxSeq,
++    threadId: thread.id,
++  });
++  const { externalUserBoundaries } = getTimelineGroupingContext(db, {
++    maxSeq: snapshot.maxSeq,
++    sequenceStart:
++      contextBoundarySeq !== null && contextBoundarySeq <= started.sequence
++        ? contextBoundarySeq
++        : 0,
++    threadId: thread.id,
++  });
 +  return {
 +    fold: {
++      externalUserBoundarySeqs:
++        externalUserBoundarySequencesForTurns(externalUserBoundaries, [
++          options.turnId,
++        ]).get(options.turnId) ?? [],
 +      sourceSeqEnd: options.sourceSeqEnd,
 +      sourceSeqStart: options.sourceSeqStart,
 +    },
@@ -171,7 +198,7 @@ index 96fee5d..0787db4 100644
    now: number,
  ): { expiresAt: number | null; rows: TimelineRow[] } {
    const includeDiagnosticOperations = options.includeDiagnosticOperations;
-@@ -2664,6 +2719,7 @@ function projectTimelineTurnSummaryDetails(
+@@ -2664,6 +2740,7 @@ function projectTimelineTurnSummaryDetails(
      events: projectionEvents,
      options: {
        completedTurnDisplay: options.completedTurnDisplay,
@@ -179,7 +206,7 @@ index 96fee5d..0787db4 100644
        includeDiagnosticOperations,
        sourceSeqStart: options.sourceSeqStart,
        summarizeShellCommands: options.summarizeShellCommands,
-@@ -2676,6 +2732,16 @@ function projectTimelineTurnSummaryDetails(
+@@ -2676,6 +2753,20 @@ function projectTimelineTurnSummaryDetails(
    });
  
    if (children.kind === "missing-match") {
@@ -188,7 +215,11 @@ index 96fee5d..0787db4 100644
 +      return projectTimelineTurnSummaryDetails(
 +        db,
 +        thread,
-+        { ...range, ...fold },
++        {
++          ...range,
++          sourceSeqEnd: fold.sourceSeqEnd,
++          sourceSeqStart: fold.sourceSeqStart,
++        },
 +        snapshot,
 +        now,
 +      );
@@ -399,10 +430,10 @@ index 367749d..a7521c1 100644
    "provider/rateLimits/updated (thread scope)": NOT_GENERATED_YET,
 diff --git a/apps/server/test/services/threads/timeline-main-run-answers.test.ts b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
 new file mode 100644
-index 0000000..0e53641
+index 0000000..1162d04
 --- /dev/null
 +++ b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,910 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  encodeClientTurnRequestIdNumber,
@@ -428,6 +459,7 @@ index 0000000..0e53641
 +
 +const providerThreadId = "provider-root";
 +const turnId = "turn-1";
++const nextTurnId = "turn-2";
 +const helper = {
 +  type: "delegation",
 +  id: "helper",
@@ -583,14 +615,51 @@ index 0000000..0e53641
 +    });
 +  const mainRun = (state: "idle" | "running"): InsertEventInput =>
 +    event("turn/mainRun/updated", { state });
++  const image = (id: string): InsertEventInput =>
++    event(
++      "item/completed",
++      {
++        item: {
++          type: "imageGeneration",
++          id,
++          status: "completed",
++          prompt: "Draw the logo",
++          path: "/tmp/logo.png",
++          error: null,
++          transparentBackground: false,
++        },
++      },
++      { id, kind: "imageGeneration" },
++    );
++  const nextTurn = (value: number, text: string): InsertEventInput[] =>
++    [
++      ["turn/started", {}],
++      [
++        "turn/input/accepted",
++        { clientRequestId: encodeClientTurnRequestIdNumber({ value }) },
++      ],
++      [
++        "item/completed",
++        { item: { type: "agentMessage", id: `${nextTurnId}-answer`, text } },
++      ],
++      ["turn/completed", { status: "completed" }],
++    ].map(([type, data]) => {
++      const row = event(
++        type as ThreadEventType,
++        data as Record<string, unknown>,
++      );
++      return { ...row, scope: turnScope(nextTurnId) };
++    });
 +  return {
 +    accepted,
 +    command,
 +    delegation,
 +    delta,
 +    event,
++    image,
 +    mainRun,
 +    message,
++    nextTurn,
 +    request,
 +    warning,
 +  };
@@ -782,6 +851,57 @@ index 0000000..0e53641
 +  ]);
 +}
 +
++function insertImageBeforeQueuedMessageTurn(
++  db: DbConnection,
++  thread: Thread,
++): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Draw the logo.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.message("answer-1", "Starting the helper."),
++    b.delegation("item/started", helper),
++    b.image("image-1"),
++    b.mainRun("idle"),
++    b.request(2, "Then write the docs.", { kind: "new-turn" }),
++    b.mainRun("running"),
++    b.command("cmd-2", "pnpm test"),
++    b.message("answer-2", "The logo is ready."),
++    b.delegation("item/completed", helper),
++    b.event("turn/completed", { status: "completed" }),
++    ...b.nextTurn(2, "The docs are written."),
++  ]);
++}
++
++function insertAgentSteerAcrossQueuedMessageTurn(
++  db: DbConnection,
++  thread: Thread,
++): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Build the app.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.request(2, "Use the new config.", {
++      kind: "auto",
++      expectedTurnId: turnId,
++    }),
++    b.accepted(2),
++    b.request(3, "[1ma message from thread:thr_peer] Check the docs too.", {
++      kind: "auto",
++      expectedTurnId: turnId,
++    }),
++    b.delegation("item/started", helper),
++    b.request(4, "Then write the docs.", { kind: "new-turn" }),
++    b.accepted(3),
++    b.delegation("item/completed", helper),
++    b.message("answer-1", "The build passed."),
++    b.event("turn/completed", { status: "completed" }),
++    ...b.nextTurn(4, "The docs are written."),
++  ]);
++}
++
 +function buildPage(
 +  db: DbConnection,
 +  thread: Thread,
@@ -907,6 +1027,14 @@ index 0000000..0e53641
 +    name: "agent and owner messages accepted together and answered at once",
 +    insert: (db, thread) => insertQueuedMessagesTurn(db, thread, false),
 +  },
++  {
++    name: "an image before a message queued for the next turn",
++    insert: insertImageBeforeQueuedMessageTurn,
++  },
++  {
++    name: "an agent message accepted after a message queued for the next turn",
++    insert: insertAgentSteerAcrossQueuedMessageTurn,
++  },
 +];
 +
 +describe("timeline main-run answers", () => {
@@ -924,6 +1052,29 @@ index 0000000..0e53641
 +        "assistant:The second part is fine too.",
 +      ]);
 +    }
++  });
++
++  it("keeps work done after a message queued for the next turn below that message", () => {
++    const { db, thread } = setup();
++    insertImageBeforeQueuedMessageTurn(db, thread);
++
++    const rows = buildRows(db, thread, true);
++    const queued = rows.findIndex(
++      (row) =>
++        row.kind === "conversation" &&
++        row.role === "user" &&
++        row.text === "Then write the docs.",
++    );
++    const fold = rows.findIndex(
++      (row) =>
++        row.kind === "turn" &&
++        (row.children ?? []).some(
++          (child) => child.kind === "work" && child.workKind === "command",
++        ),
++    );
++
++    expect(queued).toBeGreaterThan(-1);
++    expect(fold).toBeGreaterThan(queued);
 +  });
 +
 +  it("answers turn details with the work of one run only", () => {
@@ -1777,18 +1928,22 @@ index 2df2231..18dfd5b 100644
    if (terminalMessage) {
      detailedTurn.terminalMessage = terminalMessage;
 diff --git a/packages/thread-view/src/build-thread-timeline.ts b/packages/thread-view/src/build-thread-timeline.ts
-index b7beca3..838dcb6 100644
+index b7beca3..53810bf 100644
 --- a/packages/thread-view/src/build-thread-timeline.ts
 +++ b/packages/thread-view/src/build-thread-timeline.ts
-@@ -152,6 +152,7 @@ export interface ThreadTimelineFromEventsResult {
+@@ -152,6 +152,11 @@ export interface ThreadTimelineFromEventsResult {
  
  interface BuildThreadTimelineTurnDetailsFromEventsOptions {
    completedTurnDisplay: CompletedTurnDisplay;
-+  fold?: { sourceSeqEnd: number; sourceSeqStart: number };
++  fold?: {
++    externalUserBoundarySeqs: readonly number[];
++    sourceSeqEnd: number;
++    sourceSeqStart: number;
++  };
    includeDiagnosticOperations: boolean;
    sourceSeqStart: number;
    summarizeShellCommands: boolean;
-@@ -1359,6 +1360,20 @@ function findTurnSummaryStartingAt(
+@@ -1359,10 +1364,31 @@ function findTurnSummaryStartingAt(
    return match;
  }
  
@@ -1809,7 +1964,18 @@ index b7beca3..838dcb6 100644
  export function buildThreadTimelineTurnDetailsFromEvents(
    args: BuildThreadTimelineTurnDetailsFromEventsArgs,
  ): ThreadTimelineTurnDetailsFromEventsResult {
-@@ -1391,18 +1406,22 @@ export function buildThreadTimelineTurnDetailsFromEvents(
+   const projection = buildEventProjectionEntries(args.events, {
++    ...(args.options.fold === undefined
++      ? {}
++      : {
++          externalUserBoundarySeqsByTurnId: new Map([
++            [args.options.turnId, args.options.fold.externalUserBoundarySeqs],
++          ]),
++        }),
+     includeDiagnosticOperations: args.options.includeDiagnosticOperations,
+     providerDisplayName: args.options.providerDisplayName,
+     threadStatus: args.options.threadStatus,
+@@ -1391,18 +1417,22 @@ export function buildThreadTimelineTurnDetailsFromEvents(
      options.completedTurnDisplay,
      options.rowIdPrefix,
    );
@@ -2003,7 +2169,7 @@ index 9607a92..16a3625 100644
 -  "turn/mainRun/updated",
  ] as const satisfies readonly ThreadEventType[];
 diff --git a/packages/thread-view/src/timeline-row-plan.ts b/packages/thread-view/src/timeline-row-plan.ts
-index 83d5481..62fcf49 100644
+index 83d5481..4337146 100644
 --- a/packages/thread-view/src/timeline-row-plan.ts
 +++ b/packages/thread-view/src/timeline-row-plan.ts
 @@ -39,10 +39,13 @@ function planTurn(
@@ -2016,7 +2182,7 @@ index 83d5481..62fcf49 100644
    for (const item of summaryItems) {
      if (item.kind === "ungrouped-message") {
        plan.push(messagePlan(item.message));
-+      previousSeqEnd = item.message.sourceSeqEnd;
++      previousSeqEnd = Math.max(previousSeqEnd, item.message.sourceSeqEnd);
        continue;
      }
      if (item.summaryCount === 0 && item.sourceMessages.length === 0) continue;
@@ -2030,7 +2196,7 @@ index 83d5481..62fcf49 100644
 +        .at(-1);
 +      sourceSeqStart = idleSeq ?? sourceSeqStart;
 +    }
-+    previousSeqEnd = sourceSeqEnd;
++    previousSeqEnd = Math.max(previousSeqEnd, sourceSeqEnd);
      const suffix = item.segmentIndex === null ? "" : `:${item.segmentIndex}`;
      plan.push({
        kind: "summary",
