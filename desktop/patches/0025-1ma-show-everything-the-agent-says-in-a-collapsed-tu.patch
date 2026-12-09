@@ -1,0 +1,3359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <hello@1ma.ai>
+Date: Wed, 9 Dec 2026 15:21:46 +0100
+Subject: [PATCH] 1ma: show everything the agent says in a collapsed turn
+
+A finished turn shown with completedTurnDisplay "collapse" folded everything
+before its last text: the main agent's texts written mid-turn (often with
+pictures or mockups), answered question cards, plugin forms and generated
+images went into the fold together with the work. A Claude Code turn with
+background helpers also ends its main run several times and answers each
+time, and only the last answer stayed visible.
+
+A completed collapsed turn now shows, in order, every root assistant text,
+every question card with its answers, every plugin form and every generated
+image as rows of their own, besides what was already visible (the person's
+messages, legacy user messages, sent-thread commands, a singleton context
+operation, the terminal message and the messages after it). Everything
+between two visible messages folds into one summary: commands, tool calls,
+file reads and edits, searches, delegations, agent or system steers,
+non-terminal errors, warnings, permission grants and plan steps. A turn with
+nothing visible before its terminal message keeps its single fold with the
+same row id. Helper messages stay nested under their delegation, or out of
+the root when the delegation belongs to another turn. flat display and
+running turns are unchanged, and stored turns follow the new rule at read
+time. The summary detail keeps a turn's messages whenever one of them is
+visible, so the nested and summary views agree.
+
+The timeline keeps turn/mainRun/updated and records the idle points of each
+turn. A fold that follows an idle point of the main run starts at that idle
+point, unless a message queued for another turn lies between them, so the
+folds of one accepted batch (a helper report, an owner message and another
+helper report, answered at once) usually keep distinct bounds and work done
+after a queued message stays below it. They can still share
+bounds when a visible row lies between the idle point and the batch, or when
+the provider reports no idle point; opening the later fold then returns the
+earlier one. Telling such folds apart needs the fold's row id in the details
+request, which is left for later.
+
+Opening a fold returns exactly the steps it holds. A fold asks for its own
+sequence range, and that range can run past a visible text (a background
+delegation that finishes later in the turn) or start after an item it
+depends on. For a completed collapsed turn whose fold bounds differ from the
+turn's own, the details projection therefore reads the whole turn as of the
+request's snapshot and returns the fold whose start and end both equal the
+requested bounds. The whole-turn plan splits at messages queued for another
+turn the same way the timeline does. A turn whose events exceed the timeline
+data byte limit then loads with shortened inline outputs. Bounds that name no
+fold are answered from the requested range, as before. Validation, the
+details cache key and the page cursor keep the caller's bounds. Item details,
+flat display and open turns take the unchanged path.
+
+The timeline equivalence generator does not produce turn/mainRun/updated, so
+the event type, now displayable, is listed in its NOT_GENERATED table.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apps/server/src/services/threads/timeline.ts  |  95 +-
+ ...ad-timeline-completed-turn-display.test.ts |   8 +-
+ ...ublic-thread-timeline-turn-details.test.ts |  66 +-
+ .../conversation-outline-performance.test.ts  |   8 +-
+ .../threads/timeline-guard-coverage.test.ts   |   1 +
+ .../threads/timeline-main-run-answers.test.ts | 915 ++++++++++++++++++
+ .../threads/timeline-selection-memo.test.ts   |   6 +-
+ .../threads/timeline-visible-messages.test.ts | 372 +++++++
+ .../recordings/row-counts.json                |  36 +-
+ .../src/apply-turn-message-detail.ts          |   7 +-
+ .../thread-view/src/build-thread-timeline.ts  |  42 +-
+ .../src/completed-turn-grouping.ts            |  50 +-
+ packages/thread-view/src/event-projection.ts  |   1 +
+ .../src/group-event-projection-turns.ts       |  16 +
+ .../src/timeline-message-helpers.ts           |  11 +
+ .../thread-view/src/timeline-noise-events.ts  |   1 -
+ packages/thread-view/src/timeline-row-plan.ts |  16 +
+ .../test/completed-turn-grouping.test.ts      |  26 +-
+ .../completed-turn-main-run-answers.test.ts   | 653 +++++++++++++
+ .../completed-turn-summary-rendering.test.ts  |  14 +-
+ .../completed-turn-visible-messages.test.ts   | 307 ++++++
+ .../timeline-cli-rendering.snapshots.test.ts  |  18 +-
+ .../test/timeline-row-plan.test.ts            |   2 +-
+ 23 files changed, 2547 insertions(+), 124 deletions(-)
+ create mode 100644 apps/server/test/services/threads/timeline-main-run-answers.test.ts
+ create mode 100644 apps/server/test/services/threads/timeline-visible-messages.test.ts
+ create mode 100644 packages/thread-view/test/completed-turn-main-run-answers.test.ts
+ create mode 100644 packages/thread-view/test/completed-turn-visible-messages.test.ts
+
+diff --git a/apps/server/src/services/threads/timeline.ts b/apps/server/src/services/threads/timeline.ts
+index 96fee5d..317930a 100644
+--- a/apps/server/src/services/threads/timeline.ts
++++ b/apps/server/src/services/threads/timeline.ts
+@@ -99,6 +99,7 @@ import {
+   listStoredTimelineThreadWindowEventRows,
+   listTimelineRootWindowTurnIds,
+   listStoredDelegatingItemRowsByItemIds,
++  listStoredTurnCompletedRowsByTurnIds,
+   listStoredTurnInputAcceptedRowsByClientRequestIds,
+   listStoredTurnRejectedRowsByClientRequestIds,
+   listStoredTurnStartedRowsByTurnIdsUpToSequence,
+@@ -260,6 +261,15 @@ interface BuildTimelineTurnSummaryDetailsOptions extends TimelineTurnSummarySele
+   providerDisplayName?: string;
+ }
+ 
++interface TimelineTurnDetailsProjectionOptions extends BuildTimelineTurnSummaryDetailsOptions {
++  fold?: Pick<
++    TimelineTurnSummarySelection,
++    "sourceSeqEnd" | "sourceSeqStart"
++  > & {
++    externalUserBoundarySeqs: readonly number[];
++  };
++}
++
+ export const THREAD_TIMELINE_DEFAULT_SEGMENT_LIMIT = 20;
+ const MAX_EMPTY_TIMELINE_WINDOWS = 8;
+ 
+@@ -2486,7 +2496,10 @@ function buildTimelineTurnSummaryDetailsPage(
+       projectTimelineTurnSummaryDetails(
+         db,
+         thread,
+-        options,
++        {
++          ...options,
++          ...resolveCompletedTurnFold(db, thread, options, snapshot),
++        },
+         snapshot,
+         Date.now(),
+       ),
+@@ -2522,11 +2535,74 @@ function buildTimelineTurnSummaryDetailsPage(
+   };
+ }
+ 
+-function projectTimelineTurnSummaryDetails(
++function resolveCompletedTurnFold(
+   db: DbConnection,
+   thread: Thread,
+   options: BuildTimelineTurnSummaryDetailsOptions,
+   snapshot: TimelineSnapshot,
++): Pick<
++  TimelineTurnDetailsProjectionOptions,
++  "fold" | "sourceSeqEnd" | "sourceSeqStart"
++> | null {
++  if (options.itemId !== null || options.completedTurnDisplay !== "collapse") {
++    return null;
++  }
++  const completed = listStoredTurnCompletedRowsByTurnIds(db, {
++    threadId: thread.id,
++    turnIds: [options.turnId],
++  })
++    .filter((row) => row.sequence <= snapshot.maxSeq)
++    .at(-1);
++  if (completed === undefined) {
++    return null;
++  }
++  const started = listStoredTurnStartedRowsByTurnIdsUpToSequence(db, {
++    threadId: thread.id,
++    sequenceCutoff: completed.sequence,
++    turnIds: [options.turnId],
++  }).at(0);
++  if (started === undefined) {
++    return null;
++  }
++  const sourceSeqStart = Math.min(options.sourceSeqStart, started.sequence);
++  const sourceSeqEnd = Math.max(options.sourceSeqEnd, completed.sequence);
++  if (
++    sourceSeqStart === options.sourceSeqStart &&
++    sourceSeqEnd === options.sourceSeqEnd
++  ) {
++    return null;
++  }
++  const contextBoundarySeq = getLatestCompletedThreadContextClearSequence(db, {
++    atOrBeforeSequence: snapshot.maxSeq,
++    threadId: thread.id,
++  });
++  const { externalUserBoundaries } = getTimelineGroupingContext(db, {
++    maxSeq: snapshot.maxSeq,
++    sequenceStart:
++      contextBoundarySeq !== null && contextBoundarySeq <= started.sequence
++        ? contextBoundarySeq
++        : 0,
++    threadId: thread.id,
++  });
++  return {
++    fold: {
++      externalUserBoundarySeqs:
++        externalUserBoundarySequencesForTurns(externalUserBoundaries, [
++          options.turnId,
++        ]).get(options.turnId) ?? [],
++      sourceSeqEnd: options.sourceSeqEnd,
++      sourceSeqStart: options.sourceSeqStart,
++    },
++    sourceSeqEnd,
++    sourceSeqStart,
++  };
++}
++
++function projectTimelineTurnSummaryDetails(
++  db: DbConnection,
++  thread: Thread,
++  options: TimelineTurnDetailsProjectionOptions,
++  snapshot: TimelineSnapshot,
+   now: number,
+ ): { expiresAt: number | null; rows: TimelineRow[] } {
+   const includeDiagnosticOperations = options.includeDiagnosticOperations;
+@@ -2664,6 +2740,7 @@ function projectTimelineTurnSummaryDetails(
+     events: projectionEvents,
+     options: {
+       completedTurnDisplay: options.completedTurnDisplay,
++      fold: options.fold,
+       includeDiagnosticOperations,
+       sourceSeqStart: options.sourceSeqStart,
+       summarizeShellCommands: options.summarizeShellCommands,
+@@ -2676,6 +2753,20 @@ function projectTimelineTurnSummaryDetails(
+   });
+ 
+   if (children.kind === "missing-match") {
++    if (options.fold !== undefined) {
++      const { fold, ...range } = options;
++      return projectTimelineTurnSummaryDetails(
++        db,
++        thread,
++        {
++          ...range,
++          sourceSeqEnd: fold.sourceSeqEnd,
++          sourceSeqStart: fold.sourceSeqStart,
++        },
++        snapshot,
++        now,
++      );
++    }
+     throw new ApiError(
+       400,
+       "invalid_request",
+diff --git a/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts b/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts
+index 0659d9a..34d2b7d 100644
+--- a/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts
++++ b/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts
+@@ -134,6 +134,7 @@ describe("finished turn display per provider", () => {
+         "conversation:assistant",
+       ]);
+       expect(codex.rows.map(rowSignature)).toEqual([
++        "conversation:assistant",
+         "turn",
+         "conversation:assistant",
+       ]);
+@@ -159,6 +160,7 @@ describe("finished turn display per provider", () => {
+       const collapsed = await getTimeline(harness, threadId);
+       expect(collapsed.maxSeq).toBe(flat.maxSeq);
+       expect(collapsed.rows.map(rowSignature)).toEqual([
++        "conversation:assistant",
+         "turn",
+         "conversation:assistant",
+       ]);
+@@ -171,11 +173,9 @@ describe("finished turn display per provider", () => {
+       const details = timelineTurnSummaryDetailsResponseSchema.parse(
+         await readJson(detailsResponse),
+       );
+-      expect(details.rows.map(rowSignature)).toEqual([
+-        "conversation:assistant",
+-        "work:tool",
+-      ]);
++      expect(details.rows.map(rowSignature)).toEqual(["work:tool"]);
+       expect(await getOutlinePreviews(harness, threadId)).toEqual([
++        "Let me read the entry point.",
+         "The entry point wires the daemon.",
+       ]);
+ 
+diff --git a/apps/server/test/public/public-thread-timeline-turn-details.test.ts b/apps/server/test/public/public-thread-timeline-turn-details.test.ts
+index caea2b8..d471682 100644
+--- a/apps/server/test/public/public-thread-timeline-turn-details.test.ts
++++ b/apps/server/test/public/public-thread-timeline-turn-details.test.ts
+@@ -97,7 +97,7 @@ describe("public timeline turn summary details", () => {
+     },
+   );
+ 
+-  it("hydrates an interaction-only summary range before a user steer", async () => {
++  it("shows a form before a user steer as its own row and hydrates the work beside it", async () => {
+     await withTestHarness(async (harness) => {
+       const { environment, thread } = seedThreadFixture(harness);
+       const eventContext = {
+@@ -112,9 +112,27 @@ describe("public timeline turn summary details", () => {
+         type: "turn/started",
+         data: {},
+       });
++      seedEvent(harness.deps, {
++        ...eventContext,
++        scope: turnScope("turn-1"),
++        sequence: 2,
++        type: "item/completed",
++        data: {
++          item: {
++            type: "commandExecution",
++            id: "inspect-command",
++            command: "ls",
++            cwd: "/tmp/test",
++            status: "completed",
++            approvalStatus: null,
++            exitCode: 0,
++            aggregatedOutput: "README.md",
++          },
++        },
++      });
+       for (const [sequence, status] of [
+-        [2, "pending"],
+-        [3, "resolved"],
++        [3, "pending"],
++        [4, "resolved"],
+       ] as const) {
+         seedEvent(harness.deps, {
+           ...eventContext,
+@@ -142,7 +160,7 @@ describe("public timeline turn summary details", () => {
+       seedEvent(harness.deps, {
+         ...eventContext,
+         scope: threadScope(),
+-        sequence: 4,
++        sequence: 5,
+         type: "client/turn/requested",
+         data: {
+           direction: "outbound",
+@@ -165,14 +183,14 @@ describe("public timeline turn summary details", () => {
+       seedEvent(harness.deps, {
+         ...eventContext,
+         scope: turnScope("turn-1"),
+-        sequence: 5,
++        sequence: 6,
+         type: "turn/input/accepted",
+         data: { clientRequestId },
+       });
+       seedEvent(harness.deps, {
+         ...eventContext,
+         scope: turnScope("turn-1"),
+-        sequence: 6,
++        sequence: 7,
+         type: "item/completed",
+         data: {
+           item: { type: "agentMessage", id: "assistant-1", text: "Done." },
+@@ -181,7 +199,7 @@ describe("public timeline turn summary details", () => {
+       seedEvent(harness.deps, {
+         ...eventContext,
+         scope: turnScope("turn-1"),
+-        sequence: 7,
++        sequence: 8,
+         type: "turn/completed",
+         data: { status: "completed" },
+       });
+@@ -192,16 +210,28 @@ describe("public timeline turn summary details", () => {
+       const timeline = threadTimelineResponseSchema.parse(
+         await readJson(timelineResponse),
+       );
++      expect(timeline.rows).toEqual([
++        expect.objectContaining({
++          kind: "turn",
++          turnId: "turn-1",
++          sourceSeqStart: 2,
++          sourceSeqEnd: 2,
++        }),
++        expect.objectContaining({
++          kind: "work",
++          workKind: "form",
++          interactionId: "plugin-question",
++          lifecycle: "submitted",
++          sourceSeqStart: 3,
++          sourceSeqEnd: 4,
++        }),
++        expect.objectContaining({ kind: "conversation", role: "user" }),
++        expect.objectContaining({ kind: "conversation", role: "assistant" }),
++      ]);
+       const turnRow = timeline.rows.find(
+-        (row): row is TimelineTurnRow =>
+-          row.kind === "turn" && row.sourceSeqEnd === 3,
++        (row): row is TimelineTurnRow => row.kind === "turn",
+       );
+-      expect(turnRow).toMatchObject({
+-        turnId: "turn-1",
+-        sourceSeqStart: 2,
+-        sourceSeqEnd: 3,
+-      });
+-      if (!turnRow) throw new Error("Expected an interaction-only summary");
++      if (!turnRow) throw new Error("Expected a work summary");
+       const detailsResponse = await harness.app.request(
+         `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=${turnRow.turnId}&sourceSeqStart=${turnRow.sourceSeqStart}&sourceSeqEnd=${turnRow.sourceSeqEnd}`,
+       );
+@@ -212,11 +242,9 @@ describe("public timeline turn summary details", () => {
+       expect(details.rows).toEqual([
+         expect.objectContaining({
+           kind: "work",
+-          workKind: "form",
+-          interactionId: "plugin-question",
+-          lifecycle: "submitted",
++          callId: "inspect-command",
+           sourceSeqStart: 2,
+-          sourceSeqEnd: 3,
++          sourceSeqEnd: 2,
+         }),
+       ]);
+     });
+diff --git a/apps/server/test/services/threads/conversation-outline-performance.test.ts b/apps/server/test/services/threads/conversation-outline-performance.test.ts
+index 255c4cc..b24b10f 100644
+--- a/apps/server/test/services/threads/conversation-outline-performance.test.ts
++++ b/apps/server/test/services/threads/conversation-outline-performance.test.ts
+@@ -305,7 +305,7 @@ describe("thread conversation outline performance", () => {
+           item: {
+             id: "message-1",
+             type: "agentMessage",
+-            text: "Failed answer collapsed behind the turn summary",
++            text: "Answer written before the turn failed",
+           },
+         }),
+       },
+@@ -339,7 +339,11 @@ describe("thread conversation outline performance", () => {
+       maxSeq: 4,
+     });
+ 
+-    expect(outline.items).toEqual([]);
++    expect(outline.items).toEqual([
++      expect.objectContaining({
++        preview: "Answer written before the turn failed",
++      }),
++    ]);
+     db.$client.close();
+   });
+ });
+diff --git a/apps/server/test/services/threads/timeline-guard-coverage.test.ts b/apps/server/test/services/threads/timeline-guard-coverage.test.ts
+index 367749d..a7521c1 100644
+--- a/apps/server/test/services/threads/timeline-guard-coverage.test.ts
++++ b/apps/server/test/services/threads/timeline-guard-coverage.test.ts
+@@ -56,6 +56,7 @@ const NOT_GENERATED: Readonly<Record<string, string>> = {
+   "item/toolCall/progress (turn scope)": NOT_GENERATED_YET,
+   "item/delegation/progress (thread scope)": NOT_GENERATED_YET,
+   "turn/plan/updated (turn scope)": NOT_GENERATED_YET,
++  "turn/mainRun/updated (turn scope)": NOT_GENERATED_YET,
+   "provider/error (thread scope)": NOT_GENERATED_YET,
+   "provider/error (turn scope)": NOT_GENERATED_YET,
+   "provider/rateLimits/updated (thread scope)": NOT_GENERATED_YET,
+diff --git a/apps/server/test/services/threads/timeline-main-run-answers.test.ts b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
+new file mode 100644
+index 0000000..27a8144
+--- /dev/null
++++ b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
+@@ -0,0 +1,915 @@
++import { describe, expect, it } from "vitest";
++import {
++  encodeClientTurnRequestIdNumber,
++  threadScope,
++  turnScope,
++} from "@bb/domain";
++import type { Thread, ThreadEventItemType, ThreadEventType } from "@bb/domain";
++import {
++  createProject,
++  createThread,
++  insertEvents,
++  noopNotifier,
++  upsertHost,
++} from "@bb/db";
++import { createMigratedConnection } from "@bb/db/testing";
++import type { DbConnection, InsertEventInput } from "@bb/db";
++import type { TimelineRow } from "@bb/server-contract";
++import type { ThreadTimelinePageRequest } from "../../../src/services/threads/timeline-pagination.js";
++import {
++  buildThreadTimelineWithProfile,
++  buildTimelineTurnSummaryDetails,
++} from "../../../src/services/threads/timeline.js";
++
++const providerThreadId = "provider-root";
++const turnId = "turn-1";
++const nextTurnId = "turn-2";
++const helper = {
++  type: "delegation",
++  id: "helper",
++  childRef: "child-helper",
++  label: "Helper",
++  background: true,
++};
++const watcher = {
++  type: "delegation",
++  id: "watcher",
++  childRef: "child-watcher",
++  label: "Watcher",
++  background: true,
++};
++
++function setup(): { db: DbConnection; thread: Thread } {
++  const db = createMigratedConnection();
++  const host = upsertHost(db, noopNotifier, { name: "test-host" });
++  const { project } = createProject(db, noopNotifier, {
++    name: "test-project",
++    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
++  });
++  const thread = createThread(db, noopNotifier, {
++    projectId: project.id,
++    providerId: "claude-code",
++  });
++  return { db, thread };
++}
++
++function eventBuilder(thread: Thread) {
++  let sequence = 0;
++  const event = (
++    type: ThreadEventType,
++    data: Record<string, unknown>,
++    item: { id: string; kind: ThreadEventItemType } | null = null,
++    parentToolCallId: string | null = null,
++  ): InsertEventInput => {
++    sequence += 1;
++    return {
++      threadId: thread.id,
++      sequence,
++      type,
++      scope: turnScope(turnId),
++      providerThreadId,
++      itemId: item?.id ?? null,
++      itemKind: item?.kind ?? null,
++      parentToolCallId,
++      data: JSON.stringify({ providerThreadId, ...data }),
++    };
++  };
++  const request = (
++    value: number,
++    text: string,
++    target: Record<string, unknown>,
++    extra: Record<string, unknown> = {},
++  ): InsertEventInput => {
++    sequence += 1;
++    return {
++      threadId: thread.id,
++      sequence,
++      type: "client/turn/requested",
++      scope: threadScope(),
++      itemId: null,
++      itemKind: null,
++      parentToolCallId: null,
++      data: JSON.stringify({
++        direction: "outbound",
++        source: "spawn",
++        initiator: "user",
++        request: {
++          method:
++            target.kind === "thread-start" ? "thread/start" : "turn/start",
++          params: {},
++        },
++        requestId: encodeClientTurnRequestIdNumber({ value }),
++        senderThreadId: null,
++        input: [{ type: "text", text, mentions: [] }],
++        target,
++        execution: {
++          model: "claude",
++          serviceTier: "default",
++          reasoningLevel: "medium",
++          permissionMode: "full",
++          source: "client/turn/requested",
++        },
++        ...extra,
++      }),
++    };
++  };
++  const accepted = (value: number): InsertEventInput =>
++    event("turn/input/accepted", {
++      clientRequestId: encodeClientTurnRequestIdNumber({ value }),
++    });
++  const command = (id: string, text: string): InsertEventInput =>
++    event(
++      "item/completed",
++      {
++        item: {
++          type: "commandExecution",
++          id,
++          command: text,
++          cwd: "/repo",
++          status: "completed",
++          exitCode: 0,
++          approvalStatus: null,
++        },
++      },
++      { id, kind: "commandExecution" },
++    );
++  const message = (
++    id: string,
++    text: string,
++    parent: string | null = null,
++    type: "item/started" | "item/completed" = "item/completed",
++  ) =>
++    event(
++      type,
++      {
++        item: {
++          type: "agentMessage",
++          id,
++          text: type === "item/started" ? "" : text,
++          ...(parent === null ? {} : { parentToolCallId: parent }),
++        },
++      },
++      { id, kind: "agentMessage" },
++      parent,
++    );
++  const delegation = (
++    type: "item/started" | "item/completed",
++    item: typeof helper,
++  ): InsertEventInput =>
++    event(
++      type,
++      {
++        item: {
++          ...item,
++          status: type === "item/started" ? "pending" : "completed",
++        },
++      },
++      { id: item.id, kind: "delegation" },
++    );
++  const delta = (id: string, text: string): InsertEventInput =>
++    event(
++      "item/agentMessage/delta",
++      { itemId: id, delta: text },
++      { id, kind: "agentMessage" },
++    );
++  const warning = (): InsertEventInput =>
++    event("provider/warning", {
++      category: "general",
++      summary: "Rate limit is close.",
++    });
++  const mainRun = (state: "idle" | "running"): InsertEventInput =>
++    event("turn/mainRun/updated", { state });
++  const image = (id: string): InsertEventInput =>
++    event(
++      "item/completed",
++      {
++        item: {
++          type: "imageGeneration",
++          id,
++          status: "completed",
++          prompt: "Draw the logo",
++          path: "/tmp/logo.png",
++          error: null,
++          transparentBackground: false,
++        },
++      },
++      { id, kind: "imageGeneration" },
++    );
++  const nextTurn = (value: number, text: string): InsertEventInput[] =>
++    [
++      ["turn/started", {}],
++      [
++        "turn/input/accepted",
++        { clientRequestId: encodeClientTurnRequestIdNumber({ value }) },
++      ],
++      [
++        "item/completed",
++        { item: { type: "agentMessage", id: `${nextTurnId}-answer`, text } },
++      ],
++      ["turn/completed", { status: "completed" }],
++    ].map(([type, data]) => {
++      const row = event(
++        type as ThreadEventType,
++        data as Record<string, unknown>,
++      );
++      return { ...row, scope: turnScope(nextTurnId) };
++    });
++  return {
++    accepted,
++    command,
++    delegation,
++    delta,
++    event,
++    image,
++    mainRun,
++    message,
++    nextTurn,
++    request,
++    warning,
++  };
++}
++
++function insertHeldTurn(
++  db: DbConnection,
++  thread: Thread,
++  state: "completed" | "open" = "completed",
++): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Check both parts.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.message("narration", "Starting a helper for the second part."),
++    b.delegation("item/started", helper),
++    b.delegation("item/started", watcher),
++    b.command("cmd-1", "ls src"),
++    b.message(
++      "answer-1",
++      "The first part is fine; the helper is still working.",
++    ),
++    b.mainRun("idle"),
++    b.message("helper-report", "Helper report on the second part.", helper.id),
++    b.delegation("item/completed", helper),
++    b.mainRun("running"),
++    b.command("cmd-2", "git status"),
++    b.message("answer-2", "The second part is fine too."),
++    b.delegation("item/completed", watcher),
++    ...(state === "completed"
++      ? [b.event("turn/completed", { status: "completed" })]
++      : []),
++  ]);
++}
++
++type WarningPlacement = "after-answer" | "before-text" | "inside-text";
++
++function insertWarnedTurn(
++  db: DbConnection,
++  thread: Thread,
++  placement: WarningPlacement,
++): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Build and lint.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.delegation("item/started", helper),
++    b.command("cmd-1", "pnpm build"),
++    b.message("answer-1", "", null, "item/started"),
++    ...(placement === "before-text" ? [b.warning()] : []),
++    ...(placement === "inside-text"
++      ? [b.delta("answer-1", "The build "), b.warning()]
++      : []),
++    b.message("answer-1", "The build passed."),
++    ...(placement === "after-answer" ? [b.warning()] : []),
++    b.mainRun("idle"),
++    b.delegation("item/completed", helper),
++    b.mainRun("running"),
++    b.command("cmd-2", "pnpm lint"),
++    b.message("answer-2", "Lint passed as well."),
++    b.event("turn/completed", { status: "completed" }),
++  ]);
++}
++
++function insertConsecutiveTextTurn(db: DbConnection, thread: Thread): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Check both parts.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.delegation("item/started", helper),
++    b.command("cmd-1", "ls src"),
++    b.message("note", "The helper checks the second part."),
++    b.message("answer-1", "The first part is fine."),
++    b.mainRun("idle"),
++    b.delegation("item/completed", helper),
++    b.mainRun("running"),
++    b.command("cmd-2", "git status"),
++    b.message("answer-2", "The second part is fine too."),
++    b.event("turn/completed", { status: "completed" }),
++  ]);
++}
++
++function insertLateHelperTurn(db: DbConnection, thread: Thread): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Check both parts.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.delegation("item/started", helper),
++    b.delegation("item/started", watcher),
++    b.command("cmd-1", "ls src"),
++    b.message("answer-1", "The first part is fine."),
++    b.mainRun("idle"),
++    b.message("helper-report", "Helper report on the second part.", helper.id),
++    b.delegation("item/completed", helper),
++    b.mainRun("running"),
++    b.command("cmd-2", "git status"),
++    b.message("watcher-report", "Watcher report.", watcher.id),
++    b.delegation("item/completed", watcher),
++    b.command("cmd-3", "git diff"),
++    b.message("answer-2", "The second part is fine too."),
++    b.event("turn/completed", { status: "completed" }),
++  ]);
++}
++
++function insertFailedTurn(db: DbConnection, thread: Thread): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Build and lint.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.delegation("item/started", helper),
++    b.command("cmd-1", "pnpm build"),
++    b.message("answer-1", "The build passed."),
++    b.mainRun("idle"),
++    b.delegation("item/completed", helper),
++    b.mainRun("running"),
++    b.command("cmd-2", "pnpm lint"),
++    b.message("answer-2", "Lint passed as well."),
++    b.event("provider/error", {
++      message: "Connection lost.",
++      willRetry: false,
++    }),
++    b.event("turn/completed", { status: "failed" }),
++  ]);
++}
++
++function insertOwnerMessageTurn(db: DbConnection, thread: Thread): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Build the app.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.delegation("item/started", helper),
++    b.command("cmd-1", "pnpm build"),
++    b.message("answer-1", "The build passed."),
++    b.mainRun("idle"),
++    b.mainRun("running"),
++    b.command("cmd-2", "pnpm lint"),
++    b.request(2, "Also run the tests.", {
++      kind: "auto",
++      expectedTurnId: turnId,
++    }),
++    b.message("answer-2", "Lint passed as well."),
++    b.mainRun("idle"),
++    b.accepted(2),
++    b.mainRun("running"),
++    b.command("cmd-3", "pnpm test"),
++    b.message("answer-3", "The tests passed."),
++    b.delegation("item/completed", helper),
++    b.event("turn/completed", { status: "completed" }),
++  ]);
++}
++
++function insertQueuedMessagesTurn(
++  db: DbConnection,
++  thread: Thread,
++  workAfterMessages = true,
++): void {
++  const b = eventBuilder(thread);
++  const groups = [
++    "[1ma message from thread:thr_a] The first helper is done.",
++    "Also run the tests.",
++    "[1ma message from thread:thr_b] The second helper is done.",
++  ].map((text) => [{ type: "text", text, mentions: [] }]);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Build the app.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.delegation("item/started", helper),
++    b.command("cmd-1", "pnpm build"),
++    b.message("answer-1", "The build passed."),
++    b.mainRun("idle"),
++    b.request(
++      2,
++      "",
++      { kind: "auto", expectedTurnId: turnId },
++      { input: groups.flat(), inputGroups: groups },
++    ),
++    b.accepted(2),
++    b.mainRun("running"),
++    ...(workAfterMessages ? [b.command("cmd-2", "pnpm test")] : []),
++    b.message("answer-2", "The tests passed."),
++    b.delegation("item/completed", helper),
++    b.event("turn/completed", { status: "completed" }),
++  ]);
++}
++
++function insertImageBeforeQueuedMessageTurn(
++  db: DbConnection,
++  thread: Thread,
++  withHelperAndImage = true,
++): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Draw the logo.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.message("answer-1", "Starting the helper."),
++    ...(withHelperAndImage
++      ? [b.delegation("item/started", helper), b.image("image-1")]
++      : []),
++    b.mainRun("idle"),
++    b.request(2, "Then write the docs.", { kind: "new-turn" }),
++    b.mainRun("running"),
++    b.command("cmd-2", "pnpm test"),
++    b.message("answer-2", "The logo is ready."),
++    ...(withHelperAndImage ? [b.delegation("item/completed", helper)] : []),
++    b.event("turn/completed", { status: "completed" }),
++    ...b.nextTurn(2, "The docs are written."),
++  ]);
++}
++
++function insertAgentSteerAcrossQueuedMessageTurn(
++  db: DbConnection,
++  thread: Thread,
++): void {
++  const b = eventBuilder(thread);
++  insertEvents(db, noopNotifier, [
++    b.request(1, "Build the app.", { kind: "thread-start" }),
++    b.event("turn/started", {}),
++    b.accepted(1),
++    b.request(2, "Use the new config.", {
++      kind: "auto",
++      expectedTurnId: turnId,
++    }),
++    b.accepted(2),
++    b.request(3, "[1ma message from thread:thr_peer] Check the docs too.", {
++      kind: "auto",
++      expectedTurnId: turnId,
++    }),
++    b.delegation("item/started", helper),
++    b.request(4, "Then write the docs.", { kind: "new-turn" }),
++    b.accepted(3),
++    b.delegation("item/completed", helper),
++    b.message("answer-1", "The build passed."),
++    b.event("turn/completed", { status: "completed" }),
++    ...b.nextTurn(4, "The docs are written."),
++  ]);
++}
++
++function buildPage(
++  db: DbConnection,
++  thread: Thread,
++  includeNestedRows: boolean,
++  page: ThreadTimelinePageRequest = { kind: "latest", segmentLimit: 20 },
++) {
++  return buildThreadTimelineWithProfile(db, thread, {
++    completedTurnDisplay: "collapse",
++    eventBudget: 1_000,
++    includeClearedContextHistory: false,
++    includeDiagnosticOperations: false,
++    compactionOfferEnabled: false,
++    summarizeShellCommands: true,
++    includeNestedRows,
++    maxInlineOutputChars: 32_000,
++    maxSeq: 0,
++    page,
++  }).response;
++}
++
++function buildRows(
++  db: DbConnection,
++  thread: Thread,
++  includeNestedRows: boolean,
++): TimelineRow[] {
++  return buildPage(db, thread, includeNestedRows).rows;
++}
++
++function foldDetailRows(db: DbConnection, thread: Thread): TimelineRow[][] {
++  return buildRows(db, thread, false).flatMap((row) =>
++    row.kind === "turn"
++      ? [
++          buildTimelineTurnSummaryDetails(db, thread, {
++            completedTurnDisplay: "collapse",
++            deferContent: false,
++            includeDiagnosticOperations: false,
++            itemId: null,
++            sourceSeqEnd: row.sourceSeqEnd,
++            sourceSeqStart: row.sourceSeqStart,
++            summarizeShellCommands: true,
++            turnId,
++          }).rows,
++        ]
++      : [],
++  );
++}
++
++function rangeDetails(
++  db: DbConnection,
++  thread: Thread,
++  range: {
++    completedTurnDisplay: "collapse" | "flat";
++    sourceSeqEnd: number;
++    sourceSeqStart: number;
++  },
++): string[] {
++  return buildTimelineTurnSummaryDetails(db, thread, {
++    ...range,
++    deferContent: false,
++    includeDiagnosticOperations: false,
++    itemId: null,
++    summarizeShellCommands: true,
++    turnId,
++  }).rows.map(signature);
++}
++
++function foldDetails(db: DbConnection, thread: Thread): string[][] {
++  return foldDetailRows(db, thread).map((rows) => rows.map(signature));
++}
++
++function inlineFoldRows(db: DbConnection, thread: Thread): TimelineRow[][] {
++  return buildRows(db, thread, true).flatMap((row) =>
++    row.kind === "turn" ? [row.children ?? []] : [],
++  );
++}
++
++function signature(row: TimelineRow): string {
++  if (row.kind === "conversation") {
++    return row.role === "assistant" ? `assistant:${row.text}` : row.role;
++  }
++  return row.kind === "work" ? `work:${row.workKind}` : row.kind;
++}
++
++function identity(row: TimelineRow): string {
++  return `${row.id} ${signature(row)}`;
++}
++
++const heldTurns: {
++  name: string;
++  insert: (db: DbConnection, thread: Thread) => void;
++}[] = [
++  { name: "a helper finishing in each run", insert: insertHeldTurn },
++  {
++    name: "a warning after the answer",
++    insert: (db, thread) => insertWarnedTurn(db, thread, "after-answer"),
++  },
++  {
++    name: "a warning before the answer's first text",
++    insert: (db, thread) => insertWarnedTurn(db, thread, "before-text"),
++  },
++  {
++    name: "a warning inside the streamed answer",
++    insert: (db, thread) => insertWarnedTurn(db, thread, "inside-text"),
++  },
++  {
++    name: "an owner message accepted when its second run ends",
++    insert: insertOwnerMessageTurn,
++  },
++  {
++    name: "two texts in a row before the helper finishes",
++    insert: insertConsecutiveTextTurn,
++  },
++  {
++    name: "a second helper reporting inside the next run",
++    insert: insertLateHelperTurn,
++  },
++  { name: "a final run that ends in an error", insert: insertFailedTurn },
++  {
++    name: "agent and owner messages accepted together",
++    insert: insertQueuedMessagesTurn,
++  },
++  {
++    name: "agent and owner messages accepted together and answered at once",
++    insert: (db, thread) => insertQueuedMessagesTurn(db, thread, false),
++  },
++  {
++    name: "an image before a message queued for the next turn",
++    insert: insertImageBeforeQueuedMessageTurn,
++  },
++  {
++    name: "an agent message accepted after a message queued for the next turn",
++    insert: insertAgentSteerAcrossQueuedMessageTurn,
++  },
++];
++
++describe("timeline main-run answers", () => {
++  it("keeps the answer of each finished main run of a stored turn visible", () => {
++    const { db, thread } = setup();
++    insertHeldTurn(db, thread);
++
++    for (const includeNestedRows of [false, true]) {
++      expect(buildRows(db, thread, includeNestedRows).map(signature)).toEqual([
++        "user",
++        "assistant:Starting a helper for the second part.",
++        "turn",
++        "assistant:The first part is fine; the helper is still working.",
++        "turn",
++        "assistant:The second part is fine too.",
++      ]);
++    }
++  });
++
++  it.each([true, false])(
++    "keeps work done after a message queued for the next turn below that message (helper and image: %s)",
++    (withHelperAndImage) => {
++      const { db, thread } = setup();
++      insertImageBeforeQueuedMessageTurn(db, thread, withHelperAndImage);
++
++      const rows = buildRows(db, thread, true);
++      const queued = rows.findIndex(
++        (row) =>
++          row.kind === "conversation" &&
++          row.role === "user" &&
++          row.text === "Then write the docs.",
++      );
++      const fold = rows.findIndex(
++        (row) =>
++          row.kind === "turn" &&
++          (row.children ?? []).some(
++            (child) => child.kind === "work" && child.workKind === "command",
++          ),
++      );
++
++      expect(queued).toBeGreaterThan(-1);
++      expect(fold).toBeGreaterThan(queued);
++    },
++  );
++
++  it("answers turn details with the work of one run only", () => {
++    const { db, thread } = setup();
++    insertHeldTurn(db, thread);
++
++    const details = foldDetails(db, thread);
++
++    expect(details).toEqual([
++      ["work:delegation", "work:delegation", "work:command"],
++      ["work:command"],
++    ]);
++  });
++
++  it.each(heldTurns)(
++    "opens each fold of a turn with $name to the steps it holds",
++    ({ insert }) => {
++      const { db, thread } = setup();
++      insert(db, thread);
++
++      const inline = inlineFoldRows(db, thread);
++
++      expect(inline.length).toBeGreaterThan(1);
++      expect(
++        foldDetailRows(db, thread).map((rows) => rows.map(identity)),
++      ).toEqual(inline.map((rows) => rows.map(identity)));
++    },
++  );
++
++  it.each<{ placement: WarningPlacement; details: string[][] }>([
++    {
++      placement: "after-answer",
++      details: [
++        ["work:delegation", "work:command"],
++        ["system", "work:command"],
++      ],
++    },
++    {
++      placement: "before-text",
++      details: [
++        ["work:delegation", "work:command", "system"],
++        ["work:command"],
++      ],
++    },
++    {
++      placement: "inside-text",
++      details: [
++        ["work:delegation", "work:command"],
++        ["system", "work:command"],
++      ],
++    },
++  ])(
++    "keeps the answer out of the fold details with a warning $placement",
++    ({ placement, details }) => {
++      const { db, thread } = setup();
++      insertWarnedTurn(db, thread, placement);
++
++      expect(buildRows(db, thread, false).map(signature)).toEqual([
++        "user",
++        "turn",
++        "assistant:The build passed.",
++        "turn",
++        "assistant:Lint passed as well.",
++      ]);
++      expect(foldDetails(db, thread)).toEqual(details);
++    },
++  );
++
++  it("keeps a text shown next to the answer out of the fold details", () => {
++    const { db, thread } = setup();
++    insertConsecutiveTextTurn(db, thread);
++
++    expect(buildRows(db, thread, false).map(signature)).toEqual([
++      "user",
++      "turn",
++      "assistant:The helper checks the second part.",
++      "assistant:The first part is fine.",
++      "turn",
++      "assistant:The second part is fine too.",
++    ]);
++    expect(foldDetails(db, thread)).toEqual([
++      ["work:delegation", "work:command"],
++      ["work:command"],
++    ]);
++  });
++
++  it("keeps a helper of an earlier run out of the fold details of the next run", () => {
++    const { db, thread } = setup();
++    insertLateHelperTurn(db, thread);
++
++    expect(foldDetails(db, thread)).toEqual([
++      ["work:delegation", "work:delegation", "work:command"],
++      ["work:command", "work:command"],
++    ]);
++  });
++
++  it("shows the last text of the final run of a stored turn that failed", () => {
++    const { db, thread } = setup();
++    insertFailedTurn(db, thread);
++
++    expect(buildRows(db, thread, false).map(signature)).toEqual([
++      "user",
++      "turn",
++      "assistant:The build passed.",
++      "turn",
++      "assistant:Lint passed as well.",
++      "system",
++    ]);
++  });
++
++  it.each([
++    { name: "a completed turn in flat display", state: "completed" as const },
++    { name: "an open turn", state: "open" as const },
++  ])(
++    "answers a whole-turn details request for $name with every step",
++    ({ state }) => {
++      const { db, thread } = setup();
++      insertHeldTurn(db, thread, state);
++
++      expect(
++        rangeDetails(db, thread, {
++          completedTurnDisplay: state === "open" ? "collapse" : "flat",
++          sourceSeqEnd: state === "open" ? 15 : 16,
++          sourceSeqStart: 1,
++        }),
++      ).toEqual([
++        "user",
++        "assistant:Starting a helper for the second part.",
++        "work:delegation",
++        "work:delegation",
++        "work:command",
++        "assistant:The first part is fine; the helper is still working.",
++        "work:command",
++        "assistant:The second part is fine too.",
++      ]);
++    },
++  );
++
++  it("answers a details request for a part of a turn in flat display with that part only", () => {
++    const { db, thread } = setup();
++    insertHeldTurn(db, thread);
++
++    expect(
++      rangeDetails(db, thread, {
++        completedTurnDisplay: "flat",
++        sourceSeqEnd: 14,
++        sourceSeqStart: 13,
++      }),
++    ).toEqual(["work:command", "assistant:The second part is fine too."]);
++  });
++
++  it("answers a details request that names no fold of a held turn with that range only", () => {
++    const { db, thread } = setup();
++    insertHeldTurn(db, thread);
++
++    expect(
++      rangeDetails(db, thread, {
++        completedTurnDisplay: "collapse",
++        sourceSeqEnd: 8,
++        sourceSeqStart: 8,
++      }),
++    ).toEqual([
++      "assistant:The first part is fine; the helper is still working.",
++    ]);
++  });
++
++  it("rejects a details request of a held turn whose bounds are reversed", () => {
++    const { db, thread } = setup();
++    insertHeldTurn(db, thread);
++
++    expect(() =>
++      rangeDetails(db, thread, {
++        completedTurnDisplay: "collapse",
++        sourceSeqEnd: 8,
++        sourceSeqStart: 13,
++      }),
++    ).toThrow("sourceSeqStart must be less than or equal to sourceSeqEnd");
++  });
++
++  it("keeps the cursor of an opened fold valid when the turn is completed again", () => {
++    const { db, thread } = setup();
++    const b = eventBuilder(thread);
++    insertEvents(db, noopNotifier, [
++      b.request(1, "Build every package.", { kind: "thread-start" }),
++      b.event("turn/started", {}),
++      b.accepted(1),
++      b.delegation("item/started", helper),
++      ...Array.from({ length: 201 }, (_, index) =>
++        b.command(`cmd-${index}`, `node build-${index}.js`),
++      ),
++      b.message("answer-1", "Every package is built."),
++      b.mainRun("idle"),
++      b.delegation("item/completed", helper),
++      b.mainRun("running"),
++      b.command("cmd-last", "git status"),
++      b.message("answer-2", "The tree is clean."),
++      b.event("turn/completed", { status: "completed" }),
++    ]);
++    const fold = buildRows(db, thread, false).find(
++      (row) => row.kind === "turn",
++    );
++    if (fold?.kind !== "turn") {
++      throw new Error("Expected a fold row");
++    }
++    const inline = inlineFoldRows(db, thread)[0] ?? [];
++    const request = {
++      completedTurnDisplay: "collapse" as const,
++      deferContent: false,
++      includeDiagnosticOperations: false,
++      itemId: null,
++      sourceSeqEnd: fold.sourceSeqEnd,
++      sourceSeqStart: fold.sourceSeqStart,
++      summarizeShellCommands: false,
++      turnId,
++    };
++    const latest = buildTimelineTurnSummaryDetails(db, thread, request);
++    if (latest.olderCursor === null) {
++      throw new Error("Expected the fold details to span two pages");
++    }
++
++    insertEvents(db, noopNotifier, [
++      b.event("turn/completed", { status: "completed" }),
++    ]);
++    const older = buildTimelineTurnSummaryDetails(db, thread, {
++      ...request,
++      beforeCursor: latest.olderCursor,
++    });
++
++    expect([...older.rows, ...latest.rows].map(signature)).toEqual(
++      inline.map(signature),
++    );
++  });
++
++  it("pages a held turn whose owner message is accepted when its second run ends", () => {
++    const { db, thread } = setup();
++    insertOwnerMessageTurn(db, thread);
++
++    const rows: TimelineRow[] = [];
++    let page = buildPage(db, thread, false, {
++      kind: "latest",
++      segmentLimit: 1,
++    });
++    rows.unshift(...page.rows);
++    for (
++      let cursor = page.timelinePage.olderCursor;
++      cursor !== null;
++      cursor = page.timelinePage.olderCursor
++    ) {
++      page = buildPage(db, thread, false, {
++        kind: "older",
++        segmentLimit: 1,
++        beforeCursor: cursor,
++      });
++      rows.unshift(...page.rows);
++    }
++
++    expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
++    expect(rows.map(signature)).toEqual([
++      "user",
++      "turn",
++      "assistant:The build passed.",
++      "turn",
++      "assistant:Lint passed as well.",
++      "user",
++      "turn",
++      "assistant:The tests passed.",
++    ]);
++  });
++});
+diff --git a/apps/server/test/services/threads/timeline-selection-memo.test.ts b/apps/server/test/services/threads/timeline-selection-memo.test.ts
+index 0b82ce7..1918530 100644
+--- a/apps/server/test/services/threads/timeline-selection-memo.test.ts
++++ b/apps/server/test/services/threads/timeline-selection-memo.test.ts
+@@ -1109,7 +1109,11 @@ describe("latest timeline selection memo", () => {
+       ]);
+       const requestSeq = append(testThread, [
+         acceptedInput(2, "turn-1"),
+-        message("message-1"),
++        {
++          data: { message: "Provider failed" },
++          turnId: "turn-1",
++          type: "provider/error",
++        },
+         agentToolCall("item/started", "turn-1", "agent-2"),
+         userRequest(3, { kind: "new-turn" }, "Queued"),
+       ]);
+diff --git a/apps/server/test/services/threads/timeline-visible-messages.test.ts b/apps/server/test/services/threads/timeline-visible-messages.test.ts
+new file mode 100644
+index 0000000..df839b1
+--- /dev/null
++++ b/apps/server/test/services/threads/timeline-visible-messages.test.ts
+@@ -0,0 +1,372 @@
++import { describe, expect, it } from "vitest";
++import {
++  encodeClientTurnRequestIdNumber,
++  threadScope,
++  turnScope,
++} from "@bb/domain";
++import type { Thread, ThreadEventItemType, ThreadEventType } from "@bb/domain";
++import {
++  createProject,
++  createThread,
++  insertEvents,
++  noopNotifier,
++  upsertHost,
++} from "@bb/db";
++import { createMigratedConnection } from "@bb/db/testing";
++import type { DbConnection, InsertEventInput } from "@bb/db";
++import type { TimelineRow } from "@bb/server-contract";
++import {
++  buildThreadTimelineWithProfile,
++  buildTimelineTurnSummaryDetails,
++} from "../../../src/services/threads/timeline.js";
++
++type ProviderId = "claude-code" | "codex";
++
++const providerThreadId = "provider-root";
++const turnId = "turn-1";
++const helper = {
++  type: "delegation",
++  id: "helper",
++  childRef: "child-helper",
++  label: "Helper",
++  background: true,
++};
++
++function setup(providerId: ProviderId): { db: DbConnection; thread: Thread } {
++  const db = createMigratedConnection();
++  const host = upsertHost(db, noopNotifier, { name: "test-host" });
++  const { project } = createProject(db, noopNotifier, {
++    name: "test-project",
++    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
++  });
++  const thread = createThread(db, noopNotifier, {
++    projectId: project.id,
++    providerId,
++  });
++  return { db, thread };
++}
++
++function eventBuilder(thread: Thread, providerId: ProviderId) {
++  let sequence = 0;
++  const event = (
++    type: ThreadEventType,
++    data: Record<string, unknown>,
++    item: { id: string; kind: ThreadEventItemType } | null = null,
++    parentToolCallId: string | null = null,
++  ): InsertEventInput => {
++    sequence += 1;
++    return {
++      threadId: thread.id,
++      sequence,
++      type,
++      scope: turnScope(turnId),
++      providerThreadId,
++      itemId: item?.id ?? null,
++      itemKind: item?.kind ?? null,
++      parentToolCallId,
++      data: JSON.stringify({ providerThreadId, ...data }),
++    };
++  };
++  const request = (text: string): InsertEventInput => {
++    sequence += 1;
++    return {
++      threadId: thread.id,
++      sequence,
++      type: "client/turn/requested",
++      scope: threadScope(),
++      itemId: null,
++      itemKind: null,
++      parentToolCallId: null,
++      data: JSON.stringify({
++        direction: "outbound",
++        source: "spawn",
++        initiator: "user",
++        request: { method: "thread/start", params: {} },
++        requestId: encodeClientTurnRequestIdNumber({ value: 1 }),
++        senderThreadId: null,
++        input: [{ type: "text", text, mentions: [] }],
++        target: { kind: "thread-start" },
++        execution: {
++          model: "model",
++          serviceTier: "default",
++          reasoningLevel: "medium",
++          permissionMode: "full",
++          source: "client/turn/requested",
++        },
++      }),
++    };
++  };
++  const accepted = (): InsertEventInput =>
++    event("turn/input/accepted", {
++      clientRequestId: encodeClientTurnRequestIdNumber({ value: 1 }),
++    });
++  const command = (id: string, text: string): InsertEventInput =>
++    event(
++      "item/completed",
++      {
++        item: {
++          type: "commandExecution",
++          id,
++          command: text,
++          cwd: "/repo",
++          status: "completed",
++          exitCode: 0,
++          approvalStatus: null,
++        },
++      },
++      { id, kind: "commandExecution" },
++    );
++  const message = (
++    id: string,
++    text: string,
++    parent: string | null = null,
++  ): InsertEventInput =>
++    event(
++      "item/completed",
++      {
++        item: {
++          type: "agentMessage",
++          id,
++          text,
++          ...(parent === null ? {} : { parentToolCallId: parent }),
++        },
++      },
++      { id, kind: "agentMessage" },
++      parent,
++    );
++  const delegation = (
++    type: "item/started" | "item/completed",
++  ): InsertEventInput =>
++    event(
++      type,
++      {
++        item: {
++          ...helper,
++          status: type === "item/started" ? "pending" : "completed",
++        },
++      },
++      { id: helper.id, kind: "delegation" },
++    );
++  const question = (status: "pending" | "resolved"): InsertEventInput => {
++    sequence += 1;
++    return {
++      threadId: thread.id,
++      sequence,
++      type: "system/interaction/lifecycle",
++      scope: turnScope(turnId),
++      providerThreadId,
++      itemId: null,
++      itemKind: null,
++      parentToolCallId: null,
++      data: JSON.stringify({
++        interaction: {
++          id: "question-1",
++          status,
++          statusReason: null,
++          origin: {
++            kind: "provider",
++            providerId,
++            providerRequestId: "request-question-1",
++          },
++          payload: {
++            kind: "user_question",
++            questions: [
++              {
++                id: "target",
++                prompt: "Which target should I deploy to?",
++                shortLabel: "Target",
++                multiSelect: false,
++                options: [
++                  { value: "staging", label: "Staging" },
++                  { value: "production", label: "Production" },
++                ],
++                allowFreeText: true,
++              },
++            ],
++          },
++          resolution:
++            status === "resolved"
++              ? {
++                  kind: "user_answer",
++                  answers: { target: { selected: ["staging"] } },
++                }
++              : null,
++        },
++      }),
++    };
++  };
++  return { accepted, command, delegation, event, message, question, request };
++}
++
++function insertQuestionTurn(
++  db: DbConnection,
++  thread: Thread,
++  providerId: ProviderId,
++): void {
++  const b = eventBuilder(thread, providerId);
++  insertEvents(db, noopNotifier, [
++    b.request("Deploy the release."),
++    b.event("turn/started", {}),
++    b.accepted(),
++    b.command("cmd-1", "pnpm build"),
++    b.message("note", "The build passed; here is the plan."),
++    b.command("cmd-2", "git status"),
++    b.question("pending"),
++    b.question("resolved"),
++    b.command("cmd-3", "pnpm deploy"),
++    b.message("answer", "Deployed to staging."),
++    b.event("turn/completed", { status: "completed" }),
++  ]);
++}
++
++function insertSpanningStepTurn(
++  db: DbConnection,
++  thread: Thread,
++  providerId: ProviderId,
++): void {
++  const b = eventBuilder(thread, providerId);
++  insertEvents(db, noopNotifier, [
++    b.request("Check both parts."),
++    b.event("turn/started", {}),
++    b.accepted(),
++    b.delegation("item/started"),
++    b.command("cmd-1", "ls src"),
++    b.message("note", "The helper checks the second part."),
++    b.command("cmd-2", "git status"),
++    b.message("helper-report", "Helper report.", helper.id),
++    b.delegation("item/completed"),
++    b.command("cmd-3", "git diff"),
++    b.message("answer", "Both parts pass."),
++    b.event("turn/completed", { status: "completed" }),
++  ]);
++}
++
++function buildRows(
++  db: DbConnection,
++  thread: Thread,
++  includeNestedRows: boolean,
++): TimelineRow[] {
++  return buildThreadTimelineWithProfile(db, thread, {
++    completedTurnDisplay: "collapse",
++    eventBudget: 1_000,
++    includeClearedContextHistory: false,
++    includeDiagnosticOperations: false,
++    compactionOfferEnabled: false,
++    summarizeShellCommands: true,
++    includeNestedRows,
++    maxInlineOutputChars: 32_000,
++    maxSeq: 0,
++    page: { kind: "latest", segmentLimit: 20 },
++  }).response.rows;
++}
++
++function foldDetails(db: DbConnection, thread: Thread): string[][] {
++  return buildRows(db, thread, false).flatMap((row) =>
++    row.kind === "turn"
++      ? [
++          buildTimelineTurnSummaryDetails(db, thread, {
++            completedTurnDisplay: "collapse",
++            deferContent: false,
++            includeDiagnosticOperations: false,
++            itemId: null,
++            sourceSeqEnd: row.sourceSeqEnd,
++            sourceSeqStart: row.sourceSeqStart,
++            summarizeShellCommands: true,
++            turnId,
++          }).rows.map(identity),
++        ]
++      : [],
++  );
++}
++
++function inlineFolds(db: DbConnection, thread: Thread): string[][] {
++  return buildRows(db, thread, true).flatMap((row) =>
++    row.kind === "turn" ? [(row.children ?? []).map(identity)] : [],
++  );
++}
++
++function signature(row: TimelineRow): string {
++  if (row.kind === "conversation") {
++    return row.role === "assistant" ? `assistant:${row.text}` : row.role;
++  }
++  return row.kind === "work" ? `work:${row.workKind}` : row.kind;
++}
++
++function identity(row: TimelineRow): string {
++  return `${row.id} ${signature(row)}`;
++}
++
++function withoutIds(folds: string[][]): string[][] {
++  return folds.map((rows) =>
++    rows.map((row) => row.slice(row.indexOf(" ") + 1)),
++  );
++}
++
++const providers: { name: string; providerId: ProviderId }[] = [
++  { name: "a Claude Code turn", providerId: "claude-code" },
++  { name: "a Codex turn", providerId: "codex" },
++];
++
++describe("timeline visible messages of a completed turn", () => {
++  it.each(providers)(
++    "shows the text and the answered question card of $name as rows of their own",
++    ({ providerId }) => {
++      const { db, thread } = setup(providerId);
++      insertQuestionTurn(db, thread, providerId);
++
++      for (const includeNestedRows of [false, true]) {
++        expect(buildRows(db, thread, includeNestedRows).map(signature)).toEqual(
++          [
++            "user",
++            "turn",
++            "assistant:The build passed; here is the plan.",
++            "turn",
++            "work:question",
++            "turn",
++            "assistant:Deployed to staging.",
++          ],
++        );
++      }
++    },
++  );
++
++  it.each(providers)(
++    "opens each fold of $name with a question card to exactly its own steps",
++    ({ providerId }) => {
++      const { db, thread } = setup(providerId);
++      insertQuestionTurn(db, thread, providerId);
++
++      const details = foldDetails(db, thread);
++
++      expect(withoutIds(details)).toEqual([
++        ["work:command"],
++        ["work:command"],
++        ["work:command"],
++      ]);
++      expect(details).toEqual(inlineFolds(db, thread));
++    },
++  );
++
++  it.each(providers)(
++    "opens each fold of $name with a step that spans a text to exactly its own steps",
++    ({ providerId }) => {
++      const { db, thread } = setup(providerId);
++      insertSpanningStepTurn(db, thread, providerId);
++
++      expect(buildRows(db, thread, false).map(signature)).toEqual([
++        "user",
++        "turn",
++        "assistant:The helper checks the second part.",
++        "turn",
++        "assistant:Both parts pass.",
++      ]);
++      const details = foldDetails(db, thread);
++
++      expect(withoutIds(details)).toEqual([
++        ["work:delegation", "work:command"],
++        ["work:command", "work:command"],
++      ]);
++      expect(details).toEqual(inlineFolds(db, thread));
++    },
++  );
++});
+diff --git a/packages/provider-bridge-protocol/recordings/row-counts.json b/packages/provider-bridge-protocol/recordings/row-counts.json
+index eadd82b..3a1973d 100644
+--- a/packages/provider-bridge-protocol/recordings/row-counts.json
++++ b/packages/provider-bridge-protocol/recordings/row-counts.json
+@@ -1,13 +1,13 @@
+ {
+   "acp-cursor/approval-allow": {
+     "events": 34,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "acp-cursor/approval-deny": {
+     "events": 32,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -31,7 +31,7 @@
+   },
+   "acp-cursor/steer": {
+     "events": 71,
+-    "rows": 2,
++    "rows": 8,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -43,25 +43,25 @@
+   },
+   "acp-cursor/subagent": {
+     "events": 53,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "acp-cursor/turn-tools": {
+     "events": 101,
+-    "rows": 2,
++    "rows": 6,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "acp-cursor/user-question": {
+     "events": 29,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "acp-cursor/web-search": {
+     "events": 54,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -85,7 +85,7 @@
+   },
+   "claude-code/compaction": {
+     "events": 77,
+-    "rows": 3,
++    "rows": 16,
+     "unhandled": 2,
+     "grammarDrops": 0
+   },
+@@ -103,7 +103,7 @@
+   },
+   "claude-code/plan-mode": {
+     "events": 54,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -115,7 +115,7 @@
+   },
+   "claude-code/steer": {
+     "events": 77,
+-    "rows": 3,
++    "rows": 16,
+     "unhandled": 2,
+     "grammarDrops": 0
+   },
+@@ -151,13 +151,13 @@
+   },
+   "codex/approval-allow": {
+     "events": 27,
+-    "rows": 2,
++    "rows": 3,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "codex/approval-deny": {
+     "events": 31,
+-    "rows": 2,
++    "rows": 3,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -175,7 +175,7 @@
+   },
+   "codex/compaction": {
+     "events": 87,
+-    "rows": 3,
++    "rows": 14,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -217,7 +217,7 @@
+   },
+   "codex/steer": {
+     "events": 87,
+-    "rows": 3,
++    "rows": 14,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -235,7 +235,7 @@
+   },
+   "codex/turn-tools": {
+     "events": 48,
+-    "rows": 2,
++    "rows": 3,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -253,7 +253,7 @@
+   },
+   "pi/compaction": {
+     "events": 39,
+-    "rows": 3,
++    "rows": 5,
+     "unhandled": 2,
+     "grammarDrops": 0
+   },
+@@ -277,7 +277,7 @@
+   },
+   "pi/steer": {
+     "events": 39,
+-    "rows": 3,
++    "rows": 5,
+     "unhandled": 2,
+     "grammarDrops": 0
+   },
+@@ -289,7 +289,7 @@
+   },
+   "pi/subagent": {
+     "events": 40,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+diff --git a/packages/thread-view/src/apply-turn-message-detail.ts b/packages/thread-view/src/apply-turn-message-detail.ts
+index 2df2231..18dfd5b 100644
+--- a/packages/thread-view/src/apply-turn-message-detail.ts
++++ b/packages/thread-view/src/apply-turn-message-detail.ts
+@@ -7,6 +7,7 @@ import type {
+ import {
+   findLastTerminalTimelineMessage,
+   isSingletonContextManagementOperation,
++  isTimelineCompletedTurnVisibleMessage,
+   isTimelineTerminalMessage,
+   isTimelineUngroupableMessage,
+ } from "./timeline-message-helpers.js";
+@@ -49,7 +50,10 @@ function shouldIncludeSummaryTurnMessages(
+     if (terminalMessage && isTimelineTerminalMessage(message)) {
+       return true;
+     }
+-    if (isTimelineUngroupableMessage(message)) {
++    if (
++      isTimelineUngroupableMessage(message) ||
++      isTimelineCompletedTurnVisibleMessage(message)
++    ) {
+       return true;
+     }
+     if (terminalMessage && foundTerminalMessage) {
+@@ -101,6 +105,7 @@ function summarizeTurn(turn: EventProjectionTurn): EventProjectionTurn {
+     ...(turn.externalUserBoundarySeqs
+       ? { externalUserBoundarySeqs: turn.externalUserBoundarySeqs }
+       : {}),
++    ...(turn.mainRunIdleSeqs ? { mainRunIdleSeqs: turn.mainRunIdleSeqs } : {}),
+   };
+   if (terminalMessage) {
+     detailedTurn.terminalMessage = terminalMessage;
+diff --git a/packages/thread-view/src/build-thread-timeline.ts b/packages/thread-view/src/build-thread-timeline.ts
+index b7beca3..53810bf 100644
+--- a/packages/thread-view/src/build-thread-timeline.ts
++++ b/packages/thread-view/src/build-thread-timeline.ts
+@@ -152,6 +152,11 @@ export interface ThreadTimelineFromEventsResult {
+ 
+ interface BuildThreadTimelineTurnDetailsFromEventsOptions {
+   completedTurnDisplay: CompletedTurnDisplay;
++  fold?: {
++    externalUserBoundarySeqs: readonly number[];
++    sourceSeqEnd: number;
++    sourceSeqStart: number;
++  };
+   includeDiagnosticOperations: boolean;
+   sourceSeqStart: number;
+   summarizeShellCommands: boolean;
+@@ -1359,10 +1364,31 @@ function findTurnSummaryStartingAt(
+   return match;
+ }
+ 
++function findTurnSummaryWithBounds(
++  plan: readonly TimelineRowPlan[],
++  turnId: string,
++  fold: { sourceSeqEnd: number; sourceSeqStart: number },
++): Extract<TimelineRowPlan, { kind: "summary" }> | undefined {
++  return plan.find(
++    (item): item is Extract<TimelineRowPlan, { kind: "summary" }> =>
++      item.kind === "summary" &&
++      item.row.turnId === turnId &&
++      item.row.sourceSeqStart === fold.sourceSeqStart &&
++      item.row.sourceSeqEnd === fold.sourceSeqEnd,
++  );
++}
++
+ export function buildThreadTimelineTurnDetailsFromEvents(
+   args: BuildThreadTimelineTurnDetailsFromEventsArgs,
+ ): ThreadTimelineTurnDetailsFromEventsResult {
+   const projection = buildEventProjectionEntries(args.events, {
++    ...(args.options.fold === undefined
++      ? {}
++      : {
++          externalUserBoundarySeqsByTurnId: new Map([
++            [args.options.turnId, args.options.fold.externalUserBoundarySeqs],
++          ]),
++        }),
+     includeDiagnosticOperations: args.options.includeDiagnosticOperations,
+     providerDisplayName: args.options.providerDisplayName,
+     threadStatus: args.options.threadStatus,
+@@ -1391,18 +1417,22 @@ export function buildThreadTimelineTurnDetailsFromEvents(
+     options.completedTurnDisplay,
+     options.rowIdPrefix,
+   );
+-  const matchingSummary = findTurnSummaryStartingAt(
+-    plan,
+-    args.options.turnId,
+-    args.options.sourceSeqStart,
+-  );
++  const fold = args.options.fold;
++  const matchingSummary =
++    fold === undefined
++      ? findTurnSummaryStartingAt(
++          plan,
++          args.options.turnId,
++          args.options.sourceSeqStart,
++        )
++      : findTurnSummaryWithBounds(plan, args.options.turnId, fold);
+   if (matchingSummary) {
+     return {
+       kind: "matched",
+       rows: materializeTimelineMessages(matchingSummary.messages, options),
+     };
+   }
+-  if (plan.some((item) => item.kind === "summary")) {
++  if (fold !== undefined || plan.some((item) => item.kind === "summary")) {
+     return { kind: "missing-match" };
+   }
+   return {
+diff --git a/packages/thread-view/src/completed-turn-grouping.ts b/packages/thread-view/src/completed-turn-grouping.ts
+index b093b49..c4ccf96 100644
+--- a/packages/thread-view/src/completed-turn-grouping.ts
++++ b/packages/thread-view/src/completed-turn-grouping.ts
+@@ -7,6 +7,7 @@ import { getMessageStartedAt } from "./format-helpers.js";
+ import {
+   findLastTerminalTimelineMessage,
+   isSingletonContextManagementOperation,
++  isTimelineCompletedTurnVisibleMessage,
+   isTimelineUngroupableMessage,
+ } from "./timeline-message-helpers.js";
+ 
+@@ -142,46 +143,21 @@ function splitCompletedTurnMessages(
+   };
+ }
+ 
+-function isAssistantResponseMessage(
+-  message: EventProjectionMessage | undefined,
+-): boolean {
++function isCompletedTurnRowMessage(message: EventProjectionMessage): boolean {
+   return (
+-    message?.kind === "assistant-text" && message.isLegacyUserMessage !== true
++    isTimelineUngroupableMessage(message) ||
++    isTimelineCompletedTurnVisibleMessage(message)
+   );
+ }
+ 
+-function findVisibleResponseMessageIds(
+-  summaryMessages: readonly EventProjectionMessage[],
+-  terminalMessage: EventProjectionMessage | undefined,
+-): Set<string> {
+-  const visibleIds = new Set<string>();
+-  for (let index = 0; index < summaryMessages.length; index += 1) {
+-    const message = summaryMessages[index];
+-    const nextMessage = summaryMessages[index + 1] ?? terminalMessage;
+-    if (
+-      isAssistantResponseMessage(message) &&
+-      isAssistantResponseMessage(nextMessage)
+-    ) {
+-      visibleIds.add(message.id);
+-    }
+-  }
+-  return visibleIds;
+-}
+-
+ function groupCompletedTurnSummaryMessages(
+   turn: EventProjectionTurn,
+   summaryMessages: EventProjectionMessage[],
+-  terminalMessage: EventProjectionMessage | undefined,
+ ): CompletedTurnSummaryItem[] {
+   const externalBoundarySeqs = turn.externalUserBoundarySeqs ?? [];
+-  const visibleResponseIds = findVisibleResponseMessageIds(
+-    summaryMessages,
+-    terminalMessage,
+-  );
+   if (
+     externalBoundarySeqs.length === 0 &&
+-    visibleResponseIds.size === 0 &&
+-    !summaryMessages.some(isTimelineUngroupableMessage)
++    !summaryMessages.some(isCompletedTurnRowMessage)
+   ) {
+     return [
+       {
+@@ -256,15 +232,7 @@ function groupCompletedTurnSummaryMessages(
+ 
+   for (const message of summaryMessages) {
+     flushExternalBoundariesBefore(message);
+-    if (visibleResponseIds.has(message.id)) {
+-      flushGroupedMessages();
+-      items.push({
+-        kind: "ungrouped-message",
+-        message,
+-      });
+-      continue;
+-    }
+-    if (isTimelineUngroupableMessage(message)) {
++    if (isCompletedTurnRowMessage(message)) {
+       flushGroupedMessages(
+         message.kind === "user" && message.initiator === "user",
+       );
+@@ -293,11 +261,7 @@ export function groupCompletedTurnMessages(
+     splitCompletedTurnMessages(messages, turn.terminalMessage);
+   return {
+     summaryItems: unwrapSingletonContextManagementGroups(
+-      groupCompletedTurnSummaryMessages(
+-        turn,
+-        summaryMessages,
+-        terminalMessages[0],
+-      ),
++      groupCompletedTurnSummaryMessages(turn, summaryMessages),
+     ),
+     terminalMessages,
+     trailingMessages,
+diff --git a/packages/thread-view/src/event-projection.ts b/packages/thread-view/src/event-projection.ts
+index c937d1a..f562e90 100644
+--- a/packages/thread-view/src/event-projection.ts
++++ b/packages/thread-view/src/event-projection.ts
+@@ -51,6 +51,7 @@ export interface EventProjectionTurn {
+   status: EventProjectionTurnStatus;
+   summaryCount: number;
+   externalUserBoundarySeqs?: number[];
++  mainRunIdleSeqs?: number[];
+   terminalMessage?: EventProjectionMessage;
+   messages?: EventProjectionMessage[];
+ }
+diff --git a/packages/thread-view/src/group-event-projection-turns.ts b/packages/thread-view/src/group-event-projection-turns.ts
+index 47cbd0f..b2727b8 100644
+--- a/packages/thread-view/src/group-event-projection-turns.ts
++++ b/packages/thread-view/src/group-event-projection-turns.ts
+@@ -327,6 +327,22 @@ export function groupEventProjectionTurns(
+       continue;
+     }
+ 
++    if (event.type === "turn/mainRun/updated") {
++      const existing = turnsById.get(
++        requireThreadEventScopeTurnId({
++          type: event.type,
++          scope: event.scope,
++        }),
++      );
++      if (existing && event.state === "idle") {
++        existing.turn.mainRunIdleSeqs = [
++          ...(existing.turn.mainRunIdleSeqs ?? []),
++          meta.seq,
++        ];
++      }
++      continue;
++    }
++
+     if (event.type === "turn/input/accepted") {
+       const turnId = requireThreadEventScopeTurnId({
+         type: event.type,
+diff --git a/packages/thread-view/src/timeline-message-helpers.ts b/packages/thread-view/src/timeline-message-helpers.ts
+index b564683..ec784e7 100644
+--- a/packages/thread-view/src/timeline-message-helpers.ts
++++ b/packages/thread-view/src/timeline-message-helpers.ts
+@@ -32,6 +32,17 @@ export function isTimelineUngroupableMessage(
+   return false;
+ }
+ 
++export function isTimelineCompletedTurnVisibleMessage(
++  message: EventProjectionMessage,
++): boolean {
++  return (
++    message.kind === "assistant-text" ||
++    message.kind === "user-question-lifecycle" ||
++    message.kind === "plugin-form-lifecycle" ||
++    message.kind === "image-generation"
++  );
++}
++
+ export function isSingletonContextManagementOperation(
+   messages: readonly EventProjectionMessage[],
+ ): boolean {
+diff --git a/packages/thread-view/src/timeline-noise-events.ts b/packages/thread-view/src/timeline-noise-events.ts
+index 9607a92..16a3625 100644
+--- a/packages/thread-view/src/timeline-noise-events.ts
++++ b/packages/thread-view/src/timeline-noise-events.ts
+@@ -6,5 +6,4 @@ export const THREAD_TIMELINE_EXCLUDED_EVENT_TYPES = [
+   "thread/contextWindowUsage/updated",
+   "thread/tokenUsage/updated",
+   "turn/diff/updated",
+-  "turn/mainRun/updated",
+ ] as const satisfies readonly ThreadEventType[];
+diff --git a/packages/thread-view/src/timeline-row-plan.ts b/packages/thread-view/src/timeline-row-plan.ts
+index 83d5481..df36a33 100644
+--- a/packages/thread-view/src/timeline-row-plan.ts
++++ b/packages/thread-view/src/timeline-row-plan.ts
+@@ -39,10 +39,14 @@ function planTurn(
+ 
+   const { summaryItems, terminalMessages, trailingMessages } =
+     groupCompletedTurnMessages(turn);
++  const mainRunIdleSeqs = turn.mainRunIdleSeqs ?? [];
++  const externalBoundarySeqs = turn.externalUserBoundarySeqs ?? [];
+   const plan: TimelineRowPlan[] = [];
++  let previousSeqEnd = -Infinity;
+   for (const item of summaryItems) {
+     if (item.kind === "ungrouped-message") {
+       plan.push(messagePlan(item.message));
++      previousSeqEnd = item.message.sourceSeqEnd;
+       continue;
+     }
+     if (item.summaryCount === 0 && item.sourceMessages.length === 0) continue;
+@@ -68,6 +72,18 @@ function planTurn(
+         completedAt = Math.max(completedAt ?? -Infinity, message.createdAt);
+       }
+     }
++    if (!useTurnBounds) {
++      const start = sourceSeqStart;
++      const lowerBound = Math.max(
++        previousSeqEnd,
++        ...externalBoundarySeqs.filter((seq) => seq < start),
++      );
++      const idleSeq = mainRunIdleSeqs
++        .filter((seq) => seq > lowerBound && seq < start)
++        .at(-1);
++      sourceSeqStart = idleSeq ?? sourceSeqStart;
++    }
++    previousSeqEnd = sourceSeqEnd;
+     const suffix = item.segmentIndex === null ? "" : `:${item.segmentIndex}`;
+     plan.push({
+       kind: "summary",
+diff --git a/packages/thread-view/test/completed-turn-grouping.test.ts b/packages/thread-view/test/completed-turn-grouping.test.ts
+index d0a1465..67a290b 100644
+--- a/packages/thread-view/test/completed-turn-grouping.test.ts
++++ b/packages/thread-view/test/completed-turn-grouping.test.ts
+@@ -172,10 +172,10 @@ describe("groupCompletedTurnMessages", () => {
+     expect(groups.trailingMessages).toEqual([]);
+   });
+ 
+-  it("uses one summary group when no messages are ungroupable", () => {
++  it("uses one summary group when no message is shown on its own", () => {
+     const messages = [
+-      assistantMessage({ id: "assistant-1", seq: 1 }),
+-      commandMessage({ id: "command-1", seq: 2 }),
++      commandMessage({ id: "command-1", seq: 1 }),
++      commandMessage({ id: "command-2", seq: 2 }),
+     ];
+     const groups = groupCompletedTurnMessages(
+       completedTurn(messages, undefined),
+@@ -191,11 +191,11 @@ describe("groupCompletedTurnMessages", () => {
+       },
+     ]);
+     expect(summarySourceMessageIds(groups)).toEqual([
+-      ["assistant-1", "command-1"],
++      ["command-1", "command-2"],
+     ]);
+   });
+ 
+-  it("folds narration that precedes work and keeps the response that precedes the terminal text", () => {
++  it("shows narration that precedes work and the response that precedes the terminal text", () => {
+     const narration = assistantMessage({ id: "narration", seq: 1 });
+     const command = commandMessage({ id: "command", seq: 2 });
+     const answer = assistantMessage({ id: "answer", seq: 3 });
+@@ -205,13 +205,14 @@ describe("groupCompletedTurnMessages", () => {
+     );
+ 
+     expect(groups.summaryItems).toMatchObject([
++      { kind: "ungrouped-message", message: { id: "narration" } },
+       {
+         kind: "summary",
+         startedAt: 1,
+         completedAt: 4,
+         segmentIndex: 0,
+-        sourceMessages: [{ id: "narration" }, { id: "command" }],
+-        summaryCount: 2,
++        sourceMessages: [{ id: "command" }],
++        summaryCount: 1,
+       },
+       { kind: "ungrouped-message", message: { id: "answer" } },
+     ]);
+@@ -229,9 +230,10 @@ describe("groupCompletedTurnMessages", () => {
+ 
+     expect(groups.summaryItems).toMatchObject([
+       { kind: "ungrouped-message", message: { id: "first" } },
++      { kind: "ungrouped-message", message: { id: "second" } },
+       {
+         kind: "summary",
+-        sourceMessages: [{ id: "second" }, { id: "command" }],
++        sourceMessages: [{ id: "command" }],
+       },
+     ]);
+     expect(groups.terminalMessages).toEqual([terminal]);
+@@ -275,9 +277,9 @@ describe("groupCompletedTurnMessages", () => {
+   it("segments summary groups around converted legacy user messages", () => {
+     const turn = completedTurn(
+       [
+-        assistantMessage({ id: "assistant-before", seq: 1 }),
++        commandMessage({ id: "command-before", seq: 1 }),
+         legacyUserMessage({ id: "legacy-user-message", seq: 2 }),
+-        assistantMessage({ id: "assistant-after", seq: 3 }),
++        commandMessage({ id: "command-after", seq: 3 }),
+       ],
+       undefined,
+     );
+@@ -306,8 +308,8 @@ describe("groupCompletedTurnMessages", () => {
+       },
+     ]);
+     expect(summarySourceMessageIds(groups)).toEqual([
+-      ["assistant-before"],
+-      ["assistant-after"],
++      ["command-before"],
++      ["command-after"],
+     ]);
+   });
+ 
+diff --git a/packages/thread-view/test/completed-turn-main-run-answers.test.ts b/packages/thread-view/test/completed-turn-main-run-answers.test.ts
+new file mode 100644
+index 0000000..fb9568b
+--- /dev/null
++++ b/packages/thread-view/test/completed-turn-main-run-answers.test.ts
+@@ -0,0 +1,653 @@
++import type { TimelineRow } from "@bb/server-contract";
++import { describe, expect, it } from "vitest";
++import { EMPTY_ACCEPTED_CLIENT_REQUEST_CONTEXT } from "../src/accepted-client-request-context.js";
++import { buildThreadTimelineFromProjection } from "../src/build-thread-timeline.js";
++import { formatThreadTimelineText } from "../src/format-timeline-text.js";
++import {
++  createTimelineEventFactory,
++  renderTimelineFixture,
++} from "./timeline-test-harness.js";
++import type { TimelineEventFactory } from "./timeline-test-harness.js";
++
++type TimelineFixtureEvent = ReturnType<
++  TimelineEventFactory[keyof TimelineEventFactory]
++>;
++
++const MAIN_RUN_EVENT_TYPE = "turn/mainRun/updated";
++
++function renderCompleted(
++  events: TimelineFixtureEvent[],
++  options: {
++    completedTurnDisplay?: "collapse" | "flat";
++    includeNestedRows?: boolean;
++  } = {},
++) {
++  return renderTimelineFixture({
++    completedTurnDisplay: options.completedTurnDisplay ?? "collapse",
++    events,
++    includeNestedRows: options.includeNestedRows ?? true,
++    projectionOptions: {
++      threadStatus: "idle",
++      turnMessageDetail: "summary",
++    },
++  });
++}
++
++function withoutMainRunEvents(
++  events: TimelineFixtureEvent[],
++): TimelineFixtureEvent[] {
++  return events.filter((event) => event.type !== MAIN_RUN_EVENT_TYPE);
++}
++
++function rowSignature(row: TimelineRow): string {
++  if (row.kind === "conversation") {
++    return row.role === "assistant" ? `assistant:${row.text}` : `${row.role}`;
++  }
++  if (row.kind === "turn") {
++    return `turn:${/:turn(:\d+)?$/.exec(row.id)?.[1] ?? ""}`;
++  }
++  return row.kind === "work" ? `work:${row.workKind}` : row.kind;
++}
++
++function rootAssistantTexts(rows: readonly TimelineRow[]): string[] {
++  return rows.flatMap((row) =>
++    row.kind === "conversation" && row.role === "assistant" ? [row.text] : [],
++  );
++}
++
++function helperRunEvents(): TimelineFixtureEvent[] {
++  const event = createTimelineEventFactory({ threadId: "thread-1" });
++  const request = event.clientTurnRequested({
++    target: { kind: "new-turn" },
++    text: "Compare the two storage options.",
++  });
++  return [
++    request,
++    event.turnStarted(),
++    event.inputAccepted({ clientRequestId: request.data.requestId }),
++    event.assistantCompleted({
++      itemId: "narration",
++      text: "I will ask two helpers to look at each option.",
++    }),
++    event.delegationStarted({
++      itemId: "helper-a",
++      childRef: "child-a",
++      label: "Option A",
++      background: true,
++    }),
++    event.delegationStarted({
++      itemId: "helper-b",
++      childRef: "child-b",
++      label: "Option B",
++      background: true,
++    }),
++    event.assistantCompleted({
++      itemId: "helper-b-note",
++      parentToolCallId: "helper-b",
++      text: "Helper B is reading the docs.",
++    }),
++    event.commandCompleted({ itemId: "main-ls", command: "ls docs" }),
++    event.assistantCompleted({
++      itemId: "answer-1",
++      text: "Both helpers are running; I will report as each one finishes.",
++    }),
++    event.turnMainRunUpdated({ state: "idle" }),
++    event.assistantCompleted({
++      itemId: "helper-b-report",
++      parentToolCallId: "helper-b",
++      text: "Option B report from the helper.",
++    }),
++    event.delegationCompleted({
++      itemId: "helper-b",
++      childRef: "child-b",
++      label: "Option B",
++      background: true,
++    }),
++    event.turnMainRunUpdated({ state: "running" }),
++    event.commandCompleted({ itemId: "main-diff", command: "git diff --stat" }),
++    event.assistantCompleted({
++      itemId: "answer-2",
++      text: "Option B is ready: it needs no server.",
++    }),
++    event.turnMainRunUpdated({ state: "idle" }),
++    event.assistantCompleted({
++      itemId: "helper-a-report",
++      parentToolCallId: "helper-a",
++      text: "Option A report from the helper.",
++    }),
++    event.delegationCompleted({
++      itemId: "helper-a",
++      childRef: "child-a",
++      label: "Option A",
++      background: true,
++    }),
++    event.turnMainRunUpdated({ state: "running" }),
++    event.commandCompleted({ itemId: "main-test", command: "pnpm test" }),
++    event.assistantCompleted({
++      itemId: "answer-3",
++      text: "Option A is ready too; I recommend option B.",
++    }),
++    event.turnCompleted(),
++  ];
++}
++
++describe("completed turn main-run answers", () => {
++  it("keeps the answer that ends each main run and folds the work between them", () => {
++    const timeline = renderCompleted(helperRunEvents());
++
++    expect(timeline.rows.map(rowSignature)).toEqual([
++      "user",
++      "assistant:I will ask two helpers to look at each option.",
++      "turn::0",
++      "assistant:Both helpers are running; I will report as each one finishes.",
++      "turn::1",
++      "assistant:Option B is ready: it needs no server.",
++      "turn::2",
++      "assistant:Option A is ready too; I recommend option B.",
++    ]);
++    const summaries = timeline.rows.filter(
++      (row): row is Extract<TimelineRow, { kind: "turn" }> =>
++        row.kind === "turn",
++    );
++    expect(
++      summaries.map((row) => (row.children ?? []).map(rowSignature)),
++    ).toEqual([
++      ["work:delegation", "work:delegation", "work:command"],
++      ["work:command"],
++      ["work:command"],
++    ]);
++    expect(rootAssistantTexts(timeline.rows)).not.toContain(
++      "Option B report from the helper.",
++    );
++    expect(rootAssistantTexts(timeline.rows)).not.toContain(
++      "Option A report from the helper.",
++    );
++  });
++
++  it("keeps the same rows when only summary detail is loaded", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const timeline = renderCompleted(
++      [
++        event.turnStarted(),
++        event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++        event.assistantCompleted({
++          itemId: "answer-1",
++          text: "The build passed.",
++        }),
++        event.turnMainRunUpdated({ state: "idle" }),
++        event.turnMainRunUpdated({ state: "running" }),
++        event.commandCompleted({ itemId: "cmd-2", command: "pnpm lint" }),
++        event.assistantCompleted({
++          itemId: "answer-2",
++          text: "Lint passed as well.",
++        }),
++        event.turnCompleted(),
++      ],
++      { includeNestedRows: false },
++    );
++
++    const fromSummaryDetail = buildThreadTimelineFromProjection({
++      acceptedClientRequestContext: EMPTY_ACCEPTED_CLIENT_REQUEST_CONTEXT,
++      contextWindowEvents: [],
++      events: [],
++      options: {
++        completedTurnDisplay: "collapse",
++        includeDiagnosticOperations: false,
++        includeNestedRows: false,
++        isLatestPage: false,
++        omitSettledDelegationChildRows: false,
++        summarizeShellCommands: true,
++        threadName: "",
++        threadStatus: "idle",
++        workspaceRoot: null,
++      },
++      projection: timeline.projection,
++    });
++
++    expect(timeline.rows.map(rowSignature)).toEqual([
++      "turn::0",
++      "assistant:The build passed.",
++      "turn::1",
++      "assistant:Lint passed as well.",
++    ]);
++    expect(fromSummaryDetail.rows).toEqual(timeline.rows);
++  });
++
++  it("never takes a helper's text as the answer of a main run", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const events: TimelineFixtureEvent[] = [
++      event.turnStarted(),
++      event.delegationStarted({
++        itemId: "helper",
++        childRef: "child-helper",
++        label: "Tests",
++        background: true,
++      }),
++      event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++      event.assistantCompleted({
++        itemId: "answer-1",
++        text: "The build passed; the helper is still testing.",
++      }),
++      event.assistantCompleted({
++        itemId: "helper-note",
++        parentToolCallId: "helper",
++        text: "Helper is running the tests.",
++      }),
++      event.assistantCompleted({
++        itemId: "earlier-helper-note",
++        parentToolCallId: "helper-of-an-earlier-turn",
++        text: "A helper of an earlier turn reports late.",
++      }),
++      event.turnMainRunUpdated({ state: "idle" }),
++      event.delegationCompleted({
++        itemId: "helper",
++        childRef: "child-helper",
++        label: "Tests",
++        background: true,
++      }),
++      event.turnMainRunUpdated({ state: "running" }),
++      event.commandCompleted({ itemId: "cmd-2", command: "pnpm lint" }),
++      event.assistantCompleted({
++        itemId: "answer-2",
++        text: "Lint passed as well.",
++      }),
++      event.turnCompleted(),
++    ];
++
++    expect(renderCompleted(events).rows.map(rowSignature)).toEqual([
++      "turn::0",
++      "assistant:The build passed; the helper is still testing.",
++      "turn::1",
++      "assistant:Lint passed as well.",
++    ]);
++  });
++
++  it("leaves flat display as it is without main-run events", () => {
++    const flat = renderCompleted(helperRunEvents(), {
++      completedTurnDisplay: "flat",
++    });
++    const flatWithoutEvent = renderCompleted(
++      withoutMainRunEvents(helperRunEvents()),
++      { completedTurnDisplay: "flat" },
++    );
++
++    expect(flat.turnRows).toEqual([]);
++    expect(flat.rows).toEqual(flatWithoutEvent.rows);
++  });
++
++  it("renders a single run with narration, work and a final text the same with and without the event", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const events: TimelineFixtureEvent[] = [
++      event.turnStarted(),
++      event.assistantCompleted({
++        itemId: "narration",
++        text: "Let me check the config.",
++      }),
++      event.commandCompleted({ itemId: "cmd", command: "cat config.json" }),
++      event.assistantCompleted({
++        itemId: "final",
++        text: "The config is valid.",
++      }),
++      event.turnMainRunUpdated({ state: "idle" }),
++      event.turnCompleted(),
++    ];
++
++    const withEvent = renderCompleted(events);
++    const withoutEvent = renderCompleted(withoutMainRunEvents(events));
++
++    expect(withEvent.rows.map(rowSignature)).toEqual([
++      "assistant:Let me check the config.",
++      "turn::0",
++      "assistant:The config is valid.",
++    ]);
++    expect(withEvent.rows).toEqual(withoutEvent.rows);
++  });
++
++  it("shows the last text of a main run that ends without a final text", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const events: TimelineFixtureEvent[] = [
++      event.turnStarted(),
++      event.assistantCompleted({
++        itemId: "narration",
++        text: "Starting a helper and checking the logs.",
++      }),
++      event.delegationStarted({
++        itemId: "helper",
++        childRef: "child-helper",
++        label: "Logs",
++        background: true,
++      }),
++      event.commandCompleted({ itemId: "cmd-1", command: "tail app.log" }),
++      event.turnMainRunUpdated({ state: "idle" }),
++      event.delegationCompleted({
++        itemId: "helper",
++        childRef: "child-helper",
++        label: "Logs",
++        background: true,
++      }),
++      event.turnMainRunUpdated({ state: "running" }),
++      event.commandCompleted({
++        itemId: "cmd-2",
++        command: "grep error app.log",
++      }),
++      event.assistantCompleted({
++        itemId: "final",
++        text: "No errors in the logs.",
++      }),
++      event.turnCompleted(),
++    ];
++
++    expect(renderCompleted(events).rows.map(rowSignature)).toEqual([
++      "assistant:Starting a helper and checking the logs.",
++      "turn::0",
++      "assistant:No errors in the logs.",
++    ]);
++  });
++
++  it.each([
++    {
++      name: "a provider warning",
++      between: (event: TimelineEventFactory) => [
++        event.providerWarning({ summary: "Rate limit is close." }),
++      ],
++    },
++    {
++      name: "a permission lifecycle message",
++      between: (event: TimelineEventFactory) => [
++        event.permissionGrantLifecycle(),
++      ],
++    },
++    {
++      name: "an agent-initiated message",
++      between: (event: TimelineEventFactory) => {
++        const steer = event.clientTurnRequested({
++          initiator: "agent",
++          senderThreadId: "thr_parent",
++          target: { kind: "auto", expectedTurnId: "turn-1" },
++          text: "Please also check the tests.",
++        });
++        return [
++          steer,
++          event.inputAccepted({ clientRequestId: steer.data.requestId }),
++        ];
++      },
++    },
++    {
++      name: "a provider error",
++      between: (event: TimelineEventFactory) => [
++        event.providerError({ message: "Tool failed.", willRetry: false }),
++      ],
++    },
++  ])(
++    "keeps the answer when $name starts between it and the end of its run",
++    ({ between }) => {
++      const event = createTimelineEventFactory({ threadId: "thread-1" });
++      const events: TimelineFixtureEvent[] = [
++        event.turnStarted(),
++        event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++        event.assistantCompleted({
++          itemId: "answer-1",
++          text: "The build passed.",
++        }),
++        ...between(event),
++        event.turnMainRunUpdated({ state: "idle" }),
++        event.turnMainRunUpdated({ state: "running" }),
++        event.commandCompleted({ itemId: "cmd-2", command: "pnpm lint" }),
++        event.assistantCompleted({
++          itemId: "answer-2",
++          text: "Lint passed as well.",
++        }),
++        event.turnCompleted(),
++      ];
++
++      const timeline = renderCompleted(events);
++
++      expect(timeline.rows.map(rowSignature)).toEqual([
++        "turn::0",
++        "assistant:The build passed.",
++        "turn::1",
++        "assistant:Lint passed as well.",
++      ]);
++      const secondFold = timeline.rows.filter((row) => row.kind === "turn")[1];
++      expect(
++        secondFold?.kind === "turn"
++          ? (secondFold.children ?? []).map(rowSignature).at(-1)
++          : undefined,
++      ).toBe("work:command");
++      expect(
++        secondFold?.kind === "turn" ? secondFold.children?.length : 0,
++      ).toBeGreaterThan(1);
++    },
++  );
++
++  it("keeps the answer when the turn ends with an error after it", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const events: TimelineFixtureEvent[] = [
++      event.turnStarted(),
++      event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++      event.assistantCompleted({
++        itemId: "answer-1",
++        text: "The build passed.",
++      }),
++      event.turnMainRunUpdated({ state: "idle" }),
++      event.providerError({ message: "Connection lost.", willRetry: false }),
++      event.turnCompleted({ status: "failed" }),
++    ];
++
++    const signatures = renderCompleted(events).rows.map(rowSignature);
++
++    expect(signatures).toEqual([
++      "turn::0",
++      "assistant:The build passed.",
++      "system",
++    ]);
++  });
++
++  it("shows the last text of the final run when the turn then fails", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const events: TimelineFixtureEvent[] = [
++      event.turnStarted(),
++      event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++      event.assistantCompleted({
++        itemId: "answer-1",
++        text: "The build passed.",
++      }),
++      event.turnMainRunUpdated({ state: "idle" }),
++      event.turnMainRunUpdated({ state: "running" }),
++      event.commandCompleted({ itemId: "cmd-2", command: "pnpm lint" }),
++      event.assistantCompleted({
++        itemId: "answer-2",
++        text: "Lint passed as well.",
++      }),
++      event.providerError({ message: "Connection lost.", willRetry: false }),
++      event.turnCompleted({ status: "failed" }),
++    ];
++
++    expect(renderCompleted(events).rows.map(rowSignature)).toEqual([
++      "turn::0",
++      "assistant:The build passed.",
++      "turn::1",
++      "assistant:Lint passed as well.",
++      "system",
++    ]);
++    expect(
++      renderCompleted(withoutMainRunEvents(events)).rows.map(rowSignature),
++    ).toEqual([
++      "turn::0",
++      "assistant:The build passed.",
++      "turn::1",
++      "assistant:Lint passed as well.",
++      "system",
++    ]);
++  });
++
++  it.each([
++    {
++      name: "a warning after the final text of a single run",
++      events: (event: TimelineEventFactory) => [
++        event.turnStarted(),
++        event.assistantCompleted({
++          itemId: "narration",
++          text: "Let me check the config.",
++        }),
++        event.commandCompleted({ itemId: "cmd", command: "cat config.json" }),
++        event.assistantCompleted({
++          itemId: "final",
++          text: "The config is valid.",
++        }),
++        event.turnMainRunUpdated({ state: "idle" }),
++        event.providerWarning({ summary: "Rate limit is close." }),
++        event.turnCompleted(),
++      ],
++    },
++    {
++      name: "work without text after the answer",
++      events: (event: TimelineEventFactory) => [
++        event.turnStarted(),
++        event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++        event.assistantCompleted({
++          itemId: "answer-1",
++          text: "The build passed.",
++        }),
++        event.turnMainRunUpdated({ state: "idle" }),
++        event.turnMainRunUpdated({ state: "running" }),
++        event.commandCompleted({ itemId: "cmd-2", command: "pnpm lint" }),
++        event.turnCompleted(),
++      ],
++    },
++  ])("renders $name exactly as without main-run events", ({ events }) => {
++    const withEvent = events(
++      createTimelineEventFactory({ threadId: "thread-1" }),
++    );
++
++    expect(renderCompleted(withEvent).rows).toEqual(
++      renderCompleted(withoutMainRunEvents(withEvent)).rows,
++    );
++  });
++
++  it("shows the narration that ends a main run between two folds", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const events: TimelineFixtureEvent[] = [
++      event.turnStarted(),
++      event.commandCompleted({ itemId: "cmd-0", command: "git status" }),
++      event.assistantCompleted({
++        itemId: "narration",
++        text: "Starting the build.",
++      }),
++      event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++      event.turnMainRunUpdated({ state: "idle" }),
++      event.turnMainRunUpdated({ state: "running" }),
++      event.commandCompleted({ itemId: "cmd-2", command: "pnpm lint" }),
++      event.assistantCompleted({
++        itemId: "answer-2",
++        text: "Build and lint passed.",
++      }),
++      event.turnCompleted(),
++    ];
++
++    expect(renderCompleted(events).rows.map(rowSignature)).toEqual([
++      "turn::0",
++      "assistant:Starting the build.",
++      "turn::1",
++      "assistant:Build and lint passed.",
++    ]);
++  });
++
++  it("shows a queued message dispatched when a main run ends once, after that run's answer", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const events: TimelineFixtureEvent[] = [
++      event.turnStarted(),
++      event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++      event.assistantCompleted({
++        itemId: "answer-1",
++        text: "The build passed; the helper is still testing.",
++      }),
++      event.turnMainRunUpdated({ state: "idle" }),
++      event.turnMainRunUpdated({ state: "running" }),
++      event.commandCompleted({ itemId: "cmd-2", command: "pnpm lint" }),
++      event.assistantCompleted({
++        itemId: "answer-2",
++        text: "Lint passed as well.",
++      }),
++      event.turnMainRunUpdated({ state: "idle" }),
++    ];
++    const queued = event.clientTurnRequested({
++      target: { kind: "auto", expectedTurnId: "turn-1" },
++      text: "Also check the docs.",
++    });
++    events.push(
++      queued,
++      event.inputAccepted({ clientRequestId: queued.data.requestId }),
++      event.turnMainRunUpdated({ state: "running" }),
++      event.commandCompleted({ itemId: "cmd-3", command: "ls docs" }),
++      event.assistantCompleted({
++        itemId: "answer-3",
++        text: "The docs are up to date.",
++      }),
++      event.turnCompleted(),
++    );
++
++    const timeline = renderCompleted(events);
++
++    expect(timeline.rows.map(rowSignature)).toEqual([
++      "turn::0",
++      "assistant:The build passed; the helper is still testing.",
++      "turn::1",
++      "assistant:Lint passed as well.",
++      "user",
++      "turn::2",
++      "assistant:The docs are up to date.",
++    ]);
++    expect(
++      timeline.rows.filter(
++        (row) => row.kind === "turn" && row.summaryCount === 0,
++      ),
++    ).toEqual([]);
++  });
++
++  it("shows every text of a provider without main-run events", () => {
++    const timeline = renderCompleted(withoutMainRunEvents(helperRunEvents()));
++
++    expect(timeline.rows.map(rowSignature)).toEqual([
++      "user",
++      "assistant:I will ask two helpers to look at each option.",
++      "turn::0",
++      "assistant:Both helpers are running; I will report as each one finishes.",
++      "turn::1",
++      "assistant:Option B is ready: it needs no server.",
++      "turn::2",
++      "assistant:Option A is ready too; I recommend option B.",
++    ]);
++  });
++
++  it("shows every main-run answer in the minimal CLI format", () => {
++    const timeline = renderCompleted(helperRunEvents(), {
++      includeNestedRows: false,
++    });
++
++    expect(
++      formatThreadTimelineText(timeline.rows, { color: false, verbose: false }),
++    ).toMatchInlineSnapshot(`
++      "── User ────────────────────────────────────────────────────
++      Compare the two storage options.
++
++      ── Assistant ───────────────────────────────────────────────
++      I will ask two helpers to look at each option.
++
++      ── Worked for (13ms) ───────────────────────────────────────
++
++      ── Assistant ───────────────────────────────────────────────
++      Both helpers are running; I will report as each one finishes.
++
++      ── Worked for (0ms) ────────────────────────────────────────
++
++      ── Assistant ───────────────────────────────────────────────
++      Option B is ready: it needs no server.
++
++      ── Worked for (0ms) ────────────────────────────────────────
++
++      ── Assistant ───────────────────────────────────────────────
++      Option A is ready too; I recommend option B."
++    `);
++  });
++});
+diff --git a/packages/thread-view/test/completed-turn-summary-rendering.test.ts b/packages/thread-view/test/completed-turn-summary-rendering.test.ts
+index 9c5f9c7..bb63de6 100644
+--- a/packages/thread-view/test/completed-turn-summary-rendering.test.ts
++++ b/packages/thread-view/test/completed-turn-summary-rendering.test.ts
+@@ -101,7 +101,7 @@ describe("completed turn summary rendering", () => {
+     expect(turnRows(timeline.rows)).toHaveLength(0);
+   });
+ 
+-  it("folds narration before work but keeps the answer that precedes a hook reply", () => {
++  it("shows narration before work and the answer that precedes a hook reply", () => {
+     const event = createTimelineEventFactory({ threadId: "thread-1" });
+     const request = event.clientTurnRequested({
+       target: { kind: "new-turn" },
+@@ -132,7 +132,8 @@ describe("completed turn summary rendering", () => {
+ 
+     expect(rowSignatures(timeline.rows)).toEqual([
+       "conversation:user",
+-      "turn:4-5",
++      "conversation:assistant",
++      "turn:5-5",
+       "conversation:assistant",
+       "conversation:assistant",
+     ]);
+@@ -140,12 +141,9 @@ describe("completed turn summary rendering", () => {
+     expect(turnRow).toMatchObject({
+       startedAt: 2,
+       completedAt: 8,
+-      summaryCount: 2,
++      summaryCount: 1,
+     });
+-    expect(rowSignatures(turnRow.children ?? [])).toEqual([
+-      "conversation:assistant",
+-      "work:command",
+-    ]);
++    expect(rowSignatures(turnRow.children ?? [])).toEqual(["work:command"]);
+   });
+ 
+   it("keeps turn-scoped environment directory update operations inside the completed turn summary", () => {
+@@ -776,6 +774,6 @@ describe("flat completed turn display", () => {
+     expect(collapsed.kind).toBe("matched");
+     expect(
+       collapsed.kind === "matched" ? rowSignatures(collapsed.rows) : [],
+-    ).toEqual(["conversation:assistant", "work:command"]);
++    ).toEqual(["work:command"]);
+   });
+ });
+diff --git a/packages/thread-view/test/completed-turn-visible-messages.test.ts b/packages/thread-view/test/completed-turn-visible-messages.test.ts
+new file mode 100644
+index 0000000..befaeb8
+--- /dev/null
++++ b/packages/thread-view/test/completed-turn-visible-messages.test.ts
+@@ -0,0 +1,307 @@
++import type { TimelineRow } from "@bb/server-contract";
++import { describe, expect, it } from "vitest";
++import {
++  createTimelineEventFactory,
++  renderTimelineFixture,
++} from "./timeline-test-harness.js";
++import type { TimelineEventFactory } from "./timeline-test-harness.js";
++
++type TimelineFixtureEvent = ReturnType<
++  TimelineEventFactory[keyof TimelineEventFactory]
++>;
++
++function renderCompleted(
++  events: TimelineFixtureEvent[],
++  options: {
++    completedTurnDisplay?: "collapse" | "flat";
++    includeNestedRows?: boolean;
++  } = {},
++) {
++  return renderTimelineFixture({
++    completedTurnDisplay: options.completedTurnDisplay ?? "collapse",
++    events,
++    includeNestedRows: options.includeNestedRows ?? true,
++    projectionOptions: {
++      threadStatus: "idle",
++      turnMessageDetail: "summary",
++    },
++  });
++}
++
++function rowSignature(row: TimelineRow): string {
++  if (row.kind === "conversation") {
++    return row.role === "assistant" ? `assistant:${row.text}` : `${row.role}`;
++  }
++  if (row.kind === "turn") {
++    return `turn:${/:turn(:\d+)?$/.exec(row.id)?.[1] ?? ""}`;
++  }
++  return row.kind === "work" ? `work:${row.workKind}` : row.kind;
++}
++
++function foldChildren(rows: readonly TimelineRow[]): string[][] {
++  return rows.flatMap((row) =>
++    row.kind === "turn" ? [(row.children ?? []).map(rowSignature)] : [],
++  );
++}
++
++function rootAssistantTexts(rows: readonly TimelineRow[]): string[] {
++  return rows.flatMap((row) =>
++    row.kind === "conversation" && row.role === "assistant" ? [row.text] : [],
++  );
++}
++
++function userQuestion(
++  event: TimelineEventFactory,
++  status: "pending" | "resolved",
++): TimelineFixtureEvent {
++  const row = event.permissionGrantLifecycle({
++    interactionId: "question-1",
++    providerId: "claude-code",
++    status,
++  });
++  return {
++    ...row,
++    data: {
++      interaction: {
++        id: "question-1",
++        status,
++        statusReason: null,
++        origin: {
++          kind: "provider",
++          providerId: "claude-code",
++          providerRequestId: "request-question-1",
++        },
++        payload: {
++          kind: "user_question",
++          questions: [
++            {
++              id: "target",
++              prompt: "Which target should I deploy to?",
++              shortLabel: "Target",
++              multiSelect: false,
++              options: [
++                { value: "staging", label: "Staging" },
++                { value: "production", label: "Production" },
++              ],
++              allowFreeText: true,
++              required: true,
++            },
++          ],
++        },
++        resolution:
++          status === "resolved"
++            ? {
++                kind: "user_answer",
++                answers: { target: { selected: ["staging"] } },
++              }
++            : null,
++      },
++    },
++  };
++}
++
++function pluginForm(
++  event: TimelineEventFactory,
++  status: "pending" | "resolved",
++): TimelineFixtureEvent {
++  const row = event.permissionGrantLifecycle({
++    interactionId: "form-1",
++    status,
++  });
++  return {
++    ...row,
++    data: {
++      interaction: {
++        id: "form-1",
++        status,
++        statusReason: null,
++        origin: {
++          kind: "plugin",
++          pluginId: "release-plan",
++          rendererId: "release-form",
++        },
++        payload: { kind: "plugin", title: "Release plan" },
++        resolution: status === "resolved" ? { kind: "plugin_submitted" } : null,
++      },
++    },
++  };
++}
++
++function generatedImage(event: TimelineEventFactory): TimelineFixtureEvent {
++  const row = event.commandCompleted({ itemId: "image-1", command: "" });
++  return {
++    ...row,
++    data: {
++      providerThreadId: row.data.providerThreadId,
++      item: {
++        type: "imageGeneration",
++        id: "image-1",
++        status: "completed",
++        prompt: "Draw the release flow",
++        path: "/tmp/release-flow.png",
++        error: null,
++        transparentBackground: false,
++      },
++    },
++  };
++}
++
++function questionTurnEvents(): TimelineFixtureEvent[] {
++  const event = createTimelineEventFactory({ threadId: "thread-1" });
++  const request = event.clientTurnRequested({
++    target: { kind: "new-turn" },
++    text: "Deploy the release.",
++  });
++  return [
++    request,
++    event.turnStarted(),
++    event.inputAccepted({ clientRequestId: request.data.requestId }),
++    event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++    event.assistantCompleted({
++      itemId: "note",
++      text: "The build passed; here is the plan.",
++    }),
++    event.commandCompleted({ itemId: "cmd-2", command: "git status" }),
++    userQuestion(event, "pending"),
++    userQuestion(event, "resolved"),
++    event.commandCompleted({ itemId: "cmd-3", command: "pnpm deploy" }),
++    event.assistantCompleted({
++      itemId: "answer",
++      text: "Deployed to staging.",
++    }),
++    event.turnCompleted(),
++  ];
++}
++
++describe("completed turn visible messages", () => {
++  it("shows every agent text and the answered question card between folds", () => {
++    for (const includeNestedRows of [true, false]) {
++      expect(
++        renderCompleted(questionTurnEvents(), {
++          includeNestedRows,
++        }).rows.map(rowSignature),
++      ).toEqual([
++        "user",
++        "turn::0",
++        "assistant:The build passed; here is the plan.",
++        "turn::1",
++        "work:question",
++        "turn::2",
++        "assistant:Deployed to staging.",
++      ]);
++    }
++    expect(foldChildren(renderCompleted(questionTurnEvents()).rows)).toEqual([
++      ["work:command"],
++      ["work:command"],
++      ["work:command"],
++    ]);
++  });
++
++  it("shows a plugin form and a generated image as rows of their own", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const timeline = renderCompleted([
++      event.turnStarted(),
++      event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++      pluginForm(event, "pending"),
++      pluginForm(event, "resolved"),
++      event.commandCompleted({ itemId: "cmd-2", command: "git status" }),
++      generatedImage(event),
++      event.commandCompleted({ itemId: "cmd-3", command: "pnpm deploy" }),
++      event.assistantCompleted({ itemId: "answer", text: "Released." }),
++      event.turnCompleted(),
++    ]);
++
++    expect(timeline.rows.map(rowSignature)).toEqual([
++      "turn::0",
++      "work:form",
++      "turn::1",
++      "work:image-generation",
++      "turn::2",
++      "assistant:Released.",
++    ]);
++    expect(foldChildren(timeline.rows)).toEqual([
++      ["work:command"],
++      ["work:command"],
++      ["work:command"],
++    ]);
++  });
++
++  it("folds a step that spans an agent text where it starts and keeps helper texts out of the root", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const timeline = renderCompleted([
++      event.turnStarted(),
++      event.delegationStarted({
++        itemId: "helper",
++        childRef: "child-helper",
++        label: "Helper",
++        background: true,
++      }),
++      event.commandCompleted({ itemId: "cmd-1", command: "ls src" }),
++      event.assistantCompleted({
++        itemId: "note",
++        text: "The helper checks the second part.",
++      }),
++      event.assistantCompleted({
++        itemId: "helper-report",
++        parentToolCallId: "helper",
++        text: "Helper report.",
++      }),
++      event.commandCompleted({ itemId: "cmd-2", command: "git status" }),
++      event.delegationCompleted({
++        itemId: "helper",
++        childRef: "child-helper",
++        label: "Helper",
++        background: true,
++      }),
++      event.assistantCompleted({ itemId: "answer", text: "Both parts pass." }),
++      event.turnCompleted(),
++    ]);
++
++    expect(timeline.rows.map(rowSignature)).toEqual([
++      "turn::0",
++      "assistant:The helper checks the second part.",
++      "turn::1",
++      "assistant:Both parts pass.",
++    ]);
++    expect(foldChildren(timeline.rows)).toEqual([
++      ["work:delegation", "work:command"],
++      ["work:command"],
++    ]);
++    expect(rootAssistantTexts(timeline.rows)).not.toContain("Helper report.");
++  });
++
++  it("keeps one fold with the turn bounds when nothing is shown before the final text", () => {
++    const event = createTimelineEventFactory({ threadId: "thread-1" });
++    const timeline = renderCompleted([
++      event.turnStarted(),
++      event.commandCompleted({ itemId: "cmd-1", command: "pnpm build" }),
++      event.permissionGrantLifecycle({ status: "pending" }),
++      event.providerWarning({ summary: "Rate limit is close." }),
++      event.commandCompleted({ itemId: "cmd-2", command: "pnpm lint" }),
++      event.assistantCompleted({ itemId: "answer", text: "All checks pass." }),
++      event.turnCompleted(),
++    ]);
++
++    expect(timeline.rows.map(rowSignature)).toEqual([
++      "turn:",
++      "assistant:All checks pass.",
++    ]);
++    expect(timeline.turnRows[0]?.sourceSeqStart).toBe(1);
++  });
++
++  it("leaves flat display unchanged", () => {
++    expect(
++      renderCompleted(questionTurnEvents(), {
++        completedTurnDisplay: "flat",
++      }).rows.map(rowSignature),
++    ).toEqual([
++      "user",
++      "work:command",
++      "assistant:The build passed; here is the plan.",
++      "work:command",
++      "work:question",
++      "work:command",
++      "assistant:Deployed to staging.",
++    ]);
++  });
++});
+diff --git a/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts b/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
+index b83ca41..991babc 100644
+--- a/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
++++ b/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
+@@ -1139,13 +1139,19 @@ describe("timeline CLI rendering snapshots", () => {
+       },
+     });
+ 
+-    expect(timeline.turnRows).toHaveLength(1);
+-    expect(timeline.turnRows[0]).toMatchObject({
+-      sourceSeqStart: 1,
+-      sourceSeqEnd: 6,
+-    });
++    expect(
++      timeline.turnRows.map((row) => [row.sourceSeqStart, row.sourceSeqEnd]),
++    ).toEqual([
++      [2, 2],
++      [4, 4],
++    ]);
+     expect(timeline.text).toMatchInlineSnapshot(`
+-      "── Worked for (5ms) ────────────────────────────────────────
++      "── Worked for (0ms) ────────────────────────────────────────
++
++      ── Assistant ───────────────────────────────────────────────
++      I found the test path.
++
++      ── Worked for (0ms) ────────────────────────────────────────
+ 
+       ── Assistant ───────────────────────────────────────────────
+       Done."
+diff --git a/packages/thread-view/test/timeline-row-plan.test.ts b/packages/thread-view/test/timeline-row-plan.test.ts
+index 55f952c..24bbee6 100644
+--- a/packages/thread-view/test/timeline-row-plan.test.ts
++++ b/packages/thread-view/test/timeline-row-plan.test.ts
+@@ -148,7 +148,7 @@ describe("timeline row planning", () => {
+     expect(groups.map((row) => [row.sourceSeqStart, row.sourceSeqEnd])).toEqual(
+       [
+         [2, 7],
+-        [4, 5],
++        [5, 5],
+       ],
+     );
+ 
