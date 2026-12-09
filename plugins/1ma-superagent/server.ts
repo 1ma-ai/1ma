@@ -1,4 +1,6 @@
 import { registerRelease } from "./src/release/plugin.js";
+import { LandingStore } from "./src/release/store.js";
+import { recordPath } from "./src/release/install-record.mjs";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { PluginSettings } from "./src/admission.js";
 import { type BotGate, isBotChat } from "./src/bot.js";
@@ -117,7 +119,14 @@ export function createPlugin(options: SuperagentOptions = {}) {
   return async function plugin(bb: BbPluginApi): Promise<void> {
     const settings = defineSettings(bb);
     const initial = await settings.get();
-    let config = toConfig(initial);
+    const db = bb.storage.database();
+    bb.storage.migrate(db, MIGRATIONS);
+    const landings = new LandingStore(db);
+    const localFacts = () => ({
+      usedLandings: landings.usedLandings(),
+      recordPath: recordPath(process.env),
+    });
+    let config = toConfig(initial, localFacts());
     let generation = 0;
     const warnRepos = (raw: string) => {
       const problem = reposProblem(raw);
@@ -125,8 +134,6 @@ export function createPlugin(options: SuperagentOptions = {}) {
     };
     warnRepos(initial.repos);
 
-    const db = bb.storage.database();
-    bb.storage.migrate(db, MIGRATIONS);
     const store = new Store(db);
     const policy = () => repoPolicy(config.repos, config.excludedRepos);
     const prStore = new PrStore(db, policy);
@@ -221,7 +228,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
     );
     settings.onChange((next) => {
       const pinned = config.mainBotThreadId;
-      config = toConfig(next);
+      config = toConfig(next, localFacts());
       generation += 1;
       watchedFolders.clear();
       void discovery.request(FULL_SCOPE);

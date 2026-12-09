@@ -14,6 +14,7 @@ const target = {
   repo: "a/b",
   macRepoPath: "/repo",
   mode: "live" as "live" | "shadow",
+  landing: "push" as const,
   ownerPaths: [],
   reviewModels: [
     { providerId: "codex", model: "gpt-6.2-sol" },

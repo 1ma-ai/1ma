@@ -89,3 +89,5 @@ export function retainedAttempts(
     limits?: Retention;
   },
 ): Attempt[];
+
+export function recordPath(env: Readonly<Record<string, string | undefined>>): string | null;

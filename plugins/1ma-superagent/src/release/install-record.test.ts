@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  recordPath,
   type Attempt,
   type InstallRecord,
   type LivePlugin,
@@ -666,5 +667,25 @@ describe("what the record keeps (design step 2 §2.4, retention)", () => {
       startedAt: T,
     });
     expect(ids(record(A, [live, ...rechecks(4)]))).toContain("live");
+  });
+});
+
+describe("the record path (design step 3 §2)", () => {
+  it("is under XDG_DATA_HOME, else under HOME", () => {
+    expect(recordPath({ XDG_DATA_HOME: "/data", HOME: "/home/u" })).toBe(
+      "/data/1ma/releases/record.json",
+    );
+    expect(recordPath({ HOME: "/home/u" })).toBe("/home/u/.local/share/1ma/releases/record.json");
+    expect(recordPath({ XDG_DATA_HOME: "", HOME: "/home/u" })).toBe(
+      "/home/u/.local/share/1ma/releases/record.json",
+    );
+    expect(recordPath({ XDG_DATA_HOME: "rel", HOME: "/home/u" })).toBe(
+      "/home/u/.local/share/1ma/releases/record.json",
+    );
+  });
+
+  it("is unknown without an absolute HOME", () => {
+    expect(recordPath({})).toBeNull();
+    expect(recordPath({ HOME: "home" })).toBeNull();
   });
 });

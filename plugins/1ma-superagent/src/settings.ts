@@ -3,7 +3,12 @@ import { z } from "zod";
 import { strings } from "../strings.js";
 import { type ConnectedRepo, parseExcludedSetting, parseReposSetting } from "./repos.js";
 
-import { parseTargets, type Target } from "./release/contract.js";
+import {
+  landingChanged,
+  parseTargets,
+  type Target,
+  type UsedLandings,
+} from "./release/contract.js";
 
 export const ROLES = ["control", "executor"] as const;
 export type Role = (typeof ROLES)[number];
@@ -97,8 +102,11 @@ export function reposProblem(raw: string): string | null {
   return typeof parsed === "string" ? parsed : null;
 }
 
+export type TargetRefusal = "landing_changed" | "install_record";
+
 export interface Config {
   releaseTargets: Target[];
+  refusedTargets: ReadonlyMap<string, TargetRefusal>;
   role: Role;
   linuxServerUrl: string | null;
   mainBotThreadId: string | null;
@@ -108,20 +116,35 @@ export interface Config {
   passEnabled: boolean;
 }
 
-export function toConfig(values: {
-  releaseTargets?: string;
-  role: string;
-  linuxServerUrl: string;
-  mainBotThreadId: string;
-  repos: string;
-  excludedRepos: string;
-  mainCheckEnabled: boolean;
-  passEnabled: boolean;
-}): Config {
+export function toConfig(
+  values: {
+    releaseTargets?: string;
+    role: string;
+    linuxServerUrl: string;
+    mainBotThreadId: string;
+    repos: string;
+    excludedRepos: string;
+    mainCheckEnabled: boolean;
+    passEnabled: boolean;
+  },
+  local: { usedLandings: UsedLandings; recordPath: string | null } = {
+    usedLandings: new Map(),
+    recordPath: null,
+  },
+): Config {
   const repos = parseReposSetting(values.repos);
   const role: Role = values.role === "control" ? "control" : "executor";
+  const releaseTargets = parseTargets(values.releaseTargets ?? "[]") ?? [];
   return {
-    releaseTargets: parseTargets(values.releaseTargets ?? "[]") ?? [],
+    releaseTargets,
+    refusedTargets: new Map(
+      releaseTargets.flatMap((target): [string, TargetRefusal][] => {
+        if (landingChanged(target, local.usedLandings)) return [[target.id, "landing_changed"]];
+        if (target.landing === "github" && target.installRecord !== local.recordPath)
+          return [[target.id, "install_record"]];
+        return [];
+      }),
+    ),
     role,
     linuxServerUrl: values.linuxServerUrl === "" ? null : values.linuxServerUrl.replace(/\/$/, ""),
     mainBotThreadId: values.mainBotThreadId === "" ? null : values.mainBotThreadId,

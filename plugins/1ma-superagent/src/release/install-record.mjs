@@ -8,6 +8,8 @@
 // it cannot read is unknown. Outcomes, phases and failure causes are closed lists; a `not_run`
 // cause is open, because a newer script may add one and every `not_run` means the same thing.
 
+import path from "node:path";
+
 const SHA = /^[0-9a-f]{40}$/;
 
 export const PHASES = ["preparing", "installing", "ended"];
@@ -364,4 +366,16 @@ export function retainedAttempts(record, { now, contains, limits = RETENTION }) 
     if (decisive !== null) keep.add(decisive.id);
   }
   return attempts.filter((attempt) => keep.has(attempt.id));
+}
+
+// The script's fixed record path. Only these two variables decide it (design step 3 §2).
+export function recordPath(env) {
+  const data = env.XDG_DATA_HOME;
+  const base =
+    data !== undefined && path.isAbsolute(data)
+      ? data
+      : env.HOME !== undefined && path.isAbsolute(env.HOME)
+        ? path.join(env.HOME, ".local/share")
+        : null;
+  return base === null ? null : path.join(base, "1ma", "releases", "record.json");
 }

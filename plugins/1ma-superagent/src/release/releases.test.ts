@@ -45,6 +45,7 @@ function fixture(mode: "shadow" | "live" = "live") {
     ownerPaths: [],
     reviewModels: [{ providerId: "codex", model: "m" }],
     mode,
+    landing: "push",
     verify: ["./verify"],
     deploy: ["./deploy"],
     deployed: ["./deployed"],
