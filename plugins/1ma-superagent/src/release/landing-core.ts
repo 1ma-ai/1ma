@@ -171,14 +171,14 @@ export type Line =
   | { kind: "held"; reason: string | null }
   | { kind: "unreadable"; fact: string }
   | { kind: "record_unknown" }
-  | { kind: "stop_pending"; attempt: string }
+  | { kind: "stop_pending"; commit: string }
   | { kind: "off_main"; commit: string }
   | { kind: "retry_at"; at: number; blocked: boolean }
   | { kind: "up_to_date"; sha: string }
   | { kind: "build_running"; sha: string }
   | { kind: "build_missing"; sha: string; since: number }
   | { kind: "none_mergeable"; skipped: readonly { pr: number; reason: SkipReason }[] }
-  | { kind: "not_deployable"; sha: string; cause: NotDeployableCause }
+  | { kind: "not_deployable"; sha: string; cause: NotDeployableCause; reason: string | null }
   | { kind: "merging"; pr: number; sha: string }
   | { kind: "deploying"; sha: string };
 
@@ -229,7 +229,7 @@ export async function decide(local: LocalFacts, reads: Reads): Promise<Decision>
   const attempts = owedReports(record, local.reported);
   const owed = attempts.length > 0;
   const stopping = attempts.find((attempt) => (reportOf(attempt)?.stop ?? null) !== null);
-  if (stopping !== undefined) return wait({ kind: "stop_pending", attempt: stopping.id });
+  if (stopping !== undefined) return wait({ kind: "stop_pending", commit: stopping.commit });
   if (local.retryAt !== null && local.retryAt.at > local.now) {
     retryable = { ...retryable, retryAt: true };
     return wait({ kind: "retry_at", at: local.retryAt.at, blocked: local.retryAt.blocked });
@@ -314,9 +314,12 @@ export async function decide(local: LocalFacts, reads: Reads): Promise<Decision>
   }
 
   async function gate(kind: "repair", main: string, cause: NotDeployableCause) {
-    if (owed) return wait({ kind: "not_deployable", sha: main, cause });
+    const failed = failure(main);
+    const reason = failed === null ? null : (failed.reason ?? failed.cause);
+    const line: Line = { kind: "not_deployable", sha: main, cause, reason };
+    if (owed) return wait(line);
     const found = await scan(kind, main);
-    if (found.candidate === null) return wait({ kind: "not_deployable", sha: main, cause });
+    if (found.candidate === null) return wait(line);
     return merge(kind, main, found.candidate);
   }
 

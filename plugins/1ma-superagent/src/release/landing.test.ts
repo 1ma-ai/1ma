@@ -608,7 +608,15 @@ describe("recognising a merge (§4.1)", () => {
     f.tick(1);
     await f.pass();
     expect(f.landings()[0]).toMatchObject({ state: "merged", parentSha: M0 });
-    expect(f.calls.slice(0, 3)).toEqual(["host:record", "gh:pull", "gh:parents"]);
+    expect(f.calls).toEqual([
+      "host:record",
+      "gh:pull",
+      "gh:parents",
+      "gh:main",
+      "host:chain",
+      "gh:build",
+      "host:deploy",
+    ]);
   });
 
   it("1h, 8a: lost answer or crash before the request: no resend without rechecks", async () => {
@@ -924,7 +932,7 @@ describe("recognising a deploy (§4.1)", () => {
       }),
     ]);
     expect(f.count("host:deploy")).toBe(1);
-    expect(f.line()).toBe(text.failed(x));
+    expect(f.line()).toBe(text.failed(x, "check failed"));
   });
 
   it("24: crash before deploy start", async () => {
@@ -990,7 +998,7 @@ describe("recognising a deploy (§4.1)", () => {
   it("45: lost exit over a failed restore still stops", async () => {
     const f = fixture();
     const x = await deployHead(f);
-    f.finish("not_restored", { cause: "install", plugins: ["one"], restoredTo: M0 });
+    f.finish("not_restored", { cause: "install", plugins: ["one"] });
     f.world.status = { status: "finished", exitCode: null, signal: "SIGKILL", tail: "" };
     await f.pass();
     const reason = text.notRestored(x, ["one"]);
@@ -1008,15 +1016,27 @@ describe("recognising a deploy (§4.1)", () => {
     expect(f.incidents()).toHaveLength(2);
   });
 
+  it("a failed restore with no earlier commit still reads as a sentence", () => {
+    const sha = "a".repeat(40);
+    expect(landingMessages.failed("en", 7, sha, "install", null, false)).toContain(
+      "could not be returned to its previous state and releases are stopped",
+    );
+    expect(landingMessages.failed("ru", 7, sha, "install", null, false)).toContain(
+      "не удалось вернуть в прежнее состояние, выпуски остановлены",
+    );
+  });
+
   it("Continue after a stop is not undone when the stopped deploy is reported later", async () => {
     const f = fixture();
-    await deployHead(f);
-    f.finish("not_restored", { cause: "install", plugins: ["one"], restoredTo: M0 });
+    const x = await deployHead(f);
+    f.finish("not_restored", { cause: "install", plugins: ["one"] });
     f.world.failing.add("host:range");
     await f.pass();
     expect(f.hold()).not.toBeNull();
     expect(f.messages()).toEqual([]);
     await f.act("continue");
+    await f.pass();
+    expect(f.line()).toBe(text.stopPending(x));
     f.world.failing.clear();
     await f.pass();
     expect(f.messages()).toEqual([expect.objectContaining({ kind: "not_restored" })]);
@@ -1163,7 +1183,7 @@ describe("reporting attempts", () => {
     await f.pass();
     expect(f.hold()).toBeNull();
     f.world.record = recordAt(M0, [
-      entry("manual", M0, "not_restored", { plugins: ["two"], restoredTo: M0 }),
+      entry("manual", M0, "not_restored", { plugins: ["two"], from: M0 }),
     ]);
     await f.pass();
     expect(f.hold()).toMatchObject({ reason: text.notRestored(M0, ["two"]) });
@@ -1373,7 +1393,7 @@ describe("40: the commands (§4.6)", () => {
     await f.pass();
     f.finish("failed", { cause: "install", reason: "boom", restoredTo: M0 });
     await f.pass();
-    expect(f.line()).toBe(text.failed(y));
+    expect(f.line()).toBe(text.failed(y, "boom"));
     if (state === "held, no landing") await f.act("stop");
     return f;
   }
@@ -1398,7 +1418,7 @@ describe("40: the commands (§4.6)", () => {
         : state === "deploy in flight"
           ? text.deploying(must(f.lastDeploy().commit), 0)
           : null;
-    const failedLine = landing === null ? text.failed(must(f.lastDeploy().commit)) : null;
+    const failedLine = landing === null ? text.failed(must(f.lastDeploy().commit), "boom") : null;
     if (command === "status") {
       expect(f.line()).toBe(
         landing ??
@@ -1518,7 +1538,7 @@ describe("57: the cost of a pass (§14)", () => {
     expect(f.calls).toEqual(["host:record", "host:status"]);
   });
 
-  it("merge sent, recognising: the PR and its merge commit, once", async () => {
+  it("merge sent, recognising: the PR and its merge commit, then the decision of the same pass", async () => {
     const f = fixture();
     f.world.merge = (input) => {
       f.land(input.number);
@@ -1530,7 +1550,25 @@ describe("57: the cost of a pass (§14)", () => {
     f.world.status = running;
     f.clear();
     await f.pass();
-    expect(f.calls.slice(0, 3)).toEqual(["host:record", "gh:pull", "gh:parents"]);
+    expect(f.calls).toEqual([
+      "host:record",
+      "gh:pull",
+      "gh:parents",
+      "gh:main",
+      "host:chain",
+      "gh:build",
+      "host:deploy",
+    ]);
+  });
+
+  it("deploy ended: the pass that recognises it goes on to decide", async () => {
+    const f = fixture();
+    await deployHead(f);
+    f.finish("not_run", { cause: "busy" });
+    f.clear();
+    await f.pass();
+    expect(f.calls).toEqual(["host:record", "host:status", "host:cleanup"]);
+    expect(f.line()).toBe(text.deployNotRun("busy", f.now() + RETRY_AFTER_NOT_RUN_MS));
   });
 
   it("38: idle pass costs one request", async () => {

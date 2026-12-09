@@ -717,7 +717,7 @@ export const lineSchema = z.discriminatedUnion("kind", [
   lineVariant("held", { reason: z.string().nullable() }),
   lineVariant("unreadable", { fact: z.string() }),
   lineVariant("record_unknown", {}),
-  lineVariant("stop_pending", { attempt: z.string() }),
+  lineVariant("stop_pending", { commit: z.string() }),
   lineVariant("off_main", { commit: z.string() }),
   lineVariant("retry_at", { at: z.number(), blocked: z.boolean() }),
   lineVariant("up_to_date", { sha: z.string() }),
@@ -728,7 +728,11 @@ export const lineSchema = z.discriminatedUnion("kind", [
       .array(z.object({ pr: z.number().int(), reason: z.enum(SKIP_REASONS) }).strict())
       .readonly(),
   }),
-  lineVariant("not_deployable", { sha: z.string(), cause: z.enum(NOT_DEPLOYABLE_CAUSES) }),
+  lineVariant("not_deployable", {
+    sha: z.string(),
+    cause: z.enum(NOT_DEPLOYABLE_CAUSES),
+    reason: z.string().nullable(),
+  }),
   lineVariant("merging", { pr: z.number().int(), sha: z.string() }),
   lineVariant("deploying", { sha: z.string() }),
 ]);

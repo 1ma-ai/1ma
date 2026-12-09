@@ -294,6 +294,7 @@ export const releasePanelStrings = {
 
 const sha7 = (sha: string) => sha.slice(0, 7);
 const clock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
+const because = (reason: string | null) => (reason === null ? "" : ` (${reason})`);
 const SKIP_TEXT: Record<string, string> = {
   backoff: "GitHub refused it, trying again later",
   not_read: "not read yet",
@@ -330,17 +331,17 @@ export const landingStrings = {
   unreadable: (fact: string, since: number | null) =>
     `Waiting: ${fact} could not be read${since === null ? "" : ` (since ${clock(since)})`}`,
   recordUnknown: "Waiting: server state unknown; release once by hand",
-  stopPending: (attempt: string) =>
-    `Waiting: deploy ${attempt} ended without a result; reporting it before anything else`,
+  stopPending: (sha: string) =>
+    `Waiting: deploy ${sha7(sha)} ended without a result; reporting it before anything else`,
   offMain: (sha: string) => `Waiting: server runs ${sha7(sha)}, which is not on main`,
   red: (sha: string) =>
     `Not deployable: main at ${sha7(sha)} is red; waiting for a PR based on ${sha7(sha)}`,
   missing: (sha: string, since: number | null) =>
     `Not deployable: main at ${sha7(sha)} has no build${since === null ? "" : ` since ${clock(since)}`}; waiting for a PR based on ${sha7(sha)}`,
-  failed: (sha: string) =>
-    `Not deployable: ${sha7(sha)} failed to install; waiting for a PR based on ${sha7(sha)}`,
-  prepareFailed: (sha: string) =>
-    `Not deployable: preparing ${sha7(sha)} failed; Retry, or a PR based on ${sha7(sha)}`,
+  failed: (sha: string, reason: string | null) =>
+    `Not deployable: ${sha7(sha)} failed to install${because(reason)}; waiting for a PR based on ${sha7(sha)}`,
+  prepareFailed: (sha: string, reason: string | null) =>
+    `Not deployable: preparing ${sha7(sha)} failed${because(reason)}; Retry, or a PR based on ${sha7(sha)}`,
   stoppedByStop: (since: number | null) =>
     `Stopped by Stop${since === null ? "" : ` (since ${clock(since)})`}`,
   stopped: (reason: string, since: number | null) =>
@@ -380,17 +381,18 @@ export const landingMessages = {
     restoredTo: string | null,
     restored: boolean,
   ) => {
-    const to = restoredTo === null ? "" : ` ${sha7(restoredTo)}`;
+    const toRu = restoredTo === null ? "в прежнее состояние" : `к ${sha7(restoredTo)}`;
+    const to = restoredTo === null ? "its previous state" : sha7(restoredTo);
     return language === "ru"
       ? `Выкладка ${sha7(commit)} не удалась: ${reason}. ${
           restored
-            ? `Сервер возвращён к${to}.`
-            : `Сервер не удалось вернуть к${to}, выпуски остановлены.`
+            ? `Сервер возвращён ${toRu}.`
+            : `Сервер не удалось вернуть ${toRu}, выпуски остановлены.`
         } ${sha7(commit)} содержит #${pr}. Исправление должно быть основано на ${sha7(commit)}; заяви его как обычно.`
       : `The deploy of ${sha7(commit)} failed: ${reason}. ${
           restored
-            ? `The server was returned to${to}.`
-            : `The server could not be returned to${to} and releases are stopped.`
+            ? `The server was returned to ${to}.`
+            : `The server could not be returned to ${to} and releases are stopped.`
         } ${sha7(commit)} includes #${pr}. A fix must be based on ${sha7(commit)}; claim it as usual.`;
   },
   buildRed: (language: CardLanguage, pr: number, main: string) =>

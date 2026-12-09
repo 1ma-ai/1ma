@@ -342,7 +342,7 @@ export class GithubLandings {
       case "record_unknown":
         return text.recordUnknown;
       case "stop_pending":
-        return text.stopPending(line.attempt);
+        return text.stopPending(line.commit);
       case "off_main":
         return text.offMain(line.commit);
       case "retry_at": {
@@ -365,9 +365,9 @@ export class GithubLandings {
           case "missing":
             return text.missing(line.sha, store.missingSince(target.id)?.since ?? null);
           case "failed":
-            return text.failed(line.sha);
+            return text.failed(line.sha, line.reason);
           case "prepare_failed":
-            return text.prepareFailed(line.sha);
+            return text.prepareFailed(line.sha, line.reason);
         }
     }
   }
@@ -773,7 +773,7 @@ class Pass {
                   author.pr,
                   entry.commit,
                   entry.reason ?? entry.cause ?? "",
-                  entry.restoredTo,
+                  entry.restoredTo ?? entry.from,
                   report.tell === "failed",
                 ),
         });
