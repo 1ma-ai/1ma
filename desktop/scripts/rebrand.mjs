@@ -68,8 +68,8 @@ function codeSpan(text, index) {
 
 function bareWord(token) {
   return token
-    .replace(/^[("'`]+/, "")
-    .replace(/[.,;:!?)"'`\]…]+$/, "")
+    .replace(/^[("'`*]+/, "")
+    .replace(/[.,;:!?)"'`\]…*]+$/, "")
     .replace(/['’]s$/, "");
 }
 
