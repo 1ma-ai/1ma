@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
 import { toast } from "sonner";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot, type RenderSlotOptions } from "@get-bb/plugin-sdk/testing/app";
 import { lookOf } from "./src/avatar.js";
@@ -11,11 +11,13 @@ import {
   type BotMember,
   type BotSummary,
   type Look,
+  type RoutineDetail,
+  type RoutineSummary,
 } from "./src/contract.js";
 import { BotsPanel, parseCapabilities, parseRoute } from "./src/ui/bot-pages.js";
 import { strings } from "./strings.js";
 
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 afterEach(cleanup);
 
 const appearance = { shape: "circle", face: "calm", color: "#7c6cf0" } as const;
@@ -140,6 +142,9 @@ describe("bot page helpers", () => {
     expect(parseRoute("new")).toEqual({ page: "new" });
     expect(parseRoute("bot_1")).toEqual({ page: "edit", botId: "bot_1" });
     expect(parseRoute("bot_1/chat")).toEqual({ page: "chat", botId: "bot_1" });
+    expect(parseRoute("routines")).toEqual({ page: "routines", botId: null });
+    expect(parseRoute("routines/bot_1")).toEqual({ page: "routines", botId: "bot_1" });
+    expect(parseRoute("routine/rtn_1")).toEqual({ page: "routine", routineId: "rtn_1" });
   });
 });
 
@@ -240,6 +245,7 @@ async function openPage(read: () => BotDetail, sections: () => typeof SECTIONS =
       "bots.v2.get": () => read(),
       "bots.v2.list": () => ({ bots: [], sections: sections() }),
       "bots.v1.events": () => ({ events: [] }),
+      "bots.v2.routines": () => ({ routines: [], total: 0 }),
       "bots.v2.update": (input: unknown) => {
         updates.push(input as Record<string, unknown>);
         return read();
@@ -247,6 +253,7 @@ async function openPage(read: () => BotDetail, sections: () => typeof SECTIONS =
     },
   });
   const select = await screen.findByLabelText<HTMLSelectElement>(strings.fields.section);
+  await waitFor(() => expect(select.options).toHaveLength(sections().length + 1));
   return { view, updates, select };
 }
 
@@ -844,5 +851,288 @@ describe("the routine confirmation card", () => {
     expect(broken.slot.getByText(strings.routineCard.unreadable)).toBeTruthy();
     fireEvent.click(broken.button(strings.routineCard.cancel));
     expect(broken.cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("routines", () => {
+  const NEXT = Date.UTC(2026, 11, 14, 8);
+  const routine = (id: string, name: string, extra: Partial<RoutineSummary> = {}) =>
+    ({
+      id,
+      botId: "bot_1",
+      name,
+      enabled: true,
+      pausedReason: null,
+      proposed: false,
+      schedule: "every Monday at 09:00 (Europe/Warsaw)",
+      project: "site",
+      nextRunAt: NEXT,
+      now: null,
+      ...extra,
+    }) satisfies RoutineSummary;
+  const nextRun = new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(NEXT));
+
+  async function routinesTab(
+    shown: RoutineSummary[],
+    rpc: RenderSlotOptions["rpc"] = {},
+    subPath = "routines",
+  ) {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const view = renderSlot(panel, { subPath } as never, {
+      pluginId: "1ma-bots",
+      rpc: {
+        "bots.v2.list": () => ({ bots: [bot("bot_1", "Marketer"), bot("bot_2", "Editor")] }),
+        "bots.v2.routines": () => ({ routines: shown, total: shown.length }),
+        ...rpc,
+      },
+    });
+    return view;
+  }
+  const rowOf = async (name: string) =>
+    (await screen.findByText(name)).closest("[data-resource-row]") as HTMLElement;
+  const calls = (view: Awaited<ReturnType<typeof routinesTab>>, method: string) =>
+    view.inspection.rpcCalls.filter((call) => call.method === method).map((call) => call.input);
+
+  it("are listed next to the coworkers with what each one is doing", async () => {
+    await routinesTab([
+      routine("rtn_on", "Weekly report"),
+      routine("rtn_wait", "Inbox check", { now: "waiting" }),
+      routine("rtn_queue", "Ads check", { now: "queued" }),
+      routine("rtn_fail", "Site check", { pausedReason: "failures", nextRunAt: null }),
+      routine("rtn_prop", "Digest", { enabled: false, proposed: true, nextRunAt: null }),
+      routine("rtn_off", "Old", { enabled: false, nextRunAt: null, project: null }),
+    ]);
+    expect(screen.getByRole("tab", { name: /Routines/ }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    const text = async (name: string) => (await rowOf(name)).textContent;
+    expect(await text("Weekly report")).toContain(nextRun);
+    expect(await text("Weekly report")).toContain("Marketer");
+    expect(await text("Weekly report")).toContain("site");
+    expect(await text("Weekly report")).toContain("every Monday at 09:00");
+    expect(await text("Inbox check")).toContain(strings.routines.state.waiting);
+    expect(await text("Ads check")).toContain(strings.routines.state.queued);
+    expect(await text("Site check")).toContain(strings.routines.state.failures);
+    expect(await text("Digest")).toContain(strings.routines.state.proposed);
+    expect(await text("Old")).toContain(strings.routines.state.off);
+    expect(await text("Old")).toContain(strings.routines.noProject);
+    const switchOf = async (name: string) =>
+      within(await rowOf(name))
+        .getByRole("switch")
+        .getAttribute("aria-checked");
+    expect(await switchOf("Weekly report")).toBe("true");
+    expect(await switchOf("Site check")).toBe("false");
+    expect(await switchOf("Digest")).toBe("false");
+  });
+
+  it("show only the coworker the coworker page linked to", async () => {
+    await routinesTab(
+      [routine("rtn_1", "Weekly report"), routine("rtn_2", "Edits", { botId: "bot_2" })],
+      {},
+      "routines/bot_2",
+    );
+    await screen.findByText("Edits");
+    expect(screen.queryByText("Weekly report")).toBeNull();
+  });
+
+  it("say what to set when the server refuses to turn one on", async () => {
+    vi.mocked(toast.error).mockClear();
+    const refusal =
+      "The coworker's New tasks have no permission mode. " + strings.routines.chooseSettings;
+    const view = await routinesTab(
+      [routine("rtn_off", "Old", { enabled: false, nextRunAt: null })],
+      {
+        "bots.v2.setRoutineEnabled": () => {
+          throw new Error(refusal);
+        },
+      },
+    );
+    fireEvent.click(
+      within(await rowOf("Old")).getByRole("switch", { name: strings.routines.turnOn("Old") }),
+    );
+    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
+    expect(String(vi.mocked(toast.error).mock.calls[0]![0])).toContain(
+      strings.routines.chooseSettings,
+    );
+    expect(calls(view, "bots.v2.setRoutineEnabled")).toEqual([
+      { routineId: "rtn_off", enabled: true },
+    ]);
+  });
+
+  it("turn a coworker's proposal on by the same switch", async () => {
+    let shown = [
+      routine("rtn_prop", "Digest", { enabled: false, proposed: true, nextRunAt: null }),
+    ];
+    const view = await routinesTab([], {
+      "bots.v2.routines": () => ({ routines: shown, total: shown.length }),
+      "bots.v2.setRoutineEnabled": () => {
+        shown = [routine("rtn_prop", "Digest")];
+        return { ok: true };
+      },
+    });
+    fireEvent.click(within(await rowOf("Digest")).getByRole("switch"));
+    await waitFor(() =>
+      expect(calls(view, "bots.v2.setRoutineEnabled")).toEqual([
+        { routineId: "rtn_prop", enabled: true },
+      ]),
+    );
+    await view.behavior.experimental_invalidateRpc(null);
+    await waitFor(async () => expect((await rowOf("Digest")).textContent).toContain(nextRun));
+    expect((await rowOf("Digest")).textContent).not.toContain(strings.routines.state.proposed);
+  });
+
+  it("run now, pause and delete from the row's menu", async () => {
+    vi.mocked(toast.success).mockClear();
+    let shown = [routine("rtn_1", "Weekly report")];
+    const view = await routinesTab([], {
+      "bots.v2.routines": () => ({ routines: shown, total: shown.length }),
+      "bots.v2.runRoutine": () => ({ threadId: "thr_run" }),
+      "bots.v2.setRoutineEnabled": () => ({ ok: true }),
+      "bots.v2.removeRoutine": () => {
+        shown = [];
+        return { ok: true };
+      },
+    });
+    const menu = async (item: string) => {
+      fireEvent.keyDown(
+        await screen.findByRole("button", { name: strings.routines.actions("Weekly report") }),
+        { key: "Enter" },
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+    };
+    await menu(strings.routines.runNow);
+    await waitFor(() =>
+      expect(calls(view, "bots.v2.runRoutine")).toEqual([{ routineId: "rtn_1" }]),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(toast.success)).toHaveBeenCalledWith(strings.routines.started),
+    );
+    await menu(strings.routines.pause);
+    await waitFor(() =>
+      expect(calls(view, "bots.v2.setRoutineEnabled")).toEqual([
+        { routineId: "rtn_1", enabled: false },
+      ]),
+    );
+    await menu(strings.routines.remove);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain(strings.routines.removeConfirm("Weekly report"));
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.routines.remove }));
+    await waitFor(() =>
+      expect(calls(view, "bots.v2.removeRoutine")).toEqual([{ routineId: "rtn_1" }]),
+    );
+    await view.behavior.experimental_invalidateRpc(null);
+    await screen.findByText(strings.routines.none);
+  });
+
+  it("open a new task with the chosen coworker, asking what to do and when", async () => {
+    const view = await routinesTab([], { "bots.v2.launch": () => ({ threadId: "thr_new" }) });
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: `${strings.routines.newRoutine} options` }),
+      { key: "Enter" },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Editor" }));
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls).toContainEqual({
+        method: "toThread",
+        threadId: "thr_new",
+      }),
+    );
+    expect(calls(view, "bots.v2.launch")).toEqual([
+      { botId: "bot_2", message: strings.routines.askWhat },
+    ]);
+  });
+
+  it("show one routine with what it does and its runs, each opening its task", async () => {
+    const detail: RoutineDetail = {
+      ...routine("rtn_1", "Weekly report"),
+      message: "Write the weekly ads report",
+      model: "gpt",
+      timeLimitMinutes: 120,
+      runs: [
+        {
+          id: "run_2",
+          status: "succeeded",
+          skipReason: null,
+          error: null,
+          threadId: "thr_run",
+          at: NEXT - 60_000,
+          startedAt: NEXT - 60_000,
+          finishedAt: NEXT,
+        },
+        {
+          id: "run_1",
+          status: "skipped",
+          skipReason: "missed",
+          error: null,
+          threadId: null,
+          at: NEXT - 3_600_000,
+          startedAt: null,
+          finishedAt: NEXT - 3_600_000,
+        },
+      ],
+    };
+    const view = await routinesTab([], { "bots.v2.routine": () => detail }, "routine/rtn_1");
+    await screen.findByRole("heading", { name: "Weekly report" });
+    const page = document.body.textContent!;
+    for (const part of [
+      "Write the weekly ads report",
+      "Marketer",
+      "site",
+      "gpt",
+      strings.routines.minutes(120),
+      "every Monday at 09:00 (Europe/Warsaw)",
+      nextRun,
+      "1 min",
+      "missed",
+    ])
+      expect(page, part).toContain(part);
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(
+      screen.getByRole("img", { name: strings.routines.runStatus.succeeded }).closest("button")!,
+    );
+    expect(view.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_run" }]);
+  });
+
+  it("are counted on the coworker's page with the way to them", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const view = renderSlot(panel, { subPath: "bot_1" } as never, {
+      pluginId: "1ma-bots",
+      rpc: {
+        "bots.v2.get": () => ({
+          ...bot("bot_1", "Marketer"),
+          reach: null,
+          conversations: 0,
+          instructions: "",
+          memory: "",
+          memorySha256: "",
+          defaults: null,
+          newChat: {},
+          start: {},
+          revision: 1,
+        }),
+        "bots.v2.list": () => ({ bots: [] }),
+        "bots.v1.events": () => ({ events: [] }),
+        "bots.v2.routines": () => ({
+          routines: [
+            routine("rtn_1", "A"),
+            routine("rtn_2", "B"),
+            routine("rtn_3", "C", { botId: "bot_2" }),
+          ],
+          total: 3,
+        }),
+      },
+    });
+    await screen.findByText(strings.routines.ofCoworker(2));
+    fireEvent.click(screen.getByRole("button", { name: strings.routines.showAll }));
+    expect(view.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "bots", options: { subPath: "routines/bot_1" } },
+    ]);
   });
 });
