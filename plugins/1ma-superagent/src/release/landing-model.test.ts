@@ -196,7 +196,7 @@ class Model {
   decisive = new Map<string, { id: string; done: boolean }>();
   owed = new Map<string, Attempt>();
   details = new Map<number, { detail: PrDetail; at: number }>();
-  owedFacts = new Set<string>();
+  pendingFacts = new Set<string>();
   reportedFacts = new Set<string>();
   reported = new Set<string>();
   stops = new Set<string>();
@@ -746,7 +746,6 @@ class Model {
       permissions: this.permissions,
       retryAt: this.retryAt,
       reported: this.reported,
-      owedFacts: [...this.owedFacts],
       previousRetryable: this.previous?.retryable ?? NOTHING_TO_RETRY,
       missingSince: this.missingSince,
       ready: this.ready(),
@@ -777,34 +776,32 @@ class Model {
     this.recognise();
     this.report(this.pass === 1);
     this.reportFacts();
-    const owedBefore = new Set(this.owedFacts);
     const decision = await decide(this.local(), this.reads());
     this.observe(decision);
     this.reportFacts();
     this.previous = { line: decision.line, retryable: decision.retryable };
-    if (
-      decision.action.kind === "merge" &&
-      [...this.owedFacts].some((fact) => !owedBefore.has(fact))
-    )
-      return;
     await this.act(decision);
     for (const id of this.removed)
       if (this.live.some((p) => p.id === id))
         throw new Violation(`${id}, removed by the owner, is listed again without --add`);
   }
 
-  // A red or missing head is reported in the pass that establishes it; a report that cannot be
-  // sent stays owed, also after the head moves, and the merge of that pass is not sent.
+  // A red or missing head is told while its commit is the head and holds no merge; once the head
+  // moves, a fact that was never sent is dropped (r4-11 cut, design-step2 §3).
   reportFacts() {
-    for (const fact of this.owedFacts) {
+    for (const fact of this.pendingFacts) {
+      if (fact.split(":")[1] !== this.main) {
+        this.pendingFacts.delete(fact);
+        continue;
+      }
       if (this.githubDown || this.pullsDown) return;
-      this.owedFacts.delete(fact);
+      this.pendingFacts.delete(fact);
       this.reportedFacts.add(fact);
     }
   }
 
   establish(fact: string) {
-    if (!this.reportedFacts.has(fact)) this.owedFacts.add(fact);
+    if (!this.reportedFacts.has(fact)) this.pendingFacts.add(fact);
   }
 
   observe(decision: Decision) {
@@ -867,7 +864,7 @@ class Model {
   checkMerge(pr: number, head: string, main: string) {
     if (this.landing !== null) throw new Violation("merge while a landing is live");
     if (main !== this.main) return;
-    const unreported = [...this.owed.keys(), ...this.owedFacts];
+    const unreported = [...this.owed.keys()];
     if (unreported.length > 0)
       throw new Violation(`merge of #${pr} before ${unreported[0]!} was reported`);
     if (this.serverCheckedAt(main)) return;
@@ -913,7 +910,8 @@ class Model {
   // held, a green head that has no failure without a permission ends up installed by a checked
   // attempt, and no mergeable PR is left.
   restProblem(): string | null {
-    if (this.owedFacts.size > 0) return `${[...this.owedFacts][0]} was never reported`;
+    const untold = [...this.pendingFacts].find((fact) => fact.split(":")[1] === this.main);
+    if (untold !== undefined) return `${untold} was never reported while its commit was the head`;
     if (this.hold !== null) return null;
     const main = this.main;
     if (this.build(main) !== "green") return null;

@@ -147,7 +147,6 @@ export interface LocalFacts {
   readonly permissions: ReadonlySet<string>;
   readonly retryAt: { at: number; blocked: boolean } | null;
   readonly reported: ReadonlySet<string>;
-  readonly owedFacts: readonly string[];
   readonly previousRetryable: Retryable;
   readonly missingSince: { sha: string; since: number } | null;
   readonly ready: readonly ReadyPr[];
@@ -228,7 +227,7 @@ export async function decide(local: LocalFacts, reads: Reads): Promise<Decision>
   const record = local.record;
   if (record === null) return wait({ kind: "record_unknown" });
   const attempts = owedReports(record, local.reported);
-  const owed = [...attempts.map((attempt) => attempt.id), ...local.owedFacts];
+  const owed = attempts.length > 0;
   const stopping = attempts.find((attempt) => (reportOf(attempt)?.stop ?? null) !== null);
   if (stopping !== undefined) return wait({ kind: "stop_pending", attempt: stopping.id });
   if (local.retryAt !== null && local.retryAt.at > local.now) {
@@ -270,7 +269,7 @@ export async function decide(local: LocalFacts, reads: Reads): Promise<Decision>
     let live: readonly LivePlugin[] | null = null;
 
     if (recordVerified(record, main)) {
-      if (owed.length > 0) return wait({ kind: "up_to_date", sha: main });
+      if (owed) return wait({ kind: "up_to_date", sha: main });
       if (local.ready.length === 0)
         return done({ kind: "idle" }, { kind: "up_to_date", sha: main });
       const verdict = await build(main);
@@ -315,7 +314,7 @@ export async function decide(local: LocalFacts, reads: Reads): Promise<Decision>
   }
 
   async function gate(kind: "repair", main: string, cause: NotDeployableCause) {
-    if (owed.length > 0) return wait({ kind: "not_deployable", sha: main, cause });
+    if (owed) return wait({ kind: "not_deployable", sha: main, cause });
     const found = await scan(kind, main);
     if (found.candidate === null) return wait({ kind: "not_deployable", sha: main, cause });
     return merge(kind, main, found.candidate);
