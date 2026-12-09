@@ -337,8 +337,10 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         if (!(await host.mayConfirm(ctx.threadId))) {
           if (enable) throw ownerOnly("enable");
           if (trigger !== undefined) throw ownerOnly("trigger");
-          if (before.enabled) throw ownerOnly("enabledChange");
-          const routine = data.updateRoutine(store, before.id, changes, host.now());
+          const routine = store.transaction(() => {
+            if (routineOf(before.id).enabled) throw ownerOnly("enabledChange");
+            return data.updateRoutine(store, before.id, changes, host.now());
+          });
           return agentText.routines.saved(routine.name, routine.id);
         }
         if (trigger !== undefined) validateTrigger(trigger, host.now());
