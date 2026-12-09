@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
+  NODE_CHANGED_VALUE_OPTIONS,
   NODE_INLINE_VALUE_OPTIONS,
   NODE_VALUE_OPTIONS,
   checkRecord,
@@ -223,10 +224,10 @@ describe("what a process runs", () => {
       ["-r", "/home/dev/pre.cjs", "--import=/home/dev/pre.mjs"],
       ["--title", "PRIVATE-VALUE"],
       ["--conditions", "x", "--inspect", "--max-old-space-size=4096"],
-      // Bare, these read the default config file and take no value.
+      // Bare, it reads the default config file and takes no value.
       ["--config-file"],
-      ["--experimental-config-file"],
       ["--config-file=/home/dev/node.config.json"],
+      ["--experimental-config-file=/home/dev/node.config.json"],
       ["--"],
     ])
       assert.deepEqual(programsOf([NODE, ...options, script, "--port", "1"]), [NODE, script]);
@@ -235,7 +236,29 @@ describe("what a process runs", () => {
     assert.deepEqual(programsOf([NODE, "-", "/x.js"]), [NODE]);
   });
 
-  it("is the script this node runs after a config file option, bare or with its value", () => {
+  it("reads a bare experimental config file option as every supported node does", () => {
+    const config = "/home/dev/node.config.json";
+    const script = "/home/dev/script.cjs";
+    // From Node 24.19 the bare option takes no value: the next argument is the script.
+    assert.deepEqual(programsOf([NODE, "--experimental-config-file", script, "ARG"]), [
+      NODE,
+      script,
+      "ARG",
+    ]);
+    // Before Node 24.19 it takes the next argument as its value.
+    assert.deepEqual(programsOf([NODE, "--experimental-config-file", config, script, "ARG"]), [
+      NODE,
+      config,
+      script,
+    ]);
+    assert.deepEqual(programsOf([NODE, "--experimental-config-file", config, "--", script]), [
+      NODE,
+      config,
+      script,
+    ]);
+  });
+
+  it("names the script this node runs after a config file option, bare or with its value", () => {
     const help = execFileSync(process.execPath, ["--help"], { encoding: "utf8" });
     const folder = fs.mkdtempSync(path.join(tmpdir(), "p18r8b-config-"));
     try {
@@ -243,18 +266,33 @@ describe("what a process runs", () => {
       const config = path.join(folder, "node.config.json");
       fs.writeFileSync(script, "process.stdout.write(process.argv[1]);");
       fs.writeFileSync(config, "{}");
-      for (const name of NODE_INLINE_VALUE_OPTIONS) {
+      for (const name of [...NODE_INLINE_VALUE_OPTIONS, ...NODE_CHANGED_VALUE_OPTIONS]) {
         if (!help.includes(`${name}=`)) continue;
-        for (const option of [name, `${name}=${config}`]) {
-          const argv = [process.execPath, option, script, "ARG"];
-          const ran = execFileSync(argv[0], argv.slice(1), {
-            cwd: folder,
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "ignore"],
-          });
-          assert.equal(ran, script, option);
-          assert.deepEqual(programsOf(argv), [process.execPath, script], option);
+        const forms = [
+          [name, script],
+          [name, config, script],
+          [`${name}=${config}`, script],
+        ];
+        let ran = 0;
+        for (const options of forms) {
+          const argv = [process.execPath, ...options, "ARG"];
+          let output;
+          try {
+            output = execFileSync(argv[0], argv.slice(1), {
+              cwd: folder,
+              encoding: "utf8",
+              stdio: ["ignore", "pipe", "ignore"],
+            });
+          } catch {
+            // This node release does not accept the form.
+            continue;
+          }
+          ran += 1;
+          // The config file prints nothing when node runs it as the script.
+          assert.ok(programsOf(argv).includes(output || config), options.join(" "));
         }
+        // Node 24.0 refuses the `=` form of the experimental option.
+        assert.ok(ran >= 1, name);
       }
     } finally {
       fs.rmSync(folder, { recursive: true, force: true });
@@ -276,7 +314,10 @@ describe("what a process runs", () => {
     );
     assert.deepEqual(
       needed.filter(
-        (name) => !NODE_VALUE_OPTIONS.has(name) && !NODE_INLINE_VALUE_OPTIONS.has(name),
+        (name) =>
+          !NODE_VALUE_OPTIONS.has(name) &&
+          !NODE_INLINE_VALUE_OPTIONS.has(name) &&
+          !NODE_CHANGED_VALUE_OPTIONS.has(name),
       ),
       [],
     );

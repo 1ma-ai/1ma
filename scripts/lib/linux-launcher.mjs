@@ -326,16 +326,26 @@ export const NODE_VALUE_OPTIONS = new Set([
 
 /**
  * The options `node --help` prints with a value that are read alone as well:
- * bare, they take no value (the default config file), so the next argument
- * stays the script; the value is given only as `--name=value`.
+ * on every Node release that has them, bare they take no value (the default
+ * config file), so the next argument stays the script; the value is given
+ * only as `--name=value`.
  */
-export const NODE_INLINE_VALUE_OPTIONS = new Set(["--config-file", "--experimental-config-file"]);
+export const NODE_INLINE_VALUE_OPTIONS = new Set(["--config-file"]);
+
+/**
+ * The options whose bare form changed meaning between supported Node
+ * releases: before 24.19 it takes the next argument as its value, from 24.19
+ * it takes none. A process's Node release is not known here, so both readings
+ * count: the next argument and the script after it.
+ */
+export const NODE_CHANGED_VALUE_OPTIONS = new Set(["--experimental-config-file"]);
 
 /**
  * The file a process runs: the program itself, or the script given to node.
  * Code given to node on the command line is an argument, not a script. An
  * option of the table above takes the next argument as its value; one of the
- * form `--name=value`, and any other option, takes none. Not read right: a
+ * form `--name=value`, and any other option, takes none; one whose bare form
+ * changed meaning is read both ways. Not read right: a
  * value option node knows and the table does not (V8 options such as
  * `--stack-size 2000` among them), and a process that changed its own
  * command line (setproctitle).
@@ -349,6 +359,10 @@ export function programsOf(argv) {
     if (CODE_OPTION.test(one) || one === "-") return [program];
     if (one === "--") return rest[at + 1] === undefined ? [program] : [program, rest[at + 1]];
     if (!one.startsWith("-")) return [program, one];
+    if (NODE_CHANGED_VALUE_OPTIONS.has(one)) {
+      const readings = [rest.slice(at + 1), rest.slice(at + 2)];
+      return [...new Set(readings.flatMap((after) => programsOf([program, ...after])))];
+    }
     if (NODE_VALUE_OPTIONS.has(one)) at += 1;
   }
   return [program];
