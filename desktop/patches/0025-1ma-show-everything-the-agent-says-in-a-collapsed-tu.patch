@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <hello@1ma.ai>
-Date: Wed, 9 Dec 2026 11:23:45 +0100
+Date: Wed, 9 Dec 2026 12:19:53 +0100
 Subject: [PATCH] 1ma: show everything the agent says in a collapsed turn
 
 A finished turn shown with completedTurnDisplay "collapse" folded everything
@@ -50,10 +50,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  apps/server/src/services/threads/timeline.ts  |  70 +-
  ...ad-timeline-completed-turn-display.test.ts |   8 +-
  ...ublic-thread-timeline-turn-details.test.ts |  66 +-
+ .../conversation-outline-performance.test.ts  |   8 +-
  .../threads/timeline-guard-coverage.test.ts   |   1 +
  .../threads/timeline-main-run-answers.test.ts | 790 ++++++++++++++++++
  .../threads/timeline-selection-memo.test.ts   |   6 +-
  .../threads/timeline-visible-messages.test.ts | 372 +++++++++
+ .../recordings/row-counts.json                |  36 +-
  .../src/apply-turn-message-detail.ts          |   7 +-
  .../thread-view/src/build-thread-timeline.ts  |  31 +-
  .../src/completed-turn-grouping.ts            |  50 +-
@@ -68,7 +70,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../completed-turn-visible-messages.test.ts   | 307 +++++++
  .../timeline-cli-rendering.snapshots.test.ts  |  18 +-
  .../test/timeline-row-plan.test.ts            |   2 +-
- 21 files changed, 2356 insertions(+), 104 deletions(-)
+ 23 files changed, 2380 insertions(+), 124 deletions(-)
  create mode 100644 apps/server/test/services/threads/timeline-main-run-answers.test.ts
  create mode 100644 apps/server/test/services/threads/timeline-visible-messages.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-main-run-answers.test.ts
@@ -357,6 +359,32 @@ index caea2b8..d471682 100644
          }),
        ]);
      });
+diff --git a/apps/server/test/services/threads/conversation-outline-performance.test.ts b/apps/server/test/services/threads/conversation-outline-performance.test.ts
+index 255c4cc..b24b10f 100644
+--- a/apps/server/test/services/threads/conversation-outline-performance.test.ts
++++ b/apps/server/test/services/threads/conversation-outline-performance.test.ts
+@@ -305,7 +305,7 @@ describe("thread conversation outline performance", () => {
+           item: {
+             id: "message-1",
+             type: "agentMessage",
+-            text: "Failed answer collapsed behind the turn summary",
++            text: "Answer written before the turn failed",
+           },
+         }),
+       },
+@@ -339,7 +339,11 @@ describe("thread conversation outline performance", () => {
+       maxSeq: 4,
+     });
+ 
+-    expect(outline.items).toEqual([]);
++    expect(outline.items).toEqual([
++      expect.objectContaining({
++        preview: "Answer written before the turn failed",
++      }),
++    ]);
+     db.$client.close();
+   });
+ });
 diff --git a/apps/server/test/services/threads/timeline-guard-coverage.test.ts b/apps/server/test/services/threads/timeline-guard-coverage.test.ts
 index 367749d..a7521c1 100644
 --- a/apps/server/test/services/threads/timeline-guard-coverage.test.ts
@@ -1560,6 +1588,162 @@ index 0000000..df839b1
 +    },
 +  );
 +});
+diff --git a/packages/provider-bridge-protocol/recordings/row-counts.json b/packages/provider-bridge-protocol/recordings/row-counts.json
+index eadd82b..3a1973d 100644
+--- a/packages/provider-bridge-protocol/recordings/row-counts.json
++++ b/packages/provider-bridge-protocol/recordings/row-counts.json
+@@ -1,13 +1,13 @@
+ {
+   "acp-cursor/approval-allow": {
+     "events": 34,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "acp-cursor/approval-deny": {
+     "events": 32,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -31,7 +31,7 @@
+   },
+   "acp-cursor/steer": {
+     "events": 71,
+-    "rows": 2,
++    "rows": 8,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -43,25 +43,25 @@
+   },
+   "acp-cursor/subagent": {
+     "events": 53,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "acp-cursor/turn-tools": {
+     "events": 101,
+-    "rows": 2,
++    "rows": 6,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "acp-cursor/user-question": {
+     "events": 29,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "acp-cursor/web-search": {
+     "events": 54,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -85,7 +85,7 @@
+   },
+   "claude-code/compaction": {
+     "events": 77,
+-    "rows": 3,
++    "rows": 16,
+     "unhandled": 2,
+     "grammarDrops": 0
+   },
+@@ -103,7 +103,7 @@
+   },
+   "claude-code/plan-mode": {
+     "events": 54,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -115,7 +115,7 @@
+   },
+   "claude-code/steer": {
+     "events": 77,
+-    "rows": 3,
++    "rows": 16,
+     "unhandled": 2,
+     "grammarDrops": 0
+   },
+@@ -151,13 +151,13 @@
+   },
+   "codex/approval-allow": {
+     "events": 27,
+-    "rows": 2,
++    "rows": 3,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+   "codex/approval-deny": {
+     "events": 31,
+-    "rows": 2,
++    "rows": 3,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -175,7 +175,7 @@
+   },
+   "codex/compaction": {
+     "events": 87,
+-    "rows": 3,
++    "rows": 14,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -217,7 +217,7 @@
+   },
+   "codex/steer": {
+     "events": 87,
+-    "rows": 3,
++    "rows": 14,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -235,7 +235,7 @@
+   },
+   "codex/turn-tools": {
+     "events": 48,
+-    "rows": 2,
++    "rows": 3,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -253,7 +253,7 @@
+   },
+   "pi/compaction": {
+     "events": 39,
+-    "rows": 3,
++    "rows": 5,
+     "unhandled": 2,
+     "grammarDrops": 0
+   },
+@@ -277,7 +277,7 @@
+   },
+   "pi/steer": {
+     "events": 39,
+-    "rows": 3,
++    "rows": 5,
+     "unhandled": 2,
+     "grammarDrops": 0
+   },
+@@ -289,7 +289,7 @@
+   },
+   "pi/subagent": {
+     "events": 40,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
 diff --git a/packages/thread-view/src/apply-turn-message-detail.ts b/packages/thread-view/src/apply-turn-message-detail.ts
 index 2df2231..18dfd5b 100644
 --- a/packages/thread-view/src/apply-turn-message-detail.ts
