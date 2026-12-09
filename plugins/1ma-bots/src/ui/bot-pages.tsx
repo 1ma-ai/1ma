@@ -635,7 +635,7 @@ function CoworkersCollection({ mode, botId }: { mode: CollectionMode; botId: str
       }
     >
       {mode === "routines" ? (
-        <RoutinesToolbarAndList bots={bots} coworker={botId} />
+        <RoutinesToolbarAndList key={botId ?? ""} bots={bots} coworker={botId} />
       ) : (
         <ResourceCollectionViewport>
           {list.error ? (

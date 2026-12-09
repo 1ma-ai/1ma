@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
   experimental_useRpcMutation as useRpcMutation,
   experimental_useRpcQuery as useRpcQuery,
@@ -129,17 +129,19 @@ function RoutineMetadata({ routine, coworker }: { routine: RoutineSummary; cowor
   return (
     <ResourceMeta
       items={[
-        <MetadataItem>{coworker}</MetadataItem>,
-        <MetadataItem icon="Folder" iconLabel={text.project}>
+        <MetadataItem key="coworker">{coworker}</MetadataItem>,
+        <MetadataItem key="project" icon="Folder" iconLabel={text.project}>
           {routine.project ?? text.noProject}
         </MetadataItem>,
-        <MetadataItem icon="DateTime" iconLabel={text.schedule}>
+        <MetadataItem key="schedule" icon="DateTime" iconLabel={text.schedule}>
           {routine.schedule}
         </MetadataItem>,
         state !== null ? (
-          <span data-routine-state="">{state}</span>
+          <span key="state" data-routine-state="">
+            {state}
+          </span>
         ) : routine.nextRunAt !== null ? (
-          <MetadataItem icon="CalendarCheckOut02" iconLabel={text.nextRun}>
+          <MetadataItem key="next" icon="CalendarCheckOut02" iconLabel={text.nextRun}>
             {RUN_TIME.format(new Date(routine.nextRunAt))}
           </MetadataItem>
         ) : null,
@@ -328,7 +330,6 @@ export function RoutinesToolbarAndList({
   const [statuses, setStatuses] = useState<StatusFilter[]>([]);
   const [sortMode, setSortMode] = useState<SortMode>("alpha");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
-  useEffect(() => setCoworkers(coworker === null ? [] : [coworker]), [coworker]);
 
   const coworkerOptions = useMemo(() => {
     const options = new Map<string, string>();
