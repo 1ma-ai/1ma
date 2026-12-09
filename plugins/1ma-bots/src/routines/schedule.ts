@@ -76,15 +76,18 @@ export function validateTrigger(trigger: RoutineTrigger, now: number): void {
 }
 
 // A spring change runs the skipped times when the gap ends, which can bring
-// two runs closer than the minimum: the runs around each change of the coming
-// year are checked as they will happen.
+// two runs closer than the minimum. The times of day are checked around each
+// change of the coming year as they will happen, on every day: a date in the
+// expression meets a change in some later year.
 function tooCloseAtClockChange(cron: string, timezone: string, now: number): boolean {
+  const [minutes, hours] = cron.trim().split(/\s+/u);
+  const daily = `${minutes} ${hours} * * *`;
   for (const change of clockChanges(timezone, now)) {
     let previous: number | null = null;
     for (
-      let at = nextScheduled(cron, timezone, change - DAY_MS);
+      let at = nextScheduled(daily, timezone, change - DAY_MS);
       at <= change + DAY_MS;
-      at = nextScheduled(cron, timezone, at)
+      at = nextScheduled(daily, timezone, at)
     ) {
       if (previous !== null && at - previous < MIN_INTERVAL_MS) return true;
       previous = at;

@@ -83,6 +83,8 @@ describe("a schedule is refused", () => {
     ["0 9 * * MON-FRI", null],
     ["0 9 * *", /5 fields/],
     ["10,50 1,2 * * *", /15 minutes/],
+    ["10,50 1,2 26 3 *", /15 minutes/],
+    ["10,50 1,2 * * SUN", /15 minutes/],
     ["*/15 * * * *", null],
     ["0 * * * *", null],
   ])("%s", (cron, refused) => {

@@ -222,15 +222,17 @@ export function createRoutineScheduler(host: RoutineHost) {
     if (decision.kind === "re-run") await fail(run, "failed", "turn-failed");
   };
 
-  const liveRows = ({ row, below }: RoutineTask) =>
-    [...(row === null ? [] : [row]), ...below].filter(
-      (each) => each.status !== "idle" && each.status !== "error",
-    );
+  const rowsOf = ({ row, below }: RoutineTask) => [...(row === null ? [] : [row]), ...below];
+  const live = (each: TaskRow) => each.status !== "idle" && each.status !== "error";
 
   const stopAll = async (task: RoutineTask) => {
-    for (const each of liveRows(task))
+    for (const each of rowsOf(task).filter(live))
       if (each.status !== "stopping") await host.stop(each.threadId);
   };
+
+  // A queued message on an idle task still starts a turn, which is stopped in turn.
+  const settled = (task: RoutineTask) =>
+    rowsOf(task).every((each) => !live(each) && each.queuedWork !== "waiting");
 
   const check = async (runId: string) => {
     const run = data.getRun(store, runId);
@@ -243,8 +245,8 @@ export function createRoutineScheduler(host: RoutineHost) {
     const now = host.now();
     // A run out of time ends only once its tasks have stopped.
     if (run.timedOutAt !== null) {
-      if (liveRows(task).length > 0) await stopAll(task);
-      else await fail(run, "timed_out", "timeout");
+      if (settled(task)) await fail(run, "timed_out", "timeout");
+      else await stopAll(task);
       return;
     }
     switch (state) {

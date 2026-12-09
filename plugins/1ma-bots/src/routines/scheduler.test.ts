@@ -306,6 +306,11 @@ describe("a run's task", () => {
     await t.scheduler.noteChange(run.threadId!);
     expect(t.calls.stops.map(({ threadId }) => threadId)).toEqual(["thr_child"]);
     expect(getRun(t.store, run.id)!.status).toBe("running");
+    t.set(run.threadId!, row("idle", { queuedWork: "waiting" }), [
+      row("idle", { threadId: "thr_child" }),
+    ]);
+    await t.scheduler.noteChange(run.threadId!);
+    expect(getRun(t.store, run.id)!.status).toBe("running");
     t.set(run.threadId!, row("idle"), [row("idle", { threadId: "thr_child" })]);
     await t.scheduler.noteChange(run.threadId!);
     expect(getRun(t.store, run.id)).toMatchObject({ status: "timed_out" });
