@@ -187,4 +187,101 @@ export const MIGRATIONS: string[] = [
     thread_id TEXT, created_at INTEGER NOT NULL, PRIMARY KEY(repo, pr, head_sha))`,
   `CREATE TABLE release_passes(target_id TEXT PRIMARY KEY, at INTEGER NOT NULL, action TEXT NOT NULL,
     detail TEXT)`,
+  `CREATE TABLE release_target_lease(
+    target_id TEXT PRIMARY KEY,
+    token TEXT NOT NULL,
+    until INTEGER NOT NULL
+  ) STRICT`,
+  `CREATE TABLE release_landings(
+    target_id TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('merge', 'deploy')),
+    state TEXT NOT NULL CHECK (
+      (kind = 'merge' AND state IN ('sending', 'merged', 'merged_elsewhere', 'not_merged', 'stopped'))
+      OR (kind = 'deploy' AND state IN ('running', 'done', 'failed', 'not_run', 'stopped'))),
+    repo TEXT,
+    pr INTEGER CHECK (pr > 0),
+    head TEXT,
+    base TEXT,
+    merge_sha TEXT,
+    parent_sha TEXT,
+    answer_status INTEGER,
+    answer_at INTEGER,
+    commit_sha TEXT,
+    started_at INTEGER,
+    retry_of TEXT,
+    deadline INTEGER NOT NULL,
+    detail TEXT,
+    created_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    PRIMARY KEY (target_id, attempt_id),
+    CHECK (kind <> 'merge' OR (repo IS NOT NULL AND pr IS NOT NULL AND head IS NOT NULL
+      AND base IS NOT NULL AND commit_sha IS NULL AND started_at IS NULL AND retry_of IS NULL)),
+    CHECK (kind <> 'deploy' OR (commit_sha IS NOT NULL AND started_at IS NOT NULL
+      AND repo IS NULL AND pr IS NULL AND head IS NULL AND base IS NULL)),
+    CHECK (state <> 'merged' OR (merge_sha IS NOT NULL AND parent_sha IS NOT NULL)),
+    CHECK ((state IN ('sending', 'running')) = (ended_at IS NULL))
+  ) STRICT`,
+  `CREATE UNIQUE INDEX release_landings_live ON release_landings (target_id)
+   WHERE state IN ('sending', 'running')`,
+  `CREATE TABLE release_conditions(
+    target_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('build_missing', 'pr', 'unreadable', 'deploy_not_run',
+      'deploy_blocked', 'mismatch')),
+    pr INTEGER CHECK (pr > 0),
+    sha TEXT,
+    since INTEGER NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+    detail TEXT,
+    read_at INTEGER,
+    blocked_since INTEGER,
+    until INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (target_id, key),
+    CHECK ((kind = 'pr') = (pr IS NOT NULL)),
+    CHECK ((kind IN ('build_missing', 'pr', 'mismatch')) = (sha IS NOT NULL))
+  ) STRICT`,
+  `CREATE TABLE release_decisions(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('shadow', 'live')),
+    at INTEGER NOT NULL,
+    line TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('idle', 'wait', 'merge', 'deploy')),
+    pr INTEGER,
+    head TEXT,
+    sha TEXT,
+    gate TEXT CHECK (gate IN ('normal', 'repair')),
+    retry_of TEXT,
+    retryable TEXT NOT NULL,
+    CHECK ((action = 'merge') = (pr IS NOT NULL AND head IS NOT NULL AND gate IS NOT NULL)),
+    CHECK ((action IN ('merge', 'deploy')) = (sha IS NOT NULL))
+  ) STRICT`,
+  `CREATE INDEX release_decisions_target ON release_decisions (target_id, id)`,
+  `CREATE TABLE release_retries(
+    target_id TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    commit_sha TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (target_id, attempt_id)
+  ) STRICT`,
+  `CREATE TABLE release_reported(
+    target_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('attempt', 'build', 'blocked', 'bootstrap')),
+    fact TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (target_id, kind, fact)
+  ) STRICT`,
+  `CREATE TABLE release_incidents(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('attempt', 'build', 'blocked', 'no_address', 'hold',
+      'condition')),
+    detail TEXT,
+    at INTEGER NOT NULL
+  ) STRICT`,
+  `CREATE INDEX release_incidents_key ON release_incidents (target_id, key, id)`,
 ];

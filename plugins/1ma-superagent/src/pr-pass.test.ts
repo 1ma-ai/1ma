@@ -82,6 +82,9 @@ function setup(options: {
     async mainHead() {
       throw new Error("not used");
     },
+    async buildVerdict() {
+      throw new Error("not used");
+    },
     async recentPulls(repo, since) {
       reads.push(`recent ${since}`);
       return {

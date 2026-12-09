@@ -32,6 +32,7 @@ const targetViewSchema = z.object({
   id: z.string(),
   repo: z.string(),
   mode: z.enum(["shadow", "live"]),
+  landing: z.enum(["push", "github"]),
   problem: z.string().nullable(),
   held: z.boolean(),
   holdReason: z.string().nullable(),
@@ -55,12 +56,13 @@ const targetViewSchema = z.object({
     .nullable(),
   publishedSha: z.string().nullable(),
   waiting: z.string().nullable(),
+  canRetryLanding: z.boolean(),
   lastPassAt: z.number().nullable(),
 });
 export type ReleaseTargetView = z.infer<typeof targetViewSchema>;
 
 export const releaseActionSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.enum(["stop", "continue"]), targetId }).strict(),
+  z.object({ action: z.enum(["stop", "continue", "retry"]), targetId }).strict(),
   z.object({ action: z.literal("retry_run"), targetId, attemptId: z.string().max(64) }).strict(),
   z
     .object({ action: z.enum(["retry_review", "approve", "helper"]), targetId, pr, head: sha })
@@ -87,6 +89,10 @@ export const releasesRpcContract = {
   },
   "releases.v1.act": {
     input: releaseActionSchema,
-    output: z.object({ ok: z.boolean(), refusal: z.enum(ACTION_REFUSALS).nullable() }),
+    output: z.object({
+      ok: z.boolean(),
+      refusal: z.enum(ACTION_REFUSALS).nullable(),
+      reply: z.string().optional(),
+    }),
   },
 } satisfies Record<string, PluginRpcMethodContract>;

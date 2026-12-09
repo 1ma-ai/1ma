@@ -68,31 +68,49 @@ function Target({
       {target.holdReason === null ? null : (
         <p className="text-xs text-destructive">{target.holdReason}</p>
       )}
-      <p className="text-xs">
-        {target.run === null
-          ? text.noRun
-          : `${text.running(target.run.step, Math.max(0, Math.floor((now - target.run.stepStartedAt) / 60000)))} · ${target.run.prs.map((pr) => `#${pr}`).join(", ")}`}
-      </p>
-      {target.lastRun === null ? null : (
+      {target.landing === "github" ? null : (
+        <>
+          <p className="text-xs">
+            {target.run === null
+              ? text.noRun
+              : `${text.running(target.run.step, Math.max(0, Math.floor((now - target.run.stepStartedAt) / 60000)))} · ${target.run.prs.map((pr) => `#${pr}`).join(", ")}`}
+          </p>
+          {target.lastRun === null ? null : (
+            <p className="flex flex-wrap items-center gap-2 text-xs">
+              <span>{text.lastRun(target.lastRun.outcome ?? "", target.lastRun.detail)}</span>
+              {target.lastRun.canRetry ? (
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy}
+                  onClick={() =>
+                    target.lastRun &&
+                    act({ action: "retry_run", targetId: id, attemptId: target.lastRun.attemptId })
+                  }
+                >
+                  {text.retry}
+                </button>
+              ) : null}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">{text.published(target.publishedSha)}</p>
+        </>
+      )}
+      {target.waiting === null && !target.canRetryLanding ? null : (
         <p className="flex flex-wrap items-center gap-2 text-xs">
-          <span>{text.lastRun(target.lastRun.outcome ?? "", target.lastRun.detail)}</span>
-          {target.lastRun.canRetry ? (
+          {target.waiting === null ? null : <span>{target.waiting}</span>}
+          {target.canRetryLanding ? (
             <button
               type="button"
               className={button}
               disabled={busy}
-              onClick={() =>
-                target.lastRun &&
-                act({ action: "retry_run", targetId: id, attemptId: target.lastRun.attemptId })
-              }
+              onClick={() => act({ action: "retry", targetId: id })}
             >
               {text.retry}
             </button>
           ) : null}
         </p>
       )}
-      <p className="text-xs text-muted-foreground">{text.published(target.publishedSha)}</p>
-      {target.waiting === null ? null : <p className="text-xs">{target.waiting}</p>}
       <p className="text-xs text-muted-foreground">{text.lastPass(target.lastPassAt)}</p>
       <h3 className="text-xs font-medium">{text.queue}</h3>
       {target.queue.length === 0 ? (
@@ -163,12 +181,17 @@ export function ReleasesPanel() {
     method: "releases.v1.act",
   });
   const [problem, setProblem] = useState<string | null>(null);
+  const [reply, setReply] = useState<string | null>(null);
   const now = useClock(30000);
   const busy = mutation.isPending;
   const act = (action: ReleaseAction) => {
     setProblem(null);
+    setReply(null);
     mutation.mutate(action).then(
-      (result) => setProblem(result.refusal === null ? null : text.refused(result.refusal)),
+      (result) => {
+        setProblem(result.refusal === null ? null : text.refused(result.refusal));
+        setReply(result.reply ?? null);
+      },
       () => setProblem(text.refused("failed")),
     );
   };
@@ -177,6 +200,7 @@ export function ReleasesPanel() {
     <div className="space-y-3 p-4 text-sm">
       <h1 className="text-base font-semibold">{text.title}</h1>
       {problem === null ? null : <p className="text-xs text-destructive">{problem}</p>}
+      {reply === null ? null : <p className="text-xs">{reply}</p>}
       {view === undefined ? (
         query.error ? (
           <p className="text-xs text-destructive">{text.loadFailed}</p>

@@ -1,11 +1,18 @@
 import { registerRelease } from "./src/release/plugin.js";
+import { LandingStore } from "./src/release/store.js";
+import { recordPath } from "./src/release/install-record.mjs";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { PluginSettings } from "./src/admission.js";
 import { type BotGate, isBotChat } from "./src/bot.js";
 import { READ_TOOLS, registerBotReadTools } from "./src/bot-tools.js";
 import { claimSelection, registerClaimTool } from "./src/claim-tool.js";
 import { createLocalExecutor } from "./src/executors/local.js";
-import { type GhApi, type GitHubReader, createGitHubReader } from "./src/github/reader.js";
+import {
+  type GhApi,
+  type GitHubReader,
+  type LandingReads,
+  createGitHubReader,
+} from "./src/github/reader.js";
 import { hostContract } from "./src/host-contract.js";
 import { createRemoteHttpExecutor } from "./src/executors/remote-http.js";
 import { ownerLanguage } from "./src/owner-language.js";
@@ -117,7 +124,14 @@ export function createPlugin(options: SuperagentOptions = {}) {
   return async function plugin(bb: BbPluginApi): Promise<void> {
     const settings = defineSettings(bb);
     const initial = await settings.get();
-    let config = toConfig(initial);
+    const db = bb.storage.database();
+    bb.storage.migrate(db, MIGRATIONS);
+    const landings = new LandingStore(db);
+    const localFacts = () => ({
+      usedLandings: landings.usedLandings(),
+      recordPath: recordPath(process.env),
+    });
+    let config = toConfig(initial, localFacts());
     let generation = 0;
     const warnRepos = (raw: string) => {
       const problem = reposProblem(raw);
@@ -125,14 +139,12 @@ export function createPlugin(options: SuperagentOptions = {}) {
     };
     warnRepos(initial.repos);
 
-    const db = bb.storage.database();
-    bb.storage.migrate(db, MIGRATIONS);
     const store = new Store(db);
     const policy = () => repoPolicy(config.repos, config.excludedRepos);
     const prStore = new PrStore(db, policy);
     const host = hostClient(bb);
     const gh = options.gh?.(bb) ?? hostGh(bb, host);
-    const github: GitHubReader = createGitHubReader(gh);
+    const github: GitHubReader & LandingReads = createGitHubReader(gh);
     const questions = new QuestionStore(db);
     const actions = new ActionStore(db);
     const claimant = `gen_${randomUUID()}`;
@@ -221,7 +233,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
     );
     settings.onChange((next) => {
       const pinned = config.mainBotThreadId;
-      config = toConfig(next);
+      config = toConfig(next, localFacts());
       generation += 1;
       watchedFolders.clear();
       void discovery.request(FULL_SCOPE);

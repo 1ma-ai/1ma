@@ -13,21 +13,60 @@ const command = z
   .min(1)
   .max(64);
 export const RELEASE_MODES = ["shadow", "live"] as const;
-export const targetSchema = z.object({
-  id: name,
-  repo: name.toLowerCase().refine(isRepoName),
-  macRepoPath: z.string().startsWith("/").max(4096),
-  reviewModels: z
-    .array(z.object({ providerId: name, model: name, reasoningLevel: name.optional() }))
-    .min(1)
-    .max(32),
-  ownerPaths: z.array(z.string().min(1).max(1024)).max(256),
-  mode: z.enum(RELEASE_MODES).default("shadow"),
-  verify: command.optional(),
-  deploy: command.optional(),
-  deployed: command.optional(),
-});
+export const LANDINGS = ["push", "github"] as const;
+export type Landing = (typeof LANDINGS)[number];
+const PUSH_ONLY = ["verify", "deploy", "deployed"] as const;
+const GITHUB_ONLY = ["workflow", "buildJobs", "installRecord", "deployScript"] as const;
+const GITHUB_REQUIRED = ["workflow", "buildJobs", "installRecord"] as const;
+const noNul = (value: string) => !value.includes("\0");
+const jobName = z.string().trim().min(1).max(200).refine(noNul);
+export const targetSchema = z
+  .object({
+    id: name,
+    repo: name.toLowerCase().refine(isRepoName),
+    macRepoPath: z.string().startsWith("/").max(4096),
+    reviewModels: z
+      .array(z.object({ providerId: name, model: name, reasoningLevel: name.optional() }))
+      .min(1)
+      .max(32),
+    ownerPaths: z.array(z.string().min(1).max(1024)).max(256),
+    mode: z.enum(RELEASE_MODES).default("shadow"),
+    verify: command.optional(),
+    deploy: command.optional(),
+    deployed: command.optional(),
+    landing: z.enum(LANDINGS).default("push"),
+    workflow: z
+      .string()
+      .max(200)
+      .regex(/^[\w.-]+\.ya?ml$/)
+      .optional(),
+    buildJobs: z
+      .array(jobName)
+      .min(1)
+      .max(16)
+      .refine((jobs) => new Set(jobs).size === jobs.length)
+      .optional(),
+    installRecord: z.string().startsWith("/").max(4096).refine(noNul).optional(),
+    deployScript: z
+      .string()
+      .min(1)
+      .max(1024)
+      .refine((path) => noNul(path) && !path.startsWith("/") && !path.split("/").includes(".."))
+      .optional(),
+  })
+  .superRefine((target, ctx) => {
+    const issue = (field: string) =>
+      ctx.addIssue({ code: "custom", path: [field], message: `not allowed for ${target.landing}` });
+    if (target.landing === "github") {
+      for (const field of PUSH_ONLY) if (target[field] !== undefined) issue(field);
+      for (const field of GITHUB_REQUIRED) if (target[field] === undefined) issue(field);
+      if (target.mode === "live" && target.deployScript === undefined) issue("deployScript");
+    } else {
+      for (const field of GITHUB_ONLY) if (target[field] !== undefined) issue(field);
+    }
+  });
 export type Target = z.infer<typeof targetSchema>;
+const checkout = (path: string) => path.replace(/\/+$/, "");
 const targets = z
   .array(targetSchema)
   .max(50)
@@ -35,7 +74,24 @@ const targets = z
     (rows) =>
       new Set(rows.map((r) => r.repo)).size === rows.length &&
       new Set(rows.map((r) => r.id)).size === rows.length,
-  );
+  )
+  .refine((rows) => {
+    const github = rows.filter((row) => row.landing === "github");
+    return !rows.some(
+      (row) =>
+        row.landing === "push" &&
+        row.mode === "live" &&
+        github.some(
+          (other) =>
+            other.repo === row.repo || checkout(other.macRepoPath) === checkout(row.macRepoPath),
+        ),
+    );
+  });
+export type UsedLandings = ReadonlyMap<string, ReadonlySet<Landing>>;
+export function landingChanged(target: Target, used: UsedLandings): boolean {
+  const landings = used.get(target.id);
+  return landings !== undefined && [...landings].some((landing) => landing !== target.landing);
+}
 export function parseTargets(raw: string) {
   try {
     return targets.parse(JSON.parse(raw));

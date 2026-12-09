@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { strings, type CardLanguage } from "../../strings.js";
+import { landingStrings, strings, type CardLanguage } from "../../strings.js";
 import type { PullRequest } from "../github/reader.js";
+import type { TargetRefusal } from "../settings.js";
 import type { Target } from "./contract.js";
+import { GithubLandings, type LandingIO } from "./landing.js";
 import type {
   ActionRefusal,
   ReleaseAction,
@@ -18,7 +20,7 @@ import {
   type ReleaseDeps,
   type ReleaseHost,
 } from "./run.js";
-import { ReleaseStore, type RunRow } from "./store.js";
+import { LandingStore, ReleaseStore, type RunRow } from "./store.js";
 
 const TARGET_ID = /^[a-z0-9-]{1,64}$/;
 const MESSAGE_TAIL = 1500;
@@ -35,7 +37,6 @@ export interface HelperRequest {
 export interface ReleaseIO {
   host: ReleaseHost;
   readPull(repo: string, pr: number): Promise<PullRequest>;
-  notify(title: string, body: string): Promise<boolean>;
   language(): Promise<CardLanguage>;
   spawnHelper(target: Target, request: HelperRequest): Promise<string>;
   findHelper(repo: string, pr: number, head: string): Promise<string | null>;
@@ -56,7 +57,7 @@ interface LatestReview {
   helper: number;
 }
 
-type ActResult = { ok: boolean; refusal: ActionRefusal | null };
+type ActResult = { ok: boolean; refusal: ActionRefusal | null; reply?: string };
 const done: ActResult = { ok: true, refusal: null };
 const refuse = (refusal: ActionRefusal): ActResult => ({ ok: false, refusal });
 
@@ -73,8 +74,11 @@ const latestReviews = `
   LEFT JOIN release_helpers h ON h.repo = p.repo AND h.pr = p.number AND h.head_sha = p.head_sha
   WHERE p.repo = ? AND ${ready}`;
 
-export function targetProblem(target: Target): string | null {
+export function targetProblem(target: Target, refusal: TargetRefusal | null = null): string | null {
   if (!TARGET_ID.test(target.id)) return strings.targetIdProblem;
+  if (refusal === "landing_changed") return landingStrings.landingChanged;
+  if (refusal === "install_record") return landingStrings.installRecord;
+  if (target.landing === "github") return null;
   if (!target.verify) return strings.targetCommandsProblem("verify");
   if (target.mode === "live" && (!target.deploy || !target.deployed)) {
     return strings.targetCommandsProblem("deploy, deployed");
@@ -95,9 +99,14 @@ function ref(repo: string, pr: number, head: string) {
   return `${repo}#${pr} ${head.slice(0, 10)}`;
 }
 
+export interface LandingWiring {
+  readonly io: LandingIO;
+  readonly signal: AbortSignal;
+}
+
 export class Releases {
   readonly store: ReleaseStore;
-  private undelivered = false;
+  private readonly landings: GithubLandings | null;
 
   constructor(
     private readonly db: Database.Database,
@@ -106,8 +115,32 @@ export class Releases {
     private readonly reviews: { retry(repo: string, pr: number, head: string): boolean },
     private readonly now: () => number = Date.now,
     private readonly newId: () => string = randomUUID,
+    private readonly refusal: (targetId: string) => TargetRefusal | null = () => null,
+    landing: LandingWiring | null = null,
   ) {
     this.store = new ReleaseStore(db);
+    this.landings =
+      landing === null
+        ? null
+        : new GithubLandings({
+            db,
+            store: new LandingStore(db),
+            runs: this.store,
+            io: landing.io,
+            signal: landing.signal,
+            usable: (targetId) => this.usable(targetId),
+            now,
+            newId,
+          });
+  }
+
+  private problem(target: Target): string | null {
+    return targetProblem(target, this.refusal(target.id));
+  }
+
+  private usable(targetId: string): Target | null {
+    const target = this.targets().find((row) => row.id === targetId);
+    return target !== undefined && this.problem(target) === null ? target : null;
   }
 
   queue(target: Target, observedAt: number): QueuedHead[] {
@@ -139,7 +172,6 @@ export class Releases {
       }
       if (!admitted()) return;
       await this.report();
-      await this.askOwner();
       await this.bindHelpers();
       await this.cleanup(admitted);
     } finally {
@@ -148,9 +180,15 @@ export class Releases {
   }
 
   private async advance(target: Target, observedAt: number) {
-    const problem = targetProblem(target);
+    const problem = this.problem(target);
     if (problem !== null) {
       this.recordPass(target.id, "problem", problem);
+      return;
+    }
+    if (target.landing === "github") {
+      if (this.landings === null) return;
+      await this.landings.pass(target, () => this.queue(target, observedAt));
+      this.recordPass(target.id, "landing", null);
       return;
     }
     const result = await advanceRun(this.deps(target, observedAt), target.id);
@@ -210,10 +248,6 @@ export class Releases {
       if (!target) continue;
       if (run.mode === "live") {
         this.db.transaction(() => this.tellAuthors(target, run, language))();
-        const notice = this.runNotice(target, run, language);
-        if (notice && !(await this.notice(`run:${run.targetId}:${run.attemptId}`, ...notice))) {
-          continue;
-        }
       }
       this.store.markReported(run);
     }
@@ -301,71 +335,6 @@ export class Releases {
     }
   }
 
-  private runNotice(target: Target, run: RunRow, language: CardLanguage): [string, string] | null {
-    const prs = run.heads.map((head) => `#${head.pr}`).join(", ");
-    switch (run.outcome) {
-      case "released":
-        return [
-          strings.noticeReleased(language, target.repo),
-          `${prs} → ${(run.candidateSha ?? "").slice(0, 12)}`,
-        ];
-      case "red":
-        if (run.heads.filter((head) => head.merge === "merged").length > 1) return null;
-        return [
-          strings.noticeFailed(language, target.repo),
-          `${prs}: ${run.detail ?? run.outcome}`,
-        ];
-      case "conflict_only":
-      case "reverted":
-      case "unverified":
-        return [
-          strings.noticeFailed(language, target.repo),
-          `${prs}: ${run.detail ?? run.outcome}`,
-        ];
-      case "stopped_unknown":
-        return [strings.noticeDecision(language, target.repo), `${prs}: ${run.detail ?? ""}`];
-      default:
-        return null;
-    }
-  }
-
-  private async askOwner() {
-    let language: CardLanguage | undefined;
-    for (const target of this.targets()) {
-      if (target.mode !== "live") continue;
-      for (const row of this.db.prepare<[string], LatestReview>(latestReviews).all(target.repo)) {
-        const reason =
-          row.owner_attention ?? (reviewState(row) === "owner_needed" ? "owner_needed" : null);
-        if (reason === null || row.attempt_id === null) continue;
-        language ??= await this.io.language();
-        await this.notice(
-          `review:${target.repo}#${row.pr}@${row.head_sha}:${row.attempt_id}:${reason}`,
-          strings.noticeDecision(language, target.repo),
-          strings.noticeAttention(language, ref(target.repo, row.pr, row.head_sha), reason),
-        );
-      }
-    }
-  }
-
-  private async notice(key: string, title: string, body: string): Promise<boolean> {
-    if (this.db.prepare("SELECT 1 FROM release_notices WHERE key = ?").get(key)) return true;
-    let delivered: boolean;
-    try {
-      delivered = await this.io.notify(title, body);
-    } catch (error) {
-      this.io.warn(`release notification failed: ${String(error).slice(0, 300)}`);
-      return false;
-    }
-    this.db
-      .prepare("INSERT OR IGNORE INTO release_notices(key, sent_at) VALUES(?, ?)")
-      .run(key, this.now());
-    if (!delivered && !this.undelivered) {
-      this.undelivered = true;
-      this.io.warn("release notification reached no device or open client");
-    }
-    return true;
-  }
-
   private async bindHelpers() {
     const stale = this.db
       .prepare<[number], { repo: string; pr: number; head_sha: string }>(
@@ -432,13 +401,17 @@ export class Releases {
   async act(action: ReleaseAction): Promise<ActResult> {
     const target = this.targets().find((t) => t.id === action.targetId);
     if (!target) return refuse("unknown_target");
+    const landings = target.landing === "github" ? this.landings : null;
     switch (action.action) {
       case "stop":
-        this.store.setHold(target.id, true, null, this.now());
-        return this.changed(done);
       case "continue":
-        this.store.setHold(target.id, false, null, this.now());
+        if (landings !== null)
+          return this.changed({ ...done, reply: landings.act(target, action.action) });
+        this.store.setHold(target.id, action.action === "stop", null, this.now());
         return this.changed(done);
+      case "retry":
+        if (landings === null) return refuse("not_allowed");
+        return this.changed({ ...done, reply: landings.act(target, "retry") });
       case "retry_run":
         return this.changed(await this.retryRun(target, action.attemptId));
       case "retry_review": {
@@ -547,11 +520,13 @@ export class Releases {
       )
       .get(target.id);
     const held = this.store.isHeld(target.id);
+    const landings = target.landing === "github" ? this.landings : null;
     return {
       id: target.id,
       repo: target.repo,
       mode: target.mode,
-      problem: targetProblem(target),
+      landing: target.landing,
+      problem: this.problem(target),
       held,
       holdReason: held ? this.store.holdReason(target.id) : null,
       queue: this.db
@@ -591,7 +566,13 @@ export class Releases {
           last.outcome !== "reverted",
       },
       publishedSha: this.store.lastReleased(target.id)?.candidateSha ?? null,
-      waiting: pass ? strings.waitingReason(pass.action, pass.detail) : null,
+      waiting:
+        landings !== null && pass?.action !== "problem"
+          ? landings.status(target)
+          : pass
+            ? strings.waitingReason(pass.action, pass.detail)
+            : null,
+      canRetryLanding: landings?.canRetry(target) ?? false,
       lastPassAt: pass?.at ?? null,
     };
   }

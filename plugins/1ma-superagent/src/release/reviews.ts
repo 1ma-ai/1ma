@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import { strings, type CardLanguage } from "../../strings.js";
 import type { ServerId } from "../observation.js";
 import type { Target, Verdict } from "./contract.js";
+import { LANDING_MESSAGE_KINDS } from "./store.js";
 
 const MINUTE = 60000;
 export function usageLimit(text: string) {
@@ -43,6 +44,10 @@ export interface Address {
   thread_id: string;
 }
 export const RUN_MESSAGE_KINDS = ["released", "failed", "stopped"] as const;
+const DIRECT_MESSAGE_KINDS: ReadonlySet<string> = new Set([
+  ...RUN_MESSAGE_KINDS,
+  ...LANDING_MESSAGE_KINDS,
+]);
 interface Message extends Address {
   message_id: string;
   attempt_id: string;
@@ -383,13 +388,13 @@ export class Reviews {
       .all(this.now());
     for (const message of messages) {
       if (!admitted()) return;
-      const fromRun = (RUN_MESSAGE_KINDS as readonly string[]).includes(message.kind);
-      const row = fromRun
+      const direct = DIRECT_MESSAGE_KINDS.has(message.kind);
+      const row = direct
         ? null
         : this.db
             .prepare<[string], Review>("SELECT * FROM release_reviews WHERE attempt_id=?")
             .get(message.attempt_id);
-      if (!fromRun && (!row || !this.author(row, message.thread_id, message.server_id))) continue;
+      if (!direct && (!row || !this.author(row, message.thread_id, message.server_id))) continue;
       const attempt = message.attempts + 1;
       const next = this.now() + ([1, 5, 15][attempt - 1] ?? 30) * MINUTE;
       if (

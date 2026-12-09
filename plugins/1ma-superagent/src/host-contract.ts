@@ -1,5 +1,9 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { runJobsPath, workflowRunsPath } from "./release/build-verdict.mjs";
+import type { InstallRecord, LivePlugin } from "./release/install-record.mjs";
+
+export { splitIncluded } from "./release/gh-response.mjs";
 
 export const GH_OUTPUT_LIMIT = 4 * 1024 * 1024;
 export const JOURNAL_TAIL_BYTES = 2 * 1024 * 1024;
@@ -15,6 +19,9 @@ const repoName = z.string().refine((value) => {
   return parts.length === 2 && parts.every((part) => repoPart.safeParse(part).success);
 });
 
+export const workflowFile = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.ya?ml$/);
+const commitSha = z.string().regex(/^[0-9a-f]{40}$/);
+
 export const ghRequestSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("pull"), repo: repoName, number: z.number().int().positive() }).strict(),
   z
@@ -25,6 +32,20 @@ export const ghRequestSchema = z.discriminatedUnion("op", [
     })
     .strict(),
   z.object({ op: z.literal("mainHead"), repo: repoName }).strict(),
+  z
+    .object({
+      op: z.literal("workflowRuns"),
+      repo: repoName,
+      workflow: workflowFile,
+      sha: commitSha,
+    })
+    .strict(),
+  z
+    .object({ op: z.literal("runJobs"), repo: repoName, runId: z.number().int().positive() })
+    .strict(),
+  z.object({ op: z.literal("compare"), repo: repoName, base: commitSha, head: commitSha }).strict(),
+  z.object({ op: z.literal("commit"), repo: repoName, sha: commitSha }).strict(),
+  z.object({ op: z.literal("commitPulls"), repo: repoName, sha: commitSha }).strict(),
 ]);
 
 export type GhRequest = z.infer<typeof ghRequestSchema>;
@@ -37,12 +58,85 @@ export function ghPath(request: GhRequest): string {
       return `/repos/${request.repo}/pulls?state=all&sort=updated&direction=desc&per_page=${RECENT_PAGE_SIZE}&page=${request.page}`;
     case "mainHead":
       return `/repos/${request.repo}/commits?sha=main&per_page=1`;
+    case "workflowRuns":
+      return workflowRunsPath(request.repo, request.workflow, request.sha);
+    case "runJobs":
+      return runJobsPath(request.repo, request.runId);
+    case "compare":
+      return `/repos/${request.repo}/compare/${request.base}...${request.head}`;
+    case "commit":
+      return `/repos/${request.repo}/commits/${request.sha}`;
+    case "commitPulls":
+      return `/repos/${request.repo}/commits/${request.sha}/pulls`;
   }
 }
 
+// Large answers are cut to the fields the reader uses, on the host, before they travel.
+const GH_FILTERS: Partial<Record<GhRequest["op"], string>> = {
+  compare: "{status}",
+  commit: "{sha, parents: [.parents[].sha]}",
+  commitPulls: "[.[] | {number, merged_at, merge_commit_sha}]",
+};
+
+const GH_HEADERS = ["-H", "Accept: application/vnd.github+json"];
+
 export function ghArgs(request: GhRequest): string[] {
-  return ["api", "--method", "GET", "-H", "Accept: application/vnd.github+json", ghPath(request)];
+  const filter = GH_FILTERS[request.op];
+  return [
+    "api",
+    "--include",
+    "--method",
+    "GET",
+    ...GH_HEADERS,
+    ghPath(request),
+    ...(filter === undefined ? [] : ["--jq", filter]),
+  ];
 }
+
+export const GH_MERGE_TIMEOUT_MS = 30_000;
+export const GH_MESSAGE_LIMIT = 400;
+
+export const ghMergeInput = z
+  .object({
+    repo: repoName,
+    number: z.number().int().positive(),
+    head: commitSha,
+    deadline: z.number().int().positive(),
+  })
+  .strict();
+export type GhMergeInput = z.infer<typeof ghMergeInput>;
+
+export const ghMergeOutput = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("answered"),
+      httpStatus: z.number().int().min(100).max(599),
+      message: z.string().max(GH_MESSAGE_LIMIT),
+    })
+    .strict(),
+  z.object({ status: z.literal("no_answer"), message: z.string().max(GH_MESSAGE_LIMIT) }).strict(),
+  z.object({ status: z.literal("refused"), reason: z.literal("deadline") }).strict(),
+]);
+export type GhMergeResult = z.infer<typeof ghMergeOutput>;
+
+export function ghMergeArgs(input: GhMergeInput): string[] {
+  return [
+    "api",
+    "--include",
+    "--method",
+    "PUT",
+    ...GH_HEADERS,
+    `/repos/${input.repo}/pulls/${input.number}/merge`,
+    "-f",
+    `sha=${input.head}`,
+    "-f",
+    "merge_method=merge",
+  ];
+}
+
+export type GhResult =
+  | { status: "ok"; body: string; httpStatus?: number | undefined }
+  | { status: "error"; message: string; httpStatus?: number | undefined };
 
 export const journalTailSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ok"), text: z.string(), truncated: z.boolean() }).strict(),
@@ -156,6 +250,150 @@ export const releaseRevertInput = z
 export const releaseRevertOutput = z.object({ revertSha: sha }).strict();
 export const releaseCleanupInput = z.object({ ...attemptRef, repoPath: absolutePath }).strict();
 
+export const CHAIN_LENGTH = 10;
+export const RECORD_LIMIT = 4 * 1024 * 1024;
+export const PLUGIN_LIST_LIMIT = 4 * 1024 * 1024;
+
+const scriptId = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
+const relativeScript = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine(
+    (path) =>
+      !path.includes("\0") &&
+      !path.startsWith("/") &&
+      !path.startsWith("-") &&
+      !path.split("/").includes(".."),
+  );
+const buildJob = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((value) => !value.includes("\0"));
+const deadline = z.number().int().positive();
+
+export const releaseChainInput = z
+  .object({ ...repoTarget, main: commitSha, installed: z.array(commitSha).min(1).max(64) })
+  .strict();
+export const releaseChainOutput = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("ok"),
+      base: commitSha,
+      chain: z.array(commitSha).max(CHAIN_LENGTH),
+    })
+    .strict(),
+  z.object({ status: z.literal("off_main"), base: commitSha.nullable() }).strict(),
+  z.object({ status: z.literal("unknown"), message: z.string().max(GH_MESSAGE_LIMIT) }).strict(),
+]);
+export const releaseContainsInput = z
+  .object({
+    repoPath: absolutePath,
+    pairs: z
+      .array(z.object({ descendant: commitSha, ancestor: commitSha }).strict())
+      .min(1)
+      .max(64),
+  })
+  .strict();
+export const releaseContainsOutput = z.object({ contains: z.array(z.boolean()).max(64) }).strict();
+export const releaseRangeInput = z
+  .object({ repoPath: absolutePath, from: commitSha.nullable(), commit: commitSha })
+  .strict();
+export const releaseRangeOutput = z
+  .object({ commits: z.array(commitSha).min(1).max(CHAIN_LENGTH) })
+  .strict();
+
+const recordSha = z.string().regex(/^[0-9a-f]{40}$/);
+const recordText = z.string().min(1);
+const attemptSchema = z
+  .object({
+    id: recordText,
+    commit: recordSha,
+    from: recordSha.nullable(),
+    startedAt: recordText,
+    endedAt: recordText.nullable(),
+    phase: z.enum(["preparing", "installing", "ended"]),
+    outcome: z.enum(["done", "failed", "not_restored", "not_run", "interrupted"]).nullable(),
+    cause: recordText.nullable(),
+    plugins: z.array(recordText),
+    reason: z.string().nullable(),
+    restoredTo: recordSha.nullable(),
+  })
+  .strict();
+export const installRecordSchema = z
+  .object({
+    plugins: z.record(
+      z.string(),
+      z.object({ commit: recordSha.nullable(), rootDir: recordText.nullable() }).strict(),
+    ),
+    baseline: recordSha.nullable(),
+    verified: z
+      .object({
+        commit: recordSha,
+        plugins: z.record(z.string(), recordText),
+        repository: z.array(recordText),
+        at: recordText,
+        attempt: recordText,
+      })
+      .strict()
+      .nullable(),
+    attempts: z.array(attemptSchema),
+  })
+  .strict() satisfies z.ZodType<InstallRecord>;
+export const livePluginSchema = z
+  .object({
+    id: recordText,
+    rootDir: recordText.nullable(),
+    source: z.enum(["path", "builtin", "managed"]),
+    state: z.enum(["running", "disabled", "needs-configuration", "other"]),
+    reloadFailed: z.boolean(),
+  })
+  .strict() satisfies z.ZodType<LivePlugin>;
+
+export const releaseInstalledInput = z
+  .object({ installRecord: absolutePath, plugins: z.boolean() })
+  .strict();
+export const releaseInstalledOutput = z
+  .object({
+    record: installRecordSchema.nullable(),
+    plugins: z.array(livePluginSchema).max(1024).nullable().optional(),
+  })
+  .strict();
+
+export const releaseDeployStartInput = z
+  .object({
+    ...attemptRef,
+    repoPath: absolutePath,
+    commit: commitSha,
+    deadline,
+    deployScript: relativeScript,
+    installRecord: absolutePath,
+    workflow: workflowFile,
+    buildJobs: z.array(buildJob).min(1).max(16),
+    retryOf: scriptId.optional(),
+  })
+  .strict();
+export const releaseDeployStartOutput = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("started"), command: releaseCommandState }).strict(),
+  z
+    .object({
+      status: z.literal("refused"),
+      reason: z.enum(["deadline", "tree"]),
+      message: z.string().max(GH_MESSAGE_LIMIT),
+    })
+    .strict(),
+]);
+
+export type ReleaseChainInput = z.infer<typeof releaseChainInput>;
+export type ReleaseChain = z.infer<typeof releaseChainOutput>;
+export type ReleaseContainsInput = z.infer<typeof releaseContainsInput>;
+export type ReleaseRangeInput = z.infer<typeof releaseRangeInput>;
+export type ReleaseInstalledInput = z.infer<typeof releaseInstalledInput>;
+export type ReleaseInstalled = z.infer<typeof releaseInstalledOutput>;
+export type ReleaseDeployStartInput = z.infer<typeof releaseDeployStartInput>;
+export type ReleaseDeployStart = z.infer<typeof releaseDeployStartOutput>;
+
 export type ReleasePrepareInput = z.infer<typeof releasePrepareInput>;
 export type ReleasePrepareOutput = z.infer<typeof releasePrepareOutput>;
 export type ReleaseStartCommandInput = z.input<typeof releaseStartCommandInput>;
@@ -166,6 +404,8 @@ export type ReleasePushInput = z.infer<typeof releasePushInput>;
 export type ReleasePushOutput = z.infer<typeof releasePushOutput>;
 export type ReleaseRevertInput = z.infer<typeof releaseRevertInput>;
 export type ReleaseCleanupInput = z.infer<typeof releaseCleanupInput>;
+
+const httpStatus = z.number().int().min(100).max(599).optional();
 
 export const hostContract = defineRpcContract({
   inspectCheckout: {
@@ -187,8 +427,8 @@ export const hostContract = defineRpcContract({
     experimental_retryable: true,
     input: ghRequestSchema,
     output: z.discriminatedUnion("status", [
-      z.object({ status: z.literal("ok"), body: z.string() }).strict(),
-      z.object({ status: z.literal("error"), message: z.string() }).strict(),
+      z.object({ status: z.literal("ok"), body: z.string(), httpStatus }).strict(),
+      z.object({ status: z.literal("error"), message: z.string(), httpStatus }).strict(),
     ]),
   },
   releasePrepare: {
@@ -224,5 +464,33 @@ export const hostContract = defineRpcContract({
     experimental_retryable: true,
     input: releaseCleanupInput,
     output: z.object({}).strict(),
+  },
+  ghMerge: {
+    input: ghMergeInput,
+    output: ghMergeOutput,
+  },
+  releaseChain: {
+    experimental_retryable: true,
+    input: releaseChainInput,
+    output: releaseChainOutput,
+  },
+  releaseContains: {
+    experimental_retryable: true,
+    input: releaseContainsInput,
+    output: releaseContainsOutput,
+  },
+  releaseRange: {
+    experimental_retryable: true,
+    input: releaseRangeInput,
+    output: releaseRangeOutput,
+  },
+  releaseInstalled: {
+    experimental_retryable: true,
+    input: releaseInstalledInput,
+    output: releaseInstalledOutput,
+  },
+  releaseDeployStart: {
+    input: releaseDeployStartInput,
+    output: releaseDeployStartOutput,
   },
 });

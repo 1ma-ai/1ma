@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { strings } from "../../strings.js";
 import { readClaims, checkClaim } from "../claims.js";
 import { repoFromRemoteUrl } from "../github/names.js";
-import type { GitHubReader } from "../github/reader.js";
+import type { GitHubReader, LandingReads } from "../github/reader.js";
 import type { Executor, ServerId, ThreadMetadataRow } from "../observation.js";
 import { ownerLanguage } from "../owner-language.js";
 import { repoPolicy } from "../repos.js";
@@ -12,6 +13,7 @@ import type { Config } from "../settings.js";
 import { hostContract } from "../host-contract.js";
 import { reviewContract } from "./review-contract.js";
 import { RELEASES_TAG, releasesRpcContract } from "./panel-contract.js";
+import type { LandingHost } from "./landing.js";
 import { Releases } from "./releases.js";
 import type { ReleaseHost } from "./run.js";
 import {
@@ -44,7 +46,7 @@ export function registerRelease(
   db: Database.Database,
   config: () => Config,
   executors: () => readonly Executor[],
-  github: GitHubReader,
+  github: GitHubReader & LandingReads,
   signal: AbortSignal,
 ) {
   const control = () => config().role === "control" && config().passEnabled;
@@ -195,30 +197,24 @@ export function registerRelease(
           .prepare("SELECT 1 FROM release_model_limits WHERE model_key=? AND available_at>?")
           .get(JSON.stringify([m.providerId, m.model]), Date.now()),
     );
+  const landingHost: LandingHost = {
+    ghMerge: async (input) => releaseClient.call("ghMerge", input, await machine()),
+    releaseChain: async (input) => releaseClient.call("releaseChain", input, await machine()),
+    releaseRange: async (input) => releaseClient.call("releaseRange", input, await machine()),
+    releaseInstalled: async (input) =>
+      releaseClient.call("releaseInstalled", input, await machine()),
+    releaseDeployStart: async (input) =>
+      releaseClient.call("releaseDeployStart", input, await long()),
+    releaseCommandStatus: async (input) =>
+      releaseClient.call("releaseCommandStatus", input, await machine()),
+    releaseCleanup: async (input) => releaseClient.call("releaseCleanup", input, await long()),
+  };
   const releases = new Releases(
     db,
     targets,
     {
       host: releaseHost,
       readPull: (repo, pr) => github.pull(repo, pr, signal),
-      notify: async (title, body) => {
-        try {
-          const { channels } = await bb.sdk.plugins.callRpc({
-            pluginId: "push-notifications",
-            method: "notifications.send",
-            input: { title, body },
-            outputSchema: z.object({
-              ok: z.literal(true),
-              channels: z.array(z.enum(["web", "desktop", "mobile"])),
-            }),
-            signal,
-          });
-          return channels.length > 0;
-        } catch (error) {
-          if (/not_delivered/.test(String(error))) return false;
-          throw error;
-        }
-      },
       language,
       spawnHelper: async (target, request) => {
         if (!control()) throw Error("release_disabled");
@@ -253,6 +249,18 @@ export function registerRelease(
       changed: () => bb.rpc.experimental_invalidate([RELEASES_TAG]),
     },
     reviews,
+    Date.now,
+    randomUUID,
+    (targetId) => config().refusedTargets.get(targetId) ?? null,
+    {
+      io: {
+        host: landingHost,
+        github,
+        language,
+        warn: (message) => bb.log.warn(message),
+      },
+      signal,
+    },
   );
   bb.rpc.register(releasesRpcContract, {
     "releases.v1.view": () => releases.view(control()),
