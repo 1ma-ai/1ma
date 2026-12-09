@@ -157,6 +157,83 @@ export const strings = {
     markDone: "Mark as done",
     markNotDone: "Mark as not done",
   },
+  routineCard: {
+    unreadable: "This confirmation could not be displayed.",
+    cancel: "Cancel",
+  },
+  routines: {
+    coworkersTab: "Coworkers",
+    tab: "Routines",
+    description:
+      "Tasks coworkers start on their own at set times. A coworker sets a routine up when you ask it in a task; you turn it on here or on its card.",
+    coworkersDescription: "Named AI coworkers with their own instructions, memory and tasks.",
+    newRoutine: "New routine",
+    newShort: "New",
+    anyCoworker:
+      "Set up a new routine for a coworker: ask me which coworker, what it should do and when.",
+    askWhat: "I want a new routine with you. Ask me what it should do and when, then set it up.",
+    search: "Search routines",
+    coworkers: "Coworkers",
+    status: "Status",
+    active: "Active",
+    paused: "Paused",
+    sortCoworker: "Coworker",
+    sortName: "Routine name",
+    loading: "Loading routines",
+    failed: "Couldn't load routines.",
+    none: "No routines yet.",
+    noMatch: (query: string) =>
+      query === "" ? "No routines match these filters." : `No routines match "${query}"`,
+    more: (shown: number, total: number) => `${shown} of ${total} routines shown.`,
+    project: "Project",
+    noProject: "No project",
+    schedule: "Schedule",
+    nextRun: "Next run",
+    state: {
+      waiting: "Waiting for you",
+      queued: "Queued",
+      running: "Running",
+      proposed: "Proposed by the coworker",
+      off: "Paused",
+      configuration: "Paused: New tasks settings missing",
+      failures: "Paused after failed runs",
+      "coworker-hidden": "Paused while the coworker is hidden",
+    },
+    turnOn: (name: string) => `Turn on ${name}`,
+    turnOff: (name: string) => `Pause ${name}`,
+    actions: (name: string) => `${name} actions`,
+    runNow: "Run now",
+    pause: "Pause",
+    remove: "Delete",
+    removeTitle: "Delete routine?",
+    removeConfirm: (name: string) =>
+      `«${name}» and its run history are deleted. Tasks it started stay.`,
+    removed: "Routine deleted",
+    started: "Run started",
+    whatToDo: "What to do",
+    model: "Model",
+    noModel: "No model",
+    timeLimit: "Time limit",
+    minutes: (count: number) => `${count} min`,
+    coworker: "Coworker",
+    runs: "Runs",
+    noRuns: "No runs yet.",
+    runStatus: {
+      queued: "Queued",
+      running: "Running",
+      succeeded: "Succeeded",
+      failed: "Failed",
+      skipped: "Skipped",
+      timed_out: "Timed out",
+    },
+    unavailable: "This routine no longer exists.",
+    back: "Routines",
+    ofCoworker: (count: number) =>
+      count === 0 ? "No routines" : count === 1 ? "1 routine" : `${count} routines`,
+    showAll: "Show in Routines",
+    chooseSettings: "Choose them on the coworker's page under New tasks, then try again.",
+    ownerOnly: "Only the owner changes routines from here.",
+  },
   completed: (count: number) => `Done: ${count}`,
   moreInList: (count: number) => `${count} more; narrow it down with find <text>`,
   settings: {
@@ -172,6 +249,9 @@ export const strings = {
     retentionDays: "Keep coworker letters and activity for (days)",
     retentionDaysDescription:
       "Older records of delivered letters between coworkers and of coworker activity are deleted. Whole days; 0 keeps everything. Tasks are not affected: a coworker's task is deleted only after a month in the archive.",
+    pauseRoutines: "Pause all routines",
+    pauseRoutinesDescription:
+      "No routine starts a task while this is on. When it is off, a routine runs once for the time it missed within its interval, at most a day back, and goes on from its next time.",
   },
 } as const;
 
@@ -201,6 +281,19 @@ export const agentText = {
       : `- ${JSON.stringify(name)} (${id}), role ${JSON.stringify(role)}`,
   othersUnlisted: (count: number) => `- ${count} more; look them up with coworker_find`,
   tools: {
+    routineList:
+      "List routines: tasks 1ma starts for a coworker on a schedule. For each: id, coworker, name, whether it is on, why it is paused, whether an agent proposed it, the schedule, the message and the next and last runs. Give coworker (id or name) to list only its routines.",
+    routineCreate: `Set up a routine: 1ma starts a task of a coworker on a schedule and sends it the message. Use it when the owner asks for something to happen regularly or at a later time. The coworker is its id or name (coworker_find, or \`1ma coworker list\` in the terminal); the task starts with the project, model and permission mode of the coworker's New tasks settings, which must all be chosen. Give the schedule as cron (5 fields: minute hour day-of-month month day-of-week) with timezone, the owner's IANA zone such as Europe/Warsaw (ask the owner when you do not know it), or one time as runAt (ISO 8601 with offset) with timezone. Runs are at least 15 minutes apart; a day of the month is 1 to 28, or L for the last day; H is not taken. The message is everything the coworker's task gets: write it so the task can do the work alone. When the owner wrote this turn themselves, they get a card in this task showing exactly what will run and turn it on with one click; your call ends when they answer. Otherwise the routine is saved off, as a proposal for the owner (at most 5 per coworker). A coworker has at most 20 routines.`,
+    routineUpdate:
+      "Change a routine's name, message or schedule (cron or runAt, with timezone, by the same rules as routine_create), or turn it on with enable: true. In a turn the owner wrote themselves, the owner confirms on a card in this task. Otherwise only the name and message of a routine that is off can change; schedules, routines that are on and turning on are the owner's.",
+    routinePause:
+      "Turn a routine off at once: it starts no more tasks until the owner turns it on again. A task it already started goes on.",
+    routineDelete:
+      "Delete a routine with its run history. The owner confirms on a card in this task, so it works only in a turn the owner wrote themselves.",
+    routineRunNow:
+      "Start a routine's task now, once, besides its schedule. Only in a turn the owner wrote themselves.",
+    coworkerRoutines:
+      "List this coworker's own routines, the tasks 1ma starts for it on a schedule, with their last runs: when, the outcome and the task.",
     find: "Find the coworkers this coworker may write to by a part of their name, role or work areas. Returns the first matches and how many there are.",
     memoryRead:
       "Read this coworker's memory with its sha256, character count and limit. Read before overwriting.",
@@ -231,6 +324,73 @@ export const agentText = {
     ].join("\n"),
   sent: (name: string, threadId: string, number: number, limit: number) =>
     `Letter ${number}/${limit} queued for ${name} in task ${threadId}. Delivery means it was accepted, not answered.`,
+  routines: {
+    noRoutine: (id: string) => `There is no routine ${id}; list them with routine_list.`,
+    settingsChanged: (name: string, id: string) =>
+      `The coworker's New tasks settings changed while the card for the routine «${name}» (${id}) was open, so nothing changed. Ask again to show the owner the settings it would run with.`,
+    timePassed: (name: string, id: string) =>
+      `The time of the one-time routine «${name}» (${id}) has passed, so it stays off. Set a new time first.`,
+    onceInPast: "A one-time run must be in the future.",
+    hashed: "A schedule names its times: H (a random time) is not taken.",
+    plainWeekdays:
+      "Day-of-week takes plain days (1-5, MON,FRI): L and # (the last or the n-th weekday of a month) are not taken.",
+    monthDay:
+      "A day of the month is 1 to 28, or L for the last day: days after the 28th are missing in some months.",
+    minInterval: (minutes: number) => `Runs of a routine are at least ${minutes} minutes apart.`,
+    tooMany: (max: number) => `A coworker has at most ${max} routines.`,
+    notConfigured: (name: string, missing: readonly string[]) =>
+      `${name} has no ${missing.join(", ")} in its New tasks settings. A routine starts only with the settings chosen there.`,
+    setUpFirst:
+      "Nothing was saved. Ask the owner to choose them on the coworker's page under New tasks, then try again.",
+    oneTrigger:
+      "Give the schedule as cron, or one time as runAt, not both and not neither; timezone goes with either.",
+    badRunAt: "runAt is one date and time with its offset, for example 2026-12-09T09:00:00+01:00.",
+    nothingToChange: "Nothing to change: give a new name, message, schedule or enable.",
+    listed: (shown: number, total: number) =>
+      shown < total ? `${shown} of ${total} routines shown; name a coworker to see its own.` : "",
+    branchWorkplace:
+      "The coworker's New tasks start on a new branch, so every run of this routine makes a new worktree. Suggest to the owner that the coworker work in the project folder instead.",
+    proposed: (name: string, id: string) =>
+      `Saved as a proposal, off: the routine «${name}» (${id}). It runs only once the owner turns it on, which they do from a task where they write themselves. Tell the owner what you proposed and why.`,
+    tooManyProposals: (max: number) =>
+      `This coworker already has ${max} proposals waiting for the owner, so nothing was saved. Ask the owner to turn them on or delete them first.`,
+    ownerOnly: (action: string) =>
+      `Only the owner can ${action}, in a turn they opened themselves in a task no routine started; this turn is not one. Nothing was done. Tell the owner what you suggest.`,
+    actions: {
+      enable: "turn a routine on",
+      trigger: "change a routine's schedule",
+      enabledChange: "change a routine that is on",
+      delete: "delete a routine",
+      runNow: "run a routine now",
+    },
+    cardShown: (name: string, id: string) =>
+      `The owner sees a confirmation card for the routine «${name}» (${id}) in this task. Nothing changes until they answer; check with routine_list later.`,
+    turnedOn: (name: string, id: string, next: string | null) =>
+      `The owner turned on the routine «${name}» (${id}).${next === null ? "" : ` Next run: ${next}.`}`,
+    changed: (name: string, id: string) =>
+      `The owner confirmed the change of the routine «${name}» (${id}).`,
+    deleted: (name: string, id: string) => `The owner deleted the routine «${name}» (${id}).`,
+    declined: (name: string, id: string) =>
+      `The owner answered no for the routine «${name}» (${id}), so nothing changed. Do not ask again unless the owner wants it.`,
+    notAnswered: (name: string, id: string, reason: string) =>
+      `The card for the routine «${name}» (${id}) closed without an answer (${reason}), so nothing changed.`,
+    changedMeanwhile: (name: string, id: string) =>
+      `The routine «${name}» (${id}) changed or was deleted while the card was open, so nothing was done. Read it again with routine_list.`,
+    saved: (name: string, id: string) => `The routine «${name}» (${id}) is changed; it stays off.`,
+    paused: (name: string, id: string) =>
+      `The routine «${name}» (${id}) is off. It starts no more tasks until the owner turns it on again.`,
+    started: (name: string, threadId: string | null) =>
+      threadId === null
+        ? `The routine «${name}» is queued and starts within a minute.`
+        : `The routine «${name}» started its task ${threadId}.`,
+    alreadyOpen: "A run of this routine is waiting or running already; nothing new started.",
+    pausedAll:
+      "All routines are paused in the 1ma Coworkers settings, so nothing started. The owner can turn that setting off.",
+    busy: (max: number) =>
+      `${max} routine tasks are running already; run it again when one of them ends.`,
+    dailyCap: (max: number) =>
+      `Routines started ${max} tasks in the last day, the most there may be; nothing started.`,
+  },
   launch: {
     help: "Opens the task in the project, with the model, permissions and workplace from the coworker's settings; a field left empty there is taken from the coworker's last task. Use it in a script automation to run a coworker on a schedule. Prints the task's id.",
     noMessage: (name: string) =>
@@ -262,11 +422,19 @@ export const agentText = {
     noThread: "Run this from a coworker's task: the command learns the task from BB_THREAD_ID.",
     whoami:
       "Print who this coworker is: name, role, instructions, memory and the coworkers it may write to",
-    call: "Run a coworker_* tool from the terminal",
+    call: "Run a coworker_* or routine_* tool from the terminal",
     tool: (names: readonly string[]) => `Tool name: ${names.join(", ")}`,
     input: "The tool's arguments as one JSON object; {} when left out",
     notJson: "--input must be one JSON object.",
     noTool: (name: string) => `There is no tool ${JSON.stringify(name)}.`,
+    routines: (max: number) => `List routines, a coworker's or all; at most ${max}`,
+    routinesOf: "A coworker's id or name; all coworkers when left out",
+    moreRoutines: (count: number) => `${count} more; name a coworker to see its own`,
+    routineId: "The routine's id, from coworker routines",
+    routineRun: "Run a routine now",
+    routinePause: "Pause a routine: it starts no tasks until it is resumed",
+    routineResume: "Turn a routine on again",
+    routineDelete: "Delete a routine and its run history",
     outsideThread:
       "Run this from the task where the owner asked for it: the command learns the task from BB_THREAD_ID.",
     notFromBot:
@@ -324,4 +492,86 @@ export const agentText = {
   tooManySections: (max: number) => `There can be at most ${max} sections.`,
   moveNotUndone: (reason: string, titles: readonly string[]) =>
     `${reason}. These may not be where they were: ${titles.join(", ")}`,
+} as const;
+
+// The card on which the owner confirms what an agent set up, in the language
+// the routine is written in.
+export const routineCard = {
+  en: {
+    shortLabel: "Routine",
+    task: "Task",
+    create: {
+      title: (name: string) => `Turn on the routine «${name}»?`,
+      yes: "Turn on",
+      no: "Don't turn on",
+      kept: "The routine stays saved and off; you can turn it on later.",
+    },
+    change: {
+      title: (name: string) => `Change the routine «${name}»?`,
+      yes: "Change",
+      no: "Don't change",
+      kept: "The routine stays as it is.",
+    },
+    delete: {
+      title: (name: string) => `Delete the routine «${name}»?`,
+      yes: "Delete",
+      no: "Don't delete",
+      kept: "The routine stays as it is.",
+    },
+  },
+  ru: {
+    shortLabel: "Расписание",
+    task: "Задание",
+    create: {
+      title: (name: string) => `Включить расписание «${name}»?`,
+      yes: "Включить",
+      no: "Не включать",
+      kept: "Расписание сохранится выключенным, его можно включить позже.",
+    },
+    change: {
+      title: (name: string) => `Изменить расписание «${name}»?`,
+      yes: "Изменить",
+      no: "Не менять",
+      kept: "Расписание останется как есть.",
+    },
+    delete: {
+      title: (name: string) => `Удалить расписание «${name}»?`,
+      yes: "Удалить",
+      no: "Не удалять",
+      kept: "Расписание останется как есть.",
+    },
+  },
+} as const;
+
+// What the owner gets on the phone about a routine, in the language the
+// routine is written in.
+export const routinePush = {
+  en: {
+    waiting: (routine: string) => ({
+      title: `${routine} waits for you`,
+      body: "The routine's task asks a question.",
+    }),
+    paused: (routine: string, reason: string) => ({
+      title: `${routine} is paused`,
+      body: reason,
+    }),
+    failures: (count: number) => `It failed ${count} times in a row.`,
+    notConfigured:
+      "It cannot start: choose the project, model and permission mode in the coworker's New tasks settings.",
+    badSchedule: "Its next time cannot be worked out: set its schedule again.",
+  },
+  ru: {
+    waiting: (routine: string) => ({
+      title: `${routine} ждёт вас`,
+      body: "Задача по расписанию задала вопрос.",
+    }),
+    paused: (routine: string, reason: string) => ({
+      title: `${routine} на паузе`,
+      body: reason,
+    }),
+    failures: (count: number) => `Она не удалась ${count} раза подряд.`,
+    notConfigured:
+      "Она не может начаться: выберите проект, модель и режим разрешений в настройках новых задач сотрудника.",
+    badSchedule: "Её следующее время не вычисляется: задайте расписание заново.",
+  },
 } as const;

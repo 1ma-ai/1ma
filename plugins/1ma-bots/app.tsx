@@ -8,7 +8,9 @@ import { strings } from "./strings.js";
 import { BotsPanel, PANEL_PATH } from "./src/ui/bot-pages.js";
 import { assignToBotAction } from "./src/ui/assign-action.js";
 import { botsRpc } from "./src/contract.js";
+import { ROUTINE_CARD } from "./src/routines/card.js";
 import { useBotTree } from "./src/ui/bot-tree.js";
+import { RoutineCard } from "./src/ui/routine-card.js";
 import { seenThread, topMove } from "./src/ui/seen.js";
 import { ThreadBotRow } from "./src/ui/thread-bot-row.js";
 
@@ -20,6 +22,7 @@ export default definePluginApp((app) => {
     path: PANEL_PATH,
     component: BotsPanel,
   });
+  app.slots.pendingInteraction({ id: ROUTINE_CARD, component: RoutineCard });
   app.slots.experimental_threadInfoRow({
     id: "thread-bot",
     group: experimental_THREAD_INFO_ROW_GROUPS.thread,

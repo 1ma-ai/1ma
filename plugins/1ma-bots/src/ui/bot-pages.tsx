@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   useComposer,
   experimental_PluginRpcCallError as PluginRpcCallError,
@@ -16,7 +16,9 @@ import {
 } from "@/components/ui/confirm-delete-dialog";
 import { EmptyStatePanel } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { ResourceCollectionPage, ResourceCollectionViewport } from "@/components/ui/resource-list";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { strings } from "../../strings.js";
 import { lookOfBot } from "../avatar.js";
 import { botsRpc, type BotDetail, type Look, type BotSummary, type NewChat } from "../contract.js";
@@ -25,11 +27,20 @@ import { randomLook } from "../appearance.js";
 import { Field } from "./field.js";
 import { LookImage, LookPicker } from "./look-picker.js";
 import { NewChatFields } from "./new-chat-fields.js";
+import { PANEL_PATH } from "./panel.js";
+import {
+  CoworkerRoutinesLine,
+  NewRoutineButton,
+  RoutinePage,
+  RoutinesToolbarAndList,
+} from "./routine-pages.js";
 
-export const PANEL_PATH = "bots";
+export { PANEL_PATH };
 
 export type Route =
   | { page: "list" }
+  | { page: "routines"; botId: string | null }
+  | { page: "routine"; routineId: string }
   | { page: "new" }
   | { page: "edit"; botId: string }
   | { page: "chat"; botId: string };
@@ -38,6 +49,8 @@ export function parseRoute(subPath: string): Route {
   const [first, second] = subPath.split("/").filter((part) => part !== "");
   if (first === undefined) return { page: "list" };
   if (first === "new") return { page: "new" };
+  if (first === "routines") return { page: "routines", botId: second ?? null };
+  if (first === "routine" && second !== undefined) return { page: "routine", routineId: second };
   return second === "chat" ? { page: "chat", botId: first } : { page: "edit", botId: first };
 }
 
@@ -56,12 +69,6 @@ function BotList({ bots }: { bots: readonly BotSummary[] }) {
   const open = (subPath: string) => navigate.toPluginPanel(PANEL_PATH, { subPath });
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-base font-semibold">{strings.panelTitle}</h1>
-        <Button size="sm" onClick={() => open("new")}>
-          {strings.newBot}
-        </Button>
-      </div>
       {bots.length === 0 ? (
         <EmptyStatePanel>{strings.noBots}</EmptyStatePanel>
       ) : (
@@ -236,6 +243,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           </Button>
         ) : null}
       </div>
+      {bot ? <CoworkerRoutinesLine botId={bot.id} /> : null}
       <LookPicker look={draft.look} onChange={(look) => set("look", look)} />
       <Field id="bot-name" label={strings.fields.name}>
         <Input
@@ -571,25 +579,98 @@ function BotRoute({ botId, chat }: { botId: string; chat: boolean }) {
   return <BotEditor key={query.data.id} bot={query.data} />;
 }
 
+// The frame bb's Automations pages draw in.
+function PageFrame({ fill, children }: { fill: boolean; children: ReactNode }) {
+  return (
+    <div className="h-full min-h-0 flex-1 overflow-y-auto">
+      <div
+        className={cn(
+          "mx-auto box-border min-h-full w-full max-w-5xl px-4 pb-4 pt-3 md:px-5 md:pt-4",
+          fill && "h-full",
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+type CollectionMode = "coworkers" | "routines";
+
+function CoworkersCollection({ mode, botId }: { mode: CollectionMode; botId: string | null }) {
+  const navigate = useBbNavigate();
+  const list = useRpcQuery({ contract: botsRpc, method: "bots.v2.list", input: {} });
+  const routines = useRpcQuery({ contract: botsRpc, method: "bots.v2.routines", input: {} });
+  const bots = list.data?.bots ?? [];
+  return (
+    <ResourceCollectionPage
+      id="coworkers-collection"
+      description={
+        mode === "routines" ? strings.routines.description : strings.routines.coworkersDescription
+      }
+      modes={[
+        {
+          id: "coworkers",
+          label: strings.routines.coworkersTab,
+          count: list.data?.bots.length ?? "pending",
+        },
+        {
+          id: "routines",
+          label: strings.routines.tab,
+          count: routines.data?.total ?? "pending",
+        },
+      ]}
+      activeMode={mode}
+      onModeChange={(next) =>
+        navigate.toPluginPanel(PANEL_PATH, { subPath: next === "routines" ? "routines" : "" })
+      }
+      actions={
+        mode === "routines" ? (
+          <NewRoutineButton bots={bots} />
+        ) : (
+          <Button size="sm" onClick={() => navigate.toPluginPanel(PANEL_PATH, { subPath: "new" })}>
+            {strings.newBot}
+          </Button>
+        )
+      }
+    >
+      {mode === "routines" ? (
+        <RoutinesToolbarAndList key={botId ?? ""} bots={bots} coworker={botId} />
+      ) : (
+        <ResourceCollectionViewport>
+          {list.error ? (
+            <p className="text-sm text-muted-foreground">{strings.unavailable}</p>
+          ) : list.data ? (
+            <BotList bots={list.data.bots} />
+          ) : (
+            <p className="text-sm text-muted-foreground">{strings.loading}</p>
+          )}
+        </ResourceCollectionViewport>
+      )}
+    </ResourceCollectionPage>
+  );
+}
+
 export function BotsPanel({ subPath }: PluginNavPanelProps) {
   const route = parseRoute(subPath);
-  const list = useRpcQuery({
-    contract: botsRpc,
-    method: "bots.v2.list",
-    input: {},
-    enabled: route.page === "list",
-  });
+  if (route.page === "list" || route.page === "routines")
+    return (
+      <PageFrame fill>
+        <CoworkersCollection
+          mode={route.page === "list" ? "coworkers" : "routines"}
+          botId={route.page === "routines" ? route.botId : null}
+        />
+      </PageFrame>
+    );
+  if (route.page === "routine")
+    return (
+      <PageFrame fill={false}>
+        <RoutinePage key={route.routineId} routineId={route.routineId} />
+      </PageFrame>
+    );
   return (
     <div className="h-full overflow-auto p-6">
-      {route.page === "list" ? (
-        list.error ? (
-          <p className="text-sm text-muted-foreground">{strings.unavailable}</p>
-        ) : list.data ? (
-          <BotList bots={list.data.bots} />
-        ) : (
-          <p className="text-sm text-muted-foreground">{strings.loading}</p>
-        )
-      ) : route.page === "new" ? (
+      {route.page === "new" ? (
         <BotEditor bot={null} />
       ) : (
         <BotRoute key={route.botId} botId={route.botId} chat={route.page === "chat"} />

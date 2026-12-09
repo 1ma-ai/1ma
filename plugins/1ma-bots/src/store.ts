@@ -30,6 +30,7 @@ import { avatarDataUrl, legacyOf, lookOf, lookOfBot } from "./avatar.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
 import { chatStart } from "./new-chat.js";
+import { holdRoutinesOf, removeRoutinesOf, ROUTINE_TABLES } from "./routines/store.js";
 import { agentText } from "../strings.js";
 
 // The only owner of an installation without sign-in; migration 6 gives it every
@@ -198,6 +199,7 @@ export const MIGRATIONS = [
     PRIMARY KEY (owner_id, id)
   );
   ALTER TABLE bots ADD COLUMN section_id TEXT;`,
+  ROUTINE_TABLES,
 ];
 
 interface SummaryRow {
@@ -349,6 +351,11 @@ export class BotStore {
 
   noteChange(...changed: readonly string[]): void {
     for (const changes of this.watchers) changes.push(...changed);
+  }
+
+  // What other parts of the plugin write in this store's database.
+  changed(...changed: readonly string[]): void {
+    this.mark(...changed);
   }
 
   // Told once per outermost transaction, after it is written.
@@ -572,7 +579,10 @@ export class BotStore {
       };
       if (next.section_id !== row.section_id && next.section_id !== null)
         this.requireSection(next.section_id);
-      if (next.hidden !== row.hidden) next.hidden_at = next.hidden === 1 ? this.now() : null;
+      if (next.hidden !== row.hidden) {
+        next.hidden_at = next.hidden === 1 ? this.now() : null;
+        holdRoutinesOf(this, row.id, next.hidden === 1, this.now());
+      }
       this.db
         .prepare(
           `UPDATE bots SET name = ?, role = ?, appearance = ?, capabilities = ?, instructions = ?,
@@ -607,6 +617,7 @@ export class BotStore {
         "section_id",
       ] as const;
       if (inList.some((column) => next[column] !== row[column])) this.mark(tags.bots);
+      if (next.new_chat !== row.new_chat) this.mark(tags.routines);
       return this.get(row.id);
     });
   }
@@ -642,6 +653,7 @@ export class BotStore {
           "UPDATE bots SET hidden = ?, hidden_at = ?, revision = revision + 1, updated_at = ? WHERE owner_id = ? AND id = ?",
         )
         .run(Number(hidden), hidden ? now : null, now, this.owner, botId);
+      holdRoutinesOf(this, botId, hidden, now);
       this.mark(tags.bots, tags.bot(botId));
       this.record({ botId, kind: hidden ? "bot.hidden" : "bot.shown", actor });
       return true;
@@ -655,8 +667,8 @@ export class BotStore {
     this.mark(tags.bot(botId));
   }
 
-  // Everything kept for the bot goes with it, except letters still in bb's queue;
-  // its conversations stay in bb.
+  // Everything kept for the bot goes with it, its routines and their runs too,
+  // except letters still in bb's queue; its conversations stay in bb.
   remove(botId: string): void {
     this.transaction(() => {
       this.requireRow(botId);
@@ -681,6 +693,7 @@ export class BotStore {
         "DELETE FROM bots WHERE owner_id = ? AND id = ?",
       ])
         this.db.prepare(sql).run(this.owner, botId);
+      removeRoutinesOf(this, botId);
       this.dropUnusedChains(left);
       this.mark(
         tags.bots,

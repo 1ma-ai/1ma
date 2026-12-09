@@ -26,6 +26,10 @@ What happened while the plugin was off is caught up with at the next start: dele
 
 Other plugins ask `bots.v1.forThread` which coworker a task belongs to and which work areas it has. The plugin works on its own: without a coworkers sidebar the regular 1ma panel stays as it is, and without plugins that read work areas the labels simply do nothing.
 
+## Routines
+
+A routine is a task a coworker starts on its own at set times, with the project, model and permission mode chosen under **New tasks** on its page. Ask a coworker in a task to set one up; it shows you a card to turn it on, and outside your own turn it can only propose one. The **Routines** tab next to the coworkers list shows every routine with search, filters and sorting: what it is doing now or when it runs next, a switch, a menu with **Run now**, **Pause** and **Delete**, and a page with its task and its runs, each linked to its task. **New routine** opens a task with the coworker you pick that asks what to do and when. In a terminal: `1ma coworker routines [<coworker>]` and `1ma coworker routine run|pause|resume|delete <routine>`.
+
 ## Settings
 
 - **Mark idle coworker tasks done after (hours)**: 0, off by default.

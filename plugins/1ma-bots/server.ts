@@ -9,6 +9,7 @@ import {
   type PluginAgentConfigurationContext,
   type PluginAgentToolContext,
   type PluginAgentToolRegistrationBase,
+  type PluginAgentToolResult,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { agentText, strings } from "./strings.js";
@@ -27,6 +28,7 @@ import {
   type BotDetail,
   type BotSummary,
   type ChatDefaults,
+  type ChatStart,
   type CreateBotInput,
   type Cursor,
   type MoveThreadsInput,
@@ -75,7 +77,22 @@ import {
   memoryChangeOf,
   memoryChangeSchema,
 } from "./src/memory.js";
-import { rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
+import { chatStart, rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
+import { readRetryHandoff } from "./src/routines/retry-handoff.js";
+import {
+  createRoutineScheduler,
+  RoutineConfigurationError,
+  type TaskRow,
+} from "./src/routines/scheduler.js";
+import { allRoutines, routinesOf, type StartSettings } from "./src/routines/store.js";
+import {
+  coworkerRoutinesTool,
+  ROUTINE_TOOLS,
+  routineActions,
+  routineTools,
+  type Via,
+} from "./src/routines/tools.js";
+import { ROUTINES_SHOWN_MAX, routineViews } from "./src/routines/views.js";
 import {
   BotStore,
   INSTALLATION_OWNER,
@@ -90,7 +107,9 @@ export const AUTO_COMPLETE_SCHEDULE = "auto-complete";
 export const UPKEEP_SCHEDULE = "upkeep";
 export const ARCHIVE_SCHEDULE = "archive-cleanup";
 export const RECONCILE_SERVICE = "reconcile";
+export const ROUTINES_SERVICE = "routines";
 const START_TOKEN = "startToken";
+export const ROUTINE_RUN = "routineRunId";
 const SPAWN_FIELDS = [
   "projectId",
   "providerId",
@@ -124,7 +143,9 @@ const legacyToolNames = {
   coworker_archive_task: "bot_archive_thread",
   coworker_restore_task: "bot_restore_thread",
 } as const;
-const TOOLS = Object.keys(legacyToolNames);
+const TOOLS = [...Object.keys(legacyToolNames), "coworker_routines"];
+// How far up a task's links are followed to find a routine above it.
+const LINEAGE_WALK_MAX = 50;
 
 const positiveCount = (fallback: number) => z.number().int().min(1).max(1000).catch(fallback);
 
@@ -186,6 +207,26 @@ const untilAborted = (signal: AbortSignal) =>
     signal.addEventListener("abort", () => resolve(), { once: true });
   });
 
+const sleepUnlessAborted = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+
+const PUSH_SENT = z.object({
+  ok: z.literal(true),
+  channels: z.array(z.enum(["web", "desktop", "mobile"])),
+});
+
 function defaultsFrom(request: Record<string, unknown>): ChatDefaults {
   // A conversation that joined an existing workplace leaves none to repeat.
   const environment = chatDefaultsSchema.shape.environment.unwrap().safeParse(request.environment);
@@ -208,7 +249,11 @@ const HOST_WORKSPACES: Record<string, HostWorkspace | undefined> = {
   [WORKPLACE_PROVIDERS.branch]: { type: "managed-worktree", baseBranch: { kind: "default" } },
 };
 
-export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now): void {
+export default function botsPlugin(
+  bb: BbPluginApi,
+  now: () => number = Date.now,
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void> = sleepUnlessAborted,
+): void {
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
   let releasedWatches = 0;
@@ -241,6 +286,12 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       label: strings.settings.retentionDays,
       description: strings.settings.retentionDaysDescription,
       default: RETENTION_DAYS_DEFAULT,
+    },
+    pauseRoutines: {
+      type: "boolean",
+      label: strings.settings.pauseRoutines,
+      description: strings.settings.pauseRoutinesDescription,
+      default: false,
     },
   });
 
@@ -709,9 +760,9 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
     const bot = botId === null ? null : store.find(botId);
     // The skill goes to every thread: a thread assigned while its session runs
     // keeps the skills it started with, and follows the handover note to it.
-    if (bot === null) return { tools: [], skills: [agentText.skill] };
+    if (bot === null) return { tools: [...ROUTINE_TOOLS], skills: [agentText.skill] };
     return {
-      tools: [...TOOLS],
+      tools: [...TOOLS, ...ROUTINE_TOOLS],
       skills: [agentText.skill],
       instructions: instructionsOf(bot),
     };
@@ -726,21 +777,32 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   >();
   const registerTool = <Schema extends z.ZodType>(
     tool: PluginAgentToolRegistrationBase & {
-      name: keyof typeof legacyToolNames;
       parameters: Schema;
-      execute(params: z.output<Schema>, ctx: PluginAgentToolContext): string | Promise<string>;
+      execute(
+        params: z.output<Schema>,
+        ctx: PluginAgentToolContext,
+        via: Via,
+      ): PluginAgentToolResult | Promise<PluginAgentToolResult>;
     },
   ) => {
-    bb.agents.registerTool(tool);
-    const legacyName = legacyToolNames[tool.name];
-    bb.agents.registerTool({ ...tool, name: legacyName });
+    const execute = (params: z.output<Schema>, ctx: PluginAgentToolContext) =>
+      tool.execute(params, ctx, "tool");
+    const names = [tool.name];
+    const legacyName = (legacyToolNames as Record<string, string>)[tool.name];
+    if (legacyName !== undefined) names.push(legacyName);
     const call = async (input: unknown, ctx: PluginAgentToolContext) => {
       const parsed = tool.parameters.safeParse(input);
       if (!parsed.success) throw new BotsError("invalid", z.prettifyError(parsed.error));
-      return await tool.execute(parsed.data, ctx);
+      const result = await tool.execute(parsed.data, ctx, "terminal");
+      if (typeof result === "string") return result;
+      const text = result.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+      if (result.isError === true) throw new BotsError("invalid", text.join("\n"));
+      return text.join("\n");
     };
-    terminalTools.set(tool.name, call);
-    terminalTools.set(legacyName, call);
+    for (const name of names) {
+      bb.agents.registerTool({ ...tool, name, execute });
+      terminalTools.set(name, call);
+    }
   };
 
   registerTool({
@@ -1165,7 +1227,7 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   // new-turn and stores no mark of its version, so a history from before
   // acceptances cannot be told from a request still waiting; its turns read as
   // ones the provider started on its own.
-  const ownerTurnOf = async (threadId: string): Promise<number | null> => {
+  const ownerTurnOf = async (threadId: string, ownerOnly = false): Promise<number | null> => {
     const firstAcceptedIn = new Map<string, string>();
     const recordedLater = new Set<string>();
     let opened: { seq: number; requestId: string } | null = null;
@@ -1181,7 +1243,8 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
           // This plugin's own note about a new coworker is not the owner writing.
           return row.data.initiator === "user" &&
             row.data.senderThreadId === null &&
-            row.data.originPluginId !== bb.pluginId
+            row.data.originPluginId !== bb.pluginId &&
+            (!ownerOnly || row.data.originPluginId == null)
             ? opened.seq
             : null;
         }
@@ -1775,10 +1838,15 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
   };
 
   // Starts a conversation without a person: the bot's own fields, nothing
-  // remembered as the owner's last choice.
-  const launch = async (botId: string, message: string | undefined, actor: Actor) => {
+  // remembered as the owner's last choice. A routine brings its own start.
+  const launch = async (
+    botId: string,
+    message: string | undefined,
+    actor: Actor,
+    routine?: { start: ChatStart; title: string; runId: string },
+  ) => {
     const bot = store.get(botId);
-    const { projectId, environment, firstMessage, ...execution } = bot.start;
+    const { projectId, environment, firstMessage, ...execution } = routine?.start ?? bot.start;
     const prompt = message ?? firstMessage;
     if (prompt === undefined) throw new BotsError("invalid", agentText.launch.noMessage(bot.name));
     const projects = await bb.sdk.projects.list({ includePersonal: true });
@@ -1799,10 +1867,192 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       (main) => store.addPendingStart(botId, main === undefined ? [] : [main.threadId]),
     );
     const started = await startWith(token, (startToken) =>
-      bb.sdk.threads.spawn({ ...spawnArgs, pluginMetadata: { [START_TOKEN]: startToken } }),
+      bb.sdk.threads.spawn({
+        ...spawnArgs,
+        ...(routine && { title: routine.title }),
+        pluginMetadata: {
+          [START_TOKEN]: startToken,
+          ...(routine && { [ROUTINE_RUN]: routine.runId }),
+        },
+      }),
     );
     store.record({ botId, kind: "thread.launched", actor, detail: started });
     return started;
+  };
+
+  const taskRow = (row: ThreadRow): TaskRow => ({
+    threadId: row.id,
+    status: row.status,
+    hasPendingInteraction: row.hasPendingInteraction,
+    queuedWork: row.queuedWork,
+    archivedAt: row.archivedAt,
+  });
+
+  // A routine starts with the coworker's New tasks settings alone: what the
+  // owner picked last time is no setting for a task nobody watches start.
+  const routineStart = (botId: string): { start: ChatStart; settings: StartSettings } => {
+    const bot = store.get(botId);
+    const start = chatStart(bot.newChat, null);
+    const { projectId, model, permissionMode } = start;
+    if (projectId === undefined || model === undefined || permissionMode === undefined) {
+      const missing = Object.entries({
+        project: projectId,
+        model,
+        "permission mode": permissionMode,
+      }).flatMap(([name, value]) => (value === undefined ? [name] : []));
+      throw new RoutineConfigurationError(agentText.routines.notConfigured(bot.name, missing));
+    }
+    return {
+      start,
+      settings: { projectId, providerId: start.providerId ?? null, model, permissionMode },
+    };
+  };
+  const pausedAll = async () =>
+    z
+      .boolean()
+      .catch(false)
+      .parse((await settings.get()).pauseRoutines);
+
+  const routines = createRoutineScheduler({
+    store,
+    now,
+    sleep,
+    pausedAll,
+    start: async (routine, runId) => {
+      const { start, settings: startSettings } = routineStart(routine.botId);
+      try {
+        const { threadId } = await launch(
+          routine.botId,
+          routine.message,
+          { kind: "routine", id: routine.id },
+          { start, title: routine.name, runId },
+        );
+        return { threadId, settings: startSettings };
+      } catch (error) {
+        if (error instanceof BotsError && error.code !== "conflict")
+          throw new RoutineConfigurationError(error.message);
+        throw error;
+      }
+    },
+    findStarted: async (runId) => {
+      for (let offset = 0; ; offset += THREAD_IDS_MAX) {
+        const rows = await bb.sdk.threads.list({
+          originPluginId: bb.pluginId,
+          includeHidden: true,
+          limit: THREAD_IDS_MAX,
+          offset,
+        });
+        if (rows.length === 0) return null;
+        const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({
+          threadIds: rows.map((row) => row.id),
+        });
+        const found = threads.find(({ metadata }) => metadata[ROUTINE_RUN] === runId);
+        if (found !== undefined) return found.threadId;
+        if (rows.length < THREAD_IDS_MAX) return null;
+      }
+    },
+    task: async (threadId) => {
+      const row = (await rowsOf([threadId], { includeHidden: true })).get(threadId);
+      if (row === undefined) return { row: null, below: [] };
+      const below = (await treesBelow([threadId])).get(threadId) ?? [];
+      return { row: taskRow(row), below: below.map(taskRow) };
+    },
+    stop: async (threadId) => {
+      await bb.sdk.threads.stop({ threadId });
+    },
+    retryHandoff: (threadId, failedAt) => readRetryHandoff(bb, { threadId, failedAt, now: now() }),
+    notify: async (push) => {
+      await bb.sdk.plugins.callRpc({
+        pluginId: "push-notifications",
+        method: "notifications.send",
+        input: push,
+        outputSchema: PUSH_SENT,
+      });
+    },
+    markDone: (threadId) => store.complete(threadId),
+    warn: (message) => bb.log.warn(message),
+  });
+
+  bb.events.on("thread.created", async ({ thread }) => {
+    let runId: string | null = null;
+    if (thread.originPluginId === bb.pluginId) {
+      const metadata = await bb.sdk.threads.getPluginMetadata({ threadId: thread.id });
+      const value = metadata[ROUTINE_RUN];
+      runId = typeof value === "string" ? value : null;
+    }
+    routines.noteCreated(thread, runId);
+  });
+  bb.events.on("thread.active", ({ thread }) => routines.noteActive(thread.id));
+  bb.events.on("turn.failed", ({ threadId, requestId }) =>
+    routines.noteFailed(threadId, requestId),
+  );
+  bb.events.on("thread.failed", ({ thread }) => routines.noteFailed(thread.id, null));
+  for (const event of [
+    "thread.idle",
+    "thread.archived",
+    "thread.deleted",
+    "interaction.pending",
+    "experimental_thread.events",
+  ] as const)
+    bb.events.on(event, ({ thread }) => routines.noteChange(thread.id));
+  bb.background.service(ROUTINES_SERVICE, { start: (signal) => routines.serve(signal) });
+
+  // The task and every task above it by bb's links, as far as they reach.
+  const linesUp = async (threadId: string) => {
+    const seen = new Set([threadId]);
+    const queue = [threadId];
+    while (queue.length > 0 && seen.size < LINEAGE_WALK_MAX) {
+      const thread = await bb.sdk.threads.get({ threadId: queue.shift()! }).catch(() => null);
+      if (thread === null) continue;
+      for (const above of [
+        thread.parentThreadId,
+        thread.lifecycleOwnerThreadId,
+        thread.sourceThreadId,
+      ])
+        if (above !== null && !seen.has(above)) {
+          seen.add(above);
+          queue.push(above);
+        }
+    }
+    return [...seen];
+  };
+
+  // Only the owner turns a routine on: in a turn they opened by writing
+  // themselves, in a task no routine started, nor any task above it.
+  const routineHost = {
+    store,
+    now,
+    scheduler: routines,
+    mayConfirm: async (threadId: string) =>
+      (await ownerTurnOf(threadId, true)) !== null && !routines.inLineage(await linesUp(threadId)),
+    startSettings: (botId: string) => routineStart(botId).settings,
+    projectName: async (projectId: string) =>
+      (await bb.sdk.projects.list({ includePersonal: true })).find(
+        (project) => project.id === projectId,
+      )?.name ?? projectId,
+    pausedAll,
+    ask: (request: Parameters<typeof bb.ui.requestInput>[0], signal?: AbortSignal) =>
+      bb.ui.requestInput(request, { ...(signal && { signal }) }),
+    botOfThread: requireBot,
+    warn: (message: string) => bb.log.warn(message),
+  };
+  for (const tool of [...routineTools(routineHost), coworkerRoutinesTool(routineHost)])
+    registerTool(tool);
+  const ownerRoutines = routineActions(routineHost);
+  const views = async () =>
+    routineViews(
+      store,
+      (runId) => routines.taskStateOf(runId),
+      new Map(
+        (await bb.sdk.projects.list({ includePersonal: true })).map((project) => [
+          project.id,
+          project.name,
+        ]),
+      ),
+    );
+  // The owner's pages act for the owner; another plugin does not.
+  const asOwner = (ctx: ExperimentalPluginRpcHandlerContext) => {
+    if (actorOf(ctx).kind !== "owner") throw new BotsError("forbidden", strings.routines.ownerOnly);
   };
 
   const create = (input: CreateBotInput, actor: Actor) =>
@@ -1932,6 +2182,31 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       store.arrange(arrangement, seen);
       return { ok: true as const };
     },
+    "bots.v2.routines": async () => {
+      const { summary } = await views();
+      const { routines: shown, total } = allRoutines(store, ROUTINES_SHOWN_MAX);
+      return { routines: shown.map(summary), total };
+    },
+    "bots.v2.routine": async ({ routineId }) => {
+      const { detail } = await views();
+      return detail(ownerRoutines.routineOf(routineId, "owner"));
+    },
+    "bots.v2.setRoutineEnabled": ({ routineId, enabled }, ctx) => {
+      asOwner(ctx);
+      if (enabled) ownerRoutines.turnOn(routineId, "owner");
+      else ownerRoutines.turnOff(routineId, "owner");
+      return { ok: true as const };
+    },
+    "bots.v2.runRoutine": async ({ routineId }, ctx) => {
+      asOwner(ctx);
+      const { run } = await ownerRoutines.runNow(routineId, "owner");
+      return { threadId: run.threadId };
+    },
+    "bots.v2.removeRoutine": ({ routineId }, ctx) => {
+      asOwner(ctx);
+      ownerRoutines.remove(routineId, "owner");
+      return { ok: true as const };
+    },
   });
 
   // Reads without tags are refreshed only together with all the others.
@@ -1998,6 +2273,60 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
       [bot.id, bot.name, bot.role, bot.capabilities.join(","), bot.conversations].join("\t"),
     );
 
+  // From a task the routine tools' own rules apply, cards included; the
+  // owner in their own terminal acts as on the Routines page. The task a
+  // command names is advisory until 1ma has logins.
+  const routineVerb = (
+    summary: string,
+    tool: (typeof ROUTINE_TOOLS)[number],
+    params: Record<string, unknown>,
+    owner: (routineId: string) => Promise<string> | string,
+  ) =>
+    cliCommand({
+      summary,
+      positionals: [{ name: "routine", description: agentText.terminal.routineId, required: true }],
+      async run(input, ctx) {
+        const routineId = input.positionals.routine;
+        if (ctx.threadId === undefined) return { exitCode: 0, stdout: await owner(routineId) };
+        const stdout = await terminalTools.get(tool)!(
+          { routine: routineId, ...params },
+          {
+            threadId: ctx.threadId,
+            projectId: ctx.projectId ?? "",
+            signal: ctx.signal ?? new AbortController().signal,
+          },
+        );
+        return { exitCode: 0, stdout };
+      },
+    });
+  const routineVerbs = {
+    "routine run": routineVerb(agentText.terminal.routineRun, "routine_run_now", {}, async (id) => {
+      const { routine, run } = await ownerRoutines.runNow(id, "owner");
+      return agentText.routines.started(routine.name, run.threadId);
+    }),
+    "routine pause": routineVerb(agentText.terminal.routinePause, "routine_pause", {}, (id) => {
+      const routine = ownerRoutines.turnOff(id, "owner");
+      return agentText.routines.paused(routine.name, routine.id);
+    }),
+    "routine resume": routineVerb(
+      agentText.terminal.routineResume,
+      "routine_update",
+      { enable: true },
+      (id) => {
+        const routine = ownerRoutines.turnOn(id, "owner");
+        return agentText.routines.turnedOn(
+          routine.name,
+          routine.id,
+          routine.nextRunAt === null ? null : new Date(routine.nextRunAt).toISOString(),
+        );
+      },
+    ),
+    "routine delete": routineVerb(agentText.terminal.routineDelete, "routine_delete", {}, (id) => {
+      const routine = ownerRoutines.remove(id, "owner");
+      return agentText.routines.deleted(routine.name, routine.id);
+    }),
+  };
+
   bb.cli.register(
     defineCli({
       name: "coworker",
@@ -2048,12 +2377,59 @@ export default function botsPlugin(bb: BbPluginApi, now: () => number = Date.now
             return { exitCode: 0, stdout: instructionsOf(store.get(requireBot(ctx.threadId))) };
           },
         }),
+        routines: cliCommand({
+          summary: agentText.terminal.routines(CLI_ROWS_MAX),
+          positionals: [{ name: "coworker", description: agentText.terminal.routinesOf }],
+          options: { json: { type: "boolean", description: "Emit machine-readable JSON" } },
+          async run(input) {
+            const { coworker } = input.positionals;
+            const found =
+              coworker === undefined
+                ? allRoutines(store, CLI_ROWS_MAX)
+                : (() => {
+                    const own = routinesOf(store, resolveBot(store, coworker));
+                    return { routines: own, total: own.length };
+                  })();
+            const { summary } = await views();
+            const shown = found.routines.map(summary);
+            if (input.options.json)
+              return {
+                exitCode: 0,
+                stdout: JSON.stringify({ routines: shown, total: found.total }),
+              };
+            const names = new Map(store.list().map((bot) => [bot.id, bot.name]));
+            return {
+              exitCode: 0,
+              stdout: [
+                ...shown.map((routine) =>
+                  [
+                    routine.id,
+                    routine.name,
+                    names.get(routine.botId) ?? routine.botId,
+                    routine.now ??
+                      (routine.proposed
+                        ? "proposed"
+                        : !routine.enabled
+                          ? "off"
+                          : (routine.pausedReason ?? "on")),
+                    routine.schedule,
+                    routine.nextRunAt === null ? "" : new Date(routine.nextRunAt).toISOString(),
+                  ].join("\t"),
+                ),
+                ...(found.total > shown.length
+                  ? [agentText.terminal.moreRoutines(found.total - shown.length)]
+                  : []),
+              ].join("\n"),
+            };
+          },
+        }),
+        ...routineVerbs,
         call: cliCommand({
           summary: agentText.terminal.call,
           positionals: [
             {
               name: "tool",
-              description: agentText.terminal.tool(TOOLS),
+              description: agentText.terminal.tool([...TOOLS, ...ROUTINE_TOOLS]),
               required: true,
             },
           ],
