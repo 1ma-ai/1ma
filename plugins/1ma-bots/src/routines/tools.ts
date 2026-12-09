@@ -6,7 +6,7 @@ import type {
   PluginInteractionResult,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { agentText, routineCard } from "../../strings.js";
+import { agentText, routineCard, strings } from "../../strings.js";
 import { botNameSchema } from "../contract.js";
 import { BotsError } from "../errors.js";
 import { resolveBot } from "../letters.js";
@@ -117,25 +117,80 @@ const shape = (routine: Routine) => ({
 
 type CardKind = "create" | "change" | "delete";
 
-export function routineTools(host: RoutineToolHost): RoutineTool[] {
+// Who a refusal speaks to: the owner acting themselves, or an agent.
+export type Asker = "owner" | "agent";
+
+// What the owner does to a routine without a card, and what an agent's tool
+// does once the owner confirmed it. Each reads the routine again as it acts.
+export function routineActions(host: RoutineToolHost) {
   const { store } = host;
 
-  const routineOf = (id: string) => {
+  const routineOf = (id: string, asker: Asker = "agent") => {
     const routine = data.getRoutine(store, id);
-    if (routine === null) throw new BotsError("not_found", agentText.routines.noRoutine(id));
+    if (routine === null)
+      throw new BotsError(
+        "not_found",
+        asker === "owner" ? strings.routines.unavailable : agentText.routines.noRoutine(id),
+      );
     return routine;
   };
 
-  const settingsOf = (botId: string) => {
+  const settingsOf = (botId: string, asker: Asker = "agent") => {
     try {
       return host.startSettings(botId);
     } catch (error) {
       throw new BotsError(
         "invalid",
-        `${error instanceof Error ? error.message : String(error)} ${agentText.routines.setUpFirst}`,
+        `${error instanceof Error ? error.message : String(error)} ${
+          asker === "owner" ? strings.routines.chooseSettings : agentText.routines.setUpFirst
+        }`,
       );
     }
   };
+
+  return {
+    routineOf,
+    settingsOf,
+    turnOn: (id: string, asker: Asker) =>
+      store.transaction(() => {
+        settingsOf(routineOf(id, asker).botId, asker);
+        return data.setRoutineEnabled(store, id, true, host.now());
+      }),
+    turnOff: (id: string, asker: Asker) =>
+      store.transaction(() => {
+        routineOf(id, asker);
+        return data.setRoutineEnabled(store, id, false, host.now());
+      }),
+    remove: (id: string, asker: Asker) =>
+      store.transaction(() => {
+        const routine = routineOf(id, asker);
+        data.deleteRoutine(store, id);
+        return routine;
+      }),
+    async runNow(id: string, asker: Asker) {
+      const routine = routineOf(id, asker);
+      settingsOf(routine.botId, asker);
+      if (await host.pausedAll()) throw new BotsError("conflict", agentText.routines.pausedAll);
+      const now = host.now();
+      if (data.openRunOf(store, routine.id) !== null)
+        throw new BotsError("conflict", agentText.routines.alreadyOpen);
+      if (data.openRuns(store).length >= RUNNING_MAX)
+        throw new BotsError("conflict", agentText.routines.busy(RUNNING_MAX));
+      if (data.runsInLastDay(store, now) >= DAILY_RUNS_MAX)
+        throw new BotsError("conflict", agentText.routines.dailyCap(DAILY_RUNS_MAX));
+      const run = await host.scheduler.runNow(routineOf(id, asker));
+      if (run === null) throw new BotsError("conflict", agentText.routines.alreadyOpen);
+      if (run.status === "failed" || run.status === "timed_out")
+        throw new BotsError("conflict", run.error ?? agentText.routines.alreadyOpen);
+      return { routine, run };
+    },
+  };
+}
+
+export function routineTools(host: RoutineToolHost): RoutineTool[] {
+  const { store } = host;
+  const actions = routineActions(host);
+  const { routineOf, settingsOf } = actions;
 
   const ownerOnly = (action: keyof typeof agentText.routines.actions) =>
     new BotsError("forbidden", agentText.routines.ownerOnly(agentText.routines.actions[action]));
@@ -373,8 +428,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       description: agentText.tools.routinePause,
       parameters: z.object({ routine: routineId }),
       execute: ({ routine: id }) => {
-        routineOf(id);
-        const routine = data.setRoutineEnabled(store, id, false, host.now());
+        const routine = actions.turnOff(id, "agent");
         return agentText.routines.paused(routine.name, routine.id);
       },
     }),
@@ -409,21 +463,9 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       description: agentText.tools.routineRunNow,
       parameters: z.object({ routine: routineId }),
       execute: async ({ routine: id }, ctx) => {
-        const routine = routineOf(id);
+        routineOf(id);
         if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("runNow");
-        settingsOf(routine.botId);
-        if (await host.pausedAll()) throw new BotsError("conflict", agentText.routines.pausedAll);
-        const now = host.now();
-        if (data.openRunOf(store, routine.id) !== null)
-          throw new BotsError("conflict", agentText.routines.alreadyOpen);
-        if (data.openRuns(store).length >= RUNNING_MAX)
-          throw new BotsError("conflict", agentText.routines.busy(RUNNING_MAX));
-        if (data.runsInLastDay(store, now) >= DAILY_RUNS_MAX)
-          throw new BotsError("conflict", agentText.routines.dailyCap(DAILY_RUNS_MAX));
-        const run = await host.scheduler.runNow(routine);
-        if (run === null) throw new BotsError("conflict", agentText.routines.alreadyOpen);
-        if (run.status === "failed" || run.status === "timed_out")
-          throw new BotsError("conflict", run.error ?? agentText.routines.alreadyOpen);
+        const { routine, run } = await actions.runNow(id, "agent");
         return agentText.routines.started(routine.name, run.threadId);
       },
     }),

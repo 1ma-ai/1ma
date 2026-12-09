@@ -257,6 +257,7 @@ export const tags = {
   members: (id: string) => `members:${id}`,
   thread: (id: string) => `thread:${id}`,
   events: (id: string) => `events:${id}`,
+  routines: "routines",
 };
 
 export const createBotInput = z.object({
@@ -351,6 +352,54 @@ export const launchInput = z.object({
   message: z.string().trim().min(1).optional(),
 });
 
+export const PAUSED_REASONS = ["configuration", "failures", "coworker-hidden"] as const;
+export const RUN_STATUSES = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "skipped",
+  "timed_out",
+] as const;
+
+// A routine as the owner's pages show it. now: its open run, if any;
+// waiting is a run whose task asks the owner something.
+export const routineSummarySchema = z.object({
+  id: z.string(),
+  botId: z.string(),
+  name: z.string(),
+  enabled: z.boolean(),
+  pausedReason: z.enum(PAUSED_REASONS).nullable(),
+  proposed: z.boolean(),
+  schedule: z.string(),
+  project: z.string().nullable(),
+  nextRunAt: z.number().nullable(),
+  now: z.enum(["queued", "running", "waiting"]).nullable(),
+});
+export type RoutineSummary = z.infer<typeof routineSummarySchema>;
+
+export const routineRunSchema = z.object({
+  id: z.string(),
+  status: z.enum(RUN_STATUSES),
+  skipReason: z.string().nullable(),
+  error: z.string().nullable(),
+  threadId: z.string().nullable(),
+  at: z.number(),
+  startedAt: z.number().nullable(),
+  finishedAt: z.number().nullable(),
+});
+export type RoutineRunSummary = z.infer<typeof routineRunSchema>;
+
+export const routineDetailSchema = routineSummarySchema.extend({
+  message: z.string(),
+  model: z.string().nullable(),
+  timeLimitMinutes: z.number().int(),
+  runs: z.array(routineRunSchema),
+});
+export type RoutineDetail = z.infer<typeof routineDetailSchema>;
+
+const routineId = z.object({ routineId: z.string() });
+
 // Reads of panels released before bots.v2. They declare no tags.
 export const RELEASED_READS = ["bots.v1.list", "bots.v1.forThread", "bots.v1.get"] as const;
 
@@ -423,6 +472,16 @@ export const botsReads = {
     input: botId,
     output: z.object({ threadId: z.string().nullable() }),
   },
+  "bots.v2.routines": {
+    input: z.object({}),
+    output: z.object({ routines: z.array(routineSummarySchema), total: z.number().int() }),
+    tags: () => [tags.routines, tags.bots],
+  },
+  "bots.v2.routine": {
+    input: routineId,
+    output: routineDetailSchema,
+    tags: () => [tags.routines, tags.bots],
+  },
 } as const satisfies Record<string, PluginRpcMethodContract>;
 
 // Every method here has a row in the plan's table.
@@ -478,4 +537,18 @@ export const botsWrites = {
   },
 } as const satisfies Record<string, PluginRpcMethodContract>;
 
-export const botsRpc = { ...botsReads, ...botsWrites };
+// The owner's own acts on a routine, without a card; each reads the routine
+// again on the server (docs/plan/2026-12-08-coworker-routines-and-events.md).
+export const routineWrites = {
+  "bots.v2.setRoutineEnabled": {
+    input: routineId.extend({ enabled: z.boolean() }),
+    output: ok,
+  },
+  "bots.v2.runRoutine": {
+    input: routineId,
+    output: z.object({ threadId: z.string().nullable() }),
+  },
+  "bots.v2.removeRoutine": { input: routineId, output: ok },
+} as const satisfies Record<string, PluginRpcMethodContract>;
+
+export const botsRpc = { ...botsReads, ...botsWrites, ...routineWrites };

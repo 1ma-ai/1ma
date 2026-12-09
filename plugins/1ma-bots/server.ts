@@ -84,13 +84,15 @@ import {
   RoutineConfigurationError,
   type TaskRow,
 } from "./src/routines/scheduler.js";
-import type { StartSettings } from "./src/routines/store.js";
+import { allRoutines, routinesOf, type StartSettings } from "./src/routines/store.js";
 import {
   coworkerRoutinesTool,
   ROUTINE_TOOLS,
+  routineActions,
   routineTools,
   type Via,
 } from "./src/routines/tools.js";
+import { ROUTINES_SHOWN_MAX, routineViews } from "./src/routines/views.js";
 import {
   BotStore,
   INSTALLATION_OWNER,
@@ -2030,6 +2032,22 @@ export default function botsPlugin(
   };
   for (const tool of [...routineTools(routineHost), coworkerRoutinesTool(routineHost)])
     registerTool(tool);
+  const ownerRoutines = routineActions(routineHost);
+  const views = async () =>
+    routineViews(
+      store,
+      (runId) => routines.taskStateOf(runId),
+      new Map(
+        (await bb.sdk.projects.list({ includePersonal: true })).map((project) => [
+          project.id,
+          project.name,
+        ]),
+      ),
+    );
+  // The owner's pages act for the owner; another plugin does not.
+  const asOwner = (ctx: ExperimentalPluginRpcHandlerContext) => {
+    if (actorOf(ctx).kind !== "owner") throw new BotsError("forbidden", strings.routines.ownerOnly);
+  };
 
   const create = (input: CreateBotInput, actor: Actor) =>
     store.transaction(() => {
@@ -2158,6 +2176,31 @@ export default function botsPlugin(
       store.arrange(arrangement, seen);
       return { ok: true as const };
     },
+    "bots.v2.routines": async () => {
+      const { summary } = await views();
+      const { routines: shown, total } = allRoutines(store, ROUTINES_SHOWN_MAX);
+      return { routines: shown.map(summary), total };
+    },
+    "bots.v2.routine": async ({ routineId }) => {
+      const { detail } = await views();
+      return detail(ownerRoutines.routineOf(routineId, "owner"));
+    },
+    "bots.v2.setRoutineEnabled": ({ routineId, enabled }, ctx) => {
+      asOwner(ctx);
+      if (enabled) ownerRoutines.turnOn(routineId, "owner");
+      else ownerRoutines.turnOff(routineId, "owner");
+      return { ok: true as const };
+    },
+    "bots.v2.runRoutine": async ({ routineId }, ctx) => {
+      asOwner(ctx);
+      const { run } = await ownerRoutines.runNow(routineId, "owner");
+      return { threadId: run.threadId };
+    },
+    "bots.v2.removeRoutine": ({ routineId }, ctx) => {
+      asOwner(ctx);
+      ownerRoutines.remove(routineId, "owner");
+      return { ok: true as const };
+    },
   });
 
   // Reads without tags are refreshed only together with all the others.
@@ -2224,6 +2267,60 @@ export default function botsPlugin(
       [bot.id, bot.name, bot.role, bot.capabilities.join(","), bot.conversations].join("\t"),
     );
 
+  // From a task the routine tools' own rules apply, cards included; the
+  // owner in their own terminal acts as on the Routines page. The task a
+  // command names is advisory until 1ma has logins.
+  const routineVerb = (
+    summary: string,
+    tool: (typeof ROUTINE_TOOLS)[number],
+    params: Record<string, unknown>,
+    owner: (routineId: string) => Promise<string> | string,
+  ) =>
+    cliCommand({
+      summary,
+      positionals: [{ name: "routine", description: agentText.terminal.routineId, required: true }],
+      async run(input, ctx) {
+        const routineId = input.positionals.routine;
+        if (ctx.threadId === undefined) return { exitCode: 0, stdout: await owner(routineId) };
+        const stdout = await terminalTools.get(tool)!(
+          { routine: routineId, ...params },
+          {
+            threadId: ctx.threadId,
+            projectId: ctx.projectId ?? "",
+            signal: ctx.signal ?? new AbortController().signal,
+          },
+        );
+        return { exitCode: 0, stdout };
+      },
+    });
+  const routineVerbs = {
+    "routine run": routineVerb(agentText.terminal.routineRun, "routine_run_now", {}, async (id) => {
+      const { routine, run } = await ownerRoutines.runNow(id, "owner");
+      return agentText.routines.started(routine.name, run.threadId);
+    }),
+    "routine pause": routineVerb(agentText.terminal.routinePause, "routine_pause", {}, (id) => {
+      const routine = ownerRoutines.turnOff(id, "owner");
+      return agentText.routines.paused(routine.name, routine.id);
+    }),
+    "routine resume": routineVerb(
+      agentText.terminal.routineResume,
+      "routine_update",
+      { enable: true },
+      (id) => {
+        const routine = ownerRoutines.turnOn(id, "owner");
+        return agentText.routines.turnedOn(
+          routine.name,
+          routine.id,
+          routine.nextRunAt === null ? null : new Date(routine.nextRunAt).toISOString(),
+        );
+      },
+    ),
+    "routine delete": routineVerb(agentText.terminal.routineDelete, "routine_delete", {}, (id) => {
+      const routine = ownerRoutines.remove(id, "owner");
+      return agentText.routines.deleted(routine.name, routine.id);
+    }),
+  };
+
   bb.cli.register(
     defineCli({
       name: "coworker",
@@ -2274,6 +2371,53 @@ export default function botsPlugin(
             return { exitCode: 0, stdout: instructionsOf(store.get(requireBot(ctx.threadId))) };
           },
         }),
+        routines: cliCommand({
+          summary: agentText.terminal.routines(CLI_ROWS_MAX),
+          positionals: [{ name: "coworker", description: agentText.terminal.routinesOf }],
+          options: { json: { type: "boolean", description: "Emit machine-readable JSON" } },
+          async run(input) {
+            const { coworker } = input.positionals;
+            const found =
+              coworker === undefined
+                ? allRoutines(store, CLI_ROWS_MAX)
+                : (() => {
+                    const own = routinesOf(store, resolveBot(store, coworker));
+                    return { routines: own, total: own.length };
+                  })();
+            const { summary } = await views();
+            const shown = found.routines.map(summary);
+            if (input.options.json)
+              return {
+                exitCode: 0,
+                stdout: JSON.stringify({ routines: shown, total: found.total }),
+              };
+            const names = new Map(store.list().map((bot) => [bot.id, bot.name]));
+            return {
+              exitCode: 0,
+              stdout: [
+                ...shown.map((routine) =>
+                  [
+                    routine.id,
+                    routine.name,
+                    names.get(routine.botId) ?? routine.botId,
+                    routine.now ??
+                      (routine.proposed
+                        ? "proposed"
+                        : !routine.enabled
+                          ? "off"
+                          : (routine.pausedReason ?? "on")),
+                    routine.schedule,
+                    routine.nextRunAt === null ? "" : new Date(routine.nextRunAt).toISOString(),
+                  ].join("\t"),
+                ),
+                ...(found.total > shown.length
+                  ? [agentText.terminal.moreRoutines(found.total - shown.length)]
+                  : []),
+              ].join("\n"),
+            };
+          },
+        }),
+        ...routineVerbs,
         call: cliCommand({
           summary: agentText.terminal.call,
           positionals: [

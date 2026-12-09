@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { tags } from "../contract.js";
 import { BotsError } from "../errors.js";
 import { DAY_MS } from "../limits.js";
 import type { BotStore } from "../store.js";
@@ -159,6 +160,8 @@ const toRoutine = (row: RoutineRow): Routine => ({
   consecutiveFailures: row.consecutive_failures,
 });
 
+const changed = (store: BotStore) => store.changed(tags.routines);
+
 const newId = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 
 export function getRoutine(store: BotStore, routineId: string): Routine | null {
@@ -216,6 +219,7 @@ export function createRoutine(
         now,
         now,
       );
+    changed(store);
     return getRoutine(store, id)!;
   });
 }
@@ -247,6 +251,7 @@ export function setRoutineEnabled(
         store.owner,
         routineId,
       );
+    changed(store);
     return getRoutine(store, routineId)!;
   });
 }
@@ -277,17 +282,19 @@ export function updateRoutine(
         store.owner,
         routineId,
       );
+    changed(store);
     return getRoutine(store, routineId)!;
   });
 }
 
 // Its runs and run tasks go with it (routines_removed, routine_runs_removed).
 export function deleteRoutine(store: BotStore, routineId: string): boolean {
-  return (
+  const deleted =
     store.database
       .prepare("DELETE FROM routines WHERE owner_id = ? AND id = ?")
-      .run(store.owner, routineId).changes > 0
-  );
+      .run(store.owner, routineId).changes > 0;
+  if (deleted) changed(store);
+  return deleted;
 }
 
 export function allRoutines(
@@ -320,12 +327,13 @@ export function openProposalsOf(store: BotStore, botId: string): number {
 // until it is shown.
 export function holdRoutinesOf(store: BotStore, botId: string, hidden: boolean, now: number): void {
   if (hidden) {
-    store.database
+    const held = store.database
       .prepare(
         `UPDATE routines SET paused_reason = 'coworker-hidden', next_run_at = NULL, updated_at = ?
          WHERE owner_id = ? AND bot_id = ? AND enabled = 1 AND paused_reason IS NULL`,
       )
-      .run(now, store.owner, botId);
+      .run(now, store.owner, botId).changes;
+    if (held > 0) changed(store);
     return;
   }
   const held = store.database
@@ -346,13 +354,15 @@ export function holdRoutinesOf(store: BotStore, botId: string, hidden: boolean, 
       store.owner,
       routine.id,
     );
+  if (held.length > 0) changed(store);
 }
 
 // Their runs and run tasks go with them (routines_removed, routine_runs_removed).
 export function removeRoutinesOf(store: BotStore, botId: string): void {
-  store.database
+  const removed = store.database
     .prepare("DELETE FROM routines WHERE owner_id = ? AND bot_id = ?")
-    .run(store.owner, botId);
+    .run(store.owner, botId).changes;
+  if (removed > 0) changed(store);
 }
 
 export function dueRoutines(store: BotStore, now: number, limit: number): Routine[] {
@@ -371,14 +381,15 @@ export function pauseRoutine(
   reason: PausedReason,
   now: number,
 ): boolean {
-  return (
+  const paused =
     store.database
       .prepare(
         `UPDATE routines SET paused_reason = ?, next_run_at = NULL, updated_at = ?
          WHERE owner_id = ? AND id = ? AND paused_reason IS NULL`,
       )
-      .run(reason, now, store.owner, routineId).changes > 0
-  );
+      .run(reason, now, store.owner, routineId).changes > 0;
+  if (paused) changed(store);
+  return paused;
 }
 
 // Moves the routine past a slot only if no other sweep moved it first.
@@ -389,14 +400,15 @@ function moveOn(
   ranAt: number | null,
   now: number,
 ): boolean {
-  return (
+  const moved =
     store.database
       .prepare(
         `UPDATE routines SET next_run_at = ?, last_run_at = COALESCE(?, last_run_at), updated_at = ?
          WHERE owner_id = ? AND id = ? AND next_run_at = ? AND enabled = 1 AND paused_reason IS NULL`,
       )
-      .run(next, ranAt, now, store.owner, routine.id, routine.nextRunAt).changes > 0
-  );
+      .run(next, ranAt, now, store.owner, routine.id, routine.nextRunAt).changes > 0;
+  if (moved) changed(store);
+  return moved;
 }
 
 function insertRun(
@@ -429,6 +441,7 @@ function insertRun(
       fields.status === "skipped" ? now : null,
     );
   pruneRuns(store, routineId);
+  changed(store);
   return id;
 }
 
@@ -582,8 +595,10 @@ export function attachThread(
         runId,
         threadId,
       );
-    if (changes > 0) recordLineage(store, threadId, runId);
-    return changes > 0;
+    if (changes === 0) return false;
+    recordLineage(store, threadId, runId);
+    changed(store);
+    return true;
   });
 }
 
@@ -709,6 +724,7 @@ export function finishRun(
       )
       .get(now, store.owner, ended.routine_id);
     pruneRuns(store, ended.routine_id);
+    changed(store);
     return routine?.consecutive_failures ?? 0;
   });
 }

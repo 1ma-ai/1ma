@@ -26,6 +26,8 @@ import {
   deleteRoutine,
   finishRun,
   getRoutine,
+  pauseRoutine,
+  queueManualRun,
   routinesOf,
   runsOf,
   updateRoutine,
@@ -4911,10 +4913,12 @@ describe("nested conversations", () => {
         "bots.v2.instructions": { botId: t.bot.id },
         "bots.v2.mains": { keys: [t.bot.id] },
         "bots.v2.main": { botId: t.bot.id },
+        "bots.v2.routines": {},
+        "bots.v2.routine": { routineId: "rtn_none" },
       };
       for (const method of Object.keys(botsReads) as Array<keyof typeof botsReads>) {
         const before = writes(t);
-        await t.rpc(method, inputs[method]);
+        await t.rpc(method, inputs[method]).catch(() => {});
         expect(writes(t), method).toEqual(before);
       }
     });
@@ -6429,3 +6433,258 @@ describe("routines set up from chat", () => {
 });
 
 const WEEKLY_TRIGGER = { type: "schedule", cron: "0 9 * * 1", timezone: "Europe/Warsaw" } as const;
+
+describe("routines on the owner's pages and in the terminal", () => {
+  const READY = {
+    projectId: "proj_site",
+    execution: { providerId: "codex", model: "gpt", reasoningLevel: "high" },
+    permissionMode: "auto",
+  };
+
+  async function owner(newChat: Record<string, unknown> = READY) {
+    const t = await botSettings(newChat);
+    const store = new BotStore(
+      t.bb.storage.database(),
+      () => START,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+    const make = (name: string, extra: { enabled?: boolean; proposedByThreadId?: string } = {}) =>
+      createRoutine(
+        store,
+        {
+          botId: t.bot.id,
+          name,
+          trigger: WEEKLY_TRIGGER,
+          message: `Do ${name}`,
+          enabled: extra.enabled ?? true,
+          proposedByThreadId: extra.proposedByThreadId ?? null,
+        },
+        START,
+      );
+    const list = () =>
+      t.rpc<{ routines: Array<Record<string, unknown>>; total: number }>("bots.v2.routines", {});
+    const row = async (id: string) => (await list()).routines.find((each) => each.id === id);
+    const cli = (argv: string[], threadId?: string) =>
+      t.harness.behavior.runCli(argv, threadId === undefined ? {} : { threadId });
+    return { ...t, store, make, list, row, cli };
+  }
+
+  it("are listed with the state each one is in", async () => {
+    const t = await owner();
+    const on = t.make("On");
+    const proposed = t.make("Proposed", { enabled: false, proposedByThreadId: "thr_letter" });
+    const off = t.make("Off", { enabled: false });
+    const failing = t.make("Failing");
+    pauseRoutine(t.store, failing.id, "failures", START);
+    const queued = t.make("Queued");
+    const running = t.make("Running");
+    const waiting = t.make("Waiting");
+    await t.rpc("bots.v2.runRoutine", { routineId: running.id });
+    const { threadId } = await t.rpc<{ threadId: string }>("bots.v2.runRoutine", {
+      routineId: waiting.id,
+    });
+    queueManualRun(t.store, queued.id, START);
+    t.waiting.add(threadId);
+    await t.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread: makeThreadResponse({ id: threadId }),
+    } as never);
+    await vi.waitFor(async () => expect((await t.row(waiting.id))?.now).toBe("waiting"));
+    const { routines, total } = await t.list();
+    expect(total).toBe(7);
+    const byId = new Map(routines.map((each) => [each.id, each]));
+    const same = {
+      botId: t.bot.id,
+      schedule: "every Monday at 09:00 (Europe/Warsaw)",
+      project: "proj_site",
+    };
+    expect(byId.get(on.id)).toStrictEqual({
+      ...same,
+      id: on.id,
+      name: "On",
+      enabled: true,
+      pausedReason: null,
+      proposed: false,
+      nextRunAt: on.nextRunAt,
+      now: null,
+    });
+    expect(byId.get(proposed.id)).toMatchObject({ enabled: false, proposed: true, now: null });
+    expect(byId.get(off.id)).toMatchObject({ enabled: false, proposed: false, nextRunAt: null });
+    expect(byId.get(failing.id)).toMatchObject({ enabled: true, pausedReason: "failures" });
+    expect(byId.get(queued.id)).toMatchObject({ now: "queued" });
+    expect(byId.get(running.id)).toMatchObject({ now: "running" });
+  });
+
+  it("show one routine with what it does and its runs with their tasks", async () => {
+    const t = await owner();
+    const routine = t.make("Weekly ads report");
+    const { threadId } = await t.rpc<{ threadId: string }>("bots.v2.runRoutine", {
+      routineId: routine.id,
+    });
+    const [run] = runsOf(t.store, routine.id);
+    finishRun(t.store, run!.id, "succeeded", START + 60_000);
+    expect(await t.rpc("bots.v2.routine", { routineId: routine.id })).toMatchObject({
+      id: routine.id,
+      name: "Weekly ads report",
+      message: "Do Weekly ads report",
+      project: "proj_site",
+      model: "gpt",
+      timeLimitMinutes: expect.any(Number),
+      now: null,
+      runs: [
+        {
+          id: run!.id,
+          status: "succeeded",
+          threadId,
+          at: run!.startedAt,
+          finishedAt: START + 60_000,
+        },
+      ],
+    });
+  });
+
+  it("are turned on from the page without a card, a coworker's proposal too", async () => {
+    const t = await owner();
+    const proposed = t.make("Proposed", { enabled: false, proposedByThreadId: "thr_letter" });
+    await t.rpc("bots.v2.setRoutineEnabled", { routineId: proposed.id, enabled: true });
+    expect(t.harness.inspection.pendingInteractions).toHaveLength(0);
+    expect(await t.row(proposed.id)).toMatchObject({
+      enabled: true,
+      proposed: false,
+      nextRunAt: expect.any(Number),
+    });
+  });
+
+  it("are not turned on while the coworker's New tasks miss a setting, and say what to set", async () => {
+    const t = await owner({ ...READY, permissionMode: undefined });
+    const routine = t.make("Off", { enabled: false });
+    await expect(
+      t.rpc("bots.v2.setRoutineEnabled", { routineId: routine.id, enabled: true }),
+    ).rejects.toThrow(/permission mode.*Choose them on the coworker's page under New tasks/su);
+    expect(await t.row(routine.id)).toMatchObject({ enabled: false, nextRunAt: null });
+  });
+
+  it("run now, pause and delete from the page at once", async () => {
+    const t = await owner();
+    const routine = t.make("Weekly ads report");
+    const before = t.harness.sdk.callsTo("threads.spawn").length;
+    const { threadId } = await t.rpc<{ threadId: string }>("bots.v2.runRoutine", {
+      routineId: routine.id,
+    });
+    expect(t.harness.sdk.callsTo("threads.spawn")).toHaveLength(before + 1);
+    expect(runsOf(t.store, routine.id)).toMatchObject([{ status: "running", threadId }]);
+    await t.rpc("bots.v2.setRoutineEnabled", { routineId: routine.id, enabled: false });
+    expect(await t.row(routine.id)).toMatchObject({ enabled: false, nextRunAt: null });
+    await t.rpc("bots.v2.removeRoutine", { routineId: routine.id });
+    expect(await t.list()).toEqual({ routines: [], total: 0 });
+  });
+
+  it("deleted meanwhile fail cleanly and change nothing", async () => {
+    const t = await owner();
+    const routine = t.make("Gone");
+    deleteRoutine(t.store, routine.id);
+    const spawns = t.harness.sdk.callsTo("threads.spawn").length;
+    for (const [method, input] of [
+      ["bots.v2.routine", {}],
+      ["bots.v2.setRoutineEnabled", { enabled: true }],
+      ["bots.v2.setRoutineEnabled", { enabled: false }],
+      ["bots.v2.runRoutine", {}],
+      ["bots.v2.removeRoutine", {}],
+    ] as const)
+      await expect(t.rpc(method, { routineId: routine.id, ...input }), method).rejects.toThrow(
+        strings.routines.unavailable,
+      );
+    expect(t.harness.sdk.callsTo("threads.spawn")).toHaveLength(spawns);
+    expect(await t.list()).toEqual({ routines: [], total: 0 });
+  });
+
+  it("are not changed by another plugin through the owner's page methods", async () => {
+    const t = await owner();
+    const routine = t.make("Weekly ads report", { enabled: false });
+    for (const [method, input] of [
+      ["bots.v2.setRoutineEnabled", { enabled: true }],
+      ["bots.v2.runRoutine", {}],
+      ["bots.v2.removeRoutine", {}],
+    ] as const)
+      await expect(
+        t.harness.behavior.callRpc(
+          method,
+          { routineId: routine.id, ...input },
+          { experimental_caller: { kind: "plugin", pluginId: "1ma-superagent" } },
+        ),
+        method,
+      ).rejects.toThrow(strings.routines.ownerOnly);
+    expect(getRoutine(t.store, routine.id)).toMatchObject({ enabled: false });
+    expect(runsOf(t.store, routine.id)).toEqual([]);
+  });
+
+  it("are listed in the terminal, all or one coworker's", async () => {
+    const t = await owner();
+    const routine = t.make("Weekly ads report");
+    t.make("Proposed", { enabled: false, proposedByThreadId: "thr_letter" });
+    const all = await t.cli(["routines"]);
+    expect(all).toMatchObject({ exitCode: 0 });
+    const lines = all.stdout.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        [
+          routine.id,
+          "Weekly ads report",
+          "Marketer",
+          "on",
+          "every Monday at 09:00 (Europe/Warsaw)",
+          new Date(routine.nextRunAt!).toISOString(),
+        ].join("\t"),
+        expect.stringMatching(/\tProposed\tMarketer\tproposed\t/u),
+      ]),
+    );
+    expect((await t.cli(["routines", "Marketer"])).stdout).toBe(all.stdout);
+    const other = await t.rpc<BotDetail>("bots.v2.create", { name: "Editor" });
+    expect(await t.cli(["routines", other.id])).toMatchObject({ exitCode: 0, stdout: "" });
+    expect(await t.cli(["routines", "Nobody"])).toMatchObject({ exitCode: 1 });
+  });
+
+  it("are run, paused, resumed and deleted by the owner in the terminal without a card", async () => {
+    const t = await owner();
+    const routine = t.make("Weekly ads report");
+    const run = await t.cli(["routine", "run", routine.id]);
+    expect(run).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("thr_new") });
+    expect(runsOf(t.store, routine.id)).toMatchObject([{ status: "running" }]);
+    expect(await t.cli(["routine", "pause", routine.id])).toMatchObject({ exitCode: 0 });
+    expect(getRoutine(t.store, routine.id)).toMatchObject({ enabled: false });
+    expect(await t.cli(["routine", "resume", routine.id])).toMatchObject({ exitCode: 0 });
+    expect(getRoutine(t.store, routine.id)).toMatchObject({
+      enabled: true,
+      nextRunAt: expect.any(Number),
+    });
+    expect(await t.cli(["routine", "delete", routine.id])).toMatchObject({ exitCode: 0 });
+    expect(getRoutine(t.store, routine.id)).toBeNull();
+    expect(t.harness.inspection.pendingInteractions).toHaveLength(0);
+    for (const verb of ["run", "pause", "resume", "delete"])
+      expect(await t.cli(["routine", verb, routine.id]), verb).toMatchObject({
+        exitCode: 1,
+        stderr: expect.stringContaining(strings.routines.unavailable),
+      });
+  });
+
+  it("in the terminal of a task follow the routine tools' rules", async () => {
+    const t = await owner();
+    const routine = t.make("Weekly ads report");
+    t.recordTurn("thr_other", "user", null, "start", { originPluginId: "someone-else" });
+    expect(await t.cli(["routine", "run", routine.id], "thr_other")).toMatchObject({
+      exitCode: 1,
+      stderr: expect.stringContaining("Only the owner can run a routine now"),
+    });
+    expect(runsOf(t.store, routine.id)).toEqual([]);
+    t.recordTurn("thr_chat", "user", null);
+    const deleted = t.cli(["routine", "delete", routine.id], "thr_chat");
+    await vi.waitFor(() => expect(t.harness.inspection.pendingInteractions).toHaveLength(1));
+    expect(getRoutine(t.store, routine.id)).not.toBeNull();
+    t.harness.behavior.submitInteraction(t.harness.inspection.pendingInteractions[0]!.id, {
+      answers: { routine: { selected: ["yes"] } },
+    });
+    expect(await deleted).toMatchObject({ exitCode: 0 });
+    expect(getRoutine(t.store, routine.id)).toBeNull();
+  });
+});

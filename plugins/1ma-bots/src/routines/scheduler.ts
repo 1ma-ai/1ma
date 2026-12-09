@@ -1,3 +1,4 @@
+import { tags } from "../contract.js";
 import type { BotStore } from "../store.js";
 import { routinePush } from "../../strings.js";
 import { RETRY_DECISION_WAIT_MS, type RetryHandoff } from "./retry-handoff.js";
@@ -204,6 +205,7 @@ export function createRoutineScheduler(host: RoutineHost) {
     if (run === null || run.status !== "running" || run.threadId === null) return;
     const { threadId } = run;
     const state = taskState(await host.task(threadId));
+    if (seen.get(run.id) !== state) store.changed(tags.routines);
     seen.set(run.id, state);
     const now = host.now();
     switch (state) {
@@ -371,6 +373,10 @@ export function createRoutineScheduler(host: RoutineHost) {
         if (tracked.has(above)) tracked.set(thread.id, { runId: inRun, own: false });
         return;
       }
+    },
+    // What a running run's task did when it was last read.
+    taskStateOf(runId: string): TaskState | undefined {
+      return seen.get(runId);
     },
     // Whether one of these tasks was ever a routine's or under one.
     inLineage(threadIds: readonly string[]) {

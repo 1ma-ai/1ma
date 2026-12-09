@@ -353,6 +353,11 @@ export class BotStore {
     for (const changes of this.watchers) changes.push(...changed);
   }
 
+  // What other parts of the plugin write in this store's database.
+  changed(...changed: readonly string[]): void {
+    this.mark(...changed);
+  }
+
   // Told once per outermost transaction, after it is written.
   private mark(...changed: readonly string[]): void {
     this.noteChange(...changed);
@@ -612,6 +617,7 @@ export class BotStore {
         "section_id",
       ] as const;
       if (inList.some((column) => next[column] !== row[column])) this.mark(tags.bots);
+      if (next.new_chat !== row.new_chat) this.mark(tags.routines);
       return this.get(row.id);
     });
   }
