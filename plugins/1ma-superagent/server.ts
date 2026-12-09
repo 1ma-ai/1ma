@@ -7,7 +7,12 @@ import { type BotGate, isBotChat } from "./src/bot.js";
 import { READ_TOOLS, registerBotReadTools } from "./src/bot-tools.js";
 import { claimSelection, registerClaimTool } from "./src/claim-tool.js";
 import { createLocalExecutor } from "./src/executors/local.js";
-import { type GhApi, type GitHubReader, createGitHubReader } from "./src/github/reader.js";
+import {
+  type GhApi,
+  type GitHubReader,
+  type LandingReads,
+  createGitHubReader,
+} from "./src/github/reader.js";
 import { hostContract } from "./src/host-contract.js";
 import { createRemoteHttpExecutor } from "./src/executors/remote-http.js";
 import { ownerLanguage } from "./src/owner-language.js";
@@ -139,7 +144,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
     const prStore = new PrStore(db, policy);
     const host = hostClient(bb);
     const gh = options.gh?.(bb) ?? hostGh(bb, host);
-    const github: GitHubReader = createGitHubReader(gh);
+    const github: GitHubReader & LandingReads = createGitHubReader(gh);
     const questions = new QuestionStore(db);
     const actions = new ActionStore(db);
     const claimant = `gen_${randomUUID()}`;

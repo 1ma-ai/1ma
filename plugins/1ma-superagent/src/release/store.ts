@@ -281,6 +281,13 @@ export class ReleaseStore {
       .run(run.targetId, run.attemptId);
   }
 
+  hold(targetId: string): { reason: string | null; since: number } | null {
+    const row = this.db
+      .prepare(`SELECT reason, updated_at FROM release_hold WHERE target_id = ? AND held = 1`)
+      .get(targetId) as { reason: string | null; updated_at: number } | undefined;
+    return row === undefined ? null : { reason: row.reason, since: row.updated_at };
+  }
+
   holdReason(targetId: string): string | null {
     const row = this.db
       .prepare(`SELECT reason FROM release_hold WHERE target_id = ? AND held = 1`)
@@ -1019,6 +1026,28 @@ export class LandingStore {
     return raw === undefined ? null : toLanding(raw);
   }
 
+  mergedHeads(targetId: string): Set<string> {
+    return new Set(
+      this.db
+        .prepare<[string], { pr: number; head: string }>(
+          `SELECT pr, head FROM release_landings WHERE target_id = ? AND kind = 'merge'
+             AND state IN ('merged', 'merged_elsewhere')`,
+        )
+        .all(targetId)
+        .map((row) => `${row.pr}:${row.head}`),
+    );
+  }
+
+  mergedBy(targetId: string, sha: string): number | null {
+    const row = this.db
+      .prepare<[string, string], { pr: number }>(
+        `SELECT pr FROM release_landings WHERE target_id = ? AND kind = 'merge'
+           AND state = 'merged' AND merge_sha = ? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(targetId, sha);
+    return row?.pr ?? null;
+  }
+
   recordMergeAnswer(lease: Lease, attemptId: string, status: number, now: number): boolean {
     return (
       this.db
@@ -1125,10 +1154,14 @@ export class LandingStore {
     return found;
   }
 
-  newestDecision(targetId: string): DecisionRow | null {
+  newestDecision(targetId: string, skip: readonly Line["kind"][] = []): DecisionRow | null {
     const raw = this.db
-      .prepare(`SELECT * FROM release_decisions WHERE target_id = ? ORDER BY id DESC LIMIT 1`)
-      .get(targetId);
+      .prepare(
+        `SELECT * FROM release_decisions
+         WHERE target_id = ? AND reason NOT IN (SELECT value FROM json_each(?))
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(targetId, JSON.stringify(skip));
     return raw === undefined ? null : toDecision(raw);
   }
 

@@ -213,6 +213,22 @@ it("retries unknown delivery after a minute, then flags a silent author after an
   expect(f.rows()[0]?.owner_attention).toBe("author_silent");
   expect(f.io.send).toHaveBeenCalledTimes(2);
 });
+it("delivers a landing message that has no review row", async () => {
+  const f = fixture();
+  f.db
+    .prepare(
+      `INSERT INTO release_messages(message_id,attempt_id,server_id,thread_id,repo,pr,head_sha,kind,
+         text,state,next_at,created_at,updated_at)
+       VALUES('m1','landing-1','linux','author','a/b',1,?,'on_server','on the server','pending',0,1,1)`,
+    )
+    .run(pull.headSha);
+  await f.pass();
+  expect(f.io.send).toHaveBeenCalledWith(
+    expect.objectContaining({ message_id: "m1", kind: "on_server" }),
+    null,
+  );
+  expect(f.message().state).toBe("queued");
+});
 it("records shadow findings without writing to the author", async () => {
   const f = fixture("shadow");
   await f.pass();
