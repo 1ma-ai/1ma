@@ -18,7 +18,7 @@ let session events wake stale discovery without publishing their lists.
  .../promptbox/FollowUpPromptBox.tsx           |  49 +-
  .../cache-owners/realtime-cache-registry.ts   |  10 +-
  .../cache-owners/system-cache-effects.ts      |  19 +-
- apps/app/src/hooks/queries/query-keys.ts      |  28 +-
+ apps/app/src/hooks/queries/query-keys.ts      |  25 +-
  .../src/hooks/queries/system-queries.test.ts  |  20 +
  apps/app/src/hooks/queries/system-queries.ts  |  79 +++-
  .../src/hooks/realtime-cache-effects.test.ts  |  53 +++
@@ -34,7 +34,7 @@ let session events wake stale discovery without publishing their lists.
  .../src/services/plugins/plugin-runtime.ts    |   2 +
  .../plugins/plugin-service-internal.ts        |   2 +-
  .../providers/plugin-provider-registration.ts |   3 +
- .../providers/provider-model-catalog-store.ts | 213 +++++----
+ .../providers/provider-model-catalog-store.ts | 219 +++++----
  .../providers/session-model-catalog.ts        |  36 +-
  .../src/services/system/execution-options.ts  |  39 +-
  .../threads/thread-execution-override.ts      |   5 +-
@@ -45,7 +45,7 @@ let session events wake stale discovery without publishing their lists.
  .../first-party-provider-plugins.test.ts      |   1 +
  packages/domain/src/provider-types.ts         |   1 +
  packages/plugin-sdk/src/backend-contract.ts   |   9 +-
- .../plugin-sdk/src/internal/host-policy.ts    |  11 +-
+ .../plugin-sdk/src/internal/host-policy.ts    |   4 +
  .../src/testing/fake-plugin-host.ts           |   3 +
  packages/sdk/src/areas/common.ts              |   5 +-
  packages/sdk/src/areas/system.ts              |   3 +-
@@ -55,10 +55,10 @@ let session events wake stale discovery without publishing their lists.
  plugins/account-pool/src/server.test.ts       |  35 ++
  plugins/account-pool/src/server.ts            |  15 +-
  plugins/provider-codex/server.ts              |   2 +-
- 40 files changed, 1707 insertions(+), 371 deletions(-)
+ 40 files changed, 1705 insertions(+), 369 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/FollowUpPromptBox.tsx b/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
-index 5f6b470..0fd523b 100644
+index c80eba8..e5d550f 100644
 --- a/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
 +++ b/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
 @@ -147,6 +147,7 @@ export interface FollowUpComposerProps {
@@ -139,14 +139,14 @@ index 5f6b470..0fd523b 100644
 +                          : `Steer current run (Enter)${modifierSubmitHint("queue")}`
 +                        : `Queue follow-up (Enter)${modifierSubmitHint("steer")}`
 +                      : "Submit (Enter)")),
-           isRunning: canStopRuntime,
+           isRunning: canStopRuntime || isStopping,
          }}
          typeahead={typeahead}
 diff --git a/apps/app/src/hooks/cache-owners/realtime-cache-registry.ts b/apps/app/src/hooks/cache-owners/realtime-cache-registry.ts
-index e7c5ffb..f7a6279 100644
+index 7858eab..fcb5780 100644
 --- a/apps/app/src/hooks/cache-owners/realtime-cache-registry.ts
 +++ b/apps/app/src/hooks/cache-owners/realtime-cache-registry.ts
-@@ -44,7 +44,6 @@ import {
+@@ -45,7 +45,6 @@ import {
    allThreadStorageFilesQueryKeyPrefix,
    allThreadStorageLocationsQueryKeyPrefix,
    allThreadStoragePathsQueryKeyPrefix,
@@ -154,7 +154,7 @@ index e7c5ffb..f7a6279 100644
    allSystemThemesQueryKeyPrefix,
    allTerminalsQueryKeyPrefix,
    environmentFilePreviewQueryKeyPrefix,
-@@ -1151,15 +1150,16 @@ function dirtySystemProviderQueries(): QueryKey[] {
+@@ -1157,15 +1156,16 @@ function dirtySystemProviderQueries(): QueryKey[] {
    return [allSystemProvidersQueryKeyPrefix()];
  }
  
@@ -233,20 +233,10 @@ index be91957..1642ded 100644
  
  export function invalidateGeneralSettingsDependencies({
 diff --git a/apps/app/src/hooks/queries/query-keys.ts b/apps/app/src/hooks/queries/query-keys.ts
-index 67c1e2e..8779830 100644
+index bf3cfc5..fd50896 100644
 --- a/apps/app/src/hooks/queries/query-keys.ts
 +++ b/apps/app/src/hooks/queries/query-keys.ts
-@@ -109,7 +109,8 @@ export interface ArchivedThreadsListFilters {
- export const ARCHIVED_THREADS_LIST_KIND = "archivedList";
- 
- type HostsQueryKey =
--  readonly [typeof HOSTS_QUERY_KEY] | readonly [typeof HOSTS_QUERY_KEY, true];
-+  | readonly [typeof HOSTS_QUERY_KEY]
-+  | readonly [typeof HOSTS_QUERY_KEY, true];
- type HostQueryId = string | null | undefined;
- type HostQueryKey = readonly [typeof HOST_QUERY_KEY, HostQueryId];
- type AllHostQueryKeyPrefix = readonly [typeof HOST_QUERY_KEY];
-@@ -451,6 +452,8 @@ type SystemExecutionOptionsQueryKey = readonly [
+@@ -468,6 +468,8 @@ type SystemExecutionOptionsQueryKey = readonly [
    string | null,
    string | null,
    selectedModel?: string,
@@ -255,7 +245,7 @@ index 67c1e2e..8779830 100644
  ];
  type AllSystemExecutionOptionsQueryKeyPrefix = readonly [
    typeof SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
-@@ -1066,6 +1069,8 @@ interface SystemExecutionOptionsQueryKeyArgs {
+@@ -1112,6 +1114,8 @@ interface SystemExecutionOptionsQueryKeyArgs {
    providerId: string | null;
    projectId?: string | null;
    selectedModel?: string;
@@ -264,7 +254,7 @@ index 67c1e2e..8779830 100644
  }
  
  export function systemExecutionOptionsQueryKey({
-@@ -1074,6 +1079,8 @@ export function systemExecutionOptionsQueryKey({
+@@ -1120,6 +1124,8 @@ export function systemExecutionOptionsQueryKey({
    providerId,
    projectId = null,
    selectedModel,
@@ -273,7 +263,7 @@ index 67c1e2e..8779830 100644
  }: SystemExecutionOptionsQueryKeyArgs): SystemExecutionOptionsQueryKey {
    return [
      SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
-@@ -1081,12 +1088,25 @@ export function systemExecutionOptionsQueryKey({
+@@ -1127,12 +1133,25 @@ export function systemExecutionOptionsQueryKey({
      hostId,
      providerId,
      projectId,
@@ -512,7 +502,7 @@ index de0fede..9e16e7d 100644
  }
  
 diff --git a/apps/app/src/hooks/realtime-cache-effects.test.ts b/apps/app/src/hooks/realtime-cache-effects.test.ts
-index 143e18c..9a54640 100644
+index ac1256c..0ed9fe3 100644
 --- a/apps/app/src/hooks/realtime-cache-effects.test.ts
 +++ b/apps/app/src/hooks/realtime-cache-effects.test.ts
 @@ -45,6 +45,7 @@ import {
@@ -523,7 +513,7 @@ index 143e18c..9a54640 100644
  import { makeEnvironment } from "@bb/test-helpers/domain-fixtures";
  import { createAppQueryClient } from "@/lib/query-client";
  import { makeSystemConfig } from "@/test/fixtures/system-config";
-@@ -630,6 +631,58 @@ describe("createRealtimeCacheEffects", () => {
+@@ -649,6 +650,58 @@ describe("createRealtimeCacheEffects", () => {
        },
      );
  
@@ -654,7 +644,7 @@ index a896084..d25d1c3 100644
      const selection = selectWithDaybreak("luna", { daybreak: false });
      expect(selection.selectedModel).toBe("luna");
 diff --git a/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts b/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
-index 1bbefdd..f36a021 100644
+index 6d97d6c..e3081df 100644
 --- a/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
 +++ b/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
 @@ -24,6 +24,8 @@ interface ResolveModelCatalogSelectionArgs {
@@ -778,7 +768,7 @@ index 7dab2c9..9dde952 100644
    initialReasoningLevel?: ReasoningLevel;
    initialPermissionMode?: PermissionMode;
 diff --git a/apps/app/src/hooks/useThreadCreationOptions.ts b/apps/app/src/hooks/useThreadCreationOptions.ts
-index c0e057a..200643a 100644
+index 02eef4b..6c2caf9 100644
 --- a/apps/app/src/hooks/useThreadCreationOptions.ts
 +++ b/apps/app/src/hooks/useThreadCreationOptions.ts
 @@ -1,4 +1,5 @@
@@ -1043,7 +1033,7 @@ index c0e057a..200643a 100644
      isLoadingReasoning,
      resolveReasoningForModel,
 diff --git a/apps/app/src/test/thread-detail-prompt-area-harness.tsx b/apps/app/src/test/thread-detail-prompt-area-harness.tsx
-index b10705c..7f86d3e 100644
+index 630d83b..34281f8 100644
 --- a/apps/app/src/test/thread-detail-prompt-area-harness.tsx
 +++ b/apps/app/src/test/thread-detail-prompt-area-harness.tsx
 @@ -22,9 +22,15 @@ import type {
@@ -1063,7 +1053,7 @@ index b10705c..7f86d3e 100644
    executionInputSources: {} as ExistingThreadExecutionInputSources,
    deleteQueuedMessageMutateAsync: vi.fn(),
    navigate: vi.fn(),
-@@ -259,9 +265,11 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
+@@ -261,9 +267,11 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
          {execution.model.onChange ? (
            <button
              type="button"
@@ -1077,7 +1067,7 @@ index b10705c..7f86d3e 100644
            </button>
          ) : null}
          {permission.onChange ? (
-@@ -603,7 +611,7 @@ vi.mock("@/hooks/usePromptMentions", async () =>
+@@ -608,7 +616,7 @@ vi.mock("@/hooks/usePromptMentions", async () =>
  
  vi.mock("@/hooks/useThreadCreationOptions", async () => {
    const { useState } = await import("react");
@@ -1086,7 +1076,7 @@ index b10705c..7f86d3e 100644
      useThreadCreationOptions: (options: {
        initialProviderId: string;
        initialPermissionMode?: PermissionMode;
-@@ -616,13 +624,29 @@ vi.mock("@/hooks/useThreadCreationOptions", async () => {
+@@ -621,13 +629,29 @@ vi.mock("@/hooks/useThreadCreationOptions", async () => {
        const isClaude = selectedProviderId === "claude-code";
        return {
          activeModel: null,
@@ -1117,7 +1107,7 @@ index b10705c..7f86d3e 100644
          modelLoadError: null,
          modelLoadFailed: false,
          modelOptions: [],
-@@ -670,6 +694,8 @@ vi.mock("@/hooks/useThreadCreationOptions", async () => {
+@@ -675,6 +699,8 @@ vi.mock("@/hooks/useThreadCreationOptions", async () => {
        };
      },
    };
@@ -1127,7 +1117,7 @@ index b10705c..7f86d3e 100644
  
  vi.mock("@/hooks/mutations/project-mutations", () => ({
 diff --git a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
-index b6ae08f..2b938c5 100644
+index aecedac..b85a8f7 100644
 --- a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 @@ -10,6 +10,7 @@ import type {
@@ -1161,7 +1151,7 @@ index b6ae08f..2b938c5 100644
  import type { ExperimentalComposerSelection } from "@get-bb/plugin-sdk";
  import { setComposerTextEffect } from "@/lib/composer-text-effects";
  import {
-@@ -384,6 +388,9 @@ beforeEach(() => {
+@@ -430,6 +434,9 @@ beforeEach(() => {
    mocks.defaultExecutionOptions = null;
    mocks.executionInputSources = {};
    mocks.unknownReasoning = false;
@@ -1171,7 +1161,7 @@ index b6ae08f..2b938c5 100644
    mocks.pluginComposerHost = null;
    mocks.composerSubmit = null;
    mocks.composerModifierSubmit = null;
-@@ -691,6 +698,106 @@ describe("ThreadDetailPromptArea", () => {
+@@ -737,6 +744,106 @@ describe("ThreadDetailPromptArea", () => {
      expect(request.executionInputSources.reasoningLevel).toBe("explicit");
    });
  
@@ -1182,7 +1172,7 @@ index b6ae08f..2b938c5 100644
 +      mocks.promptDraft.text = "Keep this active draft";
 +      const thread = makeThread({
 +        providerId: "acp-opencode",
-+        runtime: { displayStatus: "active" },
++        runtime: { displayStatus: "active", failure: null },
 +        status: "active",
 +      });
 +      const mounted = renderPromptArea({ thread });
@@ -1233,7 +1223,7 @@ index b6ae08f..2b938c5 100644
 +      mocks.promptDraft.text = "Keep this draft";
 +      const thread = makeThread({
 +        providerId: "acp-opencode",
-+        runtime: { displayStatus: "active" },
++        runtime: { displayStatus: "active", failure: null },
 +        status: "active",
 +      });
 +      const mounted = renderPromptArea({ thread });
@@ -1278,9 +1268,9 @@ index b6ae08f..2b938c5 100644
    it("preserves plugin submission data through a follow-up composer", async () => {
      mocks.defaultExecutionOptions = {
        model: "gpt-5",
-@@ -881,6 +988,71 @@ describe("ThreadDetailPromptArea", () => {
-     expect(onSubmit).toHaveBeenCalledTimes(1);
-   });
+@@ -964,6 +1071,71 @@ describe("ThreadDetailPromptArea", () => {
+     },
+   );
  
 +  it.each(["loading", "removed"])(
 +    "keeps a sent-message edit until a current model is chosen when the catalogue is %s",
@@ -1350,7 +1340,7 @@ index b6ae08f..2b938c5 100644
    it("keeps the queued drawer adjacent to the bottom composer", () => {
      mocks.queuedMessages = [makeQueuedMessage()];
  
-@@ -1751,7 +1923,8 @@ describe("ThreadDetailPromptArea", () => {
+@@ -1979,7 +2151,8 @@ describe("ThreadDetailPromptArea", () => {
      ).toEqual(["Plan banner", "Pending interaction"]);
    });
  
@@ -1360,7 +1350,7 @@ index b6ae08f..2b938c5 100644
      mocks.defaultExecutionOptions = {
        model: "claude-fable-5",
        permissionMode: "full",
-@@ -1759,8 +1932,14 @@ describe("ThreadDetailPromptArea", () => {
+@@ -1987,8 +2160,14 @@ describe("ThreadDetailPromptArea", () => {
        serviceTier: "default",
        source: "client/turn/requested",
      };
@@ -1376,7 +1366,7 @@ index b6ae08f..2b938c5 100644
        modelFallback: {
          sourceSeq: 42,
          detectedAt: 123,
-@@ -1769,15 +1948,54 @@ describe("ThreadDetailPromptArea", () => {
+@@ -1997,15 +2176,54 @@ describe("ThreadDetailPromptArea", () => {
          reason: "refusal",
          message: "Switched to Opus.",
        },
@@ -1434,7 +1424,7 @@ index b6ae08f..2b938c5 100644
    });
  
    async function settledSelection(
-@@ -2329,3 +2547,196 @@ describe("ThreadDetailPromptArea", () => {
+@@ -2584,3 +2802,196 @@ describe("ThreadDetailPromptArea", () => {
      });
    });
  });
@@ -1632,7 +1622,7 @@ index b6ae08f..2b938c5 100644
 +  });
 +});
 diff --git a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
-index 8e1ecd4..fd01a35 100644
+index e31efee..2193f57 100644
 --- a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
 @@ -14,6 +14,7 @@ import {
@@ -1643,10 +1633,10 @@ index 8e1ecd4..fd01a35 100644
  import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
  import type { IconName } from "@bb/shared-ui/icon";
  import type { PromptMentionLinkResolver } from "@bb/client-core";
-@@ -96,7 +97,10 @@ import type { MachineProviderPresentation } from "@/components/plugin/MachinePro
- import type { WorkspaceCheckoutDisplay } from "@bb/shared-ui/lib/workspace-checkout-display";
- import { useComposerTextEffects } from "@/lib/composer-text-effects";
- import { useLatestRef } from "@/hooks/useLatestRef";
+@@ -103,7 +104,10 @@ import {
+   sendPromptDraft,
+ } from "@/hooks/usePromptDraftStorage";
+ import { appToast } from "@/components/ui/app-toast";
 -import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
 +import {
 +  useThreadCreationOptions,
@@ -1655,8 +1645,8 @@ index 8e1ecd4..fd01a35 100644
  import { useProjectDisplayName } from "@/hooks/queries/sidebar-navigation-query";
  import {
    useActiveComposerDraft,
-@@ -165,6 +169,13 @@ import {
- } from "@bb/client-core";
+@@ -173,6 +177,13 @@ import {
+ import { openThread } from "@/lib/split-layout/openThread";
  
  const ignoreReportedSubmitError = () => {};
 +const FOLLOW_UP_DEFAULTS_LOADING = "Loading execution options...";
@@ -1669,7 +1659,7 @@ index 8e1ecd4..fd01a35 100644
  const ignorePermissionModeChange = () => {};
  
  export interface ThreadDetailSentMessageEdit {
-@@ -232,6 +243,7 @@ interface InlineDraftComposerOptions {
+@@ -239,6 +250,7 @@ interface InlineDraftComposerOptions {
    compactPromptPlaceholder: string;
    composerId: string;
    draft: ComposerDraftStore;
@@ -1677,7 +1667,7 @@ index 8e1ecd4..fd01a35 100644
    editFocusNonce: number;
    execution: FollowUpPromptBoxProps["execution"];
    executionReadOnly: boolean;
-@@ -269,6 +281,7 @@ function buildInlineDraftComposer(options: InlineDraftComposerOptions) {
+@@ -276,6 +288,7 @@ function buildInlineDraftComposer(options: InlineDraftComposerOptions) {
          },
          isFollowUpSubmitting: options.isSubmitting,
          draft: options.draft,
@@ -1685,7 +1675,7 @@ index 8e1ecd4..fd01a35 100644
          onModifierSubmit: options.submit,
          onSubmit: options.submit,
          onEscape: options.onEscape,
-@@ -522,6 +535,10 @@ export function ThreadDetailPromptArea({
+@@ -528,6 +541,10 @@ export function ThreadDetailPromptArea({
        enabled: true,
      },
    );
@@ -1696,7 +1686,7 @@ index 8e1ecd4..fd01a35 100644
    const defaultExecutionOptions = defaultExecutionOptionsQuery.data;
    const verifiedDefaultExecutionOptions =
      defaultExecutionOptionsQuery.isPlaceholderData
-@@ -721,9 +738,7 @@ export function ThreadDetailPromptArea({
+@@ -739,9 +756,7 @@ export function ThreadDetailPromptArea({
    );
    const [handoffSourceSelection, setHandoffSourceSelection] = useState<{
      threadId: string;
@@ -1707,7 +1697,7 @@ index 8e1ecd4..fd01a35 100644
      overriddenFallbackIdentity: string | null;
    } | null>(null);
    const isHandoffSelection = handoffSourceSelection?.threadId === thread.id;
-@@ -758,6 +773,8 @@ export function ThreadDetailPromptArea({
+@@ -776,6 +791,8 @@ export function ThreadDetailPromptArea({
      selectedProviderId,
      setSelectedProviderId,
      setProviderModelReasoning,
@@ -1716,7 +1706,7 @@ index 8e1ecd4..fd01a35 100644
      providers,
      providerOptions,
      hasMultipleProviders,
-@@ -775,7 +792,12 @@ export function ThreadDetailPromptArea({
+@@ -793,7 +810,12 @@ export function ThreadDetailPromptArea({
      moreModelOptions,
      isLoadingModels,
      modelCatalogIsSettled,
@@ -1729,7 +1719,7 @@ index 8e1ecd4..fd01a35 100644
      modelLoadError,
      reasoningOptions,
      isLoadingReasoning,
-@@ -796,6 +818,11 @@ export function ThreadDetailPromptArea({
+@@ -814,6 +836,11 @@ export function ThreadDetailPromptArea({
      initialProviderId: thread.providerId,
      initialModel:
        modelFallback?.fallbackModel ?? defaultExecutionOptions?.model,
@@ -1741,7 +1731,7 @@ index 8e1ecd4..fd01a35 100644
      initialServiceTier: defaultExecutionOptions?.serviceTier,
      initialReasoningLevel: defaultExecutionOptions?.reasoningLevel,
      initialPermissionMode: defaultExecutionOptions?.permissionMode,
-@@ -821,7 +848,37 @@ export function ThreadDetailPromptArea({
+@@ -839,7 +866,37 @@ export function ThreadDetailPromptArea({
      overriddenFallbackIdentity !== fallbackIdentity;
    const effectiveSelectedModel = isFallbackModelActive
      ? modelFallback.fallbackModel
@@ -1780,7 +1770,7 @@ index 8e1ecd4..fd01a35 100644
    const handleModelChange = useCallback(
      (model: string) => {
        if (fallbackIdentity !== null) {
-@@ -852,18 +909,13 @@ export function ThreadDetailPromptArea({
+@@ -881,18 +938,13 @@ export function ThreadDetailPromptArea({
    );
    const beginHandoff = useCallback(
      (baseDraft?: PromptDraftState) => {
@@ -1801,7 +1791,7 @@ index 8e1ecd4..fd01a35 100644
                overriddenFallbackIdentity,
              },
        );
-@@ -877,22 +929,16 @@ export function ThreadDetailPromptArea({
+@@ -906,22 +958,16 @@ export function ThreadDetailPromptArea({
        }
      },
      [
@@ -1826,7 +1816,7 @@ index 8e1ecd4..fd01a35 100644
      setOverriddenFallbackIdentity(
        handoffSourceSelection.overriddenFallbackIdentity,
      );
-@@ -908,9 +954,7 @@ export function ThreadDetailPromptArea({
+@@ -937,9 +983,7 @@ export function ThreadDetailPromptArea({
      handoffSeed,
      handoffSourceSelection,
      promptDraft,
@@ -1837,7 +1827,7 @@ index 8e1ecd4..fd01a35 100644
      thread.id,
    ]);
    const handleProviderChange = useCallback(
-@@ -968,9 +1012,7 @@ export function ThreadDetailPromptArea({
+@@ -997,9 +1041,7 @@ export function ThreadDetailPromptArea({
    }
    const restoreHandoffSourceSelection = useEffectEvent(
      (selection: NonNullable<typeof handoffSourceSelection>) => {
@@ -1848,7 +1838,7 @@ index 8e1ecd4..fd01a35 100644
      },
    );
    useEffect(() => {
-@@ -1255,6 +1297,7 @@ export function ThreadDetailPromptArea({
+@@ -1294,6 +1336,7 @@ export function ThreadDetailPromptArea({
  
    const canSubmitModifierShortcut =
      !shouldHideComposer &&
@@ -1856,7 +1846,7 @@ index 8e1ecd4..fd01a35 100644
      canSubmitFollowUpShortcut({
        hasPromptDraftInput,
        isFollowUpSubmitting,
-@@ -1273,12 +1316,15 @@ export function ThreadDetailPromptArea({
+@@ -1312,12 +1355,15 @@ export function ThreadDetailPromptArea({
        serviceTier,
        reasoningLevel,
        permissionMode,
@@ -1873,7 +1863,7 @@ index 8e1ecd4..fd01a35 100644
      permissionMode,
      reasoningLevel,
      serviceTier,
-@@ -1389,8 +1435,8 @@ export function ThreadDetailPromptArea({
+@@ -1422,8 +1468,8 @@ export function ThreadDetailPromptArea({
        if (submittedInput.length === 0) {
          throw new Error("Type a message before submitting it.");
        }
@@ -1883,8 +1873,8 @@ index 8e1ecd4..fd01a35 100644
 +        throw new Error(followUpModelBlockReason);
        }
  
-       promptDraft.clearIfCurrentMatches(submittedDraft);
-@@ -1437,7 +1483,7 @@ export function ThreadDetailPromptArea({
+       setBottomAttachmentError(null);
+@@ -1470,7 +1516,7 @@ export function ThreadDetailPromptArea({
        createHandoffThread,
        effectiveSelectedModel,
        followUpExecutionSelection,
@@ -1893,7 +1883,7 @@ index 8e1ecd4..fd01a35 100644
        isHandoffSelection,
        promptDraft,
        sendMessage,
-@@ -1598,6 +1644,7 @@ export function ThreadDetailPromptArea({
+@@ -1631,6 +1677,7 @@ export function ThreadDetailPromptArea({
        draft: normalPluginComposerHost,
        onModifierSubmit: handleModifierSubmit,
        onSubmit: handleSend,
@@ -1901,7 +1891,7 @@ index 8e1ecd4..fd01a35 100644
        ...(isHandoffSelection
          ? {
              submitLabel: "New thread",
-@@ -1615,6 +1662,7 @@ export function ThreadDetailPromptArea({
+@@ -1648,6 +1695,7 @@ export function ThreadDetailPromptArea({
      [
        canSubmitModifierShortcut,
        compactPromptPlaceholder,
@@ -1909,15 +1899,15 @@ index 8e1ecd4..fd01a35 100644
        handleModifierSubmit,
        handleSend,
        isFollowUpSubmitting,
-@@ -1637,6 +1685,7 @@ export function ThreadDetailPromptArea({
-     sentMessageEdit !== undefined &&
+@@ -1671,6 +1719,7 @@ export function ThreadDetailPromptArea({
      sentMessageEditInput.length > 0 &&
-     submitMode.kind === "ready" &&
+     submitMode.kind !== "blocked" &&
+     !hasPendingInteraction &&
 +    followUpModelBlockReason === null &&
      !shouldHideComposer &&
      !isDefaultExecutionOptionsLoading &&
      !isAttachingSentMessageFiles &&
-@@ -1682,7 +1731,8 @@ export function ThreadDetailPromptArea({
+@@ -1716,7 +1765,8 @@ export function ThreadDetailPromptArea({
          active: effectiveSelectedModel
            ? { model: effectiveSelectedModel }
            : null,
@@ -1927,7 +1917,7 @@ index 8e1ecd4..fd01a35 100644
          options: modelOptions,
          moreOptions: moreModelOptions,
          isLoading: isLoadingModels,
-@@ -1735,6 +1785,8 @@ export function ThreadDetailPromptArea({
+@@ -1769,6 +1819,8 @@ export function ThreadDetailPromptArea({
        modelLoadFailed,
        modelLoadError,
        modelOptions,
@@ -1936,7 +1926,7 @@ index 8e1ecd4..fd01a35 100644
        moreModelOptions,
        providerOptions,
        reasoningLevel,
-@@ -2158,6 +2210,7 @@ export function ThreadDetailPromptArea({
+@@ -2197,6 +2249,7 @@ export function ThreadDetailPromptArea({
            compactPromptPlaceholder: "Edit message",
            composerId: `${composerId}-sent-${operationId}`,
            draft: sentMessagePluginComposerHost,
@@ -1944,7 +1934,7 @@ index 8e1ecd4..fd01a35 100644
            editFocusNonce,
            execution: compactExecutionConfig,
            executionReadOnly: true,
-@@ -2192,6 +2245,7 @@ export function ThreadDetailPromptArea({
+@@ -2231,6 +2284,7 @@ export function ThreadDetailPromptArea({
      compactExecutionConfig,
      composerId,
      editFocusNonce,
@@ -1952,7 +1942,7 @@ index 8e1ecd4..fd01a35 100644
      handleAttachSentMessageFiles,
      handleSentMessageEditSubmit,
      isAttachingSentMessageFiles,
-@@ -2298,6 +2352,35 @@ export function ThreadDetailPromptArea({
+@@ -2340,6 +2394,35 @@ export function ThreadDetailPromptArea({
              threadId={thread.id}
            />
          ) : null}
@@ -1988,7 +1978,7 @@ index 8e1ecd4..fd01a35 100644
          {shouldHideComposer ? null : queuedMessagesPending ? (
            <QueuedMessagesPendingCard queuedMessageCount={queuedMessageCount} />
          ) : (
-@@ -2365,6 +2448,11 @@ export function ThreadDetailPromptArea({
+@@ -2408,6 +2491,11 @@ export function ThreadDetailPromptArea({
        activeBackgroundCommands,
        isBackgroundCommandsExpanded,
        modelFallback,
@@ -1997,14 +1987,14 @@ index 8e1ecd4..fd01a35 100644
 +      refetchDefaultExecutionOptions,
 +      modelCatalogIsRefreshing,
 +      retryModelDiscovery,
-       parentThreadSection,
        childThreadsSection,
        pendingTodos,
+       displayedProcessingQueuedMessage,
 diff --git a/apps/server/src/internal/events.ts b/apps/server/src/internal/events.ts
-index eca9ddd..a8c0ae2 100644
+index 51977e6..e1d065e 100644
 --- a/apps/server/src/internal/events.ts
 +++ b/apps/server/src/internal/events.ts
-@@ -30,8 +30,8 @@ import {
+@@ -29,8 +29,8 @@ import {
    type HostDaemonRejectedEvent,
  } from "@bb/host-daemon-contract";
  import {
@@ -2014,7 +2004,7 @@ index eca9ddd..a8c0ae2 100644
    requireThreadEventScopeTurnId,
    type ClientTurnRequestId,
    type ThreadEventType,
-@@ -60,8 +60,8 @@ import {
+@@ -59,8 +59,8 @@ import {
  import { finishThreadLifecycle } from "../services/threads/lifecycle/finish.js";
  import { deferAfterResponse } from "../services/lib/response-deferral.js";
  import { runtimeErrorLogFields } from "../services/lib/error-log-fields.js";
@@ -2024,7 +2014,7 @@ index eca9ddd..a8c0ae2 100644
  import {
    applyGeneratedThreadTitle,
    sanitizeGeneratedTitle,
-@@ -387,7 +387,7 @@ async function applyEventEffects(
+@@ -375,7 +375,7 @@ async function applyEventEffects(
  
        if (event.type === "thread/extensionState/updated") {
          if (event.kind === THREAD_PROVIDER_MODEL_CATALOG_STATE_KIND) {
@@ -2034,10 +2024,10 @@ index eca9ddd..a8c0ae2 100644
          if (event.kind === THREAD_SESSION_OPTIONS_STATE_KIND) {
            dropSettledThreadSessionOptionSelections(deps, {
 diff --git a/apps/server/src/services/plugins/plugin-api.ts b/apps/server/src/services/plugins/plugin-api.ts
-index 45d9415..8bbb905 100644
+index a671fd2..a69b165 100644
 --- a/apps/server/src/services/plugins/plugin-api.ts
 +++ b/apps/server/src/services/plugins/plugin-api.ts
-@@ -21,6 +21,8 @@ import {
+@@ -26,6 +26,8 @@ import {
    deletePluginKvValue,
    getPluginKvValue,
    getHost,
@@ -2046,7 +2036,7 @@ index 45d9415..8bbb905 100644
    listPluginKvKeys,
    setPluginKvValue,
    type DbConnection,
-@@ -503,6 +505,7 @@ export function createPluginApi(options: {
+@@ -524,6 +526,7 @@ export function createPluginApi(options: {
     */
    rpcCaller: PluginRpcCallerCredential;
    invalidateRpc: (tags: readonly string[] | null) => void;
@@ -2054,7 +2044,7 @@ index 45d9415..8bbb905 100644
    whileRpcWatched?: (
      method: string,
      handler: Parameters<PluginRpc["experimental_whileWatched"]>[1],
-@@ -1272,6 +1275,19 @@ export function createPluginApi(options: {
+@@ -1248,6 +1251,19 @@ export function createPluginApi(options: {
        );
        providerEnvResolvers.set(providerId, resolve);
      },
@@ -2075,10 +2065,10 @@ index 45d9415..8bbb905 100644
        assertLive();
        validateProviderEnvContribution(
 diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
-index e890776..52d34e2 100644
+index 0589853..2244567 100644
 --- a/apps/server/src/services/plugins/plugin-runtime.ts
 +++ b/apps/server/src/services/plugins/plugin-runtime.ts
-@@ -1828,6 +1828,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+@@ -2073,6 +2073,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
        getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
        rpcCaller: rpcCallers.issue(row.id),
        invalidateRpc: (tags) => deps.hub.notifyPluginChanged(row.id, tags),
@@ -2088,10 +2078,10 @@ index e890776..52d34e2 100644
          const active = new Map<string, AbortController>();
          const isWatchedRead = (target: PluginReadSubscriptionTarget) =>
 diff --git a/apps/server/src/services/plugins/plugin-service-internal.ts b/apps/server/src/services/plugins/plugin-service-internal.ts
-index e2a94d6..8794dff 100644
+index 58bf421..eb6caf2 100644
 --- a/apps/server/src/services/plugins/plugin-service-internal.ts
 +++ b/apps/server/src/services/plugins/plugin-service-internal.ts
-@@ -108,7 +108,7 @@ export interface PluginServiceDeps {
+@@ -105,7 +105,7 @@ export interface PluginServiceDeps {
      | "notifySystem"
      | "notifyPluginChanged"
      | "onWatchedTargets"
@@ -2101,10 +2091,10 @@ index e2a94d6..8794dff 100644
    walCheckpointer?: Pick<WalCheckpointer, "attach" | "detach">;
    telemetry: TelemetryService;
 diff --git a/apps/server/src/services/providers/plugin-provider-registration.ts b/apps/server/src/services/providers/plugin-provider-registration.ts
-index c3dbd71..a1cfa60 100644
+index 92dd9e1..1760702 100644
 --- a/apps/server/src/services/providers/plugin-provider-registration.ts
 +++ b/apps/server/src/services/providers/plugin-provider-registration.ts
-@@ -187,6 +187,9 @@ export function buildPluginProviderRegistration(args: {
+@@ -190,6 +190,9 @@ export function buildPluginProviderRegistration(args: {
        supportsFork: capabilities.fork !== "none",
        supportsSessionRewind: capabilities.fork === "checkpoint",
        modelCatalogScope: declaration.models.scope,
@@ -2115,21 +2105,23 @@ index c3dbd71..a1cfa60 100644
      composerActions,
      completedTurnDisplay: declaration.completedTurnDisplay,
 diff --git a/apps/server/src/services/providers/provider-model-catalog-store.ts b/apps/server/src/services/providers/provider-model-catalog-store.ts
-index ff4840d..0610baa 100644
+index a66e9b5..64c6485 100644
 --- a/apps/server/src/services/providers/provider-model-catalog-store.ts
 +++ b/apps/server/src/services/providers/provider-model-catalog-store.ts
-@@ -30,6 +30,10 @@ import {
+@@ -30,7 +30,11 @@ import {
    expectedFallbackErrorLogFields,
    runtimeErrorLogFields,
  } from "../lib/error-log-fields.js";
+-import { resolveHostProviderEnv } from "../plugins/plugin-agent-contributions.js";
 +import {
 +  mergeHostAndProviderEnvironment,
 +  resolveHostEnvironment,
 +} from "../hosts/host-environment.js";
- import { resolvePluginProviderEnv } from "../plugins/plugin-agent-contributions.js";
++import { resolvePluginProviderEnv } from "../plugins/plugin-agent-contributions.js";
  import {
    requireBridgeLaunchForProviderId,
-@@ -38,6 +42,7 @@ import {
+   resolveBridgeLaunchForProviderId,
+@@ -39,6 +43,7 @@ import { sliceUtf16Head } from "@bb/text-utils";
  
  export const PROVIDER_MODEL_CATALOG_PUSH_COALESCE_MS = 250;
  export const PROVIDER_MODEL_CATALOG_MEMORY_ENTRY_LIMIT = 256;
@@ -2137,7 +2129,7 @@ index ff4840d..0610baa 100644
  const FRESH_MS = 60_000;
  const FAILURE_TTL_MS = 30_000;
  const FAILURE_DETAIL_MAX_LENGTH = 300;
-@@ -51,6 +56,7 @@ type ProviderModelCatalogFailureCode = Exclude<
+@@ -52,6 +57,7 @@ type ProviderModelCatalogFailureCode = Exclude<
  
  export type ProviderModelCatalogAccess =
    | { kind: "picker"; selectedModel?: string }
@@ -2145,7 +2137,7 @@ index ff4840d..0610baa 100644
    | {
        kind: "validation";
        requiredModel: string | null;
-@@ -69,17 +75,12 @@ type ProviderModelCatalogReadResult =
+@@ -70,17 +76,12 @@ type ProviderModelCatalogReadResult =
        detail: string | null;
      };
  
@@ -2168,7 +2160,7 @@ index ff4840d..0610baa 100644
    getCachedModel(
      deps: Pick<WorkSessionDeps, "db" | "providerRegistry">,
      args: {
-@@ -96,8 +97,13 @@ export interface ProviderModelCatalogStore {
+@@ -97,8 +98,13 @@ export interface ProviderModelCatalogStore {
        provider: ProviderInfo;
        cwd: string | null;
        access: ProviderModelCatalogAccess;
@@ -2182,7 +2174,7 @@ index ff4840d..0610baa 100644
    refreshForPrewarm(
      deps: WorkSessionDeps,
      args: { hostId: string; provider: ProviderInfo },
-@@ -133,6 +139,8 @@ interface CatalogRefresh {
+@@ -135,6 +141,8 @@ interface CatalogRefresh {
  
  interface CatalogEntry {
    key: ProviderModelCatalogRowKey;
@@ -2191,7 +2183,7 @@ index ff4840d..0610baa 100644
    good: CatalogGood | null;
    failure: CatalogFailure | null;
    unavailableDetail: string | null;
-@@ -190,17 +198,32 @@ interface CatalogLaunch {
+@@ -192,17 +200,32 @@ interface CatalogLaunch {
    fingerprint: string;
  }
  
@@ -2201,7 +2193,11 @@ index ff4840d..0610baa 100644
 -  bridgeLaunch: HostDaemonBridgeLaunch;
 -}): Promise<CatalogLaunch> {
 -  const { bridgeLaunch } = args;
--  const contributedEnv = await resolvePluginProviderEnv({
+-  const contributedEnv = await resolveHostProviderEnv(
+-    args.hostId,
+-    args.providerId,
+-  );
+-  const fingerprint = createHash("sha256")
 +async function resolveCatalogLaunch(
 +  deps: WorkSessionDeps,
 +  args: {
@@ -2213,13 +2209,11 @@ index ff4840d..0610baa 100644
 +): Promise<CatalogLaunch> {
 +  const { bridgeLaunch, hostId, threadContext } = args;
 +  const providerEnv = await resolvePluginProviderEnv({
-     providerId: args.providerId,
--    context: { threadId: null, projectId: null, hostId: args.hostId },
++    providerId: args.providerId,
 +    context: threadContext
 +      ? { ...threadContext, hostId, purpose: "model-catalog" }
 +      : { threadId: null, projectId: null, hostId },
-   });
--  const fingerprint = createHash("sha256")
++  });
 +  const contributedEnv = threadContext
 +    ? mergeHostAndProviderEnvironment(
 +        await resolveHostEnvironment(deps, {
@@ -2233,7 +2227,7 @@ index ff4840d..0610baa 100644
      .update(
        JSON.stringify([
          args.providerId,
-@@ -212,7 +235,11 @@ async function resolveCatalogLaunch(args: {
+@@ -214,7 +237,11 @@ async function resolveCatalogLaunch(args: {
        ]),
      )
      .digest("hex");
@@ -2246,7 +2240,7 @@ index ff4840d..0610baa 100644
  }
  
  function parseStoredModels(json: string): AvailableModel[] | null {
-@@ -224,8 +251,25 @@ function parseStoredModels(json: string): AvailableModel[] | null {
+@@ -226,8 +253,25 @@ function parseStoredModels(json: string): AvailableModel[] | null {
    }
  }
  
@@ -2274,7 +2268,7 @@ index ff4840d..0610baa 100644
  }
  
  function keepDiscoveredReasoning(
-@@ -323,12 +367,23 @@ function evaluate(
+@@ -326,12 +370,23 @@ function evaluate(
  ): CatalogDecision {
    const { failure, servable } = currentState(entry, fingerprint);
    const active = failure !== null && now - failure.failedAt < FAILURE_TTL_MS;
@@ -2300,7 +2294,7 @@ index ff4840d..0610baa 100644
      ) {
        return { kind: "wait" };
      }
-@@ -378,7 +433,11 @@ export function createProviderModelCatalogStore(options: {
+@@ -393,7 +448,11 @@ export function createProviderModelCatalogStore(options: {
      key: ProviderModelCatalogRowKey,
    ): CatalogGood | null {
      const row = getStoredProviderModelCatalog(deps.db, key);
@@ -2313,7 +2307,7 @@ index ff4840d..0610baa 100644
        return null;
      }
      const models = parseStoredModels(row.modelsJson);
-@@ -399,8 +458,9 @@ export function createProviderModelCatalogStore(options: {
+@@ -414,8 +473,9 @@ export function createProviderModelCatalogStore(options: {
    function loadEntry(
      deps: Pick<WorkSessionDeps, "db">,
      key: ProviderModelCatalogRowKey,
@@ -2324,7 +2318,7 @@ index ff4840d..0610baa 100644
      const existing = entries.get(mapKey);
      if (existing !== undefined) {
        entries.delete(mapKey);
-@@ -409,7 +469,9 @@ export function createProviderModelCatalogStore(options: {
+@@ -424,7 +484,9 @@ export function createProviderModelCatalogStore(options: {
      }
      const entry: CatalogEntry = {
        key,
@@ -2335,7 +2329,7 @@ index ff4840d..0610baa 100644
        failure: null,
        unavailableDetail: null,
        refresh: null,
-@@ -442,10 +504,11 @@ export function createProviderModelCatalogStore(options: {
+@@ -457,10 +519,11 @@ export function createProviderModelCatalogStore(options: {
  
    function persistGood(
      deps: WorkSessionDeps,
@@ -2349,7 +2343,7 @@ index ff4840d..0610baa 100644
        return;
      }
      try {
-@@ -511,6 +574,9 @@ export function createProviderModelCatalogStore(options: {
+@@ -526,6 +589,9 @@ export function createProviderModelCatalogStore(options: {
      }
      entry.refresh = null;
      const before = pickerView(entry, refresh.fingerprint);
@@ -2359,7 +2353,7 @@ index ff4840d..0610baa 100644
      let level: "info" | "warn" | "error" = "info";
      let fields: Record<string, unknown>;
      if (settlement.ok) {
-@@ -522,7 +588,7 @@ export function createProviderModelCatalogStore(options: {
+@@ -537,7 +603,7 @@ export function createProviderModelCatalogStore(options: {
        });
        entry.failure = null;
        entry.unavailableDetail = null;
@@ -2368,7 +2362,7 @@ index ff4840d..0610baa 100644
        fields = {
          outcome: "success",
          modelCount:
-@@ -561,7 +627,9 @@ export function createProviderModelCatalogStore(options: {
+@@ -576,7 +642,9 @@ export function createProviderModelCatalogStore(options: {
        level = code === null ? "error" : "warn";
        fields = { outcome: code ?? "failed", ...errorFields };
      }
@@ -2379,7 +2373,7 @@ index ff4840d..0610baa 100644
      if (changed) {
        schedulePush(deps, hostId);
      }
-@@ -696,7 +764,7 @@ export function createProviderModelCatalogStore(options: {
+@@ -711,7 +779,7 @@ export function createProviderModelCatalogStore(options: {
            modelsJson: JSON.stringify(models),
            selectedOnlyModelsJson: JSON.stringify(selectedOnlyModels),
          };
@@ -2388,7 +2382,7 @@ index ff4840d..0610baa 100644
          schedulePush(deps, entry.key.hostId);
        } catch (error) {
          deps.logger.warn(
-@@ -742,57 +810,23 @@ export function createProviderModelCatalogStore(options: {
+@@ -757,57 +825,23 @@ export function createProviderModelCatalogStore(options: {
        return null;
      },
  
@@ -2457,7 +2451,7 @@ index ff4840d..0610baa 100644
        for (let refreshed = false; ; refreshed = true) {
          const decision = evaluate(
            entry,
-@@ -826,6 +860,29 @@ export function createProviderModelCatalogStore(options: {
+@@ -841,6 +875,29 @@ export function createProviderModelCatalogStore(options: {
        }
      },
  
@@ -2487,7 +2481,7 @@ index ff4840d..0610baa 100644
      async refreshForPrewarm(deps, args) {
        const bridgeLaunch = resolveBridgeLaunchForProviderId(
          deps,
-@@ -834,7 +891,7 @@ export function createProviderModelCatalogStore(options: {
+@@ -849,7 +906,7 @@ export function createProviderModelCatalogStore(options: {
        if (bridgeLaunch === null) {
          return;
        }
@@ -2719,7 +2713,7 @@ index e19ddd5..7aeb682 100644
 +  }
  }
 diff --git a/apps/server/test/providers/plugin-provider-registration.test.ts b/apps/server/test/providers/plugin-provider-registration.test.ts
-index 82d80b1..14e032f 100644
+index 4fa522a..53dc873 100644
 --- a/apps/server/test/providers/plugin-provider-registration.test.ts
 +++ b/apps/server/test/providers/plugin-provider-registration.test.ts
 @@ -107,6 +107,23 @@ describe("buildPluginProviderRegistration", () => {
@@ -2747,7 +2741,7 @@ index 82d80b1..14e032f 100644
      const registration = buildPluginProviderRegistration({
        iconHash: null,
 diff --git a/apps/server/test/providers/provider-model-catalog-store.test.ts b/apps/server/test/providers/provider-model-catalog-store.test.ts
-index f042667..cf8367f 100644
+index 6e4fc00..33f3cba 100644
 --- a/apps/server/test/providers/provider-model-catalog-store.test.ts
 +++ b/apps/server/test/providers/provider-model-catalog-store.test.ts
 @@ -1,4 +1,8 @@
@@ -2853,7 +2847,7 @@ index f042667..cf8367f 100644
        expect((await host.read("codex")).models[0]).toEqual(discovered);
      });
    });
-@@ -378,10 +321,10 @@ describe("provider model catalog store", () => {
+@@ -403,10 +346,10 @@ describe("provider model catalog store", () => {
      });
    });
  
@@ -2866,7 +2860,7 @@ index f042667..cf8367f 100644
        });
        const unknown = modelList("a").map((model) => ({
          ...model,
-@@ -402,13 +345,14 @@ describe("provider model catalog store", () => {
+@@ -427,13 +370,14 @@ describe("provider model catalog store", () => {
          ],
          defaultReasoningEffort: "high",
        }));
@@ -2886,7 +2880,7 @@ index f042667..cf8367f 100644
        probe.resolve(catalogAnswer(modelList("a")));
        await pending;
        expect((await host.read("codex")).models).toEqual(live);
-@@ -832,6 +776,190 @@ describe("provider model catalog store", () => {
+@@ -857,6 +801,190 @@ describe("provider model catalog store", () => {
      });
    });
  
@@ -3077,7 +3071,7 @@ index f042667..cf8367f 100644
    it("waits through recorded failures for validation and refreshes a catalog at least a minute old that lacks the override's model", async () => {
      await withTestHarness(async (harness) => {
        const host = setupCatalogHost(harness, { id: "host-catalog-validation" });
-@@ -895,6 +1023,27 @@ describe("provider model catalog store", () => {
+@@ -920,6 +1048,27 @@ describe("provider model catalog store", () => {
      });
    });
  
@@ -3373,10 +3367,10 @@ index 53a43c5..947f482 100644
 +  });
  });
 diff --git a/apps/server/test/services/plugins/first-party-provider-plugins.test.ts b/apps/server/test/services/plugins/first-party-provider-plugins.test.ts
-index 392d556..ce9b43b 100644
+index b648b96..824daab 100644
 --- a/apps/server/test/services/plugins/first-party-provider-plugins.test.ts
 +++ b/apps/server/test/services/plugins/first-party-provider-plugins.test.ts
-@@ -260,6 +260,7 @@ describe("first-party provider plugins", () => {
+@@ -273,6 +273,7 @@ describe("first-party provider plugins", () => {
              supportsFork: true,
              supportsSessionRewind: true,
              modelCatalogScope: "host",
@@ -3397,10 +3391,10 @@ index d024d8d..1f9f879 100644
  export type ProviderCapabilities = z.infer<typeof providerCapabilitiesSchema>;
  
 diff --git a/packages/plugin-sdk/src/backend-contract.ts b/packages/plugin-sdk/src/backend-contract.ts
-index 6aaaa00..701a449 100644
+index cf8e9f2..472cc23 100644
 --- a/packages/plugin-sdk/src/backend-contract.ts
 +++ b/packages/plugin-sdk/src/backend-contract.ts
-@@ -1617,6 +1617,8 @@ export interface PluginProviderDeclaration {
+@@ -1735,6 +1735,8 @@ export interface PluginProviderDeclaration {
       * redundant probe. The default is therefore the safe one.
       */
      scope?: PluginProviderModelCatalogScope;
@@ -3409,7 +3403,7 @@ index 6aaaa00..701a449 100644
    };
    /**
     * Daemon environment variables this provider's bridge may read. Provider
-@@ -1785,6 +1787,8 @@ export interface PluginProviders {
+@@ -1903,6 +1905,8 @@ export interface PluginProviders {
        | readonly ExperimentalPluginProviderEnvEntry[]
        | Promise<readonly ExperimentalPluginProviderEnvEntry[]>,
    ): void;
@@ -3418,7 +3412,7 @@ index 6aaaa00..701a449 100644
    experimental_contributeEnvHealth(
      providerId: string,
      resolve: (
-@@ -1797,13 +1801,14 @@ export interface PluginProviders {
+@@ -1915,13 +1919,14 @@ export interface PluginProviders {
  }
  
  /**
@@ -3436,10 +3430,10 @@ index 6aaaa00..701a449 100644
  
  export interface ExperimentalPluginProviderEnvEntry {
 diff --git a/packages/plugin-sdk/src/internal/host-policy.ts b/packages/plugin-sdk/src/internal/host-policy.ts
-index 4eee2a2..a3c90c7 100644
+index df13fdb..38ce5ce 100644
 --- a/packages/plugin-sdk/src/internal/host-policy.ts
 +++ b/packages/plugin-sdk/src/internal/host-policy.ts
-@@ -1292,6 +1292,7 @@ export type NormalizedPluginProviderDeclaration = Omit<
+@@ -1293,6 +1293,7 @@ export type NormalizedPluginProviderDeclaration = Omit<
    readonly models: {
      readonly fallback?: readonly PluginProviderFallbackModel[];
      readonly scope: PluginProviderModelCatalogScope;
@@ -3447,7 +3441,7 @@ index 4eee2a2..a3c90c7 100644
    };
  };
  
-@@ -1648,6 +1649,9 @@ export function validatePluginProviderDeclaration(
+@@ -1649,6 +1650,9 @@ export function validatePluginProviderDeclaration(
      models: Object.freeze({
        ...(fallbackModels === undefined ? {} : { fallback: fallbackModels }),
        scope: modelCatalogScope,
@@ -3457,25 +3451,11 @@ index 4eee2a2..a3c90c7 100644
      }),
      ...(envPassthrough === undefined
        ? {}
-@@ -2842,10 +2846,9 @@ export function runPluginStorageMigrations(
-     database.exec("ALTER TABLE _bb_migrations ADD COLUMN statement_hash TEXT");
-   }
-   const rows = database
--    .prepare<
--      [],
--      { id: number; statement_hash: string | null }
--    >("SELECT id, statement_hash FROM _bb_migrations ORDER BY id")
-+    .prepare<[], { id: number; statement_hash: string | null }>(
-+      "SELECT id, statement_hash FROM _bb_migrations ORDER BY id",
-+    )
-     .all();
-   const applied = new Map<number, string | null>();
-   for (const row of rows) applied.set(row.id, row.statement_hash);
 diff --git a/packages/plugin-sdk/src/testing/fake-plugin-host.ts b/packages/plugin-sdk/src/testing/fake-plugin-host.ts
-index 6721b18..a62eee4 100644
+index f23b951..a751b1c 100644
 --- a/packages/plugin-sdk/src/testing/fake-plugin-host.ts
 +++ b/packages/plugin-sdk/src/testing/fake-plugin-host.ts
-@@ -1535,6 +1535,9 @@ function createFakePluginHostInternal(
+@@ -1538,6 +1538,9 @@ function createFakePluginHostInternal(
        );
        providerEnvResolvers.set(providerId, resolve);
      },
@@ -3510,10 +3490,10 @@ index bf191a8..20fe5e7 100644
              input.preferCached === undefined
                ? undefined
 diff --git a/packages/sdk/src/areas/system.ts b/packages/sdk/src/areas/system.ts
-index fdc4ae6..0e9014b 100644
+index dfe9a45..11da304 100644
 --- a/packages/sdk/src/areas/system.ts
 +++ b/packages/sdk/src/areas/system.ts
-@@ -60,9 +60,10 @@ export interface SystemConfigArgs {
+@@ -61,9 +61,10 @@ export interface SystemConfigArgs {
  
  export interface SystemExecutionOptionsArgs extends Omit<
    SystemExecutionOptionsQuery,
@@ -3526,10 +3506,10 @@ index fdc4ae6..0e9014b 100644
  }
  
 diff --git a/packages/server-contract/src/api/system.ts b/packages/server-contract/src/api/system.ts
-index e878ace..e2e638b 100644
+index 0b51312..c29e237 100644
 --- a/packages/server-contract/src/api/system.ts
 +++ b/packages/server-contract/src/api/system.ts
-@@ -122,11 +122,31 @@ export const systemExecutionOptionsQuerySchema = z
+@@ -124,11 +124,31 @@ export const systemExecutionOptionsQuerySchema = z
      providerId: z.string().min(1),
      projectId: z.string().min(1),
      selectedModel: z.string().min(1),
@@ -3562,10 +3542,10 @@ index e878ace..e2e638b 100644
        context.addIssue({
          code: "custom",
 diff --git a/packages/server-contract/test/contract.test.ts b/packages/server-contract/test/contract.test.ts
-index 7804b5d..8c95a4b 100644
+index 9c08989..e4ed432 100644
 --- a/packages/server-contract/test/contract.test.ts
 +++ b/packages/server-contract/test/contract.test.ts
-@@ -498,14 +498,16 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
+@@ -501,14 +501,16 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
    },
    {
      reason:
@@ -3604,10 +3584,10 @@ index ea6611f..344d99f 100644
    }
  
 diff --git a/plugins/account-pool/src/server.test.ts b/plugins/account-pool/src/server.test.ts
-index fc52b05..a5ff36d 100644
+index ae5dd3a..56ee56e 100644
 --- a/plugins/account-pool/src/server.test.ts
 +++ b/plugins/account-pool/src/server.test.ts
-@@ -1824,6 +1824,30 @@ describe("Account Pool plugin", () => {
+@@ -1927,6 +1927,30 @@ describe("Account Pool plugin", () => {
      });
      cleanups.push(upstream.close);
      const fixture = await createFixture({ upstreamUrl: upstream.url });
@@ -3638,7 +3618,7 @@ index fc52b05..a5ff36d 100644
      const first = await fixture.host.harness.behavior.resolveProviderEnv(
        "claude-code",
        {
-@@ -1900,6 +1924,16 @@ describe("Account Pool plugin", () => {
+@@ -2003,6 +2027,16 @@ describe("Account Pool plugin", () => {
          bypassed: true,
        }),
      ).toEqual({ threadId: "thread-one", bypassed: true });
@@ -3655,7 +3635,7 @@ index fc52b05..a5ff36d 100644
      expect(
        await fixture.host.harness.behavior.resolveProviderEnv("claude-code", {
          threadId: "thread-one",
-@@ -1913,6 +1947,7 @@ describe("Account Pool plugin", () => {
+@@ -2016,6 +2050,7 @@ describe("Account Pool plugin", () => {
        "--off",
      ]);
      expect(off.exitCode).toBe(0);
@@ -3664,7 +3644,7 @@ index fc52b05..a5ff36d 100644
    });
  
 diff --git a/plugins/account-pool/src/server.ts b/plugins/account-pool/src/server.ts
-index a176888..8d7d9d7 100644
+index 7898d49..9d3786f 100644
 --- a/plugins/account-pool/src/server.ts
 +++ b/plugins/account-pool/src/server.ts
 @@ -12,7 +12,10 @@ import {
@@ -3679,7 +3659,7 @@ index a176888..8d7d9d7 100644
  import { registerPoolCli } from "./cli.js";
  import {
    accountPoolConfigSchema,
-@@ -216,6 +219,8 @@ export function createAccountPoolPlugin(
+@@ -224,6 +227,8 @@ export function createAccountPoolPlugin(
        () => bb.realtime.publish(ACCOUNT_POOL_ACCOUNTS_CHANGED, {}),
        (accountId) => hub.refreshUsage(accountId, true),
        parentStatus,
@@ -3688,7 +3668,7 @@ index a176888..8d7d9d7 100644
      );
      const login = new ClaudeOAuthLogin({
        fetch: upstreamFetch,
-@@ -315,13 +320,15 @@ export function createAccountPoolPlugin(
+@@ -323,13 +328,15 @@ export function createAccountPoolPlugin(
          provider: PoolProvider,
          serving: (token: string) => Promise<PoolEnvEntry[]>,
        ) =>
@@ -3706,7 +3686,7 @@ index a176888..8d7d9d7 100644
              await bb.storage.kv.set(`retry-route:${threadId}`, provider);
              if (provider === "claude") {
                await routing.recordRouted(threadId, context.hostId);
-@@ -329,7 +336,7 @@ export function createAccountPoolPlugin(
+@@ -337,7 +344,7 @@ export function createAccountPoolPlugin(
            }
            return [...(await serving(token)), ...markerEntries(token)];
          }

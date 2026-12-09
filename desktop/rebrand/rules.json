@@ -6,7 +6,6 @@
   "notShipped": [
     "apps/web/",
     "apps/connect/",
-    "apps/connect-next/",
     "apps/mobile/",
     "apps/ai-gateway/",
     "apps/demo-server/",
@@ -16,8 +15,7 @@
     "apps/server/src/assets/",
     "plugins/bb-account/",
     "plugins/bb-ai/",
-    "plugins/connect/",
-    "plugins/connect-next/"
+    "plugins/connect/"
   ],
   "excludeSegments": [],
   "$excludeReason": "The machine install scripts stay bb after phase 3: they set up remote machines, which 1ma has none of yet, and their bb shim would contend with a bb on the same machine as it does now (docs/plan/2026-11-29-rebrand-stage-3.md); phase 2 replaces the bb cloud plugins (account, AI, connect).",
@@ -318,9 +316,9 @@
       "reason": "the prompt search help names the accepted --composer enum value new-thread"
     },
     {
-      "file": "packages/templates/src/templates/bb-guide-customization.md",
-      "text": "background thread instead of during a commit",
-      "reason": "the guide describes SQLite checkpointing on an operating-system thread"
+      "file": "packages/db/scripts/check-query-costs.ts",
+      "text": "runs on the server's main thread",
+      "reason": "queries run on the server process's operating-system main thread"
     },
     {
       "file": "apps/app/src/views/thread-detail/ThreadDetailWorkerPoolProvider.tsx",
@@ -344,15 +342,6 @@
       "file": "plugins/browser-automation/server.ts",
       "text": "Session does not belong to this thread",
       "reason": "matched by text in browser-automation's classifier, including older installed copies"
-    },
-    {
-      "file": "apps/app/src/views/SettingsView.tsx",
-      "text": "on a background thread",
-      "reason": "database checkpoints run on an operating-system thread"
-    },
-    {
-      "text": "submit a BB plugin to the Community marketplace",
-      "reason": "the Community marketplace is bb's community registry, a bb cloud service (phase 2)"
     },
     {
       "text": "bb calls",
@@ -465,7 +454,13 @@
       "reason": "owner decision 2026-11-16 (rebrand stage 2): bb's community registry stays in the store, named for what it is, a bb registry 1ma does not run"
     },
     {
-      "text": "Plugins published to the BB registry and reviewed by the BB team.",
+      "file": "plugins/bb-guide/skills/publish-a-plugin/SKILL.md",
+      "text": "the BB marketplace at https://getbb.app/marketplace",
+      "to": "bb's community marketplace at https://getbb.app/marketplace",
+      "reason": "owner decision 2026-11-16 (rebrand stage 2): bb's community registry is named for what it is, a bb registry 1ma does not run"
+    },
+    {
+      "text": "Public plugins listed in the BB registry. BB does not review them.",
       "to": "Plugins from the bb community registry. 1ma does not review them.",
       "reason": "owner decision 2026-11-16 (rebrand stage 2): the store says plainly that this third-party catalog is not reviewed by 1ma"
     },
@@ -593,12 +588,6 @@
       "find": "[<thread-id>]",
       "replace": "[<task-id>]",
       "reason": "the plugin command builds help from its registered positional name"
-    },
-    {
-      "file": "apps/server/test/services/environments/provider-orchestration.test.ts",
-      "find": "Workspace is being prepared by another thread",
-      "replace": "Workspace is being prepared by another task",
-      "reason": "the message originates in the environment-project-checkout plugin outside the server dependency graph"
     },
     {
       "file": "apps/cli/src/__tests__/command-groups.test.ts",

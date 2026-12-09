@@ -1,5 +1,5 @@
 {
   "$comment": "Tests of the pinned bb release that fail on GitHub's runners with and without the 1ma changes, while bb's own CI passes them. Desktop bb tests still run them; a shard fails on anything not listed here. Review every entry when upstream.json moves to another bb release and set bb to that tag; see desktop/README.md.",
-  "bb": "desktop-v0.50.1",
+  "bb": "desktop-v0.51.0",
   "tests": []
 }

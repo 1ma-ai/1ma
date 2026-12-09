@@ -33,17 +33,17 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../settings/settings-search.test.ts          |   9 +
  .../components/settings/settings-search.ts    |   2 +
  .../components/settings/settings-sections.ts  |  13 +-
- .../app/src/components/sidebar/AppSidebar.tsx |   8 -
+ .../app/src/components/sidebar/AppSidebar.tsx |   9 -
  .../sidebar/sidebarFooterPreferences.ts       |   9 +-
  apps/desktop/src/menu.ts                      |   3 +-
  apps/desktop/test/menu.test.ts                |  19 +-
- 18 files changed, 401 insertions(+), 365 deletions(-)
+ 18 files changed, 401 insertions(+), 366 deletions(-)
 
 diff --git a/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx b/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
-index 37080be..fe9cdc0 100644
+index 4f3ea63..569ce46 100644
 --- a/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
 +++ b/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
-@@ -136,7 +136,7 @@ describe("PluginSidebarFooterItems", () => {
+@@ -143,7 +143,7 @@ describe("PluginSidebarFooterItems", () => {
      );
      const store = createStore();
      store.set(sidebarFooterHiddenAtom, ["plugin:unloaded/action"]);
@@ -52,7 +52,7 @@ index 37080be..fe9cdc0 100644
      renderWithProviders(<SidebarFooterCustomize onDone={() => {}} />, store);
      const footerIcons = () =>
        Array.from(
-@@ -144,14 +144,14 @@ describe("PluginSidebarFooterItems", () => {
+@@ -151,14 +151,14 @@ describe("PluginSidebarFooterItems", () => {
          (element) => element.dataset.footerIcon,
        );
      expect(footerIcons()).toEqual([
@@ -69,7 +69,7 @@ index 37080be..fe9cdc0 100644
      );
      expect(
        screen.getByRole("button", { name: "Add Report a bug to footer" }),
-@@ -166,7 +166,6 @@ describe("PluginSidebarFooterItems", () => {
+@@ -173,7 +173,6 @@ describe("PluginSidebarFooterItems", () => {
        "plugin:example/two",
      ]);
      expect(footerIcons()).toEqual([
@@ -77,7 +77,7 @@ index 37080be..fe9cdc0 100644
        "plugin:example/one",
        "plugin:example/three",
        "plugin:example/four",
-@@ -176,7 +175,6 @@ describe("PluginSidebarFooterItems", () => {
+@@ -183,7 +182,6 @@ describe("PluginSidebarFooterItems", () => {
        screen.getByRole("button", { name: "Add Action two to footer" }),
      );
      expect(footerIcons()).toEqual([
@@ -85,7 +85,7 @@ index 37080be..fe9cdc0 100644
        "plugin:example/one",
        "plugin:example/three",
        "plugin:example/four",
-@@ -186,13 +184,12 @@ describe("PluginSidebarFooterItems", () => {
+@@ -193,13 +191,12 @@ describe("PluginSidebarFooterItems", () => {
        screen.getByRole("button", { name: "Add Report a bug to footer" }),
      ).toHaveProperty("disabled", true);
  
@@ -101,7 +101,7 @@ index 37080be..fe9cdc0 100644
        "plugin:example/one",
        "plugin:example/three",
        "plugin:example/four",
-@@ -236,7 +233,6 @@ describe("PluginSidebarFooterItems", () => {
+@@ -243,7 +240,6 @@ describe("PluginSidebarFooterItems", () => {
      );
      expect(store.get(sidebarFooterHiddenAtom)).toEqual([
        "plugin:unloaded/action",
@@ -109,7 +109,7 @@ index 37080be..fe9cdc0 100644
        "plugin:example/action",
        "builtin:report-bug",
      ]);
-@@ -684,10 +680,7 @@ describe("PluginSidebarFooterItems", () => {
+@@ -691,10 +687,7 @@ describe("PluginSidebarFooterItems", () => {
            onCustomize={vi.fn()}
            activeDisclosureKey={null}
            onDisclosureCommand={vi.fn()}
@@ -121,7 +121,7 @@ index 37080be..fe9cdc0 100644
          />
        </SidebarMenu>,
        store,
-@@ -696,14 +689,8 @@ describe("PluginSidebarFooterItems", () => {
+@@ -703,14 +696,8 @@ describe("PluginSidebarFooterItems", () => {
        [...view.container.querySelectorAll("[data-footer-item]")].map((item) =>
          item.getAttribute("data-footer-item"),
        ),
@@ -155,7 +155,7 @@ index e0f8f82..d5745bb 100644
              Full changelog
              <Icon aria-hidden name="ExternalLink" className="size-3" />
 diff --git a/apps/app/src/components/settings/UpdatesSettingsSection.stories.tsx b/apps/app/src/components/settings/UpdatesSettingsSection.stories.tsx
-index e84bbe9..0f9dee9 100644
+index df300d0..16acc2a 100644
 --- a/apps/app/src/components/settings/UpdatesSettingsSection.stories.tsx
 +++ b/apps/app/src/components/settings/UpdatesSettingsSection.stories.tsx
 @@ -16,7 +16,6 @@ import {
@@ -164,8 +164,8 @@ index e84bbe9..0f9dee9 100644
  import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 -import { ReleaseNotesPanel } from "./ReleaseNotesPanel";
  import {
-   AutoAppUpdateSetting,
    BbAppUpdateRows,
+   BbUpdatesCard,
 @@ -32,13 +31,8 @@ export default {
  
  const noop = () => {};
@@ -196,7 +196,7 @@ index e84bbe9..0f9dee9 100644
                />
              </BbUpdatesCard>
            </div>
-@@ -832,17 +821,7 @@ export function RowVariations() {
+@@ -822,17 +811,7 @@ export function RowVariations() {
                  onRelaunchDesktop={null}
                  onRetryDesktop={null}
                  onShowAppUpdateResult={noop}
@@ -216,7 +216,7 @@ index e84bbe9..0f9dee9 100644
              </BbUpdatesCard>
            </div>
 diff --git a/apps/app/src/components/settings/UpdatesSettingsSection.test.tsx b/apps/app/src/components/settings/UpdatesSettingsSection.test.tsx
-index e6cd45a..2750976 100644
+index e488b00..e3932f5 100644
 --- a/apps/app/src/components/settings/UpdatesSettingsSection.test.tsx
 +++ b/apps/app/src/components/settings/UpdatesSettingsSection.test.tsx
 @@ -534,18 +534,11 @@ describe("UpdatesSettingsSection", () => {
@@ -673,10 +673,10 @@ index e6cd45a..2750976 100644
      "shows a desktop-hosted server's own version when the viewing host is %s",
      async (localHostId) => {
 diff --git a/apps/app/src/components/settings/UpdatesSettingsSection.tsx b/apps/app/src/components/settings/UpdatesSettingsSection.tsx
-index 107ecd1..6e45aa9 100644
+index b784b79..61a221c 100644
 --- a/apps/app/src/components/settings/UpdatesSettingsSection.tsx
 +++ b/apps/app/src/components/settings/UpdatesSettingsSection.tsx
-@@ -110,14 +110,14 @@ import {
+@@ -112,14 +112,14 @@ import {
  } from "@/hooks/queries/system-queries";
  import { sdk } from "@/lib/sdk";
  import {
@@ -693,7 +693,7 @@ index 107ecd1..6e45aa9 100644
  
  const BULK_RETRY_THRESHOLD = 1;
  
-@@ -473,32 +473,19 @@ interface BbAppUpdateRowsProps {
+@@ -475,32 +475,19 @@ interface BbAppUpdateRowsProps {
  
  export interface ReleaseNotesToggle {
    version: string;
@@ -731,7 +731,7 @@ index 107ecd1..6e45aa9 100644
      </button>
    );
  }
-@@ -2048,18 +2035,15 @@ function resolveReleaseNotesVersion(input: ReleaseVersionInput): string | null {
+@@ -2073,18 +2060,15 @@ function resolveReleaseNotesVersion(input: ReleaseVersionInput): string | null {
        input.systemVersion?.currentVersion ??
        null);
    return installed !== null &&
@@ -753,8 +753,8 @@ index 107ecd1..6e45aa9 100644
  export function UpdatesSettingsSection() {
    const queryClient = useQueryClient();
    const inventory = useUpdateInventory();
-@@ -2079,8 +2063,6 @@ export function UpdatesSettingsSection() {
-   const setAutoAppUpdate = useSetAutoAppUpdate();
+@@ -2107,8 +2091,6 @@ export function UpdatesSettingsSection() {
+   );
    const cancelScheduledAppUpdate = useCancelScheduledAppUpdate();
    const appUpdate = appUpdateStatus.data;
 -  const [openReleaseNotes, setOpenReleaseNotes] =
@@ -762,7 +762,7 @@ index 107ecd1..6e45aa9 100644
    const pluginUpdateCheck = usePluginUpdateCheck(null, {
      enabled: inventory.plugins !== null,
    });
-@@ -2213,28 +2195,7 @@ export function UpdatesSettingsSection() {
+@@ -2241,28 +2223,7 @@ export function UpdatesSettingsSection() {
      if (version === null) {
        return null;
      }
@@ -792,7 +792,7 @@ index 107ecd1..6e45aa9 100644
    }
    const serverAppRow = (
      <BbAppUpdateRows
-@@ -2294,14 +2255,10 @@ export function UpdatesSettingsSection() {
+@@ -2322,14 +2283,10 @@ export function UpdatesSettingsSection() {
    return (
      <div className="space-y-6">
        <BbUpdatesCard>
@@ -807,9 +807,9 @@ index 107ecd1..6e45aa9 100644
 +          : null}
          {serverAppRow}
 -        {releaseNotesPanel("server")}
-         {appUpdate !== undefined &&
-         (appUpdate.support.kind === "supported" ||
-           appUpdate.desktopUpdateSupported === true) ? (
+       </BbUpdatesCard>
+ 
+       <ProviderCliUpdatesSection
 diff --git a/apps/app/src/components/settings/release-notes-model.test.ts b/apps/app/src/components/settings/release-notes-model.test.ts
 index 56a945a..338982b 100644
 --- a/apps/app/src/components/settings/release-notes-model.test.ts
@@ -1106,17 +1106,17 @@ index 06c1995..007a0e6 100644
  }
  
 diff --git a/apps/app/src/components/settings/settings-search-anchors.test.tsx b/apps/app/src/components/settings/settings-search-anchors.test.tsx
-index e8262b5..040f1cb 100644
+index 0213b7f..e3ba534 100644
 --- a/apps/app/src/components/settings/settings-search-anchors.test.tsx
 +++ b/apps/app/src/components/settings/settings-search-anchors.test.tsx
-@@ -14,6 +14,7 @@ import { FullPage } from "@/views/SettingsView.stories";
+@@ -13,6 +13,7 @@ import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+ import { FullPage } from "@/views/SettingsView.stories";
  import { SETTINGS_SEARCH_INDEX } from "./settings-search";
  import {
-   getSettingsSectionRoutePath,
 +  isSettingsSectionHidden,
    SETTINGS_NAV_SECTIONS,
    type SettingsNavSection,
- } from "./settings-sections";
+   getSettingsTargetPath,
 @@ -22,7 +23,9 @@ const LOCAL_URL = "http://localhost:3000/";
  const REMOTE_URL = "http://192.168.1.20:3000/";
  
@@ -1149,30 +1149,30 @@ index 5d36af9..1f7c351 100644
      const titles = (conditions: ("desktopBrowser" | "diffRenderers")[]) =>
        searchTitles(
 diff --git a/apps/app/src/components/settings/settings-search.ts b/apps/app/src/components/settings/settings-search.ts
-index 9f08062..4a83983 100644
+index ff75913..a14ac03 100644
 --- a/apps/app/src/components/settings/settings-search.ts
 +++ b/apps/app/src/components/settings/settings-search.ts
-@@ -3,6 +3,7 @@ import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
+@@ -1,6 +1,7 @@
+ import type { IconName } from "@bb/shared-ui/icon";
  import type { PluginSettingsEntry } from "./plugin-settings-entries";
  import {
-   getSettingsSectionRoutePath,
 +  isSettingsSectionHidden,
    type SettingsNavSection,
    type SettingsSectionId,
- } from "./settings-sections";
-@@ -316,6 +317,7 @@ export function buildSettingsSearchItems(
+   getSettingsTargetPath,
+@@ -345,6 +346,7 @@ export function buildSettingsSearchItems(
  ): SettingsSearchItem[] {
    return [
      ...args.sections.flatMap((section) => {
 +      if (isSettingsSectionHidden(section.id)) return [];
        const indexed = SETTINGS_SEARCH_INDEX[section.id];
        const icon = { kind: "section" as const, name: section.icon };
-       const to = getSettingsSectionRoutePath(section.id);
+       const to = getSettingsTargetPath({ section: section.id });
 diff --git a/apps/app/src/components/settings/settings-sections.ts b/apps/app/src/components/settings/settings-sections.ts
-index 2b8f333..dc2df05 100644
+index 82d7e71..ae09c29 100644
 --- a/apps/app/src/components/settings/settings-sections.ts
 +++ b/apps/app/src/components/settings/settings-sections.ts
-@@ -33,8 +33,19 @@ export type SettingsNavSection = (typeof SETTINGS_NAV_SECTIONS)[number];
+@@ -34,8 +34,19 @@ export type SettingsNavSection = (typeof SETTINGS_NAV_SECTIONS)[number];
  
  export type SettingsSectionId = SettingsNavSection["id"];
  
@@ -1192,21 +1192,29 @@ index 2b8f333..dc2df05 100644
 +  );
  }
  
- export function getSettingsSectionRoutePath(
+ export type SettingsTarget =
 diff --git a/apps/app/src/components/sidebar/AppSidebar.tsx b/apps/app/src/components/sidebar/AppSidebar.tsx
-index d168632..7be4c41 100644
+index 6f64d1b..231e3bd 100644
 --- a/apps/app/src/components/sidebar/AppSidebar.tsx
 +++ b/apps/app/src/components/sidebar/AppSidebar.tsx
-@@ -312,14 +312,6 @@ export function AppSidebar({
+@@ -75,7 +75,6 @@ import {
+ 
+ import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
+ import { openThread } from "@/lib/split-layout/openThread";
+-import { getSettingsTargetPath } from "@/components/settings/settings-sections";
+ 
+ const BUG_REPORT_NEW_ISSUE_URL = "https://github.com/get-bb/bb/issues/new";
+ 
+@@ -319,14 +318,6 @@ export function AppSidebar({
                    },
                  ]
                : []),
 -            {
 -              id: "mobile",
--              href: "/settings/mobile",
+-              href: getSettingsTargetPath({ section: "mobile" }),
 -              onActivate: () => {
 -                closeOnMobile();
--                void navigate("/settings/mobile");
+-                void navigate(getSettingsTargetPath({ section: "mobile" }));
 -              },
 -            },
              {
@@ -1240,10 +1248,10 @@ index f0cb00f..c82d0fe 100644
        kind: "plugin",
        key: footerPreferenceKey(slot),
 diff --git a/apps/desktop/src/menu.ts b/apps/desktop/src/menu.ts
-index 43cc7db..8c12f37 100644
+index 9fbddb1..90b7899 100644
 --- a/apps/desktop/src/menu.ts
 +++ b/apps/desktop/src/menu.ts
-@@ -20,7 +20,8 @@ const OPEN_SETTINGS_MENU_LABEL = "Settings…";
+@@ -23,7 +23,8 @@ const OPEN_SETTINGS_MENU_LABEL = "Settings…";
  const VIEW_LICENSE_MENU_LABEL = "View License";
  const LICENSE_URL = "https://github.com/get-bb/bb/blob/main/LICENSE";
  const UNINSTALL_MENU_LABEL = "How to Uninstall bb";
@@ -1252,9 +1260,9 @@ index 43cc7db..8c12f37 100644
 +  "https://github.com/1ma-ai/1ma/blob/main/docs/uninstall.md";
  const TOGGLE_DEVELOPER_TOOLS_MENU_LABEL = "Toggle Developer Tools";
  const TOGGLE_DEVELOPER_TOOLS_ACCELERATOR = "Command+Option+I";
- const RELOAD_ACCELERATOR = "CommandOrControl+R";
+ const DESKTOP_SETTINGS_MENU_LABEL = "Desktop Settings";
 diff --git a/apps/desktop/test/menu.test.ts b/apps/desktop/test/menu.test.ts
-index b05ef42..4321a85 100644
+index c1f9fa5..334a1a0 100644
 --- a/apps/desktop/test/menu.test.ts
 +++ b/apps/desktop/test/menu.test.ts
 @@ -4,9 +4,10 @@ import type { BaseWindow, MenuItemConstructorOptions } from "electron";
@@ -1269,7 +1277,7 @@ index b05ef42..4321a85 100644
  
  import {
    buildApplicationMenuTemplate,
-@@ -405,6 +406,22 @@ describe("application menu", () => {
+@@ -435,6 +436,22 @@ describe("application menu", () => {
      },
    );
  

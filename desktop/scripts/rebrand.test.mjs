@@ -1650,11 +1650,11 @@ test("conversation labels change while routes, mentions and operating-system thr
   assert.equal(convert("Visit /api/v1/threads"), "Visit /api/v1/threads");
   assert.equal(
     rebrandString(
-      "on a background thread",
-      { ...ui, file: "apps/app/src/views/SettingsView.tsx" },
+      "Every query runs on the server's main thread",
+      { ...ui, file: "packages/db/scripts/check-query-costs.ts" },
       loaded,
     ).result,
-    "on a background thread",
+    "Every query runs on the server's main thread",
   );
 });
 

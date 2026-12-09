@@ -26,10 +26,10 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
  7 files changed, 301 insertions(+), 3 deletions(-)
 
 diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
-index f6c1c7e..e890776 100644
+index fde5a18..0589853 100644
 --- a/apps/server/src/services/plugins/plugin-runtime.ts
 +++ b/apps/server/src/services/plugins/plugin-runtime.ts
-@@ -363,6 +363,7 @@ interface PluginRuntimeContext {
+@@ -380,6 +380,7 @@ interface PluginRuntimeContext {
    machineEnrollments: MachineEnrollmentService | null;
    deps: PluginServiceDeps;
    includedBuiltinNames: ReadonlySet<string>;
@@ -37,10 +37,10 @@ index f6c1c7e..e890776 100644
    settingsChanged?: () => void;
  }
  
-@@ -1703,6 +1704,19 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
-   }
- 
-   async function loadOne(row: InstalledPluginRow): Promise<string | null> {
+@@ -1951,6 +1952,19 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+     row: InstalledPluginRow,
+     attempt: PluginLoadAttempt,
+   ): Promise<string | null> {
 +    if (
 +      row.sourceKind === "builtin" &&
 +      (row.sourceBuiltinName === null ||
@@ -58,7 +58,7 @@ index f6c1c7e..e890776 100644
      if (held !== null) {
        await disposeOne(row.id);
 diff --git a/apps/server/src/services/plugins/plugin-service.ts b/apps/server/src/services/plugins/plugin-service.ts
-index 2736501..fb8ae2c 100644
+index 868c2e7..7e3cab3 100644
 --- a/apps/server/src/services/plugins/plugin-service.ts
 +++ b/apps/server/src/services/plugins/plugin-service.ts
 @@ -8,6 +8,7 @@ import type {
@@ -69,7 +69,7 @@ index 2736501..fb8ae2c 100644
  import { watch } from "node:fs";
  import { readFile, rm } from "node:fs/promises";
  import { join } from "node:path";
-@@ -77,6 +78,7 @@ import {
+@@ -78,6 +79,7 @@ import {
    getDisabledPluginProviderCatalog,
    getInstalledPlugin,
    getInstalledPluginRegistration,
@@ -77,7 +77,7 @@ index 2736501..fb8ae2c 100644
    getPluginSafeMode,
    getThread,
    getLatestThreadSequence,
-@@ -95,6 +97,7 @@ import {
+@@ -96,6 +98,7 @@ import {
    setDisabledPluginProviderCatalog,
    getPluginSettingsValues,
    setInstalledPluginEnabled,
@@ -85,7 +85,7 @@ index 2736501..fb8ae2c 100644
    setPluginSettingsValues,
    setPluginSafeMode,
    type InstalledPluginRow,
-@@ -737,6 +740,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+@@ -771,6 +774,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
          .filter((plugin) => plugin.autoInstall)
          .map((plugin) => plugin.name),
      ),
@@ -93,7 +93,7 @@ index 2736501..fb8ae2c 100644
      machineEnrollments: deps.machineEnrollments ?? null,
      settingsChanged: notifyPluginsChanged,
    });
-@@ -1396,7 +1400,28 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+@@ -1436,7 +1440,28 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
      );
    }
  
@@ -123,7 +123,7 @@ index 2736501..fb8ae2c 100644
      const rows = [
        ...listInstalledPlugins(deps.db).filter(isOrphanedBuiltinRow),
        // A cloud plugin the user removed earlier still has its row, storage
-@@ -1405,6 +1430,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+@@ -1445,6 +1470,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
      ];
      for (const row of rows) {
        const bbCloud = isBbCloudBuiltinRow(row);
@@ -136,7 +136,7 @@ index 2736501..fb8ae2c 100644
        await deleteRemovedPluginData(row, pluginProviderIds(row));
        if (bbCloud) {
          deleteAllPluginKvValues(deps.db, row.id);
-@@ -1603,9 +1634,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+@@ -1674,9 +1705,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
            }
            await recoverIncompletePluginRollbacks();
          });
@@ -416,28 +416,28 @@ index dbc18df..2ce47d8 100644
        db,
        hub: {
 diff --git a/packages/db/scripts/query-costs/settings-maintenance-cases.ts b/packages/db/scripts/query-costs/settings-maintenance-cases.ts
-index ec3d652..c11614b 100644
+index 4682a17..ccc9f4d 100644
 --- a/packages/db/scripts/query-costs/settings-maintenance-cases.ts
 +++ b/packages/db/scripts/query-costs/settings-maintenance-cases.ts
-@@ -9,6 +9,7 @@ import {
-   getAutoAppUpdate,
+@@ -10,6 +10,7 @@ import {
    getDisabledPluginProviderCatalog,
+   getOrCreateServerId,
    getDisabledProviderIds,
 +  getNewestAppVersion,
    getPluginRecommendationId,
    getPluginSafeMode,
-   getSkippedAppUpdate,
-@@ -20,6 +21,7 @@ import {
+   getServerAccessOrigins,
+@@ -22,6 +23,7 @@ import {
    setAutoAppUpdate,
    setDisabledPluginProviderCatalog,
    setDisabledProviderIds,
 +  setNewestAppVersion,
    setPluginRecommendationId,
    setPluginSafeMode,
-   setSkippedAppUpdate,
-@@ -357,6 +359,10 @@ const SETTINGS_CASES: readonly Case[] = [
-     name: `${APP_SETTINGS}#setAutoAppUpdate`,
-     run: (db) => setAutoAppUpdate(db, false),
+   setServerAccessOrigins,
+@@ -388,6 +390,10 @@ const SETTINGS_CASES: readonly Case[] = [
+         },
+       ]),
    },
 +  {
 +    name: `${APP_SETTINGS}#setNewestAppVersion`,
@@ -446,7 +446,7 @@ index ec3d652..c11614b 100644
    {
      name: `${APP_SETTINGS}#getAiServiceSelections`,
      run: (db) => getAiServiceSelections(db),
-@@ -409,6 +415,10 @@ const SETTINGS_CASES: readonly Case[] = [
+@@ -444,6 +450,10 @@ const SETTINGS_CASES: readonly Case[] = [
      name: `${APP_SETTINGS}#getAutoAppUpdate`,
      run: (db) => getAutoAppUpdate(db),
    },
@@ -458,7 +458,7 @@ index ec3d652..c11614b 100644
      name: `${APP_THEME}#getStoredThemeId`,
      run: (db) => getStoredThemeId(db),
 diff --git a/packages/db/scripts/query-costs/settings-maintenance-seed.ts b/packages/db/scripts/query-costs/settings-maintenance-seed.ts
-index 6b427ee..f6931f2 100644
+index b471fa7..70b37a7 100644
 --- a/packages/db/scripts/query-costs/settings-maintenance-seed.ts
 +++ b/packages/db/scripts/query-costs/settings-maintenance-seed.ts
 @@ -13,6 +13,7 @@ import {
@@ -469,29 +469,29 @@ index 6b427ee..f6931f2 100644
    setPluginRecommendationId,
    setPluginSafeMode,
    setSkippedAppUpdate,
-@@ -843,6 +844,7 @@ function seedSettings(db: DbConnection): void {
+@@ -845,6 +846,7 @@ function seedSettings(db: DbConnection): void {
    }
    setSkippedAppUpdate(db, "2026.11.1");
    setAutoAppUpdate(db, true);
 +  setNewestAppVersion(db, "0.50.1-1ma.1.1");
    setExperiments(db, {
-     agentCpuPriority: true,
-     threadContextCard: true,
+     compactExpiredCache: true,
+     serverRoutes: true,
 diff --git a/packages/db/src/data/app-settings.ts b/packages/db/src/data/app-settings.ts
-index 53cac99..62c5d89 100644
+index 6952210..823f44b 100644
 --- a/packages/db/src/data/app-settings.ts
 +++ b/packages/db/src/data/app-settings.ts
-@@ -38,6 +38,7 @@ const LEGACY_DIAGNOSTIC_EVENTS_KEY = "showUnhandledProviderEvents";
- const APP_UPDATE_SEND_HOLD_KEY = "appUpdateSendHold";
- const SKIPPED_APP_UPDATE_KEY = "skippedAppUpdate";
- const AUTO_APP_UPDATE_KEY = "autoAppUpdate";
+@@ -44,6 +44,7 @@ const AUTO_APP_UPDATE_KEY = "autoAppUpdate";
+ const SERVER_ID_KEY = "serverId";
+ const SERVER_ACCESS_ORIGINS_KEY = "serverAccessOrigins";
+ const SERVER_ID_PREFIX = "srv_";
 +const NEWEST_APP_VERSION_KEY = "newestAppVersion";
  
  function parseStoredValue(text: string): unknown {
    try {
-@@ -390,3 +391,20 @@ export function getAutoAppUpdate(db: DbQueryConnection): boolean {
- export function setAutoAppUpdate(db: DbQueryConnection, enabled: boolean): void {
-   writeValue(db, AUTO_APP_UPDATE_KEY, enabled, Date.now());
+@@ -437,3 +438,20 @@ export function setServerAccessOrigins(
+ ): void {
+   writeValue(db, SERVER_ACCESS_ORIGINS_KEY, origins, Date.now());
  }
 +
 +export function getNewestAppVersion(db: DbQueryConnection): string | null {

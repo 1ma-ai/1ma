@@ -38,7 +38,7 @@ index 1aa62fb..46168f3 100644
  - Sign in with `codex login` on that machine. A ChatGPT account or an OpenAI API key both work.
  - Usage limits show only for ChatGPT accounts.
 diff --git a/plugins/provider-codex/src/bridge/provider-maintenance.test.ts b/plugins/provider-codex/src/bridge/provider-maintenance.test.ts
-index 2a6237c..d897667 100644
+index 528a269..f73993b 100644
 --- a/plugins/provider-codex/src/bridge/provider-maintenance.test.ts
 +++ b/plugins/provider-codex/src/bridge/provider-maintenance.test.ts
 @@ -1,11 +1,14 @@
@@ -262,7 +262,7 @@ index 2a6237c..d897667 100644
    });
  });
  
-@@ -231,6 +398,126 @@ describe("Codex credential health and usage", () => {
+@@ -232,6 +399,126 @@ describe("Codex credential health and usage", () => {
      },
    );
  
@@ -289,12 +289,12 @@ index 2a6237c..d897667 100644
 +    it("leaves a Codex too old to update itself to a manual update", async () => {
 +      await writeCodex(path.join(homeDir, "bin"), answering("0.125.0"));
 +
-+      const status = await getCodexProviderInstallationStatus();
++      const status = await getCodexProviderInstallationStatus(process.env, undefined, true);
 +
 +      expect(status.currentVersion).toBe("0.125.0");
 +      expect(status.versionUnsupported).toBe(true);
 +      expect(status.installAction).toBeNull();
-+      await expect(getCodexProviderInstallationRun("update")).resolves.toEqual({
++      await expect(getCodexProviderInstallationRun(process.env, "update")).resolves.toEqual({
 +        available: false,
 +        message: "Codex update is no longer available on this host.",
 +      });
@@ -311,8 +311,8 @@ index 2a6237c..d897667 100644
 +        output: path.join(homeDir, "npm"),
 +      });
 +
-+      const status = await getCodexProviderInstallationStatus();
-+      const run = await getCodexProviderInstallationRun("update");
++      const status = await getCodexProviderInstallationStatus(process.env, undefined, true);
++      const run = await getCodexProviderInstallationRun(process.env, "update");
 +
 +      expect(status.installSource).toBe("external");
 +      expect(status.installAction).toEqual({
@@ -333,7 +333,7 @@ index 2a6237c..d897667 100644
 +    it("takes a Codex that does not answer for one that is not installed", async () => {
 +      const codex = await writeCodex(path.join(homeDir, "bin"), "exit 127");
 +
-+      const status = await getCodexProviderInstallationStatus();
++      const status = await getCodexProviderInstallationStatus(process.env, undefined, true);
 +
 +      expect(status).toMatchObject({
 +        executablePath: codex,
@@ -344,9 +344,9 @@ index 2a6237c..d897667 100644
 +        installAction: { kind: "install", label: "Install" },
 +      });
 +      await expect(
-+        getCodexProviderInstallationStatus("thread_rewind", false),
++        getCodexProviderInstallationStatus(process.env, "thread_rewind", false),
 +      ).resolves.toMatchObject({ installed: false, versionUnsupported: true });
-+      await expect(getCodexProviderInstallationRun("install")).resolves.toEqual(
++      await expect(getCodexProviderInstallationRun(process.env, "install")).resolves.toEqual(
 +        {
 +          available: false,
 +          message: `Codex at ${codex} did not answer "codex --version", and a new installation would not replace it. If it does not start in a terminal either, remove it and install Codex again.`,
@@ -364,7 +364,7 @@ index 2a6237c..d897667 100644
 +      });
 +      vi.stubEnv("PATH", `${installDir}${path.delimiter}${process.env.PATH}`);
 +
-+      const run = await getCodexProviderInstallationRun("install");
++      const run = await getCodexProviderInstallationRun(process.env, "install");
 +
 +      expect(run).toMatchObject({
 +        available: true,
@@ -376,7 +376,7 @@ index 2a6237c..d897667 100644
 +
 +      vi.stubEnv("CODEX_HOME", "store");
 +      await expect(
-+        getCodexProviderInstallationRun("install"),
++        getCodexProviderInstallationRun(process.env, "install"),
 +      ).resolves.toMatchObject({
 +        available: false,
 +        message: expect.stringContaining(
@@ -387,10 +387,10 @@ index 2a6237c..d897667 100644
 +  });
 +
    it("reports unauthenticated when auth.json is missing", async () => {
-     await expect(getCodexProviderHealth()).resolves.toEqual({
+     await expect(getCodexProviderHealth(process.env)).resolves.toEqual({
        supported: true,
 diff --git a/plugins/provider-codex/src/bridge/provider-maintenance.ts b/plugins/provider-codex/src/bridge/provider-maintenance.ts
-index 99d2dcc..ccd38ec 100644
+index 02dd103..f4ad28a 100644
 --- a/plugins/provider-codex/src/bridge/provider-maintenance.ts
 +++ b/plugins/provider-codex/src/bridge/provider-maintenance.ts
 @@ -1,5 +1,8 @@
@@ -411,7 +411,7 @@ index 99d2dcc..ccd38ec 100644
  
  function fetchCodexUsage(headers: Headers): Promise<Response> {
    return fetchChatGpt({
-@@ -69,19 +74,57 @@ function minimumSupportedVersionForRequirement(
+@@ -71,19 +76,57 @@ function minimumSupportedVersionForRequirement(
      : CODEX_MINIMUM_SUPPORTED_VERSION;
  }
  
@@ -474,10 +474,10 @@ index 99d2dcc..ccd38ec 100644
 +}
 +
  export async function getCodexProviderInstallationStatus(
-   requirement?: "thread_rewind",
-   checkUpdates = true,
-@@ -97,7 +140,8 @@ export async function getCodexProviderInstallationStatus(
-         ? probeNpmGlobalPackage(CODEX_NPM_PACKAGE)
+   env: NodeJS.ProcessEnv,
+   requirement: "thread_rewind" | undefined,
+@@ -100,7 +143,8 @@ export async function getCodexProviderInstallationStatus(
+         ? probeNpmGlobalPackage(CODEX_NPM_PACKAGE, env)
          : { npmBin: null, npmGlobalPackageVersion: null },
      ]);
 -  const installed = resolvedExecutable !== null || versionOutput !== null;
@@ -486,7 +486,7 @@ index 99d2dcc..ccd38ec 100644
    const currentVersion = versionFrom(versionOutput);
    const needsUpdate =
      installed &&
-@@ -105,13 +149,19 @@ export async function getCodexProviderInstallationStatus(
+@@ -108,13 +152,19 @@ export async function getCodexProviderInstallationStatus(
      latestVersion !== null &&
      compareVersions(latestVersion, currentVersion) > 0;
    const versionUnsupported =
@@ -508,7 +508,7 @@ index 99d2dcc..ccd38ec 100644
        ? "update"
        : null;
  
-@@ -135,10 +185,10 @@ export async function getCodexProviderInstallationStatus(
+@@ -138,10 +188,10 @@ export async function getCodexProviderInstallationStatus(
          : {
              kind: actionKind,
              label: actionKind === "install" ? "Install" : "Update",
@@ -523,20 +523,20 @@ index 99d2dcc..ccd38ec 100644
            },
      needsUpdate,
      versionUnsupported,
-@@ -148,28 +198,58 @@ export async function getCodexProviderInstallationStatus(
- export async function getCodexProviderInstallationRun(
+@@ -152,28 +202,58 @@ export async function getCodexProviderInstallationRun(
+   env: NodeJS.ProcessEnv,
    action: "install" | "update",
  ): Promise<ProviderInstallationRunResult> {
--  const status = await getCodexProviderInstallationStatus();
+-  const status = await getCodexProviderInstallationStatus(env, undefined, true);
 -  return buildCodexProviderInstallationRun(status, action);
 +  const [status, curl] = await Promise.all([
-+    getCodexProviderInstallationStatus(),
-+    resolveExecutablePath("curl"),
++    getCodexProviderInstallationStatus(env, undefined, true),
++    resolveExecutablePath("curl", env),
 +  ]);
 +  return buildCodexProviderInstallationRun(status, action, {
 +    curl,
-+    codexHome: setting(process.env.CODEX_HOME),
-+    installDir: setting(process.env.CODEX_INSTALL_DIR),
++    codexHome: setting(env.CODEX_HOME),
++    installDir: setting(env.CODEX_INSTALL_DIR),
 +    homeDir: os.homedir(),
 +  });
  }
@@ -595,7 +595,7 @@ index 99d2dcc..ccd38ec 100644
  }
  
  function healthResult(
-@@ -408,6 +488,7 @@ export async function getCodexProviderUsage(): Promise<ProviderUsageResult> {
+@@ -416,6 +496,7 @@ export async function getCodexProviderUsage(
  
  export const __testing = {
    buildProviderInstallationRun: buildCodexProviderInstallationRun,

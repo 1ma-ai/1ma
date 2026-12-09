@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <hello@1ma.ai>
-Date: Wed, 9 Dec 2026 15:21:46 +0100
+Date: Wed, 9 Dec 2026 20:40:10 +0100
 Subject: [PATCH] 1ma: show everything the agent says in a collapsed turn
 
 A finished turn shown with completedTurnDisplay "collapse" folded everything
@@ -42,8 +42,9 @@ delegation that finishes later in the turn) or start after an item it
 depends on. For a completed collapsed turn whose fold bounds differ from the
 turn's own, the details projection therefore reads the whole turn as of the
 request's snapshot and returns the fold whose start and end both equal the
-requested bounds. The whole-turn plan splits at messages queued for another
-turn the same way the timeline does. A turn whose events exceed the timeline
+requested bounds. The whole-turn read keeps the requests accepted by another
+turn, so its plan splits at messages queued for another turn the same way the
+timeline does. A turn whose events exceed the timeline
 data byte limit then loads with shortened inline outputs. Bounds that name no
 fold are answered from the requested range, as before. Validation, the
 details cache key and the page cursor keep the caller's bounds. Item details,
@@ -54,7 +55,7 @@ the event type, now displayable, is listed in its NOT_GENERATED table.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- apps/server/src/services/threads/timeline.ts  |  95 +-
+ apps/server/src/services/threads/timeline.ts  |  96 +-
  ...ad-timeline-completed-turn-display.test.ts |   8 +-
  ...ublic-thread-timeline-turn-details.test.ts |  66 +-
  .../conversation-outline-performance.test.ts  |   8 +-
@@ -62,10 +63,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../threads/timeline-main-run-answers.test.ts | 915 ++++++++++++++++++
  .../threads/timeline-selection-memo.test.ts   |   6 +-
  .../threads/timeline-visible-messages.test.ts | 372 +++++++
- .../recordings/row-counts.json                |  36 +-
+ .../recordings/row-counts.json                |  32 +-
  .../src/apply-turn-message-detail.ts          |   7 +-
- .../thread-view/src/build-thread-timeline.ts  |  42 +-
- .../src/completed-turn-grouping.ts            |  50 +-
+ .../thread-view/src/build-thread-timeline.ts  |  34 +-
+ .../src/completed-turn-grouping.ts            |  43 +-
  packages/thread-view/src/event-projection.ts  |   1 +
  .../src/group-event-projection-turns.ts       |  16 +
  .../src/timeline-message-helpers.ts           |  11 +
@@ -77,17 +78,17 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../completed-turn-visible-messages.test.ts   | 307 ++++++
  .../timeline-cli-rendering.snapshots.test.ts  |  18 +-
  .../test/timeline-row-plan.test.ts            |   2 +-
- 23 files changed, 2547 insertions(+), 124 deletions(-)
+ 23 files changed, 2532 insertions(+), 121 deletions(-)
  create mode 100644 apps/server/test/services/threads/timeline-main-run-answers.test.ts
  create mode 100644 apps/server/test/services/threads/timeline-visible-messages.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-main-run-answers.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-visible-messages.test.ts
 
 diff --git a/apps/server/src/services/threads/timeline.ts b/apps/server/src/services/threads/timeline.ts
-index 96fee5d..317930a 100644
+index 7037a01..7a18b82 100644
 --- a/apps/server/src/services/threads/timeline.ts
 +++ b/apps/server/src/services/threads/timeline.ts
-@@ -99,6 +99,7 @@ import {
+@@ -95,6 +95,7 @@ import {
    listStoredTimelineThreadWindowEventRows,
    listTimelineRootWindowTurnIds,
    listStoredDelegatingItemRowsByItemIds,
@@ -95,35 +96,47 @@ index 96fee5d..317930a 100644
    listStoredTurnInputAcceptedRowsByClientRequestIds,
    listStoredTurnRejectedRowsByClientRequestIds,
    listStoredTurnStartedRowsByTurnIdsUpToSequence,
-@@ -260,6 +261,15 @@ interface BuildTimelineTurnSummaryDetailsOptions extends TimelineTurnSummarySele
+@@ -257,6 +258,10 @@ interface BuildTimelineTurnSummaryDetailsOptions extends TimelineTurnSummarySele
    providerDisplayName?: string;
  }
  
 +interface TimelineTurnDetailsProjectionOptions extends BuildTimelineTurnSummaryDetailsOptions {
-+  fold?: Pick<
-+    TimelineTurnSummarySelection,
-+    "sourceSeqEnd" | "sourceSeqStart"
-+  > & {
-+    externalUserBoundarySeqs: readonly number[];
-+  };
++  fold?: Pick<TimelineTurnSummarySelection, "sourceSeqEnd" | "sourceSeqStart">;
 +}
 +
  export const THREAD_TIMELINE_DEFAULT_SEGMENT_LIMIT = 20;
  const MAX_EMPTY_TIMELINE_WINDOWS = 8;
  
-@@ -2486,7 +2496,10 @@ function buildTimelineTurnSummaryDetailsPage(
-       projectTimelineTurnSummaryDetails(
+@@ -2511,15 +2516,23 @@ function buildTimelineTurnSummaryDetailsPage(
+   );
+   const contentCursor = readTimelineContentCursor(detailsPage);
+   const projection = getOrProjectTimelineTurnDetails(db, {
+-    project: () =>
+-      projectTimelineTurnSummaryDetails(
++    project: () => {
++      const fold = resolveCompletedTurnFold(db, thread, options, snapshot);
++      return projectTimelineTurnSummaryDetails(
          db,
          thread,
 -        options,
-+        {
-+          ...options,
-+          ...resolveCompletedTurnFold(db, thread, options, snapshot),
-+        },
+-        readRange,
++        fold === null ? options : { ...options, ...fold },
++        fold === null
++          ? readRange
++          : {
++              delegatedTurnIds: [],
++              sequenceEnd: fold.sourceSeqEnd,
++              sequenceStart: fold.sourceSeqStart,
++            },
          snapshot,
          Date.now(),
-       ),
-@@ -2522,11 +2535,74 @@ function buildTimelineTurnSummaryDetailsPage(
+-      ),
++      );
++    },
+     revision: JSON.stringify([
+       timelineSnapshotKey(snapshot),
+       getThreadEventRewriteGeneration(thread.id),
+@@ -2552,10 +2565,57 @@ function buildTimelineTurnSummaryDetailsPage(
    };
  }
  
@@ -132,7 +145,7 @@ index 96fee5d..317930a 100644
    db: DbConnection,
    thread: Thread,
    options: BuildTimelineTurnSummaryDetailsOptions,
-   snapshot: TimelineSnapshot,
++  snapshot: TimelineSnapshot,
 +): Pick<
 +  TimelineTurnDetailsProjectionOptions,
 +  "fold" | "sourceSeqEnd" | "sourceSeqStart"
@@ -165,24 +178,8 @@ index 96fee5d..317930a 100644
 +  ) {
 +    return null;
 +  }
-+  const contextBoundarySeq = getLatestCompletedThreadContextClearSequence(db, {
-+    atOrBeforeSequence: snapshot.maxSeq,
-+    threadId: thread.id,
-+  });
-+  const { externalUserBoundaries } = getTimelineGroupingContext(db, {
-+    maxSeq: snapshot.maxSeq,
-+    sequenceStart:
-+      contextBoundarySeq !== null && contextBoundarySeq <= started.sequence
-+        ? contextBoundarySeq
-+        : 0,
-+    threadId: thread.id,
-+  });
 +  return {
 +    fold: {
-+      externalUserBoundarySeqs:
-+        externalUserBoundarySequencesForTurns(externalUserBoundaries, [
-+          options.turnId,
-+        ]).get(options.turnId) ?? [],
 +      sourceSeqEnd: options.sourceSeqEnd,
 +      sourceSeqStart: options.sourceSeqStart,
 +    },
@@ -195,19 +192,29 @@ index 96fee5d..317930a 100644
 +  db: DbConnection,
 +  thread: Thread,
 +  options: TimelineTurnDetailsProjectionOptions,
-+  snapshot: TimelineSnapshot,
+   readRange: TimelineTurnDetailsReadRange,
+   snapshot: TimelineSnapshot,
    now: number,
- ): { expiresAt: number | null; rows: TimelineRow[] } {
-   const includeDiagnosticOperations = options.includeDiagnosticOperations;
-@@ -2664,6 +2740,7 @@ function projectTimelineTurnSummaryDetails(
+@@ -2601,7 +2661,9 @@ function projectTimelineTurnSummaryDetails(
+   });
+   const exactEventRowsForRequestedTurn = filterExactEventRowsForRequestedTurn({
+     acceptedClientRequestIdsForOtherTurns:
+-      acceptedInputRowsByTurn.acceptedClientRequestIdsForOtherTurns,
++      options.fold === undefined
++        ? acceptedInputRowsByTurn.acceptedClientRequestIdsForOtherTurns
++        : new Set(),
+     delegatedTurnIds: readRange.delegatedTurnIds,
+     exactEventRows,
+     turnId: options.turnId,
+@@ -2700,6 +2762,7 @@ function projectTimelineTurnSummaryDetails(
      events: projectionEvents,
      options: {
        completedTurnDisplay: options.completedTurnDisplay,
 +      fold: options.fold,
        includeDiagnosticOperations,
-       sourceSeqStart: options.sourceSeqStart,
+       sourceSeqStart: Math.min(options.sourceSeqStart, readRange.sequenceStart),
        summarizeShellCommands: options.summarizeShellCommands,
-@@ -2676,6 +2753,20 @@ function projectTimelineTurnSummaryDetails(
+@@ -2712,6 +2775,25 @@ function projectTimelineTurnSummaryDetails(
    });
  
    if (children.kind === "missing-match") {
@@ -220,6 +227,11 @@ index 96fee5d..317930a 100644
 +          ...range,
 +          sourceSeqEnd: fold.sourceSeqEnd,
 +          sourceSeqStart: fold.sourceSeqStart,
++        },
++        {
++          delegatedTurnIds: [],
++          sequenceEnd: fold.sourceSeqEnd,
++          sequenceStart: fold.sourceSeqStart,
 +        },
 +        snapshot,
 +        now,
@@ -1351,12 +1363,12 @@ index 0000000..27a8144
 +  });
 +});
 diff --git a/apps/server/test/services/threads/timeline-selection-memo.test.ts b/apps/server/test/services/threads/timeline-selection-memo.test.ts
-index 0b82ce7..1918530 100644
+index cffb16e..51c82ad 100644
 --- a/apps/server/test/services/threads/timeline-selection-memo.test.ts
 +++ b/apps/server/test/services/threads/timeline-selection-memo.test.ts
-@@ -1109,7 +1109,11 @@ describe("latest timeline selection memo", () => {
+@@ -1100,7 +1100,11 @@ describe("latest timeline selection memo", () => {
        ]);
-       const requestSeq = append(testThread, [
+       append(testThread, [
          acceptedInput(2, "turn-1"),
 -        message("message-1"),
 +        {
@@ -1746,65 +1758,51 @@ index 0000000..df839b1
 +  );
 +});
 diff --git a/packages/provider-bridge-protocol/recordings/row-counts.json b/packages/provider-bridge-protocol/recordings/row-counts.json
-index eadd82b..3a1973d 100644
+index 9e15c67..0d069e3 100644
 --- a/packages/provider-bridge-protocol/recordings/row-counts.json
 +++ b/packages/provider-bridge-protocol/recordings/row-counts.json
-@@ -1,13 +1,13 @@
+@@ -1,7 +1,7 @@
  {
-   "acp-cursor/approval-allow": {
-     "events": 34,
+   "acp-grok/approval-allow": {
+     "events": 76,
 -    "rows": 2,
 +    "rows": 4,
      "unhandled": 0,
      "grammarDrops": 0
    },
-   "acp-cursor/approval-deny": {
-     "events": 32,
--    "rows": 2,
-+    "rows": 4,
-     "unhandled": 0,
-     "grammarDrops": 0
+@@ -25,7 +25,7 @@
    },
-@@ -31,7 +31,7 @@
-   },
-   "acp-cursor/steer": {
-     "events": 71,
--    "rows": 2,
-+    "rows": 8,
-     "unhandled": 0,
-     "grammarDrops": 0
-   },
-@@ -43,25 +43,25 @@
-   },
-   "acp-cursor/subagent": {
-     "events": 53,
--    "rows": 2,
-+    "rows": 4,
-     "unhandled": 0,
-     "grammarDrops": 0
-   },
-   "acp-cursor/turn-tools": {
-     "events": 101,
+   "acp-grok/steer": {
+     "events": 227,
 -    "rows": 2,
 +    "rows": 6,
      "unhandled": 0,
      "grammarDrops": 0
    },
-   "acp-cursor/user-question": {
-     "events": 29,
+@@ -37,19 +37,19 @@
+   },
+   "acp-grok/subagent": {
+     "events": 104,
 -    "rows": 2,
 +    "rows": 4,
      "unhandled": 0,
      "grammarDrops": 0
    },
-   "acp-cursor/web-search": {
-     "events": 54,
+   "acp-grok/turn-tools": {
+     "events": 68,
 -    "rows": 2,
 +    "rows": 4,
      "unhandled": 0,
      "grammarDrops": 0
    },
-@@ -85,7 +85,7 @@
+   "acp-grok/user-question": {
+     "events": 57,
+-    "rows": 2,
++    "rows": 4,
+     "unhandled": 0,
+     "grammarDrops": 0
+   },
+@@ -79,7 +79,7 @@
    },
    "claude-code/compaction": {
      "events": 77,
@@ -1813,7 +1811,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 2,
      "grammarDrops": 0
    },
-@@ -103,7 +103,7 @@
+@@ -97,7 +97,7 @@
    },
    "claude-code/plan-mode": {
      "events": 54,
@@ -1822,7 +1820,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 0,
      "grammarDrops": 0
    },
-@@ -115,7 +115,7 @@
+@@ -109,7 +109,7 @@
    },
    "claude-code/steer": {
      "events": 77,
@@ -1831,7 +1829,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 2,
      "grammarDrops": 0
    },
-@@ -151,13 +151,13 @@
+@@ -145,13 +145,13 @@
    },
    "codex/approval-allow": {
      "events": 27,
@@ -1847,7 +1845,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 0,
      "grammarDrops": 0
    },
-@@ -175,7 +175,7 @@
+@@ -169,7 +169,7 @@
    },
    "codex/compaction": {
      "events": 87,
@@ -1856,7 +1854,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 0,
      "grammarDrops": 0
    },
-@@ -217,7 +217,7 @@
+@@ -211,7 +211,7 @@
    },
    "codex/steer": {
      "events": 87,
@@ -1865,7 +1863,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 0,
      "grammarDrops": 0
    },
-@@ -235,7 +235,7 @@
+@@ -229,7 +229,7 @@
    },
    "codex/turn-tools": {
      "events": 48,
@@ -1874,7 +1872,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 0,
      "grammarDrops": 0
    },
-@@ -253,7 +253,7 @@
+@@ -247,7 +247,7 @@
    },
    "pi/compaction": {
      "events": 39,
@@ -1883,7 +1881,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 2,
      "grammarDrops": 0
    },
-@@ -277,7 +277,7 @@
+@@ -271,7 +271,7 @@
    },
    "pi/steer": {
      "events": 39,
@@ -1892,7 +1890,7 @@ index eadd82b..3a1973d 100644
      "unhandled": 2,
      "grammarDrops": 0
    },
-@@ -289,7 +289,7 @@
+@@ -283,7 +283,7 @@
    },
    "pi/subagent": {
      "events": 40,
@@ -1934,22 +1932,21 @@ index 2df2231..18dfd5b 100644
    if (terminalMessage) {
      detailedTurn.terminalMessage = terminalMessage;
 diff --git a/packages/thread-view/src/build-thread-timeline.ts b/packages/thread-view/src/build-thread-timeline.ts
-index b7beca3..53810bf 100644
+index 4849191..21e2d7c 100644
 --- a/packages/thread-view/src/build-thread-timeline.ts
 +++ b/packages/thread-view/src/build-thread-timeline.ts
-@@ -152,6 +152,11 @@ export interface ThreadTimelineFromEventsResult {
+@@ -153,6 +153,10 @@ export interface ThreadTimelineFromEventsResult {
  
  interface BuildThreadTimelineTurnDetailsFromEventsOptions {
    completedTurnDisplay: CompletedTurnDisplay;
 +  fold?: {
-+    externalUserBoundarySeqs: readonly number[];
 +    sourceSeqEnd: number;
 +    sourceSeqStart: number;
 +  };
    includeDiagnosticOperations: boolean;
    sourceSeqStart: number;
    summarizeShellCommands: boolean;
-@@ -1359,10 +1364,31 @@ function findTurnSummaryStartingAt(
+@@ -1312,6 +1316,20 @@ function findTurnSummaryStartingAt(
    return match;
  }
  
@@ -1970,18 +1967,7 @@ index b7beca3..53810bf 100644
  export function buildThreadTimelineTurnDetailsFromEvents(
    args: BuildThreadTimelineTurnDetailsFromEventsArgs,
  ): ThreadTimelineTurnDetailsFromEventsResult {
-   const projection = buildEventProjectionEntries(args.events, {
-+    ...(args.options.fold === undefined
-+      ? {}
-+      : {
-+          externalUserBoundarySeqsByTurnId: new Map([
-+            [args.options.turnId, args.options.fold.externalUserBoundarySeqs],
-+          ]),
-+        }),
-     includeDiagnosticOperations: args.options.includeDiagnosticOperations,
-     providerDisplayName: args.options.providerDisplayName,
-     threadStatus: args.options.threadStatus,
-@@ -1391,18 +1417,22 @@ export function buildThreadTimelineTurnDetailsFromEvents(
+@@ -1344,18 +1362,22 @@ export function buildThreadTimelineTurnDetailsFromEvents(
      options.completedTurnDisplay,
      options.rowIdPrefix,
    );
@@ -2011,7 +1997,7 @@ index b7beca3..53810bf 100644
    }
    return {
 diff --git a/packages/thread-view/src/completed-turn-grouping.ts b/packages/thread-view/src/completed-turn-grouping.ts
-index b093b49..c4ccf96 100644
+index 830276e..a61a8df 100644
 --- a/packages/thread-view/src/completed-turn-grouping.ts
 +++ b/packages/thread-view/src/completed-turn-grouping.ts
 @@ -7,6 +7,7 @@ import { getMessageStartedAt } from "./format-helpers.js";
@@ -2022,7 +2008,7 @@ index b093b49..c4ccf96 100644
    isTimelineUngroupableMessage,
  } from "./timeline-message-helpers.js";
  
-@@ -142,46 +143,21 @@ function splitCompletedTurnMessages(
+@@ -142,32 +143,13 @@ function splitCompletedTurnMessages(
    };
  }
  
@@ -2058,9 +2044,10 @@ index b093b49..c4ccf96 100644
  function groupCompletedTurnSummaryMessages(
    turn: EventProjectionTurn,
    summaryMessages: EventProjectionMessage[],
--  terminalMessage: EventProjectionMessage | undefined,
- ): CompletedTurnSummaryItem[] {
-   const externalBoundarySeqs = turn.externalUserBoundarySeqs ?? [];
+@@ -178,14 +160,9 @@ function groupCompletedTurnSummaryMessages(
+       terminalMessage === undefined ||
+       sequence < terminalMessage.sourceSeqStart,
+   );
 -  const visibleResponseIds = findVisibleResponseMessageIds(
 -    summaryMessages,
 -    terminalMessage,
@@ -2073,7 +2060,7 @@ index b093b49..c4ccf96 100644
    ) {
      return [
        {
-@@ -256,15 +232,7 @@ function groupCompletedTurnSummaryMessages(
+@@ -260,15 +237,7 @@ function groupCompletedTurnSummaryMessages(
  
    for (const message of summaryMessages) {
      flushExternalBoundariesBefore(message);
@@ -2090,24 +2077,11 @@ index b093b49..c4ccf96 100644
        flushGroupedMessages(
          message.kind === "user" && message.initiator === "user",
        );
-@@ -293,11 +261,7 @@ export function groupCompletedTurnMessages(
-     splitCompletedTurnMessages(messages, turn.terminalMessage);
-   return {
-     summaryItems: unwrapSingletonContextManagementGroups(
--      groupCompletedTurnSummaryMessages(
--        turn,
--        summaryMessages,
--        terminalMessages[0],
--      ),
-+      groupCompletedTurnSummaryMessages(turn, summaryMessages),
-     ),
-     terminalMessages,
-     trailingMessages,
 diff --git a/packages/thread-view/src/event-projection.ts b/packages/thread-view/src/event-projection.ts
-index c937d1a..f562e90 100644
+index 114fddf..7662737 100644
 --- a/packages/thread-view/src/event-projection.ts
 +++ b/packages/thread-view/src/event-projection.ts
-@@ -51,6 +51,7 @@ export interface EventProjectionTurn {
+@@ -50,6 +50,7 @@ export interface EventProjectionTurn {
    status: EventProjectionTurnStatus;
    summaryCount: number;
    externalUserBoundarySeqs?: number[];
@@ -2116,10 +2090,10 @@ index c937d1a..f562e90 100644
    messages?: EventProjectionMessage[];
  }
 diff --git a/packages/thread-view/src/group-event-projection-turns.ts b/packages/thread-view/src/group-event-projection-turns.ts
-index 47cbd0f..b2727b8 100644
+index c9221fd..730ece0 100644
 --- a/packages/thread-view/src/group-event-projection-turns.ts
 +++ b/packages/thread-view/src/group-event-projection-turns.ts
-@@ -327,6 +327,22 @@ export function groupEventProjectionTurns(
+@@ -370,6 +370,22 @@ export function groupEventProjectionTurns(
        continue;
      }
  
@@ -2175,7 +2149,7 @@ index 9607a92..16a3625 100644
 -  "turn/mainRun/updated",
  ] as const satisfies readonly ThreadEventType[];
 diff --git a/packages/thread-view/src/timeline-row-plan.ts b/packages/thread-view/src/timeline-row-plan.ts
-index 83d5481..df36a33 100644
+index bde6ebe..1cadddd 100644
 --- a/packages/thread-view/src/timeline-row-plan.ts
 +++ b/packages/thread-view/src/timeline-row-plan.ts
 @@ -39,10 +39,14 @@ function planTurn(
@@ -2193,7 +2167,7 @@ index 83d5481..df36a33 100644
        continue;
      }
      if (item.summaryCount === 0 && item.sourceMessages.length === 0) continue;
-@@ -68,6 +72,18 @@ function planTurn(
+@@ -69,6 +73,18 @@ function planTurn(
          completedAt = Math.max(completedAt ?? -Infinity, message.createdAt);
        }
      }
@@ -2956,7 +2930,7 @@ index 0000000..fb9568b
 +  });
 +});
 diff --git a/packages/thread-view/test/completed-turn-summary-rendering.test.ts b/packages/thread-view/test/completed-turn-summary-rendering.test.ts
-index 9c5f9c7..bb63de6 100644
+index 04d569b..20d20b7 100644
 --- a/packages/thread-view/test/completed-turn-summary-rendering.test.ts
 +++ b/packages/thread-view/test/completed-turn-summary-rendering.test.ts
 @@ -101,7 +101,7 @@ describe("completed turn summary rendering", () => {
@@ -3003,7 +2977,7 @@ index 9c5f9c7..bb63de6 100644
  });
 diff --git a/packages/thread-view/test/completed-turn-visible-messages.test.ts b/packages/thread-view/test/completed-turn-visible-messages.test.ts
 new file mode 100644
-index 0000000..befaeb8
+index 0000000..68fec1c
 --- /dev/null
 +++ b/packages/thread-view/test/completed-turn-visible-messages.test.ts
 @@ -0,0 +1,307 @@
@@ -3295,7 +3269,7 @@ index 0000000..befaeb8
 +      "turn:",
 +      "assistant:All checks pass.",
 +    ]);
-+    expect(timeline.turnRows[0]?.sourceSeqStart).toBe(1);
++    expect(timeline.turnRows[0]?.sourceSeqStart).toBe(2);
 +  });
 +
 +  it("leaves flat display unchanged", () => {
@@ -3315,16 +3289,16 @@ index 0000000..befaeb8
 +  });
 +});
 diff --git a/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts b/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
-index b83ca41..991babc 100644
+index d1acf73..7c5ea5d 100644
 --- a/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
 +++ b/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
-@@ -1139,13 +1139,19 @@ describe("timeline CLI rendering snapshots", () => {
+@@ -1135,13 +1135,19 @@ describe("timeline CLI rendering snapshots", () => {
        },
      });
  
 -    expect(timeline.turnRows).toHaveLength(1);
 -    expect(timeline.turnRows[0]).toMatchObject({
--      sourceSeqStart: 1,
+-      sourceSeqStart: 2,
 -      sourceSeqEnd: 6,
 -    });
 +    expect(
