@@ -401,6 +401,169 @@ describe("1ma-bots on a real server", () => {
   });
 });
 
+// Real Codex and OpenCode cards are not in CI: the ACP stub stands in for the
+// agent, so the card is answered through the server's interactions API.
+describe("routines on a real server", () => {
+  const fixture = {};
+  const YES = { answers: { routine: { selected: ["yes"] } } };
+  const routineNamed = async (name) =>
+    (await rpc("bots.v2.routines", {})).routines.find((routine) => routine.name === name) ?? null;
+  const pendingCard = (threadId) =>
+    waitFor(`a routine card in ${threadId}`, 60 * SECOND, async () => {
+      const cards = await server.api("GET", `/threads/${threadId}/interactions`);
+      return cards.find((card) => card.status === "pending") ?? null;
+    }).catch(async (error) => {
+      const cards = await server.api("GET", `/threads/${threadId}/interactions`);
+      throw new Error(`${error.message}\n${diagnose({ cards, thread: await thread(threadId) })}`);
+    });
+  const toolOutputs = () =>
+    stubRecords().filter((entry) => entry.kind === "tool" && entry.name === "routine_create");
+
+  before(async () => {
+    fixture.bot = await rpc("bots.v2.create", {
+      name: "Planner",
+      newChat: {
+        projectId: projects.alpha,
+        execution: { providerId: STUB_PROVIDER, model: STUB_MODEL, reasoningLevel: "medium" },
+        permissionMode: "accept-edits",
+        workplace: "folder",
+      },
+    });
+    fixture.owner = await startConversation(fixture.bot, "[stub:reply planner-ready]");
+    await waitTurns(fixture.owner, 1);
+    await waitStatus(fixture.owner, "idle");
+  });
+
+  it("turns a routine on when the owner confirms its card, and leaves one off when the card is cancelled", async () => {
+    const { bot, owner } = fixture;
+    await say(
+      owner,
+      stubCall("routine_create", {
+        coworker: bot.id,
+        name: "Morning digest",
+        message: stubCall("routine_create", {
+          coworker: bot.id,
+          name: "Proposed by a run",
+          message: "[stub:reply proposed-run]",
+          cron: "0 9 1 1 *",
+          timezone: "UTC",
+        }),
+        cron: "0 9 1 1 *",
+        timezone: "UTC",
+      }),
+    );
+    const card = await pendingCard(owner);
+    await server.api("POST", `/threads/${owner}/interactions/${card.id}/respond`, { value: YES });
+    await waitTurns(owner, 2);
+    await waitStatus(owner, "idle");
+    fixture.confirmed = await routineNamed("Morning digest");
+    assert.ok(fixture.confirmed, diagnose({ routines: await rpc("bots.v2.routines", {}) }));
+    assert.equal(fixture.confirmed.enabled, true, diagnose({ routine: fixture.confirmed }));
+    assert.equal(fixture.confirmed.proposed, false);
+    assert.match(
+      toolOutputs().at(-1)?.output ?? "",
+      /The owner turned on the routine «Morning digest»/,
+    );
+
+    await say(
+      owner,
+      stubCall("routine_create", {
+        coworker: bot.id,
+        name: "Evening digest",
+        message: "[stub:reply evening]",
+        cron: "0 18 1 1 *",
+        timezone: "UTC",
+      }),
+    );
+    const second = await pendingCard(owner);
+    await server.api("POST", `/threads/${owner}/interactions/${second.id}/cancel`);
+    await waitTurns(owner, 3);
+    await waitStatus(owner, "idle");
+    fixture.cancelled = await routineNamed("Evening digest");
+    assert.ok(fixture.cancelled);
+    assert.equal(fixture.cancelled.enabled, false, diagnose({ routine: fixture.cancelled }));
+    assert.match(toolOutputs().at(-1)?.output ?? "", /closed without an answer/);
+  });
+
+  it("runs a routine from the terminal in a task of its coworker, which a proposal from that task leaves off without a card", async () => {
+    const { bot, confirmed } = fixture;
+    assert.ok(confirmed, "the routine of the previous case");
+    const started = server.bb(["coworker", "routine", "run", confirmed.id]);
+    const runThread = /thr_[\w-]+/.exec(started)?.[0];
+    assert.ok(runThread, `the run names its task: ${started}`);
+    fixture.runThread = runThread;
+    assert.equal((await thread(runThread)).title, "Morning digest");
+    assert.ok(
+      (await conversations(bot.id)).some((row) => row.threadId === runThread),
+      "the run task is in the coworker's list",
+    );
+    await waitTurns(runThread, 1);
+    const finished = await waitFor("the run to finish", 3 * 60 * SECOND, async () => {
+      const { runs } = await rpc("bots.v2.routine", { routineId: confirmed.id });
+      const run = runs.find((candidate) => candidate.threadId === runThread);
+      return run !== undefined && run.status !== "queued" && run.status !== "running" ? run : null;
+    });
+    assert.equal(finished.status, "succeeded", diagnose({ run: finished }));
+
+    const proposal = await routineNamed("Proposed by a run");
+    assert.ok(proposal, diagnose({ routines: await rpc("bots.v2.routines", {}) }));
+    assert.equal(proposal.enabled, false);
+    assert.equal(proposal.proposed, true);
+    assert.match(toolOutputs().at(-1)?.output ?? "", /Saved as a proposal, off/);
+    assert.deepEqual(await server.api("GET", `/threads/${runThread}/interactions`), []);
+
+    const listed = server
+      .bb(["coworker", "routines", bot.id])
+      .trim()
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .map(([id, name, , state]) => [id, name, state])
+      .toSorted(([, a], [, b]) => a.localeCompare(b));
+    assert.deepEqual(listed, [
+      [fixture.cancelled.id, "Evening digest", "proposed"],
+      [confirmed.id, "Morning digest", "on"],
+      [proposal.id, "Proposed by a run", "proposed"],
+    ]);
+  });
+
+  it("lists the routines on the Routines tab with what each one is doing", async () => {
+    const browser = await launch();
+    try {
+      const { context, page, problems } = await openApp(browser, "light");
+      try {
+        await page.goto(`${server.url}/plugins/${BOTS}/bots/routines`);
+        const rowOf = (name) => page.locator("[data-resource-row]", { hasText: name });
+        await waitDrawn(page, rowOf("Proposed by a run"), "routines-tab");
+        await screenshot(page, "routines-tab");
+        assert.equal(
+          await page
+            .getByRole("switch", { name: "Pause Morning digest", exact: true })
+            .getAttribute("aria-checked"),
+          "true",
+        );
+        assert.equal(
+          await rowOf("Morning digest").getByRole("img", { name: "Next run" }).count(),
+          1,
+        );
+        for (const name of ["Proposed by a run", "Evening digest"]) {
+          await rowOf(name).getByText("Proposed by the coworker", { exact: true }).waitFor();
+          assert.equal(
+            await page
+              .getByRole("switch", { name: `Turn on ${name}`, exact: true })
+              .getAttribute("aria-checked"),
+            "false",
+          );
+        }
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
 describe("1ma-sidebar with the bots block", () => {
   const fixture = {};
   let browser;
