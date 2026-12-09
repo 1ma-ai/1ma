@@ -10,13 +10,14 @@ version's 1ma-server-<version>.tgz from its desktop/v<version> release,
 after checking it against the release's SHA256SUMS. ONEMA_UPDATE_COMMAND_PREFIX
 can wrap the npm install, for hosts that run installs under a resource limit.
 ---
- .../server/src/services/system/app-version.ts |  19 ++--
- apps/server/test/system/app-version.test.ts   |  22 ++--
- .../bb-app/src/app-update/npm-revision.ts     | 106 +++++++++++++++--
- .../app-update-launcher-controller.test.ts    |  21 +++-
- .../test/app-update-npm-revision.test.ts      | 107 +++++++++++++++++-
- packages/config/src/app-update.ts             |  27 +++++
- 6 files changed, 274 insertions(+), 28 deletions(-)
+ .../server/src/services/system/app-version.ts |  19 +-
+ apps/server/test/system/app-version.test.ts   |  22 +-
+ .../src/app-update/launcher-controller.ts     |   9 +
+ .../bb-app/src/app-update/npm-revision.ts     | 138 ++++++++++++-
+ .../app-update-launcher-controller.test.ts    |  68 ++++++-
+ .../test/app-update-npm-revision.test.ts      | 188 +++++++++++++++++-
+ packages/config/src/app-update.ts             |  27 +++
+ 7 files changed, 436 insertions(+), 35 deletions(-)
 
 diff --git a/apps/server/src/services/system/app-version.ts b/apps/server/src/services/system/app-version.ts
 index 01f7dec..cada9ba 100644
@@ -164,8 +165,35 @@ index 59d1049..aa62dfa 100644
      });
      expect(warn).toHaveBeenCalled();
    });
+diff --git a/packages/bb-app/src/app-update/launcher-controller.ts b/packages/bb-app/src/app-update/launcher-controller.ts
+index 49667fe..35cf7a8 100644
+--- a/packages/bb-app/src/app-update/launcher-controller.ts
++++ b/packages/bb-app/src/app-update/launcher-controller.ts
+@@ -17,6 +17,7 @@ import {
+ import {
+   formatNpmRevisionPackageRoot,
+   installNpmRevision,
++  NpmInstallPostponedError,
+   pruneNpmRevisions,
+ } from "./npm-revision.js";
+ import type { RunCommand } from "./run-command.js";
+@@ -242,6 +243,14 @@ export function createLauncherAppUpdateController(
+       to = await stageTarget(target, output, setStep);
+     } catch (error) {
+       if (abortController.signal.aborted) return;
++      if (error instanceof NpmInstallPostponedError) {
++        args.log(
++          `In-app update to ${targetVersion} postponed: ${errorMessage(error)}`,
++        );
++        activity = { phase: "idle" };
++        pushStatus();
++        return;
++      }
+       const intended: AppRevision =
+         target.kind === "npm"
+           ? {
 diff --git a/packages/bb-app/src/app-update/npm-revision.ts b/packages/bb-app/src/app-update/npm-revision.ts
-index cb99a40..d940be7 100644
+index cb99a40..1530d6f 100644
 --- a/packages/bb-app/src/app-update/npm-revision.ts
 +++ b/packages/bb-app/src/app-update/npm-revision.ts
 @@ -1,4 +1,5 @@
@@ -174,23 +202,30 @@ index cb99a40..d940be7 100644
  import { existsSync, readFileSync } from "node:fs";
  import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
  import { join } from "node:path";
-@@ -6,12 +7,15 @@ import semver from "semver";
+@@ -6,12 +7,21 @@ import semver from "semver";
  import { z } from "zod";
  import {
    formatAppUpdateVersionsDir,
 +  formatServerPackageDownload,
    type NpmAppRevision,
  } from "@bb/config/app-update";
- import { runCheckedCommand, type RunCommand } from "./run-command.js";
+-import { runCheckedCommand, type RunCommand } from "./run-command.js";
++import {
++  CommandFailedError,
++  runCheckedCommand,
++  type RunCommand,
++  type RunCommandResult,
++} from "./run-command.js";
  import { isSamePath } from "./shim-support.js";
  
  const NPM_INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 +const PACKAGE_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 +export const UPDATE_COMMAND_PREFIX_ENV_NAME = "ONEMA_UPDATE_COMMAND_PREFIX";
++export const UPDATE_COMMAND_PREFIX_BUSY_EXIT_CODE = 75;
  const NATIVE_CHECK_TIMEOUT_MS = 60 * 1000;
  const NATIVE_INSTALL_SCRIPT_PACKAGES = [
    "better-sqlite3",
-@@ -74,7 +78,9 @@ export function formatNpmRevisionPackageRoot(
+@@ -74,7 +84,9 @@ export function formatNpmRevisionPackageRoot(
  }
  
  export interface InstallNpmRevisionArgs {
@@ -200,14 +235,28 @@ index cb99a40..d940be7 100644
    onLine: (line: string) => void;
    onStep: (step: string) => void;
    runner: RunCommand;
-@@ -82,6 +88,73 @@ export interface InstallNpmRevisionArgs {
+@@ -82,6 +94,86 @@ export interface InstallNpmRevisionArgs {
    version: string;
  }
  
++export class NpmInstallPostponedError extends Error {
++  constructor(readonly result: RunCommandResult) {
++    super(
++      `npm install did not run: ${
++        result.outputTail.at(-1) ??
++        `the update command prefix exited with code ${String(UPDATE_COMMAND_PREFIX_BUSY_EXIT_CODE)}`
++      }`,
++    );
++  }
++}
++
 +export function parseUpdateCommandPrefix(
 +  value: string | undefined,
 +): readonly string[] {
-+  return (value ?? "").trim().split(/\s+/u).filter((part) => part.length > 0);
++  return (value ?? "")
++    .trim()
++    .split(/\s+/u)
++    .filter((part) => part.length > 0);
 +}
 +
 +export function findPackageChecksum(
@@ -228,8 +277,7 @@ index cb99a40..d940be7 100644
 +): Promise<Response> {
 +  const timeout = AbortSignal.timeout(PACKAGE_DOWNLOAD_TIMEOUT_MS);
 +  const response = await fetchImpl(url, {
-+    signal:
-+      signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
++    signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
 +  });
 +  if (!response.ok) {
 +    throw new Error(
@@ -274,7 +322,7 @@ index cb99a40..d940be7 100644
  export async function installNpmRevision(
    args: InstallNpmRevisionArgs,
  ): Promise<NpmAppRevision> {
-@@ -133,19 +206,33 @@ export async function installNpmRevision(
+@@ -133,26 +225,50 @@ export async function installNpmRevision(
      [hostToolchain.bundledNpmCli()],
      { env },
    );
@@ -284,6 +332,16 @@ index cb99a40..d940be7 100644
    try {
      args.signal?.throwIfAborted();
      args.onStep(`Downloading bb-app ${args.version}`);
+-    await runCheckedCommand(args.runner, "npm install", {
+-      args: [
+-        ...npmCommand.args,
+-        "install",
+-        "--no-audit",
+-        "--no-fund",
+-        "--omit=dev",
+-        `bb-app@${args.version}`,
+-      ],
+-      command: npmCommand.command,
 +    const serverPackage = await downloadServerPackage({
 +      directory: stagingDir,
 +      fetchImpl: args.fetchImpl ?? fetch,
@@ -299,16 +357,7 @@ index cb99a40..d940be7 100644
 +      serverPackage,
 +    ];
 +    const [prefixCommand, ...prefixArgs] = commandPrefix;
-     await runCheckedCommand(args.runner, "npm install", {
--      args: [
--        ...npmCommand.args,
--        "install",
--        "--no-audit",
--        "--no-fund",
--        "--omit=dev",
--        `bb-app@${args.version}`,
--      ],
--      command: npmCommand.command,
++    const install = await args.runner({
 +      args:
 +        prefixCommand === undefined
 +          ? npmArgs
@@ -317,16 +366,25 @@ index cb99a40..d940be7 100644
        cwd: stagingDir,
        env,
        onLine: args.onLine,
-@@ -153,6 +240,7 @@ export async function installNpmRevision(
+       ...(args.signal === undefined ? {} : { signal: args.signal }),
        timeoutMs: NPM_INSTALL_TIMEOUT_MS,
      });
++    if (
++      prefixCommand !== undefined &&
++      install.code === UPDATE_COMMAND_PREFIX_BUSY_EXIT_CODE
++    ) {
++      throw new NpmInstallPostponedError(install);
++    }
++    if (install.code !== 0) {
++      throw new CommandFailedError("npm install", install);
++    }
      args.signal?.throwIfAborted();
 +    await rm(serverPackage, { force: true });
      await rm(installDir, { force: true, recursive: true });
      await rename(stagingDir, installDir);
    } catch (error) {
 diff --git a/packages/bb-app/test/app-update-launcher-controller.test.ts b/packages/bb-app/test/app-update-launcher-controller.test.ts
-index fdc24b5..e150e5a 100644
+index fdc24b5..1ede13a 100644
 --- a/packages/bb-app/test/app-update-launcher-controller.test.ts
 +++ b/packages/bb-app/test/app-update-launcher-controller.test.ts
 @@ -1,3 +1,4 @@
@@ -343,12 +401,10 @@ index fdc24b5..e150e5a 100644
  import {
    formatAppUpdateStatePath,
    formatAppUpdateVersionsDir,
-@@ -34,7 +35,25 @@ import type { RunCommand } from "../src/app-update/run-command.js";
+@@ -34,7 +35,24 @@ import type { RunCommand } from "../src/app-update/run-command.js";
  const scratchDirs: string[] = [];
  const controllers: LauncherAppUpdateController[] = [];
  
-+// Installing a version first downloads the 1ma server package and its
-+// SHA256SUMS from the GitHub release; serve both for 1.1.0.
 +beforeEach(() => {
 +  const tarball = Buffer.from("1ma server 1.1.0");
 +  const sum = createHash("sha256").update(tarball).digest("hex");
@@ -366,14 +422,97 @@ index fdc24b5..e150e5a 100644
 +
  afterEach(async () => {
 +  vi.unstubAllGlobals();
++  vi.unstubAllEnvs();
    await Promise.all(
      controllers.splice(0).map((controller) => controller.dispose()),
    );
+@@ -119,13 +137,14 @@ const failingRunner: RunCommand = async () => ({
+ function createController(args: {
+   current: NpmAppRevision;
+   dataDir: string;
++  logs?: string[] | undefined;
+   runner?: RunCommand | undefined;
+   shutdowns?: string[];
+ }) {
+   const controller = createLauncherAppUpdateController({
+     current: args.current,
+     dataDir: args.dataDir,
+-    log: () => undefined,
++    log: (line) => args.logs?.push(line),
+     mode: "npm",
+     repoRoot: null,
+     requestShutdown: (message) => args.shutdowns?.push(message),
+@@ -136,7 +155,9 @@ function createController(args: {
+   return controller;
+ }
+ 
+-function setUp(args: { runner?: RunCommand; stageTarget?: boolean } = {}) {
++function setUp(
++  args: { logs?: string[]; runner?: RunCommand; stageTarget?: boolean } = {},
++) {
+   const dataDir = scratchDir();
+   const current = stagePackage({
+     packageRoot: join(dataDir, "npx", "bb-app"),
+@@ -152,6 +173,7 @@ function setUp(args: { runner?: RunCommand; stageTarget?: boolean } = {}) {
+   const controller = createController({
+     current,
+     dataDir,
++    logs: args.logs,
+     runner: args.runner,
+     shutdowns,
+   });
+@@ -399,6 +421,46 @@ describe("launcher app update controller", () => {
+     expect(await controller.finalizeExit()).toBeNull();
+   });
+ 
++  it("postpones the update without recording a result when the command prefix is busy", async () => {
++    vi.stubEnv("ONEMA_UPDATE_COMMAND_PREFIX", "/usr/local/bin/heavy-wait");
++    const commands: string[] = [];
++    const busyRunner: RunCommand = async (call) => {
++      commands.push(call.command);
++      return {
++        code: 75,
++        outputTail: ["Heavy slot busy; command did not run."],
++        signal: null,
++        stdout: "",
++      };
++    };
++    const logs: string[] = [];
++    const { controller, dataDir, port, shutdowns } = setUp({
++      logs,
++      runner: busyRunner,
++      stageTarget: false,
++    });
++    const stateBefore = await readAppUpdateState(dataDir);
++
++    port.request("r1", applyRequest());
++    await vi.waitFor(() =>
++      expect(logs).toEqual([
++        "In-app update to 1.1.0 postponed: npm install did not run: Heavy slot busy; command did not run.",
++      ]),
++    );
++
++    expect(commands).toEqual(["/usr/local/bin/heavy-wait"]);
++    expect(await readAppUpdateState(dataDir)).toEqual(stateBefore);
++    expect(port.statuses().map((status) => status.activity.phase)).toContain(
++      "preparing",
++    );
++    expect(port.statuses().at(-1)).toMatchObject({
++      activity: { phase: "idle" },
++      lastResult: null,
++    });
++    expect(shutdowns).toEqual([]);
++    expect(await controller.finalizeExit()).toBeNull();
++  });
++
+   it("refuses a second update while one is in flight", async () => {
+     const { port } = setUp();
+ 
 diff --git a/packages/bb-app/test/app-update-npm-revision.test.ts b/packages/bb-app/test/app-update-npm-revision.test.ts
-index 2857f57..7248a07 100644
+index 2857f57..219ffb9 100644
 --- a/packages/bb-app/test/app-update-npm-revision.test.ts
 +++ b/packages/bb-app/test/app-update-npm-revision.test.ts
-@@ -7,14 +7,17 @@ import {
+@@ -7,19 +7,24 @@ import {
    rmSync,
    writeFileSync,
  } from "node:fs";
@@ -387,11 +526,44 @@ index 2857f57..7248a07 100644
    formatNpmRevisionPackageRoot,
    installNpmRevision,
    NPM_REVISION_REQUIRED_FILES,
++  NpmInstallPostponedError,
 +  parseUpdateCommandPrefix,
    pruneNpmRevisions,
  } from "../src/app-update/npm-revision.js";
- import type {
-@@ -86,10 +89,35 @@ function fakeNpm(args: {
+-import type {
+-  RunCommand,
+-  RunCommandArgs,
++import {
++  CommandFailedError,
++  type RunCommand,
++  type RunCommandArgs,
+ } from "../src/app-update/run-command.js";
+ 
+ const scratchDirs: string[] = [];
+@@ -49,6 +54,7 @@ function writePackage(
+ }
+ 
+ function fakeNpm(args: {
++  installCode?: number;
+   installedVersion?: string;
+   nativeCheckCode?: number;
+   omitFiles?: boolean;
+@@ -57,6 +63,14 @@ function fakeNpm(args: {
+   const stagedPackageJsons: unknown[] = [];
+   const runner: RunCommand = async (call) => {
+     calls.push(call);
++    if (call.args.includes("install") && args.installCode !== undefined) {
++      return {
++        code: args.installCode,
++        outputTail: ["Heavy slot busy; command did not run."],
++        signal: null,
++        stdout: "",
++      };
++    }
+     if (call.args.includes("install")) {
+       stagedPackageJsons.push(
+         JSON.parse(readFileSync(join(call.cwd, "package.json"), "utf8")),
+@@ -86,10 +100,35 @@ function fakeNpm(args: {
    return { calls, runner, stagedPackageJsons };
  }
  
@@ -427,7 +599,7 @@ index 2857f57..7248a07 100644
      const steps: string[] = [];
  
      const revision = await installNpmRevision({
-@@ -98,6 +126,8 @@ describe("installNpmRevision", () => {
+@@ -98,6 +137,8 @@ describe("installNpmRevision", () => {
        onStep: (step) => steps.push(step),
        runner: npm.runner,
        version: "1.1.0",
@@ -436,7 +608,7 @@ index 2857f57..7248a07 100644
      });
  
      expect(revision).toEqual({
-@@ -115,9 +145,14 @@ describe("installNpmRevision", () => {
+@@ -115,9 +156,14 @@ describe("installNpmRevision", () => {
        expect.arrayContaining([
          expect.stringMatching(/npm-cli\.js$/u),
          "install",
@@ -452,7 +624,7 @@ index 2857f57..7248a07 100644
      expect(install?.args.some((arg) => arg.startsWith("--allow-scripts"))).toBe(
        false,
      );
-@@ -161,6 +196,8 @@ describe("installNpmRevision", () => {
+@@ -161,6 +207,8 @@ describe("installNpmRevision", () => {
          onStep: () => undefined,
          runner: npm.runner,
          version: "1.1.0",
@@ -461,7 +633,7 @@ index 2857f57..7248a07 100644
        }),
      ).rejects.toThrow("Could not locate the bindings file");
      expect(readdirSync(formatAppUpdateVersionsDir(dataDir))).toEqual([]);
-@@ -177,6 +214,8 @@ describe("installNpmRevision", () => {
+@@ -177,6 +225,8 @@ describe("installNpmRevision", () => {
          onStep: () => undefined,
          runner: npm.runner,
          version: "1.1.0",
@@ -470,7 +642,7 @@ index 2857f57..7248a07 100644
        }),
      ).rejects.toThrow("reports a different version");
      expect(existsSync(formatNpmRevisionPackageRoot(dataDir, "1.1.0"))).toBe(
-@@ -184,6 +223,72 @@ describe("installNpmRevision", () => {
+@@ -184,6 +234,136 @@ describe("installNpmRevision", () => {
      );
    });
  
@@ -530,6 +702,70 @@ index 2857f57..7248a07 100644
 +    expect(install?.command).toBe("/usr/bin/nice");
 +    expect(install?.args.slice(0, 3)).toEqual(["-n", "10", process.execPath]);
 +    expect(install?.args).toContain("install");
++  });
++
++  it("postpones the update when the command prefix exits with 75, removing the staging dir", async () => {
++    const dataDir = scratchDir();
++    const npm = fakeNpm({ installCode: 75 });
++
++    const install = installNpmRevision({
++      dataDir,
++      onLine: () => undefined,
++      onStep: () => undefined,
++      runner: npm.runner,
++      version: "1.1.0",
++      fetchImpl: fakeRelease().fetchImpl,
++      commandPrefix: ["/usr/local/bin/heavy-wait"],
++    });
++
++    await expect(install).rejects.toBeInstanceOf(NpmInstallPostponedError);
++    await expect(install).rejects.toThrow(
++      "npm install did not run: Heavy slot busy; command did not run.",
++    );
++    expect(npm.calls[0]?.command).toBe("/usr/local/bin/heavy-wait");
++    expect(readdirSync(formatAppUpdateVersionsDir(dataDir))).toEqual([]);
++  });
++
++  it("fails the update when npm itself exits with 75 without a command prefix", async () => {
++    const dataDir = scratchDir();
++    const npm = fakeNpm({ installCode: 75 });
++
++    const install = installNpmRevision({
++      dataDir,
++      onLine: () => undefined,
++      onStep: () => undefined,
++      runner: npm.runner,
++      version: "1.1.0",
++      fetchImpl: fakeRelease().fetchImpl,
++      commandPrefix: [],
++    });
++
++    await expect(install).rejects.toBeInstanceOf(CommandFailedError);
++    await expect(install).rejects.toThrow(
++      "npm install failed with exit code 75",
++    );
++    expect(readdirSync(formatAppUpdateVersionsDir(dataDir))).toEqual([]);
++  });
++
++  it("fails the update when the command prefix exits with any other code", async () => {
++    const dataDir = scratchDir();
++    const npm = fakeNpm({ installCode: 1 });
++
++    const install = installNpmRevision({
++      dataDir,
++      onLine: () => undefined,
++      onStep: () => undefined,
++      runner: npm.runner,
++      version: "1.1.0",
++      fetchImpl: fakeRelease().fetchImpl,
++      commandPrefix: ["/usr/local/bin/heavy-wait"],
++    });
++
++    await expect(install).rejects.toBeInstanceOf(CommandFailedError);
++    await expect(install).rejects.toThrow(
++      "npm install failed with exit code 1",
++    );
++    expect(readdirSync(formatAppUpdateVersionsDir(dataDir))).toEqual([]);
 +  });
 +
 +  it("reads checksums in sha256sum's text and binary formats only", () => {
