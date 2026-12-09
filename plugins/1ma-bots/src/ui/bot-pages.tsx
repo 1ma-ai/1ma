@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { strings } from "../../strings.js";
 import { lookOfBot } from "../avatar.js";
 import { botsRpc, type BotDetail, type Look, type BotSummary, type NewChat } from "../contract.js";
-import { MEMORY_MAX } from "../limits.js";
+import { GOAL_MAX, MEMORY_MAX } from "../limits.js";
 import { randomLook } from "../appearance.js";
 import { Field } from "./field.js";
 import { LookImage, LookPicker } from "./look-picker.js";
@@ -102,6 +102,7 @@ function BotList({ bots }: { bots: readonly BotSummary[] }) {
 interface Draft {
   name: string;
   role: string;
+  goal: string;
   capabilities: string;
   instructions: string;
   memory: string;
@@ -129,6 +130,7 @@ function draftOf(bot: BotDetail | null): Draft {
   return {
     name: bot?.name ?? "",
     role: bot?.role ?? "",
+    goal: bot?.goal ?? "",
     capabilities: bot?.capabilities.join(", ") ?? "",
     instructions: bot?.instructions ?? "",
     memory: bot?.memory ?? "",
@@ -189,6 +191,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
     const fields = {
       name: draft.name.trim(),
       role: draft.role.trim(),
+      goal: draft.goal.trim(),
       capabilities: parseCapabilities(draft.capabilities),
       instructions: draft.instructions,
       look: draft.look,
@@ -260,6 +263,15 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
           value={draft.role}
           maxLength={160}
           onChange={(event) => set("role", event.target.value)}
+        />
+      </Field>
+      <Field id="bot-goal" label={strings.fields.goal} hint={strings.fields.goalHint}>
+        <Textarea
+          id="bot-goal"
+          rows={2}
+          maxLength={GOAL_MAX}
+          value={draft.goal}
+          onChange={(event) => set("goal", event.target.value)}
         />
       </Field>
       <Field

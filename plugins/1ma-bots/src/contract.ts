@@ -4,6 +4,7 @@ import {
   CAPABILITIES_MAX,
   CAPABILITY_PATTERN,
   FIRST_MESSAGE_MAX,
+  GOAL_MAX,
   INSTRUCTIONS_MAX,
   MEMORY_MAX,
   NAME_MAX,
@@ -92,6 +93,7 @@ export const botRoleSchema = singleLine(z.string().trim().max(ROLE_MAX));
 const name = botNameSchema;
 const role = botRoleSchema;
 const instructions = z.string().max(INSTRUCTIONS_MAX);
+export const botGoalSchema = z.string().trim().max(GOAL_MAX);
 const capabilities = z.array(z.string().regex(CAPABILITY_PATTERN)).max(CAPABILITIES_MAX);
 
 const chatFields = {
@@ -197,6 +199,9 @@ export type Arrangement = z.infer<typeof arrangementSchema>;
 export const botDetailSchema = botSummarySchema.extend({
   reach: z.array(z.string()).nullable(),
   conversations: z.number().int(),
+  // The owner's goal for the coworker; empty when none. A 1ma-bots released
+  // before goals leaves it out.
+  goal: z.string().optional(),
   instructions: z.string(),
   memory: z.string(),
   memorySha256: z.string(),
@@ -266,6 +271,7 @@ export const createBotInput = z.object({
   appearance: appearanceSchema.optional(),
   look: lookSchema.optional(),
   capabilities: capabilities.optional(),
+  goal: botGoalSchema.optional(),
   instructions: instructions.optional(),
   newChat: newChatSchema.optional(),
 });
@@ -279,6 +285,7 @@ export const updateBotInput = z.object({
   appearance: appearanceSchema.optional(),
   look: lookSchema.optional(),
   capabilities: capabilities.optional(),
+  goal: botGoalSchema.optional(),
   instructions: instructions.optional(),
   memory: z.string().max(MEMORY_MAX).optional(),
   hidden: z.boolean().optional(),

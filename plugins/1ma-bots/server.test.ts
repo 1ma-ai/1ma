@@ -5442,6 +5442,40 @@ describe("managing coworkers from the terminal, as the owner asked", () => {
     ]);
   });
 
+  it("the owner's goal reaches every task of the coworker, and only the owner changes it", async () => {
+    const t = setup();
+    const created = await cli(
+      t,
+      ["create", "Ads", "--goal", "  100 leads a month from Meta ads by March  "],
+      "thr_free",
+    );
+    const botId = created.stdout;
+    const plain = await t.create("Plain");
+    await t.assign("thr_ads", botId);
+    await t.assign("thr_plain", plain.id);
+    expect((await t.configure("thr_ads")).instructions).toContain(
+      `${agentText.goalTitle}\n\n100 leads a month from Meta ads by March\n\n${agentText.goalNote}`,
+    );
+    expect((await t.configure("thr_plain")).instructions).not.toContain(agentText.goalTitle);
+    const read = JSON.parse(
+      String(await t.harness.behavior.callAgentTool("coworker_read", {}, { threadId: "thr_ads" })),
+    ) as { goal: string; revision: number };
+    expect(read.goal).toBe("100 leads a month from Meta ads by March");
+
+    await t.harness.behavior.callAgentTool(
+      "coworker_update_identity",
+      { expectedRevision: read.revision, goal: "Write anything" },
+      { threadId: "thr_ads" },
+    );
+    expect((await cli(t, ["update", botId, "--goal", "Mine"], "thr_ads")).exitCode).toBe(1);
+    expect((await t.rpc<BotDetail>("bots.v2.get", { botId })).goal).toBe(
+      "100 leads a month from Meta ads by March",
+    );
+
+    expect((await cli(t, ["update", botId, "--goal", ""], "thr_free")).exitCode).toBe(0);
+    expect((await t.configure("thr_ads")).instructions).not.toContain(agentText.goalTitle);
+  });
+
   it("refuses a bad field and creates nothing", async () => {
     const t = setup();
     const result = await cli(t, ["create", "Marketer", "--areas", "two words"], "thr_free");

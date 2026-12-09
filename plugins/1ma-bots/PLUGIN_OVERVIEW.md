@@ -5,6 +5,7 @@ Give recurring work a named AI coworker with its own instructions, memory, work 
 - Coworkers with a name, role and look, created and edited on the **Coworkers** page. A look is a shape, an expression, a colour and a way of moving; in the sidebar the face moves while the coworker works, gets bored after 30 idle minutes and falls asleep after 2 hours.
 - Named sections that group coworkers in the sidebar; a coworker's section can also be chosen on its page.
 - A first task in which a new coworker asks what its job is and writes its own instructions and key facts.
+- An optional **Goal**: one or two sentences with a result you can measure. The coworker sees it at the start of every task and routine run; only you change it.
 - Private coworker memory, at most 3,000 characters, that the coworker keeps up to date itself.
 - Work areas such as dev, marketing or accounting. Other plugins read them to give a coworker their tools.
 - Letters between coworkers, queued in the recipient's task. The owner chooses whom each coworker may write to, and an exchange stops after a fixed number of letters.

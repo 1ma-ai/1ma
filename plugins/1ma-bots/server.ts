@@ -815,6 +815,7 @@ export default function botsPlugin(
         id: bot.id,
         name: bot.name,
         role: bot.role,
+        goal: bot.goal ?? "",
         instructions: bot.instructions,
         revision: bot.revision,
         memory: bot.memory,
@@ -2474,6 +2475,7 @@ export default function botsPlugin(
               split: ",",
               description: agentText.terminal.areas,
             },
+            goal: { type: "string", placeholder: "text", description: agentText.terminal.goal },
             instructions: {
               type: "string",
               placeholder: "text",
@@ -2493,6 +2495,7 @@ export default function botsPlugin(
               name: input.positionals.name,
               role: input.options.role,
               capabilities: areasOf(input.options.areas),
+              goal: input.options.goal,
               instructions: input.options.instructions,
             });
             const sectionId =
@@ -2528,6 +2531,7 @@ export default function botsPlugin(
               split: ",",
               description: agentText.terminal.areas,
             },
+            goal: { type: "string", placeholder: "text", description: agentText.terminal.goal },
             instructions: {
               type: "string",
               placeholder: "text",
@@ -2552,6 +2556,7 @@ export default function botsPlugin(
               name: input.options.name,
               role: input.options.role,
               capabilities: areasOf(input.options.areas),
+              goal: input.options.goal,
               instructions: input.options.instructions,
               sectionId: noSection ? null : section === undefined ? undefined : sectionOf(section),
             };
