@@ -19,6 +19,7 @@ import {
   getRun,
   runOfLineage,
   runsOf,
+  setRoutineEnabled,
   type Routine,
 } from "./store.js";
 
@@ -63,6 +64,7 @@ function setup() {
       return { threadId };
     },
     stop: async (_threadId: string) => {},
+    find: async (runId: string): Promise<string | null> => created.get(runId) ?? null,
     handoff: async (): Promise<RetryHandoff> => ({ kind: "re-run" }),
   };
   const host: RoutineHost = {
@@ -85,7 +87,7 @@ function setup() {
         },
       };
     },
-    findStarted: async (runId) => created.get(runId) ?? null,
+    findStarted: (runId) => behaviour.find(runId),
     task: async (threadId) => tasks.get(threadId) ?? { row: null, below: [] },
     stop: async (threadId) => {
       const run = runsOf(store, routineId()).find((each) => each.threadId === threadId);
@@ -287,6 +289,24 @@ describe("a run's task", () => {
     expect(getRun(t.store, run.id)).toMatchObject({ status: "timed_out" });
   });
 
+  it("still starting does not count towards its 60 minutes", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    await t.scheduler.sweep();
+    const [run] = t.runs();
+    t.set(run!.threadId!, row("starting"));
+    await t.scheduler.noteChange(run!.threadId!);
+    t.clock.now += 61 * MINUTE;
+    await t.scheduler.noteChange(run!.threadId!);
+    t.set(run!.threadId!, row("active"));
+    await t.scheduler.noteChange(run!.threadId!);
+    t.clock.now += 59 * MINUTE;
+    await t.scheduler.noteChange(run!.threadId!);
+    expect(t.calls.stops).toEqual([]);
+    expect(getRun(t.store, run!.id)!.status).toBe("running");
+  });
+
   it("with a question card tells the owner once and holds the routine, without a timeout", async () => {
     const t = setup();
     const run = await working(t);
@@ -415,6 +435,50 @@ describe("starting a run", () => {
     await t.scheduler.sweep();
     expect(t.calls.starts.map(({ at }) => at - startedAt)).toEqual([0, 30_000, 90_000]);
     expect(t.runs()[0]).toMatchObject({ status: "failed", error: "server busy" });
+  });
+
+  it("is not tried again once the owner paused the routine or hid its coworker", async () => {
+    for (const stopIt of [
+      (t: Setup) => setRoutineEnabled(t.store, t.routineId(), false, t.clock.now),
+      (t: Setup) => t.store.setHidden(t.bot.id, true, { kind: "owner", id: null }),
+    ]) {
+      const t = setup();
+      t.routine();
+      t.reachNext();
+      t.behaviour.start = async () => {
+        throw new Error("server busy");
+      };
+      await t.scheduler.sweep();
+      stopIt(t);
+      t.clock.now += 10 * MINUTE;
+      await t.scheduler.sweep();
+      expect(t.calls.starts).toHaveLength(1);
+      expect(t.runs()[0]).toMatchObject({ status: "skipped", error: "paused" });
+    }
+  });
+
+  it("whose task could not be looked up after a failed start is looked up again without a restart", async () => {
+    const t = setup();
+    t.routine();
+    t.reachNext();
+    const start = t.behaviour.start;
+    t.behaviour.start = async (routine, runId) => {
+      await start(routine, runId);
+      throw new Error("connection reset");
+    };
+    const find = t.behaviour.find;
+    t.behaviour.find = async () => {
+      throw new Error("host unreachable");
+    };
+    await t.scheduler.sweep();
+    t.behaviour.find = find;
+    t.clock.now += MINUTE;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.runs()[0]).toMatchObject({
+      status: "running",
+      threadId: t.created.get(t.runs()[0]!.id),
+    });
   });
 
   it("without a project, model or permission mode pauses the routine at once", async () => {

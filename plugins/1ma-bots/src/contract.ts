@@ -228,7 +228,7 @@ export const releasedDetailSchema = releasedBotSchema.extend(
 export type ReleasedDetail = z.infer<typeof releasedDetailSchema>;
 
 export const actorSchema = z.object({
-  kind: z.enum(["owner", "agent", "plugin", "system"]),
+  kind: z.enum(["owner", "agent", "plugin", "system", "routine"]),
   id: z.string().nullable(),
 });
 export type Actor = z.infer<typeof actorSchema>;

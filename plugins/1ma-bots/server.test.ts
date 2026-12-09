@@ -6096,6 +6096,11 @@ describe("a routine's task", () => {
       pluginMetadata: { routineRunId: runsOf(t.store, t.routine.id)[0]!.id },
     });
     expect(t.spawned().environment).toEqual({ type: "project-default" });
+    const launched = t.bb.storage
+      .database()
+      .prepare("SELECT actor_kind, actor_id FROM bot_events WHERE kind = 'thread.launched'")
+      .all();
+    expect(launched.at(-1)).toEqual({ actor_kind: "routine", actor_id: t.routine.id });
   });
 
   it("is not started, and the routine pauses, while a New tasks setting is missing", async () => {
@@ -6233,6 +6238,31 @@ describe("routines set up from chat", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("stay off when a one-time routine's time passes while its card is open", async () => {
+    const t = await chat();
+    const result = t.make({
+      coworker: "Marketer",
+      name: "Launch post",
+      message: "Post the launch",
+      runAt: new Date(START + 5 * 60_000).toISOString(),
+      timezone: "Europe/Warsaw",
+    });
+    const card = await t.card();
+    t.advance(10 * 60_000);
+    t.harness.behavior.submitInteraction(card.id, YES);
+    expect(t.textOf(await result)).toContain("has passed");
+    expect(t.routines()).toMatchObject([{ enabled: false, proposedByThreadId: "thr_chat" }]);
+  });
+
+  it("tell the agent to suggest the project folder when every run would make a new worktree", async () => {
+    const t = await chat({ ...READY, workplace: "branch" });
+    t.recordTurn("thr_other", "agent", "thr_sender");
+    expect(t.textOf(await t.make(WEEKLY, "thr_other"))).toContain("new worktree");
+    const plain = await chat();
+    plain.recordTurn("thr_other", "agent", "thr_sender");
+    expect(plain.textOf(await plain.make(WEEKLY, "thr_other"))).not.toContain("worktree");
   });
 
   it("stay off when the server restarts while the card is open", async () => {

@@ -117,6 +117,7 @@ interface RoutineRow {
 export interface RoutineRun {
   id: string;
   routineId: string;
+  trigger: "schedule" | "manual";
   status: RunStatus;
   skipReason: SkipReason | null;
   error: string | null;
@@ -140,7 +141,7 @@ export interface StartSettings {
   permissionMode: string;
 }
 
-const RUN_COLUMNS = `id, routine_id AS routineId, status, skip_reason AS skipReason, error,
+const RUN_COLUMNS = `id, routine_id AS routineId, trigger, status, skip_reason AS skipReason, error,
   thread_id AS threadId, scheduled_for AS scheduledFor, start_attempts AS startAttempts,
   retry_at AS retryAt, active_at AS activeAt, failed_request_id AS failedRequestId,
   failed_at AS failedAt, notified_at AS notifiedAt, created_at AS createdAt,
@@ -234,6 +235,8 @@ export function setRoutineEnabled(
   return store.transaction(() => {
     const routine = getRoutine(store, routineId);
     if (routine === null) throw new BotsError("not_found", agentText.routines.noRoutine(routineId));
+    if (enabled && routine.trigger.type === "once" && nextRunAfter(routine.trigger, now) === null)
+      throw new BotsError("conflict", agentText.routines.timePassed(routine.name, routine.id));
     const hidden = store.get(routine.botId).hidden;
     const pausedReason: PausedReason | null = hidden ? "coworker-hidden" : null;
     store.database
@@ -691,7 +694,7 @@ export function noteNotified(store: BotStore, runId: string, at: number): boolea
   );
 }
 
-export type Outcome = "succeeded" | "failed" | "timed_out";
+export type Outcome = "succeeded" | "failed" | "skipped" | "timed_out";
 
 // Ends an open run once; a failure counts towards pausing its routine unless
 // it is `uncounted`. Returns the routine's failures in a row, or null when the

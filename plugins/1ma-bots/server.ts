@@ -1923,7 +1923,7 @@ export default function botsPlugin(
         const { threadId } = await launch(
           routine.botId,
           routine.message,
-          { kind: "system", id: `routine:${routine.id}` },
+          { kind: "routine", id: routine.id },
           { start, title: routine.name, runId },
         );
         return { threadId, settings: startSettings };

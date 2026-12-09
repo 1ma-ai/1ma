@@ -277,7 +277,12 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       const now = data.getRoutine(store, before.id);
       if (now === null || !isDeepStrictEqual(shape(now), shape(before)))
         return agentText.routines.changedMeanwhile(shown.name, shown.id);
-      return act();
+      try {
+        return act();
+      } catch (error) {
+        if (error instanceof BotsError) return error.message;
+        throw error;
+      }
     });
   };
 
@@ -357,13 +362,18 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
           },
           host.now(),
         );
-        if (!mayConfirm) return agentText.routines.proposed(routine.name, routine.id);
-        return confirmed(
+        const note =
+          store.get(botId).newChat.workplace === "branch"
+            ? `\n${agentText.routines.branchWorkplace}`
+            : "";
+        if (!mayConfirm) return agentText.routines.proposed(routine.name, routine.id) + note;
+        const result = await confirmed(
           via,
           ctx,
           (signal) => confirm("create", routine, routine, () => turnedOn(routine.id), ctx, signal),
           routine,
         );
+        return typeof result === "string" ? result + note : result;
       },
     }),
     tool({

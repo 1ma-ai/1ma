@@ -53,7 +53,7 @@ export type TaskState = "gone" | "failed" | "pending" | "asking" | "done" | "wor
 export function taskState({ row, below }: RoutineTask): TaskState {
   if (row === null || row.archivedAt !== null) return "gone";
   if (row.status === "error") return "failed";
-  if (row.status === "pending") return "pending";
+  if (row.status === "pending" || row.status === "starting") return "pending";
   const all = [row, ...below];
   if (all.some((each) => each.hasPendingInteraction)) return "asking";
   return all.every((each) => each.status === "idle" && each.queuedWork === "none")
@@ -159,6 +159,14 @@ export function createRoutineScheduler(host: RoutineHost) {
         attach(run, found, null);
         return;
       }
+      if (run.startAttempts > START_RETRY_MS.length) {
+        await fail(run, "failed", "start-failed");
+        return;
+      }
+    }
+    if (run.trigger === "schedule" && (!routine.enabled || routine.pausedReason !== null)) {
+      data.finishRun(store, run.id, "skipped", host.now(), { error: "paused", uncounted: true });
+      return;
     }
     if (!data.noteStartAttempt(store, run.id, host.now())) return;
     const attempt = run.startAttempts + 1;
@@ -176,6 +184,8 @@ export function createRoutineScheduler(host: RoutineHost) {
         found = await host.findStarted(run.id);
       } catch (lookup) {
         host.warn(`routine run ${run.id} not looked up: ${messageOf(lookup)}`);
+        const wait = START_RETRY_MS[Math.min(attempt, START_RETRY_MS.length) - 1]!;
+        data.retryStartAt(store, run.id, host.now() + wait);
         return;
       }
       if (found !== null) attach(run, found, null);

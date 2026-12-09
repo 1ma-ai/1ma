@@ -169,7 +169,8 @@ waiting`. A task waiting on a question card holds its routine and pushes the own
   (default 50); at most 20 routines and 5 pending proposals per coworker.
 - Succeeded routine tasks are marked done automatically, so a daily routine does not fill the list.
   They are never archived by the scheduler: archiving would detach their sub-tasks.
-  Workplace "branch" makes a new worktree per run: the form warns and suggests "folder".
+  Workplace "branch" makes a new worktree per run: `routine_create` tells the agent so, and the agent
+  suggests "folder" to the owner.
 
 ### Events
 

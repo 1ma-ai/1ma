@@ -326,6 +326,8 @@ export const agentText = {
     `Letter ${number}/${limit} queued for ${name} in task ${threadId}. Delivery means it was accepted, not answered.`,
   routines: {
     noRoutine: (id: string) => `There is no routine ${id}; list them with routine_list.`,
+    timePassed: (name: string, id: string) =>
+      `The time of the one-time routine «${name}» (${id}) has passed, so it stays off. Set a new time first.`,
     onceInPast: "A one-time run must be in the future.",
     hashed: "A schedule names its times: H (a random time) is not taken.",
     plainWeekdays:
@@ -344,6 +346,8 @@ export const agentText = {
     nothingToChange: "Nothing to change: give a new name, message, schedule or enable.",
     listed: (shown: number, total: number) =>
       shown < total ? `${shown} of ${total} routines shown; name a coworker to see its own.` : "",
+    branchWorkplace:
+      "The coworker's New tasks start on a new branch, so every run of this routine makes a new worktree. Suggest to the owner that the coworker work in the project folder instead.",
     proposed: (name: string, id: string) =>
       `Saved as a proposal, off: the routine «${name}» (${id}). It runs only once the owner turns it on, which they do from a task where they write themselves. Tell the owner what you proposed and why.`,
     tooManyProposals: (max: number) =>
