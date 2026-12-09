@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 
+import { splitIncluded } from "../../plugins/1ma-superagent/src/release/gh-response.mjs";
+
 const gh = path.resolve(import.meta.dirname, "fake-gh/gh");
 const directory = mkdtempSync(path.join(tmpdir(), "fake-gh-"));
 const fixtures = path.join(directory, "fixtures.json");
@@ -31,6 +33,29 @@ describe("fake gh", () => {
     );
     assert.equal(result.status, 0);
     assert.deepEqual(JSON.parse(result.stdout), { number: 7 });
+  });
+
+  it("answers the call with --include as gh does: status line, headers, body", () => {
+    const args = [
+      "api",
+      "--include",
+      "--method",
+      "GET",
+      "-H",
+      "Accept: application/vnd.github+json",
+    ];
+    const found = call(...args, PULL);
+    assert.equal(found.status, 0);
+    const parsed = splitIncluded(found.stdout);
+    assert.equal(parsed?.httpStatus, 200);
+    assert.deepEqual(JSON.parse(parsed.body), { number: 7 });
+    const missing = call(...args, "/repos/example/app/pulls/8");
+    assert.equal(missing.status, 1);
+    assert.equal(splitIncluded(missing.stdout)?.httpStatus, 404);
+  });
+
+  it("refuses --include given twice", () => {
+    assert.equal(call("api", "--include", "--include", PULL).status, 2);
   });
 
   for (const spelling of [
