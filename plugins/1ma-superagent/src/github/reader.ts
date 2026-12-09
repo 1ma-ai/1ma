@@ -43,6 +43,46 @@ export interface PullRequest {
   readonly updatedAt: number;
 }
 
+const shaSchema = z.string().regex(/^[0-9a-f]{40}$/);
+
+const pullDetailSchema = z.object({
+  number: z.number().int().positive(),
+  state: z.enum(["open", "closed"]),
+  merged: z.boolean(),
+  draft: z.boolean(),
+  mergeable_state: z.string(),
+  merge_commit_sha: shaSchema.nullable(),
+  head: z.object({ sha: shaSchema }),
+  base: z.object({ ref: z.string() }),
+});
+
+export interface PullDetail {
+  readonly number: number;
+  readonly state: "open" | "closed";
+  readonly merged: boolean;
+  readonly draft: boolean;
+  readonly baseRef: string;
+  readonly headSha: string;
+  readonly mergeableState: string;
+  readonly mergeCommitSha: string | null;
+}
+
+export type CompareStatus = "ahead" | "behind" | "identical" | "diverged";
+
+const compareSchema = z
+  .object({ status: z.enum(["ahead", "behind", "identical", "diverged"]) })
+  .strict();
+const commitSchema = z.object({ sha: shaSchema, parents: z.array(shaSchema) }).strict();
+const commitPullsSchema = z.array(
+  z
+    .object({
+      number: z.number().int().positive(),
+      merged_at: z.string().nullable(),
+      merge_commit_sha: shaSchema.nullable(),
+    })
+    .strict(),
+);
+
 export class GitHubError extends Error {
   constructor(message: string) {
     super(message);
@@ -80,7 +120,19 @@ export interface GitHubReader {
   ): Promise<BuildVerdict>;
 }
 
-export function createGitHubReader(gh: GhApi): GitHubReader {
+export interface LandingReads {
+  pullDetail(repo: string, number: number, signal: AbortSignal): Promise<PullDetail>;
+  compareStatus(
+    repo: string,
+    base: string,
+    head: string,
+    signal: AbortSignal,
+  ): Promise<CompareStatus>;
+  commitParents(repo: string, sha: string, signal: AbortSignal): Promise<string[]>;
+  mergedPullsOf(repo: string, sha: string, signal: AbortSignal): Promise<number[]>;
+}
+
+export function createGitHubReader(gh: GhApi): GitHubReader & LandingReads {
   async function getJson<T>(
     request: GhRequest,
     schema: z.ZodType<T>,
@@ -115,6 +167,33 @@ export function createGitHubReader(gh: GhApi): GitHubReader {
       );
       if (head === undefined) throw new GitHubError(`${repo} has no commits on main`);
       return head.sha;
+    },
+    async pullDetail(repo, number, signal) {
+      const raw = await getJson({ op: "pull", repo, number }, pullDetailSchema, signal);
+      return {
+        number: raw.number,
+        state: raw.state,
+        merged: raw.merged,
+        draft: raw.draft,
+        baseRef: raw.base.ref,
+        headSha: raw.head.sha,
+        mergeableState: raw.mergeable_state,
+        mergeCommitSha: raw.merge_commit_sha,
+      };
+    },
+    async compareStatus(repo, base, head, signal) {
+      return (await getJson({ op: "compare", repo, base, head }, compareSchema, signal)).status;
+    },
+    async commitParents(repo, sha, signal) {
+      const commit = await getJson({ op: "commit", repo, sha }, commitSchema, signal);
+      if (commit.sha !== sha) throw new GitHubError(`gh api commit ${sha}: answered ${commit.sha}`);
+      return commit.parents;
+    },
+    async mergedPullsOf(repo, sha, signal) {
+      const pulls = await getJson({ op: "commitPulls", repo, sha }, commitPullsSchema, signal);
+      return pulls
+        .filter((pull) => pull.merged_at !== null && pull.merge_commit_sha === sha)
+        .map((pull) => pull.number);
     },
     async recentPulls(repo, since, signal) {
       const collect = async (

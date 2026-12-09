@@ -15,10 +15,10 @@ import { releasePrepareOutput } from "../host-contract.js";
 import { attemptDir, errorCode, readJsonFile, releaseRoot, writeJsonAtomic } from "./host-files.js";
 
 const LOCAL_TIMEOUT_MS = 60_000;
-const NETWORK_TIMEOUT_MS = 180_000;
+export const NETWORK_TIMEOUT_MS = 180_000;
 const OUTPUT_LIMIT = 4 * 1024 * 1024;
 
-interface GitResult {
+export interface GitResult {
   code: number;
   stdout: string;
   stderr: string;
@@ -32,11 +32,11 @@ function gitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function brief(text: string): string {
+export function brief(text: string): string {
   return text.trim().split("\n").slice(-3).join(" ").slice(0, 400);
 }
 
-function git(
+export function git(
   cwd: string,
   args: string[],
   signal: AbortSignal,
@@ -69,7 +69,7 @@ async function gitOk(
   return result.stdout.trim();
 }
 
-async function hasCommit(repo: string, sha: string, signal: AbortSignal): Promise<boolean> {
+export async function hasCommit(repo: string, sha: string, signal: AbortSignal): Promise<boolean> {
   return (await git(repo, ["cat-file", "-e", `${sha}^{commit}`], signal)).code === 0;
 }
 

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { GhRequest } from "../host-contract.js";
+import { ghPath } from "../host-contract.js";
 import { RECENT_PAGE_SIZE, createGitHubReader } from "./reader.js";
 
 function apiPull(number: number, updatedAt: string, overrides: Record<string, unknown> = {}) {
@@ -90,5 +92,94 @@ describe("GitHub reader", () => {
     await expect(forbidden.buildVerdict(build, signal)).rejects.toThrow("HTTP 403");
     const offline = createGitHubReader(async () => ({ status: "error", message: "network" }));
     await expect(offline.buildVerdict(build, signal)).rejects.toThrow("network");
+  });
+});
+
+describe("GitHub reads of the landing", () => {
+  const signal = new AbortController().signal;
+  const M = "a".repeat(40);
+  const H = "b".repeat(40);
+  const X = "c".repeat(40);
+
+  function github(answers: Record<string, unknown>) {
+    const requests: GhRequest[] = [];
+    const reader = createGitHubReader(async (request) => {
+      requests.push(request);
+      const path = ghPath(request);
+      if (!(path in answers)) return { status: "error", message: "HTTP 404", httpStatus: 404 };
+      return { status: "ok", body: JSON.stringify(answers[path]) };
+    });
+    return { reader, requests };
+  }
+
+  const detail = {
+    number: 7,
+    state: "open",
+    merged: false,
+    draft: false,
+    mergeable_state: "clean",
+    merge_commit_sha: X,
+    head: { sha: H, ref: "feature" },
+    base: { ref: "main" },
+    title: "ignored",
+  };
+
+  it("6 reads a PR's detail in one request", async () => {
+    const { reader, requests } = github({ "/repos/example/app/pulls/7": detail });
+    expect(await reader.pullDetail("example/app", 7, signal)).toEqual({
+      number: 7,
+      state: "open",
+      merged: false,
+      draft: false,
+      baseRef: "main",
+      headSha: H,
+      mergeableState: "clean",
+      mergeCommitSha: X,
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("6 a PR detail without a merge field is an error, not a default", async () => {
+    const { merged: _merged, ...withoutMerged } = detail;
+    for (const body of [withoutMerged, { ...detail, merge_commit_sha: "main" }]) {
+      const { reader } = github({ "/repos/example/app/pulls/7": body });
+      await expect(reader.pullDetail("example/app", 7, signal)).rejects.toThrow("unexpected shape");
+    }
+  });
+
+  it("6 repair gate reads only the status of compare M...H", async () => {
+    const { reader, requests } = github({
+      [`/repos/example/app/compare/${M}...${H}`]: { status: "ahead" },
+    });
+    expect(await reader.compareStatus("example/app", M, H, signal)).toBe("ahead");
+    expect(requests).toEqual([{ op: "compare", repo: "example/app", base: M, head: H }]);
+    const odd = github({ [`/repos/example/app/compare/${M}...${H}`]: { status: "unknown" } });
+    await expect(odd.reader.compareStatus("example/app", M, H, signal)).rejects.toThrow(
+      "unexpected shape",
+    );
+  });
+
+  it("7 keeps only merged PRs whose merge commit is the commit", async () => {
+    const { reader, requests } = github({
+      [`/repos/example/app/commits/${X}/pulls`]: [
+        { number: 3, merged_at: "2026-12-08T10:00:00Z", merge_commit_sha: X },
+        { number: 4, merged_at: null, merge_commit_sha: X },
+        { number: 5, merged_at: "2026-12-08T10:00:00Z", merge_commit_sha: H },
+      ],
+    });
+    expect(await reader.mergedPullsOf("example/app", X, signal)).toEqual([3]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("reads a commit's parents in one request", async () => {
+    const { reader, requests } = github({
+      [`/repos/example/app/commits/${X}`]: { sha: X, parents: [M, H] },
+    });
+    expect(await reader.commitParents("example/app", X, signal)).toEqual([M, H]);
+    expect(requests).toHaveLength(1);
+    const other = github({ [`/repos/example/app/commits/${X}`]: { sha: M, parents: [] } });
+    await expect(other.reader.commitParents("example/app", X, signal)).rejects.toThrow(
+      `answered ${M}`,
+    );
   });
 });
