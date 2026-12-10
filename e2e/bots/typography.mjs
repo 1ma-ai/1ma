@@ -28,7 +28,16 @@ export const SAMPLE_ANSWER = [
   "Исправил часовой пояс. Проверьте вечером: до 22:00 бот должен отвечать сам.",
 ].join("\n");
 
+// bb wraps only assistant answers in its selectable-prose element; user
+// messages render markdown too, outside it.
+export const ANSWER =
+  "[data-message-column] > [data-sidebar-swipe-selectable] [data-markdown-preview]";
+export const ANSWER_COLOR = "color-mix(in srgb, var(--foreground) 90%, transparent)";
+
 export const usePalette = (id) => server.bb(["theme", "set", id]);
+
+export const px = (value) => Math.round(parseFloat(value) * 10) / 10;
+const fontSize = async (locator) => px(await locator.evaluate((n) => getComputedStyle(n).fontSize));
 
 export async function openThread(browser, { device, theme, projectId = projects.alpha, threadId }) {
   const context = await browser.newContext({ ...DEVICES[device], colorScheme: theme });
@@ -36,11 +45,7 @@ export async function openThread(browser, { device, theme, projectId = projects.
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
   await page.goto(`${server.url}/projects/${projectId}/threads/${threadId}`);
-  await waitDrawn(
-    page,
-    page.locator("[data-message-column] [data-markdown-preview] h2").first(),
-    `typography-${device}-${theme}`,
-  );
+  await waitDrawn(page, page.locator(`${ANSWER} h2`).first(), `typography-${device}-${theme}`);
   await page.evaluate(() => document.fonts.ready);
   return { context, page, problems };
 }
@@ -61,7 +66,7 @@ export async function waitPalette(page, id) {
 // the browser computes them, and colors compared through probe elements so
 // that both sides go through the same color serialization.
 export function measure(page) {
-  return page.evaluate(() => {
+  return page.evaluate((prose) => {
     const style = (selector) => {
       const node = document.querySelector(selector);
       if (node === null) throw new Error(`not drawn: ${selector}`);
@@ -75,13 +80,15 @@ export function measure(page) {
       probe.remove();
       return color;
     };
-    const prose = "[data-message-column] [data-markdown-preview]";
     const heading = style(`${prose} h2`);
+    const paragraph = style(`${prose} p`);
     return {
       phoneScale: matchMedia("(max-width: 767px) and (pointer: coarse)").matches,
       interLoaded: document.fonts.check('16px "Inter Variable"', "Причина"),
       proseFont: style(prose).fontFamily,
-      body: style(`${prose} p`).fontSize,
+      body: paragraph.fontSize,
+      answerColor: paragraph.color,
+      listColor: style(`${prose} ul`).color,
       heading: { size: heading.fontSize, weight: heading.fontWeight, color: heading.color },
       inlineCode: style(`${prose} p code`).fontSize,
       codeBlock: style(`${prose} pre code`).fontSize,
@@ -93,7 +100,58 @@ export function measure(page) {
         ink: colorOf("var(--ink)"),
       },
     };
-  });
+  }, ANSWER);
+}
+
+// The chrome around the chat: the open task's sidebar row, a menu, a dialog
+// title and a settings page. Takes screenshots on the way; returns sizes.
+export async function measureChrome(page, { device, name, threadTitle }) {
+  if (device === "phone") {
+    await page
+      .getByRole("button", { name: /^toggle sidebar/i })
+      .first()
+      .click();
+  }
+  const row = page
+    .locator("[data-sidebar-thread-selected]")
+    .getByText(threadTitle, { exact: true })
+    .first();
+  await row.waitFor({ timeout: 10_000 });
+  const sidebarRow = await fontSize(row);
+
+  // The project row's trailing controls cover its actions button for the
+  // pointer; the keyboard opens the same menu.
+  await page.getByRole("button", { name: "Alpha actions", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const item = page.getByRole("menuitem").first();
+  await item.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-menu`);
+  const menuItem = await fontSize(item);
+
+  // "Remove" only asks for confirmation; Escape closes the question.
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+  const title = page.getByRole("dialog").locator("h2", { hasText: "Remove project?" });
+  await title.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-dialog`);
+  const dialogTitle = await fontSize(title);
+  await page.keyboard.press("Escape");
+  await title.waitFor({ state: "detached", timeout: 10_000 });
+
+  await page.goto(`${server.url}/settings`);
+  const section = page.locator("section[data-settings-anchor] h2").first();
+  await waitDrawn(page, section, `${name}-settings`);
+  const label = page.locator("[data-control-placement] > div:first-child p:first-child").first();
+  await shoot(page, `${name}-settings`);
+  return {
+    sidebarRow,
+    menuItem,
+    dialogTitle,
+    settingsTitle: await fontSize(section),
+    settingsLabel: {
+      size: await fontSize(label),
+      weight: await label.evaluate((n) => getComputedStyle(n).fontWeight),
+    },
+  };
 }
 
 export const colorsOf = (page, values) =>

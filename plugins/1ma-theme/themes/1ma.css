@@ -205,6 +205,11 @@ section[data-settings-anchor] h2 {
   line-height: 1.5rem;
 }
 
+/* A settings row's label (its description is the second paragraph). */
+[data-control-placement] > div:first-child p:first-child {
+  font-weight: 500;
+}
+
 time {
   font-variant-numeric: tabular-nums;
 }
@@ -244,4 +249,11 @@ time {
   [data-markdown-preview] :is(pre, pre code) {
     font-size: var(--text-xs);
   }
+}
+
+/* Assistant answers read at 90% of the text color; headings, user messages
+ * and everything else stay at full color. bb wraps only assistant prose in
+ * its selectable-prose element. */
+[data-message-column] > [data-sidebar-swipe-selectable] [data-markdown-preview] :is(p, ul, ol) {
+  color: color-mix(in srgb, var(--foreground) 90%, transparent);
 }

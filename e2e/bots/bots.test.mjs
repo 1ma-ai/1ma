@@ -47,13 +47,16 @@ import {
   waitDrawn,
 } from "./sidebar.mjs";
 import {
+  ANSWER_COLOR,
   BB_PALETTE,
   DEVICES,
   PALETTE,
   SAMPLE_ANSWER,
   colorsOf,
   measure,
+  measureChrome,
   openThread,
+  px,
   shoot,
   usePalette,
   waitPalette,
@@ -1648,20 +1651,34 @@ describe("1ma theme typography", () => {
       heading: 18,
       codeBlock: 13,
       composer: 14,
+      sidebarRow: 14,
       menuItem: 14,
+      dialogTitle: 20,
       settingsTitle: 16,
     },
-    phone: { body: 16, heading: 18, codeBlock: 14, composer: 16 },
+    phone: {
+      body: 16,
+      heading: 18,
+      codeBlock: 14,
+      composer: 16,
+      sidebarRow: 16,
+      menuItem: 16,
+      dialogTitle: 20,
+      settingsTitle: 16,
+    },
   };
+  // bb's own body text, from its type scale: what the palette replaces.
+  const BB_BODY = { desktop: 13, phone: 15 };
   const TEXT = { light: "oklch(0.21 0.006 285.885)", dark: "oklch(0.97 0 0)" };
   const INK = { light: "oklch(0.3211 0 0)", dark: "oklch(0.81 0 0)" };
+  const THREAD_TITLE = "Typography sample";
   let browser;
   let sample;
 
   before(async () => {
     sample = regularThread(
       projects.alpha,
-      "Typography sample",
+      THREAD_TITLE,
       `Why does the widget stop answering at night? [stub:reply ${SAMPLE_ANSWER}]`,
     );
     await waitTurns(sample, 1);
@@ -1681,20 +1698,28 @@ describe("1ma theme typography", () => {
       for (const theme of ["light", "dark"]) {
         it(`${tag === "before" ? "shows bb's" : "applies the 1ma"} type on a ${device} in the ${theme} theme`, async () => {
           usePalette(palette);
+          const { appearance } = await server.api("GET", "/system/config");
+          assert.equal(appearance.themeId, palette);
           const { context, page, problems } = await openThread(browser, {
             device,
             theme,
             threadId: sample,
           });
+          const name = `${tag}-${device}-${theme}`;
           try {
             await waitPalette(page, palette);
-            await shoot(page, `${tag}-${device}-${theme}`);
-            if (tag === "before") return;
-
+            await shoot(page, name);
             const seen = await measure(page);
-            const want = EXPECTED[device];
-            const px = (value) => Math.round(parseFloat(value) * 10) / 10;
             assert.equal(seen.phoneScale, device === "phone", "the phone type scale applies");
+
+            if (tag === "before") {
+              assert.equal(px(seen.body), BB_BODY[device], "bb's own type scale is the baseline");
+              await measureChrome(page, { device, name, threadTitle: THREAD_TITLE });
+              assert.deepEqual(problems, []);
+              return;
+            }
+
+            const want = EXPECTED[device];
             assert.ok(seen.interLoaded, "Inter is loaded");
             assert.match(seen.proseFont, /^"Inter Variable"/);
             assert.deepEqual(
@@ -1715,42 +1740,33 @@ describe("1ma theme typography", () => {
                 composer: want.composer,
               },
             );
-            const [text, ink] = await colorsOf(page, [TEXT[theme], INK[theme]]);
+            const [text, ink, answer] = await colorsOf(page, [
+              TEXT[theme],
+              INK[theme],
+              ANSWER_COLOR,
+            ]);
+            assert.notEqual(answer, text);
             assert.deepEqual(
               {
                 text: seen.colors.text,
                 foreground: seen.colors.foreground,
                 heading: seen.heading.color,
+                answer: seen.answerColor,
+                list: seen.listColor,
                 ink: seen.colors.ink,
               },
-              { text, foreground: text, heading: text, ink },
-              "text uses the 1ma color; bb's ink, which surfaces derive from, is unchanged",
+              { text, foreground: text, heading: text, answer, list: answer, ink },
+              "text uses the 1ma color, answers at 90%; bb's ink, which surfaces derive from, is unchanged",
             );
 
-            if (device === "desktop") {
-              const actions = page.getByRole("button", { name: "Alpha actions", exact: true });
-              // The project row's trailing controls cover the button for the
-              // pointer; the keyboard opens the same menu.
-              await actions.focus();
-              await page.keyboard.press("Enter");
-              const item = page.getByRole("menuitem").first();
-              await item.waitFor({ timeout: 10 * SECOND });
-              await shoot(page, `after-menu-${theme}`);
-              assert.equal(
-                px(await item.evaluate((n) => getComputedStyle(n).fontSize)),
-                want.menuItem,
-              );
-              await page.keyboard.press("Escape");
-
-              await page.goto(`${server.url}/settings`);
-              const title = page.locator("section[data-settings-anchor] h2").first();
-              await waitDrawn(page, title, `settings-${theme}`);
-              await shoot(page, `after-settings-${theme}`);
-              assert.equal(
-                px(await title.evaluate((n) => getComputedStyle(n).fontSize)),
-                want.settingsTitle,
-              );
-            }
+            const chrome = await measureChrome(page, { device, name, threadTitle: THREAD_TITLE });
+            assert.deepEqual(chrome, {
+              sidebarRow: want.sidebarRow,
+              menuItem: want.menuItem,
+              dialogTitle: want.dialogTitle,
+              settingsTitle: want.settingsTitle,
+              settingsLabel: { size: want.body, weight: "500" },
+            });
             assert.deepEqual(problems, []);
           } finally {
             await context.close();
