@@ -140,7 +140,10 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await row.waitFor({ timeout: 10_000 });
   const sidebarRow = await fontSize(row);
   const glyph = (id) =>
-    threadLink(page, id).locator("xpath=..").locator("[data-thread-status-glyph] > *").first();
+    threadLink(page, id)
+      .locator("xpath=ancestor::*[.//*[@data-sidebar-thread-trailing]][1]")
+      .locator("[data-sidebar-thread-trailing] [data-thread-status-glyph] > *")
+      .first();
   const working = glyph(statusThreads.working);
   await working.waitFor({ timeout: 30_000 });
   const done = glyph(statusThreads.done);
