@@ -364,6 +364,11 @@ export class PrStore {
     return this.#db.transaction(() => {
       const current = this.get(repo, number);
       if (current === null || current.headSha !== head) return false;
+      // A card asked before a withdrawal was read may still offer the chat that withdrew.
+      const known = new Set(this.claimants(repo, number));
+      const chosenChat = `${chosen.serverId}:${chosen.threadId}`;
+      if (!known.has(chosenChat)) return false;
+      const listed = claimants.filter((chat) => known.has(chat));
       const moved =
         current.deliveryServerId !== chosen.serverId ||
         current.deliveryThreadId !== chosen.threadId;
@@ -386,7 +391,7 @@ export class PrStore {
           repo,
           number,
           head,
-          [...new Set(claimants)].toSorted().join(","),
+          [...new Set(listed)].toSorted().join(","),
           `${chosen.serverId}:${chosen.threadId}`,
           now,
         );

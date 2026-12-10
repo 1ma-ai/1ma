@@ -1199,6 +1199,71 @@ describe("two claims before any link", () => {
     expect(store.claimants("example/app", 7).toSorted()).toEqual(["linux:thr_a", "mac:thr_b"]);
   });
 
+  it("takes no answer to a card that offers a task whose withdrawal was read", async () => {
+    const t = choiceAcrossServers(["thr_a"]);
+    const questions = new QuestionStore(t.db);
+    const kinds = new Map([["pr_conflict", conflictKind(t.prStore, t.store)]]);
+    const pass = async (now: number) => {
+      await t.run(now);
+      await askAboutConflicts(t.prStore, questions, now);
+    };
+    const card = () => questions.waiting().find((question) => question.kind === "pr_conflict");
+    await t.run(10_000);
+    const claimants = ["linux:thr_a", "mac:thr_mac"];
+    const chosen = { serverId: "linux", threadId: "thr_a" };
+    expect(t.prStore.choose("example/app", 7, "sha7", claimants, chosen, 11_000)).toBe(true);
+    t.pulls[0] = pull(7, { author: "mac-bot", headSha: "sha7b", updatedAt: 15_000 });
+    await pass(20_000);
+    const asked = card();
+    expect(asked?.card.options.map((option) => option.id)).toEqual(["keep", "move:0"]);
+    expect(questions.markOpen(asked!.id, "thr_bot", "token", 21_000)).toBe(true);
+    t.metadata.thr_mac = { claims: [] };
+    t.pulls.splice(0);
+    await t.run(30_000);
+    expect(questions.answer(asked!.id, "token", "move:0", kinds, 31_000)).toBe("stale");
+    expect(t.prStore.get("example/app", 7)?.deliveryThreadId).toBe("thr_a");
+    t.failing.add("mac");
+    t.pulls.push(pull(7, { author: "mac-bot", headSha: "sha7c", updatedAt: 35_000 }));
+    await pass(40_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      deliveryThreadId: "thr_a",
+      conflictChat: null,
+    });
+  });
+
+  it("asks again when a task that withdrew before the owner's answer claims again", async () => {
+    const t = choiceAcrossServers(["thr_a"]);
+    const questions = new QuestionStore(t.db);
+    const kinds = new Map([["pr_conflict", conflictKind(t.prStore, t.store)]]);
+    await t.run(10_000);
+    const claimants = ["linux:thr_a", "mac:thr_mac"];
+    const chosen = { serverId: "linux", threadId: "thr_a" };
+    expect(t.prStore.choose("example/app", 7, "sha7", claimants, chosen, 11_000)).toBe(true);
+    t.pulls[0] = pull(7, { author: "mac-bot", headSha: "sha7b", updatedAt: 15_000 });
+    await t.run(20_000);
+    await askAboutConflicts(t.prStore, questions, 20_000);
+    const asked = questions.waiting().find((question) => question.kind === "pr_conflict");
+    expect(questions.markOpen(asked!.id, "thr_bot", "token", 21_000)).toBe(true);
+    t.metadata.thr_mac = { claims: [] };
+    t.pulls.splice(0);
+    await t.run(30_000);
+    expect(questions.answer(asked!.id, "token", "keep", kinds, 31_000)).toBe("applied");
+    t.metadata.thr_mac = claimsOf(7);
+    t.pulls.push(pull(7, { author: "mac-bot", headSha: "sha7b", updatedAt: 35_000 }));
+    await t.run(40_000);
+    expect(t.prStore.get("example/app", 7)?.conflictChat).toBe("mac:thr_mac");
+  });
+
+  it("seeds a claim link recorded before the known claimants were stored", () => {
+    const db = new Database(":memory:");
+    const at = MIGRATIONS.findIndex((statement) => statement.includes("CREATE TABLE pr_claimants"));
+    for (const statement of MIGRATIONS.slice(0, at)) db.exec(statement);
+    const store = new PrStore(db, () => repoPolicy([], []));
+    store.record(pull(7), { kind: "claim", serverId: "linux", threadId: "thr_a" }, null, 1);
+    db.exec(MIGRATIONS[at]!);
+    expect(store.claimants("example/app", 7)).toEqual(["linux:thr_a"]);
+  });
+
   it("keeps an unread claimant last seen holding its claim", async () => {
     const t = choiceAcrossServers(["thr_a"]);
     await t.run(10_000);
