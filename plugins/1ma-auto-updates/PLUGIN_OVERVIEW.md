@@ -23,5 +23,5 @@ Keeps provider CLIs and plugins up to date without breaking work in progress.
 ## What it reads and changes
 
 It reads the task list, the machines and their provider CLI status, and the
-plugin list. It runs the same updates as `bb updates apply` and
-`bb plugin update`, and nothing else.
+plugin list. It runs the same updates as `1ma updates apply` and
+`1ma plugin update`, and nothing else.

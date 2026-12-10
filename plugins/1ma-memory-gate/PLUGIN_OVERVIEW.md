@@ -61,7 +61,7 @@ whatever runs the container decides. Three outcomes:
 
 - Works on Linux only. A machine that is not Linux lets every turn through
   once its first answer says so; before that the ordinary no-reading rule
-  applies. `bb memory-gate status` says so.
+  applies. `1ma memory-gate status` says so.
 - A running task is never stopped, and a reply to a running turn never
   waits.
 - **Send now** skips this plugin's wait, but bb's core can still hold the
@@ -73,7 +73,7 @@ whatever runs the container decides. Three outcomes:
   gave a usable reading, and its last reconnect. Once it has been unreadable
   for 30 seconds, new turns there go ahead unchecked. The log says so once
   when this starts, and once when the next usable reading arrives;
-  `bb memory-gate status` shows it.
+  `1ma memory-gate status` shows it.
 - If the plugin's memory sampler has stopped (bb does not restart a finished
   background service, and restarts a crashed one only after a pause), every
   checked turn goes ahead at once and held messages are tried again; the log
@@ -85,7 +85,7 @@ whatever runs the container decides. Three outcomes:
 - An inline send this plugin let through and a later check then held keeps
   its share until that message is tried again, at most 2 minutes: bb reports
   nothing that ties the new queued message to the attempt.
-- `bb memory-gate status` counts held messages (not tasks) per machine, and
+- `1ma memory-gate status` counts held messages (not tasks) per machine, and
   says so when the held list cannot be had. Its "needed" figure is the
   threshold of the memory check; it does not apply when a task goes ahead
   under **Always allow this many tasks** or the gate is off. It lists at

@@ -2,7 +2,7 @@ Switches 1ma between saved servers.
 
 On a computer, the server buttons sit in the top bar right after the
 "collapse task list" button, above the open list. When the list is collapsed
-or too narrow, bb shows the task's name in that spot, so the switcher hides
+or too narrow, 1ma shows the task's name in that spot, so the switcher hides
 meanwhile. It also hides when the history buttons or the sidebar header's
 controls take up the same row.
 

@@ -95,6 +95,27 @@ for (const plugin of marketplace.plugins) {
   }
 }
 
+// The texts the app shows on a plugin's listing are in English (owner,
+// 10.12.2026), and they call the terminal command 1ma (AGENTS.md).
+const listingTexts = [
+  ["marketplace", marketplace.description],
+  ...marketplace.plugins.map((plugin) => [`marketplace ${plugin.id}`, plugin.description]),
+];
+for (const [dir, manifest] of manifests) {
+  listingTexts.push([`${dir}: description`, manifest.description]);
+  listingTexts.push([`${dir}: bb.description`, manifest.bb?.description]);
+  const overviewPath = path.join(root, dir, "PLUGIN_OVERVIEW.md");
+  if (!existsSync(overviewPath)) continue;
+  const overview = await readFile(overviewPath, "utf8");
+  listingTexts.push([`${dir}/PLUGIN_OVERVIEW.md`, overview]);
+  if (/`bb [a-z]|\bbb-cli\b/.test(overview)) {
+    errors.push(`${dir}/PLUGIN_OVERVIEW.md: the terminal command and its skill are called 1ma`);
+  }
+}
+for (const [where, text] of listingTexts) {
+  if (/\p{Script=Cyrillic}/u.test(text ?? "")) errors.push(`${where}: listing text is not in English`);
+}
+
 if (errors.length > 0) {
   console.error("marketplace check failed:");
   for (const error of errors) console.error(`  - ${error}`);

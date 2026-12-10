@@ -1,4 +1,4 @@
-A compact task board under the composer on bb's home screen.
+A compact task board under the composer on 1ma's home screen.
 
 ## What it does
 
@@ -15,4 +15,4 @@ It reads the live task list through the SDK (`experimental_useSidebarThreads`)
 and the "done" marks through Focus Board's `done_list` RPC. It has no database
 or browser storage of its own. It rereads the marks every 20 seconds, because
 Focus Board's realtime event reaches only Focus Board itself. Focus Board must
-be turned on on the same bb server.
+be turned on on the same 1ma server.
