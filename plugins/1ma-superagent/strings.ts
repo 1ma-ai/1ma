@@ -16,6 +16,12 @@ const english = {
     "Nothing: the link stays as it is until you decide. The link is only the address for review comments.",
   conflictRecommendation: (current: string) =>
     `I recommend keeping ${current}: nobody withdrew its claim.`,
+  conflictObservedUnlinked: (pr: string, chats: readonly string[]) =>
+    `Several tasks claimed ${pr}: ${chats.join(", ")}. Until you pick one, it gets no review and is not merged.`,
+  conflictAffectedUnlinked:
+    "The pull request waits: no review, no merge, and its author gets no comments.",
+  conflictRecommendationUnlinked:
+    "Pick the task that is still working on this pull request; the others' claims are then ignored for this version.",
   conflictKeep: (chat: string) => `Keep ${chat}`,
   conflictMove: (chat: string) => `Move to ${chat}`,
   recommended: "recommended",
@@ -155,6 +161,11 @@ const russian = {
     "Ничего: связь остаётся прежней, пока вы не решите. Связь — только адрес замечаний.",
   conflictRecommendation: (current: string) =>
     `Рекомендую оставить ${current}: его заявку никто не снимал.`,
+  conflictObservedUnlinked: (pr: string, chats: readonly string[]) =>
+    `${pr} заявили несколько задач: ${chats.join(", ")}. Пока вы не выберете одну, он не проходит ревью и не сливается.`,
+  conflictAffectedUnlinked: "PR ждёт: ни ревью, ни слияния, автор не получает замечаний.",
+  conflictRecommendationUnlinked:
+    "Выберите задачу, которая ещё работает над этим PR; заявки остальных для этой версии будут не в счёт.",
   conflictKeep: (chat: string) => `Оставить ${chat}`,
   conflictMove: (chat: string) => `Перенести на ${chat}`,
   recommended: "рекомендую",

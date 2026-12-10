@@ -1,4 +1,8 @@
-import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import {
+  createFakePluginHost,
+  makePluginAgentConfigurationContext,
+  makeThreadResponse,
+} from "@get-bb/plugin-sdk/testing";
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import { describe, expect, it } from "vitest";
 import { PrStore } from "./src/pr-store.js";
@@ -64,6 +68,33 @@ describe("1ma-superagent server", () => {
     });
     await harness.lifecycle.dispose();
   });
+
+  it.each(["executor", "control"])(
+    "offers the reply tool with the claim tool before any claim on a %s server",
+    async (role) => {
+      const { bb, harness } = createFakePluginHost({
+        pluginId: "1ma-superagent",
+        settings: { role, repos: JSON.stringify([{ repo: "example/app" }]) },
+      });
+      await createPlugin({ executors: () => [fakeExecutor("mac", [], [])] })(bb);
+      const tools = async (gitRemoteUrl: string) =>
+        (
+          await harness.behavior.resolveAgentConfiguration(
+            makePluginAgentConfigurationContext({
+              thread: { id: "thr_author" },
+              project: { id: "proj", kind: "standard", name: "App", gitRemoteUrl },
+            }),
+          )
+        ).tools.map((tool) => (typeof tool === "string" ? tool : tool.name));
+      expect(await tools("https://github.com/example/app.git")).toEqual(
+        expect.arrayContaining(["sa_claim_pr", "sa_review_reply"]),
+      );
+      expect(await tools("https://github.com/example/other.git")).toEqual(
+        expect.not.arrayContaining(["sa_review_reply"]),
+      );
+      await harness.lifecycle.dispose();
+    },
+  );
 
   it("does not run a pass on a server in the executor role", async () => {
     const { harness, calls } = await setup({ role: "executor" });

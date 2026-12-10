@@ -311,4 +311,25 @@ export const MIGRATIONS: string[] = [
     failed_at INTEGER NOT NULL,
     PRIMARY KEY (repo, number)
   ) STRICT`,
+  // The owner's choice between claimants of one pull request, valid for that head and set.
+  `CREATE TABLE pr_claim_choices (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    claimants TEXT NOT NULL,
+    chosen TEXT NOT NULL,
+    chosen_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+  ) STRICT`,
+  // A deploy result whose pull request had no address yet; sent once one appears.
+  `CREATE TABLE release_owed (
+    target_id TEXT NOT NULL,
+    fact_key TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    pr INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (target_id, fact_key, pr)
+  ) STRICT`,
 ];

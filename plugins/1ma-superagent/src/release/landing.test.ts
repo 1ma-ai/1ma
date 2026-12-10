@@ -1229,6 +1229,35 @@ describe("reporting attempts", () => {
     await f.pass();
     expect(f.messages()).toEqual([]);
     expect(f.incidents()).toEqual([expect.objectContaining({ kind: "no_address", detail: "#7" })]);
+    f.db.prepare("UPDATE pr_links SET delivery_thread_id = 'author-7'").run();
+    await f.pass();
+    await f.pass();
+    expect(f.messages()).toEqual([
+      expect.objectContaining({ pr: 7, kind: "on_server", thread: "author-7" }),
+    ]);
+  });
+
+  it("a deploy result for a pull request merged without a link goes out once it gets one", async () => {
+    const f = fixture();
+    await f.pass();
+    const y = f.push();
+    f.world.commitPulls.set(y, [9]);
+    f.world.pulls.set(9, { ...openPull(9, H2), state: "closed", merged: true });
+    await f.pass();
+    f.finish("done");
+    await f.pass();
+    expect(f.messages()).toEqual([]);
+    expect(f.incidents()).toEqual([]);
+    f.tick(31 * 24 * 60 * MIN);
+    await f.pass();
+    expect(f.messages()).toEqual([]);
+    f.claim(9, H2);
+    await f.pass();
+    await f.pass();
+    expect(f.messages()).toEqual([
+      expect.objectContaining({ pr: 9, kind: "on_server", thread: "author-9" }),
+    ]);
+    expect(f.incidents()).toEqual([]);
   });
 
   it("46: descendant verified covers our merge", async () => {

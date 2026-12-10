@@ -516,6 +516,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
         context.thread.id,
         context.pluginMetadata,
         context.origin.pluginId,
+        claim.tools.length > 0,
       );
       const tools = [...releaseTools, ...claim.tools, ...(bot ? [...READ_TOOLS, START_TOOL] : [])];
       const instructions = [claim.instructions, bot ? strings.botInstruction : undefined].filter(

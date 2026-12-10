@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { type Claim, type ClaimingChat, checkClaim } from "./claims.js";
 import type { PullRequest } from "./github/reader.js";
 import type { ServerId } from "./observation.js";
+import type { ClaimChoice } from "./pr-pass.js";
 import { type RepoPolicy, isExcludedRepo, repoPolicy } from "./repos.js";
 import { isServerName } from "./server-name.js";
 
@@ -89,7 +90,7 @@ function toLink(raw: RawLink): PrLinkRow {
 export type LinkDecision =
   | { kind: "claim"; serverId: ServerId; threadId: string }
   | { kind: "kept"; conflict: string | null }
-  | { kind: "none"; problem: string | null };
+  | { kind: "none"; problem: string | null; claimants?: string | null };
 
 export interface CheckoutClaimObservation {
   readonly pull: PullRequest;
@@ -261,11 +262,80 @@ export class PrStore {
         thread: delivery.thread,
         kind: manual ? "manual" : decision.kind === "claim" || kept ? "claim" : null,
         confirmedAt,
-        conflict: kept && pull.state === "open" ? decision.conflict : null,
+        conflict:
+          pull.state !== "open"
+            ? null
+            : kept
+              ? decision.conflict
+              : decision.kind === "none" && !manual
+                ? (decision.claimants ?? null)
+                : null,
         problem: decision.kind === "none" ? decision.problem : null,
         hint: branchHint,
         now,
       });
+  }
+
+  choice(repo: string, number: number): ClaimChoice | null {
+    const row = this.#db
+      .prepare(
+        `SELECT head_sha, claimants, chosen FROM pr_claim_choices WHERE repo = ? AND number = ?`,
+      )
+      .get(repo, number) as { head_sha: string; claimants: string; chosen: string } | undefined;
+    return row === undefined
+      ? null
+      : { head: row.head_sha, claimants: row.claimants.split(","), chosen: row.chosen };
+  }
+
+  // The owner chose `chosen` among the claimants of this head: a confirmed claim link to it, and a
+  // choice the next passes keep while the head and the claimants stay.
+  choose(
+    repo: string,
+    number: number,
+    head: string,
+    claimants: readonly string[],
+    chosen: { serverId: ServerId; threadId: string },
+    now: number,
+  ): boolean {
+    return this.#db.transaction(() => {
+      const current = this.get(repo, number);
+      if (current === null || current.headSha !== head) return false;
+      const moved =
+        current.deliveryServerId !== chosen.serverId ||
+        current.deliveryThreadId !== chosen.threadId;
+      this.#db
+        .prepare(
+          `UPDATE pr_links SET link_kind = 'claim', delivery_server_id = ?, delivery_thread_id = ?,
+             link_confirmed_at = ?, claim_problem = NULL, conflict_chat = NULL, conflict_since = NULL,
+             unlinked_since = NULL
+             WHERE repo = ? AND number = ?`,
+        )
+        .run(chosen.serverId, chosen.threadId, now, repo, number);
+      this.#db
+        .prepare(
+          `INSERT INTO pr_claim_choices (repo, number, head_sha, claimants, chosen, chosen_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (repo, number) DO UPDATE SET head_sha = excluded.head_sha,
+             claimants = excluded.claimants, chosen = excluded.chosen, chosen_at = excluded.chosen_at`,
+        )
+        .run(
+          repo,
+          number,
+          head,
+          [...new Set(claimants)].toSorted().join(","),
+          `${chosen.serverId}:${chosen.threadId}`,
+          now,
+        );
+      if (moved) {
+        this.#db
+          .prepare(`DELETE FROM pr_provenance WHERE repo = ? AND number = ?`)
+          .run(repo, number);
+        this.#db
+          .prepare(`DELETE FROM pr_author_gaps WHERE repo = ? AND number = ?`)
+          .run(repo, number);
+      }
+      return true;
+    })();
   }
 
   setManualLink(repo: string, number: number, serverId: ServerId, threadId: string): boolean {
