@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-memory-gate",
   "version": "0.1.2",
   "private": true,
-  "description": "Новый ход чата ждёт в очереди, пока на машине не хватает памяти.",
+  "description": "A new chat turn waits in the queue while the machine is short of memory.",
   "license": "MIT",
   "files": [
     "PLUGIN_OVERVIEW.md"

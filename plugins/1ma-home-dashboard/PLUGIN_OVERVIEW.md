@@ -1,17 +1,18 @@
-Компактная доска задач под композером на домашнем экране bb.
+A compact task board under the composer on bb's home screen.
 
-## Что даёт
+## What it does
 
-- Три полосы: **Needs you** (ждёт вас: вопрос агента, ошибка, упавшая очередь),
-  **Running** (идёт выполнение или фоновая работа), **Done** (отмечено сделанным
-  в Focus Board).
-- На домашней странице проекта показывает только его задачи, на общей — все.
-- Клик по карточке открывает задачу.
+- Three lanes: **Needs you** (waiting for you: an agent's question, an error,
+  a failed queue), **Running** (running or working in the background), **Done**
+  (marked done in Focus Board).
+- A project's home page shows only that project's tasks; the main home page
+  shows all of them.
+- Clicking a card opens the task.
 
-## Как работает
+## How it works
 
-Читает живой список задач через SDK (`experimental_useSidebarThreads`) и
-отметки «сделано» через RPC `done_list` плагина Focus Board. Своей базы и
-хранилища в браузере нет; отметки перечитываются каждые 20 секунд, потому что
-realtime-событие Focus Board доступно только ему самому. Focus Board должен быть
-включён на том же сервере bb.
+It reads the live task list through the SDK (`experimental_useSidebarThreads`)
+and the "done" marks through Focus Board's `done_list` RPC. It has no database
+or browser storage of its own. It rereads the marks every 20 seconds, because
+Focus Board's realtime event reaches only Focus Board itself. Focus Board must
+be turned on on the same bb server.

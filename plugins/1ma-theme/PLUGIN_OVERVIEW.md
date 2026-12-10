@@ -1,14 +1,13 @@
-Тема 1ma для bb.
+1ma's theme for bb.
 
-## Что даёт
+## What it does
 
-- Палитра «1ma» в Settings → Appearance и в `bb theme list`
-  (id `plugin:1ma-theme:1ma`): светлый и тёмный режимы, шрифты, цвета
-  терминала.
+- The "1ma" palette in Settings → Appearance and in `bb theme list`
+  (id `plugin:1ma-theme:1ma`): light and dark modes, fonts, terminal colours.
 
-## Как работает
+## How it works
 
-Плагин без интерфейса и без серверной логики: манифест `bb.themes` указывает
-на `themes/1ma.css`, bb подключает его последним стилем поверх своих
-токенов. Что означает каждый токен, описано в справочнике тем bb
-(`bb theme` и скилл `bb-cli`, references/theming.md).
+The plugin has no interface and no server logic: the `bb.themes` manifest
+points to `themes/1ma.css`, and bb loads it as the last style, on top of its
+own tokens. What each token means is described in bb's theme reference
+(`bb theme` and the `bb-cli` skill, references/theming.md).

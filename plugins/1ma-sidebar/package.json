@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-sidebar",
   "version": "0.1.0",
   "private": true,
-  "description": "Боковая панель 1ma: список задач и блок коллег над проектами.",
+  "description": "1ma's sidebar: the task list and the coworkers block above the projects.",
   "license": "MIT",
   "type": "module",
   "files": [

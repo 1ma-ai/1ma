@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-brand",
   "version": "0.3.1",
   "private": true,
-  "description": "Бренд 1ma вместо bb внутри окна: заголовок, favicon и иконка приложения с человечком, логотип 1ma, PWA-манифест.",
+  "description": "The 1ma brand instead of bb inside the window: the title, the favicon and app icon with the figure, the 1ma logo, the PWA manifest.",
   "license": "MIT",
   "files": [
     "assets",
@@ -32,7 +32,7 @@
   },
   "bb": {
     "name": "1ma Brand",
-    "description": "Бренд 1ma вместо bb: иконка-человечек во вкладке и при установке, логотип 1ma, заголовок окна, PWA-манифест.",
+    "description": "The 1ma brand instead of bb: the figure icon in the tab and when installed, the 1ma logo, the window title, the PWA manifest.",
     "branding": {
       "icon": "./assets/icon.svg"
     },

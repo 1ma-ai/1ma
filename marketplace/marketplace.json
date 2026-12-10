@@ -3,12 +3,12 @@
   "schemaVersion": 2,
   "name": "1ma",
   "displayName": "1ma",
-  "description": "Плагины 1ma: операционная система бизнеса на ИИ поверх bb.",
+  "description": "1ma plugins: an AI operating system for a business, on top of bb.",
   "plugins": [
     {
       "id": "1ma-brand",
       "displayName": "1ma Brand",
-      "description": "Бренд 1ma вместо bb: иконка-человечек, логотип 1ma, заголовок окна, PWA-манифест.",
+      "description": "The 1ma brand instead of bb: the figure icon, the 1ma logo, the window title, the PWA manifest.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
@@ -30,7 +30,7 @@
     {
       "id": "1ma-theme",
       "displayName": "1ma Theme",
-      "description": "Тема 1ma: светлая и тёмная палитра, шрифты и цвета терминала.",
+      "description": "1ma's theme: light and dark palettes, fonts and terminal colours.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
@@ -52,7 +52,7 @@
     {
       "id": "1ma-home-dashboard",
       "displayName": "1ma Home Dashboard",
-      "description": "Компактная доска задач на домашнем экране.",
+      "description": "A compact task board on the home screen.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
@@ -74,7 +74,7 @@
     {
       "id": "1ma-server-switcher",
       "displayName": "1ma Server Switcher",
-      "description": "Переключение между серверами 1ma на компьютере и телефоне.",
+      "description": "Switch between 1ma servers on a computer and a phone.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
@@ -96,7 +96,7 @@
     {
       "id": "1ma-auto-updates",
       "displayName": "1ma Auto Updates",
-      "description": "Обновляет CLI провайдеров и плагины, только когда нет запущенных задач.",
+      "description": "Updates provider CLIs and plugins only while no task is running.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
@@ -118,7 +118,7 @@
     {
       "id": "1ma-bots",
       "displayName": "1ma Coworkers",
-      "description": "Коллеги 1ma с инструкциями, памятью, областями работы и своими задачами.",
+      "description": "1ma coworkers with instructions, memory, work areas and their own tasks.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
@@ -140,7 +140,7 @@
     {
       "id": "1ma-sidebar",
       "displayName": "1ma Sidebar",
-      "description": "Боковая панель 1ma: список задач и блок коллег над проектами.",
+      "description": "1ma's sidebar: the task list and the coworkers block above the projects.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
@@ -162,7 +162,7 @@
     {
       "id": "1ma-memory-gate",
       "displayName": "1ma Memory Gate",
-      "description": "Новый ход чата ждёт в очереди, пока на машине не хватает памяти.",
+      "description": "A new chat turn waits in the queue while the machine is short of memory.",
       "icon": {
         "url": "./icons/1ma.svg"
       },

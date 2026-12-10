@@ -1,28 +1,31 @@
-Бренд 1ma вместо bb внутри окна приложения.
+The 1ma brand instead of bb inside the app window.
 
-## Что даёт
+## What it does
 
-- Заголовок окна «1ma» вместо «bb» на домашней странице и в суффиксах
-  страниц плагинов.
-- Favicon во вкладке браузера: пиксельный человечек на чёрной плитке, с
-  сохранением выбранного в bb цвета favicon и красной точки непрочитанного.
-- Тот же человечек — иконка приложения там, где bb ставится как приложение:
-  PWA-манифест и apple-touch-icon. Установленное веб-приложение называется 1ma.
-- Логотип «1ma» в шапке онбординга, где bb показывает свой логотип с именем.
-- Человечек вместо логотипа bb в мелких слотах: раздел Updates, навыки bb.
+- The window title reads "1ma" instead of "bb" on the home page and in the
+  title suffixes of plugin pages.
+- The browser tab's favicon is a pixel figure on a black tile. It keeps the
+  favicon colour chosen in bb and the red unread dot.
+- The same figure is the app icon wherever bb installs as an app: the PWA
+  manifest and the apple-touch-icon. The installed web app is called 1ma.
+- The "1ma" logo in the onboarding header, where bb shows its logo and name.
+- The figure instead of the bb logo in small spots: the Updates section and
+  bb's skills.
 
-## Как работает
+## How it works
 
-Доверенный content script bb следит за заголовком, ссылками favicon,
-манифеста и apple-touch-icon и за картинками с логотипом bb, и заменяет их на
-ассеты 1ma. Ассеты и манифест плагин отдаёт сам по маршрутам
-`/api/v1/plugins/1ma-brand/http/<файл>` без аутентификации: браузер запрашивает
-их без заголовков bb. При отключении плагина всё возвращается к виду bb.
+A trusted bb content script watches the title, the favicon, manifest and
+apple-touch-icon links and the images with the bb logo, and replaces them with
+1ma's assets. The plugin serves the assets and the manifest itself, at
+`/api/v1/plugins/1ma-brand/http/<file>`, without authentication: the browser
+requests them without bb's headers. Turning the plugin off brings bb's look
+back.
 
-## Чего плагин не меняет
+## What it does not change
 
-- Иконку и имя приложения bb Desktop в Dock и меню: bb Desktop берёт их из
-  своего app bundle. Это делает собственная оболочка 1ma Desktop.
-- Онбординг-тексты и служебные строки вроде «bb is restarting».
-- Логотип bb в аватаре автора официальных плагинов bb (это авторство), имя
-  CLI `bb`, домены getbb.app и названия сервисов bb connect и bb cloud.
+- The bb Desktop app's icon and name in the Dock and the menu: bb Desktop
+  takes them from its app bundle. 1ma Desktop, 1ma's own shell, changes those.
+- Onboarding texts and service lines such as "bb is restarting".
+- The bb logo on the author avatar of official bb plugins (that is
+  authorship), the `bb` CLI name, the getbb.app domains and the names of the
+  bb connect and bb cloud services.
