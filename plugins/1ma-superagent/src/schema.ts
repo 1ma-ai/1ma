@@ -376,6 +376,8 @@ export const MIGRATIONS: string[] = [
     server TEXT NOT NULL,
     thread_id TEXT NOT NULL,
     metadata TEXT,
+    project_id TEXT,
+    provider_id TEXT,
     model TEXT,
     read_at INTEGER NOT NULL,
     PRIMARY KEY (server, thread_id)
@@ -400,14 +402,25 @@ export const MIGRATIONS: string[] = [
   )`,
   `CREATE INDEX relay_items_pending ON relay_items (server, state, seq)`,
   // Caller side: threads whose superagent metadata changed since the control last stored it.
-  `CREATE TABLE relay_dirty (thread_id TEXT PRIMARY KEY, changed_at INTEGER NOT NULL) STRICT`,
-  // Caller side: items applied here, acked until the control confirms the ack.
+  // `writing` counts writes in progress: their thread stays marked whatever an answer clears.
+  `CREATE TABLE relay_dirty (
+    thread_id TEXT PRIMARY KEY,
+    changed_at INTEGER NOT NULL,
+    writing INTEGER NOT NULL DEFAULT 0
+  ) STRICT`,
+  // Caller side: items applied here per control, acked until that control confirms the ack.
   `CREATE TABLE relay_applied (
-    seq INTEGER PRIMARY KEY,
+    control TEXT NOT NULL,
+    seq INTEGER NOT NULL,
     result TEXT NOT NULL CHECK (result IN ('done', 'missing')),
     at INTEGER NOT NULL,
-    acked_at INTEGER
+    acked_at INTEGER,
+    PRIMARY KEY (control, seq)
   ) STRICT`,
   // Caller side: the threads the control asked for in its last answer.
   `CREATE TABLE relay_asked (thread_id TEXT PRIMARY KEY) STRICT`,
+  // Both sides: the control's own identity ('identity') and the caller's last control ('control').
+  `CREATE TABLE relay_state (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT`,
+  // Control side: the peers it reads by relay now; stored state of a peer is kept only while listed.
+  `CREATE TABLE relay_enrolled (server TEXT PRIMARY KEY) STRICT`,
 ];

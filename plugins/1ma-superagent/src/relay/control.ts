@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type Database from "better-sqlite3";
 import {
   type Answer,
@@ -37,28 +37,88 @@ interface ItemRow {
   payload: string;
 }
 
+// This control's identity, created once: a caller's receipts and acks belong to one control.
+export function relayIdentity(db: Database.Database): string {
+  db.prepare(`INSERT OR IGNORE INTO relay_state (name, value) VALUES ('identity', ?)`).run(
+    randomUUID(),
+  );
+  return (
+    db.prepare(`SELECT value FROM relay_state WHERE name = 'identity'`).get() as { value: string }
+  ).value;
+}
+
+// The peers read by relay now. A peer that starts being read by relay starts from nothing stored,
+// so nothing read before (by relay before a pull period) passes for a current read. A peer that
+// stops loses its stored state and outbox; its relayed messages return to delivery.
+export function enrollRelayPeers(
+  db: Database.Database,
+  peers: readonly string[],
+  now: number,
+): void {
+  db.transaction(() => {
+    const enrolled = (
+      db.prepare(`SELECT server FROM relay_enrolled`).all() as { server: string }[]
+    ).map((row) => row.server);
+    const forget = (server: string) => {
+      for (const table of ["relay_peers", "relay_metadata", "relay_want"])
+        db.prepare(`DELETE FROM ${table} WHERE server = ?`).run(server);
+    };
+    for (const server of peers)
+      if (!enrolled.includes(server)) {
+        db.prepare(`INSERT INTO relay_enrolled (server) VALUES (?)`).run(server);
+      }
+    for (const server of enrolled)
+      if (!peers.includes(server)) {
+        forget(server);
+        db.prepare(`DELETE FROM relay_enrolled WHERE server = ?`).run(server);
+        db.prepare(
+          `UPDATE relay_items SET state = 'superseded', settled_at = ? WHERE server = ? AND state = 'pending'`,
+        ).run(now, server);
+        db.prepare(
+          `UPDATE release_messages SET state = 'pending', attempts = 0, next_at = ?, updated_at = ?
+           WHERE server_id = ? AND state = 'relayed'`,
+        ).run(now, now, server);
+      }
+  })();
+}
+
 export class RelayControl {
   readonly #db: Database.Database;
   readonly #now: () => number;
+  readonly #warn: (message: string) => void;
+  readonly #warned = new Map<string, number>();
 
-  constructor(db: Database.Database, now: () => number = Date.now) {
+  constructor(
+    db: Database.Database,
+    now: () => number = Date.now,
+    warn: (message: string) => void = () => {},
+  ) {
     this.#db = db;
     this.#now = now;
+    this.#warn = warn;
   }
 
   exchange(input: Exchange, peers: ReadonlyMap<string, string>, fate: RelayedFate): Answer {
     if (!tokenMatches(peers.get(input.server), input.token))
       return { ok: false, refusal: "unauthorized" };
-    if (input.protocol !== RELAY_PROTOCOL) return { ok: false, refusal: "protocol" };
     const server = input.server;
     const now = this.#now();
+    if (input.protocol !== RELAY_PROTOCOL) {
+      this.#warnOnce(
+        `relay: ${server} speaks protocol ${input.protocol}, this server ${RELAY_PROTOCOL}`,
+        now,
+      );
+      return { ok: false, refusal: "protocol", supported: RELAY_PROTOCOL };
+    }
+    const control = relayIdentity(this.#db);
     return this.#db.transaction((): Answer => {
       this.#store(server, input, now);
-      this.#settle(server, input.acks, now);
+      if (input.control === control) this.#settle(server, input.acks, now);
       this.#cleanup(server, now);
       return {
         ok: true,
         protocol: RELAY_PROTOCOL,
+        control,
         want: this.#want(server),
         dirtyRead: input.dirty,
         items: this.#items(server, fate, now),
@@ -75,20 +135,28 @@ export class RelayControl {
            received_at = excluded.received_at`,
       )
       .run(server, JSON.stringify(input.snapshot), JSON.stringify(waits), now);
-    const rows = new Map(input.metadata.rows.map((row) => [row.threadId, row.metadata]));
+    const rows = new Map(input.metadata.rows.map((row) => [row.threadId, row]));
+    const models = new Map(input.models.map((entry) => [entry.threadId, entry.model]));
+    // A read replaces the model too: a model the caller could not read is unknown, not the old one.
     const write = this.#db.prepare(
-      `INSERT INTO relay_metadata (server, thread_id, metadata, read_at) VALUES (?, ?, ?, ?)
+      `INSERT INTO relay_metadata (server, thread_id, metadata, project_id, provider_id, model, read_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (server, thread_id) DO UPDATE SET metadata = excluded.metadata,
-         read_at = excluded.read_at`,
+         project_id = excluded.project_id, provider_id = excluded.provider_id,
+         model = excluded.model, read_at = excluded.read_at`,
     );
     for (const id of input.metadata.read) {
-      const metadata = rows.get(id);
-      write.run(server, id, metadata === undefined ? null : JSON.stringify(metadata), now);
+      const row = rows.get(id);
+      write.run(
+        server,
+        id,
+        row === undefined ? null : JSON.stringify(row.metadata),
+        row?.projectId ?? null,
+        row?.providerId ?? null,
+        models.get(id) ?? null,
+        now,
+      );
     }
-    const model = this.#db.prepare(
-      `UPDATE relay_metadata SET model = ? WHERE server = ? AND thread_id = ?`,
-    );
-    for (const entry of input.models) model.run(entry.model, server, entry.threadId);
   }
 
   // Only the authenticated peer's own outstanding items settle.
@@ -138,6 +206,13 @@ export class RelayControl {
              AND p.delivery_thread_id = m.thread_id AND p.pr_state = 'open')`,
       )
       .run(server, now - SETTLED_KEPT_MS);
+  }
+
+  #warnOnce(message: string, now: number) {
+    for (const [known, at] of this.#warned) if (at <= now - 60 * 60_000) this.#warned.delete(known);
+    if (this.#warned.has(message)) return;
+    this.#warned.set(message, now);
+    this.#warn(message);
   }
 
   // Least recently read first, so a list longer than one answer rotates.
@@ -195,7 +270,8 @@ export class RelayControl {
 }
 
 // Appended by the relayed executor; a later ticket for the same thread and key replaces an earlier
-// one still waiting.
+// one still waiting. A removal (`null`) never replaces a waiting item: that item writes the key
+// anyway, and a removal judged from metadata read before it was queued must not erase it.
 export function appendTicket(
   db: Database.Database,
   server: string,
@@ -205,6 +281,16 @@ export function appendTicket(
   now: number,
 ): void {
   db.transaction(() => {
+    if (
+      ticket === null &&
+      db
+        .prepare(
+          `SELECT 1 FROM relay_items WHERE server = ? AND thread_id = ? AND kind = 'ticket'
+           AND item_key = ? AND state = 'pending'`,
+        )
+        .get(server, threadId, key) !== undefined
+    )
+      return;
     db.prepare(
       `UPDATE relay_items SET state = 'superseded', settled_at = ?
        WHERE server = ? AND thread_id = ? AND kind = 'ticket' AND item_key = ? AND state = 'pending'`,

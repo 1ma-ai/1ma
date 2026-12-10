@@ -9,24 +9,40 @@ import {
   MAX_METADATA_BYTES,
   MAX_READ,
   MAX_WAITS,
+  METADATA_BUDGET_BYTES,
   RELAY_METHOD,
   RELAY_PROTOCOL,
   type RelayItem,
   envelopeSchema,
+  jsonBytes,
 } from "./contract.js";
 
 const HOUR_MS = 60 * 60_000;
 const APPLIED_KEPT_MS = 30 * 24 * HOUR_MS;
-export const METADATA_BUDGET_BYTES = 4 * 1024 * 1024;
 const MAX_MODELS = 200;
 
-// Every write of this server's superagent metadata marks its thread before and after the write, so
-// a change during an exchange is never cleared by the answer to the exchange that read it earlier.
-export function markDirty(db: Database.Database, threadId: string, now: number): void {
+// Every write of this server's superagent metadata marks its thread before and after the write; the
+// mark holds while the write runs, so no answer clears it before the written value can be read.
+export function markDirty(
+  db: Database.Database,
+  threadId: string,
+  now: number,
+  writing: 1 | 0 | -1 = 0,
+): void {
   db.prepare(
-    `INSERT INTO relay_dirty (thread_id, changed_at) VALUES (?, ?)
-     ON CONFLICT (thread_id) DO UPDATE SET changed_at = MAX(relay_dirty.changed_at + 1, excluded.changed_at)`,
-  ).run(threadId, now);
+    `INSERT INTO relay_dirty (thread_id, changed_at, writing) VALUES (?, ?, MAX(?, 0))
+     ON CONFLICT (thread_id) DO UPDATE SET
+       changed_at = MAX(relay_dirty.changed_at + 1, excluded.changed_at),
+       writing = MAX(relay_dirty.writing + ?, 0)`,
+  ).run(threadId, now, writing, writing);
+}
+
+// After a restart no write is running: a mark left holding by one is released, and its thread is
+// read again.
+export function releaseDirtyWrites(db: Database.Database): void {
+  db.prepare(
+    `UPDATE relay_dirty SET writing = 0, changed_at = changed_at + 1 WHERE writing > 0`,
+  ).run();
 }
 
 export type MarkedWrite = <T>(threadId: string, write: () => Promise<T>) => Promise<T>;
@@ -38,17 +54,22 @@ export async function writeMarked<T>(
   now: () => number,
   write: () => Promise<T>,
 ): Promise<T> {
-  markDirty(db, threadId, now());
+  markDirty(db, threadId, now(), 1);
   try {
     return await write();
   } finally {
-    markDirty(db, threadId, now());
+    markDirty(db, threadId, now(), -1);
   }
 }
 
 export interface RelayCallerDeps {
   readonly db: Database.Database;
   readonly local: Executor;
+  // The project and provider of a thread the snapshot does not list; throws for a missing thread.
+  readonly thread: (
+    threadId: string,
+    signal: AbortSignal,
+  ) => Promise<{ projectId: string; providerId: string }>;
   readonly writeTicket: (
     threadId: string,
     key: string,
@@ -86,9 +107,11 @@ export class RelayCaller {
   async exchange(target: RelayTarget, signal: AbortSignal): Promise<"done" | "failed"> {
     try {
       const sent = await this.#build(target, signal);
+      signal.throwIfAborted();
       const answer = await this.#post(target, sent.body, signal);
+      signal.throwIfAborted();
       this.#accept(sent, answer);
-      await this.#apply(answer.items, signal);
+      await this.#apply(answer.control, answer.items, signal);
       return "done";
     } catch (error) {
       if (signal.aborted) throw error;
@@ -134,8 +157,9 @@ export class RelayCaller {
           });
     const unread = new Set(found.unread);
     const rowOf = new Map(found.rows.map((row) => [row.threadId, row.metadata]));
+    const listed = new Map(snapshot.items.threads.map((thread) => [thread.threadId, thread]));
     const read: string[] = [];
-    const rows: { threadId: string; metadata: unknown }[] = [];
+    const rows: Exchange["metadata"]["rows"] = [];
     let budget = METADATA_BUDGET_BYTES;
     for (const id of ids) {
       if (unread.has(id)) continue;
@@ -144,15 +168,29 @@ export class RelayCaller {
         continue;
       }
       const metadata = rowOf.get(id);
-      const size = (JSON.stringify(metadata) ?? "").length;
+      const size = jsonBytes(metadata);
       if (size > MAX_METADATA_BYTES) {
         this.#warnOnce(`relay: metadata of ${id} is over 64 KiB and is not sent`);
         continue;
       }
       if (size > budget) continue;
+      const known = listed.get(id);
+      const thread =
+        known ??
+        (await this.#deps.thread(id, signal).catch((error: unknown) => {
+          if (signal.aborted) throw error;
+          return missingThread(error) ? null : undefined;
+        }));
+      if (thread === undefined) continue;
       budget -= size;
       read.push(id);
-      rows.push({ threadId: id, metadata });
+      if (thread !== null)
+        rows.push({
+          threadId: id,
+          projectId: thread.projectId.slice(0, 200),
+          providerId: thread.providerId.slice(0, 200),
+          metadata,
+        });
     }
     const included = new Set(read);
     const models: { threadId: string; model: string }[] = [];
@@ -169,13 +207,17 @@ export class RelayCaller {
       const queued = await local.queuedWaits(thread.threadId, signal).catch(() => null);
       if (queued !== null) waits.push({ threadId: thread.threadId, waits: queued.slice(0, 100) });
     }
+    const control = this.#control();
     const acks = db
-      .prepare(`SELECT seq, result FROM relay_applied WHERE acked_at IS NULL ORDER BY seq LIMIT ?`)
-      .all(MAX_ACKS) as { seq: number; result: "done" | "missing" }[];
+      .prepare(
+        `SELECT seq, result FROM relay_applied WHERE control = ? AND acked_at IS NULL ORDER BY seq LIMIT ?`,
+      )
+      .all(control ?? "", MAX_ACKS) as { seq: number; result: "done" | "missing" }[];
     const body: Exchange = {
       protocol: RELAY_PROTOCOL,
       server: target.server,
       token: target.token,
+      control,
       snapshot: {
         observedAt: snapshot.observedAt,
         completeness: snapshot.completeness,
@@ -223,7 +265,11 @@ export class RelayCaller {
       throw new ExchangeFailed("relay: the control server's answer is not valid");
     const answer: Answer = parsed.data.result;
     if (!answer.ok)
-      throw new ExchangeFailed(`relay: the control server refused (${answer.refusal})`);
+      throw new ExchangeFailed(
+        answer.refusal === "protocol"
+          ? `relay: the control server speaks protocol ${answer.supported ?? "unknown"}, this server ${RELAY_PROTOCOL}`
+          : `relay: the control server refused (${answer.refusal})`,
+      );
     return answer;
   }
 
@@ -231,28 +277,46 @@ export class RelayCaller {
     const { db } = this.#deps;
     const now = this.#deps.now();
     db.transaction(() => {
-      const acked = db.prepare(`UPDATE relay_applied SET acked_at = ? WHERE seq = ?`);
-      for (const ack of sent.body.acks) acked.run(now, ack.seq);
-      const clean = db.prepare(`DELETE FROM relay_dirty WHERE thread_id = ? AND changed_at = ?`);
+      // Acks count only when they went to the control that answered.
+      if (answer.control === sent.body.control) {
+        const acked = db.prepare(
+          `UPDATE relay_applied SET acked_at = ? WHERE control = ? AND seq = ?`,
+        );
+        for (const ack of sent.body.acks) acked.run(now, answer.control, ack.seq);
+      } else
+        db.prepare(
+          `INSERT INTO relay_state (name, value) VALUES ('control', ?)
+           ON CONFLICT (name) DO UPDATE SET value = excluded.value`,
+        ).run(answer.control);
+      const clean = db.prepare(
+        `DELETE FROM relay_dirty WHERE thread_id = ? AND changed_at = ? AND writing = 0`,
+      );
       for (const row of answer.dirtyRead) clean.run(row.threadId, row.changedAt);
       db.prepare(`DELETE FROM relay_asked`).run();
       const ask = db.prepare(`INSERT OR IGNORE INTO relay_asked (thread_id) VALUES (?)`);
       for (const id of answer.want) ask.run(id);
-      db.prepare(`DELETE FROM relay_applied WHERE acked_at < ?`).run(now - APPLIED_KEPT_MS);
+      db.prepare(`DELETE FROM relay_applied WHERE acked_at < ? OR (control <> ? AND at < ?)`).run(
+        now - APPLIED_KEPT_MS,
+        answer.control,
+        now - APPLIED_KEPT_MS,
+      );
     })();
   }
 
   // In order; an item that fails for any reason but a missing task stops the list, so nothing
   // behind it overtakes it. An item handed out again after it was applied is only acked again: the
   // control holds it until an ack arrives.
-  async #apply(items: readonly RelayItem[], signal: AbortSignal) {
+  async #apply(control: string, items: readonly RelayItem[], signal: AbortSignal) {
     const { db, local } = this.#deps;
-    const ackAgain = db.prepare(`UPDATE relay_applied SET acked_at = NULL WHERE seq = ?`);
+    const ackAgain = db.prepare(
+      `UPDATE relay_applied SET acked_at = NULL WHERE control = ? AND seq = ?`,
+    );
     const record = db.prepare(
-      `INSERT OR IGNORE INTO relay_applied (seq, result, at) VALUES (?, ?, ?)`,
+      `INSERT OR IGNORE INTO relay_applied (control, seq, result, at) VALUES (?, ?, ?, ?)`,
     );
     for (const item of items) {
-      if (ackAgain.run(item.seq).changes > 0) continue;
+      signal.throwIfAborted();
+      if (ackAgain.run(control, item.seq).changes > 0) continue;
       let result: "done" | "missing" = "done";
       try {
         if (item.kind === "ticket") {
@@ -273,8 +337,15 @@ export class RelayCaller {
         }
         result = "missing";
       }
-      record.run(item.seq, result, this.#deps.now());
+      record.run(control, item.seq, result, this.#deps.now());
     }
+  }
+
+  #control(): string | null {
+    const row = this.#deps.db
+      .prepare(`SELECT value FROM relay_state WHERE name = 'control'`)
+      .get() as { value: string } | undefined;
+    return row?.value ?? null;
   }
 
   #warnOnce(message: string) {

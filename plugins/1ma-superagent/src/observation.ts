@@ -67,8 +67,21 @@ export function isRunningStatus(status: string): boolean {
   return RUNNING.has(status);
 }
 
+// A thread holding superagent metadata, with what the claim check needs of it.
+export interface ReportedThread {
+  readonly threadId: string;
+  readonly projectId: string;
+  readonly remoteUrl: string | null;
+  readonly providerId: string;
+}
+
 export interface Executor {
   readonly serverId: ServerId;
+  // A server reached only when it calls in starts nothing there.
+  readonly startsTasks?: false;
+  // A relayed server: the threads whose last reported metadata holds claims, also threads that no
+  // snapshot lists (archived, or beyond the listing limit).
+  claimingThreads?(): readonly ReportedThread[];
   // A relayed server keeps `messageId` with the message and answers "relayed": it is handed over
   // when the server next calls in.
   send?(

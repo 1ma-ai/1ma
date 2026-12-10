@@ -109,6 +109,7 @@ async function exchange(token) {
       protocol: 1,
       server: "linux",
       token,
+      control: null,
       snapshot: {
         observedAt: Date.now(),
         completeness: "complete",

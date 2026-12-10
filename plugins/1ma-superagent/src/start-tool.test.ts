@@ -1,6 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { PASS_SCHEDULE_NAME, createPlugin } from "../server.js";
+import { strings } from "../strings.js";
 import { ActionStore } from "./actions.js";
 import type { SpawnRequest } from "./observation.js";
 import { QuestionStore, questionPayloadSchema } from "./questions.js";
@@ -137,6 +138,47 @@ describe("sa_start_chat", () => {
       projectId: "proj_app",
       label: { nonce: expect.stringMatching(/^lbl_[0-9a-f]{32}$/) },
     });
+    await harness.lifecycle.dispose();
+  });
+
+  it("refuses at once a task on a server reached only when it calls in, with no card", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: { role: "control", mainBotThreadId: BOT },
+      sdk: { projects: { get: async () => ({ id: "proj_bot", gitRemoteUrl: null }) } },
+    });
+    await createPlugin({
+      executors: () => [
+        fakeExecutor("mac", { snapshot: async () => snapshot([]) }),
+        {
+          ...fakeExecutor("linux", {
+            snapshot: async () => snapshot([]),
+            projectRemote: async () => "https://github.com/example/app.git",
+          }),
+          startsTasks: false,
+        },
+      ],
+      gh: () => async () => ({ status: "error", message: "unused" }),
+    })(bb);
+    const result = await harness.behavior.callAgentTool(
+      START_TOOL,
+      {
+        server: "linux",
+        projectId: "proj_app",
+        providerId: "claude-code",
+        model: "claude-opus-5-5",
+        prompt: PROMPT,
+      },
+      { threadId: BOT, projectId: "proj_bot" },
+    );
+    expect(result).toEqual({
+      content: [{ type: "text", text: strings.relayedNoSpawn }],
+      isError: true,
+    });
+    expect(harness.inspection.pendingInteractions).toEqual([]);
+    expect(JSON.stringify(await harness.behavior.callRpc("work.v1.actions", {}))).not.toContain(
+      "proposed",
+    );
     await harness.lifecycle.dispose();
   });
 

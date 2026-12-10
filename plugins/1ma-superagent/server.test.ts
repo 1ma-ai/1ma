@@ -569,6 +569,7 @@ describe("relay", () => {
     protocol: 1,
     server: "mac",
     token,
+    control: null,
     snapshot: {
       observedAt: 1,
       completeness: "complete",
@@ -580,13 +581,20 @@ describe("relay", () => {
     waits: [],
     acks: [],
   });
-  const start = async (settings: Record<string, string | boolean>) => {
+  const start = async (
+    settings: Record<string, string | boolean>,
+    list: () => Promise<unknown[]> = sdk.threads.list,
+  ) => {
     const fetch = vi.fn(
       async (_url: string | URL | Request, _init?: RequestInit) =>
         new Response("no", { status: 503 }),
     );
     const globalFetch = vi.spyOn(globalThis, "fetch");
-    const { bb, harness } = createFakePluginHost({ pluginId: "1ma-superagent", settings, sdk });
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings,
+      sdk: { ...sdk, threads: { list: list as typeof sdk.threads.list } },
+    });
     await createPlugin({ fetch: fetch as typeof globalThis.fetch })(bb);
     return { harness, fetch, globalFetch };
   };
@@ -629,6 +637,60 @@ describe("relay", () => {
       ok: true,
     });
     await harness.lifecycle.dispose();
+  });
+
+  it("makes no request once the last peer is removed while the pull URL stays", async () => {
+    const { harness, globalFetch } = await start({
+      role: "control",
+      serverName: "linux",
+      peerServerName: "mac",
+      peerTransport: "relay",
+      linuxServerUrl: "http://127.0.0.1:9",
+      relayPeers: JSON.stringify({ mac: TOKEN }),
+    });
+    await harness.behavior.setSettings({ relayPeers: "{}" });
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(globalFetch).not.toHaveBeenCalled();
+    const listed = (await harness.behavior.callRpc("work.v1.list", {})) as {
+      servers: { id: string }[];
+    };
+    expect(listed.servers.map((server) => server.id)).toEqual(["linux"]);
+    await harness.lifecycle.dispose();
+  });
+
+  it("stops an exchange whose settings change while it lists this server's tasks", async () => {
+    let listing = () => {};
+    let release = () => {};
+    const listed = new Promise<void>((resolve) => {
+      listing = resolve;
+    });
+    let held = false;
+    const caller = await start(
+      {
+        role: "executor",
+        serverName: "mac",
+        peerTransport: "relay",
+        controlServerUrl: "http://192.0.2.10:38886",
+        controlToken: TOKEN,
+      },
+      async () => {
+        if (held) {
+          listing();
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return [makeThreadResponse({ id: "thr_local" })];
+      },
+    );
+    held = true;
+    const running = caller.harness.behavior.runSchedule(RELAY_SCHEDULE_NAME);
+    await listed;
+    await caller.harness.behavior.setSettings({ role: "control" });
+    release();
+    await running;
+    expect(caller.fetch).not.toHaveBeenCalled();
+    await caller.harness.lifecycle.dispose();
   });
 
   it("refuses an exchange on a server that is not a relay control", async () => {

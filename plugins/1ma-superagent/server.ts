@@ -16,9 +16,15 @@ import {
 } from "./src/github/reader.js";
 import { hostContract } from "./src/host-contract.js";
 import { createRemoteHttpExecutor } from "./src/executors/remote-http.js";
-import { RelayCaller, type MarkedWrite, unmarked, writeMarked } from "./src/relay/caller.js";
+import {
+  RelayCaller,
+  type MarkedWrite,
+  releaseDirtyWrites,
+  unmarked,
+  writeMarked,
+} from "./src/relay/caller.js";
 import { RELAY_METHOD, relayRpcContract } from "./src/relay/contract.js";
-import { RelayControl } from "./src/relay/control.js";
+import { RelayControl, enrollRelayPeers } from "./src/relay/control.js";
 import { createRelayedExecutor } from "./src/relay/executor.js";
 import { ownerLanguage } from "./src/owner-language.js";
 import type { Executor, ServerId } from "./src/observation.js";
@@ -229,6 +235,10 @@ export function createPlugin(options: SuperagentOptions = {}) {
     bb.rpc.register(workRpcContract, handlers);
 
     const lifecycle = new AbortController();
+    // Renewed on every settings change: an exchange begun under the old settings stops.
+    let relaySettings = new AbortController();
+    const enrollPeers = () =>
+      enrollRelayPeers(db, [...relayPeersOf(config, localName()).keys()], Date.now());
     const background = createBackground();
     const isActive = () => config.role === "control" && config.passEnabled;
     const dispatcher = new QuestionDispatcher({
@@ -288,6 +298,9 @@ export function createPlugin(options: SuperagentOptions = {}) {
       config = toConfig(next, localFacts());
       local = settleName();
       generation += 1;
+      relaySettings.abort();
+      relaySettings = new AbortController();
+      enrollPeers();
       warnSettings();
       watchedFolders.clear();
       void discovery.request(FULL_SCOPE);
@@ -309,9 +322,14 @@ export function createPlugin(options: SuperagentOptions = {}) {
       config.peerTransport === "relay" &&
       config.controlServerUrl !== null &&
       config.controlToken !== null;
-    // This server's own superagent metadata, marked for the control while it calls in.
+    // An executor marks every write of its own superagent metadata, whatever its transport and
+    // credentials now: a claim made while it cannot call in still reaches the control later.
     const marked: MarkedWrite = (threadId, write) =>
-      relayCalling() ? writeMarked(db, threadId, Date.now, write) : unmarked(threadId, write);
+      config.role === "executor"
+        ? writeMarked(db, threadId, Date.now, write)
+        : unmarked(threadId, write);
+    releaseDirtyWrites(db);
+    enrollPeers();
     const release = registerRelease(
       bb,
       db,
@@ -323,7 +341,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       lifecycle.signal,
       marked,
     );
-    const relayControl = new RelayControl(db);
+    const relayControl = new RelayControl(db, Date.now, (message) => bb.log.warn(message));
     bb.rpc.register(relayRpcContract, {
       [RELAY_METHOD]: (input) =>
         config.role === "control" && config.peerTransport === "relay"
@@ -335,6 +353,10 @@ export function createPlugin(options: SuperagentOptions = {}) {
     const relayCaller = new RelayCaller({
       db,
       local: createLocalExecutor(bb.sdk, localName()),
+      thread: async (threadId, signal) => {
+        const thread = await bb.sdk.threads.get({ threadId, signal });
+        return { projectId: thread.projectId, providerId: thread.providerId };
+      },
       writeTicket: async (threadId, key, ticket, signal) => {
         await bb.sdk.threads.updatePluginMetadata({
           threadId,
@@ -481,13 +503,14 @@ export function createPlugin(options: SuperagentOptions = {}) {
       const token = config.controlToken;
       if (url === null || token === null) return;
       relayRunning = true;
+      const changed = relaySettings.signal;
       try {
         await relayCaller.exchange(
           { server: localName(), url, token },
-          AbortSignal.any([lifecycle.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
+          AbortSignal.any([lifecycle.signal, changed, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
         );
       } catch (error) {
-        if (!lifecycle.signal.aborted)
+        if (!lifecycle.signal.aborted && !changed.aborted)
           bb.log.warn(
             `relay exchange stopped: ${error instanceof Error ? error.message : String(error)}`,
           );

@@ -4,15 +4,23 @@ import { strings } from "../../strings.js";
 import { DefiniteSpawnFailure, type Executor } from "../observation.js";
 import { MIGRATIONS } from "../schema.js";
 import { fakeExecutor, threadSummary } from "../test-helpers.js";
-import { RelayCaller, markDirty } from "./caller.js";
+import { RelayCaller, markDirty, releaseDirtyWrites, writeMarked } from "./caller.js";
 import {
   type Exchange,
   MAX_ITEMS,
   MAX_METADATA_BYTES,
   MAX_READ,
+  METADATA_BUDGET_BYTES,
   exchangeSchema,
 } from "./contract.js";
-import { RelayControl, type RelayedFate, appendMessage, appendTicket } from "./control.js";
+import {
+  RelayControl,
+  type RelayedFate,
+  appendMessage,
+  appendTicket,
+  enrollRelayPeers,
+  relayIdentity,
+} from "./control.js";
 import { createRelayedExecutor } from "./executor.js";
 
 const TOKEN = "t".repeat(40);
@@ -36,6 +44,7 @@ const exchange = (overrides: Partial<Exchange> = {}): Exchange => ({
   protocol: 1,
   server: "mac",
   token: TOKEN,
+  control: null,
   snapshot: {
     observedAt: 1,
     completeness: "complete",
@@ -52,9 +61,10 @@ const exchange = (overrides: Partial<Exchange> = {}): Exchange => ({
 // One control and one calling server, joined by a fetch that hands each request to the control.
 function pair(options: { local?: Partial<Omit<Executor, "serverId">> } = {}) {
   let now = 1_000;
-  const control = database();
+  let control = database();
   const caller = database();
-  const relay = new RelayControl(control, () => now);
+  let relay = new RelayControl(control, () => now);
+  const unlisted = new Set<string>();
   const metadata = new Map<string, unknown>();
   const sent: string[] = [];
   const missing = new Set<string>();
@@ -71,7 +81,9 @@ function pair(options: { local?: Partial<Omit<Executor, "serverId">> } = {}) {
       observedAt: now,
       completeness: "complete",
       items: {
-        threads: [...metadata.keys()].map((threadId) => threadSummary({ threadId })),
+        threads: [...metadata.keys()]
+          .filter((threadId) => !unlisted.has(threadId))
+          .map((threadId) => threadSummary({ threadId })),
         environments: [],
         projects: [],
       },
@@ -102,6 +114,10 @@ function pair(options: { local?: Partial<Omit<Executor, "serverId">> } = {}) {
   const calling = new RelayCaller({
     db: caller,
     local,
+    thread: async (threadId) => {
+      fail(threadId);
+      return { projectId: "p", providerId: "codex" };
+    },
     writeTicket: async (threadId, key, ticket) => {
       fail(threadId);
       tickets.push({ threadId, key, ticket });
@@ -110,15 +126,23 @@ function pair(options: { local?: Partial<Omit<Executor, "serverId">> } = {}) {
     now: () => now,
     warn,
   });
-  const call = () =>
-    calling.exchange(
-      { server: "mac", url: "http://control", token: TOKEN },
-      new AbortController().signal,
-    );
+  const callWith = (signal: AbortSignal) =>
+    calling.exchange({ server: "mac", url: "http://control", token: TOKEN }, signal);
+  const call = () => callWith(new AbortController().signal);
   return {
-    control,
+    get control() {
+      return control;
+    },
+    get relay() {
+      return relay;
+    },
+    // Another control with its own database takes over at the same address.
+    replaceControl() {
+      control = database();
+      relay = new RelayControl(control, () => now);
+    },
     caller,
-    relay,
+    unlisted,
     metadata,
     sent,
     tickets,
@@ -129,6 +153,7 @@ function pair(options: { local?: Partial<Omit<Executor, "serverId">> } = {}) {
     warn,
     fetch,
     call,
+    callWith,
     at: (value: number) => {
       now = value;
     },
@@ -149,7 +174,8 @@ const claim = { claims: [{ repo: "a/b", number: 1, branch: "f", claimedAt: 1 }] 
 describe("relay control", () => {
   it("refuses a wrong token, an unknown name and another protocol before any write", () => {
     const db = database();
-    const relay = new RelayControl(db);
+    const warn = vi.fn();
+    const relay = new RelayControl(db, () => 1, warn);
     expect(relay.exchange(exchange({ token: OTHER_TOKEN }), PEERS, send)).toEqual({
       ok: false,
       refusal: "unauthorized",
@@ -161,7 +187,9 @@ describe("relay control", () => {
     expect(relay.exchange(exchange({ protocol: 2 }), PEERS, send)).toEqual({
       ok: false,
       refusal: "protocol",
+      supported: 1,
     });
+    expect(warn.mock.calls).toEqual([["relay: mac speaks protocol 2, this server 1"]]);
     expect(count(db, "relay_peers")).toBe(0);
     expect(relay.exchange(exchange(), PEERS, send)).toMatchObject({ ok: true });
     expect(count(db, "relay_peers")).toBe(1);
@@ -172,7 +200,11 @@ describe("relay control", () => {
     const relay = new RelayControl(db);
     appendTicket(db, "mini", "thr_x", "release.a/b#1", null, 1);
     const seq = (db.prepare(`SELECT seq FROM relay_items`).get() as { seq: number }).seq;
-    relay.exchange(exchange({ acks: [{ seq, result: "done" }] }), PEERS, send);
+    relay.exchange(
+      exchange({ control: relayIdentity(db), acks: [{ seq, result: "done" }] }),
+      PEERS,
+      send,
+    );
     expect(db.prepare(`SELECT state FROM relay_items`).get()).toEqual({ state: "pending" });
   });
 
@@ -184,13 +216,111 @@ describe("relay control", () => {
     appendTicket(db, "mac", "thr_x", "release.a/b#1", null, 2);
     appendTicket(db, "mac", "thr_x", "release.a/b#1", { head: "h2", attemptId: "a2" }, 3);
     const old = first.ok ? first.items[0]!.seq : 0;
-    const answer = relay.exchange(exchange({ acks: [{ seq: old, result: "done" }] }), PEERS, send);
+    const answer = relay.exchange(
+      exchange({ control: relayIdentity(db), acks: [{ seq: old, result: "done" }] }),
+      PEERS,
+      send,
+    );
     expect(answer.ok && answer.items.map((item) => item.kind === "ticket" && item.ticket)).toEqual([
       { head: "h2", attemptId: "a2" },
     ]);
     expect(db.prepare(`SELECT state FROM relay_items WHERE seq = ?`).get(old)).toEqual({
       state: "superseded",
     });
+  });
+
+  it("lets no removal judged from metadata read earlier erase the ticket of a newer review", () => {
+    const db = database();
+    const relay = new RelayControl(db, () => 10);
+    appendTicket(db, "mac", "thr_x", "release.a/b#1", { head: "h2", attemptId: "a2" }, 1);
+    appendMessage(db, "mac", "thr_x", "m2", "findings of h2", 2);
+    appendTicket(db, "mac", "thr_x", "release.a/b#1", null, 3);
+    appendTicket(db, "mac", "thr_x", "release.a/b#1", null, 4);
+    const answer = relay.exchange(exchange(), PEERS, send);
+    expect(
+      answer.ok && answer.items.map((item) => (item.kind === "ticket" ? item.ticket : item.text)),
+    ).toEqual([{ head: "h2", attemptId: "a2" }, "findings of h2"]);
+  });
+
+  it("forgets a model the caller could not read this time", async () => {
+    const db = database();
+    const relay = new RelayControl(db, () => 10);
+    const rows = [{ threadId: "thr_a", projectId: "p", providerId: "acp", metadata: claim }];
+    relay.exchange(
+      exchange({
+        metadata: { read: ["thr_a"], rows },
+        models: [{ threadId: "thr_a", model: "gpt-6.2-sol" }],
+      }),
+      PEERS,
+      send,
+    );
+    const executor = createRelayedExecutor(db, "mac", () => 10);
+    const signal = new AbortController().signal;
+    expect(await executor.threadModel("thr_a", signal)).toBe("gpt-6.2-sol");
+    relay.exchange(exchange({ metadata: { read: ["thr_a"], rows } }), PEERS, send);
+    await expect(executor.threadModel("thr_a", signal)).rejects.toThrow(/unavailable/);
+  });
+
+  it("reads a peer that starts calling in again from nothing it sent before", async () => {
+    const db = database();
+    const relay = new RelayControl(db, () => 10);
+    enrollRelayPeers(db, ["mac"], 1);
+    relay.exchange(exchange({ metadata: { read: ["thr_a"], rows: [] } }), PEERS, send);
+    const executor = createRelayedExecutor(db, "mac", () => 10);
+    const signal = new AbortController().signal;
+    expect(await executor.readMetadata(["thr_a"], signal)).toEqual({ rows: [], unread: [] });
+    enrollRelayPeers(db, ["mac"], 2);
+    expect(await executor.readMetadata(["thr_a"], signal)).toEqual({ rows: [], unread: [] });
+    enrollRelayPeers(db, [], 3);
+    enrollRelayPeers(db, ["mac"], 4);
+    expect(await executor.readMetadata(["thr_a"], signal)).toEqual({
+      rows: [],
+      unread: ["thr_a"],
+    });
+    expect((await executor.snapshot(signal)).error).toBe(strings.relayNeverCalled);
+  });
+
+  it("returns relayed messages to delivery when a peer stops calling in", () => {
+    const db = database();
+    enrollRelayPeers(db, ["mac"], 1);
+    db.prepare(
+      `INSERT INTO release_messages (message_id, attempt_id, server_id, thread_id, repo, pr, head_sha, kind,
+         text, state, next_at, created_at, updated_at) VALUES ('m1', 'att', 'mac', 'thr_x', 'a/b', 1, 'h',
+         'deployed', 'done', 'pending', 0, 1, 1)`,
+    ).run();
+    appendMessage(db, "mac", "thr_x", "m1", "done", 2);
+    enrollRelayPeers(db, [], 7);
+    expect(db.prepare(`SELECT state, attempts, next_at FROM release_messages`).get()).toEqual({
+      state: "pending",
+      attempts: 0,
+      next_at: 7,
+    });
+    expect(db.prepare(`SELECT state FROM relay_items`).get()).toEqual({ state: "superseded" });
+  });
+
+  it("counts the metadata limits in UTF-8 bytes", () => {
+    const row = (metadata: unknown) => ({
+      threadId: "thr_a",
+      projectId: "p",
+      providerId: "x",
+      metadata,
+    });
+    const cyrillic = { note: "ж".repeat(40_000) };
+    expect(
+      exchangeSchema.safeParse(exchange({ metadata: { read: ["thr_a"], rows: [row(cyrillic)] } }))
+        .success,
+    ).toBe(false);
+    const near = { note: "x".repeat(MAX_METADATA_BYTES - 20) };
+    const rows = Array.from({ length: METADATA_BUDGET_BYTES / MAX_METADATA_BYTES + 1 }, (_, i) => ({
+      ...row(near),
+      threadId: `thr_${i}`,
+    }));
+    expect(exchangeSchema.safeParse(exchange({ metadata: { read: [], rows } })).success).toBe(
+      false,
+    );
+    expect(
+      exchangeSchema.safeParse(exchange({ metadata: { read: [], rows: rows.slice(1) } })).success,
+    ).toBe(true);
   });
 
   it("asks for the least recently read threads first when more than one answer holds", async () => {
@@ -231,6 +361,7 @@ describe("relay control", () => {
     now = 9_000;
     relay.exchange(
       exchange({
+        control: relayIdentity(db),
         acks: [
           { seq: one!, result: "done" },
           { seq: two!, result: "missing" },
@@ -301,10 +432,102 @@ describe("relay caller", () => {
   it("brings a claim made before the first exchange, also of a thread no longer listed", async () => {
     const t = pair();
     t.metadata.set("thr_gone", claim);
+    t.unlisted.add("thr_gone");
     markDirty(t.caller, "thr_gone", 1);
     expect(await t.call()).toBe("done");
+    expect(t.requests[0]!.snapshot.items.threads).toEqual([]);
     expect(JSON.parse(t.stored("thr_gone")!.metadata!)).toEqual(claim);
     expect(count(t.caller, "relay_dirty")).toBe(0);
+    expect(createRelayedExecutor(t.control, "mac", () => 1_000).claimingThreads?.()).toEqual([]);
+  });
+
+  it("keeps a thread marked while a write of its metadata runs, and after a restart reads it again", async () => {
+    const t = pair();
+    t.metadata.set("thr_a", { claims: [] });
+    let finish = () => {};
+    const writing = writeMarked(
+      t.caller,
+      "thr_a",
+      () => 1,
+      async () => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        t.metadata.set("thr_a", claim);
+      },
+    );
+    await t.call();
+    expect(count(t.caller, "relay_dirty")).toBe(1);
+    // The plugin stops here, after the SDK took the write and before the mark after it.
+    releaseDirtyWrites(t.caller);
+    t.metadata.set("thr_a", claim);
+    await t.call();
+    expect(JSON.parse(t.stored("thr_a")!.metadata!)).toEqual(claim);
+    expect(count(t.caller, "relay_dirty")).toBe(0);
+    finish();
+    await writing;
+  });
+
+  it("keeps a row over 64 KiB of UTF-8 marked, though it holds fewer characters", async () => {
+    const t = pair();
+    t.metadata.set("thr_big", { claims: [], note: "ж".repeat(40_000) });
+    markDirty(t.caller, "thr_big", 1);
+    expect(await t.call()).toBe("done");
+    expect(t.requests[0]!.metadata.read).toEqual([]);
+    expect(count(t.caller, "relay_dirty")).toBe(1);
+  });
+
+  it("applies the items of a control that took over, whatever it applied for the one before", async () => {
+    const t = pair();
+    appendMessage(t.control, "mac", "thr_a", "m_old", "from the old control", 1);
+    await t.call();
+    t.hooks.loseAnswer = true;
+    await t.call();
+    t.hooks.loseAnswer = false;
+    t.replaceControl();
+    appendMessage(t.control, "mac", "thr_b", "m_new", "from the new control", 1);
+    await t.call();
+    expect(t.sent).toEqual(["thr_a:from the old control", "thr_b:from the new control"]);
+    expect(t.control.prepare(`SELECT state FROM relay_items`).get()).toEqual({ state: "pending" });
+    await t.call();
+    expect(t.control.prepare(`SELECT state FROM relay_items`).get()).toEqual({ state: "done" });
+    expect(t.sent).toHaveLength(2);
+  });
+
+  it("sends nothing once the settings change while the exchange is being built, and applies nothing after", async () => {
+    const changed = new AbortController();
+    let release = () => {};
+    let held = true;
+    const t = pair({
+      local: {
+        snapshot: async () => {
+          if (held)
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          held = false;
+          return {
+            observedAt: 1,
+            completeness: "complete" as const,
+            items: { threads: [], environments: [], projects: [] },
+          };
+        },
+      },
+    });
+    appendMessage(t.control, "mac", "thr_a", "m1", "fix", 1);
+    const running = t.callWith(changed.signal);
+    changed.abort();
+    release();
+    await expect(running).rejects.toThrow();
+    expect(t.fetch).not.toHaveBeenCalled();
+    t.metadata.set("thr_b", claim);
+    markDirty(t.caller, "thr_b", 1);
+    const later = new AbortController();
+    t.hooks.beforeAnswer = () => later.abort();
+    await expect(t.callWith(later.signal)).rejects.toThrow();
+    expect(t.sent).toEqual([]);
+    expect(count(t.caller, "relay_dirty")).toBe(1);
+    expect(count(t.caller, "relay_state")).toBe(0);
   });
 
   it("keeps a thread whose metadata is over 64 KiB marked and out of the exchange", async () => {
@@ -355,6 +578,37 @@ describe("relay caller", () => {
     t.hooks.beforeAnswer = () => markDirty(t.caller, "thr_a", 1);
     await t.call();
     expect(count(t.caller, "relay_dirty")).toBe(1);
+  });
+
+  it("never lets a finding overtake its ticket, and passes a ticket of a missing task", async () => {
+    const t = pair();
+    for (let i = 0; i < 60; i += 1)
+      if (i === 54 || i === 57)
+        appendTicket(
+          t.control,
+          "mac",
+          `thr_${i}`,
+          `release.a/b#${i}`,
+          { head: "h", attemptId: `a${i}` },
+          i,
+        );
+      else appendMessage(t.control, "mac", `thr_${i === 55 ? 54 : i}`, `m${i}`, `text ${i}`, i);
+    t.failing.add("thr_54");
+    t.missing.add("thr_57");
+    await t.call();
+    await t.call();
+    expect(t.sent.at(-1)).toBe("thr_53:text 53");
+    expect(t.tickets).toEqual([]);
+    t.failing.clear();
+    await t.call();
+    await t.call();
+    expect(t.tickets.map((ticket) => ticket.threadId)).toEqual(["thr_54"]);
+    expect(t.sent.slice(-4)).toEqual([
+      "thr_54:text 55",
+      "thr_56:text 56",
+      "thr_58:text 58",
+      "thr_59:text 59",
+    ]);
   });
 
   it("hands items over in order, holds the rest behind a failing one, and passes a missing task", async () => {
@@ -431,6 +685,7 @@ describe("relay caller", () => {
     const t = pair();
     const answers = [
       () => Response.json({ ok: true, result: { ok: false, refusal: "not_relay" } }),
+      () => Response.json({ ok: true, result: { ok: false, refusal: "protocol", supported: 2 } }),
       () => new Response("no", { status: 404 }),
       () => Response.json({ ok: true, result: { ok: true } }),
     ];
@@ -442,6 +697,7 @@ describe("relay caller", () => {
     await t.call();
     expect(t.warn.mock.calls.map(([message]) => message)).toEqual([
       "relay: the control server refused (not_relay)",
+      "relay: the control server speaks protocol 2, this server 1",
       "relay: the control server answered HTTP 404",
       "relay: the control server's answer is not valid",
     ]);

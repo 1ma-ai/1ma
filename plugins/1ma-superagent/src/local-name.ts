@@ -14,6 +14,7 @@ export const SERVER_COLUMNS = [
   ["relay_metadata", "server"],
   ["relay_want", "server"],
   ["relay_items", "server"],
+  ["relay_enrolled", "server"],
 ] as const;
 // Comma-separated `server:thread` lists.
 export const SERVER_LISTS = [

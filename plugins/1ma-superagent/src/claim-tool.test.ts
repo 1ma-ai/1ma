@@ -87,7 +87,7 @@ function configure(gitRemoteUrl: string | null) {
 }
 
 describe("sa_claim_pr", () => {
-  it("brings a claim made on a server that calls in to the control on its next exchange", async () => {
+  it("brings a claim made while this server had no token to the control once it calls in", async () => {
     const bodies: unknown[] = [];
     const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)));
@@ -99,7 +99,6 @@ describe("sa_claim_pr", () => {
         serverName: "mac",
         peerTransport: "relay",
         controlServerUrl: "http://192.0.2.10:38886",
-        controlToken: "k".repeat(40),
       },
       fetch: fetch as typeof globalThis.fetch,
     });
@@ -108,6 +107,9 @@ describe("sa_claim_pr", () => {
       { url: "https://github.com/example/app/pull/7" },
       { threadId: "thr_1", projectId: "proj_app" },
     );
+    await harness.behavior.runSchedule(RELAY_SCHEDULE_NAME);
+    expect(fetch).not.toHaveBeenCalled();
+    await harness.behavior.setSettings({ controlToken: "k".repeat(40) });
     await harness.behavior.runSchedule(RELAY_SCHEDULE_NAME);
     expect(bodies[0]).toMatchObject({
       metadata: {

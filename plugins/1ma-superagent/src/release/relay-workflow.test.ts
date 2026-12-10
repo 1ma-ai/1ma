@@ -6,6 +6,7 @@ import {
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import { expect, it, vi } from "vitest";
 import { PASS_SCHEDULE_NAME, RELAY_SCHEDULE_NAME, createPlugin } from "../../server.js";
+import { markDirty } from "../relay/caller.js";
 import { createRelayedExecutor } from "../relay/executor.js";
 import { fakeExecutor, snapshot } from "../test-helpers.js";
 import { reviewMetadata } from "./contract.js";
@@ -32,7 +33,10 @@ const gh = () => async (request: { op: string }) => {
   };
 };
 
-it("reviews the pull request of a server that calls in and takes its author's reply", async () => {
+// A control "mac" that reads "linux" only through linux's calls; the author task is "thr_author".
+async function twoServers(options: { listed?: boolean; authorProject?: string } = {}) {
+  const listed = options.listed ?? true;
+  const authorProject = options.authorProject ?? "app";
   const metadata: Record<string, unknown> = {
     claims: [{ repo, number: 1, branch: "fix", claimedAt: Date.now() }],
   };
@@ -53,6 +57,7 @@ it("reviews the pull request of a server that calls in and takes its author's re
       peerTransport: "relay",
       relayPeers: JSON.stringify({ linux: TOKEN }),
       repos,
+      excludedRepos: "example/other",
       releaseTargets: JSON.stringify([
         {
           repo,
@@ -128,19 +133,25 @@ it("reviews the pull request of a server that calls in and takes its author's re
     },
     sdk: {
       projects: {
-        list: async () => [{ id: "app", gitRemoteUrl: "https://github.com/" + repo }],
+        list: async () => [
+          { id: "app", gitRemoteUrl: "https://github.com/" + repo },
+          { id: "other", gitRemoteUrl: "https://github.com/example/other" },
+        ],
         get: async () => ({ gitRemoteUrl: "https://github.com/" + repo }),
       },
       environments: { list: async () => [] },
       threads: {
-        list: async () => [
-          {
-            ...makeThreadResponse({ id: "thr_author", projectId: "app" }),
-            queuedWork: "none" as const,
-            hasPendingInteraction: false,
-          },
-        ],
-        get: async ({ threadId }) => makeThreadResponse({ id: threadId, projectId: "app" }),
+        list: async () =>
+          listed
+            ? [
+                {
+                  ...makeThreadResponse({ id: "thr_author", projectId: authorProject }),
+                  queuedWork: "none" as const,
+                  hasPendingInteraction: false,
+                },
+              ]
+            : [],
+        get: async ({ threadId }) => makeThreadResponse({ id: threadId, projectId: authorProject }),
         experimental_listPluginMetadata: async ({ threadIds }) => ({
           threads: threadIds
             .filter((id) => id === "thr_author")
@@ -179,11 +190,24 @@ it("reviews the pull request of a server that calls in and takes its author's re
   const exchange = () => linux.harness.behavior.runSchedule(RELAY_SCHEDULE_NAME);
   const messages = () =>
     mac.bb.storage.database().prepare("SELECT state FROM release_messages").all();
-  try {
+  const untilReview = async () => {
     for (let round = 0; round < 4 && spawn.mock.calls.length === 0; round += 1) {
       await exchange();
       await pass();
     }
+  };
+  const dispose = async () => {
+    await mac.harness.lifecycle.dispose();
+    await linux.harness.lifecycle.dispose();
+  };
+  return { mac, linux, metadata, sent, spawn, pass, exchange, messages, untilReview, dispose };
+}
+
+it("reviews the pull request of a server that calls in and takes its author's reply", async () => {
+  const { mac, linux, metadata, sent, spawn, pass, exchange, messages, untilReview, dispose } =
+    await twoServers();
+  try {
+    await untilReview();
     expect(spawn).toHaveBeenCalledOnce();
     await pass();
     expect(
@@ -228,7 +252,34 @@ it("reviews the pull request of a server that calls in and takes its author's re
       prompt: expect.stringContaining("counterexample"),
     });
   } finally {
-    await mac.harness.lifecycle.dispose();
-    await linux.harness.lifecycle.dispose();
+    await dispose();
+  }
+});
+
+it("reviews the pull request claimed by a task that the server's listing does not hold", async () => {
+  const t = await twoServers({ listed: false });
+  try {
+    markDirty(t.linux.bb.storage.database(), "thr_author", 1);
+    await t.untilReview();
+    expect(t.spawn).toHaveBeenCalledOnce();
+  } finally {
+    await t.dispose();
+  }
+});
+
+it("reviews nothing for such a task of an excluded project", async () => {
+  const t = await twoServers({ listed: false, authorProject: "other" });
+  try {
+    markDirty(t.linux.bb.storage.database(), "thr_author", 1);
+    await t.untilReview();
+    expect(t.spawn).not.toHaveBeenCalled();
+    expect(
+      t.mac.bb.storage
+        .database()
+        .prepare("SELECT thread_id FROM relay_metadata WHERE metadata IS NOT NULL")
+        .all(),
+    ).toEqual([{ thread_id: "thr_author" }]);
+  } finally {
+    await t.dispose();
   }
 });

@@ -8,7 +8,11 @@ export const MAX_WAITS = 200;
 export const MAX_ITEMS = 50;
 export const MAX_ACKS = 500;
 export const MAX_METADATA_BYTES = 64 * 1024;
+export const METADATA_BUDGET_BYTES = 4 * 1024 * 1024;
 const MAX_THREADS = 20_000;
+
+// Limits count the UTF-8 bytes of the JSON, as it travels.
+export const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? "");
 
 const threadId = z.string().regex(/^thr_[A-Za-z0-9_-]{1,100}$/);
 const text = (max: number) => z.string().max(max);
@@ -57,19 +61,33 @@ const waitSchema = z.object({
 
 const metadataSchema = z
   .unknown()
-  .refine(
-    (value) => (JSON.stringify(value) ?? "").length <= MAX_METADATA_BYTES,
-    "metadata over 64 KiB",
-  );
+  .refine((value) => jsonBytes(value) <= MAX_METADATA_BYTES, "metadata over 64 KiB");
 
 export const exchangeSchema = z.object({
   protocol: z.number().int(),
   server: text(100),
   token: text(1_000),
+  // The control this caller last heard from; acks for any other control are ignored.
+  control: text(100).nullable(),
   snapshot: relaySnapshotSchema,
   metadata: z.object({
     read: z.array(threadId).max(MAX_READ),
-    rows: z.array(z.object({ threadId, metadata: metadataSchema })).max(MAX_READ),
+    // A row names its thread's project and provider: the thread may be missing from the snapshot.
+    rows: z
+      .array(
+        z.object({
+          threadId,
+          projectId: text(200),
+          providerId: text(200),
+          metadata: metadataSchema,
+        }),
+      )
+      .max(MAX_READ)
+      .refine(
+        (rows) =>
+          rows.reduce((sum, row) => sum + jsonBytes(row.metadata), 0) <= METADATA_BUDGET_BYTES,
+        "metadata over 4 MiB",
+      ),
   }),
   dirty: z.array(z.object({ threadId, changedAt: z.number().int() })).max(MAX_READ),
   models: z.array(z.object({ threadId, model: text(200) })).max(MAX_READ),
@@ -107,6 +125,7 @@ export const answerSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true),
     protocol: z.literal(RELAY_PROTOCOL),
+    control: text(100),
     want: z.array(threadId).max(MAX_READ),
     dirtyRead: z.array(z.object({ threadId, changedAt: z.number().int() })).max(MAX_READ),
     items: z.array(itemSchema).max(MAX_ITEMS),
@@ -114,6 +133,8 @@ export const answerSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(false),
     refusal: z.enum(["unauthorized", "protocol", "not_relay"]),
+    // With "protocol": the version the control speaks.
+    supported: z.number().int().optional(),
   }),
 ]);
 export type Answer = z.infer<typeof answerSchema>;

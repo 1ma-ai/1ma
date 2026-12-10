@@ -329,8 +329,14 @@ export async function runPrPass(
   if (github === null || deps.policy.connected.size === 0)
     return { problems, remoteMetadata: new Map() };
   const threads: ClaimThread[] = [];
-  for (const serverId of deps.executors.keys()) {
-    for (const thread of deps.store.threadsSeen(serverId)) {
+  for (const [serverId, executor] of deps.executors) {
+    const seen = deps.store.threadsSeen(serverId);
+    const listed = new Set(seen.map((thread) => thread.threadId));
+    // A relayed server also reports claims of threads no snapshot lists.
+    const reported = (executor.claimingThreads?.() ?? [])
+      .filter((thread) => !listed.has(thread.threadId))
+      .map((thread) => ({ ...thread, branch: null }));
+    for (const thread of [...seen, ...reported]) {
       const repo = repoFromRemoteUrl(thread.remoteUrl);
       if (
         isWatchedRepo(deps.policy, repo) ||

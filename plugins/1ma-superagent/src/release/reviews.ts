@@ -350,7 +350,8 @@ export class Reviews {
   private authors(row: Review) {
     const link = this.db
       .prepare<[string, number], { gap: number; provider: string | null }>(
-        "SELECT p.provenance_gap AS gap,t.provider_id AS provider FROM pr_links p LEFT JOIN threads_seen t ON t.server_id=p.delivery_server_id AND t.thread_id=p.delivery_thread_id WHERE p.repo=? AND p.number=?",
+        // A server that calls in may report a claiming thread that no snapshot lists.
+        "SELECT p.provenance_gap AS gap,COALESCE(t.provider_id,m.provider_id) AS provider FROM pr_links p LEFT JOIN threads_seen t ON t.server_id=p.delivery_server_id AND t.thread_id=p.delivery_thread_id LEFT JOIN relay_metadata m ON m.server=p.delivery_server_id AND m.thread_id=p.delivery_thread_id WHERE p.repo=? AND p.number=?",
       )
       .get(row.repo, row.pr);
     const seen = this.db

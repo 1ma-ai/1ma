@@ -1,10 +1,12 @@
 import type Database from "better-sqlite3";
 import { strings } from "../../strings.js";
+import { readClaims } from "../claims.js";
 import {
   DefiniteSpawnFailure,
   type Executor,
   type ObservationResult,
   type QueuedWait,
+  type ReportedThread,
   type ServerId,
   type ServerSnapshot,
 } from "../observation.js";
@@ -50,6 +52,36 @@ export function createRelayedExecutor(
   const refused = () => new DefiniteSpawnFailure(strings.relayedNoSpawn);
   return {
     serverId,
+    startsTasks: false,
+    claimingThreads(): ReportedThread[] {
+      const projects = fresh()?.snapshot.items.projects;
+      if (projects === undefined) return [];
+      const remotes = new Map(projects.map((project) => [project.projectId, project.gitRemoteUrl]));
+      const rows = db
+        .prepare(
+          `SELECT thread_id, metadata, project_id, provider_id FROM relay_metadata
+           WHERE server = ? AND metadata IS NOT NULL AND project_id IS NOT NULL
+             AND provider_id IS NOT NULL`,
+        )
+        .all(serverId) as {
+        thread_id: string;
+        metadata: string;
+        project_id: string;
+        provider_id: string;
+      }[];
+      return rows.flatMap((row) =>
+        remotes.has(row.project_id) && readClaims(JSON.parse(row.metadata)).length > 0
+          ? [
+              {
+                threadId: row.thread_id,
+                projectId: row.project_id,
+                remoteUrl: remotes.get(row.project_id) ?? null,
+                providerId: row.provider_id,
+              },
+            ]
+          : [],
+      );
+    },
     async send(threadId, text, signal, messageId) {
       signal.throwIfAborted();
       if (messageId === undefined) throw new Error("a relayed message needs its id");

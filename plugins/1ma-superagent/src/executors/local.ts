@@ -12,6 +12,7 @@ import { RESULT_TEXT_LIMIT, outcomeFromTurn } from "../observation.js";
 import { type PagingLimits, DEFAULT_LIMITS, collectOnce, collectPages } from "./paging.js";
 import { METADATA_BATCH, chunks, combineSnapshot, toThreadSummary } from "./snapshot.js";
 import { PLUGIN_ID } from "./remote-http.js";
+import { remoteWithoutCredentials } from "../github/names.js";
 
 export function createLocalExecutor(
   sdk: PluginBbSdk,
@@ -62,7 +63,7 @@ export function createLocalExecutor(
           async (pageSignal) =>
             (await sdk.projects.list({ signal: pageSignal })).map((project) => ({
               projectId: project.id,
-              gitRemoteUrl: project.gitRemoteUrl,
+              gitRemoteUrl: remoteWithoutCredentials(project.gitRemoteUrl),
             })),
           limits,
           signal,
@@ -88,7 +89,7 @@ export function createLocalExecutor(
       };
     },
     async projectRemote(projectId, signal) {
-      return (await sdk.projects.get({ projectId, signal })).gitRemoteUrl;
+      return remoteWithoutCredentials((await sdk.projects.get({ projectId, signal })).gitRemoteUrl);
     },
     async spawn(request, signal) {
       const thread = await sdk.threads.spawn({
