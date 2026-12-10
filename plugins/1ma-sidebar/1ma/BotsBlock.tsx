@@ -494,10 +494,12 @@ function BotAvatar({
   bot,
   conversations,
   awaitingMembers,
+  folded,
 }: {
   bot: BotSummary;
   conversations: BotConversations;
   awaitingMembers: boolean;
+  folded: boolean;
 }) {
   const { open, done } = conversations;
   const face = useBotDropPlace(bot, "first");
@@ -515,34 +517,26 @@ function BotAvatar({
   const quiet = bot.hidden || main === undefined;
   // Each conversation's own state, worked out the way bb's rows do.
   const own = (thread: PluginSidebarThread) =>
-    resolveThreadStatus({
-      thread,
-      hiddenThreads: NO_THREADS,
-      hasUnsubmittedDraft: false,
-      rowStatus: null,
-    });
-  const others = quiet
-    ? 0
-    : open.filter((thread) => thread.id !== main?.id && own(thread).isWorking).length;
-  const unreadError =
-    !quiet &&
-    status.indicator !== "unread-error" &&
-    open.some((thread) => own(thread).indicator === "unread-error");
-  const unreadDone =
-    !quiet &&
-    !unreadError &&
-    status.indicator !== "unread-error" &&
-    status.indicator !== "unread-success" &&
-    open.some((thread) => own(thread).indicator === "unread-success");
-  const label = [
-    main ? strings.mainConversationStatus(status.label) : null,
-    others > 0 ? strings.othersWorking(others) : null,
-    unreadError ? strings.unreadError : null,
-    unreadDone ? strings.unreadDone : null,
-  ]
-    .filter((part) => part !== null)
-    .join("; ");
-  const dots = others > 3 ? 2 : others;
+    thread.id === main?.id
+      ? status
+      : resolveThreadStatus({
+          thread,
+          hiddenThreads: NO_THREADS,
+          hasUnsubmittedDraft: false,
+          rowStatus: null,
+        });
+  // Owner, 10.12.2026: a folded coworker shows the glyph its most urgent
+  // task's row would show; an unfolded one leaves the glyphs to the rows.
+  const shown = main && !open.some((thread) => thread.id === main.id) ? [...open, main] : open;
+  const badge =
+    quiet || !folded
+      ? null
+      : shown
+          .map(own)
+          .reduce<ThreadState | null>(
+            (best, state) => (urgency(state) < urgency(best) ? state : best),
+            null,
+          );
   // The face counts every thread of the coworker: one marked done can still
   // run a command, and bb reports an unread error by its indicator only for
   // top-level threads.
@@ -562,15 +556,16 @@ function BotAvatar({
       ),
     lastActive: activeAt(all),
   });
-  const showMain = !quiet && (status.indicator !== "none" || status.rowStatus !== null);
+  const label = badge?.label ?? null;
   return (
     <span
       ref={face}
       className="relative shrink-0"
       data-1ma-bot-avatar=""
       role="img"
-      aria-label={label === "" ? bot.name : `${bot.name}: ${label}`}
-      title={label === "" ? undefined : label}
+      aria-label={label === null ? bot.name : `${bot.name}: ${label}`}
+      aria-busy={main === undefined ? true : undefined}
+      title={label ?? undefined}
     >
       <CoworkerFace
         look={look}
@@ -578,54 +573,42 @@ function BotAvatar({
         working={main !== undefined && working}
         className="size-8"
       />
-      {unreadError ? (
-        <span
-          data-1ma-bot-unread-error=""
-          className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-destructive text-[9px] leading-none font-bold text-destructive-foreground"
-        >
-          !
-        </span>
-      ) : null}
-      {unreadDone ? (
-        <span
-          data-1ma-bot-unread-done=""
-          className="absolute -top-0.5 -right-0.5 flex rounded-full bg-sidebar p-px"
-        >
-          <ThreadStatusGlyph indicator="unread-success" />
-        </span>
-      ) : null}
-      {showMain || dots > 0 ? (
+      {badge ? (
         <span
           data-1ma-bot-status-badge=""
-          className={cn(
-            "absolute -right-1.5 -bottom-1 flex items-center gap-px rounded-full bg-sidebar",
-            dots > 0 && "pl-1",
-          )}
+          className="absolute -right-1.5 -bottom-1 flex size-4 items-center justify-center rounded-full bg-sidebar"
         >
-          {Array.from({ length: dots }, (_, index) => (
-            <span
-              key={index}
-              data-1ma-bot-other-working=""
-              className="size-1 rounded-full bg-sidebar-foreground/70 motion-safe:animate-pulse"
-            />
-          ))}
-          {others > 3 ? (
-            <span data-1ma-bot-other-working-more="" className="text-[9px] leading-none">
-              +
-            </span>
-          ) : null}
-          {showMain ? (
-            <span
-              data-1ma-bot-main-status={status.indicator}
-              className="flex size-4 items-center justify-center"
-            >
-              <ThreadStatusGlyph indicator={status.indicator} rowStatus={status.rowStatus} />
-            </span>
-          ) : null}
+          <ThreadStatusGlyph indicator={badge.indicator} rowStatus={badge.rowStatus} />
         </span>
       ) : null}
     </span>
   );
+}
+
+type ThreadState = ReturnType<typeof resolveThreadStatus>;
+
+// Owner, 10.12.2026: what needs the owner comes first, then what runs by
+// itself; a state with no glyph of its own never shows.
+function urgency(state: ThreadState | null): number {
+  switch (state?.indicator) {
+    case undefined:
+      return Number.POSITIVE_INFINITY;
+    case "waiting-for-input":
+      return 0;
+    case "unread-error":
+    case "queued-failed":
+      return 1;
+    case "unread-success":
+      return 3;
+    case "queued-waiting":
+      return 4;
+    case "none":
+    case "draft":
+      if (state.rowStatus === null) return Number.POSITIVE_INFINITY;
+      return state.rowStatus.tone === "running" ? 2 : 5;
+    default:
+      return 2;
+  }
 }
 
 const NO_THREADS: readonly PluginSidebarThread[] = [];
@@ -783,7 +766,12 @@ function BotRow({
           onClick={() => void openBot()}
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 self-stretch py-1">
-          <BotAvatar bot={bot} conversations={conversations} awaitingMembers={awaitingMembers} />
+          <BotAvatar
+            bot={bot}
+            conversations={conversations}
+            awaitingMembers={awaitingMembers}
+            folded={isCollapsed}
+          />
           <span className="flex min-w-0 flex-1 flex-col">
             <span
               data-1ma-bot-title-line=""
