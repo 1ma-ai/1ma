@@ -47,6 +47,13 @@ export interface ThreadMetadataRow {
   readonly metadata: unknown;
 }
 
+// `unread`: asked-for ids whose metadata this server could not give this time. An id in neither
+// list has no metadata.
+export interface MetadataRead {
+  readonly rows: readonly ThreadMetadataRow[];
+  readonly unread: readonly string[];
+}
+
 export interface SpawnedThread extends ThreadMetadataRow {
   readonly projectId: string;
   readonly createdAt: number;
@@ -70,7 +77,7 @@ export interface Executor {
     signal: AbortSignal,
   ): Promise<void>;
   snapshot(signal: AbortSignal): Promise<ObservationResult<ServerSnapshot>>;
-  readMetadata(threadIds: readonly string[], signal: AbortSignal): Promise<ThreadMetadataRow[]>;
+  readMetadata(threadIds: readonly string[], signal: AbortSignal): Promise<MetadataRead>;
   threadModel(threadId: string, signal: AbortSignal): Promise<string | null>;
   projectRemote(projectId: string, signal: AbortSignal): Promise<string | null>;
   spawn(request: SpawnRequest, signal: AbortSignal): Promise<{ threadId: string }>;

@@ -213,7 +213,7 @@ export function createRemoteHttpExecutor(options: RemoteHttpOptions): Executor {
             ).threads,
         ),
       );
-      return rows.flat();
+      return { rows: rows.flat(), unread: [] };
     },
     async projectRemote(projectId, signal) {
       const project = await getJson(
@@ -258,7 +258,7 @@ export function createRemoteHttpExecutor(options: RemoteHttpOptions): Executor {
       if (listed.completeness !== "complete")
         throw new Error(`spawned chats: ${listed.error ?? listed.completeness}`);
       const threads = new Map(listed.items.map((thread) => [thread.id, thread]));
-      const rows = await this.readMetadata([...threads.keys()], signal);
+      const { rows } = await this.readMetadata([...threads.keys()], signal);
       return rows.flatMap((row) => {
         const thread = threads.get(row.threadId);
         return thread === undefined

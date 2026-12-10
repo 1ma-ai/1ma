@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import type { GitHubReader, PullRequest } from "./github/reader.js";
 import { GitHubWaiting } from "./github/gate.js";
-import type { Completeness, Executor, ServerId, ThreadMetadataRow } from "./observation.js";
+import type { Completeness, Executor, MetadataRead, ServerId } from "./observation.js";
 import { runPrPass } from "./pr-pass.js";
 import { PrStore } from "./pr-store.js";
 import { toPullRequestDto } from "./work-rpc.js";
@@ -98,13 +98,17 @@ function setup(options: {
     },
   };
   const failing = new Set<ServerId>();
+  const unreadIds = new Set<string>();
   const executor = (serverId: ServerId): Executor =>
     fakeExecutor(serverId, {
-      async readMetadata(threadIds): Promise<ThreadMetadataRow[]> {
+      async readMetadata(threadIds): Promise<MetadataRead> {
         if (failing.has(serverId)) throw new Error("metadata batch 2 failed");
-        return threadIds
-          .filter((threadId) => options.metadata?.[threadId] !== undefined)
-          .map((threadId) => ({ threadId, metadata: options.metadata?.[threadId] }));
+        return {
+          rows: threadIds
+            .filter((threadId) => options.metadata?.[threadId] !== undefined)
+            .map((threadId) => ({ threadId, metadata: options.metadata?.[threadId] })),
+          unread: threadIds.filter((threadId) => unreadIds.has(threadId)),
+        };
       },
       async threadModel(threadId) {
         return options.models?.[threadId] ?? null;
@@ -144,6 +148,7 @@ function setup(options: {
     run,
     reads,
     failing,
+    unreadIds,
     archive,
     admission,
     settings,
@@ -234,6 +239,15 @@ describe("runPrPass", () => {
       const t = linked();
       await t.run(10_000);
       await t.run(20_000, { linux: "failed" });
+      expectKept(t.prStore);
+    });
+
+    it("when its server names the chat's metadata as unread", async () => {
+      const t = linked();
+      await t.run(10_000);
+      delete t.metadata?.thr_linux;
+      t.unreadIds.add("thr_linux");
+      await t.run(20_000);
       expectKept(t.prStore);
     });
 

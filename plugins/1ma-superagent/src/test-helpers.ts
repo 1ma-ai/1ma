@@ -52,7 +52,7 @@ export function fakeExecutor(
   return {
     serverId,
     snapshot: unused("snapshot"),
-    readMetadata: async () => [],
+    readMetadata: async () => ({ rows: [], unread: [] }),
     threadModel: async () => null,
     projectRemote: unused("projectRemote"),
     spawn: unused("spawn"),

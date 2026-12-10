@@ -82,7 +82,10 @@ export function createLocalExecutor(
             ).threads,
         ),
       );
-      return rows.flat().map((row) => ({ threadId: row.threadId, metadata: row.metadata }));
+      return {
+        rows: rows.flat().map((row) => ({ threadId: row.threadId, metadata: row.metadata })),
+        unread: [],
+      };
     },
     async projectRemote(projectId, signal) {
       return (await sdk.projects.get({ projectId, signal })).gitRemoteUrl;
@@ -116,7 +119,7 @@ export function createLocalExecutor(
       if (listed.completeness !== "complete")
         throw new Error(`spawned chats: ${listed.error ?? listed.completeness}`);
       const threads = new Map(listed.items.map((thread) => [thread.id, thread]));
-      const rows = await this.readMetadata([...threads.keys()], signal);
+      const { rows } = await this.readMetadata([...threads.keys()], signal);
       return rows.flatMap((row) => {
         const thread = threads.get(row.threadId);
         return thread === undefined

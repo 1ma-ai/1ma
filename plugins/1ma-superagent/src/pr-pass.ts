@@ -55,15 +55,18 @@ async function collectClaims(
         .filter((thread) => thread.serverId === executor.serverId)
         .map((thread) => thread.threadId);
       if (ids.length === 0) return;
-      let rows;
+      let rows: readonly ThreadMetadataRow[];
+      let unread: ReadonlySet<string>;
       try {
-        rows = await executor.readMetadata(ids, deps.signal);
+        const answer = await executor.readMetadata(ids, deps.signal);
+        rows = answer.rows;
+        unread = new Set(answer.unread);
       } catch (error) {
         problems.push(`${executor.serverId} claims: ${describeError(error)}`);
         return;
       }
-      if (executor.serverId !== deps.localServer) remoteMetadata.set(executor.serverId, rows);
-      for (const id of ids) read.add(`${executor.serverId}:${id}`);
+      if (executor.serverId !== deps.localServer) remoteMetadata.set(executor.serverId, [...rows]);
+      for (const id of ids) if (!unread.has(id)) read.add(`${executor.serverId}:${id}`);
       const byId = new Map(
         threads.map((thread) => [`${thread.serverId}:${thread.threadId}`, thread]),
       );
