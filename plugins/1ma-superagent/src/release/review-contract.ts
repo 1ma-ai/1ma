@@ -1,15 +1,15 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { targetSchema } from "./contract.js";
+import { targetFields } from "./contract.js";
 import { MODEL_FAMILIES } from "./families.js";
 
-const location = z.object({ attemptId: z.uuid(), repoPath: targetSchema.shape.macRepoPath });
+const location = z.object({ attemptId: z.uuid(), repoPath: targetFields.repoPath });
 export const reviewContract = defineRpcContract({
   prepareReview: {
     input: location.extend({
       head: z.string().regex(/^[a-f0-9]{40}$/),
       pr: z.number().int().positive(),
-      ownerPaths: targetSchema.shape.ownerPaths,
+      ownerPaths: targetFields.ownerPaths,
     }),
     output: z.object({
       path: z.string(),

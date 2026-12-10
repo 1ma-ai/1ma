@@ -19,7 +19,7 @@ import { trailerFamilies } from "./families.js";
 const target = {
   id: "app",
   repo: "a/b",
-  macRepoPath: "/repo",
+  repoPath: "/repo",
   mode: "live" as "live" | "shadow",
   landing: "push" as const,
   ownerPaths: [],
@@ -282,7 +282,7 @@ it("sends through the local SDK queue and remote send endpoint", async () => {
     pluginId: "1ma-superagent",
     overrides: { threads: { send: async () => ({ delivery: "queued" }) } },
   });
-  expect(await createLocalExecutor(sdk).send!("t", "msg", signal)).toBe("queued");
+  expect(await createLocalExecutor(sdk, "mac").send!("t", "msg", signal)).toBe("queued");
   expect(harness.callsTo("threads.send")[0]?.[0]).toMatchObject({ mode: "queue-if-active" });
   const fetch = vi.fn(async () => Response.json({ delivery: "sent" }));
   expect(

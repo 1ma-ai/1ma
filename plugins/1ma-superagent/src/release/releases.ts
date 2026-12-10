@@ -204,7 +204,7 @@ export class Releases {
       store: this.store,
       host: this.io.host,
       config: {
-        repoPath: target.macRepoPath,
+        repoPath: target.repoPath,
         remote: "origin",
         branch: "main",
         verify: target.verify ?? [],
@@ -385,7 +385,7 @@ export class Releases {
         await this.io.host.releaseCleanup({
           targetId: run.targetId,
           attemptId: run.attemptId,
-          repoPath: target.macRepoPath,
+          repoPath: target.repoPath,
         });
         this.store.markCleaned(run);
       } catch (error) {
@@ -460,7 +460,7 @@ export class Releases {
       try {
         main = (
           await this.io.host.releaseReadRemote({
-            repoPath: target.macRepoPath,
+            repoPath: target.repoPath,
             remote: "origin",
             branch: "main",
           })

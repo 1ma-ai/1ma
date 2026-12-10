@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import type { ServerId } from "./observation.js";
+import { isServerName } from "./server-name.js";
 
 export const spawnParamsSchema = z
   .object({
@@ -86,7 +87,9 @@ function toRow(raw: RawAction): ActionRow {
   const state = STATES.find((value) => value === raw.state);
   if (state === undefined || raw.kind !== "spawn_thread")
     throw new Error(`unknown action ${raw.kind}/${raw.state}`);
-  const serverId = raw.server_id === "linux" ? "linux" : "mac";
+  if (!isServerName(raw.server_id))
+    throw new Error(`unknown server id in the database: ${raw.server_id}`);
+  const serverId = raw.server_id;
   return {
     id: raw.id,
     kind: "spawn_thread",

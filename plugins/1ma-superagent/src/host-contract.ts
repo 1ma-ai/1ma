@@ -22,16 +22,27 @@ const repoName = z.string().refine((value) => {
 export const workflowFile = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.ya?ml$/);
 const commitSha = z.string().regex(/^[0-9a-f]{40}$/);
 
+export const etagSchema = z.string().regex(/^(W\/)?"[^"\r\n]{1,200}"$/);
+const ifNoneMatch = etagSchema.optional();
+
 export const ghRequestSchema = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("pull"), repo: repoName, number: z.number().int().positive() }).strict(),
+  z
+    .object({
+      op: z.literal("pull"),
+      repo: repoName,
+      number: z.number().int().positive(),
+      ifNoneMatch,
+    })
+    .strict(),
   z
     .object({
       op: z.literal("recentPulls"),
       repo: repoName,
       page: z.number().int().min(1).max(RECENT_MAX_PAGES),
+      ifNoneMatch,
     })
     .strict(),
-  z.object({ op: z.literal("mainHead"), repo: repoName }).strict(),
+  z.object({ op: z.literal("mainHead"), repo: repoName, ifNoneMatch }).strict(),
   z
     .object({
       op: z.literal("workflowRuns"),
@@ -82,12 +93,14 @@ const GH_HEADERS = ["-H", "Accept: application/vnd.github+json"];
 
 export function ghArgs(request: GhRequest): string[] {
   const filter = GH_FILTERS[request.op];
+  const etag = "ifNoneMatch" in request ? request.ifNoneMatch : undefined;
   return [
     "api",
     "--include",
     "--method",
     "GET",
     ...GH_HEADERS,
+    ...(etag === undefined ? [] : ["-H", `If-None-Match: ${etag}`]),
     ghPath(request),
     ...(filter === undefined ? [] : ["--jq", filter]),
   ];
@@ -106,16 +119,28 @@ export const ghMergeInput = z
   .strict();
 export type GhMergeInput = z.infer<typeof ghMergeInput>;
 
+// What the server needs from GitHub's rate-limit headers; each field is absent when the header is.
+export const ghRateSchema = z
+  .object({
+    remaining: z.number().int().min(0).optional(),
+    reset: z.number().int().min(0).optional(),
+    retryAfter: z.number().int().min(0).optional(),
+    resource: z.string().max(40).optional(),
+  })
+  .strict();
+export type GhRate = z.infer<typeof ghRateSchema>;
+
 export const ghMergeOutput = z.discriminatedUnion("status", [
   z
     .object({
       status: z.literal("answered"),
       httpStatus: z.number().int().min(100).max(599),
       message: z.string().max(GH_MESSAGE_LIMIT),
+      rate: ghRateSchema.optional(),
     })
     .strict(),
   z.object({ status: z.literal("no_answer"), message: z.string().max(GH_MESSAGE_LIMIT) }).strict(),
-  z.object({ status: z.literal("refused"), reason: z.literal("deadline") }).strict(),
+  z.object({ status: z.literal("refused"), reason: z.enum(["deadline", "github_limit"]) }).strict(),
 ]);
 export type GhMergeResult = z.infer<typeof ghMergeOutput>;
 
@@ -135,8 +160,20 @@ export function ghMergeArgs(input: GhMergeInput): string[] {
 }
 
 export type GhResult =
-  | { status: "ok"; body: string; httpStatus?: number | undefined }
-  | { status: "error"; message: string; httpStatus?: number | undefined };
+  | {
+      status: "ok";
+      body: string;
+      httpStatus?: number | undefined;
+      etag?: string | undefined;
+      rate?: GhRate | undefined;
+    }
+  | { status: "not_modified"; rate?: GhRate | undefined }
+  | {
+      status: "error";
+      message: string;
+      httpStatus?: number | undefined;
+      rate?: GhRate | undefined;
+    };
 
 export const journalTailSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ok"), text: z.string(), truncated: z.boolean() }).strict(),
@@ -427,8 +464,24 @@ export const hostContract = defineRpcContract({
     experimental_retryable: true,
     input: ghRequestSchema,
     output: z.discriminatedUnion("status", [
-      z.object({ status: z.literal("ok"), body: z.string(), httpStatus }).strict(),
-      z.object({ status: z.literal("error"), message: z.string(), httpStatus }).strict(),
+      z
+        .object({
+          status: z.literal("ok"),
+          body: z.string(),
+          httpStatus,
+          etag: etagSchema.optional(),
+          rate: ghRateSchema.optional(),
+        })
+        .strict(),
+      z.object({ status: z.literal("not_modified"), rate: ghRateSchema.optional() }).strict(),
+      z
+        .object({
+          status: z.literal("error"),
+          message: z.string(),
+          httpStatus,
+          rate: ghRateSchema.optional(),
+        })
+        .strict(),
     ]),
   },
   releasePrepare: {

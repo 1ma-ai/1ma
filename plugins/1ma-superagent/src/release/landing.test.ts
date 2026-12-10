@@ -50,7 +50,7 @@ const DEADLINE_AFTER_START = LEASE_MS - DEADLINE_MARGIN_MS;
 const TARGET: Target = {
   id: "gh",
   repo: REPO,
-  macRepoPath: "/repo",
+  repoPath: "/repo",
   ownerPaths: [],
   reviewModels: [{ providerId: "codex", model: "m" }],
   mode: "live",

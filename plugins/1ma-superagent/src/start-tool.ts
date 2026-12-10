@@ -11,6 +11,7 @@ import type { Executor, ServerId } from "./observation.js";
 import { ownerLanguage } from "./owner-language.js";
 import type { QuestionStore } from "./questions.js";
 import { type RepoPolicy, isExcludedRepo } from "./repos.js";
+import { serverNameSchema } from "./server-name.js";
 
 export const START_TOOL = "sa_start_chat";
 
@@ -40,7 +41,7 @@ export function registerStartTool(deps: StartToolDeps): void {
     },
     parameters: z
       .object({
-        server: z.enum(["mac", "linux"]),
+        server: serverNameSchema,
         projectId: z.string().min(1).max(100),
         providerId: z.string().min(1).max(100),
         model: z.string().min(1).max(100),

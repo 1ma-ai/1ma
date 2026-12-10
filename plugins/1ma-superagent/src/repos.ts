@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isRepoName } from "./github/names.js";
 import type { ServerId } from "./observation.js";
+import { serverNameSchema } from "./server-name.js";
 
 const repoName = z
   .string()
@@ -14,10 +15,7 @@ export const reposSettingSchema = z
     z
       .object({
         repo: repoName,
-        accounts: z
-          .object({ mac: accounts.optional(), linux: accounts.optional() })
-          .strict()
-          .optional(),
+        accounts: z.record(serverNameSchema, accounts).optional(),
       })
       .strict(),
   )
@@ -25,7 +23,8 @@ export const reposSettingSchema = z
 
 export interface ConnectedRepo {
   readonly repo: string;
-  readonly accounts: Readonly<Record<ServerId, readonly string[]>>;
+  // Keyed by server name; a server without an entry pushes as nobody.
+  readonly accounts: Readonly<Partial<Record<ServerId, readonly string[]>>>;
 }
 
 export interface RepoPolicy {
@@ -47,10 +46,12 @@ export function parseReposSetting(raw: string): ConnectedRepo[] | string {
   }
   return parsed.data.map((entry) => ({
     repo: entry.repo,
-    accounts: {
-      mac: (entry.accounts?.mac ?? []).map((login) => login.toLowerCase()),
-      linux: (entry.accounts?.linux ?? []).map((login) => login.toLowerCase()),
-    },
+    accounts: Object.fromEntries(
+      Object.entries(entry.accounts ?? {}).map(([server, logins]) => [
+        server,
+        logins.map((login) => login.toLowerCase()),
+      ]),
+    ),
   }));
 }
 

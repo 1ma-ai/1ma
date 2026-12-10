@@ -140,6 +140,8 @@ export function createGitHubReader(gh: GhApi): GitHubReader & LandingReads {
   ): Promise<T> {
     const path = ghPath(request);
     const result = await gh(request, signal);
+    if (result.status === "not_modified")
+      throw new GitHubError(`gh api ${path}: 304 without a cached answer`);
     if (result.status === "error") throw new GitHubError(`gh api ${path}: ${result.message}`);
     let json: unknown;
     try {
@@ -216,6 +218,8 @@ export function createGitHubReader(gh: GhApi): GitHubReader & LandingReads {
         return await readBuildVerdict(async (request) => {
           const result = await gh(request, signal);
           if (result.status === "ok") return result;
+          if (result.status === "not_modified")
+            return { status: "error", message: "304 without a cached answer" };
           if (result.httpStatus === 404) return { status: "missing" };
           return result;
         }, build);

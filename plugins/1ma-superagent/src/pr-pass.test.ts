@@ -118,6 +118,7 @@ function setup(options: {
         ["mac", executor("mac")],
         ["linux", executor("linux")],
       ]),
+      localServer: "mac",
       remotelessProjects: new Map([["linux", new Set(options.folder ? ["proj_app"] : [])]]),
       observed: new Map([
         ["mac", observed.mac ?? "complete"],
@@ -492,6 +493,39 @@ describe("runPrPass", () => {
     expect(reads).toContain("pull 7");
     expect(reads).toContain("recent 5000");
     expect(prStore.get("example/app", 7)?.prState).toBe("merged");
+  });
+
+  it("reads every list first, then rereads oldest observation first, so a cut pass rotates", async () => {
+    const pulls = [1, 2, 3, 4].map((number) => pull(number));
+    const t = setup({
+      threads: { mac: [], linux: [] },
+      pulls,
+      policy: repoPolicy(
+        [
+          { repo: "example/app", accounts: {} },
+          { repo: "example/other", accounts: {} },
+        ],
+        [],
+      ),
+    });
+    await t.run(10_000);
+    for (const [index, number] of [1, 2, 3, 4].entries())
+      pulls[index] = pull(number, { updatedAt: 4_000 });
+    let allowed = 2;
+    t.admission.onPull = () => {
+      if (allowed-- <= 0) throw new Error("share used up");
+    };
+    const pass = async (now: number) => {
+      t.reads.length = 0;
+      allowed = 2;
+      await t.run(now);
+      return [...t.reads];
+    };
+    const second = await pass(20_000);
+    expect(second.slice(0, 2).every((read) => read.startsWith("recent"))).toBe(true);
+    expect(second.slice(2)).toEqual(["pull 1", "pull 2", "pull 3", "pull 4"]);
+    expect((await pass(30_000)).slice(2)).toEqual(["pull 3", "pull 4", "pull 1", "pull 2"]);
+    expect(t.prStore.get("example/app", 3)?.observedAt).toBe(30_000);
   });
 });
 

@@ -41,7 +41,7 @@ function fixture(mode: "shadow" | "live" = "live") {
   const target: Target = {
     id: "app",
     repo: "a/b",
-    macRepoPath: "/repo",
+    repoPath: "/repo",
     ownerPaths: [],
     reviewModels: [{ providerId: "codex", model: "m" }],
     mode,

@@ -21,11 +21,11 @@ const GITHUB_ONLY = ["workflow", "buildJobs", "installRecord", "deployScript"] a
 const GITHUB_REQUIRED = ["workflow", "buildJobs", "installRecord"] as const;
 const noNul = (value: string) => !value.includes("\0");
 const jobName = z.string().trim().min(1).max(200).refine(noNul);
-export const targetSchema = z
+const targetObject = z
   .object({
     id: name,
     repo: name.toLowerCase().refine(isRepoName),
-    macRepoPath: z.string().startsWith("/").max(4096),
+    repoPath: z.string().startsWith("/").max(4096),
     reviewModels: z
       .array(
         z
@@ -72,7 +72,15 @@ export const targetSchema = z
       for (const field of GITHUB_ONLY) if (target[field] !== undefined) issue(field);
     }
   });
-export type Target = z.infer<typeof targetSchema>;
+export const targetFields = targetObject.shape;
+// Targets stored before step 5 name the checkout `macRepoPath`; a target naming both is ambiguous.
+export const targetSchema = z.preprocess((raw) => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || !("macRepoPath" in raw))
+    return raw;
+  const { macRepoPath, ...rest } = raw as Record<string, unknown>;
+  return "repoPath" in rest ? { ...rest, repoPath: null } : { ...rest, repoPath: macRepoPath };
+}, targetObject);
+export type Target = z.infer<typeof targetObject>;
 const checkout = (path: string) => path.replace(/\/+$/, "");
 const targets = z
   .array(targetSchema)
@@ -89,8 +97,7 @@ const targets = z
         row.landing === "push" &&
         row.mode === "live" &&
         github.some(
-          (other) =>
-            other.repo === row.repo || checkout(other.macRepoPath) === checkout(row.macRepoPath),
+          (other) => other.repo === row.repo || checkout(other.repoPath) === checkout(row.repoPath),
         ),
     );
   });

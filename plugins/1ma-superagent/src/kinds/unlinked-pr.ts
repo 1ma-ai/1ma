@@ -7,6 +7,7 @@ import { repoFromRemoteUrl } from "../github/names.js";
 import type { RepoPolicy } from "../repos.js";
 import type { ServerId } from "../observation.js";
 import type { Store } from "../store.js";
+import { isServerName } from "../server-name.js";
 
 export const UNLINKED_KIND = "unlinked_pr";
 export const UNLINKED_GRACE_MS = 10 * 60 * 1000;
@@ -29,10 +30,10 @@ export function freshChat(
   now: number,
 ): { serverId: ServerId; threadId: string } | null {
   if (link.prState !== "open" || now - link.observedAt > FRESH_MS) return null;
-  const match = chat === undefined ? null : /^(mac|linux):(thr_[a-z0-9]+)$/.exec(chat);
+  const match = chat === undefined ? null : /^([^:]+):(thr_[a-z0-9]+)$/.exec(chat);
   const serverId = match?.[1];
   const threadId = match?.[2];
-  if ((serverId !== "mac" && serverId !== "linux") || threadId === undefined) return null;
+  if (!isServerName(serverId) || threadId === undefined) return null;
   const seen = store.chatSeen(serverId, threadId);
   if (seen === null || seen.state === "closed" || now - seen.observedAt > FRESH_MS) return null;
   if (
@@ -101,11 +102,12 @@ export async function askAboutUnlinked(
   for (const link of prStore.all()) {
     if (admitted?.() === false) return;
     const key = `${UNLINKED_KIND}:${subject(link)}:${link.unlinkedSince ?? ""}`;
+    const author = link.author;
     const ours = [...policy.connected.values()].some(
       (repo) =>
         repo.repo === link.repo &&
-        link.author !== null &&
-        [...repo.accounts.mac, ...repo.accounts.linux].includes(link.author),
+        author !== null &&
+        Object.values(repo.accounts).some((accounts) => accounts?.includes(author) === true),
     );
     const unlinked =
       link.prState === "open" && link.deliveryThreadId === null && link.unlinkedSince !== null;

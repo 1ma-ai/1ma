@@ -97,23 +97,31 @@ describe("gh on the host", () => {
 
   it("separates the HTTP status from the body on success and on an HTTP error", () => {
     expect(splitIncluded('HTTP/2.0 200 OK\nContent-Type: application/json\n\n{"sha":"x"}')).toEqual(
-      { httpStatus: 200, body: '{"sha":"x"}' },
+      { httpStatus: 200, body: '{"sha":"x"}', headers: { "content-type": "application/json" } },
     );
     expect(
       splitIncluded(
         'HTTP/2.0 404 Not Found\r\nX-Github-Request-Id: 1\r\n\r\n{"message":"Not Found"}',
       ),
-    ).toEqual({ httpStatus: 404, body: '{"message":"Not Found"}' });
+    ).toEqual({
+      httpStatus: 404,
+      body: '{"message":"Not Found"}',
+      headers: { "x-github-request-id": "1" },
+    });
   });
 
   it("skips an interim response and keeps a body that contains blank lines", () => {
     expect(
       splitIncluded("HTTP/1.1 100 Continue\n\nHTTP/1.1 200 OK\nA: b\n\nline one\n\nline two"),
-    ).toEqual({ httpStatus: 200, body: "line one\n\nline two" });
+    ).toEqual({ httpStatus: 200, body: "line one\n\nline two", headers: { a: "b" } });
   });
 
   it("reads a response without a body and refuses output without a status line", () => {
-    expect(splitIncluded("HTTP/2.0 204 No Content\nA: b")).toEqual({ httpStatus: 204, body: "" });
+    expect(splitIncluded("HTTP/2.0 204 No Content\nA: b")).toEqual({
+      httpStatus: 204,
+      body: "",
+      headers: { a: "b" },
+    });
     expect(splitIncluded('{"sha":"x"}')).toBeNull();
     expect(splitIncluded("HTTP/1.1 100 Continue\n\n")).toBeNull();
   });

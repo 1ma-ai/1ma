@@ -7,7 +7,8 @@ export interface ObservationResult<T> {
   readonly error?: string;
 }
 
-export type ServerId = "mac" | "linux";
+// A server name as `serverNameSchema` accepts it.
+export type ServerId = string;
 
 export interface ThreadSummary {
   readonly threadId: string;

@@ -480,9 +480,22 @@ export const strings = {
   roleLabel: "Server role",
   roleDescription:
     "control: this server keeps the work record and watches both servers. executor (the default): this server only lets its tasks claim pull requests. Choose control on exactly one server.",
-  linuxServerUrlLabel: "Executor server URL",
+  serverNameLabel: "Server name",
+  serverNameDescription:
+    "This server's name in the work record and in the watched repositories' account lists, for example linux. Lowercase letters, digits and dashes. Empty means the old name mac.",
+  linuxServerUrlLabel: "Pull peer URL",
   linuxServerUrlDescription:
-    "Address of the other 1ma server, for example http://192.0.2.10:38886. Leave empty while there is no second server.",
+    "Address of the other 1ma server, used only while this server is control and reads the other one, for example http://192.0.2.10:38886. Leave empty while there is no second server.",
+  peerServerNameLabel: "Pull peer name",
+  peerServerNameDescription:
+    "Name of the server at the pull peer URL. Empty means the old name linux.",
+  invalidServerName:
+    "Use lowercase letters, digits and dashes, starting with a letter, at most 31 characters.",
+  serverNameUnset: "Server name is not set; this server uses the old name mac.",
+  peerNameClash: (name: string) =>
+    `Pull peer is ignored: its name ${name} is this server's own name.`,
+  relabelRefused: (stored: string, wanted: string) =>
+    `Server name ${wanted} is already used by another server's records; this server keeps the name ${stored}.`,
   mainBotThreadIdLabel: "Main coworker task",
   mainBotThreadIdDescription:
     "Id of the pinned task that acts as the main coworker until the 1ma Bots plugin is installed, for example thr_abc123.",
@@ -491,7 +504,7 @@ export const strings = {
     "Run the reconciliation pass on a one-minute schedule. Turn it off to keep the plugin installed but idle.",
   reposLabel: "Watched repositories",
   reposDescription:
-    'JSON list of the GitHub repositories whose pull requests the superagent follows, with the GitHub accounts each server pushes as: [{"repo": "owner/name", "accounts": {"mac": ["login"], "linux": ["login"]}}].',
+    'JSON list of the GitHub repositories whose pull requests the superagent follows, with the GitHub accounts each server pushes as, keyed by server name: [{"repo": "owner/name", "accounts": {"mac": ["login"], "linux": ["login"]}}].',
   excludedReposLabel: "Excluded projects",
   excludedReposDescription:
     "Repositories (owner/name, separated by commas or spaces) whose tasks never get the superagent's instructions or tools and whose claims are refused, even when they are in the watched list.",

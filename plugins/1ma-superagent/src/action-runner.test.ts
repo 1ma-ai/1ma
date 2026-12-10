@@ -97,6 +97,7 @@ function setup() {
     generation: 0,
     active,
     executors: new Map([["linux", executor]]),
+    localServer: "mac",
     policy: repoPolicy(
       [{ repo: "example/app", accounts: { mac: [], linux: [] } }],
       target.excluded,
@@ -820,6 +821,7 @@ describe("admission of changes made by a pass", () => {
     const current = (): PluginSettings => ({
       ...settings,
       executors: new Map([["linux", executor]]),
+      localServer: "mac",
       policy: repoPolicy([{ repo: "example/app", accounts: { mac: [], linux: [] } }], []),
     });
     const read = current();
@@ -925,6 +927,7 @@ describe("a spawn over HTTP whose answer is an error", () => {
       generation: 0,
       active: true,
       executors: new Map([["linux", executor]]),
+      localServer: "mac",
       policy: repoPolicy([{ repo: "example/app", accounts: { mac: [], linux: [] } }], []),
     });
     const run = (now: number) =>
@@ -983,6 +986,7 @@ describe("a stop answered before the chat stopped", () => {
       generation: 0,
       active: true,
       executors: new Map([["linux", executor]]),
+      localServer: "mac",
       policy: repoPolicy([], []),
     });
     const run = () =>
@@ -1061,6 +1065,7 @@ describe("the owner's Keep this chat during a pass", () => {
       generation: 0,
       active: true,
       executors: new Map([["linux", executor]]),
+      localServer: "mac",
       policy: repoPolicy([], []),
     });
     const run = () =>
@@ -1178,6 +1183,7 @@ describe("the owner's Keep this chat during a pass", () => {
       generation: 0,
       active: true,
       executors: new Map([["linux", executor]]),
+      localServer: "mac",
       policy: repoPolicy([], []),
     });
     const pass = runActions({

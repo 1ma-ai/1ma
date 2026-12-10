@@ -31,7 +31,7 @@ export interface PassDeps {
     read: PluginSettings,
     observed: ReadonlyMap<ServerId, Completeness>,
     admit: Guard,
-    linuxMetadata: ThreadMetadataRow[],
+    remoteMetadata: ReadonlyMap<ServerId, readonly ThreadMetadataRow[]>,
   ) => Promise<void>;
   readonly now: () => number;
   readonly signal: AbortSignal;
@@ -102,12 +102,13 @@ export async function runPass(deps: PassDeps, scope: PassScope): Promise<PassOut
   if (!admit()) return "superseded";
   if (!scope.full) return "done";
   const now = deps.now();
-  const { problems, linuxMetadata } = await runPrPass({
+  const { problems, remoteMetadata } = await runPrPass({
     store: deps.store,
     prStore: deps.prStore,
     github: deps.github(),
     policy: read.policy,
     executors: read.executors,
+    localServer: read.localServer,
     observed,
     remotelessProjects: new Map(
       results.map(({ executor, result }) => [
@@ -126,6 +127,6 @@ export async function runPass(deps: PassDeps, scope: PassScope): Promise<PassOut
   if (!admit()) return "superseded";
   await deps.recordGitHub({ at: now, problems: problems.slice(0, 20) });
   if (!admit()) return "superseded";
-  await deps.afterFullPass(now, read, observed, admit, linuxMetadata);
+  await deps.afterFullPass(now, read, observed, admit, remoteMetadata);
   return admit() ? "done" : "superseded";
 }

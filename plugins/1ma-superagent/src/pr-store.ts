@@ -3,6 +3,7 @@ import { type Claim, type ClaimingChat, checkClaim } from "./claims.js";
 import type { PullRequest } from "./github/reader.js";
 import type { ServerId } from "./observation.js";
 import { type RepoPolicy, isExcludedRepo, repoPolicy } from "./repos.js";
+import { isServerName } from "./server-name.js";
 
 export interface PrLinkRow {
   repo: string;
@@ -57,10 +58,7 @@ export interface ChatModelRow {
 
 function toLink(raw: RawLink): PrLinkRow {
   const state = raw.pr_state === "merged" || raw.pr_state === "closed" ? raw.pr_state : "open";
-  const server =
-    raw.delivery_server_id === "mac" || raw.delivery_server_id === "linux"
-      ? raw.delivery_server_id
-      : null;
+  const server = isServerName(raw.delivery_server_id) ? raw.delivery_server_id : null;
   const kind = raw.link_kind === "claim" || raw.link_kind === "manual" ? raw.link_kind : null;
   return {
     repo: raw.repo,

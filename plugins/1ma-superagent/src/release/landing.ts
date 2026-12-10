@@ -493,7 +493,7 @@ class Pass {
   private reads(): Reads {
     const { github, host } = this.deps.io;
     const { signal } = this.deps;
-    const { repo, workflow, buildJobs, macRepoPath } = this.target;
+    const { repo, workflow, buildJobs, repoPath } = this.target;
     return {
       main: () => attempt("main", () => github.mainHead(repo, signal)),
       build: (sha) =>
@@ -508,7 +508,7 @@ class Pass {
         if (first === undefined) return { ok: false, fact: CHAIN_FACT };
         const read = await attempt(CHAIN_FACT, () =>
           host.releaseChain({
-            repoPath: macRepoPath,
+            repoPath,
             remote: REMOTE,
             main,
             installed: [...installed],
@@ -678,7 +678,7 @@ class Pass {
       await this.deps.io.host.releaseCleanup({
         targetId: this.id,
         attemptId: landing.attemptId,
-        repoPath: this.target.macRepoPath,
+        repoPath: this.target.repoPath,
       });
     } catch (error) {
       this.deps.io.warn(`${this.id}: deploy tree ${landing.attemptId}: ${brief(error)}`);
@@ -801,7 +801,7 @@ class Pass {
     let commits: string[];
     try {
       ({ commits } = await this.deps.io.host.releaseRange({
-        repoPath: this.target.macRepoPath,
+        repoPath: this.target.repoPath,
         from: entry.from,
         commit: entry.commit,
       }));
@@ -1141,7 +1141,7 @@ class Pass {
       this.deps.io.warn(`${this.id}: merge of #${action.pr}: ${brief(error)}`);
       return;
     }
-    if (answer.status === "refused") return drop("deadline");
+    if (answer.status === "refused") return drop(answer.reason);
     if (answer.status === "no_answer") return;
     this.store.recordMergeAnswer(this.lease, attemptId, answer.httpStatus, this.now());
     const sent = this.store.landing(this.id, attemptId);
@@ -1173,7 +1173,7 @@ class Pass {
       started = await this.deps.io.host.releaseDeployStart({
         targetId: this.id,
         attemptId,
-        repoPath: this.target.macRepoPath,
+        repoPath: this.target.repoPath,
         commit: action.commit,
         deadline: landing.deadline,
         deployScript,

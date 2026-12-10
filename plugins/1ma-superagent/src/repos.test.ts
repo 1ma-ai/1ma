@@ -5,7 +5,21 @@ describe("repository settings", () => {
   it("reads repositories and accounts in lower case", () => {
     expect(
       parseReposSetting('[{"repo": "Example/App", "accounts": {"mac": ["Mac-Bot"]}}]'),
-    ).toEqual([{ repo: "example/app", accounts: { mac: ["mac-bot"], linux: [] } }]);
+    ).toEqual([{ repo: "example/app", accounts: { mac: ["mac-bot"] } }]);
+  });
+
+  it("keys accounts by any valid server name and refuses other keys", () => {
+    expect(
+      parseReposSetting(
+        '[{"repo": "o/a", "accounts": {"mac": ["A"], "linux": ["b"], "studio-2": ["c"]}}]',
+      ),
+    ).toEqual([{ repo: "o/a", accounts: { mac: ["a"], linux: ["b"], "studio-2": ["c"] } }]);
+    expect(typeof parseReposSetting('[{"repo": "o/a", "accounts": {"Mac": ["a"]}}]')).toBe(
+      "string",
+    );
+    expect(typeof parseReposSetting('[{"repo": "o/a", "accounts": {"a:b": ["a"]}}]')).toBe(
+      "string",
+    );
   });
 
   it("reports a broken setting instead of guessing", () => {

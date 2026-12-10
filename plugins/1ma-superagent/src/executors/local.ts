@@ -4,6 +4,7 @@ import type {
   Executor,
   ObservationResult,
   ProjectSummary,
+  ServerId,
   ServerSnapshot,
   ThreadSummary,
 } from "../observation.js";
@@ -14,11 +15,12 @@ import { PLUGIN_ID } from "./remote-http.js";
 
 export function createLocalExecutor(
   sdk: PluginBbSdk,
+  serverId: ServerId,
   limits: PagingLimits = DEFAULT_LIMITS,
   now: () => number = Date.now,
 ): Executor {
   return {
-    serverId: "mac",
+    serverId,
     async send(threadId, text, signal) {
       signal.throwIfAborted();
       return (
