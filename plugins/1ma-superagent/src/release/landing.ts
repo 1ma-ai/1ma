@@ -4,10 +4,10 @@ import {
   landingMessages as messages,
   landingStrings as text,
 } from "../../strings.js";
+import { type GateMergeResult, GitHubWaiting } from "../github/gate.js";
 import type { GitHubReader, LandingReads } from "../github/reader.js";
 import type {
   GhMergeInput,
-  GhMergeResult,
   ReleaseChain,
   ReleaseChainInput,
   ReleaseCleanupInput,
@@ -79,7 +79,8 @@ const PLUGIN_LIST_FACT = "the plugin list";
 const CHAIN_FACT = "the commits of main on this machine";
 
 export interface LandingHost {
-  ghMerge(input: GhMergeInput): Promise<GhMergeResult>;
+  // `unsendable` names why the merge may no longer go out, or is null; it runs right before the PUT.
+  ghMerge(input: GhMergeInput, unsendable: () => string | null): Promise<GateMergeResult>;
   releaseChain(input: ReleaseChainInput): Promise<ReleaseChain>;
   releaseRange(input: ReleaseRangeInput): Promise<{ commits: string[] }>;
   releaseInstalled(input: ReleaseInstalledInput): Promise<ReleaseInstalled>;
@@ -130,8 +131,10 @@ function brief(error: unknown): string {
 async function attempt<T>(fact: string, run: () => Promise<T>): Promise<Read<T>> {
   try {
     return { ok: true, value: await run() };
-  } catch {
-    return { ok: false, fact };
+  } catch (error) {
+    return error instanceof GitHubWaiting
+      ? { ok: false, fact, limit: { until: error.until, reason: error.reason } }
+      : { ok: false, fact };
   }
 }
 
@@ -227,12 +230,16 @@ class ReadLog {
 export class GithubLandings {
   constructor(private readonly deps: LandingDeps) {}
 
-  async pass(target: Target, queue: () => readonly QueuedPr[]): Promise<void> {
+  async pass(
+    target: Target,
+    queue: () => readonly QueuedPr[],
+    admitted: () => boolean,
+  ): Promise<void> {
     const { store, now, newId } = this.deps;
     const lease = store.takeLease(target.id, newId(), now());
     if (lease === null) return;
     try {
-      await new Pass(this.deps, target, lease, queue).run();
+      await new Pass(this.deps, target, lease, queue, admitted).run();
     } finally {
       store.releaseLease(lease);
     }
@@ -339,6 +346,8 @@ export class GithubLandings {
         return line.reason === null ? text.stoppedByStop(null) : text.stopped(line.reason, null);
       case "unreadable":
         return text.unreadable(line.fact, condition("unreadable")?.since ?? null);
+      case "github_limit":
+        return text.githubLimit(line.until, line.reason);
       case "record_unknown":
         return text.recordUnknown;
       case "stop_pending":
@@ -382,6 +391,7 @@ class Pass {
     private readonly target: Target,
     private readonly lease: Lease,
     private readonly queue: () => readonly QueuedPr[],
+    private readonly admitted: () => boolean,
   ) {}
 
   private get id(): string {
@@ -493,7 +503,7 @@ class Pass {
   private reads(): Reads {
     const { github, host } = this.deps.io;
     const { signal } = this.deps;
-    const { repo, workflow, buildJobs, macRepoPath } = this.target;
+    const { repo, workflow, buildJobs, repoPath } = this.target;
     return {
       main: () => attempt("main", () => github.mainHead(repo, signal)),
       build: (sha) =>
@@ -508,7 +518,7 @@ class Pass {
         if (first === undefined) return { ok: false, fact: CHAIN_FACT };
         const read = await attempt(CHAIN_FACT, () =>
           host.releaseChain({
-            repoPath: macRepoPath,
+            repoPath,
             remote: REMOTE,
             main,
             installed: [...installed],
@@ -678,7 +688,7 @@ class Pass {
       await this.deps.io.host.releaseCleanup({
         targetId: this.id,
         attemptId: landing.attemptId,
-        repoPath: this.target.macRepoPath,
+        repoPath: this.target.repoPath,
       });
     } catch (error) {
       this.deps.io.warn(`${this.id}: deploy tree ${landing.attemptId}: ${brief(error)}`);
@@ -801,7 +811,7 @@ class Pass {
     let commits: string[];
     try {
       ({ commits } = await this.deps.io.host.releaseRange({
-        repoPath: this.target.macRepoPath,
+        repoPath: this.target.repoPath,
         from: entry.from,
         commit: entry.commit,
       }));
@@ -831,7 +841,8 @@ class Pass {
 
   private failedRead(fact: string, error: unknown): void {
     this.deps.io.warn(`${this.id}: ${fact}: ${brief(error)}`);
-    this.reportFailure ??= fact;
+    // A GitHub limit is shown by the decision's own reads; the report waits for it unblamed.
+    if (!(error instanceof GitHubWaiting)) this.reportFailure ??= fact;
   }
 
   private address(pr: number): Address | null {
@@ -1118,30 +1129,48 @@ class Pass {
       log.recheck(action.main, read.plugins),
     );
     if (JSON.stringify(check.action) !== JSON.stringify(action)) return drop(check.line.kind);
-    const current = this.deps.usable(this.id);
-    if (current?.mode !== "live" || current.landing !== "github") return drop("target");
+    // Asked again inside the GitHub request slot: the target may change while the merge waits there.
+    const unsendable = (): string | null => {
+      if (!this.admitted()) return "settings";
+      const current = this.deps.usable(this.id);
+      if (
+        current?.mode !== "live" ||
+        current.landing !== "github" ||
+        JSON.stringify(current) !== JSON.stringify(this.target)
+      )
+        return "target";
+      if (this.deps.runs.isHeld(this.id)) return "held";
+      const landing = this.store.landing(this.id, attemptId);
+      const now = this.now();
+      if (
+        landing?.kind !== "merge" ||
+        landing.state !== "sending" ||
+        !this.store.holdsLease(this.lease, now) ||
+        now >= landing.deadline
+      )
+        return "lease";
+      return null;
+    };
+    const why = unsendable();
+    if (why !== null) return drop(why);
     const landing = this.store.landing(this.id, attemptId);
-    const now = this.now();
-    if (
-      landing?.kind !== "merge" ||
-      landing.state !== "sending" ||
-      !this.store.holdsLease(this.lease, now) ||
-      now >= landing.deadline
-    )
-      return drop("lease");
-    let answer: GhMergeResult;
+    if (landing?.kind !== "merge") return drop("lease");
+    let answer: GateMergeResult;
     try {
-      answer = await this.deps.io.host.ghMerge({
-        repo: this.target.repo,
-        number: action.pr,
-        head: action.head,
-        deadline: landing.deadline,
-      });
+      answer = await this.deps.io.host.ghMerge(
+        {
+          repo: this.target.repo,
+          number: action.pr,
+          head: action.head,
+          deadline: landing.deadline,
+        },
+        unsendable,
+      );
     } catch (error) {
       this.deps.io.warn(`${this.id}: merge of #${action.pr}: ${brief(error)}`);
       return;
     }
-    if (answer.status === "refused") return drop("deadline");
+    if (answer.status === "refused" || answer.status === "withdrawn") return drop(answer.reason);
     if (answer.status === "no_answer") return;
     this.store.recordMergeAnswer(this.lease, attemptId, answer.httpStatus, this.now());
     const sent = this.store.landing(this.id, attemptId);
@@ -1173,7 +1202,7 @@ class Pass {
       started = await this.deps.io.host.releaseDeployStart({
         targetId: this.id,
         attemptId,
-        repoPath: this.target.macRepoPath,
+        repoPath: this.target.repoPath,
         commit: action.commit,
         deadline: landing.deadline,
         deployScript,

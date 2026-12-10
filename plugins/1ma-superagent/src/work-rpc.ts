@@ -1,6 +1,7 @@
 import { defineRpcContract, experimental_PluginRpcRefusal } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { ActionStore } from "./actions.js";
+import { serverNameSchema } from "./server-name.js";
 import type { JournalObservation } from "./main-watch.js";
 import type { GitHubPassState } from "./pass.js";
 import type { PrLinkRow, PrStore } from "./pr-store.js";
@@ -10,7 +11,7 @@ import type { ServerRow, Store, WorkRow } from "./store.js";
 const MAX_PAGE = 200;
 
 const serverSchema = z.object({
-  id: z.enum(["mac", "linux"]),
+  id: serverNameSchema,
   lastSeenAt: z.number().nullable(),
   lastCompleteAt: z.number().nullable(),
   lastAttemptAt: z.number(),
@@ -27,7 +28,7 @@ const pullRequestSchema = z.object({
   author: z.string().nullable(),
   link: z.object({
     kind: z.enum(["claim", "manual"]).nullable(),
-    serverId: z.enum(["mac", "linux"]).nullable(),
+    serverId: serverNameSchema.nullable(),
     threadId: z.string().nullable(),
     problem: z.string().nullable(),
     branchHint: z.array(z.string()),
@@ -49,7 +50,7 @@ export type PullRequestDto = z.infer<typeof pullRequestSchema>;
 const actionSchema = z.object({
   id: z.string(),
   kind: z.literal("spawn_thread"),
-  serverId: z.enum(["mac", "linux"]),
+  serverId: serverNameSchema,
   attempt: z.number().int(),
   state: z.enum([
     "proposed",
@@ -77,7 +78,7 @@ const workSchema = z.object({
   version: z.number().int(),
   source: z.object({
     kind: z.string(),
-    serverId: z.enum(["mac", "linux"]),
+    serverId: serverNameSchema,
     threadId: z.string(),
   }),
   state: z.enum(["active", "idle", "error", "closed"]),
@@ -124,6 +125,7 @@ export const workRpcContract = defineRpcContract({
           problem: z.string().nullable(),
         })
         .nullable(),
+      settingsProblems: z.array(z.string()),
       nextOffset: z.number().int().nullable(),
     }),
   },
@@ -229,6 +231,7 @@ export function workRpcHandlers(
   github: () => Promise<GitHubPassState | null>,
   actions: ActionStore,
   journal: () => Promise<JournalObservation | null> = async () => null,
+  settingsProblems: () => readonly string[] = () => [],
 ) {
   const toDto = (row: WorkRow) => toWorkDto(row, prStore);
   const githubDto = async () => {
@@ -248,6 +251,7 @@ export function workRpcHandlers(
         works: rows.slice(0, limit).map(toDto),
         servers: store.servers().map(serverDto),
         github: await githubDto(),
+        settingsProblems: [...settingsProblems()],
         releases: releases().map((row) => ({
           repo: row.repo,
           mainHead: row.observedHead,

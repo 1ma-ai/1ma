@@ -9,6 +9,7 @@ export interface Admission {
 export interface PluginSettings extends Admission {
   readonly policy: RepoPolicy;
   readonly executors: ReadonlyMap<ServerId, Executor>;
+  readonly localServer: ServerId;
 }
 
 export type Guard = () => boolean;

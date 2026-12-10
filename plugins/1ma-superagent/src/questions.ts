@@ -327,6 +327,26 @@ export class QuestionStore {
     return apply();
   }
 
+  // Withdraws waiting cards whose question changed under them (a server rename changes the
+  // chats a conflict names); their kind asks again on the next pass.
+  withdrawOutdated(kinds: ReadonlyMap<string, QuestionKind>): void {
+    const waiting = this.#db
+      .prepare(
+        `SELECT id, kind, subject, expected_version FROM questions WHERE state IN ('queued', 'open')`,
+      )
+      .all() as Array<{ id: string; kind: string; subject: string; expected_version: string }>;
+    const withdraw = this.#db.prepare(
+      `UPDATE questions SET state = 'stale' WHERE id = ? AND state IN ('queued', 'open')`,
+    );
+    this.#db.transaction(() => {
+      for (const row of waiting) {
+        const kind = kinds.get(row.kind);
+        if (kind !== undefined && kind.currentVersion(row.subject) !== row.expected_version)
+          withdraw.run(row.id);
+      }
+    })();
+  }
+
   cardState(id: string, token: string): CardState {
     const waiting = this.waiting().filter((question) => question.id !== id).length;
     const question = this.get(id);

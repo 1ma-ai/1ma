@@ -90,6 +90,28 @@ export class GitHubError extends Error {
   }
 }
 
+// A request the GitHub gate did not send because of a limit; callers report the wait as such.
+export type WaitReason = "primary" | "secondary" | "reserve" | "budget";
+
+function clock(at: number): string {
+  return `${new Date(at).toISOString().slice(11, 16)} UTC`;
+}
+
+export class GitHubWaiting extends GitHubError {
+  readonly until: number;
+  readonly reason: WaitReason;
+  constructor(until: number, reason: WaitReason) {
+    super(
+      reason === "budget"
+        ? `GitHub request share of this plugin is used up until ${clock(until)}`
+        : `GitHub limit: waiting until ${clock(until)} (${reason})`,
+    );
+    this.name = "GitHubWaiting";
+    this.until = until;
+    this.reason = reason;
+  }
+}
+
 function toPullRequest(raw: z.infer<typeof pullSchema>): PullRequest {
   return {
     draft: raw.draft,
@@ -140,6 +162,8 @@ export function createGitHubReader(gh: GhApi): GitHubReader & LandingReads {
   ): Promise<T> {
     const path = ghPath(request);
     const result = await gh(request, signal);
+    if (result.status === "not_modified")
+      throw new GitHubError(`gh api ${path}: 304 without a cached answer`);
     if (result.status === "error") throw new GitHubError(`gh api ${path}: ${result.message}`);
     let json: unknown;
     try {
@@ -216,10 +240,13 @@ export function createGitHubReader(gh: GhApi): GitHubReader & LandingReads {
         return await readBuildVerdict(async (request) => {
           const result = await gh(request, signal);
           if (result.status === "ok") return result;
+          if (result.status === "not_modified")
+            return { status: "error", message: "304 without a cached answer" };
           if (result.httpStatus === 404) return { status: "missing" };
           return result;
         }, build);
       } catch (error) {
+        if (error instanceof GitHubWaiting) throw error;
         throw new GitHubError(`build of ${build.sha}: ${describeError(error)}`);
       }
     },

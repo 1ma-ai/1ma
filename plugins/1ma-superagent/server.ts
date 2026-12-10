@@ -16,7 +16,8 @@ import {
 import { hostContract } from "./src/host-contract.js";
 import { createRemoteHttpExecutor } from "./src/executors/remote-http.js";
 import { ownerLanguage } from "./src/owner-language.js";
-import type { Executor } from "./src/observation.js";
+import type { Executor, ServerId } from "./src/observation.js";
+import { settleLocalName } from "./src/local-name.js";
 import { type GitHubPassState, runPass } from "./src/pass.js";
 import { FULL_SCOPE, PassRunner, threadScope } from "./src/pass-runner.js";
 import { randomUUID } from "node:crypto";
@@ -57,6 +58,7 @@ import { UNLINKED_KIND, askAboutUnlinked, unlinkedKind } from "./src/kinds/unlin
 import { CONFLICT_KIND, askAboutConflicts, conflictKind } from "./src/kinds/pr-conflict.js";
 import { PrStore } from "./src/pr-store.js";
 import { type QuestionKind, QuestionStore } from "./src/questions.js";
+import { GitHubGate } from "./src/github/gate.js";
 import { repoFromRemoteUrl } from "./src/github/names.js";
 import { isWatchedRepo, repoPolicy } from "./src/repos.js";
 import { MIGRATIONS } from "./src/schema.js";
@@ -72,7 +74,11 @@ export const STARTUP_SERVICE_NAME = "startup-pass";
 export const GITHUB_STATE_KEY = "github-pass";
 
 export interface SuperagentOptions {
-  readonly executors?: (config: Config, bb: BbPluginApi) => readonly Executor[];
+  readonly executors?: (
+    config: Config,
+    bb: BbPluginApi,
+    localName: ServerId,
+  ) => readonly Executor[];
   readonly gh?: (bb: BbPluginApi) => GhApi;
   readonly readJournal?: (bb: BbPluginApi) => ReadJournal;
 }
@@ -114,10 +120,15 @@ export function hostGh(bb: BbPluginApi, host: HostClient): GhApi {
   };
 }
 
-export function defaultExecutors(config: Config, bb: BbPluginApi): readonly Executor[] {
-  const local = createLocalExecutor(bb.sdk);
-  if (config.linuxServerUrl === null) return [local];
-  return [local, createRemoteHttpExecutor({ serverId: "linux", baseUrl: config.linuxServerUrl })];
+export function defaultExecutors(
+  config: Config,
+  bb: BbPluginApi,
+  localName: ServerId,
+): readonly Executor[] {
+  const local = createLocalExecutor(bb.sdk, localName);
+  const peer = config.peerServerName;
+  if (config.linuxServerUrl === null || peer === null || peer === localName) return [local];
+  return [local, createRemoteHttpExecutor({ serverId: peer, baseUrl: config.linuxServerUrl })];
 }
 
 export function createPlugin(options: SuperagentOptions = {}) {
@@ -144,14 +155,20 @@ export function createPlugin(options: SuperagentOptions = {}) {
     const prStore = new PrStore(db, policy);
     const host = hostClient(bb);
     const gh = options.gh?.(bb) ?? hostGh(bb, host);
-    const github: GitHubReader & LandingReads = createGitHubReader(gh);
+    const gate = new GitHubGate(db, gh);
+    const github: GitHubReader & LandingReads = createGitHubReader(gate.api());
+    const passGitHub: GitHubReader = createGitHubReader(gate.api(true));
     const questions = new QuestionStore(db);
     const actions = new ActionStore(db);
     const claimant = `gen_${randomUUID()}`;
+    const proposalOwner = (): ProposalOwner => ({
+      chat: config.mainBotThreadId,
+      control: config.role === "control",
+    });
     const kinds = new Map<string, QuestionKind>([
       [UNLINKED_KIND, unlinkedKind(prStore, store)],
       [CONFLICT_KIND, conflictKind(prStore, store)],
-      [START_KIND, startKind(actions, () => proposalOwner())],
+      [START_KIND, startKind(actions, proposalOwner)],
       [UNKNOWN_KIND, unknownKind(actions)],
       [AMBIGUOUS_KIND, ambiguousKind()],
       [NOTICE_KIND, noticeKind()],
@@ -160,6 +177,20 @@ export function createPlugin(options: SuperagentOptions = {}) {
       [BYPASS_KIND, bypassKind(db)],
       [ROLLBACK_KIND, rollbackKind(db)],
     ]);
+    // The rename and the withdrawal of the cards it outdates commit together.
+    const settleName = () =>
+      settleLocalName(db, config.serverName, () => questions.withdrawOutdated(kinds));
+    let local = settleName();
+    const localName = () => local.name;
+    const settingsProblems = () => [
+      ...config.settingsProblems,
+      ...(local.refused === null ? [] : [strings.relabelRefused(local.name, local.refused)]),
+      ...(config.peerServerName === local.name ? [strings.peerNameClash(local.name)] : []),
+    ];
+    const warnSettings = () => {
+      for (const problem of settingsProblems()) bb.log.warn(problem);
+    };
+    warnSettings();
     const readJournal = options.readJournal?.(bb) ?? hostJournal(bb, host);
     const handlers = workRpcHandlers(
       store,
@@ -169,6 +200,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       async () => (await bb.storage.kv.get<GitHubPassState>(GITHUB_STATE_KEY)) ?? null,
       actions,
       async () => (await bb.storage.kv.get<JournalObservation>(JOURNAL_STATE_KEY)) ?? null,
+      settingsProblems,
     );
     bb.rpc.register(workRpcContract, handlers);
 
@@ -184,10 +216,6 @@ export function createPlugin(options: SuperagentOptions = {}) {
       now: Date.now,
       signal: lifecycle.signal,
       changed: () => bb.rpc.experimental_invalidate([QUESTIONS_TAG]),
-    });
-    const proposalOwner = (): ProposalOwner => ({
-      chat: config.mainBotThreadId,
-      control: config.role === "control",
     });
     let watchedFolders = new Map<string, Set<string>>();
     const folderKey = (projectId: string, hostId: string) => JSON.stringify([projectId, hostId]);
@@ -234,7 +262,9 @@ export function createPlugin(options: SuperagentOptions = {}) {
     settings.onChange((next) => {
       const pinned = config.mainBotThreadId;
       config = toConfig(next, localFacts());
+      local = settleName();
       generation += 1;
+      warnSettings();
       watchedFolders.clear();
       void discovery.request(FULL_SCOPE);
       warnRepos(next.repos);
@@ -247,7 +277,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
     let built: { generation: number; executors: readonly Executor[] } | null = null;
     const currentExecutors = () => {
       if (built?.generation !== generation)
-        built = { generation, executors: executorsFor(config, bb) };
+        built = { generation, executors: executorsFor(config, bb, localName()) };
       return built.executors;
     };
     const release = registerRelease(
@@ -255,7 +285,9 @@ export function createPlugin(options: SuperagentOptions = {}) {
       db,
       () => config,
       currentExecutors,
+      localName,
       github,
+      gate,
       lifecycle.signal,
     );
     const currentSettings = (): PluginSettings => ({
@@ -263,6 +295,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       active: isActive(),
       policy: policy(),
       executors: new Map(currentExecutors().map((executor) => [executor.serverId, executor])),
+      localServer: localName(),
     });
     const runner: PassRunner = new PassRunner(
       async (scope) => {
@@ -271,10 +304,10 @@ export function createPlugin(options: SuperagentOptions = {}) {
             store,
             prStore,
             settings: currentSettings,
-            github: () => github,
+            github: () => passGitHub,
             mainBotThreadId: () => config.mainBotThreadId,
             recordGitHub: (state) => bb.storage.kv.set(GITHUB_STATE_KEY, state),
-            afterFullPass: (now, read, observed, admit, linuxMetadata) => {
+            afterFullPass: (now, read, observed, admit, remoteMetadata) => {
               const readLanguage = ownerLanguage(
                 bb.sdk.threads.events,
                 config.mainBotThreadId,
@@ -343,7 +376,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
                         admitted: admit,
                       }),
                   ],
-                  ["release reviews", () => release.pass(now, admit, linuxMetadata)],
+                  ["release reviews", () => release.pass(now, admit, remoteMetadata)],
                   ["questions", () => dispatcher.dispatch()],
                 ],
                 (message) => bb.log.warn(message),
@@ -399,7 +432,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
 
     const onLocalThread = ({ thread }: { thread: { id: string } }) => {
       if (!isActive()) return;
-      void runner.request(threadScope("mac", thread.id));
+      void runner.request(threadScope(localName(), thread.id));
     };
     bb.events.on("thread.created", onLocalThread);
     bb.events.on("thread.idle", onLocalThread);
@@ -419,7 +452,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       bb,
       policy,
       (threadId) => {
-        if (isActive()) void runner.request(threadScope("mac", threadId));
+        if (isActive()) void runner.request(threadScope(localName(), threadId));
       },
       (hostId, environmentPath, checkout, signal) =>
         host.call("inspectCheckout", { environmentPath, checkout }, { hostId, signal }),

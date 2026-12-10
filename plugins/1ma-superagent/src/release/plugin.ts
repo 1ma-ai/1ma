@@ -5,12 +5,13 @@ import { z } from "zod";
 import { strings } from "../../strings.js";
 import { readClaims, checkClaim } from "../claims.js";
 import { repoFromRemoteUrl } from "../github/names.js";
-import type { GitHubReader, LandingReads } from "../github/reader.js";
+import type { GitHubGate } from "../github/gate.js";
+import { GitHubError, type GitHubReader, type LandingReads } from "../github/reader.js";
 import type { Executor, ServerId, ThreadMetadataRow } from "../observation.js";
 import { ownerLanguage } from "../owner-language.js";
 import { repoPolicy } from "../repos.js";
 import type { Config } from "../settings.js";
-import { hostContract } from "../host-contract.js";
+import { type GhMergeInput, type GhMergeResult, hostContract } from "../host-contract.js";
 import { reviewContract } from "./review-contract.js";
 import { RELEASES_TAG, releasesRpcContract } from "./panel-contract.js";
 import type { LandingHost } from "./landing.js";
@@ -24,7 +25,7 @@ import {
   verdictSchema,
   type Target,
 } from "./contract.js";
-import { Reviews, missingThread, type Review } from "./reviews.js";
+import { Reviews, missingThread, ready, type Review } from "./reviews.js";
 
 const verdictTool = "sa_review_verdict";
 const replyTool = "sa_review_reply";
@@ -41,12 +42,24 @@ function ticketFor(metadata: unknown, repo: string, pr: number) {
   const reply = ticketSchema.safeParse(fields.data?.[ticketKey(repo, pr) + ".reply"]).data;
   return reply?.attemptId === ticket.data.attemptId ? reply : ticket.data;
 }
+// The host lookup runs inside the GitHub slot before the landing's last check, so a target
+// switched while the lookup waits sends nothing.
+export function gatedMerge<At>(
+  gate: Pick<GitHubGate, "merge">,
+  machine: () => Promise<At>,
+  send: (input: GhMergeInput, at: At) => Promise<GhMergeResult>,
+): LandingHost["ghMerge"] {
+  return (input, unsendable) => gate.merge(machine, (at) => send(input, at), unsendable);
+}
+
 export function registerRelease(
   bb: BbPluginApi,
   db: Database.Database,
   config: () => Config,
   executors: () => readonly Executor[],
+  localName: () => ServerId,
   github: GitHubReader & LandingReads,
+  gate: GitHubGate,
   signal: AbortSignal,
 ) {
   const control = () => config().role === "control" && config().passEnabled;
@@ -77,7 +90,7 @@ export function registerRelease(
     return project;
   };
   const find = async (id: string) => {
-    const rows = await executor("mac").findSpawned(signal);
+    const rows = await executor(localName()).findSpawned(signal);
     return (
       rows.find((row) => reviewMetadata.safeParse(row.metadata).data?.review.attemptId === id)
         ?.threadId ?? null
@@ -161,7 +174,7 @@ export function registerRelease(
     send: async (message, row) => {
       const client = executor(message.server_id);
       if (!client.send) throw Error("send_unavailable");
-      if (message.server_id === "linux" && row && !row.dispute_text) {
+      if (message.server_id !== localName() && row && !row.dispute_text) {
         if (!client.reviewTicket) throw Error("metadata_unavailable");
         await client.reviewTicket(
           message.thread_id,
@@ -196,7 +209,7 @@ export function registerRelease(
           .get(JSON.stringify([m.providerId, m.model]), Date.now()),
     );
   const landingHost: LandingHost = {
-    ghMerge: async (input) => releaseClient.call("ghMerge", input, await machine()),
+    ghMerge: gatedMerge(gate, machine, (input, at) => releaseClient.call("ghMerge", input, at)),
     releaseChain: async (input) => releaseClient.call("releaseChain", input, await machine()),
     releaseRange: async (input) => releaseClient.call("releaseRange", input, await machine()),
     releaseInstalled: async (input) =>
@@ -217,7 +230,7 @@ export function registerRelease(
       spawnHelper: async (target, request) => {
         if (!control()) throw Error("release_disabled");
         const { hostId } = await machine();
-        const project = await projectFor(hostId, target.macRepoPath, target.repo);
+        const project = await projectFor(hostId, target.repoPath, target.repo);
         const model = helperModel(target);
         if (!model) throw Error("helper_models_unavailable");
         const thread = await bb.sdk.threads.spawn({
@@ -235,7 +248,7 @@ export function registerRelease(
         return thread.id;
       },
       findHelper: async (repo, pr, head) => {
-        const rows = await executor("mac").findSpawned(signal);
+        const rows = await executor(localName()).findSpawned(signal);
         return (
           rows.find((row) => {
             const helper = helperMetadata.safeParse(row.metadata).data?.helper;
@@ -265,6 +278,23 @@ export function registerRelease(
     "releases.v1.act": async (input) =>
       control() ? releases.act(input) : { ok: false, refusal: "not_control" as const },
   });
+  // During a GitHub wait the observed link stands in, so a finished review is not lost; the queue
+  // rechecks the exact head on GitHub before it merges anything.
+  const reviewedHeadOpen = async (repo: string, pr: number, head: string, signal: AbortSignal) => {
+    try {
+      const pull = await github.pull(repo, pr, signal);
+      return (
+        pull.state === "open" && !pull.draft && pull.baseRef === "main" && pull.headSha === head
+      );
+    } catch (error) {
+      if (!(error instanceof GitHubError)) throw error;
+      return (
+        db
+          .prepare(`SELECT 1 FROM pr_links WHERE repo=? AND number=? AND head_sha=? AND ${ready}`)
+          .get(repo, pr, head) !== undefined
+      );
+    }
+  };
   bb.agents.registerTool({
     name: verdictTool,
     description: strings.verdictDescription,
@@ -272,14 +302,7 @@ export function registerRelease(
     async execute(input, ctx) {
       const row = reviews.running(ctx.threadId);
       if (!control() || !row) return refused;
-      const pull = await github.pull(row.repo, row.pr, ctx.signal);
-      if (
-        pull.state !== "open" ||
-        pull.draft ||
-        pull.baseRef !== "main" ||
-        pull.headSha !== row.head_sha ||
-        !control()
-      )
+      if (!(await reviewedHeadOpen(row.repo, row.pr, row.head_sha, ctx.signal)) || !control())
         return refused;
       return (await reviews.verdict(ctx.threadId, verdictSchema.parse(input))) ? "ok" : refused;
     },
@@ -304,7 +327,7 @@ export function registerRelease(
         if (!claim) return refused;
         const project = await bb.sdk.projects.get({ projectId: ctx.projectId, signal: ctx.signal });
         const pull = await github.pull(repo, pr, ctx.signal);
-        const serverId = config().role === "control" ? "mac" : "linux";
+        const serverId = localName();
         if (
           pull.draft ||
           pull.baseRef !== "main" ||
@@ -321,9 +344,9 @@ export function registerRelease(
           ).ok
         )
           return refused;
-        if (serverId === "mac")
+        if (config().role === "control")
           return control() &&
-            reviews.dispute(repo, pr, ctx.threadId, "mac", text, undefined, pull.headSha)
+            reviews.dispute(repo, pr, ctx.threadId, serverId, text, undefined, pull.headSha)
             ? "ok"
             : refused;
         const ticket = ticketFor(metadata, repo, pr);
@@ -341,23 +364,32 @@ export function registerRelease(
   });
   return {
     reviews,
-    pass: async (now: number, admit: () => boolean, linuxMetadata: ThreadMetadataRow[]) => {
-      for (const { threadId, metadata } of linuxMetadata) {
-        for (const claim of readClaims(metadata)) {
-          if (!admit()) return;
-          const ticket = ticketFor(metadata, claim.repo, claim.number);
-          if (!ticket) continue;
-          const row = reviews.openTicket(ticket.attemptId, threadId);
-          if (row?.head_sha === ticket.head && row.repo === claim.repo && row.pr === claim.number) {
-            if (ticket.text)
-              reviews.dispute(row.repo, row.pr, threadId, "linux", ticket.text, row.attempt_id);
-          } else {
-            await executor("linux")
-              .reviewTicket?.(threadId, ticketKey(claim.repo, claim.number), null, signal)
-              .catch((error) => bb.log.warn(String(error).slice(0, 400)));
+    pass: async (
+      now: number,
+      admit: () => boolean,
+      remoteMetadata: ReadonlyMap<ServerId, readonly ThreadMetadataRow[]>,
+    ) => {
+      for (const [server, rows] of remoteMetadata)
+        for (const { threadId, metadata } of rows) {
+          for (const claim of readClaims(metadata)) {
+            if (!admit()) return;
+            const ticket = ticketFor(metadata, claim.repo, claim.number);
+            if (!ticket) continue;
+            const row = reviews.openTicket(ticket.attemptId, threadId, server);
+            if (
+              row?.head_sha === ticket.head &&
+              row.repo === claim.repo &&
+              row.pr === claim.number
+            ) {
+              if (ticket.text)
+                reviews.dispute(row.repo, row.pr, threadId, server, ticket.text, row.attempt_id);
+            } else {
+              await executor(server)
+                .reviewTicket?.(threadId, ticketKey(claim.repo, claim.number), null, signal)
+                .catch((error) => bb.log.warn(String(error).slice(0, 400)));
+            }
           }
         }
-      }
       await reviews.pass(now, admit);
       if (control() && admit()) await releases.pass(now, admit);
     },
@@ -371,7 +403,7 @@ export function registerRelease(
       )
         return [verdictTool];
       if (config().role === "control")
-        return control() && reviews.canReply(thread) ? [replyTool] : [];
+        return control() && reviews.canReply(thread, localName()) ? [replyTool] : [];
       const offered = readClaims(metadata).some((c) => {
         const t = ticketFor(metadata, c.repo, c.number);
         return (

@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import type { GitHubReader, PullRequest } from "./github/reader.js";
+import { GitHubWaiting } from "./github/gate.js";
 import type { Completeness, Executor, ServerId, ThreadMetadataRow } from "./observation.js";
 import { runPrPass } from "./pr-pass.js";
 import { PrStore } from "./pr-store.js";
@@ -118,6 +119,7 @@ function setup(options: {
         ["mac", executor("mac")],
         ["linux", executor("linux")],
       ]),
+      localServer: "mac",
       remotelessProjects: new Map([["linux", new Set(options.folder ? ["proj_app"] : [])]]),
       observed: new Map([
         ["mac", observed.mac ?? "complete"],
@@ -492,6 +494,92 @@ describe("runPrPass", () => {
     expect(reads).toContain("pull 7");
     expect(reads).toContain("recent 5000");
     expect(prStore.get("example/app", 7)?.prState).toBe("merged");
+  });
+
+  it("reads every list first, then rereads oldest observation first, so a cut pass rotates", async () => {
+    const pulls = [1, 2, 3, 4].map((number) => pull(number));
+    const t = setup({
+      threads: { mac: [], linux: [] },
+      pulls,
+      policy: repoPolicy(
+        [
+          { repo: "example/app", accounts: {} },
+          { repo: "example/other", accounts: {} },
+        ],
+        [],
+      ),
+    });
+    await t.run(10_000);
+    for (const [index, number] of [1, 2, 3, 4].entries())
+      pulls[index] = pull(number, { updatedAt: 4_000 });
+    let allowed = 2;
+    t.admission.onPull = () => {
+      if (allowed-- <= 0) throw new GitHubWaiting(60_000, "budget");
+    };
+    const pass = async (now: number) => {
+      t.reads.length = 0;
+      allowed = 2;
+      await t.run(now);
+      return [...t.reads];
+    };
+    const second = await pass(20_000);
+    expect(second.slice(0, 2).every((read) => read.startsWith("recent"))).toBe(true);
+    expect(second.slice(2)).toEqual(["pull 1", "pull 2", "pull 3", "pull 4"]);
+    expect((await pass(30_000)).slice(2)).toEqual(["pull 3", "pull 4", "pull 1", "pull 2"]);
+    expect(t.prStore.get("example/app", 3)?.observedAt).toBe(30_000);
+  });
+
+  it("moves a pull request whose reread fails behind the others", async () => {
+    const pulls = [1, 2, 3].map((number) => pull(number));
+    const t = setup({ threads: { mac: [], linux: [] }, pulls });
+    await t.run(10_000);
+    for (const [index, number] of [1, 2, 3].entries())
+      pulls[index] = pull(number, { updatedAt: 4_000 });
+    let allowed = 1;
+    t.admission.onPull = (number) => {
+      if (allowed-- <= 0) throw new GitHubWaiting(60_000, "budget");
+      if (number === 1) throw new Error("HTTP 502");
+    };
+    const pass = async (now: number) => {
+      t.reads.length = 0;
+      allowed = 1;
+      await t.run(now);
+      return t.reads.filter((read) => read.startsWith("pull"));
+    };
+    expect(await pass(20_000)).toEqual(["pull 1", "pull 2", "pull 3"]);
+    expect((await pass(30_000))[0]).toBe("pull 2");
+    expect((await pass(40_000))[0]).toBe("pull 3");
+    expect((await pass(50_000))[0]).toBe("pull 1");
+  });
+
+  it("moves a claimed pull request GitHub never showed behind the others", async () => {
+    const pulls = [pull(5)];
+    const t = setup({
+      threads: {
+        mac: [],
+        linux: [
+          { id: "thr_ghost", branch: "feature/99" },
+          { id: "thr_five", branch: "feature/5" },
+        ],
+      },
+      metadata: { thr_ghost: claimsOf(99), thr_five: claimsOf(5) },
+      pulls,
+    });
+    let allowed = 1;
+    t.admission.onPull = () => {
+      if (allowed-- <= 0) throw new GitHubWaiting(60_000, "budget");
+    };
+    const pass = async (now: number, slots = 1) => {
+      t.reads.length = 0;
+      allowed = slots;
+      await t.run(now);
+      return t.reads.filter((read) => read.startsWith("pull"));
+    };
+    await pass(10_000, 0);
+    pulls[0] = pull(5, { updatedAt: 4_000 });
+    expect((await pass(20_000))[0]).toBe("pull 99");
+    expect((await pass(30_000))[0]).toBe("pull 5");
+    expect(t.prStore.get("example/app", 99)).toBeNull();
   });
 });
 

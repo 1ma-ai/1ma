@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { Completeness, ServerId, ServerSnapshot, ThreadSummary } from "./observation.js";
+import { isServerName } from "./server-name.js";
 
 export type WorkState = "active" | "idle" | "error" | "closed";
 
@@ -68,7 +69,7 @@ const WORK_COLUMNS = `w.id, w.version, w.source_kind, w.server_id, w.thread_id, 
   t.title, t.provider_id, t.project_id, t.branch, t.repo`;
 
 function toServerId(value: string): ServerId {
-  if (value === "mac" || value === "linux") return value;
+  if (isServerName(value)) return value;
   throw new Error(`unknown server id in the database: ${value}`);
 }
 

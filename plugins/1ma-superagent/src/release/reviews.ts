@@ -125,7 +125,7 @@ export class Reviews {
         head,
         (prior?.attempt ?? 0) + 1,
         0,
-        target.macRepoPath,
+        target.repoPath,
         now,
         now,
         prior?.retries ?? 0,
@@ -162,21 +162,22 @@ export class Reviews {
     const row = this.running(thread);
     return row?.attempt_id === attempt && !!this.current(row);
   }
-  openTicket(attemptId: string, thread: string) {
+  // A ticket written by an author on another server, read back from its task's metadata.
+  openTicket(attemptId: string, thread: string, server: ServerId) {
     const row = this.db
       .prepare<[string], Review>(
         "SELECT * FROM release_reviews WHERE attempt_id=? AND state='done' AND blockers_json<>'[]' AND dispute_text IS NULL",
       )
       .get(attemptId);
-    return row && this.author(row, thread, "linux") ? row : null;
+    return row && this.author(row, thread, server) ? row : null;
   }
-  canReply(thread: string) {
+  canReply(thread: string, server: ServerId) {
     return this.db
-      .prepare<[string], Review>(
-        `SELECT r.* FROM pr_links p JOIN release_reviews r ON p.repo=r.repo AND p.number=r.pr AND p.head_sha=r.head_sha WHERE p.delivery_server_id='mac' AND p.delivery_thread_id=? AND r.state='done' AND r.blockers_json<>'[]' AND r.dispute_text IS NULL`,
+      .prepare<[string, string], Review>(
+        `SELECT r.* FROM pr_links p JOIN release_reviews r ON p.repo=r.repo AND p.number=r.pr AND p.head_sha=r.head_sha WHERE p.delivery_server_id=? AND p.delivery_thread_id=? AND r.state='done' AND r.blockers_json<>'[]' AND r.dispute_text IS NULL`,
       )
-      .all(thread)
-      .some((row) => this.author(row, thread, "mac"));
+      .all(server, thread)
+      .some((row) => this.author(row, thread, server));
   }
   private author(row: Review, thread: string, server: ServerId) {
     const address = this.current(row);

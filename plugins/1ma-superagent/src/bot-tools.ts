@@ -5,6 +5,7 @@ import type { BotGate } from "./bot.js";
 import { claimProblemCode } from "./claims.js";
 import { isRepoName, parsePullRequestUrl, repoFromRemoteUrl } from "./github/names.js";
 import type { PullRequestDto, WorkDto } from "./work-rpc.js";
+import { isServerName } from "./server-name.js";
 
 export const OVERVIEW_TOOL = "sa_overview";
 export const DETAIL_TOOL = "sa_work_detail";
@@ -54,7 +55,7 @@ function ident(value: string | null): string | null {
 
 function chatRef(serverId: string | null, threadId: string | null): string | null {
   if (threadId === null || !THREAD.test(threadId)) return null;
-  return serverId === "mac" || serverId === "linux" ? `${serverId}:${threadId}` : null;
+  return isServerName(serverId) ? `${serverId}:${threadId}` : null;
 }
 
 function repoName(value: string): string | null {
@@ -100,7 +101,7 @@ export function overviewData(
 ) {
   return {
     servers: list.servers.map((server) => ({
-      server: server.id === "mac" || server.id === "linux" ? server.id : null,
+      server: isServerName(server.id) ? server.id : null,
       completeness: server.completeness,
       lastSeen: iso(server.lastSeenAt),
       lastAttempt: iso(server.lastAttemptAt),
@@ -124,9 +125,12 @@ export function overviewData(
     })),
     botTasks: tasks.map((task) => ({
       id: ident(task.id),
-      server: task.server === "mac" || task.server === "linux" ? task.server : null,
+      server: isServerName(task.server) ? task.server : null,
       state: ident(task.state),
-      chat: task.chat !== null && /^(mac|linux):thr_[a-z0-9]+$/.test(task.chat) ? task.chat : null,
+      chat:
+        task.chat !== null && /^[a-z][a-z0-9-]{0,30}:thr_[a-z0-9]+$/.test(task.chat)
+          ? task.chat
+          : null,
       updatedAt: iso(task.updatedAt),
     })),
     unlinkedPullRequests: pulls.pullRequests
@@ -186,9 +190,11 @@ export function registerBotReadTools(
           ? refuse(`No record of ${pr.repo}#${pr.number} yet.`)
           : data(botPullRequest(found));
       }
-      const match = /^(?:(mac|linux):)?(thr_[a-z0-9]+)$/.exec(ref.trim());
+      const match = /^(?:([a-z][a-z0-9-]{0,30}):)?(thr_[a-z0-9]+)$/.exec(ref.trim());
       if (match === null)
-        return refuse("Pass mac:thr_..., linux:thr_..., thr_... or a pull request URL.");
+        return refuse(
+          "Pass server:thr_... (for example mac:thr_...), thr_... or a pull request URL.",
+        );
       const works = (await source.list()).works.filter(
         (work) =>
           work.source.threadId === match[2] &&

@@ -47,7 +47,7 @@ const PROBLEM_CODES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^the pull request does not match the claim$/, "claim_mismatch"],
   [/^the pull request comes from another repository$/, "fork"],
   [
-    /^the pull request author is not a GitHub account of the (mac|linux) server$/,
+    /^the pull request author is not a GitHub account of the [a-z][a-z0-9-]{0,30} server$/,
     "author_not_server_account",
   ],
   [/^the claim is older than the pull request$/, "claim_before_pr"],
@@ -85,7 +85,11 @@ export function checkClaim(
   if (pull.headRepo !== pull.repo) {
     return { ok: false, problem: "the pull request comes from another repository" };
   }
-  const accounts = policy.connected.get(claim.repo)?.accounts[chat.serverId] ?? [];
+  const record = policy.connected.get(claim.repo)?.accounts;
+  const accounts =
+    (record !== undefined && Object.hasOwn(record, chat.serverId)
+      ? record[chat.serverId]
+      : undefined) ?? [];
   if (pull.author === null || !accounts.includes(pull.author)) {
     return {
       ok: false,

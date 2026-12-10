@@ -17,7 +17,7 @@ describe("local executor", () => {
         projects: { list: async () => [] },
       },
     });
-    const executor = createLocalExecutor(sdk, {
+    const executor = createLocalExecutor(sdk, "mac", {
       pageSize: 2,
       maxPages: 5,
       pageTimeoutMs: 1_000,
@@ -54,7 +54,7 @@ describe("local executor", () => {
         },
       },
     });
-    const executor = createLocalExecutor(sdk);
+    const executor = createLocalExecutor(sdk, "mac");
     const stopping = executor.clearQueueAndStop(
       "thr_late",
       () => allowed,
@@ -79,7 +79,7 @@ describe("local executor", () => {
         threads: { get: async () => makeThreadResponse({ id: "thr_late", status: "active" }) },
       },
     });
-    const executor = createLocalExecutor(sdk);
+    const executor = createLocalExecutor(sdk, "mac");
     expect(await executor.threadStatus("thr_late", new AbortController().signal)).toBe("active");
     expect(harness.callsTo("threads.get")).toEqual([
       [expect.objectContaining({ threadId: "thr_late" })],
@@ -104,7 +104,7 @@ describe("local executor", () => {
         },
       },
     });
-    const executor = createLocalExecutor(sdk);
+    const executor = createLocalExecutor(sdk, "mac");
     await executor.clearQueueAndStop("thr_late", () => allowed, new AbortController().signal);
     expect(harness.callsTo("threads.queuedMessages.delete")).toEqual([]);
     expect(harness.callsTo("threads.stop")).toEqual([]);

@@ -173,4 +173,64 @@ describe("ghRead", () => {
       await ghRead({ op: "commit", repo: "example/app", sha: H }, signal, { command }),
     ).toMatchObject({ status: "error", httpStatus: undefined });
   });
+
+  const headed = (status: string, headers: string, body: unknown) =>
+    `HTTP/2.0 ${status}\r\n${headers}\r\n\r\n${JSON.stringify(body)}`;
+
+  it("returns the ETag and the limit headers, dropping garbage", async () => {
+    await answer({
+      stdout: headed(
+        "200 OK",
+        'ETag: W/"abc"\r\nX-RateLimit-Remaining: 4999\r\nX-RateLimit-Reset: 1700000000\r\nX-RateLimit-Resource: core\r\nRetry-After: soon',
+        { number: 1 },
+      ),
+    });
+    expect(
+      await ghRead({ op: "pull", repo: "example/app", number: 1 }, signal, { command }),
+    ).toEqual({
+      status: "ok",
+      body: '{"number":1}',
+      httpStatus: 200,
+      etag: 'W/"abc"',
+      rate: { remaining: 4999, reset: 1700000000, resource: "core" },
+    });
+    await answer({
+      stdout: headed("200 OK", "ETag: unquoted\r\nX-RateLimit-Remaining: -1", { number: 1 }),
+    });
+    expect(
+      await ghRead({ op: "pull", repo: "example/app", number: 1 }, signal, { command }),
+    ).toEqual({ status: "ok", body: '{"number":1}', httpStatus: 200 });
+  });
+
+  it("sends If-None-Match and reports a 304 as not modified", async () => {
+    await answer({
+      stdout: 'HTTP/2.0 304 Not Modified\r\nETag: "abc"\r\nX-RateLimit-Remaining: 4000\r\n\r\n',
+      exit: 1,
+    });
+    expect(
+      await ghRead({ op: "pull", repo: "example/app", number: 1, ifNoneMatch: '"abc"' }, signal, {
+        command,
+      }),
+    ).toEqual({ status: "not_modified", rate: { remaining: 4000 } });
+    const [args] = await calls();
+    expect(args).toEqual(expect.arrayContaining(["-H", 'If-None-Match: "abc"']));
+    expect(
+      await ghRead({ op: "pull", repo: "example/app", number: 1 }, signal, { command }),
+    ).toMatchObject({ status: "error", httpStatus: 304 });
+  });
+
+  it("keeps GitHub's message and the limit headers of a refused read", async () => {
+    await answer({
+      stdout: headed("403 Forbidden", "Retry-After: 120", {
+        message: "You have exceeded a secondary rate limit.",
+      }),
+      stderr: "gh: HTTP 403\n",
+      exit: 1,
+    });
+    const result = await ghRead({ op: "pull", repo: "example/app", number: 1 }, signal, {
+      command,
+    });
+    expect(result).toMatchObject({ status: "error", httpStatus: 403, rate: { retryAfter: 120 } });
+    expect(result.status === "error" && result.message).toContain("secondary rate limit");
+  });
 });

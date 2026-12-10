@@ -17,7 +17,7 @@ const base = {
 const target = (id: string, repo: string, landing: Landing) => ({
   id,
   repo,
-  macRepoPath: `/src/${id}`,
+  repoPath: `/src/${id}`,
   reviewModels: [{ providerId: "claude-code", model: "opus" }],
   ownerPaths: [],
   mode: "shadow",
@@ -78,5 +78,39 @@ describe("toConfig", () => {
   it("one bad GitHub target empties the whole list", () => {
     const bad = { ...target("gh", "o/a", "github"), verify: ["pnpm", "check"] };
     expect(config([bad, target("app", "o/b", "push")]).releaseTargets).toEqual([]);
+  });
+});
+
+describe("server names", () => {
+  it("uses the legacy names while the settings are empty and says the name is not set", () => {
+    const result = toConfig({ ...base, linuxServerUrl: "http://192.0.2.10:38886/" });
+    expect(result).toMatchObject({
+      serverName: "mac",
+      linuxServerUrl: "http://192.0.2.10:38886",
+      peerServerName: "linux",
+      settingsProblems: ["Server name is not set; this server uses the old name mac."],
+    });
+  });
+
+  it("takes configured names and has no peer name without a pull URL", () => {
+    expect(toConfig({ ...base, serverName: "linux", peerServerName: "mac" })).toMatchObject({
+      serverName: "linux",
+      linuxServerUrl: null,
+      peerServerName: null,
+      settingsProblems: [],
+    });
+  });
+
+  it("keeps a pull peer named like the configured name for the server to judge", () => {
+    const result = toConfig({
+      ...base,
+      serverName: "linux",
+      linuxServerUrl: "http://192.0.2.10:38886",
+    });
+    expect(result).toMatchObject({
+      linuxServerUrl: "http://192.0.2.10:38886",
+      peerServerName: "linux",
+      settingsProblems: [],
+    });
   });
 });

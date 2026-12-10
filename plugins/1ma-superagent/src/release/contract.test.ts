@@ -4,7 +4,7 @@ import { parseTargets } from "./contract.js";
 const push = {
   id: "app",
   repo: "o/app",
-  macRepoPath: "/src/app",
+  repoPath: "/src/app",
   reviewModels: [{ providerId: "claude-code", model: "opus" }],
   ownerPaths: [],
   mode: "live",
@@ -16,7 +16,7 @@ const push = {
 const github = {
   id: "gh",
   repo: "o/gh",
-  macRepoPath: "/src/gh",
+  repoPath: "/src/gh",
   reviewModels: [{ providerId: "claude-code", model: "opus" }],
   ownerPaths: [],
   mode: "live",
@@ -34,6 +34,14 @@ describe("release target settings", () => {
     expect(parse(push)).toEqual([{ ...push, landing: "push" }]);
     const { mode: _mode, ...shadow } = push;
     expect(parse(shadow)).toEqual([{ ...shadow, mode: "shadow", landing: "push" }]);
+  });
+
+  it("reads a checkout stored as macRepoPath and refuses a target naming both keys", () => {
+    const { repoPath, ...rest } = push;
+    expect(parse({ ...rest, macRepoPath: repoPath })).toEqual([{ ...push, landing: "push" }]);
+    expect(parse({ ...push, macRepoPath: repoPath })).toBeNull();
+    expect(parse({ ...push, macRepoPath: "/elsewhere" })).toBeNull();
+    expect(parse(rest)).toBeNull();
   });
 
   it("refuses a review model of unknown family and keeps a stored reasoning level", () => {
@@ -82,12 +90,12 @@ describe("release target settings", () => {
   });
 
   it("a GitHub target and a live push target of one repository are refused together", () => {
-    expect(parse(github, { ...push, macRepoPath: github.macRepoPath })).toBeNull();
-    expect(parse(github, { ...push, macRepoPath: `${github.macRepoPath}/` })).toBeNull();
+    expect(parse(github, { ...push, repoPath: github.repoPath })).toBeNull();
+    expect(parse(github, { ...push, repoPath: `${github.repoPath}/` })).toBeNull();
     expect(parse(github, { ...push, repo: github.repo })).toBeNull();
-    expect(parse(github, { ...push, macRepoPath: github.macRepoPath, mode: "shadow" })).toEqual([
+    expect(parse(github, { ...push, repoPath: github.repoPath, mode: "shadow" })).toEqual([
       github,
-      { ...push, macRepoPath: github.macRepoPath, mode: "shadow", landing: "push" },
+      { ...push, repoPath: github.repoPath, mode: "shadow", landing: "push" },
     ]);
   });
 });

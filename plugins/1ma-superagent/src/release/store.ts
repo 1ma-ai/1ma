@@ -716,6 +716,7 @@ export const lineSchema = z.discriminatedUnion("kind", [
   lineVariant("landing", {}),
   lineVariant("held", { reason: z.string().nullable() }),
   lineVariant("unreadable", { fact: z.string() }),
+  lineVariant("github_limit", { until: z.number(), reason: z.string() }),
   lineVariant("record_unknown", {}),
   lineVariant("stop_pending", { commit: z.string() }),
   lineVariant("off_main", { commit: z.string() }),

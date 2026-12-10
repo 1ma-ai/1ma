@@ -2,6 +2,7 @@ import { type Claim, type ClaimingChat, checkClaim, readClaims } from "./claims.
 import { describeError } from "./executors/paging.js";
 import { repoFromRemoteUrl } from "./github/names.js";
 import type { GitHubReader, PullRequest } from "./github/reader.js";
+import { GitHubWaiting } from "./github/gate.js";
 import type { Completeness, Executor, ServerId, ThreadMetadataRow } from "./observation.js";
 import type { CheckoutClaimObservation, LinkDecision, PrStore } from "./pr-store.js";
 import { type RepoPolicy, isWatchedRepo } from "./repos.js";
@@ -17,6 +18,7 @@ export interface PrPassDeps {
   readonly github: GitHubReader | null;
   readonly policy: RepoPolicy;
   readonly executors: ReadonlyMap<ServerId, Executor>;
+  readonly localServer: ServerId;
   readonly remotelessProjects: ReadonlyMap<ServerId, ReadonlySet<string>>;
   readonly observed: ReadonlyMap<ServerId, Completeness>;
   readonly now: number;
@@ -45,7 +47,7 @@ async function collectClaims(
 ) {
   const candidates = new Map<string, Candidate[]>();
   const read = new Set<string>();
-  const linuxMetadata: ThreadMetadataRow[] = [];
+  const remoteMetadata = new Map<ServerId, ThreadMetadataRow[]>();
   await Promise.all(
     [...deps.executors.values()].map(async (executor) => {
       if ((deps.observed.get(executor.serverId) ?? "failed") === "failed") return;
@@ -60,7 +62,7 @@ async function collectClaims(
         problems.push(`${executor.serverId} claims: ${describeError(error)}`);
         return;
       }
-      if (executor.serverId === "linux") linuxMetadata.push(...rows);
+      if (executor.serverId !== deps.localServer) remoteMetadata.set(executor.serverId, rows);
       for (const id of ids) read.add(`${executor.serverId}:${id}`);
       const byId = new Map(
         threads.map((thread) => [`${thread.serverId}:${thread.threadId}`, thread]),
@@ -79,7 +81,7 @@ async function collectClaims(
       }
     }),
   );
-  return { candidates, read, linuxMetadata };
+  return { candidates, read, remoteMetadata };
 }
 
 export interface CurrentLink {
@@ -140,13 +142,12 @@ interface RepoBatch {
   readonly cursor: number | null;
 }
 
-async function pullsOfRepo(
+async function recentOfRepo(
   deps: PrPassDeps,
   github: GitHubReader,
   repo: string,
-  claimed: readonly number[],
   problems: string[],
-): Promise<RepoBatch> {
+): Promise<{ found: Map<number, PullRequest>; cursor: number | null }> {
   const found = new Map<number, PullRequest>();
   const since = deps.prStore.cursor(repo) ?? deps.now - FIRST_LOOK_BACK_MS;
   let cursor: number | null = null;
@@ -157,19 +158,46 @@ async function pullsOfRepo(
   } catch (error) {
     problems.push(`${repo} recent pull requests: ${describeError(error)}`);
   }
-  const reread = new Set([...claimed, ...deps.prStore.toReread(repo, REREAD_CLOSED_MS, deps.now)]);
+  return { found, cursor };
+}
+
+// Lists of every repository first, then the single reads, oldest observation first across all
+// repositories: when the GitHub share runs out, the next pass starts where this one stopped.
+async function pullsOfRepos(
+  deps: PrPassDeps,
+  github: GitHubReader,
+  claimedOf: (repo: string) => readonly number[],
+  problems: string[],
+): Promise<RepoBatch[]> {
+  const repos = [...deps.policy.connected.keys()];
+  const lists = await Promise.all(repos.map((repo) => recentOfRepo(deps, github, repo, problems)));
+  const rereads = repos.flatMap((repo, index) =>
+    [...new Set([...claimedOf(repo), ...deps.prStore.toReread(repo, REREAD_CLOSED_MS, deps.now)])]
+      .filter((number) => !lists[index]!.found.has(number))
+      .map((number) => ({
+        index,
+        repo,
+        number,
+        seenAt: deps.prStore.lastLook(repo, number),
+      })),
+  );
   await Promise.all(
-    [...reread]
-      .filter((number) => !found.has(number))
-      .map(async (number) => {
+    rereads
+      .toSorted((a, b) => a.seenAt - b.seenAt)
+      .map(async ({ index, repo, number }) => {
         try {
-          found.set(number, await github.pull(repo, number, deps.signal));
+          lists[index]!.found.set(number, await github.pull(repo, number, deps.signal));
         } catch (error) {
+          if (!(error instanceof GitHubWaiting)) deps.prStore.rereadFailed(repo, number, deps.now);
           problems.push(`${repo}#${number}: ${describeError(error)}`);
         }
       }),
   );
-  return { repo, pulls: [...found.values()], cursor };
+  return repos.map((repo, index) => ({
+    repo,
+    pulls: [...lists[index]!.found.values()],
+    cursor: lists[index]!.cursor,
+  }));
 }
 
 function recordLink(
@@ -246,10 +274,11 @@ function modelReadOf(
 
 export async function runPrPass(
   deps: PrPassDeps,
-): Promise<{ problems: string[]; linuxMetadata: ThreadMetadataRow[] }> {
+): Promise<{ problems: string[]; remoteMetadata: ReadonlyMap<ServerId, ThreadMetadataRow[]> }> {
   const problems: string[] = [];
   const { github } = deps;
-  if (github === null || deps.policy.connected.size === 0) return { problems, linuxMetadata: [] };
+  if (github === null || deps.policy.connected.size === 0)
+    return { problems, remoteMetadata: new Map() };
   const threads: ClaimThread[] = [];
   for (const serverId of deps.executors.keys()) {
     for (const thread of deps.store.threadsSeen(serverId)) {
@@ -261,18 +290,18 @@ export async function runPrPass(
         threads.push({ ...thread, serverId, repo });
     }
   }
-  const { candidates, read, linuxMetadata } = await collectClaims(deps, threads, problems);
-  const repos = [...deps.policy.connected.keys()];
-  const batches = await Promise.all(
-    repos.map(async (repo) => {
-      const claimed = [...candidates.values()]
+  const { candidates, read, remoteMetadata } = await collectClaims(deps, threads, problems);
+  const batches = await pullsOfRepos(
+    deps,
+    github,
+    (repo) =>
+      [...candidates.values()]
         .flat()
         .filter((candidate) => candidate.claim.repo === repo)
-        .map((candidate) => candidate.claim.number);
-      return pullsOfRepo(deps, github, repo, claimed, problems);
-    }),
+        .map((candidate) => candidate.claim.number),
+    problems,
   );
-  if (!deps.admitted()) return { problems, linuxMetadata: [] };
+  if (!deps.admitted()) return { problems, remoteMetadata: new Map() };
   const checkoutClaims: CheckoutClaimObservation[] = [];
   const modelReads = deps.prStore.batch(() => {
     for (const batch of batches)
@@ -293,5 +322,5 @@ export async function runPrPass(
   });
   deps.prStore.observeCheckoutClaims(checkoutClaims, deps.now);
   await Promise.all(modelReads.map((start) => start()));
-  return { problems, linuxMetadata };
+  return { problems, remoteMetadata };
 }

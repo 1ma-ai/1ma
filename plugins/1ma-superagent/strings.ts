@@ -126,7 +126,7 @@ const russianClaimProblems = new Map<string, (detail: string) => string>([
   [
     "author_not_server_account",
     (detail) =>
-      `автор PR не входит в список аккаунтов GitHub сервера ${detail.match(/(mac|linux) server$/)?.[1] ?? ""}`,
+      `автор PR не входит в список аккаунтов GitHub сервера ${detail.match(/ ([a-z][a-z0-9-]{0,30}) server$/)?.[1] ?? ""}`,
   ],
   ["claim_before_pr", () => "заявка старше PR"],
   ["branch_mismatch", () => "при подаче заявки задача была на другой ветке"],
@@ -330,6 +330,8 @@ export const landingStrings = {
     `Waiting: deploy blocked: ${plugins.join(", ")} installed from git or the marketplace; next try at ${clock(at)}`,
   unreadable: (fact: string, since: number | null) =>
     `Waiting: ${fact} could not be read${since === null ? "" : ` (since ${clock(since)})`}`,
+  githubLimit: (until: number, reason: string) =>
+    `Waiting: GitHub limit until ${clock(until)} (${reason})`,
   recordUnknown: "Waiting: server state unknown; release once by hand",
   stopPending: (sha: string) =>
     `Waiting: deploy ${sha7(sha)} ended without a result; reporting it before anything else`,
@@ -480,9 +482,22 @@ export const strings = {
   roleLabel: "Server role",
   roleDescription:
     "control: this server keeps the work record and watches both servers. executor (the default): this server only lets its tasks claim pull requests. Choose control on exactly one server.",
-  linuxServerUrlLabel: "Executor server URL",
+  serverNameLabel: "Server name",
+  serverNameDescription:
+    "This server's name in the work record and in the watched repositories' account lists, for example linux. Lowercase letters, digits and dashes. Empty means the old name mac.",
+  linuxServerUrlLabel: "Pull peer URL",
   linuxServerUrlDescription:
-    "Address of the other 1ma server, for example http://192.0.2.10:38886. Leave empty while there is no second server.",
+    "Address of the other 1ma server, used only while this server is control and reads the other one, for example http://192.0.2.10:38886. Leave empty while there is no second server.",
+  peerServerNameLabel: "Pull peer name",
+  peerServerNameDescription:
+    "Name of the server at the pull peer URL. Empty means the old name linux.",
+  invalidServerName:
+    "Use lowercase letters, digits and dashes, starting with a letter, at most 31 characters.",
+  serverNameUnset: "Server name is not set; this server uses the old name mac.",
+  peerNameClash: (name: string) =>
+    `Pull peer is ignored: its name ${name} is this server's own name.`,
+  relabelRefused: (stored: string, wanted: string) =>
+    `Server name ${wanted} is already used by another server's records; this server keeps the name ${stored}.`,
   mainBotThreadIdLabel: "Main coworker task",
   mainBotThreadIdDescription:
     "Id of the pinned task that acts as the main coworker until the 1ma Bots plugin is installed, for example thr_abc123.",
@@ -491,7 +506,7 @@ export const strings = {
     "Run the reconciliation pass on a one-minute schedule. Turn it off to keep the plugin installed but idle.",
   reposLabel: "Watched repositories",
   reposDescription:
-    'JSON list of the GitHub repositories whose pull requests the superagent follows, with the GitHub accounts each server pushes as: [{"repo": "owner/name", "accounts": {"mac": ["login"], "linux": ["login"]}}].',
+    'JSON list of the GitHub repositories whose pull requests the superagent follows, with the GitHub accounts each server pushes as, keyed by server name: [{"repo": "owner/name", "accounts": {"mac": ["login"], "linux": ["login"]}}].',
   excludedReposLabel: "Excluded projects",
   excludedReposDescription:
     "Repositories (owner/name, separated by commas or spaces) whose tasks never get the superagent's instructions or tools and whose claims are refused, even when they are in the watched list.",
@@ -514,7 +529,7 @@ export const strings = {
   overviewPending: "Reading the work record",
   overviewCompleted: "Read the work record",
   detailDescription:
-    "Read one work from the superagent's record by task reference (mac:thr_..., linux:thr_..., thr_...) or pull request URL: state, provider and model, pull requests with their link and provenance.",
+    "Read one work from the superagent's record by task reference (server:thr_..., for example mac:thr_..., or thr_...) or pull request URL: state, provider and model, pull requests with their link and provenance.",
   detailPending: "Reading a work",
   detailCompleted: "Read a work",
   notMainBot: "These actions belong to the main coworker's task only; nothing was read.",
@@ -525,11 +540,10 @@ export const strings = {
   settingsChanged:
     "The superagent's settings changed while this was checked; nothing was proposed. Call the tool again.",
   startChatDescription:
-    "Propose to start a task for the owner's request on the mac or linux 1ma server. Pass the owner's words verbatim as prompt. Nothing starts until the owner answers the card that appears in this task; this call returns at once.",
+    "Propose to start a task for the owner's request on one of the 1ma servers in the work record, by its server name. Pass the owner's words verbatim as prompt. Nothing starts until the owner answers the card that appears in this task; this call returns at once.",
   startChatPending: "Proposing a task",
   startChatCompleted: "Proposed a task",
-  serverNotConfigured:
-    "The linux server is not configured on this superagent; nothing was proposed.",
+  serverNotConfigured: "That server is not configured on this superagent; nothing was proposed.",
   projectExcluded: "That project is excluded from the superagent; nothing was proposed.",
   projectUnknown: (detail: string) =>
     `That project could not be read on the server (${detail}); nothing was proposed.`,

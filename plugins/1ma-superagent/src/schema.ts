@@ -292,4 +292,23 @@ export const MIGRATIONS: string[] = [
   ) STRICT`,
   `ALTER TABLE release_reviews ADD COLUMN reasoning TEXT`,
   `ALTER TABLE release_reviews ADD COLUMN trailer_families TEXT NOT NULL DEFAULT '[]'`,
+  `CREATE TABLE github_limit (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    until INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    streak INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  ) STRICT`,
+  `CREATE TABLE local_server (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL) STRICT`,
+  // Every version before this one recorded its own tasks as `mac`.
+  `INSERT INTO local_server (id, name) VALUES (1, 'mac')`,
+  // Counted GitHub answers per minute, for the plugin's hourly share across restarts.
+  `CREATE TABLE github_spend (minute INTEGER PRIMARY KEY, count INTEGER NOT NULL) STRICT`,
+  // The last failed single-PR reread, also for a claimed number GitHub never showed.
+  `CREATE TABLE pr_reread_failures (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    failed_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+  ) STRICT`,
 ];

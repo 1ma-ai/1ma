@@ -172,7 +172,7 @@ export class Releases {
     try {
       for (const target of this.targets()) {
         if (!admitted()) return;
-        await this.advance(target, observedAt);
+        await this.advance(target, observedAt, admitted);
       }
       if (!admitted()) return;
       await this.report();
@@ -183,7 +183,7 @@ export class Releases {
     }
   }
 
-  private async advance(target: Target, observedAt: number) {
+  private async advance(target: Target, observedAt: number, admitted: () => boolean) {
     const problem = this.problem(target);
     if (problem !== null) {
       this.recordPass(target.id, "problem", problem);
@@ -191,7 +191,7 @@ export class Releases {
     }
     if (target.landing === "github") {
       if (this.landings === null) return;
-      await this.landings.pass(target, () => this.queue(target, observedAt));
+      await this.landings.pass(target, () => this.queue(target, observedAt), admitted);
       this.recordPass(target.id, "landing", null);
       return;
     }
@@ -204,7 +204,7 @@ export class Releases {
       store: this.store,
       host: this.io.host,
       config: {
-        repoPath: target.macRepoPath,
+        repoPath: target.repoPath,
         remote: "origin",
         branch: "main",
         verify: target.verify ?? [],
@@ -385,7 +385,7 @@ export class Releases {
         await this.io.host.releaseCleanup({
           targetId: run.targetId,
           attemptId: run.attemptId,
-          repoPath: target.macRepoPath,
+          repoPath: target.repoPath,
         });
         this.store.markCleaned(run);
       } catch (error) {
@@ -460,7 +460,7 @@ export class Releases {
       try {
         main = (
           await this.io.host.releaseReadRemote({
-            repoPath: target.macRepoPath,
+            repoPath: target.repoPath,
             remote: "origin",
             branch: "main",
           })

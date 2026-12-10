@@ -3,6 +3,10 @@ import { type Claim, type ClaimingChat, checkClaim } from "./claims.js";
 import type { PullRequest } from "./github/reader.js";
 import type { ServerId } from "./observation.js";
 import { type RepoPolicy, isExcludedRepo, repoPolicy } from "./repos.js";
+import { isServerName } from "./server-name.js";
+
+// Older failures no longer change the order: every reread they pushed back has had its turn.
+const REREAD_FAILURE_KEPT_MS = 7 * 24 * 60 * 60_000;
 
 export interface PrLinkRow {
   repo: string;
@@ -57,10 +61,7 @@ export interface ChatModelRow {
 
 function toLink(raw: RawLink): PrLinkRow {
   const state = raw.pr_state === "merged" || raw.pr_state === "closed" ? raw.pr_state : "open";
-  const server =
-    raw.delivery_server_id === "mac" || raw.delivery_server_id === "linux"
-      ? raw.delivery_server_id
-      : null;
+  const server = isServerName(raw.delivery_server_id) ? raw.delivery_server_id : null;
   const kind = raw.link_kind === "claim" || raw.link_kind === "manual" ? raw.link_kind : null;
   return {
     repo: raw.repo,
@@ -159,6 +160,33 @@ export class PrStore {
       )
       .all(repo, now - closedWithinMs) as Array<{ number: number }>;
     return rows.map((row) => row.number);
+  }
+
+  // A reread that failed counts as a look, so the next pass starts with the pull requests after it.
+  rereadFailed(repo: string, number: number, now: number): void {
+    this.#db.transaction(() => {
+      this.#db
+        .prepare(
+          `INSERT INTO pr_reread_failures (repo, number, failed_at) VALUES (?, ?, ?)
+           ON CONFLICT (repo, number) DO UPDATE SET failed_at = excluded.failed_at`,
+        )
+        .run(repo, number, now);
+      this.#db
+        .prepare(`DELETE FROM pr_reread_failures WHERE failed_at < ?`)
+        .run(now - REREAD_FAILURE_KEPT_MS);
+    })();
+  }
+
+  lastLook(repo: string, number: number): number {
+    const row = this.#db
+      .prepare(
+        `SELECT MAX(
+           COALESCE((SELECT observed_at FROM pr_links WHERE repo = @repo AND number = @number), 0),
+           COALESCE((SELECT failed_at FROM pr_reread_failures WHERE repo = @repo AND number = @number), 0)
+         ) AS at`,
+      )
+      .get({ repo, number }) as { at: number };
+    return row.at;
   }
 
   get(repo: string, number: number): PrLinkRow | null {

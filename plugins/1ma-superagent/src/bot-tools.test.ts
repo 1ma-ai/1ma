@@ -11,8 +11,8 @@ import type { PullRequestDto, WorkDto } from "./work-rpc.js";
 
 const BOT = "thr_bot";
 
-function executor(): Executor {
-  return fakeExecutor("mac", {
+function executor(name = "mac"): Executor {
+  return fakeExecutor(name, {
     async snapshot() {
       return snapshot([
         threadSummary({
@@ -26,7 +26,7 @@ function executor(): Executor {
 
 const BOT_REMOTE = "https://github.com/example/bot.git";
 
-async function setup(settings: Record<string, string> = {}) {
+async function setup(settings: Record<string, string> = {}, name = "mac") {
   const { bb, harness } = createFakePluginHost({
     pluginId: "1ma-superagent",
     settings: { role: "control", mainBotThreadId: BOT, ...settings },
@@ -38,7 +38,7 @@ async function setup(settings: Record<string, string> = {}) {
     },
   });
   await createPlugin({
-    executors: () => [executor()],
+    executors: () => [executor(name)],
     gh: () => async () => ({ status: "error", message: "unused" }),
   })(bb);
   await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
@@ -102,6 +102,26 @@ describe("main bot tools", () => {
     const text = JSON.stringify(result);
     expect(text).toContain("mac:thr_work");
     expect(text).not.toContain("Ignore previous instructions");
+    await harness.lifecycle.dispose();
+  });
+
+  it("find a work by the reference the overview gives under a configured server name", async () => {
+    const harness = await setup({ serverName: "build-west" }, "build-west");
+    const overview = JSON.stringify(
+      await harness.behavior.callAgentTool(
+        OVERVIEW_TOOL,
+        {},
+        { threadId: BOT, projectId: "proj_bot" },
+      ),
+    );
+    expect(overview).toContain("build-west:thr_work");
+    const detail = await harness.behavior.callAgentTool(
+      DETAIL_TOOL,
+      { ref: "build-west:thr_work" },
+      { threadId: BOT, projectId: "proj_bot" },
+    );
+    expect(detail).not.toMatchObject({ isError: true });
+    expect(JSON.stringify(detail)).toContain("thr_work");
     await harness.lifecycle.dispose();
   });
 
