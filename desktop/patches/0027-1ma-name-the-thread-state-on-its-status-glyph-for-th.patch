@@ -6,12 +6,15 @@ Subject: [PATCH] 1ma: name the thread state on its status glyph for themes
 ThreadStatusGlyph wraps the glyph it draws for a thread state in a
 display: contents span with data-thread-status-glyph set to the state,
 so a theme can colour each state wherever bb draws it. Archived threads,
-plugin row statuses and "none" get no wrapper.
+plugin row statuses and "none" get no wrapper. The child-task banner
+draws its own needs-input and working icons, so it wraps them the same
+way.
 ---
- .../banner/ThreadPromptContextBanner.test.tsx | 37 ++++++++++++++++
- .../thread/ThreadStatusGlyph.test.tsx         | 42 +++++++++++++++++++
- .../components/thread/ThreadStatusGlyph.tsx   | 28 ++++++++++++-
- 3 files changed, 105 insertions(+), 2 deletions(-)
+ .../banner/ThreadPromptContextBanner.test.tsx | 37 +++++++++++++++
+ .../banner/ThreadPromptContextBanner.tsx      | 45 +++++++++++--------
+ .../thread/ThreadStatusGlyph.test.tsx         | 42 +++++++++++++++++
+ .../components/thread/ThreadStatusGlyph.tsx   | 28 +++++++++++-
+ 4 files changed, 132 insertions(+), 20 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 index 2a55a41..20256fe 100644
@@ -61,6 +64,70 @@ index 2a55a41..20256fe 100644
    it("counts a child waiting for a host as active banner work", () => {
      expect(isThreadDisplayStatusBannerActive("waiting-for-host")).toBe(true);
    });
+diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
+index f04bbfc..cdff1eb 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
+@@ -180,20 +180,27 @@ function ChildThreadsBody({
+         const content = (
+           <>
+             {item.hasPendingInteraction ? (
+-              <Icon
+-                name="CircleQuestion"
+-                className="size-3.5 shrink-0 text-muted-foreground/75 no-underline"
+-                aria-label="Needs input"
+-              />
++              <span
++                data-thread-status-glyph="waiting-for-input"
++                className="contents"
++              >
++                <Icon
++                  name="CircleQuestion"
++                  className="size-3.5 shrink-0 text-muted-foreground/75 no-underline"
++                  aria-label="Needs input"
++                />
++              </span>
+             ) : (
+-              <Icon
+-                name="Loading"
+-                className={cn(
+-                  "size-3.5 shrink-0 animate-spin no-underline motion-reduce:animate-none",
+-                  SIDEBAR_WORKING_STATUS_COLOR_CLASS,
+-                )}
+-                aria-label="Working"
+-              />
++              <span data-thread-status-glyph="runtime" className="contents">
++                <Icon
++                  name="Loading"
++                  className={cn(
++                    "size-3.5 shrink-0 animate-spin no-underline motion-reduce:animate-none",
++                    SIDEBAR_WORKING_STATUS_COLOR_CLASS,
++                  )}
++                  aria-label="Working"
++                />
++              </span>
+             )}
+             {pending ? (
+               <ChildQuestionSummary
+@@ -262,11 +269,13 @@ function ChildThreadsHeaderIcon({ needsInput }: { needsInput: boolean }) {
+         aria-hidden="true"
+       />
+       <span className="absolute -bottom-1.5 -right-1.5 inline-flex rounded-full bg-background">
+-        <Icon
+-          name="CircleQuestion"
+-          className="size-3 text-foreground/80"
+-          aria-label="Needs input"
+-        />
++        <span data-thread-status-glyph="waiting-for-input" className="contents">
++          <Icon
++            name="CircleQuestion"
++            className="size-3 text-foreground/80"
++            aria-label="Needs input"
++          />
++        </span>
+       </span>
+     </span>
+   ) : (
 diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
 index e10501e..61c84f6 100644
 --- a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
