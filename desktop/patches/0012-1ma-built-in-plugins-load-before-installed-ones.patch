@@ -9,10 +9,10 @@ Subject: [PATCH] 1ma: built-in plugins load before installed ones
  2 files changed, 68 insertions(+), 2 deletions(-)
 
 diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
-index f33cc94..aa22992 100644
+index 53ac492..c1128d2 100644
 --- a/apps/server/src/services/plugins/plugin-runtime.ts
 +++ b/apps/server/src/services/plugins/plugin-runtime.ts
-@@ -2249,8 +2249,12 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+@@ -2482,8 +2482,12 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
    }
  
    async function loadAll(): Promise<void> {
@@ -28,7 +28,7 @@ index f33cc94..aa22992 100644
      for (const row of rows) {
        if (loaded.has(row.id)) continue;
 diff --git a/apps/server/test/services/plugins/plugin-service.test.ts b/apps/server/test/services/plugins/plugin-service.test.ts
-index 926f355..5dd296e 100644
+index a9c36ae..bb953ac 100644
 --- a/apps/server/test/services/plugins/plugin-service.test.ts
 +++ b/apps/server/test/services/plugins/plugin-service.test.ts
 @@ -168,6 +168,68 @@ describe("plugin service", () => {

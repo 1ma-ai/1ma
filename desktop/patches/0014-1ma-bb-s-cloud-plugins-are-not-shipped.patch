@@ -5,8 +5,7 @@ Subject: [PATCH] 1ma: bb's cloud plugins are not shipped
 
 1ma does not ship bb's cloud services, which send data to getbb.app, until
 1ma runs its own. BB_CLOUD_PLUGIN_NAMES in @bb/domain lists bb-account,
-bb-ai, connect and connect-next; the server and the desktop app both read
-it.
+bb-ai and connect; the server and the desktop app both read it.
 
 Server: the plugins stay in BUNDLED_PLUGINS, because bb's catalog generator
 needs an entry for each item there, but SHIPPED_PLUGINS and the bundled
@@ -14,10 +13,12 @@ registrations leave them out, and the bb-app tarball smoke test no longer
 expects bb connect to be running in a fresh install. A data folder that
 comes from bb (desktop/scripts/migrate-from-bb.mjs in the 1ma repository)
 carries these plugins: bb's orphan cleanup removes their rows; for these
-four it also deletes their key-value storage and their plugins/<id> folder,
+three it also deletes their key-value storage and their plugins/<id> folder,
 where sign-ins to bb's cloud live (owner decision, 17.11.2026). A cloud
 plugin the user removed earlier keeps a row with removedAt; those rows are
-purged the same way.
+purged the same way. Removing a machine enrolled through bb connect
+completes with bb's warning that its credential could not be revoked, since
+connect is not installed.
 
 Desktop: without connect the app starts no account server sync, session
 renewal or machine enrollment and opens no sign-in window, so the Server
@@ -46,11 +47,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../test/fixtures/startup-retry-smoke.cjs     |  82 +++++++--
  apps/desktop/test/menu.test.ts                |  25 +++
  apps/desktop/test/preload-build.test.ts       |   1 +
+ apps/desktop/test/server-choice-ipc.test.ts   |   1 +
  apps/desktop/test/server-moved.test.ts        |  69 ++++++-
  apps/desktop/test/server-target.test.ts       | 172 +++++++++++++++++-
  .../src/services/plugins/builtin-registry.ts  |  16 +-
  .../src/services/plugins/plugin-service.ts    |  30 ++-
- .../public/public-host-management.test.ts     |  50 +----
+ .../public/public-host-management.test.ts     |  61 ++-----
  .../plugin-catalog-routes.test.ts             |   9 +-
  .../plugin-catalog-service.test.ts            |  23 ++-
  .../services/plugins/builtin-plugins.test.ts  |  66 +++++++
@@ -58,13 +60,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../services/plugins/plugin-install.test.ts   |  26 +--
  packages/bb-app/scripts/smoke-tarball.mjs     |   1 -
  packages/db/src/data/plugins.ts               |  11 ++
- packages/domain/src/bb-cloud.ts               |  14 ++
+ packages/domain/src/bb-cloud.ts               |  13 ++
  packages/domain/src/index.ts                  |   1 +
- 23 files changed, 698 insertions(+), 167 deletions(-)
+ 24 files changed, 702 insertions(+), 174 deletions(-)
  create mode 100644 packages/domain/src/bb-cloud.ts
 
 diff --git a/apps/app/src/components/settings/AiServicesSettingsSection.tsx b/apps/app/src/components/settings/AiServicesSettingsSection.tsx
-index 7f228a9..9603ab4 100644
+index 45c7a4d..07aa3e5 100644
 --- a/apps/app/src/components/settings/AiServicesSettingsSection.tsx
 +++ b/apps/app/src/components/settings/AiServicesSettingsSection.tsx
 @@ -203,7 +203,7 @@ export function AiServicesSettingsSection() {
@@ -77,10 +79,10 @@ index 7f228a9..9603ab4 100644
        <div className="space-y-5">
          {AI_TASK_ROWS.map((row) => {
 diff --git a/apps/app/src/components/settings/settings-search.ts b/apps/app/src/components/settings/settings-search.ts
-index c7d16a5..9f08062 100644
+index 68ab51d..ff75913 100644
 --- a/apps/app/src/components/settings/settings-search.ts
 +++ b/apps/app/src/components/settings/settings-search.ts
-@@ -126,7 +126,7 @@ export const SETTINGS_SEARCH_INDEX: Record<
+@@ -134,7 +134,7 @@ export const SETTINGS_SEARCH_INDEX: Record<
      ],
    },
    "ai-services": {
@@ -90,18 +92,18 @@ index c7d16a5..9f08062 100644
        {
          title: "Thread titles",
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index 41a5298..4180c91 100644
+index 941ea28..b85503d 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
-@@ -45,6 +45,7 @@ import {
- } from "@bb/connect-client";
+@@ -47,6 +47,7 @@ import {
  import {
    appCommandIdSchema,
+   appSettingsSchema,
 +  BB_CONNECT_SHIPPED,
    type AppCommandId,
    type AppKeybindings,
  } from "@bb/domain";
-@@ -798,6 +799,7 @@ function buildServerMenuArgs(): ServerMenuArgs {
+@@ -826,6 +827,7 @@ function buildServerMenuArgs(): ServerMenuArgs {
      selectServer(serverId) {
        void setActiveServerTarget(serverId);
      },
@@ -109,7 +111,7 @@ index 41a5298..4180c91 100644
      servers: buildMenuServerItems(connectServers),
      setServerUrl() {
        void openSetServerUrlDialog();
-@@ -1415,6 +1417,13 @@ async function activateLocalServerMove(move: DesktopServerMove): Promise<void> {
+@@ -1444,6 +1446,13 @@ async function activateLocalServerMove(move: DesktopServerMove): Promise<void> {
    const userDataPath = desktopUserDataPath;
    localServerMove = move;
    stopServerMovedWatcher();
@@ -123,7 +125,7 @@ index 41a5298..4180c91 100644
    desktopLogger.info(
      `[desktop] this computer's bb server moved to ${move.toHostName}; the app now opens that server and runs this computer as a regular machine`,
    );
-@@ -1717,6 +1726,9 @@ async function runStartupAction(
+@@ -1746,6 +1755,9 @@ async function runStartupAction(
  }
  
  function openConnectSignIn(parentWindow: BrowserWindow | null): void {
@@ -133,7 +135,7 @@ index 41a5298..4180c91 100644
    if (connectSignInWindow !== null && !connectSignInWindow.isDestroyed()) {
      connectSignInWindow.focus();
      return;
-@@ -1814,15 +1826,26 @@ async function selectBuiltinServer(): Promise<void> {
+@@ -1843,15 +1855,26 @@ async function selectBuiltinServer(): Promise<void> {
    await applyServerTarget();
  }
  
@@ -164,7 +166,7 @@ index 41a5298..4180c91 100644
      logs: "",
      title: `bb moved to ${move.toHostName}`,
    });
-@@ -1853,6 +1876,15 @@ async function applyServerTarget(): Promise<void> {
+@@ -1882,6 +1905,15 @@ async function applyServerTarget(): Promise<void> {
    const target = serverTargetStore.getTarget();
    desktopBrowserBrokerClient?.reconnect();
  
@@ -180,7 +182,7 @@ index 41a5298..4180c91 100644
    if (target.kind === "builtin") {
      startServerMovedWatcher();
      const attached = await ensureBuiltinRuntimeAttached();
-@@ -3074,6 +3106,10 @@ async function runDesktopApp(): Promise<void> {
+@@ -3223,6 +3255,10 @@ async function runDesktopApp(): Promise<void> {
    });
  
    serverTargetStore = createServerTargetStore({
@@ -191,7 +193,7 @@ index 41a5298..4180c91 100644
      storagePath: join(userDataPath, SERVER_TARGET_FILE_NAME),
    });
    await serverTargetStore.load();
-@@ -3089,63 +3125,65 @@ async function runDesktopApp(): Promise<void> {
+@@ -3238,63 +3274,65 @@ async function runDesktopApp(): Promise<void> {
    machineServiceNoticeStore = createServerMoveNoticeStore({
      storagePath: join(userDataPath, MACHINE_SERVICE_NOTICE_FILE_NAME),
    });
@@ -314,7 +316,7 @@ index 41a5298..4180c91 100644
  
    const desktopUpdateSupport = resolveDesktopUpdateSupport({
      canReplaceAppImage,
-@@ -3428,7 +3466,7 @@ async function runDesktopApp(): Promise<void> {
+@@ -3583,7 +3621,7 @@ async function runDesktopApp(): Promise<void> {
      await initializeRuntime({ bridgePath, serverUrl, userDataPath });
    } else {
      await applyServerTarget();
@@ -324,19 +326,19 @@ index 41a5298..4180c91 100644
  }
  
 diff --git a/apps/desktop/src/menu.ts b/apps/desktop/src/menu.ts
-index 7e6924a..43cc7db 100644
+index b840ed1..9fbddb1 100644
 --- a/apps/desktop/src/menu.ts
 +++ b/apps/desktop/src/menu.ts
-@@ -34,6 +34,8 @@ const SERVER_MENU_ITEM_IDS = [
+@@ -35,6 +35,8 @@ const SERVER_MENU_ITEM_IDS = [
    WINDOW_SERVER_MENU_ITEM_ID,
  ];
  export const SET_SERVER_URL_MENU_LABEL = "Edit Server…";
 +export const SERVER_CHANGES_NOT_SAVED_MENU_LABEL =
 +  "Saved servers could not be read. Changes last until you quit.";
- const CONNECT_SIGN_IN_MENU_LABELS: Partial<
-   Record<ConnectServerSyncSkipReason, string>
- > = {
-@@ -71,6 +73,7 @@ export interface InstallApplicationMenuArgs {
+ 
+ interface ApplicationMenuServerItem {
+   checked: boolean;
+@@ -66,6 +68,7 @@ export interface InstallApplicationMenuArgs {
    addServer(): void;
    onServerMenuWillShow?: () => void;
    servers: ApplicationMenuServerItem[];
@@ -344,7 +346,7 @@ index 7e6924a..43cc7db 100644
    connectServersSkipReason: ConnectServerSyncSkipReason | null;
  }
  
-@@ -96,6 +99,7 @@ export type ServerMenuArgs = Pick<
+@@ -91,6 +94,7 @@ export type ServerMenuArgs = Pick<
    | "addServer"
    | "connectServersSkipReason"
    | "selectServer"
@@ -352,9 +354,9 @@ index 7e6924a..43cc7db 100644
    | "servers"
    | "setServerUrl"
    | "signInToConnect"
-@@ -119,6 +123,12 @@ export function createServerMenuItems(
-       ? undefined
-       : CONNECT_SIGN_IN_MENU_LABELS[args.connectServersSkipReason];
+@@ -113,6 +117,12 @@ export function createServerMenuItems(
+     args.connectServersSkipReason,
+   );
    return [
 +    ...(args.serverChangesAreSaved
 +      ? []
@@ -364,7 +366,7 @@ index 7e6924a..43cc7db 100644
 +        ]),
      ...serverItems,
      { type: "separator" },
-     ...(signInLabel === undefined
+     ...(signInLabel === null
 diff --git a/apps/desktop/src/server-moved.ts b/apps/desktop/src/server-moved.ts
 index 748464c..81469dc 100644
 --- a/apps/desktop/src/server-moved.ts
@@ -390,10 +392,10 @@ index 748464c..81469dc 100644
    return { noticeShown: true, switched };
  }
 diff --git a/apps/desktop/src/server-target.ts b/apps/desktop/src/server-target.ts
-index c6257b8..af16a51 100644
+index 0a86af7..3c78486 100644
 --- a/apps/desktop/src/server-target.ts
 +++ b/apps/desktop/src/server-target.ts
-@@ -43,13 +43,25 @@ export interface ServerTargetFs {
+@@ -44,13 +44,25 @@ export interface ServerTargetFs {
  }
  
  interface CreateServerTargetStoreArgs {
@@ -650,7 +652,7 @@ index 651f8f5..066557f 100644
      retryLoads.length,
      1,
 diff --git a/apps/desktop/test/menu.test.ts b/apps/desktop/test/menu.test.ts
-index 25f1a1a..b05ef42 100644
+index 5e4385f..c1f9fa5 100644
 --- a/apps/desktop/test/menu.test.ts
 +++ b/apps/desktop/test/menu.test.ts
 @@ -10,6 +10,7 @@ import { Menu } from "electron";
@@ -661,7 +663,7 @@ index 25f1a1a..b05ef42 100644
    SET_SERVER_URL_MENU_LABEL,
    type InstallApplicationMenuArgs,
  } from "../src/menu.js";
-@@ -47,6 +48,7 @@ function menuArgs(
+@@ -50,6 +51,7 @@ function menuArgs(
      reloadWindow,
      zoomFocusedPage: () => {},
      selectServer: () => {},
@@ -669,7 +671,7 @@ index 25f1a1a..b05ef42 100644
      servers: [{ checked: true, id: "builtin", name: BUILTIN_SERVER_NAME }],
      setServerUrl: () => {},
      signInToConnect: () => {},
-@@ -434,6 +436,29 @@ describe("application menu", () => {
+@@ -464,6 +466,29 @@ describe("application menu", () => {
    });
  });
  
@@ -711,8 +713,20 @@ index 99e20cc..716b7bd 100644
          ]) {
            const retryProfile = join(smokeRoot, `retry-${scenario}`);
            await mkdir(retryProfile);
+diff --git a/apps/desktop/test/server-choice-ipc.test.ts b/apps/desktop/test/server-choice-ipc.test.ts
+index 825bcb8..99af254 100644
+--- a/apps/desktop/test/server-choice-ipc.test.ts
++++ b/apps/desktop/test/server-choice-ipc.test.ts
+@@ -241,6 +241,7 @@ describe("server choice IPC", () => {
+         addServer: () => undefined,
+         connectServersSkipReason: reason,
+         selectServer: () => undefined,
++        serverChangesAreSaved: true,
+         servers: [],
+         setServerUrl: () => undefined,
+         signInToConnect: () => undefined,
 diff --git a/apps/desktop/test/server-moved.test.ts b/apps/desktop/test/server-moved.test.ts
-index 65b4553..02fac31 100644
+index 6fe0edb..f22d507 100644
 --- a/apps/desktop/test/server-moved.test.ts
 +++ b/apps/desktop/test/server-moved.test.ts
 @@ -60,18 +60,32 @@ function movedFile(overrides: Partial<ServerMovedFile> = {}): ServerMovedFile {
@@ -1009,7 +1023,7 @@ index 2a7e6cc..324a142 100644
 +  });
 +});
 diff --git a/apps/server/src/services/plugins/builtin-registry.ts b/apps/server/src/services/plugins/builtin-registry.ts
-index e35c18d..b57d6c2 100644
+index 81929eb..bb66b31 100644
 --- a/apps/server/src/services/plugins/builtin-registry.ts
 +++ b/apps/server/src/services/plugins/builtin-registry.ts
 @@ -1,7 +1,7 @@
@@ -1021,7 +1035,7 @@ index e35c18d..b57d6c2 100644
  
  export interface BundledPluginDefinition {
    name: string;
-@@ -291,6 +291,14 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
+@@ -296,6 +296,14 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
    ...OFFICIAL_PLUGINS,
  ];
  
@@ -1036,7 +1050,7 @@ index e35c18d..b57d6c2 100644
  /**
   * The 1ma plugins. They live in the 1ma repository, not in this workspace:
   * the 1ma build prepares each one with this tree's prepare-bundled and puts
-@@ -312,9 +320,9 @@ export const ONE_MA_PLUGINS: readonly BundledPluginDefinition[] = [
+@@ -317,9 +325,9 @@ export const ONE_MA_PLUGINS: readonly BundledPluginDefinition[] = [
    autoInstall: true,
  }));
  
@@ -1048,7 +1062,7 @@ index e35c18d..b57d6c2 100644
    ...ONE_MA_PLUGINS,
  ];
  
-@@ -386,7 +394,7 @@ export function resolveBuiltinPluginRootPath(name: string): string {
+@@ -391,7 +399,7 @@ export function resolveBuiltinPluginRootPath(name: string): string {
  }
  
  export function listBundledPluginRegistrations(): BundledPluginRegistration[] {
@@ -1058,7 +1072,7 @@ index e35c18d..b57d6c2 100644
      rootDir: resolveBuiltinPluginRootPath(plugin.name),
    }));
 diff --git a/apps/server/src/services/plugins/plugin-service.ts b/apps/server/src/services/plugins/plugin-service.ts
-index ec9f3b2..2736501 100644
+index 5f17d00..868c2e7 100644
 --- a/apps/server/src/services/plugins/plugin-service.ts
 +++ b/apps/server/src/services/plugins/plugin-service.ts
 @@ -14,6 +14,7 @@ import { join } from "node:path";
@@ -1069,7 +1083,7 @@ index ec9f3b2..2736501 100644
    CUSTOM_THEME_CSS_MAX_LENGTH,
    deepFreezePluginMetadata,
    derivePluginId,
-@@ -82,6 +83,7 @@ import {
+@@ -83,6 +84,7 @@ import {
    listDuePluginSchedules,
    pluginScheduleKey,
    listInstalledPlugins,
@@ -1077,7 +1091,7 @@ index ec9f3b2..2736501 100644
    listPendingGitPluginArtifacts,
    getPluginMarketplace,
    listPluginMarketplaces,
-@@ -1387,13 +1389,35 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+@@ -1427,13 +1429,35 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
      }
    }
  
@@ -1109,18 +1123,18 @@ index ec9f3b2..2736501 100644
 +      }
        deleteInstalledPlugin(deps.db, row.id);
        logger.info(
--        `plugin ${row.id} removed because bb no longer bundles ${row.source}; its settings, secrets, and schedules were deleted`,
+-        `plugin ${row.id} removed because bb no longer bundles ${row.source}; its settings, secrets, stored files, and schedules were deleted`,
 +        bbCloud
 +          ? `plugin ${row.id} removed because 1ma does not ship bb cloud plugins; everything it stored was deleted`
-+          : `plugin ${row.id} removed because bb no longer bundles ${row.source}; its settings, secrets, and schedules were deleted`,
++          : `plugin ${row.id} removed because bb no longer bundles ${row.source}; its settings, secrets, stored files, and schedules were deleted`,
        );
      }
    }
 diff --git a/apps/server/test/public/public-host-management.test.ts b/apps/server/test/public/public-host-management.test.ts
-index 0f5e193..71baa60 100644
+index 0068812..f59abcd 100644
 --- a/apps/server/test/public/public-host-management.test.ts
 +++ b/apps/server/test/public/public-host-management.test.ts
-@@ -840,7 +840,7 @@ describe("public host management", () => {
+@@ -904,7 +904,7 @@ describe("public host management", () => {
      });
    });
  
@@ -1129,7 +1143,7 @@ index 0f5e193..71baa60 100644
      await withTestHarness(async (harness) => {
        const primary = seedHost(harness.deps, { id: "host_primary" });
        seedPrimaryHost(harness.deps, primary.id);
-@@ -848,53 +848,17 @@ describe("public host management", () => {
+@@ -912,57 +912,21 @@ describe("public host management", () => {
          connectMachineId: "machine-cloud-remove",
          id: "host_cloud_remove",
        });
@@ -1188,6 +1202,36 @@ index 0f5e193..71baa60 100644
 +      expect(invoke).not.toHaveBeenCalled();
      });
    }, 30_000);
+ 
+-  it("completes a removal whose bb connect credential cannot be revoked, with a warning", async () => {
++  it("completes a removal of a bb connect host with a warning to revoke it on getbb.app, as 1ma does not ship connect", async () => {
+     await withTestHarness(async (harness) => {
+       const primary = seedHost(harness.deps, { id: "host_primary" });
+       seedPrimaryHost(harness.deps, primary.id);
+@@ -970,11 +934,7 @@ describe("public host management", () => {
+         connectMachineId: "machine-cloud-stuck",
+         id: "host_cloud_stuck",
+       });
+-      await harness.pluginService.install("builtin:connect", { kind: "root" });
+-      vi.spyOn(harness.pluginService, "invokeRpcHandler").mockResolvedValue({
+-        ok: false,
+-        error: { code: "handler_error", message: "getbb.app unreachable" },
+-      });
++      const invoke = vi.spyOn(harness.pluginService, "invokeRpcHandler");
+ 
+       const response = await harness.app.request(`${API}/hosts/${host.id}`, {
+         method: "DELETE",
+@@ -984,9 +944,10 @@ describe("public host management", () => {
+       expect(await readJson(response)).toEqual({
+         ok: true,
+         progress: "complete",
+-        warnings: [expect.stringContaining("getbb.app unreachable")],
++        warnings: [expect.stringContaining("connect plugin is not installed")],
+       });
+       expect(getHost(harness.db, host.id)?.destroyedAt).not.toBeNull();
++      expect(invoke).not.toHaveBeenCalled();
+     });
+   }, 30_000);
  });
 diff --git a/apps/server/test/services/plugin-catalog/plugin-catalog-routes.test.ts b/apps/server/test/services/plugin-catalog/plugin-catalog-routes.test.ts
 index c511876..357c7fb 100644
@@ -1217,19 +1261,19 @@ index c511876..357c7fb 100644
        },
      });
 diff --git a/apps/server/test/services/plugin-catalog/plugin-catalog-service.test.ts b/apps/server/test/services/plugin-catalog/plugin-catalog-service.test.ts
-index d87db4e..6d2ce2b 100644
+index 43eb96b..6447c2a 100644
 --- a/apps/server/test/services/plugin-catalog/plugin-catalog-service.test.ts
 +++ b/apps/server/test/services/plugin-catalog/plugin-catalog-service.test.ts
-@@ -15,7 +15,7 @@ import {
-   CURATED_PLUGIN_MARKETPLACE_NAME,
+@@ -16,7 +16,7 @@ import {
    ROOT_PLUGIN_SOURCE_SELECTION,
+   type PluginCatalogResolvedSource,
  } from "@bb/server-contract";
 -import { PLUGIN_CATALOG_CATEGORIES } from "@bb/domain";
 +import { BB_CLOUD_PLUGIN_NAMES, PLUGIN_CATALOG_CATEGORIES } from "@bb/domain";
  import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  import { createPluginCatalogService } from "../../../src/services/plugin-catalog/plugin-catalog-service.js";
  import {
-@@ -31,8 +31,8 @@ import {
+@@ -33,8 +33,8 @@ import {
  import { BUNDLED_CURATED_MARKETPLACE } from "../../../src/services/plugin-catalog/curated-marketplace.js";
  import { loadBundledMarketplace } from "../../../src/services/plugin-catalog/bundled-marketplace.js";
  import {
@@ -1239,7 +1283,7 @@ index d87db4e..6d2ce2b 100644
    OFFICIAL_PLUGINS,
    listBundledPluginRegistrations,
  } from "../../../src/services/plugins/builtin-registry.js";
-@@ -48,7 +48,12 @@ const SEED_ENTRY_COUNT = BUNDLED_CURATED_MARKETPLACE.plugins.length;
+@@ -50,7 +50,12 @@ const SEED_ENTRY_COUNT = BUNDLED_CURATED_MARKETPLACE.plugins.length;
  const BUNDLED_CATALOG = loadBundledMarketplace(
    listBundledPluginRegistrations(),
  ).catalog;
@@ -1253,7 +1297,7 @@ index d87db4e..6d2ce2b 100644
  
  const VALID_SVG = Buffer.from(
    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16H0z"/></svg>',
-@@ -180,15 +185,17 @@ describe("plugin catalog service", () => {
+@@ -185,15 +190,17 @@ describe("plugin catalog service", () => {
    it("lists bundled plugins and the seeded official catalog", async () => {
      const catalog = service();
      expect(catalog.status()).toEqual({
@@ -1274,7 +1318,7 @@ index d87db4e..6d2ce2b 100644
          ...BUNDLED_CURATED_MARKETPLACE.plugins.map((entry) => entry.id),
        ].sort(),
      );
-@@ -221,7 +228,7 @@ describe("plugin catalog service", () => {
+@@ -226,7 +233,7 @@ describe("plugin catalog service", () => {
        ),
      ).toEqual({
        ...Object.fromEntries(
@@ -1283,7 +1327,7 @@ index d87db4e..6d2ce2b 100644
        ),
        ...Object.fromEntries(
          BUNDLED_CURATED_MARKETPLACE.plugins.map((entry) => [entry.id, false]),
-@@ -774,7 +781,7 @@ describe("plugin catalog service", () => {
+@@ -779,7 +786,7 @@ describe("plugin catalog service", () => {
          "HTTP 503",
        );
        expect((await catalog.search("")).length).toBe(
@@ -1379,7 +1423,7 @@ index 6071b6a..a5bc2dc 100644
      const dataDir = join(workDir, "data");
      const secretsDir = join(dataDir, "plugins", "builtin-fixture", "secrets");
 diff --git a/apps/server/test/services/plugins/builtin-registry.test.ts b/apps/server/test/services/plugins/builtin-registry.test.ts
-index 28c8078..9f45def 100644
+index 28c8078..7fa53da 100644
 --- a/apps/server/test/services/plugins/builtin-registry.test.ts
 +++ b/apps/server/test/services/plugins/builtin-registry.test.ts
 @@ -1,11 +1,13 @@
@@ -1422,7 +1466,7 @@ index 28c8078..9f45def 100644
  });
  
 +describe("bb's cloud plugins", () => {
-+  const CLOUD_NAMES = ["bb-account", "bb-ai", "connect", "connect-next"];
++  const CLOUD_NAMES = ["bb-account", "bb-ai", "connect"];
 +
 +  it("stay in bb's bundled list but are not shipped or registered", () => {
 +    expect([...BB_CLOUD_PLUGIN_NAMES]).toEqual(CLOUD_NAMES);
@@ -1446,10 +1490,10 @@ index 28c8078..9f45def 100644
    let root: string;
  
 diff --git a/apps/server/test/services/plugins/plugin-install.test.ts b/apps/server/test/services/plugins/plugin-install.test.ts
-index 4bd00e0..45d8dfe 100644
+index b820d60..3f07d00 100644
 --- a/apps/server/test/services/plugins/plugin-install.test.ts
 +++ b/apps/server/test/services/plugins/plugin-install.test.ts
-@@ -829,15 +829,17 @@ describe("plugin install flows", () => {
+@@ -869,15 +869,17 @@ describe("plugin install flows", () => {
      }) => {
        const { db, workDir, service } = fixture;
  
@@ -1470,8 +1514,8 @@ index 4bd00e0..45d8dfe 100644
 +      expect(getInstalledPluginRegistration(db, "automations")).toBeUndefined();
      });
  
-     test("installs a pinned commit sha via clone + checkout", async ({
-@@ -1934,9 +1936,11 @@ describe("plugin install flows", () => {
+     test.for([40, 7])(
+@@ -2425,9 +2427,11 @@ describe("plugin install flows", () => {
      const { db, service } = fixture;
  
      await expect(
@@ -1486,7 +1530,7 @@ index 4bd00e0..45d8dfe 100644
    });
  
    test("refuses a path plugin whose manifest id shadows a builtin", async ({
-@@ -1944,12 +1948,12 @@ describe("plugin install flows", () => {
+@@ -2435,12 +2439,12 @@ describe("plugin install flows", () => {
    }) => {
      const { db, workDir, service } = fixture;
  
@@ -1504,10 +1548,10 @@ index 4bd00e0..45d8dfe 100644
  
    test("refuses a path plugin whose id uses the reserved bb-- prefix", async ({
 diff --git a/packages/bb-app/scripts/smoke-tarball.mjs b/packages/bb-app/scripts/smoke-tarball.mjs
-index 0fb1663..30fd0bc 100644
+index 08933e0..f86edf7 100644
 --- a/packages/bb-app/scripts/smoke-tarball.mjs
 +++ b/packages/bb-app/scripts/smoke-tarball.mjs
-@@ -45,7 +45,6 @@ const EXPECTED_RUNNING_BUILTIN_PLUGINS = [
+@@ -46,7 +46,6 @@ const EXPECTED_RUNNING_BUILTIN_PLUGINS = [
    "provider-claude-code",
    "provider-codex",
    "push-notifications",
@@ -1539,10 +1583,10 @@ index 1fd81ef..ab71db7 100644
    id: string,
 diff --git a/packages/domain/src/bb-cloud.ts b/packages/domain/src/bb-cloud.ts
 new file mode 100644
-index 0000000..cab5109
+index 0000000..5ead882
 --- /dev/null
 +++ b/packages/domain/src/bb-cloud.ts
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,13 @@
 +/**
 + * bb's cloud plugins: they sign in to and send data to bb's own services
 + * (getbb.app). 1ma does not ship them until it runs its own cloud. The server
@@ -1553,7 +1597,6 @@ index 0000000..cab5109
 +  "bb-account",
 +  "bb-ai",
 +  "connect",
-+  "connect-next",
 +];
 +
 +export const BB_CONNECT_SHIPPED = !BB_CLOUD_PLUGIN_NAMES.includes("connect");

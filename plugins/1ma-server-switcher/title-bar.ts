@@ -1,6 +1,6 @@
 export type Place = { left: number; top: number };
 
-// Host chrome checked against bb desktop-v0.50.1. Both app and section sidebars use a reserve row.
+// Host chrome checked against bb desktop-v0.51.0. Both app and section sidebars use a reserve row.
 const sidebarSelector = '[data-side="left"][data-state]';
 const panelSelector = '[data-sidebar="panel"]';
 const triggerSelector = '[data-sidebar="trigger"]';

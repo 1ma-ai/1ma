@@ -29,19 +29,19 @@ the code as before, so outside Full Access the cut message remains.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../src/bridge/agent-connection.test.ts       |  59 +++++
- .../src/bridge/agent-connection.ts            |  15 +-
+ .../src/bridge/agent-connection.test.ts       |  45 ++++
+ .../src/bridge/agent-connection.ts            |  18 +-
  .../src/bridge/bridge.test.ts                 | 234 ++++++++++++++++++
- .../provider-bridge-acp/src/bridge/bridge.ts  |  30 +++
+ .../provider-bridge-acp/src/bridge/bridge.ts  |  35 +++
  .../src/bridge/fake-acp-agent.mjs             | 166 +++++++++++++
  .../bridge/opencode-child-permission.test.ts  |  70 ++++++
  .../src/bridge/opencode-child-permission.ts   |  25 ++
- 7 files changed, 596 insertions(+), 3 deletions(-)
+ 7 files changed, 591 insertions(+), 2 deletions(-)
  create mode 100644 packages/provider-bridge-acp/src/bridge/opencode-child-permission.test.ts
  create mode 100644 packages/provider-bridge-acp/src/bridge/opencode-child-permission.ts
 
 diff --git a/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts b/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
-index 623d417..921b20e 100644
+index 623d417..40d5db3 100644
 --- a/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
 +++ b/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
 @@ -9,6 +9,7 @@ import {
@@ -52,35 +52,21 @@ index 623d417..921b20e 100644
    type AcpAgentConnection,
    type AcpAgentExitInfo,
  } from "./agent-connection.js";
-@@ -304,3 +305,61 @@ describe("ACP agent stdio lifecycle", () => {
+@@ -304,3 +305,47 @@ describe("ACP agent stdio lifecycle", () => {
      });
    });
  });
 +
 +describe("requestAcpInitialize", () => {
 +  it.each([
-+    { picker: false, childUpdates: false, meta: undefined },
++    { childUpdates: false, meta: undefined },
 +    {
-+      picker: true,
-+      childUpdates: false,
-+      meta: { parameterizedModelPicker: true },
-+    },
-+    {
-+      picker: false,
 +      childUpdates: true,
 +      meta: { "opencode/child-session-updates": true },
 +    },
-+    {
-+      picker: true,
-+      childUpdates: true,
-+      meta: {
-+        parameterizedModelPicker: true,
-+        "opencode/child-session-updates": true,
-+      },
-+    },
 +  ])(
-+    "sends client _meta for picker $picker and child updates $childUpdates",
-+    async ({ picker, childUpdates, meta }) => {
++    "sends client _meta for child updates $childUpdates",
++    async ({ childUpdates, meta }) => {
 +      const sent: unknown[] = [];
 +      const connection: AcpAgentConnection = {
 +        async request(args) {
@@ -96,7 +82,6 @@ index 623d417..921b20e 100644
 +      };
 +
 +      await requestAcpInitialize(connection, {
-+        parameterizedModelPicker: picker,
 +        fsAccess: false,
 +        childSessionUpdates: childUpdates,
 +      });
@@ -107,6 +92,7 @@ index 623d417..921b20e 100644
 +            fs: { readTextFile: false, writeTextFile: false },
 +            terminal: false,
 +            auth: { terminal: true },
++            session: { compaction: {} },
 +            ...(meta === undefined ? {} : { _meta: meta }),
 +          },
 +        }),
@@ -115,7 +101,7 @@ index 623d417..921b20e 100644
 +  );
 +});
 diff --git a/packages/provider-bridge-acp/src/bridge/agent-connection.ts b/packages/provider-bridge-acp/src/bridge/agent-connection.ts
-index 46dda55..d27ee9e 100644
+index 3c96604..4b4fc17 100644
 --- a/packages/provider-bridge-acp/src/bridge/agent-connection.ts
 +++ b/packages/provider-bridge-acp/src/bridge/agent-connection.ts
 @@ -12,6 +12,7 @@ import {
@@ -126,56 +112,58 @@ index 46dda55..d27ee9e 100644
  
  const STDERR_TAIL_MAX_CHUNKS = 40;
  export interface AcpAgentRequestResponder {
-@@ -358,15 +359,20 @@ function acpClientCapabilities(
-   parameterizedModelPicker: boolean,
-   fsAccess: boolean,
-   elicitation: boolean,
+@@ -354,13 +355,20 @@ export function createAcpAgentConnection(
+   };
+ }
+ 
+-function acpClientCapabilities(fsAccess: boolean, elicitation: boolean) {
++function acpClientCapabilities(
++  fsAccess: boolean,
++  elicitation: boolean,
 +  childSessionUpdates: boolean,
- ) {
-+  const meta = {
-+    ...(parameterizedModelPicker === true
-+      ? { parameterizedModelPicker: true }
-+      : {}),
-+    ...(childSessionUpdates ? { [OPENCODE_CHILD_SESSION_UPDATES]: true } : {}),
-+  };
++) {
    return {
      fs: { readTextFile: fsAccess, writeTextFile: fsAccess },
      terminal: false,
      auth: { terminal: true },
+     session: { compaction: {} },
      ...(elicitation ? { elicitation: { form: {} } } : {}),
--    ...(parameterizedModelPicker === true
--      ? { _meta: { parameterizedModelPicker: true } }
--      : {}),
-+    ...(Object.keys(meta).length > 0 ? { _meta: meta } : {}),
++    ...(childSessionUpdates
++      ? { _meta: { [OPENCODE_CHILD_SESSION_UPDATES]: true } }
++      : {}),
    };
  }
  
-@@ -378,10 +384,12 @@ export async function requestAcpInitialize(
-     parameterizedModelPicker,
+@@ -371,9 +379,11 @@ export async function requestAcpInitialize(
+   {
      fsAccess,
      elicitation = false,
 +    childSessionUpdates = false,
    }: {
-     parameterizedModelPicker: boolean;
      fsAccess: boolean;
      elicitation?: boolean;
 +    childSessionUpdates?: boolean;
    },
  ): Promise<AcpAgentCapabilities> {
    const result = await connection.request({
-@@ -393,6 +401,7 @@ export async function requestAcpInitialize(
-         parameterizedModelPicker,
-         fsAccess,
-         elicitation,
+@@ -381,7 +391,11 @@ export async function requestAcpInitialize(
+     params: {
+       protocolVersion: ACP_CLIENT_PROTOCOL_VERSION,
+       clientInfo: { name: "bb", version: "1.0.0" },
+-      clientCapabilities: acpClientCapabilities(fsAccess, elicitation),
++      clientCapabilities: acpClientCapabilities(
++        fsAccess,
++        elicitation,
 +        childSessionUpdates,
-       ),
++      ),
      },
      resultSchema: z.unknown(),
+     timeoutMs: ACP_INITIALIZE_TIMEOUT_MS,
 diff --git a/packages/provider-bridge-acp/src/bridge/bridge.test.ts b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
-index 7698ef9..c6c4c37 100644
+index 5414ec1..e93c065 100644
 --- a/packages/provider-bridge-acp/src/bridge/bridge.test.ts
 +++ b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
-@@ -514,6 +514,42 @@ function loggedAcpRequests(path: string): LoggedAcpRequest[] {
+@@ -501,6 +501,42 @@ function loggedAcpRequests(path: string): LoggedAcpRequest[] {
      .map((line) => JSON.parse(line) as LoggedAcpRequest);
  }
  
@@ -218,7 +206,7 @@ index 7698ef9..c6c4c37 100644
  async function advanceBusyQuietTimer(): Promise<void> {
    await waitFor(
      () => (vi.getTimerCount() > 0 ? true : undefined),
-@@ -3416,6 +3452,204 @@ describe("acp bridge", () => {
+@@ -3716,6 +3752,204 @@ describe("acp bridge", () => {
      expect(agentMessageTexts()).toContain("permission:yes");
    });
  
@@ -424,10 +412,10 @@ index 7698ef9..c6c4c37 100644
      const forwardedPermissions = (): BridgeJsonRpcOutputMessage[] =>
        output.messages.filter(
 diff --git a/packages/provider-bridge-acp/src/bridge/bridge.ts b/packages/provider-bridge-acp/src/bridge/bridge.ts
-index 8389735..6c298e0 100644
+index 65d8b38..f1a6b65 100644
 --- a/packages/provider-bridge-acp/src/bridge/bridge.ts
 +++ b/packages/provider-bridge-acp/src/bridge/bridge.ts
-@@ -90,6 +90,10 @@ import {
+@@ -94,6 +94,10 @@ import {
    applyOpenCodeSessionPermissions,
    openCodeUsesSessionPermissions,
  } from "./opencode-session-permissions.js";
@@ -435,18 +423,18 @@ index 8389735..6c298e0 100644
 +  answerOpenCodeChildPermission,
 +  OPENCODE_CHILD_SESSION_UPDATES,
 +} from "./opencode-child-permission.js";
- import { planAcpElicitation } from "../elicitation.js";
  import {
-   buildAcpPermissionInteractionPayload,
-@@ -235,6 +239,7 @@ interface AcpThreadSession {
+   planAcpElicitation,
+   readAcpElicitationResponse,
+@@ -257,6 +261,7 @@ interface AcpThreadSession {
    turnSettled: Promise<void> | undefined;
    pendingPermissions: Set<PendingAcpPermission>;
    sessionGrants: Set<string>;
 +  openCodeChildPermissions: boolean;
-   pendingElicitations: Set<AcpAgentRequestResponder>;
+   pendingElicitations: Map<AcpAgentRequestResponder, AbortController>;
    pendingToolCalls: Set<AbortController>;
-   cursorMcpApproval: CursorMcpApproval | undefined;
-@@ -2006,6 +2011,24 @@ function handlePermissionRequest(
+   deferStartEmit: AcpDeferredStartEmitter | undefined;
+@@ -2197,6 +2202,29 @@ function handlePermissionRequest(
    }
  
    const toolCall = parsed.data.toolCall;
@@ -463,7 +451,12 @@ index 8389735..6c298e0 100644
 +  }
 +  if (childAnswer === "allow_once") {
 +    respondPermission(
-+      { responder, options: parsed.data.options },
++      session,
++      {
++        responder,
++        options: parsed.data.options,
++        withdrawal: new AbortController(),
++      },
 +      "allow_once",
 +    );
 +    return;
@@ -471,22 +464,21 @@ index 8389735..6c298e0 100644
    const bound =
      toolCall?.toolCallId !== undefined
        ? session.translator.notePermissionToolCall(session.bbThreadId, {
-@@ -2445,6 +2468,7 @@ async function startAgentSession(
+@@ -2677,6 +2705,7 @@ async function startAgentSession(
      turnSettled: undefined,
      pendingPermissions: new Set(),
      sessionGrants: new Set(),
 +    openCodeChildPermissions: false,
-     pendingElicitations: new Set(),
+     pendingElicitations: new Map(),
      pendingToolCalls: new Set(),
-     cursorMcpApproval: undefined,
-@@ -2454,12 +2478,18 @@ async function startAgentSession(
+     deferStartEmit: emitStartNotification,
+@@ -2685,11 +2714,17 @@ async function startAgentSession(
    sessionsByBbThreadId.set(bbThreadId, session);
  
    try {
 +    const childSessionUpdates =
 +      dialect.id === "opencode" && params.permissionMode === "full";
      const capabilities = await requestAcpInitialize(connection, {
-       parameterizedModelPicker: params.parameterizedModelPicker,
        fsAccess: true,
        elicitation: true,
 +      childSessionUpdates,
@@ -499,10 +491,10 @@ index 8389735..6c298e0 100644
        connection,
        env: childEnv,
 diff --git a/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs b/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
-index 9572495..a388d70 100755
+index 093af19..846e3f0 100755
 --- a/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
 +++ b/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
-@@ -96,6 +96,12 @@
+@@ -120,6 +120,12 @@
   *                            → write the `--list-models` working directory
   * - FAKE_ACP_SESSION_DELETE_LOG
   *                            → append the id passed to `session delete <id>`
@@ -515,10 +507,10 @@ index 9572495..a388d70 100755
   *
   * Prompt texts that script agent-initiated work after the turn has ended:
   * - "then-unprompted-stream"     → message chunks and a finished tool call
-@@ -107,6 +113,11 @@
-  * - "advertise-commands"         → advertise two slash commands, twice
-  * - "ask-form"                   → ask a two-field form question
-  * - "ask-form-too-large"         → ask a form with more fields than bb shows
+@@ -145,6 +151,11 @@
+  *                                → ask permission to edit one file
+  * - "request-permission-reject-only"
+  *                                → ask permission offering only reject options
 + * - "child-stream"               → root text, helper updates, root text
 + * - "child-permission"           → a helper's marked permission request;
 + *                                  "root-open-call" keeps a root call open
@@ -527,7 +519,7 @@ index 9572495..a388d70 100755
   */
  
  import { spawn } from "node:child_process";
-@@ -173,6 +184,8 @@ const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1";
+@@ -228,6 +239,8 @@ const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1";
  let sessionBusyPromptsLeft = Number(
    process.env.FAKE_ACP_SESSION_BUSY_PROMPTS ?? "0",
  );
@@ -536,7 +528,7 @@ index 9572495..a388d70 100755
  const UNPROMPTED_DELAY_MS = 150;
  // `--list-models` is the agent's own model-list mode: the bridge derives its
  // list command from the launch spec's agent binary plus `modelCli.listArgs`,
-@@ -304,6 +317,56 @@ function messageChunk(text) {
+@@ -385,6 +398,56 @@ function messageChunk(text) {
    };
  }
  
@@ -593,9 +585,9 @@ index 9572495..a388d70 100755
  function effortOptionForModel(model) {
    if (unmappedReasoningConfig) {
      return {
-@@ -763,6 +826,102 @@ async function handlePrompt(message) {
-         () => notifyUpdate(messageChunk("permission:error")),
-       );
+@@ -996,6 +1059,102 @@ async function handlePrompt(message) {
+           }
+         });
      }, UNPROMPTED_DELAY_MS);
 +  } else if (text.includes("child-stream")) {
 +    notifyUpdate(messageChunk("main part one. "));
@@ -696,9 +688,9 @@ index 9572495..a388d70 100755
    } else if (text.includes("advertise-commands")) {
      const availableCommands = [
        { name: "review", description: "Review the current diff" },
-@@ -936,6 +1095,10 @@ async function handleMessage(message) {
-           ? "default"
-           : "default[]";
+@@ -1188,6 +1347,10 @@ async function handleMessage(message) {
+       if (grokModels) {
+         selectedModel = "default";
        }
 +      childUpdatesOptedIn =
 +        message.params?.clientCapabilities?._meta?.[
@@ -707,10 +699,10 @@ index 9572495..a388d70 100755
        send({
          jsonrpc: "2.0",
          id: message.id,
-@@ -944,6 +1107,9 @@ async function handleMessage(message) {
-           agentCapabilities: {
-             loadSession,
+@@ -1198,6 +1361,9 @@ async function handleMessage(message) {
              promptCapabilities: { image: false },
+             ...(agentMeta === undefined ? {} : { _meta: agentMeta }),
+             ...(mcpHttpCapability ? { mcpCapabilities: { http: true } } : {}),
 +            ...(childUpdatesMode === "1"
 +              ? { _meta: { "opencode/child-session-updates": true } }
 +              : {}),

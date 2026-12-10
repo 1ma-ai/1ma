@@ -32,8 +32,6 @@ CLI help and the guide describe --source-thread without --origin-kind.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../useParentThreadSection.test.ts            | 44 +++++++++++++++
- .../thread-detail/useParentThreadSection.ts   |  4 +-
  apps/cli/src/commands/thread/spawn.ts         |  5 +-
  .../src/services/threads/thread-create.ts     | 11 +---
  .../public/public-thread-parenting.test.ts    | 39 +++++++++++++
@@ -41,80 +39,15 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../src/prompt/thread-handoff-request.ts      |  1 +
  .../test/thread-handoff-request.test.ts       | 12 ++++
  packages/db/src/data/threads.ts               |  1 +
+ .../db/test/data/read-preparation.test.ts     |  1 +
  packages/plugin-sdk/src/app-contract.ts       |  5 +-
  .../src/templates/bb-guide-threads.md         |  2 +-
  plugins/storage-retention/src/policy.ts       |  9 ++-
- .../storage-retention/src/retention.test.ts   | 24 ++++++++
- 13 files changed, 198 insertions(+), 14 deletions(-)
- create mode 100644 apps/app/src/views/thread-detail/useParentThreadSection.test.ts
+ .../storage-retention/src/retention.test.ts   | 28 ++++++++++
+ 12 files changed, 156 insertions(+), 13 deletions(-)
 
-diff --git a/apps/app/src/views/thread-detail/useParentThreadSection.test.ts b/apps/app/src/views/thread-detail/useParentThreadSection.test.ts
-new file mode 100644
-index 0000000..c331617
---- /dev/null
-+++ b/apps/app/src/views/thread-detail/useParentThreadSection.test.ts
-@@ -0,0 +1,44 @@
-+// @vitest-environment jsdom
-+
-+import { cleanup, renderHook } from "@testing-library/react";
-+import { afterEach, expect, it, vi } from "vitest";
-+import { useThread } from "@/hooks/queries/thread-queries";
-+import { makeThreadResponse } from "@/test/fixtures/thread-responses";
-+import { useParentThreadSection } from "./useParentThreadSection";
-+
-+vi.mock("@/hooks/queries/thread-queries", () => ({
-+  useThread: vi.fn(() => ({ data: undefined })),
-+}));
-+
-+afterEach(() => {
-+  cleanup();
-+  vi.clearAllMocks();
-+});
-+
-+it("does not load the source of a continued chat, which shows no banner", () => {
-+  const thread = makeThreadResponse({
-+    id: "thr_continuation",
-+    originKind: null,
-+    parentThreadId: null,
-+    sourceThreadId: "thr_source",
-+  });
-+
-+  const { result } = renderHook(() => useParentThreadSection(thread, true));
-+
-+  expect(result.current).toBeNull();
-+  expect(useThread).not.toHaveBeenCalledWith("thr_source");
-+});
-+
-+it("loads the source of a fork for its banner", () => {
-+  const thread = makeThreadResponse({
-+    id: "thr_fork",
-+    originKind: "fork",
-+    parentThreadId: null,
-+    sourceThreadId: "thr_source",
-+  });
-+
-+  const { result } = renderHook(() => useParentThreadSection(thread, true));
-+
-+  expect(result.current?.relationship).toBe("fork");
-+  expect(useThread).toHaveBeenCalledWith("thr_source");
-+});
-diff --git a/apps/app/src/views/thread-detail/useParentThreadSection.ts b/apps/app/src/views/thread-detail/useParentThreadSection.ts
-index 49b1334..d965a5a 100644
---- a/apps/app/src/views/thread-detail/useParentThreadSection.ts
-+++ b/apps/app/src/views/thread-detail/useParentThreadSection.ts
-@@ -11,7 +11,9 @@ export function useParentThreadSection(
- ): ThreadPromptParentThreadSection | null {
-   const threadOriginKind = thread.originKind;
-   const threadSourceThreadId =
--    thread.sourceThreadId ?? (threadOriginKind ? thread.parentThreadId : null);
-+    threadOriginKind === "fork"
-+      ? (thread.sourceThreadId ?? thread.parentThreadId)
-+      : null;
-   const { data: parentThread } = useThread(
-     enabled ? (thread.parentThreadId ?? "") : "",
-   );
 diff --git a/apps/cli/src/commands/thread/spawn.ts b/apps/cli/src/commands/thread/spawn.ts
-index 2e79e6f..cbae380 100644
+index 21b618e..7ceef94 100644
 --- a/apps/cli/src/commands/thread/spawn.ts
 +++ b/apps/cli/src/commands/thread/spawn.ts
 @@ -414,7 +414,10 @@ export function registerSpawnCommand(
@@ -130,10 +63,10 @@ index 2e79e6f..cbae380 100644
        "--source-seq-end <seq>",
        "Fork after the source turn containing this event sequence",
 diff --git a/apps/server/src/services/threads/thread-create.ts b/apps/server/src/services/threads/thread-create.ts
-index 1255def..f1a0f50 100644
+index 5c7d806..f9c6243 100644
 --- a/apps/server/src/services/threads/thread-create.ts
 +++ b/apps/server/src/services/threads/thread-create.ts
-@@ -642,13 +642,6 @@ export async function createThreadFromRequest(
+@@ -646,13 +646,6 @@ export async function createThreadFromRequest(
          parentThreadId: hierarchyParentThreadId,
        })
      : null;
@@ -147,7 +80,7 @@ index 1255def..f1a0f50 100644
    if (originKind === null && requestInput.sourceSeqEnd !== undefined) {
      throw new ApiError(
        400,
-@@ -733,7 +726,9 @@ export async function createThreadFromRequest(
+@@ -734,7 +727,9 @@ export async function createThreadFromRequest(
      parentThread:
        forkSourceEnvironmentId !== undefined
          ? null
@@ -209,10 +142,10 @@ index 835da47..9592364 100644
      "archives all descendants once and preserves their parents (archived intermediary: %s)",
      async (archivedIntermediary) => {
 diff --git a/apps/server/test/threads/thread-create-seed-without-run.test.ts b/apps/server/test/threads/thread-create-seed-without-run.test.ts
-index 03cb9de..191ea93 100644
+index 8d33247..09e49af 100644
 --- a/apps/server/test/threads/thread-create-seed-without-run.test.ts
 +++ b/apps/server/test/threads/thread-create-seed-without-run.test.ts
-@@ -541,6 +541,61 @@ describe("thread creation child-thread boundary validation", () => {
+@@ -587,6 +587,61 @@ describe("thread creation child-thread boundary validation", () => {
      );
    });
  
@@ -275,10 +208,10 @@ index 03cb9de..191ea93 100644
      await withChildBoundaryHarness(
        "started-on-behalf-no-origin",
 diff --git a/packages/client-core/src/prompt/thread-handoff-request.ts b/packages/client-core/src/prompt/thread-handoff-request.ts
-index 02aed0f..27f6686 100644
+index 13ba5c0..2f77cf7 100644
 --- a/packages/client-core/src/prompt/thread-handoff-request.ts
 +++ b/packages/client-core/src/prompt/thread-handoff-request.ts
-@@ -161,6 +161,7 @@ export function buildThreadHandoffCreateRequest({
+@@ -176,6 +176,7 @@ export function buildThreadHandoffCreateRequest({
        ? { serviceTier: execution.serviceTier }
        : {}),
      ...(sendAt === undefined ? {} : { sendAt }),
@@ -287,16 +220,19 @@ index 02aed0f..27f6686 100644
    };
  }
 diff --git a/packages/client-core/test/thread-handoff-request.test.ts b/packages/client-core/test/thread-handoff-request.test.ts
-index 5160c1e..a1bf477 100644
+index 06ee4fd..fe2a8f3 100644
 --- a/packages/client-core/test/thread-handoff-request.test.ts
 +++ b/packages/client-core/test/thread-handoff-request.test.ts
-@@ -190,10 +190,22 @@ describe("buildThreadHandoffCreateRequest", () => {
-       providerId: "claude-code",
+@@ -193,6 +193,7 @@ describe("buildThreadHandoffCreateRequest", () => {
        reasoningLevel: "high",
+       sectionId: null,
        serviceTier: "fast",
 +      sourceThreadId: "thr_source",
        startedOnBehalfOf: null,
      });
+   });
+@@ -227,6 +228,17 @@ describe("buildThreadHandoffCreateRequest", () => {
+     expect(request).not.toHaveProperty("parentNotifications");
    });
  
 +  it("names the source thread even when the draft no longer mentions it", () => {
@@ -314,22 +250,34 @@ index 5160c1e..a1bf477 100644
      const request = buildThreadHandoffCreateRequest({
        draft: { text: "Keep going", mentions: [], attachments: [] },
 diff --git a/packages/db/src/data/threads.ts b/packages/db/src/data/threads.ts
-index 48dc05f..3dd54d9 100644
+index 718438f..9dbb6e0 100644
 --- a/packages/db/src/data/threads.ts
 +++ b/packages/db/src/data/threads.ts
-@@ -1573,6 +1573,7 @@ export function listNonDeletedHiddenSourceThreads(
-     nonDeletedThreads(
-       eq(threads.sourceThreadId, args.sourceThreadId),
-       eq(threads.visibility, "hidden"),
-+      eq(threads.originKind, "fork"),
-     ),
-   );
- }
+@@ -1970,6 +1970,7 @@ const prepareNonDeletedHiddenSourceThreads = (db: DbQueryConnection) =>
+       nonDeletedThreads(
+         eq(threads.sourceThreadId, placeholder("sourceThreadId")),
+         eq(threads.visibility, "hidden"),
++        eq(threads.originKind, "fork"),
+       ),
+     )
+     .prepare();
+diff --git a/packages/db/test/data/read-preparation.test.ts b/packages/db/test/data/read-preparation.test.ts
+index d7eeaee..5ffadd0 100644
+--- a/packages/db/test/data/read-preparation.test.ts
++++ b/packages/db/test/data/read-preparation.test.ts
+@@ -302,6 +302,7 @@ function seedWorld() {
+   ];
+   const hiddenSource = makeThread(fullProject.id, {
+     sourceThreadId: parent.id,
++    originKind: "fork",
+     visibility: "hidden",
+   });
+   const dependent = makeThread(fullProject.id, {
 diff --git a/packages/plugin-sdk/src/app-contract.ts b/packages/plugin-sdk/src/app-contract.ts
-index fdb1838..153abb3 100644
+index 5409f74..39b3a34 100644
 --- a/packages/plugin-sdk/src/app-contract.ts
 +++ b/packages/plugin-sdk/src/app-contract.ts
-@@ -1439,7 +1439,10 @@ export interface PluginSidebarThread {
+@@ -1495,7 +1495,10 @@ export interface PluginSidebarThread {
     * "stuck" (failures, interruptions, and blockers), or "off".
     */
    parentNotifications: ThreadParentNotifications;
@@ -342,7 +290,7 @@ index fdb1838..153abb3 100644
    sectionId: string | null;
    /** How this thread came to exist under its parent; null for root threads. */
 diff --git a/packages/templates/src/templates/bb-guide-threads.md b/packages/templates/src/templates/bb-guide-threads.md
-index 61d0ad6..a7fac78 100644
+index 7235cf3..409acc2 100644
 --- a/packages/templates/src/templates/bb-guide-threads.md
 +++ b/packages/templates/src/templates/bb-guide-threads.md
 @@ -75,7 +75,7 @@ Spawning:
@@ -355,7 +303,7 @@ index 61d0ad6..a7fac78 100644
  
    Execution defaults resolve from explicit flags, live parent execution, and
 diff --git a/plugins/storage-retention/src/policy.ts b/plugins/storage-retention/src/policy.ts
-index fc29969..5c8e0f4 100644
+index d00f08c..5ff9418 100644
 --- a/plugins/storage-retention/src/policy.ts
 +++ b/plugins/storage-retention/src/policy.ts
 @@ -9,6 +9,7 @@ export type RetentionThread = Pick<
@@ -366,7 +314,7 @@ index fc29969..5c8e0f4 100644
    | "lifecycleOwnerThreadId"
    | "visibility"
    | "archivedAt"
-@@ -47,7 +48,7 @@ export function selectCandidates(
+@@ -50,7 +51,7 @@ export function selectCandidates(
      link(deleteEdges, thread.lifecycleOwnerThreadId, thread);
      link(archiveEdges, thread.lifecycleOwnerThreadId, thread);
      link(archiveEdges, thread.parentThreadId, thread);
@@ -375,7 +323,7 @@ index fc29969..5c8e0f4 100644
        link(archiveEdges, thread.sourceThreadId, thread);
    }
    function members(
-@@ -76,7 +77,11 @@ export function selectCandidates(
+@@ -107,7 +108,11 @@ export function selectCandidates(
        policy.archiveAfterDays !== null &&
        root.archivedAt === null &&
        !active(root.parentThreadId) &&
@@ -389,10 +337,10 @@ index fc29969..5c8e0f4 100644
        const group = members(root, archiveEdges).filter(
          (thread) => thread.archivedAt === null,
 diff --git a/plugins/storage-retention/src/retention.test.ts b/plugins/storage-retention/src/retention.test.ts
-index 2e7232b..c72e628 100644
+index 70c156d..b1a2215 100644
 --- a/plugins/storage-retention/src/retention.test.ts
 +++ b/plugins/storage-retention/src/retention.test.ts
-@@ -21,6 +21,7 @@ function thread(
+@@ -25,6 +25,7 @@ function thread(
      parentThreadId: null,
      lifecycleOwnerThreadId: null,
      sourceThreadId: null,
@@ -400,7 +348,7 @@ index 2e7232b..c72e628 100644
      visibility: "visible",
      environmentId: "env_test",
      status: "idle",
-@@ -42,6 +43,7 @@ describe("retention eligibility", () => {
+@@ -46,6 +47,7 @@ describe("retention eligibility", () => {
              thread("child", {
                [relationship]: "root",
                visibility: "hidden",
@@ -408,7 +356,7 @@ index 2e7232b..c72e628 100644
                ...exemption,
              }),
              thread("independent"),
-@@ -55,6 +57,28 @@ describe("retention eligibility", () => {
+@@ -63,6 +65,32 @@ describe("retention eligibility", () => {
        }
      }
    });
@@ -426,7 +374,11 @@ index 2e7232b..c72e628 100644
 +            updatedAt: continuationAt,
 +          }),
 +        ],
-+        { archiveAfterDays: 30, deleteAfterDays: null },
++        {
++          archiveAfterDays: 30,
++          coldStoreAfterDays: null,
++          deleteAfterDays: null,
++        },
 +        NOW,
 +      );
 +      expect(result.archive.map((group) => group.memberIds)).toEqual([

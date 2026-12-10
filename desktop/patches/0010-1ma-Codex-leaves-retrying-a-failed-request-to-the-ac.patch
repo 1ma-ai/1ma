@@ -14,22 +14,24 @@ request_max_retries=0, so the pool alone retries and fails over within a
 turn and Provider Retry stays the visible turn-level layer. Codex's stream
 retries are left as they are: the pool cannot resume a dropped stream.
 ---
- .../provider-codex/src/bridge/app-server-launch.test.ts   | 8 ++++++++
- plugins/provider-codex/src/bridge/bridge.ts               | 2 ++
- 2 files changed, 10 insertions(+)
+ .../src/bridge/app-server-launch.test.ts               | 10 ++++++++++
+ plugins/provider-codex/src/bridge/bridge.ts            |  2 ++
+ 2 files changed, 12 insertions(+)
 
 diff --git a/plugins/provider-codex/src/bridge/app-server-launch.test.ts b/plugins/provider-codex/src/bridge/app-server-launch.test.ts
-index 19c3632..385ba1f 100644
+index c95ea0b..9c06140 100644
 --- a/plugins/provider-codex/src/bridge/app-server-launch.test.ts
 +++ b/plugins/provider-codex/src/bridge/app-server-launch.test.ts
-@@ -22,6 +22,14 @@ describe("Codex Account Pool launch", () => {
-     expect(JSON.stringify(launch.args)).not.toContain("secret-machine-token");
-   });
+@@ -30,6 +30,16 @@ describe("Codex Account Pool launch", () => {
+     },
+   );
  
 +  it("leaves retrying a failed request to the pool, which already retries and fails over", () => {
-+    vi.stubEnv("CODEX_OPENAI_BASE_URL", "https://bb.example/pool/v1");
-+    vi.stubEnv("CODEX_POOL_AUTH_TOKEN", "secret-machine-token");
-+    expect(resolveAppServerLaunch().args).toContain(
++    const launch = resolveAppServerLaunch({
++      CODEX_OPENAI_BASE_URL: "https://bb.example/pool/v1",
++      CODEX_POOL_AUTH_TOKEN: "secret-machine-token",
++    });
++    expect(launch.args).toContain(
 +      "model_providers.bb-account-pool.request_max_retries=0",
 +    );
 +  });
@@ -38,10 +40,10 @@ index 19c3632..385ba1f 100644
      const launch = resolveAppServerLaunch({});
      expect(launch).toEqual({ command: "codex", args: ["app-server"] });
 diff --git a/plugins/provider-codex/src/bridge/bridge.ts b/plugins/provider-codex/src/bridge/bridge.ts
-index 08ffd36..85df96b 100644
+index 25a51c3..ffa3ccb 100644
 --- a/plugins/provider-codex/src/bridge/bridge.ts
 +++ b/plugins/provider-codex/src/bridge/bridge.ts
-@@ -394,6 +394,8 @@ export function resolveAppServerLaunch(env: NodeJS.ProcessEnv = process.env): {
+@@ -415,6 +415,8 @@ export function resolveAppServerLaunch(env: NodeJS.ProcessEnv): {
        "-c",
        "model_providers.bb-account-pool.supports_websockets=false",
        "-c",

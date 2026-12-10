@@ -54,10 +54,10 @@ index 1b2d7b4..09a38f4 100644
    )
      throw new Error(
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index 8e41d69..926a08b 100644
+index ab2456a..6671083 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
-@@ -651,7 +651,7 @@ const desktopLogger = createDesktopLogger({ logDir: formatLogDirectory() });
+@@ -672,7 +672,7 @@ const desktopLogger = createDesktopLogger({ logDir: formatLogDirectory() });
  function resolveDataDirFromEnv(args: ResolveDataDirFromEnvArgs): string {
    const rawDataDir = args.env.BB_DATA_DIR?.trim();
    if (rawDataDir === undefined || rawDataDir.length === 0) {
@@ -188,10 +188,10 @@ index 0c36f7f..107f5c3 100644
        portAvailable: true,
        ghAuthenticated: null,
 diff --git a/apps/host-daemon/src/server-move/service.ts b/apps/host-daemon/src/server-move/service.ts
-index b19496b..d6c9e93 100644
+index b48d403..19c06ce 100644
 --- a/apps/host-daemon/src/server-move/service.ts
 +++ b/apps/host-daemon/src/server-move/service.ts
-@@ -144,7 +144,7 @@ const PROGRESS_INTERVAL_MS = 1_000;
+@@ -147,7 +147,7 @@ const PROGRESS_INTERVAL_MS = 1_000;
  const BB_APP_MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
  const SERVER_DATABASE_PATHS = ["bb.db", "bb.db-wal", "bb.db-shm"] as const;
  const HOST_ARTIFACT_DIGEST_FILE_NAME = "host-artifact.sha256";
@@ -201,10 +201,10 @@ index b19496b..d6c9e93 100644
  const SERVER_MOVE_LOG_FILE_NAME = "server-move.log";
  const INSTALL_DAEMON_PID_FILE_NAME = "install-daemon.pid";
 diff --git a/packages/bb-app/test/index.test.ts b/packages/bb-app/test/index.test.ts
-index f0b2d4c..c3cb58a 100644
+index 0d107bf..b2dc704 100644
 --- a/packages/bb-app/test/index.test.ts
 +++ b/packages/bb-app/test/index.test.ts
-@@ -578,9 +578,9 @@ describe("bb-app launcher", () => {
+@@ -579,9 +579,9 @@ describe("bb-app launcher", () => {
        homeDir: "/home/tester",
      });
  
@@ -218,13 +218,13 @@ index f0b2d4c..c3cb58a 100644
      expect(context.daemonPort).toBe(38887);
      expect(context.serverUrl).toBe("http://127.0.0.1:38886");
 diff --git a/packages/config/src/env-vars.ts b/packages/config/src/env-vars.ts
-index fa055cc..a1cad14 100644
+index 7cae8c7..e6d4975 100644
 --- a/packages/config/src/env-vars.ts
 +++ b/packages/config/src/env-vars.ts
-@@ -430,7 +430,7 @@ export const DEFAULT_BB_SERVER_BIND_HOST: ServerBindHost = BB_LOOPBACK_HOST;
+@@ -423,7 +423,7 @@ export const DEFAULT_BB_SERVER_BIND_HOST: ServerBindHost = BB_LOOPBACK_HOST;
  export const DEFAULT_BB_EXTERNAL_URL = "";
- export const DEFAULT_BB_POSTHOG_API_KEY =
-   "phc_tejoYoNLV6vG8QAd5eYXXvcsENFYnP4brpZDGqG7zvpy";
+ export const DEFAULT_BB_TELEMETRY_URL =
+   "https://getbb.app/api/telemetry/v1/batch";
 -export const DEFAULT_BB_TELEMETRY = true;
 +export const DEFAULT_BB_TELEMETRY = false;
  export const DEFAULT_BB_DEV_APP_HOST = "";
@@ -244,7 +244,7 @@ index 84faefb..fdae9ce 100644
  export const BB_PROD_SERVER_PORT = 38886;
  export const BB_PROD_HOST_DAEMON_PORT = 38887;
 diff --git a/packages/config/test/config.test.ts b/packages/config/test/config.test.ts
-index f12b574..d548f3b 100644
+index 9f6aa76..0fef820 100644
 --- a/packages/config/test/config.test.ts
 +++ b/packages/config/test/config.test.ts
 @@ -78,7 +78,7 @@ describe("common config", () => {

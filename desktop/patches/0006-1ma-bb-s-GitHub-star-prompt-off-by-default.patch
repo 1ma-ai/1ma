@@ -14,26 +14,26 @@ by default too, so it keeps matching the server registry.
  2 files changed, 2 insertions(+), 1 deletion(-)
 
 diff --git a/apps/server/src/services/plugins/builtin-registry.ts b/apps/server/src/services/plugins/builtin-registry.ts
-index 7b8f53a..5f831c6 100644
+index 1fc0a25..eb62f1d 100644
 --- a/apps/server/src/services/plugins/builtin-registry.ts
 +++ b/apps/server/src/services/plugins/builtin-registry.ts
-@@ -238,7 +238,7 @@ export const BUILTIN_PLUGINS = [
+@@ -233,7 +233,7 @@ export const BUILTIN_PLUGINS = [
    {
      name: "github-star",
      pluginId: "bb--github-star",
 -    defaultEnabled: true,
 +    defaultEnabled: false,
    },
- ].map((plugin): BundledPluginDefinition => ({
-   ...plugin,
+   {
+     name: "server-switcher",
 diff --git a/apps/web/src/marketplace/bundled-marketplace.ts b/apps/web/src/marketplace/bundled-marketplace.ts
-index 0a0baad..7d2eaa8 100644
+index 7ce4baf..e54a6f2 100644
 --- a/apps/web/src/marketplace/bundled-marketplace.ts
 +++ b/apps/web/src/marketplace/bundled-marketplace.ts
-@@ -32,6 +32,7 @@ export const OFF_BY_DEFAULT_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
+@@ -32,6 +32,7 @@ export const INSTALL_ON_REQUEST_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
+ export const OFF_BY_DEFAULT_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
    "agent-annotations",
    "ask-user-question",
-   "connect-next",
 +  "github-star",
    "mcp",
    "monaco-editor",

@@ -23,10 +23,10 @@ bb's list.
  7 files changed, 78 insertions(+), 10 deletions(-)
 
 diff --git a/apps/server/src/services/plugins/builtin-registry.ts b/apps/server/src/services/plugins/builtin-registry.ts
-index 5f831c6..e35c18d 100644
+index eb62f1d..81929eb 100644
 --- a/apps/server/src/services/plugins/builtin-registry.ts
 +++ b/apps/server/src/services/plugins/builtin-registry.ts
-@@ -291,6 +291,33 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
+@@ -296,6 +296,33 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
    ...OFFICIAL_PLUGINS,
  ];
  
@@ -60,7 +60,7 @@ index 5f831c6..e35c18d 100644
  export interface RetiredBundledPlugin {
    pluginId: string;
    successorPluginId: string;
-@@ -364,3 +391,11 @@ export function listBundledPluginRegistrations(): BundledPluginRegistration[] {
+@@ -369,3 +396,11 @@ export function listBundledPluginRegistrations(): BundledPluginRegistration[] {
      rootDir: resolveBuiltinPluginRootPath(plugin.name),
    }));
  }
@@ -73,7 +73,7 @@ index 5f831c6..e35c18d 100644
 +  }));
 +}
 diff --git a/apps/server/src/services/plugins/plugin-registration.ts b/apps/server/src/services/plugins/plugin-registration.ts
-index 4066ed3..8fa9e84 100644
+index 06e0b6a..5e826c6 100644
 --- a/apps/server/src/services/plugins/plugin-registration.ts
 +++ b/apps/server/src/services/plugins/plugin-registration.ts
 @@ -27,7 +27,7 @@ import {
@@ -85,7 +85,7 @@ index 4066ed3..8fa9e84 100644
    builtinPluginSource,
    type BundledPluginRegistration,
  } from "./builtin-registry.js";
-@@ -152,7 +152,7 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
+@@ -155,7 +155,7 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
    const logger = deps.logger;
  
    const bundledPluginNamesById = new Map<string, string>(
@@ -95,10 +95,10 @@ index 4066ed3..8fa9e84 100644
  
    function refuseBuiltinShadow(pluginId: string): void {
 diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
-index aa22992..f6c1c7e 100644
+index c1128d2..fde5a18 100644
 --- a/apps/server/src/services/plugins/plugin-runtime.ts
 +++ b/apps/server/src/services/plugins/plugin-runtime.ts
-@@ -64,7 +64,7 @@ import { parsePluginSource } from "./install-sources.js";
+@@ -66,7 +66,7 @@ import { parsePluginSource } from "./install-sources.js";
  import { readPluginManifest, type PluginManifest } from "./manifest.js";
  import { buildPluginProviderRegistration } from "../providers/plugin-provider-registration.js";
  import type { ProviderInstallRank } from "../providers/provider-registry.js";
@@ -107,7 +107,7 @@ index aa22992..f6c1c7e 100644
  import { readPluginSettingsValuesSync } from "./plugin-settings.js";
  import {
    nextCronRunAt,
-@@ -1534,7 +1534,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+@@ -1690,7 +1690,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
      const bundledIndex =
        name === null
          ? -1
@@ -117,10 +117,10 @@ index aa22992..f6c1c7e 100644
        bundledIndex: bundledIndex === -1 ? null : bundledIndex,
        installedAt: row.installedAt,
 diff --git a/apps/server/src/services/plugins/plugin-service.ts b/apps/server/src/services/plugins/plugin-service.ts
-index d5da1d6..ec9f3b2 100644
+index e61d721..5f17d00 100644
 --- a/apps/server/src/services/plugins/plugin-service.ts
 +++ b/apps/server/src/services/plugins/plugin-service.ts
-@@ -134,7 +134,7 @@ import {
+@@ -136,7 +136,7 @@ import {
  import { readPluginManifest, type PluginManifest } from "./manifest.js";
  import {
    RETIRED_BUNDLED_PLUGINS,
@@ -129,7 +129,7 @@ index d5da1d6..ec9f3b2 100644
  } from "./builtin-registry.js";
  import {
    type BbPluginApi,
-@@ -640,7 +640,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+@@ -667,7 +667,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
      }
    }
    const bundledPlugins =
@@ -213,7 +213,7 @@ index e88b6c3..bf4c359 100644
      { recursive: true },
    );
 diff --git a/turbo.json b/turbo.json
-index a091ab3..fe8b5fb 100644
+index 8cd435e..904cf81 100644
 --- a/turbo.json
 +++ b/turbo.json
 @@ -231,7 +231,8 @@

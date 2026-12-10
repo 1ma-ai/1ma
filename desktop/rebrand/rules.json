@@ -6,7 +6,6 @@
   "notShipped": [
     "apps/web/",
     "apps/connect/",
-    "apps/connect-next/",
     "apps/mobile/",
     "apps/ai-gateway/",
     "apps/demo-server/",
@@ -16,8 +15,7 @@
     "apps/server/src/assets/",
     "plugins/bb-account/",
     "plugins/bb-ai/",
-    "plugins/connect/",
-    "plugins/connect-next/"
+    "plugins/connect/"
   ],
   "excludeSegments": [],
   "$excludeReason": "The machine install scripts stay bb after phase 3: they set up remote machines, which 1ma has none of yet, and their bb shim would contend with a bb on the same machine as it does now (docs/plan/2026-11-29-rebrand-stage-3.md); phase 2 replaces the bb cloud plugins (account, AI, connect).",
@@ -318,9 +316,9 @@
       "reason": "the prompt search help names the accepted --composer enum value new-thread"
     },
     {
-      "file": "packages/templates/src/templates/bb-guide-customization.md",
-      "text": "background thread instead of during a commit",
-      "reason": "the guide describes SQLite checkpointing on an operating-system thread"
+      "file": "packages/db/scripts/check-query-costs.ts",
+      "text": "runs on the server's main thread",
+      "reason": "queries run on the server process's operating-system main thread"
     },
     {
       "file": "apps/app/src/views/thread-detail/ThreadDetailWorkerPoolProvider.tsx",
@@ -346,15 +344,6 @@
       "reason": "matched by text in browser-automation's classifier, including older installed copies"
     },
     {
-      "file": "apps/app/src/views/SettingsView.tsx",
-      "text": "on a background thread",
-      "reason": "database checkpoints run on an operating-system thread"
-    },
-    {
-      "text": "submit a BB plugin to the Community marketplace",
-      "reason": "the Community marketplace is bb's community registry, a bb cloud service (phase 2)"
-    },
-    {
       "text": "bb calls",
       "reason": "calls to the bb object of the MCP code sandbox (bb.cli, bb.json), an identifier in the snippet"
     },
@@ -365,6 +354,10 @@
     {
       "text": "No installed bb machine CLI is available.",
       "reason": "the server recognizes the machine CLI shim by this exact line, which the install script prints (apps/server/src/assets/install-machine.sh, which stays bb); renamed in the server alone, the shim is no longer detected"
+    },
+    {
+      "text": "Thread table of contents",
+      "reason": "bb's plugin docs manifest (plugins/plugin-api-docs/src/anatomy-manifest.json, data the rebrand does not follow) anchors the thread rail on this exact aria-label; it is read only by screen readers"
     }
   ],
   "replace": [
@@ -465,7 +458,13 @@
       "reason": "owner decision 2026-11-16 (rebrand stage 2): bb's community registry stays in the store, named for what it is, a bb registry 1ma does not run"
     },
     {
-      "text": "Plugins published to the BB registry and reviewed by the BB team.",
+      "file": "plugins/bb-guide/skills/publish-a-plugin/SKILL.md",
+      "text": "the BB marketplace at https://getbb.app/marketplace",
+      "to": "bb's community marketplace at https://getbb.app/marketplace",
+      "reason": "owner decision 2026-11-16 (rebrand stage 2): bb's community registry is named for what it is, a bb registry 1ma does not run"
+    },
+    {
+      "text": "Public plugins listed in the BB registry. BB does not review them.",
       "to": "Plugins from the bb community registry. 1ma does not review them.",
       "reason": "owner decision 2026-11-16 (rebrand stage 2): the store says plainly that this third-party catalog is not reviewed by 1ma"
     },
@@ -493,6 +492,13 @@
       "text": "bb-managed workspace",
       "to": "1ma-managed workspace",
       "reason": "a workspace the app manages; bb joined to a word by a hyphen is never matched as the product, and the same messages go on with When 1ma removes that workspace"
+    },
+    {
+      "file": "apps/cli/src/commands/thread/list.ts",
+      "exact": true,
+      "text": "threads",
+      "to": "tasks",
+      "reason": "the page notice of the task list command names what it lists with this single word, which the text pass reads as code"
     }
   ],
   "product": [
@@ -593,12 +599,6 @@
       "find": "[<thread-id>]",
       "replace": "[<task-id>]",
       "reason": "the plugin command builds help from its registered positional name"
-    },
-    {
-      "file": "apps/server/test/services/environments/provider-orchestration.test.ts",
-      "find": "Workspace is being prepared by another thread",
-      "replace": "Workspace is being prepared by another task",
-      "reason": "the message originates in the environment-project-checkout plugin outside the server dependency graph"
     },
     {
       "file": "apps/cli/src/__tests__/command-groups.test.ts",
@@ -731,6 +731,60 @@
       "find": "expect(legacy.stdout).toBe(\"bb legacy add --name NAME\\n\");",
       "replace": "expect(legacy.stdout).toBe(\"1ma legacy add --name NAME\\n\");",
       "reason": "the fixture plugin declares its usage as `bb ${name} add --name NAME`, a command line that becomes 1ma as the CLI prints it, and the CLI echoes that usage for the legacy plugin verbatim; legacy is the fixture's own command name, which no source knows, so no rule ties the expectation to the fixture"
+    },
+    {
+      "file": "apps/server/test/app/install-machine-script.test.ts",
+      "find": "import { CLI_LAUNCHER_MARKER } from \"@bb/config/cli-command\";",
+      "replace": "const CLI_LAUNCHER_MARKER =\n  \"Written by bb: runs the bb command of the bb installed on this computer.\";",
+      "reason": "the machine install script stays bb (apps/server/src/assets/ is excluded) and writes and recognizes bb's launcher line; the shared constant is renamed for the launcher 1ma itself writes, so this test of the script compares against the line the script prints"
+    },
+    {
+      "file": "apps/app/src/components/secondary-panel/info/ThreadInfo.test.tsx",
+      "find": "\"Child threads1\"",
+      "replace": "\"Child tasks1\"",
+      "reason": "the heading text and its count badge are separate nodes; the fixture reads their joined textContent, so no whole phrase links it to the source"
+    },
+    {
+      "file": "apps/cli/src/__tests__/command-output/status.test.ts",
+      "find": "\"Error: The context project proj-1 and thread thread-1 was not found on the server\"",
+      "replace": "\"Error: The context project proj-1 and task thread-1 was not found on the server\"",
+      "reason": "the CLI joins the missing context parts, each built from a noun and the ID in a template literal"
+    },
+    {
+      "file": "apps/app/src/lib/resource-edit-prompt.test.ts",
+      "find": "start: 38,\n          end: 71,",
+      "replace": "start: 39,\n          end: 72,",
+      "reason": "the mention offsets count characters of the seeded prompt, which names the product, and 1ma is one character longer than bb"
+    },
+    {
+      "file": "apps/app/src/lib/resource-edit-prompt.test.ts",
+      "find": "start: 51,\n          end: 91,",
+      "replace": "start: 52,\n          end: 92,",
+      "reason": "the skill prompt's mention offsets count characters of the seeded prompt, which names the product, and 1ma is one character longer than bb"
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginNewThreadComposer.test.tsx",
+      "find": "start: 38,\n        end: 71,",
+      "replace": "start: 39,\n        end: 72,",
+      "reason": "the mention offsets count characters of the seeded prompt, which names the product, and 1ma is one character longer than bb"
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginThreadRail.test.tsx",
+      "find": "getByTitle(\"Thread: Archived worker\")",
+      "replace": "getByTitle(\"Task: Archived worker\")",
+      "reason": "the rail composes the tick title from the noun and the task title in a template literal"
+    },
+    {
+      "file": "plugins/environment-modal-sandbox/server.test.ts",
+      "find": "stderr: \"bb modal failed: RUN command failed\"",
+      "replace": "stderr: \"1ma modal failed: RUN command failed\"",
+      "reason": "the SDK's fake plugin host prefixes a failed plugin command with the CLI name and the command's name in a template literal"
+    },
+    {
+      "file": "apps/cli/src/__tests__/cli-entry-errors.e2e.test.ts",
+      "find": "\"Did you mean: bb task?\"",
+      "replace": "\"Did you mean: 1ma task?\"",
+      "reason": "the CLI builds the suggestion from its own name and the nearest command in a template literal"
     }
   ],
   "testKeep": [
@@ -798,6 +852,16 @@
       "file": "apps/app/src/components/settings/ProjectsSettingsSection.test.tsx",
       "text": "Open bb settings",
       "reason": "the project in this test is named bb, and the link reads Open <project> settings"
+    },
+    {
+      "file": "packages/db/test/data/thread-search-ranking.test.ts",
+      "text": "thread title",
+      "reason": "the search query looks for the fixture's own thread titles (Thread title fixes); renamed, it matches nothing"
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginThreadRail.test.tsx",
+      "text": "falls back to bb's outline when the picked one crashes",
+      "reason": "a test name bb's docs manifest anchors on in JSON the rebrand does not follow"
     }
   ],
   "derived": [

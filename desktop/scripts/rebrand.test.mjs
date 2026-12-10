@@ -182,6 +182,10 @@ describe("bb cloud services and identifiers stay", () => {
     assert.equal(prose("at your bb account's domain"), "at your bb account's domain");
     assert.equal(prose("Sign in to bb Connect…"), "Sign in to bb Connect…");
     assert.equal(
+      prose("- **Sign in to bb Connect…** appears in bb Desktop"),
+      "- **Sign in to bb Connect…** appears in 1ma Desktop",
+    );
+    assert.equal(
       prose("sign in to your bb\n            account"),
       "sign in to your bb\n            account",
     );
@@ -1646,11 +1650,11 @@ test("conversation labels change while routes, mentions and operating-system thr
   assert.equal(convert("Visit /api/v1/threads"), "Visit /api/v1/threads");
   assert.equal(
     rebrandString(
-      "on a background thread",
-      { ...ui, file: "apps/app/src/views/SettingsView.tsx" },
+      "Every query runs on the server's main thread",
+      { ...ui, file: "packages/db/scripts/check-query-costs.ts" },
       loaded,
     ).result,
-    "on a background thread",
+    "Every query runs on the server's main thread",
   );
 });
 
