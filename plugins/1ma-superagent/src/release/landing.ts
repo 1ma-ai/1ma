@@ -60,6 +60,7 @@ import {
   type MergeEnd,
   type MergeLanding,
   type OutboxMessage,
+  type OwedMessage,
   type ReleaseStore,
   type ReportedFact,
   factKey,
@@ -424,6 +425,7 @@ class Pass {
       await this.report(record);
       if (!this.alive()) return;
     }
+    this.deliverOwed();
     const ready = this.ready(this.queue());
     const log = new ReadLog(this.reads());
     const decided = await decide(
@@ -753,27 +755,15 @@ class Pass {
     if (report === null) return true;
     const outbox: OutboxMessage[] = [];
     const incidents: IncidentInput[] = [];
+    const owed: OwedMessage[] = [];
     if (report.tell !== null) {
       const authors = await this.attribute(entry);
       if (authors === null) return false;
       const language = await this.lang();
       for (const author of authors) {
-        const address = this.address(author.pr);
-        if (address === null) continue;
-        if (address.server === null || address.thread === null) {
-          incidents.push({
-            key: `no_address:${entry.id}:${author.pr}`,
-            kind: "no_address",
-            detail: `#${author.pr}`,
-          });
-          continue;
-        }
-        outbox.push({
-          serverId: address.server,
-          threadId: address.thread,
+        const message = {
           repo: this.target.repo,
           pr: author.pr,
-          headSha: address.head,
           kind: report.tell,
           text:
             report.tell === "on_server"
@@ -786,6 +776,23 @@ class Pass {
                   entry.restoredTo ?? entry.from,
                   report.tell === "failed",
                 ),
+        };
+        const address = this.address(author.pr);
+        if (address === null || address.server === null || address.thread === null) {
+          owed.push(message);
+          if (address !== null)
+            incidents.push({
+              key: `no_address:${entry.id}:${author.pr}`,
+              kind: "no_address",
+              detail: `#${author.pr}`,
+            });
+          continue;
+        }
+        outbox.push({
+          ...message,
+          serverId: address.server,
+          threadId: address.thread,
+          headSha: address.head,
         });
       }
     }
@@ -801,10 +808,27 @@ class Pass {
     return (
       this.store.report(
         this.lease,
-        { fact: { kind: "attempt", id: entry.id }, messages: outbox, incidents },
+        { fact: { kind: "attempt", id: entry.id }, messages: outbox, incidents, owed },
         this.now(),
       ) !== "fenced"
     );
+  }
+
+  private deliverOwed(): void {
+    const now = this.now();
+    for (const owed of this.store.owed(this.id)) {
+      // A target id can later name another repository; its pull request numbers are not this one's.
+      if (owed.repo !== this.target.repo) continue;
+      const address = this.address(owed.pr);
+      if (address === null || address.server === null || address.thread === null) continue;
+      const delivered = this.store.deliverOwed(
+        this.lease,
+        owed,
+        { serverId: address.server, threadId: address.thread, headSha: address.head },
+        now,
+      );
+      if (!delivered && !this.alive()) return;
+    }
   }
 
   private async attribute(entry: Attempt): Promise<{ pr: number; commit: string }[] | null> {

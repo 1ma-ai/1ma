@@ -87,16 +87,30 @@ async function collectClaims(
 export interface CurrentLink {
   readonly chat: string;
   readonly observed: boolean;
-  readonly unreadParticipants: readonly string[];
+}
+
+export interface ClaimChoice {
+  readonly head: string;
+  readonly claimants: readonly string[];
+  readonly chosen: string;
 }
 
 const chatKey = (candidate: Candidate) => `${candidate.chat.serverId}:${candidate.chat.threadId}`;
 
+function chatOf(key: string): { serverId: ServerId; threadId: string } {
+  const at = key.indexOf(":");
+  return { serverId: key.slice(0, at), threadId: key.slice(at + 1) };
+}
+
+// `unread`: claimants seen before whose chats this pass could not read. They count as claimants
+// until read, so a chat that stays readable never wins by the other one's absence.
 export function decideLink(
   policy: RepoPolicy,
   pull: PullRequest,
   candidates: readonly Candidate[],
   current: CurrentLink | null,
+  unread: readonly string[] = [],
+  choice: ClaimChoice | null = null,
 ): LinkDecision {
   const verdicts = candidates.map((candidate) => ({
     candidate,
@@ -104,14 +118,22 @@ export function decideLink(
   }));
   const valid = verdicts.filter((entry) => entry.verdict.ok);
   const chats = new Set(valid.map((entry) => chatKey(entry.candidate)));
+  const claimants = new Set([...chats, ...unread]);
+  // The owner's choice holds for the head and the claimants it was made for.
+  if (
+    choice !== null &&
+    choice.head === pull.headSha &&
+    [...claimants].every((chat) => choice.claimants.includes(chat))
+  ) {
+    if (chats.has(choice.chosen)) return { kind: "claim", ...chatOf(choice.chosen) };
+    if (current?.chat === choice.chosen && !current.observed)
+      return { kind: "kept", conflict: null };
+  }
   if (current !== null && (!current.observed || chats.has(current.chat))) {
-    const others = [...new Set([...chats, ...current.unreadParticipants])]
-      .filter((chat) => chat !== current.chat)
-      .toSorted();
+    const others = [...claimants].filter((chat) => chat !== current.chat).toSorted();
     if (others.length > 0) return { kind: "kept", conflict: others.join(",") };
     if (!current.observed) return { kind: "kept", conflict: null };
   }
-  const claimants = new Set([...chats, ...(current?.unreadParticipants ?? [])]);
   const only = valid[0];
   if (claimants.size === 1 && chats.size === 1 && only !== undefined) {
     return {
@@ -120,11 +142,17 @@ export function decideLink(
       threadId: only.candidate.chat.threadId,
     };
   }
-  if (claimants.size > 1) return { kind: "none", problem: `claimed by ${claimants.size} chats` };
+  if (claimants.size > 1)
+    return {
+      kind: "none",
+      problem: `claimed by ${claimants.size} chats`,
+      claimants: [...claimants].toSorted().join(","),
+    };
   const rejected = verdicts.find((entry) => !entry.verdict.ok);
   return {
     kind: "none",
     problem: rejected !== undefined && !rejected.verdict.ok ? rejected.verdict.problem : null,
+    claimants: null,
   };
 }
 
@@ -214,21 +242,39 @@ function recordLink(
     current.deliveryThreadId !== null
       ? `${current.deliveryServerId}:${current.deliveryThreadId}`
       : null;
+  const choice = deps.prStore.choice(pull.repo, pull.number);
+  const valid = new Set(
+    candidates
+      .filter((candidate) => checkClaim(deps.policy, candidate.chat, candidate.claim, pull).ok)
+      .map(chatKey),
+  );
+  // A chat last read holding a valid claim stays a claimant until a read shows it without one.
+  const known = new Set(deps.prStore.claimants(pull.repo, pull.number));
+  const unread = [...known].filter((chat) => !read.has(chat) && chat !== linked);
   const decision = decideLink(
     deps.policy,
     pull,
     candidates,
-    linked === null
-      ? null
-      : {
-          chat: linked,
-          observed: read.has(linked),
-          unreadParticipants: (current?.conflictChat?.split(",") ?? []).filter(
-            (chat) => !read.has(chat),
-          ),
-        },
+    linked === null ? null : { chat: linked, observed: read.has(linked) },
+    unread,
+    choice,
   );
   deps.prStore.record(pull, decision, branchHint(threads, pull), deps.now);
+  deps.prStore.observeClaimants(
+    pull.repo,
+    pull.number,
+    [...valid],
+    [...known, ...candidates.map(chatKey)].filter((chat) => read.has(chat) && !valid.has(chat)),
+  );
+  // The choice was made for one head, one set of claimants and a chat that claimed it; a new head,
+  // a new claimant or a read withdrawal ends it, so nothing returning brings it back.
+  if (
+    choice !== null &&
+    (choice.head !== pull.headSha ||
+      [...valid, ...unread].some((chat) => !choice.claimants.includes(chat)) ||
+      (read.has(choice.chosen) && !valid.has(choice.chosen)))
+  )
+    deps.prStore.forgetChoice(pull.repo, pull.number);
 }
 
 function modelReadOf(
@@ -306,6 +352,17 @@ export async function runPrPass(
   const modelReads = deps.prStore.batch(() => {
     for (const batch of batches)
       if (batch.cursor !== null) deps.prStore.setCursor(batch.repo, batch.cursor);
+    deps.prStore.withdrawUnclaimed(
+      read,
+      new Set(
+        [...candidates.values()]
+          .flat()
+          .map(
+            (candidate) =>
+              `${key(candidate.claim.repo, candidate.claim.number)}@${chatKey(candidate)}`,
+          ),
+      ),
+    );
     return batches.flatMap((batch) =>
       batch.pulls.flatMap((pull) => {
         const claims = candidates.get(key(pull.repo, pull.number)) ?? [];

@@ -19,7 +19,7 @@ function subject(link: PrLinkRow): string {
 }
 
 function version(link: PrLinkRow): string {
-  return `${link.headSha}|${link.prState}|${link.linkKind ?? "none"}|${link.deliveryServerId ?? ""}:${link.deliveryThreadId ?? ""}|${link.branchHint ?? ""}`;
+  return `${link.headSha}|${link.prState}|${link.linkKind ?? "none"}|${link.deliveryServerId ?? ""}:${link.deliveryThreadId ?? ""}|${link.branchHint ?? ""}|${link.conflictChat ?? ""}`;
 }
 
 export function freshChat(
@@ -110,7 +110,10 @@ export async function askAboutUnlinked(
         Object.values(repo.accounts).some((accounts) => accounts?.includes(author) === true),
     );
     const unlinked =
-      link.prState === "open" && link.deliveryThreadId === null && link.unlinkedSince !== null;
+      link.prState === "open" &&
+      link.deliveryThreadId === null &&
+      link.unlinkedSince !== null &&
+      link.conflictChat === null;
     const live = unlinked && ours;
     const hasCandidate = candidates(link).length > 0;
     for (const question of waiting)

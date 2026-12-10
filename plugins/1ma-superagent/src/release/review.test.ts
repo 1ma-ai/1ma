@@ -83,7 +83,7 @@ function fixture(mode: "live" | "shadow" = "live") {
     find: vi.fn(async (): Promise<string | null> => null),
     clean: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
-    send: vi.fn(async () => "queued" as const),
+    send: vi.fn(async (_message: unknown, _row: unknown) => "queued" as const),
     language: async () => "en" as const,
   };
   const config = { mode, reviewModels: target.reviewModels };
@@ -119,6 +119,26 @@ function fixture(mode: "live" | "shadow" = "live") {
     rows,
     message,
     keep: () => links.record(pull, { kind: "kept", conflict: null }, null, now),
+    // A second task claims the PR (both read holding claims), then the owner picks `chosen` and the
+    // next PR pass records it.
+    conflict: () => {
+      links.observeClaimants("a/b", 1, ["linux:author", "linux:other"], []);
+      links.record(pull, { kind: "kept", conflict: "linux:other" }, null, now);
+    },
+    pick: (chosen: string) => {
+      const claimants = ["linux:author", "linux:other"];
+      expect(
+        links.choose(
+          "a/b",
+          1,
+          pull.headSha,
+          claimants,
+          { serverId: "linux", threadId: chosen },
+          now,
+        ),
+      ).toBe(true);
+      record({}, chosen);
+    },
     pass: () => reviews.pass(now),
     advance: (minutes: number) => {
       now += minutes * 60000;
@@ -150,7 +170,7 @@ it("admits a new review while two failed reviewers await cleanup", async () => {
   const f = fixture();
   f.record({ number: 2 });
   await f.pass();
-  f.db.prepare("UPDATE release_reviews SET state='failed'").run();
+  f.db.prepare("UPDATE release_reviews SET state='failed',owner_attention='review_failed'").run();
   f.io.clean.mockRejectedValue(Error("offline"));
   f.record({ number: 3 });
   await f.pass();
@@ -225,6 +245,34 @@ it("starts exactly one dispute from the executor's reply", async () => {
   await f.pass();
   expect(f.rows()).toHaveLength(2);
 });
+it("starts the review again when the owner settles a claim conflict that stopped it", async () => {
+  const f = fixture();
+  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: [] });
+  await f.pass();
+  expect(f.rows().map((r) => r.state)).toEqual(["running"]);
+  f.db.prepare("UPDATE release_reviews SET retries=1").run();
+  f.conflict();
+  await f.pass();
+  expect(f.rows()).toMatchObject([{ state: "failed", owner_attention: null }]);
+  f.advance(1);
+  f.pick("author");
+  await f.pass();
+  expect(f.rows().map((r) => r.state)).toEqual(["failed", "running"]);
+  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
+  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+});
+it("sends findings not yet delivered to the task the owner moved the link to", async () => {
+  const f = fixture();
+  f.claimant("claude-code", "other");
+  await f.pass();
+  await f.reviews.verdict("reviewer", result);
+  f.conflict();
+  f.pick("other");
+  await f.pass();
+  expect(f.io.send).toHaveBeenCalledOnce();
+  expect(f.io.send.mock.calls[0]?.[0]).toMatchObject({ server_id: "linux", thread_id: "other" });
+  expect(f.message()).toMatchObject({ state: "queued", thread_id: "other" });
+});
 it("retries unknown delivery after a minute, then flags a silent author after an hour", async () => {
   const f = fixture();
   await f.pass();
@@ -275,6 +323,26 @@ it("flags a deleted author", async () => {
   await f.pass();
   expect(f.message().state).toBe("undeliverable");
   expect(f.rows()[0]?.owner_attention).toBe("undeliverable");
+});
+it("sends findings a missing task never got to the task the owner moved the link to", async () => {
+  const f = fixture();
+  f.claimant("claude-code", "other");
+  await f.pass();
+  await f.reviews.verdict("reviewer", result);
+  f.io.send.mockRejectedValueOnce(Object.assign(Error("thread not found"), { status: 404 }));
+  await f.pass();
+  expect(f.message().state).toBe("undeliverable");
+  await f.pass();
+  expect(f.rows()[0]?.owner_attention).toBe("undeliverable");
+  expect(f.io.send).toHaveBeenCalledOnce();
+  f.conflict();
+  f.pick("other");
+  await f.pass();
+  await f.pass();
+  expect(f.io.send).toHaveBeenCalledTimes(2);
+  expect(f.io.send.mock.calls[1]?.[0]).toMatchObject({ server_id: "linux", thread_id: "other" });
+  expect(f.message()).toMatchObject({ state: "queued", thread_id: "other" });
+  expect(f.rows()[0]?.owner_attention).toBeNull();
 });
 it("sends through the local SDK queue and remote send endpoint", async () => {
   const signal = new AbortController().signal;

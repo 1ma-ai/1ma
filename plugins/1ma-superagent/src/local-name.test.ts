@@ -27,6 +27,10 @@ function seed(db: Database.Database, server: string, thread: string, n: number) 
      VALUES ('o/r', ?, 'b', 'h', 'open', 1, ?, ?, ?, ?, 1)`,
   ).run(n, server, thread, `${server}:${thread},other:thr_x`, `other:thr_y,${server}:${thread}`);
   db.prepare(
+    `INSERT INTO pr_claim_choices (repo, number, head_sha, claimants, chosen, chosen_at)
+     VALUES ('o/r', ?, 'h', ?, ?, 1)`,
+  ).run(n, `${server}:${thread},other:thr_x`, `${server}:${thread}`);
+  db.prepare(
     `INSERT INTO actions (id, kind, params, server_id, attempt, state, created_at, updated_at)
      VALUES (?, 'spawn_thread', '{}', ?, 1, 'bound', 1, 1)`,
   ).run(`a_${server}`, server);
@@ -46,6 +50,7 @@ function names(db: Database.Database) {
     links: one(
       "SELECT delivery_server_id, conflict_chat, branch_hint FROM pr_links ORDER BY number",
     ),
+    choices: one("SELECT claimants, chosen FROM pr_claim_choices ORDER BY number"),
     actions: one("SELECT server_id FROM actions ORDER BY id"),
     messages: one("SELECT server_id FROM release_messages ORDER BY message_id"),
     local: one("SELECT name FROM local_server"),
@@ -83,6 +88,7 @@ describe("settleLocalName", () => {
           branch_hint: "other:thr_y,linux:thr_a",
         },
       ],
+      choices: [{ claimants: "linux:thr_a,other:thr_x", chosen: "linux:thr_a" }],
       actions: [{ server_id: "linux" }],
       messages: [{ server_id: "linux" }],
       local: [{ name: "linux" }],
@@ -117,6 +123,18 @@ describe("settleLocalName", () => {
     expect(settleLocalName(listed, "linux")).toEqual({
       name: "mac",
       refused: "linux",
+      renamed: false,
+    });
+    const chosen = database();
+    chosen
+      .prepare(
+        `INSERT INTO pr_claim_choices (repo, number, head_sha, claimants, chosen, chosen_at)
+         VALUES ('o/r', 1, 'h', 'mac:thr_a,west:thr_b', 'west:thr_b', 1)`,
+      )
+      .run();
+    expect(settleLocalName(chosen, "west")).toEqual({
+      name: "mac",
+      refused: "west",
       renamed: false,
     });
   });
@@ -156,6 +174,8 @@ describe("settleLocalName", () => {
     expect(SERVER_LISTS.map(([table, column]) => `${table}.${column}`)).toEqual([
       "pr_links.conflict_chat",
       "pr_links.branch_hint",
+      "pr_claim_choices.claimants",
+      "pr_claim_choices.chosen",
     ]);
   });
 });

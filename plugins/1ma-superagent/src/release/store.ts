@@ -850,6 +850,13 @@ export interface OutboxMessage {
   text: string;
 }
 
+// A deploy result for a pull request with no address yet: kept until an address appears.
+export type OwedMessage = Omit<OutboxMessage, "serverId" | "threadId" | "headSha">;
+
+export interface OwedRow extends OwedMessage {
+  factKey: string;
+}
+
 export const INCIDENT_KINDS = [
   "attempt",
   "build",
@@ -1312,6 +1319,7 @@ export class LandingStore {
       fact: ReportedFact;
       messages: readonly OutboxMessage[];
       incidents: readonly IncidentInput[];
+      owed?: readonly OwedMessage[];
     },
     now: number,
   ): "reported" | "already" | "fenced" {
@@ -1341,10 +1349,64 @@ export class LandingStore {
             now,
             now,
           );
+      for (const owed of report.owed ?? [])
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO release_owed (target_id, fact_key, repo, pr, kind, text, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(targetId, key, owed.repo, owed.pr, owed.kind, owed.text, now);
       this.insertIncidents(targetId, report.incidents, now);
       return "reported" as const;
     });
     return result ?? "fenced";
+  }
+
+  owed(targetId: string): OwedRow[] {
+    return this.db
+      .prepare<[string], OwedRow>(
+        `SELECT fact_key AS factKey, repo, pr, kind, text FROM release_owed
+         WHERE target_id = ? ORDER BY created_at, fact_key, pr`,
+      )
+      .all(targetId);
+  }
+
+  // The owed message goes into the outbox under the id it would have had, and leaves the list.
+  deliverOwed(
+    lease: Lease,
+    owed: OwedRow,
+    address: { serverId: string; threadId: string; headSha: string },
+    now: number,
+  ): boolean {
+    return (
+      this.fenced(lease, now, () => {
+        const { targetId } = lease;
+        this.db
+          .prepare(`DELETE FROM release_owed WHERE target_id = ? AND fact_key = ? AND pr = ?`)
+          .run(targetId, owed.factKey, owed.pr);
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO release_messages (message_id, attempt_id, server_id, thread_id,
+               repo, pr, head_sha, kind, text, state, next_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+          )
+          .run(
+            `${targetId}:${owed.factKey}:${owed.pr}`,
+            owed.factKey,
+            address.serverId,
+            address.threadId,
+            owed.repo,
+            owed.pr,
+            address.headSha,
+            owed.kind,
+            owed.text,
+            now,
+            now,
+            now,
+          );
+        return true;
+      }) ?? false
+    );
   }
 
   appendIncidents(lease: Lease, incidents: readonly IncidentInput[], now: number): number | null {

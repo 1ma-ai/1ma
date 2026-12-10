@@ -9,11 +9,14 @@ export const SERVER_COLUMNS = [
   ["pr_links", "delivery_server_id"],
   ["actions", "server_id"],
   ["release_messages", "server_id"],
+  ["pr_claimants", "server_id"],
 ] as const;
 // Comma-separated `server:thread` lists.
 export const SERVER_LISTS = [
   ["pr_links", "conflict_chat"],
   ["pr_links", "branch_hint"],
+  ["pr_claim_choices", "claimants"],
+  ["pr_claim_choices", "chosen"],
 ] as const;
 
 export interface LocalName {

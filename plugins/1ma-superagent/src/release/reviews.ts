@@ -46,6 +46,7 @@ export interface Review {
   dispute_text: string | null;
   dispute_attempt_id: string | null;
   retries: number;
+  owner_attention: string | null;
   updated_at: number;
 }
 export interface Address {
@@ -62,6 +63,7 @@ interface Message extends Address {
   attempt_id: string;
   kind: string;
   text: string;
+  state: string;
   attempts: number;
 }
 export interface ReviewModel {
@@ -228,17 +230,24 @@ export class Reviews {
     const target = this.targets().find((t) => t.repo === row.repo && t.id === row.target_id);
     const quota = usageLimit(error);
     this.db.transaction(() => {
+      // A review whose pull request left the ready state is not the review's failure: it stays
+      // failed without the owner's attention, and the pass starts it again once the PR is ready.
+      const current = this.current(row) !== undefined;
       const changed = this.db
         .prepare(
           "UPDATE release_reviews SET state='failed',updated_at=?,owner_attention=? WHERE attempt_id=? AND state IN ('running','spawning')",
         )
-        .run(this.now(), quota || row.retries === 0 ? null : "review_failed", row.attempt_id);
+        .run(
+          this.now(),
+          quota || row.retries === 0 || !current ? null : "review_failed",
+          row.attempt_id,
+        );
       if (!changed.changes) return;
       if (quota && row.model_key)
         this.db
           .prepare("INSERT OR REPLACE INTO release_model_limits VALUES(?,?)")
           .run(row.model_key, this.now() + 60 * MINUTE);
-      if (target && this.current(row) && (quota || row.retries === 0))
+      if (target && current && (quota || row.retries === 0))
         this.add(target, row.repo, row.pr, row.head_sha, {
           ...row,
           retries: row.retries + (quota ? 0 : 1),
@@ -490,18 +499,54 @@ export class Reviews {
   private async deliver(admitted: () => boolean) {
     const messages = this.db
       .prepare<[number], Message>(
-        "SELECT * FROM release_messages WHERE state IN ('pending','failed_retrying') AND next_at<=? ORDER BY created_at",
+        "SELECT * FROM release_messages WHERE (state IN ('pending','failed_retrying') AND next_at<=?) OR (state='undeliverable' AND attempt_id IN (SELECT attempt_id FROM release_reviews WHERE owner_attention='undeliverable')) ORDER BY created_at",
       )
       .all(this.now());
     for (const message of messages) {
       if (!admitted()) return;
       const direct = DIRECT_MESSAGE_KINDS.has(message.kind);
+      if (direct && message.state === "undeliverable") continue;
       const row = direct
         ? null
         : this.db
             .prepare<[string], Review>("SELECT * FROM release_reviews WHERE attempt_id=?")
             .get(message.attempt_id);
-      if (!direct && (!row || !this.author(row, message.thread_id, message.server_id))) continue;
+      if (!direct) {
+        if (!row || this.latest(row.repo, row.pr, row.head_sha)?.attempt_id !== row.attempt_id)
+          continue;
+        const address = this.current(row);
+        if (!address) continue;
+        // The findings go to the PR's author now, also when the owner moved the link to another
+        // task, including after the old task was found missing.
+        if (address.thread_id !== message.thread_id || address.server_id !== message.server_id) {
+          const moved = this.db.transaction(() => {
+            if (
+              !this.db
+                .prepare(
+                  "UPDATE release_messages SET server_id=?,thread_id=?,state=CASE WHEN state='undeliverable' THEN 'pending' ELSE state END,attempts=CASE WHEN state='undeliverable' THEN 0 ELSE attempts END WHERE message_id=? AND server_id=? AND thread_id=? AND state IN ('pending','failed_retrying','undeliverable')",
+                )
+                .run(
+                  address.server_id,
+                  address.thread_id,
+                  message.message_id,
+                  message.server_id,
+                  message.thread_id,
+                ).changes
+            )
+              return false;
+            this.db
+              .prepare(
+                "UPDATE release_reviews SET owner_attention=NULL WHERE attempt_id=? AND owner_attention='undeliverable' AND NOT EXISTS (SELECT 1 FROM release_messages WHERE attempt_id=? AND state='undeliverable')",
+              )
+              .run(row.attempt_id, row.attempt_id);
+            return true;
+          })();
+          if (!moved) continue;
+          if (message.state === "undeliverable") message.attempts = 0;
+          message.server_id = address.server_id;
+          message.thread_id = address.thread_id;
+        } else if (message.state === "undeliverable") continue;
+      }
       const attempt = message.attempts + 1;
       const next = this.now() + ([1, 5, 15][attempt - 1] ?? 30) * MINUTE;
       if (
@@ -576,7 +621,11 @@ export class Reviews {
       for (const pull of pulls) {
         if (!admitted()) return;
         let row = this.latest(target.repo, pull.number, pull.head_sha);
-        if (!row || (row.state === "done" && !this.qualifies(row))) {
+        if (
+          !row ||
+          (row.state === "done" && !this.qualifies(row)) ||
+          (row.state === "failed" && row.owner_attention === null)
+        ) {
           this.add(target, target.repo, pull.number, pull.head_sha, row);
           row = this.latest(target.repo, pull.number, pull.head_sha);
         }

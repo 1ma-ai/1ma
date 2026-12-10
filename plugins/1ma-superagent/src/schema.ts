@@ -311,4 +311,46 @@ export const MIGRATIONS: string[] = [
     failed_at INTEGER NOT NULL,
     PRIMARY KEY (repo, number)
   ) STRICT`,
+  // The owner's choice between claimants of one pull request, valid for that head and set.
+  `CREATE TABLE pr_claim_choices (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    claimants TEXT NOT NULL,
+    chosen TEXT NOT NULL,
+    chosen_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+  ) STRICT`,
+  // A deploy result whose pull request had no address yet; sent once one appears.
+  `CREATE TABLE release_owed (
+    target_id TEXT NOT NULL,
+    fact_key TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    pr INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (target_id, fact_key, pr)
+  ) STRICT`,
+  // Chats whose last read held a valid claim on the pull request; a read without one removes them.
+  // Seeded from the claim links and conflict lists recorded before the table existed.
+  `CREATE TABLE pr_claimants (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    server_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    PRIMARY KEY (repo, number, server_id, thread_id)
+  ) STRICT;
+  WITH RECURSIVE split (repo, number, chat, rest) AS (
+    SELECT repo, number, '', conflict_chat || ',' FROM pr_links WHERE conflict_chat IS NOT NULL
+    UNION ALL
+    SELECT repo, number, substr(rest, 1, instr(rest, ',') - 1), substr(rest, instr(rest, ',') + 1)
+    FROM split WHERE rest <> ''
+  )
+  INSERT OR IGNORE INTO pr_claimants (repo, number, server_id, thread_id)
+  SELECT repo, number, substr(chat, 1, instr(chat, ':') - 1), substr(chat, instr(chat, ':') + 1)
+  FROM split WHERE instr(chat, ':') > 1;
+  INSERT OR IGNORE INTO pr_claimants (repo, number, server_id, thread_id)
+  SELECT repo, number, delivery_server_id, delivery_thread_id FROM pr_links
+  WHERE link_kind = 'claim' AND delivery_server_id IS NOT NULL AND delivery_thread_id IS NOT NULL`,
 ];

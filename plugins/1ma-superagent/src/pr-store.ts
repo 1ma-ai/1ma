@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { type Claim, type ClaimingChat, checkClaim } from "./claims.js";
 import type { PullRequest } from "./github/reader.js";
 import type { ServerId } from "./observation.js";
+import type { ClaimChoice } from "./pr-pass.js";
 import { type RepoPolicy, isExcludedRepo, repoPolicy } from "./repos.js";
 import { isServerName } from "./server-name.js";
 
@@ -59,6 +60,11 @@ export interface ChatModelRow {
   lastSeenAt: number;
 }
 
+function chatParts(chat: string): { serverId: string; threadId: string } {
+  const at = chat.indexOf(":");
+  return { serverId: chat.slice(0, at), threadId: chat.slice(at + 1) };
+}
+
 function toLink(raw: RawLink): PrLinkRow {
   const state = raw.pr_state === "merged" || raw.pr_state === "closed" ? raw.pr_state : "open";
   const server = isServerName(raw.delivery_server_id) ? raw.delivery_server_id : null;
@@ -89,7 +95,7 @@ function toLink(raw: RawLink): PrLinkRow {
 export type LinkDecision =
   | { kind: "claim"; serverId: ServerId; threadId: string }
   | { kind: "kept"; conflict: string | null }
-  | { kind: "none"; problem: string | null };
+  | { kind: "none"; problem: string | null; claimants?: string | null };
 
 export interface CheckoutClaimObservation {
   readonly pull: PullRequest;
@@ -261,11 +267,144 @@ export class PrStore {
         thread: delivery.thread,
         kind: manual ? "manual" : decision.kind === "claim" || kept ? "claim" : null,
         confirmedAt,
-        conflict: kept && pull.state === "open" ? decision.conflict : null,
+        conflict:
+          pull.state !== "open"
+            ? null
+            : kept
+              ? decision.conflict
+              : decision.kind === "none" && !manual
+                ? (decision.claimants ?? null)
+                : null,
         problem: decision.kind === "none" ? decision.problem : null,
         hint: branchHint,
         now,
       });
+  }
+
+  choice(repo: string, number: number): ClaimChoice | null {
+    const row = this.#db
+      .prepare(
+        `SELECT head_sha, claimants, chosen FROM pr_claim_choices WHERE repo = ? AND number = ?`,
+      )
+      .get(repo, number) as { head_sha: string; claimants: string; chosen: string } | undefined;
+    return row === undefined
+      ? null
+      : { head: row.head_sha, claimants: row.claimants.split(","), chosen: row.chosen };
+  }
+
+  claimants(repo: string, number: number): string[] {
+    return (
+      this.#db
+        .prepare(`SELECT server_id, thread_id FROM pr_claimants WHERE repo = ? AND number = ?`)
+        .all(repo, number) as { server_id: string; thread_id: string }[]
+    ).map((row) => `${row.server_id}:${row.thread_id}`);
+  }
+
+  // `holding`: chats read with a valid claim on this PR; `withdrawn`: chats read without one.
+  observeClaimants(
+    repo: string,
+    number: number,
+    holding: readonly string[],
+    withdrawn: readonly string[],
+  ): void {
+    const insert = this.#db.prepare(
+      `INSERT OR IGNORE INTO pr_claimants (repo, number, server_id, thread_id) VALUES (?, ?, ?, ?)`,
+    );
+    const remove = this.#db.prepare(
+      `DELETE FROM pr_claimants WHERE repo = ? AND number = ? AND server_id = ? AND thread_id = ?`,
+    );
+    for (const chat of holding) {
+      const { serverId, threadId } = chatParts(chat);
+      insert.run(repo, number, serverId, threadId);
+    }
+    for (const chat of withdrawn) {
+      const { serverId, threadId } = chatParts(chat);
+      remove.run(repo, number, serverId, threadId);
+    }
+  }
+
+  // Every stored claimant, and the chat of every stored choice, read in this pass without any claim
+  // on the pull request has withdrawn, also when the pull request itself could not be read.
+  withdrawUnclaimed(read: ReadonlySet<string>, claiming: ReadonlySet<string>): void {
+    const withdrew = (repo: string, number: number, chat: string) =>
+      read.has(chat) && !claiming.has(`${repo}#${number}@${chat}`);
+    const claimants = this.#db
+      .prepare(`SELECT repo, number, server_id, thread_id FROM pr_claimants`)
+      .all() as { repo: string; number: number; server_id: string; thread_id: string }[];
+    for (const row of claimants) {
+      const chat = `${row.server_id}:${row.thread_id}`;
+      if (withdrew(row.repo, row.number, chat))
+        this.observeClaimants(row.repo, row.number, [], [chat]);
+    }
+    const choices = this.#db.prepare(`SELECT repo, number, chosen FROM pr_claim_choices`).all() as {
+      repo: string;
+      number: number;
+      chosen: string;
+    }[];
+    for (const row of choices)
+      if (withdrew(row.repo, row.number, row.chosen)) this.forgetChoice(row.repo, row.number);
+  }
+
+  forgetChoice(repo: string, number: number): void {
+    this.#db
+      .prepare(`DELETE FROM pr_claim_choices WHERE repo = ? AND number = ?`)
+      .run(repo, number);
+  }
+
+  // The owner chose `chosen` among the claimants of this head: a confirmed claim link to it, and a
+  // choice the next passes keep while the head and the claimants stay.
+  choose(
+    repo: string,
+    number: number,
+    head: string,
+    claimants: readonly string[],
+    chosen: { serverId: ServerId; threadId: string },
+    now: number,
+  ): boolean {
+    return this.#db.transaction(() => {
+      const current = this.get(repo, number);
+      if (current === null || current.headSha !== head) return false;
+      // A card asked before a withdrawal was read may still offer the chat that withdrew.
+      const known = new Set(this.claimants(repo, number));
+      const chosenChat = `${chosen.serverId}:${chosen.threadId}`;
+      if (!known.has(chosenChat)) return false;
+      const listed = claimants.filter((chat) => known.has(chat));
+      const moved =
+        current.deliveryServerId !== chosen.serverId ||
+        current.deliveryThreadId !== chosen.threadId;
+      this.#db
+        .prepare(
+          `UPDATE pr_links SET link_kind = 'claim', delivery_server_id = ?, delivery_thread_id = ?,
+             link_confirmed_at = ?, claim_problem = NULL, conflict_chat = NULL, conflict_since = NULL,
+             unlinked_since = NULL
+             WHERE repo = ? AND number = ?`,
+        )
+        .run(chosen.serverId, chosen.threadId, now, repo, number);
+      this.#db
+        .prepare(
+          `INSERT INTO pr_claim_choices (repo, number, head_sha, claimants, chosen, chosen_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (repo, number) DO UPDATE SET head_sha = excluded.head_sha,
+             claimants = excluded.claimants, chosen = excluded.chosen, chosen_at = excluded.chosen_at`,
+        )
+        .run(
+          repo,
+          number,
+          head,
+          [...new Set(listed)].toSorted().join(","),
+          `${chosen.serverId}:${chosen.threadId}`,
+          now,
+        );
+      if (moved) {
+        this.#db
+          .prepare(`DELETE FROM pr_provenance WHERE repo = ? AND number = ?`)
+          .run(repo, number);
+        this.#db
+          .prepare(`DELETE FROM pr_author_gaps WHERE repo = ? AND number = ?`)
+          .run(repo, number);
+      }
+      return true;
+    })();
   }
 
   setManualLink(repo: string, number: number, serverId: ServerId, threadId: string): boolean {
