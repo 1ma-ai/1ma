@@ -2,12 +2,16 @@ import { useMemo, useState } from "react";
 import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { QuestionForm } from "@/components/ui/question-form";
+import { useQuestionFormHost } from "@/components/ui/question-form-host";
 import { strings } from "../../strings.js";
 import { CARD_QUESTION, routineCardSchema } from "../routines/card.js";
 
 // The owner's confirmation of a routine, drawn as bb's ask-user-question draws
 // its cards: one question with one choice.
 export function RoutineCard({ interaction, submit, cancel }: PluginPendingInteractionProps) {
+  // A parent's card of child tasks cuts an option's details to one line; there
+  // what Yes agrees to (full access too) is shown whole above the choice.
+  const compact = useQuestionFormHost().density === "compact";
   const parsed = useMemo(
     () => routineCardSchema.safeParse(interaction.payload),
     [interaction.payload],
@@ -23,11 +27,15 @@ export function RoutineCard({ interaction, submit, cancel }: PluginPendingIntera
               multiSelect: false,
               allowFreeText: false,
               required: true,
-              options: parsed.data.options,
+              options: compact
+                ? parsed.data.options.map(({ value, label }, index) =>
+                    index === 0 ? { value, label } : parsed.data.options[index]!,
+                  )
+                : parsed.data.options,
             },
           ]
         : [],
-    [parsed],
+    [parsed, compact],
   );
   const [busy, setBusy] = useState(false);
   if (!parsed.success) {
@@ -46,7 +54,7 @@ export function RoutineCard({ interaction, submit, cancel }: PluginPendingIntera
       </div>
     );
   }
-  return (
+  const form = (
     <QuestionForm
       key={interaction.id}
       draftKey={`${interaction.threadId}:${interaction.id}`}
@@ -59,5 +67,14 @@ export function RoutineCard({ interaction, submit, cancel }: PluginPendingIntera
       }}
       onCancel={cancel}
     />
+  );
+  if (!compact) return form;
+  return (
+    <div className="space-y-2">
+      <p className="whitespace-pre-line break-words text-xs text-muted-foreground">
+        {parsed.data.options[0].description}
+      </p>
+      {form}
+    </div>
   );
 }

@@ -51,6 +51,8 @@ const words = {
     lastDay: "on the last day of the month",
     monthDays: (days: string) => `on day ${days} of the month`,
     inMonths: (months: string) => `in ${months}`,
+    onEvent: "when an event comes",
+    inSetup: "when an event comes (setting up)",
   },
   ru: {
     once: (at: string) => `один раз, ${at}`,
@@ -65,6 +67,8 @@ const words = {
     lastDay: "в последний день месяца",
     monthDays: (days: string) => `${days} числа каждого месяца`,
     inMonths: (months: string) => `в месяцы: ${months}`,
+    onEvent: "когда приходит событие",
+    inSetup: "когда приходит событие (настраивается)",
   },
 } as const;
 
@@ -81,6 +85,7 @@ export function scheduleInWords(trigger: RoutineTrigger, language: Language): st
     }).format(new Date(trigger.runAt));
     return `${text.once(at)} (${timezone})`;
   }
+  if (trigger.type === "event") return trigger.filter === null ? text.inSetup : text.onEvent;
   const written = `cron ${trigger.cron} (${trigger.timezone})`;
   try {
     const when = cronInWords(trigger.cron, trigger.timezone, language);

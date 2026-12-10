@@ -8,8 +8,7 @@ import type { Routine, RoutineRun, StartSettings } from "./store.js";
 
 export const SWEEP_MS = 15_000;
 export const STAGGER_MS = 5_000;
-export const RUNNING_MAX = 2;
-export const DAILY_RUNS_MAX = 50;
+export { DAILY_RUNS_MAX, RUNNING_MAX } from "./store.js";
 export const RUN_TIMEOUT_MS = 60 * 60_000;
 export const START_RETRY_MS = [30_000, 60_000] as const;
 export const FAILURES_TO_PAUSE = 3;
@@ -30,7 +29,16 @@ export interface RoutineTask {
 }
 
 // The coworker's settings cannot start a routine; trying again will not help.
-export class RoutineConfigurationError extends Error {}
+// `full-access`: an event routine whose runs got full access after the owner
+// turned it on.
+export class RoutineConfigurationError extends Error {
+  constructor(
+    message: string,
+    readonly reason: "settings" | "full-access" = "settings",
+  ) {
+    super(message);
+  }
+}
 
 export interface RoutineHost {
   store: BotStore;
@@ -44,6 +52,8 @@ export interface RoutineHost {
   retryHandoff(threadId: string, failedAt: number): Promise<RetryHandoff>;
   notify(push: { title: string; body: string; threadId?: string }): Promise<void>;
   markDone(threadId: string): void;
+  // Drops what outlived its time, whatever else runs or is paused.
+  tidy(): void;
   warn(message: string): void;
 }
 
@@ -140,9 +150,14 @@ export function createRoutineScheduler(host: RoutineHost) {
     );
   };
 
-  const refuse = async (run: RoutineRun, routine: Routine, error: string) => {
-    data.finishRun(store, run.id, "failed", host.now(), { error, uncounted: true });
-    await pause(routine, "configuration", pushFor(routine).notConfigured);
+  const refuse = async (run: RoutineRun, routine: Routine, error: RoutineConfigurationError) => {
+    data.finishRun(store, run.id, "failed", host.now(), { error: error.message, uncounted: true });
+    const push = pushFor(routine);
+    await pause(
+      routine,
+      "configuration",
+      error.reason === "full-access" ? push.fullAccess : push.notConfigured,
+    );
   };
 
   const attach = (run: RoutineRun, threadId: string, settings: StartSettings | null) => {
@@ -176,19 +191,31 @@ export function createRoutineScheduler(host: RoutineHost) {
       }
     }
     const routine = data.getRoutine(store, run.routineId);
-    if (routine === null) return;
-    if (run.trigger === "schedule" && (!routine.enabled || routine.pausedReason !== null)) {
+    if (routine === null) {
+      data.finishRun(store, run.id, "skipped", host.now(), { error: "deleted", uncounted: true });
+      return;
+    }
+    if (!routine.enabled || routine.pausedReason !== null) {
+      // Events already taken wait, still collecting, until the routine is on again.
+      if (run.trigger === "event" && run.startAttempts === 0) return;
       data.finishRun(store, run.id, "skipped", host.now(), { error: "paused", uncounted: true });
       return;
     }
-    if (!data.noteStartAttempt(store, run.id, host.now())) return;
+    if (run.trigger === "event" && !data.runHasEvents(store, run.id)) {
+      data.finishRun(store, run.id, "skipped", host.now(), { error: "expired", uncounted: true });
+      return;
+    }
+    // A run not started yet waits, collecting, until it is admitted.
+    if (run.startAttempts === 0) {
+      if (data.sealRun(store, run.id, routine, host.now()) !== "sealed") return;
+    } else if (!data.noteStartAttempt(store, run.id, host.now())) return;
     const attempt = run.startAttempts + 1;
     try {
       const started = await host.start(routine, run.id);
       attach(run, started.threadId, started.settings);
     } catch (error) {
       if (error instanceof RoutineConfigurationError) {
-        await refuse(run, routine, error.message);
+        await refuse(run, routine, error);
         return;
       }
       host.warn(`routine ${routine.id} did not start: ${messageOf(error)}`);
@@ -301,6 +328,11 @@ export function createRoutineScheduler(host: RoutineHost) {
       : "previous-running";
 
   const sweep = async (signal?: AbortSignal) => {
+    try {
+      host.tidy();
+    } catch (error) {
+      host.warn(`routine events not tidied: ${messageOf(error)}`);
+    }
     const pausedAll = await host.pausedAll();
     track();
     for (const run of data.openRuns(store)) {
@@ -331,17 +363,17 @@ export function createRoutineScheduler(host: RoutineHost) {
         data.skipSlot(store, routine, slot, "missed", now);
         continue;
       }
-      if (started > 0 && data.openRuns(store).length < RUNNING_MAX) {
+      if (started > 0 && data.activeRunCount(store) < data.RUNNING_MAX) {
         await host.sleep(STAGGER_MS, signal);
         if (signal?.aborted) return;
       }
       // Read after the pause between starts: a run the owner started meanwhile counts.
       const at = host.now();
-      if (data.runsInLastDay(store, at) >= DAILY_RUNS_MAX) {
+      if (data.runsInLastDay(store, at) >= data.DAILY_RUNS_MAX) {
         data.skipSlot(store, routine, slot, "daily-cap", at);
         continue;
       }
-      if (data.openRuns(store).length >= RUNNING_MAX) continue;
+      if (data.activeRunCount(store) >= data.RUNNING_MAX) continue;
       const run = data.claimRun(store, routine, slot, at);
       if (run === null) continue;
       started += 1;
@@ -417,6 +449,11 @@ export function createRoutineScheduler(host: RoutineHost) {
     // What a running run's task did when it was last read.
     taskStateOf(runId: string): TaskState | undefined {
       return seen.get(runId);
+    },
+    // A deleted task leaves the lineage; the map holds every row of it.
+    forgetThread(threadId: string) {
+      tracked.delete(threadId);
+      if (lineage.delete(threadId)) data.forgetLineage(store, threadId);
     },
     // Whether one of these tasks was ever a routine's or under one.
     inLineage(threadIds: readonly string[]) {

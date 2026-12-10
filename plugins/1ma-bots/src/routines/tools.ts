@@ -10,12 +10,37 @@ import { agentText, routineCard, strings } from "../../strings.js";
 import { botNameSchema } from "../contract.js";
 import { BotsError } from "../errors.js";
 import { resolveBot } from "../letters.js";
-import { DAY_MS, LETTER_MAX } from "../limits.js";
+import { DAY_MS, HOUR_MS, LETTER_MAX } from "../limits.js";
 import type { BotStore } from "../store.js";
 import { CARD_NO, CARD_YES, isConfirmed, ROUTINE_CARD, type RoutineCard } from "./card.js";
-import { scheduleInWords } from "./describe.js";
-import { validateTrigger, type RoutineTrigger } from "./schedule.js";
-import { DAILY_RUNS_MAX, languageOf, RUNNING_MAX, type RoutineScheduler } from "./scheduler.js";
+import { scheduleInWords, type Language } from "./describe.js";
+import {
+  countsOn,
+  issueAddress,
+  recentEvents,
+  SAMPLES_KEPT,
+  samplesOf,
+  SETUP_MS,
+  type Sample,
+} from "./events.js";
+import { addressOf } from "./hooks.js";
+import type { RoutineKeys } from "./keys.js";
+import {
+  matchesWebhookCall,
+  WEBHOOK_WHERE_OPS,
+  webhookBodyFits,
+  webhookFiltersProblem,
+} from "./orca/webhook-matcher.js";
+import { fencedLines, fieldsOf, pickedData, shownValues, viewOf } from "./payload.js";
+import {
+  EVENTS_PER_HOUR_DEFAULT,
+  validateTrigger,
+  type EventFilter,
+  type EventSignature,
+  type EventTrigger,
+  type RoutineTrigger,
+} from "./schedule.js";
+import { languageOf, type RoutineScheduler } from "./scheduler.js";
 import * as data from "./store.js";
 import type { Routine, StartSettings } from "./store.js";
 
@@ -24,6 +49,7 @@ export const CARD_TIMEOUT_MS = DAY_MS;
 const LISTED_MAX = 200;
 const LAST_RUNS = 5;
 const MESSAGE_LISTED_MAX = 300;
+const RECENT_EVENTS = 20;
 
 export const ROUTINE_TOOLS = [
   "routine_list",
@@ -32,6 +58,9 @@ export const ROUTINE_TOOLS = [
   "routine_pause",
   "routine_delete",
   "routine_run_now",
+  "routine_event_address",
+  "routine_events",
+  "routine_test_filter",
 ] as const;
 
 export type Via = "tool" | "terminal";
@@ -49,6 +78,7 @@ export interface RoutineToolHost {
   pausedAll(): Promise<boolean>;
   ask(request: PluginInteractionRequest, signal?: AbortSignal): Promise<PluginInteractionResult>;
   botOfThread(threadId: string): string;
+  keys: RoutineKeys;
   warn(message: string): void;
 }
 
@@ -67,6 +97,8 @@ const tool = <Schema extends z.ZodType>(definition: RoutineTool<Schema>) =>
   definition as unknown as RoutineTool;
 
 const OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/iu;
+
+const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString());
 
 const routineId = z.string().trim().min(1).describe("The routine's id, from routine_list.");
 const triggerFields = {
@@ -91,6 +123,91 @@ const timezone = z
   .min(1)
   .describe("The owner's IANA time zone, for example Europe/Warsaw.");
 const message = z.string().trim().min(1).max(LETTER_MAX);
+const maxPerHour = z
+  .number()
+  .int()
+  .optional()
+  .describe(`At most this many tasks an hour, 1 to 60; ${EVENTS_PER_HOUR_DEFAULT} when left out.`);
+const SIGNATURES = ["none", "standard-webhooks"] as const;
+const signature = z
+  .enum(SIGNATURES)
+  .optional()
+  .describe(
+    "none: the address alone is the key (forms, CRMs, ERPs). standard-webhooks: 1ma makes a signing key for senders that sign the Standard Webhooks or Svix way.",
+  );
+const filterFields = {
+  where: z
+    .array(
+      z.strictObject({
+        path: z.string().describe("body.x.y or headers.name; array items as [0]."),
+        op: z.enum(WEBHOOK_WHERE_OPS),
+        values: z.array(z.string()).optional(),
+      }),
+    )
+    .optional()
+    .describe("Conditions an event must meet, all of them."),
+  textContains: z
+    .string()
+    .optional()
+    .describe("Text the event must contain anywhere, in any case."),
+  pick: z
+    .array(z.string())
+    .optional()
+    .describe("The fields the coworker sees of each event, in this order; nothing else of it."),
+};
+
+type EventRoutine = Routine & { trigger: EventTrigger };
+const isEvent = (routine: Routine): routine is EventRoutine => routine.trigger.type === "event";
+
+const signatureOf = (scheme: (typeof SIGNATURES)[number]): EventSignature =>
+  scheme === "none" ? { scheme } : { scheme, keyOrigin: "made" };
+
+function eventTriggerOf(input: {
+  signature?: (typeof SIGNATURES)[number];
+  maxPerHour?: number;
+}): EventTrigger {
+  return {
+    type: "event",
+    tokenHash: null,
+    issuedAt: null,
+    signature: signatureOf(input.signature ?? "none"),
+    filter: null,
+    maxPerHour: input.maxPerHour ?? EVENTS_PER_HOUR_DEFAULT,
+    setupUntil: null,
+    fullAccessConfirmed: false,
+  };
+}
+
+// The conditions and fields given in a call, over the routine's own.
+function filterOf(
+  input: { where?: EventFilter["where"]; textContains?: string; pick?: string[] },
+  own: EventFilter | null,
+): EventFilter {
+  const where = input.where ?? own?.where;
+  const textContains = input.textContains ?? own?.textContains;
+  const filter: EventFilter = {
+    ...(where !== undefined && where.length > 0 && { where }),
+    ...(textContains !== undefined && textContains !== "" && { textContains }),
+    pick: input.pick ?? own?.pick ?? [],
+  };
+  const problem = webhookFiltersProblem(filter);
+  if (problem !== null) throw new BotsError("invalid", problem);
+  return filter;
+}
+
+// A trigger as tools show it: never the address's hash.
+function publicTrigger(trigger: RoutineTrigger) {
+  if (trigger.type !== "event") return trigger;
+  return {
+    type: trigger.type,
+    signature: trigger.signature.scheme,
+    addressIssuedAt: iso(trigger.issuedAt),
+    inSetup: trigger.filter === null,
+    setupUntil: iso(trigger.setupUntil),
+    filter: trigger.filter,
+    maxPerHour: trigger.maxPerHour,
+  };
+}
 
 function triggerOf(input: { cron?: string; runAt?: string; timezone?: string }): RoutineTrigger {
   if ((input.cron === undefined) === (input.runAt === undefined) || input.timezone === undefined)
@@ -101,8 +218,6 @@ function triggerOf(input: { cron?: string; runAt?: string; timezone?: string }):
   if (!Number.isFinite(runAt)) throw new BotsError("invalid", agentText.routines.badRunAt);
   return { type: "once", runAt, timezone: input.timezone };
 }
-
-const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString());
 
 const textResult = (text: string, isError = false): PluginAgentToolResult =>
   isError ? { content: [{ type: "text", text }], isError } : text;
@@ -119,6 +234,50 @@ type CardKind = "create" | "change" | "delete";
 
 // Who a refusal speaks to: the owner acting themselves, or an agent.
 export type Asker = "owner" | "agent";
+
+// Data from outside reaches a task that may do anything only with the
+// owner's Yes on a card that said so.
+export const unconfirmedFullAccess = (routine: Routine, settings: StartSettings) =>
+  isEvent(routine) && settings.permissionMode === "full" && !routine.trigger.fullAccessConfirmed;
+
+function conditionsInWords(filter: EventFilter, language: Language): string {
+  const ops = routineCard[language].event.ops;
+  const named = (path: string) => (path.startsWith("body.") ? path.slice(5) : path);
+  const parts = (filter.where ?? []).map(({ path, op, values = [] }) =>
+    op === "exists" || op === "!exists"
+      ? ops[op](named(path))
+      : ops[op](named(path), values.join(", ")),
+  );
+  if (filter.textContains !== undefined) parts.push(ops.text(filter.textContains));
+  return parts.length === 0
+    ? routineCard[language].event.anyEvent
+    : parts.join(language === "ru" ? " и " : " and ");
+}
+
+// The card's lines about an event routine: what it waits for, what the
+// coworker sees of it, how often, and full access when its tasks have it.
+function eventLines(
+  trigger: EventTrigger,
+  coworker: string,
+  settings: StartSettings,
+  language: Language,
+): string[] {
+  const texts = routineCard[language].event;
+  const pick = trigger.filter?.pick ?? [];
+  return [
+    texts.conditions(
+      trigger.filter === null ? texts.anyEvent : conditionsInWords(trigger.filter, language),
+    ),
+    pick.length === 0
+      ? texts.seesNothing(coworker)
+      : texts.sees(
+          coworker,
+          pick.map((path) => (path.startsWith("body.") ? path.slice(5) : path)).join(", "),
+        ),
+    texts.perHour(trigger.maxPerHour),
+    ...(settings.permissionMode === "full" ? [texts.fullAccess] : []),
+  ];
+}
 
 // What the owner does to a routine without a card, and what an agent's tool
 // does once the owner confirmed it. Each reads the routine again as it acts.
@@ -153,7 +312,15 @@ export function routineActions(host: RoutineToolHost) {
     settingsOf,
     turnOn: (id: string, asker: Asker) =>
       store.transaction(() => {
-        settingsOf(routineOf(id, asker).botId, asker);
+        const routine = routineOf(id, asker);
+        const settings = settingsOf(routine.botId, asker);
+        if (unconfirmedFullAccess(routine, settings))
+          throw new BotsError(
+            "forbidden",
+            asker === "owner"
+              ? strings.routines.fullAccessFromChat
+              : agentText.routines.fullAccessFromChat,
+          );
         return data.setRoutineEnabled(store, id, true, host.now());
       }),
     turnOff: (id: string, asker: Asker) =>
@@ -170,20 +337,64 @@ export function routineActions(host: RoutineToolHost) {
     async runNow(id: string, asker: Asker) {
       const routine = routineOf(id, asker);
       settingsOf(routine.botId, asker);
+      if (isEvent(routine)) throw new BotsError("conflict", agentText.routines.notForEvents);
       if (await host.pausedAll()) throw new BotsError("conflict", agentText.routines.pausedAll);
-      const now = host.now();
+      if (!routine.enabled || routine.pausedReason !== null)
+        throw new BotsError("conflict", agentText.routines.pausedNotRun(routine.name));
       if (data.openRunOf(store, routine.id) !== null)
         throw new BotsError("conflict", agentText.routines.alreadyOpen);
-      if (data.openRuns(store).length >= RUNNING_MAX)
-        throw new BotsError("conflict", agentText.routines.busy(RUNNING_MAX));
-      if (data.runsInLastDay(store, now) >= DAILY_RUNS_MAX)
-        throw new BotsError("conflict", agentText.routines.dailyCap(DAILY_RUNS_MAX));
+      const refusal = data.admission(store, routine, host.now());
+      if (refusal === "busy")
+        throw new BotsError("conflict", agentText.routines.busy(data.RUNNING_MAX));
+      if (refusal === "daily-cap")
+        throw new BotsError("conflict", agentText.routines.dailyCap(data.DAILY_RUNS_MAX));
+      if (refusal !== null) throw new BotsError("conflict", agentText.routines.alreadyOpen);
       const run = await host.scheduler.runNow(routineOf(id, asker));
       if (run === null) throw new BotsError("conflict", agentText.routines.alreadyOpen);
+      if (run.status === "skipped")
+        throw new BotsError("conflict", agentText.routines.pausedNotRun(routine.name));
       if (run.status === "failed" || run.status === "timed_out")
         throw new BotsError("conflict", run.error ?? agentText.routines.alreadyOpen);
       return { routine, run };
     },
+  };
+}
+
+const sampleShown = (sample: Sample, values: boolean) => {
+  const call = viewOf(sample.headers, sample.body, sample.contentType);
+  return {
+    receivedAt: iso(sample.receivedAt),
+    contentType: sample.contentType,
+    size: sample.body.length,
+    fields: fieldsOf(call),
+    ...(values && { values: shownValues(call) }),
+  };
+};
+
+// What reached an event routine: samples, recent events and today's counts;
+// values only when the owner asked in their own turn.
+export function eventsReport(store: BotStore, routine: Routine, values: boolean, now: number) {
+  if (!isEvent(routine))
+    throw new BotsError("invalid", agentText.routines.eventOnly(routine.name, routine.id));
+  const samples = samplesOf(store, routine.id, now);
+  return {
+    routine: {
+      id: routine.id,
+      name: routine.name,
+      enabled: routine.enabled,
+      pausedReason: routine.pausedReason,
+      trigger: publicTrigger(routine.trigger),
+    },
+    samples: samples.map((sample) => sampleShown(sample, values)),
+    ...(samples.length === 0 && { note: agentText.routines.goneSample }),
+    recentEvents: recentEvents(store, routine.id, RECENT_EVENTS).map((event) => ({
+      receivedAt: iso(event.receivedAt),
+      status: event.status,
+      run: event.runId,
+      fields: event.data.map(([path]) => path),
+      ...(values && { values: fencedLines(event.data) }),
+    })),
+    today: countsOn(store, routine.id, now),
   };
 }
 
@@ -203,7 +414,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
     pausedReason: routine.pausedReason,
     proposedByTask: routine.proposedByThreadId,
     schedule: scheduleInWords(routine.trigger, "en"),
-    trigger: routine.trigger,
+    trigger: publicTrigger(routine.trigger),
     message:
       full || routine.message.length <= MESSAGE_LISTED_MAX
         ? routine.message
@@ -219,28 +430,38 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
     kind: CardKind,
     shown: Routine,
     before: Routine,
-    act: () => string,
+    act: (settings: StartSettings) => string,
     ctx: PluginAgentToolContext,
     signal: AbortSignal | undefined,
   ): Promise<PluginAgentToolResult> => {
     const language = languageOf(`${shown.name}\n${shown.message}`);
     const texts = routineCard[language];
     const settings = settingsOf(shown.botId);
+    const coworker = store.get(shown.botId).name;
     const details = [
-      store.get(shown.botId).name,
+      coworker,
       scheduleInWords(shown.trigger, language),
       await host.projectName(settings.projectId),
       settings.model,
       settings.permissionMode,
     ].join(" · ");
+    const lines =
+      shown.trigger.type === "event" && kind !== "delete"
+        ? eventLines(shown.trigger, coworker, settings, language)
+        : [];
     const card: RoutineCard = {
-      prompt: texts[kind].title(shown.name),
-      shortLabel: texts.shortLabel,
+      prompt:
+        shown.trigger.type === "event"
+          ? texts.event[kind](shown.name)
+          : texts[kind].title(shown.name),
+      shortLabel: shown.trigger.type === "event" ? texts.event.shortLabel : texts.shortLabel,
       options: [
         {
           value: CARD_YES,
           label: texts[kind].yes,
-          description: `${details}. ${texts.task}: ${shown.message}`,
+          description: [`${details}.`, ...lines, `${texts.task}: ${shown.message}`].join(
+            lines.length === 0 ? " " : "\n",
+          ),
         },
         { value: CARD_NO, label: texts[kind].no, description: texts[kind].kept },
       ],
@@ -286,7 +507,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       if (!isDeepStrictEqual(current, settings))
         return agentText.routines.settingsChanged(shown.name, shown.id);
       try {
-        return act();
+        return act(settings);
       } catch (error) {
         if (error instanceof BotsError) return error.message;
         throw error;
@@ -314,6 +535,48 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
   const turnedOn = (id: string) => {
     const routine = data.setRoutineEnabled(store, id, true, host.now());
     return agentText.routines.turnedOn(routine.name, routine.id, iso(routine.nextRunAt));
+  };
+
+  // What the owner's Yes confirms of an event routine: whether its tasks may
+  // have full access, as the card said.
+  const stamped = (
+    changes: { name?: string; message?: string; trigger?: RoutineTrigger },
+    shown: Routine,
+    settings: StartSettings,
+  ) =>
+    shown.trigger.type === "event"
+      ? {
+          ...changes,
+          trigger: { ...shown.trigger, fullAccessConfirmed: settings.permissionMode === "full" },
+        }
+      : changes;
+
+  const eventRoutineOf = (id: string): EventRoutine => {
+    const routine = routineOf(id);
+    if (!isEvent(routine))
+      throw new BotsError("invalid", agentText.routines.eventOnly(routine.name, routine.id));
+    return routine;
+  };
+
+  // A new address, and a new 1ma-made key with it; the sender's own key stays.
+  const issue = (routine: EventRoutine, scheme: (typeof SIGNATURES)[number] | undefined) => {
+    const own = routine.trigger.signature;
+    const signature =
+      scheme === undefined ||
+      (scheme === own.scheme && own.scheme === "standard-webhooks" && own.keyOrigin === "imported")
+        ? own
+        : signatureOf(scheme);
+    let key: string | null = null;
+    if (signature.scheme === "none") host.keys.remove(routine.id);
+    else if (signature.keyOrigin === "made") {
+      key = host.keys.make();
+      host.keys.write(routine.id, key);
+    }
+    const token = issueAddress(store, routine, signature, host.now());
+    const lines = [agentText.routines.address(addressOf(routine.id, token), key)];
+    if (routine.trigger.filter === null)
+      lines.push(agentText.routines.setupNext(SETUP_MS / HOUR_MS, SAMPLES_KEPT));
+    return lines.join("\n");
   };
 
   return [
@@ -346,11 +609,26 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         name: botNameSchema.describe("A short name the owner recognises."),
         message: message.describe("Everything the routine's task is told."),
         ...triggerFields,
-        timezone,
+        timezone: timezone
+          .optional()
+          .describe(timezone.description + " Needed with cron or runAt."),
+        onEvent: z
+          .literal(true)
+          .optional()
+          .describe("Runs when another system sends an event, instead of a schedule."),
+        signature,
+        maxPerHour,
       }),
       execute: async (input, ctx, via) => {
         const botId = resolveBot(store, input.coworker);
-        const trigger = triggerOf(input);
+        if (input.onEvent === true && (input.cron !== undefined || input.runAt !== undefined))
+          throw new BotsError("invalid", agentText.routines.oneEventTrigger);
+        if (
+          input.onEvent !== true &&
+          (input.signature !== undefined || input.maxPerHour !== undefined)
+        )
+          throw new BotsError("invalid", agentText.routines.noFilterFields);
+        const trigger = input.onEvent === true ? eventTriggerOf(input) : triggerOf(input);
         settingsOf(botId);
         const mayConfirm = await host.mayConfirm(ctx.threadId);
         if (!mayConfirm && data.openProposalsOf(store, botId) >= PROPOSALS_PER_BOT_MAX)
@@ -374,6 +652,11 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
           store.get(botId).newChat.workplace === "branch"
             ? `\n${agentText.routines.branchWorkplace}`
             : "";
+        if (isEvent(routine)) {
+          if (!mayConfirm)
+            return `${agentText.routines.proposed(routine.name, routine.id)} ${agentText.routines.noAddressYet}${note}`;
+          return `${agentText.routines.created(routine.name, routine.id)}\n${issue(routine, input.signature)}${note}`;
+        }
         if (!mayConfirm) return agentText.routines.proposed(routine.name, routine.id) + note;
         const result = await confirmed(
           via,
@@ -393,24 +676,47 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         message: message.optional(),
         ...triggerFields,
         timezone: timezone.optional(),
+        ...filterFields,
+        maxPerHour,
         enable: z.literal(true).optional().describe("Turn the routine on."),
       }),
       execute: async (input, ctx, via) => {
         const before = routineOf(input.routine);
-        const trigger =
-          input.cron === undefined && input.runAt === undefined && input.timezone === undefined
-            ? undefined
-            : triggerOf(input);
+        const scheduleGiven =
+          input.cron !== undefined || input.runAt !== undefined || input.timezone !== undefined;
+        const filterGiven =
+          input.where !== undefined || input.textContains !== undefined || input.pick !== undefined;
+        let trigger: RoutineTrigger | undefined;
+        if (isEvent(before)) {
+          if (scheduleGiven) throw new BotsError("invalid", agentText.routines.notForEvents);
+          if (filterGiven || input.maxPerHour !== undefined)
+            trigger = {
+              ...before.trigger,
+              ...(filterGiven && {
+                filter: filterOf(input, before.trigger.filter),
+                setupUntil: null,
+              }),
+              ...(input.maxPerHour !== undefined && { maxPerHour: input.maxPerHour }),
+            };
+        } else {
+          if (filterGiven || input.maxPerHour !== undefined)
+            throw new BotsError("invalid", agentText.routines.noFilterFields);
+          if (scheduleGiven) trigger = triggerOf(input);
+        }
         const changes = {
           ...(input.name !== undefined && { name: input.name }),
           ...(input.message !== undefined && { message: input.message }),
           ...(trigger !== undefined && { trigger }),
         };
+        // Conditions given to a routine in setup are what turns it on.
+        const settingUp = isEvent(before) && before.trigger.filter === null;
         const enable =
-          input.enable === true &&
+          (input.enable === true || (settingUp && filterGiven)) &&
           (!before.enabled ||
             before.pausedReason === "failures" ||
             before.pausedReason === "configuration");
+        if (enable && (trigger ?? before.trigger).type === "event" && settingUp && !filterGiven)
+          throw new BotsError("conflict", agentText.routines.inSetup(before.name, before.id));
         if (Object.keys(changes).length === 0 && !enable)
           throw new BotsError("invalid", agentText.routines.nothingToChange);
         if (!(await host.mayConfirm(ctx.threadId))) {
@@ -432,8 +738,13 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
               enable ? "create" : "change",
               shown,
               before,
-              () => {
-                const routine = data.updateRoutine(store, before.id, changes, host.now());
+              (settings) => {
+                const routine = data.updateRoutine(
+                  store,
+                  before.id,
+                  stamped(changes, shown, settings),
+                  host.now(),
+                );
                 return enable
                   ? turnedOn(routine.id)
                   : agentText.routines.changed(routine.name, routine.id);
@@ -489,6 +800,69 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("runNow");
         const { routine, run } = await actions.runNow(id, "agent");
         return agentText.routines.started(routine.name, run.threadId);
+      },
+    }),
+    tool({
+      name: "routine_event_address",
+      description: agentText.tools.routineEventAddress,
+      parameters: z.object({ routine: routineId, signature }),
+      execute: async ({ routine: id, signature: scheme }, ctx) => {
+        eventRoutineOf(id);
+        if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("address");
+        const routine = eventRoutineOf(id);
+        const text = issue(routine, scheme);
+        return routine.trigger.tokenHash === null
+          ? text
+          : `${agentText.routines.addressStopped}\n${text}`;
+      },
+    }),
+    tool({
+      name: "routine_events",
+      description: agentText.tools.routineEvents,
+      parameters: z.object({
+        routine: routineId,
+        values: z
+          .literal(true)
+          .optional()
+          .describe(
+            "Show the values too, cut and quoted; only in a turn the owner wrote themselves.",
+          ),
+      }),
+      execute: async ({ routine: id, values }, ctx) => {
+        const routine = eventRoutineOf(id);
+        if (values === true && !(await host.mayConfirm(ctx.threadId))) throw ownerOnly("values");
+        return JSON.stringify(eventsReport(store, routine, values === true, host.now()));
+      },
+    }),
+    tool({
+      name: "routine_test_filter",
+      description: agentText.tools.routineTestFilter,
+      parameters: z.object({ routine: routineId, ...filterFields }),
+      execute: async (input, ctx) => {
+        eventRoutineOf(input.routine);
+        // A condition tells a field's value as well as showing it does.
+        if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("testFilter");
+        const routine = eventRoutineOf(input.routine);
+        const filter = filterOf(input, routine.trigger.filter);
+        const samples = samplesOf(store, routine.id, host.now());
+        if (samples.length === 0) return agentText.routines.goneSample;
+        return JSON.stringify({
+          filter,
+          samples: samples.map((sample) => {
+            const call = viewOf(sample.headers, sample.body, sample.contentType);
+            const matches = webhookBodyFits(call.body) && matchesWebhookCall(filter, call);
+            const picked = matches ? pickedData(filter, call) : [];
+            return {
+              receivedAt: iso(sample.receivedAt),
+              matches,
+              ...(matches && {
+                picked: picked.map(([path]) => path),
+                missing: filter.pick.filter((path) => !picked.some(([found]) => found === path)),
+              }),
+              ...(matches && { values: fencedLines(picked) }),
+            };
+          }),
+        });
       },
     }),
   ];

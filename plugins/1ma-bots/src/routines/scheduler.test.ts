@@ -1,11 +1,27 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
-import { HOUR_MS } from "../limits.js";
+import { DAY_MS, HOUR_MS } from "../limits.js";
+import {
+  acceptEvent,
+  addSample,
+  count,
+  countsOn,
+  EVENTS_KEPT,
+  EVENTS_KEPT_MS,
+  EVENTS_PER_RUN,
+  eventsOfRun,
+  pruneEvents,
+  recentEvents,
+  samplesOf,
+} from "./events.js";
+import { routineViews } from "./views.js";
 import type { RetryHandoff } from "./retry-handoff.js";
 import {
   createRoutineScheduler,
   DAILY_RUNS_MAX,
+  RUNNING_MAX,
+  START_RETRY_MS,
   RoutineConfigurationError,
   STAGGER_MS,
   type RoutineHost,
@@ -14,11 +30,14 @@ import {
 } from "./scheduler.js";
 import {
   createRoutine,
+  deleteRoutine,
   finishRun,
   getRoutine,
   getRun,
+  pauseRoutine,
   runOfLineage,
   runsOf,
+  sealRun,
   setRoutineEnabled,
   type Routine,
 } from "./store.js";
@@ -103,6 +122,7 @@ function setup() {
       calls.pushes.push(push);
     },
     markDone: (threadId) => calls.done.push(threadId),
+    tidy: () => pruneEvents(store, clock.now),
     warn: () => {},
   };
   const scheduler = createRoutineScheduler(host);
@@ -495,6 +515,59 @@ describe("starting a run", () => {
     }
   });
 
+  it("asked for by the owner is not tried again once the owner paused the routine", async () => {
+    const t = setup();
+    const routine = t.routine();
+    t.behaviour.start = async () => {
+      throw new Error("server busy");
+    };
+    await t.scheduler.runNow(routine);
+    expect(t.runs()[0]).toMatchObject({ trigger: "manual", status: "queued", startAttempts: 1 });
+    setRoutineEnabled(t.store, routine.id, false, t.clock.now);
+    t.clock.now += 10 * MINUTE;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.runs()[0]).toMatchObject({ status: "skipped", error: "paused" });
+  });
+
+  it("still counts a deleted routine's starts for a day, and its running task until it ends", async () => {
+    const t = setup();
+    const kept = t.routine().id;
+    const gone = t.routine("0 0 1 1 *", "Report");
+    const insert = t.db.prepare(
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at,
+         start_attempts, started_at) VALUES (?, ?, ?, 'schedule', 'succeeded', ?, 1, ?)`,
+    );
+    for (let index = 0; index < DAILY_RUNS_MAX - 1; index += 1)
+      insert.run(
+        INSTALLATION_OWNER,
+        `run_old${index}`,
+        gone.id,
+        t.clock.now - HOUR_MS,
+        t.clock.now - HOUR_MS,
+      );
+    await t.scheduler.runNow(gone);
+    deleteRoutine(t.store, gone.id);
+    t.reachNext(kept);
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.runs(kept).at(-1)).toMatchObject({ status: "skipped", skipReason: "daily-cap" });
+  });
+
+  it("keeps counting the running tasks of deleted routines toward two at once", async () => {
+    const t = setup();
+    const kept = t.routine().id;
+    for (const name of ["Report", "Digest"]) {
+      const routine = t.routine("0 0 1 1 *", name);
+      await t.scheduler.runNow(routine);
+      deleteRoutine(t.store, routine.id);
+    }
+    t.reachNext(kept);
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(2);
+    expect(t.runs(kept)).toEqual([]);
+  });
+
   it("is not started when the owner pauses it while its earlier start is being looked up", async () => {
     const t = setup();
     t.routine();
@@ -621,11 +694,17 @@ describe("starting a run", () => {
       const ids = [t.routine("5 * * * *").id, t.routine("10 * * * *").id];
       const manual = t.routine("0 0 1 1 *", "Report");
       const insert = t.db.prepare(
-        `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at)
-         VALUES (?, ?, ?, 'schedule', 'succeeded', ?)`,
+        `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at,
+           start_attempts, started_at) VALUES (?, ?, ?, 'schedule', 'succeeded', ?, 1, ?)`,
       );
       for (let index = 0; index < earlier; index += 1)
-        insert.run(INSTALLATION_OWNER, `run_old${index}`, manual.id, t.clock.now - HOUR_MS);
+        insert.run(
+          INSTALLATION_OWNER,
+          `run_old${index}`,
+          manual.id,
+          t.clock.now - HOUR_MS,
+          t.clock.now - HOUR_MS,
+        );
       t.reachNext(ids[1]);
       const sleep = t.host.sleep;
       t.host.sleep = async (ms, signal) => {
@@ -646,11 +725,17 @@ describe("starting a run", () => {
     const t = setup();
     const id = t.routine().id;
     const insert = t.db.prepare(
-      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at)
-       VALUES (?, ?, ?, 'schedule', 'succeeded', ?)`,
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at,
+         start_attempts, started_at) VALUES (?, ?, ?, 'schedule', 'succeeded', ?, 1, ?)`,
     );
     for (let index = 0; index < DAILY_RUNS_MAX; index += 1)
-      insert.run(INSTALLATION_OWNER, `run_old${index}`, id, t.clock.now - HOUR_MS);
+      insert.run(
+        INSTALLATION_OWNER,
+        `run_old${index}`,
+        id,
+        t.clock.now - HOUR_MS,
+        t.clock.now - HOUR_MS,
+      );
     t.reachNext(id);
     await t.scheduler.sweep();
     expect(t.calls.starts).toEqual([]);
@@ -668,5 +753,320 @@ describe("starting a run", () => {
     t.behaviour.pausedAll = false;
     await t.scheduler.sweep();
     expect(t.calls.starts).toHaveLength(1);
+  });
+});
+
+describe("event runs", () => {
+  // An event routine that is live, and a way to deliver to it.
+  const eventRoutine = (t: Setup, name: string, maxPerHour = 10) => {
+    const made = createRoutine(
+      t.store,
+      {
+        botId: t.bot.id,
+        name,
+        trigger: {
+          type: "event",
+          tokenHash: null,
+          issuedAt: null,
+          signature: { scheme: "none" },
+          filter: { pick: ["body.n"] },
+          maxPerHour,
+          setupUntil: null,
+          fullAccessConfirmed: false,
+        },
+        message: "Answer the lead",
+        enabled: true,
+      },
+      t.clock.now,
+    );
+    let delivered = 0;
+    const deliver = () => {
+      delivered += 1;
+      return acceptEvent(
+        t.store,
+        made.id,
+        {
+          key: `id:${made.id}-${delivered}`,
+          keptMs: HOUR_MS,
+          data: [["body.n", String(delivered)]],
+        },
+        t.clock.now,
+      ).status;
+    };
+    const runs = () => runsOf(t.store, made.id);
+    const batch = (runId: string) => eventsOfRun(t.store, runId).map(({ data }) => data[0]![1]);
+    return { id: made.id, deliver, runs, batch };
+  };
+  const startedRuns = (t: Setup) => new Set(t.calls.starts.map(({ runId }) => runId)).size;
+  const finish = (t: Setup, runId: string) => finishRun(t.store, runId, "succeeded", t.clock.now);
+
+  it(`start at most ${RUNNING_MAX} at once; a routine left waiting keeps collecting`, async () => {
+    const t = setup();
+    const routines = ["A", "B", "C"].map((name) => eventRoutine(t, name));
+    for (const routine of routines) expect(routine.deliver()).toBe("queued");
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(RUNNING_MAX);
+    const waiting = routines.find((routine) => routine.runs()[0]!.status === "queued")!;
+    expect(waiting.runs()[0]).toMatchObject({ startAttempts: 0, startedAt: null });
+    expect(waiting.deliver()).toBe("folded");
+    const done = routines.find((routine) => routine !== waiting)!;
+    finish(t, done.runs()[0]!.id);
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(3);
+    expect(waiting.batch(waiting.runs()[0]!.id)).toEqual(["1", "2"]);
+  });
+
+  it("wait while the routine's previous run works, and keep their batch while the routine is paused", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    leads.deliver();
+    await t.scheduler.sweep();
+    const [first] = leads.runs();
+    expect(first).toMatchObject({ status: "running" });
+    const threadId = first!.threadId!;
+    t.tasks.set(threadId, {
+      row: row("idle", { threadId, hasPendingInteraction: true }),
+      below: [],
+    });
+    expect(leads.deliver()).toBe("queued");
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(1);
+    const now = () =>
+      routineViews(t.store, t.scheduler.taskStateOf, new Map()).summary(
+        getRoutine(t.store, leads.id)!,
+      ).now;
+    expect(now()).toBe("waiting");
+    expect(leads.deliver()).toBe("folded");
+    pauseRoutine(t.store, leads.id, "failures", t.clock.now);
+    finish(t, first!.id);
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(1);
+    const waiting = leads.runs().find(({ id }) => id !== first!.id)!;
+    expect(waiting).toMatchObject({ status: "queued", startAttempts: 0 });
+    setRoutineEnabled(t.store, leads.id, true, t.clock.now);
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(2);
+    expect(leads.batch(waiting.id)).toEqual(["2", "3"]);
+  });
+
+  it("keep to the routine's hourly limit, counted from each start", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads", 2);
+    for (let i = 0; i < 2; i += 1) {
+      leads.deliver();
+      await t.scheduler.sweep();
+      finish(t, leads.runs().find(({ status }) => status === "running")!.id);
+      t.clock.now += 60_000;
+    }
+    const firstStart = Math.min(...leads.runs().map((run) => run.startedAt!));
+    leads.deliver();
+    t.clock.now = firstStart + HOUR_MS - 1;
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(2);
+    t.clock.now = firstStart + HOUR_MS;
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(3);
+  });
+
+  it("keep to the daily limit, counted by starts", async () => {
+    const t = setup();
+    const other = t.routine("0 0 1 1 *", "Yearly").id;
+    const insert = t.db.prepare(
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at,
+         start_attempts, started_at) VALUES (?, ?, ?, 'schedule', 'succeeded', ?, 1, ?)`,
+    );
+    for (let i = 0; i < DAILY_RUNS_MAX - 1; i += 1)
+      insert.run(
+        INSTALLATION_OWNER,
+        `run_${i}`,
+        other,
+        t.clock.now - HOUR_MS,
+        t.clock.now - HOUR_MS,
+      );
+    const leads = eventRoutine(t, "Leads");
+    leads.deliver();
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(1);
+    finish(t, leads.runs()[0]!.id);
+    leads.deliver();
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(1);
+    expect(leads.runs().find(({ status }) => status === "queued")).toMatchObject({
+      startAttempts: 0,
+    });
+    t.clock.now += 23 * HOUR_MS + 1;
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(2);
+  });
+
+  it("start again after a failed start with exactly their batch; later events wait in a new run", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    const start = t.behaviour.start;
+    t.behaviour.start = async () => {
+      t.behaviour.start = start;
+      throw new Error("provider down");
+    };
+    leads.deliver();
+    leads.deliver();
+    await t.scheduler.sweep();
+    const [sealed] = leads.runs();
+    expect(sealed).toMatchObject({ status: "queued", startAttempts: 1 });
+    expect(leads.deliver()).toBe("queued");
+    t.clock.now += START_RETRY_MS[0];
+    await t.scheduler.sweep();
+    expect(t.calls.starts.map(({ runId }) => runId)).toEqual([sealed!.id, sealed!.id]);
+    expect(getRun(t.store, sealed!.id)).toMatchObject({ status: "running" });
+    expect(leads.batch(sealed!.id)).toEqual(["1", "2"]);
+    const later = leads.runs().find(({ id }) => id !== sealed!.id)!;
+    expect(later).toMatchObject({ status: "queued", startAttempts: 0 });
+    expect(leads.batch(later.id)).toEqual(["3"]);
+  });
+
+  it("recover a run sealed before a restart with exactly its batch", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    leads.deliver();
+    leads.deliver();
+    const [sealed] = leads.runs();
+    expect(sealRun(t.store, sealed!.id, getRoutine(t.store, leads.id)!, t.clock.now)).toBe(
+      "sealed",
+    );
+    expect(leads.deliver()).toBe("queued");
+    const restarted = createRoutineScheduler(t.host);
+    await restarted.reattach();
+    t.clock.now += START_RETRY_MS[0];
+    await restarted.sweep();
+    expect(t.calls.starts[0]?.runId).toBe(sealed!.id);
+    expect(getRun(t.store, sealed!.id)).toMatchObject({ status: "running" });
+    expect(leads.batch(sealed!.id)).toEqual(["1", "2"]);
+  });
+
+  it(`keep at most ${EVENTS_KEPT} events of a routine, open runs counted`, async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    for (let run = 0; run < EVENTS_KEPT / EVENTS_PER_RUN; run += 1) {
+      for (let i = 0; i < EVENTS_PER_RUN; i += 1) leads.deliver();
+      await t.scheduler.sweep();
+      finish(t, leads.runs().find(({ status }) => status === "running")!.id);
+      t.clock.now += MINUTE;
+    }
+    expect(leads.deliver()).toBe("queued");
+    expect(recentEvents(t.store, leads.id, EVENTS_KEPT * 2)).toHaveLength(EVENTS_KEPT);
+  });
+
+  it("end a batch still collecting after a pause longer than events are kept", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    leads.deliver();
+    t.behaviour.pausedAll = true;
+    t.clock.now += EVENTS_KEPT_MS;
+    await t.scheduler.sweep();
+    expect(leads.runs()[0]).toMatchObject({ status: "skipped", error: "expired" });
+    expect(recentEvents(t.store, leads.id, 10)).toEqual([]);
+  });
+
+  it("lose each event 30 days after it came, whatever its run; the rest of a batch runs once", async () => {
+    const t = setup();
+    const running = eventRoutine(t, "Running");
+    const sealed = eventRoutine(t, "Sealed");
+    const leads = eventRoutine(t, "Leads");
+    const start = t.behaviour.start;
+    t.behaviour.start = async (routine, runId) => {
+      if (routine.id === sealed.id) throw new Error("provider down");
+      return start(routine, runId);
+    };
+    running.deliver();
+    sealed.deliver();
+    leads.deliver();
+    await t.scheduler.sweep();
+    const [runningRun] = running.runs();
+    const [sealedRun] = sealed.runs();
+    const [leadsRun] = leads.runs();
+    expect(runningRun).toMatchObject({ status: "running" });
+    expect(sealedRun).toMatchObject({ status: "queued", startAttempts: 1 });
+    expect(leadsRun).toMatchObject({ status: "queued", startAttempts: 0 });
+    t.behaviour.pausedAll = true;
+    t.clock.now += EVENTS_KEPT_MS - HOUR_MS;
+    expect(leads.deliver()).toBe("folded");
+    t.clock.now += HOUR_MS;
+    await t.scheduler.sweep();
+    expect([runningRun, sealedRun, leadsRun].map((run) => leads.batch(run!.id))).toEqual([
+      [],
+      [],
+      ["2"],
+    ]);
+    expect(getRun(t.store, runningRun!.id)).toMatchObject({ status: "running" });
+    expect(getRun(t.store, sealedRun!.id)).toMatchObject({ status: "queued" });
+    expect(getRun(t.store, leadsRun!.id)).toMatchObject({ status: "queued" });
+    t.behaviour.pausedAll = false;
+    await t.scheduler.sweep();
+    await t.scheduler.sweep();
+    expect(getRun(t.store, sealedRun!.id)).toMatchObject({ status: "skipped", error: "expired" });
+    expect(getRun(t.store, leadsRun!.id)).toMatchObject({ status: "running" });
+    expect(t.calls.starts.map(({ runId }) => runId)).toEqual([
+      runningRun!.id,
+      sealedRun!.id,
+      leadsRun!.id,
+    ]);
+    expect(leads.batch(leadsRun!.id)).toEqual(["2"]);
+  });
+
+  it("retry a sealed batch whose older event expired with the rest of it, once", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    const start = t.behaviour.start;
+    const batches: string[][] = [];
+    let failing = true;
+    t.behaviour.start = async (routine, runId) => {
+      batches.push(leads.batch(runId));
+      if (failing) throw new Error("provider down");
+      return start(routine, runId);
+    };
+    t.behaviour.pausedAll = true;
+    leads.deliver();
+    t.clock.now += 10 * DAY_MS;
+    expect(leads.deliver()).toBe("folded");
+    t.behaviour.pausedAll = false;
+    await t.scheduler.sweep();
+    const [run] = leads.runs();
+    expect(run).toMatchObject({ status: "queued", startAttempts: 1 });
+    expect(batches).toEqual([["1", "2"]]);
+    failing = false;
+    t.behaviour.pausedAll = true;
+    t.clock.now += EVENTS_KEPT_MS - 10 * DAY_MS;
+    await t.scheduler.sweep();
+    expect(leads.batch(run!.id)).toEqual(["2"]);
+    t.behaviour.pausedAll = false;
+    await t.scheduler.sweep();
+    await t.scheduler.sweep();
+    expect(batches).toEqual([["1", "2"], ["2"]]);
+    expect(getRun(t.store, run!.id)).toMatchObject({ status: "running" });
+    expect(leads.runs()).toHaveLength(1);
+  });
+
+  it("leave old samples, delivery ids, events and counters behind with no traffic, also while all routines are paused", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    leads.deliver();
+    await t.scheduler.sweep();
+    finish(t, leads.runs()[0]!.id);
+    addSample(t.store, leads.id, { contentType: "", headers: {}, body: "{}" }, t.clock.now);
+    count(t.store, leads.id, "filtered", t.clock.now);
+    t.behaviour.pausedAll = true;
+    const counted = (table: string) =>
+      (t.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    t.clock.now += EVENTS_KEPT_MS + DAY_MS;
+    await t.scheduler.sweep();
+    expect(
+      [
+        "routine_events",
+        "routine_event_samples",
+        "routine_event_dedupe",
+        "routine_event_counts",
+      ].map(counted),
+    ).toEqual([0, 0, 0, 0]);
+    expect(samplesOf(t.store, leads.id, t.clock.now)).toEqual([]);
+    expect(countsOn(t.store, leads.id, t.clock.now).filtered).toBe(0);
   });
 });

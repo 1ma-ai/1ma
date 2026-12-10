@@ -27,3 +27,25 @@
 3. Прогнать тесты плагина: `schedule.test.ts` и `scheduler.test.ts` проверяют
    поведение, на которое опирается 1ma (переход времени, решение
    provider-retry).
+
+# Orca
+
+Файлы в `orca/` скопированы без изменений из [Orca](https://github.com/stablyai/orca)
+(MIT, Copyright (c) 2026 Lovecast Inc., текст лицензии в `THIRD_PARTY_NOTICES.md`
+плагина), коммит `cadff971545dcc4d1d8e523c44f4d3d173b15453` (2026-12-10),
+сняты 10.12.2026:
+
+| Здесь                                         | В Orca                                                          |
+| --------------------------------------------- | --------------------------------------------------------------- |
+| `orca/webhook-matcher.ts`                     | `cloud/packages/connector-contract/src/webhook-matcher.ts`      |
+| `orca/webhook-matcher.test.ts`                | `cloud/packages/connector-contract/src/webhook-matcher.test.ts` |
+| `orca/quoted-text-fence.ts`                   | `src/shared/quoted-text-fence.ts`                               |
+| `orca/quoted-text-fence.test.ts`              | `src/shared/quoted-text-fence.test.ts`                          |
+| `orca/text/surrogate-safe-text-slice.ts`      | `src/shared/text/surrogate-safe-text-slice.ts`                  |
+| `orca/text/surrogate-safe-text-slice.test.ts` | `src/shared/text/surrogate-safe-text-slice.test.ts`             |
+
+Внешних зависимостей нет. Оформление Orca сохранено, поэтому каталог исключён
+из `oxfmt` и `oxlint`. `untrustedContent` в `quoted-text-fence.ts` пишет
+строку с именем Orca и 1ma не используется: 1ma берёт `fenceQuotedText` и
+`inlineUntrusted`. Обновление — так же, как выше: сравнить файлы с новым
+коммитом и перенести одним коммитом «перенос апстрима».

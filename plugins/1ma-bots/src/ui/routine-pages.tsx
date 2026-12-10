@@ -188,7 +188,7 @@ function ActionsMenu({
       label={text.actions(routine.name)}
       disabled={pending}
       items={[
-        { label: text.runNow, icon: "Play", onSelect: onRunNow },
+        { label: text.runNow, icon: "Play", disabled: !isOn(routine), onSelect: onRunNow },
         { label: text.pause, icon: "Pause", disabled: !isOn(routine), onSelect: onPause },
         { kind: "separator" },
         { label: text.remove, icon: "Trash2", tone: "destructive", onSelect: onDelete },
@@ -662,7 +662,7 @@ function RoutineDetailView({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={actions.pending}
+                  disabled={actions.pending || !isOn(routine)}
                   onClick={() => void actions.runNow(routine.id)}
                 >
                   <Icon name="Play" className="size-3.5" aria-hidden />

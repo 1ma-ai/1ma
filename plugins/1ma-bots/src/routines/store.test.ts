@@ -1,8 +1,13 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
-import { HOUR_MS } from "../limits.js";
+import { DAY_MS, HOUR_MS } from "../limits.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
+import { acceptEvent } from "./events.js";
 import {
+  activeRunCount,
+  admission,
+  pruneDeletedRuns,
+  runsInLastDay,
   RUNS_KEPT,
   ROUTINES_PER_BOT_MAX,
   attachThread,
@@ -13,8 +18,10 @@ import {
   openRunOf,
   recordLineage,
   routinesOf,
+  forgetLineage,
   runOfLineage,
   runsOf,
+  sealRun,
   skipSlot,
 } from "./store.js";
 
@@ -54,24 +61,33 @@ const hourly = (store: BotStore, botId: string, name = "Check") =>
 const NEXT = Date.parse("2026-12-08T11:00:00Z");
 
 describe("routines kept for a coworker", () => {
-  it("go with the coworker, their runs and run tasks too", () => {
+  it("go with the coworker; a started run stays while the limits count it, its tasks while they exist", () => {
     const { store, count } = open();
     const bot = store.create({ name: "Ops" });
     const kept = store.create({ name: "Kept" });
     const routine = hourly(store, bot.id);
     hourly(store, kept.id);
     const run = claimRun(store, routine, { scheduledFor: NEXT, next: NEXT + HOUR_MS }, NEXT)!;
+    expect(sealRun(store, run.id, routine, NEXT)).toBe("sealed");
     attachThread(store, run.id, "thr_run", null);
     recordLineage(store, "thr_child", run.id);
 
     store.remove(bot.id);
 
     expect(getRoutine(store, routine.id)).toBeNull();
-    expect(runsOf(store, routine.id)).toEqual([]);
-    expect(runOfLineage(store, "thr_child")).toBeNull();
+    expect(runsOf(store, routine.id)).toMatchObject([{ id: run.id, status: "running" }]);
+    expect(activeRunCount(store)).toBe(1);
+    finishRun(store, run.id, "succeeded", NEXT + HOUR_MS);
+    pruneDeletedRuns(store, NEXT + DAY_MS - 1);
+    expect(runsInLastDay(store, NEXT + DAY_MS - 1)).toBe(1);
+    pruneDeletedRuns(store, NEXT + DAY_MS);
+    expect(runOfLineage(store, "thr_child")).toBe(run.id);
     expect([count("routines"), count("routine_runs"), count("routine_run_threads")]).toEqual([
-      1, 0, 0,
+      1, 0, 2,
     ]);
+    forgetLineage(store, "thr_child");
+    expect(runOfLineage(store, "thr_child")).toBeNull();
+    expect(runOfLineage(store, "thr_run")).toBe(run.id);
   });
 
   it("pause while the coworker is hidden and go on from their next time when shown", () => {
@@ -162,5 +178,39 @@ describe("runs of a routine", () => {
     expect(finishRun(store, runOnce(), "failed", NOW, { uncounted: true })).toBe(1);
     expect(finishRun(store, runOnce(), "timed_out", NOW)).toBe(2);
     expect(finishRun(store, runOnce(), "succeeded", NOW)).toBe(0);
+  });
+});
+
+describe("routine runs open when events came", () => {
+  it("are taken over as they were: one waiting to start, one working", () => {
+    const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
+    const db = bb.storage.database();
+    bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.length - 1));
+    const store = new BotStore(
+      db,
+      () => NOW,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+    const bot = store.create({ name: "Ops" });
+    const waiting = hourly(store, bot.id, "Waiting");
+    const working = hourly(store, bot.id, "Working");
+    const queued = claimRun(store, waiting, { scheduledFor: NEXT, next: NEXT + HOUR_MS }, NEXT)!;
+    const running = claimRun(store, working, { scheduledFor: NEXT, next: NEXT + HOUR_MS }, NEXT)!;
+    attachThread(store, running.id, "thr_working", null);
+
+    bb.storage.migrate(db, [...MIGRATIONS]);
+
+    expect(admission(store, getRoutine(store, working.id)!, NEXT)).toBe("routine-active");
+    expect(
+      acceptEvent(store, working.id, { key: "id:1", keptMs: HOUR_MS, data: [] }, NEXT),
+    ).toMatchObject({ status: "queued" });
+    expect(sealRun(store, queued.id, getRoutine(store, waiting.id)!, NEXT)).toBe("sealed");
+    expect(runOfLineage(store, "thr_working")).toBe(running.id);
+    expect(
+      runsOf(store, working.id)
+        .map(({ status }) => status)
+        .sort(),
+    ).toEqual(["queued", "running"]);
   });
 });

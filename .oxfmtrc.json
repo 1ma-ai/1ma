@@ -14,6 +14,7 @@
     "plugins/1ma-bots/src/routines/schedule-helpers.ts",
     "plugins/1ma-bots/src/routines/schedule-helpers.test.ts",
     "plugins/1ma-bots/src/routines/retry-handoff.ts",
+    "plugins/1ma-bots/src/routines/orca/**",
     "plugins/1ma-sidebar/*",
     "!plugins/1ma-sidebar/1ma/"
   ]

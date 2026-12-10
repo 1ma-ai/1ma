@@ -2,11 +2,42 @@ import { CronExpressionParser, type CronExpression } from "cron-parser";
 import { BotsError } from "../errors.js";
 import { DAY_MS, HOUR_MS } from "../limits.js";
 import { agentText } from "../../strings.js";
+import { webhookFiltersProblem, type WebhookWhere } from "./orca/webhook-matcher.js";
 import { computeNextScheduledTime, validateScheduleDefinition } from "./schedule-helpers.js";
+
+export const EVENTS_PER_HOUR_DEFAULT = 10;
+export const EVENTS_PER_HOUR_MAX = 60;
+
+// Which deliveries wake the coworker and the fields it sees; null while the
+// routine is in setup and collects samples.
+export interface EventFilter {
+  where?: WebhookWhere[];
+  textContains?: string;
+  pick: string[];
+}
+
+export type EventSignature =
+  | { scheme: "none" }
+  | { scheme: "standard-webhooks"; keyOrigin: "made" | "imported" };
+
+export interface EventTrigger {
+  type: "event";
+  // SHA-256 of the address's token; the token itself is shown once.
+  tokenHash: string | null;
+  issuedAt: number | null;
+  signature: EventSignature;
+  filter: EventFilter | null;
+  maxPerHour: number;
+  // Samples are taken until then while the routine is in setup.
+  setupUntil: number | null;
+  // The owner's Yes on a card that said the runs have full access.
+  fullAccessConfirmed: boolean;
+}
 
 export type RoutineTrigger =
   | { type: "schedule"; cron: string; timezone: string }
-  | { type: "once"; runAt: number; timezone?: string };
+  | { type: "once"; runAt: number; timezone?: string }
+  | EventTrigger;
 
 const MINUTE_MS = 60_000;
 export const MIN_INTERVAL_MS = 15 * MINUTE_MS;
@@ -38,7 +69,20 @@ export function lastOrNthWeekday(cron: string): boolean {
   return /[L#]/iu.test(cron.trim().split(/\s+/u)[4] ?? "");
 }
 
+function validateEvent(trigger: EventTrigger): void {
+  const { maxPerHour, filter } = trigger;
+  if (!Number.isInteger(maxPerHour) || maxPerHour < 1 || maxPerHour > EVENTS_PER_HOUR_MAX)
+    throw new BotsError("invalid", agentText.routines.perHour(EVENTS_PER_HOUR_MAX));
+  if (filter === null) return;
+  const problem = webhookFiltersProblem(filter);
+  if (problem !== null) throw new BotsError("invalid", problem);
+}
+
 export function validateTrigger(trigger: RoutineTrigger, now: number): void {
+  if (trigger.type === "event") {
+    validateEvent(trigger);
+    return;
+  }
   if (trigger.type === "once") {
     if (!Number.isFinite(trigger.runAt) || trigger.runAt <= now)
       throw new BotsError("invalid", agentText.routines.onceInPast);
@@ -156,6 +200,7 @@ function nextScheduled(cron: string, timezone: string, after: number): number {
 }
 
 export function nextRunAfter(trigger: RoutineTrigger, after: number): number | null {
+  if (trigger.type === "event") return null;
   if (trigger.type === "once") return trigger.runAt > after ? trigger.runAt : null;
   return nextScheduled(trigger.cron, trigger.timezone, after);
 }
@@ -168,7 +213,7 @@ export type DueSlot = {
 };
 
 export function dueSlot(trigger: RoutineTrigger, nextRunAt: number, now: number): DueSlot | null {
-  if (nextRunAt > now) return null;
+  if (nextRunAt > now || trigger.type === "event") return null;
   if (trigger.type === "once") {
     return { scheduledFor: nextRunAt, missed: now - nextRunAt >= CATCH_UP_MAX_MS, next: null };
   }

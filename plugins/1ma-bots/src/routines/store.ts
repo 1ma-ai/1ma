@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { tags } from "../contract.js";
 import { BotsError } from "../errors.js";
-import { DAY_MS } from "../limits.js";
+import { DAY_MS, HOUR_MS } from "../limits.js";
 import type { BotStore } from "../store.js";
 import { agentText } from "../../strings.js";
+import { WEBHOOK_WHERE_OPS } from "./orca/webhook-matcher.js";
 import { nextRunAfter, validateTrigger, type RoutineTrigger } from "./schedule.js";
 
 export const ROUTINES_PER_BOT_MAX = 20;
@@ -77,14 +78,115 @@ export const ROUTINE_TABLES = `
     DELETE FROM routine_run_threads WHERE owner_id = OLD.owner_id AND run_id = OLD.id;
   END;`;
 
+// A routine has at most one run collecting events and one started: a run is
+// sealed by its first start attempt. A task stays in a routine's lineage while
+// it exists, after its run is pruned or its routine deleted. Runs that started
+// outlive their routine by a day: the limits on starts count them.
+export const ROUTINE_EVENT_TABLES = `
+  DROP TRIGGER routines_removed;
+  CREATE TRIGGER routines_removed AFTER DELETE ON routines BEGIN
+    DELETE FROM routine_runs WHERE owner_id = OLD.owner_id AND routine_id = OLD.id
+      AND start_attempts = 0 AND status <> 'running';
+  END;
+  DROP INDEX routine_runs_one_open;
+  CREATE UNIQUE INDEX routine_runs_collecting ON routine_runs(owner_id, routine_id)
+    WHERE status = 'queued' AND start_attempts = 0;
+  CREATE UNIQUE INDEX routine_runs_active ON routine_runs(owner_id, routine_id)
+    WHERE (status = 'queued' AND start_attempts > 0) OR status = 'running';
+  CREATE INDEX routine_runs_by_start ON routine_runs(owner_id, started_at);
+  DROP TRIGGER routine_runs_removed;
+  CREATE TABLE routine_events (
+    owner_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    routine_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    received_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (owner_id, id)
+  );
+  CREATE INDEX routine_events_by_run ON routine_events(owner_id, run_id);
+  CREATE INDEX routine_events_by_routine ON routine_events(owner_id, routine_id, received_at);
+  CREATE INDEX routine_events_by_time ON routine_events(received_at);
+  CREATE TABLE routine_event_samples (
+    owner_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    routine_id TEXT NOT NULL,
+    received_at INTEGER NOT NULL,
+    content_type TEXT NOT NULL,
+    headers TEXT NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (owner_id, id)
+  );
+  CREATE INDEX routine_event_samples_by_routine
+    ON routine_event_samples(owner_id, routine_id, received_at);
+  CREATE INDEX routine_event_samples_by_time ON routine_event_samples(received_at);
+  CREATE TABLE routine_event_dedupe (
+    owner_id TEXT NOT NULL,
+    routine_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, routine_id, key)
+  );
+  CREATE INDEX routine_event_dedupe_by_expiry ON routine_event_dedupe(expires_at);
+  CREATE TABLE routine_event_counts (
+    owner_id TEXT NOT NULL,
+    routine_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    last_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, routine_id, day, kind)
+  );
+  CREATE INDEX routine_event_counts_by_day ON routine_event_counts(day);
+  CREATE TRIGGER routine_events_removed AFTER DELETE ON routines BEGIN
+    DELETE FROM routine_events WHERE owner_id = OLD.owner_id AND routine_id = OLD.id;
+    DELETE FROM routine_event_samples WHERE owner_id = OLD.owner_id AND routine_id = OLD.id;
+    DELETE FROM routine_event_dedupe WHERE owner_id = OLD.owner_id AND routine_id = OLD.id;
+    DELETE FROM routine_event_counts WHERE owner_id = OLD.owner_id AND routine_id = OLD.id;
+  END;`;
+
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "skipped" | "timed_out";
 export type SkipReason = "missed" | "previous-waiting" | "previous-running" | "daily-cap";
 export type PausedReason = "configuration" | "failures" | "coworker-hidden";
 const OPEN = "status IN ('queued', 'running')";
+// Sealed by a start attempt, or running: what the limits on starts count.
+const ACTIVE = "((status = 'queued' AND start_attempts > 0) OR status = 'running')";
+const COLLECTING = "(status = 'queued' AND start_attempts = 0)";
+
+export const eventFilterSchema = z.strictObject({
+  where: z
+    .array(
+      z.strictObject({
+        path: z.string(),
+        op: z.enum(WEBHOOK_WHERE_OPS),
+        values: z.array(z.string()).optional(),
+      }),
+    )
+    .optional(),
+  textContains: z.string().optional(),
+  pick: z.array(z.string()),
+});
 
 const triggerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("schedule"), cron: z.string(), timezone: z.string() }),
   z.object({ type: z.literal("once"), runAt: z.number(), timezone: z.string().optional() }),
+  z.object({
+    type: z.literal("event"),
+    tokenHash: z.string().nullable(),
+    issuedAt: z.number().nullable(),
+    signature: z.discriminatedUnion("scheme", [
+      z.object({ scheme: z.literal("none") }),
+      z.object({
+        scheme: z.literal("standard-webhooks"),
+        keyOrigin: z.enum(["made", "imported"]),
+      }),
+    ]),
+    filter: eventFilterSchema.nullable(),
+    maxPerHour: z.number(),
+    setupUntil: z.number().nullable(),
+    fullAccessConfirmed: z.boolean(),
+  }),
 ]);
 
 export interface Routine {
@@ -118,7 +220,7 @@ interface RoutineRow {
 export interface RoutineRun {
   id: string;
   routineId: string;
-  trigger: "schedule" | "manual";
+  trigger: RunTrigger;
   status: RunStatus;
   skipReason: SkipReason | null;
   error: string | null;
@@ -135,6 +237,8 @@ export interface RoutineRun {
   startedAt: number | null;
   finishedAt: number | null;
 }
+
+export type RunTrigger = "schedule" | "manual" | "event";
 
 export interface StartSettings {
   projectId: string;
@@ -166,7 +270,8 @@ const toRoutine = (row: RoutineRow): Routine => ({
 
 const changed = (store: BotStore) => store.changed(tags.routines);
 
-const newId = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+export const newId = (prefix: string) =>
+  `${prefix}_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 
 export function getRoutine(store: BotStore, routineId: string): Routine | null {
   const row = store.database
@@ -240,6 +345,8 @@ export function setRoutineEnabled(
     if (routine === null) throw new BotsError("not_found", agentText.routines.noRoutine(routineId));
     if (enabled && routine.trigger.type === "once" && nextRunAfter(routine.trigger, now) === null)
       throw new BotsError("conflict", agentText.routines.timePassed(routine.name, routine.id));
+    if (enabled && routine.trigger.type === "event" && routine.trigger.filter === null)
+      throw new BotsError("conflict", agentText.routines.inSetup(routine.name, routine.id));
     const hidden = store.get(routine.botId).hidden;
     const pausedReason: PausedReason | null = hidden ? "coworker-hidden" : null;
     store.database
@@ -293,7 +400,7 @@ export function updateRoutine(
   });
 }
 
-// Its runs and run tasks go with it (routines_removed, routine_runs_removed).
+// Its runs and events go with it (routines_removed, routine_events_removed).
 export function deleteRoutine(store: BotStore, routineId: string): boolean {
   const deleted =
     store.database
@@ -363,7 +470,7 @@ export function holdRoutinesOf(store: BotStore, botId: string, hidden: boolean, 
   if (held.length > 0) changed(store);
 }
 
-// Their runs and run tasks go with them (routines_removed, routine_runs_removed).
+// Their runs and events go with them (routines_removed, routine_events_removed).
 export function removeRoutinesOf(store: BotStore, botId: string): void {
   const removed = store.database
     .prepare("DELETE FROM routines WHERE owner_id = ? AND bot_id = ?")
@@ -417,14 +524,14 @@ function moveOn(
   return moved;
 }
 
-function insertRun(
+export function insertRun(
   store: BotStore,
   routineId: string,
   fields: {
     status: RunStatus;
     skipReason?: SkipReason;
     scheduledFor: number;
-    trigger?: "schedule" | "manual";
+    trigger?: RunTrigger;
   },
   now: number,
 ): string {
@@ -466,7 +573,7 @@ export function claimRun(
 // A run the owner asked for now; null while another run of the routine is open.
 export function queueManualRun(store: BotStore, routineId: string, now: number): RoutineRun | null {
   return store.transaction(() => {
-    if (openRunOf(store, routineId) !== null) return null;
+    if (openRunsOf(store, routineId).length > 0) return null;
     const id = insertRun(
       store,
       routineId,
@@ -489,6 +596,26 @@ export function skipSlot(
     insertRun(store, routine.id, { status: "skipped", skipReason: reason, ...slot }, now);
     return true;
   });
+}
+
+export function runHasEvents(store: BotStore, runId: string): boolean {
+  return (
+    store.database
+      .prepare("SELECT 1 FROM routine_events WHERE owner_id = ? AND run_id = ? LIMIT 1")
+      .get(store.owner, runId) !== undefined
+  );
+}
+
+// Finished runs of deleted routines, once the limits no longer count them.
+export function pruneDeletedRuns(store: BotStore, now: number): void {
+  const removed = store.database
+    .prepare(
+      `DELETE FROM routine_runs WHERE owner_id = ? AND NOT (${OPEN})
+         AND COALESCE(started_at, created_at) <= ?
+         AND routine_id NOT IN (SELECT id FROM routines WHERE owner_id = ?)`,
+    )
+    .run(store.owner, now - DAY_MS, store.owner).changes;
+  if (removed > 0) changed(store);
 }
 
 function pruneRuns(store: BotStore, routineId: string): void {
@@ -537,32 +664,95 @@ export function openRuns(store: BotStore): RoutineRun[] {
     .all(store.owner);
 }
 
+// The started run of a routine, else the one collecting events.
 export function openRunOf(store: BotStore, routineId: string): RoutineRun | null {
-  return (
-    store.database
-      .prepare<[string, string], RoutineRun>(
-        `SELECT ${RUN_COLUMNS} FROM routine_runs WHERE owner_id = ? AND routine_id = ? AND ${OPEN}`,
-      )
-      .get(store.owner, routineId) ?? null
-  );
+  return openRunsOf(store, routineId)[0] ?? null;
 }
 
-// Runs that started a task, skipped slots aside, in the last day.
-export function runsInLastDay(store: BotStore, now: number): number {
+function openRunsOf(store: BotStore, routineId: string): RoutineRun[] {
   return store.database
-    .prepare<[string, number], { n: number }>(
-      `SELECT COUNT(*) AS n FROM routine_runs
-       WHERE owner_id = ? AND created_at > ? AND status <> 'skipped'`,
+    .prepare<[string, string], RoutineRun>(
+      `SELECT ${RUN_COLUMNS} FROM routine_runs WHERE owner_id = ? AND routine_id = ? AND ${OPEN}
+       ORDER BY start_attempts = 0, created_at`,
     )
-    .get(store.owner, now - DAY_MS)!.n;
+    .all(store.owner, routineId);
 }
 
+export function activeRunCount(store: BotStore): number {
+  return store.database
+    .prepare<[string], { n: number }>(
+      `SELECT COUNT(*) AS n FROM routine_runs WHERE owner_id = ? AND ${ACTIVE}`,
+    )
+    .get(store.owner)!.n;
+}
+
+// Runs that were started, by when they were first started, in the last day.
+export function runsInLastDay(store: BotStore, now: number): number {
+  return startsSince(store, now - DAY_MS, null);
+}
+
+function startsSince(store: BotStore, since: number, routineId: string | null): number {
+  return store.database
+    .prepare<[string, number, string | null, string | null], { n: number }>(
+      `SELECT COUNT(*) AS n FROM routine_runs WHERE owner_id = ? AND started_at > ?
+         AND start_attempts > 0 AND (? IS NULL OR routine_id = ?)`,
+    )
+    .get(store.owner, since, routineId, routineId)!.n;
+}
+
+export type Refusal = "routine-active" | "busy" | "daily-cap" | "hourly-cap";
+
+export const RUNNING_MAX = 2;
+export const DAILY_RUNS_MAX = 50;
+
+// Whether a run of this routine may start now: the one check for scheduled,
+// manual and event runs. Pauses are the caller's.
+export function admission(store: BotStore, routine: Routine, now: number): Refusal | null {
+  const active = store.database
+    .prepare(`SELECT 1 FROM routine_runs WHERE owner_id = ? AND routine_id = ? AND ${ACTIVE}`)
+    .get(store.owner, routine.id);
+  if (active !== undefined) return "routine-active";
+  if (activeRunCount(store) >= RUNNING_MAX) return "busy";
+  if (runsInLastDay(store, now) >= DAILY_RUNS_MAX) return "daily-cap";
+  if (
+    routine.trigger.type === "event" &&
+    startsSince(store, now - HOUR_MS, routine.id) >= routine.trigger.maxPerHour
+  )
+    return "hourly-cap";
+  return null;
+}
+
+// Seals a run that has not been started, in the statement that records its
+// first start attempt, once it is admitted: from then on its batch of events
+// is fixed and new events go to a new run.
+export function sealRun(
+  store: BotStore,
+  runId: string,
+  routine: Routine,
+  now: number,
+): Refusal | "sealed" | "gone" {
+  return store.transaction(() => {
+    const refusal = admission(store, routine, now);
+    if (refusal !== null) return refusal;
+    const sealed = store.database
+      .prepare(
+        `UPDATE routine_runs SET start_attempts = 1, started_at = ?, retry_at = NULL
+         WHERE owner_id = ? AND id = ? AND ${COLLECTING}`,
+      )
+      .run(now, store.owner, runId).changes;
+    if (sealed > 0) changed(store);
+    return sealed > 0 ? "sealed" : "gone";
+  });
+}
+
+// A start tried again; the run keeps the time it was first started.
 export function noteStartAttempt(store: BotStore, runId: string, now: number): boolean {
   return (
     store.database
       .prepare(
-        `UPDATE routine_runs SET start_attempts = start_attempts + 1, started_at = ?, retry_at = NULL
-         WHERE owner_id = ? AND id = ? AND status = 'queued'`,
+        `UPDATE routine_runs SET start_attempts = start_attempts + 1,
+           started_at = COALESCE(started_at, ?), retry_at = NULL
+         WHERE owner_id = ? AND id = ? AND status = 'queued' AND start_attempts > 0`,
       )
       .run(now, store.owner, runId).changes > 0
   );
@@ -615,6 +805,13 @@ export function recordLineage(store: BotStore, threadId: string, runId: string):
        ON CONFLICT DO NOTHING`,
     )
     .run(store.owner, threadId, runId);
+}
+
+// A deleted task leaves the lineage.
+export function forgetLineage(store: BotStore, threadId: string): void {
+  store.database
+    .prepare("DELETE FROM routine_run_threads WHERE owner_id = ? AND thread_id = ?")
+    .run(store.owner, threadId);
 }
 
 // Every task ever recorded in a run, finished runs too.

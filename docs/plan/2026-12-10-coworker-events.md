@@ -117,18 +117,25 @@ card, lineage, limits of part 1) stays and is already shipped (PR #75, 1ma 0.50.
 7. In **one database transaction**: claim the dedupe key (unique; a claim that exists answers `202
 duplicate`), check the run limits, store the event row, and put it into the routine's
    _collecting_ run (`folded`) or open a new collecting run (`queued`). A collecting run holds at
-   most 20 events; over that, or over the stored-rows cap, the request only adds to the `dropped`
-   counter (no row). Dedupe key: the verified id of the scheme; with `none`, the first of
-   `Idempotency-Key`, `X-GitHub-Delivery`, `X-Request-ID`, kept 24 hours; without one, a SHA-256 of
-   the body, kept 60 seconds.
+   most 20 events; over that the request only adds to the `dropped` counter (no row). The stored
+   rows are a rolling history: the 201st row pushes out the oldest one of a finished run. Dedupe
+   key: the verified id of the scheme; with `none`, the first of `Idempotency-Key`,
+   `X-GitHub-Delivery`, `X-Request-ID`, kept 24 hours as a SHA-256 of the whole id (an id may hold
+   the address); without one, a SHA-256 of the body, kept 60 seconds.
 8. Starting a run (below) **seals** its batch in the same statement that records the first start
    attempt; from then on new events go to a new collecting run. So a routine has at most one
    collecting run and one sealed or running run, and the unique index `routine_runs_one_open` is
-   replaced by these two (existing in-flight schedule and manual runs migrate as sealed). After a
-   restart a sealed run is recovered by its run id with exactly its batch.
+   replaced by these two (existing schedule and manual runs that had started, attempted or
+   running, migrate as sealed; one claimed but never attempted is admitted like a new run). After a
+   restart a sealed run is recovered by its run id with exactly its batch, less any event that
+   turned 30 days old meanwhile: the retry starts once with what is left, or ends `expired` when
+   nothing is.
 
-Per-minute limit on requests per routine: 60 (`429`). Failed requests (`404`) do no database write
-and no body read, so there is no separate limit on them for now.
+Per-minute limit on requests per routine: 60 (`429`). An unknown routine or a wrong token reads no
+body; a wrong signature reads the capped body to check it. No `404` writes to the database, so
+there is no separate limit on them for now. The token is also replaced in the parsed body (JSON
+escapes and form encoding can spell it anew), and the routine is read again after the body: one
+deleted, given a new address or a new signing scheme meanwhile gets `404` and nothing is stored.
 
 ### One admission check for all runs
 
@@ -137,7 +144,10 @@ coworker, the routine; also for events and Run now, not only schedules), no seal
 the same routine, fewer than 2 sealed or running routine runs on the server (collecting runs do not
 count), fewer than 50 runs **started** in the last 24 hours (counted by start, not by queued rows),
 and for an event routine fewer starts in the last hour than its runs per hour (default 10, at most
-60). A collecting run that is not admitted waits, still collecting, oldest first.
+60). A collecting run that is not admitted waits, still collecting, oldest first. Runs that started
+outlive a deleted routine: a running one counts until it ends, a finished one for the 24 hours
+after its start. A routine turned off or paused starts nothing, Run now and retries of a failed
+start included; its collecting events wait for it to be on again.
 
 ### Setting it up from chat (setup samples)
 
@@ -198,8 +208,10 @@ permission mode) and its tools. Two limits stay from the approved plan:
 - `routines.trigger` gains `event`: `{type, tokenHash, issuedAt, signature?: {scheme, keyOrigin},
 filter?: {where, pick}, maxPerHour, setupUntil?, fullAccessConfirmed}`.
 - `routine_events`: owner_id, id, routine_id, received_at, status (`queued`, `folded`, `started`),
-  run_id, data (the picked fields, at most 4,096 characters). At most 200 rows per routine and 30
-  days. This is the delivery history; the run's task keeps its own transcript under the task rules.
+  run_id, data (the picked fields, at most 4,096 characters). At most 200 rows per routine, and each
+  row 30 days whatever its run: a run not started yet that is left with none ends as skipped. A
+  started task gets only the fields the routine picks at its start. This is the delivery history;
+  the run's task keeps its own transcript under the task rules.
 - `routine_event_samples`: owner_id, routine_id, received_at, content type, safe headers, body (at
   most 64 KB, token replaced): the 5 newest per routine, 7 days.
 - `routine_event_dedupe`: owner_id, routine_id, key, expires_at; unique (owner_id, routine_id, key),
@@ -270,8 +282,8 @@ Desktop release.
 
 Part 2a:
 
-- unknown routine, wrong token and wrong signature give the same `404`, read no body and store
-  nothing; a body over 64 KB is refused before parsing, also without `Content-Length`;
+- unknown routine, wrong token and wrong signature give the same `404` and store nothing; the
+  first two read no body, a wrong signature reads the capped body it is checked over; a body over 64 KB is refused before parsing, also without `Content-Length`;
 - a 1ma-made Standard Webhooks key verifies a real-format message; an old timestamp is refused; a
   signed retry with changed transport headers is a duplicate; `svix-*` headers work the same;
 - a GitHub-style `ping` with the address in `hook.config.url`: the token is in no sample, event,
@@ -285,7 +297,8 @@ Part 2a:
 - a filtered event stores nothing but a counter; a duplicate id within 24 h starts nothing;
 - concurrent retries of one delivery give one event; a delivery during a pending start goes to a new
   collecting run, not the sealed one; restart before and after the intake commit loses or doubles
-  nothing; a sealed run recovers with exactly its batch;
+  nothing; a sealed run recovers with exactly its batch, and with the rest of it once when an older
+  event in it expired;
 - admission with three routines collecting, a running predecessor, a paused successor, the hourly
   and daily limits at their edges, and an existing schedule run across the index migration;
 - 21 events into one collecting run: 20 folded, then only the `dropped` counter;
