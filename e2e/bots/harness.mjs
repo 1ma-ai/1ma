@@ -36,6 +36,8 @@ export const fleet = new Fleet({ root, packageDir: packages.released });
 // registration against the same offline agent used for ordinary conversations.
 export const server = fleet.add("bots", {
   env: {
+    // bb 0.51's first-run setup has no skip button; the server marks it done.
+    BB_SKIP_ONBOARDING: "1",
     PATH: `${path.join(import.meta.dirname, "bin")}${path.delimiter}${process.env.PATH}`,
     E2E_STUB_LOG: stubLog,
   },

@@ -140,9 +140,11 @@ jobs:
     steps:
       - name: Choose the scratch directories
         run: |
-          echo "E2E_ROOT=$RUNNER_TEMP/bots-e2e" >> "$GITHUB_ENV"
-          echo "E2E_PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright" >> "$GITHUB_ENV"
-          echo "E2E_BUILT_SERVER_DIR=$RUNNER_TEMP/bots-e2e/built-server-package" >> "$GITHUB_ENV"
+          {
+            echo "E2E_ROOT=$RUNNER_TEMP/bots-e2e"
+            echo "E2E_PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright"
+            echo "E2E_BUILT_SERVER_DIR=$RUNNER_TEMP/bots-e2e/built-server-package"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
