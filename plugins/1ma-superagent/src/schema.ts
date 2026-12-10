@@ -422,8 +422,14 @@ export const MIGRATIONS: string[] = [
   ) STRICT`,
   // Caller side: the threads the control asked for in its last answer.
   `CREATE TABLE relay_asked (thread_id TEXT PRIMARY KEY) STRICT`,
-  // Both sides: the control's own identity ('identity') and the caller's last control ('control').
+  // Both sides: the control's own identity ('identity'); the caller's last control ('control') and
+  // enrollment ('enrollment').
   `CREATE TABLE relay_state (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT`,
   // Control side: the peers it reads by relay now; stored state of a peer is kept only while listed.
-  `CREATE TABLE relay_enrolled (server TEXT PRIMARY KEY) STRICT`,
+  // `epoch` is new each time a peer is enrolled: a caller that sees it change sends every thread it
+  // ever wrote metadata for again.
+  `CREATE TABLE relay_enrolled (server TEXT PRIMARY KEY, epoch TEXT NOT NULL) STRICT`,
+  // Caller side: every thread whose superagent metadata this server wrote, kept for good so the
+  // control's copy can be rebuilt when it starts again from nothing.
+  `CREATE TABLE relay_written (thread_id TEXT PRIMARY KEY) STRICT`,
 ];

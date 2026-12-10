@@ -121,6 +121,12 @@ function pair(options: { local?: Partial<Omit<Executor, "serverId">> } = {}) {
     writeTicket: async (threadId, key, ticket) => {
       fail(threadId);
       tickets.push({ threadId, key, ticket });
+      const fields = { ...(metadata.get(threadId) as Record<string, unknown> | undefined) };
+      if (ticket === null) {
+        delete fields[key];
+        delete fields[key + ".reply"];
+      } else fields[key] = ticket;
+      metadata.set(threadId, fields);
     },
     fetch: fetch as typeof globalThis.fetch,
     now: () => now,
@@ -198,7 +204,7 @@ describe("relay control", () => {
   it("settles only the calling server's own outstanding items", () => {
     const db = database();
     const relay = new RelayControl(db);
-    appendTicket(db, "mini", "thr_x", "release.a/b#1", null, 1);
+    appendTicket(db, "mini", "thr_x", "release.a/b#1", { removes: "a0" }, 1);
     const seq = (db.prepare(`SELECT seq FROM relay_items`).get() as { seq: number }).seq;
     relay.exchange(
       exchange({ control: relayIdentity(db), acks: [{ seq, result: "done" }] }),
@@ -213,7 +219,7 @@ describe("relay control", () => {
     const relay = new RelayControl(db, () => 10);
     appendTicket(db, "mac", "thr_x", "release.a/b#1", { head: "h1", attemptId: "a1" }, 1);
     const first = relay.exchange(exchange(), PEERS, send);
-    appendTicket(db, "mac", "thr_x", "release.a/b#1", null, 2);
+    appendTicket(db, "mac", "thr_x", "release.a/b#1", { removes: "a1" }, 2);
     appendTicket(db, "mac", "thr_x", "release.a/b#1", { head: "h2", attemptId: "a2" }, 3);
     const old = first.ok ? first.items[0]!.seq : 0;
     const answer = relay.exchange(
@@ -227,60 +233,6 @@ describe("relay control", () => {
     expect(db.prepare(`SELECT state FROM relay_items WHERE seq = ?`).get(old)).toEqual({
       state: "superseded",
     });
-  });
-
-  it("lets no removal judged from metadata read earlier erase the ticket of a newer review", () => {
-    const db = database();
-    const relay = new RelayControl(db, () => 10);
-    appendTicket(db, "mac", "thr_x", "release.a/b#1", { head: "h2", attemptId: "a2" }, 1);
-    appendMessage(db, "mac", "thr_x", "m2", "findings of h2", 2);
-    appendTicket(db, "mac", "thr_x", "release.a/b#1", null, 3);
-    appendTicket(db, "mac", "thr_x", "release.a/b#1", null, 4);
-    const answer = relay.exchange(exchange(), PEERS, send);
-    expect(
-      answer.ok && answer.items.map((item) => (item.kind === "ticket" ? item.ticket : item.text)),
-    ).toEqual([{ head: "h2", attemptId: "a2" }, "findings of h2"]);
-  });
-
-  it("lets no removal judged from a read older than the newest applied ticket erase it", () => {
-    let now = 10;
-    const db = database();
-    const relay = new RelayControl(db, () => now);
-    const control = relayIdentity(db);
-    const key = "release.a/b#1";
-    const holding = (head: string) => ({
-      metadata: {
-        read: ["thr_x"],
-        rows: [
-          {
-            threadId: "thr_x",
-            projectId: "p",
-            providerId: "codex",
-            metadata: { [key]: { head, attemptId: `a_${head}` } },
-          },
-        ],
-      },
-    });
-    const pendingRemovals = () =>
-      db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM relay_items WHERE payload = 'null' AND state = 'pending'`,
-        )
-        .get() as { n: number };
-    relay.exchange(exchange({ control, ...holding("h1") }), PEERS, send);
-    now = 20;
-    appendTicket(db, "mac", "thr_x", key, { head: "h2", attemptId: "a_h2" }, now);
-    now = 30;
-    const handed = relay.exchange(exchange({ control }), PEERS, send);
-    const seq = handed.ok ? handed.items[0]?.seq : undefined;
-    now = 40;
-    relay.exchange(exchange({ control, acks: [{ seq: seq ?? 0, result: "done" }] }), PEERS, send);
-    appendTicket(db, "mac", "thr_x", key, null, 41);
-    expect(pendingRemovals()).toEqual({ n: 0 });
-    now = 50;
-    relay.exchange(exchange({ control, ...holding("h1") }), PEERS, send);
-    appendTicket(db, "mac", "thr_x", key, null, 51);
-    expect(pendingRemovals()).toEqual({ n: 1 });
   });
 
   it("forgets a model the caller could not read this time", async () => {
@@ -478,6 +430,9 @@ describe("relay caller", () => {
     expect(await t.call()).toBe("done");
     expect(t.requests[0]!.snapshot.items.threads).toEqual([]);
     expect(JSON.parse(t.stored("thr_gone")!.metadata!)).toEqual(claim);
+    // The first answer is a new enrollment: everything written here goes once more.
+    expect(count(t.caller, "relay_dirty")).toBe(1);
+    await t.call();
     expect(count(t.caller, "relay_dirty")).toBe(0);
     expect(createRelayedExecutor(t.control, "mac", () => 1_000).claimingThreads?.()).toEqual([]);
   });
@@ -667,6 +622,27 @@ describe("relay caller", () => {
     await t.call();
     expect(t.sent).toHaveLength(59);
     expect(t.sent.at(-1)).toBe("thr_59:text 59");
+  });
+
+  it("removes a ticket only while it is still the one of the attempt the removal names", async () => {
+    const t = pair();
+    const key = "release.a/b#1";
+    t.metadata.set("thr_x", {});
+    appendTicket(t.control, "mac", "thr_x", key, { head: "h1", attemptId: "a1" }, 1);
+    await t.call();
+    appendTicket(t.control, "mac", "thr_x", key, { head: "h2", attemptId: "a2" }, 2);
+    await t.call();
+    // A pass that read the thread while it held the first ticket judges it stale afterwards.
+    appendTicket(t.control, "mac", "thr_x", key, { removes: "a1" }, 3);
+    await t.call();
+    await t.call();
+    expect(t.metadata.get("thr_x")).toEqual({ [key]: { head: "h2", attemptId: "a2" } });
+    expect(
+      t.control.prepare(`SELECT COUNT(*) AS n FROM relay_items WHERE state = 'pending'`).get(),
+    ).toEqual({ n: 0 });
+    appendTicket(t.control, "mac", "thr_x", key, { removes: "a2" }, 4);
+    await t.call();
+    expect(t.metadata.get("thr_x")).toEqual({});
   });
 
   it("keeps a receipt another control has not taken, however long this server talks to a new one", async () => {

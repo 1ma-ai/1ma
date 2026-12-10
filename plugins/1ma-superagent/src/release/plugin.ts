@@ -389,7 +389,12 @@ export function registerRelease(
                 reviews.dispute(row.repo, row.pr, threadId, server, ticket.text, row.attempt_id);
             } else {
               await executor(server)
-                .reviewTicket?.(threadId, ticketKey(claim.repo, claim.number), null, signal)
+                .reviewTicket?.(
+                  threadId,
+                  ticketKey(claim.repo, claim.number),
+                  { removes: ticket.attemptId },
+                  signal,
+                )
                 .catch((error) => bb.log.warn(String(error).slice(0, 400)));
             }
           }

@@ -195,7 +195,16 @@ export function createPlugin(options: SuperagentOptions = {}) {
     const kinds = new Map<string, QuestionKind>([
       [UNLINKED_KIND, unlinkedKind(prStore, store)],
       [CONFLICT_KIND, conflictKind(prStore, store)],
-      [START_KIND, startKind(actions, proposalOwner)],
+      [
+        START_KIND,
+        startKind(
+          actions,
+          proposalOwner,
+          (serverId) =>
+            currentExecutors().find((executor) => executor.serverId === serverId)?.startsTasks !==
+            false,
+        ),
+      ],
       [UNKNOWN_KIND, unknownKind(actions)],
       [AMBIGUOUS_KIND, ambiguousKind()],
       [NOTICE_KIND, noticeKind()],

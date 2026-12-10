@@ -54,7 +54,8 @@ export function createRelayedExecutor(
     serverId,
     startsTasks: false,
     // Threads it sent holding a claim, and the claimants and linked chats of open pull requests on
-    // it, so that a read showing a claim withdrawn (or the thread gone) reaches the PR pass.
+    // it, so that a read showing a claim withdrawn (or the thread gone) reaches the PR pass. A known
+    // one whose project is no longer listed is reported with its pull request's repository.
     claimingThreads(): ReportedThread[] {
       const projects = fresh()?.snapshot.items.projects;
       if (projects === undefined) return [];
@@ -62,10 +63,12 @@ export function createRelayedExecutor(
       const rows = db
         .prepare(
           `SELECT m.thread_id, m.metadata, m.project_id, m.provider_id,
-             EXISTS (SELECT 1 FROM pr_claimants c WHERE c.server_id = m.server
-               AND c.thread_id = m.thread_id)
-             OR EXISTS (SELECT 1 FROM pr_links p WHERE p.delivery_server_id = m.server
-               AND p.delivery_thread_id = m.thread_id AND p.pr_state = 'open') AS known
+             COALESCE(
+               (SELECT c.repo FROM pr_claimants c WHERE c.server_id = m.server
+                 AND c.thread_id = m.thread_id ORDER BY c.repo, c.number LIMIT 1),
+               (SELECT p.repo FROM pr_links p WHERE p.delivery_server_id = m.server
+                 AND p.delivery_thread_id = m.thread_id AND p.pr_state = 'open'
+                 ORDER BY p.repo, p.number LIMIT 1)) AS known_repo
            FROM relay_metadata m
            WHERE m.server = ? AND m.project_id IS NOT NULL AND m.provider_id IS NOT NULL`,
         )
@@ -74,22 +77,22 @@ export function createRelayedExecutor(
         metadata: string | null;
         project_id: string;
         provider_id: string;
-        known: number;
+        known_repo: string | null;
       }[];
-      return rows.flatMap((row) =>
-        remotes.has(row.project_id) &&
-        (row.known === 1 ||
-          (row.metadata !== null && readClaims(JSON.parse(row.metadata)).length > 0))
-          ? [
-              {
-                threadId: row.thread_id,
-                projectId: row.project_id,
-                remoteUrl: remotes.get(row.project_id) ?? null,
-                providerId: row.provider_id,
-              },
-            ]
-          : [],
-      );
+      return rows.flatMap((row): ReportedThread[] => {
+        const reported = {
+          threadId: row.thread_id,
+          projectId: row.project_id,
+          remoteUrl: remotes.get(row.project_id) ?? null,
+          providerId: row.provider_id,
+        };
+        if (remotes.has(row.project_id))
+          return row.known_repo !== null ||
+            (row.metadata !== null && readClaims(JSON.parse(row.metadata)).length > 0)
+            ? [reported]
+            : [];
+        return row.known_repo === null ? [] : [{ ...reported, repo: row.known_repo }];
+      });
     },
     async send(threadId, text, signal, messageId) {
       signal.throwIfAborted();
@@ -97,9 +100,9 @@ export function createRelayedExecutor(
       appendMessage(db, serverId, threadId, messageId, text, now());
       return "relayed";
     },
-    async reviewTicket(threadId, key, ticket, signal) {
+    async reviewTicket(threadId, key, change, signal) {
       signal.throwIfAborted();
-      appendTicket(db, serverId, threadId, key, ticket, now());
+      appendTicket(db, serverId, threadId, key, change, now());
     },
     async snapshot(): Promise<ObservationResult<ServerSnapshot>> {
       const last = stored();

@@ -110,6 +110,8 @@ export const itemSchema = z.discriminatedUnion("kind", [
       .string()
       .regex(/^release\.[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$/),
     ticket: ticketValueSchema,
+    // With a removal: the attempt whose ticket it takes away; a ticket of any other stays.
+    removes: text(200).nullable(),
   }),
   z.object({
     seq: z.number().int().positive(),
@@ -126,6 +128,9 @@ export const answerSchema = z.discriminatedUnion("ok", [
     ok: z.literal(true),
     protocol: z.literal(RELAY_PROTOCOL),
     control: text(100),
+    // Changes when the control enrolls this caller again: the caller then sends every thread it
+    // wrote metadata for, since the control may hold nothing of it.
+    enrollment: text(100),
     want: z.array(threadId).max(MAX_READ),
     dirtyRead: z.array(z.object({ threadId, changedAt: z.number().int() })).max(MAX_READ),
     items: z.array(itemSchema).max(MAX_ITEMS),

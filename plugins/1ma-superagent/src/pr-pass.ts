@@ -335,9 +335,14 @@ export async function runPrPass(
     // A relayed server also reports claims of threads no snapshot lists.
     const reported = (executor.claimingThreads?.() ?? [])
       .filter((thread) => !listed.has(thread.threadId))
-      .map((thread) => ({ ...thread, branch: null }));
-    for (const thread of [...seen, ...reported]) {
-      const repo = repoFromRemoteUrl(thread.remoteUrl);
+      .map(({ repo, ...thread }) => ({
+        thread: { ...thread, branch: null },
+        repo: repo ?? repoFromRemoteUrl(thread.remoteUrl),
+      }));
+    for (const { thread, repo } of [
+      ...seen.map((thread) => ({ thread, repo: repoFromRemoteUrl(thread.remoteUrl) })),
+      ...reported,
+    ]) {
       if (
         isWatchedRepo(deps.policy, repo) ||
         (thread.remoteUrl === null && deps.remotelessProjects.get(serverId)?.has(thread.projectId))

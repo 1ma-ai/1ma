@@ -29,6 +29,7 @@ export function markDirty(
   now: number,
   writing: 1 | 0 | -1 = 0,
 ): void {
+  db.prepare(`INSERT OR IGNORE INTO relay_written (thread_id) VALUES (?)`).run(threadId);
   db.prepare(
     `INSERT INTO relay_dirty (thread_id, changed_at, writing) VALUES (?, ?, MAX(?, 0))
      ON CONFLICT (thread_id) DO UPDATE SET
@@ -292,6 +293,19 @@ export class RelayCaller {
         `DELETE FROM relay_dirty WHERE thread_id = ? AND changed_at = ? AND writing = 0`,
       );
       for (const row of answer.dirtyRead) clean.run(row.threadId, row.changedAt);
+      const enrollment = db
+        .prepare(`SELECT value FROM relay_state WHERE name = 'enrollment'`)
+        .get() as { value: string } | undefined;
+      if (enrollment?.value !== answer.enrollment) {
+        for (const { thread_id } of db.prepare(`SELECT thread_id FROM relay_written`).all() as {
+          thread_id: string;
+        }[])
+          markDirty(db, thread_id, now);
+        db.prepare(
+          `INSERT INTO relay_state (name, value) VALUES ('enrollment', ?)
+           ON CONFLICT (name) DO UPDATE SET value = excluded.value`,
+        ).run(answer.enrollment);
+      }
       db.prepare(`DELETE FROM relay_asked`).run();
       const ask = db.prepare(`INSERT OR IGNORE INTO relay_asked (thread_id) VALUES (?)`);
       for (const id of answer.want) ask.run(id);
@@ -317,9 +331,13 @@ export class RelayCaller {
       let result: "done" | "missing" = "done";
       try {
         if (item.kind === "ticket") {
-          await writeMarked(db, item.threadId, this.#deps.now, () =>
-            this.#deps.writeTicket(item.threadId, item.key, item.ticket, signal),
-          );
+          if (
+            item.ticket !== null ||
+            (await this.#holds(item.threadId, item.key, item.removes, signal))
+          )
+            await writeMarked(db, item.threadId, this.#deps.now, () =>
+              this.#deps.writeTicket(item.threadId, item.key, item.ticket, signal),
+            );
         } else {
           if (local.send === undefined) throw new Error("this server cannot send messages");
           await local.send(item.threadId, item.text, signal);
@@ -336,6 +354,22 @@ export class RelayCaller {
       }
       record.run(control, item.seq, result, this.#deps.now());
     }
+  }
+
+  // Whether the thread's ticket under `key` is still the one of attempt `removes`. Only applied items
+  // write tickets, one at a time, so nothing changes it between this read and the removal.
+  async #holds(threadId: string, key: string, removes: string | null, signal: AbortSignal) {
+    const { rows } = await this.#deps.local.readMetadata([threadId], signal);
+    const metadata = rows.find((row) => row.threadId === threadId)?.metadata;
+    const ticket =
+      typeof metadata === "object" && metadata !== null
+        ? (metadata as Record<string, unknown>)[key]
+        : undefined;
+    return (
+      typeof ticket === "object" &&
+      ticket !== null &&
+      (ticket as { attemptId?: unknown }).attemptId === removes
+    );
   }
 
   #control(): string | null {

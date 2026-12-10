@@ -38,7 +38,7 @@ const gh = () => async (request: { op: string }) => {
 async function twoServers(options: { listed?: boolean; authorProject?: string } = {}) {
   currentHead = head;
   const listed = options.listed ?? true;
-  const state = { deleted: false };
+  const state = { deleted: false, projectGone: false };
   const authorProject = options.authorProject ?? "app";
   const metadata: Record<string, unknown> = {
     claims: [{ repo, number: 1, branch: "fix", claimedAt: Date.now() }],
@@ -136,10 +136,11 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
     },
     sdk: {
       projects: {
-        list: async () => [
-          { id: "app", gitRemoteUrl: "https://github.com/" + repo },
-          { id: "other", gitRemoteUrl: "https://github.com/example/other" },
-        ],
+        list: async () =>
+          [
+            { id: "app", gitRemoteUrl: "https://github.com/" + repo },
+            { id: "other", gitRemoteUrl: "https://github.com/example/other" },
+          ].filter((project) => !(state.projectGone && project.id === "app")),
         get: async () => ({ gitRemoteUrl: "https://github.com/" + repo }),
       },
       environments: { list: async () => [] },
@@ -335,32 +336,42 @@ describe("a task that the server's listing does not hold", () => {
     }
   });
 
-  it("loses its link and starts no review for the next head once it is deleted", async () => {
-    const t = await twoServers({ listed: false });
-    try {
-      markDirty(t.linux.bb.storage.database(), "thr_author", 1);
-      await t.untilReview();
-      expect(t.spawn).toHaveBeenCalledOnce();
-      t.state.deleted = true;
-      await settle(t);
-      expect(link(t)).toEqual({ thread: null });
-      currentHead = "c".repeat(40);
-      await settle(t);
-      expect(t.spawn).toHaveBeenCalledOnce();
-      expect(claimants(t)).toEqual([]);
-      expect(link(t)).toEqual({ thread: null });
-    } finally {
-      await t.dispose();
-    }
-  });
+  it.each([false, true])(
+    "loses its link and starts no review for the next head once it is deleted (its project too: %s)",
+    async (projectGone) => {
+      const t = await twoServers({ listed: false });
+      try {
+        markDirty(t.linux.bb.storage.database(), "thr_author", 1);
+        await t.untilReview();
+        expect(t.spawn).toHaveBeenCalledOnce();
+        t.state.deleted = true;
+        t.state.projectGone = projectGone;
+        await settle(t);
+        expect(link(t)).toEqual({ thread: null });
+        currentHead = "c".repeat(40);
+        await settle(t);
+        expect(t.spawn).toHaveBeenCalledOnce();
+        expect(claimants(t)).toEqual([]);
+        expect(link(t)).toEqual({ thread: null });
+      } finally {
+        await t.dispose();
+      }
+    },
+  );
 
-  it("is reviewed when its server is removed and added again after its claim arrived", async () => {
+  it("is reviewed when its server is removed and added again a month after its claim arrived", async () => {
     const t = await twoServers({ listed: false });
     try {
       markDirty(t.linux.bb.storage.database(), "thr_author", 1);
       await t.exchange();
+      await t.exchange();
       expect(t.linux.bb.storage.database().prepare("SELECT * FROM relay_dirty").all()).toEqual([]);
       await t.mac.harness.behavior.setSettings({ relayPeers: "{}" });
+      // A month away: the first exchange back drops what the control kept of the thread.
+      t.mac.bb.storage
+        .database()
+        .prepare(`UPDATE relay_metadata SET read_at = read_at - ?`)
+        .run(32 * 24 * 60 * 60_000);
       await t.mac.harness.behavior.setSettings({ relayPeers: JSON.stringify({ linux: TOKEN }) });
       await t.untilReview();
       expect(t.spawn).toHaveBeenCalledOnce();

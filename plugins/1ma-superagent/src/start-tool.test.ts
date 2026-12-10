@@ -198,6 +198,28 @@ describe("sa_start_chat", () => {
     await t.harness.lifecycle.dispose();
   });
 
+  it("refuses a card answered while its server is reached only when it calls in, though the pass runs after it is reached again", async () => {
+    const held = gate();
+    const t = await setup(undefined, async () => {
+      if (!held.armed) return;
+      held.entered();
+      await held.release;
+    });
+    await t.propose();
+    held.armed = true;
+    Object.assign(t.linux, { startsTasks: false });
+    await answerCard(t.harness, openCard(t.harness), "start");
+    await held.reached;
+    held.armed = false;
+    Object.assign(t.linux, { startsTasks: undefined });
+    held.open();
+    await passSettled();
+    await t.harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(t.spawned).toEqual([]);
+    expect(await actionState(t)).toBe("failed");
+    await t.harness.lifecycle.dispose();
+  });
+
   it("starts nothing when the owner declines", async () => {
     const { harness, spawned, propose } = await setup();
     await propose();

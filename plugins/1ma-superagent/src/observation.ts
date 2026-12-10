@@ -67,12 +67,18 @@ export function isRunningStatus(status: string): boolean {
   return RUNNING.has(status);
 }
 
-// A thread holding superagent metadata, with what the claim check needs of it.
+export type TicketChange =
+  | { readonly head: string; readonly attemptId: string }
+  | { readonly removes: string };
+
+// A thread holding superagent metadata, with what the claim check needs of it. `repo`: the pull
+// request's repository, for a claimant or linked chat whose project is no longer listed.
 export interface ReportedThread {
   readonly threadId: string;
   readonly projectId: string;
   readonly remoteUrl: string | null;
   readonly providerId: string;
+  readonly repo?: string;
 }
 
 export interface Executor {
@@ -90,10 +96,11 @@ export interface Executor {
     signal: AbortSignal,
     messageId?: string,
   ): Promise<"queued" | "sent" | "relayed">;
+  // A removal names the attempt whose ticket it takes away: a newer ticket stays.
   reviewTicket?(
     threadId: string,
     key: string,
-    ticket: { head: string; attemptId: string } | null,
+    change: TicketChange,
     signal: AbortSignal,
   ): Promise<void>;
   snapshot(signal: AbortSignal): Promise<ObservationResult<ServerSnapshot>>;

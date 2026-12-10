@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type Database from "better-sqlite3";
+import type { TicketChange } from "../observation.js";
 import {
   type Answer,
   type Exchange,
@@ -68,7 +69,10 @@ export function enrollRelayPeers(
     };
     for (const server of peers)
       if (!enrolled.includes(server)) {
-        db.prepare(`INSERT INTO relay_enrolled (server) VALUES (?)`).run(server);
+        db.prepare(`INSERT INTO relay_enrolled (server, epoch) VALUES (?, ?)`).run(
+          server,
+          randomUUID(),
+        );
       }
     for (const server of enrolled)
       if (!peers.includes(server)) {
@@ -122,11 +126,23 @@ export class RelayControl {
         ok: true,
         protocol: RELAY_PROTOCOL,
         control,
+        enrollment: this.#enrollment(server),
         want: this.#want(server),
         dirtyRead: input.dirty,
         items: this.#items(server, fate, now),
       };
     })();
+  }
+
+  #enrollment(server: string): string {
+    this.#db
+      .prepare(`INSERT OR IGNORE INTO relay_enrolled (server, epoch) VALUES (?, ?)`)
+      .run(server, randomUUID());
+    return (
+      this.#db.prepare(`SELECT epoch FROM relay_enrolled WHERE server = ?`).get(server) as {
+        epoch: string;
+      }
+    ).epoch;
   }
 
   #store(server: string, input: Exchange, now: number) {
@@ -246,13 +262,15 @@ export class RelayControl {
     for (const row of rows) {
       if (items.length === MAX_ITEMS) break;
       if (row.kind === "ticket") {
-        const ticket = JSON.parse(row.payload) as { head: string; attemptId: string } | null;
+        const change = JSON.parse(row.payload) as TicketChange;
         items.push({
           seq: row.seq,
           threadId: row.thread_id,
           kind: "ticket",
           key: row.item_key,
-          ticket,
+          ...("removes" in change
+            ? { ticket: null, removes: change.removes }
+            : { ticket: { head: change.head, attemptId: change.attemptId }, removes: null }),
         });
         continue;
       }
@@ -273,40 +291,27 @@ export class RelayControl {
   }
 }
 
-// Appended by the relayed executor; a later ticket for the same thread and key replaces an earlier
-// one still waiting. A removal (`null`) never replaces a waiting item: that item writes the key
-// anyway, and a removal judged from metadata read before it was queued must not erase it.
+// Appended by the relayed executor. A ticket replaces an earlier change of the same key still
+// waiting; a removal never does: it names the attempt it takes away, and the caller removes the
+// ticket only while it is still that attempt's.
 export function appendTicket(
   db: Database.Database,
   server: string,
   threadId: string,
   key: string,
-  ticket: { head: string; attemptId: string } | null,
+  change: TicketChange,
   now: number,
 ): void {
   db.transaction(() => {
-    // A removal judged from metadata read before the newest ticket reached the thread (still pending,
-    // or applied after that read; a read in the exchange that acks it comes after) would erase it.
-    if (
-      ticket === null &&
-      db
-        .prepare(
-          `SELECT 1 FROM relay_items i WHERE i.server = ? AND i.thread_id = ? AND i.kind = 'ticket'
-           AND i.item_key = ? AND i.payload <> 'null' AND (i.state = 'pending' OR (i.state = 'done'
-             AND i.settled_at > COALESCE((SELECT m.read_at FROM relay_metadata m
-               WHERE m.server = i.server AND m.thread_id = i.thread_id), 0)))`,
-        )
-        .get(server, threadId, key) !== undefined
-    )
-      return;
-    db.prepare(
-      `UPDATE relay_items SET state = 'superseded', settled_at = ?
-       WHERE server = ? AND thread_id = ? AND kind = 'ticket' AND item_key = ? AND state = 'pending'`,
-    ).run(now, server, threadId, key);
+    if (!("removes" in change))
+      db.prepare(
+        `UPDATE relay_items SET state = 'superseded', settled_at = ?
+         WHERE server = ? AND thread_id = ? AND kind = 'ticket' AND item_key = ? AND state = 'pending'`,
+      ).run(now, server, threadId, key);
     db.prepare(
       `INSERT INTO relay_items (server, thread_id, kind, item_key, payload, state, created_at)
        VALUES (?, ?, 'ticket', ?, ?, 'pending', ?)`,
-    ).run(server, threadId, key, JSON.stringify(ticket), now);
+    ).run(server, threadId, key, JSON.stringify(change), now);
   })();
 }
 

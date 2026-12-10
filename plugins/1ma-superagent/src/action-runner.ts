@@ -128,14 +128,25 @@ export function revivedKind(actions: ActionStore): QuestionKind {
   };
 }
 
-export function startKind(actions: ActionStore, owner: () => ProposalOwner): QuestionKind {
+// `startsTasks` reads the server as configured when the owner answers: a start decided while the
+// server is reached only by its calls is refused then, and no later change of transport revives it.
+export function startKind(
+  actions: ActionStore,
+  owner: () => ProposalOwner,
+  startsTasks: (serverId: string) => boolean,
+): QuestionKind {
   return {
     currentVersion: (subject) => {
       const action = actions.get(subject);
       return action === null || foreignReason(action, owner()) !== null ? null : action.state;
     },
     onAnswer(question, optionId, now) {
-      if (optionId === "start")
+      const action = actions.get(question.subject);
+      if (optionId === "start" && action !== null && !startsTasks(action.serverId))
+        actions.transition(question.subject, ["proposed"], "failed", now, {
+          result: pluginStrings.relayedNoSpawn,
+        });
+      else if (optionId === "start")
         actions.transition(question.subject, ["proposed"], "confirmed", now);
       else
         actions.transition(question.subject, ["proposed"], "canceled", now, { result: "declined" });

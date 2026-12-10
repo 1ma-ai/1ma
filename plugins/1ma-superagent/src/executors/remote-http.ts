@@ -144,14 +144,15 @@ export function createRemoteHttpExecutor(options: RemoteHttpOptions): Executor {
         )
       ).delivery;
     },
-    async reviewTicket(threadId, key, ticket, signal) {
+    // A pull pass reads the ticket and removes it in one pass, after which nothing else writes it.
+    async reviewTicket(threadId, key, change, signal) {
       await getJson(
         `/threads/${encodeURIComponent(threadId)}/plugin-metadata`,
         z.record(z.string(), z.unknown()),
         signal,
         {
           pluginId: PLUGIN_ID,
-          ...(ticket ? { set: { [key]: ticket } } : { remove: [key, key + ".reply"] }),
+          ...("removes" in change ? { remove: [key, key + ".reply"] } : { set: { [key]: change } }),
         },
         "PATCH",
       );
