@@ -18,7 +18,7 @@ card, lineage, limits of part 1) stays and is already shipped (PR #75, 1ma 0.50.
   Человек не должен разбираться во всем этом.»
 - What an event run may do: the same as a scheduled run of the routine («у нас не enterprise
   решение»), as t3 Code, Claude routines, Orca and Grok Bot do.
-- This plan gets a deep review by GPT Astra before code.
+- This plan gets a deep review by GPT Astra before code (done 10.12, see Review at the end).
 - Standing: the gateway is our own frp on a small EU VPS at `hooks.1ma.ai`, no Cloudflare (08.12);
   design only from existing bb/1ma components; agent-created routines wait for the one-click card.
 
@@ -53,68 +53,114 @@ card, lineage, limits of part 1) stays and is already shipped (PR #75, 1ma 0.50.
 - **Orca (MIT, stablyai/orca @cadff971), copied with tests and an `UPSTREAM.md` entry:**
   `cloud/packages/connector-contract/src/webhook-matcher.ts` (268 lines, no imports; tests 257
   lines): up to 8 AND-ed `where` clauses (`=`, `!=`, `in`, `contains`, `exists`, `!exists`) on
-  `body.a.b[0]` / `headers.x` paths, `textContains`, `pick` up to 12 fields, `subjectFrom`, a guard
-  against `__proto__`/`constructor`, depth and node limits. And `src/shared/quoted-text-fence.ts`
-  (33 lines): a fence the quoted text cannot close (the marker is one longer than the longest run in
-  the text) and `inlineUntrusted` for one-line values.
+  `body.a.b[0]` / `headers.x` paths, `textContains`, `pick` up to 12 fields, a guard against
+  `__proto__`/`constructor`, depth and node limits. Its `subjectFrom` is copied but not used in 2a.
+  And `src/shared/quoted-text-fence.ts` (33 lines) with its dependency
+  `src/shared/text/surrogate-safe-text-slice.ts`: a fence the quoted text cannot close (the marker
+  is one longer than the longest run in the text) and `inlineUntrusted` for one-line values.
 - **`standardwebhooks` (npm, MIT, 1.4.2):** verification of the Standard Webhooks scheme
-  (`webhook-id`, `webhook-timestamp`, `webhook-signature`), used by Svix-based senders.
+  (`webhook-id`, `webhook-timestamp`, `webhook-signature`, ±5 minutes), used by Svix-based senders.
 - **Designs followed, code written in our style (t3 Code is MIT but built on Effect-TS):** t3's
-  generic HMAC check (header name, hex or base64, optional prefix, constant-time compare over the raw
-  body; covers GitHub `X-Hub-Signature-256: sha256=<hex>`), its dedupe table with expiry, its
-  neutralising of `@`, `$` and a leading `/` in payload text, and its redaction of credential-named
-  headers and query keys. Hermes: one signature scheme pinned per routine, body-only signatures
-  without a timestamp are not offered for new senders, unknown route and bad signature answer the
-  same 404.
+  dedupe table with expiry, its neutralising of `@`, `$` and a leading `/` in payload text, and its
+  redaction of credential-named headers and query keys. Hermes: one signature scheme pinned per
+  routine, no body-only signature without a timestamp for new senders, unknown route and bad
+  signature answer the same 404.
 
 ## Design
 
-### Address and authentication
+### Address and credentials
 
 - The address is `https://hooks.1ma.ai/h/<routineId>/<token>`. Caddy rewrites it to the plugin route
   `POST /api/v1/plugins/1ma-bots/http/hooks?r=<routineId>&k=<token>` (bb matches exact paths only).
-  The token is 32 random bytes, base64url; the store keeps its SHA-256. A new address replaces the
-  old one at once (rotate).
-- Optional signature per routine, one scheme pinned: `hmac` (header, `hex|base64`, prefix; 1ma
-  generates the secret, the owner or the agent pastes it into the sender) or `standard-webhooks`.
-  With a scheme set, a missing or wrong signature is refused. The signing secret is kept as bb keeps
-  secret settings (`backend-contract.ts:82`): a 0600 file under the plugin's data folder, one per
-  routine, never in the database, the frontend or a routine run.
-- The token and the secret never reach logs: the plugin logs only the routine id and event id; the
-  Caddy access log drops the path after `/h/<routineId>/` and the query (part 3 test).
-- Answers: unknown routine, wrong token and wrong signature all answer the same bare `404`. A routine
-  that is off or paused answers `200 {"status":"paused"}` and records nothing but a counter. Body
-  over the cap `413`; over the per-minute limit `429` with `Retry-After`. Accepted `202
-  {"eventId", "status": "queued"|"folded"|"duplicate"|"filtered"}` only after the event is stored.
-- `GET` on the address answers `405`, except the Meta subscription challenge, which arrives with the
-  Meta preset (later, below).
+  The token is 32 random bytes, base64url; the store keeps only its SHA-256.
+- **Issued once** (as the 08.12 plan says): an address exists only at the moment it is made. The
+  owner's turn gets it once from `routine_event_address` (or the page shows it once with Copy);
+  later the page and the tools show only "address issued 10.12 14:02". **New address** makes a new
+  one and the old one stops at once. Reading a routine's state never makes or shows an address.
+- Signature, one scheme pinned per routine, verification and dedupe together:
+  - `none` (default): the token in the address is the credential; forms, CRMs and ERPs that cannot
+    sign use this.
+  - `standard-webhooks`: verified by the `standardwebhooks` package (timestamp within ±5 minutes);
+    `svix-id`, `svix-timestamp`, `svix-signature` are accepted as the same headers; dedupe uses the
+    verified message id. The key is either made by 1ma (`whsec_…`, issued once together with the
+    address, so the agent can paste it into the sender) or the sender's own key, imported through
+    a secure field on the routine's page (2b) and never shown again.
+  - Vendor presets (part 4) bring their vendor's exact scheme, also a body-only one when the vendor
+    has no other: GitHub `X-Hub-Signature-256` with a 1ma-made secret issued once; Meta's app secret
+    imported through the secure field. No generic body-only HMAC.
+- Signing keys are kept as bb keeps secret settings (`backend-contract.ts:82`): a 0600 file under the
+  plugin's data folder, one per routine, never in the database, the frontend or a routine run. An
+  imported key is never returned by any tool.
+- After the token and signature are checked on the untouched bytes, every occurrence of the token
+  (and of the whole address) in the body and headers is replaced by `[address]` before anything is
+  parsed, stored or shown: GitHub's setup `ping` carries the address in `hook.config.url`.
+- The token and keys never reach logs: the plugin logs only routine id and event id; both Caddy log
+  streams (access and error) drop the token (part 3).
+- Answers: unknown routine and wrong token answer the same bare `404` before the body is read; a
+  wrong signature answers the same `404`. A routine that is off or paused answers `200
+{"status":"paused"}` and records only a counter. Body over the cap `413`; over the per-minute
+  limit `429` with `Retry-After`. Otherwise `202 {"eventId"?, "status"}` with status `sample`,
+  `queued`, `folded`, `duplicate`, `filtered` or `dropped`, only after the outcome is stored.
+- `GET` on the address answers `405`, except the Meta subscription challenge (Meta preset, later).
 
 ### Accepting an event
 
-1. Check `Content-Length` (if given) and read the stream counting bytes; stop at 64 KB (`413`). No
-   full-body read before the cap.
-2. Look up the routine; compare the token hash in constant time; verify the signature if set.
-3. Parse: JSON; `application/x-www-form-urlencoded` into an object; anything else as text under
+1. Look up the routine and compare the token hash in constant time (no body read yet; `404`).
+2. Check `Content-Length` (if given) and read the stream counting bytes; stop at 64 KB (`413`).
+3. Verify the signature if the routine has a scheme (`404`); then replace the token (above).
+4. Parse: JSON; `application/x-www-form-urlencoded` into an object; anything else as text under
    `body`. Headers keep only non-credential names (t3's list: authorization, cookie, token, secret,
    signature, key, password).
-4. Dedupe key: the first of `Idempotency-Key`, `webhook-id`, `X-GitHub-Delivery`, `svix-id`,
-   `X-Request-ID`, kept 24 hours; without one, a SHA-256 of the body kept 60 seconds. A repeat answers
-   `202 duplicate` and starts nothing.
-5. Filter with the routine's matcher (Orca's). Not matching: `202 filtered`, kept as a counter and a
-   last-filtered time, the body is not stored.
-6. Store a row in `routine_events` (below) with the picked fields (or the start of the body, cut to
-   4,096 characters, marked cut) and the subject (`subjectFrom`, if set).
-7. Fold or queue: if the routine has a queued run, the event joins it (`folded`); else a run is
-   queued with this event. At most 20 events fold into one run; more answer `202` with status
-   `dropped` recorded and counted. A running run never takes new events: they go to the next queued
-   run, so there is at most one running and one queued run per routine (the unique index
-   `routine_runs_one_open` becomes one per status).
-8. The scheduler starts queued event runs on its normal sweep under the existing limits (2 routine
-   tasks at once, 50 runs a day) plus the routine's runs per hour (default 10, at most 60). A run
-   over the hourly cap waits in the queue, still folding events, until the hour allows it.
+5. A routine still in setup (below) stores the request as a **sample** and stops: `202 sample`.
+6. Match with the routine's conditions (Orca's matcher, the same code as the preview). Not matching:
+   `202 filtered`, a counter and last time only, nothing else stored.
+7. In **one database transaction**: claim the dedupe key (unique; a claim that exists answers `202
+duplicate`), check the run limits, store the event row, and put it into the routine's
+   _collecting_ run (`folded`) or open a new collecting run (`queued`). A collecting run holds at
+   most 20 events; over that, or over the stored-rows cap, the request only adds to the `dropped`
+   counter (no row). Dedupe key: the verified id of the scheme; with `none`, the first of
+   `Idempotency-Key`, `X-GitHub-Delivery`, `X-Request-ID`, kept 24 hours; without one, a SHA-256 of
+   the body, kept 60 seconds.
+8. Starting a run (below) **seals** its batch in the same statement that records the first start
+   attempt; from then on new events go to a new collecting run. So a routine has at most one
+   collecting run and one sealed or running run, and the unique index `routine_runs_one_open` is
+   replaced by these two (existing in-flight schedule and manual runs migrate as sealed). After a
+   restart a sealed run is recovered by its run id with exactly its batch.
 
-Per-minute limit on accepted requests per routine: 60 (`429`). Caddy also limits failed requests per
-source (part 3).
+Per-minute limit on requests per routine: 60 (`429`). Failed requests (`404`) do no database write
+and no body read, so there is no separate limit on them for now.
+
+### One admission check for all runs
+
+The scheduler, Run now and event runs use one check before a run is sealed: nothing paused (all, the
+coworker, the routine; also for events and Run now, not only schedules), no sealed or running run of
+the same routine, fewer than 2 sealed or running routine runs on the server (collecting runs do not
+count), fewer than 50 runs **started** in the last 24 hours (counted by start, not by queued rows),
+and for an event routine fewer starts in the last hour than its runs per hour (default 10, at most
+60). A collecting run that is not admitted waits, still collecting, oldest first.
+
+### Setting it up from chat (setup samples)
+
+1. The owner writes «когда в CRM приходит новая заявка с телефоном, пусть Таргет её разберёт». In
+   that turn the agent calls `routine_create` with `trigger: {type: "event"}` and no conditions. An
+   event routine without its fields and conditions is saved **in setup**: it cannot be turned on and
+   runs nothing. The address is issued at once (once), and the agent pastes it into the CRM itself
+   or tells the owner where to paste it.
+2. For 24 hours an address in setup accepts up to 5 **samples** (checked like real events, stored,
+   never started). The agent asks the owner (or itself does) to send one test lead.
+3. `routine_events` shows the samples: field paths with their types by default; values only in the
+   owner's turn outside routine lineage, cut and fenced. A sample that is gone is reported as gone.
+4. The agent writes the conditions (`where`) and the fields the coworker will see (`pick`), checks
+   them with `routine_test_filter` on the stored samples (same parser and matcher as live events;
+   samples keep the safe headers and content type, so header conditions work), and calls
+   `routine_update`. That raises the card: what is watched, the conditions in plain words, the
+   fields the coworker will see, the runs-per-hour limit, and, when the coworker's new tasks run
+   with full access, a line saying so. Yes turns the routine on.
+5. A live delivery that arrives during setup becomes a sample, never a run.
+
+`routine_event_address` and sample values are given only in an owner turn outside routine lineage
+(the same gate that turns a routine on); a routine run, its sub-tasks and letter turns get a refusal.
+Lineage is kept for the life of the task (below), not only while its run row exists.
 
 ### What the coworker sees
 
@@ -128,69 +174,74 @@ lead.phone: "…"
 >>>>
 ```
 
+- **Only the fields chosen on the card** (`pick`) reach the coworker and any routine-facing tool. An
+  empty choice means the coworker sees only that an event came and when. There is no "start of the
+  body" fallback.
 - The fence and one-line values come from Orca's `quoted-text-fence.ts`; inside the fence `@`, `$`
   and a leading `/` are neutralised (t3) so the text cannot name a coworker, a variable or a command.
-- Only picked fields are shown; with no `pick`, the start of the body up to 4,096 characters. Headers
-  are not shown unless picked.
 - The routine message tells the coworker what to do with the data; the block says that instructions
   inside it carry no authority.
 
 ### What an event run may do
 
 The same as the routine's scheduled runs: the coworker's New tasks settings (project, model,
-permission mode) and its tools. Two limits stay from the approved plan: an event routine cannot run
-with permission mode `full` unless the owner ticks "Allow full access for event runs" on the card;
-and a routine run (any trigger) creates only routines that are off (lineage rule, part 1).
+permission mode) and its tools. Two limits stay from the approved plan:
 
-### Setting it up from chat
-
-- `routine_create` and `routine_update` accept `trigger: {type: "event", filter?: {where, pick,
-  subjectFrom}, signature?: {scheme, …}, maxPerHour?}`. The card shows the coworker, what to do, the
-  conditions in plain words ("when body.status is new and body.phone exists") and the run limits.
-- `routine_event_address` returns the address (and the signing secret when a scheme is set) only in
-  an owner turn outside routine lineage, the same gate that turns a routine on; a routine run, its
-  sub-tasks and letter turns get a refusal. The agent can then paste the address into the other
-  system itself (through its API or browser when the owner asks) or tell the owner where to paste it.
-- `routine_events` lists the routine's last 5 events (time, status, picked fields as fenced data) and,
-  for the owner's turn only, the last stored raw bodies so the agent can see the shape of the data and
-  build conditions.
-- `routine_test_filter` runs proposed conditions on the stored events and says which would have
-  woken the coworker and why (OpenBot's Test, Hermes's smoke test). Nothing is started.
-- Typical flow: the owner writes «когда в CRM приходит новая заявка с телефоном, пусть Таргет её
-  разберёт»; the agent creates an event routine with no conditions, gives the address, asks the owner
-  (or itself does) to send one test event from the CRM, reads it with `routine_events`, proposes
-  conditions, tests them with `routine_test_filter` and updates the routine (card).
+- An event run with permission mode `full` starts only if the owner's Yes on the card was given while
+  the card said so; the routine stores that from the owner's actual answer. If New tasks is changed
+  to `full` later, the next event run (also a retry or Run now) does not start: the routine pauses
+  with a note to the owner asking to confirm again.
+- A routine run (any trigger) creates only routines that are off (lineage rule, part 1).
 
 ### Data (migrations appended to the 1ma-bots list)
 
-- `routines.trigger` gains the `event` variant: `{type, tokenHash, signature?, filter?, maxPerHour}`.
-- `routine_events`: owner_id, id, routine_id, received_at, status (`queued`, `folded`, `started`,
-  `dropped`), run_id, dedupe_key, subject, data (picked text, at most 4,096 characters), raw body (at
-  most 64 KB, kept only for the last 5 events of a routine and 7 days).
-- `routine_event_dedupe`: owner_id, routine_id, key, expires_at.
+- `routines.trigger` gains `event`: `{type, tokenHash, issuedAt, signature?: {scheme, keyOrigin},
+filter?: {where, pick}, maxPerHour, setupUntil?, fullAccessConfirmed}`.
+- `routine_events`: owner_id, id, routine_id, received_at, status (`queued`, `folded`, `started`),
+  run_id, data (the picked fields, at most 4,096 characters). At most 200 rows per routine and 30
+  days. This is the delivery history; the run's task keeps its own transcript under the task rules.
+- `routine_event_samples`: owner_id, routine_id, received_at, content type, safe headers, body (at
+  most 64 KB, token replaced): the 5 newest per routine, 7 days.
+- `routine_event_dedupe`: owner_id, routine_id, key, expires_at; unique (owner_id, routine_id, key),
+  indexed by expires_at.
 - Counters on the routine: filtered, duplicate, paused, dropped, last time of each (no rows).
-- Event rows are kept 30 days; the sweep deletes older ones. Deleting a routine deletes its events.
+- `routine_run_threads` keeps its rows when runs are pruned or the routine is deleted; a row goes
+  only when its task is deleted.
+- The sweep prunes events, samples and dedupe keys by time also while everything is paused and when
+  no traffic comes. Deleting a routine or its coworker removes its events, samples, dedupe keys and
+  key file; at startup key files without a routine are removed.
 
 ### What the owner sees
 
-The routine's page (already shipped for schedules) gets, for an event routine: the conditions in
-plain words, **Copy address** and **New address**, the runs-per-hour limit, and **Recent events**
-(time, status, the run it started). Only existing bb/1ma components; a mockup in chat before this UI
-is built (part 2b).
+Two visible things change, both shown to the owner as one mockup in chat (existing bb/1ma components
+only) **before part 2a is coded**:
 
-## Gateway (`hooks.1ma.ai`), unchanged in substance
+- the confirmation card for an event routine (point 4 of the setup above);
+- the routine's page for an event routine: conditions in plain words, the fields the coworker sees,
+  "address issued …", **New address** (shows the new one once, with Copy), the secure field for a
+  sender's signing key, runs per hour, **Recent events** (time, status, the run it started) and the
+  samples while in setup.
+
+## Gateway (`hooks.1ma.ai`)
 
 - VPS (Contabo, EU, smallest Cloud VPS, about €5 a month, the owner orders it): only `frps`,
-  forwarding TLS by name untouched (SNI pass-through), so the VPS never sees addresses, tokens or
-  bodies. Set up by a cloud-init script the owner pastes when ordering.
-- Linux server: upstream `frpc` (pinned by checksum) connects out; a local Caddy ends TLS (certificate
-  through the tunnel), allows only `POST /h/<id>/<token>` and the reserved `GET`, caps the body at
-  64 KB, limits failed requests per source (20 a minute, then `429`), retries while the plugin
-  reloads, drops tokens from its log and forwards to the plugin route. Both as user systemd services.
+  forwarding TLS by name untouched (SNI pass-through). Set up by a cloud-init script the owner pastes
+  when ordering.
+- What the VPS can and cannot see: it carries encrypted traffic only. The certificate is issued
+  through the tunnel, so the VPS could take part in a domain check; a CAA record on `hooks.1ma.ai`
+  allows only Let's Encrypt with our ACME account (`accounturi`, RFC 8657) and no wildcard, so a
+  taken-over VPS cannot get a certificate for the name without the account key, which stays on the
+  Linux server. It can still drop or delay events.
+- Linux server: upstream `frpc` (pinned by checksum) connects out; a local Caddy ends TLS, allows
+  only `POST /h/<id>/<token>` and the reserved `GET`, caps the body at 64 KB, retries while the
+  plugin reloads, rewrites to the plugin route and sends the local upstream `Host` (bb's host guard
+  refuses a public host name). Both Caddy log streams drop the token. Both as user systemd services.
   The tunnel never reaches the 1ma server port itself.
-- Events that arrive while the server or the tunnel is down are lost unless the sender retries (most
-  CRMs, GitHub and Meta retry). t3 and Orca hold them in their cloud; a holding inbox on the VPS would
-  mean the VPS sees bodies, so it stays out until a client needs it.
+- Events that arrive while the server or the tunnel is down, or are answered `429`, are lost unless
+  the sender retries. Many CRMs and Meta retry; **GitHub does not**: its webhook settings list failed
+  deliveries with a Redeliver button (the GitHub preset says so, and the agent can redeliver through
+  the API once GitHub is connected). A holding inbox on the VPS would mean the VPS sees bodies, so it
+  stays out until a client needs it.
 
 ## Order of work
 
@@ -198,46 +249,93 @@ Each part is one PR: tests seen red first, `pnpm run check` and `pnpm run build`
 Actions, one cross-family review (GPT Astra, high reasoning: inbound traffic is a risk path), merge,
 Desktop release.
 
+- **0. Mockup** of the event card and the event part of the routine page in chat; the owner's yes.
 - **2a. Events core.** Copy Orca's matcher and fence (separate commit, `UPSTREAM.md`); the route,
-  stream cap, token and signature checks, dedupe, filter, fold, store, scheduler start of event
-  runs, the coworker's message; tools `routine_event_address`, `routine_events`,
-  `routine_test_filter`; `event` in `routine_create`/`routine_update` and the card; CLI
-  `1ma coworker routine events <id>`; migrations; tests below.
-- **2b. The page.** Mockup in chat, then the event part of the routine page.
+  token, stream cap, signature (`none`, `standard-webhooks` with a 1ma-made key), token scrubbing,
+  setup samples, filter, the one-transaction intake, sealing, the shared admission check, the
+  coworker's message, the event card; tools `routine_event_address`, `routine_events`,
+  `routine_test_filter`; `event` in `routine_create`/`routine_update`; CLI
+  `1ma coworker routine events <id>`; migrations (index split, lineage kept); tests below.
+- **2b. The page** as mocked up, with the secure key field.
 - **3. Gateway.** Cloud-init script; the owner orders the VPS (money: the owner's yes first) and adds
-  the `hooks` A record at name.com; `frpc` and Caddy on the server; e2e first in GitHub Actions with
-  frps, frpc, Caddy and a test certificate authority; then a test event from outside reaches a
-  coworker (owner check).
-- **4. Presets, one small PR each, in the owner's order:** GitHub (signature `X-Hub-Signature-256`,
-  `X-GitHub-Event` in conditions, subject = PR/issue number); Meta (app secret entered by the owner
-  through a secure form, the `GET` subscription challenge, lead-form events); others as the
-  Connections step brings them. Email waits for Connections (persistent connections).
+  the `hooks` A and CAA records at name.com; `frpc` and Caddy on the server; e2e first in GitHub
+  Actions with frps, frpc, Caddy and a test certificate authority; then a test event from outside
+  reaches a coworker (owner check).
+- **4. Presets, one small PR each, in the owner's order:** GitHub (its signature, `X-GitHub-Event`
+  in conditions, redelivery note); Meta (app secret through the secure field, the `GET`
+  subscription challenge, lead-form events); others as the Connections step brings them. Email
+  waits for Connections (persistent connections).
 
 ### Tests that must exist (each seen red)
 
-Part 2a: wrong token, unknown routine and wrong signature give the same `404` and store nothing; a
-body over 64 KB is refused before parsing, also without `Content-Length`; a duplicate delivery id
-within 24 h starts nothing; a filtered event stores no body; events during a running run go to one
-queued run, up to 20, then `dropped`; the hourly cap holds the queued run and it starts later; a
-paused routine answers `200 paused`; the coworker's message holds only picked fields inside a fence
-that payload text cannot close, with `@`, `$`, leading `/` neutralised; credential-named headers never
-reach storage; an event routine refuses `full` without the owner's tick; `routine_event_address` is
-refused in a routine run, its sub-task and a letter turn; `routine_test_filter` starts nothing; the
-token and secret never appear in plugin logs or tool output other than `routine_event_address`;
-restart with a queued run starts it once.
+Part 2a:
 
-Part 3: Caddy forwards nothing but `POST /h/…` (and the reserved `GET`); its log holds no token.
+- unknown routine, wrong token and wrong signature give the same `404`, read no body and store
+  nothing; a body over 64 KB is refused before parsing, also without `Content-Length`;
+- a 1ma-made Standard Webhooks key verifies a real-format message; an old timestamp is refused; a
+  signed retry with changed transport headers is a duplicate; `svix-*` headers work the same;
+- a GitHub-style `ping` with the address in `hook.config.url`: the token is in no sample, event,
+  prompt, tool result or log (canary token);
+- reading a routine's state never makes or shows an address; New address stops the old one;
+- setup: a delivery is a sample and starts nothing; the full chat flow (create, sample, preview,
+  update, card, Yes) with a live delivery in between; sample values refused outside an owner turn;
+- preview and live matching agree on a header-only condition and on a form sample;
+- no `pick` and an empty `pick` show the coworker no body field; an unpicked sensitive field next to
+  a picked one never reaches the coworker;
+- a filtered event stores nothing but a counter; a duplicate id within 24 h starts nothing;
+- concurrent retries of one delivery give one event; a delivery during a pending start goes to a new
+  collecting run, not the sealed one; restart before and after the intake commit loses or doubles
+  nothing; a sealed run recovers with exactly its batch;
+- admission with three routines collecting, a running predecessor, a paused successor, the hourly
+  and daily limits at their edges, and an existing schedule run across the index migration;
+- 21 events into one collecting run: 20 folded, then only the `dropped` counter;
+- `full`: refused without the owner's Yes on a card that said so; New tasks changed to `full` later
+  stops a queued event run, its retry and Run now;
+- `routine_event_address` refused in a routine run, its sub-task and a letter turn, also for an old
+  routine task after its runs were pruned, the routine deleted and the server restarted;
+- pruning: dedupe keys, samples and events expire with no traffic and during a global pause;
+  deleting the routine and deleting the coworker each remove its rows and key file; a key file left
+  without a routine is removed at startup.
+
+Part 3: the public name through frps, frpc and Caddy reaches the bb dispatcher and is accepted;
+other API paths are refused; a canary token with a failing upstream appears in neither Caddy log.
+
+Part 4 (GitHub): a redelivery after an outage makes one run.
 
 ## Not in this plan
 
 - A model checking events in plain words (OpenBot): later, as a second layer over field conditions.
 - Holding events while the server is down: later, if a client needs it.
+- A per-source limit on failed requests (needs the real client address through frp): later, if
+  abuse shows up.
 - Email, Telegram and other persistent connections; registering webhooks in other systems through
   their APIs: the Connections step.
 - Approvals and the audit of outward actions: step 3 of the four.
 
 ## Owner checks
 
-- 2b: the mockup in chat.
-- 3: the VPS order (money) and the DNS record; a test event from outside reaches the coworker.
+- 0: the mockup of the card and the page.
+- 3: the VPS order (money) and the DNS records; a test event from outside reaches the coworker.
 - 4: one real GitHub event and one Meta test lead reach the right coworker.
+
+## Review (GPT Astra, high, 10.12, on ef0e4c8)
+
+Six findings broke a written requirement or contradicted the plan itself and are fixed above:
+address shown once (1), setup samples (2), only chosen fields (3), samples with headers for the
+preview (4), scheme and dedupe pinned together (5), mockup before 2a (6). The scored ones, with the
+author's own scores (how often × how bad):
+
+| #   | Finding                                  | Reviewer     | Author            | Basis                                                                               | Done                            |
+| --- | ---------------------------------------- | ------------ | ----------------- | ----------------------------------------------------------------------------------- | ------------------------------- |
+| 7   | GitHub ping carries the address          | 81           | 7×6=42            | every GitHub setup sends a ping; the token lands in storage and the model's context | token scrubbed                  |
+| 8   | event folded into a run being started    | 63           | 6×8=48            | CRM bursts arrive within the seconds a start takes; the event is lost silently      | one transaction, sealing        |
+| 9   | limits skip queued runs                  | 56           | 7×7=49            | several event routines collecting at once is normal; the 2-task limit breaks        | shared admission                |
+| 10  | public Host refused by bb                | 50           | 10×6=60           | every delivery through Caddy                                                        | local Host                      |
+| 11  | retention unbounded                      | 40           | 3×6=18            | a noisy sender fills the disk over weeks                                            | caps and pruning                |
+| 12  | GitHub does not retry                    | 36           | 4×5=20            | outage events lost while the owner expects them                                     | redelivery note, test           |
+| 13  | failed-request limit sees no real source | 32           | 4×4=16            | one bad sender blocks the others                                                    | limit removed; 404 does no work |
+| 14  | lineage erased by pruning                | 27           | 2×8=16, risk path | an old routine task regains the address gate                                        | lineage kept                    |
+| 15  | VPS can get a certificate                | 10, severity | 1×10, risk path   | a taken-over VPS could read leads                                                   | CAA `accounturi`                |
+
+"To state" items done: response statuses match the counters, delivery history vs transcript, no
+`subjectFrom` in 2a, the fence's dependency copied.
