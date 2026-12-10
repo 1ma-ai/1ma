@@ -1,0 +1,253 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Thu, 10 Dec 2026 14:33:28 +0100
+Subject: [PATCH] 1ma: a server where nobody chose a palette uses the 1ma
+ palette
+
+When the database holds no palette choice and the 1ma Theme plugin is
+loaded, the server reports and serves plugin:1ma-theme:1ma; without the
+plugin it keeps bb's default palette. A saved choice always wins, and
+bb's defaultAppTheme stays bb's, so resetting the theme and the fallback
+for a missing palette work as before.
+---
+ apps/server/src/routes/system.ts              | 18 +++-
+ apps/server/test/system/appearance.test.ts    | 99 ++++++++++++++++++-
+ .../query-costs/settings-maintenance-cases.ts |  5 +
+ packages/db/src/data/app-theme.ts             |  8 +-
+ 4 files changed, 123 insertions(+), 7 deletions(-)
+
+diff --git a/apps/server/src/routes/system.ts b/apps/server/src/routes/system.ts
+index 18b67bd..470bc3d 100644
+--- a/apps/server/src/routes/system.ts
++++ b/apps/server/src/routes/system.ts
+@@ -17,8 +17,8 @@ import {
+   listRunningThreads,
+   getAppKeybindingOverrides,
+   getExperiments,
++  findStoredThemeId,
+   getStoredFaviconColor,
+-  getStoredThemeId,
+   hasActiveThreadAttention,
+   setAppSettings,
+   setAppKeybindingOverrides,
+@@ -29,6 +29,8 @@ import {
+   applyAppKeybindingOverrides,
+   appSettingsSchema,
+   customThemeNameSchema,
++  defaultAppTheme,
++  formatPluginThemeId,
+   isBuiltInThemeId,
+   PERSONAL_PROJECT_ID,
+   resolveCodeTheme,
+@@ -184,6 +186,16 @@ export function registerSystemRoutes(
+     }
+   }
+ 
++  const oneMaThemeId = formatPluginThemeId("1ma-theme", "1ma");
++
++  async function selectedThemeId(): Promise<string> {
++    const stored = findStoredThemeId(deps.db);
++    if (stored !== null) return stored;
++    return (await pluginService.readThemeCss(oneMaThemeId)) === null
++      ? defaultAppTheme.themeId
++      : oneMaThemeId;
++  }
++
+   async function resolveSelectedTheme(
+     themeId: string,
+     faviconColor: AppTheme["faviconColor"],
+@@ -228,7 +240,7 @@ export function registerSystemRoutes(
+       performanceDiagnosticsAvailable:
+         deps.config.performanceDiagnosticsAvailable,
+       appearance: await resolveSelectedTheme(
+-        getStoredThemeId(deps.db),
++        await selectedThemeId(),
+         getStoredFaviconColor(deps.db),
+       ),
+       customThemes: listCustomThemeNames(themeRoot),
+@@ -432,7 +444,7 @@ export function registerSystemRoutes(
+       custom: listCustomThemeNames(themeRoot),
+       plugins: pluginService.listThemes(),
+       active: await resolveSelectedTheme(
+-        getStoredThemeId(deps.db),
++        await selectedThemeId(),
+         getStoredFaviconColor(deps.db),
+       ),
+     }),
+diff --git a/apps/server/test/system/appearance.test.ts b/apps/server/test/system/appearance.test.ts
+index e6d7e71..e55f930 100644
+--- a/apps/server/test/system/appearance.test.ts
++++ b/apps/server/test/system/appearance.test.ts
+@@ -1,11 +1,12 @@
+ import { mkdir, rm, writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+-import { describe, expect, it } from "vitest";
++import { describe, expect, it, vi } from "vitest";
+ import { getStoredFaviconColor, getStoredThemeId } from "@bb/db";
+ import {
+   appThemeSchema,
+   builtInPaletteCodeThemes,
+   defaultAppTheme,
++  type FaviconColorPreference,
+   formatPluginThemeId,
+   resolveCodeTheme,
+ } from "@bb/domain";
+@@ -26,7 +27,7 @@ import {
+   systemConfigResponseSchema,
+ } from "@bb/server-contract";
+ import { readJson } from "../helpers/json.js";
+-import { withTestHarness } from "../helpers/test-app.js";
++import { type TestAppHarness, withTestHarness } from "../helpers/test-app.js";
+ 
+ async function writeCustomTheme(
+   dataDir: string,
+@@ -38,7 +39,101 @@ async function writeCustomTheme(
+   await writeFile(join(dir, "theme.css"), css, "utf8");
+ }
+ 
++const ONE_MA_THEME_ID = formatPluginThemeId("1ma-theme", "1ma");
++const ONE_MA_CSS = ":root { --1ma-text: oklch(0.21 0.006 285.885); }";
++
++function loadOneMaTheme(harness: TestAppHarness) {
++  const readThemeCss = harness.pluginService.readThemeCss.bind(
++    harness.pluginService,
++  );
++  return vi
++    .spyOn(harness.pluginService, "readThemeCss")
++    .mockImplementation(async (themeId) =>
++      themeId === ONE_MA_THEME_ID ? ONE_MA_CSS : readThemeCss(themeId),
++    );
++}
++
++async function readAppearance(harness: TestAppHarness) {
++  return systemConfigResponseSchema.parse(
++    await readJson(await harness.app.request("/api/v1/system/config")),
++  ).appearance;
++}
++
++async function putAppearance(
++  harness: TestAppHarness,
++  themeId: string,
++  faviconColor: FaviconColorPreference,
++) {
++  return harness.app.request("/api/v1/settings/appearance", {
++    method: "PUT",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify({ themeId, faviconColor }),
++  });
++}
++
+ describe("appearance settings", () => {
++  it("uses the 1ma palette when nothing was chosen and its plugin is loaded", async () => {
++    await withTestHarness(async (harness) => {
++      loadOneMaTheme(harness);
++
++      const appearance = await readAppearance(harness);
++      expect(appearance.themeId).toBe(ONE_MA_THEME_ID);
++      expect(appearance.customCss).toBe(ONE_MA_CSS);
++
++      const put = await putAppearance(harness, appearance.themeId, "blue");
++      expect(put.status).toBe(200);
++      expect(getStoredThemeId(harness.db)).toBe(ONE_MA_THEME_ID);
++      expect(getStoredFaviconColor(harness.db)).toBe("blue");
++    });
++  });
++
++  it("keeps a saved palette over the 1ma palette", async () => {
++    await withTestHarness(async (harness) => {
++      loadOneMaTheme(harness);
++      expect((await putAppearance(harness, "nord", "default")).status).toBe(
++        200,
++      );
++
++      const appearance = await readAppearance(harness);
++      expect(appearance).toEqual(appearanceForPalette("nord"));
++      const put = await putAppearance(harness, appearance.themeId, "teal");
++      expect(put.status).toBe(200);
++      expect(await readAppearance(harness)).toEqual(
++        appearanceForPalette("nord", { faviconColor: "teal" }),
++      );
++    });
++  });
++
++  it("falls back to the default palette when a saved 1ma palette's plugin is gone", async () => {
++    await withTestHarness(async (harness) => {
++      const oneMaTheme = loadOneMaTheme(harness);
++      expect(
++        (await putAppearance(harness, ONE_MA_THEME_ID, "default")).status,
++      ).toBe(200);
++      oneMaTheme.mockRestore();
++
++      const appearance = await readAppearance(harness);
++      expect(getStoredThemeId(harness.db)).toBe(ONE_MA_THEME_ID);
++      expect(appearance).toEqual(defaultAppTheme);
++      const put = await putAppearance(harness, appearance.themeId, "teal");
++      expect(put.status).toBe(200);
++      expect(getStoredFaviconColor(harness.db)).toBe("teal");
++    });
++  });
++
++  it("falls back to the default palette when the 1ma plugin is gone and nothing was chosen", async () => {
++    await withTestHarness(async (harness) => {
++      const oneMaTheme = loadOneMaTheme(harness);
++      expect((await readAppearance(harness)).themeId).toBe(ONE_MA_THEME_ID);
++      oneMaTheme.mockRestore();
++
++      const appearance = await readAppearance(harness);
++      expect(appearance).toEqual(defaultAppTheme);
++      const put = await putAppearance(harness, appearance.themeId, "blue");
++      expect(put.status).toBe(200);
++    });
++  });
++
+   it("defaults appearance to the default palette in /system/config", async () => {
+     await withTestHarness(async (harness) => {
+       const response = await harness.app.request("/api/v1/system/config");
+diff --git a/packages/db/scripts/query-costs/settings-maintenance-cases.ts b/packages/db/scripts/query-costs/settings-maintenance-cases.ts
+index ccc9f4d..8786bae 100644
+--- a/packages/db/scripts/query-costs/settings-maintenance-cases.ts
++++ b/packages/db/scripts/query-costs/settings-maintenance-cases.ts
+@@ -30,6 +30,7 @@ import {
+   setSkippedAppUpdate,
+ } from "../../src/data/app-settings.js";
+ import {
++  findStoredThemeId,
+   getStoredFaviconColor,
+   getStoredThemeId,
+   setStoredAppearance,
+@@ -454,6 +455,10 @@ const SETTINGS_CASES: readonly Case[] = [
+     name: `${APP_SETTINGS}#getNewestAppVersion`,
+     run: (db) => getNewestAppVersion(db),
+   },
++  {
++    name: `${APP_THEME}#findStoredThemeId`,
++    run: (db) => findStoredThemeId(db),
++  },
+   {
+     name: `${APP_THEME}#getStoredThemeId`,
+     run: (db) => getStoredThemeId(db),
+diff --git a/packages/db/src/data/app-theme.ts b/packages/db/src/data/app-theme.ts
+index b959b82..52c589f 100644
+--- a/packages/db/src/data/app-theme.ts
++++ b/packages/db/src/data/app-theme.ts
+@@ -9,14 +9,18 @@ import { appTheme } from "../schema.js";
+ 
+ const APP_THEME_ROW_ID = "current";
+ 
+-export function getStoredThemeId(db: DbConnection): string {
++export function findStoredThemeId(db: DbConnection): string | null {
+   const row = db
+     .select({ themeId: appTheme.themeId })
+     .from(appTheme)
+     .where(eq(appTheme.id, APP_THEME_ROW_ID))
+     .get();
+ 
+-  return row?.themeId ?? defaultAppTheme.themeId;
++  return row?.themeId ?? null;
++}
++
++export function getStoredThemeId(db: DbConnection): string {
++  return findStoredThemeId(db) ?? defaultAppTheme.themeId;
+ }
+ 
+ export function getStoredFaviconColor(db: DbConnection): FaviconColorPreference {
