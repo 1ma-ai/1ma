@@ -9,6 +9,7 @@ import { defaultPreferences } from "../../shared/preferences.js";
 
 const app = await loadPluginApp(() => import("../../app"));
 const registration = app.threadLists[0]!;
+const scrollElement = document.createElement("div");
 
 const RUNNING = "thr_8";
 const UNREAD = "thr_10";
@@ -60,7 +61,7 @@ function render(
       activeProjectId: "proj_1ma",
       isCompactViewport: false,
       onNavigate: vi.fn(),
-      searchQuery: "",
+      experimental_scrollElement: scrollElement,
     },
     {
       sidebarThreads: {

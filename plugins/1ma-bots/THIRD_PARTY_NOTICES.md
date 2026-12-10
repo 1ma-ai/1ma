@@ -34,7 +34,7 @@ SOFTWARE.
 The schedule arithmetic and the provider-retry handoff of coworker routines
 (`src/routines/schedule-helpers.ts`, `src/routines/retry-handoff.ts`) are
 copied from the Automations plugin of [bb](https://github.com/get-bb/bb),
-commit a08e116566d1785bc04578a866df8a0359157dd4 (desktop-v0.50.1).
+commit 2f766f523f448b2e2167a5cf8370448e1ab93406 (desktop-v0.51.0).
 
 MIT License
 

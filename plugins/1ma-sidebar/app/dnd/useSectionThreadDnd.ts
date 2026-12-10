@@ -46,6 +46,7 @@ import {
 } from "@/components/ui/use-reorder-dnd";
 import type { ConsumeDragClickSuppression } from "@/components/ui/use-drag-click-suppression";
 import { useNeighborReorderSortable } from "./useNeighborReorderSortable.js";
+import { canKeepSortableItemIds } from "./useStableItemIds.js";
 import {
   getSidebarThreadRowDroppableId,
   parseSidebarThreadRowDroppableId,
@@ -90,6 +91,7 @@ export interface SectionThreadReorderTarget {
 
 export interface SectionThreadDndState {
   activeItemId: string | null;
+  isDragging: boolean;
   activeThread: SidebarThread | null;
   draggedThreadIds: ReadonlySet<string> | null;
   consumeClickSuppression: ConsumeDragClickSuppression;
@@ -149,6 +151,46 @@ interface SectionThreadDndLookup {
   threadByItemId: Map<string, SidebarThread>;
   nodeByItemId: Map<string, ProjectThreadNode>;
   nestParentIdByItemId: Map<string, string>;
+}
+
+function shareItemIdsByParentKey(
+  previous: ReadonlyMap<string, readonly string[]>,
+  next: ReadonlyMap<string, readonly string[]>,
+  dragging: boolean,
+): ReadonlyMap<string, readonly string[]> {
+  if (previous === next) return previous;
+  let changed = previous.size !== next.size;
+  const shared = new Map<string, readonly string[]>();
+  for (const [parentKey, itemIds] of next) {
+    const previousItemIds = previous.get(parentKey);
+    if (
+      previousItemIds !== undefined &&
+      canKeepSortableItemIds(
+        previousItemIds,
+        itemIds,
+        dragging || parentKey === PINNED_THREAD_PARENT_KEY,
+      )
+    ) {
+      shared.set(parentKey, previousItemIds);
+    } else {
+      shared.set(parentKey, itemIds);
+      changed = true;
+    }
+  }
+  return changed ? shared : previous;
+}
+
+function useSharedItemIdsByParentKey(
+  next: ReadonlyMap<string, readonly string[]>,
+  dragging: boolean,
+): ReadonlyMap<string, readonly string[]> {
+  const [kept, setKept] = useState(next);
+  const shared = useMemo(
+    () => shareItemIdsByParentKey(kept, next, dragging),
+    [dragging, kept, next],
+  );
+  if (shared !== kept) setKept(shared);
+  return shared;
 }
 
 interface SectionThreadUpdate {
@@ -1211,6 +1253,7 @@ export function useSectionThreadDnd({
   });
   const setCollapsedSections = useSetAtom(sidebarCollapsedThreadSectionsAtom);
   const [activeThread, setActiveThread] = useState<SidebarThread | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [dragOverParentKey, setDragOverParentKey] = useState<string | null>(
     null,
   );
@@ -1262,6 +1305,7 @@ export function useSectionThreadDnd({
 
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
+      setIsDragging(true);
       const activeId =
         typeof event.active.id === "string" ? event.active.id : null;
       const thread = activeId
@@ -1448,6 +1492,7 @@ export function useSectionThreadDnd({
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
+      setIsDragging(false);
       draggingThreadRef.current = false;
       clearDropDwell();
       clearNestCandidate();
@@ -1567,6 +1612,7 @@ export function useSectionThreadDnd({
   );
 
   const handleDragCancel = useCallback(() => {
+    setIsDragging(false);
     draggingThreadRef.current = false;
     clearDropDwell();
     clearProjectedDrag();
@@ -1664,14 +1710,19 @@ export function useSectionThreadDnd({
   }, [clearProjectedDrag, dropDecisionLanded]);
 
   const activeItemId = activeIdRef.current;
+  const itemIdsByParentKey = useSharedItemIdsByParentKey(
+    lookup.itemIdsByParentKey,
+    isDragging,
+  );
   const state = useMemo<SectionThreadDndState>(
     () => ({
       activeItemId: dropDecisionLanded ? null : activeItemId,
+      isDragging,
       activeThread: dropDecisionLanded ? null : activeThread,
       draggedThreadIds: dropDecisionLanded ? null : draggedThreadIds,
       consumeClickSuppression,
       dndContextProps,
-      itemIdsByParentKey: lookup.itemIdsByParentKey,
+      itemIdsByParentKey,
       onClickCapture,
       dragOverParentKey:
         dropDecisionLanded || reorderTarget !== null ? null : dragOverParentKey,
@@ -1682,8 +1733,7 @@ export function useSectionThreadDnd({
       nestTarget: dropDecisionLanded ? null : rowDrop,
       nestPreviewBeforeKey: null,
       reorderTarget: dropDecisionLanded ? null : reorderTarget,
-      pinnedItemIds:
-        lookup.itemIdsByParentKey.get(PINNED_THREAD_PARENT_KEY) ?? [],
+      pinnedItemIds: itemIdsByParentKey.get(PINNED_THREAD_PARENT_KEY) ?? [],
       pinnedReorderPending,
     }),
     [
@@ -1694,7 +1744,8 @@ export function useSectionThreadDnd({
       draggedThreadIds,
       dragOverParentKey,
       dropDecisionLanded,
-      lookup,
+      isDragging,
+      itemIdsByParentKey,
       onClickCapture,
       pinnedReorderPending,
       reorderTarget,

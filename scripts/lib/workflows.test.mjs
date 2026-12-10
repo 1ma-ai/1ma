@@ -1245,10 +1245,13 @@ function register({ workflows, required }) {
         for (const where of ["step", "job default"])
           breaks(
             copyOf("bots-e2e.yml", (w) => {
-              const { e2e } = w.jobs;
-              const install = e2e.steps.find((step) => installsAtRoot(e2e, step));
+              const { server } = w.jobs;
+              const install = server.steps.find((step) => installsAtRoot(server, step));
               if (where === "step") install["working-directory"] = folder;
-              else e2e.defaults = { run: { "working-directory": folder } };
+              else {
+                delete install["working-directory"];
+                server.defaults = { run: { "working-directory": folder } };
+              }
               asking(w).env.PATHS = asked(w)
                 .filter((path) => path !== "package.json")
                 .join("\n");
@@ -1459,6 +1462,71 @@ test("keeps the required Bots job in every runbook snapshot when it already uses
     assert.equal(Object.hasOwn(workflow.jobs, id), step < 2, label);
     assert.equal(requiredId === id, step === 0, label);
   }
+});
+
+// bots-e2e.yml tests the server package as desktop.yml builds it for users:
+// the build steps of its server job are linux-server's steps of the same name.
+// desktop.yml's linux-server builds the package users get; bots-e2e.yml's
+// server job has to build the same one. Every step up to the packed tarball
+// counts, in order, toolchain setup included; only the typecheck, which
+// changes nothing in the package, is Desktop's alone.
+const SERVER_PACKED = "Pack the server package";
+const DESKTOP_ONLY_STEPS = new Set([
+  "Typecheck the server and the plugins the 1ma patches touch, as bb's CI does",
+]);
+function buildsTheServerLikeDesktop(desktop, bots) {
+  const built = desktop.jobs["linux-server"];
+  const tested = bots.jobs.server;
+  assert.ok(tested !== undefined, "bots-e2e.yml has no server job");
+  for (const key of ["runs-on", "env", "defaults"])
+    assert.deepEqual(tested[key], built[key], `bots-e2e.yml server has another ${key}`);
+  const upTo = (steps) => {
+    const packed = steps.findIndex((step) => nameOf(step) === SERVER_PACKED);
+    assert.ok(packed >= 0, `a server job lacks "${SERVER_PACKED}"`);
+    return steps.slice(0, packed + 1);
+  };
+  const own = upTo(built.steps).filter((step) => !DESKTOP_ONLY_STEPS.has(nameOf(step)));
+  const copy = upTo(tested.steps);
+  assert.deepEqual(
+    copy.map((step) => nameOf(step) ?? step.uses),
+    own.map((step) => nameOf(step) ?? step.uses),
+    "bots-e2e.yml server does not take desktop.yml's steps in order",
+  );
+  own.forEach((step, index) =>
+    assert.deepEqual(
+      copy[index],
+      step,
+      `bots-e2e.yml server "${nameOf(step) ?? step.uses}" is not desktop.yml's step`,
+    ),
+  );
+}
+
+test("the Bots end-to-end tests build the server package with Desktop's steps", () => {
+  const workflow = (file) =>
+    structuredClone(repository.workflows.find((entry) => entry.file === file));
+  buildsTheServerLikeDesktop(workflow("desktop.yml"), workflow("bots-e2e.yml"));
+  const drifted = workflow("bots-e2e.yml");
+  drifted.jobs.server.steps.find((step) => step.name === "Install dependencies").run =
+    "pnpm install";
+  assert.throws(
+    () => buildsTheServerLikeDesktop(workflow("desktop.yml"), drifted),
+    /server "Install dependencies" is not desktop.yml's step/u,
+  );
+  // A Desktop-only change of the Node version that builds the tarball.
+  const newNode = workflow("desktop.yml");
+  newNode.jobs["linux-server"].steps.find((step) =>
+    step.uses?.startsWith("actions/setup-node@"),
+  ).with["node-version"] = "26.x";
+  assert.throws(
+    () => buildsTheServerLikeDesktop(newNode, workflow("bots-e2e.yml")),
+    /server "actions\/setup-node@[0-9a-f]+" is not desktop.yml's step/u,
+  );
+  const newStep = workflow("desktop.yml");
+  newStep.jobs["linux-server"].steps.splice(2, 0, { name: "Install a tool", run: "true" });
+  assert.throws(
+    () => buildsTheServerLikeDesktop(newStep, workflow("bots-e2e.yml")),
+    /does not take desktop.yml's steps in order/u,
+  );
 });
 
 registerAll(repository);

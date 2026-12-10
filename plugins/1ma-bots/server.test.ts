@@ -359,7 +359,7 @@ function setup(settings: Record<string, number> = {}) {
           await bbCalls.after?.("update", [threadId]);
           return updated;
         },
-        list: async (filter = {}) => {
+        list: async (filter) => {
           await bbCalls.before?.("list", filter.threadIds ?? []);
           const rows = [...(filter.threadIds?.map(threadOf) ?? threads.values())]
             .filter(
@@ -5943,7 +5943,13 @@ describe("coworker mentions", () => {
     await t.rpc("bots.v1.setHidden", { botId: hidden.id, hidden: true });
     const provider = t.harness.registrations.mentionProviders.find((p) => p.id === "coworkers")!;
     expect(
-      await provider.search({ trigger: "@", query: "Seo", projectId: null, threadId: null }),
+      await provider.search({
+        trigger: "@",
+        query: "Seo",
+        projectId: null,
+        threadId: null,
+        experimental_signal: new AbortController().signal,
+      }),
     ).toEqual([{ id: bot.id, title: "SEO", subtitle: "Analytics" }]);
     expect(await provider.resolve(bot.id)).toEqual({ context: "Coworker: SEO. Role: Analytics." });
     expect(await provider.resolve(hidden.id)).toEqual({ context: "Coworker: SEO hidden." });

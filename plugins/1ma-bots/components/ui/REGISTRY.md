@@ -2,7 +2,7 @@
 
 `components/ui`, `lib` and `hooks` are bb's plugin registry items, copied
 unchanged from `packages/plugin-registry/r/*.json` at the tag
-`desktop-v0.50.1` of https://github.com/get-bb/bb (MIT, Copyright (c) bb
+`desktop-v0.51.0` of https://github.com/get-bb/bb (MIT, Copyright (c) bb
 contributors), the bb release pinned in the root `package.json`. Items:
 button, input, textarea, label, empty-state, dropdown-menu,
 confirm-delete-dialog, question-form, resource-list, resource-pagination,

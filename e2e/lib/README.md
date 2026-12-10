@@ -6,7 +6,8 @@ Never start a server, a browser or these tests on the workstation.
 Used by `e2e/bots` and `e2e/superagent`; a change here runs both suites. A
 helper one suite needs goes here, not into a copy inside the suite.
 
-- `server-version.txt`: the one pinned 1ma server release both suites install.
+- `server-version.txt`: the one pinned 1ma server release both suites install;
+  `e2e/bots` updates it to the package built from the commit under test.
 - `install-server.mjs`: downloads that release, checks it against `SHA256SUMS`,
   installs it under `$E2E_ROOT/server-package`.
 - `servers.mjs`: `Server` (start, graceful stop with SIGTERM, `crash` with
@@ -36,3 +37,19 @@ helper one suite needs goes here, not into a copy inside the suite.
 
 A suite needs `E2E_ROOT` (a scratch directory) and `node e2e/lib/install-server.mjs`
 with `GH_TOKEN` set before its tests start.
+
+## Bots and Sidebar
+
+Since 0.50.2 the 1ma server package has Bots and Sidebar built in
+(`desktop/embedded-plugins.json`), and a 1ma server refuses to install a
+plugin with a built-in plugin's id from a folder. So `e2e/bots` does not
+install them: `bots-e2e.yml` builds the server package from the commit under
+test with the steps of `desktop.yml`'s `linux-server` job (its `server` job;
+`scripts/lib/workflows.test.mjs` holds the steps equal) and passes it to the
+tests as `E2E_BUILT_SERVER_DIR`. The tests start the pinned release on an
+empty data folder, leave a coworker, its conversations and the sidebar choice
+there, and update the same server to the built package, as a user's server is
+updated; every test then runs on the built package. Plugins that are not built
+in (the suite's `mention-observer`) are still installed from their folder.
+The workflow runs for every change that goes into that package, so a bb update
+or a 1ma patch is tested with the plugins as well.

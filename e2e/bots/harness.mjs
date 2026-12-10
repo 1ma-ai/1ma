@@ -1,4 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { Fleet, STUB_MODEL, STUB_PROVIDER, requireEnv, waitFor } from "../lib/servers.mjs";
@@ -16,25 +23,21 @@ export function signal(name) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, name), "");
 }
-export const pluginDirs = {
-  bots: path.resolve(import.meta.dirname, "../../plugins/1ma-bots"),
-  sidebar: path.resolve(import.meta.dirname, "../../plugins/1ma-sidebar"),
+// The 1ma server packages the tests run: the pinned release
+// (e2e/lib/install-server.mjs) and the package the workflow builds from this
+// commit, with this commit's Bots and Sidebar built in as users get them.
+export const packages = {
+  released: path.join(scratch, "server-package"),
+  built: requireEnv("E2E_BUILT_SERVER_DIR"),
 };
 
-// The plugins as released, built by the workflow from main.
-export function releasedDirs() {
-  const released = requireEnv("E2E_RELEASED_DIR");
-  return {
-    bots: path.join(released, "plugins/1ma-bots"),
-    sidebar: path.join(released, "plugins/1ma-sidebar"),
-  };
-}
-
-export const fleet = new Fleet({ root, packageDir: path.join(scratch, "server-package") });
+export const fleet = new Fleet({ root, packageDir: packages.released });
 // bb's custom ACP agents have no fork support. Exercise its fork-capable omp
 // registration against the same offline agent used for ordinary conversations.
 export const server = fleet.add("bots", {
   env: {
+    // bb 0.51's first-run setup has no skip button; the server marks it done.
+    BB_SKIP_ONBOARDING: "1",
     PATH: `${path.join(import.meta.dirname, "bin")}${path.delimiter}${process.env.PATH}`,
     E2E_STUB_LOG: stubLog,
   },
@@ -51,13 +54,38 @@ export function stubRecords() {
 
 export const rpc = (method, input) => server.rpc(BOTS, method, input);
 
-export async function setUp() {
+// The plugins by id once Bots and Sidebar run built into `packageDir`: a
+// plugin installed from a folder, or one from the other package, fails.
+export async function builtIn(packageDir) {
+  const where = realpathSync(packageDir) + path.sep;
+  return waitFor(`${BOTS} and ${SIDEBAR} built into ${packageDir}`, 120_000, async () => {
+    const { plugins } = await server.api("GET", "/plugins");
+    const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
+    for (const id of [BOTS, SIDEBAR]) {
+      const plugin = byId.get(id);
+      if (plugin?.status !== "running") return false;
+      if (plugin.source !== `builtin:${id}` || !realpathSync(plugin.rootDir).startsWith(where))
+        throw new Error(`${id} comes from ${plugin.source} at ${plugin.rootDir}`);
+    }
+    return byId;
+  });
+}
+
+// The server starts on the released package, `onReleased` leaves data there,
+// and the server is updated to the built package on the same data folder, as
+// a user's server is updated. Every test then runs on the built package.
+export async function setUp(onReleased) {
   await fleet.startAll();
-  server.installPlugin(pluginDirs.bots);
-  server.installPlugin(pluginDirs.sidebar);
+  await builtIn(packages.released);
   server.registerStubAgent(stubLog);
   projects.alpha = await server.createProject("Alpha", path.join(root, "repos/alpha"));
   projects.beta = await server.createProject("Beta", path.join(root, "repos/beta"));
+  await onReleased();
+  await server.stop();
+  server.packageDir = packages.built;
+  server.start();
+  await server.waitReady();
+  await builtIn(packages.built);
 }
 
 export async function createBot(name, fields = {}) {

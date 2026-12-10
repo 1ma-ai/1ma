@@ -25,6 +25,12 @@ export async function selectSidebar() {
     value: PROVIDER_KEY,
   });
   server.bb([SIDEBAR, "prefs", "set", "organizationMode", "project"]);
+  return sidebarChoice();
+}
+
+// The list the UI shows and the grouping the copy keeps, as selectSidebar
+// leaves them.
+export async function sidebarChoice() {
   return {
     provider: (await preferences())[PROVIDER_PREFERENCE]?.value,
     mode: JSON.parse(server.bb([SIDEBAR, "prefs", "get", "organizationMode"])),

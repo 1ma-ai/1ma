@@ -11,26 +11,30 @@ import { ProjectList } from "./app/list/ProjectList.js";
 import { useSidebarThreadReveal } from "./app/list/useSidebarThreadReveal.js";
 import { moveThreadAction } from "./app/rows/moveThreadAction.js";
 import { ThreadSelectionProvider } from "./app/selection/threadSelection.js";
+import { SidebarScrollAreaProvider } from "./app/ui/sidebar.js";
 
 function ThreadList({
   activeThreadId,
   isCompactViewport,
   onNavigate,
+  experimental_scrollElement,
 }: PluginThreadListProps) {
   useSidebarThreadReveal();
   return (
     <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
-      <TooltipProvider>
-        <PreferencesSync />
-        <ThreadSelectionProvider activeThreadId={activeThreadId}>
-          <BotDropProvider>
-            <ProjectList
-              activeThreadId={activeThreadId}
-              onProjectSelect={onNavigate}
-            />
-          </BotDropProvider>
-        </ThreadSelectionProvider>
-      </TooltipProvider>
+      <SidebarScrollAreaProvider scrollElement={experimental_scrollElement}>
+        <TooltipProvider>
+          <PreferencesSync />
+          <ThreadSelectionProvider activeThreadId={activeThreadId}>
+            <BotDropProvider>
+              <ProjectList
+                activeThreadId={activeThreadId}
+                onProjectSelect={onNavigate}
+              />
+            </BotDropProvider>
+          </ThreadSelectionProvider>
+        </TooltipProvider>
+      </SidebarScrollAreaProvider>
     </CompactViewportOverrideProvider>
   );
 }
