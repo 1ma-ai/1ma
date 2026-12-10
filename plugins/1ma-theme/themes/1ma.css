@@ -1,7 +1,12 @@
-/* 1ma theme. Stage 1 starting point: an exact copy of bb's default palette,
- * typography and terminal colors, so every later change is a deliberate
- * difference from bb. Values come from apps/app/src/components/ui/theme.css
- * of the bb commit recorded in ../UPSTREAM.md. */
+/* 1ma theme. Started as an exact copy of bb's default palette, typography
+ * and terminal colors (apps/app/src/components/ui/theme.css of the bb commit
+ * recorded in ../UPSTREAM.md); every value that differs from bb is a
+ * deliberate 1ma choice, marked "1ma:" below.
+ *
+ * 1ma: text colors and type sizes follow t3code's choices (MIT): Inter,
+ * 14px desktop / 16px phone body text, zinc/neutral text colors. Only text
+ * roles change; --ink and --canvas stay bb's because bb derives surfaces,
+ * hover fills and borders from them. */
 
 :root,
 .light {
@@ -11,10 +16,21 @@
   /* Accent */
   --primary: oklch(0.27 0 0);
   --primary-foreground: oklch(1 0 0);
-  /* Text tiers */
-  --muted-foreground: oklch(0.44 0 0);
-  --subtle-foreground: oklch(0.5 0 0);
-  --readback-foreground: oklch(0.47 0 0);
+  /* Text tiers. 1ma: zinc-900 text, zinc-500 for the quieter tiers. */
+  --1ma-text: oklch(0.21 0.006 285.885);
+  --muted-foreground: oklch(0.552 0.016 285.938);
+  --subtle-foreground: oklch(0.552 0.016 285.938);
+  --readback-foreground: oklch(0.552 0.016 285.938);
+  /* 1ma: text roles. Every role bb points at --ink reads --1ma-text instead. */
+  --foreground: var(--1ma-text);
+  --card-foreground: var(--1ma-text);
+  --popover-foreground: var(--1ma-text);
+  --secondary-foreground: var(--1ma-text);
+  --accent-foreground: var(--1ma-text);
+  --attention-foreground: var(--1ma-text);
+  --pill-foreground: var(--1ma-text);
+  --sidebar-foreground: var(--1ma-text);
+  --sidebar-accent-foreground: var(--1ma-text);
   /* Semantic and status */
   --destructive: oklch(0.45 0.19 25.8625);
   --destructive-foreground: oklch(1 0 0);
@@ -29,11 +45,11 @@
   /* Shape */
   --radius: 0.5rem;
   /* Fonts */
-  --font-sans: "Inter Variable", Inter, sans-serif;
+  /* 1ma: Inter everywhere (bb bundles it, Cyrillic included), system fallback. */
+  --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
   --font-serif: Georgia, serif;
-  --font-mono:
-    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
-    monospace;
+  /* 1ma: no ui-monospace, some engines map it to a proportional face. */
+  --font-mono: "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --font-terminal:
     "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Symbols Nerd Font Mono", ui-monospace,
     SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -79,10 +95,21 @@
   /* Accent */
   --primary: oklch(0.82 0 0);
   --primary-foreground: oklch(0.2178 0 0);
-  /* Text tiers */
-  --muted-foreground: oklch(0.78 0 0);
-  --subtle-foreground: oklch(0.68 0 0);
-  --readback-foreground: oklch(0.715 0 0);
+  /* Text tiers. 1ma: neutral-100 text, neutral-400 for the quieter tiers. */
+  --1ma-text: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --subtle-foreground: oklch(0.708 0 0);
+  --readback-foreground: oklch(0.708 0 0);
+  /* 1ma: text roles. Every role bb points at --ink reads --1ma-text instead. */
+  --foreground: var(--1ma-text);
+  --card-foreground: var(--1ma-text);
+  --popover-foreground: var(--1ma-text);
+  --secondary-foreground: var(--1ma-text);
+  --accent-foreground: var(--1ma-text);
+  --attention-foreground: var(--1ma-text);
+  --pill-foreground: var(--1ma-text);
+  --sidebar-foreground: var(--1ma-text);
+  --sidebar-accent-foreground: var(--1ma-text);
   /* Semantic and status */
   --destructive: oklch(0.56 0.19 22.1703);
   --destructive-foreground: oklch(1 0 0);
@@ -127,4 +154,94 @@
   --ansi-bg-fg-13: #000000;
   --ansi-bg-fg-14: #000000;
   --ansi-bg-fg-15: #000000;
+}
+
+/* 1ma: type scale. bb sizes text through Tailwind's --text-* tokens: 13px
+ * body on desktop and a larger set on phones (theme.css, "Typography scale
+ * overrides"). This sheet loads after bb's, so its :root values would also
+ * replace bb's phone set; the phone block below therefore repeats the whole
+ * set and must stay after the desktop block. */
+:root {
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+}
+
+/* Phones (bb's breakpoint): 16px body text. bb shows body text and the
+ * composer as text-sm on desktop and text-base on phones, so both are 16px. */
+@media (max-width: 767px) and (pointer: coarse) {
+  :root {
+    --text-2xs: 0.6875rem;
+    --text-2xs--line-height: 0.9375rem;
+    --text-xs: 0.875rem;
+    --text-xs--line-height: 1.25rem;
+    --text-sm: 1rem;
+    --text-sm--line-height: 1.5rem;
+    --text-base: 1rem;
+    --text-base--line-height: 1.5rem;
+  }
+}
+
+/* 1ma: element rules. Only on semantic roles and data attributes bb emits,
+ * never on Tailwind class names; the e2e typography check (e2e/bots) fails
+ * when bb moves one of them. */
+
+/* Menus, selects and pickers read like body text. */
+:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]) {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+:is([role="dialog"], [role="alertdialog"]) h2 {
+  font-size: 1.25rem;
+  line-height: 1.375;
+}
+
+section[data-settings-anchor] h2 {
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+
+time {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-promptbox-editor-content] .ProseMirror p.is-editor-empty:first-child::before {
+  font-weight: 400;
+}
+
+/* Markdown (chat answers, plans, previews). After the dialog rule, so a
+ * heading inside a dialog's markdown keeps the markdown size. */
+[data-markdown-preview] :is(h1, h2, h3, h4) {
+  font-weight: 600;
+  line-height: 1.3;
+}
+[data-markdown-preview] h1 {
+  font-size: 1.25rem;
+}
+[data-markdown-preview] h2 {
+  font-size: 1.125rem;
+}
+[data-markdown-preview] h3 {
+  font-size: 1rem;
+}
+[data-markdown-preview] h4 {
+  font-size: var(--text-sm);
+}
+[data-markdown-preview] :is(h5, h6) {
+  text-transform: none;
+}
+[data-markdown-preview] :not(pre) > code {
+  font-size: 0.85em;
+}
+[data-markdown-preview] :is(pre, pre code) {
+  font-size: 0.8125rem;
+}
+@media (max-width: 767px) and (pointer: coarse) {
+  [data-markdown-preview] :is(pre, pre code) {
+    font-size: var(--text-xs);
+  }
 }

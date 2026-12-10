@@ -30,6 +30,17 @@ const semantic = [
   "--diff-removed",
   "--pr-merged",
 ];
+const textRoles = [
+  "--foreground",
+  "--card-foreground",
+  "--popover-foreground",
+  "--secondary-foreground",
+  "--accent-foreground",
+  "--attention-foreground",
+  "--pill-foreground",
+  "--sidebar-foreground",
+  "--sidebar-accent-foreground",
+];
 const fonts = ["--font-sans", "--font-serif", "--font-mono", "--font-terminal"];
 const ansi = [
   ...Array.from({ length: 16 }, (_, i) => `--ansi-${i}`),
@@ -76,6 +87,43 @@ describe("1ma theme stylesheet", () => {
       expect(light.has(token), token).toBe(false);
       expect(dark.has(token), token).toBe(false);
     }
+  });
+
+  it("keeps bb's anchors, so surfaces and borders do not move", () => {
+    // bb derives surfaces, hover fills and borders from --ink and --canvas;
+    // 1ma changes text through the text roles only.
+    expect(light.get("--ink")).toBe("oklch(0.3211 0 0)");
+    expect(light.get("--canvas")).toBe("oklch(1 0 0)");
+    expect(dark.get("--ink")).toBe("oklch(0.81 0 0)");
+    expect(dark.get("--canvas")).toBe("oklch(0.195 0 0)");
+  });
+
+  it("points every text role bb ties to --ink at the 1ma text color in both modes", () => {
+    for (const mode of [light, dark]) {
+      expect(mode.has("--1ma-text")).toBe(true);
+      for (const role of textRoles) expect(mode.get(role), role).toBe("var(--1ma-text)");
+    }
+  });
+
+  it("uses Inter first and no ui-monospace", () => {
+    expect(light.get("--font-sans")).toMatch(/^"Inter Variable", Inter,/);
+    expect(light.get("--font-mono")).not.toContain("ui-monospace");
+  });
+
+  it("sets 14px desktop and 16px phone body text, phone block after the desktop one", () => {
+    const desktop = css.indexOf(":root {\n  --text-2xs");
+    const phone = css.indexOf("@media (max-width: 767px) and (pointer: coarse) {\n  :root {");
+    expect(desktop, "desktop scale").toBeGreaterThanOrEqual(0);
+    expect(phone, "phone scale").toBeGreaterThan(desktop);
+    const desktopTokens = tokens(css.slice(desktop, css.indexOf("\n}", desktop)));
+    const phoneTokens = tokens(css.slice(phone, css.indexOf("\n  }", phone)));
+    expect(desktopTokens.get("--text-sm")).toBe("0.875rem");
+    // The phone block replaces bb's own phone set, so it repeats all of it.
+    for (const token of ["--text-2xs", "--text-xs", "--text-sm", "--text-base"]) {
+      expect(phoneTokens.has(token), token).toBe(true);
+    }
+    expect(phoneTokens.get("--text-sm")).toBe("1rem");
+    expect(phoneTokens.get("--text-base")).toBe("1rem");
   });
 
   it("stays within bb's stylesheet limits and avoids @scope", () => {

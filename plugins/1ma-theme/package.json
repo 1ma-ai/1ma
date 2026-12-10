@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-1ma-theme",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Тема 1ma для bb: палитра, типографика и цвета терминала.",
   "license": "MIT",
@@ -35,7 +35,7 @@
       {
         "id": "1ma",
         "name": "1ma",
-        "description": "Тема 1ma. Пока совпадает с темой bb по умолчанию; правки накапливаются здесь.",
+        "description": "The 1ma look: Inter type, 14px text (16px on phones), clearer text colors.",
         "css": "./themes/1ma.css"
       }
     ]

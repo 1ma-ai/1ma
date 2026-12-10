@@ -46,6 +46,18 @@ import {
   threadLink,
   waitDrawn,
 } from "./sidebar.mjs";
+import {
+  BB_PALETTE,
+  DEVICES,
+  PALETTE,
+  SAMPLE_ANSWER,
+  colorsOf,
+  measure,
+  openThread,
+  shoot,
+  usePalette,
+  waitPalette,
+} from "./typography.mjs";
 
 const SECOND = 1000;
 async function activeThreadIds() {
@@ -1624,4 +1636,125 @@ describe("1ma-sidebar with the bots block", () => {
       server.bb(["plugin", "enable", BOTS]);
     }
   });
+});
+
+// The 1ma theme's type and text colors, measured on rendered elements of the
+// built server on a desktop and a phone, so a bb release that moves what the
+// theme styles fails here. Screenshots before (bb's palette) and after.
+describe("1ma theme typography", () => {
+  const EXPECTED = {
+    desktop: {
+      body: 14,
+      heading: 18,
+      codeBlock: 13,
+      composer: 14,
+      menuItem: 14,
+      settingsTitle: 16,
+    },
+    phone: { body: 16, heading: 18, codeBlock: 14, composer: 16 },
+  };
+  const TEXT = { light: "oklch(0.21 0.006 285.885)", dark: "oklch(0.97 0 0)" };
+  const INK = { light: "oklch(0.3211 0 0)", dark: "oklch(0.81 0 0)" };
+  let browser;
+  let sample;
+
+  before(async () => {
+    sample = regularThread(
+      projects.alpha,
+      "Typography sample",
+      `Why does the widget stop answering at night? [stub:reply ${SAMPLE_ANSWER}]`,
+    );
+    await waitTurns(sample, 1);
+    browser = await launch();
+  });
+
+  after(async () => {
+    await browser?.close();
+    usePalette(BB_PALETTE);
+  });
+
+  for (const [palette, tag] of [
+    [BB_PALETTE, "before"],
+    [PALETTE, "after"],
+  ]) {
+    for (const device of Object.keys(DEVICES)) {
+      for (const theme of ["light", "dark"]) {
+        it(`${tag === "before" ? "shows bb's" : "applies the 1ma"} type on a ${device} in the ${theme} theme`, async () => {
+          usePalette(palette);
+          const { context, page, problems } = await openThread(browser, {
+            device,
+            theme,
+            threadId: sample,
+          });
+          try {
+            await waitPalette(page, palette);
+            await shoot(page, `${tag}-${device}-${theme}`);
+            if (tag === "before") return;
+
+            const seen = await measure(page);
+            const want = EXPECTED[device];
+            const px = (value) => Math.round(parseFloat(value) * 10) / 10;
+            assert.equal(seen.phoneScale, device === "phone", "the phone type scale applies");
+            assert.ok(seen.interLoaded, "Inter is loaded");
+            assert.match(seen.proseFont, /^"Inter Variable"/);
+            assert.deepEqual(
+              {
+                body: px(seen.body),
+                heading: px(seen.heading.size),
+                headingWeight: seen.heading.weight,
+                inlineCode: px(seen.inlineCode),
+                codeBlock: px(seen.codeBlock),
+                composer: px(seen.composer),
+              },
+              {
+                body: want.body,
+                heading: want.heading,
+                headingWeight: "600",
+                inlineCode: px(want.body * 0.85),
+                codeBlock: want.codeBlock,
+                composer: want.composer,
+              },
+            );
+            const [text, ink] = await colorsOf(page, [TEXT[theme], INK[theme]]);
+            assert.deepEqual(
+              {
+                text: seen.colors.text,
+                foreground: seen.colors.foreground,
+                heading: seen.heading.color,
+                ink: seen.colors.ink,
+              },
+              { text, foreground: text, heading: text, ink },
+              "text uses the 1ma color; bb's ink, which surfaces derive from, is unchanged",
+            );
+
+            if (device === "desktop") {
+              const actions = page.getByRole("button", { name: "Alpha actions", exact: true });
+              await page.locator("[data-sidebar-rename-row]", { has: actions }).first().hover();
+              await actions.click();
+              const item = page.getByRole("menuitem").first();
+              await item.waitFor({ timeout: 10 * SECOND });
+              await shoot(page, `after-menu-${theme}`);
+              assert.equal(
+                px(await item.evaluate((n) => getComputedStyle(n).fontSize)),
+                want.menuItem,
+              );
+              await page.keyboard.press("Escape");
+
+              await page.goto(`${server.url}/settings`);
+              const title = page.locator("section[data-settings-anchor] h2").first();
+              await waitDrawn(page, title, `settings-${theme}`);
+              await shoot(page, `after-settings-${theme}`);
+              assert.equal(
+                px(await title.evaluate((n) => getComputedStyle(n).fontSize)),
+                want.settingsTitle,
+              );
+            }
+            assert.deepEqual(problems, []);
+          } finally {
+            await context.close();
+          }
+        });
+      }
+    }
+  }
 });
