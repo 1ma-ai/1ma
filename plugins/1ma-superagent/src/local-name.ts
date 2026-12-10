@@ -14,6 +14,8 @@ export const SERVER_COLUMNS = [
 export const SERVER_LISTS = [
   ["pr_links", "conflict_chat"],
   ["pr_links", "branch_hint"],
+  ["pr_claim_choices", "claimants"],
+  ["pr_claim_choices", "chosen"],
 ] as const;
 
 export interface LocalName {

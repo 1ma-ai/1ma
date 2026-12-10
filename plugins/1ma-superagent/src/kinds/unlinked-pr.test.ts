@@ -224,6 +224,34 @@ describe("unlinked PR questions", async () => {
     expect(prStore.get("example/app", 7)?.linkKind).toBeNull();
   });
 
+  it("does not link a PR that two tasks claimed while its card was open", async () => {
+    const { prStore, questions, kinds, openCard } = setup();
+    const id = await openCard();
+    prStore.record(
+      {
+        repo: "example/app",
+        number: 7,
+        state: "open",
+        author: "mac-bot",
+        headRepo: "example/app",
+        headRef: "feature/x",
+        headSha: "abc",
+        draft: false,
+        baseRef: "main",
+        createdAt: 0,
+        updatedAt: 1,
+      },
+      { kind: "none", problem: "claimed by 2 chats", claimants: "mac:thr_a,mac:thr_b" },
+      "mac:thr_a",
+      1_500,
+    );
+    expect(questions.answer(id, "t", "link0", kinds, 2_000)).toBe("stale");
+    expect(prStore.get("example/app", 7)).toMatchObject({
+      linkKind: null,
+      conflictChat: "mac:thr_a,mac:thr_b",
+    });
+  });
+
   it("does not link to a chat archived while the card was open", async () => {
     const { prStore, questions, seeChats, kinds, openCard } = setup();
     const id = await openCard();

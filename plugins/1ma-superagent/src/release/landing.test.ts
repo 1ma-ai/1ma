@@ -368,6 +368,7 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
     warn,
     landingStore,
     runs,
+    links,
     claim,
     land,
     push,
@@ -1258,6 +1259,34 @@ describe("reporting attempts", () => {
       expect.objectContaining({ pr: 9, kind: "on_server", thread: "author-9" }),
     ]);
     expect(f.incidents()).toEqual([]);
+    expect(f.db.prepare("SELECT COUNT(*) AS n FROM release_owed").get()).toEqual({ n: 0 });
+  });
+
+  it("a deploy result owed to one repository's pull request never goes to another repository's", async () => {
+    const f = fixture();
+    await f.pass();
+    const y = f.push();
+    f.world.commitPulls.set(y, [9]);
+    f.world.pulls.set(9, { ...openPull(9, H2), state: "closed", merged: true });
+    await f.pass();
+    f.finish("done");
+    await f.pass();
+    f.setTarget({ repo: "o/other" });
+    f.links.record(
+      { ...PULL, repo: "o/other", number: 9, headSha: H2 },
+      { kind: "claim", serverId: "linux", threadId: "other-9" },
+      null,
+      f.now(),
+    );
+    await f.pass();
+    expect(f.messages()).toEqual([]);
+    f.setTarget({ repo: REPO });
+    f.claim(9, H2);
+    await f.pass();
+    await f.pass();
+    expect(f.messages()).toEqual([
+      expect.objectContaining({ pr: 9, kind: "on_server", thread: "author-9" }),
+    ]);
   });
 
   it("46: descendant verified covers our merge", async () => {

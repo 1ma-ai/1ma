@@ -817,6 +817,8 @@ class Pass {
   private deliverOwed(): void {
     const now = this.now();
     for (const owed of this.store.owed(this.id)) {
+      // A target id can later name another repository; its pull request numbers are not this one's.
+      if (owed.repo !== this.target.repo) continue;
       const address = this.address(owed.pr);
       if (address === null || address.server === null || address.thread === null) continue;
       const delivered = this.store.deliverOwed(

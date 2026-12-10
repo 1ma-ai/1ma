@@ -394,8 +394,8 @@ export function registerRelease(
       if (control() && admit()) await releases.pass(now, admit);
     },
     // `claimable`: the claim tool is offered here. The reply tool goes with it, before any
-    // claim or review, because a task's tool list can be fixed when it is created; each use is
-    // checked.
+    // claim or review and whether passes run, because a task's tool list can be fixed when it is
+    // created; each use is checked. An executor task that already holds a review ticket keeps it.
     tools: (thread: string, metadata: unknown, origin: string | null, claimable: boolean) => {
       const review = reviewMetadata.safeParse(metadata).data;
       if (
@@ -406,8 +406,14 @@ export function registerRelease(
       )
         return [verdictTool];
       if (config().role === "control")
-        return control() && (claimable || reviews.canReply(thread, localName())) ? [replyTool] : [];
-      return claimable ? [replyTool] : [];
+        return claimable || reviews.canReply(thread, localName()) ? [replyTool] : [];
+      const ticketed = readClaims(metadata).some((c) => {
+        const t = ticketFor(metadata, c.repo, c.number);
+        return (
+          t && !t.text && repoPolicy(config().repos, config().excludedRepos).connected.has(c.repo)
+        );
+      });
+      return claimable || ticketed ? [replyTool] : [];
     },
   };
 }

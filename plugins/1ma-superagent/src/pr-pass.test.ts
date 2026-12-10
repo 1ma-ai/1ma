@@ -6,6 +6,7 @@ import type { Completeness, Executor, ServerId, ThreadMetadataRow } from "./obse
 import { runPrPass } from "./pr-pass.js";
 import { PrStore } from "./pr-store.js";
 import { toPullRequestDto } from "./work-rpc.js";
+import { cardSchema } from "./card.js";
 import { askAboutConflicts, conflictKind } from "./kinds/pr-conflict.js";
 import { QuestionStore } from "./questions.js";
 import { type RepoPolicy, repoPolicy } from "./repos.js";
@@ -496,6 +497,26 @@ describe("runPrPass", () => {
     expect(prStore.get("example/app", 7)?.prState).toBe("merged");
   });
 
+  it("links a merged PR that a task claims only after it merged", async () => {
+    const pulls = [pull(7, { state: "merged", updatedAt: 4_000 })];
+    const metadata: Record<string, unknown> = {};
+    const t = setup({
+      threads: { mac: [], linux: [{ id: "thr_a", branch: "feature/7" }] },
+      metadata,
+      pulls,
+    });
+    await t.run(10_000);
+    expect(t.prStore.get("example/app", 7)?.linkKind ?? null).toBeNull();
+    metadata.thr_a = claimsOf(7);
+    await t.run(20_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      prState: "merged",
+      linkKind: "claim",
+      deliveryServerId: "linux",
+      deliveryThreadId: "thr_a",
+    });
+  });
+
   it("reads every list first, then rereads oldest observation first, so a cut pass rotates", async () => {
     const pulls = [1, 2, 3, 4].map((number) => pull(number));
     const t = setup({
@@ -906,6 +927,126 @@ describe("two claims before any link", () => {
     await t.pass(30_000);
     expect(t.prStore.get("example/app", 7)?.conflictChat).toBe("linux:thr_b,linux:thr_c");
     expect(released(t.prStore.get("example/app", 7))).toBe(false);
+  });
+
+  it("takes no answer to a card asked before a push, and asks again for the new head", async () => {
+    const t = twoClaims();
+    await t.pass(10_000);
+    const old = t.card();
+    t.pulls[0] = pull(7, { headSha: "sha7b", updatedAt: 15_000 });
+    await t.run(20_000);
+    expect(t.choose("move:0", 21_000)).toBe("stale");
+    expect(t.prStore.get("example/app", 7)).toMatchObject({ linkKind: null });
+    await t.pass(25_000);
+    expect(t.card()?.id).not.toBe(old?.id);
+    expect(t.choose("move:0", 26_000)).toBe("applied");
+    await t.pass(30_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      headSha: "sha7b",
+      deliveryThreadId: "thr_a",
+    });
+    expect(released(t.prStore.get("example/app", 7))).toBe(true);
+  });
+
+  it("replaces a waiting card at once when the head moves", async () => {
+    const t = twoClaims();
+    await t.pass(10_000);
+    const old = t.card();
+    t.pulls[0] = pull(7, { headSha: "sha7b", updatedAt: 15_000 });
+    await t.pass(20_000);
+    expect(t.card()?.id).not.toBe(old?.id);
+    expect(t.card()?.expectedVersion).toContain("sha7b");
+  });
+
+  it("forgets the choice when the chosen task withdraws, so its return asks again", async () => {
+    const t = twoClaims();
+    await t.pass(10_000);
+    t.choose("move:0", 11_000);
+    await t.pass(20_000);
+    t.metadata.thr_a = { claims: [] };
+    await t.pass(30_000);
+    expect(t.prStore.get("example/app", 7)?.deliveryThreadId).toBe("thr_b");
+    t.metadata.thr_a = claimsOf(7);
+    await t.pass(40_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      deliveryThreadId: "thr_b",
+      conflictChat: "linux:thr_a",
+    });
+    expect(released(t.prStore.get("example/app", 7))).toBe(false);
+    expect(t.card()).toBeDefined();
+  });
+
+  it("forgets the choice when the head moves, even if it moves back", async () => {
+    const t = twoClaims();
+    await t.pass(10_000);
+    t.choose("move:0", 11_000);
+    t.pulls[0] = pull(7, { headSha: "sha7b", updatedAt: 15_000 });
+    await t.pass(20_000);
+    t.pulls[0] = pull(7, { updatedAt: 25_000 });
+    await t.pass(30_000);
+    expect(t.prStore.choice("example/app", 7)).toBeNull();
+    expect(released(t.prStore.get("example/app", 7))).toBe(false);
+    expect(t.card()).toBeDefined();
+  });
+
+  it("fits four claimants, and a link with three others, into one card", async () => {
+    const t = twoClaims();
+    t.metadata.thr_c = claimsOf(7);
+    t.metadata.thr_d = claimsOf(7);
+    t.store.applySnapshot(
+      "linux",
+      {
+        threads: ["thr_a", "thr_b", "thr_c", "thr_d"].map((threadId) =>
+          threadSummary({ threadId, environmentId: `env_${threadId}` }),
+        ),
+        environments: ["thr_a", "thr_b", "thr_c", "thr_d"].map((threadId) => ({
+          environmentId: `env_${threadId}`,
+          projectId: "proj_app",
+          branch: "feature/7",
+        })),
+        projects: [{ projectId: "proj_app", gitRemoteUrl: REMOTE }],
+      },
+      { observedAt: 2, completeness: "complete" },
+      null,
+    );
+    await t.pass(10_000);
+    const first = t.card()?.card;
+    expect(cardSchema.safeParse(first).success).toBe(true);
+    expect(first?.options.map((option) => option.id)).toEqual(["move:0", "move:1", "move:2"]);
+    expect(first?.observed).toContain("and 1 more");
+    t.choose("move:0", 11_000);
+    t.pulls[0] = pull(7, { headSha: "sha7b", updatedAt: 15_000 });
+    await t.pass(20_000);
+    const second = t.card()?.card;
+    expect(cardSchema.safeParse(second).success).toBe(true);
+    expect(second?.options.map((option) => option.id)).toEqual(["keep", "move:0", "move:1"]);
+  });
+
+  it("keeps the other claimant of a choice known while its chat is unread on a new head", async () => {
+    const pulls = [pull(7, { author: "mac-bot" })];
+    const t = setup({
+      threads: {
+        mac: [{ id: "thr_mac", branch: "feature/7" }],
+        linux: [{ id: "thr_linux", branch: "feature/7" }],
+      },
+      metadata: { thr_mac: claimsOf(7), thr_linux: claimsOf(7) },
+      pulls,
+      policy: repoPolicy(
+        [{ repo: "example/app", accounts: { mac: ["mac-bot"], linux: ["mac-bot"] } }],
+        [],
+      ),
+    });
+    await t.run(10_000);
+    const claimants = ["linux:thr_linux", "mac:thr_mac"];
+    const chosen = { serverId: "linux", threadId: "thr_linux" };
+    expect(t.prStore.choose("example/app", 7, "sha7", claimants, chosen, 11_000)).toBe(true);
+    t.failing.add("mac");
+    pulls[0] = pull(7, { author: "mac-bot", headSha: "sha7b", updatedAt: 15_000 });
+    await t.run(20_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      deliveryThreadId: "thr_linux",
+      conflictChat: "mac:thr_mac",
+    });
   });
 
   it("does not confirm the readable claimant while the other one is unread", async () => {

@@ -198,6 +198,11 @@ describe("folder projects", () => {
       await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
       expect((await selection("first")).tools).toEqual([]);
       expect((await selection("last")).instructions).toContain("checkout");
+      expect(
+        (await selection("last")).tools.map((tool) =>
+          typeof tool === "string" ? tool : tool.name,
+        ),
+      ).toEqual(["sa_review_reply", CLAIM_TOOL]);
       calls.length = 0;
       slow = true;
       const timeout = AbortSignal.timeout;

@@ -96,6 +96,58 @@ describe("1ma-superagent server", () => {
     },
   );
 
+  it("offers the reply tool with the claim tool on a control server whose passes are paused", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: {
+        role: "control",
+        passEnabled: false,
+        repos: JSON.stringify([{ repo: "example/app" }]),
+      },
+    });
+    await createPlugin({ executors: () => [fakeExecutor("mac", [], [])] })(bb);
+    const configuration = await harness.behavior.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({
+        thread: { id: "thr_author" },
+        project: {
+          id: "proj",
+          kind: "standard",
+          name: "App",
+          gitRemoteUrl: "https://github.com/example/app.git",
+        },
+      }),
+    );
+    expect(
+      configuration.tools.map((tool) => (typeof tool === "string" ? tool : tool.name)),
+    ).toEqual(expect.arrayContaining(["sa_claim_pr", "sa_review_reply"]));
+    await harness.lifecycle.dispose();
+  });
+
+  it("keeps the reply tool for an executor task holding a review ticket when no claim tool is offered", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: { role: "executor", repos: JSON.stringify([{ repo: "example/app" }]) },
+    });
+    await createPlugin({ executors: () => [fakeExecutor("mac", [], [])] })(bb);
+    const configuration = await harness.behavior.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({
+        thread: { id: "thr_author" },
+        project: { id: "proj", kind: "standard", name: "Folder", gitRemoteUrl: null },
+        pluginMetadata: {
+          claims: [{ repo: "example/app", number: 7, branch: "feature/7", claimedAt: 1 }],
+          "release.example/app#7": {
+            head: "a".repeat(40),
+            attemptId: "7d0b8f1e-2c3a-4b5c-8d6e-9f0a1b2c3d4e",
+          },
+        },
+      }),
+    );
+    expect(
+      configuration.tools.map((tool) => (typeof tool === "string" ? tool : tool.name)),
+    ).toEqual(["sa_review_reply"]);
+    await harness.lifecycle.dispose();
+  });
+
   it("does not run a pass on a server in the executor role", async () => {
     const { harness, calls } = await setup({ role: "executor" });
     await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);

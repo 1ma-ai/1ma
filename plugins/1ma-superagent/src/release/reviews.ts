@@ -46,6 +46,7 @@ export interface Review {
   dispute_text: string | null;
   dispute_attempt_id: string | null;
   retries: number;
+  owner_attention: string | null;
   updated_at: number;
 }
 export interface Address {
@@ -228,17 +229,24 @@ export class Reviews {
     const target = this.targets().find((t) => t.repo === row.repo && t.id === row.target_id);
     const quota = usageLimit(error);
     this.db.transaction(() => {
+      // A review whose pull request left the ready state is not the review's failure: it stays
+      // failed without the owner's attention, and the pass starts it again once the PR is ready.
+      const current = this.current(row) !== undefined;
       const changed = this.db
         .prepare(
           "UPDATE release_reviews SET state='failed',updated_at=?,owner_attention=? WHERE attempt_id=? AND state IN ('running','spawning')",
         )
-        .run(this.now(), quota || row.retries === 0 ? null : "review_failed", row.attempt_id);
+        .run(
+          this.now(),
+          quota || row.retries === 0 || !current ? null : "review_failed",
+          row.attempt_id,
+        );
       if (!changed.changes) return;
       if (quota && row.model_key)
         this.db
           .prepare("INSERT OR REPLACE INTO release_model_limits VALUES(?,?)")
           .run(row.model_key, this.now() + 60 * MINUTE);
-      if (target && this.current(row) && (quota || row.retries === 0))
+      if (target && current && (quota || row.retries === 0))
         this.add(target, row.repo, row.pr, row.head_sha, {
           ...row,
           retries: row.retries + (quota ? 0 : 1),
@@ -501,7 +509,31 @@ export class Reviews {
         : this.db
             .prepare<[string], Review>("SELECT * FROM release_reviews WHERE attempt_id=?")
             .get(message.attempt_id);
-      if (!direct && (!row || !this.author(row, message.thread_id, message.server_id))) continue;
+      if (!direct) {
+        if (!row || this.latest(row.repo, row.pr, row.head_sha)?.attempt_id !== row.attempt_id)
+          continue;
+        const address = this.current(row);
+        if (!address) continue;
+        // The findings go to the PR's author now, also when the owner moved the link to another task.
+        if (address.thread_id !== message.thread_id || address.server_id !== message.server_id) {
+          if (
+            !this.db
+              .prepare(
+                "UPDATE release_messages SET server_id=?,thread_id=? WHERE message_id=? AND server_id=? AND thread_id=? AND state IN ('pending','failed_retrying')",
+              )
+              .run(
+                address.server_id,
+                address.thread_id,
+                message.message_id,
+                message.server_id,
+                message.thread_id,
+              ).changes
+          )
+            continue;
+          message.server_id = address.server_id;
+          message.thread_id = address.thread_id;
+        }
+      }
       const attempt = message.attempts + 1;
       const next = this.now() + ([1, 5, 15][attempt - 1] ?? 30) * MINUTE;
       if (
@@ -576,7 +608,11 @@ export class Reviews {
       for (const pull of pulls) {
         if (!admitted()) return;
         let row = this.latest(target.repo, pull.number, pull.head_sha);
-        if (!row || (row.state === "done" && !this.qualifies(row))) {
+        if (
+          !row ||
+          (row.state === "done" && !this.qualifies(row)) ||
+          (row.state === "failed" && row.owner_attention === null)
+        ) {
           this.add(target, target.repo, pull.number, pull.head_sha, row);
           row = this.latest(target.repo, pull.number, pull.head_sha);
         }

@@ -19,7 +19,7 @@ function subject(link: PrLinkRow): string {
 }
 
 function version(link: PrLinkRow): string {
-  return `${link.headSha}|${link.prState}|${link.linkKind ?? "none"}|${link.deliveryServerId ?? ""}:${link.deliveryThreadId ?? ""}|${link.branchHint ?? ""}`;
+  return `${link.headSha}|${link.prState}|${link.linkKind ?? "none"}|${link.deliveryServerId ?? ""}:${link.deliveryThreadId ?? ""}|${link.branchHint ?? ""}|${link.conflictChat ?? ""}`;
 }
 
 export function freshChat(

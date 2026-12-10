@@ -8,7 +8,9 @@ import { freshChat, parseSubject } from "./unlinked-pr.js";
 export const CONFLICT_KIND = "pr_conflict";
 const KEEP = "keep";
 const MOVE = "move:";
-const MOVE_OPTIONS = 4;
+// A card holds at most three options (`card.ts`); the observed text names at most this many chats.
+const MAX_OPTIONS = 3;
+const LISTED_CHATS = 3;
 
 function subject(link: PrLinkRow): string {
   return `${link.repo}#${link.number}`;
@@ -19,7 +21,7 @@ function linked(link: PrLinkRow): string {
 }
 
 function version(link: PrLinkRow): string {
-  return `${link.prState}|${link.linkKind ?? "none"}|${linked(link)}|${link.conflictChat ?? ""}`;
+  return `${link.headSha}|${link.prState}|${link.linkKind ?? "none"}|${linked(link)}|${link.conflictChat ?? ""}`;
 }
 
 function participants(link: PrLinkRow): string[] {
@@ -30,10 +32,17 @@ function isLinked(link: PrLinkRow): boolean {
   return link.linkKind === "claim" && link.deliveryThreadId !== null;
 }
 
+function listed(chats: readonly string[], strings: CardStrings): string[] {
+  const shown = chats.slice(0, LISTED_CHATS);
+  return chats.length > shown.length
+    ? [...shown, strings.andMore(chats.length - shown.length)]
+    : shown;
+}
+
 function conflictCard(link: PrLinkRow, strings: CardStrings): Card {
   const pr = subject(link);
   const others = participants(link);
-  const moves = others.slice(0, MOVE_OPTIONS).map((other, index) => ({
+  const moves = others.slice(0, MAX_OPTIONS - (isLinked(link) ? 1 : 0)).map((other, index) => ({
     id: `${MOVE}${index}`,
     label: strings.conflictMove(other),
     recommended: false,
@@ -41,7 +50,7 @@ function conflictCard(link: PrLinkRow, strings: CardStrings): Card {
   if (!isLinked(link))
     return {
       title: strings.conflictTitle(pr),
-      observed: strings.conflictObservedUnlinked(pr, others),
+      observed: strings.conflictObservedUnlinked(pr, listed(others, strings)),
       affected: strings.conflictAffectedUnlinked,
       recommendation: strings.conflictRecommendationUnlinked,
       options: moves,
@@ -49,7 +58,7 @@ function conflictCard(link: PrLinkRow, strings: CardStrings): Card {
   const current = linked(link);
   return {
     title: strings.conflictTitle(pr),
-    observed: strings.conflictObserved(pr, current, others),
+    observed: strings.conflictObserved(pr, current, listed(others, strings)),
     affected: strings.conflictAffected,
     recommendation: strings.conflictRecommendation(current),
     options: [{ id: KEEP, label: strings.conflictKeep(current), recommended: true }, ...moves],
@@ -71,7 +80,7 @@ export async function askAboutConflicts(
       (link.linkKind === "claim" || link.linkKind === null) &&
       link.prState === "open";
     const key = live
-      ? `${CONFLICT_KIND}:${subject(link)}:${linked(link)}:${link.conflictChat}:${link.conflictSince ?? ""}`
+      ? `${CONFLICT_KIND}:${subject(link)}:${link.headSha}:${linked(link)}:${link.conflictChat}:${link.conflictSince ?? ""}`
       : null;
     for (const question of waiting)
       if (question.subject === subject(link) && question.key !== key)

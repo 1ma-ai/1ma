@@ -242,16 +242,35 @@ function recordLink(
     current.deliveryThreadId !== null
       ? `${current.deliveryServerId}:${current.deliveryThreadId}`
       : null;
-  const unread = (current?.conflictChat?.split(",") ?? []).filter((chat) => !read.has(chat));
+  const choice = deps.prStore.choice(pull.repo, pull.number);
+  // The claimants the owner chose among stay known while their chats cannot be read.
+  const known = new Set([
+    ...(current?.conflictChat?.split(",") ?? []),
+    ...(choice?.claimants ?? []),
+  ]);
+  const unread = [...known].filter((chat) => !read.has(chat) && chat !== linked);
   const decision = decideLink(
     deps.policy,
     pull,
     candidates,
     linked === null ? null : { chat: linked, observed: read.has(linked) },
-    linked === null ? unread : unread.filter((chat) => chat !== linked),
-    deps.prStore.choice(pull.repo, pull.number),
+    unread,
+    choice,
   );
   deps.prStore.record(pull, decision, branchHint(threads, pull), deps.now);
+  // The choice was made for one head and a chat that claimed it; a new head or a read withdrawal
+  // ends it, so neither a returning head nor a returning claim brings it back.
+  if (
+    choice !== null &&
+    (choice.head !== pull.headSha ||
+      (read.has(choice.chosen) &&
+        !candidates.some(
+          (candidate) =>
+            chatKey(candidate) === choice.chosen &&
+            checkClaim(deps.policy, candidate.chat, candidate.claim, pull).ok,
+        )))
+  )
+    deps.prStore.forgetChoice(pull.repo, pull.number);
 }
 
 function modelReadOf(

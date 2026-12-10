@@ -287,6 +287,12 @@ export class PrStore {
       : { head: row.head_sha, claimants: row.claimants.split(","), chosen: row.chosen };
   }
 
+  forgetChoice(repo: string, number: number): void {
+    this.#db
+      .prepare(`DELETE FROM pr_claim_choices WHERE repo = ? AND number = ?`)
+      .run(repo, number);
+  }
+
   // The owner chose `chosen` among the claimants of this head: a confirmed claim link to it, and a
   // choice the next passes keep while the head and the claimants stay.
   choose(
