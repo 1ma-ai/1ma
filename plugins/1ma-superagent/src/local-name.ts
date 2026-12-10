@@ -59,7 +59,12 @@ function inUse(db: Database.Database, name: string): boolean {
 // The records name this server's own tasks with the name stored in `local_server`. When the
 // setting asks for another name, every record moves to it in one transaction, unless another
 // server's records already use it: then the stored name stays in effect.
-export function settleLocalName(db: Database.Database, wanted: string): LocalName {
+// `renamed` runs inside the same transaction after the records moved.
+export function settleLocalName(
+  db: Database.Database,
+  wanted: string,
+  renamed: () => void = () => {},
+): LocalName {
   return db.transaction((): LocalName => {
     const from = stored(db);
     if (from === wanted) return { name: from, refused: null, renamed: false };
@@ -84,6 +89,7 @@ export function settleLocalName(db: Database.Database, wanted: string): LocalNam
       }
     }
     db.prepare("UPDATE local_server SET name = ? WHERE id = 1").run(wanted);
+    renamed();
     return { name: wanted, refused: null, renamed: true };
   })();
 }

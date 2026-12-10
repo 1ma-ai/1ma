@@ -11,7 +11,7 @@ import type { Executor, ServerId, ThreadMetadataRow } from "../observation.js";
 import { ownerLanguage } from "../owner-language.js";
 import { repoPolicy } from "../repos.js";
 import type { Config } from "../settings.js";
-import { hostContract } from "../host-contract.js";
+import { type GhMergeInput, type GhMergeResult, hostContract } from "../host-contract.js";
 import { reviewContract } from "./review-contract.js";
 import { RELEASES_TAG, releasesRpcContract } from "./panel-contract.js";
 import type { LandingHost } from "./landing.js";
@@ -42,6 +42,16 @@ function ticketFor(metadata: unknown, repo: string, pr: number) {
   const reply = ticketSchema.safeParse(fields.data?.[ticketKey(repo, pr) + ".reply"]).data;
   return reply?.attemptId === ticket.data.attemptId ? reply : ticket.data;
 }
+// The host lookup runs inside the GitHub slot before the landing's last check, so a target
+// switched while the lookup waits sends nothing.
+export function gatedMerge<At>(
+  gate: Pick<GitHubGate, "merge">,
+  machine: () => Promise<At>,
+  send: (input: GhMergeInput, at: At) => Promise<GhMergeResult>,
+): LandingHost["ghMerge"] {
+  return (input, unsendable) => gate.merge(machine, (at) => send(input, at), unsendable);
+}
+
 export function registerRelease(
   bb: BbPluginApi,
   db: Database.Database,
@@ -199,8 +209,7 @@ export function registerRelease(
           .get(JSON.stringify([m.providerId, m.model]), Date.now()),
     );
   const landingHost: LandingHost = {
-    ghMerge: async (input, unsendable) =>
-      gate.merge(async () => releaseClient.call("ghMerge", input, await machine()), unsendable),
+    ghMerge: gatedMerge(gate, machine, (input, at) => releaseClient.call("ghMerge", input, at)),
     releaseChain: async (input) => releaseClient.call("releaseChain", input, await machine()),
     releaseRange: async (input) => releaseClient.call("releaseRange", input, await machine()),
     releaseInstalled: async (input) =>

@@ -230,12 +230,16 @@ class ReadLog {
 export class GithubLandings {
   constructor(private readonly deps: LandingDeps) {}
 
-  async pass(target: Target, queue: () => readonly QueuedPr[]): Promise<void> {
+  async pass(
+    target: Target,
+    queue: () => readonly QueuedPr[],
+    admitted: () => boolean,
+  ): Promise<void> {
     const { store, now, newId } = this.deps;
     const lease = store.takeLease(target.id, newId(), now());
     if (lease === null) return;
     try {
-      await new Pass(this.deps, target, lease, queue).run();
+      await new Pass(this.deps, target, lease, queue, admitted).run();
     } finally {
       store.releaseLease(lease);
     }
@@ -387,6 +391,7 @@ class Pass {
     private readonly target: Target,
     private readonly lease: Lease,
     private readonly queue: () => readonly QueuedPr[],
+    private readonly admitted: () => boolean,
   ) {}
 
   private get id(): string {
@@ -836,7 +841,8 @@ class Pass {
 
   private failedRead(fact: string, error: unknown): void {
     this.deps.io.warn(`${this.id}: ${fact}: ${brief(error)}`);
-    this.reportFailure ??= fact;
+    // A GitHub limit is shown by the decision's own reads; the report waits for it unblamed.
+    if (!(error instanceof GitHubWaiting)) this.reportFailure ??= fact;
   }
 
   private address(pr: number): Address | null {
@@ -1125,8 +1131,15 @@ class Pass {
     if (JSON.stringify(check.action) !== JSON.stringify(action)) return drop(check.line.kind);
     // Asked again inside the GitHub request slot: the target may change while the merge waits there.
     const unsendable = (): string | null => {
+      if (!this.admitted()) return "settings";
       const current = this.deps.usable(this.id);
-      if (current?.mode !== "live" || current.landing !== "github") return "target";
+      if (
+        current?.mode !== "live" ||
+        current.landing !== "github" ||
+        JSON.stringify(current) !== JSON.stringify(this.target)
+      )
+        return "target";
+      if (this.deps.runs.isHeld(this.id)) return "held";
       const landing = this.store.landing(this.id, attemptId);
       const now = this.now();
       if (

@@ -3,6 +3,7 @@ import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import { describe, expect, it } from "vitest";
 import { PrStore } from "./src/pr-store.js";
 import { QuestionStore } from "./src/questions.js";
+import { MIGRATIONS } from "./src/schema.js";
 import type { Executor, ServerId } from "./src/observation.js";
 import {
   answerCard,
@@ -177,6 +178,43 @@ describe("1ma-superagent server", () => {
     expect(db.prepare("SELECT id, state FROM questions ORDER BY id").all()).toEqual([
       { id: "q_conflict", state: "stale" },
       { id: "q_result", state: "queued" },
+    ]);
+    await harness.lifecycle.dispose();
+  });
+
+  it("withdraws the outdated cards of a rename at start and finishes starting", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: { role: "control", serverName: "west", mainBotThreadId: "thr_bot" },
+    });
+    const db = bb.storage.database();
+    bb.storage.migrate(db, MIGRATIONS);
+    db.prepare(
+      `INSERT INTO pr_links (repo, number, head_ref, head_sha, pr_state, pr_updated_at, conflict_chat, observed_at)
+       VALUES ('example/app', 1, 'b', 'h', 'open', 1, 'mac:thr_a,mac:thr_b', 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO actions (id, kind, params, server_id, attempt, state, bot_thread_id, created_at, updated_at)
+       VALUES ('act_1', 'spawn_thread', ?, 'mac', 1, 'proposed', 'thr_bot', 1, 1)`,
+    ).run(
+      JSON.stringify({
+        projectId: "proj_app",
+        providerId: "claude-code",
+        model: "claude-opus-5-5",
+        prompt: "Fix the flaky test.",
+        title: "Fix the flaky test",
+      }),
+    );
+    db.prepare(
+      `INSERT INTO questions (id, key, kind, subject, expected_version, card, priority, state, created_at)
+       VALUES ('q_conflict', 'k1', 'pr_conflict', 'example/app#1', 'open|none|:|mac:thr_a,mac:thr_b', '{}', 1, 'queued', 1),
+              ('q_start', 'start_chat:act_1', 'start_chat', 'act_1', 'proposed', '{}', 1, 'queued', 1)`,
+    ).run();
+    await createPlugin({ executors: () => [fakeExecutor("west", [], [])] })(bb);
+    expect(db.prepare("SELECT name FROM local_server").get()).toEqual({ name: "west" });
+    expect(db.prepare("SELECT id, state FROM questions ORDER BY id").all()).toEqual([
+      { id: "q_conflict", state: "stale" },
+      { id: "q_start", state: "queued" },
     ]);
     await harness.lifecycle.dispose();
   });

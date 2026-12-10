@@ -307,6 +307,7 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
   ) as ReleaseHost;
 
   let ids = 0;
+  let admitted = true;
   const build = () =>
     new Releases(
       db,
@@ -379,7 +380,10 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
     },
     pass: async () => {
       db.prepare("UPDATE pr_links SET observed_at = ?").run(now);
-      await releases.pass(now, () => true);
+      await releases.pass(now, () => admitted);
+    },
+    readmit: (value: boolean) => {
+      admitted = value;
     },
     restart: () => {
       releases = build();
@@ -831,6 +835,55 @@ describe("the dispatch check (§4.4)", () => {
     ]);
   });
 
+  it("13: target rebound to another repository while the merge waits: no request", async () => {
+    const f = fixture();
+    f.claim(7, H);
+    let puts = 0;
+    f.world.merge = (input) => {
+      puts += 1;
+      return f.land(input.number);
+    };
+    f.world.queued = () => f.setTarget({ repo: "acme/other" });
+    await f.pass();
+    expect(puts).toBe(0);
+    expect(f.landings()).toEqual([
+      expect.objectContaining({ state: "not_merged", detail: "not sent: target" }),
+    ]);
+  });
+
+  it("13: settings change while the merge waits: no request", async () => {
+    const f = fixture();
+    f.claim(7, H);
+    let puts = 0;
+    f.world.merge = (input) => {
+      puts += 1;
+      return f.land(input.number);
+    };
+    f.world.queued = () => f.readmit(false);
+    await f.pass();
+    expect(puts).toBe(0);
+    expect(f.landings()).toEqual([
+      expect.objectContaining({ state: "not_merged", detail: "not sent: settings" }),
+    ]);
+  });
+
+  it("19: stop while the merge waits for GitHub sends nothing", async () => {
+    const f = fixture();
+    f.claim(7, H);
+    let puts = 0;
+    f.world.merge = (input) => {
+      puts += 1;
+      return f.land(input.number);
+    };
+    f.world.queued = () => void f.act("stop");
+    await f.pass();
+    expect(puts).toBe(0);
+    expect(f.hold()).not.toBeNull();
+    expect(f.landings()).toEqual([
+      expect.objectContaining({ state: "not_merged", detail: "not sent: held" }),
+    ]);
+  });
+
   it("19: stop during final reads sends nothing", async () => {
     const f = fixture();
     f.claim(7, H);
@@ -1254,6 +1307,31 @@ describe("reporting attempts", () => {
     await f.pass();
     expect(f.messages()).toEqual([expect.objectContaining({ pr: 9, kind: "on_server" })]);
     expect(f.count("host:merge")).toBe(1);
+  });
+
+  it("1f: a report waiting for a GitHub limit raises no unreadable incident", async () => {
+    const f = fixture();
+    await f.pass();
+    const y = f.push();
+    f.world.commitPulls.set(y, [9]);
+    f.claim(9, H2);
+    f.world.pulls.set(9, { ...openPull(9, H2), state: "closed", merged: true });
+    await f.pass();
+    f.finish("done");
+    f.claim(8, H8);
+    f.world.failing.add("gh:pulls-of");
+    f.world.failure = new GitHubWaiting(f.now() + 3 * 60 * MIN, "primary");
+    await f.pass();
+    f.tick(INCIDENT_AFTER_MS + MIN);
+    await f.pass();
+    expect(f.messages()).toEqual([]);
+    expect(f.count("host:merge")).toBe(0);
+    expect(f.condition("unreadable")).toBeNull();
+    expect(f.incidents()).toEqual([]);
+    f.world.failing.clear();
+    f.tick(MIN);
+    await f.pass();
+    expect(f.messages()).toEqual([expect.objectContaining({ pr: 9, kind: "on_server" })]);
   });
 
   it("77: empty range attributes its own commit", async () => {

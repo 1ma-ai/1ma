@@ -121,6 +121,20 @@ describe("settleLocalName", () => {
     });
   });
 
+  it("keeps the old name when the follow-up of a rename fails, so the next start repeats both", () => {
+    const db = database();
+    seed(db, "mac", "thr_a", 1);
+    expect(() =>
+      settleLocalName(db, "west", () => {
+        throw new Error("withdrawal failed");
+      }),
+    ).toThrow("withdrawal failed");
+    expect(settleLocalName(db, "mac")).toEqual({ name: "mac", refused: null, renamed: false });
+    let followed = 0;
+    expect(settleLocalName(db, "west", () => (followed += 1))).toMatchObject({ renamed: true });
+    expect(followed).toBe(1);
+  });
+
   it("lists every column a migration names after servers", () => {
     const listed = new Set(SERVER_COLUMNS.map(([table, column]) => `${table}.${column}`));
     const found: string[] = [];

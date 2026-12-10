@@ -551,6 +551,36 @@ describe("runPrPass", () => {
     expect((await pass(40_000))[0]).toBe("pull 3");
     expect((await pass(50_000))[0]).toBe("pull 1");
   });
+
+  it("moves a claimed pull request GitHub never showed behind the others", async () => {
+    const pulls = [pull(5)];
+    const t = setup({
+      threads: {
+        mac: [],
+        linux: [
+          { id: "thr_ghost", branch: "feature/99" },
+          { id: "thr_five", branch: "feature/5" },
+        ],
+      },
+      metadata: { thr_ghost: claimsOf(99), thr_five: claimsOf(5) },
+      pulls,
+    });
+    let allowed = 1;
+    t.admission.onPull = () => {
+      if (allowed-- <= 0) throw new GitHubWaiting(60_000, "budget");
+    };
+    const pass = async (now: number, slots = 1) => {
+      t.reads.length = 0;
+      allowed = slots;
+      await t.run(now);
+      return t.reads.filter((read) => read.startsWith("pull"));
+    };
+    await pass(10_000, 0);
+    pulls[0] = pull(5, { updatedAt: 4_000 });
+    expect((await pass(20_000))[0]).toBe("pull 99");
+    expect((await pass(30_000))[0]).toBe("pull 5");
+    expect(t.prStore.get("example/app", 99)).toBeNull();
+  });
 });
 
 describe("a second claim on a linked PR", () => {

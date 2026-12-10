@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import type { GhRate, GhRequest, GhResult } from "../host-contract.js";
 import { MIGRATIONS } from "../schema.js";
+import { gatedMerge } from "../release/plugin.js";
 import { GitHubGate, GitHubWaiting, HOURLY_SHARE } from "./gate.js";
 
 const signal = new AbortController().signal;
@@ -168,6 +169,14 @@ describe("GitHubGate waits", () => {
     expect(zero.gate.waiting()).toEqual({ until: T0 + 60_000, reason: "secondary" });
   });
 
+  it("treats a reset whose second has begun as passed", async () => {
+    const h = harness();
+    h.at(500);
+    h.answers.push(error(429, { remaining: 0, reset: resetIn(0) }));
+    await h.read();
+    expect(h.gate.waiting()).toEqual({ until: T0 + 500 + 60_000, reason: "secondary" });
+  });
+
   it("keeps the reserve only for a balance GitHub names as core", async () => {
     const h = harness();
     h.answers.push({
@@ -206,8 +215,9 @@ describe("GitHubGate waits", () => {
         rate: { remaining: 0, reset: resetIn(10 * 60_000) },
       };
     };
-    expect(await h.gate.merge(send, () => null)).toMatchObject({ status: "answered" });
-    expect(await h.gate.merge(send, () => null)).toEqual({
+    const host = async () => "host";
+    expect(await h.gate.merge(host, send, () => null)).toMatchObject({ status: "answered" });
+    expect(await h.gate.merge(host, send, () => null)).toEqual({
       status: "refused",
       reason: "github_limit",
     });
@@ -225,11 +235,42 @@ describe("GitHubGate waits", () => {
       return { status: "answered" as const, httpStatus: 200, message: "" };
     };
     const read = h.read();
-    const merge = h.gate.merge(send, () => (allowed ? null : "target"));
+    const merge = h.gate.merge(
+      async () => "host",
+      send,
+      () => (allowed ? null : "target"),
+    );
     allowed = false;
     await read;
     expect(await merge).toEqual({ status: "withdrawn", reason: "target" });
     expect(merges).toBe(0);
+  });
+
+  it("asks the caller after the host lookup and sends nothing it withdrew meanwhile", async () => {
+    const h = harness();
+    let allowed = true;
+    const sent: string[] = [];
+    let found: (host: string) => void = () => {};
+    const lookup = new Promise<string>((resolve) => {
+      found = resolve;
+    });
+    const ghMerge = gatedMerge(
+      h.gate,
+      () => lookup,
+      async (_input, host) => {
+        sent.push(host);
+        return { status: "answered" as const, httpStatus: 200, message: "" };
+      },
+    );
+    const merge = ghMerge(
+      { repo: "example/app", number: 1, head: "a".repeat(40), deadline: T0 + 60_000 },
+      () => (allowed ? null : "target"),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    allowed = false;
+    found("host-1");
+    expect(await merge).toEqual({ status: "withdrawn", reason: "target" });
+    expect(sent).toEqual([]);
   });
 
   it("checks the wait after taking the request slot", async () => {
@@ -292,6 +333,29 @@ describe("GitHubGate hourly share", () => {
     const list: GhRequest = { op: "recentPulls", repo: "example/app", page: 1 };
     expect(await h.read(list, true)).toMatchObject({ status: "ok" });
     await expect(h.read(pull, true)).rejects.toBeInstanceOf(GitHubWaiting);
+  });
+
+  it("reads the lists of all 50 idle repositories every pass, also with the share used up", async () => {
+    const h = harness();
+    const lists = Array.from({ length: 50 }, (_, index): GhRequest => ({
+      op: "recentPulls",
+      repo: `example/app-${index}`,
+      page: 1,
+    }));
+    for (const list of lists) {
+      h.answers.push({ status: "ok", body: "[]", httpStatus: 200, etag: '"v"' });
+      await h.read(list, true);
+    }
+    for (let i = 0; i < HOURLY_SHARE - lists.length; i += 1) await h.read(commit, true);
+    await expect(h.read(pull, true)).rejects.toBeInstanceOf(GitHubWaiting);
+    for (let pass = 0; pass < 30; pass += 1) {
+      h.sent.length = 0;
+      for (const list of lists) {
+        h.answers.push({ status: "not_modified" });
+        expect(await h.read(list, true)).toMatchObject({ status: "ok", body: "[]" });
+      }
+      expect(h.sent).toHaveLength(50);
+    }
   });
 
   it("keeps the used share across a restart", async () => {

@@ -143,17 +143,6 @@ export function createPlugin(options: SuperagentOptions = {}) {
       recordPath: recordPath(process.env),
     });
     let config = toConfig(initial, localFacts());
-    let local = settleLocalName(db, config.serverName);
-    const localName = () => local.name;
-    const settingsProblems = () => [
-      ...config.settingsProblems,
-      ...(local.refused === null ? [] : [strings.relabelRefused(local.name, local.refused)]),
-      ...(config.peerServerName === local.name ? [strings.peerNameClash(local.name)] : []),
-    ];
-    const warnSettings = () => {
-      for (const problem of settingsProblems()) bb.log.warn(problem);
-    };
-    warnSettings();
     let generation = 0;
     const warnRepos = (raw: string) => {
       const problem = reposProblem(raw);
@@ -172,10 +161,14 @@ export function createPlugin(options: SuperagentOptions = {}) {
     const questions = new QuestionStore(db);
     const actions = new ActionStore(db);
     const claimant = `gen_${randomUUID()}`;
+    const proposalOwner = (): ProposalOwner => ({
+      chat: config.mainBotThreadId,
+      control: config.role === "control",
+    });
     const kinds = new Map<string, QuestionKind>([
       [UNLINKED_KIND, unlinkedKind(prStore, store)],
       [CONFLICT_KIND, conflictKind(prStore, store)],
-      [START_KIND, startKind(actions, () => proposalOwner())],
+      [START_KIND, startKind(actions, proposalOwner)],
       [UNKNOWN_KIND, unknownKind(actions)],
       [AMBIGUOUS_KIND, ambiguousKind()],
       [NOTICE_KIND, noticeKind()],
@@ -184,7 +177,20 @@ export function createPlugin(options: SuperagentOptions = {}) {
       [BYPASS_KIND, bypassKind(db)],
       [ROLLBACK_KIND, rollbackKind(db)],
     ]);
-    if (local.renamed) questions.withdrawOutdated(kinds);
+    // The rename and the withdrawal of the cards it outdates commit together.
+    const settleName = () =>
+      settleLocalName(db, config.serverName, () => questions.withdrawOutdated(kinds));
+    let local = settleName();
+    const localName = () => local.name;
+    const settingsProblems = () => [
+      ...config.settingsProblems,
+      ...(local.refused === null ? [] : [strings.relabelRefused(local.name, local.refused)]),
+      ...(config.peerServerName === local.name ? [strings.peerNameClash(local.name)] : []),
+    ];
+    const warnSettings = () => {
+      for (const problem of settingsProblems()) bb.log.warn(problem);
+    };
+    warnSettings();
     const readJournal = options.readJournal?.(bb) ?? hostJournal(bb, host);
     const handlers = workRpcHandlers(
       store,
@@ -210,10 +216,6 @@ export function createPlugin(options: SuperagentOptions = {}) {
       now: Date.now,
       signal: lifecycle.signal,
       changed: () => bb.rpc.experimental_invalidate([QUESTIONS_TAG]),
-    });
-    const proposalOwner = (): ProposalOwner => ({
-      chat: config.mainBotThreadId,
-      control: config.role === "control",
     });
     let watchedFolders = new Map<string, Set<string>>();
     const folderKey = (projectId: string, hostId: string) => JSON.stringify([projectId, hostId]);
@@ -260,8 +262,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
     settings.onChange((next) => {
       const pinned = config.mainBotThreadId;
       config = toConfig(next, localFacts());
-      local = settleLocalName(db, config.serverName);
-      if (local.renamed) questions.withdrawOutdated(kinds);
+      local = settleName();
       generation += 1;
       warnSettings();
       watchedFolders.clear();

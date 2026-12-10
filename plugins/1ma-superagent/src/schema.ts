@@ -304,5 +304,11 @@ export const MIGRATIONS: string[] = [
   `INSERT INTO local_server (id, name) VALUES (1, 'mac')`,
   // Counted GitHub answers per minute, for the plugin's hourly share across restarts.
   `CREATE TABLE github_spend (minute INTEGER PRIMARY KEY, count INTEGER NOT NULL) STRICT`,
-  `ALTER TABLE pr_links ADD COLUMN reread_failed_at INTEGER`,
+  // The last failed single-PR reread, also for a claimed number GitHub never showed.
+  `CREATE TABLE pr_reread_failures (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    failed_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+  ) STRICT`,
 ];

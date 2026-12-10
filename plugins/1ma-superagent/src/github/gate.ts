@@ -71,15 +71,19 @@ export class GitHubGate {
     return (request, signal) => this.#serial(() => this.#read(request, signal, bounded));
   }
 
-  merge(
-    send: () => Promise<GhMergeResult>,
+  // `prepare` runs inside the slot before the caller's last check, so nothing the plugin awaits
+  // lies between that check and the request.
+  merge<T>(
+    prepare: () => Promise<T>,
+    send: (prepared: T) => Promise<GhMergeResult>,
     unsendable: () => string | null,
   ): Promise<GateMergeResult> {
     return this.#serial(async (): Promise<GateMergeResult> => {
       if (this.waiting() !== null) return { status: "refused", reason: "github_limit" };
+      const prepared = await prepare();
       const why = unsendable();
       if (why !== null) return { status: "withdrawn", reason: why };
-      const answer = await send();
+      const answer = await send(prepared);
       if (answer.status === "answered") this.#learn(answer.httpStatus, answer.rate, answer.message);
       return answer;
     });
@@ -128,9 +132,12 @@ export class GitHubGate {
     const row = this.#row();
     const proposed: Array<{ until: number; reason: WaitReason }> = [];
     let streak = 0;
-    const resetAt = rate?.reset === undefined ? null : rate.reset * 1000 + 1000;
+    // A reset GitHub names in whole seconds has passed once its second has begun; the extra
+    // second is only a margin for a reset still ahead.
     const reset =
-      resetAt === null || resetAt <= now ? null : Math.min(resetAt, now + MAX_RESET_WAIT_MS);
+      rate?.reset === undefined || rate.reset * 1000 <= now
+        ? null
+        : Math.min(rate.reset * 1000 + 1000, now + MAX_RESET_WAIT_MS);
     if (status === 403 || status === 429) {
       if (rate?.retryAfter !== undefined && rate.retryAfter > 0)
         proposed.push({
