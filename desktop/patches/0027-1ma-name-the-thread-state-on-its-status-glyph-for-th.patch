@@ -3,9 +3,14 @@ From: 1ma <noreply@1ma.invalid>
 Date: Thu, 10 Dec 2026 21:27:30 +0100
 Subject: [PATCH] 1ma: name the thread state on its status glyph for themes
 
+ThreadStatusGlyph wraps the glyph it draws for a thread state in a
+display: contents span with data-thread-status-glyph set to the state,
+so a theme can colour each state wherever bb draws it. Archived threads,
+plugin row statuses and "none" get no wrapper.
 ---
  .../thread/ThreadStatusGlyph.test.tsx         | 42 +++++++++++++++++++
- 1 file changed, 42 insertions(+)
+ .../components/thread/ThreadStatusGlyph.tsx   | 28 ++++++++++++-
+ 2 files changed, 68 insertions(+), 2 deletions(-)
 
 diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
 index e10501e..61c84f6 100644
@@ -60,3 +65,49 @@ index e10501e..61c84f6 100644
    it("shimmers named work and spins the runtime glyph unless motion is reduced", () => {
      const { rerender } = render(<ThreadStatusGlyph indicator="workflow" />);
      const workflow = screen.getByLabelText("Workflow running");
+diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.tsx
+index 0ccdb50..669fdde 100644
+--- a/apps/app/src/components/thread/ThreadStatusGlyph.tsx
++++ b/apps/app/src/components/thread/ThreadStatusGlyph.tsx
+@@ -127,7 +127,33 @@ export function ThreadStatusGlyph({
+       <PluginThreadRowStatusIndicator status={shownRowStatus} size={size} />
+     );
+   }
++  if (indicator === "none") {
++    return null;
++  }
++
++  return (
++    <span data-thread-status-glyph={indicator} className="contents">
++      <ThreadIndicatorGlyph
++        indicator={indicator}
++        hideIdleDraftLabel={hideIdleDraftLabel}
++        iconSizeClass={iconSizeClass}
++        size={size}
++      />
++    </span>
++  );
++}
+ 
++function ThreadIndicatorGlyph({
++  indicator,
++  hideIdleDraftLabel,
++  iconSizeClass,
++  size,
++}: {
++  indicator: Exclude<PluginSidebarThreadIndicator, "none">;
++  hideIdleDraftLabel: boolean;
++  iconSizeClass: string;
++  size: "default" | "compact";
++}) {
+   switch (indicator) {
+     case "unread-error":
+     case "queued-failed":
+@@ -191,7 +217,5 @@ export function ThreadStatusGlyph({
+           aria-label={threadIndicatorLabel(indicator) ?? undefined}
+         />
+       );
+-    case "none":
+-      return null;
+   }
+ }
