@@ -36,6 +36,17 @@ describe("release target settings", () => {
     expect(parse(shadow)).toEqual([{ ...shadow, mode: "shadow", landing: "push" }]);
   });
 
+  it("refuses a review model of unknown family and keeps a stored reasoning level", () => {
+    expect(
+      parse({ ...push, reviewModels: [{ providerId: "acp-opencode", model: "qwen-4" }] }),
+    ).toBeNull();
+    const reasoned = {
+      ...push,
+      reviewModels: [{ providerId: "codex", model: "gpt-6.2-astra", reasoningLevel: "high" }],
+    };
+    expect(parse(reasoned)?.[0]?.reviewModels).toEqual(reasoned.reviewModels);
+  });
+
   it("a GitHub target parses with its own fields", () => {
     expect(parse(github, push)).toEqual([github, { ...push, landing: "push" }]);
     const { deployScript: _script, ...shadow } = github;

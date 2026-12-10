@@ -10,7 +10,11 @@ export const reviewContract = defineRpcContract({
       pr: z.number().int().positive(),
       ownerPaths: targetSchema.shape.ownerPaths,
     }),
-    output: z.object({ path: z.string(), ownerNeeded: z.boolean() }),
+    output: z.object({
+      path: z.string(),
+      ownerNeeded: z.boolean(),
+      trailers: z.array(z.string().max(2000)).max(10000),
+    }),
   },
   removeReview: { input: location, output: z.null() },
 });

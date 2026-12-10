@@ -97,7 +97,8 @@ it("delivers a verdict after Linux reconnects and consumes its author's metadata
       ]),
     },
     experimental_callHostRpc: ({ method, input }) => {
-      if (method === "prepareReview") return { path: "/detached", ownerNeeded: false };
+      if (method === "prepareReview")
+        return { path: "/detached", ownerNeeded: false, trailers: [] };
       if (method === "removeReview") removed.push(JSON.stringify(input));
       return null;
     },
@@ -201,9 +202,10 @@ it("delivers a verdict after Linux reconnects and consumes its author's metadata
     await pass();
     await pass();
     expect(spawn).toHaveBeenCalledTimes(2);
+    expect(spawn.mock.calls.map((call) => call[0].reasoningLevel)).toEqual(["high", "high"]);
     expect(spawn.mock.calls.at(-1)?.[0]).toMatchObject({
-      providerId: "acp-opencode",
-      model: "opencode-go/deepseek-v4.1-flash",
+      providerId: "codex",
+      model: "gpt-6.2-sol",
       reasoningLevel: "high",
       prompt: expect.stringContaining("counterexample"),
     });

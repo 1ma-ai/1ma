@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isRepoName } from "../github/names.js";
+import { familyOf } from "./families.js";
 
 const name = z.string().trim().min(1).max(200);
 const command = z
@@ -26,7 +27,13 @@ export const targetSchema = z
     repo: name.toLowerCase().refine(isRepoName),
     macRepoPath: z.string().startsWith("/").max(4096),
     reviewModels: z
-      .array(z.object({ providerId: name, model: name, reasoningLevel: name.optional() }))
+      .array(
+        z
+          .object({ providerId: name, model: name, reasoningLevel: name.optional() })
+          .refine((m) => familyOf(m.providerId, m.model) !== "unknown", {
+            message: "unknown model family",
+          }),
+      )
       .min(1)
       .max(32),
     ownerPaths: z.array(z.string().min(1).max(1024)).max(256),

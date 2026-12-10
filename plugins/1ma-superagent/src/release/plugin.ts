@@ -104,11 +104,9 @@ export function registerRelease(
         },
         await machine(),
       ),
-    spawn: async (row, target, path) => {
+    spawn: async (row, _target, path, model) => {
       const { hostId } = await machine();
       const project = await projectFor(hostId, row.repo_path, row.repo);
-      const model = target.reviewModels[row.model_index];
-      if (!model) throw Error("review_model_missing");
       if (!control()) throw Error("review_disabled");
       const thread = await bb.sdk.threads.spawn({
         projectId: project.id,

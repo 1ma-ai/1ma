@@ -284,4 +284,12 @@ export const MIGRATIONS: string[] = [
     at INTEGER NOT NULL
   ) STRICT`,
   `CREATE INDEX release_incidents_key ON release_incidents (target_id, key, id)`,
+  `CREATE TABLE pr_author_gaps(
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    provider_id TEXT NOT NULL,
+    PRIMARY KEY (repo, number, provider_id)
+  ) STRICT`,
+  `ALTER TABLE release_reviews ADD COLUMN reasoning TEXT`,
+  `ALTER TABLE release_reviews ADD COLUMN trailer_families TEXT NOT NULL DEFAULT '[]'`,
 ];

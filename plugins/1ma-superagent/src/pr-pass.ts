@@ -224,20 +224,21 @@ function modelReadOf(
     thread === undefined ||
     deps.observed.get(serverId) === "failed"
   ) {
-    deps.prStore.markChatModelGap(pull.repo, pull.number);
+    deps.prStore.markChatModelGap(pull.repo, pull.number, thread?.providerId);
     return null;
   }
   return () =>
     executor.threadModel(threadId, deps.signal).then(
       (model) => {
         if (!deps.admitted()) return;
-        if (model === null) deps.prStore.markChatModelGap(pull.repo, pull.number);
+        if (model === null)
+          deps.prStore.markChatModelGap(pull.repo, pull.number, thread.providerId);
         else
           deps.prStore.observeChatModel(pull.repo, pull.number, thread.providerId, model, deps.now);
       },
       (error: unknown) => {
         if (!deps.admitted()) return;
-        deps.prStore.markChatModelGap(pull.repo, pull.number);
+        deps.prStore.markChatModelGap(pull.repo, pull.number, thread.providerId);
         problems.push(`${serverId}:${threadId} model: ${describeError(error)}`);
       },
     );

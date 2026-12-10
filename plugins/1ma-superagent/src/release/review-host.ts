@@ -17,6 +17,12 @@ export function ownerPathChanged(status: string, globs: string[]) {
   }
   return false;
 }
+export const TRAILER_FORMAT = "--format=%(trailers:key=Co-authored-by,valueonly)";
+export function coAuthors(log: string) {
+  return [...new Set(log.split("\n").map((line) => line.trim()))]
+    .filter((line) => line.length > 0 && line.length <= 2000)
+    .slice(0, 10000);
+}
 type Location = z.infer<typeof reviewContract.removeReview.input>;
 function git(repo: string, args: string[], signal: AbortSignal) {
   return exec("git", ["-c", "core.hooksPath=/dev/null", "-C", repo, ...args], {
@@ -49,8 +55,17 @@ export async function prepareReview(
     ["diff", "--name-status", "-z", "-M", `refs/remotes/origin/main...${input.head}`, "--"],
     signal,
   );
+  const log = await git(
+    input.repoPath,
+    ["log", TRAILER_FORMAT, `refs/remotes/origin/main..${input.head}`, "--"],
+    signal,
+  );
   await git(input.repoPath, ["worktree", "add", "--detach", path, input.head], signal);
-  return { path, ownerNeeded: ownerPathChanged(stdout, input.ownerPaths) };
+  return {
+    path,
+    ownerNeeded: ownerPathChanged(stdout, input.ownerPaths),
+    trailers: coAuthors(log.stdout),
+  };
 }
 export async function removeReview(input: Location, signal: AbortSignal) {
   const path = join(await realpath(tmpdir()), "1ma-superagent-review", input.attemptId);
