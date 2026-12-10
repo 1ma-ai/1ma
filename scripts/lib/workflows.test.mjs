@@ -1245,10 +1245,13 @@ function register({ workflows, required }) {
         for (const where of ["step", "job default"])
           breaks(
             copyOf("bots-e2e.yml", (w) => {
-              const { e2e } = w.jobs;
-              const install = e2e.steps.find((step) => installsAtRoot(e2e, step));
+              const { server } = w.jobs;
+              const install = server.steps.find((step) => installsAtRoot(server, step));
               if (where === "step") install["working-directory"] = folder;
-              else e2e.defaults = { run: { "working-directory": folder } };
+              else {
+                delete install["working-directory"];
+                server.defaults = { run: { "working-directory": folder } };
+              }
               asking(w).env.PATHS = asked(w)
                 .filter((path) => path !== "package.json")
                 .join("\n");
@@ -1459,6 +1462,45 @@ test("keeps the required Bots job in every runbook snapshot when it already uses
     assert.equal(Object.hasOwn(workflow.jobs, id), step < 2, label);
     assert.equal(requiredId === id, step === 0, label);
   }
+});
+
+// bots-e2e.yml tests the server package as desktop.yml builds it for users:
+// the build steps of its server job are linux-server's steps of the same name.
+const SERVER_BUILD_STEPS = [
+  "Install the desktop tooling",
+  "Prepare bb with the 1ma patches, assets and rebrand",
+  "Number the build (the next bb patch, as a prerelease naming this run)",
+  "Enable the pnpm version bb pins",
+  "Install dependencies",
+  "Put the 1ma plugins in as built-in plugins",
+  "Build the server package and smoke-test its tarball, as bb does before publishing",
+  "Pack the server package",
+];
+function buildsTheServerLikeDesktop(desktop, bots) {
+  const built = desktop.jobs["linux-server"];
+  const tested = bots.jobs.server;
+  assert.ok(tested !== undefined, "bots-e2e.yml has no server job");
+  assert.deepEqual(tested.defaults, built.defaults, "bots-e2e.yml server runs elsewhere");
+  for (const name of SERVER_BUILD_STEPS) {
+    const [own, copy] = [built, tested].map((job) =>
+      job.steps.find((step) => nameOf(step) === name),
+    );
+    assert.ok(own !== undefined, `desktop.yml linux-server lacks "${name}"`);
+    assert.deepEqual(copy, own, `bots-e2e.yml server "${name}" is not desktop.yml's step`);
+  }
+}
+
+test("the Bots end-to-end tests build the server package with Desktop's steps", () => {
+  const workflow = (file) =>
+    structuredClone(repository.workflows.find((entry) => entry.file === file));
+  buildsTheServerLikeDesktop(workflow("desktop.yml"), workflow("bots-e2e.yml"));
+  const drifted = workflow("bots-e2e.yml");
+  drifted.jobs.server.steps.find((step) => step.name === "Install dependencies").run =
+    "pnpm install";
+  assert.throws(
+    () => buildsTheServerLikeDesktop(workflow("desktop.yml"), drifted),
+    /server "Install dependencies" is not desktop.yml's step/u,
+  );
 });
 
 registerAll(repository);

@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { STUB_MODEL, STUB_PROVIDER, waitFor } from "../lib/servers.mjs";
 import {
   BOTS,
+  builtIn,
   screenshotDir,
   completedOf,
   conversations,
@@ -12,10 +13,9 @@ import {
   createBot,
   fleet,
   hiddenOf,
-  pluginDirs,
+  packages,
   projects,
   regularThread,
-  releasedDirs,
   rename,
   rpc,
   say,
@@ -42,6 +42,7 @@ import {
   screenshot,
   groupsOf,
   selectSidebar,
+  sidebarChoice,
   threadLink,
   waitDrawn,
 } from "./sidebar.mjs";
@@ -68,8 +69,86 @@ const letterOutputs = (since) =>
 const lettersToAlice = (since) =>
   letterOutputs(since).filter((entry) => entry.output?.includes("for Alice"));
 
-before(setUp);
+// What the released server leaves behind for the update to keep: a hidden
+// coworker with two conversations, a plain task and the sidebar chosen.
+const released = {};
+async function leaveReleasedData() {
+  released.bot = await createBot("Rollout Bot", { role: "Steady" });
+  released.first = await startConversation(released.bot, "[stub:reply first]", projects.alpha);
+  released.second = await startConversation(released.bot, "[stub:reply second]", projects.alpha);
+  released.plain = regularThread(projects.alpha, "Rollout plain");
+  await Promise.all(
+    [released.first, released.second, released.plain].map((id) => waitTurns(id, 1)),
+  );
+  await rpc("bots.v1.setHidden", { botId: released.bot.id, hidden: true });
+  released.sidebar = await selectSidebar();
+}
+
+before(() => setUp(leaveReleasedData));
 after(() => fleet.stopAll());
+
+// A user's server gets this build as an update of the released package: the
+// plugins come with the package and keep what the released ones stored.
+describe("a server updated from the released 1ma package", () => {
+  let browser;
+
+  before(async () => {
+    browser = await launch();
+  });
+
+  after(async () => {
+    await browser?.close();
+    if (released.bot !== undefined) await rpc("bots.v1.remove", { botId: released.bot.id });
+  });
+
+  it("runs the Bots and Sidebar built into this build", async () => {
+    const plugins = await builtIn(packages.built);
+    for (const id of [BOTS, SIDEBAR]) assert.equal(plugins.get(id).source, `builtin:${id}`);
+  });
+
+  it("keeps the released coworker, its conversations and the sidebar choice", async () => {
+    assert.deepEqual(released.sidebar, { provider: "1ma-sidebar/thread-list", mode: "project" });
+    assert.deepEqual(await sidebarChoice(), released.sidebar);
+    const kept = hiddenOf(released.bot.id);
+    assert.equal(kept.hidden, true);
+    assert.equal(typeof kept.hiddenAt, "number");
+    assert.equal(
+      (await rpc("bots.v1.forThread", { threadId: released.first }))?.botId,
+      released.bot.id,
+    );
+    const listed = (await conversations(released.bot.id)).map(({ threadId }) => threadId);
+    for (const id of [released.first, released.second]) assert.ok(listed.includes(id), id);
+    // The stub agent is a setting of the released server too.
+    released.third = await startConversation(released.bot, "[stub:reply third]", projects.alpha);
+    await waitTurns(released.third, 1);
+  });
+
+  it("draws the hidden coworker's conversations in their project, and under it once shown", async () => {
+    const { context, page, problems } = await openApp(browser, "light");
+    const bot = page.locator(`[data-bot-id="${released.bot.id}"]`);
+    try {
+      await waitDrawn(page, threadLink(page, released.plain), "updated-plain-thread");
+      await waitDrawn(page, page.locator("[data-1ma-hidden-bots]"), "updated-hidden-line");
+      await threadLink(page, released.second).waitFor({ timeout: 30 * SECOND });
+      const layout = await groupsOf(page, ["Alpha", "Beta"], [released.first, released.second]);
+      assert.deepEqual(layout.groupOf, { [released.first]: "Alpha", [released.second]: "Alpha" });
+      assert.equal(await bot.count(), 0, "the coworker hidden before the update stays hidden");
+      await rpc("bots.v1.setHidden", { botId: released.bot.id, hidden: false });
+      await expandBot(page, "Rollout Bot");
+      await waitDrawn(page, threadLink(bot, released.first), "updated-bot-first");
+      await threadLink(bot, released.second).waitFor();
+      await threadLink(bot, released.third).waitFor();
+      assert.equal(
+        await page.getByText("Coworkers are unavailable right now.", { exact: false }).count(),
+        0,
+      );
+      await screenshot(page, "updated-from-released");
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
+  });
+});
 
 describe("1ma-bots on a real server", () => {
   it("starts a conversation with the bot's identity, instructions and capabilities", async () => {
@@ -1538,132 +1617,6 @@ describe("1ma-sidebar with the bots block", () => {
     } finally {
       await context.close();
       server.bb(["plugin", "enable", BOTS]);
-    }
-  });
-});
-
-// The Linux release installs the plugins one at a time, so either one can run
-// beside the other's released version, and Bots can be put back after an
-// update. bb keeps a plugin's data when it is installed from another folder.
-describe("released and new plugins installed one at a time", () => {
-  const fixture = {};
-  let browser;
-  const sidebarOf = async (theme = "light") => {
-    const opened = await openApp(browser, theme);
-    await waitDrawn(opened.page, threadLink(opened.page, fixture.plain), "plain-thread");
-    return opened;
-  };
-
-  before(async () => {
-    fixture.bot = await createBot("Rollout Bot", { role: "Steady" });
-    fixture.first = await startConversation(fixture.bot, "[stub:reply first]", projects.alpha);
-    fixture.plain = regularThread(projects.alpha, "Rollout plain");
-    await Promise.all([fixture.first, fixture.plain].map((id) => waitTurns(id, 1)));
-    browser = await launch();
-  });
-
-  after(async () => {
-    await browser?.close();
-  });
-
-  // The released Bots is main's, so it serves everything the sidebar reads:
-  // the block is drawn, and a hidden bot leaves its conversations in their
-  // projects.
-  it("keeps working and leaves a hidden bot's conversations in their projects with the released Bots put back", async () => {
-    server.installPlugin(releasedDirs().bots);
-    assert.equal(
-      (await rpc("bots.v1.forThread", { threadId: fixture.first }))?.botId,
-      fixture.bot.id,
-    );
-    fixture.second = await startConversation(fixture.bot, "[stub:reply second]", projects.alpha);
-    await waitTurns(fixture.second, 1);
-    await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: true });
-    const { context, page, problems } = await sidebarOf();
-    try {
-      await waitDrawn(page, page.locator("[data-1ma-hidden-bots]"), "released-bots-hidden-line");
-      await threadLink(page, fixture.second).waitFor({ timeout: 30 * SECOND });
-      const layout = await groupsOf(
-        page,
-        ["Coworkers", "Alpha", "Beta"],
-        [fixture.first, fixture.second],
-      );
-      assert.deepEqual(layout.groupOf, { [fixture.first]: "Alpha", [fixture.second]: "Alpha" });
-      assert.equal(await page.locator(`[data-bot-id="${fixture.bot.id}"]`).count(), 0);
-      assert.equal(
-        await page.getByText("Coworkers are unavailable right now.", { exact: false }).count(),
-        0,
-      );
-      await screenshot(page, "rollout-new-sidebar-released-bots");
-      await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: false });
-      try {
-        await page.locator(`[data-bot-id="${fixture.bot.id}"] [data-1ma-bot-row]`).hover();
-        await page.getByRole("link", { name: "New task with Rollout Bot", exact: true }).click();
-        // On main before the migration the chat route owns its composer. After the
-        // migration the same route redirects to the root and supplies the pill.
-        await page
-          .locator(
-            '[data-testid="plugin-panel-body"] [contenteditable="true"], #root-compose-prompt [data-prompt-mention="true"]',
-          )
-          .first()
-          .waitFor();
-      } finally {
-        await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: true });
-      }
-      assert.deepEqual(problems, []);
-    } finally {
-      await context.close();
-    }
-  });
-
-  it("shows in the released sidebar what the new Bots keeps, and follows its changes", async () => {
-    server.installPlugin(releasedDirs().sidebar);
-    server.installPlugin(pluginDirs.bots);
-    const kept = hiddenOf(fixture.bot.id);
-    assert.equal(kept.hidden, true);
-    assert.equal(typeof kept.hiddenAt, "number", "the database kept when the released Bots hid it");
-    const { context, page, problems } = await sidebarOf();
-    const bot = page.locator(`[data-bot-id="${fixture.bot.id}"]`);
-    try {
-      await page.locator("[data-1ma-hidden-bots]").waitFor();
-      assert.equal(await bot.count(), 0, "the bot hidden by the released Bots stays hidden");
-      await rpc("bots.v1.setHidden", { botId: fixture.bot.id, hidden: false });
-      // CI installs this sidebar from main, which can be on either side of the rename.
-      await expandBot(page, "Rollout Bot", /^Expand Rollout Bot (?:threads|tasks)$/u);
-      await waitDrawn(page, threadLink(bot, fixture.second), "released-sidebar-bot");
-      await threadLink(bot, fixture.first).waitFor();
-      await rpc("bots.v1.assign", { threadId: fixture.plain, botId: fixture.bot.id });
-      await waitDrawn(page, threadLink(bot, fixture.plain), "released-sidebar-assigned");
-      await threadLink(bot, fixture.first).click();
-      await page.waitForURL(new RegExp(fixture.first));
-      await screenshot(page, "rollout-released-sidebar-new-bots");
-      assert.deepEqual(problems, []);
-    } finally {
-      await context.close();
-    }
-  });
-
-  it("draws the block again once both are new", async () => {
-    server.installPlugin(pluginDirs.sidebar);
-    const { context, page, problems } = await sidebarOf();
-    const bot = page.locator(`[data-bot-id="${fixture.bot.id}"]`);
-    try {
-      await expandBot(page, "Rollout Bot");
-      await waitDrawn(page, threadLink(bot, fixture.plain), "new-sidebar-bot");
-      assert.deepEqual(
-        await counts(page, {
-          first: [`[data-bot-id="${fixture.bot.id}"]`, fixture.first],
-          second: [`[data-bot-id="${fixture.bot.id}"]`, fixture.second],
-          plain: [`[data-bot-id="${fixture.bot.id}"]`, fixture.plain],
-        }),
-        { first: 1, second: 1, plain: 1 },
-      );
-      assert.equal(
-        await page.getByText("Coworkers are unavailable right now.", { exact: false }).count(),
-        0,
-      );
-      assert.deepEqual(problems, []);
-    } finally {
-      await context.close();
     }
   });
 });

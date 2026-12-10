@@ -29,10 +29,13 @@ jobs:
       - id: paths
         name: Does this pull request touch what the workflow checks
         env:
-          # package.json, pnpm-workspace.yaml, pnpm-lock.yaml and .nvmrc are how
-          # the plugins are installed and built: bb-app's own SDK comes from
-          # packageExtensions in pnpm-workspace.yaml. The two scripts decide
-          # whether this workflow runs and what its result is.
+          # The tests run the 1ma server package built from this commit, so
+          # everything Desktop builds it from is asked about as well: the
+          # bb version, patches and rebrand under desktop/, and the plugins it
+          # embeds. package.json, pnpm-workspace.yaml and pnpm-lock.yaml are
+          # how the plugins are installed and built: bb-app's own SDK comes
+          # from packageExtensions in pnpm-workspace.yaml. The two scripts
+          # decide whether this workflow runs and what its result is.
           PATHS: |
             plugins/1ma-bots/**
             plugins/1ma-sidebar/**
@@ -45,11 +48,92 @@ jobs:
             pnpm-workspace.yaml
             pnpm-lock.yaml
             .nvmrc
+            desktop/**
+            brand/**
+            plugins/1ma-brand/**
+            plugins/1ma-theme/**
+            plugins/1ma-server-switcher/**
+            plugins/1ma-auto-updates/**
+            !desktop/**/*.md
         run: node scripts/lib/changed-paths.mjs
+
+  # Since 0.50.2 Bots and Sidebar reach users only built into the 1ma server
+  # package, and such a server refuses to install them from a folder. The
+  # tests therefore run the package this commit builds, made with the steps of
+  # desktop.yml's linux-server job (scripts/lib/workflows.test.mjs holds the
+  # steps of the same name equal).
+  server:
+    name: 1ma server package built from this commit
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: bb-src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.x"
+      - name: Install the desktop tooling
+        working-directory: ${{ github.workspace }}
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts --filter 1ma-desktop-tooling
+      - name: Prepare bb with the 1ma patches, assets and rebrand
+        working-directory: ${{ github.workspace }}
+        run: |
+          node desktop/scripts/prepare.mjs --out bb-src
+          # bb-src sits inside this checkout; drop the tooling's packages so bb resolves only its own.
+          rm -rf node_modules desktop/node_modules
+      # A number above every release, so the server sees an update.
+      - name: Number the build (the next bb patch, as a prerelease naming this run)
+        run: |
+          set -euo pipefail
+          version="$(node "$GITHUB_WORKSPACE/desktop/scripts/version.mjs" next \
+            "$(jq -r .version packages/bb-app/package.json)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")"
+          node scripts/bump-version.mjs "$version"
+          jq --arg version "$version" '.version = $version' 1ma-provenance.json > "$RUNNER_TEMP/provenance.json"
+          mv "$RUNNER_TEMP/provenance.json" 1ma-provenance.json
+          echo "1ma $version"
+      - name: Enable the pnpm version bb pins
+        run: |
+          corepack enable
+          pnpm --version
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/upstream.json') }}
+          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Put the 1ma plugins in as built-in plugins
+        run: node "$GITHUB_WORKSPACE/desktop/scripts/embed-plugins.mjs" "$PWD"
+      - name: Build the server package and smoke-test its tarball, as bb does before publishing
+        run: pnpm exec turbo run smoke:tarball --filter=bb-app --force --output-logs=new-only
+      - name: Pack the server package
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/server"
+          (cd packages/bb-app && npm pack --pack-destination "$RUNNER_TEMP/server" --json > "$RUNNER_TEMP/pack.json")
+          packed="$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")"
+          version="$(jq -r .version packages/bb-app/package.json)"
+          mv "$RUNNER_TEMP/server/$packed" "$RUNNER_TEMP/server/1ma-server-${version}.tgz"
+          cp 1ma-provenance.json "$RUNNER_TEMP/server/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bots-e2e-server
+          path: ${{ runner.temp }}/server/*.tgz
+          if-no-files-found: error
+          retention-days: 3
 
   e2e:
     name: One 1ma server with the bots and sidebar plugins
-    needs: changes
+    needs: [changes, server]
     if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -58,39 +142,30 @@ jobs:
         run: |
           echo "E2E_ROOT=$RUNNER_TEMP/bots-e2e" >> "$GITHUB_ENV"
           echo "E2E_PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright" >> "$GITHUB_ENV"
+          echo "E2E_BUILT_SERVER_DIR=$RUNNER_TEMP/bots-e2e/built-server-package" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # The tests start on the release and update it to the package built here.
       - name: Install the pinned 1ma server package
         env:
           GH_TOKEN: ${{ github.token }}
         run: node e2e/lib/install-server.mjs
-      - name: Build the plugins with the server's own bb
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bots-e2e-server
+          path: ${{ runner.temp }}/built-server
+      - name: Install the server package built from this commit
         run: |
-          bb="$E2E_ROOT/server-package/node_modules/bb-app/dist/bb.js"
-          for plugin in 1ma-bots 1ma-sidebar; do
-            (cd "plugins/$plugin" && node "$bb" plugin build)
-          done
-      # The tests install the released and the new versions one at a time, as
-      # the Linux release does; main is what that release ships.
-      - name: Build the released plugins from main
-        run: |
-          released="$RUNNER_TEMP/released"
-          git fetch --no-tags --depth=1 origin main
-          git worktree add --detach "$released" FETCH_HEAD
-          echo "E2E_RELEASED_DIR=$released" >> "$GITHUB_ENV"
-          bb="$E2E_ROOT/server-package/node_modules/bb-app/dist/bb.js"
-          cd "$released"
-          pnpm install --frozen-lockfile
-          for plugin in 1ma-bots 1ma-sidebar; do
-            (cd "plugins/$plugin" && node "$bb" plugin build)
-          done
+          set -euo pipefail
+          packages=("$RUNNER_TEMP"/built-server/1ma-server-*.tgz)
+          test "${#packages[@]}" -eq 1
+          mkdir -p "$E2E_BUILT_SERVER_DIR"
+          echo '{"name":"e2e-1ma-built-server","private":true}' > "$E2E_BUILT_SERVER_DIR/package.json"
+          npm install --prefix "$E2E_BUILT_SERVER_DIR" --no-audit --no-fund "${packages[0]}"
       - name: Install Chromium for Playwright
         run: |
           mkdir -p "$E2E_PLAYWRIGHT_DIR"
@@ -124,7 +199,7 @@ jobs:
   result:
     name: Bots end-to-end result
     if: always()
-    needs: [changes, e2e]
+    needs: [changes, server, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
