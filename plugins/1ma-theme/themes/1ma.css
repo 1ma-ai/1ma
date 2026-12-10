@@ -254,6 +254,6 @@ time {
 /* Assistant answers read at 90% of the text color; headings, user messages
  * and everything else stay at full color. bb wraps only assistant prose in
  * its selectable-prose element. */
-[data-message-column] > [data-sidebar-swipe-selectable] [data-markdown-preview] :is(p, ul, ol) {
+[data-message-column] > [data-sidebar-swipe-selectable] [data-markdown-preview] :is(p, li) {
   color: color-mix(in srgb, var(--foreground) 90%, transparent);
 }
