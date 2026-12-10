@@ -53,24 +53,33 @@ export function createRelayedExecutor(
   return {
     serverId,
     startsTasks: false,
+    // Threads it sent holding a claim, and the claimants and linked chats of open pull requests on
+    // it, so that a read showing a claim withdrawn (or the thread gone) reaches the PR pass.
     claimingThreads(): ReportedThread[] {
       const projects = fresh()?.snapshot.items.projects;
       if (projects === undefined) return [];
       const remotes = new Map(projects.map((project) => [project.projectId, project.gitRemoteUrl]));
       const rows = db
         .prepare(
-          `SELECT thread_id, metadata, project_id, provider_id FROM relay_metadata
-           WHERE server = ? AND metadata IS NOT NULL AND project_id IS NOT NULL
-             AND provider_id IS NOT NULL`,
+          `SELECT m.thread_id, m.metadata, m.project_id, m.provider_id,
+             EXISTS (SELECT 1 FROM pr_claimants c WHERE c.server_id = m.server
+               AND c.thread_id = m.thread_id)
+             OR EXISTS (SELECT 1 FROM pr_links p WHERE p.delivery_server_id = m.server
+               AND p.delivery_thread_id = m.thread_id AND p.pr_state = 'open') AS known
+           FROM relay_metadata m
+           WHERE m.server = ? AND m.project_id IS NOT NULL AND m.provider_id IS NOT NULL`,
         )
         .all(serverId) as {
         thread_id: string;
-        metadata: string;
+        metadata: string | null;
         project_id: string;
         provider_id: string;
+        known: number;
       }[];
       return rows.flatMap((row) =>
-        remotes.has(row.project_id) && readClaims(JSON.parse(row.metadata)).length > 0
+        remotes.has(row.project_id) &&
+        (row.known === 1 ||
+          (row.metadata !== null && readClaims(JSON.parse(row.metadata)).length > 0))
           ? [
               {
                 threadId: row.thread_id,
@@ -125,7 +134,7 @@ export function createRelayedExecutor(
         );
         for (const id of threadIds) want.run(serverId, id);
         return db
-          .prepare(`SELECT thread_id, metadata FROM relay_metadata WHERE server = ?`)
+          .prepare(`SELECT thread_id, metadata FROM relay_metadata WHERE server = ? AND fresh = 1`)
           .all(serverId) as { thread_id: string; metadata: string | null }[];
       })();
       const known = new Set(rows.map((row) => row.thread_id));

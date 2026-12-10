@@ -380,6 +380,9 @@ export const MIGRATIONS: string[] = [
     provider_id TEXT,
     model TEXT,
     read_at INTEGER NOT NULL,
+    -- 0 once the peer left the relay settings: kept so a claim it sent is not lost, but not a read
+    -- until the peer sends the thread again.
+    fresh INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (server, thread_id)
   ) STRICT`,
   // The threads of each peer the last pass asked to read.

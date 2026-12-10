@@ -59,9 +59,12 @@ export function enrollRelayPeers(
     const enrolled = (
       db.prepare(`SELECT server FROM relay_enrolled`).all() as { server: string }[]
     ).map((row) => row.server);
+    // What it sent stays known, as not read since: a claim of a task that is no longer listed has
+    // no other way back.
     const forget = (server: string) => {
-      for (const table of ["relay_peers", "relay_metadata", "relay_want"])
+      for (const table of ["relay_peers", "relay_want"])
         db.prepare(`DELETE FROM ${table} WHERE server = ?`).run(server);
+      db.prepare(`UPDATE relay_metadata SET fresh = 0, model = NULL WHERE server = ?`).run(server);
     };
     for (const server of peers)
       if (!enrolled.includes(server)) {
@@ -142,8 +145,9 @@ export class RelayControl {
       `INSERT INTO relay_metadata (server, thread_id, metadata, project_id, provider_id, model, read_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (server, thread_id) DO UPDATE SET metadata = excluded.metadata,
-         project_id = excluded.project_id, provider_id = excluded.provider_id,
-         model = excluded.model, read_at = excluded.read_at`,
+         project_id = COALESCE(excluded.project_id, relay_metadata.project_id),
+         provider_id = COALESCE(excluded.provider_id, relay_metadata.provider_id),
+         model = excluded.model, read_at = excluded.read_at, fresh = 1`,
     );
     for (const id of input.metadata.read) {
       const row = rows.get(id);
@@ -281,12 +285,16 @@ export function appendTicket(
   now: number,
 ): void {
   db.transaction(() => {
+    // A removal judged from metadata read before the newest ticket reached the thread (still pending,
+    // or applied after that read; a read in the exchange that acks it comes after) would erase it.
     if (
       ticket === null &&
       db
         .prepare(
-          `SELECT 1 FROM relay_items WHERE server = ? AND thread_id = ? AND kind = 'ticket'
-           AND item_key = ? AND state = 'pending'`,
+          `SELECT 1 FROM relay_items i WHERE i.server = ? AND i.thread_id = ? AND i.kind = 'ticket'
+           AND i.item_key = ? AND i.payload <> 'null' AND (i.state = 'pending' OR (i.state = 'done'
+             AND i.settled_at > COALESCE((SELECT m.read_at FROM relay_metadata m
+               WHERE m.server = i.server AND m.thread_id = i.thread_id), 0)))`,
         )
         .get(server, threadId, key) !== undefined
     )

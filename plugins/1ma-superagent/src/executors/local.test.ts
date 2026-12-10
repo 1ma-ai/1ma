@@ -10,6 +10,7 @@ describe("local executor", () => {
       "https://ghp_secret2@github.com/example/app",
       "ssh://git:secret3@github.com/example/app.git",
       "git@github.com:example/app.git",
+      "https::https://u:ghp_secret4@github.com/example/app.git",
     ];
     const { sdk } = createFakeSdk({
       pluginId: "1ma-superagent",
@@ -32,7 +33,8 @@ describe("local executor", () => {
     );
     for (const seen of [listed, single]) {
       expect(JSON.stringify(seen)).not.toMatch(/secret/);
-      expect(seen.map(repoFromRemoteUrl)).toEqual(Array(4).fill("example/app"));
+      expect(seen.slice(0, 4).map(repoFromRemoteUrl)).toEqual(Array(4).fill("example/app"));
+      expect(seen[4]).toBe("https::https://github.com/example/app.git");
     }
   });
 

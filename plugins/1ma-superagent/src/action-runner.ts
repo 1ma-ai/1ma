@@ -1,4 +1,4 @@
-import { type CardStrings, cardStrings } from "../strings.js";
+import { type CardStrings, cardStrings, strings as pluginStrings } from "../strings.js";
 import { type ActionRow, type ActionStore, labelOf, labelSchema } from "./actions.js";
 import { type Guard, type PluginSettings, guardOf } from "./admission.js";
 import { describeError } from "./executors/paging.js";
@@ -214,6 +214,12 @@ async function send(deps: ActionDeps, action: ActionRow, admit: Guard): Promise<
   if (executor === undefined) {
     deps.actions.transition(action.id, ["confirmed"], "failed", deps.now(), {
       result: "server not configured",
+    });
+    return;
+  }
+  if (executor.startsTasks === false) {
+    deps.actions.transition(action.id, ["confirmed"], "failed", deps.now(), {
+      result: pluginStrings.relayedNoSpawn,
     });
     return;
   }

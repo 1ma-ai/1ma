@@ -295,11 +295,8 @@ export class RelayCaller {
       db.prepare(`DELETE FROM relay_asked`).run();
       const ask = db.prepare(`INSERT OR IGNORE INTO relay_asked (thread_id) VALUES (?)`);
       for (const id of answer.want) ask.run(id);
-      db.prepare(`DELETE FROM relay_applied WHERE acked_at < ? OR (control <> ? AND at < ?)`).run(
-        now - APPLIED_KEPT_MS,
-        answer.control,
-        now - APPLIED_KEPT_MS,
-      );
+      // A receipt the control has not taken stays: the control hands its item out again.
+      db.prepare(`DELETE FROM relay_applied WHERE acked_at < ?`).run(now - APPLIED_KEPT_MS);
     })();
   }
 

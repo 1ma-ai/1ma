@@ -87,7 +87,7 @@ async function setup(
       },
       { threadId, projectId: "proj_bot" },
     );
-  return { bb, harness, spawned, spawnedElsewhere, propose, wait };
+  return { bb, harness, linux, spawned, spawnedElsewhere, propose, wait };
 }
 
 async function confirmedWhileTargetIsChecked(t: Awaited<ReturnType<typeof setup>>) {
@@ -180,6 +180,22 @@ describe("sa_start_chat", () => {
       "proposed",
     );
     await harness.lifecycle.dispose();
+  });
+
+  it("refuses a card answered once its server is reached only when it calls in, and starts nothing later", async () => {
+    const t = await setup();
+    await t.propose();
+    Object.assign(t.linux, { startsTasks: false });
+    await answerCard(t.harness, openCard(t.harness), "start");
+    await t.harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(await actionState(t)).toBe("failed");
+    expect(JSON.stringify(await t.harness.behavior.callRpc("work.v1.actions", {}))).toContain(
+      strings.relayedNoSpawn,
+    );
+    Object.assign(t.linux, { startsTasks: undefined });
+    await t.harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(t.spawned).toEqual([]);
+    await t.harness.lifecycle.dispose();
   });
 
   it("starts nothing when the owner declines", async () => {

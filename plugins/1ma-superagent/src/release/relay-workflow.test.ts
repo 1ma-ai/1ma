@@ -4,7 +4,7 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PASS_SCHEDULE_NAME, RELAY_SCHEDULE_NAME, createPlugin } from "../../server.js";
 import { markDirty } from "../relay/caller.js";
 import { createRelayedExecutor } from "../relay/executor.js";
@@ -14,6 +14,7 @@ import { reviewMetadata } from "./contract.js";
 const TOKEN = "r".repeat(40);
 const repo = "example/app";
 const head = "b".repeat(40);
+let currentHead = head;
 const repos = JSON.stringify([{ repo, accounts: { linux: ["bot"] } }]);
 
 const gh = () => async (request: { op: string }) => {
@@ -25,7 +26,7 @@ const gh = () => async (request: { op: string }) => {
     updated_at: new Date().toISOString(),
     user: { login: "bot" },
     base: { ref: "main", repo: { full_name: repo } },
-    head: { ref: "fix", sha: head, repo: { full_name: repo } },
+    head: { ref: "fix", sha: currentHead, repo: { full_name: repo } },
   };
   return {
     status: "ok" as const,
@@ -35,7 +36,9 @@ const gh = () => async (request: { op: string }) => {
 
 // A control "mac" that reads "linux" only through linux's calls; the author task is "thr_author".
 async function twoServers(options: { listed?: boolean; authorProject?: string } = {}) {
+  currentHead = head;
   const listed = options.listed ?? true;
+  const state = { deleted: false };
   const authorProject = options.authorProject ?? "app";
   const metadata: Record<string, unknown> = {
     claims: [{ repo, number: 1, branch: "fix", claimedAt: Date.now() }],
@@ -151,10 +154,13 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
                 },
               ]
             : [],
-        get: async ({ threadId }) => makeThreadResponse({ id: threadId, projectId: authorProject }),
+        get: async ({ threadId }) => {
+          if (state.deleted) throw Object.assign(new Error("thread not found"), { status: 404 });
+          return makeThreadResponse({ id: threadId, projectId: authorProject });
+        },
         experimental_listPluginMetadata: async ({ threadIds }) => ({
           threads: threadIds
-            .filter((id) => id === "thr_author")
+            .filter((id) => id === "thr_author" && !state.deleted)
             .map((threadId) => ({ threadId, metadata: JSON.parse(JSON.stringify(metadata)) })),
         }),
         getPluginMetadata: async () => metadata,
@@ -200,7 +206,19 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
     await mac.harness.lifecycle.dispose();
     await linux.harness.lifecycle.dispose();
   };
-  return { mac, linux, metadata, sent, spawn, pass, exchange, messages, untilReview, dispose };
+  return {
+    mac,
+    linux,
+    metadata,
+    state,
+    sent,
+    spawn,
+    pass,
+    exchange,
+    messages,
+    untilReview,
+    dispose,
+  };
 }
 
 it("reviews the pull request of a server that calls in and takes its author's reply", async () => {
@@ -282,4 +300,72 @@ it("reviews nothing for such a task of an excluded project", async () => {
   } finally {
     await t.dispose();
   }
+});
+
+describe("a task that the server's listing does not hold", () => {
+  const settle = async (t: Awaited<ReturnType<typeof twoServers>>) => {
+    for (let round = 0; round < 3; round += 1) {
+      await t.exchange();
+      await t.pass();
+    }
+  };
+  const link = (t: Awaited<ReturnType<typeof twoServers>>) =>
+    t.mac.bb.storage
+      .database()
+      .prepare("SELECT delivery_thread_id AS thread FROM pr_links")
+      .get() as { thread: string | null };
+  const claimants = (t: Awaited<ReturnType<typeof twoServers>>) =>
+    t.mac.bb.storage.database().prepare("SELECT thread_id FROM pr_claimants").all();
+
+  it("loses its link and starts no review for the next head once it withdraws its claim", async () => {
+    const t = await twoServers({ listed: false });
+    try {
+      markDirty(t.linux.bb.storage.database(), "thr_author", 1);
+      await t.untilReview();
+      expect(t.spawn).toHaveBeenCalledOnce();
+      t.metadata["claims"] = [];
+      markDirty(t.linux.bb.storage.database(), "thr_author", 2);
+      currentHead = "c".repeat(40);
+      await settle(t);
+      expect(t.spawn).toHaveBeenCalledOnce();
+      expect(claimants(t)).toEqual([]);
+      expect(link(t)).toEqual({ thread: null });
+    } finally {
+      await t.dispose();
+    }
+  });
+
+  it("loses its link and starts no review for the next head once it is deleted", async () => {
+    const t = await twoServers({ listed: false });
+    try {
+      markDirty(t.linux.bb.storage.database(), "thr_author", 1);
+      await t.untilReview();
+      expect(t.spawn).toHaveBeenCalledOnce();
+      t.state.deleted = true;
+      await settle(t);
+      expect(link(t)).toEqual({ thread: null });
+      currentHead = "c".repeat(40);
+      await settle(t);
+      expect(t.spawn).toHaveBeenCalledOnce();
+      expect(claimants(t)).toEqual([]);
+      expect(link(t)).toEqual({ thread: null });
+    } finally {
+      await t.dispose();
+    }
+  });
+
+  it("is reviewed when its server is removed and added again after its claim arrived", async () => {
+    const t = await twoServers({ listed: false });
+    try {
+      markDirty(t.linux.bb.storage.database(), "thr_author", 1);
+      await t.exchange();
+      expect(t.linux.bb.storage.database().prepare("SELECT * FROM relay_dirty").all()).toEqual([]);
+      await t.mac.harness.behavior.setSettings({ relayPeers: "{}" });
+      await t.mac.harness.behavior.setSettings({ relayPeers: JSON.stringify({ linux: TOKEN }) });
+      await t.untilReview();
+      expect(t.spawn).toHaveBeenCalledOnce();
+    } finally {
+      await t.dispose();
+    }
+  });
 });
