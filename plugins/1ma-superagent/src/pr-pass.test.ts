@@ -976,6 +976,37 @@ describe("two claims before any link", () => {
     expect(t.card()).toBeDefined();
   });
 
+  it("forgets the choice when a new claimant appears, even if it withdraws again", async () => {
+    const metadata: Record<string, unknown> = { thr_a: claimsOf(7), thr_b: claimsOf(7) };
+    const t = setup({
+      threads: {
+        mac: [],
+        linux: ["thr_a", "thr_b", "thr_c"].map((id) => ({ id, branch: "feature/7" })),
+      },
+      metadata,
+      pulls: [pull(7)],
+    });
+    const questions = new QuestionStore(t.db);
+    const kinds = new Map([["pr_conflict", conflictKind(t.prStore, t.store)]]);
+    const pass = async (now: number) => {
+      await t.run(now);
+      await askAboutConflicts(t.prStore, questions, now);
+    };
+    const card = () => questions.waiting().find((question) => question.kind === "pr_conflict");
+    await pass(10_000);
+    const question = card();
+    expect(question).toBeDefined();
+    expect(questions.markOpen(question!.id, "thr_bot", "token", 11_000)).toBe(true);
+    expect(questions.answer(question!.id, "token", "move:0", kinds, 11_000)).toBe("applied");
+    metadata.thr_c = claimsOf(7);
+    await pass(20_000);
+    delete metadata.thr_c;
+    await pass(30_000);
+    expect(t.prStore.choice("example/app", 7)).toBeNull();
+    expect(released(t.prStore.get("example/app", 7))).toBe(false);
+    expect(card()).toBeDefined();
+  });
+
   it("forgets the choice when the head moves, even if it moves back", async () => {
     const t = twoClaims();
     await t.pass(10_000);
@@ -1047,6 +1078,70 @@ describe("two claims before any link", () => {
       deliveryThreadId: "thr_linux",
       conflictChat: "mac:thr_mac",
     });
+  });
+
+  const choiceAcrossServers = (linux: string[]) => {
+    const metadata: Record<string, unknown> = { thr_mac: claimsOf(7), thr_a: claimsOf(7) };
+    const pulls = [pull(7, { author: "mac-bot" })];
+    const t = setup({
+      threads: {
+        mac: [{ id: "thr_mac", branch: "feature/7" }],
+        linux: linux.map((id) => ({ id, branch: "feature/7" })),
+      },
+      metadata,
+      pulls,
+      policy: repoPolicy(
+        [{ repo: "example/app", accounts: { mac: ["mac-bot"], linux: ["mac-bot"] } }],
+        [],
+      ),
+    });
+    return { ...t, metadata, pulls };
+  };
+
+  it("keeps an unread claimant known after the chosen task withdraws", async () => {
+    const t = choiceAcrossServers(["thr_a", "thr_c"]);
+    await t.run(10_000);
+    const claimants = ["linux:thr_a", "mac:thr_mac"];
+    const chosen = { serverId: "linux", threadId: "thr_a" };
+    expect(t.prStore.choose("example/app", 7, "sha7", claimants, chosen, 11_000)).toBe(true);
+    t.failing.add("mac");
+    t.metadata.thr_a = { claims: [] };
+    await t.run(20_000);
+    t.metadata.thr_c = claimsOf(7);
+    await t.run(30_000);
+    const reopened = new PrStore(t.db, () => t.settings.policy);
+    await t.run(40_000);
+    const link = reopened.get("example/app", 7);
+    expect(link?.conflictChat?.split(",")).toContain("mac:thr_mac");
+    expect(
+      link?.linkKind === "claim" && link.linkConfirmedAt !== null && link.conflictChat === null,
+    ).toBe(false);
+  });
+
+  it("does not bring back a claimant whose withdrawal was read", async () => {
+    const t = choiceAcrossServers(["thr_a"]);
+    await t.run(10_000);
+    const claimants = ["linux:thr_a", "mac:thr_mac"];
+    const chosen = { serverId: "linux", threadId: "thr_a" };
+    expect(t.prStore.choose("example/app", 7, "sha7", claimants, chosen, 11_000)).toBe(true);
+    t.metadata.thr_mac = { claims: [] };
+    await t.run(20_000);
+    t.failing.add("mac");
+    t.pulls[0] = pull(7, { author: "mac-bot", headSha: "sha7b", updatedAt: 25_000 });
+    await t.run(30_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      deliveryThreadId: "thr_a",
+      conflictChat: null,
+    });
+  });
+
+  it("keeps an unread claimant last seen holding its claim", async () => {
+    const t = choiceAcrossServers(["thr_a"]);
+    await t.run(10_000);
+    t.failing.add("mac");
+    t.pulls[0] = pull(7, { author: "mac-bot", headSha: "sha7b", updatedAt: 15_000 });
+    await t.run(20_000);
+    expect(t.prStore.get("example/app", 7)?.conflictChat?.split(",")).toContain("mac:thr_mac");
   });
 
   it("does not confirm the readable claimant while the other one is unread", async () => {

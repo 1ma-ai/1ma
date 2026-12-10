@@ -60,6 +60,11 @@ export interface ChatModelRow {
   lastSeenAt: number;
 }
 
+function chatParts(chat: string): { serverId: string; threadId: string } {
+  const at = chat.indexOf(":");
+  return { serverId: chat.slice(0, at), threadId: chat.slice(at + 1) };
+}
+
 function toLink(raw: RawLink): PrLinkRow {
   const state = raw.pr_state === "merged" || raw.pr_state === "closed" ? raw.pr_state : "open";
   const server = isServerName(raw.delivery_server_id) ? raw.delivery_server_id : null;
@@ -285,6 +290,37 @@ export class PrStore {
     return row === undefined
       ? null
       : { head: row.head_sha, claimants: row.claimants.split(","), chosen: row.chosen };
+  }
+
+  claimants(repo: string, number: number): string[] {
+    return (
+      this.#db
+        .prepare(`SELECT server_id, thread_id FROM pr_claimants WHERE repo = ? AND number = ?`)
+        .all(repo, number) as { server_id: string; thread_id: string }[]
+    ).map((row) => `${row.server_id}:${row.thread_id}`);
+  }
+
+  // `holding`: chats read with a valid claim on this PR; `withdrawn`: chats read without one.
+  observeClaimants(
+    repo: string,
+    number: number,
+    holding: readonly string[],
+    withdrawn: readonly string[],
+  ): void {
+    const insert = this.#db.prepare(
+      `INSERT OR IGNORE INTO pr_claimants (repo, number, server_id, thread_id) VALUES (?, ?, ?, ?)`,
+    );
+    const remove = this.#db.prepare(
+      `DELETE FROM pr_claimants WHERE repo = ? AND number = ? AND server_id = ? AND thread_id = ?`,
+    );
+    for (const chat of holding) {
+      const { serverId, threadId } = chatParts(chat);
+      insert.run(repo, number, serverId, threadId);
+    }
+    for (const chat of withdrawn) {
+      const { serverId, threadId } = chatParts(chat);
+      remove.run(repo, number, serverId, threadId);
+    }
   }
 
   forgetChoice(repo: string, number: number): void {

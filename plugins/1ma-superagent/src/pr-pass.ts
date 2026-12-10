@@ -243,10 +243,15 @@ function recordLink(
       ? `${current.deliveryServerId}:${current.deliveryThreadId}`
       : null;
   const choice = deps.prStore.choice(pull.repo, pull.number);
-  // The claimants the owner chose among stay known while their chats cannot be read.
+  const valid = new Set(
+    candidates
+      .filter((candidate) => checkClaim(deps.policy, candidate.chat, candidate.claim, pull).ok)
+      .map(chatKey),
+  );
+  // A chat last read holding a valid claim stays a claimant until a read shows it without one.
   const known = new Set([
+    ...deps.prStore.claimants(pull.repo, pull.number),
     ...(current?.conflictChat?.split(",") ?? []),
-    ...(choice?.claimants ?? []),
   ]);
   const unread = [...known].filter((chat) => !read.has(chat) && chat !== linked);
   const decision = decideLink(
@@ -258,17 +263,19 @@ function recordLink(
     choice,
   );
   deps.prStore.record(pull, decision, branchHint(threads, pull), deps.now);
-  // The choice was made for one head and a chat that claimed it; a new head or a read withdrawal
-  // ends it, so neither a returning head nor a returning claim brings it back.
+  deps.prStore.observeClaimants(
+    pull.repo,
+    pull.number,
+    [...valid],
+    [...known, ...candidates.map(chatKey)].filter((chat) => read.has(chat) && !valid.has(chat)),
+  );
+  // The choice was made for one head, one set of claimants and a chat that claimed it; a new head,
+  // a new claimant or a read withdrawal ends it, so nothing returning brings it back.
   if (
     choice !== null &&
     (choice.head !== pull.headSha ||
-      (read.has(choice.chosen) &&
-        !candidates.some(
-          (candidate) =>
-            chatKey(candidate) === choice.chosen &&
-            checkClaim(deps.policy, candidate.chat, candidate.claim, pull).ok,
-        )))
+      [...valid, ...unread].some((chat) => !choice.claimants.includes(chat)) ||
+      (read.has(choice.chosen) && !valid.has(choice.chosen)))
   )
     deps.prStore.forgetChoice(pull.repo, pull.number);
 }

@@ -63,6 +63,7 @@ interface Message extends Address {
   attempt_id: string;
   kind: string;
   text: string;
+  state: string;
   attempts: number;
 }
 export interface ReviewModel {
@@ -498,12 +499,13 @@ export class Reviews {
   private async deliver(admitted: () => boolean) {
     const messages = this.db
       .prepare<[number], Message>(
-        "SELECT * FROM release_messages WHERE state IN ('pending','failed_retrying') AND next_at<=? ORDER BY created_at",
+        "SELECT * FROM release_messages WHERE (state IN ('pending','failed_retrying') AND next_at<=?) OR (state='undeliverable' AND attempt_id IN (SELECT attempt_id FROM release_reviews WHERE owner_attention='undeliverable')) ORDER BY created_at",
       )
       .all(this.now());
     for (const message of messages) {
       if (!admitted()) return;
       const direct = DIRECT_MESSAGE_KINDS.has(message.kind);
+      if (direct && message.state === "undeliverable") continue;
       const row = direct
         ? null
         : this.db
@@ -514,25 +516,36 @@ export class Reviews {
           continue;
         const address = this.current(row);
         if (!address) continue;
-        // The findings go to the PR's author now, also when the owner moved the link to another task.
+        // The findings go to the PR's author now, also when the owner moved the link to another
+        // task, including after the old task was found missing.
         if (address.thread_id !== message.thread_id || address.server_id !== message.server_id) {
-          if (
-            !this.db
+          const moved = this.db.transaction(() => {
+            if (
+              !this.db
+                .prepare(
+                  "UPDATE release_messages SET server_id=?,thread_id=?,state=CASE WHEN state='undeliverable' THEN 'pending' ELSE state END,attempts=CASE WHEN state='undeliverable' THEN 0 ELSE attempts END WHERE message_id=? AND server_id=? AND thread_id=? AND state IN ('pending','failed_retrying','undeliverable')",
+                )
+                .run(
+                  address.server_id,
+                  address.thread_id,
+                  message.message_id,
+                  message.server_id,
+                  message.thread_id,
+                ).changes
+            )
+              return false;
+            this.db
               .prepare(
-                "UPDATE release_messages SET server_id=?,thread_id=? WHERE message_id=? AND server_id=? AND thread_id=? AND state IN ('pending','failed_retrying')",
+                "UPDATE release_reviews SET owner_attention=NULL WHERE attempt_id=? AND owner_attention='undeliverable' AND NOT EXISTS (SELECT 1 FROM release_messages WHERE attempt_id=? AND state='undeliverable')",
               )
-              .run(
-                address.server_id,
-                address.thread_id,
-                message.message_id,
-                message.server_id,
-                message.thread_id,
-              ).changes
-          )
-            continue;
+              .run(row.attempt_id, row.attempt_id);
+            return true;
+          })();
+          if (!moved) continue;
+          if (message.state === "undeliverable") message.attempts = 0;
           message.server_id = address.server_id;
           message.thread_id = address.thread_id;
-        }
+        } else if (message.state === "undeliverable") continue;
       }
       const attempt = message.attempts + 1;
       const next = this.now() + ([1, 5, 15][attempt - 1] ?? 30) * MINUTE;

@@ -320,6 +320,26 @@ it("flags a deleted author", async () => {
   expect(f.message().state).toBe("undeliverable");
   expect(f.rows()[0]?.owner_attention).toBe("undeliverable");
 });
+it("sends findings a missing task never got to the task the owner moved the link to", async () => {
+  const f = fixture();
+  f.claimant("claude-code", "other");
+  await f.pass();
+  await f.reviews.verdict("reviewer", result);
+  f.io.send.mockRejectedValueOnce(Object.assign(Error("thread not found"), { status: 404 }));
+  await f.pass();
+  expect(f.message().state).toBe("undeliverable");
+  await f.pass();
+  expect(f.rows()[0]?.owner_attention).toBe("undeliverable");
+  expect(f.io.send).toHaveBeenCalledOnce();
+  f.conflict();
+  f.pick("other");
+  await f.pass();
+  await f.pass();
+  expect(f.io.send).toHaveBeenCalledTimes(2);
+  expect(f.io.send.mock.calls[1]?.[0]).toMatchObject({ server_id: "linux", thread_id: "other" });
+  expect(f.message()).toMatchObject({ state: "queued", thread_id: "other" });
+  expect(f.rows()[0]?.owner_attention).toBeNull();
+});
 it("sends through the local SDK queue and remote send endpoint", async () => {
   const signal = new AbortController().signal;
   const { sdk, harness } = createFakeSdk({

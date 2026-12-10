@@ -332,4 +332,12 @@ export const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL,
     PRIMARY KEY (target_id, fact_key, pr)
   ) STRICT`,
+  // Chats whose last read held a valid claim on the pull request; a read without one removes them.
+  `CREATE TABLE pr_claimants (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    server_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    PRIMARY KEY (repo, number, server_id, thread_id)
+  ) STRICT`,
 ];
