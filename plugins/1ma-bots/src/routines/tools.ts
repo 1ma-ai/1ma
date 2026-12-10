@@ -339,7 +339,7 @@ export function routineActions(host: RoutineToolHost) {
       settingsOf(routine.botId, asker);
       if (isEvent(routine)) throw new BotsError("conflict", agentText.routines.notForEvents);
       if (await host.pausedAll()) throw new BotsError("conflict", agentText.routines.pausedAll);
-      if (routine.pausedReason !== null)
+      if (!routine.enabled || routine.pausedReason !== null)
         throw new BotsError("conflict", agentText.routines.pausedNotRun(routine.name));
       if (data.openRunOf(store, routine.id) !== null)
         throw new BotsError("conflict", agentText.routines.alreadyOpen);
@@ -351,6 +351,8 @@ export function routineActions(host: RoutineToolHost) {
       if (refusal !== null) throw new BotsError("conflict", agentText.routines.alreadyOpen);
       const run = await host.scheduler.runNow(routineOf(id, asker));
       if (run === null) throw new BotsError("conflict", agentText.routines.alreadyOpen);
+      if (run.status === "skipped")
+        throw new BotsError("conflict", agentText.routines.pausedNotRun(routine.name));
       if (run.status === "failed" || run.status === "timed_out")
         throw new BotsError("conflict", run.error ?? agentText.routines.alreadyOpen);
       return { routine, run };

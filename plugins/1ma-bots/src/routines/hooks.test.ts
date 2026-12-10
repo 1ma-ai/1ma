@@ -21,6 +21,7 @@ import type { EventFilter, EventSignature, EventTrigger } from "./schedule.js";
 import type { RoutineScheduler } from "./scheduler.js";
 import {
   createRoutine,
+  deleteRoutine,
   getRoutine,
   runsOf,
   sealRun,
@@ -202,6 +203,25 @@ function chunked(chunks: number, size: number) {
   return { body, seen };
 }
 
+// A body that arrives only when released.
+function held(text: string) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        await gate;
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { body, release: () => release() };
+}
+
 function signedBy(key: string, id: string, payload: string, at = new Date(), prefix = "webhook") {
   return {
     [`${prefix}-id`]: id,
@@ -321,6 +341,103 @@ describe("an event delivery", () => {
       expect(text).not.toContain(target.token);
       expect(text).not.toContain(target.token.slice(0, 16));
     }
+  });
+
+  it("that spells its token anew in JSON escapes, form encoding or its delivery id keeps the token nowhere", async () => {
+    const t = setup();
+    const target = t.routine(null);
+    const codes = [...target.token].map((char) => char.charCodeAt(0).toString(16));
+    const escaped = codes.map((code) => `\\u${code.padStart(4, "0")}`).join("");
+    const encoded = codes.map((code) => `%${code.toUpperCase()}`).join("");
+    const json = `{"type":"lead","note":"see ${escaped}","${escaped}":1}`;
+    const form = `type=lead&note=${encoded}`;
+    const asForm = { "content-type": "application/x-www-form-urlencoded" };
+    const idOf = (n: number) => ({ "idempotency-key": `${target.token}-${n}` });
+    expect(await t.sent(target, json, idOf(1))).toMatchObject({ body: { status: "sample" } });
+    expect(await t.sent(target, form, { ...asForm, ...idOf(2) })).toMatchObject({
+      body: { status: "sample" },
+    });
+    const samples = samplesOf(t.store, target.id, t.clock.now);
+    expect(samples.map((sample) => JSON.parse(sample.body) as unknown)).toEqual([
+      { type: "lead", note: "[address]" },
+      { type: "lead", note: "see [address]", "[address]": 1 },
+    ]);
+    t.goLive(target.id, { pick: ["body.note"] });
+    expect(await t.sent(target, json, idOf(3))).toMatchObject({ body: { status: "queued" } });
+    expect(await t.sent(target, form, { ...asForm, ...idOf(4) })).toMatchObject({
+      body: { status: "folded" },
+    });
+    const [run] = runsOf(t.store, target.id);
+    const prompt = eventMessage("Answer", eventsOfRun(t.store, run!.id), {
+      event: agentText.routines.event,
+      noFields: agentText.routines.eventNoFields,
+    });
+    expect(prompt).toContain("see [address]");
+    for (const text of [t.everything(), prompt]) {
+      expect(text).not.toContain(target.token);
+      expect(text).not.toContain(target.token.slice(0, 16));
+    }
+  });
+
+  it("with a long delivery id is a duplicate for a day; another long id with the same body is not", async () => {
+    const t = setup();
+    const target = t.routine({ pick: ["body.type"] });
+    const lead = '{"type":"lead"}';
+    const idOf = (n: number) => ({ "idempotency-key": `${"d".repeat(400)}${n}` });
+    expect(await t.sent(target, lead, idOf(1))).toMatchObject({ body: { status: "queued" } });
+    t.clock.now += 2 * 60_000;
+    expect(await t.sent(target, lead, idOf(1))).toMatchObject({ body: { status: "duplicate" } });
+    expect(await t.sent(target, lead, idOf(2))).toMatchObject({ body: { status: "folded" } });
+  });
+
+  it("whose routine is deleted or given a new address while the body is read gets 404 and keeps nothing", async () => {
+    const t = setup();
+    const changes = {
+      deleted: (id: string) => deleteRoutine(t.store, id),
+      readdressed: (id: string) =>
+        issueAddress(t.store, getRoutine(t.store, id) as EventRoutine, { scheme: "none" }, NOW),
+    };
+    for (const filter of [null, { pick: ["body.type"] }])
+      for (const change of Object.values(changes)) {
+        const target = t.routine(filter);
+        const slow = held('{"type":"lead"}');
+        const answer = t.post(target, slow.body, { "idempotency-key": `k-${target.id}` });
+        change(target.id);
+        slow.release();
+        expect((await answer).status).toBe(404);
+        expect(t.stored()).toEqual({
+          routine_runs: 0,
+          routine_events: 0,
+          routine_event_samples: 0,
+          routine_event_dedupe: 0,
+          routine_event_counts: 0,
+        });
+      }
+  });
+
+  it("signed as a form or as plain text is taken as JSON is", async () => {
+    const t = setup();
+    const target = t.routine({ pick: ["body.type"] }, SIGNED);
+    const key = t.keys.read(target.id)!;
+    const form = "type=lead&name=Ann";
+    expect(
+      await t.sent(target, form, {
+        ...signedBy(key, "msg_form", form),
+        "content-type": "application/x-www-form-urlencoded",
+      }),
+    ).toMatchObject({ status: 202, body: { status: "queued" } });
+    const text = "A new lead: Ann";
+    expect(
+      await t.sent(target, text, {
+        ...signedBy(key, "msg_text", text),
+        "content-type": "text/plain",
+      }),
+    ).toMatchObject({ status: 202, body: { status: "folded" } });
+    const [run] = runsOf(t.store, target.id);
+    expect(eventsOfRun(t.store, run!.id).map(({ data }) => data)).toEqual([
+      [["body.type", '"lead"']],
+      [],
+    ]);
   });
 
   it("to a routine in setup is a sample that starts nothing, the last five kept, until setup ends", async () => {

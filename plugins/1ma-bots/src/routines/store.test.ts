@@ -1,10 +1,13 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
-import { HOUR_MS } from "../limits.js";
+import { DAY_MS, HOUR_MS } from "../limits.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import { acceptEvent } from "./events.js";
 import {
+  activeRunCount,
   admission,
+  pruneDeletedRuns,
+  runsInLastDay,
   RUNS_KEPT,
   ROUTINES_PER_BOT_MAX,
   attachThread,
@@ -58,20 +61,26 @@ const hourly = (store: BotStore, botId: string, name = "Check") =>
 const NEXT = Date.parse("2026-12-08T11:00:00Z");
 
 describe("routines kept for a coworker", () => {
-  it("go with the coworker and their runs; their tasks stay in the lineage while they exist", () => {
+  it("go with the coworker; a started run stays while the limits count it, its tasks while they exist", () => {
     const { store, count } = open();
     const bot = store.create({ name: "Ops" });
     const kept = store.create({ name: "Kept" });
     const routine = hourly(store, bot.id);
     hourly(store, kept.id);
     const run = claimRun(store, routine, { scheduledFor: NEXT, next: NEXT + HOUR_MS }, NEXT)!;
+    expect(sealRun(store, run.id, routine, NEXT)).toBe("sealed");
     attachThread(store, run.id, "thr_run", null);
     recordLineage(store, "thr_child", run.id);
 
     store.remove(bot.id);
 
     expect(getRoutine(store, routine.id)).toBeNull();
-    expect(runsOf(store, routine.id)).toEqual([]);
+    expect(runsOf(store, routine.id)).toMatchObject([{ id: run.id, status: "running" }]);
+    expect(activeRunCount(store)).toBe(1);
+    finishRun(store, run.id, "succeeded", NEXT + HOUR_MS);
+    pruneDeletedRuns(store, NEXT + DAY_MS - 1);
+    expect(runsInLastDay(store, NEXT + DAY_MS - 1)).toBe(1);
+    pruneDeletedRuns(store, NEXT + DAY_MS);
     expect(runOfLineage(store, "thr_child")).toBe(run.id);
     expect([count("routines"), count("routine_runs"), count("routine_run_threads")]).toEqual([
       1, 0, 2,

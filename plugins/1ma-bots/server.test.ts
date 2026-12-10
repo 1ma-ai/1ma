@@ -187,6 +187,8 @@ function setup(settings: Record<string, number> = {}) {
   };
   let clock = START;
   let nextThread = 100;
+  // The metadata this plugin gave the tasks it started.
+  const metadataOf = new Map<string, object>();
   const threads = new Map<string, ReturnType<typeof makeThreadResponse>>();
   // Conversations with a question to the owner.
   const waiting = new Set<string>();
@@ -288,8 +290,18 @@ function setup(settings: Record<string, number> = {}) {
               }),
             ),
         },
-        spawn: async () => ({ id: `thr_new${nextThread++}` }),
+        spawn: async ({ pluginMetadata }) => {
+          const id = `thr_new${nextThread++}`;
+          if (pluginMetadata !== undefined) metadataOf.set(id, pluginMetadata);
+          return { id };
+        },
         fork: async () => ({ id: `thr_fork${nextThread++}` }),
+        experimental_listPluginMetadata: async ({ threadIds }) => ({
+          threads: threadIds.map((threadId) => ({
+            threadId,
+            metadata: metadataOf.get(threadId) ?? {},
+          })),
+        }),
         get: async ({ threadId }: { threadId: string }) => {
           const code = missing.get(threadId);
           if (code !== undefined) throw Object.assign(new Error("No answer"), { code });
@@ -6930,6 +6942,62 @@ describe("routines that run on events", () => {
     expect([count("routine_event_samples"), count("routine_events")]).toEqual([2, 0]);
   });
 
+  it("start their task with only the fields the routine picks when it starts", async () => {
+    const t = await events();
+    const address = await t.created();
+    await t.deliver(address, LEAD);
+    await t.live(address.routineId, { pick: ["body.lead.name", "body.lead.phone"] });
+    expect(await (await t.deliver(address, LEAD)).json()).toMatchObject({ status: "queued" });
+    await t.rpc("bots.v2.setRoutineEnabled", { routineId: address.routineId, enabled: false });
+    await t.live(address.routineId, { pick: [] });
+    await t.rpc("bots.v2.setRoutineEnabled", { routineId: address.routineId, enabled: true });
+    const stop = t.service();
+    await vi.waitFor(() => expect(t.spawns()).toBe(1));
+    await stop();
+    const { prompt } = t.spawned() as { prompt: string };
+    expect(prompt).toMatch(/^Answer each new lead\n\nEvent 1 of 1, received \S+Z\./u);
+    expect(prompt).toContain(agentText.routines.eventNoFields);
+    expect(prompt).not.toContain("Ann");
+    expect(prompt).not.toContain("600 000");
+  });
+
+  it("give out no address or values in a task a routine started, after its rows are gone", async () => {
+    const t = await events();
+    const address = await t.created();
+    await t.deliver(address, LEAD);
+    t.threads.set("thr_old", makeThreadResponse({ id: "thr_old" }));
+    const marked = new Map([["thr_old", { routineRunId: "run_gone" }]]);
+    let answers = true;
+    t.harness.sdk.stub(
+      "threads.experimental_listPluginMetadata",
+      async ({ threadIds }: { threadIds: string[] }) => {
+        if (!answers) throw new Error("bb is busy");
+        return {
+          threads: threadIds.map((threadId) => ({
+            threadId,
+            metadata: marked.get(threadId) ?? {},
+          })),
+        };
+      },
+    );
+    t.recordTurn("thr_old", "user", null);
+    for (const [tool, input] of [
+      ["routine_event_address", {}],
+      ["routine_events", { values: true }],
+    ] as const)
+      await expect(
+        t.call(tool, { routine: address.routineId, ...input }, "thr_old"),
+        tool,
+      ).rejects.toThrow("Only the owner");
+    expect(await t.text("routine_events", { routine: address.routineId, values: true })).toContain(
+      "Ann",
+    );
+    answers = false;
+    await expect(
+      t.call("routine_events", { routine: address.routineId, values: true }),
+    ).rejects.toThrow("Only the owner");
+  });
+
   it("check full access again when a failed start is retried", async () => {
     const t = await events();
     const address = await t.created();
@@ -7167,9 +7235,11 @@ describe("routines on the owner's pages and in the terminal", () => {
   it("are not run now while paused, whatever paused them", async () => {
     const t = await owner();
     const before = t.harness.sdk.callsTo("threads.spawn").length;
-    for (const reason of ["failures", "configuration", "coworker-hidden"] as const) {
+    for (const reason of ["owner", "failures", "configuration", "coworker-hidden"] as const) {
       const routine = t.make(`Paused for ${reason}`);
-      pauseRoutine(t.store, routine.id, reason, START);
+      if (reason === "owner")
+        await t.rpc("bots.v2.setRoutineEnabled", { routineId: routine.id, enabled: false });
+      else pauseRoutine(t.store, routine.id, reason, START);
       await expect(t.rpc("bots.v2.runRoutine", { routineId: routine.id })).rejects.toThrow(
         agentText.routines.pausedNotRun(routine.name),
       );

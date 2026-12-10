@@ -78,7 +78,7 @@ import {
   memoryChangeSchema,
 } from "./src/memory.js";
 import { chatStart, rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
-import { eventsOfRun, pruneEvents, signingRoutines } from "./src/routines/events.js";
+import { eventsOfRun, pickedNow, pruneEvents, signingRoutines } from "./src/routines/events.js";
 import { createHookIntake, HOOKS_PATH } from "./src/routines/hooks.js";
 import { routineKeys } from "./src/routines/keys.js";
 import { eventMessage } from "./src/routines/payload.js";
@@ -88,7 +88,12 @@ import {
   RoutineConfigurationError,
   type TaskRow,
 } from "./src/routines/scheduler.js";
-import { allRoutines, routinesOf, type StartSettings } from "./src/routines/store.js";
+import {
+  allRoutines,
+  pruneDeletedRuns,
+  routinesOf,
+  type StartSettings,
+} from "./src/routines/store.js";
 import {
   coworkerRoutinesTool,
   eventsReport,
@@ -1951,7 +1956,7 @@ export default function botsPlugin(
         );
       const message =
         routine.trigger.type === "event"
-          ? eventMessage(routine.message, eventsOfRun(store, runId), {
+          ? eventMessage(routine.message, pickedNow(routine.trigger, eventsOfRun(store, runId)), {
               event: agentText.routines.event,
               noFields: agentText.routines.eventNoFields,
             })
@@ -2006,9 +2011,10 @@ export default function botsPlugin(
       });
     },
     markDone: (threadId) => store.complete(threadId),
-    // Old events go by time, and a key no event routine signs with goes.
+    // Old events and runs go by time, and a key no event routine signs with goes.
     tidy: () => {
       pruneEvents(store, now());
+      pruneDeletedRuns(store, now());
       routineKeyFiles.keepOnly(signingRoutines(store));
     },
     warn: (message) => bb.log.warn(message),
@@ -2061,14 +2067,28 @@ export default function botsPlugin(
     return [...seen];
   };
 
+  // A routine marks the tasks it starts: the mark outlives the lineage rows an
+  // older version deleted with the routine. Unknown counts as marked.
+  const startedByRoutine = async (threadIds: string[]) => {
+    try {
+      const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({ threadIds });
+      return threads.some(({ metadata }) => typeof metadata[ROUTINE_RUN] === "string");
+    } catch {
+      return true;
+    }
+  };
+
   // Only the owner turns a routine on: in a turn they opened by writing
   // themselves, in a task no routine started, nor any task above it.
   const routineHost = {
     store,
     now,
     scheduler: routines,
-    mayConfirm: async (threadId: string) =>
-      (await ownerTurnOf(threadId, true)) !== null && !routines.inLineage(await linesUp(threadId)),
+    mayConfirm: async (threadId: string) => {
+      if ((await ownerTurnOf(threadId, true)) === null) return false;
+      const lines = await linesUp(threadId);
+      return !routines.inLineage(lines) && !(await startedByRoutine(lines));
+    },
     startSettings: (botId: string) => routineStart(botId).settings,
     projectName: async (projectId: string) =>
       (await bb.sdk.projects.list({ includePersonal: true })).find(

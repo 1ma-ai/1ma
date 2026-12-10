@@ -191,11 +191,18 @@ export function createRoutineScheduler(host: RoutineHost) {
       }
     }
     const routine = data.getRoutine(store, run.routineId);
-    if (routine === null) return;
-    if (run.trigger !== "manual" && (!routine.enabled || routine.pausedReason !== null)) {
+    if (routine === null) {
+      data.finishRun(store, run.id, "skipped", host.now(), { error: "deleted", uncounted: true });
+      return;
+    }
+    if (!routine.enabled || routine.pausedReason !== null) {
       // Events already taken wait, still collecting, until the routine is on again.
       if (run.trigger === "event" && run.startAttempts === 0) return;
       data.finishRun(store, run.id, "skipped", host.now(), { error: "paused", uncounted: true });
+      return;
+    }
+    if (run.trigger === "event" && !data.runHasEvents(store, run.id)) {
+      data.finishRun(store, run.id, "skipped", host.now(), { error: "expired", uncounted: true });
       return;
     }
     // A run not started yet waits, collecting, until it is admitted.

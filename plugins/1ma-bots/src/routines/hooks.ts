@@ -11,7 +11,7 @@ import {
 } from "./events.js";
 import type { RoutineKeys } from "./keys.js";
 import { matchesWebhookCall, webhookBodyFits } from "./orca/webhook-matcher.js";
-import { pickedData, safeHeaders, scrub, viewOf } from "./payload.js";
+import { pickedData, safeHeaders, scrub, scrubDecoded, viewOf } from "./payload.js";
 import type { EventTrigger } from "./schedule.js";
 import { getRoutine, type Routine } from "./store.js";
 
@@ -23,7 +23,6 @@ export const HOOKS_ADDRESS = "https://hooks.1ma.ai/h";
 export const BODY_MAX = 64 * 1024;
 export const PER_MINUTE = 60;
 const MINUTE_MS = 60_000;
-const DELIVERY_ID_MAX = 200;
 const DELIVERY_HEADERS = ["idempotency-key", "x-github-delivery", "x-request-id"] as const;
 const SIGNED = ["id", "timestamp", "signature"] as const;
 
@@ -38,6 +37,7 @@ export interface HookHost {
   warn(message: string): void;
 }
 
+const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 const json = (status: number, body: object, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), {
     status,
@@ -119,66 +119,78 @@ export function createHookIntake(host: HookHost) {
     if (key === null) host.warn(`routine ${routine.id} has no signing key`);
     if (key === null || signed === null) return { ok: false, id: null };
     try {
-      new Webhook(key).verify(bytes, signed);
+      new Webhook(key).verify(bytes, signed, { jsonParse: false });
     } catch {
       return { ok: false, id: null };
     }
     return { ok: true, id: signed["webhook-id"]! };
   };
 
+  // Ids are kept hashed: a sender may use its own address as one.
   const deliveryKey = (headers: Headers, verifiedId: string | null, bytes: Uint8Array) => {
     const id =
       verifiedId ??
       DELIVERY_HEADERS.map((name) => headers.get(name)).find(
         (value): value is string => value !== null && value !== "",
       );
-    if (id !== undefined && id.length <= DELIVERY_ID_MAX)
-      return { key: `id:${id}`, keptMs: DELIVERY_ID_KEPT_MS };
-    return {
-      key: `body:${createHash("sha256").update(bytes).digest("hex")}`,
-      keptMs: BODY_HASH_KEPT_MS,
-    };
+    if (id !== undefined) return { key: `id:${sha256(id)}`, keptMs: DELIVERY_ID_KEPT_MS };
+    return { key: `body:${sha256(bytes)}`, keptMs: BODY_HASH_KEPT_MS };
   };
 
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST") return bare(405);
     const found = routineOf(request.headers);
     if (found === null) return bare(404);
-    const { routine, token } = found;
-    const { trigger } = routine;
-    const wait = limited(routine.id, host.now());
+    const { token } = found;
+    const wait = limited(found.routine.id, host.now());
     if (wait !== null) {
-      count(store, routine.id, "limited", host.now());
+      count(store, found.routine.id, "limited", host.now());
       return json(429, { status: "limited" }, { "retry-after": String(wait) });
     }
     const length = Number(request.headers.get("content-length") ?? "0");
     if (Number.isFinite(length) && length > BODY_MAX) return bare(413);
     const bytes = await readCapped(request, BODY_MAX);
     if (bytes === null) return bare(413);
-    const signature = verified(routine, request.headers, bytes);
+    const signature = verified(found.routine, request.headers, bytes);
     if (!signature.ok) return bare(404);
-    const text = scrub(new TextDecoder().decode(bytes), token);
-    const headers = safeHeaders(request.headers, token);
-    const contentType = headers["content-type"] ?? "";
+    const pausedAll = await host.pausedAll();
+    // Read again after the waits: a routine deleted, given a new address or a
+    // new way to sign meanwhile takes nothing.
+    const again = routineOf(request.headers);
+    if (
+      again === null ||
+      again.routine.trigger.signature.scheme !== found.routine.trigger.signature.scheme
+    )
+      return bare(404);
+    const { routine } = again;
+    const { trigger } = routine;
     const now = host.now();
-    if (await host.pausedAll()) {
+    if (pausedAll) {
       count(store, routine.id, "paused", now);
       return json(200, { status: "paused" });
     }
+    const text = scrub(new TextDecoder().decode(bytes), token);
+    const headers = safeHeaders(request.headers, token);
+    const contentType = headers["content-type"] ?? "";
+    const parsed = viewOf(headers, text, contentType);
+    if (!webhookBodyFits(parsed.body)) return bare(413);
+    const call = { headers, body: scrubDecoded(parsed.body, token) };
     if (trigger.filter === null) {
       if (trigger.setupUntil === null || now >= trigger.setupUntil) {
         count(store, routine.id, "paused", now);
         return json(200, { status: "paused" });
       }
-      addSample(store, routine.id, { contentType, headers, body: text }, now);
+      const sample =
+        call.body === parsed.body
+          ? { contentType, headers, body: text }
+          : { contentType: "application/json", headers, body: JSON.stringify(call.body) };
+      addSample(store, routine.id, sample, now);
       return json(202, { status: "sample" });
     }
     if (!routine.enabled || routine.pausedReason !== null) {
       count(store, routine.id, "paused", now);
       return json(200, { status: "paused" });
     }
-    const call = viewOf(headers, text, contentType);
-    if (!webhookBodyFits(call.body)) return bare(413);
     if (!matchesWebhookCall(trigger.filter, call)) {
       count(store, routine.id, "filtered", now);
       return json(202, { status: "filtered" });

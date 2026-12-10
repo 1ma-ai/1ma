@@ -80,8 +80,14 @@ export const ROUTINE_TABLES = `
 
 // A routine has at most one run collecting events and one started: a run is
 // sealed by its first start attempt. A task stays in a routine's lineage while
-// it exists, after its run is pruned or its routine deleted.
+// it exists, after its run is pruned or its routine deleted. Runs that started
+// outlive their routine by a day: the limits on starts count them.
 export const ROUTINE_EVENT_TABLES = `
+  DROP TRIGGER routines_removed;
+  CREATE TRIGGER routines_removed AFTER DELETE ON routines BEGIN
+    DELETE FROM routine_runs WHERE owner_id = OLD.owner_id AND routine_id = OLD.id
+      AND start_attempts = 0 AND status <> 'running';
+  END;
   DROP INDEX routine_runs_one_open;
   CREATE UNIQUE INDEX routine_runs_collecting ON routine_runs(owner_id, routine_id)
     WHERE status = 'queued' AND start_attempts = 0;
@@ -590,6 +596,26 @@ export function skipSlot(
     insertRun(store, routine.id, { status: "skipped", skipReason: reason, ...slot }, now);
     return true;
   });
+}
+
+export function runHasEvents(store: BotStore, runId: string): boolean {
+  return (
+    store.database
+      .prepare("SELECT 1 FROM routine_events WHERE owner_id = ? AND run_id = ? LIMIT 1")
+      .get(store.owner, runId) !== undefined
+  );
+}
+
+// Finished runs of deleted routines, once the limits no longer count them.
+export function pruneDeletedRuns(store: BotStore, now: number): void {
+  const removed = store.database
+    .prepare(
+      `DELETE FROM routine_runs WHERE owner_id = ? AND NOT (${OPEN})
+         AND COALESCE(started_at, created_at) <= ?
+         AND routine_id NOT IN (SELECT id FROM routines WHERE owner_id = ?)`,
+    )
+    .run(store.owner, now - DAY_MS, store.owner).changes;
+  if (removed > 0) changed(store);
 }
 
 function pruneRuns(store: BotStore, routineId: string): void {

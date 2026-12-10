@@ -249,6 +249,16 @@ export function eventsOfRun(store: BotStore, runId: string): RoutineEvent[] {
     .map(toEvent);
 }
 
+// Only the fields the routine picks now reach its task: the owner may have
+// taken some away while the events waited.
+export function pickedNow(trigger: EventTrigger, events: RoutineEvent[]): RoutineEvent[] {
+  const picked = new Set(trigger.filter?.pick ?? []);
+  return events.map((event) => ({
+    ...event,
+    data: event.data.filter(([path]) => picked.has(path)),
+  }));
+}
+
 export function recentEvents(store: BotStore, routineId: string, limit: number): RoutineEvent[] {
   return store.database
     .prepare<[string, string, number], EventRow>(
@@ -277,22 +287,23 @@ export function signingRoutines(store: BotStore): Set<string> {
 // traffic.
 export function pruneEvents(store: BotStore, now: number): void {
   const { database, owner } = store;
-  // A batch still collecting after a long pause ends with its events.
-  for (const { id } of database
-    .prepare<[string, number], { id: string }>(
-      `SELECT r.id FROM routine_runs r WHERE r.owner_id = ? AND r.status = 'queued'
-         AND r.start_attempts = 0 AND EXISTS (SELECT 1 FROM routine_events e
-           WHERE e.owner_id = r.owner_id AND e.run_id = r.id AND e.received_at <= ?)`,
-    )
-    .all(owner, now - EVENTS_KEPT_MS))
-    finishRun(store, id, "skipped", now, { error: "expired", uncounted: true });
-  const removed =
-    database
-      .prepare(
-        `DELETE FROM routine_events WHERE owner_id = ? AND received_at <= ?
-           AND run_id NOT IN (${OPEN_RUN})`,
+  // Each event goes after 30 days, whatever its run; a run still collecting
+  // that is left with none ends. One already attempted ends when it is tried
+  // again: its task may exist.
+  const expired = database
+    .prepare("DELETE FROM routine_events WHERE owner_id = ? AND received_at <= ?")
+    .run(owner, now - EVENTS_KEPT_MS).changes;
+  if (expired > 0)
+    for (const { id } of database
+      .prepare<[string], { id: string }>(
+        `SELECT r.id FROM routine_runs r WHERE r.owner_id = ? AND r.status = 'queued'
+           AND r.start_attempts = 0 AND r.trigger = 'event' AND NOT EXISTS (SELECT 1 FROM routine_events e
+             WHERE e.owner_id = r.owner_id AND e.run_id = r.id)`,
       )
-      .run(owner, now - EVENTS_KEPT_MS).changes +
+      .all(owner))
+      finishRun(store, id, "skipped", now, { error: "expired", uncounted: true });
+  const removed =
+    expired +
     database
       .prepare("DELETE FROM routine_event_samples WHERE owner_id = ? AND received_at <= ?")
       .run(owner, now - SAMPLES_KEPT_MS).changes +

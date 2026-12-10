@@ -94,6 +94,29 @@ export function parseBody(text: string, contentType: string): unknown {
   return form;
 }
 
+// The decoded body with the token replaced in every key and string, the same
+// value when nothing held it: JSON escapes and form encoding can spell the
+// token anew after the bytes were scrubbed.
+export function scrubDecoded(value: unknown, token: string): unknown {
+  if (typeof value === "string") return scrub(value, token);
+  if (Array.isArray(value)) {
+    const items = value.map((item: unknown) => scrubDecoded(item, token));
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  if (value === null || typeof value !== "object") return value;
+  const entries = Object.entries(value as Record<string, unknown>);
+  const kept = entries.map(
+    ([key, child]) => [scrub(key, token), scrubDecoded(child, token)] as const,
+  );
+  if (
+    kept.every(([key, child], index) => key === entries[index]![0] && child === entries[index]![1])
+  )
+    return value;
+  const result: Record<string, unknown> = {};
+  for (const [key, child] of kept) own(result, key, child);
+  return result;
+}
+
 export function viewOf(
   headers: Record<string, string>,
   text: string,
