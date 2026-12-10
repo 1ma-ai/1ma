@@ -323,6 +323,28 @@ export class PrStore {
     }
   }
 
+  // Every stored claimant, and the chat of every stored choice, read in this pass without any claim
+  // on the pull request has withdrawn, also when the pull request itself could not be read.
+  withdrawUnclaimed(read: ReadonlySet<string>, claiming: ReadonlySet<string>): void {
+    const withdrew = (repo: string, number: number, chat: string) =>
+      read.has(chat) && !claiming.has(`${repo}#${number}@${chat}`);
+    const claimants = this.#db
+      .prepare(`SELECT repo, number, server_id, thread_id FROM pr_claimants`)
+      .all() as { repo: string; number: number; server_id: string; thread_id: string }[];
+    for (const row of claimants) {
+      const chat = `${row.server_id}:${row.thread_id}`;
+      if (withdrew(row.repo, row.number, chat))
+        this.observeClaimants(row.repo, row.number, [], [chat]);
+    }
+    const choices = this.#db.prepare(`SELECT repo, number, chosen FROM pr_claim_choices`).all() as {
+      repo: string;
+      number: number;
+      chosen: string;
+    }[];
+    for (const row of choices)
+      if (withdrew(row.repo, row.number, row.chosen)) this.forgetChoice(row.repo, row.number);
+  }
+
   forgetChoice(repo: string, number: number): void {
     this.#db
       .prepare(`DELETE FROM pr_claim_choices WHERE repo = ? AND number = ?`)

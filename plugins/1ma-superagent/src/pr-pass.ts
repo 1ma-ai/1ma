@@ -249,10 +249,7 @@ function recordLink(
       .map(chatKey),
   );
   // A chat last read holding a valid claim stays a claimant until a read shows it without one.
-  const known = new Set([
-    ...deps.prStore.claimants(pull.repo, pull.number),
-    ...(current?.conflictChat?.split(",") ?? []),
-  ]);
+  const known = new Set(deps.prStore.claimants(pull.repo, pull.number));
   const unread = [...known].filter((chat) => !read.has(chat) && chat !== linked);
   const decision = decideLink(
     deps.policy,
@@ -355,6 +352,17 @@ export async function runPrPass(
   const modelReads = deps.prStore.batch(() => {
     for (const batch of batches)
       if (batch.cursor !== null) deps.prStore.setCursor(batch.repo, batch.cursor);
+    deps.prStore.withdrawUnclaimed(
+      read,
+      new Set(
+        [...candidates.values()]
+          .flat()
+          .map(
+            (candidate) =>
+              `${key(candidate.claim.repo, candidate.claim.number)}@${chatKey(candidate)}`,
+          ),
+      ),
+    );
     return batches.flatMap((batch) =>
       batch.pulls.flatMap((pull) => {
         const claims = candidates.get(key(pull.repo, pull.number)) ?? [];

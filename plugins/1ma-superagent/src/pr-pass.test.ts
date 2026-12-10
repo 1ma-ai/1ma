@@ -1135,6 +1135,70 @@ describe("two claims before any link", () => {
     });
   });
 
+  it("keeps a withdrawal read while GitHub missed the pull request", async () => {
+    const t = choiceAcrossServers(["thr_a"]);
+    await t.run(10_000);
+    const claimants = ["linux:thr_a", "mac:thr_mac"];
+    const chosen = { serverId: "linux", threadId: "thr_a" };
+    expect(t.prStore.choose("example/app", 7, "sha7", claimants, chosen, 11_000)).toBe(true);
+    t.metadata.thr_mac = { claims: [] };
+    t.pulls.splice(0);
+    await t.run(20_000);
+    t.failing.add("mac");
+    t.pulls.push(pull(7, { author: "mac-bot", headSha: "sha7b", updatedAt: 25_000 }));
+    await t.run(30_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      deliveryThreadId: "thr_a",
+      conflictChat: null,
+    });
+  });
+
+  it("keeps a withdrawal from a conflict read while GitHub missed the pull request", async () => {
+    const t = choiceAcrossServers(["thr_a"]);
+    t.metadata.thr_mac = { claims: [] };
+    await t.run(10_000);
+    t.metadata.thr_mac = claimsOf(7);
+    t.pulls[0] = pull(7, { author: "mac-bot", updatedAt: 15_000 });
+    await t.run(20_000);
+    expect(t.prStore.get("example/app", 7)?.conflictChat).toBe("mac:thr_mac");
+    t.metadata.thr_mac = { claims: [] };
+    t.pulls.splice(0);
+    await t.run(30_000);
+    t.failing.add("mac");
+    t.pulls.push(pull(7, { author: "mac-bot", headSha: "sha7b", updatedAt: 35_000 }));
+    await t.run(40_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      deliveryThreadId: "thr_a",
+      conflictChat: null,
+    });
+  });
+
+  it("forgets a choice whose chosen task withdrew while GitHub missed the pull request", async () => {
+    const t = choiceAcrossServers(["thr_a"]);
+    await t.run(10_000);
+    const claimants = ["linux:thr_a", "mac:thr_mac"];
+    const chosen = { serverId: "linux", threadId: "thr_a" };
+    expect(t.prStore.choose("example/app", 7, "sha7", claimants, chosen, 11_000)).toBe(true);
+    t.metadata.thr_a = { claims: [] };
+    t.pulls.splice(0);
+    await t.run(20_000);
+    expect(t.prStore.choice("example/app", 7)).toBeNull();
+  });
+
+  it("seeds the known claimants from conflict lists recorded before they were stored", () => {
+    const db = new Database(":memory:");
+    for (const statement of MIGRATIONS.slice(0, -1)) db.exec(statement);
+    const store = new PrStore(db, () => repoPolicy([], []));
+    store.record(
+      pull(7),
+      { kind: "none", problem: "claimed by 2 chats", claimants: "linux:thr_a,mac:thr_b" },
+      null,
+      1,
+    );
+    db.exec(MIGRATIONS.at(-1)!);
+    expect(store.claimants("example/app", 7).toSorted()).toEqual(["linux:thr_a", "mac:thr_b"]);
+  });
+
   it("keeps an unread claimant last seen holding its claim", async () => {
     const t = choiceAcrossServers(["thr_a"]);
     await t.run(10_000);

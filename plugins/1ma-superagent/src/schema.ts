@@ -333,11 +333,21 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (target_id, fact_key, pr)
   ) STRICT`,
   // Chats whose last read held a valid claim on the pull request; a read without one removes them.
+  // Seeded from the conflict lists recorded before the table existed.
   `CREATE TABLE pr_claimants (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
     server_id TEXT NOT NULL,
     thread_id TEXT NOT NULL,
     PRIMARY KEY (repo, number, server_id, thread_id)
-  ) STRICT`,
+  ) STRICT;
+  WITH RECURSIVE split (repo, number, chat, rest) AS (
+    SELECT repo, number, '', conflict_chat || ',' FROM pr_links WHERE conflict_chat IS NOT NULL
+    UNION ALL
+    SELECT repo, number, substr(rest, 1, instr(rest, ',') - 1), substr(rest, instr(rest, ',') + 1)
+    FROM split WHERE rest <> ''
+  )
+  INSERT OR IGNORE INTO pr_claimants (repo, number, server_id, thread_id)
+  SELECT repo, number, substr(chat, 1, instr(chat, ':') - 1), substr(chat, instr(chat, ':') + 1)
+  FROM split WHERE instr(chat, ':') > 1`,
 ];
