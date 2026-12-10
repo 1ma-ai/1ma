@@ -98,7 +98,7 @@ it("delivers a verdict after Linux reconnects and consumes its author's metadata
     },
     experimental_callHostRpc: ({ method, input }) => {
       if (method === "prepareReview")
-        return { path: "/detached", ownerNeeded: false, trailers: [] };
+        return { path: "/detached", ownerNeeded: false, families: [] };
       if (method === "removeReview") removed.push(JSON.stringify(input));
       return null;
     },

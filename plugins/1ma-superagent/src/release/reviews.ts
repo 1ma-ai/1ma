@@ -8,7 +8,6 @@ import {
   providerFamily,
   reviewerFamilies,
   storedFamilies,
-  trailerFamilies,
   type Family,
 } from "./families.js";
 import { LANDING_MESSAGE_KINDS } from "./store.js";
@@ -75,7 +74,7 @@ export interface ReviewIO {
   prepare(
     row: Review,
     target: Target,
-  ): Promise<{ path: string; ownerNeeded: boolean; trailers: string[] }>;
+  ): Promise<{ path: string; ownerNeeded: boolean; families: Family[] }>;
   spawn(row: Review, target: Target, path: string, model: ReviewModel): Promise<string>;
   find(attemptId: string): Promise<string | null>;
   resume(thread: string, row: Review): Promise<void>;
@@ -135,6 +134,10 @@ export class Reviews {
         prior?.blockers_json ?? "[]",
         prior?.trailer_families ?? "[]",
       );
+  }
+  counts(repo: string, pr: number, head: string) {
+    const row = this.latest(repo, pr, head);
+    return row?.state === "done" && this.qualifies(row);
   }
   retry(repo: string, pr: number, head: string) {
     const row = this.latest(repo, pr, head);
@@ -394,11 +397,7 @@ export class Reviews {
   }
   private async release(row: Review, state: string, attention: string | null) {
     this.wait(row, state, attention, ["spawning"]);
-    try {
-      await this.io.clean(row);
-    } catch (error) {
-      this.io.warn(`Review cleanup ${row.attempt_id}: ${String(error).slice(0, 400)}`);
-    }
+    await this.clean(row);
   }
   private async start(row: Review, target: Target) {
     const authors = this.authors(row);
@@ -410,7 +409,7 @@ export class Reviews {
     }
     const reserved = this.db
       .prepare(
-        `UPDATE release_reviews SET state='spawning',owner_attention=NULL,model_index=?,model_key=?,updated_at=? WHERE attempt_id=? AND state IN ('queued','waiting_models') AND (SELECT COUNT(*) FROM release_reviews WHERE state IN ('spawning','running'))<2`,
+        `UPDATE release_reviews SET state='spawning',owner_attention=NULL,cleaned=0,model_index=?,model_key=?,updated_at=? WHERE attempt_id=? AND state IN ('queued','waiting_models') AND (SELECT COUNT(*) FROM release_reviews WHERE state IN ('spawning','running'))<2`,
       )
       .run(
         first.index,
@@ -427,7 +426,7 @@ export class Reviews {
       return;
     }
     row.trailer_families = JSON.stringify([
-      ...new Set([...storedFamilies(row.trailer_families), ...trailerFamilies(work.trailers)]),
+      ...new Set([...storedFamilies(row.trailer_families), ...work.families]),
     ]);
     const after = this.authors(row);
     const unknown = after.families.has("unknown");
@@ -441,12 +440,12 @@ export class Reviews {
         row.trailer_families,
         row.attempt_id,
       );
-    if (!this.current(row)) {
-      this.fail(row, "stale");
-      return;
-    }
     if (!this.targets().some((t) => t.id === row.target_id && t.mode === "live")) {
       await this.release(row, "queued", null);
+      return;
+    }
+    if (!this.current(row)) {
+      this.fail(row, "stale");
       return;
     }
     const chosen = this.pick(target, after.families);
@@ -563,7 +562,7 @@ export class Reviews {
     }
     for (const row of this.db
       .prepare<[], Review>(
-        "SELECT * FROM release_reviews WHERE cleaned=0 AND state IN ('done','failed')",
+        "SELECT * FROM release_reviews WHERE cleaned=0 AND (state IN ('done','failed') OR (state IN ('queued','waiting_models') AND model_key IS NOT NULL))",
       )
       .all())
       await this.clean(row);

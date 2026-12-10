@@ -28,3 +28,8 @@ it("reads families from co-author trailers and ignores people", () => {
     ]),
   ).toEqual(["claude", "gpt", "deepseek"]);
 });
+
+it("counts every family a model trailer names", () => {
+  expect(trailerFamilies(["Codex <noreply@anthropic.com>"])).toEqual(["claude", "gpt"]);
+  expect(trailerFamilies(["Jane Doe <jane@example.com>"])).toEqual([]);
+});

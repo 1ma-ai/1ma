@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { mkdir, realpath } from "node:fs/promises";
 import type { z } from "zod";
 import type { reviewContract } from "./review-contract.js";
+import { trailerFamilies } from "./families.js";
 
 const exec = promisify(execFile);
 export function ownerPathChanged(status: string, globs: string[]) {
@@ -19,9 +20,7 @@ export function ownerPathChanged(status: string, globs: string[]) {
 }
 export const TRAILER_FORMAT = "--format=%(trailers:key=Co-authored-by,valueonly)";
 export function coAuthors(log: string) {
-  return [...new Set(log.split("\n").map((line) => line.trim()))]
-    .filter((line) => line.length > 0 && line.length <= 2000)
-    .slice(0, 10000);
+  return [...new Set(log.split("\n").map((line) => line.trim()))].filter((line) => line.length > 0);
 }
 type Location = z.infer<typeof reviewContract.removeReview.input>;
 function git(repo: string, args: string[], signal: AbortSignal) {
@@ -64,7 +63,7 @@ export async function prepareReview(
   return {
     path,
     ownerNeeded: ownerPathChanged(stdout, input.ownerPaths),
-    trailers: coAuthors(log.stdout),
+    families: trailerFamilies(coAuthors(log.stdout)),
   };
 }
 export async function removeReview(input: Location, signal: AbortSignal) {

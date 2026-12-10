@@ -22,10 +22,13 @@ export function nameFamily(text: string): Family {
 export function familyOf(providerId: string, model: string): Family {
   return providerFamily(providerId) ?? nameFamily(model);
 }
-export function trailerFamilies(values: readonly string[]): Family[] {
-  return values.map(nameFamily).filter((family) => family !== "unknown");
+export const MODEL_FAMILIES = ["claude", "gpt", "glm", "deepseek"] as const;
+const ORDER: readonly Family[] = MODEL_FAMILIES;
+export function trailerFamilies(values: readonly string[]) {
+  return MODEL_FAMILIES.filter((family) =>
+    values.some((value) => WORDS.some(([word, named]) => named === family && word.test(value))),
+  );
 }
-const ORDER: readonly Family[] = ["claude", "gpt", "glm", "deepseek"];
 export function reviewerFamilies(authors: ReadonlySet<Family>): Family[] {
   return ORDER.filter((family) => !authors.has(family));
 }

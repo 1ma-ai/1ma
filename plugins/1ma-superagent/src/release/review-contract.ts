@@ -1,6 +1,7 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { targetSchema } from "./contract.js";
+import { MODEL_FAMILIES } from "./families.js";
 
 const location = z.object({ attemptId: z.uuid(), repoPath: targetSchema.shape.macRepoPath });
 export const reviewContract = defineRpcContract({
@@ -13,7 +14,7 @@ export const reviewContract = defineRpcContract({
     output: z.object({
       path: z.string(),
       ownerNeeded: z.boolean(),
-      trailers: z.array(z.string().max(2000)).max(10000),
+      families: z.array(z.enum(MODEL_FAMILIES)).max(MODEL_FAMILIES.length),
     }),
   },
   removeReview: { input: location, output: z.null() },
