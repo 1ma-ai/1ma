@@ -13,7 +13,10 @@ vi.mock("./thread-drop.js", async (importOriginal) => {
   const module = await importOriginal<typeof ThreadDrop>();
   return { ...module, createBotDrop: () => (captured.drop = module.createBotDrop()) };
 });
-import type { ExperimentalSidebarNavigationItem } from "@get-bb/plugin-sdk/app";
+import type {
+  ExperimentalSidebarNavigationItem,
+  PluginSidebarThreadRowStatus,
+} from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { makePluginProject, makeSidebarThread } from "../app/model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../app/preferences/preferences-sync.js";
@@ -143,6 +146,7 @@ function render(options: {
   preferences?: Partial<ReturnType<typeof defaultPreferences>>;
   activeThreadId?: string;
   drafts?: string[];
+  rowStatuses?: Record<string, PluginSidebarThreadRowStatus>;
 }) {
   return renderSlot(
     registration,
@@ -161,6 +165,7 @@ function render(options: {
       },
       sidebarNavigation: { items: options.botsInstalled === false ? [] : [BOTS_PANEL] },
       sidebarDraftThreadIds: options.drafts,
+      sidebarRowStatuses: options.rowStatuses,
       settings: options.settings,
       rpc: {
         listPreferences: () => ({
@@ -1029,9 +1034,11 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     hidden?: boolean;
     drafts?: string[];
     folded?: boolean;
+    rowStatuses?: Record<string, PluginSidebarThreadRowStatus>;
   }) {
     render({
       drafts: options.drafts,
+      rowStatuses: options.rowStatuses,
       preferences: options.folded ? { collapsedBots: ["bot_m"] } : undefined,
       main: () => ({ threadId: "thr_main" }),
       threads: [...THREADS, ...options.items],
@@ -1170,6 +1177,32 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
       await waitFor(() => expect(glyphs()).toEqual(["working-draft"]));
     },
   );
+
+  it("folded, it skips an archived task, whose row shows no glyph", async () => {
+    show({
+      items: [item("thr_main", read), item("thr_old", { archivedAt: 3 })],
+      chats: [chat("thr_main"), chat("thr_old")],
+      folded: true,
+    });
+    await screen.findByText("Marketer");
+    await mainRead();
+    expect(glyphs()).toEqual([]);
+    expect(avatar().getAttribute("title")).toBeNull();
+  });
+
+  it("folded, it shows the work a plugin reports on another task's row", async () => {
+    show({
+      items: [item("thr_main"), item("thr_run", read)],
+      chats: [chat("thr_main"), chat("thr_run")],
+      rowStatuses: {
+        thr_run: { icon: "AiContentGenerator01", label: "Plugin running", tone: "running" },
+      },
+      folded: true,
+    });
+    await screen.findByText("Marketer");
+    await mainRead();
+    await waitFor(() => expect(avatar().getAttribute("title")).toBe("Plugin running"));
+  });
 
   // Owner, 10.12.2026: the face repeated what the rows below it say. Unfolded,
   // the rows alone show the states.

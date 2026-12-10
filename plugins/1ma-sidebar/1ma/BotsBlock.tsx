@@ -10,6 +10,7 @@ import {
   experimental_useSidebarNavigation as useSidebarNavigation,
   experimental_useSidebarThreads as useSidebarThreads,
   useBbNavigate,
+  useSidebarThreadRowStatuses,
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,6 @@ import {
   getSidebarThreadRowPaddingLeft,
 } from "@/components/ui/sidebar-row-classes";
 import { cn } from "@/lib/utils";
-import { usePluginThreadRowStatusForThreads } from "../app/list/groupRollups.js";
 import { useDraftThreadIds } from "../app/list/sidebarDraftPresence.js";
 import { BotThreadTree } from "./BotThreadTree.js";
 import { ThreadTreeGroupLine } from "../app/list/ProjectRow.js";
@@ -503,34 +503,27 @@ function BotAvatar({
   const face = useBotDropPlace(bot, "first");
   const read = useMainThread(bot, conversations);
   const main = awaitingMembers ? undefined : read;
-  const mainThreads = useMemo(() => (main ? [main] : NO_THREADS), [main]);
-  const rowStatus = usePluginThreadRowStatusForThreads(mainThreads);
+  const rowStatuses = useSidebarThreadRowStatuses();
   const drafts = useDraftThreadIds();
-  const status = resolveThreadStatus({
-    thread: main ?? null,
-    hiddenThreads: NO_THREADS,
-    hasUnsubmittedDraft: main ? drafts.has(main.id) : false,
-    rowStatus,
-  });
   // A hidden bot's conversations show in their projects, so its row stays quiet.
   const quiet = bot.hidden || main === undefined;
   // Each conversation's own state, worked out the way bb's rows do.
   const own = (thread: PluginSidebarThread) =>
-    thread.id === main?.id
-      ? status
-      : resolveThreadStatus({
-          thread,
-          hiddenThreads: NO_THREADS,
-          hasUnsubmittedDraft: drafts.has(thread.id),
-          rowStatus: null,
-        });
+    resolveThreadStatus({
+      thread,
+      hiddenThreads: NO_THREADS,
+      hasUnsubmittedDraft: drafts.has(thread.id),
+      rowStatus: rowStatuses.get(thread.id) ?? null,
+    });
   // Owner, 10.12.2026: a folded coworker shows the glyph its most urgent
-  // task's row would show; an unfolded one leaves the glyphs to the rows.
+  // task's row would show; an unfolded one leaves the glyphs to the rows. An
+  // archived task's row shows no glyph.
   const shown = main && !open.some((thread) => thread.id === main.id) ? [...open, main] : open;
   const badge =
     quiet || !folded
       ? null
       : shown
+          .filter((thread) => !thread.isArchived)
           .map(own)
           .reduce<ThreadState | null>(
             (best, state) => (urgency(state) < urgency(best) ? state : best),
@@ -541,13 +534,13 @@ function BotAvatar({
   // top-level threads.
   const all = [...open, ...done];
   const states = all.map(own);
-  const working = status.isWorking || states.some((state) => state.isWorking);
+  const working = states.some((state) => state.isWorking);
   const look = lookOfBot(bot);
   const expression = useCoworkerExpression({
     look,
     awake:
       working ||
-      [status, ...states].some(
+      states.some(
         (state) => state.indicator === "waiting-for-input" || state.indicator === "unread-error",
       ) ||
       all.some(
