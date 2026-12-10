@@ -1676,6 +1676,11 @@ describe("1ma theme typography", () => {
   let sample;
 
   before(async () => {
+    // Nobody chose a palette on this server, released or updated: the
+    // built-in 1ma palette is the one it serves.
+    const { appearance } = await server.api("GET", "/system/config");
+    assert.equal(appearance.themeId, PALETTE, "a server without a chosen palette uses 1ma's");
+    assert.match(appearance.customCss ?? "", /--1ma-text/);
     sample = regularThread(
       projects.alpha,
       THREAD_TITLE,
