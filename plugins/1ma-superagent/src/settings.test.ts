@@ -101,15 +101,16 @@ describe("server names", () => {
     });
   });
 
-  it("ignores a pull peer named like this server", () => {
+  it("keeps a pull peer named like the configured name for the server to judge", () => {
     const result = toConfig({
       ...base,
       serverName: "linux",
       linuxServerUrl: "http://192.0.2.10:38886",
     });
-    expect(result).toMatchObject({ linuxServerUrl: null, peerServerName: null });
-    expect(result.settingsProblems).toEqual([
-      "Pull peer is ignored: its name linux is this server's own name.",
-    ]);
+    expect(result).toMatchObject({
+      linuxServerUrl: "http://192.0.2.10:38886",
+      peerServerName: "linux",
+      settingsProblems: [],
+    });
   });
 });

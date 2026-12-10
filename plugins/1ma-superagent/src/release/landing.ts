@@ -4,10 +4,10 @@ import {
   landingMessages as messages,
   landingStrings as text,
 } from "../../strings.js";
+import { type GateMergeResult, GitHubWaiting } from "../github/gate.js";
 import type { GitHubReader, LandingReads } from "../github/reader.js";
 import type {
   GhMergeInput,
-  GhMergeResult,
   ReleaseChain,
   ReleaseChainInput,
   ReleaseCleanupInput,
@@ -79,7 +79,8 @@ const PLUGIN_LIST_FACT = "the plugin list";
 const CHAIN_FACT = "the commits of main on this machine";
 
 export interface LandingHost {
-  ghMerge(input: GhMergeInput): Promise<GhMergeResult>;
+  // `unsendable` names why the merge may no longer go out, or is null; it runs right before the PUT.
+  ghMerge(input: GhMergeInput, unsendable: () => string | null): Promise<GateMergeResult>;
   releaseChain(input: ReleaseChainInput): Promise<ReleaseChain>;
   releaseRange(input: ReleaseRangeInput): Promise<{ commits: string[] }>;
   releaseInstalled(input: ReleaseInstalledInput): Promise<ReleaseInstalled>;
@@ -130,8 +131,10 @@ function brief(error: unknown): string {
 async function attempt<T>(fact: string, run: () => Promise<T>): Promise<Read<T>> {
   try {
     return { ok: true, value: await run() };
-  } catch {
-    return { ok: false, fact };
+  } catch (error) {
+    return error instanceof GitHubWaiting
+      ? { ok: false, fact, limit: { until: error.until, reason: error.reason } }
+      : { ok: false, fact };
   }
 }
 
@@ -339,6 +342,8 @@ export class GithubLandings {
         return line.reason === null ? text.stoppedByStop(null) : text.stopped(line.reason, null);
       case "unreadable":
         return text.unreadable(line.fact, condition("unreadable")?.since ?? null);
+      case "github_limit":
+        return text.githubLimit(line.until, line.reason);
       case "record_unknown":
         return text.recordUnknown;
       case "stop_pending":
@@ -1118,30 +1123,41 @@ class Pass {
       log.recheck(action.main, read.plugins),
     );
     if (JSON.stringify(check.action) !== JSON.stringify(action)) return drop(check.line.kind);
-    const current = this.deps.usable(this.id);
-    if (current?.mode !== "live" || current.landing !== "github") return drop("target");
+    // Asked again inside the GitHub request slot: the target may change while the merge waits there.
+    const unsendable = (): string | null => {
+      const current = this.deps.usable(this.id);
+      if (current?.mode !== "live" || current.landing !== "github") return "target";
+      const landing = this.store.landing(this.id, attemptId);
+      const now = this.now();
+      if (
+        landing?.kind !== "merge" ||
+        landing.state !== "sending" ||
+        !this.store.holdsLease(this.lease, now) ||
+        now >= landing.deadline
+      )
+        return "lease";
+      return null;
+    };
+    const why = unsendable();
+    if (why !== null) return drop(why);
     const landing = this.store.landing(this.id, attemptId);
-    const now = this.now();
-    if (
-      landing?.kind !== "merge" ||
-      landing.state !== "sending" ||
-      !this.store.holdsLease(this.lease, now) ||
-      now >= landing.deadline
-    )
-      return drop("lease");
-    let answer: GhMergeResult;
+    if (landing?.kind !== "merge") return drop("lease");
+    let answer: GateMergeResult;
     try {
-      answer = await this.deps.io.host.ghMerge({
-        repo: this.target.repo,
-        number: action.pr,
-        head: action.head,
-        deadline: landing.deadline,
-      });
+      answer = await this.deps.io.host.ghMerge(
+        {
+          repo: this.target.repo,
+          number: action.pr,
+          head: action.head,
+          deadline: landing.deadline,
+        },
+        unsendable,
+      );
     } catch (error) {
       this.deps.io.warn(`${this.id}: merge of #${action.pr}: ${brief(error)}`);
       return;
     }
-    if (answer.status === "refused") return drop(answer.reason);
+    if (answer.status === "refused" || answer.status === "withdrawn") return drop(answer.reason);
     if (answer.status === "no_answer") return;
     this.store.recordMergeAnswer(this.lease, attemptId, answer.httpStatus, this.now());
     const sent = this.store.landing(this.id, attemptId);

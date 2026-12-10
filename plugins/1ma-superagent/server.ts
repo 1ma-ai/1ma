@@ -184,6 +184,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       [BYPASS_KIND, bypassKind(db)],
       [ROLLBACK_KIND, rollbackKind(db)],
     ]);
+    if (local.renamed) questions.withdrawOutdated(kinds);
     const readJournal = options.readJournal?.(bb) ?? hostJournal(bb, host);
     const handlers = workRpcHandlers(
       store,
@@ -260,6 +261,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       const pinned = config.mainBotThreadId;
       config = toConfig(next, localFacts());
       local = settleLocalName(db, config.serverName);
+      if (local.renamed) questions.withdrawOutdated(kinds);
       generation += 1;
       warnSettings();
       watchedFolders.clear();

@@ -190,9 +190,11 @@ export function registerBotReadTools(
           ? refuse(`No record of ${pr.repo}#${pr.number} yet.`)
           : data(botPullRequest(found));
       }
-      const match = /^(?:(mac|linux):)?(thr_[a-z0-9]+)$/.exec(ref.trim());
+      const match = /^(?:([a-z][a-z0-9-]{0,30}):)?(thr_[a-z0-9]+)$/.exec(ref.trim());
       if (match === null)
-        return refuse("Pass mac:thr_..., linux:thr_..., thr_... or a pull request URL.");
+        return refuse(
+          "Pass server:thr_... (for example mac:thr_...), thr_... or a pull request URL.",
+        );
       const works = (await source.list()).works.filter(
         (work) =>
           work.source.threadId === match[2] &&

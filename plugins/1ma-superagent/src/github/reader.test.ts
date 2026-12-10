@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GhRequest } from "../host-contract.js";
 import { ghPath } from "../host-contract.js";
-import { RECENT_PAGE_SIZE, createGitHubReader } from "./reader.js";
+import { GitHubWaiting, RECENT_PAGE_SIZE, createGitHubReader } from "./reader.js";
 
 function apiPull(number: number, updatedAt: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -92,6 +92,11 @@ describe("GitHub reader", () => {
     await expect(forbidden.buildVerdict(build, signal)).rejects.toThrow("HTTP 403");
     const offline = createGitHubReader(async () => ({ status: "error", message: "network" }));
     await expect(offline.buildVerdict(build, signal)).rejects.toThrow("network");
+    const waiting = new GitHubWaiting(Date.UTC(2026, 11, 10, 13), "primary");
+    const limited = createGitHubReader(async () => {
+      throw waiting;
+    });
+    await expect(limited.buildVerdict(build, signal)).rejects.toBe(waiting);
   });
 });
 

@@ -170,12 +170,9 @@ export function toConfig(
     ? values.peerServerName
     : LEGACY_PEER_NAME;
   const settingsProblems: string[] = named ? [] : [strings.serverNameUnset];
-  let linuxServerUrl =
+  // A peer named like this server is judged by the server against the name it actually keeps.
+  const linuxServerUrl =
     values.linuxServerUrl === "" ? null : values.linuxServerUrl.replace(/\/$/, "");
-  if (linuxServerUrl !== null && peerServerName === serverName) {
-    settingsProblems.push(strings.peerNameClash(peerServerName));
-    linuxServerUrl = null;
-  }
   return {
     releaseTargets,
     refusedTargets: new Map(

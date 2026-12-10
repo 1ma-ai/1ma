@@ -157,6 +157,29 @@ describe("GitHubGate waits", () => {
     expect(past.gate.waiting()).toBeNull();
   });
 
+  it("backs off a 429 whose reset has passed and which names no wait", async () => {
+    const h = harness();
+    h.answers.push(error(429, { remaining: 0, reset: resetIn(-60_000) }));
+    await h.read();
+    expect(h.gate.waiting()).toEqual({ until: T0 + 60_000, reason: "secondary" });
+    const zero = harness();
+    zero.answers.push(error(429, { retryAfter: 0 }));
+    await zero.read();
+    expect(zero.gate.waiting()).toEqual({ until: T0 + 60_000, reason: "secondary" });
+  });
+
+  it("keeps the reserve only for a balance GitHub names as core", async () => {
+    const h = harness();
+    h.answers.push({
+      status: "ok",
+      body: "{}",
+      httpStatus: 200,
+      rate: { remaining: 10, reset: resetIn(30 * 60_000) },
+    });
+    await h.read();
+    expect(h.gate.waiting()).toBeNull();
+  });
+
   it("keeps the latest deadline of the rules that apply", async () => {
     const h = harness();
     h.answers.push(error(403, { remaining: 0, reset: resetIn(30 * 60_000), retryAfter: 60 }));
@@ -183,11 +206,30 @@ describe("GitHubGate waits", () => {
         rate: { remaining: 0, reset: resetIn(10 * 60_000) },
       };
     };
-    expect(await h.gate.merge(send)).toMatchObject({ status: "answered" });
-    expect(await h.gate.merge(send)).toEqual({ status: "refused", reason: "github_limit" });
+    expect(await h.gate.merge(send, () => null)).toMatchObject({ status: "answered" });
+    expect(await h.gate.merge(send, () => null)).toEqual({
+      status: "refused",
+      reason: "github_limit",
+    });
     expect(merges).toBe(1);
     await expect(h.read()).rejects.toBeInstanceOf(GitHubWaiting);
     expect(h.sent).toHaveLength(0);
+  });
+
+  it("asks the caller again inside the slot and sends no merge it withdrew", async () => {
+    const h = harness();
+    let allowed = true;
+    let merges = 0;
+    const send = async () => {
+      merges += 1;
+      return { status: "answered" as const, httpStatus: 200, message: "" };
+    };
+    const read = h.read();
+    const merge = h.gate.merge(send, () => (allowed ? null : "target"));
+    allowed = false;
+    await read;
+    expect(await merge).toEqual({ status: "withdrawn", reason: "target" });
+    expect(merges).toBe(0);
   });
 
   it("checks the wait after taking the request slot", async () => {
@@ -235,11 +277,30 @@ describe("GitHubGate hourly share", () => {
     const h = harness();
     for (let i = 0; i < HOURLY_SHARE; i += 1) await h.read(commit, i % 2 === 0);
     await expect(h.read(commit, true)).rejects.toThrow(
-      /share of this plugin is used up until 13:00/,
+      /share of this plugin is used up until 13:01/,
     );
     expect(await h.read(commit, false)).toMatchObject({ status: "ok" });
-    h.at(60 * 60_000 + 1);
+    h.at(60 * 60_000 + 59_999);
+    await expect(h.read(commit, true)).rejects.toBeInstanceOf(GitHubWaiting);
+    h.at(61 * 60_000);
     expect(await h.read(commit, true)).toMatchObject({ status: "ok" });
+  });
+
+  it("keeps reading pull request lists when the share is used up", async () => {
+    const h = harness();
+    for (let i = 0; i < HOURLY_SHARE; i += 1) await h.read(commit, true);
+    const list: GhRequest = { op: "recentPulls", repo: "example/app", page: 1 };
+    expect(await h.read(list, true)).toMatchObject({ status: "ok" });
+    await expect(h.read(pull, true)).rejects.toBeInstanceOf(GitHubWaiting);
+  });
+
+  it("keeps the used share across a restart", async () => {
+    const h = harness();
+    for (let i = 0; i < HOURLY_SHARE; i += 1) await h.read(commit, true);
+    const restarted = harness(h.db);
+    restarted.at(60_000);
+    await expect(restarted.read(commit, true)).rejects.toBeInstanceOf(GitHubWaiting);
+    expect(restarted.sent).toHaveLength(0);
   });
 
   it("does not count a 304 against the share", async () => {

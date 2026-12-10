@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import type { GitHubReader, PullRequest } from "./github/reader.js";
+import { GitHubWaiting } from "./github/gate.js";
 import type { Completeness, Executor, ServerId, ThreadMetadataRow } from "./observation.js";
 import { runPrPass } from "./pr-pass.js";
 import { PrStore } from "./pr-store.js";
@@ -513,7 +514,7 @@ describe("runPrPass", () => {
       pulls[index] = pull(number, { updatedAt: 4_000 });
     let allowed = 2;
     t.admission.onPull = () => {
-      if (allowed-- <= 0) throw new Error("share used up");
+      if (allowed-- <= 0) throw new GitHubWaiting(60_000, "budget");
     };
     const pass = async (now: number) => {
       t.reads.length = 0;
@@ -526,6 +527,29 @@ describe("runPrPass", () => {
     expect(second.slice(2)).toEqual(["pull 1", "pull 2", "pull 3", "pull 4"]);
     expect((await pass(30_000)).slice(2)).toEqual(["pull 3", "pull 4", "pull 1", "pull 2"]);
     expect(t.prStore.get("example/app", 3)?.observedAt).toBe(30_000);
+  });
+
+  it("moves a pull request whose reread fails behind the others", async () => {
+    const pulls = [1, 2, 3].map((number) => pull(number));
+    const t = setup({ threads: { mac: [], linux: [] }, pulls });
+    await t.run(10_000);
+    for (const [index, number] of [1, 2, 3].entries())
+      pulls[index] = pull(number, { updatedAt: 4_000 });
+    let allowed = 1;
+    t.admission.onPull = (number) => {
+      if (allowed-- <= 0) throw new GitHubWaiting(60_000, "budget");
+      if (number === 1) throw new Error("HTTP 502");
+    };
+    const pass = async (now: number) => {
+      t.reads.length = 0;
+      allowed = 1;
+      await t.run(now);
+      return t.reads.filter((read) => read.startsWith("pull"));
+    };
+    expect(await pass(20_000)).toEqual(["pull 1", "pull 2", "pull 3"]);
+    expect((await pass(30_000))[0]).toBe("pull 2");
+    expect((await pass(40_000))[0]).toBe("pull 3");
+    expect((await pass(50_000))[0]).toBe("pull 1");
   });
 });
 

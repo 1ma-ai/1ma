@@ -302,4 +302,7 @@ export const MIGRATIONS: string[] = [
   `CREATE TABLE local_server (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL) STRICT`,
   // Every version before this one recorded its own tasks as `mac`.
   `INSERT INTO local_server (id, name) VALUES (1, 'mac')`,
+  // Counted GitHub answers per minute, for the plugin's hourly share across restarts.
+  `CREATE TABLE github_spend (minute INTEGER PRIMARY KEY, count INTEGER NOT NULL) STRICT`,
+  `ALTER TABLE pr_links ADD COLUMN reread_failed_at INTEGER`,
 ];

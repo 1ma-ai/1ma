@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { describe, expect, it, vi } from "vitest";
 import { landingMessages, landingStrings as text } from "../../strings.js";
+import { GitHubWaiting } from "../github/gate.js";
 import type { CompareStatus, PullDetail, PullRequest } from "../github/reader.js";
 import type {
   GhMergeInput,
@@ -189,8 +190,10 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
     plugins: liveAt(M0) as LivePlugin[] | null,
     status: { status: "absent", tail: "" } as ReleaseCommandState,
     failing: new Set<string>(),
+    failure: null as Error | null,
     before: null as ((name: string, nth: number) => void) | null,
     merge: (input: GhMergeInput): GhMergeResult => land(input.number),
+    queued: (): void => {},
     deployStart: (_input: ReleaseDeployStartInput): ReleaseDeployStart => {
       world.status = running;
       return { status: "started", command: running };
@@ -234,7 +237,7 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
   async function call<T>(name: string, run: () => T): Promise<T> {
     calls.push(name);
     world.before?.(name, calls.filter((entry) => entry === name).length);
-    if (world.failing.has(name)) throw new Error(`${name} failed`);
+    if (world.failing.has(name)) throw world.failure ?? new Error(`${name} failed`);
     return run();
   }
 
@@ -272,7 +275,12 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
     mergedPullsOf: (_repo, sha) => call("gh:pulls-of", () => world.commitPulls.get(sha) ?? []),
   };
   const host: LandingHost = {
-    ghMerge: (input) => call("host:merge", () => world.merge(input)),
+    ghMerge: (input, unsendable) =>
+      call("host:merge", () => {
+        world.queued();
+        const why = unsendable();
+        return why === null ? world.merge(input) : { status: "withdrawn" as const, reason: why };
+      }),
     releaseChain: (input) => call("host:chain", () => chainOf(input.installed, input.main)),
     releaseRange: (input) =>
       call("host:range", () => ({ commits: rangeOf(input.from, input.commit) })),
@@ -779,6 +787,21 @@ describe("the dispatch check (§4.4)", () => {
     ]);
   });
 
+  it("1f: a GitHub limit is named as such and raises no unreadable incident", async () => {
+    const f = fixture();
+    f.claim(7, H);
+    const until = f.now() + 3 * 60 * MIN;
+    f.world.failing.add("gh:pull");
+    f.world.failure = new GitHubWaiting(until, "primary");
+    await f.pass();
+    f.tick(INCIDENT_AFTER_MS + MIN);
+    await f.pass();
+    expect(f.count("host:merge")).toBe(0);
+    expect(f.line()).toBe(text.githubLimit(until, "primary"));
+    expect(f.condition("unreadable")).toBeNull();
+    expect(f.incidents()).toEqual([]);
+  });
+
   it("13: mode change: no new request", async () => {
     const f = fixture();
     f.claim(7, H);
@@ -790,6 +813,22 @@ describe("the dispatch check (§4.4)", () => {
     await f.pass();
     expect(f.landings()).toHaveLength(1);
     expect(f.line()).toBe(text.shadowMerge(7, H));
+  });
+
+  it("13: mode change while the merge waits for GitHub: no request", async () => {
+    const f = fixture();
+    f.claim(7, H);
+    let puts = 0;
+    f.world.merge = (input) => {
+      puts += 1;
+      return f.land(input.number);
+    };
+    f.world.queued = () => f.setTarget({ mode: "shadow" });
+    await f.pass();
+    expect(puts).toBe(0);
+    expect(f.landings()).toEqual([
+      expect.objectContaining({ state: "not_merged", detail: "not sent: target" }),
+    ]);
   });
 
   it("19: stop during final reads sends nothing", async () => {

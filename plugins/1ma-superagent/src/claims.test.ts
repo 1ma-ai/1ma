@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type Claim, type ClaimingChat, addClaim, checkClaim, readClaims } from "./claims.js";
+import {
+  type Claim,
+  type ClaimingChat,
+  addClaim,
+  checkClaim,
+  claimProblemCode,
+  readClaims,
+} from "./claims.js";
+import { cardStrings } from "../strings.js";
 import type { PullRequest } from "./github/reader.js";
 import { repoPolicy } from "./repos.js";
 
@@ -113,4 +121,24 @@ it("requires checkout confirmation in a folder and honors a project's own remote
       pull,
     ).ok,
   ).toBe(false);
+});
+
+describe("claim problems under a configured server name", () => {
+  it("keeps the problem code and names the server in Russian", () => {
+    const detail = "the pull request author is not a GitHub account of the build-west server";
+    const code = claimProblemCode(detail);
+    expect(code).toBe("author_not_server_account");
+    expect(cardStrings.ru.unlinkedProblem(code, detail)).toBe(
+      "автор PR не входит в список аккаунтов GitHub сервера build-west",
+    );
+  });
+});
+
+describe("a server name that is also an object property", () => {
+  it("gets the ordinary account refusal", () => {
+    expect(checkClaim(policy, { ...chat, serverId: "constructor" }, claim, pull)).toEqual({
+      ok: false,
+      problem: "the pull request author is not a GitHub account of the constructor server",
+    });
+  });
 });

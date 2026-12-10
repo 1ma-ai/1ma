@@ -6,7 +6,9 @@ import {
   type GhResult,
   ghPath,
 } from "../host-contract.js";
-import { type GhApi, GitHubError } from "./reader.js";
+import { type GhApi, GitHubWaiting, type WaitReason } from "./reader.js";
+
+export { GitHubWaiting, type WaitReason };
 
 // The plugin leaves the last requests of the account's hourly window to the agents that push and
 // open pull requests with the same account.
@@ -21,27 +23,10 @@ const ETAG_ENTRIES = 500;
 // Design step 2 §14 and step 5 B6: answers other than 304 the plugin spends per rolling hour.
 export const HOURLY_SHARE = 1_200;
 const HOUR_MS = 60 * 60_000;
+const MINUTE_MS = 60_000;
 
-export type WaitReason = "primary" | "secondary" | "reserve" | "budget";
-
-function clock(at: number): string {
-  return `${new Date(at).toISOString().slice(11, 16)} UTC`;
-}
-
-export class GitHubWaiting extends GitHubError {
-  readonly until: number;
-  readonly reason: WaitReason;
-  constructor(until: number, reason: WaitReason) {
-    super(
-      reason === "budget"
-        ? `GitHub request share of this plugin is used up until ${clock(until)}`
-        : `GitHub limit: waiting until ${clock(until)} (${reason})`,
-    );
-    this.name = "GitHubWaiting";
-    this.until = until;
-    this.reason = reason;
-  }
-}
+// `withdrawn`: the caller's own check, run inside the slot, no longer allows the merge.
+export type GateMergeResult = GhMergeResult | { status: "withdrawn"; reason: string };
 
 interface LimitRow {
   until: number;
@@ -66,7 +51,6 @@ export class GitHubGate {
   readonly #inner: GhApi;
   readonly #now: () => number;
   readonly #etags = new Map<string, { etag: string; body: string }>();
-  readonly #spent: number[] = [];
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(db: Database.Database, inner: GhApi, now: () => number = Date.now) {
@@ -82,13 +66,19 @@ export class GitHubGate {
   }
 
   // `bounded` reads (the PR pass) stop when the hourly share is used up; the others only count.
+  // Lists stay open: they show new pull requests, and an unchanged list answers 304 for free.
   api(bounded = false): GhApi {
     return (request, signal) => this.#serial(() => this.#read(request, signal, bounded));
   }
 
-  merge(send: () => Promise<GhMergeResult>): Promise<GhMergeResult> {
-    return this.#serial(async () => {
+  merge(
+    send: () => Promise<GhMergeResult>,
+    unsendable: () => string | null,
+  ): Promise<GateMergeResult> {
+    return this.#serial(async (): Promise<GateMergeResult> => {
       if (this.waiting() !== null) return { status: "refused", reason: "github_limit" };
+      const why = unsendable();
+      if (why !== null) return { status: "withdrawn", reason: why };
       const answer = await send();
       if (answer.status === "answered") this.#learn(answer.httpStatus, answer.rate, answer.message);
       return answer;
@@ -105,14 +95,14 @@ export class GitHubGate {
     signal.throwIfAborted();
     const wait = this.waiting();
     if (wait !== null) throw new GitHubWaiting(wait.until, wait.reason);
-    const now = this.#now();
-    while (this.#spent.length > 0 && this.#spent[0]! <= now - HOUR_MS) this.#spent.shift();
-    if (bounded && this.#spent.length >= HOURLY_SHARE)
-      throw new GitHubWaiting(this.#spent[0]! + HOUR_MS, "budget");
+    if (bounded && request.op !== "recentPulls") {
+      const spent = this.#spent();
+      if (spent.count >= HOURLY_SHARE) throw new GitHubWaiting(spent.freesAt, "budget");
+    }
     const key = conditional(request, undefined) === null ? null : ghPath(request);
     const cached = key === null ? undefined : this.#etags.get(key);
     const result = await this.#inner(conditional(request, cached?.etag) ?? request, signal);
-    if (result.status !== "not_modified") this.#spent.push(this.#now());
+    if (result.status !== "not_modified") this.#spend();
     if (result.status === "not_modified") {
       this.#learn(304, result.rate, "");
       if (key === null || cached === undefined)
@@ -138,12 +128,11 @@ export class GitHubGate {
     const row = this.#row();
     const proposed: Array<{ until: number; reason: WaitReason }> = [];
     let streak = 0;
+    const resetAt = rate?.reset === undefined ? null : rate.reset * 1000 + 1000;
     const reset =
-      rate?.reset === undefined
-        ? null
-        : Math.min(rate.reset * 1000 + 1000, now + MAX_RESET_WAIT_MS);
+      resetAt === null || resetAt <= now ? null : Math.min(resetAt, now + MAX_RESET_WAIT_MS);
     if (status === 403 || status === 429) {
-      if (rate?.retryAfter !== undefined)
+      if (rate?.retryAfter !== undefined && rate.retryAfter > 0)
         proposed.push({
           until: now + Math.min(rate.retryAfter * 1000, MAX_RETRY_AFTER_MS),
           reason: "secondary",
@@ -161,7 +150,7 @@ export class GitHubGate {
       rate?.remaining !== undefined &&
       rate.remaining <= RESERVE &&
       reset !== null &&
-      (rate.resource ?? "core") === "core"
+      rate.resource === "core"
     ) {
       proposed.push({ until: reset, reason: "reserve" });
     }
@@ -183,6 +172,29 @@ export class GitHubGate {
     } else if (success && row !== undefined && row.streak > 0) {
       this.#db.prepare("UPDATE github_limit SET streak = 0, updated_at = ? WHERE id = 1").run(now);
     }
+  }
+
+  // A minute's answers leave the rolling hour when that whole minute is an hour old.
+  #spent(): { count: number; freesAt: number } {
+    const first = Math.floor((this.#now() - HOUR_MS) / MINUTE_MS);
+    const row = this.#db
+      .prepare(
+        "SELECT COALESCE(SUM(count), 0) AS count, MIN(minute) AS oldest FROM github_spend WHERE minute >= ?",
+      )
+      .get(first) as { count: number; oldest: number | null };
+    return { count: row.count, freesAt: ((row.oldest ?? first) + 1) * MINUTE_MS + HOUR_MS };
+  }
+
+  #spend(): void {
+    const minute = Math.floor(this.#now() / MINUTE_MS);
+    this.#db.transaction(() => {
+      this.#db
+        .prepare(
+          "INSERT INTO github_spend (minute, count) VALUES (?, 1) ON CONFLICT (minute) DO UPDATE SET count = count + 1",
+        )
+        .run(minute);
+      this.#db.prepare("DELETE FROM github_spend WHERE minute < ?").run(minute - 60);
+    })();
   }
 
   #row(): LimitRow | undefined {

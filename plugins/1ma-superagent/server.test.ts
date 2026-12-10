@@ -10,7 +10,12 @@ import {
   snapshot,
   threadSummary,
 } from "./src/test-helpers.js";
-import { PASS_SCHEDULE_NAME, STARTUP_SERVICE_NAME, createPlugin } from "./server.js";
+import {
+  PASS_SCHEDULE_NAME,
+  STARTUP_SERVICE_NAME,
+  createPlugin,
+  defaultExecutors,
+} from "./server.js";
 
 function fakeExecutor(serverId: ServerId, threads: string[], calls: ServerId[]): Executor {
   return makeExecutor(serverId, {
@@ -131,6 +136,50 @@ describe("1ma-superagent server", () => {
       await harness.lifecycle.dispose();
     },
   );
+
+  it("keeps the pull peer when the peer's records refuse its name to this server", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: { role: "control", linuxServerUrl: "http://192.0.2.10:38886" },
+    });
+    const built: Array<{ local: ServerId; ids: ServerId[] }> = [];
+    await createPlugin({
+      executors: (config, host, localName) => {
+        const ids = defaultExecutors(config, host, localName).map((one) => one.serverId);
+        built.push({ local: localName, ids });
+        return [fakeExecutor("mac", ["thr_mac"], []), fakeExecutor("linux", ["thr_linux"], [])];
+      },
+    })(bb);
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    await harness.behavior.setSettings({ serverName: "linux" });
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(built.at(-1)).toEqual({ local: "mac", ids: ["mac", "linux"] });
+    await harness.lifecycle.dispose();
+  });
+
+  it("withdraws on a rename only the cards whose question the new name changes", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: { role: "control" },
+    });
+    await createPlugin({ executors: () => [fakeExecutor("mac", [], [])] })(bb);
+    const db = bb.storage.database();
+    db.prepare(
+      `INSERT INTO pr_links (repo, number, head_ref, head_sha, pr_state, pr_updated_at, conflict_chat, observed_at)
+       VALUES ('example/app', 1, 'b', 'h', 'open', 1, 'mac:thr_a,mac:thr_b', 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO questions (id, key, kind, subject, expected_version, card, priority, state, created_at)
+       VALUES ('q_conflict', 'k1', 'pr_conflict', 'example/app#1', 'open|none|:|mac:thr_a,mac:thr_b', '{}', 1, 'queued', 1),
+              ('q_result', 'report:thr_a', 'task_result', 'mac:thr_a', '1', '{}', 1, 'queued', 1)`,
+    ).run();
+    await harness.behavior.setSettings({ serverName: "west" });
+    expect(db.prepare("SELECT id, state FROM questions ORDER BY id").all()).toEqual([
+      { id: "q_conflict", state: "stale" },
+      { id: "q_result", state: "queued" },
+    ]);
+    await harness.lifecycle.dispose();
+  });
 
   it("reads only the local server when a local chat finishes a turn", async () => {
     const { harness, calls } = await setup();

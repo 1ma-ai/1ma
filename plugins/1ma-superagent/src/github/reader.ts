@@ -90,6 +90,28 @@ export class GitHubError extends Error {
   }
 }
 
+// A request the GitHub gate did not send because of a limit; callers report the wait as such.
+export type WaitReason = "primary" | "secondary" | "reserve" | "budget";
+
+function clock(at: number): string {
+  return `${new Date(at).toISOString().slice(11, 16)} UTC`;
+}
+
+export class GitHubWaiting extends GitHubError {
+  readonly until: number;
+  readonly reason: WaitReason;
+  constructor(until: number, reason: WaitReason) {
+    super(
+      reason === "budget"
+        ? `GitHub request share of this plugin is used up until ${clock(until)}`
+        : `GitHub limit: waiting until ${clock(until)} (${reason})`,
+    );
+    this.name = "GitHubWaiting";
+    this.until = until;
+    this.reason = reason;
+  }
+}
+
 function toPullRequest(raw: z.infer<typeof pullSchema>): PullRequest {
   return {
     draft: raw.draft,
@@ -224,6 +246,7 @@ export function createGitHubReader(gh: GhApi): GitHubReader & LandingReads {
           return result;
         }, build);
       } catch (error) {
+        if (error instanceof GitHubWaiting) throw error;
         throw new GitHubError(`build of ${build.sha}: ${describeError(error)}`);
       }
     },

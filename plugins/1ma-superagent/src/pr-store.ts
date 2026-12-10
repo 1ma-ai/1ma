@@ -159,6 +159,22 @@ export class PrStore {
     return rows.map((row) => row.number);
   }
 
+  // A reread that failed counts as a look, so the next pass starts with the pull requests after it.
+  rereadFailed(repo: string, number: number, now: number): void {
+    this.#db
+      .prepare(`UPDATE pr_links SET reread_failed_at = ? WHERE repo = ? AND number = ?`)
+      .run(now, repo, number);
+  }
+
+  lastLook(repo: string, number: number): number {
+    const row = this.#db
+      .prepare(
+        `SELECT MAX(observed_at, COALESCE(reread_failed_at, 0)) AS at FROM pr_links WHERE repo = ? AND number = ?`,
+      )
+      .get(repo, number) as { at: number } | undefined;
+    return row?.at ?? 0;
+  }
+
   get(repo: string, number: number): PrLinkRow | null {
     const raw = this.#db
       .prepare(`SELECT * FROM pr_links WHERE repo = ? AND number = ?`)

@@ -55,7 +55,7 @@ function names(db: Database.Database) {
 describe("settleLocalName", () => {
   it("starts with the legacy name and keeps it while the setting is empty", () => {
     const db = database();
-    expect(settleLocalName(db, "mac")).toEqual({ name: "mac", refused: null });
+    expect(settleLocalName(db, "mac")).toEqual({ name: "mac", refused: null, renamed: false });
   });
 
   it("moves every record of the old local name to the new one, references included", () => {
@@ -66,7 +66,7 @@ describe("settleLocalName", () => {
        VALUES ('q1', 'k1', 'pr_conflict', 'o/r#1', 'v', '{"chats":["mac:thr_a"]}', 1, 'open', 1),
               ('q2', 'k2', 'notice', 'other', 'v', '{}', 1, 'queued', 1)`,
     ).run();
-    expect(settleLocalName(db, "linux")).toEqual({ name: "linux", refused: null });
+    expect(settleLocalName(db, "linux")).toEqual({ name: "linux", refused: null, renamed: true });
     expect(names(db)).toEqual({
       servers: [{ id: "linux" }],
       seen: [{ server_id: "linux" }],
@@ -88,10 +88,14 @@ describe("settleLocalName", () => {
       local: [{ name: "linux" }],
     });
     expect(db.prepare("SELECT id, state FROM questions ORDER BY id").all()).toEqual([
-      { id: "q1", state: "stale" },
+      { id: "q1", state: "open" },
       { id: "q2", state: "queued" },
     ]);
-    expect(settleLocalName(db, "linux")).toEqual({ name: "linux", refused: null });
+    expect(settleLocalName(db, "linux")).toEqual({
+      name: "linux",
+      refused: null,
+      renamed: false,
+    });
   });
 
   it("refuses a name another server's records use and keeps the stored one", () => {
@@ -101,7 +105,7 @@ describe("settleLocalName", () => {
       `INSERT INTO servers (id, last_attempt_at, completeness, last_error) VALUES ('linux', 1, 'failed', 'offline')`,
     ).run();
     const before = names(db);
-    expect(settleLocalName(db, "linux")).toEqual({ name: "mac", refused: "linux" });
+    expect(settleLocalName(db, "linux")).toEqual({ name: "mac", refused: "linux", renamed: false });
     expect(names(db)).toEqual(before);
     const listed = database();
     listed
@@ -110,7 +114,11 @@ describe("settleLocalName", () => {
          VALUES ('o/r', 1, 'b', 'h', 'open', 1, 'mac:thr_a,linux:thr_b', 1)`,
       )
       .run();
-    expect(settleLocalName(listed, "linux")).toEqual({ name: "mac", refused: "linux" });
+    expect(settleLocalName(listed, "linux")).toEqual({
+      name: "mac",
+      refused: "linux",
+      renamed: false,
+    });
   });
 
   it("lists every column a migration names after servers", () => {

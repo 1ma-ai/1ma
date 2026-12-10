@@ -100,7 +100,13 @@ export function bootstrapReported(record: InstallRecord): string[] {
     .map((attempt) => attempt.id);
 }
 
-export type Read<T> = { ok: true; value: T } | { ok: false; fact: string };
+// `limit`: the read was not sent because of a GitHub limit, which ends at `until`.
+export interface GitHubLimit {
+  readonly until: number;
+  readonly reason: string;
+}
+
+export type Read<T> = { ok: true; value: T } | { ok: false; fact: string; limit?: GitHubLimit };
 
 export type Chain =
   | { offMain: true; commit: string }
@@ -170,6 +176,7 @@ export type Line =
   | { kind: "landing" }
   | { kind: "held"; reason: string | null }
   | { kind: "unreadable"; fact: string }
+  | { kind: "github_limit"; until: number; reason: string }
   | { kind: "record_unknown" }
   | { kind: "stop_pending"; commit: string }
   | { kind: "off_main"; commit: string }
@@ -203,12 +210,15 @@ export interface Decision {
 }
 
 class Unreadable {
-  constructor(readonly fact: string) {}
+  constructor(
+    readonly fact: string,
+    readonly limit: GitHubLimit | undefined,
+  ) {}
 }
 
 async function need<T>(read: Promise<Read<T>>): Promise<T> {
   const result = await read;
-  if (!result.ok) throw new Unreadable(result.fact);
+  if (!result.ok) throw new Unreadable(result.fact, result.limit);
   return result.value;
 }
 
@@ -309,7 +319,12 @@ export async function decide(local: LocalFacts, reads: Reads): Promise<Decision>
     if (cause !== null) return await gate("repair", main, cause);
     return waitForBuild(main);
   } catch (error) {
-    if (error instanceof Unreadable) return wait({ kind: "unreadable", fact: error.fact });
+    if (error instanceof Unreadable)
+      return wait(
+        error.limit === undefined
+          ? { kind: "unreadable", fact: error.fact }
+          : { kind: "github_limit", until: error.limit.until, reason: error.limit.reason },
+      );
     throw error;
   }
 

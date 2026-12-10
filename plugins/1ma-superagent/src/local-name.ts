@@ -20,6 +20,8 @@ export interface LocalName {
   readonly name: string;
   // The wanted name when the records could not take it.
   readonly refused: string | null;
+  // The records moved to the new name in this call.
+  readonly renamed: boolean;
 }
 
 function stored(db: Database.Database): string {
@@ -60,8 +62,8 @@ function inUse(db: Database.Database, name: string): boolean {
 export function settleLocalName(db: Database.Database, wanted: string): LocalName {
   return db.transaction((): LocalName => {
     const from = stored(db);
-    if (from === wanted) return { name: from, refused: null };
-    if (inUse(db, wanted)) return { name: from, refused: wanted };
+    if (from === wanted) return { name: from, refused: null, renamed: false };
+    if (inUse(db, wanted)) return { name: from, refused: wanted, renamed: false };
     for (const [table, column] of SERVER_COLUMNS)
       db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(wanted, from);
     db.prepare(
@@ -81,13 +83,7 @@ export function settleLocalName(db: Database.Database, wanted: string): LocalNam
         if (next !== row.list) update.run(next, row.id);
       }
     }
-    // A live card that names a chat by the old name is withdrawn; its kind asks again next pass
-    // with the new name if the question still stands.
-    db.prepare(
-      `UPDATE questions SET state = 'stale' WHERE state IN ('queued', 'open')
-       AND (key || ' ' || subject || ' ' || expected_version || ' ' || card) LIKE ?`,
-    ).run(`%${from}:thr%`);
     db.prepare("UPDATE local_server SET name = ? WHERE id = 1").run(wanted);
-    return { name: wanted, refused: null };
+    return { name: wanted, refused: null, renamed: true };
   })();
 }

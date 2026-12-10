@@ -199,8 +199,8 @@ export function registerRelease(
           .get(JSON.stringify([m.providerId, m.model]), Date.now()),
     );
   const landingHost: LandingHost = {
-    ghMerge: async (input) =>
-      gate.merge(async () => releaseClient.call("ghMerge", input, await machine())),
+    ghMerge: async (input, unsendable) =>
+      gate.merge(async () => releaseClient.call("ghMerge", input, await machine()), unsendable),
     releaseChain: async (input) => releaseClient.call("releaseChain", input, await machine()),
     releaseRange: async (input) => releaseClient.call("releaseRange", input, await machine()),
     releaseInstalled: async (input) =>

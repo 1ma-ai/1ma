@@ -2,6 +2,7 @@ import { type Claim, type ClaimingChat, checkClaim, readClaims } from "./claims.
 import { describeError } from "./executors/paging.js";
 import { repoFromRemoteUrl } from "./github/names.js";
 import type { GitHubReader, PullRequest } from "./github/reader.js";
+import { GitHubWaiting } from "./github/gate.js";
 import type { Completeness, Executor, ServerId, ThreadMetadataRow } from "./observation.js";
 import type { CheckoutClaimObservation, LinkDecision, PrStore } from "./pr-store.js";
 import { type RepoPolicy, isWatchedRepo } from "./repos.js";
@@ -177,7 +178,7 @@ async function pullsOfRepos(
         index,
         repo,
         number,
-        seenAt: deps.prStore.get(repo, number)?.observedAt ?? 0,
+        seenAt: deps.prStore.lastLook(repo, number),
       })),
   );
   await Promise.all(
@@ -187,6 +188,7 @@ async function pullsOfRepos(
         try {
           lists[index]!.found.set(number, await github.pull(repo, number, deps.signal));
         } catch (error) {
+          if (!(error instanceof GitHubWaiting)) deps.prStore.rereadFailed(repo, number, deps.now);
           problems.push(`${repo}#${number}: ${describeError(error)}`);
         }
       }),
