@@ -55,6 +55,7 @@ import {
   colorsOf,
   measure,
   measureChrome,
+  newServerAppearance,
   openThread,
   px,
   shoot,
@@ -1672,15 +1673,14 @@ describe("1ma theme typography", () => {
   const TEXT = { light: "oklch(0.21 0.006 285.885)", dark: "oklch(0.97 0 0)" };
   const INK = { light: "oklch(0.3211 0 0)", dark: "oklch(0.81 0 0)" };
   const THREAD_TITLE = "Typography sample";
+  const assertOneMaPalette = (appearance) => {
+    assert.equal(appearance.themeId, PALETTE, "a server where nobody chose a palette uses 1ma's");
+    assert.match(appearance.customCss ?? "", /--1ma-text/);
+  };
   let browser;
   let sample;
 
   before(async () => {
-    // Nobody chose a palette on this server, released or updated: the
-    // built-in 1ma palette is the one it serves.
-    const { appearance } = await server.api("GET", "/system/config");
-    assert.equal(appearance.themeId, PALETTE, "a server without a chosen palette uses 1ma's");
-    assert.match(appearance.customCss ?? "", /--1ma-text/);
     sample = regularThread(
       projects.alpha,
       THREAD_TITLE,
@@ -1693,6 +1693,15 @@ describe("1ma theme typography", () => {
   after(async () => {
     await browser?.close();
     usePalette(BB_PALETTE);
+  });
+
+  // Runs before any test here chooses a palette.
+  it("serves the 1ma palette on an updated server where nobody chose one", async () => {
+    assertOneMaPalette((await server.api("GET", "/system/config")).appearance);
+  });
+
+  it("serves the 1ma palette on a new server", async () => {
+    assertOneMaPalette(await newServerAppearance());
   });
 
   for (const [palette, tag] of [

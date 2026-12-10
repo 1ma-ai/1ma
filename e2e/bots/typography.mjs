@@ -1,4 +1,5 @@
-import { projects, server } from "./harness.mjs";
+import { waitFor } from "../lib/servers.mjs";
+import { fleet, packages, projects, server } from "./harness.mjs";
 import { screenshot, threadLink, waitDrawn } from "./sidebar.mjs";
 
 export const PALETTE = "plugin:1ma-theme:1ma";
@@ -33,6 +34,24 @@ export const SAMPLE_ANSWER = [
 export const ANSWER =
   "[data-message-column] > [data-sidebar-swipe-selectable] [data-markdown-preview]";
 export const ANSWER_COLOR = "color-mix(in srgb, var(--foreground) 90%, transparent)";
+
+// The palette a new server serves: this commit's package started on an empty
+// data folder, asked once its built-in 1ma Theme plugin runs.
+export async function newServerAppearance() {
+  const fresh = fleet.add("new-server", { env: { BB_SKIP_ONBOARDING: "1" } });
+  fresh.packageDir = packages.built;
+  fresh.start();
+  try {
+    await fresh.waitReady();
+    await waitFor("the 1ma Theme plugin running on the new server", 120_000, async () => {
+      const { plugins } = await fresh.api("GET", "/plugins");
+      return plugins.some((plugin) => plugin.id === "1ma-theme" && plugin.status === "running");
+    });
+    return (await fresh.api("GET", "/system/config")).appearance;
+  } finally {
+    await fresh.stop();
+  }
+}
 
 export const usePalette = (id) => server.bb(["theme", "set", id]);
 
