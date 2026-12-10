@@ -119,8 +119,12 @@ function fixture(mode: "live" | "shadow" = "live") {
     rows,
     message,
     keep: () => links.record(pull, { kind: "kept", conflict: null }, null, now),
-    // A second task claims the PR, then the owner picks `chosen` and the next PR pass records it.
-    conflict: () => links.record(pull, { kind: "kept", conflict: "linux:other" }, null, now),
+    // A second task claims the PR (both read holding claims), then the owner picks `chosen` and the
+    // next PR pass records it.
+    conflict: () => {
+      links.observeClaimants("a/b", 1, ["linux:author", "linux:other"], []);
+      links.record(pull, { kind: "kept", conflict: "linux:other" }, null, now);
+    },
     pick: (chosen: string) => {
       const claimants = ["linux:author", "linux:other"];
       expect(
