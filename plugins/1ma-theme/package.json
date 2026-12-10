@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-theme",
   "version": "0.2.0",
   "private": true,
-  "description": "Тема 1ma для bb: палитра, типографика и цвета терминала.",
+  "description": "1ma's theme for bb: palette, typography and terminal colours.",
   "license": "MIT",
   "files": [
     "themes",
@@ -26,7 +26,7 @@
   },
   "bb": {
     "name": "1ma Theme",
-    "description": "Тема 1ma: светлая и тёмная палитра, шрифты и цвета терминала.",
+    "description": "1ma's theme: light and dark palettes, fonts and terminal colours.",
     "branding": {
       "icon": "Palette"
     },

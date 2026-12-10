@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-bots",
   "version": "0.1.0",
   "private": true,
-  "description": "Коллеги 1ma с инструкциями, памятью, областями работы и своими задачами.",
+  "description": "1ma coworkers with instructions, memory, work areas and their own tasks.",
   "license": "MIT",
   "files": [
     "skills",

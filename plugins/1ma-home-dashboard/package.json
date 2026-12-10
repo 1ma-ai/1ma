@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-home-dashboard",
   "version": "0.2.2",
   "private": true,
-  "description": "Компактная доска задач на домашнем экране 1ma: Needs you, Running, Done.",
+  "description": "A compact task board on 1ma's home screen: Needs you, Running, Done.",
   "license": "MIT",
   "type": "module",
   "scripts": {
