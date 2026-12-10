@@ -35,7 +35,6 @@
       {
         "id": "1ma",
         "name": "1ma",
-        "description": "The 1ma look: Inter type, 14px text (16px on phones), clearer text colors.",
         "css": "./themes/1ma.css"
       }
     ]
