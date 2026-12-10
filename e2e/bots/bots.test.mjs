@@ -1729,8 +1729,10 @@ describe("1ma theme typography", () => {
 
             if (device === "desktop") {
               const actions = page.getByRole("button", { name: "Alpha actions", exact: true });
-              await page.locator("[data-sidebar-rename-row]", { has: actions }).first().hover();
-              await actions.click();
+              // The project row's trailing controls cover the button for the
+              // pointer; the keyboard opens the same menu.
+              await actions.focus();
+              await page.keyboard.press("Enter");
               const item = page.getByRole("menuitem").first();
               await item.waitFor({ timeout: 10 * SECOND });
               await shoot(page, `after-menu-${theme}`);
