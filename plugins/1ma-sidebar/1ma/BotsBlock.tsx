@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/sidebar-row-classes";
 import { cn } from "@/lib/utils";
 import { usePluginThreadRowStatusForThreads } from "../app/list/groupRollups.js";
+import { useDraftThreadIds } from "../app/list/sidebarDraftPresence.js";
 import { BotThreadTree } from "./BotThreadTree.js";
 import { ThreadTreeGroupLine } from "../app/list/ProjectRow.js";
 import { TopLevelSidebarSection } from "../app/list/TopLevelSidebarSection.js";
@@ -484,12 +485,9 @@ export function useMainThread(
   return rows.find((thread) => thread.id === data[bot.id]) ?? null;
 }
 
-// The bot's state at a glance, drawn on its image: the glyph bb draws for its
-// main conversation (the one a click opens) on the corner, except a draft,
-// which that conversation's own row shows, a dot for each
-// other conversation that is working (two and a plus past three, the count in
-// the tooltip), and a mark for an unread reply elsewhere: red when it failed,
-// bb's unread dot when it finished, so it shows with the list folded too.
+// The bot's face, its expression following its work. Folded, its corner
+// carries the glyph of its most urgent task's row; an idle draft stays on the
+// row.
 function BotAvatar({
   bot,
   conversations,
@@ -507,10 +505,11 @@ function BotAvatar({
   const main = awaitingMembers ? undefined : read;
   const mainThreads = useMemo(() => (main ? [main] : NO_THREADS), [main]);
   const rowStatus = usePluginThreadRowStatusForThreads(mainThreads);
+  const drafts = useDraftThreadIds();
   const status = resolveThreadStatus({
     thread: main ?? null,
     hiddenThreads: NO_THREADS,
-    hasUnsubmittedDraft: false,
+    hasUnsubmittedDraft: main ? drafts.has(main.id) : false,
     rowStatus,
   });
   // A hidden bot's conversations show in their projects, so its row stays quiet.
@@ -522,7 +521,7 @@ function BotAvatar({
       : resolveThreadStatus({
           thread,
           hiddenThreads: NO_THREADS,
-          hasUnsubmittedDraft: false,
+          hasUnsubmittedDraft: drafts.has(thread.id),
           rowStatus: null,
         });
   // Owner, 10.12.2026: a folded coworker shows the glyph its most urgent

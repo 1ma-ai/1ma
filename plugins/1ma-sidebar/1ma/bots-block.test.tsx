@@ -1150,6 +1150,27 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     expect(glyphs()).toEqual([]);
   });
 
+  it.each([
+    [
+      "the main task",
+      "thr_main",
+      [item("thr_main", { status: "active", runtimeStatus: "active" })],
+    ],
+    [
+      "another task",
+      "thr_run",
+      [item("thr_main", read), item("thr_run", { status: "active", runtimeStatus: "active" })],
+    ],
+  ])(
+    "folded, it shows the working-draft glyph the row shows when %s works with an unsent draft",
+    async (_name, drafted, items) => {
+      show({ items, chats: [chat("thr_main"), chat("thr_run")], drafts: [drafted], folded: true });
+      await screen.findByText("Marketer");
+      await mainRead();
+      await waitFor(() => expect(glyphs()).toEqual(["working-draft"]));
+    },
+  );
+
   // Owner, 10.12.2026: the face repeated what the rows below it say. Unfolded,
   // the rows alone show the states.
   it("leaves the states to the rows while the coworker is unfolded", async () => {
