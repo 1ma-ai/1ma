@@ -114,3 +114,78 @@ describe("server names", () => {
     });
   });
 });
+
+describe("relay settings", () => {
+  const token = (c: string) => c.repeat(40);
+  const relay = (values: Record<string, string>) =>
+    toConfig({ ...base, serverName: "linux", peerTransport: "relay", ...values });
+
+  it("takes the valid peers on a control and names the others without their tokens", () => {
+    const config = relay({
+      linuxServerUrl: "http://127.0.0.1:9",
+      relayPeers: JSON.stringify({
+        mac: token("a"),
+        "Bad Name": token("b"),
+        mini: "short-token",
+        one: token("c"),
+        two: token("c"),
+      }),
+    });
+    expect([...config.relayPeers]).toEqual([["mac", token("a")]]);
+    expect(config.linuxServerUrl).toBeNull();
+    expect(config.settingsProblems).toEqual([
+      "Pull peer URL is ignored while the peer transport is relay.",
+      "A relay peer with an invalid server name is ignored.",
+      "Relay peer mini is ignored: its token must be 32 to 200 characters.",
+      "Relay peer one is ignored: another peer has the same token.",
+      "Relay peer two is ignored: another peer has the same token.",
+    ]);
+    expect(config.settingsProblems.join(" ")).not.toMatch(/short-token|aaaa|bbbb|cccc/);
+  });
+
+  it("ignores relay peers that are not a JSON object", () => {
+    for (const relayPeers of ["{", "[]", '"x"'])
+      expect(relay({ relayPeers }).settingsProblems).toEqual([
+        'Relay peers are ignored: use a JSON object {"name": "token"} with at most 8 entries.',
+      ]);
+  });
+
+  it("calls the control only with both its URL and a valid token", () => {
+    const executor = { role: "executor", controlServerUrl: "http://192.0.2.10:38886/" };
+    expect(relay({ ...executor, controlToken: token("a") })).toMatchObject({
+      controlServerUrl: "http://192.0.2.10:38886",
+      controlToken: token("a"),
+      settingsProblems: [],
+    });
+    for (const values of [
+      { controlToken: "short" },
+      { controlToken: token("a"), controlServerUrl: "" },
+    ])
+      expect(relay({ ...executor, ...values })).toMatchObject({
+        controlServerUrl: null,
+        controlToken: null,
+        settingsProblems: [
+          "Relay is on but the control server URL or token is missing or invalid; this server calls nobody.",
+        ],
+      });
+  });
+
+  it("keeps the pull peer and drops the relay values under pull", () => {
+    const config = toConfig({
+      ...base,
+      serverName: "mac",
+      linuxServerUrl: "http://127.0.0.1:9/",
+      relayPeers: JSON.stringify({ mini: token("a") }),
+      controlToken: token("b"),
+    });
+    expect(config).toMatchObject({
+      peerTransport: "pull",
+      linuxServerUrl: "http://127.0.0.1:9",
+      controlToken: null,
+      settingsProblems: [
+        "Relay peers, control server URL and token are ignored while the peer transport is pull.",
+      ],
+    });
+    expect(config.relayPeers.size).toBe(0);
+  });
+});

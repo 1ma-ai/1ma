@@ -69,7 +69,14 @@ export function isRunningStatus(status: string): boolean {
 
 export interface Executor {
   readonly serverId: ServerId;
-  send?(threadId: string, text: string, signal: AbortSignal): Promise<"queued" | "sent">;
+  // A relayed server keeps `messageId` with the message and answers "relayed": it is handed over
+  // when the server next calls in.
+  send?(
+    threadId: string,
+    text: string,
+    signal: AbortSignal,
+    messageId?: string,
+  ): Promise<"queued" | "sent" | "relayed">;
   reviewTicket?(
     threadId: string,
     key: string,

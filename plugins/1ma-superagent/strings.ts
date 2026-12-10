@@ -511,6 +511,36 @@ export const strings = {
     `Pull peer is ignored: its name ${name} is this server's own name.`,
   relabelRefused: (stored: string, wanted: string) =>
     `Server name ${wanted} is already used by another server's records; this server keeps the name ${stored}.`,
+  peerTransportLabel: "Peer transport",
+  peerTransportDescription:
+    "pull (the default): the control server reads the other server at the pull peer URL. relay: the other server calls the control server itself, and this server makes no request to it.",
+  relayPeersLabel: "Relay peers",
+  relayPeersDescription:
+    'On the control server under relay: the servers that may call in, as JSON {"name": "token"}, at most 8, each token 32 to 200 characters and different from the others.',
+  controlServerUrlLabel: "Control server URL",
+  controlServerUrlDescription:
+    "On an executor server under relay: address of the control server this server calls every minute, for example http://192.0.2.10:38886.",
+  controlTokenLabel: "Control server token",
+  controlTokenDescription:
+    "On an executor server under relay: this server's token, the same as its entry in the control server's relay peers.",
+  relaySettingsIgnored:
+    "Relay peers, control server URL and token are ignored while the peer transport is pull.",
+  pullUrlIgnored: "Pull peer URL is ignored while the peer transport is relay.",
+  relayPeersInvalid:
+    'Relay peers are ignored: use a JSON object {"name": "token"} with at most 8 entries.',
+  relayPeerIgnored: (name: string, reason: "name" | "token" | "duplicate" | "own") =>
+    reason === "name"
+      ? "A relay peer with an invalid server name is ignored."
+      : reason === "token"
+        ? `Relay peer ${name} is ignored: its token must be 32 to 200 characters.`
+        : reason === "duplicate"
+          ? `Relay peer ${name} is ignored: another peer has the same token.`
+          : `Relay peer ${name} is ignored: it is this server's own name.`,
+  relayCallerUnset:
+    "Relay is on but the control server URL or token is missing or invalid; this server calls nobody.",
+  relayedNoSpawn: "This server is reached only when it calls in.",
+  relayNeverCalled: "never called in",
+  relayStale: (at: string) => `no exchange since ${at} UTC`,
   mainBotThreadIdLabel: "Main coworker task",
   mainBotThreadIdDescription:
     "Id of the pinned task that acts as the main coworker until the 1ma Bots plugin is installed, for example thr_abc123.",

@@ -10,6 +10,10 @@ export const SERVER_COLUMNS = [
   ["actions", "server_id"],
   ["release_messages", "server_id"],
   ["pr_claimants", "server_id"],
+  ["relay_peers", "server"],
+  ["relay_metadata", "server"],
+  ["relay_want", "server"],
+  ["relay_items", "server"],
 ] as const;
 // Comma-separated `server:thread` lists.
 export const SERVER_LISTS = [

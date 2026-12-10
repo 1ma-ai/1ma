@@ -4,7 +4,7 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PrStore } from "./src/pr-store.js";
 import { QuestionStore } from "./src/questions.js";
 import { MIGRATIONS } from "./src/schema.js";
@@ -17,6 +17,7 @@ import {
 } from "./src/test-helpers.js";
 import {
   PASS_SCHEDULE_NAME,
+  RELAY_SCHEDULE_NAME,
   STARTUP_SERVICE_NAME,
   createPlugin,
   defaultExecutors,
@@ -228,8 +229,8 @@ describe("1ma-superagent server", () => {
     });
     const built: Array<{ local: ServerId; ids: ServerId[] }> = [];
     await createPlugin({
-      executors: (config, host, localName) => {
-        const ids = defaultExecutors(config, host, localName).map((one) => one.serverId);
+      executors: (config, host, localName, db) => {
+        const ids = defaultExecutors(config, host, localName, db).map((one) => one.serverId);
         built.push({ local: localName, ids });
         return [fakeExecutor("mac", ["thr_mac"], []), fakeExecutor("linux", ["thr_linux"], [])];
       },
@@ -551,5 +552,137 @@ describe("a pass whose train journal read throws", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     expect(ambiguous()).toBeDefined();
     await harness.lifecycle.dispose();
+  });
+});
+
+describe("relay", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const TOKEN = "k".repeat(40);
+  const sdk = {
+    threads: { list: async () => [makeThreadResponse({ id: "thr_local" })] },
+    environments: { list: async () => [] },
+    projects: { list: async () => [] },
+  };
+  const exchange = (token: string) => ({
+    protocol: 1,
+    server: "mac",
+    token,
+    snapshot: {
+      observedAt: 1,
+      completeness: "complete",
+      items: { threads: [], environments: [], projects: [] },
+    },
+    metadata: { read: [], rows: [] },
+    dirty: [],
+    models: [],
+    waits: [],
+    acks: [],
+  });
+  const start = async (settings: Record<string, string | boolean>) => {
+    const fetch = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response("no", { status: 503 }),
+    );
+    const globalFetch = vi.spyOn(globalThis, "fetch");
+    const { bb, harness } = createFakePluginHost({ pluginId: "1ma-superagent", settings, sdk });
+    await createPlugin({ fetch: fetch as typeof globalThis.fetch })(bb);
+    return { harness, fetch, globalFetch };
+  };
+
+  it("makes no request to the pull URL on a relay control and shows a peer that never called", async () => {
+    const { harness, globalFetch } = await start({
+      role: "control",
+      serverName: "linux",
+      peerTransport: "relay",
+      linuxServerUrl: "http://127.0.0.1:9",
+      relayPeers: JSON.stringify({ mac: TOKEN, linux: "j".repeat(40) }),
+    });
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(globalFetch).not.toHaveBeenCalled();
+    expect(await harness.behavior.callRpc("work.v1.list", {})).toMatchObject({
+      servers: [
+        expect.objectContaining({ id: "linux", completeness: "complete" }),
+        expect.objectContaining({
+          id: "mac",
+          completeness: "failed",
+          lastError: "never called in",
+        }),
+      ],
+      settingsProblems: [
+        "Pull peer URL is ignored while the peer transport is relay.",
+        "Relay peer linux is ignored: it is this server's own name.",
+      ],
+    });
+    expect(await harness.behavior.callRpc("relay.v1.exchange", exchange("x".repeat(40)))).toEqual({
+      ok: false,
+      refusal: "unauthorized",
+    });
+    expect(
+      await harness.behavior.callRpc("relay.v1.exchange", {
+        ...exchange("j".repeat(40)),
+        server: "linux",
+      }),
+    ).toEqual({ ok: false, refusal: "unauthorized" });
+    expect(await harness.behavior.callRpc("relay.v1.exchange", exchange(TOKEN))).toMatchObject({
+      ok: true,
+    });
+    await harness.lifecycle.dispose();
+  });
+
+  it("refuses an exchange on a server that is not a relay control", async () => {
+    for (const settings of <Record<string, string | boolean>[]>[
+      { role: "control", serverName: "linux" },
+      {
+        role: "executor",
+        serverName: "linux",
+        peerTransport: "relay",
+        controlServerUrl: "http://192.0.2.10:38886",
+        controlToken: TOKEN,
+      },
+    ]) {
+      const { harness } = await start(settings);
+      expect(await harness.behavior.callRpc("relay.v1.exchange", exchange(TOKEN))).toEqual({
+        ok: false,
+        refusal: "not_relay",
+      });
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("calls the control every minute only as a relay executor", async () => {
+    const caller = await start({
+      role: "executor",
+      serverName: "mac",
+      peerTransport: "relay",
+      controlServerUrl: "http://192.0.2.10:38886/",
+      controlToken: TOKEN,
+    });
+    await caller.harness.behavior.runSchedule(RELAY_SCHEDULE_NAME);
+    expect(caller.fetch).toHaveBeenCalledOnce();
+    expect(caller.fetch.mock.calls[0]?.[0]).toBe(
+      "http://192.0.2.10:38886/api/v1/plugins/1ma-superagent/rpc/relay.v1.exchange",
+    );
+    await caller.harness.lifecycle.dispose();
+    for (const settings of <Record<string, string | boolean>[]>[
+      {
+        role: "executor",
+        serverName: "mac",
+        controlServerUrl: "http://192.0.2.10:38886",
+        controlToken: TOKEN,
+      },
+      {
+        role: "control",
+        serverName: "mac",
+        peerTransport: "relay",
+        relayPeers: JSON.stringify({ x: TOKEN }),
+      },
+    ]) {
+      const other = await start(settings);
+      await other.harness.behavior.runSchedule(RELAY_SCHEDULE_NAME);
+      expect(other.fetch).not.toHaveBeenCalled();
+      await other.harness.lifecycle.dispose();
+    }
   });
 });

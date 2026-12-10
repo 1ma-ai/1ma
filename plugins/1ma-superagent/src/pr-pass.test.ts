@@ -1201,7 +1201,8 @@ describe("two claims before any link", () => {
 
   it("seeds the known claimants from conflict lists recorded before they were stored", () => {
     const db = new Database(":memory:");
-    for (const statement of MIGRATIONS.slice(0, -1)) db.exec(statement);
+    const at = MIGRATIONS.findIndex((statement) => statement.includes("CREATE TABLE pr_claimants"));
+    for (const statement of MIGRATIONS.slice(0, at)) db.exec(statement);
     const store = new PrStore(db, () => repoPolicy([], []));
     store.record(
       pull(7),
@@ -1209,7 +1210,7 @@ describe("two claims before any link", () => {
       null,
       1,
     );
-    db.exec(MIGRATIONS.at(-1)!);
+    db.exec(MIGRATIONS[at]!);
     expect(store.claimants("example/app", 7).toSorted()).toEqual(["linux:thr_a", "mac:thr_b"]);
   });
 

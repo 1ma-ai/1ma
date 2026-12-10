@@ -1,0 +1,234 @@
+import {
+  createFakePluginHost,
+  makePluginAgentConfigurationContext,
+  makeThreadResponse,
+} from "@get-bb/plugin-sdk/testing";
+import type { PluginBbSdk } from "@get-bb/plugin-sdk";
+import { expect, it, vi } from "vitest";
+import { PASS_SCHEDULE_NAME, RELAY_SCHEDULE_NAME, createPlugin } from "../../server.js";
+import { createRelayedExecutor } from "../relay/executor.js";
+import { fakeExecutor, snapshot } from "../test-helpers.js";
+import { reviewMetadata } from "./contract.js";
+
+const TOKEN = "r".repeat(40);
+const repo = "example/app";
+const head = "b".repeat(40);
+const repos = JSON.stringify([{ repo, accounts: { linux: ["bot"] } }]);
+
+const gh = () => async (request: { op: string }) => {
+  const pull = {
+    number: 1,
+    draft: false,
+    state: "open",
+    created_at: "2020-01-01",
+    updated_at: new Date().toISOString(),
+    user: { login: "bot" },
+    base: { ref: "main", repo: { full_name: repo } },
+    head: { ref: "fix", sha: head, repo: { full_name: repo } },
+  };
+  return {
+    status: "ok" as const,
+    body: JSON.stringify(request.op === "recentPulls" ? [pull] : pull),
+  };
+};
+
+it("reviews the pull request of a server that calls in and takes its author's reply", async () => {
+  const metadata: Record<string, unknown> = {
+    claims: [{ repo, number: 1, branch: "fix", claimedAt: Date.now() }],
+  };
+  const sent: string[] = [];
+  const reviewers: Record<string, { review: { attemptId: string } }> = {};
+  const prompts = new Map<string, string>();
+  const spawn = vi.fn(async (args: Parameters<PluginBbSdk["threads"]["spawn"]>[0]) => {
+    const id = "thr_review" + (Object.keys(reviewers).length + 1);
+    reviewers[id] = reviewMetadata.parse(args.pluginMetadata);
+    prompts.set(id, args.prompt ?? "");
+    return makeThreadResponse({ id });
+  });
+  const mac = createFakePluginHost({
+    pluginId: "1ma-superagent",
+    settings: {
+      role: "control",
+      serverName: "mac",
+      peerTransport: "relay",
+      relayPeers: JSON.stringify({ linux: TOKEN }),
+      repos,
+      releaseTargets: JSON.stringify([
+        {
+          repo,
+          id: "app",
+          mode: "live",
+          repoPath: "/repo",
+          ownerPaths: [],
+          reviewModels: [{ providerId: "codex", model: "gpt-6.2-sol" }],
+        },
+      ]),
+    },
+    experimental_callHostRpc: ({ method }) =>
+      method === "prepareReview" ? { path: "/detached", ownerNeeded: false, families: [] } : null,
+    sdk: {
+      system: { config: async () => ({ primaryHostId: "mac" }) },
+      projects: {
+        list: async () => [{ id: "app", gitRemoteUrl: "https://github.com/" + repo, sources: [] }],
+      },
+      threads: {
+        spawn,
+        queuedMessages: {
+          list: async ({ threadId }) =>
+            prompts.has(threadId)
+              ? [
+                  {
+                    id: "first",
+                    waitingOn: { kind: "time" },
+                    originPluginId: "1ma-superagent",
+                    content: [{ type: "text", text: prompts.get(threadId) }],
+                  },
+                ]
+              : [],
+          send: async ({ threadId }) => {
+            prompts.delete(threadId);
+            return { delivery: "sent" };
+          },
+        },
+        get: async ({ threadId }) =>
+          makeThreadResponse({ id: threadId, originPluginId: "1ma-superagent" }),
+        getPluginMetadata: async ({ threadId }) => reviewers[threadId],
+        delete: async ({ threadId }) => ({ ok: true, threadId }),
+      },
+    },
+  });
+  await createPlugin({
+    gh,
+    executors: (_config, _bb, _local, db) => [
+      fakeExecutor("mac", {
+        snapshot: async () => snapshot([]),
+        findSpawned: async () =>
+          Object.entries(reviewers).map(([threadId, review]) => ({
+            threadId,
+            metadata: review,
+            projectId: "app",
+            createdAt: 1,
+            status: "idle",
+            queuedWork: "none",
+          })),
+      }),
+      createRelayedExecutor(db, "linux"),
+    ],
+  })(mac.bb);
+
+  const linux = createFakePluginHost({
+    pluginId: "1ma-superagent",
+    settings: {
+      role: "executor",
+      serverName: "linux",
+      peerTransport: "relay",
+      controlServerUrl: "http://mac.test",
+      controlToken: TOKEN,
+      repos,
+    },
+    sdk: {
+      projects: {
+        list: async () => [{ id: "app", gitRemoteUrl: "https://github.com/" + repo }],
+        get: async () => ({ gitRemoteUrl: "https://github.com/" + repo }),
+      },
+      environments: { list: async () => [] },
+      threads: {
+        list: async () => [
+          {
+            ...makeThreadResponse({ id: "thr_author", projectId: "app" }),
+            queuedWork: "none" as const,
+            hasPendingInteraction: false,
+          },
+        ],
+        get: async ({ threadId }) => makeThreadResponse({ id: threadId, projectId: "app" }),
+        experimental_listPluginMetadata: async ({ threadIds }) => ({
+          threads: threadIds
+            .filter((id) => id === "thr_author")
+            .map((threadId) => ({ threadId, metadata: JSON.parse(JSON.stringify(metadata)) })),
+        }),
+        getPluginMetadata: async () => metadata,
+        updatePluginMetadata: async ({ set, remove }) => {
+          Object.assign(metadata, set);
+          for (const key of remove ?? []) delete metadata[key];
+          return metadata;
+        },
+        defaultExecutionOptions: async () => ({ model: "claude-opus-5-5" }),
+        send: async ({ input }) => {
+          const [first] = input;
+          sent.push(first?.type === "text" ? first.text : "");
+          return { delivery: "queued" };
+        },
+      },
+    },
+  });
+  await createPlugin({
+    gh,
+    fetch: async (url, init) => {
+      expect(String(url)).toBe(
+        "http://mac.test/api/v1/plugins/1ma-superagent/rpc/relay.v1.exchange",
+      );
+      const result = await mac.harness.behavior.callRpc(
+        "relay.v1.exchange",
+        JSON.parse(String(init?.body)),
+      );
+      return Response.json({ ok: true, result });
+    },
+  })(linux.bb);
+
+  const pass = () => mac.harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+  const exchange = () => linux.harness.behavior.runSchedule(RELAY_SCHEDULE_NAME);
+  const messages = () =>
+    mac.bb.storage.database().prepare("SELECT state FROM release_messages").all();
+  try {
+    for (let round = 0; round < 4 && spawn.mock.calls.length === 0; round += 1) {
+      await exchange();
+      await pass();
+    }
+    expect(spawn).toHaveBeenCalledOnce();
+    await pass();
+    expect(
+      await mac.harness.behavior.callAgentTool(
+        "sa_review_verdict",
+        { blockers: [{ file: "a", line: 1, scenario: "loses data" }], ownerNeeded: false },
+        { threadId: "thr_review1", projectId: "app" },
+      ),
+    ).toBe("ok");
+    await pass();
+    expect(messages()).toEqual([{ state: "relayed" }]);
+    expect(sent).toEqual([]);
+    await exchange();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("loses data");
+    expect(metadata[`release.${repo}#1`]).toMatchObject({ head });
+    await exchange();
+    expect(messages()).toEqual([{ state: "sent" }]);
+    const configuration = await linux.harness.behavior.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({
+        pluginMetadata: JSON.parse(JSON.stringify(metadata)),
+        thread: { id: "thr_author" },
+        project: { gitRemoteUrl: "https://github.com/" + repo },
+      }),
+    );
+    expect(configuration.tools.map((tool) => tool.name)).toContain("sa_review_reply");
+    expect(
+      await linux.harness.behavior.callAgentTool(
+        "sa_review_reply",
+        { repo, pr: 1, text: "counterexample" },
+        { threadId: "thr_author", projectId: "app" },
+      ),
+    ).toBe("ok");
+    expect(linux.bb.storage.database().prepare("SELECT thread_id FROM relay_dirty").all()).toEqual([
+      { thread_id: "thr_author" },
+    ]);
+    await exchange();
+    await pass();
+    await pass();
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(spawn.mock.calls.at(-1)?.[0]).toMatchObject({
+      prompt: expect.stringContaining("counterexample"),
+    });
+  } finally {
+    await mac.harness.lifecycle.dispose();
+    await linux.harness.lifecycle.dispose();
+  }
+});

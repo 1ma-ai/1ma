@@ -98,6 +98,34 @@ async function spawnPendingChat(server, projectId, title) {
   return thread.id;
 }
 
+const TOKEN = "e2e-relay-token-".padEnd(40, "x");
+
+// Sent the way the executor sends it: no session, only the relay token in the body.
+async function exchange(token) {
+  const response = await fetch(`${control.url}/api/v1/plugins/${PLUGIN}/rpc/relay.v1.exchange`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      protocol: 1,
+      server: "linux",
+      token,
+      snapshot: {
+        observedAt: Date.now(),
+        completeness: "complete",
+        items: { threads: [], environments: [], projects: [] },
+      },
+      metadata: { read: [], rows: [] },
+      dirty: [],
+      models: [],
+      waits: [],
+      acks: [],
+    }),
+    redirect: "error",
+  });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
 describe("1ma-superagent on two 1ma servers", () => {
   const chats = {};
 
@@ -262,6 +290,46 @@ describe("1ma-superagent on two 1ma servers", () => {
     const list = await executor.rpc(PLUGIN, "work.v1.list", {});
     assert.deepEqual(list.works, []);
     assert.deepEqual(list.servers, []);
+  });
+
+  it("refuses a relay exchange while the control reads the executor by pull", async () => {
+    assert.deepEqual(await exchange(TOKEN), {
+      ok: true,
+      result: { ok: false, refusal: "not_relay" },
+    });
+  });
+
+  it("sees the executor server through its own calls once both switch to relay", async () => {
+    control.bb(["plugin", "config", PLUGIN, "set", "peerTransport", "relay"]);
+    control.bb(["plugin", "config", PLUGIN, "set", "relayPeers", JSON.stringify({ linux: TOKEN })]);
+    executor.bb(["plugin", "config", PLUGIN, "set", "serverName", "linux"]);
+    executor.bb(["plugin", "config", PLUGIN, "set", "controlServerUrl", control.url]);
+    executor.bb(["plugin", "config", PLUGIN, "set", "controlToken", "w".repeat(40)]);
+    executor.bb(["plugin", "config", PLUGIN, "set", "peerTransport", "relay"]);
+    await waitFor("the control refuses a wrong token", 60_000, async () => {
+      const answer = await exchange("w".repeat(40));
+      return answer.result?.refusal === "unauthorized" ? answer : null;
+    });
+    const refused = await waitFor("linux never called in", 180_000, async () => {
+      const list = await control.rpc(PLUGIN, "work.v1.list", {});
+      return list.servers.find((server) => server.id === "linux")?.lastError === "never called in"
+        ? list
+        : null;
+    });
+    assert.ok(
+      refused.settingsProblems.includes(
+        "Pull peer URL is ignored while the peer transport is relay.",
+      ),
+    );
+    executor.bb(["plugin", "config", PLUGIN, "set", "controlToken", TOKEN]);
+    await waitFor("linux seen through relay", 240_000, async () => {
+      const list = await control.rpc(PLUGIN, "work.v1.list", {});
+      const linux = list.servers.find((server) => server.id === "linux");
+      return linux?.completeness === "complete" &&
+        list.works.some((work) => work.source.threadId === chats.executor)
+        ? list
+        : null;
+    });
   });
 
   it("asks gh only for GET reads of pull requests and commits", () => {

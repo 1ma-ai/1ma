@@ -4,7 +4,7 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it, vi } from "vitest";
-import { PASS_SCHEDULE_NAME, createPlugin } from "../server.js";
+import { PASS_SCHEDULE_NAME, RELAY_SCHEDULE_NAME, createPlugin } from "../server.js";
 import { CLAIM_TOOL } from "./claim-tool.js";
 
 const REPOS = JSON.stringify([
@@ -13,12 +13,16 @@ const REPOS = JSON.stringify([
   { repo: "example/private" },
 ]);
 
-async function setup(remoteUrl: string | null, rootRepo = false) {
+async function setup(
+  remoteUrl: string | null,
+  rootRepo = false,
+  extra: { settings?: Record<string, string>; fetch?: typeof fetch } = {},
+) {
   const metadata: Record<string, unknown> = {};
   const reading = { during: async () => {} };
   const { bb, harness } = createFakePluginHost({
     pluginId: "1ma-superagent",
-    settings: { repos: REPOS, excludedRepos: "example/private" },
+    settings: { repos: REPOS, excludedRepos: "example/private", ...extra.settings },
     experimental_callHostRpc: ({ method, hostId, input }) => {
       expect(hostId).toBe("host_folder");
       if (method === "checkoutOrigins") {
@@ -54,8 +58,13 @@ async function setup(remoteUrl: string | null, rootRepo = false) {
         },
         updatePluginMetadata: async (args: { set?: Record<string, unknown> }) =>
           Object.assign(metadata, args.set),
+        list: async () => [],
+        experimental_listPluginMetadata: async ({ threadIds }) => ({
+          threads: threadIds.map((threadId) => ({ threadId, metadata })),
+        }),
       },
       environments: {
+        list: async () => [],
         get: async () => ({
           id: "env_1",
           branchName: "feature/x",
@@ -68,6 +77,7 @@ async function setup(remoteUrl: string | null, rootRepo = false) {
   await createPlugin({
     executors: () => [],
     gh: () => async () => ({ status: "error", message: "unused" }),
+    ...(extra.fetch ? { fetch: extra.fetch } : {}),
   })(bb);
   return { harness, metadata, reading };
 }
@@ -77,6 +87,38 @@ function configure(gitRemoteUrl: string | null) {
 }
 
 describe("sa_claim_pr", () => {
+  it("brings a claim made on a server that calls in to the control on its next exchange", async () => {
+    const bodies: unknown[] = [];
+    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response("busy", { status: 503 });
+    });
+    const { harness } = await setup("https://github.com/example/app.git", false, {
+      settings: {
+        role: "executor",
+        serverName: "mac",
+        peerTransport: "relay",
+        controlServerUrl: "http://192.0.2.10:38886",
+        controlToken: "k".repeat(40),
+      },
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    await harness.behavior.callAgentTool(
+      CLAIM_TOOL,
+      { url: "https://github.com/example/app/pull/7" },
+      { threadId: "thr_1", projectId: "proj_app" },
+    );
+    await harness.behavior.runSchedule(RELAY_SCHEDULE_NAME);
+    expect(bodies[0]).toMatchObject({
+      metadata: {
+        read: ["thr_1"],
+        rows: [{ threadId: "thr_1", metadata: { claims: [{ repo: "example/app", number: 7 }] } }],
+      },
+      dirty: [{ threadId: "thr_1" }],
+    });
+    await harness.lifecycle.dispose();
+  });
+
   it("records the claim with the chat's branch in the chat's metadata", async () => {
     const { harness, metadata } = await setup("https://github.com/example/app.git");
     const result = await harness.behavior.callAgentTool(

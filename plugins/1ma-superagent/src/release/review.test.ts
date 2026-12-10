@@ -1,6 +1,6 @@
 import { createFakeSdk } from "@get-bb/plugin-sdk/testing";
 import Database from "better-sqlite3";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "../schema.js";
 import type { PullRequest } from "../github/reader.js";
 import { PrStore } from "../pr-store.js";
@@ -140,6 +140,7 @@ function fixture(mode: "live" | "shadow" = "live") {
       record({}, chosen);
     },
     pass: () => reviews.pass(now),
+    at: () => now,
     advance: (minutes: number) => {
       now += minutes * 60000;
     },
@@ -643,4 +644,81 @@ it("reads every co-author trailer of the pull's commits once", () => {
     "GPT-6.2 Astra <noreply@openai.com>",
     "Jane <j@e>",
   ]);
+});
+describe("findings relayed to a server that calls in", () => {
+  const relayed = async () => {
+    const f = fixture();
+    f.claimant("claude-code", "other");
+    f.io.send.mockResolvedValue("relayed" as never);
+    await f.pass();
+    await f.reviews.verdict("reviewer", result);
+    await f.pass();
+    const id = (
+      f.db.prepare("SELECT message_id FROM release_messages").get() as { message_id: string }
+    ).message_id;
+    return { f, id };
+  };
+  it("waits for the ack however long the server stays away, then times the silence from it", async () => {
+    const { f, id } = await relayed();
+    expect(f.message().state).toBe("relayed");
+    f.advance(8 * 24 * 60);
+    await f.pass();
+    expect(f.rows()[0]?.owner_attention).toBeNull();
+    expect(f.io.send).toHaveBeenCalledOnce();
+    expect(f.reviews.relayedFate(id, "linux", "author")).toBe("send");
+    f.db.prepare("UPDATE release_messages SET state='sent',updated_at=?").run(f.at());
+    f.advance(59);
+    await f.pass();
+    expect(f.rows()[0]?.owner_attention).toBeNull();
+    f.advance(1);
+    await f.pass();
+    expect(f.rows()[0]?.owner_attention).toBe("author_silent");
+  });
+  it("sends findings still waiting for a server to the task the owner moved the link to", async () => {
+    const { f, id } = await relayed();
+    f.conflict();
+    f.pick("other");
+    expect(f.reviews.relayedFate(id, "linux", "author")).toBe("dropped");
+    expect(f.message()).toMatchObject({ state: "pending", attempts: 0 });
+    f.io.send.mockResolvedValue("queued");
+    await f.pass();
+    expect(f.io.send).toHaveBeenCalledTimes(2);
+    expect(f.message()).toMatchObject({ state: "queued", thread_id: "other" });
+  });
+  it("readdresses relayed findings on its own pass when the link moved", async () => {
+    const { f } = await relayed();
+    f.conflict();
+    f.pick("other");
+    f.io.send.mockResolvedValue("queued");
+    await f.pass();
+    expect(f.io.send.mock.calls[1]?.[0]).toMatchObject({ thread_id: "other", attempts: 0 });
+    expect(f.message()).toMatchObject({ state: "queued", thread_id: "other" });
+  });
+  it("drops findings of a review a newer attempt replaced, and the item for another task", async () => {
+    const { f, id } = await relayed();
+    expect(f.reviews.relayedFate(id, "linux", "other")).toBe("dropped");
+    expect(f.message().state).toBe("relayed");
+    f.db
+      .prepare(
+        `INSERT INTO release_reviews (attempt_id, target_id, repo, pr, head_sha, attempt, model_index, repo_path,
+           state, created_at, updated_at) SELECT 'newer', target_id, repo, pr, head_sha, attempt + 1, 0, repo_path,
+           'queued', 1, 1 FROM release_reviews`,
+      )
+      .run();
+    expect(f.reviews.relayedFate(id, "linux", "author")).toBe("dropped");
+    expect(f.message().state).toBe("superseded");
+  });
+  it("never sends a relayed landing message twice", async () => {
+    const f = fixture();
+    f.db
+      .prepare(
+        `INSERT INTO release_messages(message_id,attempt_id,server_id,thread_id,repo,pr,head_sha,kind,
+           text,state,next_at,created_at,updated_at)
+         VALUES('m1','landing-1','linux','author','a/b',1,?,'on_server','on the server','relayed',0,1,1)`,
+      )
+      .run(pull.headSha);
+    await f.pass();
+    expect(f.io.send).not.toHaveBeenCalled();
+    expect(f.reviews.relayedFate("m1", "linux", "author")).toBe("send");
+  });
 });

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { type MarkedWrite, unmarked } from "../relay/caller.js";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
@@ -61,6 +62,7 @@ export function registerRelease(
   github: GitHubReader & LandingReads,
   gate: GitHubGate,
   signal: AbortSignal,
+  marked: MarkedWrite = unmarked,
 ) {
   const control = () => config().role === "control" && config().passEnabled;
   const targets = () =>
@@ -183,7 +185,7 @@ export function registerRelease(
           signal,
         );
       }
-      return client.send(message.thread_id, message.text, signal);
+      return client.send(message.thread_id, message.text, signal, message.message_id);
     },
   });
   const releaseClient = bb.hosts.experimental_client({ contract: hostContract });
@@ -351,11 +353,13 @@ export function registerRelease(
             : refused;
         const ticket = ticketFor(metadata, repo, pr);
         if (!ticket || ticket.text || ticket.head !== pull.headSha) return refused;
-        await bb.sdk.threads.updatePluginMetadata({
-          threadId: ctx.threadId,
-          set: { [key + ".reply"]: { ...ticket, text } },
-          signal: ctx.signal,
-        });
+        await marked(ctx.threadId, () =>
+          bb.sdk.threads.updatePluginMetadata({
+            threadId: ctx.threadId,
+            set: { [key + ".reply"]: { ...ticket, text } },
+            signal: ctx.signal,
+          }),
+        );
         return "ok";
       } finally {
         replying.delete(lock);
