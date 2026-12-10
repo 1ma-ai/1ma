@@ -416,6 +416,28 @@ describe("an event delivery", () => {
     expect(t.stored()).toMatchObject({ routine_runs: 1, routine_events: 1 });
   });
 
+  it("that fails before its outcome is stored keeps nothing, so the sender's retry is taken", async () => {
+    const t = setup();
+    const target = t.routine({ pick: ["body.type"] });
+    const id = { "idempotency-key": "k-1" };
+    t.db.exec(`CREATE TRIGGER broken BEFORE INSERT ON routine_events
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    await expect(t.post(target, '{"type":"lead"}', id)).rejects.toThrow("disk full");
+    expect(t.stored()).toMatchObject({
+      routine_runs: 0,
+      routine_events: 0,
+      routine_event_dedupe: 0,
+    });
+    t.db.exec("DROP TRIGGER broken");
+    const restarted = t.intakeOf();
+    expect((await t.sent(target, '{"type":"lead"}', id, restarted)).body.status).toBe("queued");
+    expect(t.stored()).toMatchObject({
+      routine_runs: 1,
+      routine_events: 1,
+      routine_event_dedupe: 1,
+    });
+  });
+
   it("while its run is being started goes to a new run; the started run keeps exactly its batch", async () => {
     const t = setup();
     const target = t.routine({ pick: ["body.n"] });
@@ -449,8 +471,11 @@ describe("an event delivery", () => {
   it("while the routine is off or everything is paused gets 200 paused and keeps only a counter", async () => {
     const t = setup();
     const target = t.routine({ pick: ["body"] });
+    const inSetup = t.routine(null);
     t.state.pausedAll = true;
     expect(await t.sent(target, "{}")).toEqual({ status: 200, body: { status: "paused" } });
+    expect(await t.sent(inSetup, "{}")).toEqual({ status: 200, body: { status: "paused" } });
+    expect(t.stored()).toMatchObject({ routine_event_samples: 0 });
     t.state.pausedAll = false;
     setRoutineEnabled(t.store, target.id, false, t.clock.now);
     expect(await t.sent(target, '{"a":1}')).toEqual({ status: 200, body: { status: "paused" } });
@@ -460,6 +485,7 @@ describe("an event delivery", () => {
       routine_event_dedupe: 0,
     });
     expect(countsOn(t.store, target.id, t.clock.now)).toMatchObject({ paused: 2 });
+    expect(countsOn(t.store, inSetup.id, t.clock.now)).toMatchObject({ paused: 1 });
   });
 
   it(`past ${PER_MINUTE} a minute is told to retry later`, async () => {

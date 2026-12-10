@@ -23,7 +23,11 @@ export function routineViews(
     }
     return starts.get(botId)!;
   };
-  const open = new Map(data.openRuns(store).map((run) => [run.routineId, run]));
+  // A routine's started run over the one collecting events behind it.
+  const open = new Map<string, RoutineRun>();
+  for (const run of data.openRuns(store))
+    if (!open.has(run.routineId) || run.status === "running" || run.startAttempts > 0)
+      open.set(run.routineId, run);
 
   const nowOf = (run: RoutineRun | undefined): RoutineSummary["now"] => {
     if (run === undefined) return null;

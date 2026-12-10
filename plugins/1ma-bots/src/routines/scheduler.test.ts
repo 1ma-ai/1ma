@@ -7,11 +7,15 @@ import {
   addSample,
   count,
   countsOn,
+  EVENTS_KEPT,
   EVENTS_KEPT_MS,
+  EVENTS_PER_RUN,
   eventsOfRun,
   pruneEvents,
+  recentEvents,
   samplesOf,
 } from "./events.js";
+import { routineViews } from "./views.js";
 import type { RetryHandoff } from "./retry-handoff.js";
 import {
   createRoutineScheduler,
@@ -32,6 +36,7 @@ import {
   pauseRoutine,
   runOfLineage,
   runsOf,
+  sealRun,
   setRoutineEnabled,
   type Routine,
 } from "./store.js";
@@ -757,25 +762,37 @@ describe("event runs", () => {
     expect(waiting.batch(waiting.runs()[0]!.id)).toEqual(["1", "2"]);
   });
 
-  it("wait while the routine's previous run works, and are skipped once the routine is paused", async () => {
+  it("wait while the routine's previous run works, and keep their batch while the routine is paused", async () => {
     const t = setup();
     const leads = eventRoutine(t, "Leads");
     leads.deliver();
     await t.scheduler.sweep();
     const [first] = leads.runs();
     expect(first).toMatchObject({ status: "running" });
+    const threadId = first!.threadId!;
+    t.tasks.set(threadId, {
+      row: row("idle", { threadId, hasPendingInteraction: true }),
+      below: [],
+    });
     expect(leads.deliver()).toBe("queued");
     await t.scheduler.sweep();
     expect(startedRuns(t)).toBe(1);
+    const now = () =>
+      routineViews(t.store, t.scheduler.taskStateOf, new Map()).summary(
+        getRoutine(t.store, leads.id)!,
+      ).now;
+    expect(now()).toBe("waiting");
     expect(leads.deliver()).toBe("folded");
     pauseRoutine(t.store, leads.id, "failures", t.clock.now);
     finish(t, first!.id);
     await t.scheduler.sweep();
     expect(startedRuns(t)).toBe(1);
-    expect(leads.runs().find(({ id }) => id !== first!.id)).toMatchObject({
-      status: "skipped",
-      error: "paused",
-    });
+    const waiting = leads.runs().find(({ id }) => id !== first!.id)!;
+    expect(waiting).toMatchObject({ status: "queued", startAttempts: 0 });
+    setRoutineEnabled(t.store, leads.id, true, t.clock.now);
+    await t.scheduler.sweep();
+    expect(startedRuns(t)).toBe(2);
+    expect(leads.batch(waiting.id)).toEqual(["2", "3"]);
   });
 
   it("keep to the routine's hourly limit, counted from each start", async () => {
@@ -850,6 +867,49 @@ describe("event runs", () => {
     const later = leads.runs().find(({ id }) => id !== sealed!.id)!;
     expect(later).toMatchObject({ status: "queued", startAttempts: 0 });
     expect(leads.batch(later.id)).toEqual(["3"]);
+  });
+
+  it("recover a run sealed before a restart with exactly its batch", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    leads.deliver();
+    leads.deliver();
+    const [sealed] = leads.runs();
+    expect(sealRun(t.store, sealed!.id, getRoutine(t.store, leads.id)!, t.clock.now)).toBe(
+      "sealed",
+    );
+    expect(leads.deliver()).toBe("queued");
+    const restarted = createRoutineScheduler(t.host);
+    await restarted.reattach();
+    t.clock.now += START_RETRY_MS[0];
+    await restarted.sweep();
+    expect(t.calls.starts[0]?.runId).toBe(sealed!.id);
+    expect(getRun(t.store, sealed!.id)).toMatchObject({ status: "running" });
+    expect(leads.batch(sealed!.id)).toEqual(["1", "2"]);
+  });
+
+  it(`keep at most ${EVENTS_KEPT} events of a routine, open runs counted`, async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    for (let run = 0; run < EVENTS_KEPT / EVENTS_PER_RUN; run += 1) {
+      for (let i = 0; i < EVENTS_PER_RUN; i += 1) leads.deliver();
+      await t.scheduler.sweep();
+      finish(t, leads.runs().find(({ status }) => status === "running")!.id);
+      t.clock.now += MINUTE;
+    }
+    expect(leads.deliver()).toBe("queued");
+    expect(recentEvents(t.store, leads.id, EVENTS_KEPT * 2)).toHaveLength(EVENTS_KEPT);
+  });
+
+  it("end a batch still collecting after a pause longer than events are kept", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    leads.deliver();
+    t.behaviour.pausedAll = true;
+    t.clock.now += EVENTS_KEPT_MS;
+    await t.scheduler.sweep();
+    expect(leads.runs()[0]).toMatchObject({ status: "skipped", error: "expired" });
+    expect(recentEvents(t.store, leads.id, 10)).toEqual([]);
   });
 
   it("leave old samples, delivery ids, events and counters behind with no traffic, also while all routines are paused", async () => {

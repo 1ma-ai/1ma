@@ -339,6 +339,8 @@ export function routineActions(host: RoutineToolHost) {
       settingsOf(routine.botId, asker);
       if (isEvent(routine)) throw new BotsError("conflict", agentText.routines.notForEvents);
       if (await host.pausedAll()) throw new BotsError("conflict", agentText.routines.pausedAll);
+      if (routine.pausedReason !== null)
+        throw new BotsError("conflict", agentText.routines.pausedNotRun(routine.name));
       if (data.openRunOf(store, routine.id) !== null)
         throw new BotsError("conflict", agentText.routines.alreadyOpen);
       const refusal = data.admission(store, routine, host.now());
@@ -835,11 +837,13 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       description: agentText.tools.routineTestFilter,
       parameters: z.object({ routine: routineId, ...filterFields }),
       execute: async (input, ctx) => {
+        eventRoutineOf(input.routine);
+        // A condition tells a field's value as well as showing it does.
+        if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("testFilter");
         const routine = eventRoutineOf(input.routine);
         const filter = filterOf(input, routine.trigger.filter);
         const samples = samplesOf(store, routine.id, host.now());
         if (samples.length === 0) return agentText.routines.goneSample;
-        const shown = await host.mayConfirm(ctx.threadId);
         return JSON.stringify({
           filter,
           samples: samples.map((sample) => {
@@ -853,7 +857,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
                 picked: picked.map(([path]) => path),
                 missing: filter.pick.filter((path) => !picked.some(([found]) => found === path)),
               }),
-              ...(shown && matches && { values: fencedLines(picked) }),
+              ...(matches && { values: fencedLines(picked) }),
             };
           }),
         });

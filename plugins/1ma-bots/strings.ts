@@ -305,7 +305,7 @@ export const agentText = {
     routineEvents:
       "Show what reached a routine that runs on events: its samples while in setup (the field paths and types each has; values too with values: true, only in a turn the owner wrote themselves), its recent events and today's counts of filtered, duplicate, paused, dropped and limited requests.",
     routineTestFilter:
-      "Check conditions and fields on a routine's samples, as live events will be checked: where (up to 8 clauses on body.x or headers.x paths, op =, !=, in, contains, exists, !exists, all must hold), textContains, pick (up to 12 paths the coworker sees). Leave them out to check the routine's own. Shows per sample whether it matches and which picked fields it has; their values only in a turn the owner wrote themselves.",
+      "Check conditions and fields on a routine's samples, as live events will be checked: where (up to 8 clauses on body.x or headers.x paths, op =, !=, in, contains, exists, !exists, all must hold), textContains, pick (up to 12 paths the coworker sees). Leave them out to check the routine's own. Shows per sample whether it matches and which picked fields it has, with their values. Only in a turn the owner wrote themselves.",
     coworkerRoutines:
       "List this coworker's own routines, the tasks 1ma starts for it on a schedule, with their last runs: when, the outcome and the task.",
     find: "Find the coworkers this coworker may write to by a part of their name, role or work areas. Returns the first matches and how many there are.",
@@ -380,6 +380,7 @@ export const agentText = {
       runNow: "run a routine now",
       address: "get a routine's address",
       values: "see the values in a routine's events",
+      testFilter: "check conditions on a routine's samples",
     },
     cardShown: (name: string, id: string) =>
       `The owner sees a confirmation card for the routine «${name}» (${id}) in this task. Nothing changes until they answer; check with routine_list later.`,
@@ -404,6 +405,8 @@ export const agentText = {
     alreadyOpen: "A run of this routine is waiting or running already; nothing new started.",
     pausedAll:
       "All routines are paused in the 1ma Coworkers settings, so nothing started. The owner can turn that setting off.",
+    pausedNotRun: (name: string) =>
+      `The routine «${name}» is paused, so nothing started. The owner resumes it on the Routines page.`,
     busy: (max: number) =>
       `${max} routine tasks are running already; run it again when one of them ends.`,
     dailyCap: (max: number) =>

@@ -161,6 +161,10 @@ export function createHookIntake(host: HookHost) {
     const headers = safeHeaders(request.headers, token);
     const contentType = headers["content-type"] ?? "";
     const now = host.now();
+    if (await host.pausedAll()) {
+      count(store, routine.id, "paused", now);
+      return json(200, { status: "paused" });
+    }
     if (trigger.filter === null) {
       if (trigger.setupUntil === null || now >= trigger.setupUntil) {
         count(store, routine.id, "paused", now);
@@ -169,7 +173,7 @@ export function createHookIntake(host: HookHost) {
       addSample(store, routine.id, { contentType, headers, body: text }, now);
       return json(202, { status: "sample" });
     }
-    if (!routine.enabled || routine.pausedReason !== null || (await host.pausedAll())) {
+    if (!routine.enabled || routine.pausedReason !== null) {
       count(store, routine.id, "paused", now);
       return json(200, { status: "paused" });
     }

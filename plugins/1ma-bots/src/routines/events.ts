@@ -3,7 +3,7 @@ import { tags } from "../contract.js";
 import { DAY_MS } from "../limits.js";
 import type { BotStore } from "../store.js";
 import type { EventTrigger } from "./schedule.js";
-import { insertRun, newId, updateRoutine, type Routine } from "./store.js";
+import { finishRun, insertRun, newId, updateRoutine, type Routine } from "./store.js";
 
 export const EVENTS_PER_RUN = 20;
 export const EVENTS_KEPT = 200;
@@ -204,14 +204,21 @@ export function acceptEvent(
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(store.owner, eventId, routineId, runId, now, status, JSON.stringify(delivery.data));
+    // The rows of open runs stay; the oldest of the rest go, EVENTS_KEPT in all.
+    const open = store.database
+      .prepare<[string, string], { n: number }>(
+        `SELECT COUNT(*) AS n FROM routine_events WHERE owner_id = ? AND routine_id = ?
+           AND run_id IN (${OPEN_RUN})`,
+      )
+      .get(store.owner, routineId)!.n;
     store.database
       .prepare(
         `DELETE FROM routine_events WHERE owner_id = ? AND id IN (
            SELECT id FROM routine_events WHERE owner_id = ? AND routine_id = ?
              AND run_id NOT IN (${OPEN_RUN})
-           ORDER BY received_at DESC, rowid DESC LIMIT -1 OFFSET ${EVENTS_KEPT})`,
+           ORDER BY received_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
       )
-      .run(store.owner, store.owner, routineId);
+      .run(store.owner, store.owner, routineId, Math.max(0, EVENTS_KEPT - open));
     changed(store);
     return { status, eventId };
   });
@@ -270,6 +277,15 @@ export function signingRoutines(store: BotStore): Set<string> {
 // traffic.
 export function pruneEvents(store: BotStore, now: number): void {
   const { database, owner } = store;
+  // A batch still collecting after a long pause ends with its events.
+  for (const { id } of database
+    .prepare<[string, number], { id: string }>(
+      `SELECT r.id FROM routine_runs r WHERE r.owner_id = ? AND r.status = 'queued'
+         AND r.start_attempts = 0 AND EXISTS (SELECT 1 FROM routine_events e
+           WHERE e.owner_id = r.owner_id AND e.run_id = r.id AND e.received_at <= ?)`,
+    )
+    .all(owner, now - EVENTS_KEPT_MS))
+    finishRun(store, id, "skipped", now, { error: "expired", uncounted: true });
   const removed =
     database
       .prepare(

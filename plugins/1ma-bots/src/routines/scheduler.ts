@@ -193,6 +193,8 @@ export function createRoutineScheduler(host: RoutineHost) {
     const routine = data.getRoutine(store, run.routineId);
     if (routine === null) return;
     if (run.trigger !== "manual" && (!routine.enabled || routine.pausedReason !== null)) {
+      // Events already taken wait, still collecting, until the routine is on again.
+      if (run.trigger === "event" && run.startAttempts === 0) return;
       data.finishRun(store, run.id, "skipped", host.now(), { error: "paused", uncounted: true });
       return;
     }

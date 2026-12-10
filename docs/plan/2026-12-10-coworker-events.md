@@ -124,7 +124,8 @@ duplicate`), check the run limits, store the event row, and put it into the rout
 8. Starting a run (below) **seals** its batch in the same statement that records the first start
    attempt; from then on new events go to a new collecting run. So a routine has at most one
    collecting run and one sealed or running run, and the unique index `routine_runs_one_open` is
-   replaced by these two (existing in-flight schedule and manual runs migrate as sealed). After a
+   replaced by these two (existing schedule and manual runs that had started, attempted or
+   running, migrate as sealed; one claimed but never attempted is admitted like a new run). After a
    restart a sealed run is recovered by its run id with exactly its batch.
 
 Per-minute limit on requests per routine: 60 (`429`). Failed requests (`404`) do no database write
@@ -270,8 +271,8 @@ Desktop release.
 
 Part 2a:
 
-- unknown routine, wrong token and wrong signature give the same `404`, read no body and store
-  nothing; a body over 64 KB is refused before parsing, also without `Content-Length`;
+- unknown routine, wrong token and wrong signature give the same `404` and store nothing; the
+  first two read no body, a wrong signature reads the capped body it is checked over; a body over 64 KB is refused before parsing, also without `Content-Length`;
 - a 1ma-made Standard Webhooks key verifies a real-format message; an old timestamp is refused; a
   signed retry with changed transport headers is a duplicate; `svix-*` headers work the same;
 - a GitHub-style `ping` with the address in `hook.config.url`: the token is in no sample, event,

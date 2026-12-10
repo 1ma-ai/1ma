@@ -6844,21 +6844,20 @@ describe("routines that run on events", () => {
       thread: t.threads.get("thr_sub")!,
     });
     const refused = async (threadId: string, routineId = address.routineId) => {
+      // A condition on an unpicked field would tell its value one answer at a time.
       for (const [tool, input] of [
         ["routine_event_address", {}],
         ["routine_events", { values: true }],
+        [
+          "routine_test_filter",
+          { where: [{ path: "body.lead.phone", op: "contains", values: ["+48"] }] },
+        ],
       ] as const) {
         await expect(
           t.call(tool, { routine: routineId, ...input }, threadId),
           `${tool} in ${threadId}`,
         ).rejects.toThrow("Only the owner");
       }
-      const preview = await t.text(
-        "routine_test_filter",
-        { routine: routineId, pick: ["body.lead.name"] },
-        threadId,
-      );
-      expect(preview).not.toContain("Ann");
     };
     await refused("thr_letter");
     for (const threadId of [runTask, "thr_sub"]) {
@@ -6912,6 +6911,56 @@ describe("routines that run on events", () => {
     expect(u.spawns()).toBe(0);
   });
 
+  it("keep a delivery made while the owner's card is open a sample", async () => {
+    const t = await events();
+    const address = await t.created();
+    await t.deliver(address, LEAD);
+    const result = t.call("routine_update", {
+      routine: address.routineId,
+      pick: ["body.lead.name"],
+    });
+    const shown = await t.card();
+    const during = await t.deliver(address, LEAD.replace("Ann", "Bob"));
+    expect(await during.json()).toEqual({ status: "sample" });
+    t.harness.behavior.submitInteraction(shown.id, YES);
+    expect(t.textOf(await result)).toContain("turned on");
+    expect(runsOf(t.store, address.routineId)).toEqual([]);
+    const count = (table: string) =>
+      (t.store.database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    expect([count("routine_event_samples"), count("routine_events")]).toEqual([2, 0]);
+  });
+
+  it("check full access again when a failed start is retried", async () => {
+    const t = await events();
+    const address = await t.created();
+    await t.deliver(address, LEAD);
+    await t.live(address.routineId, { pick: ["body.lead.name"] });
+    t.harness.sdk.stub("threads.spawn", async () => {
+      throw new Error("bb is busy");
+    });
+    expect((await t.deliver(address, LEAD)).status).toBe(202);
+    let stop = t.service();
+    await vi.waitFor(() =>
+      expect(runsOf(t.store, address.routineId)).toMatchObject([
+        { status: "queued", startAttempts: 1 },
+      ]),
+    );
+    await stop();
+    await t.rpc("bots.v2.update", {
+      botId: t.bot.id,
+      expectedRevision: (await t.get()).revision,
+      newChat: { ...READY, permissionMode: "full" },
+    });
+    t.store.database.prepare("UPDATE routine_runs SET retry_at = 0").run();
+    stop = t.service();
+    await vi.waitFor(() =>
+      expect(runsOf(t.store, address.routineId)).toMatchObject([{ status: "failed" }]),
+    );
+    await stop();
+    expect(t.spawns()).toBe(1);
+    expect(t.routine(address.routineId)).toMatchObject({ pausedReason: "configuration" });
+  });
+
   it("leave no rows or key behind when the routine or its coworker is deleted, and a stray key goes at start", async () => {
     const t = await events();
     const keyFile = (id: string) => join(t.bb.storage.experimental_directory(), "routine-keys", id);
@@ -6919,24 +6968,33 @@ describe("routines that run on events", () => {
     const other = await t.created({ name: "Other leads", signature: "standard-webhooks" });
     expect(readFileSync(keyFile(signed.routineId), "utf8")).toMatch(/^whsec_/u);
     writeFileSync(keyFile("rtn_00000000000000aa"), "whsec_stray");
-    const rows = () =>
-      ["routine_events", "routine_event_samples", "routine_event_dedupe", "routine_event_counts"]
-        .map((table) => {
-          const row = t.store.database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as {
-            n: number;
-          };
-          return row.n;
-        })
-        .reduce((a, b) => a + b, 0);
-    const payload = "{}";
-    const key = readFileSync(keyFile(signed.routineId), "utf8");
-    const at = new Date();
-    const headers = {
-      "webhook-id": "msg_1",
-      "webhook-timestamp": String(Math.floor(at.getTime() / 1000)),
-      "webhook-signature": new Webhook(key).sign("msg_1", at, payload),
+    const tables = () =>
+      [
+        "routine_events",
+        "routine_event_samples",
+        "routine_event_dedupe",
+        "routine_event_counts",
+      ].map(
+        (table) =>
+          (t.store.database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n,
+      );
+    const rows = () => tables().reduce((a, b) => a + b, 0);
+    const signedBy = (routineId: string, id: string, payload: string) => {
+      const at = new Date();
+      return {
+        "webhook-id": id,
+        "webhook-timestamp": String(Math.floor(at.getTime() / 1000)),
+        "webhook-signature": new Webhook(readFileSync(keyFile(routineId), "utf8")).sign(
+          id,
+          at,
+          payload,
+        ),
+      };
     };
-    expect((await t.deliver(signed, payload, headers)).status).toBe(202);
+    const payload = "{}";
+    expect(
+      (await t.deliver(signed, payload, signedBy(signed.routineId, "msg_1", payload))).status,
+    ).toBe(202);
     expect(rows()).toBeGreaterThan(0);
     await t.rpc("bots.v2.removeRoutine", { routineId: signed.routineId });
     expect(rows()).toBe(0);
@@ -6945,7 +7003,14 @@ describe("routines that run on events", () => {
     await stop();
     expect(existsSync(keyFile("rtn_00000000000000aa"))).toBe(false);
     expect(existsSync(keyFile(other.routineId))).toBe(true);
+    await t.deliver(other, LEAD, signedBy(other.routineId, "msg_2", LEAD));
+    await t.live(other.routineId, { pick: ["body.lead.name"] });
+    const again = signedBy(other.routineId, "msg_3", LEAD);
+    expect(await (await t.deliver(other, LEAD, again)).json()).toMatchObject({ status: "queued" });
+    expect(await (await t.deliver(other, LEAD, again)).json()).toEqual({ status: "duplicate" });
+    expect(tables().every((n) => n > 0)).toBe(true);
     await t.rpc("bots.v1.remove", { botId: t.bot.id });
+    expect(tables()).toEqual([0, 0, 0, 0]);
     stop = t.service();
     await vi.waitFor(() => expect(existsSync(keyFile(other.routineId))).toBe(false));
     await stop();
@@ -7097,6 +7162,20 @@ describe("routines on the owner's pages and in the terminal", () => {
     expect(await t.row(routine.id)).toMatchObject({ enabled: false, nextRunAt: null });
     await t.rpc("bots.v2.removeRoutine", { routineId: routine.id });
     expect(await t.list()).toEqual({ routines: [], total: 0 });
+  });
+
+  it("are not run now while paused, whatever paused them", async () => {
+    const t = await owner();
+    const before = t.harness.sdk.callsTo("threads.spawn").length;
+    for (const reason of ["failures", "configuration", "coworker-hidden"] as const) {
+      const routine = t.make(`Paused for ${reason}`);
+      pauseRoutine(t.store, routine.id, reason, START);
+      await expect(t.rpc("bots.v2.runRoutine", { routineId: routine.id })).rejects.toThrow(
+        agentText.routines.pausedNotRun(routine.name),
+      );
+      expect(runsOf(t.store, routine.id)).toEqual([]);
+    }
+    expect(t.harness.sdk.callsTo("threads.spawn")).toHaveLength(before);
   });
 
   it("deleted meanwhile fail cleanly and change nothing", async () => {
