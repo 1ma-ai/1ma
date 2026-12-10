@@ -118,9 +118,6 @@ describe("a server updated from the released 1ma package", () => {
     );
     const listed = (await conversations(released.bot.id)).map(({ threadId }) => threadId);
     for (const id of [released.first, released.second]) assert.ok(listed.includes(id), id);
-    // The stub agent is a setting of the released server too.
-    released.third = await startConversation(released.bot, "[stub:reply third]", projects.alpha);
-    await waitTurns(released.third, 1);
   });
 
   it("draws the hidden coworker's conversations in their project, and under it once shown", async () => {
@@ -134,6 +131,10 @@ describe("a server updated from the released 1ma package", () => {
       assert.deepEqual(layout.groupOf, { [released.first]: "Alpha", [released.second]: "Alpha" });
       assert.equal(await bot.count(), 0, "the coworker hidden before the update stays hidden");
       await rpc("bots.v1.setHidden", { botId: released.bot.id, hidden: false });
+      // Started only now: work in a hidden coworker's conversation shows it
+      // again. The stub agent is a setting the released server stored.
+      released.third = await startConversation(released.bot, "[stub:reply third]", projects.alpha);
+      await waitTurns(released.third, 1);
       await expandBot(page, "Rollout Bot");
       await waitDrawn(page, threadLink(bot, released.first), "updated-bot-first");
       await threadLink(bot, released.second).waitFor();
@@ -1014,8 +1015,8 @@ describe("1ma-sidebar with the bots block", () => {
       );
       await threadLink(page, fixture.plain).click();
       await page.waitForURL(new RegExp(fixture.plain));
-      // This button belongs to the pinned 1ma server, which predates the task rename.
-      const newThread = page.getByRole("button", { name: /^New thread(?: \([^)]+\))?$/ });
+      // This button belongs to the 1ma server package, which says task for thread.
+      const newThread = page.getByRole("button", { name: /^New task(?: \([^)]+\))?$/ });
       await newThread.click();
       await root.click();
       await root.pressSequentially("@Mention");
