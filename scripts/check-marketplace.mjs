@@ -113,7 +113,8 @@ for (const [dir, manifest] of manifests) {
   }
 }
 for (const [where, text] of listingTexts) {
-  if (/\p{Script=Cyrillic}/u.test(text ?? "")) errors.push(`${where}: listing text is not in English`);
+  if (/\p{Script=Cyrillic}/u.test(text ?? ""))
+    errors.push(`${where}: listing text is not in English`);
 }
 
 if (errors.length > 0) {
