@@ -8,10 +8,59 @@ display: contents span with data-thread-status-glyph set to the state,
 so a theme can colour each state wherever bb draws it. Archived threads,
 plugin row statuses and "none" get no wrapper.
 ---
+ .../banner/ThreadPromptContextBanner.test.tsx | 37 ++++++++++++++++
  .../thread/ThreadStatusGlyph.test.tsx         | 42 +++++++++++++++++++
  .../components/thread/ThreadStatusGlyph.tsx   | 28 ++++++++++++-
- 2 files changed, 68 insertions(+), 2 deletions(-)
+ 3 files changed, 105 insertions(+), 2 deletions(-)
 
+diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
+index 2a55a41..20256fe 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
+@@ -510,6 +510,43 @@ describe("ThreadPromptContextBanner", () => {
+     expect(markup).toContain('data-icon="Loading"');
+   });
+ 
++  it("names the child threads' states on their glyphs for themes", () => {
++    const renderBanner = (expandedSection: string | null) => (
++      <MemoryRouter>
++        <Banner
++          gitSection={null}
++          gitSectionPending={false}
++          archivedSection={null}
++          environmentGoneSection={null}
++          childThreadsSection={{
++            items: [
++              childThreadItem("thr_blocked", "Install workspace tools", {
++                pending: true,
++              }),
++              childThreadItem("thr_working", "Investigate failing checks"),
++            ],
++            pendingInteractions: [],
++          }}
++          expandedSection={expandedSection}
++          onToggleSection={noop}
++        />
++      </MemoryRouter>
++    );
++
++    const expanded = renderToMarkup(renderBanner(CHILD_THREADS));
++    expect(expanded).toMatch(
++      /<span data-thread-status-glyph="waiting-for-input" class="contents"><[a-z]+[^>]*aria-label="Needs input"/,
++    );
++    expect(expanded).toMatch(
++      /<span data-thread-status-glyph="runtime" class="contents"><[a-z]+[^>]*aria-label="Working"/,
++    );
++
++    const collapsed = renderToMarkup(renderBanner(null));
++    expect(collapsed).toMatch(
++      /<span data-thread-status-glyph="waiting-for-input" class="contents"><[a-z]+[^>]*aria-label="Needs input"/,
++    );
++  });
++
+   it("counts a child waiting for a host as active banner work", () => {
+     expect(isThreadDisplayStatusBannerActive("waiting-for-host")).toBe(true);
+   });
 diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
 index e10501e..61c84f6 100644
 --- a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
