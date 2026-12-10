@@ -1714,7 +1714,12 @@ describe("1ma theme typography", () => {
 
             if (tag === "before") {
               assert.equal(px(seen.body), BB_BODY[device], "bb's own type scale is the baseline");
-              await measureChrome(page, { device, name, threadTitle: THREAD_TITLE });
+              await measureChrome(page, {
+                device,
+                name,
+                threadId: sample,
+                threadTitle: THREAD_TITLE,
+              });
               assert.deepEqual(problems, []);
               return;
             }
@@ -1759,7 +1764,12 @@ describe("1ma theme typography", () => {
               "text uses the 1ma color, answers at 90%; bb's ink, which surfaces derive from, is unchanged",
             );
 
-            const chrome = await measureChrome(page, { device, name, threadTitle: THREAD_TITLE });
+            const chrome = await measureChrome(page, {
+              device,
+              name,
+              threadId: sample,
+              threadTitle: THREAD_TITLE,
+            });
             assert.deepEqual(chrome, {
               sidebarRow: want.sidebarRow,
               menuItem: want.menuItem,

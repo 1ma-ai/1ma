@@ -1,5 +1,5 @@
 import { projects, server } from "./harness.mjs";
-import { screenshot, waitDrawn } from "./sidebar.mjs";
+import { screenshot, threadLink, waitDrawn } from "./sidebar.mjs";
 
 export const PALETTE = "plugin:1ma-theme:1ma";
 export const BB_PALETTE = "default";
@@ -106,17 +106,14 @@ export function measure(page) {
 
 // The chrome around the chat: the open task's sidebar row, a menu, a dialog
 // title and a settings page. Takes screenshots on the way; returns sizes.
-export async function measureChrome(page, { device, name, threadTitle }) {
+export async function measureChrome(page, { device, name, threadId, threadTitle }) {
   if (device === "phone") {
     await page
       .getByRole("button", { name: /^toggle sidebar/i })
       .first()
       .click();
   }
-  const row = page
-    .locator("[data-sidebar-thread-selected]")
-    .getByText(threadTitle, { exact: true })
-    .first();
+  const row = threadLink(page, threadId).getByText(threadTitle, { exact: true });
   await row.waitFor({ timeout: 10_000 });
   const sidebarRow = await fontSize(row);
 
