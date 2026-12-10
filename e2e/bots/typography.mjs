@@ -113,7 +113,11 @@ export async function measureChrome(page, { device, name, threadId, threadTitle 
       .first()
       .click();
   }
-  const row = threadLink(page, threadId).getByText(threadTitle, { exact: true });
+  // The row's link is an empty overlay; the title sits beside it.
+  const row = threadLink(page, threadId)
+    .locator("xpath=..")
+    .locator(".bb-thread-title")
+    .getByText(threadTitle, { exact: true });
   await row.waitFor({ timeout: 10_000 });
   const sidebarRow = await fontSize(row);
 
