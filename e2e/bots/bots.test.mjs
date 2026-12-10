@@ -1673,14 +1673,28 @@ describe("1ma theme typography", () => {
   const TEXT = { light: "oklch(0.21 0.006 285.885)", dark: "oklch(0.97 0 0)" };
   const INK = { light: "oklch(0.3211 0 0)", dark: "oklch(0.81 0 0)" };
   const THREAD_TITLE = "Typography sample";
+  // Status glyph colors: working blue, finished and unread a green dot.
+  const STATUS = {
+    light: { working: "oklch(0.55 0.2 260)", done: "oklch(0.62 0.15 155)" },
+    dark: { working: "oklch(0.72 0.14 255)", done: "oklch(0.75 0.15 155)" },
+  };
   const assertOneMaPalette = (appearance) => {
     assert.equal(appearance.themeId, PALETTE, "a server where nobody chose a palette uses 1ma's");
     assert.match(appearance.customCss ?? "", /--1ma-text/);
   };
   let browser;
   let sample;
+  const statusThreads = {};
 
   before(async () => {
+    statusThreads.working = regularThread(
+      projects.alpha,
+      "Status working",
+      "[stub:until typography-done] [stub:reply working]",
+    );
+    statusThreads.done = regularThread(projects.alpha, "Status done", "[stub:reply done]");
+    await waitStatus(statusThreads.working, "active");
+    await waitTurns(statusThreads.done, 1);
     sample = regularThread(
       projects.alpha,
       THREAD_TITLE,
@@ -1691,6 +1705,7 @@ describe("1ma theme typography", () => {
   });
 
   after(async () => {
+    signal("typography-done");
     await browser?.close();
     usePalette(BB_PALETTE);
   });
@@ -1733,6 +1748,7 @@ describe("1ma theme typography", () => {
                 name,
                 threadId: sample,
                 threadTitle: THREAD_TITLE,
+                statusThreads,
               });
               assert.deepEqual(problems, []);
               return;
@@ -1783,9 +1799,15 @@ describe("1ma theme typography", () => {
               name,
               threadId: sample,
               threadTitle: THREAD_TITLE,
+              statusThreads,
             });
+            const [working, done] = await colorsOf(page, [
+              STATUS[theme].working,
+              STATUS[theme].done,
+            ]);
             assert.deepEqual(chrome, {
               sidebarRow: want.sidebarRow,
+              status: { working, done: { color: done, width: "6px", height: "6px" } },
               menuItem: want.menuItem,
               dialogTitle: want.dialogTitle,
               settingsTitle: want.settingsTitle,

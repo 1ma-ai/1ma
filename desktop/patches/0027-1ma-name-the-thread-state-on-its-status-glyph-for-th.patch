@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Thu, 10 Dec 2026 21:27:30 +0100
+Subject: [PATCH] 1ma: name the thread state on its status glyph for themes
+
+---
+ .../thread/ThreadStatusGlyph.test.tsx         | 42 +++++++++++++++++++
+ 1 file changed, 42 insertions(+)
+
+diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
+index e10501e..61c84f6 100644
+--- a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
++++ b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
+@@ -35,6 +35,48 @@ describe("ThreadStatusGlyph", () => {
+     },
+   );
+ 
++  it.each([
++    "unread-error",
++    "queued-failed",
++    "waiting-for-input",
++    "queued-waiting",
++    "working-draft",
++    "workflow",
++    "background-agent",
++    "background-command",
++    "plan-mode",
++    "runtime",
++    "draft",
++    "unread-success",
++  ] satisfies PluginSidebarThreadIndicator[])(
++    "names the %s state on the glyph for themes",
++    (indicator) => {
++      const { container } = render(<ThreadStatusGlyph indicator={indicator} />);
++
++      const marked = container.querySelectorAll("[data-thread-status-glyph]");
++      expect(marked).toHaveLength(1);
++      expect(marked[0]?.getAttribute("data-thread-status-glyph")).toBe(
++        indicator,
++      );
++      expect(Array.from(marked[0]?.classList ?? [])).toEqual(["contents"]);
++    },
++  );
++
++  it("leaves archived threads and row statuses unnamed", () => {
++    const { container, rerender } = render(
++      <ThreadStatusGlyph indicator="runtime" archived />,
++    );
++    expect(container.querySelector("[data-thread-status-glyph]")).toBeNull();
++
++    rerender(
++      <ThreadStatusGlyph
++        indicator="draft"
++        rowStatus={{ icon: "AiContentGenerator01", label: "Improving" }}
++      />,
++    );
++    expect(container.querySelector("[data-thread-status-glyph]")).toBeNull();
++  });
++
+   it("shimmers named work and spins the runtime glyph unless motion is reduced", () => {
+     const { rerender } = render(<ThreadStatusGlyph indicator="workflow" />);
+     const workflow = screen.getByLabelText("Workflow running");

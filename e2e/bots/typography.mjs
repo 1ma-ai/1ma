@@ -125,7 +125,7 @@ export function measure(page) {
 
 // The chrome around the chat: the open task's sidebar row, a menu, a dialog
 // title and a settings page. Takes screenshots on the way; returns sizes.
-export async function measureChrome(page, { device, name, threadId, threadTitle }) {
+export async function measureChrome(page, { device, name, threadId, threadTitle, statusThreads }) {
   if (device === "phone") {
     await page
       .getByRole("button", { name: /^toggle sidebar/i })
@@ -139,6 +139,19 @@ export async function measureChrome(page, { device, name, threadId, threadTitle 
     .getByText(threadTitle, { exact: true });
   await row.waitFor({ timeout: 10_000 });
   const sidebarRow = await fontSize(row);
+  const glyph = (id) =>
+    threadLink(page, id).locator("xpath=..").locator("[data-thread-status-glyph] > *").first();
+  const working = glyph(statusThreads.working);
+  await working.waitFor({ timeout: 30_000 });
+  const done = glyph(statusThreads.done);
+  await done.waitFor({ timeout: 30_000 });
+  const status = {
+    working: await working.evaluate((n) => getComputedStyle(n).color),
+    done: await done.evaluate((n) => {
+      const style = getComputedStyle(n);
+      return { color: style.backgroundColor, width: style.width, height: style.height };
+    }),
+  };
 
   // The project row's trailing controls cover its actions button for the
   // pointer; the keyboard opens the same menu.
@@ -167,6 +180,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle 
   await shoot(page, `${name}-settings`);
   return {
     sidebarRow,
+    status,
     menuItem,
     dialogTitle,
     settingsTitle: await fontSize(section),

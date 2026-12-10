@@ -126,6 +126,38 @@ describe("1ma theme stylesheet", () => {
     expect(phoneTokens.get("--text-base")).toBe("1rem");
   });
 
+  it("colors the working, waiting and unread status glyphs in both modes, and leaves failed and queued alone", () => {
+    const statusTokens = ["--1ma-status-working", "--1ma-status-input", "--1ma-status-unread"];
+    for (const mode of [light, dark]) {
+      for (const token of statusTokens) expect(mode.get(token), token).toMatch(/^oklch\(/);
+    }
+    const flat = css.replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")");
+    const rule = (states: string[], property: string, token: string) => {
+      const selector = states.map((state) => `[data-thread-status-glyph="${state}"]`).join(", ");
+      const wanted = states.length > 1 ? `:is(${selector}) > * {` : `${selector} > * {`;
+      const start = flat.indexOf(wanted);
+      expect(start, wanted).toBeGreaterThanOrEqual(0);
+      expect(flat.slice(start, flat.indexOf("}", start))).toContain(`${property}: var(${token});`);
+    };
+    rule(
+      [
+        "runtime",
+        "workflow",
+        "background-agent",
+        "background-command",
+        "plan-mode",
+        "working-draft",
+      ],
+      "color",
+      "--1ma-status-working",
+    );
+    rule(["waiting-for-input"], "color", "--1ma-status-input");
+    rule(["unread-success"], "background-color", "--1ma-status-unread");
+    for (const state of ["unread-error", "queued-failed", "queued-waiting", "draft"]) {
+      expect(css, state).not.toContain(`[data-thread-status-glyph="${state}"]`);
+    }
+  });
+
   it("stays within bb's stylesheet limits and avoids @scope", () => {
     expect(Buffer.byteLength(css, "utf8")).toBeLessThan(256 * 1024);
     expect(css).not.toContain("@scope");

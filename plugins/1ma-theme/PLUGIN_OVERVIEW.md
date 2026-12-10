@@ -4,6 +4,8 @@
 
 - The "1ma" palette in Settings → Appearance and in `1ma theme list`
   (id `plugin:1ma-theme:1ma`): light and dark modes, fonts, terminal colours.
+- Task status glyphs in colour everywhere bb draws them: working blue,
+  waiting for you amber, an unread reply a green dot.
 
 ## How it works
 
