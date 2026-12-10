@@ -1466,28 +1466,39 @@ test("keeps the required Bots job in every runbook snapshot when it already uses
 
 // bots-e2e.yml tests the server package as desktop.yml builds it for users:
 // the build steps of its server job are linux-server's steps of the same name.
-const SERVER_BUILD_STEPS = [
-  "Install the desktop tooling",
-  "Prepare bb with the 1ma patches, assets and rebrand",
-  "Number the build (the next bb patch, as a prerelease naming this run)",
-  "Enable the pnpm version bb pins",
-  "Install dependencies",
-  "Put the 1ma plugins in as built-in plugins",
-  "Build the server package and smoke-test its tarball, as bb does before publishing",
-  "Pack the server package",
-];
+// desktop.yml's linux-server builds the package users get; bots-e2e.yml's
+// server job has to build the same one. Every step up to the packed tarball
+// counts, in order, toolchain setup included; only the typecheck, which
+// changes nothing in the package, is Desktop's alone.
+const SERVER_PACKED = "Pack the server package";
+const DESKTOP_ONLY_STEPS = new Set([
+  "Typecheck the server and the plugins the 1ma patches touch, as bb's CI does",
+]);
 function buildsTheServerLikeDesktop(desktop, bots) {
   const built = desktop.jobs["linux-server"];
   const tested = bots.jobs.server;
   assert.ok(tested !== undefined, "bots-e2e.yml has no server job");
-  assert.deepEqual(tested.defaults, built.defaults, "bots-e2e.yml server runs elsewhere");
-  for (const name of SERVER_BUILD_STEPS) {
-    const [own, copy] = [built, tested].map((job) =>
-      job.steps.find((step) => nameOf(step) === name),
-    );
-    assert.ok(own !== undefined, `desktop.yml linux-server lacks "${name}"`);
-    assert.deepEqual(copy, own, `bots-e2e.yml server "${name}" is not desktop.yml's step`);
-  }
+  for (const key of ["runs-on", "env", "defaults"])
+    assert.deepEqual(tested[key], built[key], `bots-e2e.yml server has another ${key}`);
+  const upTo = (steps) => {
+    const packed = steps.findIndex((step) => nameOf(step) === SERVER_PACKED);
+    assert.ok(packed >= 0, `a server job lacks "${SERVER_PACKED}"`);
+    return steps.slice(0, packed + 1);
+  };
+  const own = upTo(built.steps).filter((step) => !DESKTOP_ONLY_STEPS.has(nameOf(step)));
+  const copy = upTo(tested.steps);
+  assert.deepEqual(
+    copy.map((step) => nameOf(step) ?? step.uses),
+    own.map((step) => nameOf(step) ?? step.uses),
+    "bots-e2e.yml server does not take desktop.yml's steps in order",
+  );
+  own.forEach((step, index) =>
+    assert.deepEqual(
+      copy[index],
+      step,
+      `bots-e2e.yml server "${nameOf(step) ?? step.uses}" is not desktop.yml's step`,
+    ),
+  );
 }
 
 test("the Bots end-to-end tests build the server package with Desktop's steps", () => {
@@ -1500,6 +1511,21 @@ test("the Bots end-to-end tests build the server package with Desktop's steps", 
   assert.throws(
     () => buildsTheServerLikeDesktop(workflow("desktop.yml"), drifted),
     /server "Install dependencies" is not desktop.yml's step/u,
+  );
+  // A Desktop-only change of the Node version that builds the tarball.
+  const newNode = workflow("desktop.yml");
+  newNode.jobs["linux-server"].steps.find((step) =>
+    step.uses?.startsWith("actions/setup-node@"),
+  ).with["node-version"] = "26.x";
+  assert.throws(
+    () => buildsTheServerLikeDesktop(newNode, workflow("bots-e2e.yml")),
+    /server "actions\/setup-node@[0-9a-f]+" is not desktop.yml's step/u,
+  );
+  const newStep = workflow("desktop.yml");
+  newStep.jobs["linux-server"].steps.splice(2, 0, { name: "Install a tool", run: "true" });
+  assert.throws(
+    () => buildsTheServerLikeDesktop(newStep, workflow("bots-e2e.yml")),
+    /does not take desktop.yml's steps in order/u,
   );
 });
 

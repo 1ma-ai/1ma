@@ -175,10 +175,14 @@ describe("1ma-bots on a real server", () => {
     assert.match(first.text, /<system_instructions>/);
     assert.ok(first.text.includes(marker), "the bot's instructions reached the agent");
     assert.ok(first.text.includes("Dev Bot"), "the bot's name reached the agent");
-    const tools = stubRecords().find((entry) => entry.kind === "tools" && entry.tools?.length);
+    // The log holds every session of the run, the released server's too:
+    // only the tools of this conversation's session count.
+    const ownTools = () =>
+      stubRecords().find((entry) => entry.kind === "tools" && entry.sessionId === first.sessionId);
+    await waitFor("the tools of this conversation's session", 30 * SECOND, ownTools);
     assert.ok(
-      tools?.tools.includes("coworker_read"),
-      `the bot's tools reached the agent: ${JSON.stringify(tools)}`,
+      ownTools().tools?.includes("coworker_read"),
+      `the bot's tools reached the agent: ${JSON.stringify(ownTools())}`,
     );
   });
 

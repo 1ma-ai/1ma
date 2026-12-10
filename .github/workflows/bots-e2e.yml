@@ -36,12 +36,14 @@ jobs:
           # how the plugins are installed and built: bb-app's own SDK comes
           # from packageExtensions in pnpm-workspace.yaml. The two scripts
           # decide whether this workflow runs and what its result is.
+          # desktop.yml's linux-server job holds the steps the server job copies.
           PATHS: |
             plugins/1ma-bots/**
             plugins/1ma-sidebar/**
             e2e/bots/**
             e2e/lib/**
             .github/workflows/bots-e2e.yml
+            .github/workflows/desktop.yml
             scripts/lib/changed-paths.mjs
             scripts/lib/workflow-result.mjs
             package.json
@@ -60,8 +62,8 @@ jobs:
   # Since 0.50.2 Bots and Sidebar reach users only built into the 1ma server
   # package, and such a server refuses to install them from a folder. The
   # tests therefore run the package this commit builds, made with the steps of
-  # desktop.yml's linux-server job (scripts/lib/workflows.test.mjs holds the
-  # steps of the same name equal).
+  # desktop.yml's linux-server job (scripts/lib/workflows.test.mjs holds every
+  # step up to the packed tarball equal and in order, bar Desktop's typecheck).
   server:
     name: 1ma server package built from this commit
     needs: changes
