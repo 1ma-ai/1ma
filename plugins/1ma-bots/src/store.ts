@@ -30,7 +30,12 @@ import { avatarDataUrl, legacyOf, lookOf, lookOfBot } from "./avatar.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
 import { chatStart } from "./new-chat.js";
-import { holdRoutinesOf, removeRoutinesOf, ROUTINE_TABLES } from "./routines/store.js";
+import {
+  holdRoutinesOf,
+  removeRoutinesOf,
+  ROUTINE_EVENT_TABLES,
+  ROUTINE_TABLES,
+} from "./routines/store.js";
 import { agentText } from "../strings.js";
 
 // The only owner of an installation without sign-in; migration 6 gives it every
@@ -201,6 +206,7 @@ export const MIGRATIONS = [
   ALTER TABLE bots ADD COLUMN section_id TEXT;`,
   ROUTINE_TABLES,
   `ALTER TABLE bots ADD COLUMN goal TEXT NOT NULL DEFAULT ''`,
+  ROUTINE_EVENT_TABLES,
 ];
 
 interface SummaryRow {

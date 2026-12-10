@@ -1,6 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
+import { routineKeys } from "./keys.js";
 import type { RoutineScheduler } from "./scheduler.js";
 import { createRoutine, getRoutine, setRoutineEnabled } from "./store.js";
 import { routineTools, type RoutineToolHost } from "./tools.js";
@@ -33,6 +34,7 @@ function setup(mayConfirm: RoutineToolHost["mayConfirm"]) {
     pausedAll: async () => false,
     ask: () => new Promise(() => {}),
     botOfThread: () => bot.id,
+    keys: routineKeys(() => bb.storage.experimental_directory()),
     warn: () => {},
   };
   const tool = (name: string) => routineTools(host).find((each) => each.name === name)!;

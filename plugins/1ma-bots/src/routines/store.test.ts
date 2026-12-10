@@ -2,7 +2,9 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { HOUR_MS } from "../limits.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
+import { acceptEvent } from "./events.js";
 import {
+  admission,
   RUNS_KEPT,
   ROUTINES_PER_BOT_MAX,
   attachThread,
@@ -13,8 +15,10 @@ import {
   openRunOf,
   recordLineage,
   routinesOf,
+  forgetLineage,
   runOfLineage,
   runsOf,
+  sealRun,
   skipSlot,
 } from "./store.js";
 
@@ -54,7 +58,7 @@ const hourly = (store: BotStore, botId: string, name = "Check") =>
 const NEXT = Date.parse("2026-12-08T11:00:00Z");
 
 describe("routines kept for a coworker", () => {
-  it("go with the coworker, their runs and run tasks too", () => {
+  it("go with the coworker and their runs; their tasks stay in the lineage while they exist", () => {
     const { store, count } = open();
     const bot = store.create({ name: "Ops" });
     const kept = store.create({ name: "Kept" });
@@ -68,10 +72,13 @@ describe("routines kept for a coworker", () => {
 
     expect(getRoutine(store, routine.id)).toBeNull();
     expect(runsOf(store, routine.id)).toEqual([]);
-    expect(runOfLineage(store, "thr_child")).toBeNull();
+    expect(runOfLineage(store, "thr_child")).toBe(run.id);
     expect([count("routines"), count("routine_runs"), count("routine_run_threads")]).toEqual([
-      1, 0, 0,
+      1, 0, 2,
     ]);
+    forgetLineage(store, "thr_child");
+    expect(runOfLineage(store, "thr_child")).toBeNull();
+    expect(runOfLineage(store, "thr_run")).toBe(run.id);
   });
 
   it("pause while the coworker is hidden and go on from their next time when shown", () => {
@@ -162,5 +169,39 @@ describe("runs of a routine", () => {
     expect(finishRun(store, runOnce(), "failed", NOW, { uncounted: true })).toBe(1);
     expect(finishRun(store, runOnce(), "timed_out", NOW)).toBe(2);
     expect(finishRun(store, runOnce(), "succeeded", NOW)).toBe(0);
+  });
+});
+
+describe("routine runs open when events came", () => {
+  it("are taken over as they were: one waiting to start, one working", () => {
+    const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
+    const db = bb.storage.database();
+    bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.length - 1));
+    const store = new BotStore(
+      db,
+      () => NOW,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+    const bot = store.create({ name: "Ops" });
+    const waiting = hourly(store, bot.id, "Waiting");
+    const working = hourly(store, bot.id, "Working");
+    const queued = claimRun(store, waiting, { scheduledFor: NEXT, next: NEXT + HOUR_MS }, NEXT)!;
+    const running = claimRun(store, working, { scheduledFor: NEXT, next: NEXT + HOUR_MS }, NEXT)!;
+    attachThread(store, running.id, "thr_working", null);
+
+    bb.storage.migrate(db, [...MIGRATIONS]);
+
+    expect(admission(store, getRoutine(store, working.id)!, NEXT)).toBe("routine-active");
+    expect(
+      acceptEvent(store, working.id, { key: "id:1", keptMs: HOUR_MS, data: [] }, NEXT),
+    ).toMatchObject({ status: "queued" });
+    expect(sealRun(store, queued.id, getRoutine(store, waiting.id)!, NEXT)).toBe("sealed");
+    expect(runOfLineage(store, "thr_working")).toBe(running.id);
+    expect(
+      runsOf(store, working.id)
+        .map(({ status }) => status)
+        .sort(),
+    ).toEqual(["queued", "running"]);
   });
 });

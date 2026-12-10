@@ -78,6 +78,10 @@ import {
   memoryChangeSchema,
 } from "./src/memory.js";
 import { chatStart, rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
+import { eventsOfRun, pruneEvents, signingRoutines } from "./src/routines/events.js";
+import { createHookIntake, HOOKS_PATH } from "./src/routines/hooks.js";
+import { routineKeys } from "./src/routines/keys.js";
+import { eventMessage } from "./src/routines/payload.js";
 import { readRetryHandoff } from "./src/routines/retry-handoff.js";
 import {
   createRoutineScheduler,
@@ -87,9 +91,11 @@ import {
 import { allRoutines, routinesOf, type StartSettings } from "./src/routines/store.js";
 import {
   coworkerRoutinesTool,
+  eventsReport,
   ROUTINE_TOOLS,
   routineActions,
   routineTools,
+  unconfirmedFullAccess,
   type Via,
 } from "./src/routines/tools.js";
 import { ROUTINES_SHOWN_MAX, routineViews } from "./src/routines/views.js";
@@ -1920,6 +1926,17 @@ export default function botsPlugin(
       .catch(false)
       .parse((await settings.get()).pauseRoutines);
 
+  const routineKeyFiles = routineKeys(() => bb.storage.experimental_directory());
+  const intake = createHookIntake({
+    store,
+    now,
+    keys: routineKeyFiles,
+    pausedAll,
+    warn: (message) => bb.log.warn(message),
+  });
+  bb.http.route("POST", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
+  bb.http.route("GET", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
+
   const routines = createRoutineScheduler({
     store,
     now,
@@ -1927,10 +1944,22 @@ export default function botsPlugin(
     pausedAll,
     start: async (routine, runId) => {
       const { start, settings: startSettings } = routineStart(routine.botId);
+      if (unconfirmedFullAccess(routine, startSettings))
+        throw new RoutineConfigurationError(
+          agentText.routines.fullAccessUnconfirmed,
+          "full-access",
+        );
+      const message =
+        routine.trigger.type === "event"
+          ? eventMessage(routine.message, eventsOfRun(store, runId), {
+              event: agentText.routines.event,
+              noFields: agentText.routines.eventNoFields,
+            })
+          : routine.message;
       try {
         const { threadId } = await launch(
           routine.botId,
-          routine.message,
+          message,
           { kind: "routine", id: routine.id },
           { start, title: routine.name, runId },
         );
@@ -1977,6 +2006,11 @@ export default function botsPlugin(
       });
     },
     markDone: (threadId) => store.complete(threadId),
+    // Old events go by time, and a key no event routine signs with goes.
+    tidy: () => {
+      pruneEvents(store, now());
+      routineKeyFiles.keepOnly(signingRoutines(store));
+    },
     warn: (message) => bb.log.warn(message),
   });
 
@@ -1994,10 +2028,13 @@ export default function botsPlugin(
     routines.noteFailed(threadId, requestId),
   );
   bb.events.on("thread.failed", ({ thread }) => routines.noteFailed(thread.id, null));
+  bb.events.on("thread.deleted", async ({ thread }) => {
+    await routines.noteChange(thread.id);
+    routines.forgetThread(thread.id);
+  });
   for (const event of [
     "thread.idle",
     "thread.archived",
-    "thread.deleted",
     "interaction.pending",
     "experimental_thread.events",
   ] as const)
@@ -2041,6 +2078,7 @@ export default function botsPlugin(
     ask: (request: Parameters<typeof bb.ui.requestInput>[0], signal?: AbortSignal) =>
       bb.ui.requestInput(request, { ...(signal && { signal }) }),
     botOfThread: requireBot,
+    keys: routineKeyFiles,
     warn: (message: string) => bb.log.warn(message),
   };
   for (const tool of [...routineTools(routineHost), coworkerRoutinesTool(routineHost)])
@@ -2332,6 +2370,9 @@ export default function botsPlugin(
       const routine = ownerRoutines.remove(id, "owner");
       return agentText.routines.deleted(routine.name, routine.id);
     }),
+    "routine events": routineVerb(agentText.terminal.routineEvents, "routine_events", {}, (id) =>
+      JSON.stringify(eventsReport(store, ownerRoutines.routineOf(id, "owner"), false, now())),
+    ),
   };
 
   bb.cli.register(
