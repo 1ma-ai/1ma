@@ -31,20 +31,20 @@ interface Candidate {
   readonly claim: Claim;
 }
 
-interface ClaimThread extends SeenThread {
+// A chat whose claims the pass reads; `repo` is its project's repository.
+interface ChatToRead {
   readonly serverId: ServerId;
+  readonly threadId: string;
   readonly repo: string | null;
 }
+
+type ClaimThread = SeenThread & ChatToRead;
 
 function key(repo: string, number: number): string {
   return `${repo}#${number}`;
 }
 
-async function collectClaims(
-  deps: PrPassDeps,
-  threads: readonly ClaimThread[],
-  problems: string[],
-) {
+async function collectClaims(deps: PrPassDeps, threads: readonly ChatToRead[], problems: string[]) {
   const candidates = new Map<string, Candidate[]>();
   const read = new Set<string>();
   const remoteMetadata = new Map<ServerId, ThreadMetadataRow[]>();
@@ -335,14 +335,9 @@ export async function runPrPass(
     // A relayed server also reports claims of threads no snapshot lists.
     const reported = (executor.claimingThreads?.() ?? [])
       .filter((thread) => !listed.has(thread.threadId))
-      .map(({ repo, ...thread }) => ({
-        thread: { ...thread, branch: null },
-        repo: repo ?? repoFromRemoteUrl(thread.remoteUrl),
-      }));
-    for (const { thread, repo } of [
-      ...seen.map((thread) => ({ thread, repo: repoFromRemoteUrl(thread.remoteUrl) })),
-      ...reported,
-    ]) {
+      .map((thread) => ({ ...thread, branch: null }));
+    for (const thread of [...seen, ...reported]) {
+      const repo = repoFromRemoteUrl(thread.remoteUrl);
       if (
         isWatchedRepo(deps.policy, repo) ||
         (thread.remoteUrl === null && deps.remotelessProjects.get(serverId)?.has(thread.projectId))
@@ -350,7 +345,23 @@ export async function runPrPass(
         threads.push({ ...thread, serverId, repo });
     }
   }
-  const { candidates, read, remoteMetadata } = await collectClaims(deps, threads, problems);
+  // Every claimant and linked chat is read again, listed or not, so that its withdrawal or its
+  // deletion ends its claim whatever server holds it; one no longer listed keeps its pull
+  // request's repository.
+  const taken = new Set(threads.map((thread) => `${thread.serverId}:${thread.threadId}`));
+  const known = deps.prStore
+    .knownChats()
+    .filter(
+      (chat) =>
+        deps.executors.has(chat.serverId) &&
+        !taken.has(`${chat.serverId}:${chat.threadId}`) &&
+        isWatchedRepo(deps.policy, chat.repo),
+    );
+  const { candidates, read, remoteMetadata } = await collectClaims(
+    deps,
+    [...threads, ...known],
+    problems,
+  );
   const batches = await pullsOfRepos(
     deps,
     github,

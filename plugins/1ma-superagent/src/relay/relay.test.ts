@@ -638,11 +638,32 @@ describe("relay caller", () => {
     await t.call();
     expect(t.metadata.get("thr_x")).toEqual({ [key]: { head: "h2", attemptId: "a2" } });
     expect(
-      t.control.prepare(`SELECT COUNT(*) AS n FROM relay_items WHERE state = 'pending'`).get(),
-    ).toEqual({ n: 0 });
+      t.control.prepare(`SELECT state FROM relay_items ORDER BY seq DESC LIMIT 1`).get(),
+    ).toEqual({ state: "done" });
     appendTicket(t.control, "mac", "thr_x", key, { removes: "a2" }, 4);
     await t.call();
     expect(t.metadata.get("thr_x")).toEqual({});
+  });
+
+  it("acknowledges a removal for a task that is gone as missing", async () => {
+    const t = pair();
+    const key = "release.a/b#1";
+    t.metadata.set("thr_x", {});
+    appendTicket(t.control, "mac", "thr_x", key, { head: "h1", attemptId: "a1" }, 1);
+    await t.call();
+    t.metadata.delete("thr_x");
+    t.missing.add("thr_x");
+    appendTicket(t.control, "mac", "thr_x", key, { removes: "a1" }, 2);
+    await t.call();
+    expect(t.caller.prepare(`SELECT result FROM relay_applied ORDER BY seq`).all()).toEqual([
+      { result: "done" },
+      { result: "missing" },
+    ]);
+    await t.call();
+    expect(t.control.prepare(`SELECT state FROM relay_items ORDER BY seq`).all()).toEqual([
+      { state: "done" },
+      { state: "missing" },
+    ]);
   });
 
   it("keeps a receipt another control has not taken, however long this server talks to a new one", async () => {

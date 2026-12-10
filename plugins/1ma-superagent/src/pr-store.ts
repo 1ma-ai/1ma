@@ -292,6 +292,24 @@ export class PrStore {
       : { head: row.head_sha, claimants: row.claimants.split(","), chosen: row.chosen };
   }
 
+  // Every stored claimant and the chat of every open claim link, each with the repository of one
+  // of its pull requests.
+  knownChats(): { serverId: string; threadId: string; repo: string }[] {
+    return (
+      this.#db
+        .prepare(
+          `SELECT server_id, thread_id, MIN(repo) AS repo FROM (
+             SELECT server_id, thread_id, repo FROM pr_claimants
+             UNION
+             SELECT delivery_server_id, delivery_thread_id, repo FROM pr_links
+             WHERE link_kind = 'claim' AND pr_state = 'open'
+               AND delivery_server_id IS NOT NULL AND delivery_thread_id IS NOT NULL)
+           GROUP BY server_id, thread_id`,
+        )
+        .all() as { server_id: string; thread_id: string; repo: string }[]
+    ).map((row) => ({ serverId: row.server_id, threadId: row.thread_id, repo: row.repo }));
+  }
+
   claimants(repo: string, number: number): string[] {
     return (
       this.#db

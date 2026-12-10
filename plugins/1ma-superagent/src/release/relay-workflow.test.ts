@@ -359,6 +359,43 @@ describe("a task that the server's listing does not hold", () => {
     },
   );
 
+  // As after a switch from pull: the claim and its link are known, but this control never read the
+  // thread through calls before it went, or read only its absence.
+  it.each(["no row", "an absent read"])(
+    "loses its link and starts no review for the next head once it is deleted with its project, its server having sent %s",
+    async (sent) => {
+      const t = await twoServers({ listed: false });
+      try {
+        markDirty(t.linux.bb.storage.database(), "thr_author", 1);
+        await t.untilReview();
+        expect(t.spawn).toHaveBeenCalledOnce();
+        t.state.deleted = true;
+        t.state.projectGone = true;
+        if (sent === "an absent read") {
+          markDirty(t.linux.bb.storage.database(), "thr_author", 2);
+          await t.exchange();
+        }
+        const control = t.mac.bb.storage.database();
+        if (sent === "no row") control.prepare(`DELETE FROM relay_metadata`).run();
+        else
+          control
+            .prepare(
+              `UPDATE relay_metadata SET project_id = NULL, provider_id = NULL, model = NULL`,
+            )
+            .run();
+        expect(claimants(t)).toEqual([{ thread_id: "thr_author" }]);
+        await settle(t);
+        expect(claimants(t)).toEqual([]);
+        expect(link(t)).toEqual({ thread: null });
+        currentHead = "c".repeat(40);
+        await settle(t);
+        expect(t.spawn).toHaveBeenCalledOnce();
+      } finally {
+        await t.dispose();
+      }
+    },
+  );
+
   it("is reviewed when its server is removed and added again a month after its claim arrived", async () => {
     const t = await twoServers({ listed: false });
     try {

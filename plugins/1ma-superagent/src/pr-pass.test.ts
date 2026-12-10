@@ -213,6 +213,26 @@ describe("runPrPass", () => {
     });
   });
 
+  it("reads a linked chat no listing holds: it keeps its link while it claims and loses it once deleted", async () => {
+    const t = setup({
+      threads: { mac: [], linux: [{ id: "thr_linux", branch: "feature/7" }] },
+      metadata: { thr_linux: claimsOf(7) },
+      pulls: [pull(7)],
+    });
+    await t.run(10_000);
+    t.archive("linux");
+    await t.run(20_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      linkKind: "claim",
+      deliveryThreadId: "thr_linux",
+      linkConfirmedAt: 20_000,
+    });
+    delete t.metadata?.thr_linux;
+    await t.run(30_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({ deliveryThreadId: null });
+    expect(t.prStore.claimants("example/app", 7)).toEqual([]);
+  });
+
   describe("keeps a link it cannot see this pass", () => {
     const linked = () =>
       setup({
@@ -226,14 +246,6 @@ describe("runPrPass", () => {
         deliveryThreadId: "thr_linux",
         linkConfirmedAt: 10_000,
       });
-
-    it("when its chat was archived", async () => {
-      const t = linked();
-      await t.run(10_000);
-      t.archive("linux");
-      await t.run(20_000);
-      expectKept(t.prStore);
-    });
 
     it("when its server did not answer", async () => {
       const t = linked();

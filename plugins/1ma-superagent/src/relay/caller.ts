@@ -357,7 +357,8 @@ export class RelayCaller {
   }
 
   // Whether the thread's ticket under `key` is still the one of attempt `removes`. Only applied items
-  // write tickets, one at a time, so nothing changes it between this read and the removal.
+  // write tickets, one at a time, so nothing changes it between this read and the removal. Throws
+  // for a missing thread, which a read shows only as a thread without metadata.
   async #holds(threadId: string, key: string, removes: string | null, signal: AbortSignal) {
     const { rows } = await this.#deps.local.readMetadata([threadId], signal);
     const metadata = rows.find((row) => row.threadId === threadId)?.metadata;
@@ -365,11 +366,12 @@ export class RelayCaller {
       typeof metadata === "object" && metadata !== null
         ? (metadata as Record<string, unknown>)[key]
         : undefined;
-    return (
+    const holds =
       typeof ticket === "object" &&
       ticket !== null &&
-      (ticket as { attemptId?: unknown }).attemptId === removes
-    );
+      (ticket as { attemptId?: unknown }).attemptId === removes;
+    if (!holds) await this.#deps.thread(threadId, signal);
+    return holds;
   }
 
   #control(): string | null {

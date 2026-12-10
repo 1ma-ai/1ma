@@ -53,46 +53,35 @@ export function createRelayedExecutor(
   return {
     serverId,
     startsTasks: false,
-    // Threads it sent holding a claim, and the claimants and linked chats of open pull requests on
-    // it, so that a read showing a claim withdrawn (or the thread gone) reaches the PR pass. A known
-    // one whose project is no longer listed is reported with its pull request's repository.
+    // Threads it sent holding a claim in a listed project; the PR pass reads known claimants itself.
     claimingThreads(): ReportedThread[] {
       const projects = fresh()?.snapshot.items.projects;
       if (projects === undefined) return [];
       const remotes = new Map(projects.map((project) => [project.projectId, project.gitRemoteUrl]));
       const rows = db
         .prepare(
-          `SELECT m.thread_id, m.metadata, m.project_id, m.provider_id,
-             COALESCE(
-               (SELECT c.repo FROM pr_claimants c WHERE c.server_id = m.server
-                 AND c.thread_id = m.thread_id ORDER BY c.repo, c.number LIMIT 1),
-               (SELECT p.repo FROM pr_links p WHERE p.delivery_server_id = m.server
-                 AND p.delivery_thread_id = m.thread_id AND p.pr_state = 'open'
-                 ORDER BY p.repo, p.number LIMIT 1)) AS known_repo
-           FROM relay_metadata m
-           WHERE m.server = ? AND m.project_id IS NOT NULL AND m.provider_id IS NOT NULL`,
+          `SELECT thread_id, metadata, project_id, provider_id FROM relay_metadata
+           WHERE server = ? AND metadata IS NOT NULL
+             AND project_id IS NOT NULL AND provider_id IS NOT NULL`,
         )
         .all(serverId) as {
         thread_id: string;
-        metadata: string | null;
+        metadata: string;
         project_id: string;
         provider_id: string;
-        known_repo: string | null;
       }[];
-      return rows.flatMap((row): ReportedThread[] => {
-        const reported = {
-          threadId: row.thread_id,
-          projectId: row.project_id,
-          remoteUrl: remotes.get(row.project_id) ?? null,
-          providerId: row.provider_id,
-        };
-        if (remotes.has(row.project_id))
-          return row.known_repo !== null ||
-            (row.metadata !== null && readClaims(JSON.parse(row.metadata)).length > 0)
-            ? [reported]
-            : [];
-        return row.known_repo === null ? [] : [{ ...reported, repo: row.known_repo }];
-      });
+      return rows.flatMap((row) =>
+        remotes.has(row.project_id) && readClaims(JSON.parse(row.metadata)).length > 0
+          ? [
+              {
+                threadId: row.thread_id,
+                projectId: row.project_id,
+                remoteUrl: remotes.get(row.project_id) ?? null,
+                providerId: row.provider_id,
+              },
+            ]
+          : [],
+      );
     },
     async send(threadId, text, signal, messageId) {
       signal.throwIfAborted();
