@@ -6980,15 +6980,27 @@ describe("routines that run on events", () => {
         };
       },
     );
-    t.recordTurn("thr_old", "user", null);
-    for (const [tool, input] of [
-      ["routine_event_address", {}],
-      ["routine_events", { values: true }],
-    ] as const)
-      await expect(
-        t.call(tool, { routine: address.routineId, ...input }, "thr_old"),
-        tool,
-      ).rejects.toThrow("Only the owner");
+    // Its subtask, through a task that cannot be read; and one far below it.
+    t.threads.set("thr_mid", makeThreadResponse({ id: "thr_mid", parentThreadId: "thr_old" }));
+    t.missing.set("thr_mid", "internal");
+    t.threads.set("thr_kid", makeThreadResponse({ id: "thr_kid", parentThreadId: "thr_mid" }));
+    let above = "thr_old";
+    for (let depth = 0; depth < 60; depth += 1) {
+      const id = `thr_deep${depth}`;
+      t.threads.set(id, makeThreadResponse({ id, parentThreadId: above }));
+      above = id;
+    }
+    for (const threadId of ["thr_old", "thr_kid", above]) {
+      t.recordTurn(threadId, "user", null);
+      for (const [tool, input] of [
+        ["routine_event_address", {}],
+        ["routine_events", { values: true }],
+      ] as const)
+        await expect(
+          t.call(tool, { routine: address.routineId, ...input }, threadId),
+          `${tool} in ${threadId}`,
+        ).rejects.toThrow("Only the owner");
+    }
     expect(await t.text("routine_events", { routine: address.routineId, values: true })).toContain(
       "Ann",
     );

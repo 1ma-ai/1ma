@@ -1012,6 +1012,39 @@ describe("event runs", () => {
     expect(leads.batch(leadsRun!.id)).toEqual(["2"]);
   });
 
+  it("retry a sealed batch whose older event expired with the rest of it, once", async () => {
+    const t = setup();
+    const leads = eventRoutine(t, "Leads");
+    const start = t.behaviour.start;
+    const batches: string[][] = [];
+    let failing = true;
+    t.behaviour.start = async (routine, runId) => {
+      batches.push(leads.batch(runId));
+      if (failing) throw new Error("provider down");
+      return start(routine, runId);
+    };
+    t.behaviour.pausedAll = true;
+    leads.deliver();
+    t.clock.now += 10 * DAY_MS;
+    expect(leads.deliver()).toBe("folded");
+    t.behaviour.pausedAll = false;
+    await t.scheduler.sweep();
+    const [run] = leads.runs();
+    expect(run).toMatchObject({ status: "queued", startAttempts: 1 });
+    expect(batches).toEqual([["1", "2"]]);
+    failing = false;
+    t.behaviour.pausedAll = true;
+    t.clock.now += EVENTS_KEPT_MS - 10 * DAY_MS;
+    await t.scheduler.sweep();
+    expect(leads.batch(run!.id)).toEqual(["2"]);
+    t.behaviour.pausedAll = false;
+    await t.scheduler.sweep();
+    await t.scheduler.sweep();
+    expect(batches).toEqual([["1", "2"], ["2"]]);
+    expect(getRun(t.store, run!.id)).toMatchObject({ status: "running" });
+    expect(leads.runs()).toHaveLength(1);
+  });
+
   it("leave old samples, delivery ids, events and counters behind with no traffic, also while all routines are paused", async () => {
     const t = setup();
     const leads = eventRoutine(t, "Leads");

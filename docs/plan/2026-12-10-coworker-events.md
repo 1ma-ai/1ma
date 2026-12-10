@@ -127,7 +127,9 @@ duplicate`), check the run limits, store the event row, and put it into the rout
    collecting run and one sealed or running run, and the unique index `routine_runs_one_open` is
    replaced by these two (existing schedule and manual runs that had started, attempted or
    running, migrate as sealed; one claimed but never attempted is admitted like a new run). After a
-   restart a sealed run is recovered by its run id with exactly its batch.
+   restart a sealed run is recovered by its run id with exactly its batch, less any event that
+   turned 30 days old meanwhile: the retry starts once with what is left, or ends `expired` when
+   nothing is.
 
 Per-minute limit on requests per routine: 60 (`429`). An unknown routine or a wrong token reads no
 body; a wrong signature reads the capped body to check it. No `404` writes to the database, so
@@ -295,7 +297,8 @@ Part 2a:
 - a filtered event stores nothing but a counter; a duplicate id within 24 h starts nothing;
 - concurrent retries of one delivery give one event; a delivery during a pending start goes to a new
   collecting run, not the sealed one; restart before and after the intake commit loses or doubles
-  nothing; a sealed run recovers with exactly its batch;
+  nothing; a sealed run recovers with exactly its batch, and with the rest of it once when an older
+  event in it expired;
 - admission with three routines collecting, a running predecessor, a paused successor, the hourly
   and daily limits at their edges, and an existing schedule run across the index migration;
 - 21 events into one collecting run: 20 folded, then only the `dropped` counter;

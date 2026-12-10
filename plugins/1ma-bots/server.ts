@@ -2047,13 +2047,22 @@ export default function botsPlugin(
     bb.events.on(event, ({ thread }) => routines.noteChange(thread.id));
   bb.background.service(ROUTINES_SERVICE, { start: (signal) => routines.serve(signal) });
 
-  // The task and every task above it by bb's links, as far as they reach.
+  // The task and every task above it by bb's links; complete only when every
+  // one of them was read.
   const linesUp = async (threadId: string) => {
     const seen = new Set([threadId]);
     const queue = [threadId];
-    while (queue.length > 0 && seen.size < LINEAGE_WALK_MAX) {
+    let complete = true;
+    while (queue.length > 0) {
+      if (seen.size >= LINEAGE_WALK_MAX) {
+        complete = false;
+        break;
+      }
       const thread = await bb.sdk.threads.get({ threadId: queue.shift()! }).catch(() => null);
-      if (thread === null) continue;
+      if (thread === null) {
+        complete = false;
+        continue;
+      }
       for (const above of [
         thread.parentThreadId,
         thread.lifecycleOwnerThreadId,
@@ -2064,7 +2073,7 @@ export default function botsPlugin(
           queue.push(above);
         }
     }
-    return [...seen];
+    return { ids: [...seen], complete };
   };
 
   // A routine marks the tasks it starts: the mark outlives the lineage rows an
@@ -2087,7 +2096,9 @@ export default function botsPlugin(
     mayConfirm: async (threadId: string) => {
       if ((await ownerTurnOf(threadId, true)) === null) return false;
       const lines = await linesUp(threadId);
-      return !routines.inLineage(lines) && !(await startedByRoutine(lines));
+      return (
+        lines.complete && !routines.inLineage(lines.ids) && !(await startedByRoutine(lines.ids))
+      );
     },
     startSettings: (botId: string) => routineStart(botId).settings,
     projectName: async (projectId: string) =>
