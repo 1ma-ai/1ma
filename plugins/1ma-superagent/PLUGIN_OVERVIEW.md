@@ -17,7 +17,9 @@ In projects without a remote, tasks get the claim tool once the machine finds a 
 - On the control server, releases the reviewed pull requests of each release
   target: every pass takes one step of a run (prepare, verify, push, deploy,
   check). A target starts in `shadow` mode, which only prepares and verifies;
-  `live` also pushes, deploys and tells each author how their PR ended.
+  `live` also reviews, pushes, deploys and tells each author how their PR
+  ended. Each ready head gets one high-reasoning review from a model family
+  that did not write the PR.
 - Sends no push notifications: authors are told in their tasks, and the
   owner sees the state in the **Releases** panel.
 - The **Releases** panel shows each target's queue, the running step, the last

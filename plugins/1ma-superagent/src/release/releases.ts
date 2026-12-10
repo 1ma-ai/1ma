@@ -112,7 +112,10 @@ export class Releases {
     private readonly db: Database.Database,
     private readonly targets: () => Target[],
     private readonly io: ReleaseIO,
-    private readonly reviews: { retry(repo: string, pr: number, head: string): boolean },
+    private readonly reviews: {
+      retry(repo: string, pr: number, head: string): boolean;
+      counts(repo: string, pr: number, head: string): boolean;
+    },
     private readonly now: () => number = Date.now,
     private readonly newId: () => string = randomUUID,
     private readonly refusal: (targetId: string) => TargetRefusal | null = () => null,
@@ -161,7 +164,8 @@ export class Releases {
                AND json_extract(j.value, '$.merge') = 'merged')
          ORDER BY p.number`,
       )
-      .all(target.repo, observedAt, target.id);
+      .all(target.repo, observedAt, target.id)
+      .filter((head) => this.reviews.counts(target.repo, head.pr, head.sha));
   }
 
   async pass(observedAt: number, admitted: () => boolean): Promise<void> {

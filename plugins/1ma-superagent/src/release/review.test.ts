@@ -6,8 +6,15 @@ import type { PullRequest } from "../github/reader.js";
 import { PrStore } from "../pr-store.js";
 import { createLocalExecutor } from "../executors/local.js";
 import { createRemoteHttpExecutor } from "../executors/remote-http.js";
-import { Reviews, usageLimit } from "./reviews.js";
-import { ownerPathChanged } from "./review-host.js";
+import { Reviews, usageLimit, type ReviewModel } from "./reviews.js";
+import { Releases, type ReleaseIO } from "./releases.js";
+import type { Family } from "./families.js";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { coAuthors, ownerPathChanged, TRAILER_FORMAT } from "./review-host.js";
+import { trailerFamilies } from "./families.js";
 
 const target = {
   id: "app",
@@ -44,44 +51,68 @@ function fixture(mode: "live" | "shadow" = "live") {
   MIGRATIONS.forEach((sql) => db.exec(sql));
   const links = new PrStore(db);
   let now = 2;
-  const record = (change: Partial<typeof pull> = {}, claim = true) =>
+  const record = (change: Partial<typeof pull> = {}, claim: boolean | string = true) =>
     links.record(
       { ...pull, ...change },
       claim
-        ? { kind: "claim", serverId: "linux", threadId: "author" }
+        ? { kind: "claim", serverId: "linux", threadId: claim === true ? "author" : claim }
         : { kind: "none", problem: null },
       null,
       now,
     );
   record();
+  const claimant = (providerId: string, threadId = "author") =>
+    db
+      .prepare(
+        `INSERT OR REPLACE INTO threads_seen(server_id,thread_id,project_id,provider_id,status,updated_at,observed_at)
+         VALUES('linux',?,'p',?,'idle',1,1)`,
+      )
+      .run(threadId, providerId);
+  claimant("claude-code");
   const io = {
     warn: vi.fn(),
-    prepare: vi.fn(async () => ({ ownerNeeded: true, path: "/tree" })),
-    spawn: vi.fn(async () => "reviewer"),
+    prepare: vi.fn(async (_row: { pr: number }, _target: unknown) => ({
+      ownerNeeded: true,
+      path: "/tree",
+      families: [] as Family[],
+    })),
+    spawn: vi.fn(
+      async (_row: { pr: number }, _target: unknown, _path: string, _model: ReviewModel) =>
+        "reviewer",
+    ),
     find: vi.fn(async (): Promise<string | null> => null),
     clean: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
     send: vi.fn(async () => "queued" as const),
     language: async () => "en" as const,
   };
-  const reviews = new Reviews(
-    db,
-    () => [{ ...target, mode }],
-    io,
-    () => now,
-  );
+  const config = { mode, reviewModels: target.reviewModels };
+  let configured = true;
+  const targets = () => (configured ? [{ ...target, ...config }] : []);
+  const reviews = new Reviews(db, targets, io, () => now);
+  const releases = new Releases(db, targets, {} as ReleaseIO, reviews, () => now);
   const rows = () =>
     db.prepare("SELECT * FROM release_reviews ORDER BY attempt").all() as {
       state: string;
       model_index: number;
       owner_attention: string | null;
       owner_needed: number;
+      owner_reason: string | null;
       attempt_id: string;
+      model_key: string | null;
+      reasoning: string | null;
     }[];
   const message = () =>
     db.prepare("SELECT * FROM release_messages").get() as { state: string; attempts: number };
   return {
     db,
+    links,
+    config,
+    configure: (value: boolean) => {
+      configured = value;
+    },
+    queue: () => releases.queue({ ...target, ...config }, now),
+    claimant,
     record,
     io,
     reviews,
@@ -189,7 +220,7 @@ it("starts exactly one dispute from the executor's reply", async () => {
   expect(f.reviews.dispute("a/b", 1, "author", "linux", "again")).toBe(false);
   await f.pass();
   await f.pass();
-  expect(f.rows().map((r) => r.model_index)).toEqual([0, 1]);
+  expect(f.rows().map((r) => r.model_index)).toEqual([0, 0]);
   await f.reviews.verdict("reviewer", result);
   await f.pass();
   expect(f.rows()).toHaveLength(2);
@@ -229,14 +260,12 @@ it("delivers a landing message that has no review row", async () => {
   );
   expect(f.message().state).toBe("queued");
 });
-it("records shadow findings without writing to the author", async () => {
+it("starts no review for a shadow target", async () => {
   const f = fixture("shadow");
   await f.pass();
-  expect(await f.reviews.verdict("reviewer", result)).toBe(true);
-  await f.pass();
-  expect(f.rows()[0]?.state).toBe("done");
-  expect(f.message()).toBeUndefined();
-  expect(f.io.send).not.toHaveBeenCalled();
+  expect(f.rows()).toEqual([]);
+  expect(f.io.prepare).not.toHaveBeenCalled();
+  expect(f.io.spawn).not.toHaveBeenCalled();
 });
 it("flags a deleted author", async () => {
   const f = fixture();
@@ -267,4 +296,283 @@ it("sends through the local SDK queue and remote send endpoint", async () => {
     "http://fake/api/v1/threads/t/send",
     expect.objectContaining({ method: "POST" }),
   );
+});
+
+const opus = { providerId: "claude-code", model: "claude-opus-5-5" };
+const sonnet = { providerId: "claude-code", model: "claude-sonnet-5-5" };
+const astra = { providerId: "codex", model: "gpt-6.2-astra" };
+const glm = { providerId: "acp-opencode", model: "opencode-go/glm-5.3" };
+const deepseek = { providerId: "acp-opencode", model: "opencode-go/deepseek-v4.1-flash" };
+const key = (m: { providerId: string; model: string }) => JSON.stringify([m.providerId, m.model]);
+function family(models: { providerId: string; model: string }[], mode: "live" | "shadow" = "live") {
+  const f = fixture(mode);
+  f.config.reviewModels = models;
+  const spawned = () => f.io.spawn.mock.calls.map((call) => call[3]);
+  const cool = (m: { providerId: string; model: string }) =>
+    f.db.prepare("INSERT OR REPLACE INTO release_model_limits VALUES(?,?)").run(key(m), 1e15);
+  const limits = () =>
+    (
+      f.db.prepare("SELECT model_key FROM release_model_limits").all() as { model_key: string }[]
+    ).map((r) => r.model_key);
+  return { ...f, spawned, cool, limits };
+}
+
+it("sends a Claude author's pull to the first free GPT model whatever the list order", async () => {
+  const f = family([glm, opus, astra]);
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...astra, reasoningLevel: "high" }]);
+  expect(f.rows()[0]).toMatchObject({ model_key: key(astra), reasoning: "high" });
+  f.reviews.failed("reviewer", "crash");
+  await f.pass();
+  expect(f.spawned()[1]).toEqual({ ...astra, reasoningLevel: "high" });
+});
+
+it("sends a Codex author's pull to Claude and falls back past an exhausted model", async () => {
+  const f = family([astra, sonnet, opus, glm]);
+  f.claimant("codex");
+  f.cool(sonnet);
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
+  const g = family([opus, astra, glm]);
+  g.cool(astra);
+  await g.pass();
+  expect(g.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
+});
+
+it("keeps both families of a pull written with two models out of the review", async () => {
+  const f = family([opus, astra, glm]);
+  f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
+  const g = family([opus, astra, glm]);
+  g.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  g.cool(glm);
+  await g.pass();
+  expect(g.rows()[0]?.state).toBe("waiting_models");
+  expect(g.io.prepare).not.toHaveBeenCalled();
+});
+
+it("re-picks after a co-author trailer, cools the model that ran and remembers the trailer", async () => {
+  const f = family([opus, astra, glm, deepseek]);
+  f.io.prepare.mockResolvedValue({
+    ownerNeeded: false,
+    path: "/tree",
+    families: ["gpt"],
+  });
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
+  expect(f.rows()[0]?.model_key).toBe(key(glm));
+  f.reviews.failed("reviewer", "rate-limit");
+  expect(f.limits()).toEqual([key(glm)]);
+  await f.pass();
+  expect(f.spawned()[1]).toEqual({ ...deepseek, reasoningLevel: "high" });
+});
+
+it("waits without host work while remembered trailers exclude every free model", async () => {
+  const f = family([opus, astra]);
+  f.io.prepare.mockResolvedValue({
+    ownerNeeded: false,
+    path: "/tree",
+    families: ["gpt"],
+  });
+  await f.pass();
+  expect(f.rows()[0]?.state).toBe("waiting_models");
+  expect(f.io.clean).toHaveBeenCalledOnce();
+  expect(
+    f.db
+      .prepare("SELECT COUNT(*) AS n FROM release_reviews WHERE state IN ('spawning','running')")
+      .get(),
+  ).toEqual({ n: 0 });
+  await f.pass();
+  expect(f.io.prepare).toHaveBeenCalledOnce();
+  expect(f.io.spawn).not.toHaveBeenCalled();
+  f.record({ headSha: "b".repeat(40) });
+  await f.pass();
+  expect(f.io.prepare).toHaveBeenCalledTimes(2);
+});
+
+it("does not spawn when the target turns shadow while the tree is prepared", async () => {
+  const f = family([opus, astra]);
+  f.io.prepare.mockImplementation(async () => {
+    f.config.mode = "shadow";
+    return { ownerNeeded: false, path: "/tree", families: [] };
+  });
+  await f.pass();
+  expect(f.io.spawn).not.toHaveBeenCalled();
+  expect(f.io.clean).toHaveBeenCalledOnce();
+  expect(f.rows()[0]?.state).toBe("queued");
+  await f.pass();
+  expect(f.io.prepare).toHaveBeenCalledOnce();
+});
+
+it("keeps the family of an earlier claimant whose model read failed", async () => {
+  const f = family([opus, astra, glm]);
+  f.claimant("claude-code", "first");
+  f.record({}, "first");
+  f.links.markChatModelGap("a/b", 1, "claude-code");
+  f.claimant("codex", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
+});
+
+it("asks the owner when an earlier claimant's family is unknown", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: [] });
+  f.claimant("acp-opencode", "first");
+  f.record({}, "first");
+  f.links.markChatModelGap("a/b", 1, "acp-opencode");
+  f.claimant("codex", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
+  expect(f.rows()[0]).toMatchObject({ owner_needed: 1, owner_reason: "author_model_unknown" });
+  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
+  expect(f.rows()[0]).toMatchObject({ owner_needed: 1, owner_reason: "author_model_unknown" });
+  expect(f.queue()).toEqual([]);
+  f.db.prepare("INSERT INTO release_approvals VALUES('a/b', 1, ?, 1)").run(pull.headSha);
+  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+});
+
+it("waits silently for the first model read of an unfixed provider", async () => {
+  const f = family([opus, astra, glm]);
+  f.claimant("acp-opencode");
+  await f.pass();
+  expect(f.rows()[0]).toMatchObject({ state: "queued", owner_attention: null });
+  expect(f.io.prepare).not.toHaveBeenCalled();
+  f.links.observeChatModel("a/b", 1, "acp-opencode", "opencode-go/glm-5.3", 1);
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
+});
+
+it("replaces a verdict that does not count before the queue can use it", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: [] });
+  await f.pass();
+  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
+  f.db.prepare("UPDATE release_reviews SET reasoning=NULL").run();
+  expect(f.queue()).toEqual([]);
+  f.keep();
+  await f.pass();
+  expect(f.rows().map((r) => r.state)).toEqual(["done", "running"]);
+  expect(f.queue()).toEqual([]);
+  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
+  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+  f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  f.keep();
+  await f.pass();
+  expect(f.rows()).toHaveLength(3);
+  expect(f.spawned()[2]).toEqual({ ...glm, reasoningLevel: "high" });
+});
+
+it("keeps a head out of the queue when its reviewer turns out to share an author family", async () => {
+  const f = family([opus, astra, glm]);
+  f.record({ number: 2 });
+  f.io.spawn.mockImplementation(async (row: { pr: number }) => `reviewer-${row.pr}`);
+  f.io.prepare.mockImplementation(async (row: { pr: number }) => {
+    if (row.pr === 2) {
+      f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+      await f.reviews.verdict("reviewer-1", { blockers: [], ownerNeeded: false });
+    }
+    return { ownerNeeded: false, path: "/tree", families: [] };
+  });
+  await f.pass();
+  expect(f.rows()[0]).toMatchObject({ state: "done", model_key: key(astra) });
+  expect(f.queue()).toEqual([]);
+  await f.reviews.verdict("reviewer-2", { blockers: [], ownerNeeded: false });
+  f.keep();
+  f.record({ number: 2 });
+  await f.pass();
+  expect(f.spawned()[2]).toEqual({ ...glm, reasoningLevel: "high" });
+  expect(f.queue()).toEqual([{ pr: 2, sha: pull.headSha }]);
+  await f.reviews.verdict("reviewer-1", { blockers: [], ownerNeeded: false });
+  expect(f.queue()).toEqual([
+    { pr: 1, sha: pull.headSha },
+    { pr: 2, sha: pull.headSha },
+  ]);
+});
+
+it("refuses head B on A's verdict and reviews B before the queue takes it", async () => {
+  const f = family([opus, astra]);
+  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: [] });
+  const b = "b".repeat(40);
+  await f.pass();
+  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
+  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+  f.record({ headSha: b });
+  expect(f.queue()).toEqual([]);
+  await f.pass();
+  expect(
+    f.db.prepare("SELECT head_sha,state FROM release_reviews ORDER BY attempt,head_sha").all(),
+  ).toEqual([
+    { head_sha: pull.headSha, state: "done" },
+    { head_sha: b, state: "running" },
+  ]);
+  expect(f.queue()).toEqual([]);
+  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
+  expect(f.queue()).toEqual([{ pr: 1, sha: b }]);
+});
+
+it("returns the review to the queue when its target disappears during preparation", async () => {
+  const f = family([opus, astra]);
+  f.io.prepare.mockImplementationOnce(async () => {
+    f.configure(false);
+    return { ownerNeeded: false, path: "/tree", families: [] };
+  });
+  await f.pass();
+  expect(f.io.spawn).not.toHaveBeenCalled();
+  expect(f.io.clean).toHaveBeenCalledOnce();
+  expect(f.rows()[0]?.state).toBe("queued");
+  f.configure(true);
+  f.keep();
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...astra, reasoningLevel: "high" }]);
+});
+
+it("retries removing the tree of a review left waiting for models", async () => {
+  const f = family([opus, astra]);
+  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: ["gpt"] });
+  f.io.clean.mockRejectedValueOnce(Error("host offline"));
+  await f.pass();
+  expect(f.rows()[0]?.state).toBe("waiting_models");
+  expect(f.io.clean).toHaveBeenCalledOnce();
+  f.keep();
+  await f.pass();
+  expect(f.io.clean).toHaveBeenCalledTimes(2);
+  f.keep();
+  await f.pass();
+  expect(f.io.clean).toHaveBeenCalledTimes(2);
+  expect(f.io.prepare).toHaveBeenCalledOnce();
+});
+
+it("finds a model family in any co-author trailer however many people precede it", () => {
+  const people = Array.from({ length: 12000 }, (_, i) => `Person ${i} <p${i}@example.com>`);
+  const log = [...people, `${"x".repeat(3000)} GPT-6.2 Astra <noreply@openai.com>`].join("\n");
+  expect(trailerFamilies(coAuthors(log))).toEqual(["gpt"]);
+});
+
+it("reads every co-author trailer of the pull's commits once", () => {
+  const dir = mkdtempSync(join(tmpdir(), "trailers-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", [
+      "-C",
+      dir,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@e",
+      ...args,
+    ]).toString();
+  git("init", "-q");
+  for (const body of [
+    "one\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "two\n\nCo-authored-by: GPT-6.2 Astra <noreply@openai.com>\nCo-authored-by: Jane <j@e>",
+    "three\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+  ])
+    git("commit", "-q", "--allow-empty", "-m", body);
+  expect(coAuthors(git("log", TRAILER_FORMAT)).sort()).toEqual([
+    "Claude Opus 5.5 <noreply@anthropic.com>",
+    "GPT-6.2 Astra <noreply@openai.com>",
+    "Jane <j@e>",
+  ]);
 });

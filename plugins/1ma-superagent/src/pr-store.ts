@@ -250,6 +250,9 @@ export class PrStore {
       .run(serverId, threadId, repo, number).changes;
     if (changes === 1) {
       this.#db.prepare(`DELETE FROM pr_provenance WHERE repo = ? AND number = ?`).run(repo, number);
+      this.#db
+        .prepare(`DELETE FROM pr_author_gaps WHERE repo = ? AND number = ?`)
+        .run(repo, number);
     }
     return changes === 1;
   }
@@ -270,10 +273,16 @@ export class PrStore {
       .run(repo, number, providerId, model, now, now);
   }
 
-  markChatModelGap(repo: string, number: number): void {
+  markChatModelGap(repo: string, number: number, providerId?: string): void {
     this.#db
       .prepare(`UPDATE pr_links SET provenance_gap = 1 WHERE repo = ? AND number = ?`)
       .run(repo, number);
+    if (providerId !== undefined)
+      this.#db
+        .prepare(
+          `INSERT OR IGNORE INTO pr_author_gaps (repo, number, provider_id) VALUES (?, ?, ?)`,
+        )
+        .run(repo, number, providerId);
   }
 
   chatModels(repo: string, number: number): ChatModelRow[] {

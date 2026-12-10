@@ -155,7 +155,7 @@ function fixture(mode: "shadow" | "live" = "live") {
     warn: vi.fn(),
     changed: vi.fn(),
   };
-  const reviews = { retry: vi.fn(() => true) };
+  const reviews = { retry: vi.fn(() => true), counts: () => true };
   let ids = 0;
   const releases = new Releases(
     db,

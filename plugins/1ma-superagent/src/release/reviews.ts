@@ -3,6 +3,13 @@ import type Database from "better-sqlite3";
 import { strings, type CardLanguage } from "../../strings.js";
 import type { ServerId } from "../observation.js";
 import type { Target, Verdict } from "./contract.js";
+import {
+  familyOf,
+  providerFamily,
+  reviewerFamilies,
+  storedFamilies,
+  type Family,
+} from "./families.js";
 import { LANDING_MESSAGE_KINDS } from "./store.js";
 
 const MINUTE = 60000;
@@ -34,6 +41,8 @@ export interface Review {
   state: string;
   blockers_json: string;
   owner_needed: number;
+  reasoning: string | null;
+  trailer_families: string;
   dispute_text: string | null;
   dispute_attempt_id: string | null;
   retries: number;
@@ -55,10 +64,18 @@ interface Message extends Address {
   text: string;
   attempts: number;
 }
+export interface ReviewModel {
+  providerId: string;
+  model: string;
+  reasoningLevel: "high";
+}
 export interface ReviewIO {
   warn(message: string): void;
-  prepare(row: Review, target: Target): Promise<{ path: string; ownerNeeded: boolean }>;
-  spawn(row: Review, target: Target, path: string): Promise<string>;
+  prepare(
+    row: Review,
+    target: Target,
+  ): Promise<{ path: string; ownerNeeded: boolean; families: Family[] }>;
+  spawn(row: Review, target: Target, path: string, model: ReviewModel): Promise<string>;
   find(attemptId: string): Promise<string | null>;
   resume(thread: string, row: Review): Promise<void>;
   clean(row: Review): Promise<void>;
@@ -98,8 +115,8 @@ export class Reviews {
   ) {
     const now = this.now();
     this.db
-      .prepare(`INSERT INTO release_reviews(attempt_id,target_id,repo,pr,head_sha,attempt,model_index,repo_path,state,created_at,updated_at,retries,dispute_attempt_id,dispute_text,blockers_json)
- VALUES(?,?,?,?,?,?,?,?,'queued',?,?,?,?,?,?)`)
+      .prepare(`INSERT INTO release_reviews(attempt_id,target_id,repo,pr,head_sha,attempt,model_index,repo_path,state,created_at,updated_at,retries,dispute_attempt_id,dispute_text,blockers_json,trailer_families)
+ VALUES(?,?,?,?,?,?,?,?,'queued',?,?,?,?,?,?,?)`)
       .run(
         randomUUID(),
         target.id,
@@ -107,7 +124,7 @@ export class Reviews {
         pr,
         head,
         (prior?.attempt ?? 0) + 1,
-        prior ? (prior.model_index + 1) % target.reviewModels.length : 0,
+        0,
         target.macRepoPath,
         now,
         now,
@@ -115,7 +132,12 @@ export class Reviews {
         dispute ? prior?.attempt_id : (prior?.dispute_attempt_id ?? null),
         dispute ?? prior?.dispute_text ?? null,
         prior?.blockers_json ?? "[]",
+        prior?.trailer_families ?? "[]",
       );
+  }
+  counts(repo: string, pr: number, head: string) {
+    const row = this.latest(repo, pr, head);
+    return row?.state === "done" && this.qualifies(row);
   }
   retry(repo: string, pr: number, head: string) {
     const row = this.latest(repo, pr, head);
@@ -237,7 +259,7 @@ export class Reviews {
     const accepted = this.db.transaction(() => {
       const changed = this.db
         .prepare(
-          "UPDATE release_reviews SET state='done',updated_at=?,blockers_json=?,owner_needed=MAX(owner_needed,?),owner_reason=? WHERE attempt_id=? AND state='running'",
+          "UPDATE release_reviews SET state='done',updated_at=?,blockers_json=?,owner_needed=MAX(owner_needed,?),owner_reason=COALESCE(?,owner_reason) WHERE attempt_id=? AND state='running'",
         )
         .run(
           now,
@@ -315,35 +337,86 @@ export class Reviews {
       else this.io.warn(`Review dispatch ${row.attempt_id}: ${String(error).slice(0, 400)}`);
     }
   }
-  private async start(row: Review, target: Target) {
+  private authors(row: Review) {
+    const link = this.db
+      .prepare<[string, number], { gap: number; provider: string | null }>(
+        "SELECT p.provenance_gap AS gap,t.provider_id AS provider FROM pr_links p LEFT JOIN threads_seen t ON t.server_id=p.delivery_server_id AND t.thread_id=p.delivery_thread_id WHERE p.repo=? AND p.number=?",
+      )
+      .get(row.repo, row.pr);
+    const seen = this.db
+      .prepare<[string, number, string, number], { provider_id: string; model: string | null }>(
+        "SELECT provider_id,model FROM pr_provenance WHERE repo=? AND number=? UNION ALL SELECT provider_id,NULL FROM pr_author_gaps WHERE repo=? AND number=?",
+      )
+      .all(row.repo, row.pr, row.repo, row.pr);
+    const families = new Set<Family>([
+      ...seen.map((s) =>
+        s.model === null
+          ? (providerFamily(s.provider_id) ?? "unknown")
+          : familyOf(s.provider_id, s.model),
+      ),
+      ...storedFamilies(row.trailer_families),
+    ]);
+    const fixed = link?.provider ? providerFamily(link.provider) : undefined;
+    const unread = !fixed && !seen.some((s) => s.provider_id === link?.provider);
+    if (fixed) families.add(fixed);
+    else if (unread) families.add("unknown");
+    return { families, pending: unread && link?.gap === 0 };
+  }
+  private pick(target: Target, authors: ReadonlySet<Family>) {
     const models = target.reviewModels;
-    const eligible = models
-      .map((_, i) => (i + row.model_index) % models.length)
-      .find((i) => {
-        const m = models[i];
-        return (
-          m &&
+    for (const family of reviewerFamilies(authors)) {
+      const index = models.findIndex(
+        (m) =>
+          familyOf(m.providerId, m.model) === family &&
           !this.db
             .prepare("SELECT 1 FROM release_model_limits WHERE model_key=? AND available_at>?")
-            .get(JSON.stringify([m.providerId, m.model]), this.now())
-        );
-      });
-    const model = eligible === undefined ? undefined : models[eligible];
-    if (eligible === undefined || !model) {
-      this.db
-        .prepare(
-          "UPDATE release_reviews SET state='waiting_models',owner_attention='waiting_models' WHERE attempt_id=?",
-        )
-        .run(row.attempt_id);
+            .get(JSON.stringify([m.providerId, m.model]), this.now()),
+      );
+      const model = models[index];
+      if (model) return { index, model };
+    }
+    return undefined;
+  }
+  private qualifies(row: Review) {
+    const { families } = this.authors(row);
+    const [providerId, model] = JSON.parse(row.model_key ?? "[]") as string[];
+    return (
+      row.reasoning === "high" &&
+      providerId !== undefined &&
+      model !== undefined &&
+      !families.has(familyOf(providerId, model)) &&
+      (!families.has("unknown") || row.owner_needed === 1)
+    );
+  }
+  private wait(row: Review, state: string, attention: string | null, from: string[]) {
+    this.db
+      .prepare(
+        `UPDATE release_reviews SET state=?,owner_attention=? WHERE attempt_id=? AND state IN (${from.map(() => "?").join(",")})`,
+      )
+      .run(state, attention, row.attempt_id, ...from);
+  }
+  private async release(row: Review, state: string, attention: string | null) {
+    this.wait(row, state, attention, ["spawning"]);
+    await this.clean(row);
+  }
+  private async start(row: Review, target: Target) {
+    const authors = this.authors(row);
+    if (authors.pending) return;
+    const first = this.pick(target, authors.families);
+    if (!first) {
+      this.wait(row, "waiting_models", "waiting_models", ["queued", "waiting_models"]);
       return;
     }
-    row.model_index = eligible;
-    row.model_key = JSON.stringify([model.providerId, model.model]);
     const reserved = this.db
       .prepare(
-        `UPDATE release_reviews SET state='spawning',owner_attention=NULL,model_index=?,model_key=?,updated_at=? WHERE attempt_id=? AND state IN ('queued','waiting_models') AND (SELECT COUNT(*) FROM release_reviews WHERE state IN ('spawning','running'))<2`,
+        `UPDATE release_reviews SET state='spawning',owner_attention=NULL,cleaned=0,model_index=?,model_key=?,updated_at=? WHERE attempt_id=? AND state IN ('queued','waiting_models') AND (SELECT COUNT(*) FROM release_reviews WHERE state IN ('spawning','running'))<2`,
       )
-      .run(eligible, row.model_key, this.now(), row.attempt_id);
+      .run(
+        first.index,
+        JSON.stringify([first.model.providerId, first.model.model]),
+        this.now(),
+        row.attempt_id,
+      );
     if (!reserved.changes) return;
     let work;
     try {
@@ -352,16 +425,49 @@ export class Reviews {
       this.fail(row, String(error));
       return;
     }
+    row.trailer_families = JSON.stringify([
+      ...new Set([...storedFamilies(row.trailer_families), ...work.families]),
+    ]);
+    const after = this.authors(row);
+    const unknown = after.families.has("unknown");
     this.db
-      .prepare("UPDATE release_reviews SET owner_needed=? WHERE attempt_id=?")
-      .run(Number(work.ownerNeeded), row.attempt_id);
+      .prepare(
+        "UPDATE release_reviews SET owner_needed=?,owner_reason=?,trailer_families=? WHERE attempt_id=?",
+      )
+      .run(
+        Number(work.ownerNeeded || unknown),
+        unknown ? "author_model_unknown" : null,
+        row.trailer_families,
+        row.attempt_id,
+      );
+    if (!this.targets().some((t) => t.id === row.target_id && t.mode === "live")) {
+      await this.release(row, "queued", null);
+      return;
+    }
     if (!this.current(row)) {
       this.fail(row, "stale");
       return;
     }
+    const chosen = this.pick(target, after.families);
+    if (!chosen) {
+      await this.release(row, "waiting_models", "waiting_models");
+      return;
+    }
+    row.model_index = chosen.index;
+    row.model_key = JSON.stringify([chosen.model.providerId, chosen.model.model]);
+    row.reasoning = "high";
+    this.db
+      .prepare(
+        "UPDATE release_reviews SET model_index=?,model_key=?,reasoning='high' WHERE attempt_id=? AND state='spawning'",
+      )
+      .run(row.model_index, row.model_key, row.attempt_id);
     let id: string | null;
     try {
-      id = await this.io.spawn(row, target, work.path);
+      id = await this.io.spawn(row, target, work.path, {
+        providerId: chosen.model.providerId,
+        model: chosen.model.model,
+        reasoningLevel: "high",
+      });
     } catch (error) {
       const found = await this.find(row);
       if (found === undefined) return;
@@ -456,11 +562,11 @@ export class Reviews {
     }
     for (const row of this.db
       .prepare<[], Review>(
-        "SELECT * FROM release_reviews WHERE cleaned=0 AND state IN ('done','failed')",
+        "SELECT * FROM release_reviews WHERE cleaned=0 AND (state IN ('done','failed') OR (state IN ('queued','waiting_models') AND model_key IS NOT NULL))",
       )
       .all())
       await this.clean(row);
-    for (const target of this.targets()) {
+    for (const target of this.targets().filter((t) => t.mode === "live")) {
       const pulls = this.db
         .prepare<[string, number], { number: number; head_sha: string }>(
           `SELECT number,head_sha FROM pr_links WHERE repo=? AND observed_at=? AND link_confirmed_at IS NOT NULL AND ${ready} ORDER BY number`,
@@ -469,8 +575,8 @@ export class Reviews {
       for (const pull of pulls) {
         if (!admitted()) return;
         let row = this.latest(target.repo, pull.number, pull.head_sha);
-        if (!row) {
-          this.add(target, target.repo, pull.number, pull.head_sha);
+        if (!row || (row.state === "done" && !this.qualifies(row))) {
+          this.add(target, target.repo, pull.number, pull.head_sha, row);
           row = this.latest(target.repo, pull.number, pull.head_sha);
         }
         if (row?.state === "queued" || row?.state === "waiting_models")
