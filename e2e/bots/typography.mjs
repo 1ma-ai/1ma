@@ -88,7 +88,8 @@ export function measure(page) {
       proseFont: style(prose).fontFamily,
       body: paragraph.fontSize,
       answerColor: paragraph.color,
-      listColor: style(`${prose} ul`).color,
+      // bb colors each list item itself.
+      listColor: style(`${prose} li`).color,
       heading: { size: heading.fontSize, weight: heading.fontWeight, color: heading.color },
       inlineCode: style(`${prose} p code`).fontSize,
       codeBlock: style(`${prose} pre code`).fontSize,
@@ -130,7 +131,9 @@ export async function measureChrome(page, { device, name, threadTitle }) {
 
   // "Remove" only asks for confirmation; Escape closes the question.
   await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
-  const title = page.getByRole("dialog").locator("h2", { hasText: "Remove project?" });
+  const title = page
+    .getByRole("dialog")
+    .getByRole("heading", { name: "Remove Alpha?", exact: true });
   await title.waitFor({ timeout: 10_000 });
   await shoot(page, `${name}-dialog`);
   const dialogTitle = await fontSize(title);
