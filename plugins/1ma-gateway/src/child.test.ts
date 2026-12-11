@@ -35,8 +35,10 @@ afterEach(() => {
 
 const isSleep = (executable: string) => executable === SLEEP;
 
+// argv0 "sleep": a multi-call coreutils (uutils on Ubuntu 26.04) picks the
+// tool by that name, so a copy under another file name still sleeps.
 function leftover(command = SLEEP): number {
-  const child = spawn(command, ["60"], { detached: true, stdio: "ignore" });
+  const child = spawn(command, ["60"], { argv0: "sleep", detached: true, stdio: "ignore" });
   child.unref();
   started.push(child.pid!);
   return child.pid!;
@@ -46,6 +48,17 @@ const waitFor = async (check: () => boolean) => {
   for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50));
   return check();
 };
+
+const exe = (pid: number) => {
+  try {
+    return readlinkSync(`/proc/${pid}/exe`);
+  } catch {
+    return null;
+  }
+};
+
+// The leftover is up and running `file`, so a check after it sees a live process.
+const runs = (pid: number, file: string) => waitFor(() => exe(pid) === file);
 
 function spec(args: string[]): ChildSpec {
   const work = mkdtempSync(join(tmpdir(), "child-"));
@@ -62,6 +75,7 @@ function spec(args: string[]): ChildSpec {
 
 it("stops a child a dead run left behind", async () => {
   const pid = leftover();
+  expect(await runs(pid, SLEEP)).toBe(true);
   const { pidFile } = spec([]);
   writeFileSync(pidFile, String(pid));
   expect(await stopLeftover(pidFile, isSleep)).toBe(true);
@@ -71,6 +85,7 @@ it("stops a child a dead run left behind", async () => {
 
 it("leaves alone another program that holds the recorded pid", async () => {
   const pid = leftover();
+  expect(await runs(pid, SLEEP)).toBe(true);
   const { pidFile } = spec([]);
   writeFileSync(pidFile, String(pid));
   expect(await stopLeftover(pidFile, (executable) => executable === "/usr/local/bin/caddy")).toBe(
@@ -90,25 +105,20 @@ it("stops an earlier version of its own binary, also one whose file is gone, and
   const stranger = leftover();
   const previous = leftover(older);
   const vanished = leftover(removed);
-  const removedReal = realpathSync(removed);
-  await waitFor(() => {
-    try {
-      return readlinkSync(`/proc/${vanished}/exe`) === removedReal;
-    } catch {
-      return false;
-    }
-  });
+  expect(await runs(stranger, SLEEP)).toBe(true);
+  expect(await runs(previous, realpathSync(older))).toBe(true);
+  expect(await runs(vanished, realpathSync(removed))).toBe(true);
   rmSync(removed);
-  for (const [pid, stopped] of [
-    [previous, true],
-    [vanished, true],
-    [stranger, false],
+  for (const [name, pid, stopped] of [
+    ["previous version", previous, true],
+    ["unlinked version", vanished, true],
+    ["stranger", stranger, false],
   ] as const) {
     const { pidFile } = spec([]);
     writeFileSync(pidFile, String(pid));
-    expect(await stopLeftover(pidFile, ours)).toBe(stopped);
-    expect(alive(pid)).toBe(!stopped);
-    expect(existsSync(pidFile)).toBe(false);
+    expect(await stopLeftover(pidFile, ours), `${name}: ${exe(pid)}`).toBe(stopped);
+    expect(alive(pid), name).toBe(!stopped);
+    expect(existsSync(pidFile), name).toBe(false);
   }
 });
 

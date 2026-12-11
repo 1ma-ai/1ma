@@ -2021,7 +2021,13 @@ describe("the webhook gateway in front of the server", () => {
   });
 
   it("holds a delivery while the bots plugin is not running and hands it over once it is back", async () => {
-    const body = JSON.stringify({ event: "while-reloading", pad: "r".repeat(321) });
+    // Exactly the largest body the intake takes, so the gateway must have kept all of it.
+    const frame = JSON.stringify({ event: "while-reloading", pad: "" });
+    const body = JSON.stringify({
+      event: "while-reloading",
+      pad: "r".repeat(65_536 - frame.length),
+    });
+    assert.equal(Buffer.byteLength(body), 65_536);
     server.bb(["plugin", "disable", BOTS]);
     let delivered;
     try {

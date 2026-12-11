@@ -2,7 +2,8 @@ import type { GatewayConfig } from "./config.js";
 
 // Caddy's only listener, on the loopback address; frpc forwards the tunnel here.
 export const LOCAL_PORT = 38943;
-export const BODY_MAX = "64KiB";
+// Equal to the bots intake's own cap.
+export const BODY_MAX = 64 * 1024;
 export const ROUTE = "/api/v1/plugins/1ma-bots/http/hooks";
 // The public address /h/<routine>/<token>; RE2 in Caddy, the same in JavaScript.
 export const HOOK_PATH = "^/h/(rtn_[0-9a-f]{16})/([A-Za-z0-9_-]{16,128})$";
@@ -84,7 +85,7 @@ ${acme}			disable_http_challenge
 			header_up Host ${upstream}
 			header_up X-1ma-Routine {re.hook.1}
 			header_up X-1ma-Token {re.hook.2}
-			request_buffers ${BODY_MAX}
+			request_buffers ${BODY_MAX + 1}
 			lb_try_duration 10s
 			lb_try_interval 500ms
 			lb_retry_match {

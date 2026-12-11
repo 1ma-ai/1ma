@@ -37,10 +37,12 @@ it("routes a hook to the bots intake with the routine and token as headers, neve
   expect(file).toContain("header_up X-1ma-Token {re.hook.2}");
   // A 503 is bb saying the plugin is not running yet: the buffered body is sent again.
   expect(file).toContain("lb_retry_match {\n\t\t\t\texpression `{rp.status_code} == 503`\n\t\t\t}");
-  expect(file).toContain(`request_buffers ${BODY_MAX}`);
+  // Caddy replays a body only when it is shorter than the buffer, so a body of
+  // exactly the cap needs one byte more.
+  expect(file).toContain(`request_buffers ${BODY_MAX + 1}\n`);
   expect(file).toContain("header_up Host 127.0.0.1:38886");
   expect(file).toContain("reverse_proxy 127.0.0.1:38886");
-  expect(file).toContain("max_size 64KiB");
+  expect(file).toContain("max_size 65536\n");
   expect(file).toContain("method GET POST");
   expect(file).toMatch(/handle \{\n\t\trespond 404\n\t\}/u);
 });
