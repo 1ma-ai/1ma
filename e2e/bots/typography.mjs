@@ -194,7 +194,7 @@ export const layersOf = (shadow) => {
   layers.push(shadow.slice(start).trim());
   return layers
     .filter((layer) => !/^rgba\(\d+, \d+, \d+, 0\)|^transparent|\/ 0\)/.test(layer))
-    .sort();
+    .toSorted();
 };
 
 // The chrome around the chat: the open task's sidebar row, a menu, a dialog
