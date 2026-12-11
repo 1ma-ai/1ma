@@ -89,11 +89,16 @@ function fixture(mode: "live" | "shadow" = "live") {
         "reviewer",
     ),
     find: vi.fn(async (): Promise<string | null> => null),
-    runsAs: vi.fn(
+    ranAs: vi.fn(
       async (
         _thread: string,
-      ): Promise<{ providerId: string; model: string; reasoningLevel: string } | null> =>
-        io.spawn.mock.lastCall?.[3] ?? null,
+      ): Promise<{
+        providerId: string;
+        turns: readonly { model: string; reasoningLevel: string }[];
+      } | null> => {
+        const asked = io.spawn.mock.lastCall?.[3];
+        return asked ? { providerId: asked.providerId, turns: [asked] } : null;
+      },
     ),
     clean: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
@@ -648,6 +653,20 @@ it("starts no review for a pull with a gap stored before tasks were told apart",
   });
 });
 
+it("releases a pull whose gap stored before tasks were told apart names a one-family provider", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.db
+    .prepare("INSERT INTO pr_claimant_reads VALUES ('a/b', 1, '', 'provider:codex', 'codex', 1)")
+    .run();
+  f.claimant("claude-code", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(true);
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
+});
+
 it("says when no configured reviewer family is left, apart from a limit", async () => {
   const f = family([opus, astra, glm]);
   f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
@@ -676,13 +695,27 @@ it("refuses a verdict from a model other than the one asked", async () => {
   f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
   await f.pass();
   expect(f.spawned()).toEqual([{ ...astra, reasoningLevel: "high" }]);
-  f.io.runsAs.mockResolvedValueOnce({ ...opus, reasoningLevel: "high" });
+  const ran = (...turns: { providerId: string; model: string; reasoningLevel: string }[]) =>
+    f.io.ranAs.mockResolvedValueOnce({
+      providerId: turns[0]?.providerId ?? astra.providerId,
+      turns,
+    });
+  ran({ ...opus, reasoningLevel: "high" });
   expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
-  f.io.runsAs.mockResolvedValueOnce({ ...glm, reasoningLevel: "high" });
+  ran({ ...glm, reasoningLevel: "high" });
   expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
-  f.io.runsAs.mockResolvedValueOnce({ ...astra, reasoningLevel: "medium" });
+  ran({ ...astra, reasoningLevel: "medium" });
   expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
-  f.io.runsAs.mockResolvedValueOnce(null);
+  // A turn sent at medium while the plugin reloaded left no event; bb still stored it.
+  ran(
+    { ...astra, reasoningLevel: "high" },
+    { ...astra, reasoningLevel: "medium" },
+    { ...astra, reasoningLevel: "high" },
+  );
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  ran();
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  f.io.ranAs.mockResolvedValueOnce(null);
   expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
   expect(f.rows()[0]?.state).toBe("running");
   expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(true);

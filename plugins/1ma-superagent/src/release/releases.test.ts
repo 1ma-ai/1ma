@@ -611,7 +611,7 @@ it("delivers a release message after the pull request was merged", async () => {
       prepare: vi.fn(),
       spawn: vi.fn(),
       find: vi.fn(),
-      runsAs: vi.fn(),
+      ranAs: vi.fn(),
       resume: vi.fn(),
       clean: vi.fn(async () => {}),
       language: async () => "en" as const,

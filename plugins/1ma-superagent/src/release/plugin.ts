@@ -36,6 +36,7 @@ const helperMetadata = z.object({
   helper: z.object({ repo: z.string(), pr: z.number(), head: z.string() }),
 });
 const LONG_HOST_CALL_MS = 10 * 60000;
+const TURN_PAGE = 100;
 function ticketFor(metadata: unknown, repo: string, pr: number) {
   const fields = metadataSchema.safeParse(metadata);
   const ticket = ticketSchema.safeParse(fields.data?.[ticketKey(repo, pr)]);
@@ -151,18 +152,26 @@ export function registerRelease(
           sendAt: null,
         });
     },
-    runsAs: async (threadId) => {
-      const [thread, options] = await Promise.all([
-        bb.sdk.threads.get({ threadId, signal }),
-        bb.sdk.threads.defaultExecutionOptions({ threadId, signal }),
-      ]);
-      return options === null
-        ? null
-        : {
-            providerId: thread.providerId,
-            model: options.model,
-            reasoningLevel: options.reasoningLevel,
-          };
+    ranAs: async (threadId) => {
+      const thread = await bb.sdk.threads.get({ threadId, signal });
+      const turns: { model: string; reasoningLevel: string }[] = [];
+      let afterSeq: string | undefined;
+      for (;;) {
+        const rows = await bb.sdk.threads.events.list({
+          threadId,
+          types: ["client/turn/requested"],
+          order: "asc",
+          limit: String(TURN_PAGE),
+          afterSeq,
+          signal,
+        });
+        for (const row of rows)
+          if (row.type === "client/turn/requested") turns.push(row.data.execution);
+        const last = rows.at(-1);
+        if (rows.length < TURN_PAGE || last === undefined) break;
+        afterSeq = String(last.seq);
+      }
+      return thread.providerId ? { providerId: thread.providerId, turns } : null;
     },
     clean: async (row) => {
       try {

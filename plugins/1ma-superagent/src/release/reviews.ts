@@ -75,9 +75,11 @@ export interface ReviewIO {
   prepare(row: Review): Promise<{ path: string; families: Family[] }>;
   spawn(row: Review, target: Target, path: string, model: ReviewModel): Promise<string>;
   find(attemptId: string): Promise<string | null>;
-  runsAs(
-    thread: string,
-  ): Promise<{ providerId: string; model: string; reasoningLevel: string } | null>;
+  // Every turn the task was sent, as bb stored it; null when the task cannot be read.
+  ranAs(thread: string): Promise<{
+    providerId: string;
+    turns: readonly { model: string; reasoningLevel: string }[];
+  } | null>;
   resume(thread: string, row: Review): Promise<void>;
   clean(row: Review): Promise<void>;
   language(): Promise<CardLanguage>;
@@ -299,10 +301,15 @@ export class Reviews {
     if (!row) return false;
     const address = this.current(row);
     if (!address) return false;
-    const runs = await this.io.runsAs(thread);
+    // Read from the turns bb stored, not from an event the plugin may have missed while reloading.
+    const ran = await this.io.ranAs(thread);
     if (
-      runs?.reasoningLevel !== "high" ||
-      JSON.stringify([runs.providerId, runs.model]) !== row.model_key
+      !ran?.turns.length ||
+      ran.turns.some(
+        (turn) =>
+          turn.reasoningLevel !== "high" ||
+          JSON.stringify([ran.providerId, turn.model]) !== row.model_key,
+      )
     )
       return false;
     const live = this.targets().some((t) => t.id === row.target_id && t.mode === "live");
@@ -424,7 +431,10 @@ export class Reviews {
     else if (unread) families.add("unknown");
     const unknown = read.filter((family) => family === "unknown").length + (unread ? 1 : 0);
     // A gap stored before tasks were told apart stands for an unknown number of tasks.
-    const ambiguous = claimants.some((c) => c.server_id === "");
+    // A provider of one family adds that family however many tasks it stands for.
+    const ambiguous = claimants.some(
+      (c) => c.server_id === "" && (c.provider_id === null || !providerFamily(c.provider_id)),
+    );
     return { families, unknown, ambiguous, pending: unread && link?.gap === 0 };
   }
   // Each author whose family is unknown may share it with one reviewer, so `unknown` such authors

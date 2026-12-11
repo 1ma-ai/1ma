@@ -118,6 +118,25 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
                 source: "client/thread/start" as const,
               };
         },
+        events: {
+          list: async ({ threadId }) => {
+            const run = runs.get(threadId);
+            return (
+              run?.model === undefined
+                ? []
+                : [
+                    {
+                      id: `${threadId}:0`,
+                      seq: 0,
+                      type: "client/turn/requested",
+                      data: {
+                        execution: { model: run.model, reasoningLevel: run.reasoningLevel ?? "" },
+                      },
+                    },
+                  ]
+            ) as never;
+          },
+        },
         getPluginMetadata: async ({ threadId }) => reviewers[threadId],
         delete: async ({ threadId }) => ({ ok: true, threadId }),
       },

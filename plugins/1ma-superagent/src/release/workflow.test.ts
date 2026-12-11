@@ -75,10 +75,12 @@ it.each([
     const prompts = new Map<string, string>();
     const dispatched: string[] = [];
     const runs = new Map<string, Parameters<PluginBbSdk["threads"]["spawn"]>[0]>();
+    const turns = new Map<string, { model: string; reasoningLevel: string }[]>();
     const spawn = vi.fn(async (args: Parameters<PluginBbSdk["threads"]["spawn"]>[0]) => {
       const id = "thr_review" + (Object.keys(reviewers).length + 1);
       reviewers[id] = reviewMetadata.parse(args.pluginMetadata);
       runs.set(id, args);
+      turns.set(id, [{ model: args.model ?? "", reasoningLevel: args.reasoningLevel ?? "" }]);
       prompts.set(id, args.prompt ?? "");
       if (id === "thr_review1") throw Error("response lost");
       return makeThreadResponse({ id });
@@ -162,6 +164,17 @@ it.each([
                   serviceTier: "default",
                   source: "client/thread/start" as const,
                 };
+          },
+          events: {
+            list: async ({ threadId, afterSeq }) =>
+              (turns.get(threadId) ?? [])
+                .map((execution, seq) => ({
+                  id: `${threadId}:${seq}`,
+                  seq,
+                  type: "client/turn/requested",
+                  data: { execution },
+                }))
+                .filter((row) => afterSeq === undefined || row.seq > Number(afterSeq)) as never,
           },
           getPluginMetadata: async ({ threadId }) => reviewers[threadId],
           delete: async ({ threadId, childThreadsConfirmed }) => {
@@ -287,6 +300,16 @@ it.each([
           .database()
           .prepare("SELECT state FROM release_reviews WHERE thread_id='thr_review2'")
           .get();
+      expect(second()).toEqual({ state: "running" });
+      // A medium turn whose event the plugin missed is still in the turns bb stored.
+      turns.get("thr_review2")!.push({ model: "gpt-6.2-sol", reasoningLevel: "medium" });
+      expect(
+        await mac.harness.behavior.callAgentTool(
+          "sa_review_verdict",
+          { blockers: [] },
+          { threadId: "thr_review2", projectId: "app" },
+        ),
+      ).toMatchObject({ isError: true });
       expect(second()).toEqual({ state: "running" });
       // A person's "send now" skips the hook; bb still reports the turn once it dispatched.
       const sentNow = { threadId: "thr_review2", model: "gpt-6.2-sol", reasoningLevel: "medium" };
