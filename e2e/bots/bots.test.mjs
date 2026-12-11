@@ -1856,60 +1856,62 @@ describe("1ma theme typography", () => {
                 queued: QUEUED,
               });
               const desktop = device === "desktop";
+              const roleShapes = {
+                codeFrame: seen.codeFrame.radius,
+                userBubble: seen.userBubble.radius,
+                row: shapes.row,
+                menuRadius: menu?.radius ?? null,
+                menuShadow: menu === null ? null : menu.shadow.endsWith(menuShadow),
+                menuItem: shapes.menuItem,
+                tooltip: shapes.tooltip,
+                dialog: { radius: shapes.dialog.radius, shadow: layersOf(shapes.dialog.shadow) },
+                outline: {
+                  radius: shapes.outlineButton.radius,
+                  shadow: layersOf(shapes.outlineButton.shadow),
+                  pressed: layersOf(shapes.outlinePressed),
+                },
+                fill: {
+                  radius: shapes.fillButton.radius,
+                  shadow: layersOf(shapes.fillButton.shadow),
+                  pressed: layersOf(shapes.fillPressed),
+                },
+                settingsGroup: shapes.settingsGroup,
+                approvalCard: {
+                  radius: banners.approvalCard.radius,
+                  shadow: layersOf(banners.approvalCard.shadow),
+                },
+                queuedList: {
+                  radius: banners.queuedList.radius,
+                  shadow: layersOf(banners.queuedList.shadow),
+                },
+              };
+              const roleWant = {
+                codeFrame: SHAPE.codeFrame,
+                userBubble: SHAPE.userBubble,
+                row: { link: SHAPE.row, row: SHAPE.row },
+                menuRadius: desktop ? SHAPE.menu : null,
+                menuShadow: desktop ? true : null,
+                menuItem: SHAPE.menuItem,
+                tooltip: desktop ? SHAPE.tooltip : null,
+                dialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
+                outline: {
+                  radius: SHAPE.button,
+                  shadow: wantShadow.outline,
+                  pressed: wantShadow.outlinePressed,
+                },
+                fill: {
+                  radius: SHAPE.button,
+                  shadow: wantShadow.fill,
+                  pressed: wantShadow.fillPressed,
+                },
+                settingsGroup: SHAPE.settingsGroup,
+                approvalCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
+                queuedList: { radius: SHAPE.banner, shadow: wantShadow.banner },
+              };
               assert.deepEqual(
-                {
-                  codeFrame: seen.codeFrame.radius,
-                  userBubble: seen.userBubble.radius,
-                  row: shapes.row,
-                  menuRadius: menu?.radius ?? null,
-                  menuShadow: menu === null ? null : menu.shadow.endsWith(menuShadow),
-                  menuItem: shapes.menuItem,
-                  tooltip: shapes.tooltip,
-                  dialog: { radius: shapes.dialog.radius, shadow: layersOf(shapes.dialog.shadow) },
-                  outline: {
-                    radius: shapes.outlineButton.radius,
-                    shadow: layersOf(shapes.outlineButton.shadow),
-                    pressed: layersOf(shapes.outlinePressed),
-                  },
-                  fill: {
-                    radius: shapes.fillButton.radius,
-                    shadow: layersOf(shapes.fillButton.shadow),
-                    pressed: layersOf(shapes.fillPressed),
-                  },
-                  settingsGroup: shapes.settingsGroup,
-                  approvalCard: {
-                    radius: banners.approvalCard.radius,
-                    shadow: layersOf(banners.approvalCard.shadow),
-                  },
-                  queuedList: {
-                    radius: banners.queuedList.radius,
-                    shadow: layersOf(banners.queuedList.shadow),
-                  },
-                },
-                {
-                  codeFrame: SHAPE.codeFrame,
-                  userBubble: SHAPE.userBubble,
-                  row: { link: SHAPE.row, row: SHAPE.row },
-                  menuRadius: desktop ? SHAPE.menu : null,
-                  menuShadow: desktop ? true : null,
-                  menuItem: SHAPE.menuItem,
-                  tooltip: desktop ? SHAPE.tooltip : null,
-                  dialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
-                  outline: {
-                    radius: SHAPE.button,
-                    shadow: wantShadow.outline,
-                    pressed: wantShadow.outlinePressed,
-                  },
-                  fill: {
-                    radius: SHAPE.button,
-                    shadow: wantShadow.fill,
-                    pressed: wantShadow.fillPressed,
-                  },
-                  settingsGroup: SHAPE.settingsGroup,
-                  approvalCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
-                  queuedList: { radius: SHAPE.banner, shadow: wantShadow.banner },
-                },
-                "every surface takes its role's corner and shadow",
+                roleShapes,
+                roleWant,
+                `every surface takes its role's corner and shadow\nactual ${JSON.stringify(roleShapes)}\nwanted ${JSON.stringify(roleWant)}`,
               );
             };
 

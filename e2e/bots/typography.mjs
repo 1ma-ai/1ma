@@ -218,7 +218,11 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   const sidebarRow = await fontSize(row);
   const rowShape = {
     link: (await ownShape(threadLink(page, threadId))).radius,
-    row: (await ownShape(threadLink(page, threadId).locator("xpath=.."))).radius,
+    row: (
+      await ownShape(
+        threadLink(page, threadId).locator("xpath=ancestor::*[@data-sidebar-rename-row][1]"),
+      )
+    ).radius,
   };
   const glyph = (id) =>
     threadLink(page, id)
@@ -281,6 +285,11 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   const dialog = await ownShape(question);
   const cancel = question.getByRole("button", { name: "Cancel", exact: true });
   const remove = question.getByRole("button", { name: "Remove project", exact: true });
+  // The dialog focuses a button as it opens, after a keyboard-opened menu
+  // with a visible focus ring; the shapes below are of buttons at rest.
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
   const outlineButton = await ownShape(cancel);
   const fillButton = await ownShape(remove);
   // Pressed: the pointer goes down on the button and comes up elsewhere, so
