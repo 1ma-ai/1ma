@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import { landingStrings, strings, type CardLanguage } from "../../strings.js";
 import type { PullRequest } from "../github/reader.js";
 import type { TargetRefusal } from "../settings.js";
-import type { Target } from "./contract.js";
+import { type Actor, actorName, type Target } from "./contract.js";
 import { GithubLandings, type LandingIO } from "./landing.js";
 import type {
   ActionRefusal,
@@ -20,7 +20,7 @@ import {
   type ReleaseDeps,
   type ReleaseHost,
 } from "./run.js";
-import { LandingStore, ReleaseStore, type RunRow } from "./store.js";
+import { HOLD_CAUSES, holdGeneration, LandingStore, ReleaseStore, type RunRow } from "./store.js";
 
 const TARGET_ID = /^[a-z0-9-]{1,64}$/;
 const MESSAGE_TAIL = 1500;
@@ -57,6 +57,7 @@ interface LatestReview {
 
 type ActResult = { ok: boolean; refusal: ActionRefusal | null; reply?: string };
 const done: ActResult = { ok: true, refusal: null };
+const PANEL: Actor = { kind: "panel" };
 const refuse = (refusal: ActionRefusal): ActResult => ({ ok: false, refusal });
 
 const latestReviews = `
@@ -403,27 +404,61 @@ export class Releases {
       .get(target.repo, pr, head);
   }
 
-  async act(action: ReleaseAction): Promise<ActResult> {
+  async act(action: ReleaseAction, actor: Actor = PANEL): Promise<ActResult> {
     const target = this.targets().find((t) => t.id === action.targetId);
     if (!target) return refuse("unknown_target");
+    const result = await this.dispatch(target, action, actor);
+    this.store.journal(
+      target.id,
+      actorName(actor),
+      action.action === "retry_review" ? `retry_review #${action.pr}` : action.action,
+      result.refusal ?? "done",
+      this.now(),
+    );
+    return this.changed(result);
+  }
+
+  private async dispatch(target: Target, action: ReleaseAction, actor: Actor): Promise<ActResult> {
     const landings = target.landing === "github" ? this.landings : null;
+    const agent = actor.kind !== "panel";
     switch (action.action) {
       case "stop":
-      case "continue":
-        if (landings !== null)
-          return this.changed({ ...done, reply: landings.act(target, action.action) });
-        this.store.setHold(target.id, action.action === "stop", null, this.now());
-        return this.changed(done);
-      case "retry":
-        if (landings === null) return refuse("not_allowed");
-        return this.changed({ ...done, reply: landings.act(target, "retry") });
-      case "retry_run":
-        return this.changed(await this.retryRun(target, action.attemptId));
-      case "retry_review": {
-        if (!this.current(target, action.pr, action.head)) return refuse("not_current");
-        return this.changed(
-          this.reviews.retry(target.repo, action.pr, action.head) ? done : refuse("not_allowed"),
+        if (actor.kind === "incident") return refuse("not_allowed");
+        if (landings !== null) return { ...done, ...landings.act(target, "stop", actor) };
+        if (!this.store.holds(target.id).some((h) => h.cause === "person"))
+          this.store.addHold(target.id, "person", null, actorName(actor), this.now());
+        return done;
+      case "continue": {
+        if (landings !== null) {
+          const { refusal, reply } = landings.act(target, "continue", actor);
+          return { ok: refusal === null, refusal, reply };
+        }
+        if (actor.kind !== "incident") {
+          this.store.liftHolds(target.id, HOLD_CAUSES);
+          return done;
+        }
+        const generation = holdGeneration(actor.stopKey);
+        if (generation !== null && this.store.liftHolds(target.id, ["plugin"], generation) === 1)
+          return done;
+        return refuse(
+          this.store.holds(target.id).some((h) => h.cause !== "plugin")
+            ? "held_by_person"
+            : "not_this_incident",
         );
+      }
+      case "retry": {
+        if (landings === null) return refuse("not_allowed");
+        const { refusal, reply } = landings.act(target, "retry", actor);
+        return { ok: refusal === null, refusal, reply };
+      }
+      case "retry_run":
+        return agent ? refuse("not_allowed") : await this.retryRun(target, action.attemptId);
+      case "retry_review": {
+        if (agent) return refuse("not_allowed");
+        if (!this.current(target, action.pr, action.head)) return refuse("not_current");
+        return this.reviews.retry(target.repo, action.pr, action.head)
+          ? done
+          : refuse("not_allowed");
       }
     }
   }
@@ -462,8 +497,7 @@ export class Releases {
     }
     const retried = this.db.transaction(() => {
       if (!this.store.retryRun(target.id, attemptId, this.now())) return false;
-      if (last.outcome === "stopped_unknown")
-        this.store.setHold(target.id, false, null, this.now());
+      if (last.outcome === "stopped_unknown") this.store.liftHolds(target.id, ["plugin"]);
       return true;
     })();
     return retried ? done : refuse("not_allowed");
@@ -525,7 +559,7 @@ export class Releases {
       landing: target.landing,
       problem: this.problem(target),
       held,
-      holdReason: held ? this.store.holdReason(target.id) : null,
+      holdReason: this.store.hold(target.id)?.reason ?? null,
       queue: this.db
         .prepare<[string], LatestReview>(`${latestReviews} ORDER BY p.number`)
         .all(target.repo)

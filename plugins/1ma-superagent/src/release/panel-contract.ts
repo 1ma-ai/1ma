@@ -65,6 +65,9 @@ export const ACTION_REFUSALS = [
   "not_allowed",
   "main_moved",
   "failed",
+  "not_this_incident",
+  "held_by_person",
+  "agent_retry_used",
 ] as const;
 export type ActionRefusal = (typeof ACTION_REFUSALS)[number];
 

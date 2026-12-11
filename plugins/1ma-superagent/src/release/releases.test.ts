@@ -301,6 +301,42 @@ it("stops and continues a target", async () => {
   });
 });
 
+it("keeps a person's Stop of a push target apart from the plugin's hold", async () => {
+  const f = fixture();
+  const coworker = { kind: "coworker", thread: "thr_cw" } as const;
+  const incident = (stopKey: string) => ({ kind: "incident", thread: "thr_inc", stopKey }) as const;
+  const stop = { action: "stop", targetId: "app" } as const;
+  const resume = { action: "continue", targetId: "app" } as const;
+  await f.releases.act(stop, coworker);
+  await f.releases.act(stop, coworker);
+  expect(f.store.holds("app")).toMatchObject([
+    { cause: "person", generation: 1, actor: "coworker:thr_cw" },
+  ]);
+  expect(f.store.addHold("app", "plugin", "boom", "plugin", 1)).toBe(2);
+  expect(await f.releases.act(stop, incident("hold:2"))).toMatchObject({
+    refusal: "not_allowed",
+  });
+  expect(await f.releases.act(resume, incident("hold:1"))).toMatchObject({
+    refusal: "held_by_person",
+  });
+  expect(await f.releases.act(resume, incident("hold:2"))).toMatchObject({ ok: true });
+  expect(f.store.holds("app").map((hold) => hold.cause)).toEqual(["person"]);
+  expect(await f.releases.act(resume, incident("hold:3"))).toMatchObject({
+    refusal: "held_by_person",
+  });
+  f.store.liftHolds("app", ["person"]);
+  f.store.addHold("app", "plugin", "boom", "plugin", 1);
+  expect(await f.releases.act(resume, incident("hold:2"))).toMatchObject({
+    refusal: "not_this_incident",
+  });
+  expect(await f.releases.act({ action: "retry", targetId: "app" }, coworker)).toMatchObject({
+    refusal: "not_allowed",
+  });
+  f.store.addHold("app", "person", null, "panel", 1);
+  expect(await f.releases.act(resume, coworker)).toMatchObject({ ok: true });
+  expect(f.store.holds("app")).toEqual([]);
+});
+
 it("retries a run stopped for the owner only while main is still at its base", async () => {
   const f = fixture();
   f.state.prepareFails = true;
@@ -316,9 +352,15 @@ it("retries a run stopped for the owner only while main is still at its base", a
     await f.releases.act({ action: "retry_run", targetId: "app", attemptId: "run-1" }),
   ).toEqual({ ok: false, refusal: "main_moved" });
   f.state.main = BASE;
-  expect(
-    await f.releases.act({ action: "retry_run", targetId: "app", attemptId: "run-1" }),
-  ).toEqual({ ok: true, refusal: null });
+  const rerun = { action: "retry_run", targetId: "app", attemptId: "run-1" } as const;
+  expect(await f.releases.act(rerun, { kind: "coworker", thread: "thr_cw" })).toEqual({
+    ok: false,
+    refusal: "not_allowed",
+  });
+  await f.releases.act({ action: "stop", targetId: "app" });
+  expect(await f.releases.act(rerun)).toEqual({ ok: true, refusal: null });
+  expect(f.store.holds("app").map((hold) => hold.cause)).toEqual(["person"]);
+  await f.releases.act({ action: "continue", targetId: "app" });
   expect(f.store.isHeld("app")).toBe(false);
   f.state.prepareFails = false;
   await f.pass();

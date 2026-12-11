@@ -384,10 +384,10 @@ describe("advanceRun", () => {
 
   it("does not start a new attempt while the target is on hold", async () => {
     const { state, store, advance } = harness();
-    store.setHold(TARGET, true, "owner", state.clock);
+    store.addHold(TARGET, "person", null, "panel", state.clock);
     expect(await advance()).toMatchObject({ action: "held" });
     expect(store.liveRun(TARGET)).toBeNull();
-    store.setHold(TARGET, false, null, state.clock);
+    store.liftHolds(TARGET, ["person"]);
     expect(await advance()).toMatchObject({ action: "started" });
   });
 

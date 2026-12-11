@@ -14,6 +14,22 @@ import {
 export type ReleaseMode = (typeof RELEASE_MODES)[number];
 export const TAIL_LIMIT = 4000;
 
+export function holdGeneration(stopKey: string): number | null {
+  const match = /^hold:(\d+)$/.exec(stopKey);
+  return match ? Number(match[1]) : null;
+}
+
+// In the order status names them.
+export const HOLD_CAUSES = ["person", "kept", "plugin"] as const;
+export type HoldCause = (typeof HOLD_CAUSES)[number];
+export interface HoldRow {
+  cause: HoldCause;
+  generation: number;
+  reason: string | null;
+  actor: string;
+  since: number;
+}
+
 export const RUN_STEPS = [
   "preparing",
   "verifying",
@@ -163,20 +179,83 @@ export class ReleaseStore {
   }
 
   isHeld(targetId: string): boolean {
-    const row = this.db
-      .prepare(`SELECT held FROM release_hold WHERE target_id = ?`)
-      .get(targetId) as { held: number } | undefined;
-    return row?.held === 1;
+    return (
+      this.db.prepare(`SELECT 1 FROM release_holds WHERE target_id = ?`).get(targetId) !== undefined
+    );
   }
 
-  setHold(targetId: string, held: boolean, reason: string | null, now: number): void {
+  holds(targetId: string): HoldRow[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT cause, generation, reason, actor, since FROM release_holds WHERE target_id = ?`,
+        )
+        .all(targetId) as HoldRow[]
+    ).sort((a, b) => HOLD_CAUSES.indexOf(a.cause) - HOLD_CAUSES.indexOf(b.cause));
+  }
+
+  // Writes the hold of `cause`, replacing an earlier one of the same cause, and returns its
+  // generation.
+  addHold(
+    targetId: string,
+    cause: HoldCause,
+    reason: string | null,
+    actor: string,
+    now: number,
+  ): number {
+    return this.db.transaction(() => {
+      const { generation } = this.db
+        .prepare(
+          `INSERT INTO release_hold_generations (target_id, generation) VALUES (?, 1)
+           ON CONFLICT (target_id) DO UPDATE SET generation = generation + 1
+           RETURNING generation`,
+        )
+        .get(targetId) as { generation: number };
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO release_holds (target_id, cause, generation, reason, actor, since)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(targetId, cause, generation, reason, actor, now);
+      return generation;
+    })();
+  }
+
+  takeAgentRetry(targetId: string, fact: string, actor: string, now: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO release_agent_retries (target_id, fact, actor, at)
+           VALUES (?, ?, ?, ?)`,
+        )
+        .run(targetId, fact, actor, now).changes === 1
+    );
+  }
+
+  journal(targetId: string, actor: string, action: string, outcome: string, now: number): void {
     this.db
       .prepare(
-        `INSERT INTO release_hold (target_id, held, reason, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (target_id) DO UPDATE SET held = excluded.held, reason = excluded.reason,
-           updated_at = excluded.updated_at`,
+        `INSERT INTO release_acts (target_id, actor, action, outcome, at) VALUES (?, ?, ?, ?, ?)`,
       )
-      .run(targetId, held ? 1 : 0, reason, now);
+      .run(targetId, actor, action, outcome.slice(0, 500), now);
+  }
+
+  acts(targetId: string, limit: number) {
+    return this.db
+      .prepare(
+        `SELECT actor, action, outcome, at FROM release_acts WHERE target_id = ? ORDER BY id DESC LIMIT ?`,
+      )
+      .all(targetId, limit) as { actor: string; action: string; outcome: string; at: number }[];
+  }
+
+  // Lifts the holds of `causes`; with `generation`, only a hold of that generation.
+  liftHolds(targetId: string, causes: readonly HoldCause[], generation?: number): number {
+    return this.db
+      .prepare(
+        `DELETE FROM release_holds WHERE target_id = ?
+           AND cause IN (SELECT value FROM json_each(?)) AND (? IS NULL OR generation = ?)`,
+      )
+      .run(targetId, JSON.stringify(causes), generation ?? null, generation ?? null).changes;
   }
 
   lastFinished(targetId: string): RunRow | null {
@@ -281,18 +360,11 @@ export class ReleaseStore {
       .run(run.targetId, run.attemptId);
   }
 
-  hold(targetId: string): { reason: string | null; since: number } | null {
-    const row = this.db
-      .prepare(`SELECT reason, updated_at FROM release_hold WHERE target_id = ? AND held = 1`)
-      .get(targetId) as { reason: string | null; updated_at: number } | undefined;
-    return row === undefined ? null : { reason: row.reason, since: row.updated_at };
-  }
-
-  holdReason(targetId: string): string | null {
-    const row = this.db
-      .prepare(`SELECT reason FROM release_hold WHERE target_id = ? AND held = 1`)
-      .get(targetId) as { reason: string | null } | undefined;
-    return row?.reason ?? null;
+  hold(targetId: string): { reason: string | null; since: number; cause: HoldCause } | null {
+    const [first] = this.holds(targetId);
+    return first === undefined
+      ? null
+      : { reason: first.reason, since: first.since, cause: first.cause };
   }
 
   insertRun(
@@ -311,7 +383,7 @@ export class ReleaseStore {
           `INSERT INTO release_runs (target_id, attempt_id, base_sha, heads_json,
              published_sha_before, step, step_started_at, created_at, updated_at, mode)
            SELECT ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?
-           WHERE NOT EXISTS (SELECT 1 FROM release_hold WHERE target_id = ? AND held = 1)
+           WHERE NOT EXISTS (SELECT 1 FROM release_holds WHERE target_id = ?)
              AND NOT EXISTS (SELECT 1 FROM release_runs
                WHERE target_id = ? AND step NOT IN ${TERMINAL})`,
         )
@@ -389,7 +461,7 @@ export class ReleaseStore {
   stopForOwner(run: RunRow, token: string, detail: string, tail: string | null, now: number): void {
     this.db.transaction(() => {
       this.update(run, token, { step: "failed", outcome: "stopped_unknown", detail, tail }, now);
-      this.setHold(run.targetId, true, detail, now);
+      this.addHold(run.targetId, "plugin", detail, "plugin", now);
     })();
   }
 }
@@ -1010,8 +1082,7 @@ export class LandingStore {
                @startedAt, @retryOf, l.until - @margin, @now
              FROM release_target_lease l
              WHERE l.target_id = @targetId AND l.token = @token AND l.until - @margin > @now
-               AND NOT EXISTS (SELECT 1 FROM release_hold h
-                 WHERE h.target_id = @targetId AND h.held = 1)
+               AND NOT EXISTS (SELECT 1 FROM release_holds h WHERE h.target_id = @targetId)
                AND NOT EXISTS (SELECT 1 FROM release_runs r
                  WHERE r.target_id = @targetId AND r.step NOT IN ${TERMINAL})`,
           )

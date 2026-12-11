@@ -369,6 +369,13 @@ export const landingStrings = {
   clearedBackoff: (pr: number) => `the GitHub back-off of #${pr}`,
   clearedRetryAt: "the deploy retry time",
   nothingToRetry: "Nothing to retry",
+  agentNothingToRetry: "Nothing an agent may retry: only a failed deploy is retried by an agent",
+  agentRetryUsed: (sha: string) =>
+    `The agent retry for ${sha7(sha)} is used; a new merge or a person's Retry is needed`,
+  notThisIncident:
+    "Not the stop this incident task answers: it may continue or retry only its own stop",
+  heldByPerson:
+    "A person's Stop or a kept stop holds this target: a person or the coworker lifts it. Do not use any other route",
   mergedInto: (base: string) => `merged into ${base}`,
   endedWithoutResult: (sha: string) => `deploy of ${sha7(sha)} ended without a result`,
   notRestored: (sha: string, plugins: readonly string[]) =>

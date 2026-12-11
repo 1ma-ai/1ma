@@ -403,7 +403,8 @@ export interface CommandState {
     | { kind: "merge"; pr: number; sha: string }
     | { kind: "deploy"; sha: string }
     | null;
-  readonly hold: { reason: string | null } | null;
+  // `person`: one of the holds is a person's Stop.
+  readonly hold: { reason: string | null; person: boolean } | null;
   readonly decision: { line: Line; retryable: Retryable } | null;
 }
 
@@ -467,11 +468,11 @@ export function runCommand(state: CommandState, command: Command): CommandResult
     case "status":
       return result({ kind: "none" }, null, state);
     case "stop":
-      if (state.hold !== null) return result({ kind: "none" }, { kind: "already_stopped" }, state);
+      if (state.hold?.person) return result({ kind: "none" }, { kind: "already_stopped" }, state);
       return result(
         { kind: "hold" },
         { kind: "stopped_by_stop" },
-        { ...state, hold: { reason: null } },
+        { ...state, hold: { reason: null, person: true } },
       );
     case "continue":
       if (state.hold === null) return result({ kind: "none" }, { kind: "not_stopped" }, state);

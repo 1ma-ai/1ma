@@ -142,3 +142,12 @@ export const ticketSchema = z.object({
   text: replySchema.shape.text.optional(),
 });
 export const ticketKey = (repo: string, pr: number) => `release.${repo}#${pr}`;
+
+// Who acts on a release target: a person in the panel, the superagent coworker's own task, or the
+// incident task that answers one stop (`stopKey`).
+export type Actor =
+  | { kind: "panel" }
+  | { kind: "coworker"; thread: string }
+  | { kind: "incident"; thread: string; stopKey: string };
+export const actorName = (actor: Actor) =>
+  actor.kind === "panel" ? "panel" : `${actor.kind}:${actor.thread}`;

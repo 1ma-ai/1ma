@@ -436,4 +436,44 @@ export const MIGRATIONS: string[] = [
   `DROP TABLE release_approvals`,
   `ALTER TABLE release_reviews DROP COLUMN owner_needed`,
   `ALTER TABLE release_reviews DROP COLUMN owner_reason`,
+  // Holds by cause since step 9: a person's Stop, a plugin failure and an incident task's decision
+  // to keep a target stopped are separate rows, so lifting one never lifts another. `generation`
+  // grows with every write on a target and names the hold an incident task answers. An old row
+  // cannot show whether a plugin write replaced a Stop, so it becomes a person's hold.
+  `CREATE TABLE release_holds (
+    target_id TEXT NOT NULL,
+    cause TEXT NOT NULL CHECK (cause IN ('person', 'plugin', 'kept')),
+    generation INTEGER NOT NULL,
+    reason TEXT,
+    actor TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    PRIMARY KEY (target_id, cause)
+  ) STRICT`,
+  `CREATE TABLE release_hold_generations (
+    target_id TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL
+  ) STRICT`,
+  `INSERT INTO release_holds (target_id, cause, generation, reason, actor, since)
+   SELECT target_id, 'person', 1, reason, 'before step 9', updated_at FROM release_hold WHERE held = 1`,
+  `INSERT INTO release_hold_generations (target_id, generation)
+   SELECT target_id, 1 FROM release_hold WHERE held = 1`,
+  `DROP TABLE release_hold`,
+  // One agent retry per target and commit, shared by the coworker and incident tasks; a person's
+  // Retry in the panel is not counted.
+  `CREATE TABLE release_agent_retries (
+    target_id TEXT NOT NULL,
+    fact TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (target_id, fact)
+  ) STRICT`,
+  `CREATE TABLE release_acts (
+    id INTEGER PRIMARY KEY,
+    target_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    at INTEGER NOT NULL
+  ) STRICT`,
+  `CREATE INDEX release_acts_target ON release_acts (target_id, id)`,
 ];
