@@ -99,6 +99,14 @@ export function measure(page) {
       probe.remove();
       return color;
     };
+    const shadowOf = (value) => {
+      const probe = document.createElement("span");
+      probe.style.boxShadow = value;
+      document.body.append(probe);
+      const shadow = getComputedStyle(probe).boxShadow;
+      probe.remove();
+      return shadow;
+    };
     const heading = style(`${prose} h2`);
     const paragraph = style(`${prose} p`);
     return {
@@ -113,6 +121,11 @@ export function measure(page) {
       inlineCode: style(`${prose} p code`).fontSize,
       codeBlock: style(`${prose} pre code`).fontSize,
       composer: style("[data-promptbox-editor-content] .ProseMirror").fontSize,
+      composerBox: {
+        radius: style("[data-promptbox]").borderTopLeftRadius,
+        shadow: style("[data-promptbox]").boxShadow,
+        themeShadow: shadowOf("var(--1ma-composer-shadow)"),
+      },
       colors: {
         text: colorOf("var(--1ma-text)"),
         foreground: colorOf("var(--foreground)"),

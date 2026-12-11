@@ -1793,6 +1793,16 @@ describe("1ma theme typography", () => {
               { text, foreground: text, heading: text, answer, list: answer, ink },
               "text uses the 1ma color, answers at 90%; bb's ink, which surfaces derive from, is unchanged",
             );
+            assert.notEqual(seen.composerBox.themeShadow, "none");
+            assert.deepEqual(
+              seen.composerBox,
+              {
+                radius: "16px",
+                shadow: seen.composerBox.themeShadow,
+                themeShadow: seen.composerBox.themeShadow,
+              },
+              "the composer box has 16px corners and the theme's lighter shadow",
+            );
 
             const chrome = await measureChrome(page, {
               device,

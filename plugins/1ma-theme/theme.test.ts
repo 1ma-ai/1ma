@@ -158,6 +158,23 @@ describe("1ma theme stylesheet", () => {
     }
   });
 
+  it("rounds the composer box to 16px with a lighter shadow in both modes", () => {
+    expect(light.get("--1ma-composer-shadow")).toBe("0 1px 2px rgb(0 0 0 / 5%)");
+    expect(dark.get("--1ma-composer-shadow")).toBe("0 14px 32px -18px rgb(0 0 0 / 75%)");
+    const flat = css.replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")");
+    const block = (selector: string) => {
+      const start = flat.indexOf(`${selector} {`);
+      expect(start, selector).toBeGreaterThanOrEqual(0);
+      return flat.slice(start, flat.indexOf("}", start));
+    };
+    expect(block(":is([data-promptbox], [data-composer-placeholder])")).toContain(
+      "border-radius: 1rem;",
+    );
+    expect(block("[data-promptbox]")).toContain("box-shadow: var(--1ma-composer-shadow);");
+    expect(css).not.toContain("[data-promptbox-submit-action]");
+    expect(css).not.toContain("[data-promptbox-editor-scroll]");
+  });
+
   it("stays within bb's stylesheet limits and avoids @scope", () => {
     expect(Buffer.byteLength(css, "utf8")).toBeLessThan(256 * 1024);
     expect(css).not.toContain("@scope");
