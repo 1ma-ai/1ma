@@ -164,10 +164,13 @@ const ownShape = (locator) =>
 // owner, and the queue of a task that is still working.
 export async function measureBanners(page, { name, approvalThread, workingThread, queued }) {
   await page.goto(`${server.url}/projects/${projects.alpha}/threads/${approvalThread}`);
-  const approval = page.getByText("Run the build").first();
+  const approval = page
+    .locator('section[aria-label="Approval needed"]')
+    .filter({ hasText: "Run the build" })
+    .first();
   await waitDrawn(page, approval, `${name}-approval`);
   await shoot(page, `${name}-approval`);
-  const approvalCard = await ownShape(approval.locator("xpath=ancestor::section[1]"));
+  const approvalCard = await ownShape(approval);
   await page.goto(`${server.url}/projects/${projects.alpha}/threads/${workingThread}`);
   const row = page.locator("[data-queued-message-row]").filter({ hasText: queued }).first();
   await waitDrawn(page, row, `${name}-queued`);
