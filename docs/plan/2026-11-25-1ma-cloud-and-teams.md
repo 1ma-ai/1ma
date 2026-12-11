@@ -568,7 +568,7 @@ approved on its own.
 - **Agent control for companies** (stage 3 or later). Reference: Runlayer
   (`docs/research/library.md`, 11.12.2026). Each agent its own identity and rights, risky actions
   only with a person's approval, one log of all agent actions, a catalog of allowed tools and
-  connectors. Recorded as requirements, no work now
+  connectors. Candidates for the later stage decision, no work now
 - **Bots around the clock** (stage 2). An always-on machine with an API key, not a person's plan
 - **Windows** (in parallel). Build and smoke check on a rented machine (to quote)
 - **Closing the source** (owner's decision). Then: a home for git-installed plugins, and builds
