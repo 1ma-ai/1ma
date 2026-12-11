@@ -268,7 +268,12 @@ Desktop release.
   coworker's message, the event card; tools `routine_event_address`, `routine_events`,
   `routine_test_filter`; `event` in `routine_create`/`routine_update`; CLI
   `1ma coworker routine events <id>`; migrations (index split, lineage kept); tests below.
-- **2b. The page** as mocked up, with the secure key field.
+- **2b. The page** as mocked up, with the secure key field. Done as: owner-only RPC
+  `bots.v2.newRoutineAddress` (asks first, then shows the address and a 1ma-made key once) and
+  `bots.v2.setRoutineSenderKey` (a password field; the key must open as a Standard Webhooks key of
+  24–64 bytes, is written to the key file and never read back); the page reads only dates, counts,
+  the conditions in words and the picked field names, never the address, token hash, key or values;
+  Run now is hidden for event routines, which runs refuse anyway.
 - **3. Gateway.** Cloud-init script; the owner orders the VPS (money: the owner's yes first) and adds
   the `hooks` A and CAA records at name.com; `frpc` and Caddy on the server; e2e first in GitHub
   Actions with frps, frpc, Caddy and a test certificate authority; then a test event from outside

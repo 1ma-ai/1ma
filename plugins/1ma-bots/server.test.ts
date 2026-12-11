@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Webhook } from "standardwebhooks";
@@ -18,6 +19,7 @@ import {
   type BotSection,
   type BotSummary,
   type BotThread,
+  type RoutineDetail,
   type SeenThread,
 } from "./src/contract.js";
 import { CLI_ROWS_MAX, RETENTION_BATCH, RETENTION_BUDGET_MS, SECTIONS_MAX } from "./src/limits.js";
@@ -7095,6 +7097,130 @@ describe("routines that run on events", () => {
     await vi.waitFor(() => expect(existsSync(keyFile(other.routineId))).toBe(false));
     await stop();
   });
+  it("show the owner's page what they take and what it started, never the address, key or values", async () => {
+    const t = await events();
+    const address = await t.created();
+    const page = () => t.rpc<RoutineDetail>("bots.v2.routine", { routineId: address.routineId });
+    const hidden = (detail: RoutineDetail) => {
+      const shown = JSON.stringify(detail);
+      const { trigger } = t.routine(address.routineId);
+      for (const secret of [
+        address.token,
+        "hooks.1ma.ai",
+        "Ann",
+        "Zoë",
+        "600 000",
+        trigger.type === "event" ? trigger.tokenHash! : "",
+      ])
+        expect(shown).not.toContain(secret);
+    };
+    const sample = JSON.stringify({ action: "created", lead: { name: "Zoë", phone: "600 000" } });
+    expect((await t.deliver(address, sample)).status).toBe(202);
+    const setup = await page();
+    expect(setup).toMatchObject({
+      onEvent: true,
+      inSetup: true,
+      events: {
+        conditions: "",
+        fields: [],
+        signature: "none",
+        samplesMax: 5,
+        samples: [{ size: sample.length + 1, contentType: "application/json" }],
+      },
+    });
+    expect(setup.events!.setupUntil).toBeGreaterThan(START);
+    expect(setup.events!.samples[0]!.fields).toBe(3);
+    hidden(setup);
+    t.advance(DAY);
+    expect((await page()).events).toMatchObject({ setupUntil: null, samples: [{ fields: 3 }] });
+    await t.live(address.routineId, {
+      where: [{ path: "body.action", op: "=", values: ["created"] }],
+      pick: ["body.lead.name"],
+    });
+    expect(await (await t.deliver(address, LEAD)).json()).toMatchObject({ status: "queued" });
+    expect(await (await t.deliver(address, LEAD)).json()).toEqual({ status: "duplicate" });
+    const other = JSON.stringify({ action: "deleted", lead: { name: "Ann" } });
+    expect(await (await t.deliver(address, other)).json()).toEqual({ status: "filtered" });
+    const live = await page();
+    expect(live).toMatchObject({
+      onEvent: true,
+      inSetup: false,
+      lastEventAt: expect.any(Number),
+      events: {
+        setupUntil: null,
+        conditions: "action = created",
+        fields: ["lead.name"],
+        maxPerHour: 10,
+        recent: [{ opened: true, batch: 1, run: { status: "queued" } }],
+        today: { filtered: 1, duplicate: 1, over: 0 },
+      },
+    });
+    hidden(live);
+  });
+
+  it("get a new address from the owner's page, and a new key with it only when 1ma made the key", async () => {
+    const t = await events();
+    const keyFile = (id: string) => join(t.bb.storage.experimental_directory(), "routine-keys", id);
+    const plain = await t.created();
+    const renewed = await t.rpc<{ address: string; key: string | null }>(
+      "bots.v2.newRoutineAddress",
+      { routineId: plain.routineId },
+    );
+    expect(renewed.key).toBeNull();
+    const [, , token] = ADDRESS.exec(renewed.address)!;
+    expect((await t.deliver(plain, "{}")).status).toBe(404);
+    expect((await t.deliver({ ...plain, token: token! }, "{}")).status).toBe(202);
+    expect(existsSync(keyFile(plain.routineId))).toBe(false);
+    const signed = await t.created({ name: "Signed leads", signature: "standard-webhooks" });
+    const before = readFileSync(keyFile(signed.routineId), "utf8");
+    const made = await t.rpc<{ address: string; key: string | null }>("bots.v2.newRoutineAddress", {
+      routineId: signed.routineId,
+    });
+    expect(made.key).toMatch(/^whsec_/u);
+    expect(made.key).not.toBe(before);
+    expect(readFileSync(keyFile(signed.routineId), "utf8")).toBe(made.key);
+  });
+
+  it("take the sender's own key from the owner's page and from then on only events it signed", async () => {
+    const t = await events();
+    const address = await t.created();
+    const setKey = (key: string) =>
+      t.rpc("bots.v2.setRoutineSenderKey", { routineId: address.routineId, key });
+    for (const bad of [
+      "nope",
+      `whsec_${randomBytes(8).toString("base64")}`,
+      `whsec_${randomBytes(32).toString("base64").slice(0, -2)}`,
+      `whsec_${randomBytes(65).toString("base64")}`,
+    ])
+      await expect(setKey(bad), bad).rejects.toThrow(strings.routines.badKey);
+    expect(t.routine(address.routineId).trigger).toMatchObject({ signature: { scheme: "none" } });
+    expect((await t.deliver(address, "{}")).status).toBe(202);
+    const key = `whsec_${randomBytes(32).toString("base64")}`;
+    await setKey(`  ${key}\n`);
+    expect(t.routine(address.routineId).trigger).toMatchObject({
+      signature: { scheme: "standard-webhooks", keyOrigin: "imported" },
+    });
+    const page = await t.rpc<RoutineDetail>("bots.v2.routine", { routineId: address.routineId });
+    expect(page.events!.signature).toBe("imported");
+    expect(JSON.stringify(page)).not.toContain(key.slice(6));
+    expect((await t.deliver(address, '{"n":1}')).status).toBe(404);
+    const at = new Date();
+    const body = '{"n":2}';
+    const signed = {
+      "webhook-id": "msg_1",
+      "webhook-timestamp": String(Math.floor(at.getTime() / 1000)),
+      "webhook-signature": new Webhook(key).sign("msg_1", at, body),
+    };
+    expect((await t.deliver(address, body, signed)).status).toBe(202);
+    const renewed = await t.rpc<{ address: string; key: string | null }>(
+      "bots.v2.newRoutineAddress",
+      { routineId: address.routineId },
+    );
+    expect(renewed.key).toBeNull();
+    expect(t.routine(address.routineId).trigger).toMatchObject({
+      signature: { scheme: "standard-webhooks", keyOrigin: "imported" },
+    });
+  });
 });
 
 const WEEKLY_TRIGGER = { type: "schedule", cron: "0 9 * * 1", timezone: "Europe/Warsaw" } as const;
@@ -7172,6 +7298,9 @@ describe("routines on the owner's pages and in the terminal", () => {
       proposed: false,
       nextRunAt: on.nextRunAt,
       now: null,
+      onEvent: false,
+      inSetup: false,
+      lastEventAt: null,
     });
     expect(byId.get(proposed.id)).toMatchObject({ enabled: false, proposed: true, now: null });
     expect(byId.get(off.id)).toMatchObject({ enabled: false, proposed: false, nextRunAt: null });
@@ -7271,6 +7400,8 @@ describe("routines on the owner's pages and in the terminal", () => {
       ["bots.v2.setRoutineEnabled", { enabled: false }],
       ["bots.v2.runRoutine", {}],
       ["bots.v2.removeRoutine", {}],
+      ["bots.v2.newRoutineAddress", {}],
+      ["bots.v2.setRoutineSenderKey", { key: `whsec_${randomBytes(32).toString("base64")}` }],
     ] as const)
       await expect(t.rpc(method, { routineId: routine.id, ...input }), method).rejects.toThrow(
         strings.routines.unavailable,
@@ -7286,6 +7417,8 @@ describe("routines on the owner's pages and in the terminal", () => {
       ["bots.v2.setRoutineEnabled", { enabled: true }],
       ["bots.v2.runRoutine", {}],
       ["bots.v2.removeRoutine", {}],
+      ["bots.v2.newRoutineAddress", {}],
+      ["bots.v2.setRoutineSenderKey", { key: `whsec_${randomBytes(32).toString("base64")}` }],
     ] as const)
       await expect(
         t.harness.behavior.callRpc(

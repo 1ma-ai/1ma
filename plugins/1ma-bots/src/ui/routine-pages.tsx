@@ -11,7 +11,16 @@ import {
   ConfirmDeleteDialogContent,
 } from "@/components/ui/confirm-delete-dialog";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Icon, type IconName } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { OptionDisplay } from "@/components/ui/option-display";
 import {
   ResourcePagination,
@@ -46,9 +55,11 @@ import {
   botsRpc,
   type BotSummary,
   type RoutineDetail,
+  type RoutineEvents,
   type RoutineRunSummary,
   type RoutineSummary,
 } from "../contract.js";
+import { Field } from "./field.js";
 import { LookImage } from "./look-picker.js";
 import { PANEL_PATH } from "./panel.js";
 
@@ -82,6 +93,7 @@ const isOn = (routine: RoutineSummary) => routine.enabled && routine.pausedReaso
 // waits for its next time.
 export function routineState(routine: RoutineSummary): string | null {
   if (routine.now !== null) return text.state[routine.now];
+  if (routine.inSetup) return text.settingUp;
   if (routine.proposed) return text.state.proposed;
   if (!routine.enabled) return text.state.off;
   return routine.pausedReason === null ? null : text.state[routine.pausedReason];
@@ -133,13 +145,23 @@ function RoutineMetadata({ routine, coworker }: { routine: RoutineSummary; cowor
         <MetadataItem key="project" icon="Folder" iconLabel={text.project}>
           {routine.project ?? text.noProject}
         </MetadataItem>,
-        <MetadataItem key="schedule" icon="DateTime" iconLabel={text.schedule}>
-          {routine.schedule}
-        </MetadataItem>,
+        routine.onEvent ? (
+          <MetadataItem key="schedule" icon="Zap" iconLabel={text.schedule}>
+            {text.onEvent}
+          </MetadataItem>
+        ) : (
+          <MetadataItem key="schedule" icon="DateTime" iconLabel={text.schedule}>
+            {routine.schedule}
+          </MetadataItem>
+        ),
         state !== null ? (
           <span key="state" data-routine-state="">
             {state}
           </span>
+        ) : routine.onEvent ? (
+          routine.lastEventAt !== null ? (
+            <span key="last">{text.lastEvent(RUN_TIME.format(new Date(routine.lastEventAt)))}</span>
+          ) : null
         ) : routine.nextRunAt !== null ? (
           <MetadataItem key="next" icon="CalendarCheckOut02" iconLabel={text.nextRun}>
             {RUN_TIME.format(new Date(routine.nextRunAt))}
@@ -188,7 +210,16 @@ function ActionsMenu({
       label={text.actions(routine.name)}
       disabled={pending}
       items={[
-        { label: text.runNow, icon: "Play", disabled: !isOn(routine), onSelect: onRunNow },
+        ...(routine.onEvent
+          ? []
+          : [
+              {
+                label: text.runNow,
+                icon: "Play",
+                disabled: !isOn(routine),
+                onSelect: onRunNow,
+              } as const,
+            ]),
         { label: text.pause, icon: "Pause", disabled: !isOn(routine), onSelect: onPause },
         { kind: "separator" },
         { label: text.remove, icon: "Trash2", tone: "destructive", onSelect: onDelete },
@@ -592,6 +623,305 @@ function RunRow({
   );
 }
 
+const ev = text.events;
+
+function sizeOf(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function Dot({ className }: { className: string }) {
+  return <span aria-hidden className={cn("size-2 shrink-0 rounded-full", className)} />;
+}
+
+function Line({ children, label }: { children: ReactNode; label?: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2.5 px-2 py-1.5 text-sm">
+      {label === undefined ? null : (
+        <span className="w-36 shrink-0 text-muted-foreground">{label}</span>
+      )}
+      {children}
+    </div>
+  );
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <div className="rounded-sm bg-surface-recessed px-3 py-2.5 text-sm text-muted-foreground">
+      {children}
+    </div>
+  );
+}
+
+function CopyField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <div className="flex min-w-0 items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-sm bg-background px-2 py-1.5 font-mono text-xs">
+          {value}
+        </code>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            void navigator.clipboard.writeText(value).then(
+              () => toast.success(ev.copied),
+              (error: unknown) => toast.error(errorText(error)),
+            )
+          }
+        >
+          <Icon name="Copy" className="size-3.5" aria-hidden />
+          {ev.copy}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function SenderKeyDialog({
+  routineId,
+  open,
+  onOpenChange,
+}: {
+  routineId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const save = useRpcMutation({ contract: botsRpc, method: "bots.v2.setRoutineSenderKey" });
+  const [key, setKey] = useState("");
+  const close = () => {
+    setKey("");
+    onOpenChange(false);
+  };
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !save.isPending) close();
+      }}
+    >
+      <DialogContent>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            save.mutate({ routineId, key }).then(
+              () => {
+                toast.success(ev.keySaved);
+                close();
+              },
+              (error: unknown) => toast.error(errorText(error)),
+            );
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{ev.keyTitle}</DialogTitle>
+            <DialogDescription>{ev.keyDescription}</DialogDescription>
+          </DialogHeader>
+          <Field id="routine-sender-key" label={ev.keyLabel}>
+            <Input
+              id="routine-sender-key"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              required
+              maxLength={200}
+              value={key}
+              onChange={(event) => setKey(event.target.value)}
+            />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={save.isPending} onClick={close}>
+              {ev.cancel}
+            </Button>
+            <Button type="submit" disabled={save.isPending || key.trim() === ""}>
+              {ev.keySave}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// An event routine's trigger, what came in and what it started. Its address
+// and a key 1ma made are shown once, right after they are made.
+function EventSections({
+  routineId,
+  inSetup,
+  events,
+  onOpenThread,
+}: {
+  routineId: string;
+  inSetup: boolean;
+  events: RoutineEvents;
+  onOpenThread: (threadId: string) => void;
+}) {
+  const renew = useRpcMutation({ contract: botsRpc, method: "bots.v2.newRoutineAddress" });
+  const [issued, setIssued] = useState<{ address: string; key: string | null } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [keyOpen, setKeyOpen] = useState(false);
+  const makeAddress = () =>
+    renew.mutate({ routineId }).then(
+      (made) => {
+        setIssued(made);
+        setConfirming(false);
+      },
+      (error: unknown) => toast.error(errorText(error)),
+    );
+  const trigger = (
+    <ResourceActivitySection label={ev.whenItRuns}>
+      <ResourceDetailCollection className="divide-border/60">
+        {inSetup ? null : (
+          <>
+            <Line label={ev.conditions}>
+              <span className="min-w-0 flex-1 truncate">{events.conditions || ev.always}</span>
+            </Line>
+            <Line label={ev.sees}>
+              <span className="min-w-0 flex-1 truncate">
+                {events.fields.length === 0 ? ev.seesNothing : events.fields.join(", ")}
+              </span>
+            </Line>
+            <Line label={ev.limit}>
+              <span className="min-w-0 flex-1 truncate">{ev.perHour(events.maxPerHour)}</span>
+            </Line>
+          </>
+        )}
+        <Line label={ev.address}>
+          <span className="min-w-0 flex-1 truncate">
+            {events.addressIssuedAt === null
+              ? ev.noAddress
+              : ev.issued(RUN_TIME.format(new Date(events.addressIssuedAt)))}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={renew.isPending}
+            onClick={() => (events.addressIssuedAt === null ? makeAddress() : setConfirming(true))}
+          >
+            {ev.newAddress}
+          </Button>
+        </Line>
+        <Line label={ev.signature}>
+          <span className="min-w-0 flex-1 truncate">{ev.signatureOf[events.signature]}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => setKeyOpen(true)}>
+            {events.signature === "imported" ? ev.replaceKey : ev.addKey}
+          </Button>
+        </Line>
+      </ResourceDetailCollection>
+      {issued === null ? null : (
+        <div className="mt-2 flex flex-col gap-2 rounded-sm bg-surface-recessed p-3">
+          <CopyField label={ev.address} value={issued.address} />
+          {issued.key === null ? null : <CopyField label={ev.signingKey} value={issued.key} />}
+          <span className="text-xs text-muted-foreground">{ev.shownOnce}</span>
+        </div>
+      )}
+      <ConfirmDeleteDialog
+        open={confirming}
+        onOpenChange={(open) => {
+          if (!open && !renew.isPending) setConfirming(false);
+        }}
+      >
+        <ConfirmDeleteDialogContent
+          title={ev.newAddressTitle}
+          description={ev.newAddressConfirm}
+          confirmLabel={ev.newAddress}
+          pending={renew.isPending}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void makeAddress()}
+        />
+      </ConfirmDeleteDialog>
+      <SenderKeyDialog routineId={routineId} open={keyOpen} onOpenChange={setKeyOpen} />
+    </ResourceActivitySection>
+  );
+  if (inSetup)
+    return (
+      <>
+        <Note>
+          {events.setupUntil !== null
+            ? ev.setup(
+                events.samples.length,
+                events.samplesMax,
+                RUN_TIME.format(new Date(events.setupUntil)),
+              )
+            : ev.setupOver}
+        </Note>
+        {events.samples.length === 0 ? null : (
+          <ResourceActivitySection label={ev.samples}>
+            <ResourceDetailCollection className="divide-border/60">
+              {events.samples.map((sample) => (
+                <Line key={sample.id}>
+                  <Dot className="bg-[var(--chart-1)]" />
+                  <span className="shrink-0">{RUN_TIME.format(new Date(sample.at))}</span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-subtle-foreground">
+                    {ev.sample(sample.contentType, sizeOf(sample.size), sample.fields)}
+                  </span>
+                </Line>
+              ))}
+            </ResourceDetailCollection>
+          </ResourceActivitySection>
+        )}
+        {trigger}
+      </>
+    );
+  return (
+    <>
+      {trigger}
+      <ResourceActivitySection label={ev.recent}>
+        <ResourceDetailCollection className="divide-border/60">
+          {events.recent.map((event) => {
+            const threadId = event.opened ? (event.run?.threadId ?? null) : null;
+            const body = (
+              <>
+                <Dot className={event.opened ? "bg-success" : "bg-muted-foreground/50"} />
+                <span className="shrink-0 text-sm">{RUN_TIME.format(new Date(event.at))}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-subtle-foreground">
+                  {event.opened ? ev.opened(event.batch) : ev.joined}
+                </span>
+              </>
+            );
+            return threadId === null ? (
+              <div key={event.id} className="flex min-w-0 items-center gap-2.5 px-2 py-1.5">
+                {body}
+              </div>
+            ) : (
+              <button
+                key={event.id}
+                type="button"
+                onClick={() => onOpenThread(threadId)}
+                className="group/run flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {body}
+                <Icon
+                  name="ChevronRight"
+                  className="size-3.5 shrink-0 text-subtle-foreground opacity-0 transition-opacity group-hover/run:opacity-100 group-focus-visible/run:opacity-100"
+                  aria-hidden
+                />
+              </button>
+            );
+          })}
+          {events.recent.length === 0 ? (
+            <Line>
+              <span className="text-muted-foreground">{ev.noEvents}</span>
+            </Line>
+          ) : null}
+          <Line>
+            <Dot className="bg-muted-foreground" />
+            <span className="shrink-0">{ev.today}</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-subtle-foreground">
+              {ev.counts(events.today.filtered, events.today.duplicate, events.today.over)}
+            </span>
+          </Line>
+        </ResourceDetailCollection>
+      </ResourceActivitySection>
+    </>
+  );
+}
+
 function RoutineDetailView({
   routine,
   bot,
@@ -653,21 +983,31 @@ function RoutineDetailView({
             {routine.message}
           </ResourcePromptPreview>
         </ResourceDefinitionSection>
+        {routine.events === null ? null : (
+          <EventSections
+            routineId={routine.id}
+            inSetup={routine.inSetup}
+            events={routine.events}
+            onOpenThread={(threadId) => actions.navigate.toThread(threadId)}
+          />
+        )}
         <ResourceActivitySection label={text.runs}>
           {routine.runs.length === 0 ? (
             <ResourceDetailCollection>
               <div className="flex min-w-0 flex-col items-center gap-2 px-2 py-3 text-center text-sm">
                 <span className="text-muted-foreground">{text.noRuns}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={actions.pending || !isOn(routine)}
-                  onClick={() => void actions.runNow(routine.id)}
-                >
-                  <Icon name="Play" className="size-3.5" aria-hidden />
-                  {text.runNow}
-                </Button>
+                {routine.onEvent ? null : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={actions.pending || !isOn(routine)}
+                    onClick={() => void actions.runNow(routine.id)}
+                  >
+                    <Icon name="Play" className="size-3.5" aria-hidden />
+                    {text.runNow}
+                  </Button>
+                )}
               </div>
             </ResourceDetailCollection>
           ) : (

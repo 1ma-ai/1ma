@@ -382,6 +382,9 @@ export const routineSummarySchema = z.object({
   project: z.string().nullable(),
   nextRunAt: z.number().nullable(),
   now: z.enum(["queued", "running", "waiting"]).nullable(),
+  onEvent: z.boolean(),
+  inSetup: z.boolean(),
+  lastEventAt: z.number().nullable(),
 });
 export type RoutineSummary = z.infer<typeof routineSummarySchema>;
 
@@ -397,11 +400,48 @@ export const routineRunSchema = z.object({
 });
 export type RoutineRunSummary = z.infer<typeof routineRunSchema>;
 
+// What an event routine's page shows: never its address, key or values.
+export const routineEventsSchema = z.object({
+  // Until when test events are taken; null when they are not.
+  setupUntil: z.number().nullable(),
+  conditions: z.string(),
+  fields: z.array(z.string()),
+  maxPerHour: z.number().int(),
+  addressIssuedAt: z.number().nullable(),
+  signature: z.enum(["none", "made", "imported"]),
+  recent: z.array(
+    z.object({
+      id: z.string(),
+      at: z.number(),
+      opened: z.boolean(),
+      run: routineRunSchema.nullable(),
+      batch: z.number().int(),
+    }),
+  ),
+  today: z.object({
+    filtered: z.number().int(),
+    duplicate: z.number().int(),
+    over: z.number().int(),
+  }),
+  samples: z.array(
+    z.object({
+      id: z.string(),
+      at: z.number(),
+      contentType: z.string(),
+      size: z.number().int(),
+      fields: z.number().int(),
+    }),
+  ),
+  samplesMax: z.number().int(),
+});
+export type RoutineEvents = z.infer<typeof routineEventsSchema>;
+
 export const routineDetailSchema = routineSummarySchema.extend({
   message: z.string(),
   model: z.string().nullable(),
   timeLimitMinutes: z.number().int(),
   runs: z.array(routineRunSchema),
+  events: routineEventsSchema.nullable(),
 });
 export type RoutineDetail = z.infer<typeof routineDetailSchema>;
 
@@ -556,6 +596,16 @@ export const routineWrites = {
     output: z.object({ threadId: z.string().nullable() }),
   },
   "bots.v2.removeRoutine": { input: routineId, output: ok },
+  // A new address for an event routine, shown this once; the old one stops.
+  "bots.v2.newRoutineAddress": {
+    input: routineId,
+    output: z.object({ address: z.string(), key: z.string().nullable() }),
+  },
+  // The sender's own signing key; it is never shown again.
+  "bots.v2.setRoutineSenderKey": {
+    input: routineId.extend({ key: z.string().max(200) }),
+    output: ok,
+  },
 } as const satisfies Record<string, PluginRpcMethodContract>;
 
 export const botsRpc = { ...botsReads, ...botsWrites, ...routineWrites };

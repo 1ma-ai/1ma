@@ -832,7 +832,7 @@ describe("event runs", () => {
     await t.scheduler.sweep();
     expect(startedRuns(t)).toBe(1);
     const now = () =>
-      routineViews(t.store, t.scheduler.taskStateOf, new Map()).summary(
+      routineViews(t.store, t.scheduler.taskStateOf, new Map(), t.clock.now).summary(
         getRoutine(t.store, leads.id)!,
       ).now;
     expect(now()).toBe("waiting");

@@ -2125,6 +2125,7 @@ export default function botsPlugin(
           project.name,
         ]),
       ),
+      now(),
     );
   // The owner's pages act for the owner; another plugin does not.
   const asOwner = (ctx: ExperimentalPluginRpcHandlerContext) => {
@@ -2281,6 +2282,16 @@ export default function botsPlugin(
     "bots.v2.removeRoutine": ({ routineId }, ctx) => {
       asOwner(ctx);
       ownerRoutines.remove(routineId, "owner");
+      return { ok: true as const };
+    },
+    "bots.v2.newRoutineAddress": ({ routineId }, ctx) => {
+      asOwner(ctx);
+      const { address, key } = ownerRoutines.newAddress(routineId, undefined, "owner");
+      return { address, key };
+    },
+    "bots.v2.setRoutineSenderKey": ({ routineId, key }, ctx) => {
+      asOwner(ctx);
+      ownerRoutines.senderKey(routineId, key, "owner");
       return { ok: true as const };
     },
   });
