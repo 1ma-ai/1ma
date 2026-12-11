@@ -196,7 +196,7 @@
 ["apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx","className=\"flex min-h-8 w-full min-w-0 cursor-default items-center gap-1.5 rounded-none px-3 py-1.5 text-xs text-foreground\""],
 ["apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx","className=\"relative cursor-pointer rounded-sm text-muted-foreground underline decoration-transparent underline-offset-2 transition-colors after:absolute after:-inset-x-1.5 after:-inset-y-2 after:content-[''] hover:text-destructive-text hover:decoration-current focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\""],
 ["apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.tsx","className=\"flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground\""],
-["apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx","<span className=\"absolute -bottom-1.5 -right-1.5 inline-flex rounded-full bg-background\">"],
+["apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx","<span className=\"absolute -bottom-1.5 -right-1.5 inline-flex rounded-full bg-background [&_[data-icon-root]]:size-3\">"],
 ["apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx","\"flex size-6 shrink-0 items-center justify-center rounded-md text-subtle-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\";"],
 ["apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx","className=\"rounded-none\""],
 ["apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx","const TODO_ACTIVE_ROW_CLASS = \"shadow-none ring-0\";"],

@@ -16,8 +16,8 @@ ThreadStatusGlyph instead of its own icons, and its needs-input badge takes
 the waiting colour. Mobile maps the new utilities and theme.native.ts is
 regenerated; the component registry is rebuilt.
 ---
- .../banner/ThreadPromptContextBanner.test.tsx | 43 ++++++++++-
- .../banner/ThreadPromptContextBanner.tsx      | 27 +++----
+ .../banner/ThreadPromptContextBanner.test.tsx | 51 ++++++++++++-
+ .../banner/ThreadPromptContextBanner.tsx      | 32 +++-----
  .../thread/ThreadStatusGlyph.test.tsx         | 32 ++++++++
  .../components/thread/ThreadStatusGlyph.tsx   |  8 +-
  apps/app/src/components/ui/theme.css          |  9 +++
@@ -26,13 +26,21 @@ regenerated; the component registry is rebuilt.
  apps/mobile/src/theme/theme.native.ts         | 75 +++++++++++++++++++
  .../r/sidebar-row-classes.json                |  2 +-
  .../src/components/ui/sidebar-row-classes.ts  |  6 +-
- 10 files changed, 197 insertions(+), 23 deletions(-)
+ 10 files changed, 204 insertions(+), 29 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
-index 2a55a41..29d1364 100644
+index 2a55a41..b7a0390 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 +++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
-@@ -505,11 +505,50 @@ describe("ThreadPromptContextBanner", () => {
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ 
+-import { act, cleanup, render, screen } from "@testing-library/react";
++import { act, cleanup, render, screen, within } from "@testing-library/react";
+ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+ import type { ReactElement } from "react";
+ import { MemoryRouter } from "react-router-dom";
+@@ -505,11 +505,56 @@ describe("ThreadPromptContextBanner", () => {
  
      expect(markup).toContain(">2<");
      expect(markup).not.toContain(">+");
@@ -68,8 +76,9 @@ index 2a55a41..29d1364 100644
 +      );
 +
 +    const expanded = renderBanner(CHILD_THREADS);
-+    const waiting = screen.getByLabelText("Thread needs user input");
-+    const working = screen.getByLabelText("Thread working");
++    const rows = within(screen.getByRole("list"));
++    const waiting = rows.getByLabelText("Thread needs user input");
++    const working = rows.getByLabelText("Thread working");
 +    expect(waiting.classList).toContain("text-status-input");
 +    expect(waiting.classList).toContain("size-3.5");
 +    expect(working.classList).toContain("text-status-working");
@@ -77,8 +86,13 @@ index 2a55a41..29d1364 100644
 +    expanded.unmount();
 +
 +    renderBanner(null);
-+    expect(screen.getByLabelText("Needs input").classList).toContain(
-+      "text-status-input",
++    const badge = within(
++      screen.getByRole("button", { name: /active child threads$/ }),
++    ).getByLabelText("Thread needs user input");
++    expect(badge.classList).toContain("text-status-input");
++    expect(badge.hasAttribute("data-icon-root")).toBe(true);
++    expect(badge.parentElement?.className).toContain(
++      "[&_[data-icon-root]]:size-3",
 +    );
 +  });
 +
@@ -86,20 +100,19 @@ index 2a55a41..29d1364 100644
      expect(isThreadDisplayStatusBannerActive("waiting-for-host")).toBe(true);
    });
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
-index f04bbfc..376145c 100644
+index f04bbfc..d4587b0 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
 +++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
-@@ -68,7 +68,8 @@ import {
+@@ -68,7 +68,7 @@ import {
    useThreadTitleDisplayText,
  } from "@/components/thread/ThreadTitleMentions";
  import { childThreadNoun } from "@/lib/child-thread-copy";
 -import { SIDEBAR_WORKING_STATUS_COLOR_CLASS } from "@bb/shared-ui/sidebar-row-classes";
-+import { SIDEBAR_WAITING_STATUS_COLOR_CLASS } from "@bb/shared-ui/sidebar-row-classes";
 +import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
  import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
  
  interface ThreadPromptChildThreadItem {
-@@ -179,22 +180,14 @@ function ChildThreadsBody({
+@@ -179,22 +179,14 @@ function ChildThreadsBody({
            : undefined;
          const content = (
            <>
@@ -129,15 +142,21 @@ index f04bbfc..376145c 100644
              {pending ? (
                <ChildQuestionSummary
                  childTitle={<ThreadTitle title={item.title} tooltip />}
-@@ -264,7 +257,7 @@ function ChildThreadsHeaderIcon({ needsInput }: { needsInput: boolean }) {
-       <span className="absolute -bottom-1.5 -right-1.5 inline-flex rounded-full bg-background">
-         <Icon
-           name="CircleQuestion"
+@@ -261,12 +253,8 @@ function ChildThreadsHeaderIcon({ needsInput }: { needsInput: boolean }) {
+         className="size-3.5 text-muted-foreground"
+         aria-hidden="true"
+       />
+-      <span className="absolute -bottom-1.5 -right-1.5 inline-flex rounded-full bg-background">
+-        <Icon
+-          name="CircleQuestion"
 -          className="size-3 text-foreground/80"
-+          className={cn("size-3", SIDEBAR_WAITING_STATUS_COLOR_CLASS)}
-           aria-label="Needs input"
-         />
+-          aria-label="Needs input"
+-        />
++      <span className="absolute -bottom-1.5 -right-1.5 inline-flex rounded-full bg-background [&_[data-icon-root]]:size-3">
++        <ThreadStatusGlyph indicator="waiting-for-input" size="compact" />
        </span>
+     </span>
+   ) : (
 diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
 index e10501e..a900c41 100644
 --- a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
