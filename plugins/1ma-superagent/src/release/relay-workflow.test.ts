@@ -73,7 +73,7 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
       ]),
     },
     experimental_callHostRpc: ({ method }) =>
-      method === "prepareReview" ? { path: "/detached", ownerNeeded: false, families: [] } : null,
+      method === "prepareReview" ? { path: "/detached", families: [] } : null,
     sdk: {
       system: { config: async () => ({ primaryHostId: "mac" }) },
       projects: {
@@ -232,7 +232,7 @@ it("reviews the pull request of a server that calls in and takes its author's re
     expect(
       await mac.harness.behavior.callAgentTool(
         "sa_review_verdict",
-        { blockers: [{ file: "a", line: 1, scenario: "loses data" }], ownerNeeded: false },
+        { blockers: [{ file: "a", line: 1, scenario: "loses data" }] },
         { threadId: "thr_review1", projectId: "app" },
       ),
     ).toBe("ok");

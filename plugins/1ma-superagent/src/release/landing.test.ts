@@ -52,7 +52,6 @@ const TARGET: Target = {
   id: "gh",
   repo: REPO,
   repoPath: "/repo",
-  ownerPaths: [],
   reviewModels: [{ providerId: "codex", model: "m" }],
   mode: "live",
   landing: "github",
@@ -345,8 +344,8 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
     );
     db.prepare(
       `INSERT INTO release_reviews(attempt_id,target_id,repo,pr,head_sha,attempt,model_index,
-         repo_path,state,blockers_json,owner_needed,owner_attention,created_at,updated_at)
-       VALUES(?,'gh',?,?,?,1,0,'/repo','done','[]',0,NULL,1,1)`,
+         repo_path,state,blockers_json,owner_attention,created_at,updated_at)
+       VALUES(?,'gh',?,?,?,1,0,'/repo','done','[]',NULL,1,1)`,
     ).run(`rev-${number}-${head.slice(0, 4)}`, REPO, number, head);
     world.pulls.set(number, openPull(number, head));
   }

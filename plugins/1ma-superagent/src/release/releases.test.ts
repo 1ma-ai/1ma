@@ -42,7 +42,6 @@ function fixture(mode: "shadow" | "live" = "live") {
     id: "app",
     repo: "a/b",
     repoPath: "/repo",
-    ownerPaths: [],
     reviewModels: [{ providerId: "codex", model: "m" }],
     mode,
     landing: "push",
@@ -66,7 +65,6 @@ function fixture(mode: "shadow" | "live" = "live") {
     fields: {
       state?: string;
       blockers?: unknown[];
-      ownerNeeded?: boolean;
       attention?: string | null;
     } = {},
   ) => {
@@ -80,8 +78,8 @@ function fixture(mode: "shadow" | "live" = "live") {
       ).n + 1;
     db.prepare(
       `INSERT INTO release_reviews(attempt_id,target_id,repo,pr,head_sha,attempt,model_index,repo_path,state,
-        blockers_json,owner_needed,owner_attention,created_at,updated_at)
-       VALUES(?,'app','a/b',?,?,?,0,'/repo',?,?,?,?,1,1)`,
+        blockers_json,owner_attention,created_at,updated_at)
+       VALUES(?,'app','a/b',?,?,?,0,'/repo',?,?,?,1,1)`,
     ).run(
       `rev-${number}-${head.slice(0, 4)}-${attempt}`,
       number,
@@ -89,7 +87,6 @@ function fixture(mode: "shadow" | "live" = "live") {
       attempt,
       fields.state ?? "done",
       JSON.stringify(fields.blockers ?? []),
-      Number(fields.ownerNeeded ?? false),
       fields.attention ?? null,
     );
   };
@@ -214,28 +211,19 @@ function fixture(mode: "shadow" | "live" = "live") {
   };
 }
 
-it("queues only heads accepted at exactly that head, with owner approval where needed", () => {
+it("queues only heads accepted at exactly that head", () => {
   const f = fixture();
   f.record(1, H1);
   f.review(1, H1);
   f.record(2, H2);
   f.review(2, H2, { blockers: [{ file: "x", line: 1, scenario: "s" }] });
-  f.record(3, "3".repeat(40));
-  f.review(3, "3".repeat(40), { ownerNeeded: true });
   f.record(4, "4".repeat(40));
   f.review(4, OLD);
-  f.record(5, "5".repeat(40));
-  f.review(5, "5".repeat(40), { ownerNeeded: true });
   f.record(6, "6".repeat(40));
   f.review(6, "6".repeat(40), { state: "running" });
   f.record(7, "7".repeat(40), { draft: true });
   f.review(7, "7".repeat(40));
-  f.db.prepare("INSERT INTO release_approvals VALUES('a/b', 5, ?, 1)").run("5".repeat(40));
-  f.db.prepare("INSERT INTO release_approvals VALUES('a/b', 3, ?, 1)").run(OLD);
-  expect(f.releases.queue(f.target, f.now())).toEqual([
-    { pr: 1, sha: H1 },
-    { pr: 5, sha: "5".repeat(40) },
-  ]);
+  expect(f.releases.queue(f.target, f.now())).toEqual([{ pr: 1, sha: H1 }]);
   expect(f.releases.queue(f.target, f.now() + 1)).toEqual([]);
 });
 
@@ -310,38 +298,6 @@ it("stops and continues a target", async () => {
   expect(await f.releases.act({ action: "stop", targetId: "other" })).toEqual({
     ok: false,
     refusal: "unknown_target",
-  });
-});
-
-it("approves only the current head and the approval does not carry over", async () => {
-  const f = fixture();
-  f.record(1, H1);
-  f.review(1, H1, { ownerNeeded: true });
-  expect(await f.releases.act({ action: "approve", targetId: "app", pr: 1, head: OLD })).toEqual({
-    ok: false,
-    refusal: "not_current",
-  });
-  expect(await f.releases.act({ action: "approve", targetId: "app", pr: 2, head: H1 })).toEqual({
-    ok: false,
-    refusal: "not_current",
-  });
-  expect(await f.releases.act({ action: "approve", targetId: "app", pr: 1, head: H1 })).toEqual({
-    ok: true,
-    refusal: null,
-  });
-  expect(f.releases.queue(f.target, f.now())).toEqual([{ pr: 1, sha: H1 }]);
-  f.record(1, H2);
-  f.review(1, H2, { ownerNeeded: true });
-  expect(f.releases.queue(f.target, f.now())).toEqual([]);
-});
-
-it("refuses an approval where the review did not ask for one", async () => {
-  const f = fixture();
-  f.record(1, H1);
-  f.review(1, H1);
-  expect(await f.releases.act({ action: "approve", targetId: "app", pr: 1, head: H1 })).toEqual({
-    ok: false,
-    refusal: "not_allowed",
   });
 });
 
@@ -430,21 +386,20 @@ it("shows the queue, the live step, the published SHA and the last pass", async 
   const f = fixture();
   f.state.commands.set("deploy", { status: "running", tail: "" });
   f.record(1, H1);
-  f.review(1, H1, { ownerNeeded: true });
-  await f.pass();
+  f.review(1, H1);
   let view = f.releases.view(true).targets[0];
   expect(view).toMatchObject({
     id: "app",
     mode: "live",
-    queue: [{ pr: 1, head: H1, review: "owner_needed", canApprove: true }],
+    queue: [{ pr: 1, head: H1, review: "accepted" }],
     run: null,
-    lastPassAt: f.now(),
+    lastPassAt: null,
   });
-  await f.releases.act({ action: "approve", targetId: "app", pr: 1, head: H1 });
+  await f.pass();
+  expect(f.releases.view(true).targets[0]?.lastPassAt).toBe(f.now());
   f.tick(1000);
   await f.passes(4);
   view = f.releases.view(true).targets[0];
-  expect(view?.queue[0]?.review).toBe("approved");
   expect(view?.run).toMatchObject({ step: "deploying", prs: [1] });
   f.state.commands.set("deploy", finished(0));
   await f.passes(2);

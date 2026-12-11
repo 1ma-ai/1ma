@@ -141,16 +141,6 @@ function Target({
                     {text.retry}
                   </button>
                 ) : null}
-                {row.canApprove ? (
-                  <button
-                    type="button"
-                    className={button}
-                    disabled={busy}
-                    onClick={() => act({ action: "approve", ...ref })}
-                  >
-                    {text.approve}
-                  </button>
-                ) : null}
                 {row.canHelp ? (
                   <button
                     type="button"

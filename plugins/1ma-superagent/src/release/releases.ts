@@ -50,9 +50,7 @@ interface LatestReview {
   attempt_id: string;
   state: string;
   blockers_json: string;
-  owner_needed: number;
   owner_attention: string | null;
-  approved: number;
   helper_thread: string | null;
   helper: number;
 }
@@ -62,10 +60,7 @@ const done: ActResult = { ok: true, refusal: null };
 const refuse = (refusal: ActionRefusal): ActResult => ({ ok: false, refusal });
 
 const latestReviews = `
-  SELECT p.number AS pr, p.head_sha, r.attempt_id, r.state, r.blockers_json, r.owner_needed,
-    r.owner_attention,
-    EXISTS (SELECT 1 FROM release_approvals a
-      WHERE a.repo = p.repo AND a.pr = p.number AND a.head_sha = p.head_sha) AS approved,
+  SELECT p.number AS pr, p.head_sha, r.attempt_id, r.state, r.blockers_json, r.owner_attention,
     h.thread_id AS helper_thread, h.repo IS NOT NULL AS helper
   FROM pr_links p
   LEFT JOIN release_reviews r ON r.repo = p.repo AND r.pr = p.number AND r.head_sha = p.head_sha
@@ -91,7 +86,6 @@ function reviewState(row: LatestReview): (typeof REVIEW_STATES)[number] {
   if (row.state === "failed") return "failed";
   if (row.state !== "done") return "reviewing";
   if (row.blockers_json !== "[]") return "blockers";
-  if (row.owner_needed === 1) return row.approved === 1 ? "approved" : "owner_needed";
   return "accepted";
 }
 
@@ -155,8 +149,6 @@ export class Releases {
            AND r.attempt = (SELECT MAX(x.attempt) FROM release_reviews x
              WHERE x.repo = r.repo AND x.pr = r.pr AND x.head_sha = r.head_sha)
            AND r.state = 'done' AND r.blockers_json = '[]'
-           AND (r.owner_needed = 0 OR EXISTS (SELECT 1 FROM release_approvals a
-             WHERE a.repo = p.repo AND a.pr = p.number AND a.head_sha = p.head_sha))
            AND NOT EXISTS (SELECT 1 FROM release_runs run, json_each(run.heads_json) j
              WHERE run.target_id = ? AND run.outcome IN ('released', 'reverted')
                AND json_extract(j.value, '$.pr') = p.number
@@ -424,15 +416,6 @@ export class Releases {
           this.reviews.retry(target.repo, action.pr, action.head) ? done : refuse("not_allowed"),
         );
       }
-      case "approve": {
-        const row = this.current(target, action.pr, action.head);
-        if (!row) return refuse("not_current");
-        if (row.state !== "done" || row.owner_needed !== 1) return refuse("not_allowed");
-        this.db
-          .prepare("INSERT OR IGNORE INTO release_approvals VALUES(?, ?, ?, ?)")
-          .run(target.repo, action.pr, action.head, this.now());
-        return this.changed(done);
-      }
       case "helper":
         return this.changed(await this.helper(target, action.pr, action.head));
     }
@@ -545,7 +528,6 @@ export class Releases {
             attention: row.owner_attention,
             helperThreadId: row.helper_thread,
             canRetry: review === "failed",
-            canApprove: review === "owner_needed",
             canHelp:
               review === "blockers" &&
               row.helper === 0 &&

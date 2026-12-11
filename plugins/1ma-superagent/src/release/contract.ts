@@ -36,7 +36,6 @@ const targetObject = z
       )
       .min(1)
       .max(32),
-    ownerPaths: z.array(z.string().min(1).max(1024)).max(256),
     mode: z.enum(RELEASE_MODES).default("shadow"),
     verify: command.optional(),
     deploy: command.optional(),
@@ -126,8 +125,6 @@ export const verdictSchema = z
           .strict(),
       )
       .max(10),
-    ownerNeeded: z.boolean(),
-    ownerReason: z.string().trim().max(800).optional(),
   })
   .strict();
 export type Verdict = z.infer<typeof verdictSchema>;

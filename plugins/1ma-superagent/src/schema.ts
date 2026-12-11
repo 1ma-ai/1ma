@@ -432,4 +432,8 @@ export const MIGRATIONS: string[] = [
   // Caller side: every thread whose superagent metadata this server wrote, kept for good so the
   // control's copy can be rebuilt when it starts again from nothing.
   `CREATE TABLE relay_written (thread_id TEXT PRIMARY KEY) STRICT`,
+  // Releases have no owner approval since step 9: a passed cross-family review is the whole gate.
+  `DROP TABLE release_approvals`,
+  `ALTER TABLE release_reviews DROP COLUMN owner_needed`,
+  `ALTER TABLE release_reviews DROP COLUMN owner_reason`,
 ];

@@ -104,8 +104,7 @@ it.each([
         ]),
       },
       experimental_callHostRpc: ({ method, input }) => {
-        if (method === "prepareReview")
-          return { path: "/detached", ownerNeeded: false, families: [] };
+        if (method === "prepareReview") return { path: "/detached", families: [] };
         if (method === "removeReview") removed.push(JSON.stringify(input));
         return null;
       },
@@ -176,7 +175,7 @@ it.each([
     const verdict = () =>
       mac.harness.behavior.callAgentTool(
         "sa_review_verdict",
-        { blockers: [{ file: "a", line: 1, scenario: "loses data" }], ownerNeeded: false },
+        { blockers: [{ file: "a", line: 1, scenario: "loses data" }] },
         { threadId: "thr_review1", projectId: "app" },
       );
     try {

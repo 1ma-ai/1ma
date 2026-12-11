@@ -7,15 +7,7 @@ const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const targetId = z.string().min(1).max(200);
 const pr = z.number().int().positive();
 
-export const REVIEW_STATES = [
-  "none",
-  "reviewing",
-  "failed",
-  "blockers",
-  "owner_needed",
-  "approved",
-  "accepted",
-] as const;
+export const REVIEW_STATES = ["none", "reviewing", "failed", "blockers", "accepted"] as const;
 
 const queueRowSchema = z.object({
   pr,
@@ -24,7 +16,6 @@ const queueRowSchema = z.object({
   attention: z.string().nullable(),
   helperThreadId: z.string().nullable(),
   canRetry: z.boolean(),
-  canApprove: z.boolean(),
   canHelp: z.boolean(),
 });
 
@@ -64,9 +55,7 @@ export type ReleaseTargetView = z.infer<typeof targetViewSchema>;
 export const releaseActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["stop", "continue", "retry"]), targetId }).strict(),
   z.object({ action: z.literal("retry_run"), targetId, attemptId: z.string().max(64) }).strict(),
-  z
-    .object({ action: z.enum(["retry_review", "approve", "helper"]), targetId, pr, head: sha })
-    .strict(),
+  z.object({ action: z.enum(["retry_review", "helper"]), targetId, pr, head: sha }).strict(),
 ]);
 export type ReleaseAction = z.infer<typeof releaseActionSchema>;
 

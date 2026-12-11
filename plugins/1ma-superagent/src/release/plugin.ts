@@ -107,7 +107,7 @@ export function registerRelease(
   const language = () => ownerLanguage(bb.sdk.threads.events, config().mainBotThreadId, signal)();
   const reviews = new Reviews(db, targets, {
     warn: (message) => bb.log.warn(message),
-    prepare: async (row, target) =>
+    prepare: async (row) =>
       host.call(
         "prepareReview",
         {
@@ -115,7 +115,6 @@ export function registerRelease(
           attemptId: row.attempt_id,
           head: row.head_sha,
           pr: row.pr,
-          ownerPaths: target.ownerPaths,
         },
         await machine(),
       ),
