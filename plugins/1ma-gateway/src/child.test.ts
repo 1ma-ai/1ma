@@ -35,10 +35,8 @@ afterEach(() => {
 
 const isSleep = (executable: string) => executable === SLEEP;
 
-// argv0 "sleep": a multi-call coreutils (uutils on Ubuntu 26.04) picks the
-// tool by that name, so a copy under another file name still sleeps.
-function leftover(command = SLEEP): number {
-  const child = spawn(command, ["60"], { argv0: "sleep", detached: true, stdio: "ignore" });
+function leftover(command = SLEEP, args = ["60"]): number {
+  const child = spawn(command, args, { detached: true, stdio: "ignore" });
   child.unref();
   started.push(child.pid!);
   return child.pid!;
@@ -58,7 +56,12 @@ const exe = (pid: number) => {
 };
 
 // The leftover is up and running `file`, so a check after it sees a live process.
-const runs = (pid: number, file: string) => waitFor(() => exe(pid) === file);
+async function runs(pid: number, file: string) {
+  expect(
+    await waitFor(() => exe(pid) === file),
+    `pid ${pid}: ${exe(pid)}, alive ${alive(pid)}`,
+  ).toBe(true);
+}
 
 function spec(args: string[]): ChildSpec {
   const work = mkdtempSync(join(tmpdir(), "child-"));
@@ -75,7 +78,7 @@ function spec(args: string[]): ChildSpec {
 
 it("stops a child a dead run left behind", async () => {
   const pid = leftover();
-  expect(await runs(pid, SLEEP)).toBe(true);
+  await runs(pid, SLEEP);
   const { pidFile } = spec([]);
   writeFileSync(pidFile, String(pid));
   expect(await stopLeftover(pidFile, isSleep)).toBe(true);
@@ -85,7 +88,7 @@ it("stops a child a dead run left behind", async () => {
 
 it("leaves alone another program that holds the recorded pid", async () => {
   const pid = leftover();
-  expect(await runs(pid, SLEEP)).toBe(true);
+  await runs(pid, SLEEP);
   const { pidFile } = spec([]);
   writeFileSync(pidFile, String(pid));
   expect(await stopLeftover(pidFile, (executable) => executable === "/usr/local/bin/caddy")).toBe(
@@ -94,20 +97,23 @@ it("leaves alone another program that holds the recorded pid", async () => {
   expect(alive(pid)).toBe(true);
 });
 
+// Copies of node stand in for earlier versions: a program that runs the same
+// under any file name (the system's sleep need not).
 it("stops an earlier version of its own binary, also one whose file is gone, and nothing else", async () => {
   const bin = join(mkdtempSync(join(tmpdir(), "plugin-")), "bin");
   mkdirSync(bin);
   const older = join(bin, "sleeper-1.0");
   const removed = join(bin, "sleeper-0.9");
-  copyFileSync(SLEEP, older);
-  copyFileSync(SLEEP, removed);
+  copyFileSync(process.execPath, older);
+  copyFileSync(process.execPath, removed);
+  const idle = ["-e", "setTimeout(() => {}, 60_000)"];
   const ours = ownBinary(bin, "sleeper");
   const stranger = leftover();
-  const previous = leftover(older);
-  const vanished = leftover(removed);
-  expect(await runs(stranger, SLEEP)).toBe(true);
-  expect(await runs(previous, realpathSync(older))).toBe(true);
-  expect(await runs(vanished, realpathSync(removed))).toBe(true);
+  const previous = leftover(older, idle);
+  const vanished = leftover(removed, idle);
+  await runs(stranger, SLEEP);
+  await runs(previous, realpathSync(older));
+  await runs(vanished, realpathSync(removed));
   rmSync(removed);
   for (const [name, pid, stopped] of [
     ["previous version", previous, true],
@@ -120,7 +126,7 @@ it("stops an earlier version of its own binary, also one whose file is gone, and
     expect(alive(pid), name).toBe(!stopped);
     expect(existsSync(pidFile), name).toBe(false);
   }
-});
+}, 30_000);
 
 it("stops the child and resolves when the service is stopped", async () => {
   const s = spec(["60"]);
