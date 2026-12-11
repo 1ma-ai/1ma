@@ -297,7 +297,6 @@ export const releasePanelStrings = {
   stop: "Stop",
   continue: "Continue",
   retry: "Retry",
-  helper: "Let a helper fix it",
   refused: (reason: string) => `Not done: ${reason.replaceAll("_", " ")}`,
   loadFailed: "Could not load the releases.",
 };

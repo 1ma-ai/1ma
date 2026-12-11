@@ -141,16 +141,6 @@ function Target({
                     {text.retry}
                   </button>
                 ) : null}
-                {row.canHelp ? (
-                  <button
-                    type="button"
-                    className={button}
-                    disabled={busy}
-                    onClick={() => act({ action: "helper", ...ref })}
-                  >
-                    {text.helper}
-                  </button>
-                ) : null}
               </li>
             );
           })}

@@ -16,7 +16,6 @@ const queueRowSchema = z.object({
   attention: z.string().nullable(),
   helperThreadId: z.string().nullable(),
   canRetry: z.boolean(),
-  canHelp: z.boolean(),
 });
 
 const targetViewSchema = z.object({
@@ -55,7 +54,7 @@ export type ReleaseTargetView = z.infer<typeof targetViewSchema>;
 export const releaseActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["stop", "continue", "retry"]), targetId }).strict(),
   z.object({ action: z.literal("retry_run"), targetId, attemptId: z.string().max(64) }).strict(),
-  z.object({ action: z.enum(["retry_review", "helper"]), targetId, pr, head: sha }).strict(),
+  z.object({ action: z.literal("retry_review"), targetId, pr, head: sha }).strict(),
 ]);
 export type ReleaseAction = z.infer<typeof releaseActionSchema>;
 
@@ -65,7 +64,6 @@ export const ACTION_REFUSALS = [
   "not_current",
   "not_allowed",
   "main_moved",
-  "helper_exists",
   "failed",
 ] as const;
 export type ActionRefusal = (typeof ACTION_REFUSALS)[number];

@@ -89,6 +89,15 @@ function reviewState(row: LatestReview): (typeof REVIEW_STATES)[number] {
   return "accepted";
 }
 
+function needsHelper(row: LatestReview): boolean {
+  return (
+    row.state === "done" &&
+    row.blockers_json !== "[]" &&
+    row.helper === 0 &&
+    NEEDS_HELP.includes(row.owner_attention ?? "")
+  );
+}
+
 function ref(repo: string, pr: number, head: string) {
   return `${repo}#${pr} ${head.slice(0, 10)}`;
 }
@@ -169,6 +178,7 @@ export class Releases {
       if (!admitted()) return;
       await this.report();
       await this.bindHelpers();
+      await this.startHelpers(admitted);
       await this.cleanup(admitted);
     } finally {
       this.io.changed();
@@ -416,8 +426,6 @@ export class Releases {
           this.reviews.retry(target.repo, action.pr, action.head) ? done : refuse("not_allowed"),
         );
       }
-      case "helper":
-        return this.changed(await this.helper(target, action.pr, action.head));
     }
   }
 
@@ -462,35 +470,38 @@ export class Releases {
     return retried ? done : refuse("not_allowed");
   }
 
-  private async helper(target: Target, pr: number, head: string): Promise<ActResult> {
-    const row = this.current(target, pr, head);
-    if (!row) return refuse("not_current");
-    if (
-      row.state !== "done" ||
-      row.blockers_json === "[]" ||
-      row.owner_attention === null ||
-      !NEEDS_HELP.includes(row.owner_attention)
-    ) {
-      return refuse("not_allowed");
+  // Findings whose author cannot be reached or stays silent go to a helper task, one per head,
+  // with nobody asked first.
+  private async startHelpers(admitted: () => boolean) {
+    for (const target of this.targets()) {
+      if (target.mode !== "live" || this.problem(target) !== null) continue;
+      for (const row of this.db
+        .prepare<[string], LatestReview>(`${latestReviews} ORDER BY p.number`)
+        .all(target.repo)) {
+        if (!admitted()) return;
+        if (needsHelper(row)) await this.helper(target, row);
+      }
     }
+  }
+
+  private async helper(target: Target, row: LatestReview) {
     const inserted = this.db
       .prepare(
         "INSERT OR IGNORE INTO release_helpers(repo, pr, head_sha, created_at) VALUES(?, ?, ?, ?)",
       )
-      .run(target.repo, pr, head, this.now()).changes;
-    if (inserted !== 1) return refuse("helper_exists");
+      .run(target.repo, row.pr, row.head_sha, this.now()).changes;
+    if (inserted !== 1) return;
     try {
       const thread = await this.io.spawnHelper(target, {
         repo: target.repo,
-        pr,
-        head,
+        pr: row.pr,
+        head: row.head_sha,
         findings: row.blockers_json,
       });
-      this.bindHelper(target.repo, pr, head, thread);
-      return done;
+      this.bindHelper(target.repo, row.pr, row.head_sha, thread);
     } catch (error) {
-      this.io.warn(`helper spawn ${target.repo}#${pr}: ${String(error).slice(0, 300)}`);
-      return (await this.settleHelper(target.repo, pr, head)) ? done : refuse("failed");
+      this.io.warn(`helper spawn ${target.repo}#${row.pr}: ${String(error).slice(0, 300)}`);
+      await this.settleHelper(target.repo, row.pr, row.head_sha);
     }
   }
 
@@ -528,10 +539,6 @@ export class Releases {
             attention: row.owner_attention,
             helperThreadId: row.helper_thread,
             canRetry: review === "failed",
-            canHelp:
-              review === "blockers" &&
-              row.helper === 0 &&
-              NEEDS_HELP.includes(row.owner_attention ?? ""),
           };
         }),
       run: live && {

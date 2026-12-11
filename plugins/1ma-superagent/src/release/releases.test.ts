@@ -5,7 +5,7 @@ import type { PullRequest } from "../github/reader.js";
 import { PrStore } from "../pr-store.js";
 import { MIGRATIONS } from "../schema.js";
 import type { Target } from "./contract.js";
-import { Releases } from "./releases.js";
+import { type ReleaseIO, Releases } from "./releases.js";
 import { Reviews } from "./reviews.js";
 import type { ReleaseHost } from "./run.js";
 import { ReleaseStore } from "./store.js";
@@ -147,7 +147,7 @@ function fixture(mode: "shadow" | "live" = "live") {
       headSha: heads.get(number) ?? H1,
     }),
     language: async () => "en" as const,
-    spawnHelper: vi.fn(async () => "thr_helper"),
+    spawnHelper: vi.fn<ReleaseIO["spawnHelper"]>(async () => "thr_helper"),
     findHelper: vi.fn(async (): Promise<string | null> => null),
     warn: vi.fn(),
     changed: vi.fn(),
@@ -351,16 +351,16 @@ it("passes a review retry on for a failed review at the current head", async () 
   ).toEqual({ ok: false, refusal: "not_allowed" });
 });
 
-it("starts one helper per head and only when the author is gone", async () => {
+it("starts one helper per head on its own, and only when the author is gone", async () => {
   const f = fixture();
   const findings = [{ file: "x", line: 1, scenario: "s" }];
   f.record(1, H1);
   f.review(1, H1, { blockers: findings });
-  const helper = { action: "helper", targetId: "app", pr: 1, head: H1 } as const;
-  expect(await f.releases.act(helper)).toEqual({ ok: false, refusal: "not_allowed" });
+  await f.pass();
+  expect(f.io.spawnHelper).not.toHaveBeenCalled();
   f.review(1, H1, { blockers: findings, attention: "author_silent" });
-  const both = await Promise.all([f.releases.act(helper), f.releases.act(helper)]);
-  expect(both.map((r) => r.refusal).toSorted()).toEqual(["helper_exists", null]);
+  await Promise.all([f.pass(), f.pass()]);
+  await f.pass();
   expect(f.io.spawnHelper).toHaveBeenCalledOnce();
   expect(f.io.spawnHelper.mock.calls[0]).toEqual([
     f.target,
@@ -369,7 +369,35 @@ it("starts one helper per head and only when the author is gone", async () => {
   expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBe("thr_helper");
 });
 
-it("frees the helper slot when the spawn surely failed", async () => {
+it("starts one helper per head when two passes overlap on several heads", async () => {
+  const f = fixture();
+  for (const [pr, head] of [
+    [1, H1],
+    [2, H2],
+  ] as const) {
+    f.record(pr, head);
+    f.review(pr, head, {
+      blockers: [{ file: "x", line: 1, scenario: "s" }],
+      attention: "author_silent",
+    });
+  }
+  f.io.spawnHelper.mockImplementation(async (_target, { pr }) => `thr_helper${pr}`);
+  await Promise.all([f.pass(), f.pass()]);
+  expect(f.io.spawnHelper.mock.calls.map(([, request]) => request.pr).sort()).toEqual([1, 2]);
+});
+
+it("starts no helper for a shadow target", async () => {
+  const f = fixture("shadow");
+  f.record(1, H1);
+  f.review(1, H1, {
+    blockers: [{ file: "x", line: 1, scenario: "s" }],
+    attention: "author_silent",
+  });
+  await f.pass();
+  expect(f.io.spawnHelper).not.toHaveBeenCalled();
+});
+
+it("starts the helper again on the next pass when the spawn surely failed", async () => {
   const f = fixture();
   f.record(1, H1);
   f.review(1, H1, {
@@ -377,9 +405,11 @@ it("frees the helper slot when the spawn surely failed", async () => {
     attention: "undeliverable",
   });
   f.io.spawnHelper.mockRejectedValueOnce(Error("boom"));
-  const helper = { action: "helper", targetId: "app", pr: 1, head: H1 } as const;
-  expect(await f.releases.act(helper)).toEqual({ ok: false, refusal: "failed" });
-  expect(await f.releases.act(helper)).toEqual({ ok: true, refusal: null });
+  await f.pass();
+  expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBeNull();
+  await f.pass();
+  expect(f.io.spawnHelper).toHaveBeenCalledTimes(2);
+  expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBe("thr_helper");
 });
 
 it("shows the queue, the live step, the published SHA and the last pass", async () => {
