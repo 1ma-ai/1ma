@@ -1,3 +1,4 @@
+import { landingStrings } from "../../strings.js";
 import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
 import type { ReleaseCommandState } from "../host-contract.js";
@@ -154,7 +155,7 @@ function fixture(mode: "shadow" | "live" = "live") {
   };
   const reviews = {
     retry: vi.fn(() => true),
-    counts: (_repo: string, _pr: number, _head: string) => true,
+    releases: (_repo: string, _pr: number, _head: string) => true,
     progress: () => null,
   };
   let ids = 0;
@@ -227,7 +228,7 @@ it("queues only heads accepted at exactly that head", () => {
   f.review(6, "6".repeat(40), { state: "running" });
   f.record(7, "7".repeat(40), { draft: true });
   f.review(7, "7".repeat(40));
-  expect(f.releases.queue(f.target, f.now())).toEqual([{ pr: 1, sha: H1 }]);
+  expect(f.releases.queue(f.target, f.now())).toMatchObject([{ pr: 1, sha: H1 }]);
   expect(f.releases.queue(f.target, f.now() + 1)).toEqual([]);
 });
 
@@ -264,11 +265,27 @@ it("publishes no head whose review stopped counting after its run started", asyn
   f.record(2, H2);
   f.review(2, H2);
   await f.pass();
-  f.reviews.counts = (_repo, pr) => pr !== 2;
+  f.reviews.releases = (_repo, pr) => pr !== 2;
   await f.passes(10);
   expect(f.runs()[0]).toEqual({ outcome: "nothing", prs: [1, 2] });
   expect(f.runs().filter((run) => run.prs.includes(2) && run.outcome !== "nothing")).toEqual([]);
   expect(f.state.main).not.toBe(CANDIDATE);
+});
+
+it("releases a head again once a later review releases it", async () => {
+  const f = fixture();
+  f.record(1, H1);
+  f.review(1, H1);
+  await f.pass();
+  f.reviews.releases = () => false;
+  await f.passes(10);
+  expect(f.runs()).toEqual([{ outcome: "nothing", prs: [1] }]);
+  f.reviews.releases = () => true;
+  await f.passes(3);
+  expect(f.runs()).toHaveLength(1);
+  f.review(1, H1);
+  await f.passes(10);
+  expect(f.runs().at(-1)).toEqual({ outcome: "released", prs: [1] });
 });
 
 it("runs a shadow batch without pushing or messages", async () => {
@@ -383,7 +400,7 @@ it("lets an agent act only on the target of the repository it was called for", a
   expect(f.releases.agentStatus("a/b")).toMatchObject({ id: "app", holds: [] });
 });
 
-it("shows an agent the first queue rows and how many more there are", () => {
+it("shows an agent the first queue rows and how many more there are", async () => {
   const f = fixture();
   for (let pr = 1; pr <= 12; pr++) {
     const head = pr.toString(16).padStart(40, "0");
@@ -394,6 +411,19 @@ it("shows an agent the first queue rows and how many more there are", () => {
   expect(status?.queue.map((row) => row.pr)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   expect(status?.queueMore).toBe(2);
   expect(f.releases.view(true).targets[0]?.queue).toHaveLength(12);
+  await f.pass();
+  expect(f.releases.view(true).targets[0]?.run?.prs).toHaveLength(12);
+  const running = f.releases.agentStatus("a/b")?.run;
+  expect(running?.prs).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  expect(running?.prsMore).toBe(2);
+});
+
+it("names at most ten pull requests that none of are mergeable", () => {
+  const skipped = Array.from({ length: 12 }, (_, i) => ({ pr: i + 1, reason: "not_read" }));
+  const line = landingStrings.noneMergeable(skipped);
+  expect(line).toContain("#10 not read yet");
+  expect(line).not.toContain("#11");
+  expect(line).toMatch(/12 ready PRs, .* and 2 more$/);
 });
 
 it("retries a run stopped for the owner only while main is still at its base", async () => {

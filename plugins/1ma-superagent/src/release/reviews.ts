@@ -147,9 +147,11 @@ export class Reviews {
         prior?.trailer_families ?? "[]",
       );
   }
-  counts(repo: string, pr: number, head: string) {
+  // Whether the head's reviews release it: its latest review finished without blockers and, with
+  // the earlier ones, meets the families its authors need.
+  releases(repo: string, pr: number, head: string) {
     const row = this.latest(repo, pr, head);
-    return row?.state === "done" && this.qualifies(row);
+    return row?.state === "done" && row.blockers_json === "[]" && this.qualifies(row);
   }
   retry(repo: string, pr: number, head: string) {
     const row = this.latest(repo, pr, head);
@@ -176,6 +178,15 @@ export class Reviews {
       JSON.stringify([execution.providerId, execution.model]) === row.model_key
       ? null
       : strings.reviewRunsOnlyAs(providerId ?? "?", model ?? "?");
+  }
+  // A turn sent at once skips the dispatch hook; bb still reports it once dispatched. A turn on
+  // another model or below high fails the running review, so no verdict of it counts.
+  dispatched(thread: string, execution: { model: string; reasoningLevel: string }) {
+    const row = this.running(thread);
+    if (row === undefined) return;
+    const [, model] = JSON.parse(row.model_key ?? "[]") as string[];
+    if (execution.reasoningLevel !== "high" || execution.model !== model)
+      this.fail(row, strings.reviewTurnOffModel(execution.model, execution.reasoningLevel));
   }
   running(thread: string) {
     return this.db
@@ -412,7 +423,9 @@ export class Reviews {
     if (fixed) families.add(fixed);
     else if (unread) families.add("unknown");
     const unknown = read.filter((family) => family === "unknown").length + (unread ? 1 : 0);
-    return { families, unknown, pending: unread && link?.gap === 0 };
+    // A gap stored before tasks were told apart stands for an unknown number of tasks.
+    const ambiguous = claimants.some((c) => c.server_id === "");
+    return { families, unknown, ambiguous, pending: unread && link?.gap === 0 };
   }
   // Each author whose family is unknown may share it with one reviewer, so `unknown` such authors
   // need passing reviews from `unknown + 1` families. Each later attempt goes to a family that has
@@ -456,8 +469,11 @@ export class Reviews {
     );
   }
   // Too few families are configured for the passing reviews the head needs, so none is started.
-  private unreachable(target: Target, authors: { families: ReadonlySet<Family>; unknown: number }) {
-    return this.eligible(target, authors.families).size < authors.unknown + 1;
+  private unreachable(
+    target: Target,
+    authors: { families: ReadonlySet<Family>; unknown: number; ambiguous: boolean },
+  ) {
+    return authors.ambiguous || this.eligible(target, authors.families).size < authors.unknown + 1;
   }
   // How many reviewing families the head needs, how many passed it, how many are configured, and
   // when the first limited model it waits for is free.
@@ -477,10 +493,11 @@ export class Reviews {
             )
             .get(JSON.stringify([m.providerId, m.model]), this.now())?.available_at ?? null,
       );
+    const configured = this.eligible(target, authors.families).size;
     return {
-      required: authors.unknown + 1,
+      required: authors.ambiguous ? configured + 1 : authors.unknown + 1,
       passed: this.passed(row, authors.families).size,
-      configured: this.eligible(target, authors.families).size,
+      configured,
       limitedUntil:
         row.state === "waiting_models" && free.length > 0 && !free.includes(null)
           ? Math.min(...free.filter((at) => at !== null))
@@ -496,9 +513,10 @@ export class Reviews {
       : "no_family";
   }
   private qualifies(row: Review) {
-    const { families, unknown } = this.authors(row);
+    const { families, unknown, ambiguous } = this.authors(row);
     const family = reviewerFamily(row);
-    if (row.reasoning !== "high" || family === undefined || families.has(family)) return false;
+    if (ambiguous || row.reasoning !== "high" || family === undefined || families.has(family))
+      return false;
     return unknown === 0 || row.blockers_json !== "[]" || this.passed(row, families).size > unknown;
   }
   private wait(row: Review, state: string, attention: string | null, from: string[]) {

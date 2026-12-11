@@ -293,6 +293,22 @@ export const releasePanelStrings = {
     blockers: "findings",
     accepted: "accepted",
   } as Record<string, string>,
+  // How far a head still under review is: the families it needs, has and could get.
+  families: (row: {
+    review: string;
+    families: {
+      required: number;
+      passed: number;
+      configured: number;
+      limitedUntil: number | null;
+    } | null;
+  }) => {
+    const f = row.families;
+    if (f === null || row.review === "accepted") return null;
+    const free =
+      f.limitedUntil === null ? "" : `, models free at ${new Date(f.limitedUntil).toISOString()}`;
+    return `${f.passed} of ${f.required} reviewer families passed, ${f.configured} configured${free}`;
+  },
   helperStarted: "helper started",
   stop: "Stop",
   continue: "Continue",
@@ -304,6 +320,7 @@ export const releasePanelStrings = {
 const sha7 = (sha: string) => sha.slice(0, 7);
 const clock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
 const because = (reason: string | null) => (reason === null ? "" : ` (${reason})`);
+const LISTED_PRS = 10;
 const SKIP_TEXT: Record<string, string> = {
   backoff: "GitHub refused it, trying again later",
   not_read: "not read yet",
@@ -331,8 +348,9 @@ export const landingStrings = {
     `Waiting: main build of ${sha7(sha)} not created (since ${clock(since)})`,
   noneMergeable: (skipped: readonly { pr: number; reason: string }[]) =>
     `Waiting: ${skipped.length} ready PRs, none mergeable: ${skipped
+      .slice(0, LISTED_PRS)
       .map((row) => `#${row.pr} ${SKIP_TEXT[row.reason] ?? row.reason}`)
-      .join(", ")}`,
+      .join(", ")}${skipped.length > LISTED_PRS ? ` and ${skipped.length - LISTED_PRS} more` : ""}`,
   deployNotRun: (reason: string, at: number) =>
     `Waiting: deploy did not run (${reason}); next try at ${clock(at)}`,
   deployBlocked: (plugins: readonly string[], at: number) =>
@@ -471,6 +489,8 @@ export const strings = {
       ? "конфликт слияния с main или с другими PR партии"
       : "merge conflict with main or another PR of the batch",
   helperTitle: (repo: string, pr: number) => `Fix review findings ${repo}#${pr}`,
+  reviewTurnOffModel: (model: string, reasoningLevel: string) =>
+    `a review turn ran on ${model} at ${reasoningLevel} reasoning`,
   reviewRunsOnlyAs: (providerId: string, model: string) =>
     `This review runs only on ${providerId} ${model} at high reasoning.`,
   helperPrompt: (repo: string, pr: number, head: string, findings: string) =>

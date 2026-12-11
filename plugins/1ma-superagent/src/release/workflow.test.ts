@@ -282,6 +282,16 @@ it.each([
         reasoningLevel: "high",
         prompt: expect.stringContaining("counterexample"),
       });
+      const second = () =>
+        mac.bb.storage
+          .database()
+          .prepare("SELECT state FROM release_reviews WHERE thread_id='thr_review2'")
+          .get();
+      expect(second()).toEqual({ state: "running" });
+      // A person's "send now" skips the hook; bb still reports the turn once it dispatched.
+      const sentNow = { threadId: "thr_review2", model: "gpt-6.2-sol", reasoningLevel: "medium" };
+      await mac.harness.behavior.emitThreadEvent("message.dispatched", { entry: sentNow } as never);
+      expect(second()).toEqual({ state: "failed" });
     } finally {
       await mac.harness.lifecycle.dispose();
       await linux.harness.lifecycle.dispose();

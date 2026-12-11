@@ -121,7 +121,7 @@ export class Releases {
     private readonly io: ReleaseIO,
     private readonly reviews: {
       retry(repo: string, pr: number, head: string): boolean;
-      counts(repo: string, pr: number, head: string): boolean;
+      releases(repo: string, pr: number, head: string): boolean;
       progress(repo: string, pr: number, head: string): ReviewProgress | null;
     },
     private readonly now: () => number = Date.now,
@@ -157,7 +157,7 @@ export class Releases {
   queue(target: Target, observedAt: number): QueuedHead[] {
     return this.db
       .prepare<[string, number, string], QueuedHead>(
-        `SELECT p.number AS pr, p.head_sha AS sha FROM pr_links p
+        `SELECT p.number AS pr, p.head_sha AS sha, r.attempt_id AS review FROM pr_links p
          JOIN release_reviews r ON r.repo = p.repo AND r.pr = p.number AND r.head_sha = p.head_sha
          WHERE p.repo = ? AND p.observed_at = ? AND p.link_confirmed_at IS NOT NULL AND ${ready}
            AND r.attempt = (SELECT MAX(x.attempt) FROM release_reviews x
@@ -171,7 +171,7 @@ export class Releases {
          ORDER BY p.number`,
       )
       .all(target.repo, observedAt, target.id)
-      .filter((head) => this.reviews.counts(target.repo, head.pr, head.sha));
+      .filter((head) => this.reviews.releases(target.repo, head.pr, head.sha));
   }
 
   async pass(observedAt: number, admitted: () => boolean): Promise<void> {
@@ -235,7 +235,7 @@ export class Releases {
             ),
           ),
         ),
-      reviewed: (head) => this.reviews.counts(target.repo, head.pr, head.sha),
+      reviewed: (head) => this.reviews.releases(target.repo, head.pr, head.sha),
       newAttemptId: this.newId,
       now: this.now,
     };
@@ -568,6 +568,11 @@ export class Releases {
       ...view,
       queue: view.queue.slice(0, AGENT_STATUS_ROWS),
       queueMore: Math.max(0, view.queue.length - AGENT_STATUS_ROWS),
+      run: view.run && {
+        ...view.run,
+        prs: view.run.prs.slice(0, AGENT_STATUS_ROWS),
+        prsMore: Math.max(0, view.run.prs.length - AGENT_STATUS_ROWS),
+      },
       canRetryLanding: retry !== null && !retry.used,
       retryNote: retry?.used ? landingStrings.agentRetryUsed(retry.attempt.commit) : null,
       holds: this.store.holds(target.id).map((hold) => ({ ...hold, since: iso(hold.since) })),
@@ -606,7 +611,7 @@ export class Releases {
         .prepare<[string], LatestReview>(`${latestReviews} ORDER BY p.number`)
         .all(target.repo)
         .map((row) => {
-          const review = reviewState(row, this.reviews.counts(target.repo, row.pr, row.head_sha));
+          const review = reviewState(row, this.reviews.releases(target.repo, row.pr, row.head_sha));
           return {
             pr: row.pr,
             head: row.head_sha,

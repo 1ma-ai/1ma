@@ -293,6 +293,7 @@ export function registerRelease(
     const refusal = reviews.admit(context.thread.id, context.requestedExecution);
     return refusal === null ? { action: "proceed" } : { action: "reject", message: refusal };
   });
+  bb.events.on("message.dispatched", ({ entry }) => reviews.dispatched(entry.threadId, entry));
   bb.rpc.register(releasesRpcContract, {
     "releases.v1.view": () => releases.view(control()),
     "releases.v1.act": async (input) =>

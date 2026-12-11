@@ -316,6 +316,45 @@ describe("advanceRun", () => {
     expect(state.pushCalls).toBe(0);
   });
 
+  it("sends no lost push again once a head's review stopped counting", async () => {
+    const { state, store, advance } = harness();
+    state.commands.set("verify.0", green);
+    state.pushFault = "before";
+    for (let index = 0; index < 3; index++) await advance();
+    expect(await advance()).toMatchObject({ action: "waiting", detail: "connection reset" });
+    expect(store.liveRun(TARGET)?.intent).toEqual({ action: "push", old: BASE, new: CANDIDATE });
+    state.reviewed = (head) => head.pr !== 2;
+    expect(await advance()).toMatchObject({
+      action: "finished",
+      outcome: "nothing",
+      detail: "#2 review no longer counts",
+    });
+    expect(state.pushCalls).toBe(1);
+    expect(state.main).toBe(BASE);
+  });
+
+  it("releases the same heads once a later review releases them again", async () => {
+    const { state, advance, untilFinished } = harness();
+    state.queue = [{ pr: 1, sha: HEAD_1, review: "r1" }];
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", green);
+    state.reviewed = () => false;
+    expect((await untilFinished()).at(-1)).toMatchObject({ outcome: "nothing" });
+    expect(await advance()).toMatchObject({ action: "unchanged" });
+    state.queue = [{ pr: 1, sha: HEAD_1, review: "r2" }];
+    state.reviewed = () => true;
+    expect((await untilFinished()).at(-1)).toMatchObject({ outcome: "released" });
+  });
+
+  it("does not run again a run stored before heads carried their review", async () => {
+    const { state, store, advance, untilFinished } = harness();
+    state.queue = [{ pr: 1, sha: HEAD_1 }];
+    state.commands.set("verify.0", finished(1));
+    await untilFinished();
+    expect(store.lastFinished(TARGET)?.heads[0]).not.toHaveProperty("review");
+    state.queue = [{ pr: 1, sha: HEAD_1, review: "r1" }];
+    expect(await advance()).toMatchObject({ action: "unchanged" });
+  });
+
   it("waits without changes when the pull requests were read partially", async () => {
     const { state, store, advance } = harness();
     state.commands.set("verify.0", green);

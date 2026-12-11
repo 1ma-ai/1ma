@@ -323,7 +323,7 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
         warn,
         changed: () => {},
       },
-      { retry: () => true, counts: () => true, progress: () => null },
+      { retry: () => true, releases: () => true, progress: () => null },
       () => now,
       () => `id-${++ids}`,
       () => options.refusal ?? null,

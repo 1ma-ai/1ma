@@ -67,6 +67,7 @@ export const runHeadSchema = z
   .object({
     pr: z.number().int().positive(),
     sha,
+    review: z.string().min(1).optional(),
     merge: z.enum(["pending", "merged", "conflict"]),
   })
   .strict();
@@ -138,10 +139,18 @@ interface RawRun {
 const TERMINAL = `('done', 'failed', 'stopped')`;
 const FINISHED = `('done', 'failed')`;
 
-function headKey(heads: readonly { pr: number; sha: string }[]): string {
-  return JSON.stringify(
-    heads.map(({ pr, sha }) => [pr, sha]).toSorted((a, b) => Number(a[0]) - Number(b[0])),
-  );
+type KeyedHead = { pr: number; sha: string; review?: string };
+
+// A run stored before heads carried their review matches on the pull requests and heads alone.
+function sameHeads(run: readonly KeyedHead[], heads: readonly KeyedHead[]): boolean {
+  const reviewed = run.every((head) => head.review !== undefined);
+  const key = (list: readonly KeyedHead[]) =>
+    JSON.stringify(
+      list
+        .map(({ pr, sha, review }) => (reviewed ? [pr, sha, review ?? null] : [pr, sha]))
+        .toSorted((a, b) => Number(a[0]) - Number(b[0])),
+    );
+  return key(run) === key(heads);
 }
 
 function toRun(raw: RawRun): RunRow {
@@ -326,16 +335,15 @@ export class ReleaseStore {
     targetId: string,
     mode: ReleaseMode,
     baseSha: string,
-    heads: readonly { pr: number; sha: string }[],
+    heads: readonly KeyedHead[],
   ): boolean {
-    const key = headKey(heads);
     return this.db
       .prepare<[string, string, string], { heads_json: string }>(
         `SELECT heads_json FROM release_runs WHERE target_id = ? AND mode = ? AND base_sha = ?
            AND retried_at IS NULL AND step IN ${FINISHED}`,
       )
       .all(targetId, mode, baseSha)
-      .some((run) => headKey(z.array(runHeadSchema).parse(JSON.parse(run.heads_json))) === key);
+      .some((run) => sameHeads(z.array(runHeadSchema).parse(JSON.parse(run.heads_json)), heads));
   }
 
   splitHeads(targetId: string, mode: ReleaseMode): RunHead[] {
