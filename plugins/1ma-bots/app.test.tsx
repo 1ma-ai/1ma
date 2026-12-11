@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { StrictMode } from "react";
 import { toast } from "sonner";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -20,6 +22,12 @@ import { BotsPanel, parseCapabilities, parseRoute } from "./src/ui/bot-pages.js"
 import { strings } from "./strings.js";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+// jsdom has no ResizeObserver; the shared checkbox measures itself with one inside a form.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 afterEach(cleanup);
 
 const appearance = { shape: "circle", face: "calm", color: "#7c6cf0" } as const;
@@ -347,13 +355,13 @@ describe("the coworker page's controls", () => {
   });
 
   it("styles every text action of the plugin through the one shared class", () => {
-    const dir = new URL("./src/ui/", import.meta.url);
+    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "src/ui");
     const sources = readdirSync(dir)
       .filter((file) => file.endsWith(".tsx"))
-      .map((file) => readFileSync(new URL(file, dir), "utf8"));
+      .map((file) => readFileSync(path.join(dir, file), "utf8"));
     const links = sources.flatMap((source) => source.match(/variant="link"/g) ?? []);
     const shared = sources.flatMap(
-      (source) => source.match(/variant="link"[^>]*className=\{TEXT_ACTION_CLASS\}/g) ?? [],
+      (source) => source.match(/variant="link"[^>]*className=\{[^}]*\bTEXT_ACTION_CLASS\b/g) ?? [],
     );
     expect(links.length).toBeGreaterThan(0);
     expect(shared).toHaveLength(links.length);

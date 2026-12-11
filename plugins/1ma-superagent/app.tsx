@@ -6,6 +6,7 @@ import {
   useRpc,
 } from "@get-bb/plugin-sdk/app";
 import { Button } from "./components/ui/button.js";
+import { ANSWER_OPTION_CLASS } from "./src/answer-option.js";
 import { questionPayloadSchema, questionRpcContract } from "./src/card.js";
 import { cardView, closeRequest, initialCard, reduceCard, shouldClose } from "./src/card-model.js";
 import { RELEASES_PANEL_PATH, ReleasesPanel } from "./src/release/panel.js";
@@ -106,6 +107,7 @@ function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionP
               type="button"
               variant={option.recommended ? "default" : "outline"}
               size="sm"
+              className={ANSWER_OPTION_CLASS}
               disabled={view.options === "disabled"}
               onClick={() => choose(option.id)}
             >

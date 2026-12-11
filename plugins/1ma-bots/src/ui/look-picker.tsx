@@ -44,7 +44,7 @@ export function LookPicker({ look, onChange }: { look: Look; onChange: (look: Lo
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 px-2 aria-pressed:bg-accent"
+              className="h-7 rounded-compact px-2 aria-pressed:bg-accent"
               aria-pressed={tab === id}
               onClick={() => setTab(id)}
             >

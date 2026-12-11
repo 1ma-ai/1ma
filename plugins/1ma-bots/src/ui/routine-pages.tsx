@@ -62,6 +62,7 @@ import {
 import { Field } from "./field.js";
 import { LookImage } from "./look-picker.js";
 import { PANEL_PATH } from "./panel.js";
+import { TEXT_ACTION_CLASS } from "./text-action.js";
 
 const text = strings.routines;
 
@@ -1091,7 +1092,7 @@ export function CoworkerRoutinesLine({ botId }: { botId: string }) {
         type="button"
         variant="link"
         size="sm"
-        className="h-auto p-0"
+        className={cn("h-auto p-0", TEXT_ACTION_CLASS)}
         onClick={() => navigate.toPluginPanel(PANEL_PATH, { subPath: `routines/${botId}` })}
       >
         {text.showAll}

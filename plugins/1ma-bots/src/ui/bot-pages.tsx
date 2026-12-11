@@ -10,6 +10,7 @@ import {
 import { toast } from "sonner";
 import { coworkerProvider } from "../coworker-mention.js";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogContent,
@@ -25,6 +26,7 @@ import { botsRpc, type BotDetail, type Look, type BotSummary, type NewChat } fro
 import { GOAL_MAX, MEMORY_MAX } from "../limits.js";
 import { randomLook } from "../appearance.js";
 import { Field, NATIVE_SELECT_CLASS } from "./field.js";
+import { TEXT_ACTION_CLASS } from "./text-action.js";
 import { LookImage, LookPicker } from "./look-picker.js";
 import { NewChatFields } from "./new-chat-fields.js";
 import { PANEL_PATH } from "./panel.js";
@@ -311,6 +313,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
                 type="button"
                 variant="link"
                 size="sm"
+                className={TEXT_ACTION_CLASS}
                 onClick={() =>
                   void update.mutate({
                     botId: bot.id,
@@ -353,10 +356,9 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
             onChange={(reach) => set("reach", reach)}
           />
           <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={draft.hidden}
-              onChange={(event) => set("hidden", event.target.checked)}
+              onCheckedChange={(checked) => set("hidden", checked === true)}
             />
             {strings.hide}
           </label>
@@ -365,7 +367,13 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
       {stale ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           {strings.changedElsewhere}
-          <Button type="button" variant="link" size="sm" onClick={loadLatest}>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className={TEXT_ACTION_CLASS}
+            onClick={loadLatest}
+          >
             {strings.loadLatest}
           </Button>
         </div>
@@ -462,11 +470,10 @@ function ReachField({
     <fieldset className="flex flex-col gap-1.5">
       <legend className="mb-1.5 text-sm font-medium">{strings.reach.title}</legend>
       <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={reach === null}
-          onChange={(event) =>
-            onChange(event.target.checked ? null : others.map((other) => other.id))
+          onCheckedChange={(checked) =>
+            onChange(checked === true ? null : others.map((other) => other.id))
           }
         />
         {strings.reach.all}
@@ -475,14 +482,11 @@ function ReachField({
         ? null
         : others.map((other) => (
             <label key={other.id} className="ml-5 flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={reach.includes(other.id)}
-                onChange={(event) =>
+                onCheckedChange={(checked) =>
                   onChange(
-                    event.target.checked
-                      ? [...reach, other.id]
-                      : reach.filter((id) => id !== other.id),
+                    checked === true ? [...reach, other.id] : reach.filter((id) => id !== other.id),
                   )
                 }
               />

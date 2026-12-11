@@ -8,17 +8,16 @@ const ROOTS = ["apps/app/src", "packages/shared-ui/src", "plugins"];
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "__tests__", "stories"]);
 const EXTENSIONS = new Set([".ts", ".tsx", ".css"]);
 const SKIP_FILES = /\.(test|spec|stories)\.[^.]+$/;
-const COMMENT = /^(\/\/|\/\*|\*)/;
 const SITE = [
   /(?<![\w-])rounded(?![\w])/,
   /(?<![\w-])(inset-|drop-)?shadow(?![\w])/,
-  /\b(borderRadius|boxShadow)\b/,
+  /\b(border\w*Radius|boxShadow)\b/,
   /(?<![\w-])(border(-[a-z]+)*-radius|box-shadow)\s*:/,
   /^--(radius|shadow)[\w-]*\s*:/,
 ];
 // A declaration whose value goes on to the next lines.
 const OPEN_CSS = /^(--(radius|shadow)[\w-]*|(border(-[a-z]+)*-radius|box-shadow))\s*:[^;{]*$/;
-const OPEN_JS = /\b(borderRadius|boxShadow)\s*:\s*$/;
+const OPEN_JS = /\b(border\w*Radius|boxShadow)\s*:\s*$/;
 
 function* files(dir) {
   let entries;
@@ -46,9 +45,18 @@ export function scanDesign(tree, roots = ROOTS) {
       const lines = readFileSync(file, "utf8")
         .split("\n")
         .map((raw) => raw.trim());
+      let inComment = false;
       for (let at = 0; at < lines.length; at += 1) {
         let line = lines[at];
-        if (COMMENT.test(line)) continue;
+        if (inComment) {
+          inComment = !line.includes("*/");
+          continue;
+        }
+        if (line.startsWith("//")) continue;
+        if (line.startsWith("/*")) {
+          inComment = !line.includes("*/");
+          continue;
+        }
         if (!SITE.some((pattern) => pattern.test(line))) continue;
         if (OPEN_CSS.test(line)) {
           while (!line.includes(";") && at + 1 < lines.length) line = `${line} ${lines[++at]}`;
