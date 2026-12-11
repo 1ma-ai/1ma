@@ -97,6 +97,7 @@ export interface RunRow {
   outcome: RunOutcome | null;
   detail: string | null;
   tail: string | null;
+  repo: string | null;
   retriedAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -131,6 +132,7 @@ interface RawRun {
   outcome: string | null;
   detail: string | null;
   tail: string | null;
+  repo: string | null;
   retried_at: number | null;
   created_at: number;
   updated_at: number;
@@ -170,6 +172,7 @@ function toRun(raw: RawRun): RunRow {
     outcome: raw.outcome === null ? null : z.enum(RUN_OUTCOMES).parse(raw.outcome),
     detail: raw.detail,
     tail: raw.tail,
+    repo: raw.repo,
     retriedAt: raw.retried_at,
     createdAt: raw.created_at,
     updatedAt: raw.updated_at,
@@ -426,6 +429,7 @@ export class ReleaseStore {
       baseSha: string;
       heads: RunHead[];
       mode: ReleaseMode;
+      repo?: string;
     },
     now: number,
   ): boolean {
@@ -433,8 +437,8 @@ export class ReleaseStore {
       const result = this.db
         .prepare(
           `INSERT INTO release_runs (target_id, attempt_id, base_sha, heads_json,
-             published_sha_before, step, step_started_at, created_at, updated_at, mode)
-           SELECT ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?
+             published_sha_before, step, step_started_at, created_at, updated_at, mode, repo)
+           SELECT ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?
            WHERE NOT EXISTS (SELECT 1 FROM release_holds WHERE target_id = ?)
              AND NOT EXISTS (SELECT 1 FROM release_runs
                WHERE target_id = ? AND step NOT IN ${TERMINAL})`,
@@ -449,6 +453,7 @@ export class ReleaseStore {
           now,
           now,
           run.mode,
+          run.repo ?? null,
           run.targetId,
           run.targetId,
         );

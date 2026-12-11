@@ -322,6 +322,8 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
         findHelper: async () => null,
         warn,
         changed: () => {},
+        // The incident's run stands; what it may do is the landing's to decide.
+        incidents: { note: () => null, live: () => true, handles: () => false },
       },
       { retry: () => true, releases: () => true, progress: () => null },
       () => now,

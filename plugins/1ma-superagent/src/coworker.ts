@@ -6,6 +6,8 @@ export const BOTS_PLUGIN_ID = "1ma-bots";
 export const MEMBERSHIP_TIMEOUT_MS = 5_000;
 
 export interface CoworkerSource {
+  // A task this plugin started is never the coworker's, even when someone hands it over.
+  readonly ownPluginId: string;
   readonly control: () => boolean;
   readonly coworkerId: () => string | null;
   readonly policy: () => RepoPolicy;
@@ -14,7 +16,11 @@ export interface CoworkerSource {
   readonly thread: (
     threadId: string,
     signal: AbortSignal,
-  ) => Promise<{ parentThreadId: string | null; lifecycleOwnerThreadId: string | null }>;
+  ) => Promise<{
+    parentThreadId: string | null;
+    lifecycleOwnerThreadId: string | null;
+    originPluginId: string | null;
+  }>;
   readonly projectRemote: (projectId: string, signal: AbortSignal) => Promise<string | null>;
 }
 
@@ -43,6 +49,7 @@ export async function isCoworkerTask(
       bot === id &&
       thread.parentThreadId === null &&
       thread.lifecycleOwnerThreadId === null &&
+      thread.originPluginId !== source.ownPluginId &&
       !isExcludedRepo(source.policy(), repoFromRemoteUrl(remote)) &&
       source.control() &&
       source.coworkerId() === id

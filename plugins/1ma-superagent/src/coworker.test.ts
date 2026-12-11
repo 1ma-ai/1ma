@@ -26,13 +26,16 @@ const TARGET = {
   verify: ["pnpm", "check"],
 };
 
+const TOP = { parentThreadId: null, lifecycleOwnerThreadId: null, originPluginId: null };
+
 function source(change: Partial<CoworkerSource> = {}): CoworkerSource {
   return {
+    ownPluginId: "1ma-superagent",
     control: () => true,
     coworkerId: () => COWORKER,
     policy: () => repoPolicy(JSON.parse(REPOS), ["example/private"]),
     botOf: async (threadId) => (threadId === MEMBER ? COWORKER : null),
-    thread: async () => ({ parentThreadId: null, lifecycleOwnerThreadId: null }),
+    thread: async () => TOP,
     projectRemote: async () => REMOTE,
     ...change,
   };
@@ -52,13 +55,14 @@ describe("a coworker's task", () => {
   it.each<[string, Partial<CoworkerSource>, string?]>([
     ["an ordinary task", {}, "thr_other"],
     ["another coworker's task", { botOf: async () => "bot_other" }],
-    [
-      "a child task",
-      { thread: async () => ({ parentThreadId: "thr_p", lifecycleOwnerThreadId: null }) },
-    ],
+    ["a child task", { thread: async () => ({ ...TOP, parentThreadId: "thr_p" }) }],
     [
       "a continuation another task owns",
-      { thread: async () => ({ parentThreadId: null, lifecycleOwnerThreadId: "thr_o" }) },
+      { thread: async () => ({ ...TOP, lifecycleOwnerThreadId: "thr_o" }) },
+    ],
+    [
+      "a task this plugin started and someone handed to the coworker",
+      { thread: async () => ({ ...TOP, originPluginId: "1ma-superagent" }) },
     ],
     ["an executor server", { control: () => false }],
     ["no coworker set", { coworkerId: () => null }],

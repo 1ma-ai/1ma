@@ -152,6 +152,11 @@ function fixture(mode: "shadow" | "live" = "live") {
     findHelper: vi.fn(async (): Promise<string | null> => null),
     warn: vi.fn(),
     changed: vi.fn(),
+    incidents: {
+      note: (): string | null => null,
+      live: vi.fn((): boolean => true),
+      handles: vi.fn((): boolean => false),
+    },
   };
   const reviews = {
     retry: vi.fn(() => true),
@@ -258,6 +263,37 @@ it("releases a live batch, tells each author once with the SHA and sends no noti
   expect(f.io.changed).toHaveBeenCalled();
 });
 
+it("keeps the last five pass decisions of a push target, one row per change", async () => {
+  const f = fixture();
+  const log = () =>
+    f.db
+      .prepare(
+        "SELECT id, action, detail FROM release_pass_log WHERE target_id = 'app' ORDER BY id",
+      )
+      .all() as { id: number; action: string; detail: string | null }[];
+  await f.passes(2);
+  expect(log()).toHaveLength(1);
+  f.record(1, H1);
+  f.review(1, H1);
+  f.record(2, H2);
+  f.review(2, H2);
+  await f.passes(8);
+  const rows = log();
+  expect(rows).toHaveLength(5);
+  expect(rows.at(-1)!.id).toBeGreaterThan(5);
+  rows
+    .slice(1)
+    .forEach((row, i) =>
+      expect([row.action, row.detail]).not.toEqual([rows[i]!.action, rows[i]!.detail]),
+    );
+  expect(
+    f.db.prepare("SELECT action, detail FROM release_passes WHERE target_id = 'app'").get(),
+  ).toEqual({
+    action: rows.at(-1)!.action,
+    detail: rows.at(-1)!.detail,
+  });
+});
+
 it("publishes no head whose review stopped counting after its run started", async () => {
   const f = fixture();
   f.record(1, H1);
@@ -317,8 +353,45 @@ it("tells authors when a run stops for the owner", async () => {
   f.record(1, H1);
   f.review(1, H1);
   await f.passes(8);
-  expect(f.messages()).toEqual([expect.objectContaining({ pr: 1, kind: "stopped" })]);
+  expect(f.messages()).toEqual([
+    expect.objectContaining({
+      pr: 1,
+      kind: "stopped",
+      text: expect.stringContaining("stopped until a person decides"),
+    }),
+  ]);
   expect(f.store.isHeld("app")).toBe(true);
+});
+
+it("tells authors the superagent handles a stop only where an incident task answers it", async () => {
+  const f = fixture();
+  f.io.incidents.handles.mockReturnValue(true);
+  f.state.commands.set("deployed", finished(1));
+  f.record(1, H1);
+  f.review(1, H1);
+  await f.passes(8);
+  expect(f.messages()).toEqual([
+    expect.objectContaining({
+      kind: "stopped",
+      text: expect.stringContaining("The superagent handles the stop"),
+    }),
+  ]);
+});
+
+it("refuses an incident command whose run ended while it waited", async () => {
+  const f = fixture();
+  const incident = { kind: "incident", thread: "thr_inc", repo: "a/b", stopKey: "hold:1" } as const;
+  expect(f.store.addHold("app", "plugin", "boom", "plugin", 1)).toBe(1);
+  f.io.incidents.live.mockReturnValue(false);
+  expect(await f.releases.act({ action: "continue", targetId: "app" }, incident)).toMatchObject({
+    refusal: "not_this_incident",
+  });
+  expect(f.store.holds("app")).toHaveLength(1);
+  expect(f.io.incidents.live).toHaveBeenCalledWith(incident);
+  f.io.incidents.live.mockReturnValue(true);
+  expect(await f.releases.act({ action: "continue", targetId: "app" }, incident)).toMatchObject({
+    ok: true,
+  });
 });
 
 it("stops and continues a target", async () => {

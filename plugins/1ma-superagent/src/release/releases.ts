@@ -42,6 +42,15 @@ export interface ReleaseIO {
   findHelper(repo: string, pr: number, head: string): Promise<string | null>;
   warn(message: string): void;
   changed(): void;
+  // The incident tasks; without them an incident actor may do nothing.
+  incidents?: {
+    // What the target's incident task does, waits for or could not solve.
+    note(target: Target): string | null;
+    // Whether the actor's run still stands.
+    live(actor: Extract<Actor, { kind: "incident" }>): boolean;
+    // Whether a task answers a stop of the target.
+    handles(target: Target): boolean;
+  };
 }
 
 interface LatestReview {
@@ -55,10 +64,15 @@ interface LatestReview {
   helper: number;
 }
 
+const joined = (waiting: string | null, note: string | null) =>
+  note === null ? waiting : waiting === null || waiting === "" ? note : `${waiting}. ${note}`;
+
 type ActResult = { ok: boolean; refusal: ActionRefusal | null; reply?: string };
 const done: ActResult = { ok: true, refusal: null };
 const PANEL: Actor = { kind: "panel" };
 const AGENT_STATUS_ROWS = 10;
+// Pass decisions kept per target for the incident prompt.
+const PASS_LOG = 5;
 const refuse = (refusal: ActionRefusal): ActResult => ({ ok: false, refusal });
 
 const latestReviews = `
@@ -211,6 +225,7 @@ export class Releases {
       store: this.store,
       host: this.io.host,
       config: {
+        repo: target.repo,
         repoPath: target.repoPath,
         remote: "origin",
         branch: "main",
@@ -242,13 +257,31 @@ export class Releases {
   }
 
   private recordPass(targetId: string, action: string, detail: string | null) {
-    this.db
-      .prepare(
-        `INSERT INTO release_passes(target_id, at, action, detail) VALUES(?, ?, ?, ?)
-         ON CONFLICT(target_id) DO UPDATE SET at = excluded.at, action = excluded.action,
-           detail = excluded.detail`,
-      )
-      .run(targetId, this.now(), action, detail);
+    const now = this.now();
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO release_passes(target_id, at, action, detail) VALUES(?, ?, ?, ?)
+           ON CONFLICT(target_id) DO UPDATE SET at = excluded.at, action = excluded.action,
+             detail = excluded.detail`,
+        )
+        .run(targetId, now, action, detail);
+      const newest = this.db
+        .prepare<[string], { action: string; detail: string | null }>(
+          "SELECT action, detail FROM release_pass_log WHERE target_id = ? ORDER BY id DESC LIMIT 1",
+        )
+        .get(targetId);
+      if (newest?.action === action && newest.detail === detail) return;
+      this.db
+        .prepare("INSERT INTO release_pass_log(target_id, at, action, detail) VALUES(?, ?, ?, ?)")
+        .run(targetId, now, action, detail);
+      this.db
+        .prepare(
+          `DELETE FROM release_pass_log WHERE target_id = ? AND id NOT IN
+             (SELECT id FROM release_pass_log WHERE target_id = ? ORDER BY id DESC LIMIT ${PASS_LOG})`,
+        )
+        .run(targetId, targetId);
+    })();
   }
 
   private async report() {
@@ -270,7 +303,11 @@ export class Releases {
     const conflicts = run.heads.filter((head) => head.merge === "conflict");
     const reason = run.detail ?? run.outcome ?? "";
     const tail = run.tail === null || run.tail === "" ? null : run.tail.slice(-MESSAGE_TAIL);
-    const messages: { head: RunRow["heads"][number]; kind: string; text: string }[] = [];
+    const messages: {
+      head: RunRow["heads"][number];
+      kind: string;
+      text: string;
+    }[] = [];
     const failed = (head: RunRow["heads"][number], why: string, log: string | null) =>
       messages.push({
         head,
@@ -308,7 +345,12 @@ export class Releases {
           messages.push({
             head,
             kind: "stopped",
-            text: strings.releaseStopped(language, ref(target.repo, head.pr, head.sha), reason),
+            text: strings.releaseStopped(
+              language,
+              ref(target.repo, head.pr, head.sha),
+              reason,
+              this.io.incidents?.handles(target) ?? false,
+            ),
           });
         }
         break;
@@ -432,6 +474,9 @@ export class Releases {
   }
 
   private dispatch(target: Target, action: ReleaseAction, actor: Actor): ActResult {
+    // An incident task's run can end while its command waits for the host; it is read again here.
+    if (actor.kind === "incident" && this.io.incidents?.live(actor) !== true)
+      return refuse("not_this_incident");
     const landings = target.landing === "github" ? this.landings : null;
     const agent = actor.kind !== "panel";
     switch (action.action) {
@@ -643,12 +688,14 @@ export class Releases {
           last.outcome !== "reverted",
       },
       publishedSha: this.store.lastReleased(target.id)?.candidateSha ?? null,
-      waiting:
+      waiting: joined(
         landings !== null && pass?.action !== "problem"
           ? landings.status(target)
           : pass
             ? strings.waitingReason(pass.action, pass.detail)
             : null,
+        this.io.incidents?.note(target) ?? null,
+      ),
       canRetryLanding: landings?.canRetry(target) ?? false,
       lastPassAt: pass?.at ?? null,
     };

@@ -45,6 +45,7 @@ export interface ReleaseHost {
 }
 
 export interface ReleaseTargetConfig {
+  repo: string;
   repoPath: string;
   remote: string;
   branch: string;
@@ -225,7 +226,7 @@ async function start(deps: ReleaseDeps, targetId: string): Promise<AdvanceResult
     ...(review === undefined ? {} : { review }),
     merge: "pending",
   }));
-  const run = { targetId, attemptId, baseSha: sha, heads, mode };
+  const run = { targetId, attemptId, baseSha: sha, heads, mode, repo: deps.config.repo };
   if (!deps.store.insertRun(run, deps.now())) {
     return result(deps.store.isHeld(targetId) ? "held" : "busy", null);
   }
