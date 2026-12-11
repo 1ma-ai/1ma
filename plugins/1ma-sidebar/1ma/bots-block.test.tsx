@@ -1190,9 +1190,12 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     expect(avatar().getAttribute("title")).toBeNull();
   });
 
-  it("folded, it shows the work a plugin reports on another task's row", async () => {
+  it.each([
+    ["read", read],
+    ["unread", {}],
+  ])("folded, it shows the work a plugin reports on another task's %s row", async (_name, seen) => {
     show({
-      items: [item("thr_main"), item("thr_run", read)],
+      items: [item("thr_main"), item("thr_run", seen)],
       chats: [chat("thr_main"), chat("thr_run")],
       rowStatuses: {
         thr_run: { icon: "AiContentGenerator01", label: "Plugin running", tone: "running" },

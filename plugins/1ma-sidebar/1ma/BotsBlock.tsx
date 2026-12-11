@@ -580,10 +580,14 @@ function BotAvatar({
 type ThreadState = ReturnType<typeof resolveThreadStatus>;
 
 // Owner, 10.12.2026: what needs the owner comes first, then what runs by
-// itself; a state with no glyph of its own never shows.
+// itself; a state with no glyph of its own never shows. A plugin's status
+// ranks where the row shows it in place of the indicator.
 function urgency(state: ThreadState | null): number {
+  if (state?.rowStatus) return state.rowStatus.tone === "running" ? 2 : 5;
   switch (state?.indicator) {
     case undefined:
+    case "none":
+    case "draft":
       return Number.POSITIVE_INFINITY;
     case "waiting-for-input":
       return 0;
@@ -594,10 +598,6 @@ function urgency(state: ThreadState | null): number {
       return 3;
     case "queued-waiting":
       return 4;
-    case "none":
-    case "draft":
-      if (state.rowStatus === null) return Number.POSITIVE_INFINITY;
-      return state.rowStatus.tone === "running" ? 2 : 5;
     default:
       return 2;
   }
