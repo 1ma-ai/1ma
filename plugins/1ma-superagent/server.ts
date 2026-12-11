@@ -596,6 +596,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       marked,
     );
     const coworkerSource: CoworkerSource = {
+      ownPluginId: bb.pluginId,
       control: isControl,
       coworkerId: () => config.coworkerId,
       policy,

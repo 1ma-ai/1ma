@@ -35,6 +35,7 @@ export interface Stop {
 
 export interface IncidentTaskRow {
   target_id: string;
+  repo: string;
   stop_key: string;
   cause: string;
   detail: string;
@@ -114,6 +115,19 @@ export class Incidents {
 
   private bound(target: Target) {
     return target.mode === "live" && target.repo === this.repo();
+  }
+
+  // The target a task acts on: still the coworker's live target, in the repository it was started for.
+  private targetOf(row: IncidentTaskRow) {
+    const target = this.targets().find((t) => t.id === row.target_id);
+    return target !== undefined && this.bound(target) && target.repo === row.repo
+      ? target
+      : undefined;
+  }
+
+  // Whether a task answers a stop of this target now; otherwise a person decides it.
+  handles(target: Target) {
+    return this.bound(target) && !this.decided(target);
   }
 
   // Recomputed from state on every call, so a crash or a handover loses no stop.
@@ -218,11 +232,13 @@ export class Incidents {
       for (const stop of stops)
         this.db
           .prepare(
-            `INSERT OR IGNORE INTO release_incident_tasks
-               (target_id, stop_key, cause, detail, state, created_at, updated_at)
-             VALUES (?, ?, ?, ?, 'queued', ?, ?)`,
+            `INSERT INTO release_incident_tasks
+               (target_id, repo, stop_key, cause, detail, state, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)
+             ON CONFLICT (target_id, stop_key) DO UPDATE SET repo = excluded.repo
+               WHERE state = 'queued' AND repo <> excluded.repo`,
           )
-          .run(target.id, stop.key, stop.cause, stop.detail.slice(0, 1000), now, now);
+          .run(target.id, target.repo, stop.key, stop.cause, stop.detail.slice(0, 1000), now, now);
       for (const row of this.db
         .prepare<[string], IncidentTaskRow>(
           "SELECT * FROM release_incident_tasks WHERE target_id = ? AND state = 'queued'",
@@ -280,6 +296,10 @@ export class Incidents {
 
   private async watch(target: Target, row: IncidentTaskRow) {
     if (row.thread_id === null) return;
+    if (target.repo !== row.repo) {
+      this.fail(target, row, text.moved);
+      return;
+    }
     if ((row.started_at ?? 0) <= this.now() - INCIDENT_LIMIT_MS) {
       this.fail(target, row, text.timedOut);
       return;
@@ -538,8 +558,8 @@ export class Incidents {
   async actor(thread: string): Promise<Extract<Actor, { kind: "incident" }> | null> {
     const row = this.running(thread);
     if (row === undefined) return null;
-    const target = this.targets().find((t) => t.id === row.target_id);
-    if (target === undefined || !this.bound(target)) return null;
+    const target = this.targetOf(row);
+    if (target === undefined) return null;
     let view: TaskView;
     try {
       view = await this.io.view(thread);
@@ -558,6 +578,17 @@ export class Incidents {
       stopKey: row.stop_key,
       repo: target.repo,
     };
+  }
+
+  // Whether the actor's run still stands; every command checks it in the transaction that writes.
+  live(actor: Extract<Actor, { kind: "incident" }>) {
+    const row = this.running(actor.thread);
+    return (
+      row !== undefined &&
+      row.stop_key === actor.stopKey &&
+      row.repo === actor.repo &&
+      this.targetOf(row) !== undefined
+    );
   }
 
   // A turn of a running incident task starts only on its model at high reasoning.
@@ -595,17 +626,19 @@ export class Incidents {
   }
 
   // Each outcome is checked against the state now; the close, the journal line and any lift or
-  // hold commit together. Returns the refusal, or null when the incident closed.
+  // hold commit together. A stop that cleared while the task worked closes as repaired, whatever
+  // the task asked, and sets no hold.
   finish(
     actor: Extract<Actor, { kind: "incident" }>,
     outcome: IncidentOutcome,
     summary: string,
-  ): string | null {
+  ): { refusal: string } | { outcome: IncidentOutcome } {
     const row = this.running(actor.thread);
-    const target = row && this.targets().find((t) => t.id === row.target_id);
-    if (!row || !target || row.stop_key !== actor.stopKey) return text.notRunning;
+    const target = row && this.targetOf(row);
+    if (!row || !target || row.stop_key !== actor.stopKey || row.repo !== actor.repo)
+      return { refusal: text.notRunning };
     const now = this.now();
-    const refusal = this.db.transaction((): string | null => {
+    const result = this.db.transaction((): { refusal: string } | { outcome: IncidentOutcome } => {
       const stops = this.stops(target);
       const own = stops.find((stop) => stop.key === row.stop_key);
       const generation = /^hold:(\d+)$/.exec(row.stop_key)?.[1];
@@ -615,6 +648,10 @@ export class Incidents {
           : this.runs
               .holds(target.id)
               .find((hold) => hold.cause === "plugin" && hold.generation === Number(generation));
+      if (outcome === "kept_stopped" && own === undefined) {
+        this.close(target, row, "repaired", text.clearedFirst(summary), now);
+        return { outcome: "repaired" };
+      }
       switch (outcome) {
         case "repaired": {
           // Its own plugin hold is what the task lifts; any other stop of its cause still blocks.
@@ -622,7 +659,7 @@ export class Incidents {
             (stop) =>
               stop.cause === row.cause && !(ownHold !== undefined && stop.key === row.stop_key),
           );
-          if (blocking.length > 0) return text.stillBlocks(this.io.status(target));
+          if (blocking.length > 0) return { refusal: text.stillBlocks(this.io.status(target)) };
           if (own !== undefined && ownHold !== undefined)
             this.runs.liftHolds(target.id, ["plugin"], ownHold.generation);
           break;
@@ -633,7 +670,9 @@ export class Incidents {
               .prepare("SELECT 1 FROM release_agent_retries WHERE target_id = ? AND actor = ?")
               .get(target.id, actorName(actor))
           )
-            return text.noRetry;
+            return { refusal: text.noRetry };
+          if (this.runs.holds(target.id).length > 0)
+            return { refusal: text.stillHeld(this.io.status(target)) };
           break;
         case "kept_stopped":
           if (ownHold !== undefined) this.runs.liftHolds(target.id, ["plugin"], ownHold.generation);
@@ -647,45 +686,104 @@ export class Incidents {
           break;
       }
       this.close(target, row, outcome, summary, now);
-      return null;
+      return { outcome };
     })();
-    if (refusal === null) void this.archive(actor.thread);
-    return refusal;
+    if ("outcome" in result) void this.archive(actor.thread);
+    return result;
   }
 
   private prompt(target: Target, row: IncidentTaskRow): string {
+    const iso = (at: number) => new Date(at).toISOString();
     const earlier = this.db
       .prepare<
         [string, string, string],
-        {
-          stop_key: string;
-          outcome: string;
-          summary: string | null;
-          updated_at: number;
-        }
+        { outcome: string; summary: string | null; updated_at: number }
       >(
-        `SELECT stop_key, outcome, summary, updated_at FROM release_incident_tasks
+        `SELECT outcome, summary, updated_at FROM release_incident_tasks
          WHERE target_id = ? AND cause = ? AND state = 'closed' AND stop_key <> ?
            AND outcome <> 'cleared'
          ORDER BY updated_at DESC LIMIT ${EARLIER}`,
       )
       .all(target.id, row.cause, row.stop_key);
-    return text
-      .prompt({
-        targetId: target.id,
+    return text.prompt({
+      stop: {
+        target: target.id,
         repo: target.repo,
-        stopKey: row.stop_key,
+        mode: target.mode,
+        stop: row.stop_key,
         cause: row.cause,
-        detail: row.detail,
-        status: this.io.status(target),
-        lastFailure: row.last_failure,
-        earlier: earlier.map((e) => ({
-          at: new Date(e.updated_at).toISOString(),
-          outcome: e.outcome,
-          summary: e.summary ?? "",
-        })),
-      })
-      .slice(0, 4096);
+        detail: row.detail.slice(0, 600),
+      },
+      lastAttempt: this.lastAttempt(target),
+      decisions: this.decisions(target).map((d) => ({ ...d, at: iso(d.at) })),
+      lastFailure: row.last_failure?.slice(0, 300) ?? null,
+      earlier: earlier.map((e) => ({
+        at: iso(e.updated_at),
+        outcome: e.outcome,
+        summary: (e.summary ?? "").slice(0, 160),
+      })),
+      status: this.io.status(target).slice(0, 1200),
+    });
+  }
+
+  // The newest attempt of the target: its commit, how it ended, why, and the end of its output.
+  private lastAttempt(target: Target) {
+    if (target.landing === "github") {
+      const landing = this.db
+        .prepare<
+          [string],
+          {
+            attempt_id: string;
+            kind: string;
+            state: string;
+            commit_sha: string | null;
+            merge_sha: string | null;
+            head: string | null;
+            detail: string | null;
+          }
+        >(
+          `SELECT attempt_id, kind, state, commit_sha, merge_sha, head, detail FROM release_landings
+           WHERE target_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+        )
+        .get(target.id);
+      return landing === undefined
+        ? null
+        : {
+            attempt: landing.attempt_id,
+            kind: landing.kind,
+            commit: landing.commit_sha ?? landing.merge_sha ?? landing.head,
+            outcome: landing.state,
+            cause: landing.detail?.slice(0, 300) ?? null,
+            tail: null,
+          };
+    }
+    const run = this.runs.lastFinished(target.id);
+    return run === null
+      ? null
+      : {
+          attempt: run.attemptId,
+          kind: "release",
+          commit: run.candidateSha,
+          outcome: run.outcome,
+          cause: run.detail?.slice(0, 300) ?? null,
+          tail: run.tail?.slice(-1000) ?? null,
+        };
+  }
+
+  // The last pass decisions, newest first; a push target keeps only its latest.
+  private decisions(target: Target): { at: number; action: string; detail: string | null }[] {
+    if (target.landing === "github")
+      return this.db
+        .prepare<[string], { at: number; action: string; detail: string | null }>(
+          `SELECT at, action, reason || COALESCE(' ' || sha, '') AS detail FROM release_decisions
+           WHERE target_id = ? ORDER BY id DESC LIMIT ${EARLIER}`,
+        )
+        .all(target.id);
+    return this.db
+      .prepare<[string], { at: number; action: string; detail: string | null }>(
+        "SELECT at, action, substr(detail, 1, 200) AS detail FROM release_passes WHERE target_id = ?",
+      )
+      .all(target.id);
   }
 
   // The incident line of a target's status: what its task does, waits for or could not solve.

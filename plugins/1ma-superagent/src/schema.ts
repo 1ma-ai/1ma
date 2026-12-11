@@ -498,8 +498,10 @@ export const MIGRATIONS: string[] = [
   `DROP TABLE pr_author_gaps`,
   // One row per stop of a release target that a task answers. `tries` counts the tasks started
   // for it, `tried_json` their models; `token` names the task being started, so a restart finds it.
+  // `repo` is the target's repository when the stop was seen: a task acts only while it still is.
   `CREATE TABLE release_incident_tasks (
     target_id TEXT NOT NULL,
+    repo TEXT NOT NULL,
     stop_key TEXT NOT NULL,
     cause TEXT NOT NULL,
     detail TEXT NOT NULL,

@@ -71,8 +71,8 @@ export async function incidentFinish(
   const actor = await deps.actor(call);
   if (actor?.kind !== "incident") return refuse(incidentStrings.notRunning);
   if (!deps.control()) return refuse(strings.superagentInactive);
-  const refusal = deps.incidents.finish(actor, input.outcome, input.summary);
-  return refusal === null ? incidentStrings.closed(input.outcome) : refuse(refusal);
+  const result = deps.incidents.finish(actor, input.outcome, input.summary);
+  return "refusal" in result ? refuse(result.refusal) : incidentStrings.closed(result.outcome);
 }
 
 export function registerReleaseAgentTools(bb: BbPluginApi, deps: ReleaseAgentDeps): void {

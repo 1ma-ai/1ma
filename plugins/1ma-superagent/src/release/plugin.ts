@@ -312,7 +312,11 @@ export function registerRelease(
       },
       warn: (message) => bb.log.warn(message),
       changed: () => bb.rpc.experimental_invalidate([RELEASES_TAG]),
-      incidentNote: (target): string | null => incidents.note(target),
+      incidents: {
+        note: (target): string | null => incidents.note(target),
+        live: (actor): boolean => incidents.live(actor),
+        handles: (target): boolean => incidents.handles(target),
+      },
     },
     reviews,
     Date.now,

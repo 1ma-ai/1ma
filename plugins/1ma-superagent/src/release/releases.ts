@@ -42,8 +42,15 @@ export interface ReleaseIO {
   findHelper(repo: string, pr: number, head: string): Promise<string | null>;
   warn(message: string): void;
   changed(): void;
-  // What the target's incident task does, waits for or could not solve.
-  incidentNote?(target: Target): string | null;
+  // The incident tasks; without them an incident actor may do nothing.
+  incidents?: {
+    // What the target's incident task does, waits for or could not solve.
+    note(target: Target): string | null;
+    // Whether the actor's run still stands.
+    live(actor: Extract<Actor, { kind: "incident" }>): boolean;
+    // Whether a task answers a stop of the target.
+    handles(target: Target): boolean;
+  };
 }
 
 interface LatestReview {
@@ -317,7 +324,12 @@ export class Releases {
           messages.push({
             head,
             kind: "stopped",
-            text: strings.releaseStopped(language, ref(target.repo, head.pr, head.sha), reason),
+            text: strings.releaseStopped(
+              language,
+              ref(target.repo, head.pr, head.sha),
+              reason,
+              this.io.incidents?.handles(target) ?? false,
+            ),
           });
         }
         break;
@@ -441,6 +453,9 @@ export class Releases {
   }
 
   private dispatch(target: Target, action: ReleaseAction, actor: Actor): ActResult {
+    // An incident task's run can end while its command waits for the host; it is read again here.
+    if (actor.kind === "incident" && this.io.incidents?.live(actor) !== true)
+      return refuse("not_this_incident");
     const landings = target.landing === "github" ? this.landings : null;
     const agent = actor.kind !== "panel";
     switch (action.action) {
@@ -658,7 +673,7 @@ export class Releases {
           : pass
             ? strings.waitingReason(pass.action, pass.detail)
             : null,
-        this.io.incidentNote?.(target) ?? null,
+        this.io.incidents?.note(target) ?? null,
       ),
       canRetryLanding: landings?.canRetry(target) ?? false,
       lastPassAt: pass?.at ?? null,
