@@ -230,7 +230,7 @@ async function measureQuestion(page, { name, questionThread }) {
 // The composer's own popups on the sample thread: the suggestions typed "@"
 // opens and, on desktops, the model picker's popover and the pane
 // arrangement menu (phones show both in drawers).
-export async function measureComposer(page, { device, name }) {
+export async function measureComposer(page, { device, name, threadId, splitThreadId }) {
   const editor = page.locator("[data-promptbox-editor-content] .ProseMirror").first();
   await editor.click();
   await page.keyboard.type("@");
@@ -254,24 +254,25 @@ export async function measureComposer(page, { device, name }) {
   await page.keyboard.press("Escape");
   await popover.waitFor({ state: "detached", timeout: 10_000 });
 
-  // The arrangement menu offers Move only while the panel has two tabs.
-  const showPanel = page.getByRole("button", { name: "Show right panel", exact: true }).first();
-  if (await showPanel.isVisible()) await showPanel.click();
+  // A pane has the arrangement menu only in a split: a second task opens
+  // beside this one and its pane closes again.
+  await threadLink(page, splitThreadId).click({ modifiers: ["ControlOrMeta"] });
   const arrange = page.getByRole("button", { name: /^Maximize pane/ }).first();
   await arrange.waitFor({ timeout: 10_000 });
-  const newTab = page.getByRole("button", { name: "Open new tab", exact: true }).first();
-  if (await newTab.isVisible()) await newTab.click();
   await arrange.focus();
   await page.keyboard.press("ArrowDown");
   const menu = page.getByRole("menu", { name: "Pane arrangement", exact: true });
   await menu.waitFor({ timeout: 10_000 });
   await shoot(page, `${name}-pane-menu`);
   const paneMenu = await ownShape(menu);
-  const tile = menu.getByRole("menuitem", { name: "Move left", exact: true });
-  const moveTile = (await tile.count()) > 0 ? (await ownShape(tile)).radius : "absent";
+  const moveTile = (await ownShape(menu.getByRole("menuitem", { name: "Move left", exact: true })))
+    .radius;
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "detached", timeout: 10_000 });
-  await page.getByRole("button", { name: "Hide right panel", exact: true }).first().click();
+  await page.getByRole("button", { name: "Close pane", exact: true }).last().click();
+  await arrange.waitFor({ state: "detached", timeout: 10_000 });
+  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
+  await waitDrawn(page, page.locator(`${ANSWER} h2`).first(), `${name}-after-split`);
   return { suggestions, popover: popoverShape, paneMenu, moveTile };
 }
 
@@ -429,7 +430,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   // badge: those appear only on pages whose state the suite does not set.
   const field = page.getByRole("textbox", { name: "New branch prefix", exact: true });
   const trigger = page.getByRole("button", {
-    name: "Default thread followup behavior",
+    name: "Default task followup behavior",
     exact: true,
   });
   await waitEnabled(page, field);

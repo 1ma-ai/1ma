@@ -1884,7 +1884,12 @@ describe("1ma theme typography", () => {
               "a plugin built against stock bb does not reset the type scale",
             );
             await stockPlugin.evaluate((node) => node.remove());
-            const composer = await measureComposer(page, { device, name });
+            const composer = await measureComposer(page, {
+              device,
+              name,
+              threadId: sample,
+              splitThreadId: statusThreads.done,
+            });
             const layers = async (values) =>
               layersOf((await shadowsOf(page, [values.join(", ") || "none"]))[0]);
             const wantShadow = {
