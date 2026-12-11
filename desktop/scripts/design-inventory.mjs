@@ -6,7 +6,7 @@ export const DESIGN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 
 const ROOTS = ["apps/app/src", "packages/shared-ui/src", "plugins"];
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "__tests__", "stories"]);
-const EXTENSIONS = new Set([".ts", ".tsx", ".css"]);
+const EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css"]);
 const SKIP_FILES = /\.(test|spec|stories)\.[^.]+$/;
 const SITE = [
   /(?<![\w-])rounded(?![\w])/,

@@ -125,8 +125,13 @@ describe("the inventory of corners and shadows in the prepared bb tree", () => {
     assert.deepEqual(scanDesign(root), []);
   });
 
-  test("records a corner or shadow in every source form: any border radius property, a class list, and a CSS rule on every element", () => {
+  test("records a corner or shadow in every source form: any border radius property, a class list, a CSS rule on every element, and plain JavaScript files", () => {
     const root = tree({
+      "plugins/cards/app/Card.jsx":
+        'export const Card = () => <div className="rounded-lg shadow-md" />;',
+      "plugins/cards/app/frame.mjs": "export const frame = { borderRadius: 12 };",
+      "plugins/cards/app/legacy.js": 'node.style.boxShadow = "none";',
+      "plugins/cards/app/old.cjs": 'module.exports = "rounded-sm";',
       "apps/app/src/components/ui/tabs.tsx": [
         "style={{ borderTopLeftRadius: 8, borderBottomRightRadius: radius }}",
         'className="rounded-lg shadow-md"',
@@ -145,6 +150,13 @@ describe("the inventory of corners and shadows in the prepared bb tree", () => {
         "apps/app/src/components/ui/tabs.tsx",
         "style={{ borderTopLeftRadius: 8, borderBottomRightRadius: radius }}",
       ),
+      row(
+        "plugins/cards/app/Card.jsx",
+        'export const Card = () => <div className="rounded-lg shadow-md" />;',
+      ),
+      row("plugins/cards/app/frame.mjs", "export const frame = { borderRadius: 12 };"),
+      row("plugins/cards/app/legacy.js", 'node.style.boxShadow = "none";'),
+      row("plugins/cards/app/old.cjs", 'module.exports = "rounded-sm";'),
     ]);
   });
 
