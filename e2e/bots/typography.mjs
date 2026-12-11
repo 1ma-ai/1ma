@@ -278,6 +278,39 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
 
 // A dialog of the 1ma-bots plugin: removing a coworker asks first; Escape
 // closes the question.
+// The offer to compact before sending. The server makes it only for a
+// provider that reports a prompt-cache lifetime, which the e2e stub does
+// not, so the sample task's timeline and head state carry the offer as such
+// a server sends it once the cache has expired. Desktops show a toggle,
+// phones a picker trigger.
+export async function measureCompactChip(page, { device, name, threadId }) {
+  const offer = {
+    usedTokens: 120_000,
+    modelContextWindow: 200_000,
+    estimated: false,
+    compactionOfferAt: new Date(Date.now() - 60_000).toISOString(),
+  };
+  const pattern = new RegExp(`/api/v1/threads/${threadId}/(timeline|head-state)(\\?|$)`);
+  const withOffer = async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (!("delta" in body)) body.contextWindowUsage = offer;
+    await route.fulfill({ response, json: body });
+  };
+  await page.route(pattern, withOffer);
+  try {
+    await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
+    const chip = page.getByRole("button", {
+      name: device === "desktop" ? /^Compact .+ tokens before sending$/ : /^Prompt cache expired:/,
+    });
+    await waitDrawn(page, chip, `${name}-compact-chip`);
+    await shoot(page, `${name}-compact-chip`);
+    return (await ownShape(chip)).radius;
+  } finally {
+    await page.unroute(pattern, withOffer);
+  }
+}
+
 export async function measurePluginDialog(page, { name, botId }) {
   await page.goto(`${server.url}/plugins/${BOTS}/bots/${botId}`);
   const remove = page.getByRole("button", { name: "Remove coworker", exact: true });

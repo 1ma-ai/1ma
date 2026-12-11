@@ -58,6 +58,7 @@ import {
   measureBanners,
   measureChrome,
   measureComposer,
+  measureCompactChip,
   measurePluginDialog,
   shadowsOf,
   STOCK_PLUGIN_THEME,
@@ -1927,6 +1928,11 @@ describe("1ma theme typography", () => {
                 questionThread,
               });
               const pluginDialog = await measurePluginDialog(page, { name, botId: pluginBot.id });
+              const compactChip = await measureCompactChip(page, {
+                device,
+                name,
+                threadId: sample,
+              });
               const desktop = device === "desktop";
               const roleShapes = {
                 codeFrame: seen.codeFrame.radius,
@@ -1971,6 +1977,7 @@ describe("1ma theme typography", () => {
                 paneMenu: surface(composer.paneMenu),
                 moveTile: composer.moveTile,
                 pluginDialog: surface(pluginDialog),
+                compactChip,
               };
               const roleWant = {
                 codeFrame: SHAPE.codeFrame,
@@ -2016,6 +2023,7 @@ describe("1ma theme typography", () => {
                 paneMenu: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
                 moveTile: desktop ? SHAPE.menuItem : null,
                 pluginDialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
+                compactChip: SHAPE.button,
               };
               assert.deepEqual(
                 roleShapes,
