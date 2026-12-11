@@ -1954,6 +1954,7 @@ describe("1ma theme typography", () => {
                 codeFrame: seen.codeFrame.radius,
                 userBubble: seen.userBubble.radius,
                 row: shapes.row,
+                botRow: shapes.botRow,
                 menuRadius: menu?.radius ?? null,
                 menuShadow: menu === null ? null : menu.shadow.endsWith(menuShadow),
                 menuItem: shapes.menuItem,
@@ -1992,13 +1993,15 @@ describe("1ma theme typography", () => {
                 popover: surface(composer.popover),
                 paneMenu: surface(composer.paneMenu),
                 moveTile: composer.moveTile,
-                pluginDialog: surface(pluginDialog),
+                pluginDialog: surface(pluginDialog.dialog),
+                botSectionSelect: surface(pluginDialog.sectionSelect),
                 compactChip,
               };
               const roleWant = {
                 codeFrame: SHAPE.codeFrame,
                 userBubble: SHAPE.userBubble,
                 row: { link: SHAPE.row, row: SHAPE.row },
+                botRow: SHAPE.row,
                 menuRadius: desktop ? SHAPE.menu : null,
                 menuShadow: desktop ? true : null,
                 menuItem: SHAPE.menuItem,
@@ -2039,6 +2042,7 @@ describe("1ma theme typography", () => {
                 paneMenu: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
                 moveTile: desktop ? SHAPE.menuItem : null,
                 pluginDialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
+                botSectionSelect: { radius: SHAPE.control, shadow: wantShadow.field },
                 compactChip: SHAPE.button,
               };
               assert.deepEqual(

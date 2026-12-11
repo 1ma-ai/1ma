@@ -315,6 +315,8 @@ export async function measurePluginDialog(page, { name, botId }) {
   await page.goto(`${server.url}/plugins/${BOTS}/bots/${botId}`);
   const remove = page.getByRole("button", { name: "Remove coworker", exact: true });
   await waitDrawn(page, remove, `${name}-bot-page`);
+  // The bot's section: a native select, which takes a field's shape.
+  const sectionSelect = await ownShape(page.locator("#bot-section"));
   await remove.click();
   const dialog = page.getByRole("dialog", { name: "Remove coworker", exact: true });
   await dialog.waitFor({ timeout: 10_000 });
@@ -322,7 +324,7 @@ export async function measurePluginDialog(page, { name, botId }) {
   const shape = await ownShape(dialog);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached", timeout: 10_000 });
-  return shape;
+  return { dialog: shape, sectionSelect };
 }
 
 // The layers of a computed box-shadow that paint: Tailwind lists empty ring
@@ -362,6 +364,8 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
     .getByText(threadTitle, { exact: true });
   await row.waitFor({ timeout: 10_000 });
   const sidebarRow = await fontSize(row);
+  // A bot's row in the sidebar is 1ma's own code beside bb's task rows.
+  const botRow = (await ownShape(page.locator("[data-1ma-bot-row] > button").first())).radius;
   const rowShape = {
     link: (await ownShape(threadLink(page, threadId))).radius,
     row: (
@@ -522,6 +526,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
     dialogTitle,
     shapes: {
       row: rowShape,
+      botRow,
       menuItem: menuItemRadius,
       dialog,
       outlineButton,

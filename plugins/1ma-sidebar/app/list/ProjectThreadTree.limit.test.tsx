@@ -134,6 +134,16 @@ describe("tasks per project", () => {
     expect(showMoreRows()).toHaveLength(1);
   });
 
+  it("draws Show N more like the project header: its colour, 12px text and a 12px chevron", async () => {
+    render();
+    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    expect(more.classList).toContain("text-muted-foreground");
+    expect(more.classList).toContain("text-xs");
+    expect(more.classList).not.toContain("text-sm");
+    const chevron = more.querySelector("[data-icon-root], svg");
+    expect(chevron?.getAttribute("class")).toMatch(/(^|\s)size-3(\s|$)/);
+  });
+
   it("opens the rest and folds it back", async () => {
     render();
     fireEvent.click(await screen.findByRole("button", { name: "Show 6 more" }));
