@@ -3,9 +3,10 @@
 `components/ui`, `lib` and `hooks` are bb's plugin registry items, copied
 unchanged from `packages/plugin-registry/r/*.json` of the tree prepared by
 1ma (`desktop/scripts/prepare.mjs`, before the rebrand): the tag
-`desktop-v0.51.0` of https://github.com/get-bb/bb (MIT, Copyright (c) bb
-contributors), the bb release pinned in the root `package.json`, with 1ma's
-patch series `desktop/patches/` applied, through `0029`. 1ma's design
+`desktop-v0.51.0` (commit `2f766f523f448b2e2167a5cf8370448e1ab93406`) of
+https://github.com/get-bb/bb (MIT, Copyright (c) bb contributors), the bb
+release pinned in the root `package.json`, with 1ma's patch series
+`desktop/patches/` applied, through `0029`; refreshed 11.12.2026. 1ma's design
 patches reach the copy this way instead of being repeated here. Items:
 button, input, textarea, label, empty-state, dropdown-menu,
 confirm-delete-dialog, question-form, resource-list, resource-pagination,
