@@ -66,6 +66,38 @@ describe("the inventory of corners and shadows in the prepared bb tree", () => {
     ]);
   });
 
+  test("records a declaration that goes on over several lines as one row, so a change on a later line is a change", () => {
+    const files = (blur) => ({
+      "apps/app/src/components/ui/theme.css": [
+        ".dark {",
+        "  --shadow-lg:",
+        `    inset 0 1px rgb(255 255 255 / 4%), 0 24px ${blur}px -20px rgb(0 0 0 / 90%);`,
+        "  --ansi-0: #858585;",
+        "}",
+      ].join("\n"),
+      "plugins/git/ui/Panel.tsx": [
+        "style={{",
+        "  boxShadow:",
+        `    "0 1px ${blur}px black",`,
+        "}}",
+      ].join("\n"),
+    });
+    const root = tree(files(72));
+    assert.deepEqual(scanDesign(root), [
+      row(
+        "apps/app/src/components/ui/theme.css",
+        "--shadow-lg: inset 0 1px rgb(255 255 255 / 4%), 0 24px 72px -20px rgb(0 0 0 / 90%);",
+      ),
+      row("plugins/git/ui/Panel.tsx", 'boxShadow: "0 1px 72px black",'),
+    ]);
+    const lockPath = path.join(scratch, "multiline.json");
+    checkDesignInventory(root, { lockPath, update: true });
+    assert.throws(
+      () => checkDesignInventory(tree(files(64)), { lockPath }),
+      /2 new or changed, 2 gone/,
+    );
+  });
+
   test("leaves out tests, stories, built files, comments, code that only names a shadow DOM, and the rest of bb", () => {
     const root = tree({
       "apps/app/src/components/ui/button.test.tsx": 'expect(cls).toContain("rounded-md");',

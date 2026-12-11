@@ -16,6 +16,9 @@ const SITE = [
   /(?<![\w-])(border(-[a-z]+)*-radius|box-shadow)\s*:/,
   /^--(radius|shadow)[\w-]*\s*:/,
 ];
+// A declaration whose value goes on to the next lines.
+const OPEN_CSS = /^(--(radius|shadow)[\w-]*|(border(-[a-z]+)*-radius|box-shadow))\s*:[^;{]*$/;
+const OPEN_JS = /\b(borderRadius|boxShadow)\s*:\s*$/;
 
 function* files(dir) {
   let entries;
@@ -40,10 +43,19 @@ export function scanDesign(tree) {
   for (const root of ROOTS) {
     for (const file of files(path.join(tree, root))) {
       const relative = path.relative(tree, file).split(path.sep).join("/");
-      for (const raw of readFileSync(file, "utf8").split("\n")) {
-        const line = raw.trim();
+      const lines = readFileSync(file, "utf8")
+        .split("\n")
+        .map((raw) => raw.trim());
+      for (let at = 0; at < lines.length; at += 1) {
+        let line = lines[at];
         if (COMMENT.test(line)) continue;
-        if (SITE.some((pattern) => pattern.test(line))) rows.push(JSON.stringify([relative, line]));
+        if (!SITE.some((pattern) => pattern.test(line))) continue;
+        if (OPEN_CSS.test(line)) {
+          while (!line.includes(";") && at + 1 < lines.length) line = `${line} ${lines[++at]}`;
+        } else if (OPEN_JS.test(line) && at + 1 < lines.length) {
+          line = `${line} ${lines[++at]}`;
+        }
+        rows.push(JSON.stringify([relative, line]));
       }
     }
   }
