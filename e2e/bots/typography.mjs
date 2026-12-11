@@ -315,8 +315,8 @@ export async function measurePluginDialog(page, { name, botId }) {
   await page.goto(`${server.url}/plugins/${BOTS}/bots/${botId}`);
   const remove = page.getByRole("button", { name: "Remove coworker", exact: true });
   await waitDrawn(page, remove, `${name}-bot-page`);
-  // The bot's section: a native select, which takes a field's shape.
-  const sectionSelect = await ownShape(page.locator("#bot-section"));
+  // The project for a new chat: a native select, which takes a field's shape.
+  const select = await ownShape(page.locator("#bot-new-chat-project"));
   await remove.click();
   const dialog = page.getByRole("dialog", { name: "Remove coworker", exact: true });
   await dialog.waitFor({ timeout: 10_000 });
@@ -324,7 +324,7 @@ export async function measurePluginDialog(page, { name, botId }) {
   const shape = await ownShape(dialog);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached", timeout: 10_000 });
-  return { dialog: shape, sectionSelect };
+  return { dialog: shape, select };
 }
 
 // The layers of a computed box-shadow that paint: Tailwind lists empty ring

@@ -140,7 +140,7 @@ describe("tasks per project", () => {
     expect(more.classList).toContain("text-muted-foreground");
     expect(more.classList).toContain("text-xs");
     expect(more.classList).not.toContain("text-sm");
-    const chevron = more.querySelector("[data-icon-root], svg");
+    const chevron = more.querySelector('[data-icon="ChevronRight"]');
     expect(chevron?.getAttribute("class")).toMatch(/(^|\s)size-3(\s|$)/);
   });
 

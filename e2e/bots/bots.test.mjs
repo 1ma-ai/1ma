@@ -1994,7 +1994,7 @@ describe("1ma theme typography", () => {
                 paneMenu: surface(composer.paneMenu),
                 moveTile: composer.moveTile,
                 pluginDialog: surface(pluginDialog.dialog),
-                botSectionSelect: surface(pluginDialog.sectionSelect),
+                botSelect: surface(pluginDialog.select),
                 compactChip,
               };
               const roleWant = {
@@ -2042,7 +2042,7 @@ describe("1ma theme typography", () => {
                 paneMenu: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
                 moveTile: desktop ? SHAPE.menuItem : null,
                 pluginDialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
-                botSectionSelect: { radius: SHAPE.control, shadow: wantShadow.field },
+                botSelect: { radius: SHAPE.control, shadow: wantShadow.field },
                 compactChip: SHAPE.button,
               };
               assert.deepEqual(
