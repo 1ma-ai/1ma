@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import { STUB_MODEL, STUB_PROVIDER, waitFor } from "../lib/servers.mjs";
@@ -69,6 +71,20 @@ import {
   usePalette,
   waitPalette,
 } from "./typography.mjs";
+import {
+  DOMAIN,
+  GATEWAY,
+  abortedSend,
+  foreignClient,
+  issuingRoot,
+  logFiles,
+  pluginDir as gatewayDir,
+  portOpen,
+  send,
+  startServers,
+  stopServers,
+  writeConfig,
+} from "./gateway.mjs";
 
 const SECOND = 1000;
 async function activeThreadIds() {
@@ -2112,4 +2128,206 @@ describe("1ma theme typography", () => {
       }
     }
   }
+});
+
+describe("the webhook gateway in front of the server", () => {
+  const gw = {};
+  const status = () => JSON.parse(server.bb(["gateway", "status", "--json"]));
+  const samplesOf = async (routineId) =>
+    (await rpc("bots.v2.routine", { routineId })).events.samples;
+  // An event routine in setup, its address freshly issued. The owner's own
+  // task creates one without a card: it is off until its conditions are set.
+  async function eventRoutine(owner, bot, name) {
+    await say(
+      owner,
+      stubCall("routine_create", {
+        coworker: bot.id,
+        name,
+        message: "[stub:reply hook]",
+        onEvent: true,
+      }),
+    );
+    const routine = await waitFor(`the routine «${name}»`, 60 * SECOND, async () =>
+      (await rpc("bots.v2.routines", {})).routines.find((r) => r.name === name),
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message}\n${diagnose({ routines: await rpc("bots.v2.routines", {}), thread: await thread(owner) })}`,
+      );
+    });
+    await waitStatus(owner, "idle");
+    const { address } = await rpc("bots.v2.newRoutineAddress", { routineId: routine.id });
+    const pathname = new URL(address).pathname;
+    const [, , id, token] = pathname.split("/");
+    assert.equal(id, routine.id);
+    return { id, token, path: pathname };
+  }
+  const logsHolding = (text) =>
+    [
+      server.logFile,
+      ...readdirSync(path.join(server.dataDir, "logs")).map((name) =>
+        path.join(server.dataDir, "logs", name),
+      ),
+      ...logFiles(),
+    ].filter((file) => {
+      try {
+        return readFileSync(file, "utf8").includes(text);
+      } catch {
+        return false;
+      }
+    });
+
+  before(async () => {
+    gw.config = await startServers();
+    server.installPlugin(gatewayDir);
+    writeConfig(status().configFile, gw.config);
+    server.bb(["plugin", "reload", GATEWAY]);
+    await waitFor("frpc and Caddy to run", 180 * SECOND, async () => {
+      const { children } = status();
+      return children.frpc.state === "running" && children.caddy.state === "running";
+    }).catch((error) => {
+      throw new Error(`${error.message}\n${JSON.stringify(status())}`);
+    });
+    gw.trust = await issuingRoot(gw.config.pebbleCa);
+    // Caddy gets its certificate from Pebble, which checks the name through frps and the tunnel.
+    await waitFor(
+      `a certificate for ${DOMAIN}`,
+      300 * SECOND,
+      async () => {
+        try {
+          return (await send(gw.trust, "/", { method: "GET" })).status === 404;
+        } catch {
+          return false;
+        }
+      },
+      5_000,
+    );
+
+    gw.bot = await rpc("bots.v2.create", {
+      name: "Receiver",
+      newChat: {
+        projectId: projects.alpha,
+        execution: { providerId: STUB_PROVIDER, model: STUB_MODEL, reasoningLevel: "medium" },
+        permissionMode: "accept-edits",
+        workplace: "folder",
+      },
+    });
+    gw.owner = await startConversation(gw.bot, "[stub:reply receiver-ready]");
+    await waitTurns(gw.owner, 1);
+    await waitStatus(gw.owner, "idle");
+    gw.a = await eventRoutine(gw.owner, gw.bot, "Gateway hook A");
+    gw.b = await eventRoutine(gw.owner, gw.bot, "Gateway hook B");
+  });
+  after(() => stopServers());
+
+  it("carries an event from the public name to the routine in its address, where it becomes a sample", async () => {
+    const body = JSON.stringify({ event: "push", n: 1 });
+    const answer = await send(gw.trust, gw.a.path, { body });
+    assert.equal(answer.status, 202, answer.body);
+    assert.deepEqual(JSON.parse(answer.body), { status: "sample" });
+    const samples = await samplesOf(gw.a.id);
+    assert.equal(samples.length, 1, JSON.stringify(samples));
+    assert.equal(samples[0].size, Buffer.byteLength(body));
+  });
+
+  it("takes the routine and token only from the address, whatever headers the sender adds", async () => {
+    const answer = await send(gw.trust, gw.a.path, {
+      body: JSON.stringify({ event: "conflict" }),
+      headers: { "x-1ma-routine": gw.b.id, "x-1ma-token": gw.b.token },
+    });
+    assert.equal(answer.status, 202, answer.body);
+    assert.equal((await samplesOf(gw.a.id)).length, 2);
+    assert.equal((await samplesOf(gw.b.id)).length, 0);
+  });
+
+  it("answers 404 to every other address and method through the name, and 413 to a body over 64 KB", async () => {
+    const a = { "x-1ma-routine": gw.a.id, "x-1ma-token": gw.a.token };
+    for (const [pathname, method, headers] of [
+      ["/api/v1/threads?limit=1", "GET", {}],
+      ["/api/v1/plugins/1ma-bots/http/hooks", "POST", a],
+      [`${gw.a.path}/more`, "POST", {}],
+      [`/h/${gw.a.id}`, "POST", a],
+      [gw.a.path, "PUT", {}],
+    ]) {
+      const answer = await send(gw.trust, pathname, { method, headers, body: "{}" });
+      assert.equal(answer.status, 404, `${method} ${pathname}: ${answer.status} ${answer.body}`);
+    }
+    assert.equal((await send(gw.trust, gw.a.path, { method: "GET" })).status, 405);
+    const big = JSON.stringify({ pad: "x".repeat(70_000) });
+    assert.equal((await send(gw.trust, gw.a.path, { body: big })).status, 413);
+    assert.equal((await samplesOf(gw.a.id)).length, 2);
+  });
+
+  it("holds a delivery while the bots plugin is not running and hands it over once it is back", async () => {
+    // Exactly the largest body the intake takes, so the gateway must have kept all of it.
+    const frame = JSON.stringify({ event: "while-reloading", pad: "" });
+    const body = JSON.stringify({
+      event: "while-reloading",
+      pad: "r".repeat(65_536 - frame.length),
+    });
+    assert.equal(Buffer.byteLength(body), 65_536);
+    server.bb(["plugin", "disable", BOTS]);
+    let delivered;
+    try {
+      const direct = await fetch(`${server.url}/api/v1/plugins/${BOTS}/http/hooks`, {
+        method: "POST",
+        headers: { "x-1ma-routine": gw.a.id, "x-1ma-token": gw.a.token },
+        body: "{}",
+      });
+      assert.equal(direct.status, 503, "bb answers 503 while the plugin is not running");
+      delivered = send(gw.trust, gw.a.path, { body });
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+    } finally {
+      server.bb(["plugin", "enable", BOTS]);
+    }
+    const answer = await delivered;
+    assert.equal(answer.status, 202, answer.body);
+    const samples = await samplesOf(gw.a.id);
+    assert.equal(samples.length, 3, JSON.stringify(samples));
+    assert.ok(samples.some((sample) => sample.size === Buffer.byteLength(body)));
+  });
+
+  it("lets nobody with the gateway's token register a TCP, UDP or other-domain proxy on frps", async () => {
+    const output = await foreignClient(
+      gw.config,
+      `[[proxies]]
+name = "probe-tcp"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 22
+remotePort = 9000
+
+[[proxies]]
+name = "probe-udp"
+type = "udp"
+localIP = "127.0.0.1"
+localPort = 53
+remotePort = 9001
+
+[[proxies]]
+name = "probe-other"
+type = "https"
+localIP = "127.0.0.1"
+localPort = 443
+customDomains = ["other.gateway.test"]
+`,
+    );
+    assert.match(output, /probe-tcp[^\n]*only https proxies are allowed/, output);
+    assert.match(output, /probe-udp[^\n]*only https proxies are allowed/, output);
+    assert.match(output, /probe-other[^\n]*only the gateway's domain is allowed/, output);
+    assert.equal(await portOpen(9000), false);
+  });
+
+  it("writes no token into any log, also when a request is refused or cut off", async () => {
+    const canary = `canary${"Q".repeat(37)}`;
+    await send(gw.trust, `/h/${gw.a.id}/${canary}`, { body: "{}" });
+    await send(gw.trust, `/nothing/${canary}`, { method: "GET" });
+    await send(gw.trust, `/h/${gw.a.id}/${canary}`, {
+      body: JSON.stringify({ pad: "x".repeat(70_000) }),
+    });
+    await abortedSend(gw.trust, `/h/${gw.a.id}/${canary}`, { "x-1ma-token": canary });
+    await abortedSend(gw.trust, gw.a.path, {});
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    assert.deepEqual(logsHolding(canary), []);
+    assert.deepEqual(logsHolding(gw.a.token), []);
+  });
 });

@@ -71,7 +71,9 @@ card, lineage, limits of part 1) stays and is already shipped (PR #75, 1ma 0.50.
 ### Address and credentials
 
 - The address is `https://hooks.1ma.ai/h/<routineId>/<token>`. Caddy rewrites it to the plugin route
-  `POST /api/v1/plugins/1ma-bots/http/hooks?r=<routineId>&k=<token>` (bb matches exact paths only).
+  `/api/v1/plugins/1ma-bots/http/hooks` (bb matches exact paths only) and sets the headers
+  `x-1ma-routine` and `x-1ma-token` from the path, overwriting any the caller sent; the token is
+  never in an upstream URL (as shipped in 2a).
   The token is 32 random bytes, base64url; the store keeps only its SHA-256.
 - **Issued once** (as the 08.12 plan says): an address exists only at the moment it is made. The
   owner's turn gets it once from `routine_event_address` (or the page shows it once with Copy);
@@ -249,6 +251,72 @@ only) **before part 2a is coded**:
   plugin reloads, rewrites to the plugin route and sends the local upstream `Host` (bb's host guard
   refuses a public host name). Both Caddy log streams drop the token. Both as user systemd services.
   The tunnel never reaches the 1ma server port itself.
+
+### Revision of 11.12.2026 (step 3, before code)
+
+Two facts change how the gateway is run; what it does and the review findings above stay.
+
+- **No service manager on the 1ma server.** The server runs in a container started from outside;
+  PID 1 is a desktop launcher, there is no systemd (system or user). "Both as user systemd
+  services" cannot hold. Instead a new plugin **`1ma-gateway`** (`bb-plugin-1ma-gateway`, server
+  entry, nothing visible to the user yet) runs `frpc` and Caddy as its child processes: it starts
+  them when its configuration file exists, restarts either one after it exits (1 s, doubling to
+  60 s, reset after 5 minutes up: bb's own service supervisor), and stops both in `dispose` (TERM, KILL after 5 s). It lives
+  and updates with 1ma, needs nothing outside it, and later serves clients the same way. Repo rule:
+  a missing ability is a plugin first, not a script on a schedule.
+- **A 1ma process that dies without `dispose`** can leave both children running (Linux reparents
+  them). Each child's pid is kept in a file; before starting, the plugin stops a process under that
+  pid only when its executable is the plugin's own binary, then starts the new one.
+- **Binaries:** frp 0.72.0 (`frp_0.72.0_linux_amd64.tar.gz`) and Caddy 2.11.9 (linux amd64), the
+  official GitHub release assets, each pinned by SHA-256 in the plugin's code. The plugin downloads
+  a missing one into its data folder, checks the hash before unpacking and never runs a file that
+  does not match. Raising a version is a code change with the new hash.
+- **The VPS was ordered by the owner on 11.12** (Contabo, Ubuntu 24.04, `77.216.247.139`) without
+  cloud-init: Contabo's order form has no user-data field. It is set up once by the agent over SSH
+  with a script kept in the plugin (`vps/setup.sh`): our SSH key in, password login off, `frps`
+  0.72.0 pinned by hash as a hardened systemd unit (no root, only `CAP_NET_BIND_SERVICE`), firewall
+  open only for 22, 443 and 7000, unattended security upgrades on. `frps`: `bindPort` 7000,
+  `vhostHTTPSPort` 443, `auth.token`, `transport.tls.force`, its own certificate from a private CA
+  made on the 1ma server; no dashboard. An empty `allowPorts` would allow every port, so registration is held by a frps
+  server plugin (`NewProxy`, a small script on loopback as its own unit, fail closed): only an
+  `https` proxy for exactly the gateway's domain is accepted, every `tcp`, `udp` or other proxy and
+  any other domain is refused; the firewall drops everything else in both protocols. `frpc`
+  trusts only that CA (`transport.tls.trustedCaFile`, `serverName`), so a machine in the middle
+  cannot register in its place. The root password was given once through 1ma's secure form and is
+  useless after setup. The VPS's SSH host key is trusted on first use (Contabo shows none to compare
+  with) and pinned from then on.
+- **DNS:** name.com has no CAA records, so on 11.12 the owner delegated `hooks.1ma.ai` to deSEC
+  (free, Berlin) with two NS records; the rest of `1ma.ai` stays at name.com. The agent writes the
+  zone through deSEC's API with a token kept in a 0600 file outside the repository. Order, checked
+  by the connect script on the first run and on every rerun: (1) the name has no `A` record, so
+  nobody can validate for it; (2) Caddy starts and registers its Let's Encrypt account on this
+  server (its first order fails while there is no `A`); (3) the script reads the account URL from
+  Caddy's storage and publishes `CAA 0 issue "letsencrypt.org; accounturi=<url>;
+validationmethods=tls-alpn-01"` and `CAA 0 issuewild ";"`; (4) it reads them back from both
+  deSEC name servers; (5) only then it publishes `A` to the VPS and reloads the plugin. It refuses
+  to publish `A` while the CAA set differs.
+- **Caddy** listens on `127.0.0.1` only (`default_bind`, its HTTP port moved to loopback and
+  `auto_https disable_redirects`); the certificate is obtained by TLS-ALPN-01 through the
+  tunnel (`disable_http_challenge`, `alt_tlsalpn_port` = its own port), so the VPS needs no port 80.
+  The upstream is `127.0.0.1:$BB_SERVER_PORT` with that `Host`. `GET` on a hook address passes
+  and keeps the intake's `405` until the Meta preset. Its access log is off and the
+  remaining log stream is filtered so no request URI or header is written.
+- **Secrets on the 1ma server:** the plugin's configuration file (VPS address, frp token, the
+  private CA's certificate) is written by the setup script into the plugin's data folder with mode
+  0600; Caddy's ACME account key stays in Caddy's data folder there. Nothing secret is in the
+  repository, plugin settings or logs.
+
+Tests for part 3 (seen red first): the plugin refuses a binary with a wrong hash and never starts
+it; a child that exits is restarted with backoff and both are gone after `dispose`; a child left
+from a dead run is stopped before the new one starts, a foreign process under a stale pid is not; the rendered
+Caddyfile allows only `POST /h/<id>/<token>`, caps the body at 64 KB, rewrites to the plugin route
+with the local `Host`; e2e in GitHub Actions: `frps`, the plugin's `frpc` and Caddy with a test CA
+(Pebble) carry a delivery for a routine in setup to the bb dispatcher, where it becomes a sample;
+another API path through the name is refused; a delivery with caller-supplied `x-1ma-routine`
+and `x-1ma-token` headers reaches only the routine in its path; frps refuses a `tcp` and a `udp`
+proxy and an `https` proxy for another domain; a canary token with the upstream down appears in no
+Caddy or plugin log line.
+
 - Events that arrive while the server or the tunnel is down, or are answered `429`, are lost unless
   the sender retries. Many CRMs and Meta retry; **GitHub does not**: its webhook settings list failed
   deliveries with a Redeliver button (the GitHub preset says so, and the agent can redeliver through
@@ -274,10 +342,11 @@ Desktop release.
   24–64 bytes, is written to the key file and never read back); the page reads only dates, counts,
   the conditions in words and the picked field names, never the address, token hash, key or values;
   Run now is hidden for event routines, which runs refuse anyway.
-- **3. Gateway.** Cloud-init script; the owner orders the VPS (money: the owner's yes first) and adds
-  the `hooks` A and CAA records at name.com; `frpc` and Caddy on the server; e2e first in GitHub
-  Actions with frps, frpc, Caddy and a test certificate authority; then a test event from outside
-  reaches a coworker (owner check).
+- **3. Gateway** (as revised 11.12 above). The owner ordered the VPS and delegated `hooks` to
+  deSEC; the plugin `1ma-gateway` runs `frpc` and Caddy; `vps/setup.sh` sets up `frps` over SSH;
+  e2e first in GitHub Actions with frps, frpc, Caddy and a test certificate authority; install on
+  the server with `release-linux.mjs --add=1ma-gateway`; DNS and CAA through deSEC's API; then a
+  test event from outside reaches a coworker (owner check).
 - **4. Presets, one small PR each, in the owner's order:** GitHub (its signature, `X-GitHub-Event`
   in conditions, redelivery note); Meta (app secret through the secure field, the `GET`
   subscription challenge, lead-form events); others as the Connections step brings them. Email
@@ -335,6 +404,13 @@ Part 4 (GitHub): a redelivery after an outage makes one run.
 - 0: the mockup of the card and the page.
 - 3: the VPS order (money) and the DNS records; a test event from outside reaches the coworker.
 - 4: one real GitHub event and one Meta test lead reach the right coworker.
+
+## Review of the 11.12 revision (GPT Astra, high, on 5d730a9)
+
+All four fixed above, author's scores: 1 headers, not query (10×6, every delivery); 2 CAA before
+`A` (1×10, risk path); 3 port registration policy (1×5: needs the frp token, and the firewall
+already drops other ports, but the plan's own claim was false, so it is now enforced); 4 children
+left by a dead process (3×6). "To state": `GET` 405, SSH host key, Caddy's HTTP listener.
 
 ## Review (GPT Astra, high, 10.12, on ef0e4c8)
 

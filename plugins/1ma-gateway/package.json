@@ -1,0 +1,37 @@
+{
+  "name": "bb-plugin-1ma-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Brings webhooks from the internet to 1ma through its own gateway server.",
+  "license": "MIT",
+  "files": [
+    "PLUGIN_OVERVIEW.md"
+  ],
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "bb plugin build"
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.216",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.0"
+  },
+  "engines": {
+    "bb": ">=0.51",
+    "bbPluginSdk": ">=0.6.216"
+  },
+  "bb": {
+    "name": "1ma Gateway",
+    "description": "Brings webhooks from the internet to 1ma through its own gateway server.",
+    "branding": {
+      "icon": "Network"
+    },
+    "server": "./server.ts"
+  }
+}

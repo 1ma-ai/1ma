@@ -40,6 +40,7 @@ jobs:
           PATHS: |
             plugins/1ma-bots/**
             plugins/1ma-sidebar/**
+            plugins/1ma-gateway/**
             e2e/bots/**
             e2e/lib/**
             .github/workflows/bots-e2e.yml
@@ -170,6 +171,29 @@ jobs:
           mkdir -p "$E2E_BUILT_SERVER_DIR"
           echo '{"name":"e2e-1ma-built-server","private":true}' > "$E2E_BUILT_SERVER_DIR/package.json"
           npm install --prefix "$E2E_BUILT_SERVER_DIR" --no-audit --no-fund "${packages[0]}"
+      # The gateway runs as a plugin installed from its folder, as on a server.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Build the gateway plugin
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter bb-plugin-1ma-gateway run build
+      # frps as on the gateway VPS and Pebble as the certificate authority, both
+      # pinned by hash; the name resolves to this runner.
+      - name: Install the gateway's test servers
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/gateway-tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl -fsSL -o frp.tar.gz https://github.com/fatedier/frp/releases/download/v0.72.0/frp_0.72.0_linux_amd64.tar.gz
+          echo "daf719b32ca2778770bb92955e231a07414d754378b9af328aa2642862479804  frp.tar.gz" | sha256sum -c -
+          tar -xzf frp.tar.gz --strip-components=1 frp_0.72.0_linux_amd64/frps frp_0.72.0_linux_amd64/frpc
+          curl -fsSL -o pebble.tar.gz https://github.com/letsencrypt/pebble/releases/download/v2.10.3/pebble-linux-amd64.tar.gz
+          echo "7e33cf3e426b67e9e647c44e8cc91683caa8ab331f7a99e5e27fcee291c4c7e2  pebble.tar.gz" | sha256sum -c -
+          tar -xzf pebble.tar.gz --strip-components=3 pebble-linux-amd64/linux/amd64/pebble
+          chmod 755 frps frpc pebble
+          echo "127.0.0.1 hooks.gateway.test" | sudo tee -a /etc/hosts
+          echo "E2E_GATEWAY_TOOLS=$tools" >> "$GITHUB_ENV"
       - name: Install Chromium for Playwright
         run: |
           mkdir -p "$E2E_PLAYWRIGHT_DIR"
@@ -182,7 +206,7 @@ jobs:
       - name: Server logs
         if: always()
         run: |
-          for log in "$E2E_ROOT"/*.log "$E2E_ROOT"/bots/*.log "$E2E_ROOT"/bots/*/data/logs/*.log; do
+          for log in "$E2E_ROOT"/*.log "$E2E_ROOT"/bots/*.log "$E2E_ROOT"/bots/*/data/logs/*.log "$E2E_ROOT"/gateway/*.log; do
             [ -f "$log" ] || continue
             echo "::group::$log"
             tail -n 300 "$log"
