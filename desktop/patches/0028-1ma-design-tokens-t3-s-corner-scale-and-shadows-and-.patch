@@ -15,16 +15,26 @@ stacked on the composer. Type: text-sm 14px and text-base 16px on desktop,
 16px text-sm on phones, 11px text-2xs, also in an unlayered :root so a
 plugin compiled against stock bb cannot reset them from its theme layer.
 
+The class merger behind cn knows the compact corner and the lift and
+banner shadows, so a caller's class replaces a component's step instead
+of losing to it, and Theme Preview reads the corner steps with the
+app's formulas, compact included.
+
 The phone app's radius mirror and generated native theme follow theme.css
 to keep their tests green.
 ---
  apps/app/src/components/ui/theme.css          | 84 +++++++++----------
- apps/app/src/components/ui/theme.test.ts      |  4 +-
+ apps/app/src/components/ui/theme.test.ts      | 36 +++++++-
  apps/cli/src/__tests__/plugin-build.test.ts   |  2 +-
  apps/mobile/global.css                        |  6 +-
  .../src/theme/generate-native-theme.test.ts   |  6 +-
  apps/mobile/src/theme/theme.native.ts         |  6 +-
- 6 files changed, 54 insertions(+), 54 deletions(-)
+ packages/plugin-registry/r/utils.json         |  2 +-
+ packages/shared-ui/src/lib/utils.ts           | 11 ++-
+ plugins/theme-preview/taxonomy.test.ts        | 33 ++++++++
+ plugins/theme-preview/taxonomy.ts             |  7 +-
+ 10 files changed, 134 insertions(+), 59 deletions(-)
+ create mode 100644 plugins/theme-preview/taxonomy.test.ts
 
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
 index a741dde..8910a44 100644
@@ -167,10 +177,18 @@ index a741dde..8910a44 100644
    --ansi-0: #858585;
    --ansi-1: #d85e5e;
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index 1055ce6..5205a74 100644
+index 1055ce6..58c4055 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
-@@ -321,8 +321,8 @@ describe("theme.css Cadence text tokens", () => {
+@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
+ import { fileURLToPath } from "node:url";
+ import { dirname, join } from "node:path";
+ import { describe, expect, it } from "vitest";
++import { cn } from "@bb/shared-ui/lib/utils";
+ 
+ const css = readFileSync(
+   join(dirname(fileURLToPath(import.meta.url)), "theme.css"),
+@@ -321,8 +322,8 @@ describe("theme.css Cadence text tokens", () => {
      expect(css).toMatch(
        /--color-destructive-text:\s*var\(--destructive-text\);/,
      );
@@ -181,6 +199,41 @@ index 1055ce6..5205a74 100644
    });
  
    for (const mode of MODES) {
+@@ -498,3 +499,34 @@ describe("theme.css shimmer paint scope", () => {
+     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+   });
+ });
++
++describe("theme.css corner and shadow steps", () => {
++  const inline = css.slice(
++    css.indexOf("@theme inline"),
++    css.indexOf("}", css.indexOf("--radius-sm:")),
++  );
++  const steps = (kind: "radius" | "shadow") =>
++    [...inline.matchAll(new RegExp(`--${kind}-([a-z0-9]+):`, "g"))].map(
++      (match) => match[1],
++    );
++
++  it("lets a caller's class replace a component's corner step", () => {
++    expect(steps("radius")).toContain("compact");
++    for (const step of steps("radius")) {
++      expect(cn("rounded-none", `rounded-${step}`)).toBe(`rounded-${step}`);
++      expect(cn("rounded-t-none", `rounded-t-${step}`)).toBe(
++        `rounded-t-${step}`,
++      );
++    }
++  });
++
++  it("lets a caller's class replace a component's shadow step and keeps it under a shadow colour", () => {
++    expect(steps("shadow")).toEqual(expect.arrayContaining(["lift", "banner"]));
++    for (const step of steps("shadow")) {
++      expect(cn("shadow-none", `shadow-${step}`)).toBe(`shadow-${step}`);
++      expect(cn(`shadow-${step}`, "shadow-black/10")).toBe(
++        `shadow-${step} shadow-black/10`,
++      );
++    }
++  });
++});
 diff --git a/apps/cli/src/__tests__/plugin-build.test.ts b/apps/cli/src/__tests__/plugin-build.test.ts
 index f77c00f..f32dbd4 100644
 --- a/apps/cli/src/__tests__/plugin-build.test.ts
@@ -245,3 +298,93 @@ index 045e2d5..ddcb4da 100644
    xl2: 16,
    full: 9999,
  };
+diff --git a/packages/plugin-registry/r/utils.json b/packages/plugin-registry/r/utils.json
+index cd201bc..28406aa 100644
+--- a/packages/plugin-registry/r/utils.json
++++ b/packages/plugin-registry/r/utils.json
+@@ -11,7 +11,7 @@
+   "files": [
+     {
+       "path": "registry/lib/utils.ts",
+-      "content": "import { type ClassValue, clsx } from \"clsx\";\nimport { twMerge } from \"tailwind-merge\";\n\nexport function cn(...inputs: ClassValue[]) {\n  return twMerge(clsx(inputs));\n}\n\nexport function formatHomePathForDisplay(pathValue: string): string {\n  const homePrefix =\n    pathValue.match(/^\\/Users\\/[^/]+(?=\\/|$)/)?.[0] ??\n    pathValue.match(/^\\/home\\/[^/]+(?=\\/|$)/)?.[0] ??\n    pathValue.match(/^\\/root(?=\\/|$)/)?.[0] ??\n    pathValue.match(/^[A-Za-z]:[\\\\/]Users[\\\\/][^\\\\/]+(?=[\\\\/]|$)/i)?.[0];\n  return homePrefix === undefined\n    ? pathValue\n    : `~${pathValue.slice(homePrefix.length)}`;\n}\n",
++      "content": "import { type ClassValue, clsx } from \"clsx\";\nimport { extendTailwindMerge } from \"tailwind-merge\";\n\nconst twMerge = extendTailwindMerge({\n  extend: {\n    theme: {\n      radius: [\"compact\"],\n      shadow: [\"lift\", \"banner\"],\n    },\n  },\n});\n\nexport function cn(...inputs: ClassValue[]) {\n  return twMerge(clsx(inputs));\n}\n\nexport function formatHomePathForDisplay(pathValue: string): string {\n  const homePrefix =\n    pathValue.match(/^\\/Users\\/[^/]+(?=\\/|$)/)?.[0] ??\n    pathValue.match(/^\\/home\\/[^/]+(?=\\/|$)/)?.[0] ??\n    pathValue.match(/^\\/root(?=\\/|$)/)?.[0] ??\n    pathValue.match(/^[A-Za-z]:[\\\\/]Users[\\\\/][^\\\\/]+(?=[\\\\/]|$)/i)?.[0];\n  return homePrefix === undefined\n    ? pathValue\n    : `~${pathValue.slice(homePrefix.length)}`;\n}\n",
+       "type": "registry:lib",
+       "target": "lib/utils.ts"
+     }
+diff --git a/packages/shared-ui/src/lib/utils.ts b/packages/shared-ui/src/lib/utils.ts
+index 5863f3f..fb2c977 100644
+--- a/packages/shared-ui/src/lib/utils.ts
++++ b/packages/shared-ui/src/lib/utils.ts
+@@ -1,5 +1,14 @@
+ import { type ClassValue, clsx } from "clsx";
+-import { twMerge } from "tailwind-merge";
++import { extendTailwindMerge } from "tailwind-merge";
++
++const twMerge = extendTailwindMerge({
++  extend: {
++    theme: {
++      radius: ["compact"],
++      shadow: ["lift", "banner"],
++    },
++  },
++});
+ 
+ export function cn(...inputs: ClassValue[]) {
+   return twMerge(clsx(inputs));
+diff --git a/plugins/theme-preview/taxonomy.test.ts b/plugins/theme-preview/taxonomy.test.ts
+new file mode 100644
+index 0000000..4f531d7
+--- /dev/null
++++ b/plugins/theme-preview/taxonomy.test.ts
+@@ -0,0 +1,33 @@
++import { readFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
++import { describe, expect, it } from "vitest";
++
++import { RADIUS_SPECIMENS } from "./taxonomy";
++
++const css = readFileSync(
++  join(
++    dirname(fileURLToPath(import.meta.url)),
++    "../../apps/app/src/components/ui/theme.css",
++  ),
++  "utf8",
++);
++
++describe("RADIUS_SPECIMENS", () => {
++  it("measures every corner step with the formula the app uses", () => {
++    const inline = css.slice(
++      css.indexOf("@theme inline"),
++      css.indexOf("}", css.indexOf("--radius-sm:")),
++    );
++    const steps = [...inline.matchAll(/--(radius-[a-z0-9]+):\s*([^;]+);/g)].map(
++      ([, id, source]) => ({ id, source }),
++    );
++
++    expect(steps.length).toBeGreaterThan(0);
++    expect(
++      RADIUS_SPECIMENS.filter(({ id }) => id !== "radius").map(
++        ({ id, source }) => ({ id, source }),
++      ),
++    ).toEqual(steps);
++  });
++});
+diff --git a/plugins/theme-preview/taxonomy.ts b/plugins/theme-preview/taxonomy.ts
+index 99071f0..858c89c 100644
+--- a/plugins/theme-preview/taxonomy.ts
++++ b/plugins/theme-preview/taxonomy.ts
+@@ -69,9 +69,10 @@ export const RHYTHM_SPECIMENS = [
+ export const RADIUS_SPECIMENS = [
+   { id: "radius", title: "Base", source: "var(--radius)" },
+   { id: "radius-sm", title: "Small", source: "calc(var(--radius) - 4px)" },
+-  { id: "radius-md", title: "Medium", source: "calc(var(--radius) - 2px)" },
+-  { id: "radius-lg", title: "Large", source: "var(--radius)" },
+-  { id: "radius-xl", title: "Extra large", source: "calc(var(--radius) + 4px)" },
++  { id: "radius-compact", title: "Compact", source: "calc(var(--radius) - 2px)" },
++  { id: "radius-md", title: "Medium", source: "var(--radius)" },
++  { id: "radius-lg", title: "Large", source: "calc(var(--radius) + 4px)" },
++  { id: "radius-xl", title: "Extra large", source: "calc(var(--radius) + 8px)" },
+ ] as const;
+ 
+ export const SHADOW_SPECIMENS = [
