@@ -267,19 +267,18 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
         })
       : null;
 
-  // "Remove" only asks for confirmation; Escape closes the question.
+  // "Remove" only asks for confirmation; Escape closes the question. Phones
+  // show it in a drawer beside the sidebar's own.
   await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
-  const title = page
-    .getByRole("dialog")
-    .getByRole("heading", { name: "Remove Alpha?", exact: true });
+  const question = page.getByRole("dialog", { name: "Remove Alpha?", exact: true });
+  const title = question.getByRole("heading", { name: "Remove Alpha?", exact: true });
   await title.waitFor({ timeout: 10_000 });
   await shoot(page, `${name}-dialog`);
   const dialogTitle = await fontSize(title);
-  const dialog = await ownShape(page.getByRole("dialog"));
-  const outlineButton = await ownShape(
-    page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }),
-  );
-  const remove = page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true });
+  const dialog = await ownShape(question);
+  const cancel = question.getByRole("button", { name: "Cancel", exact: true });
+  const remove = question.getByRole("button", { name: "Remove project", exact: true });
+  const outlineButton = await ownShape(cancel);
   const fillButton = await ownShape(remove);
   // Pressed: the pointer goes down on the button and comes up elsewhere, so
   // nothing is clicked.
@@ -291,9 +290,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
     await page.mouse.up();
     return shape.shadow;
   };
-  const outlinePressed = await pressed(
-    page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }),
-  );
+  const outlinePressed = await pressed(cancel);
   const fillPressed = await pressed(remove);
   await page.keyboard.press("Escape");
   await title.waitFor({ state: "detached", timeout: 10_000 });

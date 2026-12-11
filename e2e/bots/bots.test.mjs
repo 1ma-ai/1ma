@@ -1676,8 +1676,8 @@ describe("1ma theme typography", () => {
   };
   // Corners and shadows by role, t3's: menu items 4; task rows and tooltips
   // 6; controls, menus and code blocks 8; settings groups 12; dialogs, the
-  // composer, the user's bubble and the cards stacked on the composer 16.
-  // Phones show dialogs edge to edge, square.
+  // composer, the user's bubble and the cards stacked on the composer 16
+  // (a dialog on a phone is a drawer, rounded at the top).
   const SHAPE = {
     button: "8px",
     menu: "8px",
@@ -1686,7 +1686,7 @@ describe("1ma theme typography", () => {
     tooltip: "6px",
     codeFrame: "8px",
     settingsGroup: "12px",
-    dialog: { desktop: "16px", phone: "0px" },
+    dialog: "16px",
     composer: "16px",
     userBubble: "16px",
     banner: "16px",
@@ -1894,7 +1894,7 @@ describe("1ma theme typography", () => {
                   menuShadow: desktop ? true : null,
                   menuItem: SHAPE.menuItem,
                   tooltip: desktop ? SHAPE.tooltip : null,
-                  dialog: { radius: SHAPE.dialog[device], shadow: wantShadow.dialog },
+                  dialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
                   outline: {
                     radius: SHAPE.button,
                     shadow: wantShadow.outline,
