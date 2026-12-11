@@ -445,6 +445,11 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await waitEnabled(page, trigger);
   const input = await ownShape(field);
   const selectTrigger = { ...(await ownShape(trigger)), line: await lineOf(trigger) };
+  const settingsTitle = await fontSize(section);
+  const settingsLabel = {
+    size: await fontSize(label),
+    weight: await label.evaluate((n) => getComputedStyle(n).fontWeight),
+  };
 
   // The badge of the marketplaces every server starts with.
   await page.goto(`${server.url}/settings/marketplaces`);
@@ -499,11 +504,8 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
       badge,
       compactField,
     },
-    settingsTitle: await fontSize(section),
-    settingsLabel: {
-      size: await fontSize(label),
-      weight: await label.evaluate((n) => getComputedStyle(n).fontWeight),
-    },
+    settingsTitle,
+    settingsLabel,
   };
 }
 
