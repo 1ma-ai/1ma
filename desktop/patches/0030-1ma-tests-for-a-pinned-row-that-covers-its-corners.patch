@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Fri, 11 Dec 2026 23:41:06 +0100
+Subject: [PATCH] 1ma: tests for a pinned row that covers its corners
+
+---
+ apps/app/src/components/ui/theme.test.ts      | 19 +++++++++++++++++++
+ .../thread-list/app/rows/ThreadRow.test.tsx   |  3 +++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
+index 012f9e8..2eae441 100644
+--- a/apps/app/src/components/ui/theme.test.ts
++++ b/apps/app/src/components/ui/theme.test.ts
+@@ -170,6 +170,25 @@ describe("theme.css neutral ramp", () => {
+     expect(rule).toContain("linear-gradient(var(--sidebar), var(--sidebar))");
+   });
+ 
++  it("fills a pinned row's rounded corners and the strips around it from one sidebar layer", () => {
++    const compact = css.replace(/\s+/g, " ");
++    const rule = compact.match(
++      /\[data-sidebar-sticky-stack\] \[data-sidebar-sticky-shield\] \{([^}]*)\}/,
++    )?.[1];
++
++    expect(rule).toContain("position: absolute");
++    expect(rule).toContain("inset: 0");
++    expect(rule).toContain("z-index: -1");
++    expect(rule).toContain("border-radius: inherit");
++    expect(rule).toContain(
++      "box-shadow: 0 0 0 calc( var(--bb-sidebar-sticky-tier-height) + var(--bb-sidebar-sticky-tier-shield-top-height, 0px) + var(--bb-sidebar-sticky-tier-shield-bottom-height, 0px) ) var(--sidebar)",
++    );
++    expect(rule).toContain(
++      "clip-path: inset( calc(-1 * var(--bb-sidebar-sticky-tier-shield-top-height, 0px)) 0 calc(-1 * var(--bb-sidebar-sticky-tier-shield-bottom-height, 0px)) 0 )",
++    );
++    expect(compact).not.toMatch(/\[data-sidebar-sticky-tier\]::(before|after)/);
++  });
++
+   it("caps the scrollport strip above pinned sidebar rows", () => {
+     const rule = css
+       .replace(/\s+/g, " ")
+diff --git a/plugins/thread-list/app/rows/ThreadRow.test.tsx b/plugins/thread-list/app/rows/ThreadRow.test.tsx
+index abd5e3a..80b56ba 100644
+--- a/plugins/thread-list/app/rows/ThreadRow.test.tsx
++++ b/plugins/thread-list/app/rows/ThreadRow.test.tsx
+@@ -1490,6 +1490,9 @@ describe("ThreadRow", () => {
+     ).toBe("1");
+     expect(tier?.style.paddingLeft).toBe("56px");
+     expect(tier?.querySelector('[aria-hidden="true"].w-px')).not.toBeNull();
++    expect(
++      tier?.querySelector(':scope > [data-sidebar-sticky-shield][aria-hidden="true"]'),
++    ).not.toBeNull();
+   });
+ 
+   it("shows its Command shortcut in place of an active indicator", () => {

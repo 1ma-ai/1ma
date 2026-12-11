@@ -1490,6 +1490,9 @@ describe("ThreadRow", () => {
     ).toBe("1");
     expect(tier?.style.paddingLeft).toBe("56px");
     expect(tier?.querySelector('[aria-hidden="true"].w-px')).not.toBeNull();
+    expect(
+      tier?.querySelector(':scope > [data-sidebar-sticky-shield][aria-hidden="true"]'),
+    ).not.toBeNull();
   });
 
   it("shows its Command shortcut in place of an active indicator", () => {
