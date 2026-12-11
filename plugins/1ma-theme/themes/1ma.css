@@ -3,10 +3,11 @@
  * recorded in ../UPSTREAM.md); every value that differs from bb is a
  * deliberate 1ma choice, marked "1ma:" below.
  *
- * 1ma: text colors and type sizes follow t3code's choices (MIT): Inter,
- * 14px desktop / 16px phone body text, zinc/neutral text colors. Only text
- * roles change; --ink and --canvas stay bb's because bb derives surfaces,
- * hover fills and borders from them. */
+ * 1ma: text colors follow t3code's choices (MIT): Inter and zinc/neutral
+ * text colors. Only text roles change; --ink and --canvas stay bb's because
+ * bb derives surfaces, hover fills and borders from them. The type scale,
+ * corners and shadows are bb's base tokens (desktop patch "design tokens"),
+ * the same under every palette. */
 
 :root,
 .light {
@@ -46,8 +47,6 @@
   --diff-added: oklch(0.4 0.13 163);
   --diff-removed: oklch(0.4 0.17 28);
   --pr-merged: oklch(0.53 0.2 295);
-  /* Shape */
-  --radius: 0.5rem;
   /* Fonts */
   /* 1ma: Inter everywhere (bb bundles it, Cyrillic included), system fallback. */
   --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
@@ -161,35 +160,6 @@
   --ansi-bg-fg-13: #000000;
   --ansi-bg-fg-14: #000000;
   --ansi-bg-fg-15: #000000;
-}
-
-/* 1ma: type scale. bb sizes text through Tailwind's --text-* tokens: 13px
- * body on desktop and a larger set on phones (theme.css, "Typography scale
- * overrides"). This sheet loads after bb's, so its :root values would also
- * replace bb's phone set; the phone block below therefore repeats the whole
- * set and must stay after the desktop block. */
-:root {
-  --text-2xs: 0.6875rem;
-  --text-2xs--line-height: 1rem;
-  --text-sm: 0.875rem;
-  --text-sm--line-height: 1.25rem;
-  --text-base: 1rem;
-  --text-base--line-height: 1.5rem;
-}
-
-/* Phones (bb's breakpoint): 16px body text. bb shows body text and the
- * composer as text-sm on desktop and text-base on phones, so both are 16px. */
-@media (max-width: 767px) and (pointer: coarse) {
-  :root {
-    --text-2xs: 0.6875rem;
-    --text-2xs--line-height: 0.9375rem;
-    --text-xs: 0.875rem;
-    --text-xs--line-height: 1.25rem;
-    --text-sm: 1rem;
-    --text-sm--line-height: 1.5rem;
-    --text-base: 1rem;
-    --text-base--line-height: 1.5rem;
-  }
 }
 
 /* 1ma: element rules. Only on semantic roles and data attributes bb emits,
