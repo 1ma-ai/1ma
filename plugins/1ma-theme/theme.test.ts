@@ -12,7 +12,10 @@ function block(selector: string): string {
 
 function tokens(text: string): Map<string, string> {
   return new Map(
-    Array.from(text.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g), (m) => [m[1]!, m[2]!.trim()]),
+    Array.from(text.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g), (m) => [
+      m[1]!,
+      m[2]!.replace(/\s+/g, " ").trim(),
+    ]),
   );
 }
 

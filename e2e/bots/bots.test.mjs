@@ -1846,7 +1846,7 @@ describe("1ma theme typography", () => {
   ]) {
     for (const device of Object.keys(DEVICES)) {
       for (const theme of ["light", "dark"]) {
-        it(`${tag === "before" ? "keeps the type scale, corners and shadows under bb's palette" : "applies the 1ma type"} on a ${device} in the ${theme} theme`, async () => {
+        it(`${tag === "before" ? "keeps bb's type, corners and shadows under bb's palette" : "keeps bb's type under the 1ma palette"} on a ${device} in the ${theme} theme`, async () => {
           usePalette(palette);
           const { appearance } = await server.api("GET", "/system/config");
           assert.equal(appearance.themeId, palette);

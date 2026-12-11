@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-1ma-theme",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "1ma's theme for bb: palette, typography and terminal colours.",
   "license": "MIT",
