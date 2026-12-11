@@ -22,6 +22,7 @@ import {
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { OverflowFade } from "./overflow-fade";
+import { TEXTAREA_CLASS } from "./textarea";
 import { VoiceInputTextarea } from "./voice-input-textarea";
 import { usePointerCoarse } from "./hooks/use-pointer-coarse";
 import { observeSharedResize } from "../../lib/shared-resize-observer";
@@ -98,14 +99,14 @@ function QuestionOptionRow({
       aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
       onClick={onSelect}
       className={cn(
-        "flex w-full items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left transition-colors",
+        "flex w-full items-start gap-2.5 rounded-compact px-2.5 py-1.5 text-left transition-colors",
         checked ? "bg-surface-selected" : "hover:bg-state-hover",
       )}
     >
       <span
         className={cn(
           "flex size-4 shrink-0 items-center justify-center border",
-          multiSelect ? "rounded" : "rounded-full",
+          multiSelect ? "rounded-sm" : "rounded-full",
           checked
             ? "border-primary bg-primary text-primary-foreground"
             : "border-input",
@@ -419,7 +420,10 @@ function QuestionInputBlock({
           onVoiceInputActiveChange={onVoiceInputActiveChange}
           onKeyDown={handleFreeTextKeyDown}
           placeholder="Type your own answer…"
-          className="mt-2 block w-full resize-none overflow-y-auto rounded-md border border-border bg-surface-raised px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus-visible:border-ring/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+          className={cn(
+            TEXTAREA_CLASS,
+            "mt-2 block resize-none overflow-y-auto text-xs leading-relaxed text-foreground",
+          )}
           style={{
             minHeight: `${FREE_TEXT_MIN_HEIGHT}px`,
             maxHeight: `${FREE_TEXT_MAX_HEIGHT}px`,

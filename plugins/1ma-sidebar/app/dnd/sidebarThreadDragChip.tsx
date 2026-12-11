@@ -16,7 +16,7 @@ import {
 export const SIDEBAR_THREAD_DRAG_CHIP_CLASS = cn(
   SIDEBAR_ROW_BASE_CLASS,
   COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
-  "pointer-events-none w-fit max-w-56 bg-sidebar-accent pr-2 text-sidebar-accent-foreground shadow-sm ring-1 ring-sidebar-border",
+  "pointer-events-none w-fit max-w-56 bg-sidebar-accent pr-2 text-sidebar-accent-foreground shadow-md ring-1 ring-sidebar-border",
 );
 
 export const SIDEBAR_THREAD_DRAG_CHIP_STYLE = {

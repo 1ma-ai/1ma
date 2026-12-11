@@ -175,7 +175,7 @@ export function TopLevelSidebarSection({
       data-sidebar-rename-row=""
       data-sidebar-sticky-header={stickyHeader ? undefined : "false"}
       className={cn(
-        "group/sidebar-section relative min-w-0 rounded-md transition-colors",
+        "group/sidebar-section relative min-w-0 rounded-compact transition-colors",
         isDropTargetActive && "bg-sidebar-accent/60",
       )}
       onClickCapture={handleClickCapture}
@@ -191,7 +191,7 @@ export function TopLevelSidebarSection({
           CHROME_SECTION_LABEL_CLASS,
           SIDEBAR_GROUP_TEXT_CLASS,
           SIDEBAR_STANDARD_ROW_PADDING_CLASS,
-          "rounded-md pr-0 transition-colors",
+          "rounded-compact pr-0 transition-colors",
           !stickyHeader && "relative top-auto",
           dragBindings && !dragBindings.disabled && "select-none",
         )}

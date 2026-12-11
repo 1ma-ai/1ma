@@ -1432,7 +1432,7 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
       ref={sortableRef}
       style={sortableStyle}
       data-sidebar-section-id={section.id}
-      className="relative space-y-0.5 rounded-md transition-colors"
+      className="relative space-y-0.5 rounded-compact transition-colors"
     >
       {threadDropState ? (
         <SectionDropTargetOverlay state={threadDropState} />

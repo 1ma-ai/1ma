@@ -10,11 +10,12 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-foreground text-background hover:bg-foreground/90",
+        default:
+          "bg-foreground text-background shadow-[0_1px_2px_0_rgb(0_0_0/5%)] shadow-foreground/24 not-disabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:bg-foreground/90 [:active,[aria-pressed=true],[data-state=open]]:inset-shadow-[0_1px_rgb(0_0_0/8%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none",
         destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+          "bg-destructive text-destructive-foreground shadow-[0_1px_2px_0_rgb(0_0_0/5%)] shadow-destructive/24 not-disabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:bg-destructive/90 [:active,[aria-pressed=true],[data-state=open]]:inset-shadow-[0_1px_rgb(0_0_0/8%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none",
         outline:
-          "border border-input bg-transparent hover:bg-state-hover hover:text-foreground",
+          "relative border border-input bg-transparent shadow-xs before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] not-disabled:not-active:not-aria-pressed:not-data-[state=open]:before:shadow-[0_1px_rgb(0_0_0/4%)] hover:bg-state-hover hover:text-foreground dark:not-disabled:before:shadow-[0_-1px_rgb(255_255_255/2%)] dark:not-disabled:not-active:not-aria-pressed:not-data-[state=open]:before:shadow-[0_-1px_rgb(255_255_255/6%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost:

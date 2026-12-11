@@ -149,7 +149,7 @@ function SidebarSectionRowComponent({
         tabIndex={-1}
         disabled={Boolean(labelEditor)}
         onClick={onToggleCollapsed}
-        className="absolute inset-0 rounded-md outline-none ring-sidebar-ring focus-visible:ring-2"
+        className="absolute inset-0 rounded-compact outline-none ring-sidebar-ring focus-visible:ring-2"
       />
       <span className="relative z-10 flex min-w-0 flex-1 items-center gap-1 text-left">
         {labelEditor ?? (

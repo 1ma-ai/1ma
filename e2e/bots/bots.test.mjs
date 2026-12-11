@@ -53,8 +53,13 @@ import {
   PALETTE,
   SAMPLE_ANSWER,
   colorsOf,
+  layersOf,
   measure,
+  measureBanners,
   measureChrome,
+  measureComposer,
+  measureCompactChip,
+  measurePluginDialog,
   shadowsOf,
   STOCK_PLUGIN_THEME,
   newServerAppearance,
@@ -1672,16 +1677,73 @@ describe("1ma theme typography", () => {
       settingsTitle: 16,
     },
   };
-  // Corners and shadows by role (t3's): controls and menus 8, the composer 16
-  // with the soft lift shadow (none but an inner line in dark), menus md.
-  const SHAPE = { button: "8px", menu: "8px", composer: "16px" };
+  // Corners and shadows by role, t3's: menu items 4; task rows, tooltips
+  // and a question's options 6; controls, menus, popovers and code blocks 8;
+  // settings groups 12; dialogs, the composer, the user's bubble and the cards
+  // stacked on the composer 16 (a dialog on a phone is a drawer, rounded at
+  // the top).
+  const SHAPE = {
+    button: "8px",
+    control: "8px",
+    menu: "8px",
+    menuItem: "4px",
+    badge: "4px",
+    row: "6px",
+    tooltip: "6px",
+    option: "6px",
+    codeFrame: "8px",
+    settingsGroup: "12px",
+    dialog: "16px",
+    composer: "16px",
+    userBubble: "16px",
+    banner: "16px",
+  };
+  // A 28px field with small text takes the compact step; on a phone the
+  // shared input grows it to 40px, and it takes a field's step with it.
+  const COMPACT_FIELD = {
+    desktop: { height: "28px", radius: "6px" },
+    phone: { height: "40px", radius: "8px" },
+  };
   const SHADOW = {
-    light: { lift: "0 1px 2px rgb(0 0 0 / 5%)", menu: "0 16px 40px -18px rgb(0 0 0 / 55%)" },
+    light: {
+      lift: "0 1px 2px rgb(0 0 0 / 5%)",
+      menu: "0 16px 40px -18px rgb(0 0 0 / 55%)",
+      dialog: "0 24px 64px -24px rgb(0 0 0 / 65%)",
+      banner: "0 1px 2px rgb(0 0 0 / 5%)",
+    },
     dark: {
       lift: "inset 0 1px rgb(255 255 255 / 3%)",
       menu: "0 18px 44px -18px rgb(0 0 0 / 80%)",
+      dialog: "inset 0 1px rgb(255 255 255 / 4%), 0 24px 72px -20px rgb(0 0 0 / 90%)",
+      banner: "0 14px 32px -18px rgb(0 0 0 / 75%)",
     },
   };
+  // Controls, as t3's Button: an outline one has the xs drop shadow and none
+  // while pressed; a filled one a drop shadow in its own colour at 24% under a
+  // white 16% top highlight, and only a black 8% inner line while pressed.
+  const CONTROL = {
+    outline: ["0 1px 2px 0 rgb(0 0 0 / 5%)"],
+    outlinePressed: [],
+    fill: [
+      "inset 0 1px rgb(255 255 255 / 16%)",
+      "0 1px 2px 0 color-mix(in oklab, var(--destructive) 24%, transparent)",
+    ],
+    fillPressed: ["inset 0 1px rgb(0 0 0 / 8%)"],
+    disabled: [],
+    // t3's inner line of outline controls: on buttons and triggers a
+    // ::before shadow, black 4% below in light, white 6% above in dark, and
+    // a pressed button keeps a white 2% line in dark; fields, which cannot
+    // carry ::before, take the same line as an inset shadow.
+    line: {
+      light: { rest: ["0 1px rgb(0 0 0 / 4%)"], pressed: [] },
+      dark: {
+        rest: ["0 -1px rgb(255 255 255 / 6%)"],
+        pressed: ["0 -1px rgb(255 255 255 / 2%)"],
+      },
+    },
+    fieldLine: { light: "inset 0 -1px rgb(0 0 0 / 4%)", dark: "inset 0 1px rgb(255 255 255 / 6%)" },
+  };
+  const QUEUED = "[stub:reply queued typography]";
   const TEXT = { light: "oklch(0.21 0.006 285.885)", dark: "oklch(0.97 0 0)" };
   const INK = { light: "oklch(0.3211 0 0)", dark: "oklch(0.81 0 0)" };
   const THREAD_TITLE = "Typography sample";
@@ -1696,6 +1758,9 @@ describe("1ma theme typography", () => {
   };
   let browser;
   let sample;
+  let approvalThread;
+  let questionThread;
+  let pluginBot;
   const statusThreads = {};
 
   before(async () => {
@@ -1713,13 +1778,61 @@ describe("1ma theme typography", () => {
       `Why does the widget stop answering at night? [stub:reply ${SAMPLE_ANSWER}]`,
     );
     await waitTurns(sample, 1);
+    approvalThread = regularThread(projects.alpha, "Approval card", "[stub:ask Run the build]", [
+      "--permission-mode",
+      "accept-edits",
+    ]);
+    await waitFor("the approval card", 60_000, async () => {
+      const cards = await server.api("GET", `/threads/${approvalThread}/interactions`);
+      return cards.some((card) => card.status === "pending");
+    });
+    questionThread = regularThread(
+      projects.alpha,
+      "Question card",
+      "[stub:question When should the bot answer?]",
+    );
+    await waitFor("the question card", 60_000, async () => {
+      const cards = await server.api("GET", `/threads/${questionThread}/interactions`);
+      return cards.some((card) => card.status === "pending");
+    });
+    pluginBot = await createBot("Typography Bot", { role: "Sample" });
+    await server.api("POST", `/threads/${statusThreads.working}/queued-messages`, {
+      input: [{ type: "text", text: QUEUED, mentions: [] }],
+    });
     browser = await launch();
   });
 
   after(async () => {
-    signal("typography-done");
-    await browser?.close();
-    usePalette(BB_PALETTE);
+    try {
+      const pending = async (threadId) =>
+        threadId
+          ? (await server.api("GET", `/threads/${threadId}/interactions`)).filter(
+              (card) => card.status === "pending",
+            )
+          : [];
+      for (const card of await pending(approvalThread)) {
+        await server.api("POST", `/threads/${approvalThread}/interactions/${card.id}/resolve`, {
+          decision: "allow_once",
+          grantedPermissions: null,
+        });
+      }
+      for (const card of await pending(questionThread)) {
+        await server.api("POST", `/threads/${questionThread}/interactions/${card.id}/resolve`, {
+          kind: "user_answer",
+          answers: Object.fromEntries(
+            card.payload.questions.map((question) => [
+              question.id,
+              { selected: [question.options[0].value] },
+            ]),
+          ),
+        });
+      }
+      if (pluginBot) await rpc("bots.v1.remove", { botId: pluginBot.id });
+    } finally {
+      signal("typography-done");
+      await browser?.close();
+      usePalette(BB_PALETTE);
+    }
   });
 
   // Runs before any test here chooses a palette.
@@ -1779,21 +1892,145 @@ describe("1ma theme typography", () => {
               "a plugin built against stock bb does not reset the type scale",
             );
             await stockPlugin.evaluate((node) => node.remove());
-            // Phones show menus in a drawer, so the popup is measured on desktops.
-            const assertShapes = ({ button, menu }) =>
+            const composer = await measureComposer(page, {
+              device,
+              name,
+              threadId: sample,
+              // Opening a task reads it; the approval one is opened anyway.
+              splitThreadId: approvalThread,
+            });
+            const layers = async (values) =>
+              layersOf((await shadowsOf(page, [values.join(", ") || "none"]))[0]);
+            const wantShadow = {
+              dialog: await layers([SHADOW[theme].dialog]),
+              banner: await layers([SHADOW[theme].banner]),
+              menu: await layers([SHADOW[theme].menu]),
+              outline: await layers(CONTROL.outline),
+              outlinePressed: await layers(CONTROL.outlinePressed),
+              line: await layers(CONTROL.line[theme].rest),
+              linePressed: await layers(CONTROL.line[theme].pressed),
+              field: await layers([...CONTROL.outline, CONTROL.fieldLine[theme]]),
+              fill: await layers(CONTROL.fill),
+              fillPressed: await layers(CONTROL.fillPressed),
+              disabled: await layers(CONTROL.disabled),
+            };
+            const surface = (shape) =>
+              shape === null ? null : { radius: shape.radius, shadow: layersOf(shape.shadow) };
+            // Phones show menus and popovers in a drawer and no tooltips, so
+            // the popups, the pane menu and the tooltip are measured on
+            // desktops.
+            const assertShapes = async ({ menu, shapes }) => {
+              const banners = await measureBanners(page, {
+                name,
+                approvalThread,
+                workingThread: statusThreads.working,
+                queued: QUEUED,
+                questionThread,
+              });
+              const pluginDialog = await measurePluginDialog(page, { name, botId: pluginBot.id });
+              const compactChip = await measureCompactChip(page, {
+                device,
+                name,
+                threadId: sample,
+              });
+              const desktop = device === "desktop";
+              const roleShapes = {
+                codeFrame: seen.codeFrame.radius,
+                userBubble: seen.userBubble.radius,
+                row: shapes.row,
+                menuRadius: menu?.radius ?? null,
+                menuShadow: menu === null ? null : menu.shadow.endsWith(menuShadow),
+                menuItem: shapes.menuItem,
+                tooltip: shapes.tooltip,
+                dialog: { radius: shapes.dialog.radius, shadow: layersOf(shapes.dialog.shadow) },
+                outline: {
+                  radius: shapes.outlineButton.radius,
+                  shadow: layersOf(shapes.outlineButton.shadow),
+                  pressed: layersOf(shapes.outlinePressed),
+                  line: layersOf(shapes.outlineLine.rest),
+                  linePressed: layersOf(shapes.outlineLine.pressed),
+                  disabled: layersOf(shapes.outlineDisabled.shadow),
+                  lineDisabled: layersOf(shapes.outlineDisabled.line),
+                },
+                fill: {
+                  radius: shapes.fillButton.radius,
+                  shadow: layersOf(shapes.fillButton.shadow),
+                  pressed: layersOf(shapes.fillPressed),
+                },
+                disabledButton: layersOf(banners.question.disabledButton),
+                settingsGroup: shapes.settingsGroup,
+                input: surface(shapes.input),
+                selectTrigger: {
+                  ...surface(shapes.selectTrigger),
+                  line: layersOf(shapes.selectTrigger.line),
+                },
+                badge: surface(shapes.badge),
+                compactField: shapes.compactField,
+                approvalCard: surface(banners.approvalCard),
+                queuedList: surface(banners.queuedList),
+                questionCard: surface(banners.question.card),
+                questionTab: banners.question.tab,
+                questionOption: banners.question.option,
+                questionFreeText: surface(banners.question.freeText),
+                suggestions: surface(composer.suggestions),
+                popover: surface(composer.popover),
+                paneMenu: surface(composer.paneMenu),
+                moveTile: composer.moveTile,
+                pluginDialog: surface(pluginDialog),
+                compactChip,
+              };
+              const roleWant = {
+                codeFrame: SHAPE.codeFrame,
+                userBubble: SHAPE.userBubble,
+                row: { link: SHAPE.row, row: SHAPE.row },
+                menuRadius: desktop ? SHAPE.menu : null,
+                menuShadow: desktop ? true : null,
+                menuItem: SHAPE.menuItem,
+                tooltip: desktop ? SHAPE.tooltip : null,
+                dialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
+                outline: {
+                  radius: SHAPE.button,
+                  shadow: wantShadow.outline,
+                  pressed: wantShadow.outlinePressed,
+                  line: wantShadow.line,
+                  linePressed: wantShadow.linePressed,
+                  disabled: wantShadow.disabled,
+                  lineDisabled: wantShadow.disabled,
+                },
+                fill: {
+                  radius: SHAPE.button,
+                  shadow: wantShadow.fill,
+                  pressed: wantShadow.fillPressed,
+                },
+                disabledButton: wantShadow.disabled,
+                settingsGroup: SHAPE.settingsGroup,
+                input: { radius: SHAPE.control, shadow: wantShadow.field },
+                selectTrigger: {
+                  radius: SHAPE.control,
+                  shadow: wantShadow.outline,
+                  line: wantShadow.line,
+                },
+                badge: { radius: SHAPE.badge, shadow: [] },
+                compactField: COMPACT_FIELD[device],
+                approvalCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
+                queuedList: { radius: SHAPE.banner, shadow: wantShadow.banner },
+                questionCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
+                questionTab: SHAPE.control,
+                questionOption: SHAPE.option,
+                questionFreeText: { radius: SHAPE.control, shadow: wantShadow.field },
+                suggestions: { radius: SHAPE.menu, shadow: wantShadow.menu },
+                popover: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
+                paneMenu: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
+                moveTile: desktop ? SHAPE.menuItem : null,
+                pluginDialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
+                compactChip: SHAPE.button,
+              };
               assert.deepEqual(
-                {
-                  button,
-                  menuRadius: menu?.radius ?? null,
-                  menuShadow: menu === null ? null : menu.shadow.endsWith(menuShadow),
-                },
-                {
-                  button: SHAPE.button,
-                  menuRadius: device === "desktop" ? SHAPE.menu : null,
-                  menuShadow: device === "desktop" ? true : null,
-                },
-                `controls and menus take t3's corners and the popup shadow (${menu?.shadow})`,
+                roleShapes,
+                roleWant,
+                `every surface takes its role's corner and shadow\nactual ${JSON.stringify(roleShapes)}\nwanted ${JSON.stringify(roleWant)}`,
               );
+            };
 
             if (tag === "before") {
               const chrome = await measureChrome(page, {
@@ -1803,7 +2040,7 @@ describe("1ma theme typography", () => {
                 threadTitle: THREAD_TITLE,
                 statusThreads,
               });
-              assertShapes(chrome);
+              await assertShapes(chrome);
               assert.deepEqual(problems, []);
               return;
             }
@@ -1847,14 +2084,13 @@ describe("1ma theme typography", () => {
               "text uses the 1ma color, answers at 90%; bb's ink, which surfaces derive from, is unchanged",
             );
 
-            const { button, menu, ...chrome } = await measureChrome(page, {
+            const { menu, shapes, ...chrome } = await measureChrome(page, {
               device,
               name,
               threadId: sample,
               threadTitle: THREAD_TITLE,
               statusThreads,
             });
-            assertShapes({ button, menu });
             const [working, done] = await colorsOf(page, [
               STATUS[theme].working,
               STATUS[theme].done,
@@ -1867,6 +2103,7 @@ describe("1ma theme typography", () => {
               settingsTitle: want.settingsTitle,
               settingsLabel: { size: want.body, weight: "500" },
             });
+            await assertShapes({ menu, shapes });
             assert.deepEqual(problems, []);
           } finally {
             await context.close();

@@ -17,7 +17,10 @@ helper one suite needs goes here, not into a copy inside the suite.
   logs, started, stopped and restarted by name), `waitFor`.
 - `stub-acp-agent.mjs`: an ACP agent driven by commands in the message text:
   `[stub:reply text]`, `[stub:wait seconds]`, `[stub:fail text]`,
-  `[stub:call tool {json}]` (calls a tool through bb's MCP bridge), `[stub:ask title]` (asks for approval and waits for the owner). It records
+  `[stub:call tool {json}]` (calls a tool through bb's MCP bridge), `[stub:ask title]` (asks for approval and waits for the owner),
+  `[stub:question message]` (asks two choice questions through an ACP
+  `elicitation/create` form, the first with an "Other" text answer, and waits
+  for the owner). It records
   every prompt (joined `text` and the text `parts` as sent), tool list and tool
   result as JSON lines in `$E2E_STUB_LOG`.
   `Server.registerStubAgent(log)` registers it as provider `acp-stub`; name the

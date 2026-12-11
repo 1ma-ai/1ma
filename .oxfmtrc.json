@@ -8,6 +8,7 @@
     "refs/**",
     "pnpm-lock.yaml",
     "desktop/rebrand/inventory.json",
+    "desktop/design/inventory.json",
     "plugins/1ma-bots/components/ui/**",
     "plugins/1ma-bots/lib/**",
     "plugins/1ma-bots/hooks/**",

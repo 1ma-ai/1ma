@@ -51,7 +51,7 @@ export function EmptyStatePanel({
   return (
     <div
       className={cn(
-        "rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground",
+        "rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground",
         className,
       )}
       {...props}

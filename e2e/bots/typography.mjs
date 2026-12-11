@@ -1,5 +1,5 @@
 import { waitFor } from "../lib/servers.mjs";
-import { fleet, packages, projects, server } from "./harness.mjs";
+import { BOTS, fleet, packages, projects, server } from "./harness.mjs";
 import { screenshot, threadLink, waitDrawn } from "./sidebar.mjs";
 
 export const PALETTE = "plugin:1ma-theme:1ma";
@@ -90,8 +90,8 @@ export async function waitPalette(page, id) {
 // What the theme promises, read from rendered elements: sizes and weights as
 // the browser computes them, and colors compared through probe elements so
 // that both sides go through the same color serialization.
-export function measure(page) {
-  return page.evaluate((prose) => {
+export async function measure(page) {
+  const seen = await page.evaluate((prose) => {
     const style = (selector) => {
       const node = document.querySelector(selector);
       if (node === null) throw new Error(`not drawn: ${selector}`);
@@ -131,7 +131,220 @@ export function measure(page) {
       },
     };
   }, ANSWER);
+  return {
+    ...seen,
+    codeFrame: await shapeOf(page.locator(`${ANSWER} pre`).first()),
+    userBubble: await shapeOf(
+      page.getByText("Why does the widget stop answering at night?").first(),
+    ),
+  };
 }
+
+// The surface an element sits on, as the eye sees it: the element itself or
+// its nearest ancestor that paints a background or a border.
+function surfaceOf(node) {
+  const clear = (color) => /^rgba\(0, 0, 0, 0\)$|^transparent$|\/ 0\)$/.test(color);
+  for (let at = node; at instanceof Element; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    if (!clear(style.backgroundColor) || parseFloat(style.borderTopWidth) > 0) {
+      return { radius: style.borderTopLeftRadius, shadow: style.boxShadow };
+    }
+  }
+  throw new Error("the element sits on no painted surface");
+}
+
+export const shapeOf = (locator) => locator.evaluate(surfaceOf);
+const ownShape = (locator) =>
+  locator.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { radius: style.borderTopLeftRadius, shadow: style.boxShadow };
+  });
+// t3's inner line of an outline button or trigger lives on its ::before.
+const lineOf = (locator) =>
+  locator.evaluate((node) => getComputedStyle(node, "::before").boxShadow);
+const blurActive = (page) =>
+  page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+// A control drawn before the settings it shows have loaded is disabled.
+const waitEnabled = (page, locator) =>
+  locator.and(page.locator(":enabled")).waitFor({ timeout: 30_000 });
+
+// The cards stacked on the composer: an approval card that waits for the
+// owner, the queue of a task that is still working, and a question card with
+// two questions (tabs) whose first one takes a typed answer.
+export async function measureBanners(
+  page,
+  { name, approvalThread, workingThread, queued, questionThread },
+) {
+  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${approvalThread}`);
+  const approval = page
+    .locator('section[aria-label="Approval needed"]')
+    .filter({ hasText: "Run the build" })
+    .first();
+  await waitDrawn(page, approval, `${name}-approval`);
+  await shoot(page, `${name}-approval`);
+  const approvalCard = await ownShape(approval);
+  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${workingThread}`);
+  const row = page.locator("[data-queued-message-row]").filter({ hasText: queued }).first();
+  await waitDrawn(page, row, `${name}-queued`);
+  await shoot(page, `${name}-queued`);
+  const queuedList = await ownShape(page.locator('[aria-label="Queued messages"]').first());
+  return {
+    approvalCard,
+    queuedList,
+    question: await measureQuestion(page, { name, questionThread }),
+  };
+}
+
+async function measureQuestion(page, { name, questionThread }) {
+  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${questionThread}`);
+  const card = page.locator('section[data-testid="user-question-banner"]').first();
+  const tabs = card.locator("[data-question-tabs] > div");
+  await waitDrawn(page, tabs.nth(1), `${name}-question`);
+  // The tab's own button is the hit area; the tab paints on its wrapper.
+  await tabs.nth(0).getByRole("button").click();
+  const option = card.locator("fieldset button[aria-pressed]").first();
+  await option.waitFor({ timeout: 10_000 });
+  await blurActive(page);
+  const shapes = {
+    card: await ownShape(card),
+    tab: (await ownShape(tabs.nth(0))).radius,
+    option: (await ownShape(option)).radius,
+  };
+  const other = card.getByRole("button", { name: "Other…", exact: true });
+  if ((await other.getAttribute("aria-pressed")) !== "true") await other.click();
+  const field = card.getByRole("textbox", { name: "Schedule answer", exact: true });
+  await field.waitFor({ timeout: 10_000 });
+  // A focused field drops its shadow; the shape at rest is wanted.
+  await blurActive(page);
+  await shoot(page, `${name}-question`);
+  const freeText = await ownShape(field);
+  // The last question unanswered: its submit button is disabled.
+  await tabs.nth(1).getByRole("button").click();
+  const submit = card.getByRole("button", { name: /^Submit/ });
+  await submit.and(page.locator(":disabled")).waitFor({ timeout: 10_000 });
+  return { ...shapes, freeText, disabledButton: (await ownShape(submit)).shadow };
+}
+
+// The composer's own popups on the sample thread: the suggestions typed "@"
+// opens and, on desktops, the model picker's popover and the pane
+// arrangement menu (phones show both in drawers).
+export async function measureComposer(page, { device, name, threadId, splitThreadId }) {
+  const editor = page.locator("[data-promptbox-editor-content] .ProseMirror").first();
+  await editor.click();
+  await page.keyboard.type("@");
+  // The popup host only positions the menu; its child paints.
+  const panel = page.locator("[data-promptbox-typeahead-menu] > div").first();
+  await panel.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-suggestions`);
+  const suggestions = await ownShape(panel);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached", timeout: 10_000 });
+  await page.keyboard.press("Backspace");
+  await blurActive(page);
+  if (device !== "desktop") return { suggestions, popover: null, paneMenu: null, moveTile: null };
+
+  const picker = page.getByRole("button", { name: /^Provider, model and reasoning/ }).first();
+  await picker.click();
+  const popover = page.locator(`[id="${await picker.getAttribute("aria-controls")}"]`);
+  await popover.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-model-picker`);
+  const popoverShape = await ownShape(popover);
+  await page.keyboard.press("Escape");
+  await popover.waitFor({ state: "detached", timeout: 10_000 });
+
+  // A pane has the arrangement menu only in a split: a second task opens
+  // beside this one and its pane closes again.
+  await threadLink(page, splitThreadId).click({ modifiers: ["ControlOrMeta"] });
+  const arrange = page.getByRole("button", { name: /^Maximize pane/ }).first();
+  await arrange.waitFor({ timeout: 10_000 });
+  await arrange.focus();
+  await page.keyboard.press("ArrowDown");
+  const menu = page.getByRole("menu", { name: "Pane arrangement", exact: true });
+  await menu.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-pane-menu`);
+  const paneMenu = await ownShape(menu);
+  const moveTile = (await ownShape(menu.getByRole("menuitem", { name: "Move left", exact: true })))
+    .radius;
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached", timeout: 10_000 });
+  await page.getByRole("button", { name: "Close pane", exact: true }).last().click();
+  await arrange.waitFor({ state: "detached", timeout: 10_000 });
+  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
+  await waitDrawn(page, page.locator(`${ANSWER} h2`).first(), `${name}-after-split`);
+  return { suggestions, popover: popoverShape, paneMenu, moveTile };
+}
+
+// A dialog of the 1ma-bots plugin: removing a coworker asks first; Escape
+// closes the question.
+// The offer to compact before sending. The server makes it only for a
+// provider that reports a prompt-cache lifetime, which the e2e stub does
+// not, so the sample task's timeline and head state carry the offer as such
+// a server sends it once the cache has expired. Desktops show a toggle,
+// phones a picker trigger.
+export async function measureCompactChip(page, { device, name, threadId }) {
+  const offer = {
+    usedTokens: 120_000,
+    modelContextWindow: 200_000,
+    estimated: false,
+    compactionOfferAt: new Date(Date.now() - 60_000).toISOString(),
+  };
+  const pattern = new RegExp(`/api/v1/threads/${threadId}/(timeline|head-state)(\\?|$)`);
+  const withOffer = async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (!("delta" in body)) body.contextWindowUsage = offer;
+    await route.fulfill({ response, json: body });
+  };
+  await page.route(pattern, withOffer);
+  try {
+    await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
+    const chip = page.getByRole("button", {
+      name: device === "desktop" ? /^Compact .+ tokens before sending$/ : /^Prompt cache expired:/,
+    });
+    await waitDrawn(page, chip, `${name}-compact-chip`);
+    await shoot(page, `${name}-compact-chip`);
+    return (await ownShape(chip)).radius;
+  } finally {
+    await page.unroute(pattern, withOffer);
+  }
+}
+
+export async function measurePluginDialog(page, { name, botId }) {
+  await page.goto(`${server.url}/plugins/${BOTS}/bots/${botId}`);
+  const remove = page.getByRole("button", { name: "Remove coworker", exact: true });
+  await waitDrawn(page, remove, `${name}-bot-page`);
+  await remove.click();
+  const dialog = page.getByRole("dialog", { name: "Remove coworker", exact: true });
+  await dialog.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-bot-dialog`);
+  const shape = await ownShape(dialog);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached", timeout: 10_000 });
+  return shape;
+}
+
+// The layers of a computed box-shadow that paint: Tailwind lists empty ring
+// layers (transparent, zero size) beside the real ones.
+export const layersOf = (shadow) => {
+  if (shadow === "none") return [];
+  const layers = [];
+  let depth = 0;
+  let start = 0;
+  for (let at = 0; at < shadow.length; at += 1) {
+    if (shadow[at] === "(") depth += 1;
+    if (shadow[at] === ")") depth -= 1;
+    if (shadow[at] === "," && depth === 0) {
+      layers.push(shadow.slice(start, at).trim());
+      start = at + 1;
+    }
+  }
+  layers.push(shadow.slice(start).trim());
+  return layers
+    .filter((layer) => !/^rgba\(\d+, \d+, \d+, 0\)|^transparent|\/ 0\)/.test(layer))
+    .toSorted();
+};
 
 // The chrome around the chat: the open task's sidebar row, a menu, a dialog
 // title and a settings page. Takes screenshots on the way; returns sizes.
@@ -149,6 +362,14 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
     .getByText(threadTitle, { exact: true });
   await row.waitFor({ timeout: 10_000 });
   const sidebarRow = await fontSize(row);
+  const rowShape = {
+    link: (await ownShape(threadLink(page, threadId))).radius,
+    row: (
+      await ownShape(
+        threadLink(page, threadId).locator("xpath=ancestor::*[@data-sidebar-rename-row][1]"),
+      )
+    ).radius,
+  };
   const glyph = (id) =>
     threadLink(page, id)
       .locator("xpath=ancestor::*[.//*[@data-sidebar-thread-trailing]][1]")
@@ -166,6 +387,21 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
     }),
   };
 
+  // Phones show no tooltips.
+  let tooltip = null;
+  if (device === "desktop") {
+    await page.getByText("Alpha", { exact: true }).first().hover();
+    await page.getByRole("button", { name: "New task in Alpha", exact: true }).hover();
+    const tip = page
+      .locator("[data-radix-popper-content-wrapper] > [data-side]")
+      .filter({ hasText: "New task in Alpha" })
+      .first();
+    await tip.waitFor({ timeout: 10_000 });
+    tooltip = (await ownShape(tip)).radius;
+    await page.mouse.move(0, 0);
+    await tip.waitFor({ state: "detached", timeout: 10_000 });
+  }
+
   // The project row's trailing controls cover its actions button for the
   // pointer; the keyboard opens the same menu.
   await page.getByRole("button", { name: "Alpha actions", exact: true }).focus();
@@ -174,6 +410,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await item.waitFor({ timeout: 10_000 });
   await shoot(page, `${name}-menu`);
   const menuItem = await fontSize(item);
+  const menuItemRadius = (await ownShape(item)).radius;
   // Phones show menus in a drawer.
   const menu =
     device === "desktop"
@@ -183,18 +420,45 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
         })
       : null;
 
-  // "Remove" only asks for confirmation; Escape closes the question.
+  // "Remove" only asks for confirmation; Escape closes the question. Phones
+  // show it in a drawer beside the sidebar's own.
   await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
-  const title = page
-    .getByRole("dialog")
-    .getByRole("heading", { name: "Remove Alpha?", exact: true });
+  const question = page.getByRole("dialog", { name: "Remove Alpha?", exact: true });
+  const title = question.getByRole("heading", { name: "Remove Alpha?", exact: true });
   await title.waitFor({ timeout: 10_000 });
   await shoot(page, `${name}-dialog`);
   const dialogTitle = await fontSize(title);
-  const button = await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Cancel", exact: true })
-    .evaluate((n) => getComputedStyle(n).borderTopLeftRadius);
+  const dialog = await ownShape(question);
+  const cancel = question.getByRole("button", { name: "Cancel", exact: true });
+  const remove = question.getByRole("button", { name: "Remove project", exact: true });
+  // The dialog focuses a button as it opens, after a keyboard-opened menu
+  // with a visible focus ring; the shapes below are of buttons at rest.
+  await blurActive(page);
+  const outlineButton = await ownShape(cancel);
+  const outlineLine = await lineOf(cancel);
+  const fillButton = await ownShape(remove);
+  // Pressed: the pointer goes down on the button and comes up elsewhere, so
+  // nothing is clicked.
+  const pressed = async (button) => {
+    await button.hover();
+    await page.mouse.down();
+    const shape = await ownShape(button);
+    const line = await lineOf(button);
+    await title.hover();
+    await page.mouse.up();
+    return { shadow: shape.shadow, line };
+  };
+  const outlinePress = await pressed(cancel);
+  const fillPressed = (await pressed(remove)).shadow;
+  // Disabled: no outline button of these pages is disabled on its own, so
+  // the state is set on the node and taken back.
+  await cancel.evaluate((node) => {
+    node.disabled = true;
+  });
+  const outlineDisabled = { shadow: (await ownShape(cancel)).shadow, line: await lineOf(cancel) };
+  await cancel.evaluate((node) => {
+    node.disabled = false;
+  });
   await page.keyboard.press("Escape");
   await title.waitFor({ state: "detached", timeout: 10_000 });
 
@@ -203,18 +467,78 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await waitDrawn(page, section, `${name}-settings`);
   const label = page.locator("[data-control-placement] > div:first-child p:first-child").first();
   await shoot(page, `${name}-settings`);
+  const settingsGroup = (await shapeOf(page.locator("[data-control-placement]").first())).radius;
+  // A text field and a dropdown trigger of the General page.
+  const field = page.getByRole("textbox", { name: "New branch prefix", exact: true });
+  const trigger = page.getByRole("button", {
+    name: "Default task followup behavior",
+    exact: true,
+  });
+  await waitEnabled(page, field);
+  await waitEnabled(page, trigger);
+  const input = await ownShape(field);
+  const selectTrigger = { ...(await ownShape(trigger)), line: await lineOf(trigger) };
+  const settingsTitle = await fontSize(section);
+  const settingsLabel = {
+    size: await fontSize(label),
+    weight: await label.evaluate((n) => getComputedStyle(n).fontWeight),
+  };
+
+  // The badge of the marketplaces every server starts with.
+  await page.goto(`${server.url}/settings/marketplaces`);
+  const official = page.getByText("Official", { exact: true }).first();
+  await waitDrawn(page, official, `${name}-marketplaces`);
+  await shoot(page, `${name}-marketplaces`);
+  const badge = await ownShape(official);
+
+  // A 28px field with small text: the path typed by hand when adding a
+  // project. Phones grow it to the height of an ordinary field.
+  await page.goto(`${server.url}/settings/projects`);
+  const add = page.getByRole("button", { name: "Add a project", exact: true });
+  await waitDrawn(page, add, `${name}-projects`);
+  await waitEnabled(page, add);
+  await add.click();
+  const pathDialog = page.getByRole("dialog", { name: "Add project", exact: true });
+  const edit = pathDialog.getByRole("button", { name: "Edit path", exact: true });
+  await waitDrawn(page, edit, `${name}-add-project`);
+  await waitEnabled(page, edit);
+  await edit.click();
+  const pathField = pathDialog.getByRole("textbox", { name: "Project path", exact: true });
+  await waitDrawn(page, pathField, `${name}-project-path`);
+  await shoot(page, `${name}-project-path`);
+  const compactField = await pathField.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { height: style.height, radius: style.borderTopLeftRadius };
+  });
+  // The first Escape leaves the field, the second closes the dialog.
+  await pathField.press("Escape");
+  await page.keyboard.press("Escape");
+  await pathDialog.waitFor({ state: "detached", timeout: 10_000 });
   return {
     sidebarRow,
     status,
     menuItem,
     menu,
     dialogTitle,
-    button,
-    settingsTitle: await fontSize(section),
-    settingsLabel: {
-      size: await fontSize(label),
-      weight: await label.evaluate((n) => getComputedStyle(n).fontWeight),
+    shapes: {
+      row: rowShape,
+      menuItem: menuItemRadius,
+      dialog,
+      outlineButton,
+      outlinePressed: outlinePress.shadow,
+      outlineLine: { rest: outlineLine, pressed: outlinePress.line },
+      outlineDisabled,
+      fillButton,
+      fillPressed,
+      tooltip,
+      settingsGroup,
+      input,
+      selectTrigger,
+      badge,
+      compactField,
     },
+    settingsTitle,
+    settingsLabel,
   };
 }
 

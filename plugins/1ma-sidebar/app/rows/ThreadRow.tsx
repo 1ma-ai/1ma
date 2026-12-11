@@ -582,7 +582,7 @@ function ThreadRowComponent({
           onDoubleClick={isEditing ? undefined : startTitleEditing}
           aria-label={linkLabel}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-          className="absolute inset-0 rounded-md outline-none"
+          className="absolute inset-0 rounded-compact outline-none"
         />
         <span
           className={
