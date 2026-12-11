@@ -5,6 +5,8 @@ import {
   type PluginPendingInteractionProps,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
+import { Button } from "./components/ui/button.js";
+import { ANSWER_OPTION_CLASS } from "./src/answer-option.js";
 import { questionPayloadSchema, questionRpcContract } from "./src/card.js";
 import { cardView, closeRequest, initialCard, reduceCard, shouldClose } from "./src/card-model.js";
 import { RELEASES_PANEL_PATH, ReleasesPanel } from "./src/release/panel.js";
@@ -48,13 +50,14 @@ function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionP
     return (
       <div className="space-y-2 text-sm">
         <p className="text-muted-foreground">{cardStrings.en.cardBroken}</p>
-        <button
+        <Button
           type="button"
-          className="rounded-md border px-3 py-1"
+          variant="outline"
+          size="sm"
           onClick={() => void cancel().catch(() => {})}
         >
           {cardStrings.en.cardDismiss}
-        </button>
+        </Button>
       </div>
     );
   }
@@ -99,28 +102,31 @@ function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionP
       {view.options === "hidden" ? null : (
         <div className="flex flex-wrap gap-2">
           {card.options.map((option) => (
-            <button
+            <Button
               key={option.id}
               type="button"
+              variant={option.recommended ? "default" : "outline"}
+              size="sm"
+              className={ANSWER_OPTION_CLASS}
               disabled={view.options === "disabled"}
-              className={`rounded-md px-3 py-1.5 ${option.recommended ? "bg-primary text-primary-foreground" : "border"} disabled:opacity-50`}
               onClick={() => choose(option.id)}
             >
               {option.recommended ? `${option.label} (${strings.recommended})` : option.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}
       {view.notice === null ? null : <p className="text-xs text-muted-foreground">{view.notice}</p>}
       {view.problem === null ? null : <p className="text-xs text-destructive">{view.problem}</p>}
       {view.closeLabel === null ? null : (
-        <button
+        <Button
           type="button"
-          className="rounded-md border px-3 py-1"
+          variant="outline"
+          size="sm"
           onClick={() => send({ type: "closeRequested" })}
         >
           {view.closeLabel}
-        </button>
+        </Button>
       )}
       {view.waiting === null ? null : (
         <p className="text-xs text-muted-foreground">{view.waiting}</p>

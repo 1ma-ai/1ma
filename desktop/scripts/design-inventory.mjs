@@ -6,19 +6,18 @@ export const DESIGN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 
 const ROOTS = ["apps/app/src", "packages/shared-ui/src", "plugins"];
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "__tests__", "stories"]);
-const EXTENSIONS = new Set([".ts", ".tsx", ".css"]);
+const EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css"]);
 const SKIP_FILES = /\.(test|spec|stories)\.[^.]+$/;
-const COMMENT = /^(\/\/|\/\*|\*)/;
 const SITE = [
   /(?<![\w-])rounded(?![\w])/,
   /(?<![\w-])(inset-|drop-)?shadow(?![\w])/,
-  /\b(borderRadius|boxShadow)\b/,
+  /\b(border\w*Radius|boxShadow)\b/,
   /(?<![\w-])(border(-[a-z]+)*-radius|box-shadow)\s*:/,
   /^--(radius|shadow)[\w-]*\s*:/,
 ];
 // A declaration whose value goes on to the next lines.
 const OPEN_CSS = /^(--(radius|shadow)[\w-]*|(border(-[a-z]+)*-radius|box-shadow))\s*:[^;{]*$/;
-const OPEN_JS = /\b(borderRadius|boxShadow)\s*:\s*$/;
+const OPEN_JS = /\b(border\w*Radius|boxShadow)\s*:\s*$/;
 
 function* files(dir) {
   let entries;
@@ -38,17 +37,26 @@ function* files(dir) {
   }
 }
 
-export function scanDesign(tree) {
+export function scanDesign(tree, roots = ROOTS) {
   const rows = [];
-  for (const root of ROOTS) {
+  for (const root of roots) {
     for (const file of files(path.join(tree, root))) {
       const relative = path.relative(tree, file).split(path.sep).join("/");
       const lines = readFileSync(file, "utf8")
         .split("\n")
         .map((raw) => raw.trim());
+      let inComment = false;
       for (let at = 0; at < lines.length; at += 1) {
         let line = lines[at];
-        if (COMMENT.test(line)) continue;
+        if (inComment) {
+          inComment = !line.includes("*/");
+          continue;
+        }
+        if (line.startsWith("//")) continue;
+        if (line.startsWith("/*")) {
+          inComment = !line.includes("*/");
+          continue;
+        }
         if (!SITE.some((pattern) => pattern.test(line))) continue;
         if (OPEN_CSS.test(line)) {
           while (!line.includes(";") && at + 1 < lines.length) line = `${line} ${lines[++at]}`;
@@ -85,11 +93,8 @@ export function diffDesignInventory(expected, actual) {
   return { added: surplus(after, before), removed: surplus(before, after) };
 }
 
-export function checkDesignInventory(
-  tree,
-  { lockPath = path.join(DESIGN_DIR, "inventory.json"), update = false } = {},
-) {
-  const inventory = formatDesignInventory(scanDesign(tree));
+function checkLock(tree, { roots, lockPath, update, mismatch }) {
+  const inventory = formatDesignInventory(scanDesign(tree, roots));
   if (update) {
     writeFileSync(lockPath, inventory);
     return;
@@ -97,7 +102,40 @@ export function checkDesignInventory(
   const { added, removed } = diffDesignInventory(readFileSync(lockPath, "utf8"), inventory);
   if (added.length === 0 && removed.length === 0) return;
   const lines = [...removed.map((row) => `- ${row}`), ...added.map((row) => `+ ${row}`)];
-  throw new Error(
-    `bb's corners and shadows no longer match desktop/design/inventory.json (${added.length} new or changed, ${removed.length} gone):\n${lines.slice(0, 60).join("\n")}\nGive each new or changed site its role's step (desktop/design/README.md), in a patch where bb's step is wrong, and rerun prepare with --update-design-lock.`,
+  throw new Error(mismatch(added.length, removed.length, lines.slice(0, 60).join("\n")));
+}
+
+export function checkDesignInventory(
+  tree,
+  { lockPath = path.join(DESIGN_DIR, "inventory.json"), update = false } = {},
+) {
+  checkLock(tree, {
+    roots: ROOTS,
+    lockPath,
+    update,
+    mismatch: (added, removed, lines) =>
+      `bb's corners and shadows no longer match desktop/design/inventory.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (desktop/design/README.md), in a patch where bb's step is wrong, and rerun prepare with --update-design-lock.`,
+  });
+}
+
+export const PLUGINS_LOCK = path.join(DESIGN_DIR, "plugins.json");
+
+export function checkPluginsDesign(repo, { lockPath = PLUGINS_LOCK, update = false } = {}) {
+  checkLock(repo, {
+    roots: ["plugins"],
+    lockPath,
+    update,
+    mismatch: (added, removed, lines) =>
+      `The corners and shadows of 1ma's plugins no longer match desktop/design/plugins.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (desktop/design/README.md) and run pnpm run design:update.`,
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const update = process.argv.includes("--update");
+  checkPluginsDesign(path.resolve(DESIGN_DIR, "../.."), { update });
+  console.log(
+    update
+      ? "wrote desktop/design/plugins.json; review its diff before committing"
+      : "the corners and shadows of 1ma's plugins match desktop/design/plugins.json",
   );
 }

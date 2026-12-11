@@ -216,7 +216,7 @@ function MainList({ showDrop, children }: { showDrop: boolean; children: ReactNo
           className={cn(
             SIDEBAR_ROW_BASE_CLASS,
             COARSE_POINTER_ROW_HEIGHT_CLASS,
-            "rounded-md border border-dashed border-sidebar-border text-xs",
+            "border border-dashed border-sidebar-border text-xs",
             SIDEBAR_GROUP_TEXT_CLASS,
             isOver && "bg-sidebar-accent",
           )}
@@ -298,7 +298,7 @@ function CoworkerSection({
           aria-hidden="true"
           tabIndex={-1}
           onClick={onToggle}
-          className="absolute inset-0 rounded-md outline-none"
+          className="absolute inset-0 rounded-compact outline-none"
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-1">
           <span className="min-w-0 truncate" title={section.name}>

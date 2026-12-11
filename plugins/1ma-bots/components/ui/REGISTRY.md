@@ -10,6 +10,7 @@ release pinned in the root `package.json`, with 1ma's patch series
 patches reach the copy this way instead of being repeated here. Items:
 button, input, textarea, label, empty-state, dropdown-menu,
 confirm-delete-dialog, question-form, resource-list, resource-pagination,
-delayed-loading, switch, option-display and their registry dependencies.
+delayed-loading, switch, option-display, checkbox and their registry
+dependencies.
 Refresh them from the prepared tree of the pinned bb release and the current
 patch series; do not edit them here.

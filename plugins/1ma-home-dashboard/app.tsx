@@ -151,7 +151,7 @@ function Tasks({ projectId }: { projectId: string | null }) {
                   <button
                     type="button"
                     onClick={() => setShown((old) => ({ ...old, [id]: old[id] + LANE_PAGE }))}
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs text-muted-foreground hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                    className="w-full rounded-md px-3 py-2 text-left text-xs text-muted-foreground hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     {strings.showMore(Math.min(visible.hidden, LANE_PAGE))}
                   </button>

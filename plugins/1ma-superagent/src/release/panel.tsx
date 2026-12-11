@@ -6,10 +6,9 @@ import {
   type ReleaseAction,
   type ReleaseTargetView,
 } from "./panel-contract.js";
+import { Button } from "../../components/ui/button.js";
 
 export const RELEASES_PANEL_PATH = "releases";
-
-const button = "rounded-md border px-2 py-0.5 text-xs disabled:opacity-50";
 
 function useClock(intervalMs: number) {
   const [now, setNow] = useState(() => Date.now());
@@ -33,7 +32,7 @@ function Target({
 }) {
   const id = target.id;
   return (
-    <section className="space-y-2 rounded-md border p-3">
+    <section className="space-y-2 rounded-lg border p-3">
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="font-medium">{target.repo}</h2>
         <span className="text-xs text-muted-foreground">
@@ -42,23 +41,25 @@ function Target({
         {target.held ? <span className="text-xs text-destructive">{text.held}</span> : null}
         <span className="ml-auto flex gap-2">
           {target.held ? (
-            <button
+            <Button
               type="button"
-              className={button}
+              variant="outline"
+              size="sm"
               disabled={busy}
               onClick={() => act({ action: "continue", targetId: id })}
             >
               {text.continue}
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
               type="button"
-              className={button}
+              variant="outline"
+              size="sm"
               disabled={busy}
               onClick={() => act({ action: "stop", targetId: id })}
             >
               {text.stop}
-            </button>
+            </Button>
           )}
         </span>
       </header>
@@ -79,9 +80,10 @@ function Target({
             <p className="flex flex-wrap items-center gap-2 text-xs">
               <span>{text.lastRun(target.lastRun.outcome ?? "", target.lastRun.detail)}</span>
               {target.lastRun.canRetry ? (
-                <button
+                <Button
                   type="button"
-                  className={button}
+                  variant="outline"
+                  size="sm"
                   disabled={busy}
                   onClick={() =>
                     target.lastRun &&
@@ -89,7 +91,7 @@ function Target({
                   }
                 >
                   {text.retry}
-                </button>
+                </Button>
               ) : null}
             </p>
           )}
@@ -100,14 +102,15 @@ function Target({
         <p className="flex flex-wrap items-center gap-2 text-xs">
           {target.waiting === null ? null : <span>{target.waiting}</span>}
           {target.canRetryLanding ? (
-            <button
+            <Button
               type="button"
-              className={button}
+              variant="outline"
+              size="sm"
               disabled={busy}
               onClick={() => act({ action: "retry", targetId: id })}
             >
               {text.retry}
-            </button>
+            </Button>
           ) : null}
         </p>
       )}
@@ -136,14 +139,15 @@ function Target({
                   <span className="text-muted-foreground">{text.helperStarted}</span>
                 )}
                 {row.canRetry ? (
-                  <button
+                  <Button
                     type="button"
-                    className={button}
+                    variant="outline"
+                    size="sm"
                     disabled={busy}
                     onClick={() => act({ action: "retry_review", ...ref })}
                   >
                     {text.retry}
-                  </button>
+                  </Button>
                 ) : null}
               </li>
             );

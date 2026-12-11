@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { StrictMode } from "react";
 import { toast } from "sonner";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -19,6 +22,12 @@ import { BotsPanel, parseCapabilities, parseRoute } from "./src/ui/bot-pages.js"
 import { strings } from "./strings.js";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+// jsdom has no ResizeObserver; the shared checkbox measures itself with one inside a form.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 afterEach(cleanup);
 
 const appearance = { shape: "circle", face: "calm", color: "#7c6cf0" } as const;
@@ -121,7 +130,10 @@ describe("the thread's bot row", () => {
       new Map([...membersOf("bot_a", ["thr_a"]), ...membersOf("bot_b", ["thr_b"])]),
       "Write a short brief.",
     );
-    fireEvent.click(await screen.findByRole("button", { name: strings.threadBot.preview }));
+    const preview = await screen.findByRole("button", { name: strings.threadBot.preview });
+    expect(preview.className.split(" ")).toContain("rounded-sm");
+    expect(preview.className.split(" ")).not.toContain("rounded-md");
+    fireEvent.click(preview);
     const dialog = await screen.findByRole("dialog", {
       name: strings.threadBot.instructionsFrom("Marketer"),
     });
@@ -236,7 +248,11 @@ const SECTIONS = [
   { id: "sec_dev", name: "Dev" },
 ];
 
-async function openPage(read: () => BotDetail, sections: () => typeof SECTIONS = () => SECTIONS) {
+async function openPage(
+  read: () => BotDetail,
+  sections: () => typeof SECTIONS = () => SECTIONS,
+  bots: BotSummary[] = [],
+) {
   const app = await loadPluginApp(() => import("./app.js"));
   const panel = app.navPanels.find((item) => item.id === "bots")!;
   const updates: Record<string, unknown>[] = [];
@@ -244,7 +260,7 @@ async function openPage(read: () => BotDetail, sections: () => typeof SECTIONS =
     pluginId: "1ma-bots",
     rpc: {
       "bots.v2.get": () => read(),
-      "bots.v2.list": () => ({ bots: [], sections: sections() }),
+      "bots.v2.list": () => ({ bots, sections: sections() }),
       "bots.v1.events": () => ({ events: [] }),
       "bots.v2.routines": () => ({ routines: [], total: 0 }),
       "bots.v2.update": (input: unknown) => {
@@ -299,6 +315,56 @@ describe("the coworker page's section", () => {
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]).toMatchObject({ instructions: "Write short posts." });
     expect(updates[0]).not.toHaveProperty("sectionId");
+  });
+});
+
+describe("the coworker page's controls", () => {
+  const classesOf = (element: HTMLElement) => element.className.split(" ");
+
+  it("draws its checkboxes with the shared checkbox, and a click on a label still changes its value", async () => {
+    const { updates } = await openPage(
+      () => detailOf(null),
+      () => SECTIONS,
+      [bot("bot_1", "Marketer"), bot("bot_2", "Analyst")],
+    );
+    const hide = await screen.findByRole("checkbox", { name: strings.hide });
+    const all = await screen.findByRole("checkbox", { name: strings.reach.all });
+    for (const box of [hide, all]) {
+      expect(box.tagName).toBe("BUTTON");
+      expect(classesOf(box)).toContain("rounded-sm");
+      expect(classesOf(box)).toContain("shadow-xs");
+    }
+    fireEvent.click(screen.getByText(strings.hide));
+    expect(hide.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByText(strings.reach.all));
+    const analyst = await screen.findByRole("checkbox", { name: /Analyst/ });
+    expect(analyst.tagName).toBe("BUTTON");
+    expect(analyst.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByText("Analyst"));
+    expect(analyst.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: strings.save }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ hidden: true, reach: [] });
+  });
+
+  it("gives its text actions in a line the small corner", async () => {
+    await openPage(() => detailOf(null));
+    const showAll = await screen.findByRole("button", { name: strings.routines.showAll });
+    expect(classesOf(showAll)).toContain("rounded-sm");
+    expect(classesOf(showAll)).not.toContain("rounded-md");
+  });
+
+  it("styles every text action of the plugin through the one shared class", () => {
+    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "src/ui");
+    const sources = readdirSync(dir)
+      .filter((file) => file.endsWith(".tsx"))
+      .map((file) => readFileSync(path.join(dir, file), "utf8"));
+    const links = sources.flatMap((source) => source.match(/variant="link"/g) ?? []);
+    const shared = sources.flatMap(
+      (source) => source.match(/variant="link"[^>]*className=\{[^}]*\bTEXT_ACTION_CLASS\b/g) ?? [],
+    );
+    expect(links.length).toBeGreaterThan(0);
+    expect(shared).toHaveLength(links.length);
   });
 });
 
@@ -572,6 +638,13 @@ describe("the coworker page's look", () => {
     fireEvent.click(screen.getByRole("button", { name: tab }));
     fireEvent.click(screen.getByRole("button", { name }));
   };
+
+  it("draws its tabs as compact toggles", async () => {
+    await openPage(() => detailOf(null, look));
+    const tab = screen.getByRole("button", { name: strings.look.tabs.shape });
+    expect(tab.className.split(" ")).toContain("rounded-compact");
+    expect(tab.className.split(" ")).not.toContain("rounded-md");
+  });
 
   it("saves the shape, expression, colour and motion picked here", async () => {
     const { updates } = await openPage(() => detailOf(null, look));

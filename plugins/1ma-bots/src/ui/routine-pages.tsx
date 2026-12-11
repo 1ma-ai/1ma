@@ -62,6 +62,7 @@ import {
 import { Field } from "./field.js";
 import { LookImage } from "./look-picker.js";
 import { PANEL_PATH } from "./panel.js";
+import { TEXT_ACTION_CLASS } from "./text-action.js";
 
 const text = strings.routines;
 
@@ -579,13 +580,13 @@ function RunRow({
   const openable = run.threadId !== null;
   const RowTag = openable ? "button" : "div";
   return (
-    <div className="overflow-hidden rounded-sm">
+    <div className="overflow-hidden rounded-compact">
       <RowTag
         {...(openable
           ? { type: "button" as const, onClick: () => onOpenThread(run.threadId!) }
           : {})}
         className={cn(
-          "group/run flex w-full min-w-0 items-center gap-2.5 rounded-sm px-2 py-1.5 text-left",
+          "group/run flex w-full min-w-0 items-center gap-2.5 rounded-compact px-2 py-1.5 text-left",
           openable &&
             "cursor-pointer hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default",
           running && "bg-surface-recessed/40",
@@ -648,7 +649,7 @@ function Line({ children, label }: { children: ReactNode; label?: string }) {
 
 function Note({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-sm bg-surface-recessed px-3 py-2.5 text-sm text-muted-foreground">
+    <div className="rounded-lg bg-surface-recessed px-3 py-2.5 text-sm text-muted-foreground">
       {children}
     </div>
   );
@@ -659,7 +660,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
     <div className="flex min-w-0 flex-col gap-1">
       <span className="text-xs text-muted-foreground">{label}</span>
       <div className="flex min-w-0 items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded-sm bg-background px-2 py-1.5 font-mono text-xs">
+        <code className="min-w-0 flex-1 truncate rounded-compact bg-background px-2 py-1.5 font-mono text-xs">
           {value}
         </code>
         <Button
@@ -827,7 +828,7 @@ function EventSections({
         </Line>
       </ResourceDetailCollection>
       {issued === null ? null : (
-        <div className="mt-2 flex flex-col gap-2 rounded-sm bg-surface-recessed p-3">
+        <div className="mt-2 flex flex-col gap-2 rounded-lg bg-surface-recessed p-3">
           <CopyField label={ev.address} value={issued.address} />
           {issued.key === null ? null : <CopyField label={ev.signingKey} value={issued.key} />}
           <span className="text-xs text-muted-foreground">{ev.shownOnce}</span>
@@ -911,7 +912,7 @@ function EventSections({
                 key={event.id}
                 type="button"
                 onClick={() => onOpenThread(threadId)}
-                className="group/run flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                className="group/run flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-compact px-2 py-1.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 {body}
                 <Icon
@@ -1091,7 +1092,7 @@ export function CoworkerRoutinesLine({ botId }: { botId: string }) {
         type="button"
         variant="link"
         size="sm"
-        className="h-auto p-0"
+        className={cn("h-auto p-0", TEXT_ACTION_CLASS)}
         onClick={() => navigate.toPluginPanel(PANEL_PATH, { subPath: `routines/${botId}` })}
       >
         {text.showAll}

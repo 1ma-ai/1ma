@@ -3,7 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { checkDesignInventory, scanDesign } from "./design-inventory.mjs";
+import {
+  DESIGN_DIR,
+  checkDesignInventory,
+  checkPluginsDesign,
+  scanDesign,
+} from "./design-inventory.mjs";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "1ma-design-inventory-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -107,13 +112,52 @@ describe("the inventory of corners and shadows in the prepared bb tree", () => {
       "plugins/thread-list/node_modules/x/index.ts": 'const x = "rounded-md";',
       "apps/app/src/lib/portal.ts": [
         "// rounded-md corners come from the popup",
+        "/**",
         " * a soft shadow-md under menus",
+        " * and rounded-lg cards",
+        " */",
+        "/* rounded-sm in one line */",
         "const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });",
       ].join("\n"),
       "apps/server/src/render.ts": 'const card = "rounded-lg";',
       "apps/mobile/global.css": "--radius-md: 8px;",
     });
     assert.deepEqual(scanDesign(root), []);
+  });
+
+  test("records a corner or shadow in every source form: any border radius property, a class list, a CSS rule on every element, and plain JavaScript files", () => {
+    const root = tree({
+      "plugins/cards/app/Card.jsx":
+        'export const Card = () => <div className="rounded-lg shadow-md" />;',
+      "plugins/cards/app/frame.mjs": "export const frame = { borderRadius: 12 };",
+      "plugins/cards/app/legacy.js": 'node.style.boxShadow = "none";',
+      "plugins/cards/app/old.cjs": 'module.exports = "rounded-sm";',
+      "apps/app/src/components/ui/tabs.tsx": [
+        "style={{ borderTopLeftRadius: 8, borderBottomRightRadius: radius }}",
+        'className="rounded-lg shadow-md"',
+      ].join("\n"),
+      "apps/app/src/components/ui/reset.css": [
+        "/* every element */",
+        "* { border-radius: 19px; }",
+        "*:focus-visible { box-shadow: none; }",
+      ].join("\n"),
+    });
+    assert.deepEqual(scanDesign(root), [
+      row("apps/app/src/components/ui/reset.css", "* { border-radius: 19px; }"),
+      row("apps/app/src/components/ui/reset.css", "*:focus-visible { box-shadow: none; }"),
+      row("apps/app/src/components/ui/tabs.tsx", 'className="rounded-lg shadow-md"'),
+      row(
+        "apps/app/src/components/ui/tabs.tsx",
+        "style={{ borderTopLeftRadius: 8, borderBottomRightRadius: radius }}",
+      ),
+      row(
+        "plugins/cards/app/Card.jsx",
+        'export const Card = () => <div className="rounded-lg shadow-md" />;',
+      ),
+      row("plugins/cards/app/frame.mjs", "export const frame = { borderRadius: 12 };"),
+      row("plugins/cards/app/legacy.js", 'node.style.boxShadow = "none";'),
+      row("plugins/cards/app/old.cjs", 'module.exports = "rounded-sm";'),
+    ]);
   });
 
   test("counts a line each time it appears, so a second identical site is new", () => {
@@ -145,5 +189,49 @@ describe("the inventory of corners and shadows in the prepared bb tree", () => {
     );
     checkDesignInventory(changed, { lockPath: lock, update: true });
     checkDesignInventory(changed, { lockPath: lock, update: false });
+  });
+});
+
+describe("the inventory of corners and shadows in 1ma's own plugins", () => {
+  test("lists the plugins' sites and nothing from 1ma's tooling, tests or built files", () => {
+    const lockPath = path.join(scratch, "plugins.json");
+    const root = tree({
+      "plugins/1ma-bots/src/ui/bot-pages.tsx": 'className="rounded-md border"',
+      "plugins/1ma-bots/src/ui/bot-pages.test.tsx": 'expect(x).toContain("rounded-md");',
+      "plugins/1ma-bots/dist/app.js": 'e="rounded-md"',
+      "desktop/scripts/tool.mjs": 'const site = "rounded-md";',
+      "e2e/bots/check.mjs": 'const site = "shadow-lg";',
+    });
+    checkPluginsDesign(root, { lockPath, update: true });
+    assert.equal(
+      readFileSync(lockPath, "utf8"),
+      `[\n${row("plugins/1ma-bots/src/ui/bot-pages.tsx", 'className="rounded-md border"')}\n]\n`,
+    );
+  });
+
+  test("fails on a new or changed site of a plugin and names the command that rewrites the lock", () => {
+    const lockPath = path.join(scratch, "plugins-changed.json");
+    checkPluginsDesign(
+      tree({ "plugins/1ma-sidebar/1ma/BotsBlock.tsx": 'className="rounded-md"' }),
+      {
+        lockPath,
+        update: true,
+      },
+    );
+    assert.throws(
+      () =>
+        checkPluginsDesign(
+          tree({ "plugins/1ma-sidebar/1ma/BotsBlock.tsx": 'className="rounded-compact"' }),
+          { lockPath },
+        ),
+      (error) =>
+        /1ma's plugins/.test(error.message) &&
+        /1 new or changed, 1 gone/.test(error.message) &&
+        error.message.includes("pnpm run design:update"),
+    );
+  });
+
+  test("the plugins in this repository match desktop/design/plugins.json", () => {
+    checkPluginsDesign(path.resolve(DESIGN_DIR, "../.."));
   });
 });

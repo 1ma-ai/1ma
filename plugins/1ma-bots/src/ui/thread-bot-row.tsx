@@ -7,6 +7,7 @@ import {
   type ExperimentalThreadInfoProps,
 } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -18,6 +19,7 @@ import {
 import { strings } from "../../strings.js";
 import { botsRpc, type BotSummary } from "../contract.js";
 import { BotAvatar } from "./bot-pages.js";
+import { TEXT_ACTION_CLASS } from "./text-action.js";
 
 function InstructionPreview({ bot }: { bot: BotSummary }) {
   const [open, setOpen] = useState(false);
@@ -30,7 +32,7 @@ function InstructionPreview({ bot }: { bot: BotSummary }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="link" size="sm" className="h-auto p-0">
+        <Button variant="link" size="sm" className={cn("h-auto p-0", TEXT_ACTION_CLASS)}>
           {strings.threadBot.preview}
         </Button>
       </DialogTrigger>

@@ -1675,6 +1675,8 @@ describe("1ma theme typography", () => {
   // changes text colours only. bb's body text is 13px on desktops and 15px
   // on phones.
   const BB_BODY = { desktop: 13, phone: 15 };
+  // bb's small step (`text-xs`): the project header and "Show N more".
+  const BB_SMALL = { desktop: 12, phone: 14 };
   // What bb's palette drew, by device and theme, for the 1ma palette to match.
   const bbType = {};
   const typeOf = (seen, chrome) => ({
@@ -1685,6 +1687,7 @@ describe("1ma theme typography", () => {
     codeBlock: px(seen.codeBlock),
     composer: px(seen.composer),
     sidebarRow: chrome.sidebarRow,
+    projectHeader: chrome.projectHeader,
     menuItem: chrome.menuItem,
     dialogTitle: chrome.dialogTitle,
     settingsTitle: chrome.settingsTitle,
@@ -1948,6 +1951,7 @@ describe("1ma theme typography", () => {
                 codeFrame: seen.codeFrame.radius,
                 userBubble: seen.userBubble.radius,
                 row: shapes.row,
+                botRow: shapes.botRow,
                 menuRadius: menu?.radius ?? null,
                 menuShadow: menu === null ? null : menu.shadow.endsWith(menuShadow),
                 menuItem: shapes.menuItem,
@@ -1986,13 +1990,15 @@ describe("1ma theme typography", () => {
                 popover: surface(composer.popover),
                 paneMenu: surface(composer.paneMenu),
                 moveTile: composer.moveTile,
-                pluginDialog: surface(pluginDialog),
+                pluginDialog: surface(pluginDialog.dialog),
+                botSelect: surface(pluginDialog.select),
                 compactChip,
               };
               const roleWant = {
                 codeFrame: SHAPE.codeFrame,
                 userBubble: SHAPE.userBubble,
                 row: { link: SHAPE.row, row: SHAPE.row },
+                botRow: SHAPE.row,
                 menuRadius: desktop ? SHAPE.menu : null,
                 menuShadow: desktop ? true : null,
                 menuItem: SHAPE.menuItem,
@@ -2033,6 +2039,7 @@ describe("1ma theme typography", () => {
                 paneMenu: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
                 moveTile: desktop ? SHAPE.menuItem : null,
                 pluginDialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
+                botSelect: { radius: SHAPE.control, shadow: wantShadow.field },
                 compactChip: SHAPE.button,
               };
               assert.deepEqual(
@@ -2051,6 +2058,11 @@ describe("1ma theme typography", () => {
                 statusThreads,
               });
               bbType[`${device}-${theme}`] = typeOf(seen, chrome);
+              assert.equal(
+                chrome.projectHeader,
+                BB_SMALL[device],
+                "the project header, and Show N more with it, is on bb's small step",
+              );
               await assertShapes(chrome);
               assert.deepEqual(problems, []);
               return;

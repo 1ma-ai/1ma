@@ -15,6 +15,7 @@
     "check:marketplace": "node scripts/check-marketplace.mjs",
     "check": "pnpm run check:marketplace && pnpm run check:brand && pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run test:scripts",
     "check:git-install": "node scripts/check-git-install.mjs",
+    "design:update": "node desktop/scripts/design-inventory.mjs --update",
     "check:brand": "python3 -I scripts/brand/make-icons.py --check",
     "release:linux": "node scripts/release-linux.mjs",
     "test:scripts": "node scripts/lib/test-temp-dir.mjs node --test scripts/lib/*.test.mjs e2e/lib/*.test.mjs"

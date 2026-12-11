@@ -754,7 +754,7 @@ function BotRow({
           type="button"
           aria-label={strings.openBot(bot.name)}
           aria-current={current ? "true" : undefined}
-          className="absolute inset-0 rounded-md outline-none"
+          className="absolute inset-0 rounded-compact outline-none"
           onClick={() => void openBot()}
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 self-stretch py-1">

@@ -44,7 +44,7 @@ export function LookPicker({ look, onChange }: { look: Look; onChange: (look: Lo
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 px-2 aria-pressed:bg-accent"
+              className="h-7 rounded-compact px-2 aria-pressed:bg-accent"
               aria-pressed={tab === id}
               onClick={() => setTab(id)}
             >
@@ -78,7 +78,7 @@ export function LookPicker({ look, onChange }: { look: Look; onChange: (look: Lo
           ))}
           <input
             type="color"
-            className="size-6 cursor-pointer rounded border-0 bg-transparent p-0"
+            className="size-6 cursor-pointer rounded-sm border-0 bg-transparent p-0"
             aria-label={strings.look.customColor}
             title={strings.look.customColor}
             value={look.color}
