@@ -126,7 +126,7 @@ index a741dde..dc6bf34 100644
    --ansi-0: #858585;
    --ansi-1: #d85e5e;
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index 1055ce6..cbe65eb 100644
+index 16d8e9a..012f9e8 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
 @@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
@@ -137,8 +137,8 @@ index 1055ce6..cbe65eb 100644
  
  const css = readFileSync(
    join(dirname(fileURLToPath(import.meta.url)), "theme.css"),
-@@ -498,3 +499,34 @@ describe("theme.css shimmer paint scope", () => {
-     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+@@ -513,3 +514,34 @@ describe("theme.css status colours", () => {
+     }
    });
  });
 +

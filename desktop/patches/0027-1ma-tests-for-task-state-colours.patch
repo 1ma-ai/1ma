@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Fri, 11 Dec 2026 23:05:47 +0100
+Subject: [PATCH] 1ma: tests for task state colours
+
+---
+ .../banner/ThreadPromptContextBanner.test.tsx | 43 ++++++++++++++++++-
+ .../thread/ThreadStatusGlyph.test.tsx         | 32 ++++++++++++++
+ apps/app/src/components/ui/theme.test.ts      | 15 +++++++
+ 3 files changed, 88 insertions(+), 2 deletions(-)
+
+diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
+index 2a55a41..29d1364 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
+@@ -505,11 +505,50 @@ describe("ThreadPromptContextBanner", () => {
+ 
+     expect(markup).toContain(">2<");
+     expect(markup).not.toContain(">+");
+-    expect(markup).toContain('aria-label="Needs input"');
+-    expect(markup).toContain('aria-label="Working"');
++    expect(markup).toContain('aria-label="Thread needs user input"');
++    expect(markup).toContain('aria-label="Thread working"');
+     expect(markup).toContain('data-icon="Loading"');
+   });
+ 
++  it("draws the child threads' states with the shared status glyph and its colours", () => {
++    const renderBanner = (expandedSection: string | null) =>
++      render(
++        <MemoryRouter>
++          <Banner
++            gitSection={null}
++            gitSectionPending={false}
++            archivedSection={null}
++            environmentGoneSection={null}
++            childThreadsSection={{
++              items: [
++                childThreadItem("thr_blocked", "Install workspace tools", {
++                  pending: true,
++                }),
++                childThreadItem("thr_working", "Investigate failing checks"),
++              ],
++              pendingInteractions: [],
++            }}
++            expandedSection={expandedSection}
++            onToggleSection={noop}
++          />
++        </MemoryRouter>,
++      );
++
++    const expanded = renderBanner(CHILD_THREADS);
++    const waiting = screen.getByLabelText("Thread needs user input");
++    const working = screen.getByLabelText("Thread working");
++    expect(waiting.classList).toContain("text-status-input");
++    expect(waiting.classList).toContain("size-3.5");
++    expect(working.classList).toContain("text-status-working");
++    expect(working.classList).toContain("size-3.5");
++    expanded.unmount();
++
++    renderBanner(null);
++    expect(screen.getByLabelText("Needs input").classList).toContain(
++      "text-status-input",
++    );
++  });
++
+   it("counts a child waiting for a host as active banner work", () => {
+     expect(isThreadDisplayStatusBannerActive("waiting-for-host")).toBe(true);
+   });
+diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
+index e10501e..a900c41 100644
+--- a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
++++ b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
+@@ -51,6 +51,38 @@ describe("ThreadStatusGlyph", () => {
+     );
+   });
+ 
++  it("colours each thread state from the status tokens", () => {
++    const classesOf = (
++      indicator: PluginSidebarThreadIndicator,
++      label: string,
++    ) => {
++      render(<ThreadStatusGlyph indicator={indicator} />);
++      const classes = [...screen.getByLabelText(label).classList];
++      cleanup();
++      return classes;
++    };
++
++    expect(classesOf("runtime", "Thread working")).toContain(
++      "text-status-working",
++    );
++    expect(classesOf("workflow", "Workflow running")).toContain(
++      "text-status-working",
++    );
++    expect(
++      classesOf("working-draft", "Thread working with unsubmitted draft"),
++    ).toContain("text-status-working");
++    expect(classesOf("waiting-for-input", "Thread needs user input")).toContain(
++      "text-status-input",
++    );
++    expect(
++      classesOf("queued-waiting", "Thread has a message waiting to send"),
++    ).not.toContain("text-status-input");
++    const dot = classesOf("unread-success", "Unread thread succeeded");
++    expect(dot).toContain("bg-status-unread");
++    expect(dot).toContain("size-1.5");
++    expect(dot).not.toContain("size-[5px]");
++  });
++
+   it("draws unread success as a dot and nothing for none", () => {
+     const { container, rerender } = render(
+       <ThreadStatusGlyph indicator="unread-success" />,
+diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
+index 1055ce6..16d8e9a 100644
+--- a/apps/app/src/components/ui/theme.test.ts
++++ b/apps/app/src/components/ui/theme.test.ts
+@@ -40,6 +40,8 @@ const REQUIRED_RAMP_TOKENS = [
+ 
+ const MODES = ["light", "dark"] as const;
+ 
++const STATUS_TOKENS = ["working", "input", "unread"] as const;
++
+ interface OklchColor {
+   lightness: number;
+   chroma: number;
+@@ -498,3 +500,16 @@ describe("theme.css shimmer paint scope", () => {
+     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+   });
+ });
++
++describe("theme.css status colours", () => {
++  it("are base tokens in both modes, so every palette shows them and can recolour them", () => {
++    for (const state of STATUS_TOKENS) {
++      expect(css).toContain(`--color-status-${state}: var(--status-${state});`);
++      for (const mode of MODES) {
++        expect(variableValue(modeBlock(mode), `status-${state}`)).toMatch(
++          /^oklch\(/,
++        );
++      }
++    }
++  });
++});

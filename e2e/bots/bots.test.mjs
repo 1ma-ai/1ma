@@ -2049,6 +2049,18 @@ describe("1ma theme typography", () => {
               );
             };
 
+            const assertStatus = async (status) => {
+              const [working, done] = await colorsOf(page, [
+                STATUS[theme].working,
+                STATUS[theme].done,
+              ]);
+              assert.deepEqual(
+                status,
+                { working, done: { color: done, width: "6px", height: "6px" } },
+                "task states take bb's status tokens under every palette",
+              );
+            };
+
             if (tag === "before") {
               const chrome = await measureChrome(page, {
                 device,
@@ -2064,6 +2076,7 @@ describe("1ma theme typography", () => {
                 "the project header, and Show N more with it, is on bb's small step",
               );
               await assertShapes(chrome);
+              await assertStatus(chrome.status);
               assert.deepEqual(problems, []);
               return;
             }
@@ -2096,14 +2109,7 @@ describe("1ma theme typography", () => {
               threadTitle: THREAD_TITLE,
               statusThreads,
             });
-            const [working, done] = await colorsOf(page, [
-              STATUS[theme].working,
-              STATUS[theme].done,
-            ]);
-            assert.deepEqual(status, {
-              working,
-              done: { color: done, width: "6px", height: "6px" },
-            });
+            await assertStatus(status);
             const type = typeOf(seen, chrome);
             const bb = bbType[`${device}-${theme}`];
             assert.ok(bb, "bb's palette was measured first");

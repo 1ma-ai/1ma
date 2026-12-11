@@ -378,14 +378,14 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
       )
     ).radius,
   };
-  const glyph = (id) =>
+  const glyph = (id, label) =>
     threadLink(page, id)
       .locator("xpath=ancestor::*[.//*[@data-sidebar-thread-trailing]][1]")
-      .locator("[data-sidebar-thread-trailing] [data-thread-status-glyph] > *")
+      .locator(`[data-sidebar-thread-trailing] [aria-label="${label}"]`)
       .first();
-  const working = glyph(statusThreads.working);
+  const working = glyph(statusThreads.working, "Task working");
   await working.waitFor({ timeout: 30_000 });
-  const done = glyph(statusThreads.done);
+  const done = glyph(statusThreads.done, "Unread task succeeded");
   await done.waitFor({ timeout: 30_000 });
   const status = {
     working: await working.evaluate((n) => getComputedStyle(n).color),
