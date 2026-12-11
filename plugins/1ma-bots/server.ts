@@ -78,7 +78,7 @@ import {
   memoryChangeSchema,
 } from "./src/memory.js";
 import { chatStart, rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
-import { eventsOfRun, pickedNow, pruneEvents, signingRoutines } from "./src/routines/events.js";
+import { eventsOfRun, pickedNow, pruneEvents, signingKeyFiles } from "./src/routines/events.js";
 import { createHookIntake, HOOKS_PATH } from "./src/routines/hooks.js";
 import { routineKeys } from "./src/routines/keys.js";
 import { eventMessage } from "./src/routines/payload.js";
@@ -2015,7 +2015,7 @@ export default function botsPlugin(
     tidy: () => {
       pruneEvents(store, now());
       pruneDeletedRuns(store, now());
-      routineKeyFiles.keepOnly(signingRoutines(store));
+      routineKeyFiles.keepOnly(signingKeyFiles(store));
     },
     warn: (message) => bb.log.warn(message),
   });
@@ -2125,6 +2125,7 @@ export default function botsPlugin(
           project.name,
         ]),
       ),
+      now(),
     );
   // The owner's pages act for the owner; another plugin does not.
   const asOwner = (ctx: ExperimentalPluginRpcHandlerContext) => {
@@ -2281,6 +2282,16 @@ export default function botsPlugin(
     "bots.v2.removeRoutine": ({ routineId }, ctx) => {
       asOwner(ctx);
       ownerRoutines.remove(routineId, "owner");
+      return { ok: true as const };
+    },
+    "bots.v2.newRoutineAddress": ({ routineId }, ctx) => {
+      asOwner(ctx);
+      const { address, key } = ownerRoutines.newAddress(routineId, undefined, "owner");
+      return { address, key };
+    },
+    "bots.v2.setRoutineSenderKey": ({ routineId, key }, ctx) => {
+      asOwner(ctx);
+      ownerRoutines.senderKey(routineId, key, "owner");
       return { ok: true as const };
     },
   });

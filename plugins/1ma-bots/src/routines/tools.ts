@@ -5,6 +5,7 @@ import type {
   PluginInteractionRequest,
   PluginInteractionResult,
 } from "@get-bb/plugin-sdk";
+import { Webhook } from "standardwebhooks";
 import { z } from "zod";
 import { agentText, routineCard, strings } from "../../strings.js";
 import { botNameSchema } from "../contract.js";
@@ -156,8 +157,21 @@ const filterFields = {
     .describe("The fields the coworker sees of each event, in this order; nothing else of it."),
 };
 
-type EventRoutine = Routine & { trigger: EventTrigger };
-const isEvent = (routine: Routine): routine is EventRoutine => routine.trigger.type === "event";
+export type EventRoutine = Routine & { trigger: EventTrigger };
+type Signature = (typeof SIGNATURES)[number];
+// A Standard Webhooks key as senders show it: whsec_ and 24 to 64 bytes in base64.
+const SENDER_KEY = /^(?:whsec_)?([A-Za-z0-9+/]{32,88}={0,2})$/u;
+export const isEvent = (routine: Routine): routine is EventRoutine =>
+  routine.trigger.type === "event";
+
+const opens = (key: string) => {
+  try {
+    new Webhook(key);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const signatureOf = (scheme: (typeof SIGNATURES)[number]): EventSignature =>
   scheme === "none" ? { scheme } : { scheme, keyOrigin: "made" };
@@ -240,7 +254,7 @@ export type Asker = "owner" | "agent";
 export const unconfirmedFullAccess = (routine: Routine, settings: StartSettings) =>
   isEvent(routine) && settings.permissionMode === "full" && !routine.trigger.fullAccessConfirmed;
 
-function conditionsInWords(filter: EventFilter, language: Language): string {
+export function conditionsInWords(filter: EventFilter, language: Language): string {
   const ops = routineCard[language].event.ops;
   const named = (path: string) => (path.startsWith("body.") ? path.slice(5) : path);
   const parts = (filter.where ?? []).map(({ path, op, values = [] }) =>
@@ -307,9 +321,93 @@ export function routineActions(host: RoutineToolHost) {
     }
   };
 
+  const eventOf = (id: string, asker: Asker): EventRoutine => {
+    const routine = routineOf(id, asker);
+    if (!isEvent(routine))
+      throw new BotsError("invalid", agentText.routines.eventOnly(routine.name, routine.id));
+    return routine;
+  };
+
+  // Commits a routine change that may switch its key: a new key is written
+  // under its own id first and the old file goes only after the commit, so a
+  // refused change leaves the old key on and the new one unused.
+  const rekeyed = <T>(
+    routine: EventRoutine,
+    key: string | null,
+    commit: (keyId: string | undefined) => T,
+  ): T => {
+    const before = routine.trigger.signature;
+    const keyId = key === null ? undefined : host.keys.write(routine.id, key);
+    let result: T;
+    try {
+      result = commit(keyId);
+    } catch (error) {
+      if (keyId !== undefined) host.keys.remove(routine.id, keyId);
+      throw error;
+    }
+    if (before.scheme === "standard-webhooks") {
+      const now = data.getRoutine(store, routine.id)?.trigger;
+      const kept =
+        now?.type === "event" &&
+        now.signature.scheme === "standard-webhooks" &&
+        now.signature.keyId === before.keyId;
+      if (!kept) host.keys.remove(routine.id, before.keyId);
+    }
+    return result;
+  };
   return {
     routineOf,
     settingsOf,
+    eventOf,
+    // A new address, and a new 1ma-made key with it; the sender's own key stays.
+    newAddress(id: string, scheme: Signature | undefined, asker: Asker) {
+      const routine = eventOf(id, asker);
+      const own = routine.trigger.signature;
+      const signature =
+        scheme === undefined ||
+        (scheme === own.scheme &&
+          own.scheme === "standard-webhooks" &&
+          own.keyOrigin === "imported")
+          ? own
+          : signatureOf(scheme);
+      const key =
+        signature.scheme !== "none" && signature.keyOrigin === "made" ? host.keys.make() : null;
+      const token = rekeyed(routine, key, (keyId) =>
+        issueAddress(
+          store,
+          routine,
+          keyId === undefined || signature.scheme === "none" ? signature : { ...signature, keyId },
+          host.now(),
+        ),
+      );
+      return { routine, address: addressOf(routine.id, token), key };
+    },
+    // The sender's own key: from now on only events it signed are taken.
+    senderKey(id: string, given: string, asker: Asker) {
+      const key = given.trim();
+      const bytes = SENDER_KEY.exec(key)?.[1];
+      const size = bytes === undefined ? 0 : Buffer.from(bytes, "base64").length;
+      if (size < 24 || size > 64 || !opens(key))
+        throw new BotsError("invalid", strings.routines.badKey);
+      const routine = eventOf(id, asker);
+      rekeyed(routine, key, (keyId) =>
+        data.updateRoutine(
+          store,
+          routine.id,
+          {
+            trigger: {
+              ...routine.trigger,
+              signature: {
+                scheme: "standard-webhooks",
+                keyOrigin: "imported",
+                keyId,
+              },
+            },
+          },
+          host.now(),
+        ),
+      );
+    },
     turnOn: (id: string, asker: Asker) =>
       store.transaction(() => {
         const routine = routineOf(id, asker);
@@ -558,22 +656,9 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
     return routine;
   };
 
-  // A new address, and a new 1ma-made key with it; the sender's own key stays.
-  const issue = (routine: EventRoutine, scheme: (typeof SIGNATURES)[number] | undefined) => {
-    const own = routine.trigger.signature;
-    const signature =
-      scheme === undefined ||
-      (scheme === own.scheme && own.scheme === "standard-webhooks" && own.keyOrigin === "imported")
-        ? own
-        : signatureOf(scheme);
-    let key: string | null = null;
-    if (signature.scheme === "none") host.keys.remove(routine.id);
-    else if (signature.keyOrigin === "made") {
-      key = host.keys.make();
-      host.keys.write(routine.id, key);
-    }
-    const token = issueAddress(store, routine, signature, host.now());
-    const lines = [agentText.routines.address(addressOf(routine.id, token), key)];
+  const issue = (routine: EventRoutine, scheme: Signature | undefined) => {
+    const { address, key } = actions.newAddress(routine.id, scheme, "agent");
+    const lines = [agentText.routines.address(address, key)];
     if (routine.trigger.filter === null)
       lines.push(agentText.routines.setupNext(SETUP_MS / HOUR_MS, SAMPLES_KEPT));
     return lines.join("\n");

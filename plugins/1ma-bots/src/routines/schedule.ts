@@ -18,7 +18,7 @@ export interface EventFilter {
 
 export type EventSignature =
   | { scheme: "none" }
-  | { scheme: "standard-webhooks"; keyOrigin: "made" | "imported" };
+  | { scheme: "standard-webhooks"; keyOrigin: "made" | "imported"; keyId?: string };
 
 export interface EventTrigger {
   type: "event";

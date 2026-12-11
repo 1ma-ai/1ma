@@ -12,6 +12,7 @@ import {
   type BotSummary,
   type Look,
   type RoutineDetail,
+  type RoutineEvents,
   type RoutineSummary,
 } from "./src/contract.js";
 import { BotsPanel, parseCapabilities, parseRoute } from "./src/ui/bot-pages.js";
@@ -884,6 +885,9 @@ describe("routines", () => {
       project: "site",
       nextRunAt: NEXT,
       now: null,
+      onEvent: false,
+      inSetup: false,
+      lastEventAt: null,
       ...extra,
     }) satisfies RoutineSummary;
   const nextRun = new Intl.DateTimeFormat(undefined, {
@@ -1070,6 +1074,7 @@ describe("routines", () => {
       message: "Write the weekly ads report",
       model: "gpt",
       timeLimitMinutes: 120,
+      events: null,
       runs: [
         {
           id: "run_2",
@@ -1113,6 +1118,186 @@ describe("routines", () => {
       screen.getByRole("img", { name: strings.routines.runStatus.succeeded }).closest("button")!,
     );
     expect(view.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_run" }]);
+  });
+
+  describe("on events", () => {
+    const ev = strings.routines.events;
+    const AT = NEXT - 120_000;
+    const events = (extra: Partial<RoutineEvents> = {}): RoutineEvents => ({
+      setupUntil: null,
+      conditions: "status is new · phone exists",
+      fields: ["lead.name", "lead.phone"],
+      maxPerHour: 10,
+      addressIssuedAt: AT,
+      signature: "none",
+      recent: [
+        {
+          id: "evt_2",
+          at: AT,
+          opened: true,
+          batch: 3,
+          run: {
+            id: "run_1",
+            status: "running",
+            skipReason: null,
+            error: null,
+            threadId: "thr_run",
+            at: AT,
+            startedAt: AT,
+            finishedAt: null,
+          },
+        },
+        { id: "evt_1", at: AT - 60_000, opened: false, batch: 3, run: null },
+      ],
+      today: { filtered: 12, duplicate: 2, over: 0 },
+      samples: [],
+      samplesMax: 5,
+      ...extra,
+    });
+    const page = (routineExtra: Partial<RoutineSummary>, shown: RoutineEvents): RoutineDetail => ({
+      ...routine("rtn_1", "New leads", {
+        onEvent: true,
+        schedule: "when an event comes",
+        nextRunAt: null,
+        lastEventAt: AT,
+        ...routineExtra,
+      }),
+      message: "Answer each new lead",
+      model: null,
+      timeLimitMinutes: 60,
+      runs: [],
+      events: shown,
+    });
+    const time = (at: number) =>
+      new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(new Date(at));
+
+    it("say while setting up what they wait for and the samples they took, with no Run now", async () => {
+      const until = Date.now() + 3_600_000;
+      const detail = page(
+        { inSetup: true, enabled: false, lastEventAt: null },
+        events({
+          setupUntil: until,
+          conditions: "",
+          fields: [],
+          recent: [],
+          samples: [
+            { id: "smp_1", at: AT, contentType: "application/json", size: 1229, fields: 14 },
+          ],
+        }),
+      );
+      await routinesTab([], { "bots.v2.routine": () => detail }, "routine/rtn_1");
+      await screen.findByRole("heading", { name: "New leads" });
+      const text = document.body.textContent!;
+      for (const part of [
+        strings.routines.onEvent,
+        strings.routines.settingUp,
+        ev.setup(1, 5, time(until)),
+        ev.sample("application/json", "1.2 KB", 14),
+        ev.signatureOf.none,
+      ])
+        expect(text, part).toContain(part);
+      expect(text).not.toContain(ev.conditions);
+      expect(screen.queryByRole("button", { name: strings.routines.runNow })).toBeNull();
+      fireEvent.keyDown(
+        screen.getByRole("button", { name: strings.routines.actions("New leads") }),
+        {
+          key: "Enter",
+        },
+      );
+      await screen.findByRole("menuitem", { name: strings.routines.pause });
+      expect(screen.queryByRole("menuitem", { name: strings.routines.runNow })).toBeNull();
+    });
+
+    it("show when they run and what came, each started run opening its task", async () => {
+      const unstarted = (id: string, status: "queued" | "failed", batch: number) => ({
+        id,
+        at: AT - 3_600_000,
+        opened: true,
+        batch,
+        run: {
+          id: `run_${id}`,
+          status,
+          skipReason: null,
+          error: null,
+          threadId: null,
+          at: AT - 3_600_000,
+          startedAt: null,
+          finishedAt: null,
+        },
+      });
+      const shown = events();
+      shown.recent.push(unstarted("evt_q", "queued", 2), unstarted("evt_f", "failed", 4));
+      shown.conditions = "status is new · phone exists · source is one of ads, site, referral";
+      const view = await routinesTab(
+        [],
+        { "bots.v2.routine": () => page({}, shown) },
+        "routine/rtn_1",
+      );
+      await screen.findByRole("heading", { name: "New leads" });
+      const text = document.body.textContent!;
+      for (const part of [
+        strings.routines.lastEvent(time(AT)),
+        "status is new · phone exists",
+        "lead.name, lead.phone",
+        ev.perHour(10),
+        ev.issued(time(AT)),
+        ev.opened(3),
+        ev.joined,
+        ev.batch(strings.routines.runStatus.queued, 2),
+        ev.batch(strings.routines.runStatus.failed, 4),
+        ev.counts(12, 2, 0),
+      ])
+        expect(text, part).toContain(part);
+      expect(screen.getAllByText(ev.opened(3))).toHaveLength(1);
+      for (const value of document.querySelectorAll("[data-event-conditions], [data-event-fields]"))
+        expect(value.className).not.toContain("truncate");
+      fireEvent.click(screen.getByText(ev.opened(3)).closest("button")!);
+      expect(view.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_run" }]);
+    });
+
+    it("give a new address once after the owner confirms, and take the sender's key", async () => {
+      const view = await routinesTab(
+        [],
+        {
+          "bots.v2.routine": () => page({}, events()),
+          "bots.v2.newRoutineAddress": () => ({
+            address: "https://hooks.1ma.ai/h/rtn_1/abc",
+            key: "whsec_made",
+          }),
+          "bots.v2.setRoutineSenderKey": () => ({ ok: true }),
+        },
+        "routine/rtn_1",
+      );
+      fireEvent.click(await screen.findByRole("button", { name: ev.newAddress }));
+      const confirm = await screen.findByRole("dialog");
+      expect(confirm.textContent).toContain(ev.newAddressConfirm);
+      expect(calls(view, "bots.v2.newRoutineAddress")).toEqual([]);
+      fireEvent.click(within(confirm).getByRole("button", { name: ev.newAddress }));
+      await screen.findByText("https://hooks.1ma.ai/h/rtn_1/abc");
+      expect(calls(view, "bots.v2.newRoutineAddress")).toEqual([{ routineId: "rtn_1" }]);
+      expect(document.body.textContent).toContain(ev.shownOnce);
+      expect(screen.getByText("whsec_made")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: ev.addKey }));
+      const dialog = await screen.findByRole("dialog");
+      const input = within(dialog).getByLabelText(ev.keyLabel);
+      expect(input.getAttribute("type")).toBe("password");
+      fireEvent.change(input, { target: { value: "whsec_abc" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: ev.keySave }));
+      await waitFor(() =>
+        expect(calls(view, "bots.v2.setRoutineSenderKey")).toEqual([
+          { routineId: "rtn_1", key: "whsec_abc" },
+        ]),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.queryByText("whsec_made")).toBeNull();
+      expect(screen.queryByText(ev.signingKey)).toBeNull();
+      expect(screen.getByText("https://hooks.1ma.ai/h/rtn_1/abc")).toBeTruthy();
+    });
   });
 
   it("are counted on the coworker's page with the way to them", async () => {

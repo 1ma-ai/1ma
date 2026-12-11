@@ -94,9 +94,13 @@ function setup() {
       },
       clock.now,
     );
-    if (signature.scheme === "standard-webhooks") keys.write(made.id, keys.make());
-    const token = issueAddress(store, made as EventRoutine, signature, clock.now);
-    return { id: made.id, token };
+    const key = keys.make();
+    const signs =
+      signature.scheme === "standard-webhooks"
+        ? { ...signature, keyId: keys.write(made.id, key) }
+        : signature;
+    const token = issueAddress(store, made as EventRoutine, signs, clock.now);
+    return { id: made.id, token, key };
   };
 
   // A routine in setup gets its filter and is turned on.
@@ -290,7 +294,7 @@ describe("an event delivery", () => {
   it("signed with the 1ma-made key passes; an old timestamp does not; a retry is a duplicate whatever its transport headers; svix headers work the same", async () => {
     const t = setup();
     const target = t.routine({ pick: ["body.type"] }, SIGNED);
-    const key = t.keys.read(target.id)!;
+    const { key } = target;
     expect(key).toMatch(/^whsec_[A-Za-z0-9+/]{43}=$/u);
     const payload = '{"type":"lead"}';
     const old = signedBy(key, "msg_old", payload, new Date(Date.now() - 10 * 60_000));
@@ -418,7 +422,7 @@ describe("an event delivery", () => {
   it("signed as a form or as plain text is taken as JSON is", async () => {
     const t = setup();
     const target = t.routine({ pick: ["body.type"] }, SIGNED);
-    const key = t.keys.read(target.id)!;
+    const { key } = target;
     const form = "type=lead&name=Ann";
     expect(
       await t.sent(target, form, {

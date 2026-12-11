@@ -113,8 +113,9 @@ export function createHookIntake(host: HookHost) {
   };
 
   const verified = (routine: EventRoutine, headers: Headers, bytes: Uint8Array) => {
-    if (routine.trigger.signature.scheme === "none") return { ok: true, id: null };
-    const key = host.keys.read(routine.id);
+    const { signature } = routine.trigger;
+    if (signature.scheme === "none") return { ok: true, id: null };
+    const key = host.keys.read(routine.id, signature.keyId);
     const signed = signedHeaders(headers);
     if (key === null) host.warn(`routine ${routine.id} has no signing key`);
     if (key === null || signed === null) return { ok: false, id: null };
