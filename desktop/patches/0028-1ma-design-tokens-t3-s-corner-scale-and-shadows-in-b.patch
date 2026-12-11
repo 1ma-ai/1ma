@@ -36,10 +36,10 @@ to keep their tests green.
  create mode 100644 plugins/theme-preview/taxonomy.test.ts
 
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index a741dde..dc6bf34 100644
+index 13c4148..ce7ba36 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
-@@ -91,9 +91,10 @@
+@@ -94,9 +94,10 @@
    --font-serif: var(--font-serif);
  
    --radius-sm: calc(var(--radius) - 4px);
@@ -53,7 +53,7 @@ index a741dde..dc6bf34 100644
  
    --shadow-2xs: var(--shadow-2xs);
    --shadow-xs: var(--shadow-xs);
-@@ -104,6 +105,7 @@
+@@ -107,6 +108,7 @@
    --shadow-xl: var(--shadow-xl);
    --shadow-2xl: var(--shadow-2xl);
    --shadow-lift: var(--shadow-lift);
@@ -61,7 +61,7 @@ index a741dde..dc6bf34 100644
  }
  
  /*
-@@ -664,22 +666,16 @@
+@@ -670,22 +672,16 @@
    --shadow-spread: 0px;
    --shadow-opacity: 0.15;
    --shadow-color: hsl(0 0% 20% / 0.1);
@@ -94,7 +94,7 @@ index a741dde..dc6bf34 100644
    --tracking-normal: 0em;
    --spacing: 0.25rem;
    /* Resource shelves share one spacing contract so their header, cards,
-@@ -881,20 +877,17 @@
+@@ -890,20 +886,17 @@
    --shadow-spread: 0px;
    --shadow-opacity: 0.4;
    --shadow-color: hsl(0 0% 0% / 0.4);
@@ -126,7 +126,7 @@ index a741dde..dc6bf34 100644
    --ansi-0: #858585;
    --ansi-1: #d85e5e;
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index 1055ce6..cbe65eb 100644
+index 16d8e9a..012f9e8 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
 @@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
@@ -137,8 +137,8 @@ index 1055ce6..cbe65eb 100644
  
  const css = readFileSync(
    join(dirname(fileURLToPath(import.meta.url)), "theme.css"),
-@@ -498,3 +499,34 @@ describe("theme.css shimmer paint scope", () => {
-     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+@@ -513,3 +514,34 @@ describe("theme.css status colours", () => {
+     }
    });
  });
 +
@@ -188,10 +188,10 @@ index f77c00f..c0dc6b9 100644
          definePluginApp: (setup: unknown) => ({
            __bbPluginApp: true,
 diff --git a/apps/mobile/global.css b/apps/mobile/global.css
-index 1bd554c..8075213 100644
+index 6f4a37b..f81f4c4 100644
 --- a/apps/mobile/global.css
 +++ b/apps/mobile/global.css
-@@ -108,9 +108,9 @@
+@@ -111,9 +111,9 @@
    /* Radii mirror `--radius: 0.5rem` and its steps (nativeRadii); 2xl/full are
       Tailwind's defaults pinned as numbers (nativeRadii.xl2 / .full). */
    --radius-sm: 4px;
@@ -222,10 +222,10 @@ index 9454f4d..dc4bf0d 100644
        full: 9999,
      });
 diff --git a/apps/mobile/src/theme/theme.native.ts b/apps/mobile/src/theme/theme.native.ts
-index 045e2d5..ddcb4da 100644
+index b59af06..aa63aec 100644
 --- a/apps/mobile/src/theme/theme.native.ts
 +++ b/apps/mobile/src/theme/theme.native.ts
-@@ -1337,9 +1337,9 @@ export const nativeThemes: Record<BuiltInThemeId, NativeThemeModes> = {
+@@ -1376,9 +1376,9 @@ export const nativeThemes: Record<BuiltInThemeId, NativeThemeModes> = {
  export const nativeRadii = {
    base: 8,
    sm: 4,

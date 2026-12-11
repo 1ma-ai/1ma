@@ -40,10 +40,6 @@
   --warning-text: oklch(0.55 0.14 50);
   --attention: oklch(0.74 0.15 80);
   --success: oklch(0.7 0.15 155);
-  /* 1ma: status glyph colors (rules at the end). */
-  --1ma-status-working: oklch(0.55 0.2 260);
-  --1ma-status-input: oklch(0.62 0.15 60);
-  --1ma-status-unread: oklch(0.62 0.15 155);
   --diff-added: oklch(0.4 0.13 163);
   --diff-removed: oklch(0.4 0.17 28);
   --pr-merged: oklch(0.53 0.2 295);
@@ -121,9 +117,6 @@
   --warning-text: oklch(0.75 0.16 50);
   --attention: oklch(0.8 0.15 80);
   --success: oklch(0.74 0.15 155);
-  --1ma-status-working: oklch(0.72 0.14 255);
-  --1ma-status-input: oklch(0.78 0.14 70);
-  --1ma-status-unread: oklch(0.75 0.15 155);
   --diff-added: oklch(0.77 0.17 163);
   --diff-removed: oklch(0.72 0.19 22);
   --pr-merged: oklch(0.68 0.18 295);
@@ -171,27 +164,4 @@
  * its selectable-prose element. */
 [data-message-column] > [data-sidebar-swipe-selectable] [data-markdown-preview] :is(p, li) {
   color: color-mix(in srgb, var(--foreground) 90%, transparent);
-}
-
-/* Task status glyphs. bb names the state in data-thread-status-glyph on a
- * display: contents wrapper. Working is blue, waiting for the owner amber,
- * finished and unread a green dot; failed keeps bb's red, queued bb's grey. */
-:is(
-    [data-thread-status-glyph="runtime"],
-    [data-thread-status-glyph="workflow"],
-    [data-thread-status-glyph="background-agent"],
-    [data-thread-status-glyph="background-command"],
-    [data-thread-status-glyph="plan-mode"],
-    [data-thread-status-glyph="working-draft"]
-  )
-  > * {
-  color: var(--1ma-status-working);
-}
-[data-thread-status-glyph="waiting-for-input"] > * {
-  color: var(--1ma-status-input);
-}
-[data-thread-status-glyph="unread-success"] > * {
-  width: 6px;
-  height: 6px;
-  background-color: var(--1ma-status-unread);
 }

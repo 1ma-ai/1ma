@@ -144,7 +144,7 @@
 ["plugins/1ma-sidebar/components/ui/sidebar-row-classes.ts","\"flex w-full items-center gap-2 rounded-compact pr-0 text-sm transition-colors\";"],
 ["plugins/1ma-sidebar/components/ui/sidebar-row-classes.ts","\"pointer-events-none absolute -inset-x-1 -inset-y-0.5 z-[70] rounded-md ring-1 ring-inset\";"],
 ["plugins/1ma-sidebar/components/ui/sidebar-row-classes.ts","\"relative size-(--bb-sidebar-control-size) shrink-0 rounded-md p-0 text-muted-foreground ring-sidebar-ring\","],
-["plugins/1ma-sidebar/components/ui/sidebar-row-classes.ts","\"size-[5px] rounded-full bg-muted-foreground/60 max-md:pointer-coarse:size-1.5\";"],
+["plugins/1ma-sidebar/components/ui/sidebar-row-classes.ts","\"size-1.5 rounded-full bg-status-unread\";"],
 ["plugins/1ma-sidebar/components/ui/sidebar-row-classes.ts","const SIDEBAR_CONTROL_BUTTON_BASE_CLASS = `${SIDEBAR_CONTROL_STATE_CLASS} relative m-0 shrink-0 cursor-pointer rounded-md p-0 outline-none`;"],
 ["plugins/1ma-sidebar/components/ui/sidebar-visibility-customize.tsx","\"flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1 text-left outline-none after:absolute after:inset-0 after:rounded-compact after:content-[''] disabled:cursor-default disabled:opacity-50\","],
 ["plugins/1ma-sidebar/components/ui/sidebar-visibility-customize.tsx","\"group relative flex min-h-7 select-none items-center rounded-compact px-1 text-xs\","],

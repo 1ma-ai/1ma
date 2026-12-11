@@ -18,12 +18,14 @@ export const SIDEBAR_STATUS_ICON_CLASS = "size-4";
 
 export const SIDEBAR_STATUS_GLYPH_BOX_CLASS = "h-4 w-4";
 
-export const SIDEBAR_WORKING_STATUS_COLOR_CLASS = "text-muted-foreground/50";
+export const SIDEBAR_WORKING_STATUS_COLOR_CLASS = "text-status-working";
+
+export const SIDEBAR_WAITING_STATUS_COLOR_CLASS = "text-status-input";
 
 export const SIDEBAR_SUCCESS_STATUS_COLOR_CLASS = "text-success-foreground";
 
 export const SIDEBAR_SUCCESS_STATUS_DOT_CLASS =
-  "size-[5px] rounded-full bg-muted-foreground/60 max-md:pointer-coarse:size-1.5";
+  "size-1.5 rounded-full bg-status-unread";
 
 const SIDEBAR_THREAD_ROW_BASE_PADDING_PX = 8;
 const SIDEBAR_THREAD_ROW_DEPTH_STEP_PX = 24;
