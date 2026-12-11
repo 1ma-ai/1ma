@@ -55,6 +55,12 @@ export async function newServerAppearance() {
 
 export const usePalette = (id) => server.bb(["theme", "set", id]);
 
+// The type scale of a plugin built against stock bb: the server keeps the
+// theme-layer tokens of a plugin sheet that differ from the host's, so such a
+// plugin loads these into every page (copied from a stock-built sheet).
+export const STOCK_PLUGIN_THEME =
+  "@layer theme{:root,:host{--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.8125rem;--text-sm--line-height:calc(1.25 / .875)}}";
+
 export const px = (value) => Math.round(parseFloat(value) * 10) / 10;
 const fontSize = async (locator) => px(await locator.evaluate((n) => getComputedStyle(n).fontSize));
 

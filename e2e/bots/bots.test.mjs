@@ -61,6 +61,7 @@ import {
   measureCompactChip,
   measurePluginDialog,
   shadowsOf,
+  STOCK_PLUGIN_THEME,
   newServerAppearance,
   openThread,
   px,
@@ -1878,6 +1879,13 @@ describe("1ma theme typography", () => {
               },
               `bb's type scale and bb's base carry the composer's shape (${seen.composerSurface.shadow})`,
             );
+            const stockPlugin = await page.addStyleTag({ content: STOCK_PLUGIN_THEME });
+            assert.equal(
+              px((await measure(page)).body),
+              BB_BODY[device],
+              "a plugin built against stock bb does not change the body text's size",
+            );
+            await stockPlugin.evaluate((node) => node.remove());
             const composer = await measureComposer(page, {
               device,
               name,
