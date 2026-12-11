@@ -1,0 +1,97 @@
+import type { GatewayConfig } from "./config.js";
+
+// Caddy's only listener, on the loopback address; frpc forwards the tunnel here.
+export const LOCAL_PORT = 38943;
+export const BODY_MAX = "64KiB";
+export const ROUTE = "/api/v1/plugins/1ma-bots/http/hooks";
+// The public address /h/<routine>/<token>; RE2 in Caddy, the same in JavaScript.
+export const HOOK_PATH = "^/h/(rtn_[0-9a-f]{16})/([A-Za-z0-9_-]{16,128})$";
+
+export function frpcToml(config: GatewayConfig, caFile: string): string {
+  return `serverAddr = "${config.server.address}"
+serverPort = ${config.server.port}
+loginFailExit = false
+auth.method = "token"
+auth.token = "${config.token}"
+transport.tls.enable = true
+transport.tls.trustedCaFile = "${caFile}"
+transport.tls.serverName = "${config.server.name}"
+log.to = "console"
+log.level = "warn"
+log.disablePrintColor = true
+
+[[proxies]]
+name = "hooks"
+type = "https"
+customDomains = ["${config.domain}"]
+localIP = "127.0.0.1"
+localPort = ${LOCAL_PORT}
+`;
+}
+
+// Only GET and POST /h/<routine>/<token> pass, as the headers the 1ma-bots
+// intake reads; the token never reaches a URL upstream. Logs keep no request
+// URI or header, so a token in the address is never written down.
+export function caddyfile(
+  config: GatewayConfig,
+  storage: string,
+  upstreamPort: number,
+  acmeRootFile?: string,
+): string {
+  const upstream = `127.0.0.1:${upstreamPort}`;
+  const acme =
+    config.acme === undefined || acmeRootFile === undefined
+      ? ""
+      : `\t\t\tdir ${config.acme.directory}\n\t\t\ttrusted_roots ${acmeRootFile}\n`;
+  return `{
+	admin off
+	persist_config off
+	storage file_system ${storage}
+	default_bind 127.0.0.1
+	http_port ${LOCAL_PORT + 1}
+	https_port ${LOCAL_PORT}
+	auto_https disable_redirects
+	log default {
+		output stderr
+		level WARN
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
+}
+
+https://${config.domain} {
+	tls {
+		issuer acme {
+${acme}			disable_http_challenge
+			alt_tlsalpn_port ${LOCAL_PORT}
+		}
+	}
+	@hook {
+		method GET POST
+		path_regexp hook ${HOOK_PATH}
+	}
+	handle @hook {
+		request_body {
+			max_size ${BODY_MAX}
+		}
+		rewrite * ${ROUTE}
+		reverse_proxy ${upstream} {
+			header_up Host ${upstream}
+			header_up X-1ma-Routine {re.hook.1}
+			header_up X-1ma-Token {re.hook.2}
+			request_buffers ${BODY_MAX}
+			lb_try_duration 10s
+			lb_try_interval 500ms
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+`;
+}
