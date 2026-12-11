@@ -180,6 +180,7 @@ const triggerSchema = z.discriminatedUnion("type", [
       z.object({
         scheme: z.literal("standard-webhooks"),
         keyOrigin: z.enum(["made", "imported"]),
+        keyId: z.string().optional(),
       }),
     ]),
     filter: eventFilterSchema.nullable(),

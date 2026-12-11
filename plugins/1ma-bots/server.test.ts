@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Webhook } from "standardwebhooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7045,7 +7045,14 @@ describe("routines that run on events", () => {
 
   it("leave no rows or key behind when the routine or its coworker is deleted, and a stray key goes at start", async () => {
     const t = await events();
-    const keyFile = (id: string) => join(t.bb.storage.experimental_directory(), "routine-keys", id);
+    const keyFile = (id: string) => {
+      const folder = join(t.bb.storage.experimental_directory(), "routine-keys");
+      const names = existsSync(folder)
+        ? readdirSync(folder).filter((name) => name === id || name.startsWith(`${id}.`))
+        : [];
+      expect(names.length).toBeLessThan(2);
+      return join(folder, names[0] ?? id);
+    };
     const signed = await t.created({ signature: "standard-webhooks" });
     const other = await t.created({ name: "Other leads", signature: "standard-webhooks" });
     expect(readFileSync(keyFile(signed.routineId), "utf8")).toMatch(/^whsec_/u);
@@ -7162,7 +7169,14 @@ describe("routines that run on events", () => {
 
   it("get a new address from the owner's page, and a new key with it only when 1ma made the key", async () => {
     const t = await events();
-    const keyFile = (id: string) => join(t.bb.storage.experimental_directory(), "routine-keys", id);
+    const keyFile = (id: string) => {
+      const folder = join(t.bb.storage.experimental_directory(), "routine-keys");
+      const names = existsSync(folder)
+        ? readdirSync(folder).filter((name) => name === id || name.startsWith(`${id}.`))
+        : [];
+      expect(names.length).toBeLessThan(2);
+      return join(folder, names[0] ?? id);
+    };
     const plain = await t.created();
     const renewed = await t.rpc<{ address: string; key: string | null }>(
       "bots.v2.newRoutineAddress",
@@ -7222,6 +7236,70 @@ describe("routines that run on events", () => {
     expect(t.routine(address.routineId).trigger).toMatchObject({
       signature: { scheme: "standard-webhooks", keyOrigin: "imported" },
     });
+  });
+
+  it("keep the old address and key working when saving a new one fails, and switch both on a retry", async () => {
+    const t = await events();
+    const folder = join(t.bb.storage.experimental_directory(), "routine-keys");
+    const signed = await t.created({ signature: "standard-webhooks" });
+    const keyFiles = () => readdirSync(folder).filter((name) => name.startsWith(signed.routineId));
+    const [made] = keyFiles();
+    const madeKey = readFileSync(join(folder, made!), "utf8");
+    let n = 0;
+    const sentWith = async (to: { routineId: string; token: string }, key: string) => {
+      const id = `msg_${++n}`;
+      const at = new Date();
+      const body = `{"n":${n}}`;
+      const response = await t.deliver(to, body, {
+        "webhook-id": id,
+        "webhook-timestamp": String(Math.floor(at.getTime() / 1000)),
+        "webhook-signature": new Webhook(key).sign(id, at, body),
+      });
+      return response.status;
+    };
+    const sender = `whsec_${randomBytes(32).toString("base64")}`;
+    const setKey = () =>
+      t.rpc("bots.v2.setRoutineSenderKey", {
+        routineId: signed.routineId,
+        key: sender,
+      });
+    const renew = () =>
+      t.rpc<{ address: string; key: string }>("bots.v2.newRoutineAddress", {
+        routineId: signed.routineId,
+      });
+    t.store.database.exec(
+      "CREATE TRIGGER refuse BEFORE UPDATE ON routines BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END",
+    );
+    await expect(setKey()).rejects.toThrow();
+    await expect(renew()).rejects.toThrow();
+    t.store.database.exec("DROP TRIGGER refuse");
+    const stop = t.service();
+    await stop();
+    const reopened = new BotStore(
+      t.bb.storage.database(),
+      () => START,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+    expect(getRoutine(reopened, signed.routineId)!.trigger).toMatchObject({
+      signature: { scheme: "standard-webhooks", keyOrigin: "made" },
+    });
+    expect(keyFiles()).toEqual([made]);
+    expect(await sentWith(signed, madeKey)).toBe(202);
+    expect(await sentWith(signed, sender)).toBe(404);
+
+    await setKey();
+    expect(keyFiles()).toHaveLength(1);
+    expect(keyFiles()).not.toEqual([made]);
+    expect(await sentWith(signed, madeKey)).toBe(404);
+    expect(await sentWith(signed, sender)).toBe(202);
+
+    const renewed = await renew();
+    const [, , token] = ADDRESS.exec(renewed.address)!;
+    const moved = { ...signed, token: token! };
+    expect(await sentWith(signed, sender)).toBe(404);
+    expect(await sentWith(moved, sender)).toBe(202);
+    expect(keyFiles()).toHaveLength(1);
   });
 });
 

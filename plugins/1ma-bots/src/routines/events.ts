@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { tags } from "../contract.js";
 import { DAY_MS } from "../limits.js";
 import type { BotStore } from "../store.js";
+import { keyFileName } from "./keys.js";
 import type { EventTrigger } from "./schedule.js";
 import { finishRun, insertRun, newId, updateRoutine, type Routine } from "./store.js";
 
@@ -269,17 +270,18 @@ export function recentEvents(store: BotStore, routineId: string, limit: number):
     .map(toEvent);
 }
 
-// The routines whose events are signed, so their key files stay.
-export function signingRoutines(store: BotStore): Set<string> {
+// The key files signed routines point to; every other key file goes.
+export function signingKeyFiles(store: BotStore): Set<string> {
   return new Set(
     store.database
-      .prepare<[string], { id: string }>(
-        `SELECT id FROM routines WHERE owner_id = ?
+      .prepare<[string], { id: string; keyId: string | null }>(
+        `SELECT id, json_extract("trigger", '$.signature.keyId') AS keyId
+           FROM routines WHERE owner_id = ?
            AND json_extract("trigger", '$.type') = 'event'
            AND json_extract("trigger", '$.signature.scheme') = 'standard-webhooks'`,
       )
       .all(store.owner)
-      .map(({ id }) => id),
+      .map(({ id, keyId }) => keyFileName(id, keyId ?? undefined)),
   );
 }
 

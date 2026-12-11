@@ -328,6 +328,33 @@ export function routineActions(host: RoutineToolHost) {
     return routine;
   };
 
+  // Commits a routine change that may switch its key: a new key is written
+  // under its own id first and the old file goes only after the commit, so a
+  // refused change leaves the old key on and the new one unused.
+  const rekeyed = <T>(
+    routine: EventRoutine,
+    key: string | null,
+    commit: (keyId: string | undefined) => T,
+  ): T => {
+    const before = routine.trigger.signature;
+    const keyId = key === null ? undefined : host.keys.write(routine.id, key);
+    let result: T;
+    try {
+      result = commit(keyId);
+    } catch (error) {
+      if (keyId !== undefined) host.keys.remove(routine.id, keyId);
+      throw error;
+    }
+    if (before.scheme === "standard-webhooks") {
+      const now = data.getRoutine(store, routine.id)?.trigger;
+      const kept =
+        now?.type === "event" &&
+        now.signature.scheme === "standard-webhooks" &&
+        now.signature.keyId === before.keyId;
+      if (!kept) host.keys.remove(routine.id, before.keyId);
+    }
+    return result;
+  };
   return {
     routineOf,
     settingsOf,
@@ -343,13 +370,16 @@ export function routineActions(host: RoutineToolHost) {
           own.keyOrigin === "imported")
           ? own
           : signatureOf(scheme);
-      let key: string | null = null;
-      if (signature.scheme === "none") host.keys.remove(routine.id);
-      else if (signature.keyOrigin === "made") {
-        key = host.keys.make();
-        host.keys.write(routine.id, key);
-      }
-      const token = issueAddress(store, routine, signature, host.now());
+      const key =
+        signature.scheme !== "none" && signature.keyOrigin === "made" ? host.keys.make() : null;
+      const token = rekeyed(routine, key, (keyId) =>
+        issueAddress(
+          store,
+          routine,
+          keyId === undefined || signature.scheme === "none" ? signature : { ...signature, keyId },
+          host.now(),
+        ),
+      );
       return { routine, address: addressOf(routine.id, token), key };
     },
     // The sender's own key: from now on only events it signed are taken.
@@ -360,17 +390,22 @@ export function routineActions(host: RoutineToolHost) {
       if (size < 24 || size > 64 || !opens(key))
         throw new BotsError("invalid", strings.routines.badKey);
       const routine = eventOf(id, asker);
-      host.keys.write(routine.id, key);
-      data.updateRoutine(
-        store,
-        routine.id,
-        {
-          trigger: {
-            ...routine.trigger,
-            signature: { scheme: "standard-webhooks", keyOrigin: "imported" },
+      rekeyed(routine, key, (keyId) =>
+        data.updateRoutine(
+          store,
+          routine.id,
+          {
+            trigger: {
+              ...routine.trigger,
+              signature: {
+                scheme: "standard-webhooks",
+                keyOrigin: "imported",
+                keyId,
+              },
+            },
           },
-        },
-        host.now(),
+          host.now(),
+        ),
       );
     },
     turnOn: (id: string, asker: Asker) =>
