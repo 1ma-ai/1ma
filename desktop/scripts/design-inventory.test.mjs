@@ -112,13 +112,40 @@ describe("the inventory of corners and shadows in the prepared bb tree", () => {
       "plugins/thread-list/node_modules/x/index.ts": 'const x = "rounded-md";',
       "apps/app/src/lib/portal.ts": [
         "// rounded-md corners come from the popup",
+        "/**",
         " * a soft shadow-md under menus",
+        " * and rounded-lg cards",
+        " */",
+        "/* rounded-sm in one line */",
         "const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });",
       ].join("\n"),
       "apps/server/src/render.ts": 'const card = "rounded-lg";',
       "apps/mobile/global.css": "--radius-md: 8px;",
     });
     assert.deepEqual(scanDesign(root), []);
+  });
+
+  test("records a corner or shadow in every source form: any border radius property, a class list, and a CSS rule on every element", () => {
+    const root = tree({
+      "apps/app/src/components/ui/tabs.tsx": [
+        "style={{ borderTopLeftRadius: 8, borderBottomRightRadius: radius }}",
+        'className="rounded-lg shadow-md"',
+      ].join("\n"),
+      "apps/app/src/components/ui/reset.css": [
+        "/* every element */",
+        "* { border-radius: 19px; }",
+        "*:focus-visible { box-shadow: none; }",
+      ].join("\n"),
+    });
+    assert.deepEqual(scanDesign(root), [
+      row("apps/app/src/components/ui/reset.css", "* { border-radius: 19px; }"),
+      row("apps/app/src/components/ui/reset.css", "*:focus-visible { box-shadow: none; }"),
+      row("apps/app/src/components/ui/tabs.tsx", 'className="rounded-lg shadow-md"'),
+      row(
+        "apps/app/src/components/ui/tabs.tsx",
+        "style={{ borderTopLeftRadius: 8, borderBottomRightRadius: radius }}",
+      ),
+    ]);
   });
 
   test("counts a line each time it appears, so a second identical site is new", () => {

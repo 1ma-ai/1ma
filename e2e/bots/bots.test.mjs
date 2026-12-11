@@ -1675,6 +1675,8 @@ describe("1ma theme typography", () => {
   // changes text colours only. bb's body text is 13px on desktops and 15px
   // on phones.
   const BB_BODY = { desktop: 13, phone: 15 };
+  // bb's small step (`text-xs`): the project header and "Show N more".
+  const BB_SMALL = { desktop: 12, phone: 14 };
   // What bb's palette drew, by device and theme, for the 1ma palette to match.
   const bbType = {};
   const typeOf = (seen, chrome) => ({
@@ -1685,6 +1687,7 @@ describe("1ma theme typography", () => {
     codeBlock: px(seen.codeBlock),
     composer: px(seen.composer),
     sidebarRow: chrome.sidebarRow,
+    projectHeader: chrome.projectHeader,
     menuItem: chrome.menuItem,
     dialogTitle: chrome.dialogTitle,
     settingsTitle: chrome.settingsTitle,
@@ -2055,6 +2058,11 @@ describe("1ma theme typography", () => {
                 statusThreads,
               });
               bbType[`${device}-${theme}`] = typeOf(seen, chrome);
+              assert.equal(
+                chrome.projectHeader,
+                BB_SMALL[device],
+                "the project header, and Show N more with it, is on bb's small step",
+              );
               await assertShapes(chrome);
               assert.deepEqual(problems, []);
               return;

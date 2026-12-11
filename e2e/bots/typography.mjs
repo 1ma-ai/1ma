@@ -395,6 +395,10 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
     }),
   };
 
+  // The project's header. "Show N more" under it takes the same step
+  // (`text-xs`), so the header's size is the one that row draws at.
+  const projectHeader = await fontSize(page.getByText("Alpha", { exact: true }).first());
+
   // Phones show no tooltips.
   let tooltip = null;
   if (device === "desktop") {
@@ -524,6 +528,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await pathDialog.waitFor({ state: "detached", timeout: 10_000 });
   return {
     sidebarRow,
+    projectHeader,
     status,
     menuItem,
     menu,
