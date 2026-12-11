@@ -1795,25 +1795,36 @@ describe("1ma theme typography", () => {
   });
 
   after(async () => {
-    const cards = approvalThread
-      ? await server.api("GET", `/threads/${approvalThread}/interactions`)
-      : [];
-    for (const card of cards.filter((candidate) => candidate.status === "pending")) {
-      await server.api("POST", `/threads/${approvalThread}/interactions/${card.id}/resolve`, {
-        decision: "allow_once",
-        grantedPermissions: null,
-      });
+    try {
+      const pending = async (threadId) =>
+        threadId
+          ? (await server.api("GET", `/threads/${threadId}/interactions`)).filter(
+              (card) => card.status === "pending",
+            )
+          : [];
+      for (const card of await pending(approvalThread)) {
+        await server.api("POST", `/threads/${approvalThread}/interactions/${card.id}/resolve`, {
+          decision: "allow_once",
+          grantedPermissions: null,
+        });
+      }
+      for (const card of await pending(questionThread)) {
+        await server.api("POST", `/threads/${questionThread}/interactions/${card.id}/resolve`, {
+          kind: "user_answer",
+          answers: Object.fromEntries(
+            card.payload.questions.map((question) => [
+              question.id,
+              { selected: [question.options[0].value] },
+            ]),
+          ),
+        });
+      }
+      if (pluginBot) await rpc("bots.v1.remove", { botId: pluginBot.id });
+    } finally {
+      signal("typography-done");
+      await browser?.close();
+      usePalette(BB_PALETTE);
     }
-    const questions = questionThread
-      ? await server.api("GET", `/threads/${questionThread}/interactions`)
-      : [];
-    for (const card of questions.filter((candidate) => candidate.status === "pending")) {
-      await server.api("POST", `/threads/${questionThread}/interactions/${card.id}/cancel`);
-    }
-    if (pluginBot) await rpc("bots.v1.remove", { botId: pluginBot.id });
-    signal("typography-done");
-    await browser?.close();
-    usePalette(BB_PALETTE);
   });
 
   // Runs before any test here chooses a palette.
