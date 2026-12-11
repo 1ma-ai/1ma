@@ -98,15 +98,22 @@ describe("1ma theme stylesheet", () => {
     }
   });
 
-  it("uses Inter first and no ui-monospace", () => {
-    expect(light.get("--font-sans")).toMatch(/^"Inter Variable", Inter,/);
-    expect(light.get("--font-mono")).not.toContain("ui-monospace");
+  it("keeps bb's fonts", () => {
+    expect(light.get("--font-sans")).toBe('"Inter Variable", Inter, sans-serif');
+    expect(light.get("--font-mono")).toBe(
+      'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+    );
   });
 
-  it("leaves the type scale, corners and shadows to bb's base tokens", () => {
-    // The desktop design-tokens patch holds them, the same under every palette.
+  it("leaves text sizes and weights to bb, and corners and shadows to bb's base tokens", () => {
+    // The desktop design-tokens patch holds the corners and shadows, the same
+    // under every palette.
     const set = [...tokens(css).keys()].filter((token) => /^--(text|radius|shadow)/.test(token));
     expect(set).toEqual([]);
+    const type = css.match(
+      /^\s*(font-size|font-weight|font-variant[a-z-]*|line-height|letter-spacing|text-transform)\s*:.*$/gm,
+    );
+    expect(type).toBeNull();
   });
 
   it("colors the working, waiting and unread status glyphs in both modes, and leaves failed and queued alone", () => {

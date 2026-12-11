@@ -55,12 +55,6 @@ export async function newServerAppearance() {
 
 export const usePalette = (id) => server.bb(["theme", "set", id]);
 
-// The type scale of a plugin built against stock bb: the server keeps the
-// theme-layer tokens of a plugin sheet that differ from the host's, so such a
-// plugin loads these into every page (copied from a stock-built sheet).
-export const STOCK_PLUGIN_THEME =
-  "@layer theme{:root,:host{--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.8125rem;--text-sm--line-height:calc(1.25 / .875)}}";
-
 export const px = (value) => Math.round(parseFloat(value) * 10) / 10;
 const fontSize = async (locator) => px(await locator.evaluate((n) => getComputedStyle(n).fontSize));
 
@@ -263,6 +257,10 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   await page.keyboard.press("ArrowDown");
   const menu = page.getByRole("menu", { name: "Pane arrangement", exact: true });
   await menu.waitFor({ timeout: 10_000 });
+  // The shot shows the menu once its fade-in has ended.
+  await menu.evaluate((node) =>
+    Promise.all(node.getAnimations({ subtree: true }).map((run) => run.finished)),
+  );
   await shoot(page, `${name}-pane-menu`);
   const paneMenu = await ownShape(menu);
   const moveTile = (await ownShape(menu.getByRole("menuitem", { name: "Move left", exact: true })))
