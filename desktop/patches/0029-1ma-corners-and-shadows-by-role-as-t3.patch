@@ -192,6 +192,7 @@ colour under a top highlight.
  plugins/tasks/views/embed/index.tsx           |  6 +-
  plugins/tasks/views/list/row.tsx              |  2 +-
  plugins/tasks/views/manage/manage-panel.tsx   |  2 +-
+ .../tasks/views/manage/new-task-dialog.tsx    |  2 +-
  plugins/tasks/views/manage/shared.tsx         |  2 +-
  .../app/dnd/sidebarThreadDragChip.tsx         |  2 +-
  plugins/thread-list/app/list/ProjectList.tsx  |  2 +-
@@ -202,7 +203,7 @@ colour under a top highlight.
  plugins/thread-list/app/rows/ThreadRow.tsx    |  2 +-
  plugins/thread-list/app/ui/sidebar.tsx        |  7 ++-
  plugins/workflows/src/app.tsx                 |  6 +-
- 191 files changed, 322 insertions(+), 309 deletions(-)
+ 192 files changed, 323 insertions(+), 310 deletions(-)
 
 diff --git a/apps/app/src/components/app-update/AppUpdateHost.tsx b/apps/app/src/components/app-update/AppUpdateHost.tsx
 index f4dd326..bd722c7 100644
@@ -253,7 +254,7 @@ index f1c4bd5..bd3948c 100644
                            ? "gap-1.5 text-xs text-subtle-foreground"
                            : "min-h-11 gap-3 text-left text-sm",
 diff --git a/apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx b/apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx
-index c7c756c..476ecbc 100644
+index c7c756c..0b0140b 100644
 --- a/apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx
 +++ b/apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx
 @@ -204,7 +204,7 @@ function ProjectMachineSetupDialogContent({
@@ -261,7 +262,7 @@ index c7c756c..476ecbc 100644
        <Input
          aria-label="Clone destination"
 -        className="h-7 flex-1 text-xs"
-+        className="h-7 rounded-compact flex-1 text-xs"
++        className="h-7 flex-1 rounded-compact text-xs max-md:pointer-coarse:rounded-md"
          value={clonePathDraft}
          disabled={pending}
          autoFocus
@@ -279,7 +280,7 @@ index 03fc97a..77dd642 100644
            </p>
          ) : (
 diff --git a/apps/app/src/components/dialogs/RemotePathBrowser.tsx b/apps/app/src/components/dialogs/RemotePathBrowser.tsx
-index ba52644..a9e9487 100644
+index ba52644..41ca704 100644
 --- a/apps/app/src/components/dialogs/RemotePathBrowser.tsx
 +++ b/apps/app/src/components/dialogs/RemotePathBrowser.tsx
 @@ -287,7 +287,7 @@ export function RemotePathBrowser({
@@ -296,7 +297,7 @@ index ba52644..a9e9487 100644
                ref={editInputRef}
                aria-label="Project path"
 -              className="h-7 flex-1 text-xs"
-+              className="h-7 rounded-compact flex-1 text-xs"
++              className="h-7 flex-1 rounded-compact text-xs max-md:pointer-coarse:rounded-md"
                value={editValue}
                disabled={disabled}
                placeholder="/path/to/project"
@@ -3522,6 +3523,19 @@ index ec6f790..1a97557 100644
              >
                <SelectValue />
              </SelectTrigger>
+diff --git a/plugins/tasks/views/manage/new-task-dialog.tsx b/plugins/tasks/views/manage/new-task-dialog.tsx
+index c26a066..e7c6ff7 100644
+--- a/plugins/tasks/views/manage/new-task-dialog.tsx
++++ b/plugins/tasks/views/manage/new-task-dialog.tsx
+@@ -620,7 +620,7 @@ export function NewTaskDialog({
+               updateDraft(() => ({ dueDate: next }));
+             }}
+             aria-label="Due date"
+-            className="h-7 rounded-md border border-input bg-transparent px-2 text-xs text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
++            className="h-7 rounded-compact border border-input bg-transparent px-2 text-xs text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+           />
+         </div>
+         {error || labels.error ? (
 diff --git a/plugins/tasks/views/manage/shared.tsx b/plugins/tasks/views/manage/shared.tsx
 index c8c5f20..0e6ca6a 100644
 --- a/plugins/tasks/views/manage/shared.tsx

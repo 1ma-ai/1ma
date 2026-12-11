@@ -158,7 +158,10 @@ export const SidebarMenuSkeleton = React.forwardRef<
     <div
       ref={ref}
       data-sidebar="menu-skeleton"
-      className={cn("rounded-compact h-8 flex gap-2 px-2 items-center", className)}
+      className={cn(
+        "rounded-compact h-8 flex gap-2 px-2 items-center",
+        className,
+      )}
       {...props}
     >
       <Skeleton
