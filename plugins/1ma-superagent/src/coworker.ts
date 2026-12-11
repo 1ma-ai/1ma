@@ -20,7 +20,8 @@ export interface CoworkerSource {
 
 // A task is the coworker's when 1ma Coworkers says so within 5 s, it is a top-level task nobody
 // else owns, this server is the control and its project is not excluded. Each call is checked
-// anew, so an assignment or a reassignment counts at once; any failure refuses.
+// anew and the membership is read last, so an assignment or a reassignment made before that read
+// counts; one made while the command itself runs does not. Any failure refuses.
 export async function isCoworkerTask(
   source: CoworkerSource,
   call: BotCall,
@@ -30,14 +31,14 @@ export async function isCoworkerTask(
   if (!source.control() || id === null) return false;
   const signal = AbortSignal.any([call.signal, AbortSignal.timeout(timeoutMs)]);
   try {
-    const [bot, thread, remote] = await Promise.race([
-      Promise.all([
-        source.botOf(call.threadId, signal),
+    const read = async () => {
+      const [thread, remote] = await Promise.all([
         source.thread(call.threadId, signal),
         source.projectRemote(call.projectId, signal),
-      ]),
-      abortion(signal),
-    ]);
+      ]);
+      return { thread, remote, bot: await source.botOf(call.threadId, signal) };
+    };
+    const { bot, thread, remote } = await Promise.race([read(), abortion(signal)]);
     return (
       bot === id &&
       thread.parentThreadId === null &&

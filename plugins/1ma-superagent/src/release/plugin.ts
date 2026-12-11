@@ -142,11 +142,13 @@ export function registerRelease(
           message.waitingOn?.kind === "time" &&
           message.content.some((part) => part.type === "text" && part.text === prompt(row)),
       );
+      // Clearing the send time, unlike sending now, lets the dispatch hooks see the first turn.
       if (first)
-        await bb.sdk.threads.queuedMessages.send({
+        await bb.sdk.threads.queuedMessages.update({
           threadId,
           queuedMessageId: first.id,
-          mode: "auto",
+          expectedUpdatedAt: first.updatedAt,
+          sendAt: null,
         });
     },
     runsAs: async (threadId) => {
@@ -287,6 +289,10 @@ export function registerRelease(
       signal,
     },
   );
+  bb.experimental_hooks.on("message.dispatch", (context) => {
+    const refusal = reviews.admit(context.thread.id, context.requestedExecution);
+    return refusal === null ? { action: "proceed" } : { action: "reject", message: refusal };
+  });
   bb.rpc.register(releasesRpcContract, {
     "releases.v1.view": () => releases.view(control()),
     "releases.v1.act": async (input) =>

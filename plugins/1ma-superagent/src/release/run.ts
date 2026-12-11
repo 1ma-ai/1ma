@@ -73,6 +73,9 @@ export interface ReleaseDeps {
   config: ReleaseTargetConfig;
   queue(): Promise<QueuedHead[]>;
   readPulls(heads: readonly QueuedHead[]): Promise<(PullState | null)[]>;
+  // Whether the head's reviews still release it: a later pass may learn that a reviewer shares a
+  // family with an author.
+  reviewed(head: QueuedHead): boolean;
   newAttemptId(): string;
   now(): number;
 }
@@ -373,6 +376,7 @@ async function advancePush(turn: Turn): Promise<AdvanceResult> {
     if (!pull) return waiting(turn, "pull requests were not read completely");
     const problem = pullMismatch(head, pull, deps.config.branch);
     if (problem !== null) problems.push(problem);
+    else if (!deps.reviewed(head)) problems.push(`#${head.pr} review no longer counts`);
   }
   if (problems.length > 0) return finish(turn, "failed", "nothing", problems.join("; "));
   deps.store.update(run, turn.token, { intent: plan.intent }, deps.now());

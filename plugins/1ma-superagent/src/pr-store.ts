@@ -53,6 +53,13 @@ interface RawLink {
   observed_at: number;
 }
 
+// A task that claimed a PR; its provider is null when no snapshot lists it.
+export interface Claimant {
+  readonly serverId: ServerId;
+  readonly threadId: string;
+  readonly providerId: string | null;
+}
+
 export interface ChatModelRow {
   providerId: string;
   model: string;
@@ -420,7 +427,7 @@ export class PrStore {
           .prepare(`DELETE FROM pr_provenance WHERE repo = ? AND number = ?`)
           .run(repo, number);
         this.#db
-          .prepare(`DELETE FROM pr_author_gaps WHERE repo = ? AND number = ?`)
+          .prepare(`DELETE FROM pr_claimant_reads WHERE repo = ? AND number = ?`)
           .run(repo, number);
       }
       return true;
@@ -438,7 +445,7 @@ export class PrStore {
     if (changes === 1) {
       this.#db.prepare(`DELETE FROM pr_provenance WHERE repo = ? AND number = ?`).run(repo, number);
       this.#db
-        .prepare(`DELETE FROM pr_author_gaps WHERE repo = ? AND number = ?`)
+        .prepare(`DELETE FROM pr_claimant_reads WHERE repo = ? AND number = ?`)
         .run(repo, number);
     }
     return changes === 1;
@@ -447,29 +454,41 @@ export class PrStore {
   observeChatModel(
     repo: string,
     number: number,
-    providerId: string,
+    claimant: Claimant & { readonly providerId: string },
     model: string,
     now: number,
   ): void {
-    this.#db
-      .prepare(
-        `INSERT INTO pr_provenance (repo, number, provider_id, model, first_seen_at, last_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (repo, number, provider_id, model) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
-      )
-      .run(repo, number, providerId, model, now, now);
-  }
-
-  markChatModelGap(repo: string, number: number, providerId?: string): void {
-    this.#db
-      .prepare(`UPDATE pr_links SET provenance_gap = 1 WHERE repo = ? AND number = ?`)
-      .run(repo, number);
-    if (providerId !== undefined)
+    this.#db.transaction(() => {
       this.#db
         .prepare(
-          `INSERT OR IGNORE INTO pr_author_gaps (repo, number, provider_id) VALUES (?, ?, ?)`,
+          `INSERT INTO pr_provenance (repo, number, provider_id, model, first_seen_at, last_seen_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (repo, number, provider_id, model) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
         )
-        .run(repo, number, providerId);
+        .run(repo, number, claimant.providerId, model, now, now);
+      this.#claimantRead(repo, number, claimant, 0);
+    })();
+  }
+
+  // `claimant` is null when the link names no task.
+  markChatModelGap(repo: string, number: number, claimant: Claimant | null): void {
+    this.#db.transaction(() => {
+      this.#db
+        .prepare(`UPDATE pr_links SET provenance_gap = 1 WHERE repo = ? AND number = ?`)
+        .run(repo, number);
+      if (claimant !== null) this.#claimantRead(repo, number, claimant, 1);
+    })();
+  }
+
+  #claimantRead(repo: string, number: number, claimant: Claimant, gap: 0 | 1): void {
+    this.#db
+      .prepare(
+        `INSERT INTO pr_claimant_reads (repo, number, server_id, thread_id, provider_id, gap)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (repo, number, server_id, thread_id) DO UPDATE SET
+           provider_id = COALESCE(provider_id, excluded.provider_id), gap = MAX(gap, excluded.gap)`,
+      )
+      .run(repo, number, claimant.serverId, claimant.threadId, claimant.providerId, gap);
   }
 
   chatModels(repo: string, number: number): ChatModelRow[] {

@@ -84,6 +84,19 @@ describe("a coworker's task", () => {
     expect(await isCoworkerTask(changing, call())).toBe(false);
   });
 
+  it("is not one when the task is reassigned while its other facts are read", async () => {
+    let bot = COWORKER;
+    const changing = source({
+      botOf: async () => bot,
+      projectRemote: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        bot = "bot_other";
+        return REMOTE;
+      },
+    });
+    expect(await isCoworkerTask(changing, call())).toBe(false);
+  });
+
   it("is not one when the coworker setting changes during the check", async () => {
     let id = COWORKER;
     const changing = source({

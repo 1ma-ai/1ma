@@ -1,10 +1,12 @@
 import {
   createFakePluginHost,
   makeThreadResponse,
+  makeMessageDispatchHookContext,
   makePluginAgentConfigurationContext,
 } from "@get-bb/plugin-sdk/testing";
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import { reviewMetadata } from "./contract.js";
+import { strings } from "../../strings.js";
 import { expect, it, vi } from "vitest";
 import { createPlugin, PASS_SCHEDULE_NAME } from "../../server.js";
 import { fakeExecutor, snapshot, threadSummary } from "../test-helpers.js";
@@ -125,16 +127,22 @@ it.each([
                 ? [
                     {
                       id: "first",
+                      updatedAt: 1,
                       waitingOn: { kind: "time" },
                       originPluginId: "1ma-superagent",
                       content: [{ type: "text", text: prompts.get(threadId) }],
                     },
                   ]
                 : [],
-            send: async ({ threadId }) => {
+            update: async ({ threadId, queuedMessageId, expectedUpdatedAt, sendAt }) => {
+              expect({ queuedMessageId, expectedUpdatedAt, sendAt }).toEqual({
+                queuedMessageId: "first",
+                expectedUpdatedAt: 1,
+                sendAt: null,
+              });
               dispatched.push(threadId);
               prompts.delete(threadId);
-              return { delivery: "sent" };
+              return { queuedMessage: null };
             },
           },
           get: async ({ threadId }) =>
@@ -200,6 +208,29 @@ it.each([
       await pass();
       expect(spawn).toHaveBeenCalledOnce();
       expect(dispatched).toEqual(["thr_review1"]);
+      const asked = runs.get("thr_review1")!;
+      const admit = (
+        threadId: string,
+        change: Partial<Record<"providerId" | "model" | "reasoningLevel", string>>,
+      ) =>
+        mac.harness.registrations.hooks["message.dispatch"]!(
+          makeMessageDispatchHookContext({
+            thread: { id: threadId },
+            requestedExecution: {
+              providerId: asked.providerId,
+              model: asked.model,
+              reasoningLevel: "high",
+              ...change,
+            },
+          }),
+        );
+      expect(await admit("thr_review1", {})).toEqual({ action: "proceed" });
+      for (const change of [{ reasoningLevel: "medium" }, { model: "other" }, { providerId: "x" }])
+        expect(await admit("thr_review1", change)).toEqual({
+          action: "reject",
+          message: strings.reviewRunsOnlyAs(asked.providerId!, asked.model!),
+        });
+      expect(await admit("thr_other", { model: "other" })).toEqual({ action: "proceed" });
       const session = await mac.harness.behavior.resolveAgentConfiguration(
         makePluginAgentConfigurationContext({
           thread: { id: "thr_review1" },

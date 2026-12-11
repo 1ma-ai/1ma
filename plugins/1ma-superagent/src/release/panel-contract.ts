@@ -16,6 +16,14 @@ const queueRowSchema = z.object({
   attention: z.string().nullable(),
   helperThreadId: z.string().nullable(),
   canRetry: z.boolean(),
+  families: z
+    .object({
+      required: z.number(),
+      passed: z.number(),
+      configured: z.number(),
+      limitedUntil: z.number().nullable(),
+    })
+    .nullable(),
 });
 
 const targetViewSchema = z.object({

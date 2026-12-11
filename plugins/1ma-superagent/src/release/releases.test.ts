@@ -152,7 +152,11 @@ function fixture(mode: "shadow" | "live" = "live") {
     warn: vi.fn(),
     changed: vi.fn(),
   };
-  const reviews = { retry: vi.fn(() => true), counts: () => true };
+  const reviews = {
+    retry: vi.fn(() => true),
+    counts: (_repo: string, _pr: number, _head: string) => true,
+    progress: () => null,
+  };
   let ids = 0;
   const releases = new Releases(
     db,
@@ -253,6 +257,20 @@ it("releases a live batch, tells each author once with the SHA and sends no noti
   expect(f.io.changed).toHaveBeenCalled();
 });
 
+it("publishes no head whose review stopped counting after its run started", async () => {
+  const f = fixture();
+  f.record(1, H1);
+  f.review(1, H1);
+  f.record(2, H2);
+  f.review(2, H2);
+  await f.pass();
+  f.reviews.counts = (_repo, pr) => pr !== 2;
+  await f.passes(10);
+  expect(f.runs()[0]).toEqual({ outcome: "nothing", prs: [1, 2] });
+  expect(f.runs().filter((run) => run.prs.includes(2) && run.outcome !== "nothing")).toEqual([]);
+  expect(f.state.main).not.toBe(CANDIDATE);
+});
+
 it("runs a shadow batch without pushing or messages", async () => {
   const f = fixture("shadow");
   f.record(1, H1);
@@ -294,7 +312,7 @@ it("stops and continues a target", async () => {
   });
   expect(f.store.isHeld("app")).toBe(true);
   await f.releases.act({ action: "continue", targetId: "app" });
-  expect(f.store.isHeld("app")).toBe(false);
+  expect(f.store.holds("app")).toEqual([]);
   expect(await f.releases.act({ action: "stop", targetId: "other" })).toEqual({
     ok: false,
     refusal: "unknown_target",
@@ -338,6 +356,21 @@ it("keeps a person's Stop of a push target apart from the plugin's hold", async 
   expect(f.store.holds("app")).toEqual([]);
 });
 
+it("writes no command whose journal line cannot be written", async () => {
+  const f = fixture();
+  const coworker = { kind: "coworker", thread: "thr_cw", repo: "a/b" } as const;
+  f.db.exec(
+    "CREATE TRIGGER no_acts BEFORE INSERT ON release_acts BEGIN SELECT RAISE(ABORT, 'full'); END",
+  );
+  await expect(f.releases.act({ action: "stop", targetId: "app" }, coworker)).rejects.toThrow(
+    "full",
+  );
+  expect(f.store.holds("app")).toEqual([]);
+  f.db.exec("DROP TRIGGER no_acts");
+  await f.releases.act({ action: "stop", targetId: "app" }, coworker);
+  expect(f.store.acts("app", 5)).toMatchObject([{ actor: "coworker:thr_cw", action: "stop" }]);
+});
+
 it("lets an agent act only on the target of the repository it was called for", async () => {
   const f = fixture();
   const elsewhere = { kind: "coworker", thread: "thr_cw", repo: "a/other" } as const;
@@ -345,9 +378,22 @@ it("lets an agent act only on the target of the repository it was called for", a
     ok: false,
     refusal: "unknown_target",
   });
-  expect(f.store.isHeld("app")).toBe(false);
+  expect(f.store.holds("app")).toEqual([]);
   expect(f.releases.agentStatus("a/other")).toBeNull();
   expect(f.releases.agentStatus("a/b")).toMatchObject({ id: "app", holds: [] });
+});
+
+it("shows an agent the first queue rows and how many more there are", () => {
+  const f = fixture();
+  for (let pr = 1; pr <= 12; pr++) {
+    const head = pr.toString(16).padStart(40, "0");
+    f.record(pr, head);
+    f.review(pr, head);
+  }
+  const status = f.releases.agentStatus("a/b");
+  expect(status?.queue.map((row) => row.pr)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  expect(status?.queueMore).toBe(2);
+  expect(f.releases.view(true).targets[0]?.queue).toHaveLength(12);
 });
 
 it("retries a run stopped for the owner only while main is still at its base", async () => {
@@ -374,7 +420,7 @@ it("retries a run stopped for the owner only while main is still at its base", a
   expect(await f.releases.act(rerun)).toEqual({ ok: true, refusal: null });
   expect(f.store.holds("app").map((hold) => hold.cause)).toEqual(["person"]);
   await f.releases.act({ action: "continue", targetId: "app" });
-  expect(f.store.isHeld("app")).toBe(false);
+  expect(f.store.holds("app")).toEqual([]);
   f.state.prepareFails = false;
   await f.pass();
   expect(f.store.liveRun("app")).toMatchObject({ attemptId: "run-2" });

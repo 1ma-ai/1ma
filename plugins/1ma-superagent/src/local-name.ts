@@ -10,6 +10,7 @@ export const SERVER_COLUMNS = [
   ["actions", "server_id"],
   ["release_messages", "server_id"],
   ["pr_claimants", "server_id"],
+  ["pr_claimant_reads", "server_id"],
   ["relay_peers", "server"],
   ["relay_metadata", "server"],
   ["relay_want", "server"],

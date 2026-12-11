@@ -44,6 +44,7 @@ function harness() {
       { pr: 2, sha: HEAD_2 },
     ] as QueuedHead[],
     pulls: null as ((heads: readonly QueuedHead[]) => (PullState | null)[]) | null,
+    reviewed: (_head: QueuedHead) => true,
   };
   const host: ReleaseHost = {
     async releasePrepare(input) {
@@ -113,6 +114,7 @@ function harness() {
       state.pulls
         ? state.pulls(heads)
         : heads.map((head) => ({ open: true, draft: false, headSha: head.sha, base: "main" })),
+    reviewed: (head) => state.reviewed(head),
     newAttemptId: () => `a${++attempts}`,
     now: () => state.clock,
   };
@@ -296,6 +298,20 @@ describe("advanceRun", () => {
       action: "finished",
       outcome: "nothing",
       detail: "#2 has a new head",
+    });
+    expect(state.pushCalls).toBe(0);
+  });
+
+  it("gives up with nothing when a head's review stopped counting during verification", async () => {
+    const { state, advance } = harness();
+    state.commands.set("verify.0", green);
+    for (let index = 0; index < 2; index++) await advance();
+    state.reviewed = (head) => head.pr !== 2;
+    await advance();
+    expect(await advance()).toMatchObject({
+      action: "finished",
+      outcome: "nothing",
+      detail: "#2 review no longer counts",
     });
     expect(state.pushCalls).toBe(0);
   });

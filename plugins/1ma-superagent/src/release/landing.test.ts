@@ -323,7 +323,7 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
         warn,
         changed: () => {},
       },
-      { retry: () => true, counts: () => true },
+      { retry: () => true, counts: () => true, progress: () => null },
       () => now,
       () => `id-${++ids}`,
       () => options.refusal ?? null,
@@ -393,6 +393,7 @@ function fixture(options: { mode?: "live" | "shadow"; refusal?: TargetRefusal | 
       releases.act({ action, targetId: "gh" }, actor),
     actAs: (action: ReleaseAction, actor: Actor) => releases.act(action, actor),
     view: () => must(releases.view(true).targets[0]),
+    agentStatus: () => must(releases.agentStatus(target.repo)),
     line: () => must(releases.view(true).targets[0]).waiting,
     setTarget: (change: Partial<Target>) => {
       target = { ...target, ...change };
@@ -1701,6 +1702,7 @@ describe("agents' commands", () => {
 
   it("an agent retries a commit once; a person's Retry is not counted", async () => {
     const { f, commit, failed } = await failedDeploy();
+    expect(f.agentStatus()).toMatchObject({ canRetryLanding: true, retryNote: null });
     expect(await f.act("retry", coworker)).toMatchObject({ ok: true });
     await f.pass();
     expect(f.lastDeploy()).toMatchObject({ commit, retryOf: failed.attemptId });
@@ -1716,6 +1718,11 @@ describe("agents' commands", () => {
       ok: false,
       refusal: "agent_retry_used",
     });
+    expect(f.agentStatus()).toMatchObject({
+      canRetryLanding: false,
+      retryNote: text.agentRetryUsed(commit),
+    });
+    expect(f.view().canRetryLanding).toBe(true);
     expect(f.landingStore.permissions("gh")).not.toContainEqual(
       expect.objectContaining({ attemptId: second.attemptId }),
     );
@@ -1787,16 +1794,60 @@ describe("agents' commands", () => {
     ]);
   });
 
-  it("an incident's retry for its plugin hold lifts that hold with the grant", async () => {
-    const { f, commit, failed } = await failedDeploy();
-    const generation = f.runs.addHold("gh", "plugin", "boom", "plugin", f.now());
-    expect(await f.act("retry", incident(`hold:${generation}`))).toMatchObject({
+  it.each(["coworker", "incident"] as const)(
+    "a %s retry of a deploy held after a failed restore grants that deploy and lifts its hold",
+    async (who) => {
+      const f = fixture();
+      await deployHead(f);
+      const held = f.lastDeploy();
+      f.finish("not_restored", { cause: "install", plugins: ["one"] });
+      await f.pass();
+      const plugin = must(f.runs.holds("gh")[0]);
+      expect(plugin).toMatchObject({
+        cause: "plugin",
+        attempt: { id: must(held.attemptId), commit: held.commit },
+      });
+      const actor = who === "coworker" ? coworker : incident(`hold:${plugin.generation}`);
+      expect(await f.act("retry", actor)).toMatchObject({
+        ok: true,
+        reply: expect.stringContaining(
+          text.cleared([text.clearedAttempt(must(held.commit))], false),
+        ),
+      });
+      expect(f.runs.holds("gh")).toEqual([]);
+      expect(f.landingStore.permissions("gh")).toEqual([
+        expect.objectContaining({ attemptId: held.attemptId }),
+      ]);
+      await f.pass();
+      expect(f.lastDeploy()).toMatchObject({ commit: held.commit, retryOf: held.attemptId });
+    },
+  );
+
+  it("an incident's retry of a held deploy grants that deploy, not an older failure", async () => {
+    const f = fixture();
+    await f.pass();
+    const older = f.push();
+    const newer = f.push();
+    await f.pass();
+    const failed = f.lastDeploy();
+    expect(failed).toMatchObject({ commit: newer, state: "running" });
+    f.finish("failed", { cause: "install", reason: "boom", restoredTo: M0 });
+    await f.pass();
+    const held = f.lastDeploy();
+    expect(held).toMatchObject({ commit: older, state: "running" });
+    f.finish("not_restored", { cause: "install", plugins: ["one"] });
+    await f.pass();
+    const plugin = must(f.runs.holds("gh")[0]);
+    expect(await f.act("retry", incident(`attempt:${failed.attemptId}`))).toMatchObject({
+      ok: false,
+      refusal: "not_this_incident",
+    });
+    expect(await f.act("retry", incident(`hold:${plugin.generation}`))).toMatchObject({
       ok: true,
-      reply: expect.stringContaining(text.cleared([text.clearedAttempt(commit)], false)),
     });
     expect(f.runs.holds("gh")).toEqual([]);
     expect(f.landingStore.permissions("gh")).toEqual([
-      expect.objectContaining({ attemptId: failed.attemptId }),
+      expect.objectContaining({ attemptId: held.attemptId }),
     ]);
   });
 
@@ -1885,7 +1936,14 @@ describe("agents' commands", () => {
     for (const sql of MIGRATIONS.slice(at)) db.exec(sql);
     const runs = new ReleaseStore(db);
     expect(runs.holds("gh")).toEqual([
-      { cause: "person", generation: 1, reason: "boom", actor: "before step 9", since: 5 },
+      {
+        cause: "person",
+        generation: 1,
+        reason: "boom",
+        actor: "before step 9",
+        since: 5,
+        attempt: null,
+      },
     ]);
     expect(runs.holds("off")).toEqual([]);
     expect(runs.addHold("gh", "plugin", "x", "plugin", 7)).toBe(2);

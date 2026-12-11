@@ -46,6 +46,10 @@ const pull: PullRequest = {
   baseRef: "main",
 };
 const result = { blockers: [{ file: "x", line: 1, scenario: "lost data" }] };
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("missing");
+  return value;
+}
 function fixture(mode: "live" | "shadow" = "live") {
   const db = new Database(":memory:");
   MIGRATIONS.forEach((sql) => db.exec(sql));
@@ -69,6 +73,10 @@ function fixture(mode: "live" | "shadow" = "live") {
       )
       .run(threadId, providerId);
   claimant("claude-code");
+  const observe = (providerId: string, model: string, threadId: string) =>
+    links.observeChatModel("a/b", 1, { serverId: "linux", threadId, providerId }, model, 1);
+  const gap = (providerId: string, threadId: string) =>
+    links.markChatModelGap("a/b", 1, { serverId: "linux", threadId, providerId });
   const io = {
     warn: vi.fn(),
     prepare: vi.fn(async (_row: { pr: number }) => ({
@@ -115,8 +123,11 @@ function fixture(mode: "live" | "shadow" = "live") {
       configured = value;
     },
     queue: () => releases.queue({ ...target, ...config }, now),
+    view: () => must(releases.view(true).targets[0]),
     claimant,
     record,
+    observe,
+    gap,
     io,
     reviews,
     rows,
@@ -406,15 +417,21 @@ it("sends a Codex author's pull to Claude and falls back past an exhausted model
 
 it("keeps both families of a pull written with two models out of the review", async () => {
   const f = family([opus, astra, glm]);
-  f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  f.observe("codex", "gpt-6.2-astra", "earlier");
   await f.pass();
   expect(f.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
   const g = family([opus, astra, glm]);
-  g.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  g.observe("codex", "gpt-6.2-astra", "earlier");
   g.cool(glm);
   await g.pass();
   expect(g.rows()[0]?.state).toBe("waiting_models");
   expect(g.io.prepare).not.toHaveBeenCalled();
+  expect(g.view().queue[0]?.families).toEqual({
+    required: 1,
+    passed: 0,
+    configured: 1,
+    limitedUntil: 1e15,
+  });
 });
 
 it("re-picks after a co-author trailer, cools the model that ran and remembers the trailer", async () => {
@@ -472,7 +489,7 @@ it("keeps the family of an earlier claimant whose model read failed", async () =
   const f = family([opus, astra, glm]);
   f.claimant("claude-code", "first");
   f.record({}, "first");
-  f.links.markChatModelGap("a/b", 1, "claude-code");
+  f.gap("claude-code", "first");
   f.claimant("codex", "second");
   f.record({}, "second");
   await f.pass();
@@ -484,13 +501,17 @@ it("needs passing reviews from two families when an earlier claimant's family is
   f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
   f.claimant("acp-opencode", "first");
   f.record({}, "first");
-  f.links.markChatModelGap("a/b", 1, "acp-opencode");
+  f.gap("acp-opencode", "first");
   f.claimant("codex", "second");
   f.record({}, "second");
   await f.pass();
   expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
   await f.reviews.verdict("reviewer", { blockers: [] });
   expect(f.queue()).toEqual([]);
+  expect(f.view().queue[0]).toMatchObject({
+    review: "reviewing",
+    families: { required: 2, passed: 1, configured: 2, limitedUntil: null },
+  });
   f.keep();
   await f.pass();
   expect(f.rows().map((r) => r.state)).toEqual(["done", "running"]);
@@ -498,6 +519,7 @@ it("needs passing reviews from two families when an earlier claimant's family is
   expect(f.queue()).toEqual([]);
   await f.reviews.verdict("reviewer", { blockers: [] });
   expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+  expect(f.view().queue[0]).toMatchObject({ review: "accepted" });
   f.db.prepare("UPDATE release_reviews SET model_key=? WHERE attempt=2").run(key(opus));
   expect(f.queue()).toEqual([]);
 });
@@ -507,10 +529,10 @@ it("needs one more family for each author whose family is unknown", async () => 
   f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
   f.claimant("acp-opencode", "first");
   f.record({}, "first");
-  f.links.markChatModelGap("a/b", 1, "acp-opencode");
+  f.gap("acp-opencode", "first");
   f.claimant("acp-other", "third");
   f.record({}, "third");
-  f.links.observeChatModel("a/b", 1, "acp-other", "kimi-k3", 1);
+  f.observe("acp-other", "kimi-k3", "third");
   f.claimant("codex", "second");
   f.record({}, "second");
   for (const reviewer of [opus, glm]) {
@@ -526,24 +548,83 @@ it("needs one more family for each author whose family is unknown", async () => 
   expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
 });
 
+it("counts two tasks on one provider whose model reads failed as two authors", async () => {
+  const f = family([opus, astra, glm, deepseek]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  for (const thread of ["first", "second"]) {
+    f.claimant("acp-opencode", thread);
+    f.record({}, thread);
+    f.gap("acp-opencode", thread);
+  }
+  for (let i = 0; i < 2; i++) {
+    await f.pass();
+    await f.reviews.verdict("reviewer", { blockers: [] });
+    expect(f.queue()).toEqual([]);
+    f.keep();
+  }
+  await f.pass();
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+});
+
+it("keeps a task whose model read once failed as an author of unknown family after a later read", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.claimant("acp-opencode");
+  f.gap("acp-opencode", "author");
+  f.observe("acp-opencode", "opencode-go/glm-5.3", "author");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toEqual([]);
+});
+
+it("waits for the model of a new task on a provider whose earlier task was read", async () => {
+  const f = family([opus, astra, glm]);
+  f.claimant("acp-opencode", "first");
+  f.record({}, "first");
+  f.observe("acp-opencode", "gpt-6.2-astra", "first");
+  f.claimant("acp-opencode", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.rows()[0]).toMatchObject({ state: "queued", owner_attention: null });
+  expect(f.io.prepare).not.toHaveBeenCalled();
+  f.observe("acp-opencode", "opencode-go/glm-5.3", "second");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
+});
+
+it("starts no review when a co-author trailer leaves too few families for an unknown author", async () => {
+  const f = family([opus, astra]);
+  f.claimant("acp-opencode");
+  f.gap("acp-opencode", "author");
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: ["gpt"] });
+  await f.pass();
+  expect(f.io.prepare).toHaveBeenCalledOnce();
+  expect(f.io.spawn).not.toHaveBeenCalled();
+  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: "no_family" }]);
+});
+
 it("says when no configured reviewer family is left, apart from a limit", async () => {
   const f = family([opus, astra, glm]);
   f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
   f.claimant("acp-opencode", "first");
   f.record({}, "first");
-  f.links.markChatModelGap("a/b", 1, "acp-opencode");
+  f.gap("acp-opencode", "first");
   f.claimant("acp-other", "third");
   f.record({}, "third");
-  f.links.observeChatModel("a/b", 1, "acp-other", "kimi-k3", 1);
+  f.observe("acp-other", "kimi-k3", "third");
   f.claimant("codex", "second");
   f.record({}, "second");
-  for (let i = 0; i < 2; i++) {
-    await f.pass();
-    await f.reviews.verdict("reviewer", { blockers: [] });
-    f.keep();
-  }
   await f.pass();
-  expect(f.rows().at(-1)).toMatchObject({ state: "waiting_models", owner_attention: "no_family" });
+  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: "no_family" }]);
+  expect(f.io.prepare).not.toHaveBeenCalled();
+  expect(f.view().queue[0]?.families).toEqual({
+    required: 3,
+    passed: 0,
+    configured: 2,
+    limitedUntil: null,
+  });
   expect(f.queue()).toEqual([]);
 });
 
@@ -582,7 +663,7 @@ it("waits silently for the first model read of an unfixed provider", async () =>
   await f.pass();
   expect(f.rows()[0]).toMatchObject({ state: "queued", owner_attention: null });
   expect(f.io.prepare).not.toHaveBeenCalled();
-  f.links.observeChatModel("a/b", 1, "acp-opencode", "opencode-go/glm-5.3", 1);
+  f.observe("acp-opencode", "opencode-go/glm-5.3", "author");
   await f.pass();
   expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
 });
@@ -600,7 +681,7 @@ it("replaces a verdict that does not count before the queue can use it", async (
   expect(f.queue()).toEqual([]);
   await f.reviews.verdict("reviewer", { blockers: [] });
   expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
-  f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  f.observe("codex", "gpt-6.2-astra", "earlier");
   f.keep();
   await f.pass();
   expect(f.rows()).toHaveLength(3);
@@ -613,7 +694,7 @@ it("keeps a head out of the queue when its reviewer turns out to share an author
   f.io.spawn.mockImplementation(async (row: { pr: number }) => `reviewer-${row.pr}`);
   f.io.prepare.mockImplementation(async (row: { pr: number }) => {
     if (row.pr === 2) {
-      f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+      f.observe("codex", "gpt-6.2-astra", "earlier");
       await f.reviews.verdict("reviewer-1", { blockers: [] });
     }
     return { path: "/tree", families: [] };
@@ -814,4 +895,22 @@ it("keeps every review row when the owner approval is dropped from the schema", 
   expect(
     db.prepare("SELECT name FROM sqlite_master WHERE name='release_approvals'").get(),
   ).toBeUndefined();
+});
+
+it("keeps each gap stored before tasks were told apart as an author of its provider", () => {
+  const db = new Database(":memory:");
+  const at = MIGRATIONS.findIndex((sql) => sql.startsWith("CREATE TABLE pr_claimant_reads"));
+  for (const sql of MIGRATIONS.slice(0, at)) db.exec(sql);
+  db.prepare("INSERT INTO pr_author_gaps VALUES ('a/b', 1, 'acp-opencode')").run();
+  for (const sql of MIGRATIONS.slice(at)) db.exec(sql);
+  expect(db.prepare("SELECT * FROM pr_claimant_reads").all()).toEqual([
+    {
+      repo: "a/b",
+      number: 1,
+      server_id: "",
+      thread_id: "provider:acp-opencode",
+      provider_id: "acp-opencode",
+      gap: 1,
+    },
+  ]);
 });

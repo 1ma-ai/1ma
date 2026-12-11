@@ -33,7 +33,7 @@ In projects without a remote, tasks get the claim tool once the machine finds a 
 - **Server role**: `executor` by default, which only lets its chats claim
   pull requests; choose `control` on the one server that keeps the record.
 - **Executor server URL**: the other 1ma server, empty while there is none.
-- **Main coworker task**: the pinned chat that acts as the main bot.
+- **Main coworker task**: the pinned chat that starts chats on servers and gets the question cards.
 - **Superagent coworker** and **Superagent coworker's repository**: the 1ma
   Coworkers bot whose own tasks get the release commands, and the
   repository of the one release target they act on.

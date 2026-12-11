@@ -28,6 +28,12 @@ export interface HoldRow {
   reason: string | null;
   actor: string;
   since: number;
+  attempt: HeldAttempt | null;
+}
+
+export interface HeldAttempt {
+  readonly id: string;
+  readonly commit: string;
 }
 
 export const RUN_STEPS = [
@@ -185,13 +191,24 @@ export class ReleaseStore {
   }
 
   holds(targetId: string): HoldRow[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT cause, generation, reason, actor, since FROM release_holds WHERE target_id = ?`,
-        )
-        .all(targetId) as HoldRow[]
-    ).sort((a, b) => HOLD_CAUSES.indexOf(a.cause) - HOLD_CAUSES.indexOf(b.cause));
+    const rows = this.db
+      .prepare(
+        `SELECT cause, generation, reason, actor, since, attempt_id, commit_sha
+         FROM release_holds WHERE target_id = ?`,
+      )
+      .all(targetId) as (Omit<HoldRow, "attempt"> & {
+      attempt_id: string | null;
+      commit_sha: string | null;
+    })[];
+    return rows
+      .map(({ attempt_id, commit_sha, ...row }) => ({
+        ...row,
+        attempt:
+          attempt_id === null || commit_sha === null
+            ? null
+            : { id: attempt_id, commit: commit_sha },
+      }))
+      .sort((a, b) => HOLD_CAUSES.indexOf(a.cause) - HOLD_CAUSES.indexOf(b.cause));
   }
 
   // Writes the hold of `cause`, replacing an earlier one of the same cause, and returns its
@@ -202,6 +219,7 @@ export class ReleaseStore {
     reason: string | null,
     actor: string,
     now: number,
+    attempt: HeldAttempt | null = null,
   ): number {
     return this.db.transaction(() => {
       const { generation } = this.db
@@ -213,10 +231,20 @@ export class ReleaseStore {
         .get(targetId) as { generation: number };
       this.db
         .prepare(
-          `INSERT OR REPLACE INTO release_holds (target_id, cause, generation, reason, actor, since)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO release_holds
+             (target_id, cause, generation, reason, actor, since, attempt_id, commit_sha)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(targetId, cause, generation, reason, actor, now);
+        .run(
+          targetId,
+          cause,
+          generation,
+          reason,
+          actor,
+          now,
+          attempt?.id ?? null,
+          attempt?.commit ?? null,
+        );
       return generation;
     })();
   }
@@ -229,6 +257,14 @@ export class ReleaseStore {
            VALUES (?, ?, ?, ?)`,
         )
         .run(targetId, fact, actor, now).changes === 1
+    );
+  }
+
+  agentRetried(targetId: string, fact: string): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 FROM release_agent_retries WHERE target_id = ? AND fact = ?`)
+        .get(targetId, fact) !== undefined
     );
   }
 

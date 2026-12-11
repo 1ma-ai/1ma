@@ -11,7 +11,7 @@ import type {
   ReleaseTargetView,
   REVIEW_STATES,
 } from "./panel-contract.js";
-import { ready } from "./reviews.js";
+import { ready, type ReviewProgress } from "./reviews.js";
 import {
   DEFAULT_TIMEOUTS,
   advanceRun,
@@ -83,12 +83,14 @@ export function targetProblem(target: Target, refusal: TargetRefusal | null = nu
   return null;
 }
 
-function reviewState(row: LatestReview): (typeof REVIEW_STATES)[number] {
+// A passing verdict is `accepted` only once the head's reviews release it; until then more
+// families review it.
+function reviewState(row: LatestReview, counts: boolean): (typeof REVIEW_STATES)[number] {
   if (row.attempt_id === null) return "none";
   if (row.state === "failed") return "failed";
   if (row.state !== "done") return "reviewing";
   if (row.blockers_json !== "[]") return "blockers";
-  return "accepted";
+  return counts ? "accepted" : "reviewing";
 }
 
 function needsHelper(row: LatestReview): boolean {
@@ -120,6 +122,7 @@ export class Releases {
     private readonly reviews: {
       retry(repo: string, pr: number, head: string): boolean;
       counts(repo: string, pr: number, head: string): boolean;
+      progress(repo: string, pr: number, head: string): ReviewProgress | null;
     },
     private readonly now: () => number = Date.now,
     private readonly newId: () => string = randomUUID,
@@ -232,6 +235,7 @@ export class Releases {
             ),
           ),
         ),
+      reviewed: (head) => this.reviews.counts(target.repo, head.pr, head.sha),
       newAttemptId: this.newId,
       now: this.now,
     };
@@ -409,18 +413,25 @@ export class Releases {
     const target = this.targets().find((t) => t.id === action.targetId);
     if (!target || (actor.kind !== "panel" && actor.repo !== target.repo))
       return refuse("unknown_target");
-    const result = await this.dispatch(target, action, actor);
-    this.store.journal(
-      target.id,
-      actorName(actor),
-      action.action === "retry_review" ? `retry_review #${action.pr}` : action.action,
-      result.refusal ?? "done",
-      this.now(),
-    );
+    // The journal line commits with the change it records, so neither exists without the other.
+    const record = (result: ActResult) => {
+      this.store.journal(
+        target.id,
+        actorName(actor),
+        action.action === "retry_review" ? `retry_review #${action.pr}` : action.action,
+        result.refusal ?? "done",
+        this.now(),
+      );
+      return result;
+    };
+    const result =
+      action.action === "retry_run" && actor.kind === "panel"
+        ? await this.retryRun(target, action.attemptId, record)
+        : this.db.transaction(() => record(this.dispatch(target, action, actor)))();
     return this.changed(result);
   }
 
-  private async dispatch(target: Target, action: ReleaseAction, actor: Actor): Promise<ActResult> {
+  private dispatch(target: Target, action: ReleaseAction, actor: Actor): ActResult {
     const landings = target.landing === "github" ? this.landings : null;
     const agent = actor.kind !== "panel";
     switch (action.action) {
@@ -454,7 +465,7 @@ export class Releases {
         return { ok: refusal === null, refusal, reply };
       }
       case "retry_run":
-        return agent ? refuse("not_allowed") : await this.retryRun(target, action.attemptId);
+        return refuse("not_allowed");
       case "retry_review": {
         if (agent) return refuse("not_allowed");
         if (!this.current(target, action.pr, action.head)) return refuse("not_current");
@@ -470,7 +481,11 @@ export class Releases {
     return result;
   }
 
-  private async retryRun(target: Target, attemptId: string): Promise<ActResult> {
+  private async retryRun(
+    target: Target,
+    attemptId: string,
+    record: (result: ActResult) => ActResult,
+  ): Promise<ActResult> {
     const last = this.store.lastFinished(target.id);
     if (
       !last ||
@@ -480,7 +495,7 @@ export class Releases {
       last.outcome === "reverted" ||
       this.store.liveRun(target.id) !== null
     ) {
-      return refuse("not_allowed");
+      return record(refuse("not_allowed"));
     }
     if (last.outcome === "stopped_unknown") {
       let main: string | null;
@@ -493,16 +508,16 @@ export class Releases {
           })
         ).sha;
       } catch {
-        return refuse("failed");
+        return record(refuse("failed"));
       }
-      if (main !== last.baseSha) return refuse("main_moved");
+      if (main !== last.baseSha) return record(refuse("main_moved"));
     }
-    const retried = this.db.transaction(() => {
-      if (!this.store.retryRun(target.id, attemptId, this.now())) return false;
+    return this.db.transaction(() => {
+      if (!this.store.retryRun(target.id, attemptId, this.now()))
+        return record(refuse("not_allowed"));
       if (last.outcome === "stopped_unknown") this.store.liftHolds(target.id, ["plugin"]);
-      return true;
+      return record(done);
     })();
-    return retried ? done : refuse("not_allowed");
   }
 
   // Findings whose author cannot be reached or stays silent go to a helper task, one per head,
@@ -540,14 +555,21 @@ export class Releases {
     }
   }
 
-  // The one target of `repo` as an agent sees it: the panel's view, the holds by cause, the agent
-  // retries used and the last commands.
+  // The one target of `repo` as an agent sees it: the panel's view with the first queue rows and
+  // the agent's own Retry, the holds by cause, the agent retries used and the last commands.
   agentStatus(repo: string) {
     const [target, ...more] = this.targets().filter((t) => t.repo === repo);
     if (!target || more.length > 0) return null;
     const iso = (at: number) => new Date(at).toISOString();
+    const view = this.targetView(target);
+    const retry =
+      target.landing === "github" ? (this.landings?.agentRetryable(target) ?? null) : null;
     return {
-      ...this.targetView(target),
+      ...view,
+      queue: view.queue.slice(0, AGENT_STATUS_ROWS),
+      queueMore: Math.max(0, view.queue.length - AGENT_STATUS_ROWS),
+      canRetryLanding: retry !== null && !retry.used,
+      retryNote: retry?.used ? landingStrings.agentRetryUsed(retry.attempt.commit) : null,
       holds: this.store.holds(target.id).map((hold) => ({ ...hold, since: iso(hold.since) })),
       agentRetries: this.store
         .agentRetries(target.id, AGENT_STATUS_ROWS)
@@ -584,7 +606,7 @@ export class Releases {
         .prepare<[string], LatestReview>(`${latestReviews} ORDER BY p.number`)
         .all(target.repo)
         .map((row) => {
-          const review = reviewState(row);
+          const review = reviewState(row, this.reviews.counts(target.repo, row.pr, row.head_sha));
           return {
             pr: row.pr,
             head: row.head_sha,
@@ -592,6 +614,10 @@ export class Releases {
             attention: row.owner_attention,
             helperThreadId: row.helper_thread,
             canRetry: review === "failed",
+            families:
+              row.attempt_id === null
+                ? null
+                : this.reviews.progress(target.repo, row.pr, row.head_sha),
           };
         }),
       run: live && {

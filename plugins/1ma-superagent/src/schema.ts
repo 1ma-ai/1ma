@@ -439,7 +439,8 @@ export const MIGRATIONS: string[] = [
   // Holds by cause since step 9: a person's Stop, a plugin failure and an incident task's decision
   // to keep a target stopped are separate rows, so lifting one never lifts another. `generation`
   // grows with every write on a target and names the hold an incident task answers. An old row
-  // cannot show whether a plugin write replaced a Stop, so it becomes a person's hold.
+  // cannot show whether a plugin write replaced a Stop, so it becomes a person's hold. A plugin hold
+  // of a landing names the deploy attempt it stopped, so a Retry grants exactly that one.
   `CREATE TABLE release_holds (
     target_id TEXT NOT NULL,
     cause TEXT NOT NULL CHECK (cause IN ('person', 'plugin', 'kept')),
@@ -447,6 +448,9 @@ export const MIGRATIONS: string[] = [
     reason TEXT,
     actor TEXT NOT NULL,
     since INTEGER NOT NULL,
+    attempt_id TEXT,
+    commit_sha TEXT,
+    CHECK ((attempt_id IS NULL) = (commit_sha IS NULL)),
     PRIMARY KEY (target_id, cause)
   ) STRICT`,
   `CREATE TABLE release_hold_generations (
@@ -476,4 +480,20 @@ export const MIGRATIONS: string[] = [
     at INTEGER NOT NULL
   ) STRICT`,
   `CREATE INDEX release_acts_target ON release_acts (target_id, id)`,
+  // One row per task that claimed a PR and whose model was read: `gap` stays 1 once a read failed,
+  // since that task may have written with a model nobody saw. Two tasks on one provider are two
+  // rows, so each unread one is its own author. Old gaps knew only the provider; they keep one row
+  // each under a thread id no link can have.
+  `CREATE TABLE pr_claimant_reads (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    server_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    provider_id TEXT,
+    gap INTEGER NOT NULL CHECK (gap IN (0, 1)),
+    PRIMARY KEY (repo, number, server_id, thread_id)
+  ) STRICT`,
+  `INSERT INTO pr_claimant_reads (repo, number, server_id, thread_id, provider_id, gap)
+   SELECT repo, number, '', 'provider:' || provider_id, provider_id, 1 FROM pr_author_gaps`,
+  `DROP TABLE pr_author_gaps`,
 ];

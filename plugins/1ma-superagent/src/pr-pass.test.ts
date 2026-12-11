@@ -37,6 +37,9 @@ function pull(number: number, overrides: Partial<PullRequest> = {}): PullRequest
   };
 }
 
+const claimantReads = (db: Database.Database) =>
+  db.prepare("SELECT server_id,thread_id,provider_id,gap FROM pr_claimant_reads").all();
+
 function claimsOf(number: number, branch = `feature/${number}`, claimedAt = 1) {
   return { claims: [{ repo: "example/app", number, branch, claimedAt }] };
 }
@@ -158,7 +161,7 @@ function setup(options: {
 
 describe("runPrPass", () => {
   it("links a PR to the one chat that claimed it and records its model as provenance", async () => {
-    const { prStore, run } = setup({
+    const { db, prStore, run } = setup({
       threads: {
         mac: [{ id: "thr_mac", branch: "feature/7" }],
         linux: [{ id: "thr_linux", branch: "feature/7" }],
@@ -182,6 +185,9 @@ describe("runPrPass", () => {
         firstSeenAt: 10_000,
         lastSeenAt: 10_000,
       },
+    ]);
+    expect(claimantReads(db)).toEqual([
+      { server_id: "linux", thread_id: "thr_linux", provider_id: "claude-code", gap: 0 },
     ]);
   });
 
@@ -561,13 +567,16 @@ describe("runPrPass", () => {
   });
 
   it("marks a gap in provenance when the delivery server was not observed", async () => {
-    const { prStore, run } = setup({
+    const { db, prStore, run } = setup({
       threads: { mac: [], linux: [{ id: "thr_linux" }] },
       metadata: { thr_linux: claimsOf(7) },
       pulls: [pull(7)],
     });
     await run(10_000);
     expect(prStore.get("example/app", 7)?.provenanceGap).toBe(true);
+    expect(claimantReads(db)).toMatchObject([
+      { server_id: "linux", thread_id: "thr_linux", gap: 1 },
+    ]);
   });
 
   it("keeps the cursor where it was when the batch it covers is dropped", async () => {
