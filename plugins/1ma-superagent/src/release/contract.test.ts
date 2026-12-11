@@ -6,7 +6,6 @@ const push = {
   repo: "o/app",
   repoPath: "/src/app",
   reviewModels: [{ providerId: "claude-code", model: "opus" }],
-  ownerPaths: [],
   mode: "live",
   verify: ["pnpm", "check"],
   deploy: ["node", "deploy.mjs"],
@@ -18,7 +17,6 @@ const github = {
   repo: "o/gh",
   repoPath: "/src/gh",
   reviewModels: [{ providerId: "claude-code", model: "opus" }],
-  ownerPaths: [],
   mode: "live",
   landing: "github",
   workflow: "ci.yml",
@@ -34,6 +32,10 @@ describe("release target settings", () => {
     expect(parse(push)).toEqual([{ ...push, landing: "push" }]);
     const { mode: _mode, ...shadow } = push;
     expect(parse(shadow)).toEqual([{ ...shadow, mode: "shadow", landing: "push" }]);
+  });
+
+  it("reads a target stored with the owner paths of before step 9 and drops them", () => {
+    expect(parse({ ...push, ownerPaths: ["prices/**"] })).toEqual([{ ...push, landing: "push" }]);
   });
 
   it("reads a checkout stored as macRepoPath and refuses a target naming both keys", () => {

@@ -46,9 +46,11 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
   const sent: string[] = [];
   const reviewers: Record<string, { review: { attemptId: string } }> = {};
   const prompts = new Map<string, string>();
+  const runs = new Map<string, Parameters<PluginBbSdk["threads"]["spawn"]>[0]>();
   const spawn = vi.fn(async (args: Parameters<PluginBbSdk["threads"]["spawn"]>[0]) => {
     const id = "thr_review" + (Object.keys(reviewers).length + 1);
     reviewers[id] = reviewMetadata.parse(args.pluginMetadata);
+    runs.set(id, args);
     prompts.set(id, args.prompt ?? "");
     return makeThreadResponse({ id });
   });
@@ -73,7 +75,7 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
       ]),
     },
     experimental_callHostRpc: ({ method }) =>
-      method === "prepareReview" ? { path: "/detached", ownerNeeded: false, families: [] } : null,
+      method === "prepareReview" ? { path: "/detached", families: [] } : null,
     sdk: {
       system: { config: async () => ({ primaryHostId: "mac" }) },
       projects: {
@@ -99,7 +101,42 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
           },
         },
         get: async ({ threadId }) =>
-          makeThreadResponse({ id: threadId, originPluginId: "1ma-superagent" }),
+          makeThreadResponse({
+            id: threadId,
+            originPluginId: "1ma-superagent",
+            providerId: runs.get(threadId)?.providerId,
+          }),
+        defaultExecutionOptions: async ({ threadId }) => {
+          const run = runs.get(threadId);
+          return run?.model === undefined
+            ? null
+            : {
+                model: run.model,
+                reasoningLevel: run.reasoningLevel ?? "medium",
+                permissionMode: "auto" as const,
+                serviceTier: "default",
+                source: "client/thread/start" as const,
+              };
+        },
+        events: {
+          list: async ({ threadId }) => {
+            const run = runs.get(threadId);
+            return (
+              run?.model === undefined
+                ? []
+                : [
+                    {
+                      id: `${threadId}:0`,
+                      seq: 0,
+                      type: "client/turn/requested",
+                      data: {
+                        execution: { model: run.model, reasoningLevel: run.reasoningLevel ?? "" },
+                      },
+                    },
+                  ]
+            ) as never;
+          },
+        },
         getPluginMetadata: async ({ threadId }) => reviewers[threadId],
         delete: async ({ threadId }) => ({ ok: true, threadId }),
       },
@@ -232,7 +269,7 @@ it("reviews the pull request of a server that calls in and takes its author's re
     expect(
       await mac.harness.behavior.callAgentTool(
         "sa_review_verdict",
-        { blockers: [{ file: "a", line: 1, scenario: "loses data" }], ownerNeeded: false },
+        { blockers: [{ file: "a", line: 1, scenario: "loses data" }] },
         { threadId: "thr_review1", projectId: "app" },
       ),
     ).toBe("ok");

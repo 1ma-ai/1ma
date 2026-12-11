@@ -20,7 +20,8 @@ import type {
   ReleaseRangeInput,
 } from "../host-contract.js";
 import type { BuildVerdict } from "./build-verdict.mjs";
-import type { Target } from "./contract.js";
+import { type Actor, actorName, type Target } from "./contract.js";
+import type { ActionRefusal } from "./panel-contract.js";
 import type { Attempt, InstallRecord, LivePlugin } from "./install-record.mjs";
 import {
   type Action,
@@ -61,9 +62,12 @@ import {
   type MergeLanding,
   type OutboxMessage,
   type OwedMessage,
+  type HeldAttempt,
   type ReleaseStore,
   type ReportedFact,
   factKey,
+  HOLD_CAUSES,
+  holdGeneration,
 } from "./store.js";
 
 export const RECOGNISE_AFTER_MS = 90_000;
@@ -254,25 +258,105 @@ export class GithubLandings {
     return runCommand(this.commandState(target), "retry").effect.kind === "grant";
   }
 
-  act(target: Target, command: Command): string {
-    const { store, runs, now } = this.deps;
-    const result = runCommand(this.commandState(target), command);
-    switch (result.effect.kind) {
-      case "hold":
-        runs.setHold(target.id, true, null, now());
-        break;
-      case "clear_hold":
-        runs.setHold(target.id, false, null, now());
-        break;
-      case "grant":
-        store.grantRetry(target.id, result.effect.retryable, now());
-        break;
-      case "none":
-        break;
-    }
+  // The deploy a coworker's Retry would grant now, and whether its commit's one agent retry is
+  // spent; null when there is none.
+  agentRetryable(target: Target): { attempt: HeldAttempt; used: boolean } | null {
+    const state = this.commandState(target);
+    if (state.landing !== null) return null;
+    const { held, failed } = this.retryCandidates(target, state);
+    const attempt = held ?? failed;
+    if (attempt === null) return null;
+    return { attempt, used: this.deps.runs.agentRetried(target.id, `commit:${attempt.commit}`) };
+  }
+
+  private retryCandidates(target: Target, state: CommandState) {
+    const holds = this.deps.runs.holds(target.id);
+    const plugin = holds.find((h) => h.cause === "plugin") ?? null;
+    return {
+      holds,
+      plugin,
+      held: plugin?.attempt ?? null,
+      failed: state.decision?.retryable.attempt ?? null,
+    };
+  }
+
+  act(
+    target: Target,
+    command: Command,
+    actor: Actor,
+  ): { refusal: ActionRefusal | null; reply: string } {
+    const { db, store, runs, now } = this.deps;
+    const outcome = db.transaction((): { refusal: ActionRefusal | null; note: string | null } => {
+      const state = this.commandState(target);
+      if (command === "retry" && actor.kind !== "panel")
+        return this.agentRetry(target, state, actor);
+      if (command === "continue" && actor.kind === "incident") {
+        const generation = holdGeneration(actor.stopKey);
+        if (generation !== null && runs.liftHolds(target.id, ["plugin"], generation) === 1)
+          return { refusal: null, note: text.continued };
+        return runs.holds(target.id).some((h) => h.cause !== "plugin")
+          ? { refusal: "held_by_person", note: text.heldByPerson }
+          : { refusal: "not_this_incident", note: text.notThisIncident };
+      }
+      const result = runCommand(state, command);
+      switch (result.effect.kind) {
+        case "hold":
+          runs.addHold(target.id, "person", null, actorName(actor), now());
+          break;
+        case "clear_hold":
+          runs.liftHolds(target.id, HOLD_CAUSES);
+          break;
+        case "grant":
+          store.grantRetry(target.id, result.effect.retryable, now());
+          break;
+        case "none":
+          break;
+      }
+      return { refusal: null, note: result.note === null ? null : noteText(result.note) };
+    })();
     const status = this.status(target);
-    const note = result.note === null ? null : noteText(result.note);
-    return note === null ? status : `${note}. ${status}`;
+    return {
+      refusal: outcome.refusal,
+      reply: outcome.note === null ? status : `${outcome.note}. ${status}`,
+    };
+  }
+
+  // An agent retries a held deploy, or else the newest decision's failed deploy, once per commit.
+  // An incident task retries only the deploy or the plugin hold it answers. The plugin hold of the
+  // retried deploy is lifted with the grant; a person's or a kept hold stays.
+  private agentRetry(
+    target: Target,
+    state: CommandState,
+    actor: Exclude<Actor, { kind: "panel" }>,
+  ): { refusal: ActionRefusal | null; note: string | null } {
+    const { store, runs, now } = this.deps;
+    if (state.landing !== null) return { refusal: null, note: text.inFlight(state.landing.kind) };
+    const { holds, plugin, held, failed } = this.retryCandidates(target, state);
+    let attempt: HeldAttempt | null = held ?? failed;
+    if (actor.kind === "incident") {
+      const ownsHold =
+        plugin !== null &&
+        (plugin.generation === holdGeneration(actor.stopKey) ||
+          (held !== null && actor.stopKey === `attempt:${held.id}`));
+      const ownsFailure =
+        plugin === null && failed !== null && actor.stopKey === `attempt:${failed.id}`;
+      if (!ownsHold && !ownsFailure)
+        return { refusal: "not_this_incident", note: text.notThisIncident };
+      if (holds.some((h) => h.cause !== "plugin"))
+        return { refusal: "held_by_person", note: text.heldByPerson };
+      attempt = ownsHold ? held : failed;
+    }
+    if (attempt === null) return { refusal: "not_allowed", note: text.agentNothingToRetry };
+    if (!runs.takeAgentRetry(target.id, `commit:${attempt.commit}`, actorName(actor), now()))
+      return { refusal: "agent_retry_used", note: text.agentRetryUsed(attempt.commit) };
+    const retryable: Retryable = { attempt, backoffs: [], retryAt: false };
+    store.grantRetry(target.id, retryable, now());
+    if (plugin !== null && held === attempt)
+      runs.liftHolds(target.id, ["plugin"], plugin.generation);
+    return {
+      refusal: null,
+      note: text.cleared(clearedItems(retryable), runs.isHeld(target.id)),
+    };
   }
 
   private decision(target: Target): DecisionRow | null {
@@ -291,7 +375,7 @@ export class GithubLandings {
           : landing.kind === "merge"
             ? { kind: "merge", pr: landing.pr, sha: landing.head }
             : { kind: "deploy", sha: landing.commit },
-      hold: hold === null ? null : { reason: hold.reason },
+      hold: hold === null ? null : { reason: hold.reason, person: hold.cause === "person" },
       decision: decision === null ? null : { line: decision.line, retryable: decision.retryable },
     };
   }
@@ -644,7 +728,10 @@ class Pass {
     if (!read.ok || read.record === null) {
       if (now - landing.startedAt < RECORD_UNREADABLE_STOP_MS) return;
       const reason = text.recordUnreadable(landing.commit);
-      this.stop(`stop:record:${landing.attemptId}`, reason);
+      this.stop(`stop:record:${landing.attemptId}`, reason, {
+        id: landing.attemptId,
+        commit: landing.commit,
+      });
       await this.endDeploy(landing, "stopped", reason);
       return;
     }
@@ -661,7 +748,10 @@ class Pass {
         return;
       case "stopped": {
         const reason = stopText(outcome.stop);
-        this.stop(`stop:${landing.attemptId}`, reason);
+        this.stop(`stop:${landing.attemptId}`, reason, {
+          id: landing.attemptId,
+          commit: landing.commit,
+        });
         await this.endDeploy(landing, "stopped", reason);
         this.clear("deploy_not_run", "deploy_blocked");
         return;
@@ -726,7 +816,7 @@ class Pass {
         this.store.deleteCondition(this.lease, key, this.now());
   }
 
-  private stop(key: string, reason: string): void {
+  private stop(key: string, reason: string, attempt: HeldAttempt | null = null): void {
     const now = this.now();
     this.deps.db.transaction(() => {
       const appended = this.store.appendIncidents(
@@ -734,7 +824,7 @@ class Pass {
         [{ key, kind: "hold", detail: reason }],
         now,
       );
-      if (appended === 1) this.deps.runs.setHold(this.id, true, reason, now);
+      if (appended === 1) this.deps.runs.addHold(this.id, "plugin", reason, "plugin", now, attempt);
     })();
   }
 
@@ -742,7 +832,8 @@ class Pass {
     const reported = this.store.reportedAttempts(this.id);
     for (const entry of owedReports(record, reported)) {
       const stop = reportOf(entry)?.stop ?? null;
-      if (stop !== null) this.stop(`stop:${entry.id}`, stopText(stop));
+      if (stop !== null)
+        this.stop(`stop:${entry.id}`, stopText(stop), { id: entry.id, commit: entry.commit });
     }
     for (const entry of outstanding(record, reported)) {
       if (!this.alive()) return;

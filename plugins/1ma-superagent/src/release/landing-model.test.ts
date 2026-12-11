@@ -189,7 +189,7 @@ class Model {
   refuseNext = false;
   removed = new Set<string>();
   removeDuring: string | null = null;
-  hold: { reason: string | null } | null = null;
+  hold: { reason: string | null; person: boolean } | null = null;
   landing: Landing | null = null;
   permissions = new Set<string>();
   usedPermissions = new Set<string>();
@@ -614,7 +614,7 @@ class Model {
       decision: this.previous,
     };
     const { effect } = runCommand(state, kind);
-    if (effect.kind === "hold") this.hold = { reason: null };
+    if (effect.kind === "hold") this.hold = { reason: null, person: true };
     if (effect.kind === "clear_hold") this.hold = null;
     if (effect.kind === "grant") {
       if (effect.retryable.attempt !== null) this.permissions.add(effect.retryable.attempt.id);
@@ -629,7 +629,7 @@ class Model {
   stop(key: string, reason: string) {
     if (this.stops.has(key)) return;
     this.stops.add(key);
-    this.hold = { reason };
+    if (!this.hold?.person) this.hold = { reason, person: false };
   }
 
   ready() {

@@ -1,3 +1,4 @@
+import { releasePanelStrings } from "../../strings.js";
 import { createFakeSdk } from "@get-bb/plugin-sdk/testing";
 import Database from "better-sqlite3";
 import { describe, expect, it, vi } from "vitest";
@@ -13,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { coAuthors, ownerPathChanged, TRAILER_FORMAT } from "./review-host.js";
+import { coAuthors, TRAILER_FORMAT } from "./review-host.js";
 import { trailerFamilies } from "./families.js";
 
 const target = {
@@ -45,7 +46,11 @@ const pull: PullRequest = {
   draft: false,
   baseRef: "main",
 };
-const result = { blockers: [{ file: "x", line: 1, scenario: "lost data" }], ownerNeeded: false };
+const result = { blockers: [{ file: "x", line: 1, scenario: "lost data" }] };
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("missing");
+  return value;
+}
 function fixture(mode: "live" | "shadow" = "live") {
   const db = new Database(":memory:");
   MIGRATIONS.forEach((sql) => db.exec(sql));
@@ -69,10 +74,13 @@ function fixture(mode: "live" | "shadow" = "live") {
       )
       .run(threadId, providerId);
   claimant("claude-code");
+  const observe = (providerId: string, model: string, threadId: string) =>
+    links.observeChatModel("a/b", 1, { serverId: "linux", threadId, providerId }, model, 1);
+  const gap = (providerId: string, threadId: string) =>
+    links.markChatModelGap("a/b", 1, { serverId: "linux", threadId, providerId });
   const io = {
     warn: vi.fn(),
-    prepare: vi.fn(async (_row: { pr: number }, _target: unknown) => ({
-      ownerNeeded: true,
+    prepare: vi.fn(async (_row: { pr: number }) => ({
       path: "/tree",
       families: [] as Family[],
     })),
@@ -81,6 +89,17 @@ function fixture(mode: "live" | "shadow" = "live") {
         "reviewer",
     ),
     find: vi.fn(async (): Promise<string | null> => null),
+    ranAs: vi.fn(
+      async (
+        _thread: string,
+      ): Promise<{
+        providerId: string;
+        turns: readonly { model: string; reasoningLevel: string }[];
+      } | null> => {
+        const asked = io.spawn.mock.lastCall?.[3];
+        return asked ? { providerId: asked.providerId, turns: [asked] } : null;
+      },
+    ),
     clean: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
     send: vi.fn(async (_message: unknown, _row: unknown) => "queued" as const),
@@ -96,8 +115,6 @@ function fixture(mode: "live" | "shadow" = "live") {
       state: string;
       model_index: number;
       owner_attention: string | null;
-      owner_needed: number;
-      owner_reason: string | null;
       attempt_id: string;
       model_key: string | null;
       reasoning: string | null;
@@ -112,8 +129,11 @@ function fixture(mode: "live" | "shadow" = "live") {
       configured = value;
     },
     queue: () => releases.queue({ ...target, ...config }, now),
+    view: () => must(releases.view(true).targets[0]),
     claimant,
     record,
+    observe,
+    gap,
     io,
     reviews,
     rows,
@@ -196,17 +216,31 @@ it("rejects foreign, repeated and stale verdicts and cleans accepted work", asyn
   expect(await f.reviews.verdict("reviewer", result)).toBe(true);
   expect(await f.reviews.verdict("reviewer", result)).toBe(false);
   expect(f.io.clean).toHaveBeenCalledOnce();
-  expect(f.rows()[0]?.owner_needed).toBe(1);
   const stale = fixture();
   await stale.pass();
   stale.record({ headSha: "b".repeat(40) });
   expect(await stale.reviews.verdict("reviewer", result)).toBe(false);
 });
-it("matches deletions and either name of a rename", () => {
-  const paths = "D\0legal/file\0R100\0old/name\0new/name\0";
-  for (const glob of ["legal/**", "old/**", "new/**"])
-    expect(ownerPathChanged(paths, [glob])).toBe(true);
-  expect(ownerPathChanged(paths, ["other/**"])).toBe(false);
+it("fails a running review when a turn sent past the hook runs below high or on another model", async () => {
+  for (const turn of [{ reasoningLevel: "medium" }, { model: "other" }]) {
+    const f = fixture();
+    await f.pass();
+    const [, model] = JSON.parse(must(f.rows()[0]?.model_key)) as string[];
+    f.reviews.dispatched("reviewer", { model: must(model), reasoningLevel: "high" });
+    f.reviews.dispatched("someone", { model: "other", reasoningLevel: "low" });
+    expect(f.rows().map((r) => r.state)).toEqual(["running"]);
+    f.reviews.dispatched("reviewer", { model: must(model), reasoningLevel: "high", ...turn });
+    expect(f.rows()[0]?.state).toBe("failed");
+    expect(await f.reviews.verdict("reviewer", result)).toBe(false);
+  }
+});
+it("releases a head only while its latest review has no findings", async () => {
+  const f = fixture();
+  await f.pass();
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.reviews.releases("a/b", 1, pull.headSha)).toBe(true);
+  f.db.prepare("UPDATE release_reviews SET blockers_json=?").run(JSON.stringify(result.blockers));
+  expect(f.reviews.releases("a/b", 1, pull.headSha)).toBe(false);
 });
 it("recognizes usage limits without treating transport failures as quota", () => {
   expect(usageLimit("rate-limit")).toBe(true);
@@ -248,7 +282,7 @@ it("starts exactly one dispute from the executor's reply", async () => {
 });
 it("starts the review again when the owner settles a claim conflict that stopped it", async () => {
   const f = fixture();
-  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: [] });
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
   await f.pass();
   expect(f.rows().map((r) => r.state)).toEqual(["running"]);
   f.db.prepare("UPDATE release_reviews SET retries=1").run();
@@ -259,8 +293,8 @@ it("starts the review again when the owner settles a claim conflict that stopped
   f.pick("author");
   await f.pass();
   expect(f.rows().map((r) => r.state)).toEqual(["failed", "running"]);
-  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
-  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
 });
 it("sends findings not yet delivered to the task the owner moved the link to", async () => {
   const f = fixture();
@@ -410,21 +444,26 @@ it("sends a Codex author's pull to Claude and falls back past an exhausted model
 
 it("keeps both families of a pull written with two models out of the review", async () => {
   const f = family([opus, astra, glm]);
-  f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  f.observe("codex", "gpt-6.2-astra", "earlier");
   await f.pass();
   expect(f.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
   const g = family([opus, astra, glm]);
-  g.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  g.observe("codex", "gpt-6.2-astra", "earlier");
   g.cool(glm);
   await g.pass();
   expect(g.rows()[0]?.state).toBe("waiting_models");
   expect(g.io.prepare).not.toHaveBeenCalled();
+  expect(g.view().queue[0]?.families).toEqual({
+    required: 1,
+    passed: 0,
+    configured: 1,
+    limitedUntil: 1e15,
+  });
 });
 
 it("re-picks after a co-author trailer, cools the model that ran and remembers the trailer", async () => {
   const f = family([opus, astra, glm, deepseek]);
   f.io.prepare.mockResolvedValue({
-    ownerNeeded: false,
     path: "/tree",
     families: ["gpt"],
   });
@@ -440,7 +479,6 @@ it("re-picks after a co-author trailer, cools the model that ran and remembers t
 it("waits without host work while remembered trailers exclude every free model", async () => {
   const f = family([opus, astra]);
   f.io.prepare.mockResolvedValue({
-    ownerNeeded: false,
     path: "/tree",
     families: ["gpt"],
   });
@@ -464,7 +502,7 @@ it("does not spawn when the target turns shadow while the tree is prepared", asy
   const f = family([opus, astra]);
   f.io.prepare.mockImplementation(async () => {
     f.config.mode = "shadow";
-    return { ownerNeeded: false, path: "/tree", families: [] };
+    return { path: "/tree", families: [] };
   });
   await f.pass();
   expect(f.io.spawn).not.toHaveBeenCalled();
@@ -478,29 +516,221 @@ it("keeps the family of an earlier claimant whose model read failed", async () =
   const f = family([opus, astra, glm]);
   f.claimant("claude-code", "first");
   f.record({}, "first");
-  f.links.markChatModelGap("a/b", 1, "claude-code");
+  f.gap("claude-code", "first");
   f.claimant("codex", "second");
   f.record({}, "second");
   await f.pass();
   expect(f.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
 });
 
-it("asks the owner when an earlier claimant's family is unknown", async () => {
+it("needs passing reviews from two families when an earlier claimant's family is unknown", async () => {
   const f = family([opus, astra, glm]);
-  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: [] });
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
   f.claimant("acp-opencode", "first");
   f.record({}, "first");
-  f.links.markChatModelGap("a/b", 1, "acp-opencode");
+  f.gap("acp-opencode", "first");
   f.claimant("codex", "second");
   f.record({}, "second");
   await f.pass();
   expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
-  expect(f.rows()[0]).toMatchObject({ owner_needed: 1, owner_reason: "author_model_unknown" });
-  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
-  expect(f.rows()[0]).toMatchObject({ owner_needed: 1, owner_reason: "author_model_unknown" });
+  await f.reviews.verdict("reviewer", { blockers: [] });
   expect(f.queue()).toEqual([]);
-  f.db.prepare("INSERT INTO release_approvals VALUES('a/b', 1, ?, 1)").run(pull.headSha);
-  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+  expect(f.view().queue[0]).toMatchObject({
+    review: "reviewing",
+    families: { required: 2, passed: 1, configured: 2, limitedUntil: null },
+  });
+  expect(releasePanelStrings.families(must(f.view().queue[0]))).toBe(
+    "1 of 2 reviewer families passed, 2 configured",
+  );
+  f.keep();
+  await f.pass();
+  expect(f.rows().map((r) => r.state)).toEqual(["done", "running"]);
+  expect(f.spawned()[1]).toEqual({ ...glm, reasoningLevel: "high" });
+  expect(f.queue()).toEqual([]);
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
+  expect(f.view().queue[0]).toMatchObject({ review: "accepted" });
+  expect(releasePanelStrings.families(must(f.view().queue[0]))).toBeNull();
+  f.db.prepare("UPDATE release_reviews SET model_key=? WHERE attempt=2").run(key(opus));
+  expect(f.queue()).toEqual([]);
+});
+
+it("needs one more family for each author whose family is unknown", async () => {
+  const f = family([opus, astra, glm, deepseek]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.claimant("acp-opencode", "first");
+  f.record({}, "first");
+  f.gap("acp-opencode", "first");
+  f.claimant("acp-other", "third");
+  f.record({}, "third");
+  f.observe("acp-other", "kimi-k3", "third");
+  f.claimant("codex", "second");
+  f.record({}, "second");
+  for (const reviewer of [opus, glm]) {
+    await f.pass();
+    expect(f.spawned().at(-1)).toEqual({ ...reviewer, reasoningLevel: "high" });
+    await f.reviews.verdict("reviewer", { blockers: [] });
+    expect(f.queue()).toEqual([]);
+    f.keep();
+  }
+  await f.pass();
+  expect(f.spawned().at(-1)).toEqual({ ...deepseek, reasoningLevel: "high" });
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
+});
+
+it("counts two tasks on one provider whose model reads failed as two authors", async () => {
+  const f = family([opus, astra, glm, deepseek]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  for (const thread of ["first", "second"]) {
+    f.claimant("acp-opencode", thread);
+    f.record({}, thread);
+    f.gap("acp-opencode", thread);
+  }
+  for (let i = 0; i < 2; i++) {
+    await f.pass();
+    await f.reviews.verdict("reviewer", { blockers: [] });
+    expect(f.queue()).toEqual([]);
+    f.keep();
+  }
+  await f.pass();
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
+});
+
+it("keeps a task whose model read once failed as an author of unknown family after a later read", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.claimant("acp-opencode");
+  f.gap("acp-opencode", "author");
+  f.observe("acp-opencode", "opencode-go/glm-5.3", "author");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toEqual([]);
+});
+
+it("waits for the model of a new task on a provider whose earlier task was read", async () => {
+  const f = family([opus, astra, glm]);
+  f.claimant("acp-opencode", "first");
+  f.record({}, "first");
+  f.observe("acp-opencode", "gpt-6.2-astra", "first");
+  f.claimant("acp-opencode", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.rows()[0]).toMatchObject({ state: "queued", owner_attention: null });
+  expect(f.io.prepare).not.toHaveBeenCalled();
+  f.observe("acp-opencode", "opencode-go/glm-5.3", "second");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
+});
+
+it("starts no review when a co-author trailer leaves too few families for an unknown author", async () => {
+  const f = family([opus, astra]);
+  f.claimant("acp-opencode");
+  f.gap("acp-opencode", "author");
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: ["gpt"] });
+  await f.pass();
+  expect(f.io.prepare).toHaveBeenCalledOnce();
+  expect(f.io.spawn).not.toHaveBeenCalled();
+  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: "no_family" }]);
+});
+
+it("starts no review for a pull with a gap stored before tasks were told apart", async () => {
+  const f = family([opus, astra, glm, deepseek]);
+  f.db
+    .prepare(
+      "INSERT INTO pr_claimant_reads VALUES ('a/b', 1, '', 'provider:acp-opencode', 'acp-opencode', 1)",
+    )
+    .run();
+  f.claimant("codex", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.io.spawn).not.toHaveBeenCalled();
+  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: "no_family" }]);
+  expect(f.view().queue[0]).toMatchObject({
+    families: { required: 4, passed: 0, configured: 3 },
+  });
+});
+
+it("releases a pull whose gap stored before tasks were told apart names a one-family provider", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.db
+    .prepare("INSERT INTO pr_claimant_reads VALUES ('a/b', 1, '', 'provider:codex', 'codex', 1)")
+    .run();
+  f.claimant("claude-code", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(true);
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
+});
+
+it("says when no configured reviewer family is left, apart from a limit", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.claimant("acp-opencode", "first");
+  f.record({}, "first");
+  f.gap("acp-opencode", "first");
+  f.claimant("acp-other", "third");
+  f.record({}, "third");
+  f.observe("acp-other", "kimi-k3", "third");
+  f.claimant("codex", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: "no_family" }]);
+  expect(f.io.prepare).not.toHaveBeenCalled();
+  expect(f.view().queue[0]?.families).toEqual({
+    required: 3,
+    passed: 0,
+    configured: 2,
+    limitedUntil: null,
+  });
+  expect(f.queue()).toEqual([]);
+});
+
+it("refuses a verdict from a model other than the one asked", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...astra, reasoningLevel: "high" }]);
+  const ran = (...turns: { providerId: string; model: string; reasoningLevel: string }[]) =>
+    f.io.ranAs.mockResolvedValueOnce({
+      providerId: turns[0]?.providerId ?? astra.providerId,
+      turns,
+    });
+  ran({ ...opus, reasoningLevel: "high" });
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  ran({ ...glm, reasoningLevel: "high" });
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  ran({ ...astra, reasoningLevel: "medium" });
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  // A turn sent at medium while the plugin reloaded left no event; bb still stored it.
+  ran(
+    { ...astra, reasoningLevel: "high" },
+    { ...astra, reasoningLevel: "medium" },
+    { ...astra, reasoningLevel: "high" },
+  );
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  ran();
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  f.io.ranAs.mockResolvedValueOnce(null);
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  expect(f.rows()[0]?.state).toBe("running");
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(true);
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
+});
+
+it("takes a known author's single passing review as enough", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  await f.pass();
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
+  f.keep();
+  await f.pass();
+  expect(f.rows()).toHaveLength(1);
 });
 
 it("waits silently for the first model read of an unfixed provider", async () => {
@@ -509,25 +739,25 @@ it("waits silently for the first model read of an unfixed provider", async () =>
   await f.pass();
   expect(f.rows()[0]).toMatchObject({ state: "queued", owner_attention: null });
   expect(f.io.prepare).not.toHaveBeenCalled();
-  f.links.observeChatModel("a/b", 1, "acp-opencode", "opencode-go/glm-5.3", 1);
+  f.observe("acp-opencode", "opencode-go/glm-5.3", "author");
   await f.pass();
   expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
 });
 
 it("replaces a verdict that does not count before the queue can use it", async () => {
   const f = family([opus, astra, glm]);
-  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: [] });
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
   await f.pass();
-  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
+  await f.reviews.verdict("reviewer", { blockers: [] });
   f.db.prepare("UPDATE release_reviews SET reasoning=NULL").run();
   expect(f.queue()).toEqual([]);
   f.keep();
   await f.pass();
   expect(f.rows().map((r) => r.state)).toEqual(["done", "running"]);
   expect(f.queue()).toEqual([]);
-  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
-  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
-  f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
+  f.observe("codex", "gpt-6.2-astra", "earlier");
   f.keep();
   await f.pass();
   expect(f.rows()).toHaveLength(3);
@@ -540,22 +770,22 @@ it("keeps a head out of the queue when its reviewer turns out to share an author
   f.io.spawn.mockImplementation(async (row: { pr: number }) => `reviewer-${row.pr}`);
   f.io.prepare.mockImplementation(async (row: { pr: number }) => {
     if (row.pr === 2) {
-      f.links.observeChatModel("a/b", 1, "codex", "gpt-6.2-astra", 1);
-      await f.reviews.verdict("reviewer-1", { blockers: [], ownerNeeded: false });
+      f.observe("codex", "gpt-6.2-astra", "earlier");
+      await f.reviews.verdict("reviewer-1", { blockers: [] });
     }
-    return { ownerNeeded: false, path: "/tree", families: [] };
+    return { path: "/tree", families: [] };
   });
   await f.pass();
   expect(f.rows()[0]).toMatchObject({ state: "done", model_key: key(astra) });
   expect(f.queue()).toEqual([]);
-  await f.reviews.verdict("reviewer-2", { blockers: [], ownerNeeded: false });
+  await f.reviews.verdict("reviewer-2", { blockers: [] });
   f.keep();
   f.record({ number: 2 });
   await f.pass();
   expect(f.spawned()[2]).toEqual({ ...glm, reasoningLevel: "high" });
-  expect(f.queue()).toEqual([{ pr: 2, sha: pull.headSha }]);
-  await f.reviews.verdict("reviewer-1", { blockers: [], ownerNeeded: false });
-  expect(f.queue()).toEqual([
+  expect(f.queue()).toMatchObject([{ pr: 2, sha: pull.headSha }]);
+  await f.reviews.verdict("reviewer-1", { blockers: [] });
+  expect(f.queue()).toMatchObject([
     { pr: 1, sha: pull.headSha },
     { pr: 2, sha: pull.headSha },
   ]);
@@ -563,11 +793,11 @@ it("keeps a head out of the queue when its reviewer turns out to share an author
 
 it("refuses head B on A's verdict and reviews B before the queue takes it", async () => {
   const f = family([opus, astra]);
-  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: [] });
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
   const b = "b".repeat(40);
   await f.pass();
-  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
-  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: pull.headSha }]);
   f.record({ headSha: b });
   expect(f.queue()).toEqual([]);
   await f.pass();
@@ -578,15 +808,15 @@ it("refuses head B on A's verdict and reviews B before the queue takes it", asyn
     { head_sha: b, state: "running" },
   ]);
   expect(f.queue()).toEqual([]);
-  await f.reviews.verdict("reviewer", { blockers: [], ownerNeeded: false });
-  expect(f.queue()).toEqual([{ pr: 1, sha: b }]);
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toMatchObject([{ pr: 1, sha: b }]);
 });
 
 it("returns the review to the queue when its target disappears during preparation", async () => {
   const f = family([opus, astra]);
   f.io.prepare.mockImplementationOnce(async () => {
     f.configure(false);
-    return { ownerNeeded: false, path: "/tree", families: [] };
+    return { path: "/tree", families: [] };
   });
   await f.pass();
   expect(f.io.spawn).not.toHaveBeenCalled();
@@ -600,7 +830,7 @@ it("returns the review to the queue when its target disappears during preparatio
 
 it("retries removing the tree of a review left waiting for models", async () => {
   const f = family([opus, astra]);
-  f.io.prepare.mockResolvedValue({ ownerNeeded: false, path: "/tree", families: ["gpt"] });
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: ["gpt"] });
   f.io.clean.mockRejectedValueOnce(Error("host offline"));
   await f.pass();
   expect(f.rows()[0]?.state).toBe("waiting_models");
@@ -721,4 +951,42 @@ describe("findings relayed to a server that calls in", () => {
     expect(f.io.send).not.toHaveBeenCalled();
     expect(f.reviews.relayedFate("m1", "linux", "author")).toBe("send");
   });
+});
+
+it("keeps every review row when the owner approval is dropped from the schema", () => {
+  const db = new Database(":memory:");
+  const at = MIGRATIONS.indexOf("DROP TABLE release_approvals");
+  expect(at).toBeGreaterThan(0);
+  for (const statement of MIGRATIONS.slice(0, at)) db.exec(statement);
+  db.prepare(
+    `INSERT INTO release_reviews(attempt_id,target_id,repo,pr,head_sha,attempt,model_index,repo_path,
+       state,blockers_json,owner_needed,owner_reason,created_at,updated_at)
+     VALUES('r1','app','a/b',1,?,1,0,'/repo','done','[]',1,'prices',1,1)`,
+  ).run("a".repeat(40));
+  db.prepare("INSERT INTO release_approvals VALUES('a/b',1,?,1)").run("a".repeat(40));
+  for (const statement of MIGRATIONS.slice(at)) db.exec(statement);
+  expect(db.prepare("SELECT attempt_id,state,blockers_json FROM release_reviews").all()).toEqual([
+    { attempt_id: "r1", state: "done", blockers_json: "[]" },
+  ]);
+  expect(
+    db.prepare("SELECT name FROM sqlite_master WHERE name='release_approvals'").get(),
+  ).toBeUndefined();
+});
+
+it("keeps each gap stored before tasks were told apart as an author of its provider", () => {
+  const db = new Database(":memory:");
+  const at = MIGRATIONS.findIndex((sql) => sql.startsWith("CREATE TABLE pr_claimant_reads"));
+  for (const sql of MIGRATIONS.slice(0, at)) db.exec(sql);
+  db.prepare("INSERT INTO pr_author_gaps VALUES ('a/b', 1, 'acp-opencode')").run();
+  for (const sql of MIGRATIONS.slice(at)) db.exec(sql);
+  expect(db.prepare("SELECT * FROM pr_claimant_reads").all()).toEqual([
+    {
+      repo: "a/b",
+      number: 1,
+      server_id: "",
+      thread_id: "provider:acp-opencode",
+      provider_id: "acp-opencode",
+      gap: 1,
+    },
+  ]);
 });

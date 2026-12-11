@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type Database from "better-sqlite3";
 import { registerRelease } from "./src/release/plugin.js";
 import { LandingStore } from "./src/release/store.js";
@@ -6,6 +7,13 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { PluginSettings } from "./src/admission.js";
 import { type BotGate, isBotChat } from "./src/bot.js";
 import { READ_TOOLS, registerBotReadTools } from "./src/bot-tools.js";
+import {
+  BOTS_PLUGIN_ID,
+  type CoworkerSource,
+  isCoworkerTask,
+  mayBeCoworkerTask,
+} from "./src/coworker.js";
+import { RELEASE_AGENT_TOOLS, registerReleaseAgentTools } from "./src/release/agent-tools.js";
 import { claimSelection, registerClaimTool } from "./src/claim-tool.js";
 import { createLocalExecutor } from "./src/executors/local.js";
 import {
@@ -570,7 +578,25 @@ export function createPlugin(options: SuperagentOptions = {}) {
       Date.now,
       marked,
     );
-    const botAllowed: BotGate = async ({ threadId, projectId, signal }) => {
+    const coworkerSource: CoworkerSource = {
+      control: isControl,
+      coworkerId: () => config.coworkerId,
+      policy,
+      botOf: async (threadId, signal) =>
+        (
+          await bb.sdk.plugins.callRpc({
+            pluginId: BOTS_PLUGIN_ID,
+            method: "bots.v1.forThread",
+            input: { threadId },
+            outputSchema: z.object({ botId: z.string() }).nullable(),
+            signal,
+          })
+        )?.botId ?? null,
+      thread: (threadId, signal) => bb.sdk.threads.get({ threadId, signal }),
+      projectRemote: async (projectId, signal) =>
+        (await bb.sdk.projects.get({ projectId, signal })).gitRemoteUrl,
+    };
+    const pinnedAllowed: BotGate = async ({ threadId, projectId, signal }) => {
       if (!isControl() || threadId !== config.mainBotThreadId) return false;
       try {
         const project = await bb.sdk.projects.get({ projectId, signal });
@@ -583,6 +609,17 @@ export function createPlugin(options: SuperagentOptions = {}) {
         return false;
       }
     };
+    const readAllowed: BotGate = async (call) =>
+      (await pinnedAllowed(call)) || (await isCoworkerTask(coworkerSource, call));
+    registerReleaseAgentTools(bb, {
+      control: release.control,
+      releases: release.releases,
+      actor: async (call) => {
+        if (!(await isCoworkerTask(coworkerSource, call))) return null;
+        const repo = config.coworkerRepo;
+        return repo === null ? null : { kind: "coworker", thread: call.threadId, repo };
+      },
+    });
     registerBotReadTools(
       bb,
       {
@@ -598,7 +635,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
             updatedAt: action.updatedAt,
           })),
       },
-      botAllowed,
+      readAllowed,
     );
     registerStartTool({
       bb,
@@ -608,7 +645,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
         currentExecutors().find((candidate) => candidate.serverId === serverId) ?? null,
       policy,
       settings: currentSettings,
-      allowed: botAllowed,
+      allowed: pinnedAllowed,
       afterProposal: () => dispatcher.dispatch(),
       now: Date.now,
     });
@@ -631,7 +668,14 @@ export function createPlugin(options: SuperagentOptions = {}) {
         context.origin.pluginId,
         claim.tools.length > 0,
       );
-      const tools = [...releaseTools, ...claim.tools, ...(bot ? [...READ_TOOLS, START_TOOL] : [])];
+      const coworker = mayBeCoworkerTask(coworkerSource, context, bb.pluginId);
+      const tools = [
+        ...releaseTools,
+        ...claim.tools,
+        ...(bot || coworker ? READ_TOOLS : []),
+        ...(bot ? [START_TOOL] : []),
+        ...(coworker ? RELEASE_AGENT_TOOLS : []),
+      ];
       const instructions = [claim.instructions, bot ? strings.botInstruction : undefined].filter(
         (value): value is string => value !== undefined,
       );

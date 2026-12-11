@@ -432,4 +432,68 @@ export const MIGRATIONS: string[] = [
   // Caller side: every thread whose superagent metadata this server wrote, kept for good so the
   // control's copy can be rebuilt when it starts again from nothing.
   `CREATE TABLE relay_written (thread_id TEXT PRIMARY KEY) STRICT`,
+  // Releases have no owner approval since step 9: a passed cross-family review is the whole gate.
+  `DROP TABLE release_approvals`,
+  `ALTER TABLE release_reviews DROP COLUMN owner_needed`,
+  `ALTER TABLE release_reviews DROP COLUMN owner_reason`,
+  // Holds by cause since step 9: a person's Stop, a plugin failure and an incident task's decision
+  // to keep a target stopped are separate rows, so lifting one never lifts another. `generation`
+  // grows with every write on a target and names the hold an incident task answers. An old row
+  // cannot show whether a plugin write replaced a Stop, so it becomes a person's hold. A plugin hold
+  // of a landing names the deploy attempt it stopped, so a Retry grants exactly that one.
+  `CREATE TABLE release_holds (
+    target_id TEXT NOT NULL,
+    cause TEXT NOT NULL CHECK (cause IN ('person', 'plugin', 'kept')),
+    generation INTEGER NOT NULL,
+    reason TEXT,
+    actor TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    attempt_id TEXT,
+    commit_sha TEXT,
+    CHECK ((attempt_id IS NULL) = (commit_sha IS NULL)),
+    PRIMARY KEY (target_id, cause)
+  ) STRICT`,
+  `CREATE TABLE release_hold_generations (
+    target_id TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL
+  ) STRICT`,
+  `INSERT INTO release_holds (target_id, cause, generation, reason, actor, since)
+   SELECT target_id, 'person', 1, reason, 'before step 9', updated_at FROM release_hold WHERE held = 1`,
+  `INSERT INTO release_hold_generations (target_id, generation)
+   SELECT target_id, 1 FROM release_hold WHERE held = 1`,
+  `DROP TABLE release_hold`,
+  // One agent retry per target and commit, shared by the coworker and incident tasks; a person's
+  // Retry in the panel is not counted.
+  `CREATE TABLE release_agent_retries (
+    target_id TEXT NOT NULL,
+    fact TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (target_id, fact)
+  ) STRICT`,
+  `CREATE TABLE release_acts (
+    id INTEGER PRIMARY KEY,
+    target_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    at INTEGER NOT NULL
+  ) STRICT`,
+  `CREATE INDEX release_acts_target ON release_acts (target_id, id)`,
+  // One row per task that claimed a PR and whose model was read: `gap` stays 1 once a read failed,
+  // since that task may have written with a model nobody saw. Two tasks on one provider are two
+  // rows, so each unread one is its own author. Old gaps knew only the provider; they keep one row
+  // each under a thread id no link can have.
+  `CREATE TABLE pr_claimant_reads (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    server_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    provider_id TEXT,
+    gap INTEGER NOT NULL CHECK (gap IN (0, 1)),
+    PRIMARY KEY (repo, number, server_id, thread_id)
+  ) STRICT`,
+  `INSERT INTO pr_claimant_reads (repo, number, server_id, thread_id, provider_id, gap)
+   SELECT repo, number, '', 'provider:' || provider_id, provider_id, 1 FROM pr_author_gaps`,
+  `DROP TABLE pr_author_gaps`,
 ];

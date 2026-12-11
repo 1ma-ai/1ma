@@ -40,7 +40,6 @@ export interface Review {
   thread_id: string | null;
   state: string;
   blockers_json: string;
-  owner_needed: number;
   reasoning: string | null;
   trailer_families: string;
   dispute_text: string | null;
@@ -73,18 +72,31 @@ export interface ReviewModel {
 }
 export interface ReviewIO {
   warn(message: string): void;
-  prepare(
-    row: Review,
-    target: Target,
-  ): Promise<{ path: string; ownerNeeded: boolean; families: Family[] }>;
+  prepare(row: Review): Promise<{ path: string; families: Family[] }>;
   spawn(row: Review, target: Target, path: string, model: ReviewModel): Promise<string>;
   find(attemptId: string): Promise<string | null>;
+  // Every turn the task was sent, as bb stored it; null when the task cannot be read.
+  ranAs(thread: string): Promise<{
+    providerId: string;
+    turns: readonly { model: string; reasoningLevel: string }[];
+  } | null>;
   resume(thread: string, row: Review): Promise<void>;
   clean(row: Review): Promise<void>;
   language(): Promise<CardLanguage>;
   send(message: Message, row: Review | null): Promise<"sent" | "queued" | "relayed">;
 }
+function reviewerFamily(row: Review): Family | undefined {
+  const [providerId, model] = JSON.parse(row.model_key ?? "[]") as string[];
+  return providerId === undefined || model === undefined ? undefined : familyOf(providerId, model);
+}
 export const ready = `pr_state='open' AND draft=0 AND base_ref='main' AND link_kind='claim' AND conflict_chat IS NULL AND delivery_server_id IS NOT NULL AND delivery_thread_id IS NOT NULL`;
+export interface ReviewProgress {
+  readonly required: number;
+  readonly passed: number;
+  readonly configured: number;
+  readonly limitedUntil: number | null;
+}
+
 export class Reviews {
   constructor(
     private db: Database.Database,
@@ -137,9 +149,11 @@ export class Reviews {
         prior?.trailer_families ?? "[]",
       );
   }
-  counts(repo: string, pr: number, head: string) {
+  // Whether the head's reviews release it: its latest review finished without blockers and, with
+  // the earlier ones, meets the families its authors need.
+  releases(repo: string, pr: number, head: string) {
     const row = this.latest(repo, pr, head);
-    return row?.state === "done" && this.qualifies(row);
+    return row?.state === "done" && row.blockers_json === "[]" && this.qualifies(row);
   }
   retry(repo: string, pr: number, head: string) {
     const row = this.latest(repo, pr, head);
@@ -152,6 +166,29 @@ export class Reviews {
         .run(row.attempt_id);
     })();
     return true;
+  }
+  // A turn of a running review task starts only on the model the review asked for, at high
+  // reasoning. Returns the refusal, or null to let the turn go.
+  admit(
+    thread: string,
+    execution: { providerId: string; model: string | null; reasoningLevel: string | null },
+  ): string | null {
+    const row = this.running(thread);
+    if (row === undefined) return null;
+    const [providerId, model] = JSON.parse(row.model_key ?? "[]") as string[];
+    return execution.reasoningLevel === "high" &&
+      JSON.stringify([execution.providerId, execution.model]) === row.model_key
+      ? null
+      : strings.reviewRunsOnlyAs(providerId ?? "?", model ?? "?");
+  }
+  // A turn sent at once skips the dispatch hook; bb still reports it once dispatched. A turn on
+  // another model or below high fails the running review, so no verdict of it counts.
+  dispatched(thread: string, execution: { model: string; reasoningLevel: string }) {
+    const row = this.running(thread);
+    if (row === undefined) return;
+    const [, model] = JSON.parse(row.model_key ?? "[]") as string[];
+    if (execution.reasoningLevel !== "high" || execution.model !== model)
+      this.fail(row, strings.reviewTurnOffModel(execution.model, execution.reasoningLevel));
   }
   running(thread: string) {
     return this.db
@@ -264,20 +301,25 @@ export class Reviews {
     if (!row) return false;
     const address = this.current(row);
     if (!address) return false;
+    // Read from the turns bb stored, not from an event the plugin may have missed while reloading.
+    const ran = await this.io.ranAs(thread);
+    if (
+      !ran?.turns.length ||
+      ran.turns.some(
+        (turn) =>
+          turn.reasoningLevel !== "high" ||
+          JSON.stringify([ran.providerId, turn.model]) !== row.model_key,
+      )
+    )
+      return false;
     const live = this.targets().some((t) => t.id === row.target_id && t.mode === "live");
     const now = this.now();
     const accepted = this.db.transaction(() => {
       const changed = this.db
         .prepare(
-          "UPDATE release_reviews SET state='done',updated_at=?,blockers_json=?,owner_needed=MAX(owner_needed,?),owner_reason=COALESCE(?,owner_reason) WHERE attempt_id=? AND state='running'",
+          "UPDATE release_reviews SET state='done',updated_at=?,blockers_json=? WHERE attempt_id=? AND state='running'",
         )
-        .run(
-          now,
-          JSON.stringify(result.blockers),
-          Number(result.ownerNeeded),
-          result.ownerReason ?? null,
-          row.attempt_id,
-        );
+        .run(now, JSON.stringify(result.blockers), row.attempt_id);
       if (!changed.changes) return false;
       if (live && result.blockers.length) {
         const id = randomUUID();
@@ -347,35 +389,75 @@ export class Reviews {
       else this.io.warn(`Review dispatch ${row.attempt_id}: ${String(error).slice(0, 400)}`);
     }
   }
+  // Every model read and every task whose read failed is an author; so is the task the link names
+  // now while its model is unread. A provider of one family needs no read.
   private authors(row: Review) {
     const link = this.db
-      .prepare<[string, number], { gap: number; provider: string | null }>(
+      .prepare<
+        [string, number],
+        { gap: number; server: string | null; thread: string | null; provider: string | null }
+      >(
         // A server that calls in may report a claiming thread that no snapshot lists.
-        "SELECT p.provenance_gap AS gap,COALESCE(t.provider_id,m.provider_id) AS provider FROM pr_links p LEFT JOIN threads_seen t ON t.server_id=p.delivery_server_id AND t.thread_id=p.delivery_thread_id LEFT JOIN relay_metadata m ON m.server=p.delivery_server_id AND m.thread_id=p.delivery_thread_id WHERE p.repo=? AND p.number=?",
+        "SELECT p.provenance_gap AS gap,p.delivery_server_id AS server,p.delivery_thread_id AS thread,COALESCE(t.provider_id,m.provider_id) AS provider FROM pr_links p LEFT JOIN threads_seen t ON t.server_id=p.delivery_server_id AND t.thread_id=p.delivery_thread_id LEFT JOIN relay_metadata m ON m.server=p.delivery_server_id AND m.thread_id=p.delivery_thread_id WHERE p.repo=? AND p.number=?",
       )
       .get(row.repo, row.pr);
-    const seen = this.db
-      .prepare<[string, number, string, number], { provider_id: string; model: string | null }>(
-        "SELECT provider_id,model FROM pr_provenance WHERE repo=? AND number=? UNION ALL SELECT provider_id,NULL FROM pr_author_gaps WHERE repo=? AND number=?",
+    const models = this.db
+      .prepare<[string, number], { provider_id: string; model: string }>(
+        "SELECT provider_id,model FROM pr_provenance WHERE repo=? AND number=?",
       )
-      .all(row.repo, row.pr, row.repo, row.pr);
-    const families = new Set<Family>([
-      ...seen.map((s) =>
-        s.model === null
-          ? (providerFamily(s.provider_id) ?? "unknown")
-          : familyOf(s.provider_id, s.model),
-      ),
-      ...storedFamilies(row.trailer_families),
-    ]);
+      .all(row.repo, row.pr);
+    const claimants = this.db
+      .prepare<
+        [string, number],
+        { server_id: string; thread_id: string; provider_id: string | null; gap: number }
+      >(
+        "SELECT server_id,thread_id,provider_id,gap FROM pr_claimant_reads WHERE repo=? AND number=?",
+      )
+      .all(row.repo, row.pr);
+    const read = [
+      ...models.map((m) => familyOf(m.provider_id, m.model)),
+      ...claimants
+        .filter((c) => c.gap === 1)
+        .map(
+          (c) => (c.provider_id === null ? undefined : providerFamily(c.provider_id)) ?? "unknown",
+        ),
+    ];
+    const families = new Set<Family>([...read, ...storedFamilies(row.trailer_families)]);
     const fixed = link?.provider ? providerFamily(link.provider) : undefined;
-    const unread = !fixed && !seen.some((s) => s.provider_id === link?.provider);
+    const unread =
+      !fixed &&
+      !claimants.some((c) => c.server_id === link?.server && c.thread_id === link?.thread);
     if (fixed) families.add(fixed);
     else if (unread) families.add("unknown");
-    return { families, pending: unread && link?.gap === 0 };
+    const unknown = read.filter((family) => family === "unknown").length + (unread ? 1 : 0);
+    // A gap stored before tasks were told apart stands for an unknown number of tasks.
+    // A provider of one family adds that family however many tasks it stands for.
+    const ambiguous = claimants.some(
+      (c) => c.server_id === "" && (c.provider_id === null || !providerFamily(c.provider_id)),
+    );
+    return { families, unknown, ambiguous, pending: unread && link?.gap === 0 };
   }
-  private pick(target: Target, authors: ReadonlySet<Family>) {
+  // Each author whose family is unknown may share it with one reviewer, so `unknown` such authors
+  // need passing reviews from `unknown + 1` families. Each later attempt goes to a family that has
+  // not passed the head yet.
+  private passed(row: Review, authors: ReadonlySet<Family>) {
+    const passed = new Set<Family>();
+    for (const done of this.db
+      .prepare<[string, number, string], Review>(
+        "SELECT * FROM release_reviews WHERE repo=? AND pr=? AND head_sha=? AND state='done' AND blockers_json='[]' AND reasoning='high'",
+      )
+      .all(row.repo, row.pr, row.head_sha)) {
+      const family = reviewerFamily(done);
+      if (family !== undefined && !authors.has(family)) passed.add(family);
+    }
+    return passed;
+  }
+  private excluded(row: Review, authors: ReadonlySet<Family>) {
+    return authors.has("unknown") ? new Set([...authors, ...this.passed(row, authors)]) : authors;
+  }
+  private pick(target: Target, excluded: ReadonlySet<Family>) {
     const models = target.reviewModels;
-    for (const family of reviewerFamilies(authors)) {
+    for (const family of reviewerFamilies(excluded)) {
       const index = models.findIndex(
         (m) =>
           familyOf(m.providerId, m.model) === family &&
@@ -388,16 +470,64 @@ export class Reviews {
     }
     return undefined;
   }
-  private qualifies(row: Review) {
-    const { families } = this.authors(row);
-    const [providerId, model] = JSON.parse(row.model_key ?? "[]") as string[];
-    return (
-      row.reasoning === "high" &&
-      providerId !== undefined &&
-      model !== undefined &&
-      !families.has(familyOf(providerId, model)) &&
-      (!families.has("unknown") || row.owner_needed === 1)
+  // Configured reviewer families that may review a head of these authors, passed or not.
+  private eligible(target: Target, authors: ReadonlySet<Family>) {
+    return new Set(
+      target.reviewModels
+        .map((m) => familyOf(m.providerId, m.model))
+        .filter((family) => reviewerFamilies(authors).includes(family)),
     );
+  }
+  // Too few families are configured for the passing reviews the head needs, so none is started.
+  private unreachable(
+    target: Target,
+    authors: { families: ReadonlySet<Family>; unknown: number; ambiguous: boolean },
+  ) {
+    return authors.ambiguous || this.eligible(target, authors.families).size < authors.unknown + 1;
+  }
+  // How many reviewing families the head needs, how many passed it, how many are configured, and
+  // when the first limited model it waits for is free.
+  progress(repo: string, pr: number, head: string): ReviewProgress | null {
+    const row = this.latest(repo, pr, head);
+    const target = this.targets().find((t) => t.repo === repo && t.id === row?.target_id);
+    if (!row || !target) return null;
+    const authors = this.authors(row);
+    const left = new Set(reviewerFamilies(this.excluded(row, authors.families)));
+    const free = target.reviewModels
+      .filter((m) => left.has(familyOf(m.providerId, m.model)))
+      .map(
+        (m) =>
+          this.db
+            .prepare<[string, number], { available_at: number }>(
+              "SELECT available_at FROM release_model_limits WHERE model_key=? AND available_at>?",
+            )
+            .get(JSON.stringify([m.providerId, m.model]), this.now())?.available_at ?? null,
+      );
+    const configured = this.eligible(target, authors.families).size;
+    return {
+      required: authors.ambiguous ? configured + 1 : authors.unknown + 1,
+      passed: this.passed(row, authors.families).size,
+      configured,
+      limitedUntil:
+        row.state === "waiting_models" && free.length > 0 && !free.includes(null)
+          ? Math.min(...free.filter((at) => at !== null))
+          : null,
+    };
+  }
+  // `no_family`: no configured reviewer is of a family still allowed, so only a settings change
+  // helps; `waiting_models`: such reviewers exist and are all limited for now.
+  private shortage(target: Target, excluded: ReadonlySet<Family>) {
+    const allowed = new Set(reviewerFamilies(excluded));
+    return target.reviewModels.some((m) => allowed.has(familyOf(m.providerId, m.model)))
+      ? "waiting_models"
+      : "no_family";
+  }
+  private qualifies(row: Review) {
+    const { families, unknown, ambiguous } = this.authors(row);
+    const family = reviewerFamily(row);
+    if (ambiguous || row.reasoning !== "high" || family === undefined || families.has(family))
+      return false;
+    return unknown === 0 || row.blockers_json !== "[]" || this.passed(row, families).size > unknown;
   }
   private wait(row: Review, state: string, attention: string | null, from: string[]) {
     this.db
@@ -413,9 +543,17 @@ export class Reviews {
   private async start(row: Review, target: Target) {
     const authors = this.authors(row);
     if (authors.pending) return;
-    const first = this.pick(target, authors.families);
+    if (this.unreachable(target, authors)) {
+      this.wait(row, "waiting_models", "no_family", ["queued", "waiting_models"]);
+      return;
+    }
+    const excluded = this.excluded(row, authors.families);
+    const first = this.pick(target, excluded);
     if (!first) {
-      this.wait(row, "waiting_models", "waiting_models", ["queued", "waiting_models"]);
+      this.wait(row, "waiting_models", this.shortage(target, excluded), [
+        "queued",
+        "waiting_models",
+      ]);
       return;
     }
     const reserved = this.db
@@ -431,7 +569,7 @@ export class Reviews {
     if (!reserved.changes) return;
     let work;
     try {
-      work = await this.io.prepare(row, target);
+      work = await this.io.prepare(row);
     } catch (error) {
       this.fail(row, String(error));
       return;
@@ -440,17 +578,9 @@ export class Reviews {
       ...new Set([...storedFamilies(row.trailer_families), ...work.families]),
     ]);
     const after = this.authors(row);
-    const unknown = after.families.has("unknown");
     this.db
-      .prepare(
-        "UPDATE release_reviews SET owner_needed=?,owner_reason=?,trailer_families=? WHERE attempt_id=?",
-      )
-      .run(
-        Number(work.ownerNeeded || unknown),
-        unknown ? "author_model_unknown" : null,
-        row.trailer_families,
-        row.attempt_id,
-      );
+      .prepare("UPDATE release_reviews SET trailer_families=? WHERE attempt_id=?")
+      .run(row.trailer_families, row.attempt_id);
     if (!this.targets().some((t) => t.id === row.target_id && t.mode === "live")) {
       await this.release(row, "queued", null);
       return;
@@ -459,9 +589,14 @@ export class Reviews {
       this.fail(row, "stale");
       return;
     }
-    const chosen = this.pick(target, after.families);
+    if (this.unreachable(target, after)) {
+      await this.release(row, "waiting_models", "no_family");
+      return;
+    }
+    const left = this.excluded(row, after.families);
+    const chosen = this.pick(target, left);
     if (!chosen) {
-      await this.release(row, "waiting_models", "waiting_models");
+      await this.release(row, "waiting_models", this.shortage(target, left));
       return;
     }
     row.model_index = chosen.index;

@@ -65,6 +65,8 @@ export interface PullState {
 export interface QueuedHead {
   pr: number;
   sha: string;
+  // The review attempt that released the head; a later one makes the head a new input.
+  review?: string;
 }
 
 export interface ReleaseDeps {
@@ -73,6 +75,9 @@ export interface ReleaseDeps {
   config: ReleaseTargetConfig;
   queue(): Promise<QueuedHead[]>;
   readPulls(heads: readonly QueuedHead[]): Promise<(PullState | null)[]>;
+  // Whether the head's reviews still release it: a later pass may learn that a reviewer shares a
+  // family with an author.
+  reviewed(head: QueuedHead): boolean;
   newAttemptId(): string;
   now(): number;
 }
@@ -175,7 +180,9 @@ function candidateOf(run: RunRow): string {
 }
 
 function mergedHeads(run: RunRow): QueuedHead[] {
-  return run.heads.filter((head) => head.merge === "merged").map(({ pr, sha }) => ({ pr, sha }));
+  return run.heads
+    .filter((head) => head.merge === "merged")
+    .map(({ pr, sha, review }) => ({ pr, sha, review }));
 }
 
 function command(turn: Turn, step: "verify" | "deploy" | "deployed", run = 0) {
@@ -212,9 +219,10 @@ async function start(deps: ReleaseDeps, targetId: string): Promise<AdvanceResult
     return result("unchanged", null);
   }
   const attemptId = deps.newAttemptId();
-  const heads: RunHead[] = (single ? [single] : queue).map(({ pr, sha: head }) => ({
+  const heads: RunHead[] = (single ? [single] : queue).map(({ pr, sha: head, review }) => ({
     pr,
     sha: head,
+    ...(review === undefined ? {} : { review }),
     merge: "pending",
   }));
   const run = { targetId, attemptId, baseSha: sha, heads, mode };
@@ -321,6 +329,8 @@ function pullMismatch(head: QueuedHead, pull: PullState, branch: string): string
 
 interface PushPlan {
   intent: Extract<Intent, { action: "push" | "revert" }>;
+  // Run again before a push is sent again; a result stops the run instead.
+  recheck?: () => Promise<AdvanceResult | null>;
   landed: () => AdvanceResult;
   rejected: (message: string) => Promise<AdvanceResult> | AdvanceResult;
 }
@@ -343,7 +353,7 @@ async function reconcile(turn: Turn, plan: PushPlan): Promise<AdvanceResult> {
   const { repoPath, remote, branch } = turn.deps.config;
   const { sha } = await turn.deps.host.releaseReadRemote({ repoPath, remote, branch });
   if (sha === plan.intent.new) return plan.landed();
-  if (sha === plan.intent.old) return push(turn, plan);
+  if (sha === plan.intent.old) return (await plan.recheck?.()) ?? push(turn, plan);
   return stopForOwner(
     turn,
     `${branch} is at ${sha ?? "nothing"}, expected ${plan.intent.old} or ${plan.intent.new}`,
@@ -355,6 +365,7 @@ async function advancePush(turn: Turn): Promise<AdvanceResult> {
   const candidate = candidateOf(run);
   const plan: PushPlan = {
     intent: { action: "push", old: run.baseSha, new: candidate },
+    recheck: () => stillReleased(turn),
     landed: () => next(turn, "deploying", "pushed"),
     rejected: async (message) => {
       const { repoPath, remote, branch } = deps.config;
@@ -365,6 +376,16 @@ async function advancePush(turn: Turn): Promise<AdvanceResult> {
     },
   };
   if (run.intent?.action === "push") return reconcile(turn, plan);
+  const stop = await stillReleased(turn);
+  if (stop !== null) return stop;
+  deps.store.update(run, turn.token, { intent: plan.intent }, deps.now());
+  return push(turn, plan);
+}
+
+// Every merged head is still open at its head and still released by its reviews; otherwise the run
+// ends with nothing published.
+async function stillReleased(turn: Turn): Promise<AdvanceResult | null> {
+  const { run, deps } = turn;
   const heads = mergedHeads(run);
   const pulls = await deps.readPulls(heads);
   const problems: string[] = [];
@@ -373,10 +394,9 @@ async function advancePush(turn: Turn): Promise<AdvanceResult> {
     if (!pull) return waiting(turn, "pull requests were not read completely");
     const problem = pullMismatch(head, pull, deps.config.branch);
     if (problem !== null) problems.push(problem);
+    else if (!deps.reviewed(head)) problems.push(`#${head.pr} review no longer counts`);
   }
-  if (problems.length > 0) return finish(turn, "failed", "nothing", problems.join("; "));
-  deps.store.update(run, turn.token, { intent: plan.intent }, deps.now());
-  return push(turn, plan);
+  return problems.length > 0 ? finish(turn, "failed", "nothing", problems.join("; ")) : null;
 }
 
 async function deploy(turn: Turn): Promise<AdvanceResult> {

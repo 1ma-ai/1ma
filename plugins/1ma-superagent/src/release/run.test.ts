@@ -44,6 +44,7 @@ function harness() {
       { pr: 2, sha: HEAD_2 },
     ] as QueuedHead[],
     pulls: null as ((heads: readonly QueuedHead[]) => (PullState | null)[]) | null,
+    reviewed: (_head: QueuedHead) => true,
   };
   const host: ReleaseHost = {
     async releasePrepare(input) {
@@ -113,6 +114,7 @@ function harness() {
       state.pulls
         ? state.pulls(heads)
         : heads.map((head) => ({ open: true, draft: false, headSha: head.sha, base: "main" })),
+    reviewed: (head) => state.reviewed(head),
     newAttemptId: () => `a${++attempts}`,
     now: () => state.clock,
   };
@@ -300,6 +302,59 @@ describe("advanceRun", () => {
     expect(state.pushCalls).toBe(0);
   });
 
+  it("gives up with nothing when a head's review stopped counting during verification", async () => {
+    const { state, advance } = harness();
+    state.commands.set("verify.0", green);
+    for (let index = 0; index < 2; index++) await advance();
+    state.reviewed = (head) => head.pr !== 2;
+    await advance();
+    expect(await advance()).toMatchObject({
+      action: "finished",
+      outcome: "nothing",
+      detail: "#2 review no longer counts",
+    });
+    expect(state.pushCalls).toBe(0);
+  });
+
+  it("sends no lost push again once a head's review stopped counting", async () => {
+    const { state, store, advance } = harness();
+    state.commands.set("verify.0", green);
+    state.pushFault = "before";
+    for (let index = 0; index < 3; index++) await advance();
+    expect(await advance()).toMatchObject({ action: "waiting", detail: "connection reset" });
+    expect(store.liveRun(TARGET)?.intent).toEqual({ action: "push", old: BASE, new: CANDIDATE });
+    state.reviewed = (head) => head.pr !== 2;
+    expect(await advance()).toMatchObject({
+      action: "finished",
+      outcome: "nothing",
+      detail: "#2 review no longer counts",
+    });
+    expect(state.pushCalls).toBe(1);
+    expect(state.main).toBe(BASE);
+  });
+
+  it("releases the same heads once a later review releases them again", async () => {
+    const { state, advance, untilFinished } = harness();
+    state.queue = [{ pr: 1, sha: HEAD_1, review: "r1" }];
+    state.commands.set("verify.0", green).set("deploy.0", green).set("deployed.0", green);
+    state.reviewed = () => false;
+    expect((await untilFinished()).at(-1)).toMatchObject({ outcome: "nothing" });
+    expect(await advance()).toMatchObject({ action: "unchanged" });
+    state.queue = [{ pr: 1, sha: HEAD_1, review: "r2" }];
+    state.reviewed = () => true;
+    expect((await untilFinished()).at(-1)).toMatchObject({ outcome: "released" });
+  });
+
+  it("does not run again a run stored before heads carried their review", async () => {
+    const { state, store, advance, untilFinished } = harness();
+    state.queue = [{ pr: 1, sha: HEAD_1 }];
+    state.commands.set("verify.0", finished(1));
+    await untilFinished();
+    expect(store.lastFinished(TARGET)?.heads[0]).not.toHaveProperty("review");
+    state.queue = [{ pr: 1, sha: HEAD_1, review: "r1" }];
+    expect(await advance()).toMatchObject({ action: "unchanged" });
+  });
+
   it("waits without changes when the pull requests were read partially", async () => {
     const { state, store, advance } = harness();
     state.commands.set("verify.0", green);
@@ -384,10 +439,10 @@ describe("advanceRun", () => {
 
   it("does not start a new attempt while the target is on hold", async () => {
     const { state, store, advance } = harness();
-    store.setHold(TARGET, true, "owner", state.clock);
+    store.addHold(TARGET, "person", null, "panel", state.clock);
     expect(await advance()).toMatchObject({ action: "held" });
     expect(store.liveRun(TARGET)).toBeNull();
-    store.setHold(TARGET, false, null, state.clock);
+    store.liftHolds(TARGET, ["person"]);
     expect(await advance()).toMatchObject({ action: "started" });
   });
 

@@ -119,12 +119,16 @@ function Target({
         <ul className="space-y-1">
           {target.queue.map((row) => {
             const ref = { targetId: id, pr: row.pr, head: row.head };
+            const families = text.families(row);
             return (
               <li key={row.pr} className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-mono">
                   #{row.pr} {row.head.slice(0, 10)}
                 </span>
                 <span>{text.review[row.review] ?? row.review}</span>
+                {families === null ? null : (
+                  <span className="text-muted-foreground">{families}</span>
+                )}
                 {row.attention === null ? null : (
                   <span className="text-muted-foreground">{row.attention}</span>
                 )}
@@ -139,26 +143,6 @@ function Target({
                     onClick={() => act({ action: "retry_review", ...ref })}
                   >
                     {text.retry}
-                  </button>
-                ) : null}
-                {row.canApprove ? (
-                  <button
-                    type="button"
-                    className={button}
-                    disabled={busy}
-                    onClick={() => act({ action: "approve", ...ref })}
-                  >
-                    {text.approve}
-                  </button>
-                ) : null}
-                {row.canHelp ? (
-                  <button
-                    type="button"
-                    className={button}
-                    disabled={busy}
-                    onClick={() => act({ action: "helper", ...ref })}
-                  >
-                    {text.helper}
                   </button>
                 ) : null}
               </li>

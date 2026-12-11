@@ -188,13 +188,14 @@ describe("runCommand: every state and command", () => {
   } as const;
   const states: [string, CommandState][] = [];
   for (const [landingName, landing] of Object.entries(landings))
-    for (const held of [false, true])
+    for (const held of ["not held", "held by a person", "held by the plugin"] as const)
       for (const retry of ["empty", "grantable"] as const)
         states.push([
-          `${landingName}, ${held ? "held" : "not held"}, ${retry}`,
+          `${landingName}, ${held}, ${retry}`,
           {
             landing,
-            hold: held ? { reason: null } : null,
+            hold:
+              held === "not held" ? null : { reason: null, person: held === "held by a person" },
             decision: { line, retryable: retry === "empty" ? NOTHING_TO_RETRY : grantable },
           },
         ]);
@@ -202,12 +203,13 @@ describe("runCommand: every state and command", () => {
 
   type Cell = Pick<CommandResult, "effect" | "note">;
   const none = { kind: "none" } as const;
-  const cell = (landing: string, held: boolean, retry: string, command: Command): Cell => {
+  const cell = (landing: string, hold: string, retry: string, command: Command): Cell => {
+    const held = hold !== "not held";
     switch (command) {
       case "status":
         return { effect: none, note: null };
       case "stop":
-        return held
+        return hold === "held by a person"
           ? { effect: none, note: { kind: "already_stopped" } }
           : { effect: { kind: "hold" }, note: { kind: "stopped_by_stop" } };
       case "continue":
@@ -232,15 +234,15 @@ describe("runCommand: every state and command", () => {
     commands.map((command) => [`${command} when ${name}`, state, command] as const),
   );
 
-  it("covers 3 landings x 2 holds x 2 retry sets x 4 commands", () => {
-    expect(cells).toHaveLength(48);
+  it("covers 3 landings x 3 holds x 2 retry sets x 4 commands", () => {
+    expect(cells).toHaveLength(72);
   });
 
   it.each(cells)("%s", (name, state, command) => {
     const [landing = "", heldText = "", retry = ""] = name.split(" when ")[1]!.split(", ");
     const result = runCommand(state, command);
     expect({ effect: result.effect, note: result.note }).toEqual(
-      cell(landing, heldText === "held", retry, command),
+      cell(landing, heldText, retry, command),
     );
     const heldAfter =
       command === "stop" ? true : command === "continue" ? false : state.hold !== null;

@@ -304,27 +304,28 @@ function modelReadOf(
   const thread = threads.find(
     (candidate) => candidate.serverId === serverId && candidate.threadId === threadId,
   );
+  const claimant =
+    threadId === null ? null : { serverId, threadId, providerId: thread?.providerId ?? null };
   if (
     executor === undefined ||
-    threadId === null ||
+    claimant === null ||
     thread === undefined ||
     deps.observed.get(serverId) === "failed"
   ) {
-    deps.prStore.markChatModelGap(pull.repo, pull.number, thread?.providerId);
+    deps.prStore.markChatModelGap(pull.repo, pull.number, claimant);
     return null;
   }
+  const read = { ...claimant, providerId: thread.providerId };
   return () =>
-    executor.threadModel(threadId, deps.signal).then(
+    executor.threadModel(read.threadId, deps.signal).then(
       (model) => {
         if (!deps.admitted()) return;
-        if (model === null)
-          deps.prStore.markChatModelGap(pull.repo, pull.number, thread.providerId);
-        else
-          deps.prStore.observeChatModel(pull.repo, pull.number, thread.providerId, model, deps.now);
+        if (model === null) deps.prStore.markChatModelGap(pull.repo, pull.number, read);
+        else deps.prStore.observeChatModel(pull.repo, pull.number, read, model, deps.now);
       },
       (error: unknown) => {
         if (!deps.admitted()) return;
-        deps.prStore.markChatModelGap(pull.repo, pull.number, thread.providerId);
+        deps.prStore.markChatModelGap(pull.repo, pull.number, read);
         problems.push(`${serverId}:${threadId} model: ${describeError(error)}`);
       },
     );

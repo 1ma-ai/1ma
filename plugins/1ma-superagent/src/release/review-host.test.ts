@@ -43,12 +43,10 @@ it("checks out the exact head and compares it with published main when local mai
       repoPath: join(root, "checkout"),
       pr: 1,
       head,
-      ownerPaths: ["prices"],
     };
     const signal = new AbortController().signal;
     const work = await prepareReview(input, signal);
     expect.soft(work.path).toBe(expectedPath);
-    expect(work.ownerNeeded).toBe(false);
     expect((await git("-C", work.path, "rev-parse", "HEAD")).stdout.trim()).toBe(head);
     expect((await git("-C", work.path, "branch", "--show-current")).stdout.trim()).toBe("");
     await removeReview(input, signal);

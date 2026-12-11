@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { strings } from "../strings.js";
+import { isRepoName } from "./github/names.js";
 import { type ConnectedRepo, parseExcludedSetting, parseReposSetting } from "./repos.js";
 import { isServerName } from "./server-name.js";
 
@@ -41,6 +42,14 @@ const serverUrlSchema = z.string().refine((value) => {
 const serverNameSetting = z
   .string()
   .refine((value) => value === "" || isServerName(value), strings.invalidServerName);
+
+export const COWORKER_ID = /^bot_[A-Za-z0-9]{1,64}$/;
+const coworkerIdSchema = z
+  .string()
+  .refine((value) => value === "" || COWORKER_ID.test(value), strings.invalidCoworkerId);
+const coworkerRepoSchema = z
+  .string()
+  .refine((value) => value === "" || isRepoName(value), strings.invalidCoworkerRepo);
 
 const threadIdSchema = z
   .string()
@@ -118,6 +127,20 @@ export function defineSettings(bb: BbPluginApi) {
       label: strings.mainBotThreadIdLabel,
       description: strings.mainBotThreadIdDescription,
       experimental_schema: threadIdSchema,
+      default: "",
+    },
+    coworkerId: {
+      type: "string",
+      label: strings.coworkerIdLabel,
+      description: strings.coworkerIdDescription,
+      experimental_schema: coworkerIdSchema,
+      default: "",
+    },
+    coworkerRepo: {
+      type: "string",
+      label: strings.coworkerRepoLabel,
+      description: strings.coworkerRepoDescription,
+      experimental_schema: coworkerRepoSchema,
       default: "",
     },
     repos: {
@@ -208,6 +231,10 @@ export interface Config {
   controlToken: string | null;
   settingsProblems: readonly string[];
   mainBotThreadId: string | null;
+  // The superagent coworker (a 1ma Coworkers bot id) whose own tasks get the release commands, for
+  // the one release target of `coworkerRepo`; both null unless both are set and valid.
+  coworkerId: string | null;
+  coworkerRepo: string | null;
   repos: readonly ConnectedRepo[];
   excludedRepos: readonly string[];
   mainCheckEnabled: boolean;
@@ -226,6 +253,8 @@ export function toConfig(
     controlServerUrl?: string;
     controlToken?: string;
     mainBotThreadId: string;
+    coworkerId?: string;
+    coworkerRepo?: string;
     repos: string;
     excludedRepos: string;
     mainCheckEnabled: boolean;
@@ -271,6 +300,8 @@ export function toConfig(
       controlToken = controlTokenRaw;
     } else settingsProblems.push(strings.relayCallerUnset);
   }
+  const coworker = coworkerOf(values.coworkerId ?? "", values.coworkerRepo ?? "", releaseTargets);
+  settingsProblems.push(...coworker.problems);
   const linuxServerUrl =
     peerTransport === "relay" || values.linuxServerUrl === ""
       ? null
@@ -295,9 +326,25 @@ export function toConfig(
     controlToken,
     settingsProblems,
     mainBotThreadId: values.mainBotThreadId === "" ? null : values.mainBotThreadId,
+    coworkerId: coworker.id,
+    coworkerRepo: coworker.repo,
     repos: typeof repos === "string" ? [] : repos,
     excludedRepos: parseExcludedSetting(values.excludedRepos),
     mainCheckEnabled: values.mainCheckEnabled,
     passEnabled: values.passEnabled,
   };
+}
+
+function coworkerOf(
+  id: string,
+  repo: string,
+  targets: readonly Target[],
+): { id: string | null; repo: string | null; problems: string[] } {
+  const off = { id: null, repo: null };
+  if (id === "" && repo === "") return { ...off, problems: [] };
+  if (!COWORKER_ID.test(id) || !isRepoName(repo))
+    return { ...off, problems: [strings.coworkerIncomplete] };
+  if (targets.filter((target) => target.repo === repo).length !== 1)
+    return { ...off, problems: [strings.coworkerRepoNotTarget(repo)] };
+  return { id, repo, problems: [] };
 }

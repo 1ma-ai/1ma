@@ -1,10 +1,12 @@
 import {
   createFakePluginHost,
   makeThreadResponse,
+  makeMessageDispatchHookContext,
   makePluginAgentConfigurationContext,
 } from "@get-bb/plugin-sdk/testing";
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import { reviewMetadata } from "./contract.js";
+import { strings } from "../../strings.js";
 import { expect, it, vi } from "vitest";
 import { createPlugin, PASS_SCHEDULE_NAME } from "../../server.js";
 import { fakeExecutor, snapshot, threadSummary } from "../test-helpers.js";
@@ -72,9 +74,13 @@ it.each([
     const removed: string[] = [];
     const prompts = new Map<string, string>();
     const dispatched: string[] = [];
+    const runs = new Map<string, Parameters<PluginBbSdk["threads"]["spawn"]>[0]>();
+    const turns = new Map<string, { model: string; reasoningLevel: string }[]>();
     const spawn = vi.fn(async (args: Parameters<PluginBbSdk["threads"]["spawn"]>[0]) => {
       const id = "thr_review" + (Object.keys(reviewers).length + 1);
       reviewers[id] = reviewMetadata.parse(args.pluginMetadata);
+      runs.set(id, args);
+      turns.set(id, [{ model: args.model ?? "", reasoningLevel: args.reasoningLevel ?? "" }]);
       prompts.set(id, args.prompt ?? "");
       if (id === "thr_review1") throw Error("response lost");
       return makeThreadResponse({ id });
@@ -104,8 +110,7 @@ it.each([
         ]),
       },
       experimental_callHostRpc: ({ method, input }) => {
-        if (method === "prepareReview")
-          return { path: "/detached", ownerNeeded: false, families: [] };
+        if (method === "prepareReview") return { path: "/detached", families: [] };
         if (method === "removeReview") removed.push(JSON.stringify(input));
         return null;
       },
@@ -124,20 +129,53 @@ it.each([
                 ? [
                     {
                       id: "first",
+                      updatedAt: 1,
                       waitingOn: { kind: "time" },
                       originPluginId: "1ma-superagent",
                       content: [{ type: "text", text: prompts.get(threadId) }],
                     },
                   ]
                 : [],
-            send: async ({ threadId }) => {
+            update: async ({ threadId, queuedMessageId, expectedUpdatedAt, sendAt }) => {
+              expect({ queuedMessageId, expectedUpdatedAt, sendAt }).toEqual({
+                queuedMessageId: "first",
+                expectedUpdatedAt: 1,
+                sendAt: null,
+              });
               dispatched.push(threadId);
               prompts.delete(threadId);
-              return { delivery: "sent" };
+              return { queuedMessage: null };
             },
           },
           get: async ({ threadId }) =>
-            makeThreadResponse({ id: threadId, originPluginId: "1ma-superagent" }),
+            makeThreadResponse({
+              id: threadId,
+              originPluginId: "1ma-superagent",
+              providerId: runs.get(threadId)?.providerId,
+            }),
+          defaultExecutionOptions: async ({ threadId }) => {
+            const run = runs.get(threadId);
+            return run?.model === undefined
+              ? null
+              : {
+                  model: run.model,
+                  reasoningLevel: run.reasoningLevel ?? "medium",
+                  permissionMode: "auto" as const,
+                  serviceTier: "default",
+                  source: "client/thread/start" as const,
+                };
+          },
+          events: {
+            list: async ({ threadId, afterSeq }) =>
+              (turns.get(threadId) ?? [])
+                .map((execution, seq) => ({
+                  id: `${threadId}:${seq}`,
+                  seq,
+                  type: "client/turn/requested",
+                  data: { execution },
+                }))
+                .filter((row) => afterSeq === undefined || row.seq > Number(afterSeq)) as never,
+          },
           getPluginMetadata: async ({ threadId }) => reviewers[threadId],
           delete: async ({ threadId, childThreadsConfirmed }) => {
             if (!childThreadsConfirmed) throw Error("child_threads_confirmation_required");
@@ -176,13 +214,36 @@ it.each([
     const verdict = () =>
       mac.harness.behavior.callAgentTool(
         "sa_review_verdict",
-        { blockers: [{ file: "a", line: 1, scenario: "loses data" }], ownerNeeded: false },
+        { blockers: [{ file: "a", line: 1, scenario: "loses data" }] },
         { threadId: "thr_review1", projectId: "app" },
       );
     try {
       await pass();
       expect(spawn).toHaveBeenCalledOnce();
       expect(dispatched).toEqual(["thr_review1"]);
+      const asked = runs.get("thr_review1")!;
+      const admit = (
+        threadId: string,
+        change: Partial<Record<"providerId" | "model" | "reasoningLevel", string>>,
+      ) =>
+        mac.harness.registrations.hooks["message.dispatch"]!(
+          makeMessageDispatchHookContext({
+            thread: { id: threadId },
+            requestedExecution: {
+              providerId: asked.providerId,
+              model: asked.model,
+              reasoningLevel: "high",
+              ...change,
+            },
+          }),
+        );
+      expect(await admit("thr_review1", {})).toEqual({ action: "proceed" });
+      for (const change of [{ reasoningLevel: "medium" }, { model: "other" }, { providerId: "x" }])
+        expect(await admit("thr_review1", change)).toEqual({
+          action: "reject",
+          message: strings.reviewRunsOnlyAs(asked.providerId!, asked.model!),
+        });
+      expect(await admit("thr_other", { model: "other" })).toEqual({ action: "proceed" });
       const session = await mac.harness.behavior.resolveAgentConfiguration(
         makePluginAgentConfigurationContext({
           thread: { id: "thr_review1" },
@@ -234,6 +295,26 @@ it.each([
         reasoningLevel: "high",
         prompt: expect.stringContaining("counterexample"),
       });
+      const second = () =>
+        mac.bb.storage
+          .database()
+          .prepare("SELECT state FROM release_reviews WHERE thread_id='thr_review2'")
+          .get();
+      expect(second()).toEqual({ state: "running" });
+      // A medium turn whose event the plugin missed is still in the turns bb stored.
+      turns.get("thr_review2")!.push({ model: "gpt-6.2-sol", reasoningLevel: "medium" });
+      expect(
+        await mac.harness.behavior.callAgentTool(
+          "sa_review_verdict",
+          { blockers: [] },
+          { threadId: "thr_review2", projectId: "app" },
+        ),
+      ).toMatchObject({ isError: true });
+      expect(second()).toEqual({ state: "running" });
+      // A person's "send now" skips the hook; bb still reports the turn once it dispatched.
+      const sentNow = { threadId: "thr_review2", model: "gpt-6.2-sol", reasoningLevel: "medium" };
+      await mac.harness.behavior.emitThreadEvent("message.dispatched", { entry: sentNow } as never);
+      expect(second()).toEqual({ state: "failed" });
     } finally {
       await mac.harness.lifecycle.dispose();
       await linux.harness.lifecycle.dispose();

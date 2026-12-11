@@ -1,3 +1,4 @@
+import { landingStrings } from "../../strings.js";
 import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
 import type { ReleaseCommandState } from "../host-contract.js";
@@ -5,7 +6,7 @@ import type { PullRequest } from "../github/reader.js";
 import { PrStore } from "../pr-store.js";
 import { MIGRATIONS } from "../schema.js";
 import type { Target } from "./contract.js";
-import { Releases } from "./releases.js";
+import { type ReleaseIO, Releases } from "./releases.js";
 import { Reviews } from "./reviews.js";
 import type { ReleaseHost } from "./run.js";
 import { ReleaseStore } from "./store.js";
@@ -42,7 +43,6 @@ function fixture(mode: "shadow" | "live" = "live") {
     id: "app",
     repo: "a/b",
     repoPath: "/repo",
-    ownerPaths: [],
     reviewModels: [{ providerId: "codex", model: "m" }],
     mode,
     landing: "push",
@@ -66,7 +66,6 @@ function fixture(mode: "shadow" | "live" = "live") {
     fields: {
       state?: string;
       blockers?: unknown[];
-      ownerNeeded?: boolean;
       attention?: string | null;
     } = {},
   ) => {
@@ -80,8 +79,8 @@ function fixture(mode: "shadow" | "live" = "live") {
       ).n + 1;
     db.prepare(
       `INSERT INTO release_reviews(attempt_id,target_id,repo,pr,head_sha,attempt,model_index,repo_path,state,
-        blockers_json,owner_needed,owner_attention,created_at,updated_at)
-       VALUES(?,'app','a/b',?,?,?,0,'/repo',?,?,?,?,1,1)`,
+        blockers_json,owner_attention,created_at,updated_at)
+       VALUES(?,'app','a/b',?,?,?,0,'/repo',?,?,?,1,1)`,
     ).run(
       `rev-${number}-${head.slice(0, 4)}-${attempt}`,
       number,
@@ -89,7 +88,6 @@ function fixture(mode: "shadow" | "live" = "live") {
       attempt,
       fields.state ?? "done",
       JSON.stringify(fields.blockers ?? []),
-      Number(fields.ownerNeeded ?? false),
       fields.attention ?? null,
     );
   };
@@ -150,12 +148,16 @@ function fixture(mode: "shadow" | "live" = "live") {
       headSha: heads.get(number) ?? H1,
     }),
     language: async () => "en" as const,
-    spawnHelper: vi.fn(async () => "thr_helper"),
+    spawnHelper: vi.fn<ReleaseIO["spawnHelper"]>(async () => "thr_helper"),
     findHelper: vi.fn(async (): Promise<string | null> => null),
     warn: vi.fn(),
     changed: vi.fn(),
   };
-  const reviews = { retry: vi.fn(() => true), counts: () => true };
+  const reviews = {
+    retry: vi.fn(() => true),
+    releases: (_repo: string, _pr: number, _head: string) => true,
+    progress: () => null,
+  };
   let ids = 0;
   const releases = new Releases(
     db,
@@ -214,28 +216,19 @@ function fixture(mode: "shadow" | "live" = "live") {
   };
 }
 
-it("queues only heads accepted at exactly that head, with owner approval where needed", () => {
+it("queues only heads accepted at exactly that head", () => {
   const f = fixture();
   f.record(1, H1);
   f.review(1, H1);
   f.record(2, H2);
   f.review(2, H2, { blockers: [{ file: "x", line: 1, scenario: "s" }] });
-  f.record(3, "3".repeat(40));
-  f.review(3, "3".repeat(40), { ownerNeeded: true });
   f.record(4, "4".repeat(40));
   f.review(4, OLD);
-  f.record(5, "5".repeat(40));
-  f.review(5, "5".repeat(40), { ownerNeeded: true });
   f.record(6, "6".repeat(40));
   f.review(6, "6".repeat(40), { state: "running" });
   f.record(7, "7".repeat(40), { draft: true });
   f.review(7, "7".repeat(40));
-  f.db.prepare("INSERT INTO release_approvals VALUES('a/b', 5, ?, 1)").run("5".repeat(40));
-  f.db.prepare("INSERT INTO release_approvals VALUES('a/b', 3, ?, 1)").run(OLD);
-  expect(f.releases.queue(f.target, f.now())).toEqual([
-    { pr: 1, sha: H1 },
-    { pr: 5, sha: "5".repeat(40) },
-  ]);
+  expect(f.releases.queue(f.target, f.now())).toMatchObject([{ pr: 1, sha: H1 }]);
   expect(f.releases.queue(f.target, f.now() + 1)).toEqual([]);
 });
 
@@ -263,6 +256,36 @@ it("releases a live batch, tells each author once with the SHA and sends no noti
   expect(f.db.prepare("SELECT COUNT(*) AS n FROM release_notices").get()).toEqual({ n: 0 });
   expect(f.state.cleanups).toBe(1);
   expect(f.io.changed).toHaveBeenCalled();
+});
+
+it("publishes no head whose review stopped counting after its run started", async () => {
+  const f = fixture();
+  f.record(1, H1);
+  f.review(1, H1);
+  f.record(2, H2);
+  f.review(2, H2);
+  await f.pass();
+  f.reviews.releases = (_repo, pr) => pr !== 2;
+  await f.passes(10);
+  expect(f.runs()[0]).toEqual({ outcome: "nothing", prs: [1, 2] });
+  expect(f.runs().filter((run) => run.prs.includes(2) && run.outcome !== "nothing")).toEqual([]);
+  expect(f.state.main).not.toBe(CANDIDATE);
+});
+
+it("releases a head again once a later review releases it", async () => {
+  const f = fixture();
+  f.record(1, H1);
+  f.review(1, H1);
+  await f.pass();
+  f.reviews.releases = () => false;
+  await f.passes(10);
+  expect(f.runs()).toEqual([{ outcome: "nothing", prs: [1] }]);
+  f.reviews.releases = () => true;
+  await f.passes(3);
+  expect(f.runs()).toHaveLength(1);
+  f.review(1, H1);
+  await f.passes(10);
+  expect(f.runs().at(-1)).toEqual({ outcome: "released", prs: [1] });
 });
 
 it("runs a shadow batch without pushing or messages", async () => {
@@ -306,43 +329,101 @@ it("stops and continues a target", async () => {
   });
   expect(f.store.isHeld("app")).toBe(true);
   await f.releases.act({ action: "continue", targetId: "app" });
-  expect(f.store.isHeld("app")).toBe(false);
+  expect(f.store.holds("app")).toEqual([]);
   expect(await f.releases.act({ action: "stop", targetId: "other" })).toEqual({
     ok: false,
     refusal: "unknown_target",
   });
 });
 
-it("approves only the current head and the approval does not carry over", async () => {
+it("keeps a person's Stop of a push target apart from the plugin's hold", async () => {
   const f = fixture();
-  f.record(1, H1);
-  f.review(1, H1, { ownerNeeded: true });
-  expect(await f.releases.act({ action: "approve", targetId: "app", pr: 1, head: OLD })).toEqual({
-    ok: false,
-    refusal: "not_current",
-  });
-  expect(await f.releases.act({ action: "approve", targetId: "app", pr: 2, head: H1 })).toEqual({
-    ok: false,
-    refusal: "not_current",
-  });
-  expect(await f.releases.act({ action: "approve", targetId: "app", pr: 1, head: H1 })).toEqual({
-    ok: true,
-    refusal: null,
-  });
-  expect(f.releases.queue(f.target, f.now())).toEqual([{ pr: 1, sha: H1 }]);
-  f.record(1, H2);
-  f.review(1, H2, { ownerNeeded: true });
-  expect(f.releases.queue(f.target, f.now())).toEqual([]);
-});
-
-it("refuses an approval where the review did not ask for one", async () => {
-  const f = fixture();
-  f.record(1, H1);
-  f.review(1, H1);
-  expect(await f.releases.act({ action: "approve", targetId: "app", pr: 1, head: H1 })).toEqual({
-    ok: false,
+  const coworker = { kind: "coworker", thread: "thr_cw", repo: "a/b" } as const;
+  const incident = (stopKey: string) =>
+    ({ kind: "incident", thread: "thr_inc", repo: "a/b", stopKey }) as const;
+  const stop = { action: "stop", targetId: "app" } as const;
+  const resume = { action: "continue", targetId: "app" } as const;
+  await f.releases.act(stop, coworker);
+  await f.releases.act(stop, coworker);
+  expect(f.store.holds("app")).toMatchObject([
+    { cause: "person", generation: 1, actor: "coworker:thr_cw" },
+  ]);
+  expect(f.store.addHold("app", "plugin", "boom", "plugin", 1)).toBe(2);
+  expect(await f.releases.act(stop, incident("hold:2"))).toMatchObject({
     refusal: "not_allowed",
   });
+  expect(await f.releases.act(resume, incident("hold:1"))).toMatchObject({
+    refusal: "held_by_person",
+  });
+  expect(await f.releases.act(resume, incident("hold:2"))).toMatchObject({ ok: true });
+  expect(f.store.holds("app").map((hold) => hold.cause)).toEqual(["person"]);
+  expect(await f.releases.act(resume, incident("hold:3"))).toMatchObject({
+    refusal: "held_by_person",
+  });
+  f.store.liftHolds("app", ["person"]);
+  f.store.addHold("app", "plugin", "boom", "plugin", 1);
+  expect(await f.releases.act(resume, incident("hold:2"))).toMatchObject({
+    refusal: "not_this_incident",
+  });
+  expect(await f.releases.act({ action: "retry", targetId: "app" }, coworker)).toMatchObject({
+    refusal: "not_allowed",
+  });
+  f.store.addHold("app", "person", null, "panel", 1);
+  expect(await f.releases.act(resume, coworker)).toMatchObject({ ok: true });
+  expect(f.store.holds("app")).toEqual([]);
+});
+
+it("writes no command whose journal line cannot be written", async () => {
+  const f = fixture();
+  const coworker = { kind: "coworker", thread: "thr_cw", repo: "a/b" } as const;
+  f.db.exec(
+    "CREATE TRIGGER no_acts BEFORE INSERT ON release_acts BEGIN SELECT RAISE(ABORT, 'full'); END",
+  );
+  await expect(f.releases.act({ action: "stop", targetId: "app" }, coworker)).rejects.toThrow(
+    "full",
+  );
+  expect(f.store.holds("app")).toEqual([]);
+  f.db.exec("DROP TRIGGER no_acts");
+  await f.releases.act({ action: "stop", targetId: "app" }, coworker);
+  expect(f.store.acts("app", 5)).toMatchObject([{ actor: "coworker:thr_cw", action: "stop" }]);
+});
+
+it("lets an agent act only on the target of the repository it was called for", async () => {
+  const f = fixture();
+  const elsewhere = { kind: "coworker", thread: "thr_cw", repo: "a/other" } as const;
+  expect(await f.releases.act({ action: "stop", targetId: "app" }, elsewhere)).toEqual({
+    ok: false,
+    refusal: "unknown_target",
+  });
+  expect(f.store.holds("app")).toEqual([]);
+  expect(f.releases.agentStatus("a/other")).toBeNull();
+  expect(f.releases.agentStatus("a/b")).toMatchObject({ id: "app", holds: [] });
+});
+
+it("shows an agent the first queue rows and how many more there are", async () => {
+  const f = fixture();
+  for (let pr = 1; pr <= 12; pr++) {
+    const head = pr.toString(16).padStart(40, "0");
+    f.record(pr, head);
+    f.review(pr, head);
+  }
+  const status = f.releases.agentStatus("a/b");
+  expect(status?.queue.map((row) => row.pr)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  expect(status?.queueMore).toBe(2);
+  expect(f.releases.view(true).targets[0]?.queue).toHaveLength(12);
+  await f.pass();
+  expect(f.releases.view(true).targets[0]?.run?.prs).toHaveLength(12);
+  const running = f.releases.agentStatus("a/b")?.run;
+  expect(running?.prs).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  expect(running?.prsMore).toBe(2);
+});
+
+it("names at most ten pull requests that none of are mergeable", () => {
+  const skipped = Array.from({ length: 12 }, (_, i) => ({ pr: i + 1, reason: "not_read" }));
+  const line = landingStrings.noneMergeable(skipped);
+  expect(line).toContain("#10 not read yet");
+  expect(line).not.toContain("#11");
+  expect(line).toMatch(/12 ready PRs, .* and 2 more$/);
 });
 
 it("retries a run stopped for the owner only while main is still at its base", async () => {
@@ -360,10 +441,16 @@ it("retries a run stopped for the owner only while main is still at its base", a
     await f.releases.act({ action: "retry_run", targetId: "app", attemptId: "run-1" }),
   ).toEqual({ ok: false, refusal: "main_moved" });
   f.state.main = BASE;
-  expect(
-    await f.releases.act({ action: "retry_run", targetId: "app", attemptId: "run-1" }),
-  ).toEqual({ ok: true, refusal: null });
-  expect(f.store.isHeld("app")).toBe(false);
+  const rerun = { action: "retry_run", targetId: "app", attemptId: "run-1" } as const;
+  expect(await f.releases.act(rerun, { kind: "coworker", thread: "thr_cw", repo: "a/b" })).toEqual({
+    ok: false,
+    refusal: "not_allowed",
+  });
+  await f.releases.act({ action: "stop", targetId: "app" });
+  expect(await f.releases.act(rerun)).toEqual({ ok: true, refusal: null });
+  expect(f.store.holds("app").map((hold) => hold.cause)).toEqual(["person"]);
+  await f.releases.act({ action: "continue", targetId: "app" });
+  expect(f.store.holds("app")).toEqual([]);
   f.state.prepareFails = false;
   await f.pass();
   expect(f.store.liveRun("app")).toMatchObject({ attemptId: "run-2" });
@@ -395,16 +482,16 @@ it("passes a review retry on for a failed review at the current head", async () 
   ).toEqual({ ok: false, refusal: "not_allowed" });
 });
 
-it("starts one helper per head and only when the author is gone", async () => {
+it("starts one helper per head on its own, and only when the author is gone", async () => {
   const f = fixture();
   const findings = [{ file: "x", line: 1, scenario: "s" }];
   f.record(1, H1);
   f.review(1, H1, { blockers: findings });
-  const helper = { action: "helper", targetId: "app", pr: 1, head: H1 } as const;
-  expect(await f.releases.act(helper)).toEqual({ ok: false, refusal: "not_allowed" });
+  await f.pass();
+  expect(f.io.spawnHelper).not.toHaveBeenCalled();
   f.review(1, H1, { blockers: findings, attention: "author_silent" });
-  const both = await Promise.all([f.releases.act(helper), f.releases.act(helper)]);
-  expect(both.map((r) => r.refusal).toSorted()).toEqual(["helper_exists", null]);
+  await Promise.all([f.pass(), f.pass()]);
+  await f.pass();
   expect(f.io.spawnHelper).toHaveBeenCalledOnce();
   expect(f.io.spawnHelper.mock.calls[0]).toEqual([
     f.target,
@@ -413,7 +500,53 @@ it("starts one helper per head and only when the author is gone", async () => {
   expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBe("thr_helper");
 });
 
-it("frees the helper slot when the spawn surely failed", async () => {
+it("starts one helper per head when two passes overlap on several heads", async () => {
+  const f = fixture();
+  for (const [pr, head] of [
+    [1, H1],
+    [2, H2],
+  ] as const) {
+    f.record(pr, head);
+    f.review(pr, head, {
+      blockers: [{ file: "x", line: 1, scenario: "s" }],
+      attention: "author_silent",
+    });
+  }
+  f.io.spawnHelper.mockImplementation(async (_target, { pr }) => `thr_helper${pr}`);
+  await Promise.all([f.pass(), f.pass()]);
+  expect(f.io.spawnHelper.mock.calls.map(([, request]) => request.pr).sort()).toEqual([1, 2]);
+});
+
+it("binds a helper that shows up late after its start seemed to fail", async () => {
+  const f = fixture();
+  f.record(1, H1);
+  f.review(1, H1, {
+    blockers: [{ file: "x", line: 1, scenario: "s" }],
+    attention: "author_silent",
+  });
+  f.io.spawnHelper.mockRejectedValueOnce(Error("lost response"));
+  f.io.findHelper.mockResolvedValue(null);
+  await f.pass();
+  await f.pass();
+  f.io.findHelper.mockResolvedValue("thr_late");
+  f.tick(5 * 60_000);
+  await f.pass();
+  expect(f.io.spawnHelper).toHaveBeenCalledOnce();
+  expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBe("thr_late");
+});
+
+it("starts no helper for a shadow target", async () => {
+  const f = fixture("shadow");
+  f.record(1, H1);
+  f.review(1, H1, {
+    blockers: [{ file: "x", line: 1, scenario: "s" }],
+    attention: "author_silent",
+  });
+  await f.pass();
+  expect(f.io.spawnHelper).not.toHaveBeenCalled();
+});
+
+it("starts the helper again only once a late lookup finds no task", async () => {
   const f = fixture();
   f.record(1, H1);
   f.review(1, H1, {
@@ -421,30 +554,34 @@ it("frees the helper slot when the spawn surely failed", async () => {
     attention: "undeliverable",
   });
   f.io.spawnHelper.mockRejectedValueOnce(Error("boom"));
-  const helper = { action: "helper", targetId: "app", pr: 1, head: H1 } as const;
-  expect(await f.releases.act(helper)).toEqual({ ok: false, refusal: "failed" });
-  expect(await f.releases.act(helper)).toEqual({ ok: true, refusal: null });
+  await f.pass();
+  expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBeNull();
+  await f.pass();
+  expect(f.io.spawnHelper).toHaveBeenCalledOnce();
+  f.tick(5 * 60_000);
+  await f.pass();
+  expect(f.io.spawnHelper).toHaveBeenCalledTimes(2);
+  expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBe("thr_helper");
 });
 
 it("shows the queue, the live step, the published SHA and the last pass", async () => {
   const f = fixture();
   f.state.commands.set("deploy", { status: "running", tail: "" });
   f.record(1, H1);
-  f.review(1, H1, { ownerNeeded: true });
-  await f.pass();
+  f.review(1, H1);
   let view = f.releases.view(true).targets[0];
   expect(view).toMatchObject({
     id: "app",
     mode: "live",
-    queue: [{ pr: 1, head: H1, review: "owner_needed", canApprove: true }],
+    queue: [{ pr: 1, head: H1, review: "accepted" }],
     run: null,
-    lastPassAt: f.now(),
+    lastPassAt: null,
   });
-  await f.releases.act({ action: "approve", targetId: "app", pr: 1, head: H1 });
+  await f.pass();
+  expect(f.releases.view(true).targets[0]?.lastPassAt).toBe(f.now());
   f.tick(1000);
   await f.passes(4);
   view = f.releases.view(true).targets[0];
-  expect(view?.queue[0]?.review).toBe("approved");
   expect(view?.run).toMatchObject({ step: "deploying", prs: [1] });
   f.state.commands.set("deploy", finished(0));
   await f.passes(2);
@@ -474,6 +611,7 @@ it("delivers a release message after the pull request was merged", async () => {
       prepare: vi.fn(),
       spawn: vi.fn(),
       find: vi.fn(),
+      ranAs: vi.fn(),
       resume: vi.fn(),
       clean: vi.fn(async () => {}),
       language: async () => "en" as const,

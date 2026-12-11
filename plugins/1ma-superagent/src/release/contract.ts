@@ -36,7 +36,6 @@ const targetObject = z
       )
       .min(1)
       .max(32),
-    ownerPaths: z.array(z.string().min(1).max(1024)).max(256),
     mode: z.enum(RELEASE_MODES).default("shadow"),
     verify: command.optional(),
     deploy: command.optional(),
@@ -126,8 +125,6 @@ export const verdictSchema = z
           .strict(),
       )
       .max(10),
-    ownerNeeded: z.boolean(),
-    ownerReason: z.string().trim().max(800).optional(),
   })
   .strict();
 export type Verdict = z.infer<typeof verdictSchema>;
@@ -145,3 +142,13 @@ export const ticketSchema = z.object({
   text: replySchema.shape.text.optional(),
 });
 export const ticketKey = (repo: string, pr: number) => `release.${repo}#${pr}`;
+
+// Who acts on a release target: a person in the panel, the superagent coworker's own task, or the
+// incident task that answers one stop (`stopKey`). An agent acts only on the target of `repo`, the
+// coworker's repository as read when the tool was called.
+export type Actor =
+  | { kind: "panel" }
+  | { kind: "coworker"; thread: string; repo: string }
+  | { kind: "incident"; thread: string; stopKey: string; repo: string };
+export const actorName = (actor: Actor) =>
+  actor.kind === "panel" ? "panel" : `${actor.kind}:${actor.thread}`;

@@ -36,6 +36,7 @@ const helperMetadata = z.object({
   helper: z.object({ repo: z.string(), pr: z.number(), head: z.string() }),
 });
 const LONG_HOST_CALL_MS = 10 * 60000;
+const TURN_PAGE = 100;
 function ticketFor(metadata: unknown, repo: string, pr: number) {
   const fields = metadataSchema.safeParse(metadata);
   const ticket = ticketSchema.safeParse(fields.data?.[ticketKey(repo, pr)]);
@@ -107,7 +108,7 @@ export function registerRelease(
   const language = () => ownerLanguage(bb.sdk.threads.events, config().mainBotThreadId, signal)();
   const reviews = new Reviews(db, targets, {
     warn: (message) => bb.log.warn(message),
-    prepare: async (row, target) =>
+    prepare: async (row) =>
       host.call(
         "prepareReview",
         {
@@ -115,7 +116,6 @@ export function registerRelease(
           attemptId: row.attempt_id,
           head: row.head_sha,
           pr: row.pr,
-          ownerPaths: target.ownerPaths,
         },
         await machine(),
       ),
@@ -143,12 +143,35 @@ export function registerRelease(
           message.waitingOn?.kind === "time" &&
           message.content.some((part) => part.type === "text" && part.text === prompt(row)),
       );
+      // Clearing the send time, unlike sending now, lets the dispatch hooks see the first turn.
       if (first)
-        await bb.sdk.threads.queuedMessages.send({
+        await bb.sdk.threads.queuedMessages.update({
           threadId,
           queuedMessageId: first.id,
-          mode: "auto",
+          expectedUpdatedAt: first.updatedAt,
+          sendAt: null,
         });
+    },
+    ranAs: async (threadId) => {
+      const thread = await bb.sdk.threads.get({ threadId, signal });
+      const turns: { model: string; reasoningLevel: string }[] = [];
+      let afterSeq: string | undefined;
+      for (;;) {
+        const rows = await bb.sdk.threads.events.list({
+          threadId,
+          types: ["client/turn/requested"],
+          order: "asc",
+          limit: String(TURN_PAGE),
+          afterSeq,
+          signal,
+        });
+        for (const row of rows)
+          if (row.type === "client/turn/requested") turns.push(row.data.execution);
+        const last = rows.at(-1);
+        if (rows.length < TURN_PAGE || last === undefined) break;
+        afterSeq = String(last.seq);
+      }
+      return thread.providerId ? { providerId: thread.providerId, turns } : null;
     },
     clean: async (row) => {
       try {
@@ -275,6 +298,11 @@ export function registerRelease(
       signal,
     },
   );
+  bb.experimental_hooks.on("message.dispatch", (context) => {
+    const refusal = reviews.admit(context.thread.id, context.requestedExecution);
+    return refusal === null ? { action: "proceed" } : { action: "reject", message: refusal };
+  });
+  bb.events.on("message.dispatched", ({ entry }) => reviews.dispatched(entry.threadId, entry));
   bb.rpc.register(releasesRpcContract, {
     "releases.v1.view": () => releases.view(control()),
     "releases.v1.act": async (input) =>
@@ -368,6 +396,8 @@ export function registerRelease(
   });
   return {
     reviews,
+    releases,
+    control,
     pass: async (
       now: number,
       admit: () => boolean,

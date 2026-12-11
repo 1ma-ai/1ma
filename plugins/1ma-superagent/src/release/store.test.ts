@@ -126,9 +126,9 @@ describe("landing admission", () => {
     expect(store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null }, 2)).toBe(false);
     expect(store.endMerge(lease, "m1", { state: "not_merged" }, 3)).toBe(true);
 
-    releases.setHold(TARGET, true, null, 4);
+    releases.addHold(TARGET, "plugin", "restore failed", "plugin", 4);
     expect(store.insertMerge(lease, merge("m3"), 5)).toBe(false);
-    releases.setHold(TARGET, false, null, 6);
+    releases.liftHolds(TARGET, ["plugin"]);
 
     expect(
       releases.insertRun(

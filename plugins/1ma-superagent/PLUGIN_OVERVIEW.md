@@ -19,17 +19,22 @@ In projects without a remote, tasks get the claim tool once the machine finds a 
   check). A target starts in `shadow` mode, which only prepares and verifies;
   `live` also reviews, pushes, deploys and tells each author how their PR
   ended. Each ready head gets one high-reasoning review from a model family
-  that did not write the PR.
+  that did not write the PR, one more family for each author of unknown
+  family; nobody approves by hand.
 - Sends no push notifications: authors are told in their tasks, and the
   owner sees the state in the **Releases** panel.
 - The **Releases** panel shows each target's queue, the running step, the last
-  published commit and why it waits, with stop, continue, retry, approve and
-  helper buttons.
+  published commit and why it waits, with stop, continue and retry buttons.
+- Gives the superagent coworker's own tasks the same stop, continue and retry
+  commands for its repository's target, with one agent retry per commit.
 
 ## Settings
 
 - **Server role**: `executor` by default, which only lets its chats claim
   pull requests; choose `control` on the one server that keeps the record.
 - **Executor server URL**: the other 1ma server, empty while there is none.
-- **Main coworker task**: the pinned chat that acts as the main bot.
+- **Main coworker task**: the pinned chat that starts chats on servers and gets the question cards.
+- **Superagent coworker** and **Superagent coworker's repository**: the 1ma
+  Coworkers bot whose own tasks get the release commands, and the
+  repository of the one release target they act on.
 - **Watch servers every minute**: on by default.

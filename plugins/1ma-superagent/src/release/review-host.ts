@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { join, matchesGlob } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdir, realpath } from "node:fs/promises";
 import type { z } from "zod";
@@ -8,16 +8,6 @@ import type { reviewContract } from "./review-contract.js";
 import { trailerFamilies } from "./families.js";
 
 const exec = promisify(execFile);
-export function ownerPathChanged(status: string, globs: string[]) {
-  const fields = status.split("\0");
-  for (let i = 0; i < fields.length - 1;) {
-    const kind = fields[i++];
-    const paths = fields.slice(i, i + (kind?.startsWith("R") || kind?.startsWith("C") ? 2 : 1));
-    if (paths.some((path) => globs.some((glob) => matchesGlob(path, glob)))) return true;
-    i += paths.length;
-  }
-  return false;
-}
 export const TRAILER_FORMAT = "--format=%(trailers:key=Co-authored-by,valueonly)";
 export function coAuthors(log: string) {
   return [...new Set(log.split("\n").map((line) => line.trim()))].filter((line) => line.length > 0);
@@ -49,11 +39,6 @@ export async function prepareReview(
     ],
     signal,
   );
-  const { stdout } = await git(
-    input.repoPath,
-    ["diff", "--name-status", "-z", "-M", `refs/remotes/origin/main...${input.head}`, "--"],
-    signal,
-  );
   const log = await git(
     input.repoPath,
     ["log", TRAILER_FORMAT, `refs/remotes/origin/main..${input.head}`, "--"],
@@ -62,7 +47,6 @@ export async function prepareReview(
   await git(input.repoPath, ["worktree", "add", "--detach", path, input.head], signal);
   return {
     path,
-    ownerNeeded: ownerPathChanged(stdout, input.ownerPaths),
     families: trailerFamilies(coAuthors(log.stdout)),
   };
 }
