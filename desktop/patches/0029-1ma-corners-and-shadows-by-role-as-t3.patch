@@ -90,6 +90,7 @@ colour under a top highlight.
  apps/app/src/views/MachineSettingsView.tsx    |  2 +-
  .../src/views/ProjectDetailSettingsView.tsx   |  2 +-
  .../thread-detail/PaneMaximizeButton.tsx      |  2 +-
+ apps/web/src/components/ui/theme.css          |  3 +
  packages/plugin-registry/r/alert-dialog.json  |  2 +-
  packages/plugin-registry/r/badge.json         |  2 +-
  packages/plugin-registry/r/button.json        |  2 +-
@@ -169,6 +170,7 @@ colour under a top highlight.
  .../monaco-editor/components/ContextMenu.tsx  |  2 +-
  .../components/FileTreePanel.tsx              |  2 +-
  plugins/navigation/app/TopList.tsx            |  2 +-
+ .../plugin-api-docs/src/anatomy-manifest.json |  6 +-
  plugins/plugin-api-docs/src/annotation.tsx    |  4 +-
  plugins/plugin-api-docs/src/surface-card.tsx  |  4 +-
  plugins/plugin-api-docs/src/used-by.tsx       |  2 +-
@@ -196,7 +198,7 @@ colour under a top highlight.
  plugins/thread-list/app/rows/ThreadRow.tsx    |  2 +-
  plugins/thread-list/app/ui/sidebar.tsx        |  4 +-
  plugins/workflows/src/app.tsx                 |  6 +-
- 185 files changed, 293 insertions(+), 292 deletions(-)
+ 187 files changed, 299 insertions(+), 295 deletions(-)
 
 diff --git a/apps/app/src/components/app-update/AppUpdateHost.tsx b/apps/app/src/components/app-update/AppUpdateHost.tsx
 index f4dd326..bd722c7 100644
@@ -1440,6 +1442,34 @@ index a96f827..0b457b9 100644
          {...contentHoverProps}
        >
          <button
+diff --git a/apps/web/src/components/ui/theme.css b/apps/web/src/components/ui/theme.css
+index 61eea31..d9081a5 100644
+--- a/apps/web/src/components/ui/theme.css
++++ b/apps/web/src/components/ui/theme.css
+@@ -54,6 +54,7 @@
+   --shadow-sm: var(--shadow-sm);
+   --shadow-md: var(--shadow-md);
+   --shadow-lift: var(--shadow-lift);
++  --shadow-banner: var(--shadow-banner);
+   --shadow-lg: var(--shadow-lg);
+   --shadow-2xl: var(--shadow-2xl);
+ }
+@@ -174,6 +175,7 @@
+   --shadow-md:
+     0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 2px 4px -1px hsl(0 0% 20% / 0.15);
+   --shadow-lift: 0px -4px 12px -4px hsl(0 0% 20% / 0.07);
++  --shadow-banner: 0 1px 2px rgb(0 0 0 / 5%);
+   --shadow-sm:
+     0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 1px 2px -1px hsl(0 0% 20% / 0.15);
+   --shadow-lg:
+@@ -256,6 +258,7 @@
+   --shadow-md:
+     0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 2px 4px -1px hsl(0 0% 0% / 0.5);
+   --shadow-lift: 0px -4px 12px -4px hsl(0 0% 0% / 0.26);
++  --shadow-banner: 0 14px 32px -18px rgb(0 0 0 / 75%);
+   --shadow-sm:
+     0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 1px 2px -1px hsl(0 0% 0% / 0.4);
+   --shadow-lg:
 diff --git a/packages/plugin-registry/r/alert-dialog.json b/packages/plugin-registry/r/alert-dialog.json
 index f961c01..11d6707 100644
 --- a/packages/plugin-registry/r/alert-dialog.json
@@ -2682,6 +2712,30 @@ index 97f7ba6..fa63c71 100644
                    SIDEBAR_CONTROL_STATE_CLASS,
                    isContextMenuOpen && "bg-state-active",
                  )}
+diff --git a/plugins/plugin-api-docs/src/anatomy-manifest.json b/plugins/plugin-api-docs/src/anatomy-manifest.json
+index a145bec..79cdc8b 100644
+--- a/plugins/plugin-api-docs/src/anatomy-manifest.json
++++ b/plugins/plugin-api-docs/src/anatomy-manifest.json
+@@ -132,7 +132,7 @@
+           "path": "apps/app/src/components/commands/CommandPaletteBody.tsx",
+           "anchors": [
+             "aria-selected={isActive}",
+-            "flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm outline-none",
++            "flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-3 rounded-sm px-2 py-1.5 text-left text-sm outline-none",
+             "bg-state-hover text-foreground"
+           ]
+         },
+@@ -156,8 +156,8 @@
+           "path": "packages/shared-ui/src/components/ui/dialog.tsx",
+           "anchors": [
+             "fixed inset-0 z-50 bg-black/40",
+-            "bg-background p-6 shadow-sm",
+-            "sm:rounded-lg"
++            "bg-background p-6 shadow-lg",
++            "sm:rounded-xl"
+           ]
+         }
+       ]
 diff --git a/plugins/plugin-api-docs/src/annotation.tsx b/plugins/plugin-api-docs/src/annotation.tsx
 index ba6e568..aaee103 100644
 --- a/plugins/plugin-api-docs/src/annotation.tsx
