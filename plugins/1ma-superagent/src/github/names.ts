@@ -22,6 +22,17 @@ export function repoFromRemoteUrl(url: string | null): string | null {
   return null;
 }
 
+// A remote as it may leave this server: every HTTP(S) URL in it loses its user part (it can be a
+// token), any other URL its password, also inside a remote helper form (`<helper>::<url>`). A
+// scp-like remote (`git@host:path`) has no password.
+export function remoteWithoutCredentials(url: string | null): string | null {
+  if (url === null) return null;
+  return url
+    .trim()
+    .replace(/(https?:\/\/)[^/\s]*@/gi, "$1")
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^/:@\s]*):[^/\s]*@/gi, "$1@");
+}
+
 export interface PullRequestRef {
   readonly repo: string;
   readonly number: number;

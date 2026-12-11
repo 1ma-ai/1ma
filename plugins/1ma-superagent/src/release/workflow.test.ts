@@ -165,7 +165,7 @@ it.each([
         }),
         fakeExecutor(peer, {
           snapshot: async () => snapshot([threadSummary({ threadId: "thr_author" })]),
-          readMetadata: async () => [{ threadId: "thr_author", metadata }],
+          readMetadata: async () => ({ rows: [{ threadId: "thr_author", metadata }], unread: [] }),
           send: remote.send,
           reviewTicket: remote.reviewTicket,
         }),

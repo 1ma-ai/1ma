@@ -55,6 +55,7 @@ export function registerStartTool(deps: StartToolDeps): void {
       if (!(await deps.allowed(ctx))) return refuse(strings.notMainBot);
       const executor = deps.executor(input.server);
       if (executor === null) return refuse(strings.serverNotConfigured);
+      if (executor.startsTasks === false) return refuse(strings.relayedNoSpawn);
       let remote: string | null;
       try {
         remote = await executor.projectRemote(input.projectId, ctx.signal);

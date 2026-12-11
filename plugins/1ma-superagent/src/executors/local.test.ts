@@ -1,8 +1,43 @@
 import { createFakeSdk, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
+import { repoFromRemoteUrl } from "../github/names.js";
 import { createLocalExecutor } from "./local.js";
 
 describe("local executor", () => {
+  it("gives no project remote with the credentials it may hold", async () => {
+    const remotes = [
+      "https://x-access-token:ghp_secret1@github.com/example/app.git",
+      "https://ghp_secret2@github.com/example/app",
+      "ssh://git:secret3@github.com/example/app.git",
+      "git@github.com:example/app.git",
+      "https::https://u:ghp_secret4@github.com/example/app.git",
+    ];
+    const { sdk } = createFakeSdk({
+      pluginId: "1ma-superagent",
+      overrides: {
+        threads: { list: async () => [] },
+        environments: { list: async () => [] },
+        projects: {
+          list: async () => remotes.map((gitRemoteUrl, i) => ({ id: `p${i}`, gitRemoteUrl })),
+          get: async ({ projectId }: { projectId: string }) => ({
+            gitRemoteUrl: remotes[Number(projectId.slice(1))] ?? null,
+          }),
+        },
+      },
+    });
+    const executor = createLocalExecutor(sdk, "mac");
+    const signal = new AbortController().signal;
+    const listed = (await executor.snapshot(signal)).items.projects.map((p) => p.gitRemoteUrl);
+    const single = await Promise.all(
+      remotes.map((_, i) => executor.projectRemote(`p${i}`, signal)),
+    );
+    for (const seen of [listed, single]) {
+      expect(JSON.stringify(seen)).not.toMatch(/secret/);
+      expect(seen.slice(0, 4).map(repoFromRemoteUrl)).toEqual(Array(4).fill("example/app"));
+      expect(seen[4]).toBe("https::https://github.com/example/app.git");
+    }
+  });
+
   it("lists live chats with hidden ones and asks for the next page while pages are full", async () => {
     const { sdk, harness } = createFakeSdk({
       pluginId: "1ma-superagent",

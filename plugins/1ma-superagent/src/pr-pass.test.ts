@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import type { GitHubReader, PullRequest } from "./github/reader.js";
 import { GitHubWaiting } from "./github/gate.js";
-import type { Completeness, Executor, ServerId, ThreadMetadataRow } from "./observation.js";
+import type { Completeness, Executor, MetadataRead, ServerId } from "./observation.js";
 import { runPrPass } from "./pr-pass.js";
 import { PrStore } from "./pr-store.js";
 import { toPullRequestDto } from "./work-rpc.js";
@@ -98,13 +98,17 @@ function setup(options: {
     },
   };
   const failing = new Set<ServerId>();
+  const unreadIds = new Set<string>();
   const executor = (serverId: ServerId): Executor =>
     fakeExecutor(serverId, {
-      async readMetadata(threadIds): Promise<ThreadMetadataRow[]> {
+      async readMetadata(threadIds): Promise<MetadataRead> {
         if (failing.has(serverId)) throw new Error("metadata batch 2 failed");
-        return threadIds
-          .filter((threadId) => options.metadata?.[threadId] !== undefined)
-          .map((threadId) => ({ threadId, metadata: options.metadata?.[threadId] }));
+        return {
+          rows: threadIds
+            .filter((threadId) => options.metadata?.[threadId] !== undefined)
+            .map((threadId) => ({ threadId, metadata: options.metadata?.[threadId] })),
+          unread: threadIds.filter((threadId) => unreadIds.has(threadId)),
+        };
       },
       async threadModel(threadId) {
         return options.models?.[threadId] ?? null;
@@ -144,6 +148,7 @@ function setup(options: {
     run,
     reads,
     failing,
+    unreadIds,
     archive,
     admission,
     settings,
@@ -208,6 +213,106 @@ describe("runPrPass", () => {
     });
   });
 
+  it("reads a linked chat no listing holds: it keeps its link while it claims and loses it once deleted", async () => {
+    const t = setup({
+      threads: { mac: [], linux: [{ id: "thr_linux", branch: "feature/7" }] },
+      metadata: { thr_linux: claimsOf(7) },
+      pulls: [pull(7)],
+    });
+    await t.run(10_000);
+    t.archive("linux");
+    await t.run(20_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({
+      linkKind: "claim",
+      deliveryThreadId: "thr_linux",
+      linkConfirmedAt: 20_000,
+    });
+    delete t.metadata?.thr_linux;
+    await t.run(30_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({ deliveryThreadId: null });
+    expect(t.prStore.claimants("example/app", 7)).toEqual([]);
+  });
+
+  it("reads a chat no listing holds for every pull request it held, whichever repositories stay watched", async () => {
+    const repos = ["example/app", "example/lib"];
+    const pulls = repos.map((repo, i) =>
+      pull(i + 1, { repo, headRepo: repo, headRef: `feature/${i + 1}` }),
+    );
+    const watch = (watched: string[]) =>
+      repoPolicy(
+        watched.map((repo) => ({ repo, accounts: { mac: [], linux: ["linux-bot"] } })),
+        [],
+      );
+    const metadata: Record<string, unknown> = {
+      thr_f: {
+        claims: pulls.map((pr) => ({
+          repo: pr.repo,
+          number: pr.number,
+          branch: pr.headRef,
+          claimedAt: 1,
+          checkoutConfirmed: true,
+        })),
+      },
+    };
+    const t = setup({
+      folder: true,
+      threads: { mac: [], linux: [{ id: "thr_f" }] },
+      policy: watch(repos),
+      pulls,
+      metadata,
+    });
+    await t.run(10_000);
+    t.archive("linux");
+    await t.run(20_000);
+    for (const pr of pulls)
+      expect(t.prStore.get(pr.repo, pr.number)).toMatchObject({
+        deliveryThreadId: "thr_f",
+        linkConfirmedAt: 20_000,
+      });
+    t.settings.policy = watch(["example/lib"]);
+    delete metadata["thr_f"];
+    await t.run(30_000);
+    expect(t.prStore.get("example/lib", 2)).toMatchObject({ deliveryThreadId: null });
+    expect(t.prStore.claimants("example/lib", 2)).toEqual([]);
+  });
+
+  it("links no new pull request to a listed chat whose project became excluded, though it holds another's link", async () => {
+    const metadata: Record<string, unknown> = { thr_linux: claimsOf(7) };
+    const t = setup({
+      threads: { mac: [], linux: [{ id: "thr_linux", branch: "feature/7" }] },
+      policy: repoPolicy(
+        [{ repo: "example/app", accounts: { mac: ["mac-bot"], linux: ["linux-bot"] } }],
+        ["example/private"],
+      ),
+      metadata,
+      pulls: [pull(7), pull(8)],
+    });
+    await t.run(10_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({ deliveryThreadId: "thr_linux" });
+    metadata["thr_linux"] = {
+      claims: [...claimsOf(7).claims, ...claimsOf(8).claims],
+    };
+    t.store.applySnapshot(
+      "linux",
+      {
+        threads: [threadSummary({ threadId: "thr_linux", environmentId: "env_thr_linux" })],
+        environments: [
+          { environmentId: "env_thr_linux", projectId: "proj_app", branch: "feature/7" },
+        ],
+        projects: [
+          { projectId: "proj_app", gitRemoteUrl: "https://github.com/example/private.git" },
+        ],
+      },
+      { observedAt: 3, completeness: "complete" },
+      null,
+    );
+    await t.run(20_000);
+    expect(t.prStore.get("example/app", 8)?.deliveryThreadId ?? null).toBeNull();
+    expect(t.prStore.get("example/app", 8)?.linkConfirmedAt ?? null).toBeNull();
+    // Seen in the excluded project, it is no claimant read without a listing: nothing confirms it.
+    expect(t.prStore.get("example/app", 7)?.linkConfirmedAt).toBe(10_000);
+  });
+
   describe("keeps a link it cannot see this pass", () => {
     const linked = () =>
       setup({
@@ -222,18 +327,19 @@ describe("runPrPass", () => {
         linkConfirmedAt: 10_000,
       });
 
-    it("when its chat was archived", async () => {
-      const t = linked();
-      await t.run(10_000);
-      t.archive("linux");
-      await t.run(20_000);
-      expectKept(t.prStore);
-    });
-
     it("when its server did not answer", async () => {
       const t = linked();
       await t.run(10_000);
       await t.run(20_000, { linux: "failed" });
+      expectKept(t.prStore);
+    });
+
+    it("when its server names the chat's metadata as unread", async () => {
+      const t = linked();
+      await t.run(10_000);
+      delete t.metadata?.thr_linux;
+      t.unreadIds.add("thr_linux");
+      await t.run(20_000);
       expectKept(t.prStore);
     });
 
@@ -1187,7 +1293,8 @@ describe("two claims before any link", () => {
 
   it("seeds the known claimants from conflict lists recorded before they were stored", () => {
     const db = new Database(":memory:");
-    for (const statement of MIGRATIONS.slice(0, -1)) db.exec(statement);
+    const at = MIGRATIONS.findIndex((statement) => statement.includes("CREATE TABLE pr_claimants"));
+    for (const statement of MIGRATIONS.slice(0, at)) db.exec(statement);
     const store = new PrStore(db, () => repoPolicy([], []));
     store.record(
       pull(7),
@@ -1195,7 +1302,7 @@ describe("two claims before any link", () => {
       null,
       1,
     );
-    db.exec(MIGRATIONS.at(-1)!);
+    db.exec(MIGRATIONS[at]!);
     expect(store.claimants("example/app", 7).toSorted()).toEqual(["linux:thr_a", "mac:thr_b"]);
   });
 

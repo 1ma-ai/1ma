@@ -1,4 +1,4 @@
-import { type CardStrings, cardStrings } from "../strings.js";
+import { type CardStrings, cardStrings, strings as pluginStrings } from "../strings.js";
 import { type ActionRow, type ActionStore, labelOf, labelSchema } from "./actions.js";
 import { type Guard, type PluginSettings, guardOf } from "./admission.js";
 import { describeError } from "./executors/paging.js";
@@ -128,14 +128,25 @@ export function revivedKind(actions: ActionStore): QuestionKind {
   };
 }
 
-export function startKind(actions: ActionStore, owner: () => ProposalOwner): QuestionKind {
+// `startsTasks` reads the server as configured when the owner answers: a start decided while the
+// server is reached only by its calls is refused then, and no later change of transport revives it.
+export function startKind(
+  actions: ActionStore,
+  owner: () => ProposalOwner,
+  startsTasks: (serverId: string) => boolean,
+): QuestionKind {
   return {
     currentVersion: (subject) => {
       const action = actions.get(subject);
       return action === null || foreignReason(action, owner()) !== null ? null : action.state;
     },
     onAnswer(question, optionId, now) {
-      if (optionId === "start")
+      const action = actions.get(question.subject);
+      if (optionId === "start" && action !== null && !startsTasks(action.serverId))
+        actions.transition(question.subject, ["proposed"], "failed", now, {
+          result: pluginStrings.relayedNoSpawn,
+        });
+      else if (optionId === "start")
         actions.transition(question.subject, ["proposed"], "confirmed", now);
       else
         actions.transition(question.subject, ["proposed"], "canceled", now, { result: "declined" });
@@ -214,6 +225,12 @@ async function send(deps: ActionDeps, action: ActionRow, admit: Guard): Promise<
   if (executor === undefined) {
     deps.actions.transition(action.id, ["confirmed"], "failed", deps.now(), {
       result: "server not configured",
+    });
+    return;
+  }
+  if (executor.startsTasks === false) {
+    deps.actions.transition(action.id, ["confirmed"], "failed", deps.now(), {
+      result: pluginStrings.relayedNoSpawn,
     });
     return;
   }

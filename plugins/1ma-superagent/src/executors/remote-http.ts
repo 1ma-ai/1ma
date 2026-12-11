@@ -144,14 +144,15 @@ export function createRemoteHttpExecutor(options: RemoteHttpOptions): Executor {
         )
       ).delivery;
     },
-    async reviewTicket(threadId, key, ticket, signal) {
+    // A pull pass reads the ticket and removes it in one pass, after which nothing else writes it.
+    async reviewTicket(threadId, key, change, signal) {
       await getJson(
         `/threads/${encodeURIComponent(threadId)}/plugin-metadata`,
         z.record(z.string(), z.unknown()),
         signal,
         {
           pluginId: PLUGIN_ID,
-          ...(ticket ? { set: { [key]: ticket } } : { remove: [key, key + ".reply"] }),
+          ...("removes" in change ? { remove: [key, key + ".reply"] } : { set: { [key]: change } }),
         },
         "PATCH",
       );
@@ -213,7 +214,7 @@ export function createRemoteHttpExecutor(options: RemoteHttpOptions): Executor {
             ).threads,
         ),
       );
-      return rows.flat();
+      return { rows: rows.flat(), unread: [] };
     },
     async projectRemote(projectId, signal) {
       const project = await getJson(
@@ -258,7 +259,7 @@ export function createRemoteHttpExecutor(options: RemoteHttpOptions): Executor {
       if (listed.completeness !== "complete")
         throw new Error(`spawned chats: ${listed.error ?? listed.completeness}`);
       const threads = new Map(listed.items.map((thread) => [thread.id, thread]));
-      const rows = await this.readMetadata([...threads.keys()], signal);
+      const { rows } = await this.readMetadata([...threads.keys()], signal);
       return rows.flatMap((row) => {
         const thread = threads.get(row.threadId);
         return thread === undefined

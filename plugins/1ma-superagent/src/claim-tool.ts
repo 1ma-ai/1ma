@@ -5,6 +5,7 @@ import { addClaim, readClaims } from "./claims.js";
 import { parsePullRequestUrl, repoFromRemoteUrl } from "./github/names.js";
 import type { Checkout } from "./host-contract.js";
 import { type RepoPolicy, isExcludedRepo, isWatchedRepo } from "./repos.js";
+import { type MarkedWrite, unmarked } from "./relay/caller.js";
 
 export const CLAIM_TOOL = "sa_claim_pr";
 
@@ -23,6 +24,7 @@ export function registerClaimTool(
     signal: AbortSignal,
   ) => Promise<Checkout | null>,
   now: () => number = Date.now,
+  marked: MarkedWrite = unmarked,
 ): void {
   bb.agents.registerTool({
     name: CLAIM_TOOL,
@@ -76,18 +78,20 @@ export function registerClaimTool(
       const settled = policy();
       if (isExcludedRepo(settled, projectRepo) || !isWatchedRepo(settled, projectRepo))
         return refuse("The superagent's settings changed during the claim; nothing was claimed.");
-      await bb.sdk.threads.updatePluginMetadata({
-        threadId: ctx.threadId,
-        set: {
-          claims: addClaim(existing, {
-            repo: ref.repo,
-            number: ref.number,
-            branch,
-            ...(fromCheckout ? { checkoutConfirmed: true } : {}),
-            claimedAt: now(),
-          }),
-        },
-      });
+      await marked(ctx.threadId, () =>
+        bb.sdk.threads.updatePluginMetadata({
+          threadId: ctx.threadId,
+          set: {
+            claims: addClaim(existing, {
+              repo: ref.repo,
+              number: ref.number,
+              branch,
+              ...(fromCheckout ? { checkoutConfirmed: true } : {}),
+              claimedAt: now(),
+            }),
+          },
+        }),
+      );
       onClaimed(ctx.threadId);
       return `Claimed ${ref.repo}#${ref.number} for this chat${branch === null ? "" : ` on branch ${branch}`}. The superagent checks the claim against GitHub on its next pass.`;
     },

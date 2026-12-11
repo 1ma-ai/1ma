@@ -1,3 +1,4 @@
+import type Database from "better-sqlite3";
 import { registerRelease } from "./src/release/plugin.js";
 import { LandingStore } from "./src/release/store.js";
 import { recordPath } from "./src/release/install-record.mjs";
@@ -15,6 +16,16 @@ import {
 } from "./src/github/reader.js";
 import { hostContract } from "./src/host-contract.js";
 import { createRemoteHttpExecutor } from "./src/executors/remote-http.js";
+import {
+  RelayCaller,
+  type MarkedWrite,
+  releaseDirtyWrites,
+  unmarked,
+  writeMarked,
+} from "./src/relay/caller.js";
+import { RELAY_METHOD, relayRpcContract } from "./src/relay/contract.js";
+import { RelayControl, enrollRelayPeers } from "./src/relay/control.js";
+import { createRelayedExecutor } from "./src/relay/executor.js";
 import { ownerLanguage } from "./src/owner-language.js";
 import type { Executor, ServerId } from "./src/observation.js";
 import { settleLocalName } from "./src/local-name.js";
@@ -70,6 +81,8 @@ import { workRpcContract, workRpcHandlers } from "./src/work-rpc.js";
 export const PASS_SCHEDULE_NAME = "pass";
 export const PASS_SCHEDULE_CRON = "* * * * *";
 export const STARTUP_SERVICE_NAME = "startup-pass";
+export const RELAY_SCHEDULE_NAME = "relay";
+const RELAY_TIMEOUT_MS = 50_000;
 
 export const GITHUB_STATE_KEY = "github-pass";
 
@@ -78,7 +91,9 @@ export interface SuperagentOptions {
     config: Config,
     bb: BbPluginApi,
     localName: ServerId,
+    db: Database.Database,
   ) => readonly Executor[];
+  readonly fetch?: typeof fetch;
   readonly gh?: (bb: BbPluginApi) => GhApi;
   readonly readJournal?: (bb: BbPluginApi) => ReadJournal;
 }
@@ -120,12 +135,24 @@ export function hostGh(bb: BbPluginApi, host: HostClient): GhApi {
   };
 }
 
+// The peers that may call this control in: never one under this server's own name.
+export function relayPeersOf(config: Config, localName: ServerId): ReadonlyMap<string, string> {
+  if (config.role !== "control" || config.peerTransport !== "relay") return new Map();
+  return new Map([...config.relayPeers].filter(([name]) => name !== localName));
+}
+
 export function defaultExecutors(
   config: Config,
   bb: BbPluginApi,
   localName: ServerId,
+  db: Database.Database,
 ): readonly Executor[] {
   const local = createLocalExecutor(bb.sdk, localName);
+  if (config.peerTransport === "relay")
+    return [
+      local,
+      ...[...relayPeersOf(config, localName).keys()].map((name) => createRelayedExecutor(db, name)),
+    ];
   const peer = config.peerServerName;
   if (config.linuxServerUrl === null || peer === null || peer === localName) return [local];
   return [local, createRemoteHttpExecutor({ serverId: peer, baseUrl: config.linuxServerUrl })];
@@ -168,7 +195,16 @@ export function createPlugin(options: SuperagentOptions = {}) {
     const kinds = new Map<string, QuestionKind>([
       [UNLINKED_KIND, unlinkedKind(prStore, store)],
       [CONFLICT_KIND, conflictKind(prStore, store)],
-      [START_KIND, startKind(actions, proposalOwner)],
+      [
+        START_KIND,
+        startKind(
+          actions,
+          proposalOwner,
+          (serverId) =>
+            currentExecutors().find((executor) => executor.serverId === serverId)?.startsTasks !==
+            false,
+        ),
+      ],
       [UNKNOWN_KIND, unknownKind(actions)],
       [AMBIGUOUS_KIND, ambiguousKind()],
       [NOTICE_KIND, noticeKind()],
@@ -186,6 +222,9 @@ export function createPlugin(options: SuperagentOptions = {}) {
       ...config.settingsProblems,
       ...(local.refused === null ? [] : [strings.relabelRefused(local.name, local.refused)]),
       ...(config.peerServerName === local.name ? [strings.peerNameClash(local.name)] : []),
+      ...(config.role === "control" && config.relayPeers.has(local.name)
+        ? [strings.relayPeerIgnored(local.name, "own")]
+        : []),
     ];
     const warnSettings = () => {
       for (const problem of settingsProblems()) bb.log.warn(problem);
@@ -205,6 +244,10 @@ export function createPlugin(options: SuperagentOptions = {}) {
     bb.rpc.register(workRpcContract, handlers);
 
     const lifecycle = new AbortController();
+    // Renewed on every settings change: an exchange begun under the old settings stops.
+    let relaySettings = new AbortController();
+    const enrollPeers = () =>
+      enrollRelayPeers(db, [...relayPeersOf(config, localName()).keys()], Date.now());
     const background = createBackground();
     const isActive = () => config.role === "control" && config.passEnabled;
     const dispatcher = new QuestionDispatcher({
@@ -264,6 +307,9 @@ export function createPlugin(options: SuperagentOptions = {}) {
       config = toConfig(next, localFacts());
       local = settleName();
       generation += 1;
+      relaySettings.abort();
+      relaySettings = new AbortController();
+      enrollPeers();
       warnSettings();
       watchedFolders.clear();
       void discovery.request(FULL_SCOPE);
@@ -277,9 +323,22 @@ export function createPlugin(options: SuperagentOptions = {}) {
     let built: { generation: number; executors: readonly Executor[] } | null = null;
     const currentExecutors = () => {
       if (built?.generation !== generation)
-        built = { generation, executors: executorsFor(config, bb, localName()) };
+        built = { generation, executors: executorsFor(config, bb, localName(), db) };
       return built.executors;
     };
+    const relayCalling = () =>
+      config.role === "executor" &&
+      config.peerTransport === "relay" &&
+      config.controlServerUrl !== null &&
+      config.controlToken !== null;
+    // An executor marks every write of its own superagent metadata, whatever its transport and
+    // credentials now: a claim made while it cannot call in still reaches the control later.
+    const marked: MarkedWrite = (threadId, write) =>
+      config.role === "executor"
+        ? writeMarked(db, threadId, Date.now, write)
+        : unmarked(threadId, write);
+    releaseDirtyWrites(db);
+    enrollPeers();
     const release = registerRelease(
       bb,
       db,
@@ -289,7 +348,36 @@ export function createPlugin(options: SuperagentOptions = {}) {
       github,
       gate,
       lifecycle.signal,
+      marked,
     );
+    const relayControl = new RelayControl(db, Date.now, (message) => bb.log.warn(message));
+    bb.rpc.register(relayRpcContract, {
+      [RELAY_METHOD]: (input) =>
+        config.role === "control" && config.peerTransport === "relay"
+          ? relayControl.exchange(input, relayPeersOf(config, localName()), (id, server, thread) =>
+              release.reviews.relayedFate(id, server, thread),
+            )
+          : { ok: false as const, refusal: "not_relay" as const },
+    });
+    const relayCaller = new RelayCaller({
+      db,
+      local: createLocalExecutor(bb.sdk, localName()),
+      thread: async (threadId, signal) => {
+        const thread = await bb.sdk.threads.get({ threadId, signal });
+        return { projectId: thread.projectId, providerId: thread.providerId };
+      },
+      writeTicket: async (threadId, key, ticket, signal) => {
+        await bb.sdk.threads.updatePluginMetadata({
+          threadId,
+          ...(ticket ? { set: { [key]: ticket } } : { remove: [key, key + ".reply"] }),
+          signal,
+        });
+      },
+      fetch: options.fetch ?? fetch,
+      now: Date.now,
+      warn: (message) => bb.log.warn(message),
+    });
+    let relayRunning = false;
     const currentSettings = (): PluginSettings => ({
       generation,
       active: isActive(),
@@ -417,6 +505,29 @@ export function createPlugin(options: SuperagentOptions = {}) {
       await Promise.all([discovery.request(FULL_SCOPE), isActive() && runner.request(FULL_SCOPE)]);
     });
 
+    // Runs every minute but calls only while this server is a relay caller.
+    bb.background.schedule(RELAY_SCHEDULE_NAME, PASS_SCHEDULE_CRON, async () => {
+      if (relayRunning || !relayCalling()) return;
+      const url = config.controlServerUrl;
+      const token = config.controlToken;
+      if (url === null || token === null) return;
+      relayRunning = true;
+      const changed = relaySettings.signal;
+      try {
+        await relayCaller.exchange(
+          { server: localName(), url, token },
+          AbortSignal.any([lifecycle.signal, changed, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
+        );
+      } catch (error) {
+        if (!lifecycle.signal.aborted && !changed.aborted)
+          bb.log.warn(
+            `relay exchange stopped: ${error instanceof Error ? error.message : String(error)}`,
+          );
+      } finally {
+        relayRunning = false;
+      }
+    });
+
     bb.background.service(STARTUP_SERVICE_NAME, {
       async start(signal) {
         await Promise.all([
@@ -456,6 +567,8 @@ export function createPlugin(options: SuperagentOptions = {}) {
       },
       (hostId, environmentPath, checkout, signal) =>
         host.call("inspectCheckout", { environmentPath, checkout }, { hostId, signal }),
+      Date.now,
+      marked,
     );
     const botAllowed: BotGate = async ({ threadId, projectId, signal }) => {
       if (!isControl() || threadId !== config.mainBotThreadId) return false;

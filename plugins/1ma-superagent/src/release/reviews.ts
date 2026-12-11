@@ -82,7 +82,7 @@ export interface ReviewIO {
   resume(thread: string, row: Review): Promise<void>;
   clean(row: Review): Promise<void>;
   language(): Promise<CardLanguage>;
-  send(message: Message, row: Review | null): Promise<"sent" | "queued">;
+  send(message: Message, row: Review | null): Promise<"sent" | "queued" | "relayed">;
 }
 export const ready = `pr_state='open' AND draft=0 AND base_ref='main' AND link_kind='claim' AND conflict_chat IS NULL AND delivery_server_id IS NOT NULL AND delivery_thread_id IS NOT NULL`;
 export class Reviews {
@@ -350,7 +350,8 @@ export class Reviews {
   private authors(row: Review) {
     const link = this.db
       .prepare<[string, number], { gap: number; provider: string | null }>(
-        "SELECT p.provenance_gap AS gap,t.provider_id AS provider FROM pr_links p LEFT JOIN threads_seen t ON t.server_id=p.delivery_server_id AND t.thread_id=p.delivery_thread_id WHERE p.repo=? AND p.number=?",
+        // A server that calls in may report a claiming thread that no snapshot lists.
+        "SELECT p.provenance_gap AS gap,COALESCE(t.provider_id,m.provider_id) AS provider FROM pr_links p LEFT JOIN threads_seen t ON t.server_id=p.delivery_server_id AND t.thread_id=p.delivery_thread_id LEFT JOIN relay_metadata m ON m.server=p.delivery_server_id AND m.thread_id=p.delivery_thread_id WHERE p.repo=? AND p.number=?",
       )
       .get(row.repo, row.pr);
     const seen = this.db
@@ -496,24 +497,59 @@ export class Reviews {
     this.bind(row, id);
     await this.resume(id, row);
   }
+  private settleRelayed(messageId: string, state: "superseded" | "pending") {
+    this.db
+      .prepare(
+        "UPDATE release_messages SET state=?,attempts=0,next_at=?,updated_at=? WHERE message_id=? AND state='relayed'",
+      )
+      .run(state, this.now(), this.now(), messageId);
+  }
+  // Asked when the server a message was relayed to calls in: hand it over only while it is still the
+  // current review's message for that same task. A review that moved on drops it; a changed or lost
+  // address returns it to delivery, which sends it to the new author or waits as for any server.
+  relayedFate(messageId: string, serverId: ServerId, threadId: string): "send" | "dropped" {
+    const message = this.db
+      .prepare<[string], Message>("SELECT * FROM release_messages WHERE message_id=?")
+      .get(messageId);
+    if (
+      message?.state !== "relayed" ||
+      message.server_id !== serverId ||
+      message.thread_id !== threadId
+    )
+      return "dropped";
+    if (DIRECT_MESSAGE_KINDS.has(message.kind)) return "send";
+    const row = this.db
+      .prepare<[string], Review>("SELECT * FROM release_reviews WHERE attempt_id=?")
+      .get(message.attempt_id);
+    if (!row || this.latest(row.repo, row.pr, row.head_sha)?.attempt_id !== row.attempt_id) {
+      this.settleRelayed(messageId, "superseded");
+      return "dropped";
+    }
+    const address = this.current(row);
+    if (address?.server_id === serverId && address.thread_id === threadId) return "send";
+    this.settleRelayed(messageId, "pending");
+    return "dropped";
+  }
   private async deliver(admitted: () => boolean) {
     const messages = this.db
       .prepare<[number], Message>(
-        "SELECT * FROM release_messages WHERE (state IN ('pending','failed_retrying') AND next_at<=?) OR (state='undeliverable' AND attempt_id IN (SELECT attempt_id FROM release_reviews WHERE owner_attention='undeliverable')) ORDER BY created_at",
+        "SELECT * FROM release_messages WHERE (state IN ('pending','failed_retrying') AND next_at<=?) OR (state='undeliverable' AND attempt_id IN (SELECT attempt_id FROM release_reviews WHERE owner_attention='undeliverable')) OR state='relayed' ORDER BY created_at",
       )
       .all(this.now());
     for (const message of messages) {
       if (!admitted()) return;
       const direct = DIRECT_MESSAGE_KINDS.has(message.kind);
-      if (direct && message.state === "undeliverable") continue;
+      if (direct && (message.state === "undeliverable" || message.state === "relayed")) continue;
       const row = direct
         ? null
         : this.db
             .prepare<[string], Review>("SELECT * FROM release_reviews WHERE attempt_id=?")
             .get(message.attempt_id);
       if (!direct) {
-        if (!row || this.latest(row.repo, row.pr, row.head_sha)?.attempt_id !== row.attempt_id)
+        if (!row || this.latest(row.repo, row.pr, row.head_sha)?.attempt_id !== row.attempt_id) {
+          if (message.state === "relayed") this.settleRelayed(message.message_id, "superseded");
           continue;
+        }
         const address = this.current(row);
         if (!address) continue;
         // The findings go to the PR's author now, also when the owner moved the link to another
@@ -523,7 +559,7 @@ export class Reviews {
             if (
               !this.db
                 .prepare(
-                  "UPDATE release_messages SET server_id=?,thread_id=?,state=CASE WHEN state='undeliverable' THEN 'pending' ELSE state END,attempts=CASE WHEN state='undeliverable' THEN 0 ELSE attempts END WHERE message_id=? AND server_id=? AND thread_id=? AND state IN ('pending','failed_retrying','undeliverable')",
+                  "UPDATE release_messages SET server_id=?,thread_id=?,state=CASE WHEN state IN ('undeliverable','relayed') THEN 'pending' ELSE state END,attempts=CASE WHEN state IN ('undeliverable','relayed') THEN 0 ELSE attempts END WHERE message_id=? AND server_id=? AND thread_id=? AND state IN ('pending','failed_retrying','undeliverable','relayed')",
                 )
                 .run(
                   address.server_id,
@@ -542,10 +578,11 @@ export class Reviews {
             return true;
           })();
           if (!moved) continue;
-          if (message.state === "undeliverable") message.attempts = 0;
+          if (message.state === "undeliverable" || message.state === "relayed")
+            message.attempts = 0;
           message.server_id = address.server_id;
           message.thread_id = address.thread_id;
-        } else if (message.state === "undeliverable") continue;
+        } else if (message.state === "undeliverable" || message.state === "relayed") continue;
       }
       const attempt = message.attempts + 1;
       const next = this.now() + ([1, 5, 15][attempt - 1] ?? 30) * MINUTE;

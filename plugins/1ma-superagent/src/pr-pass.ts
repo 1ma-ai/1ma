@@ -31,20 +31,23 @@ interface Candidate {
   readonly claim: Claim;
 }
 
-interface ClaimThread extends SeenThread {
+// A chat whose claims the pass reads; `repo` is its project's repository. `known`: a chat no
+// listing holds, read for the pull requests it was found holding before (keys `repo#number`); its
+// project is unknown, so only those claims count, each checked as it was then.
+interface ChatToRead {
   readonly serverId: ServerId;
+  readonly threadId: string;
   readonly repo: string | null;
+  readonly known?: ReadonlySet<string>;
 }
+
+type ClaimThread = SeenThread & ChatToRead;
 
 function key(repo: string, number: number): string {
   return `${repo}#${number}`;
 }
 
-async function collectClaims(
-  deps: PrPassDeps,
-  threads: readonly ClaimThread[],
-  problems: string[],
-) {
+async function collectClaims(deps: PrPassDeps, threads: readonly ChatToRead[], problems: string[]) {
   const candidates = new Map<string, Candidate[]>();
   const read = new Set<string>();
   const remoteMetadata = new Map<ServerId, ThreadMetadataRow[]>();
@@ -55,15 +58,18 @@ async function collectClaims(
         .filter((thread) => thread.serverId === executor.serverId)
         .map((thread) => thread.threadId);
       if (ids.length === 0) return;
-      let rows;
+      let rows: readonly ThreadMetadataRow[];
+      let unread: ReadonlySet<string>;
       try {
-        rows = await executor.readMetadata(ids, deps.signal);
+        const answer = await executor.readMetadata(ids, deps.signal);
+        rows = answer.rows;
+        unread = new Set(answer.unread);
       } catch (error) {
         problems.push(`${executor.serverId} claims: ${describeError(error)}`);
         return;
       }
-      if (executor.serverId !== deps.localServer) remoteMetadata.set(executor.serverId, rows);
-      for (const id of ids) read.add(`${executor.serverId}:${id}`);
+      if (executor.serverId !== deps.localServer) remoteMetadata.set(executor.serverId, [...rows]);
+      for (const id of ids) if (!unread.has(id)) read.add(`${executor.serverId}:${id}`);
       const byId = new Map(
         threads.map((thread) => [`${thread.serverId}:${thread.threadId}`, thread]),
       );
@@ -71,9 +77,15 @@ async function collectClaims(
         const thread = byId.get(`${executor.serverId}:${row.threadId}`);
         if (thread === undefined) continue;
         for (const claim of readClaims(row.metadata)) {
+          if (thread.known !== undefined && !thread.known.has(key(claim.repo, claim.number)))
+            continue;
           const list = candidates.get(key(claim.repo, claim.number)) ?? [];
           list.push({
-            chat: { serverId: executor.serverId, threadId: row.threadId, projectRepo: thread.repo },
+            chat: {
+              serverId: executor.serverId,
+              threadId: row.threadId,
+              projectRepo: thread.known === undefined ? thread.repo : claim.repo,
+            },
             claim,
           });
           candidates.set(key(claim.repo, claim.number), list);
@@ -326,8 +338,16 @@ export async function runPrPass(
   if (github === null || deps.policy.connected.size === 0)
     return { problems, remoteMetadata: new Map() };
   const threads: ClaimThread[] = [];
-  for (const serverId of deps.executors.keys()) {
-    for (const thread of deps.store.threadsSeen(serverId)) {
+  const listedChats = new Set<string>();
+  for (const [serverId, executor] of deps.executors) {
+    const seen = deps.store.threadsSeen(serverId);
+    const listed = new Set(seen.map((thread) => thread.threadId));
+    // A relayed server also reports claims of threads no snapshot lists.
+    const reported = (executor.claimingThreads?.() ?? [])
+      .filter((thread) => !listed.has(thread.threadId))
+      .map((thread) => ({ ...thread, branch: null }));
+    for (const thread of [...seen, ...reported]) {
+      listedChats.add(`${serverId}:${thread.threadId}`);
       const repo = repoFromRemoteUrl(thread.remoteUrl);
       if (
         isWatchedRepo(deps.policy, repo) ||
@@ -336,7 +356,28 @@ export async function runPrPass(
         threads.push({ ...thread, serverId, repo });
     }
   }
-  const { candidates, read, remoteMetadata } = await collectClaims(deps, threads, problems);
+  // Every claimant and linked chat no listing holds is read again, so that its withdrawal or its
+  // deletion ends its claims whatever server holds it. A listed chat is read only as listed.
+  const known = new Map<string, ChatToRead & { known: Set<string> }>();
+  const watched = new Set<string>();
+  for (const chat of deps.prStore.knownChats()) {
+    const id = `${chat.serverId}:${chat.threadId}`;
+    if (!deps.executors.has(chat.serverId) || listedChats.has(id)) continue;
+    const entry = known.get(id) ?? {
+      serverId: chat.serverId,
+      threadId: chat.threadId,
+      repo: null,
+      known: new Set<string>(),
+    };
+    entry.known.add(key(chat.repo, chat.number));
+    known.set(id, entry);
+    if (isWatchedRepo(deps.policy, chat.repo)) watched.add(id);
+  }
+  const { candidates, read, remoteMetadata } = await collectClaims(
+    deps,
+    [...threads, ...[...known.entries()].filter(([id]) => watched.has(id)).map(([, chat]) => chat)],
+    problems,
+  );
   const batches = await pullsOfRepos(
     deps,
     github,

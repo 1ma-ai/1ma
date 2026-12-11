@@ -12,6 +12,7 @@ import { RESULT_TEXT_LIMIT, outcomeFromTurn } from "../observation.js";
 import { type PagingLimits, DEFAULT_LIMITS, collectOnce, collectPages } from "./paging.js";
 import { METADATA_BATCH, chunks, combineSnapshot, toThreadSummary } from "./snapshot.js";
 import { PLUGIN_ID } from "./remote-http.js";
+import { remoteWithoutCredentials } from "../github/names.js";
 
 export function createLocalExecutor(
   sdk: PluginBbSdk,
@@ -62,7 +63,7 @@ export function createLocalExecutor(
           async (pageSignal) =>
             (await sdk.projects.list({ signal: pageSignal })).map((project) => ({
               projectId: project.id,
-              gitRemoteUrl: project.gitRemoteUrl,
+              gitRemoteUrl: remoteWithoutCredentials(project.gitRemoteUrl),
             })),
           limits,
           signal,
@@ -82,10 +83,13 @@ export function createLocalExecutor(
             ).threads,
         ),
       );
-      return rows.flat().map((row) => ({ threadId: row.threadId, metadata: row.metadata }));
+      return {
+        rows: rows.flat().map((row) => ({ threadId: row.threadId, metadata: row.metadata })),
+        unread: [],
+      };
     },
     async projectRemote(projectId, signal) {
-      return (await sdk.projects.get({ projectId, signal })).gitRemoteUrl;
+      return remoteWithoutCredentials((await sdk.projects.get({ projectId, signal })).gitRemoteUrl);
     },
     async spawn(request, signal) {
       const thread = await sdk.threads.spawn({
@@ -116,7 +120,7 @@ export function createLocalExecutor(
       if (listed.completeness !== "complete")
         throw new Error(`spawned chats: ${listed.error ?? listed.completeness}`);
       const threads = new Map(listed.items.map((thread) => [thread.id, thread]));
-      const rows = await this.readMetadata([...threads.keys()], signal);
+      const { rows } = await this.readMetadata([...threads.keys()], signal);
       return rows.flatMap((row) => {
         const thread = threads.get(row.threadId);
         return thread === undefined

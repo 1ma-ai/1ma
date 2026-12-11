@@ -353,4 +353,83 @@ export const MIGRATIONS: string[] = [
   INSERT OR IGNORE INTO pr_claimants (repo, number, server_id, thread_id)
   SELECT repo, number, delivery_server_id, delivery_thread_id FROM pr_links
   WHERE link_kind = 'claim' AND delivery_server_id IS NOT NULL AND delivery_thread_id IS NOT NULL`,
+  // Step 5b relay: a relayed message waits for the peer's ack; a superseded one is never sent.
+  `ALTER TABLE release_messages RENAME TO release_messages_before_relay;
+  CREATE TABLE release_messages(message_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL,server_id TEXT NOT NULL,thread_id TEXT NOT NULL,
+    repo TEXT NOT NULL,pr INTEGER NOT NULL,head_sha TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','sent','queued','failed_retrying','undeliverable','relayed','superseded')),attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,next_at INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+  INSERT INTO release_messages (message_id, attempt_id, server_id, thread_id, repo, pr, head_sha, kind, text,
+    state, attempts, last_error, next_at, created_at, updated_at)
+    SELECT message_id, attempt_id, server_id, thread_id, repo, pr, head_sha, kind, text,
+    state, attempts, last_error, next_at, created_at, updated_at FROM release_messages_before_relay;
+  DROP TABLE release_messages_before_relay;`,
+  // Control side: the latest exchange of each relay peer.
+  `CREATE TABLE relay_peers (
+    server TEXT PRIMARY KEY,
+    snapshot TEXT NOT NULL,
+    waits TEXT NOT NULL,
+    received_at INTEGER NOT NULL
+  ) STRICT`,
+  // The latest metadata a peer sent per thread; NULL metadata: read, none there.
+  `CREATE TABLE relay_metadata (
+    server TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    metadata TEXT,
+    project_id TEXT,
+    provider_id TEXT,
+    model TEXT,
+    read_at INTEGER NOT NULL,
+    -- 0 once the peer left the relay settings: kept so a claim it sent is not lost, but not a read
+    -- until the peer sends the thread again.
+    fresh INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (server, thread_id)
+  ) STRICT`,
+  // The threads of each peer the last pass asked to read.
+  `CREATE TABLE relay_want (
+    server TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    PRIMARY KEY (server, thread_id)
+  ) STRICT`,
+  // One ordered outbox per peer, tickets and messages together; seq is never reused.
+  `CREATE TABLE relay_items (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    server TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('ticket', 'message')),
+    item_key TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'missing', 'superseded')),
+    created_at INTEGER NOT NULL,
+    settled_at INTEGER
+  )`,
+  `CREATE INDEX relay_items_pending ON relay_items (server, state, seq)`,
+  // Caller side: threads whose superagent metadata changed since the control last stored it.
+  // `writing` counts writes in progress: their thread stays marked whatever an answer clears.
+  `CREATE TABLE relay_dirty (
+    thread_id TEXT PRIMARY KEY,
+    changed_at INTEGER NOT NULL,
+    writing INTEGER NOT NULL DEFAULT 0
+  ) STRICT`,
+  // Caller side: items applied here per control, acked until that control confirms the ack.
+  `CREATE TABLE relay_applied (
+    control TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    result TEXT NOT NULL CHECK (result IN ('done', 'missing')),
+    at INTEGER NOT NULL,
+    acked_at INTEGER,
+    PRIMARY KEY (control, seq)
+  ) STRICT`,
+  // Caller side: the threads the control asked for in its last answer.
+  `CREATE TABLE relay_asked (thread_id TEXT PRIMARY KEY) STRICT`,
+  // Both sides: the control's own identity ('identity'); the caller's last control ('control') and
+  // enrollment ('enrollment').
+  `CREATE TABLE relay_state (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT`,
+  // Control side: the peers it reads by relay now; stored state of a peer is kept only while listed.
+  // `epoch` is new each time a peer is enrolled: a caller that sees it change sends every thread it
+  // ever wrote metadata for again.
+  `CREATE TABLE relay_enrolled (server TEXT PRIMARY KEY, epoch TEXT NOT NULL) STRICT`,
+  // Caller side: every thread whose superagent metadata this server wrote, kept for good so the
+  // control's copy can be rebuilt when it starts again from nothing.
+  `CREATE TABLE relay_written (thread_id TEXT PRIMARY KEY) STRICT`,
 ];

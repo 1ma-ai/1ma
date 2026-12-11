@@ -47,6 +47,13 @@ export interface ThreadMetadataRow {
   readonly metadata: unknown;
 }
 
+// `unread`: asked-for ids whose metadata this server could not give this time. An id in neither
+// list has no metadata.
+export interface MetadataRead {
+  readonly rows: readonly ThreadMetadataRow[];
+  readonly unread: readonly string[];
+}
+
 export interface SpawnedThread extends ThreadMetadataRow {
   readonly projectId: string;
   readonly createdAt: number;
@@ -60,17 +67,42 @@ export function isRunningStatus(status: string): boolean {
   return RUNNING.has(status);
 }
 
+export type TicketChange =
+  | { readonly head: string; readonly attemptId: string }
+  | { readonly removes: string };
+
+// A thread holding superagent metadata, with what the claim check needs of it.
+export interface ReportedThread {
+  readonly threadId: string;
+  readonly projectId: string;
+  readonly remoteUrl: string | null;
+  readonly providerId: string;
+}
+
 export interface Executor {
   readonly serverId: ServerId;
-  send?(threadId: string, text: string, signal: AbortSignal): Promise<"queued" | "sent">;
+  // A server reached only when it calls in starts nothing there.
+  readonly startsTasks?: false;
+  // A relayed server: the threads whose last reported metadata holds claims, also threads that no
+  // snapshot lists (archived, or beyond the listing limit).
+  claimingThreads?(): readonly ReportedThread[];
+  // A relayed server keeps `messageId` with the message and answers "relayed": it is handed over
+  // when the server next calls in.
+  send?(
+    threadId: string,
+    text: string,
+    signal: AbortSignal,
+    messageId?: string,
+  ): Promise<"queued" | "sent" | "relayed">;
+  // A removal names the attempt whose ticket it takes away: a newer ticket stays.
   reviewTicket?(
     threadId: string,
     key: string,
-    ticket: { head: string; attemptId: string } | null,
+    change: TicketChange,
     signal: AbortSignal,
   ): Promise<void>;
   snapshot(signal: AbortSignal): Promise<ObservationResult<ServerSnapshot>>;
-  readMetadata(threadIds: readonly string[], signal: AbortSignal): Promise<ThreadMetadataRow[]>;
+  readMetadata(threadIds: readonly string[], signal: AbortSignal): Promise<MetadataRead>;
   threadModel(threadId: string, signal: AbortSignal): Promise<string | null>;
   projectRemote(projectId: string, signal: AbortSignal): Promise<string | null>;
   spawn(request: SpawnRequest, signal: AbortSignal): Promise<{ threadId: string }>;

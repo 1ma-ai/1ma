@@ -1,6 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { PASS_SCHEDULE_NAME, createPlugin } from "../server.js";
+import { strings } from "../strings.js";
 import { ActionStore } from "./actions.js";
 import type { SpawnRequest } from "./observation.js";
 import { QuestionStore, questionPayloadSchema } from "./questions.js";
@@ -86,7 +87,7 @@ async function setup(
       },
       { threadId, projectId: "proj_bot" },
     );
-  return { bb, harness, spawned, spawnedElsewhere, propose, wait };
+  return { bb, harness, linux, spawned, spawnedElsewhere, propose, wait };
 }
 
 async function confirmedWhileTargetIsChecked(t: Awaited<ReturnType<typeof setup>>) {
@@ -138,6 +139,85 @@ describe("sa_start_chat", () => {
       label: { nonce: expect.stringMatching(/^lbl_[0-9a-f]{32}$/) },
     });
     await harness.lifecycle.dispose();
+  });
+
+  it("refuses at once a task on a server reached only when it calls in, with no card", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: { role: "control", mainBotThreadId: BOT },
+      sdk: { projects: { get: async () => ({ id: "proj_bot", gitRemoteUrl: null }) } },
+    });
+    await createPlugin({
+      executors: () => [
+        fakeExecutor("mac", { snapshot: async () => snapshot([]) }),
+        {
+          ...fakeExecutor("linux", {
+            snapshot: async () => snapshot([]),
+            projectRemote: async () => "https://github.com/example/app.git",
+          }),
+          startsTasks: false,
+        },
+      ],
+      gh: () => async () => ({ status: "error", message: "unused" }),
+    })(bb);
+    const result = await harness.behavior.callAgentTool(
+      START_TOOL,
+      {
+        server: "linux",
+        projectId: "proj_app",
+        providerId: "claude-code",
+        model: "claude-opus-5-5",
+        prompt: PROMPT,
+      },
+      { threadId: BOT, projectId: "proj_bot" },
+    );
+    expect(result).toEqual({
+      content: [{ type: "text", text: strings.relayedNoSpawn }],
+      isError: true,
+    });
+    expect(harness.inspection.pendingInteractions).toEqual([]);
+    expect(JSON.stringify(await harness.behavior.callRpc("work.v1.actions", {}))).not.toContain(
+      "proposed",
+    );
+    await harness.lifecycle.dispose();
+  });
+
+  it("refuses a card answered once its server is reached only when it calls in, and starts nothing later", async () => {
+    const t = await setup();
+    await t.propose();
+    Object.assign(t.linux, { startsTasks: false });
+    await answerCard(t.harness, openCard(t.harness), "start");
+    await t.harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(await actionState(t)).toBe("failed");
+    expect(JSON.stringify(await t.harness.behavior.callRpc("work.v1.actions", {}))).toContain(
+      strings.relayedNoSpawn,
+    );
+    Object.assign(t.linux, { startsTasks: undefined });
+    await t.harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(t.spawned).toEqual([]);
+    await t.harness.lifecycle.dispose();
+  });
+
+  it("refuses a card answered while its server is reached only when it calls in, though the pass runs after it is reached again", async () => {
+    const held = gate();
+    const t = await setup(undefined, async () => {
+      if (!held.armed) return;
+      held.entered();
+      await held.release;
+    });
+    await t.propose();
+    held.armed = true;
+    Object.assign(t.linux, { startsTasks: false });
+    await answerCard(t.harness, openCard(t.harness), "start");
+    await held.reached;
+    held.armed = false;
+    Object.assign(t.linux, { startsTasks: undefined });
+    held.open();
+    await passSettled();
+    await t.harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(t.spawned).toEqual([]);
+    expect(await actionState(t)).toBe("failed");
+    await t.harness.lifecycle.dispose();
   });
 
   it("starts nothing when the owner declines", async () => {
