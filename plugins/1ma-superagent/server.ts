@@ -347,6 +347,16 @@ export function createPlugin(options: SuperagentOptions = {}) {
         : unmarked(threadId, write);
     releaseDirtyWrites(db);
     enrollPeers();
+    const botOf = async (threadId: string, signal: AbortSignal) =>
+      (
+        await bb.sdk.plugins.callRpc({
+          pluginId: BOTS_PLUGIN_ID,
+          method: "bots.v1.forThread",
+          input: { threadId },
+          outputSchema: z.object({ botId: z.string() }).nullable(),
+          signal,
+        })
+      )?.botId ?? null;
     const release = registerRelease(
       bb,
       db,
@@ -356,6 +366,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       github,
       gate,
       lifecycle.signal,
+      botOf,
       marked,
     );
     const relayControl = new RelayControl(db, Date.now, (message) => bb.log.warn(message));
@@ -556,11 +567,17 @@ export function createPlugin(options: SuperagentOptions = {}) {
     bb.events.on("thread.created", onLocalThread);
     bb.events.on("thread.idle", onLocalThread);
     bb.events.on("thread.failed", (event) => {
-      if (isActive()) release.reviews.failed(event.thread.id, event.error ?? "thread_failed");
+      if (isActive()) {
+        release.reviews.failed(event.thread.id, event.error ?? "thread_failed");
+        release.incidents.failed(event.thread.id, event.error ?? "thread_failed");
+      }
       onLocalThread(event);
     });
     bb.events.on("turn.failed", (event) => {
-      if (isActive()) release.reviews.failed(event.threadId, JSON.stringify(event.errorInfo));
+      if (isActive()) {
+        release.reviews.failed(event.threadId, JSON.stringify(event.errorInfo));
+        release.incidents.failed(event.threadId, JSON.stringify(event.errorInfo));
+      }
     });
     bb.events.on("thread.archived", onLocalThread);
     bb.events.on("thread.unarchived", onLocalThread);
@@ -582,16 +599,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       control: isControl,
       coworkerId: () => config.coworkerId,
       policy,
-      botOf: async (threadId, signal) =>
-        (
-          await bb.sdk.plugins.callRpc({
-            pluginId: BOTS_PLUGIN_ID,
-            method: "bots.v1.forThread",
-            input: { threadId },
-            outputSchema: z.object({ botId: z.string() }).nullable(),
-            signal,
-          })
-        )?.botId ?? null,
+      botOf,
       thread: (threadId, signal) => bb.sdk.threads.get({ threadId, signal }),
       projectRemote: async (projectId, signal) =>
         (await bb.sdk.projects.get({ projectId, signal })).gitRemoteUrl,
@@ -614,7 +622,11 @@ export function createPlugin(options: SuperagentOptions = {}) {
     registerReleaseAgentTools(bb, {
       control: release.control,
       releases: release.releases,
+      incidents: release.incidents,
+      // An incident task is never the coworker's: this plugin started it.
       actor: async (call) => {
+        if (release.incidents.running(call.threadId) !== undefined)
+          return release.control() ? release.incidents.actor(call.threadId) : null;
         if (!(await isCoworkerTask(coworkerSource, call))) return null;
         const repo = config.coworkerRepo;
         return repo === null ? null : { kind: "coworker", thread: call.threadId, repo };

@@ -14,6 +14,7 @@ import { repoPolicy } from "../repos.js";
 import type { Config } from "../settings.js";
 import { type GhMergeInput, type GhMergeResult, hostContract } from "../host-contract.js";
 import { reviewContract } from "./review-contract.js";
+import { INCIDENT_TOOLS } from "./agent-tools.js";
 import { RELEASES_TAG, releasesRpcContract } from "./panel-contract.js";
 import type { LandingHost } from "./landing.js";
 import { Releases } from "./releases.js";
@@ -27,6 +28,7 @@ import {
   type Target,
 } from "./contract.js";
 import { Reviews, missingThread, ready, type Review } from "./reviews.js";
+import { Incidents, type TaskView } from "./incidents.js";
 
 const verdictTool = "sa_review_verdict";
 const replyTool = "sa_review_reply";
@@ -34,6 +36,13 @@ const refused = { isError: true, content: [{ type: "text" as const, text: "revie
 const metadataSchema = z.record(z.string(), z.unknown());
 const helperMetadata = z.object({
   helper: z.object({ repo: z.string(), pr: z.number(), head: z.string() }),
+});
+const incidentMetadata = z.object({
+  incident: z.object({
+    targetId: z.string(),
+    stopKey: z.string(),
+    token: z.string(),
+  }),
 });
 const LONG_HOST_CALL_MS = 10 * 60000;
 const TURN_PAGE = 100;
@@ -63,6 +72,8 @@ export function registerRelease(
   github: GitHubReader & LandingReads,
   gate: GitHubGate,
   signal: AbortSignal,
+  // The coworker a task belongs to, from 1ma Coworkers.
+  botOf: (threadId: string, signal: AbortSignal) => Promise<string | null>,
   marked: MarkedWrite = unmarked,
 ) {
   const control = () => config().role === "control" && config().passEnabled;
@@ -105,6 +116,40 @@ export function registerRelease(
         ? null
         : JSON.stringify({ findings: JSON.parse(row.blockers_json), reply: row.dispute_text }),
     );
+  // Every turn bb stored for the task, with what it ran on; a turn sent at once is stored too.
+  const storedTurns = async (threadId: string) => {
+    const turns: { model: string; reasoningLevel: string }[] = [];
+    let afterSeq: string | undefined;
+    for (;;) {
+      const rows = await bb.sdk.threads.events.list({
+        threadId,
+        types: ["client/turn/requested"],
+        order: "asc",
+        limit: String(TURN_PAGE),
+        afterSeq,
+        signal,
+      });
+      for (const row of rows)
+        if (row.type === "client/turn/requested") turns.push(row.data.execution);
+      const last = rows.at(-1);
+      if (rows.length < TURN_PAGE || last === undefined) break;
+      afterSeq = String(last.seq);
+    }
+    return turns;
+  };
+  // The first turn the plugin queued for its spawned task, while it still waits for its time.
+  const waitingFirst = async (threadId: string) => {
+    const queue = await bb.sdk.threads.queuedMessages.list({
+      threadId,
+      signal,
+    });
+    return (
+      queue.find(
+        (message) =>
+          message.originPluginId === "1ma-superagent" && message.waitingOn?.kind === "time",
+      ) ?? null
+    );
+  };
   const language = () => ownerLanguage(bb.sdk.threads.events, config().mainBotThreadId, signal)();
   const reviews = new Reviews(db, targets, {
     warn: (message) => bb.log.warn(message),
@@ -154,23 +199,7 @@ export function registerRelease(
     },
     ranAs: async (threadId) => {
       const thread = await bb.sdk.threads.get({ threadId, signal });
-      const turns: { model: string; reasoningLevel: string }[] = [];
-      let afterSeq: string | undefined;
-      for (;;) {
-        const rows = await bb.sdk.threads.events.list({
-          threadId,
-          types: ["client/turn/requested"],
-          order: "asc",
-          limit: String(TURN_PAGE),
-          afterSeq,
-          signal,
-        });
-        for (const row of rows)
-          if (row.type === "client/turn/requested") turns.push(row.data.execution);
-        const last = rows.at(-1);
-        if (rows.length < TURN_PAGE || last === undefined) break;
-        afterSeq = String(last.seq);
-      }
+      const turns = await storedTurns(threadId);
       return thread.providerId ? { providerId: thread.providerId, turns } : null;
     },
     clean: async (row) => {
@@ -245,7 +274,7 @@ export function registerRelease(
       releaseClient.call("releaseCommandStatus", input, await machine()),
     releaseCleanup: async (input) => releaseClient.call("releaseCleanup", input, await long()),
   };
-  const releases = new Releases(
+  const releases: Releases = new Releases(
     db,
     targets,
     {
@@ -283,6 +312,7 @@ export function registerRelease(
       },
       warn: (message) => bb.log.warn(message),
       changed: () => bb.rpc.experimental_invalidate([RELEASES_TAG]),
+      incidentNote: (target): string | null => incidents.note(target),
     },
     reviews,
     Date.now,
@@ -298,11 +328,95 @@ export function registerRelease(
       signal,
     },
   );
+  const incidents: Incidents = new Incidents(db, targets, () => config().coworkerRepo, {
+    spawn: async ({ target, stopKey, token, model, title, prompt }) => {
+      if (!control()) throw Error("release_disabled");
+      const { hostId } = await machine();
+      const project = await projectFor(hostId, target.repoPath, target.repo);
+      const thread = await bb.sdk.threads.spawn({
+        projectId: project.id,
+        ...model,
+        environment: {
+          type: "host",
+          hostId,
+          workspace: {
+            type: "managed-worktree",
+            baseBranch: { kind: "default" },
+          },
+        },
+        title,
+        sendAt: Date.now() + 30 * 60000,
+        prompt,
+        pluginMetadata: { incident: { targetId: target.id, stopKey, token } },
+      });
+      return thread.id;
+    },
+    find: async (token) =>
+      (await executor(localName()).findSpawned(signal))
+        .filter((row) => incidentMetadata.safeParse(row.metadata).data?.incident.token === token)
+        .map((row) => row.threadId),
+    firstTurn: async (threadId) => {
+      const first = await waitingFirst(threadId);
+      return first && { model: first.model, reasoningLevel: first.reasoningLevel };
+    },
+    view: async (threadId): Promise<TaskView> => {
+      let thread;
+      try {
+        thread = await bb.sdk.threads.get({ threadId, signal });
+      } catch (error) {
+        if (!missingThread(error)) throw error;
+        return {
+          gone: "deleted",
+          failed: false,
+          providerId: "",
+          topLevel: true,
+          bot: false,
+          turns: [],
+        };
+      }
+      const [bot, turns] = await Promise.all([botOf(threadId, signal), storedTurns(threadId)]);
+      return {
+        gone:
+          thread.deletedAt !== null ? "deleted" : thread.archivedAt !== null ? "archived" : null,
+        failed: thread.status === "error",
+        providerId: thread.providerId,
+        topLevel: thread.parentThreadId === null && thread.lifecycleOwnerThreadId === null,
+        bot: bot !== null,
+        turns,
+      };
+    },
+    // Clearing the send time, unlike sending now, lets the dispatch hooks see the first turn.
+    resume: async (threadId) => {
+      const first = await waitingFirst(threadId);
+      if (first)
+        await bb.sdk.threads.queuedMessages.update({
+          threadId,
+          queuedMessageId: first.id,
+          expectedUpdatedAt: first.updatedAt,
+          sendAt: null,
+        });
+    },
+    archive: async (threadId) => {
+      try {
+        await bb.sdk.threads.archive({ threadId, signal });
+      } catch (error) {
+        if (!missingThread(error)) throw error;
+      }
+    },
+    status: (target): string =>
+      JSON.stringify(releases.agentStatus(target.repo) ?? { id: target.id }),
+    warn: (message) => bb.log.warn(message),
+  });
   bb.experimental_hooks.on("message.dispatch", (context) => {
-    const refusal = reviews.admit(context.thread.id, context.requestedExecution);
+    const refusal =
+      reviews.admit(context.thread.id, context.requestedExecution) ??
+      incidents.admit(context.thread.id, context.requestedExecution);
     return refusal === null ? { action: "proceed" } : { action: "reject", message: refusal };
   });
-  bb.events.on("message.dispatched", ({ entry }) => reviews.dispatched(entry.threadId, entry));
+  bb.events.on("message.dispatched", ({ entry }) => {
+    reviews.dispatched(entry.threadId, entry);
+    incidents.dispatched(entry.threadId, entry);
+  });
   bb.rpc.register(releasesRpcContract, {
     "releases.v1.view": () => releases.view(control()),
     "releases.v1.act": async (input) =>
@@ -397,6 +511,7 @@ export function registerRelease(
   return {
     reviews,
     releases,
+    incidents,
     control,
     pass: async (
       now: number,
@@ -430,12 +545,25 @@ export function registerRelease(
           }
         }
       await reviews.pass(now, admit);
-      if (control() && admit()) await releases.pass(now, admit);
+      // Incident tasks run even when the release pass failed: their stops are read from the record.
+      try {
+        if (control() && admit()) await releases.pass(now, admit);
+      } finally {
+        if (control() && admit()) await incidents.pass(admit);
+      }
     },
     // `claimable`: the claim tool is offered here. The reply tool goes with it, before any
     // claim or review and whether passes run, because a task's tool list can be fixed when it is
     // created; each use is checked. An executor task that already holds a review ticket keeps it.
     tools: (thread: string, metadata: unknown, origin: string | null, claimable: boolean) => {
+      const incident = incidentMetadata.safeParse(metadata).data;
+      if (
+        control() &&
+        incident &&
+        origin === "1ma-superagent" &&
+        incidents.pending(incident.incident.token)
+      )
+        return INCIDENT_TOOLS;
       const review = reviewMetadata.safeParse(metadata).data;
       if (
         control() &&

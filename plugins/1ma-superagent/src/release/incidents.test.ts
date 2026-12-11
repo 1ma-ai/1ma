@@ -1,0 +1,578 @@
+import Database from "better-sqlite3";
+import { describe, expect, it } from "vitest";
+import { MIGRATIONS } from "../schema.js";
+import type { Target } from "./contract.js";
+import {
+  INCIDENT_LIMIT_MS,
+  INCIDENT_LOOKUP_MS,
+  Incidents,
+  type IncidentIO,
+  type SpawnRequest,
+  type TaskView,
+} from "./incidents.js";
+import { ReleaseStore } from "./store.js";
+
+const OPUS = JSON.stringify(["claude-code", "claude-opus-5-5"]);
+const ASTRA = JSON.stringify(["codex", "gpt-6.2-astra"]);
+const COMMIT = "c".repeat(40);
+
+function fixture() {
+  const db = new Database(":memory:");
+  MIGRATIONS.forEach((sql) => db.exec(sql));
+  let now = 1_000_000;
+  const target: Target = {
+    id: "gh",
+    repo: "a/b",
+    repoPath: "/repo",
+    reviewModels: [{ providerId: "codex", model: "m" }],
+    mode: "live",
+    landing: "github",
+    workflow: "ci.yml",
+    buildJobs: ["test"],
+    installRecord: "/data/releases/record.json",
+    deployScript: "scripts/release-linux.mjs",
+  };
+  let repo: string | null = "a/b";
+  const spawned: SpawnRequest[] = [];
+  const archived: string[] = [];
+  const resumed: string[] = [];
+  const views = new Map<string, Partial<TaskView>>();
+  const firstTurns = new Map<string, { model: string; reasoningLevel: string } | null>();
+  const found = new Map<string, string[]>();
+  let spawnError: Error | null = null;
+  let next = 0;
+  const io: IncidentIO = {
+    spawn: async (request) => {
+      spawned.push(request);
+      if (spawnError) throw spawnError;
+      const thread = `thr_i${++next}`;
+      const [providerId, model] = [request.model.providerId, request.model.model];
+      views.set(thread, { providerId, turns: [] });
+      firstTurns.set(thread, {
+        model,
+        reasoningLevel: request.model.reasoningLevel,
+      });
+      found.set(request.token, [thread]);
+      return thread;
+    },
+    find: async (token) => found.get(token) ?? [],
+    firstTurn: async (thread) => firstTurns.get(thread) ?? null,
+    view: async (thread) => ({
+      gone: null,
+      failed: false,
+      providerId: "claude-code",
+      topLevel: true,
+      bot: false,
+      turns: [],
+      ...views.get(thread),
+    }),
+    resume: async (thread) => {
+      resumed.push(thread);
+    },
+    archive: async (thread) => {
+      archived.push(thread);
+    },
+    status: () => "status",
+    warn: () => {},
+  };
+  const incidents = new Incidents(
+    db,
+    () => [target],
+    () => repo,
+    io,
+    () => now,
+  );
+  const runs = new ReleaseStore(db);
+  const journal = (key: string, kind: string, detail: string) =>
+    db
+      .prepare(
+        "INSERT INTO release_incidents (target_id, key, kind, detail, at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run("gh", key, kind, detail, now);
+  // A plugin hold written the way the landing pass writes it.
+  const hold = (attempt = "att1") => {
+    journal(`stop:${attempt}`, "hold", "deploy failed");
+    return runs.addHold("gh", "plugin", "deploy failed", "plugin", now, {
+      id: attempt,
+      commit: COMMIT,
+    });
+  };
+  const failedDeploy = (attempt = "att2") => {
+    db.prepare(
+      `INSERT INTO release_decisions (target_id, mode, at, line, reason, action, retryable)
+       VALUES ('gh', 'live', ?, ?, 'up_to_date', 'idle', ?)`,
+    ).run(
+      now,
+      JSON.stringify({ kind: "up_to_date", sha: COMMIT }),
+      JSON.stringify({
+        attempt: { id: attempt, commit: COMMIT },
+        backoffs: [],
+        retryAt: false,
+      }),
+    );
+    journal(`attempt:${attempt}`, "attempt", `failed deploy ${COMMIT.slice(0, 7)}`);
+  };
+  const condition = (kind: "deploy_not_run" | "mismatch", since: number) => {
+    db.prepare(
+      `INSERT INTO release_conditions (target_id, key, kind, sha, detail, since, count, updated_at)
+       VALUES ('gh', ?, ?, ?, ?, ?, 1, ?)`,
+    ).run(
+      kind,
+      kind,
+      kind === "mismatch" ? COMMIT : null,
+      kind === "mismatch" ? null : "busy",
+      since,
+      now,
+    );
+    journal(`${kind}:${since}`, "condition", "busy");
+  };
+  const rows = () =>
+    db
+      .prepare(
+        "SELECT stop_key, state, outcome, tries, model_key, thread_id, last_failure FROM release_incident_tasks ORDER BY created_at, stop_key",
+      )
+      .all() as {
+      stop_key: string;
+      state: string;
+      outcome: string | null;
+      tries: number;
+      model_key: string | null;
+      thread_id: string | null;
+      last_failure: string | null;
+    }[];
+  return {
+    db,
+    target,
+    incidents,
+    runs,
+    io,
+    spawned,
+    archived,
+    resumed,
+    views,
+    firstTurns,
+    found,
+    rows,
+    hold,
+    failedDeploy,
+    condition,
+    pass: () => incidents.pass(() => true),
+    tick: (ms: number) => {
+      now += ms;
+    },
+    setRepo: (value: string | null) => {
+      repo = value;
+    },
+    failSpawn: (error: Error | null) => {
+      spawnError = error;
+    },
+    actor: (thread: string) => incidents.actor(thread),
+  };
+}
+
+describe("incident tasks", () => {
+  it("starts one task for a plugin hold on Opus at high reasoning, then lets its first turn go", async () => {
+    const f = fixture();
+    const generation = f.hold();
+    await f.pass();
+    expect(f.spawned).toHaveLength(1);
+    const [request] = f.spawned;
+    expect(request?.model).toEqual({
+      providerId: "claude-code",
+      model: "claude-opus-5-5",
+      reasoningLevel: "high",
+    });
+    expect(request?.stopKey).toBe(`hold:${generation}`);
+    expect(request?.prompt).toContain("Nobody will be asked: decide and act yourself.");
+    expect(request?.prompt).toContain("deploy failed");
+    expect(request?.prompt.length).toBeLessThanOrEqual(4096);
+    expect(request?.token).toMatch(/^[a-f0-9]{32}$/);
+    expect(f.resumed).toEqual(["thr_i1"]);
+    expect(f.rows()).toEqual([
+      expect.objectContaining({
+        state: "running",
+        thread_id: "thr_i1",
+        tries: 1,
+        model_key: OPUS,
+      }),
+    ]);
+    await f.pass();
+    expect(f.spawned).toHaveLength(1);
+  });
+
+  it("starts nothing for a shadow target, another repository or no coworker", async () => {
+    const f = fixture();
+    f.hold();
+    f.target.mode = "shadow";
+    await f.pass();
+    f.target.mode = "live";
+    f.setRepo("x/y");
+    await f.pass();
+    f.setRepo(null);
+    await f.pass();
+    expect(f.spawned).toEqual([]);
+    expect(f.rows()).toEqual([]);
+  });
+
+  it("waits while a person's or a kept hold stands and keeps the queued stop", async () => {
+    const f = fixture();
+    f.failedDeploy();
+    f.runs.addHold("gh", "person", null, "panel", 1);
+    await f.pass();
+    expect(f.spawned).toEqual([]);
+    f.runs.liftHolds("gh", ["person"]);
+    await f.pass();
+    expect(f.spawned.map((s) => s.stopKey)).toEqual(["attempt:att2"]);
+  });
+
+  it("answers a failed deploy nobody was told of and a condition past its threshold, one at a time", async () => {
+    const f = fixture();
+    f.failedDeploy();
+    f.condition("deploy_not_run", 500);
+    await f.pass();
+    expect(f.spawned.map((s) => s.stopKey)).toEqual(["attempt:att2"]);
+    expect(f.rows().map((r) => [r.stop_key, r.state])).toEqual([
+      ["attempt:att2", "running"],
+      ["condition:deploy_not_run:500", "queued"],
+    ]);
+    // The retry is granted, so the deploy stop is gone; the task closes as retried.
+    f.runs.takeAgentRetry("gh", `commit:${COMMIT}`, "incident:thr_i1", 1);
+    f.db.prepare("INSERT INTO release_retries VALUES ('gh', 'att2', ?, 1)").run(COMMIT);
+    const actor = await f.actor("thr_i1");
+    expect(actor).toEqual({
+      kind: "incident",
+      thread: "thr_i1",
+      stopKey: "attempt:att2",
+      repo: "a/b",
+    });
+    expect(f.incidents.finish(actor!, "retried", "retried after a flaky host")).toBeNull();
+    await f.pass();
+    expect(f.spawned.map((s) => s.stopKey)).toEqual([
+      "attempt:att2",
+      "condition:deploy_not_run:500",
+    ]);
+    expect(f.archived).toEqual(["thr_i1"]);
+  });
+
+  it("does not answer a failed deploy that a plugin hold already carries, nor a condition whose since moved", async () => {
+    const f = fixture();
+    f.hold("att2");
+    f.failedDeploy("att2");
+    f.condition("mismatch", 700);
+    f.db.prepare("UPDATE release_conditions SET since = 800 WHERE key = 'mismatch'").run();
+    expect(f.incidents.stops(f.target).map((s) => s.key)).toEqual(["hold:1"]);
+  });
+
+  it("closes a queued stop that went away as cleared, without a journal line", async () => {
+    const f = fixture();
+    f.failedDeploy();
+    f.condition("deploy_not_run", 500);
+    await f.pass();
+    f.db.prepare("DELETE FROM release_conditions").run();
+    await f.pass();
+    expect(f.rows().find((r) => r.stop_key.startsWith("condition"))).toMatchObject({
+      state: "closed",
+      outcome: "cleared",
+    });
+    expect(f.runs.acts("gh", 10)).toEqual([]);
+  });
+
+  it("tells the next task of the same cause how earlier ones ended", async () => {
+    const f = fixture();
+    f.hold("att1");
+    await f.pass();
+    const first = await f.actor("thr_i1");
+    expect(f.incidents.finish(first!, "repaired", "the deploy key had expired")).toBeNull();
+    f.hold("att3");
+    await f.pass();
+    expect(f.spawned).toHaveLength(2);
+    expect(f.spawned[1]?.prompt).toContain("Earlier incidents of the same cause");
+    expect(f.spawned[1]?.prompt).toContain("the deploy key had expired");
+  });
+
+  describe("models and failures", () => {
+    it("moves to Astra after the Opus task fails and leaves the stop unresolved after two tries", async () => {
+      const f = fixture();
+      f.hold();
+      await f.pass();
+      f.incidents.failed("thr_i1", "provider crashed");
+      expect(f.archived).toEqual(["thr_i1"]);
+      expect(f.rows()[0]).toMatchObject({ state: "queued", tries: 1 });
+      await f.pass();
+      expect(f.spawned[1]?.model.model).toBe("gpt-6.2-astra");
+      expect(f.rows()[0]).toMatchObject({
+        state: "running",
+        model_key: ASTRA,
+        tries: 2,
+      });
+      f.incidents.failed("thr_i2", "provider crashed again");
+      expect(f.rows()[0]).toMatchObject({
+        state: "closed",
+        outcome: "unresolved",
+      });
+      await f.pass();
+      expect(f.spawned).toHaveLength(2);
+      expect(f.incidents.note(f.target)).toContain("unresolved");
+      expect(f.runs.acts("gh", 5)[0]?.outcome).toContain("unresolved");
+    });
+
+    it("skips a model at its usage limit and marks the limit from a failure", async () => {
+      const f = fixture();
+      f.hold();
+      await f.pass();
+      f.incidents.failed("thr_i1", '{"message":"You have hit your usage limit"}');
+      const limit = f.db
+        .prepare("SELECT available_at FROM release_model_limits WHERE model_key = ?")
+        .get(OPUS);
+      expect(limit).toBeDefined();
+      await f.pass();
+      expect(f.spawned[1]?.model.model).toBe("gpt-6.2-astra");
+    });
+
+    it("waits while every untried model is limited", async () => {
+      const f = fixture();
+      f.hold();
+      f.db
+        .prepare("INSERT INTO release_model_limits VALUES (?, ?), (?, ?)")
+        .run(OPUS, 2_000_000, ASTRA, 2_000_000);
+      await f.pass();
+      expect(f.spawned).toEqual([]);
+      expect(f.incidents.note(f.target)).toContain("usage limit");
+      f.tick(1_500_000);
+      await f.pass();
+      expect(f.spawned).toHaveLength(1);
+    });
+
+    it("fails a task whose first turn waits on another model and never resumes it", async () => {
+      const f = fixture();
+      f.hold();
+      const spawn = f.io.spawn;
+      f.io.spawn = async (request) => {
+        const thread = await spawn(request);
+        f.firstTurns.set(thread, {
+          model: "claude-fable-5-2",
+          reasoningLevel: "high",
+        });
+        return thread;
+      };
+      await f.pass();
+      expect(f.resumed).toEqual([]);
+      expect(f.rows()[0]).toMatchObject({ state: "queued", tries: 1 });
+      expect(f.rows()[0]?.last_failure).toContain("claude-fable-5-2");
+    });
+
+    it("finds a task whose start answer was lost by its token, and fails closed on two", async () => {
+      const f = fixture();
+      f.hold();
+      f.failSpawn(Error("fetch failed"));
+      await f.pass();
+      expect(f.rows()[0]).toMatchObject({ state: "reserving" });
+      const token = f.spawned[0]!.token;
+      f.views.set("thr_lost", { providerId: "claude-code", turns: [] });
+      f.firstTurns.set("thr_lost", {
+        model: "claude-opus-5-5",
+        reasoningLevel: "high",
+      });
+      f.found.set(token, ["thr_lost"]);
+      await f.pass();
+      expect(f.rows()[0]).toMatchObject({
+        state: "running",
+        thread_id: "thr_lost",
+      });
+      expect(f.resumed).toEqual(["thr_lost"]);
+
+      const g = fixture();
+      g.hold();
+      g.failSpawn(Error("socket hang up"));
+      await g.pass();
+      g.found.set(g.spawned[0]!.token, ["thr_a", "thr_b"]);
+      await g.pass();
+      expect(g.rows()[0]).toMatchObject({
+        state: "closed",
+        outcome: "unresolved",
+      });
+      expect(g.resumed).toEqual([]);
+    });
+
+    it("gives up on a start that left no task after 10 minutes and tries the next model", async () => {
+      const f = fixture();
+      f.hold();
+      f.failSpawn(Error("timeout"));
+      await f.pass();
+      f.found.clear();
+      await f.pass();
+      expect(f.rows()[0]).toMatchObject({ state: "reserving" });
+      f.tick(INCIDENT_LOOKUP_MS);
+      f.failSpawn(null);
+      await f.pass();
+      expect(f.spawned.at(-1)?.model.model).toBe("gpt-6.2-astra");
+      expect(f.rows()[0]).toMatchObject({ state: "running", tries: 2 });
+      expect(f.rows()[0]?.last_failure).toContain("not found");
+    });
+
+    it("ends a task after 3 hours", async () => {
+      const f = fixture();
+      f.hold();
+      await f.pass();
+      f.tick(INCIDENT_LIMIT_MS);
+      await f.pass();
+      expect(f.archived).toEqual(["thr_i1"]);
+      expect(f.rows()[0]?.last_failure).toContain("3 hours");
+    });
+
+    it("ends a task that was archived, deleted, handed to a coworker or nested", async () => {
+      for (const view of [
+        { gone: "archived" as const },
+        { gone: "deleted" as const },
+        { bot: true },
+        { topLevel: false },
+      ]) {
+        const f = fixture();
+        f.hold();
+        await f.pass();
+        f.views.set("thr_i1", {
+          providerId: "claude-code",
+          turns: [],
+          ...view,
+        });
+        await f.pass();
+        expect(f.rows()[0]).toMatchObject({
+          state: "running",
+          thread_id: "thr_i2",
+        });
+        expect(f.rows()[0]?.model_key).toBe(ASTRA);
+      }
+    });
+  });
+
+  describe("turns and tools", () => {
+    it("admits only turns on its model at high reasoning and fails one sent at once off it", async () => {
+      const f = fixture();
+      f.hold();
+      await f.pass();
+      expect(
+        f.incidents.admit("thr_i1", {
+          providerId: "claude-code",
+          model: "claude-opus-5-5",
+          reasoningLevel: "high",
+        }),
+      ).toBeNull();
+      expect(
+        f.incidents.admit("thr_i1", {
+          providerId: "claude-code",
+          model: "claude-opus-5-5",
+          reasoningLevel: "medium",
+        }),
+      ).toContain("runs only on claude-code claude-opus-5-5");
+      expect(
+        f.incidents.admit("thr_other", {
+          providerId: "x",
+          model: "y",
+          reasoningLevel: "low",
+        }),
+      ).toBeNull();
+      f.incidents.dispatched("thr_i1", {
+        model: "claude-fable-5-2",
+        reasoningLevel: "high",
+      });
+      expect(f.rows()[0]).toMatchObject({ state: "queued" });
+    });
+
+    it("refuses the actor of a task with a stored turn off its model", async () => {
+      const f = fixture();
+      f.hold();
+      await f.pass();
+      f.views.set("thr_i1", {
+        providerId: "claude-code",
+        turns: [
+          { model: "claude-opus-5-5", reasoningLevel: "high" },
+          { model: "claude-opus-5-5", reasoningLevel: "low" },
+        ],
+      });
+      expect(await f.actor("thr_i1")).toBeNull();
+      expect(f.rows()[0]).toMatchObject({ state: "queued" });
+      expect(await f.actor("thr_unknown")).toBeNull();
+    });
+
+    it("repaired lifts only its own plugin hold", async () => {
+      const f = fixture();
+      const generation = f.hold();
+      await f.pass();
+      const actor = await f.actor("thr_i1");
+      expect(f.incidents.finish(actor!, "repaired", "fixed the key")).toBeNull();
+      expect(f.runs.holds("gh")).toEqual([]);
+      expect(f.rows()[0]).toMatchObject({
+        state: "closed",
+        outcome: "repaired",
+      });
+      expect(f.runs.acts("gh", 1)[0]).toMatchObject({
+        actor: "incident:thr_i1",
+        action: `incident hold:${generation}`,
+        outcome: "Incident hold repaired: fixed the key",
+      });
+      expect(f.archived).toEqual(["thr_i1"]);
+    });
+
+    it("refuses repaired while its failed deploy or condition still stands", async () => {
+      const f = fixture();
+      f.failedDeploy();
+      await f.pass();
+      const actor = await f.actor("thr_i1");
+      expect(f.incidents.finish(actor!, "repaired", "looks fine")).toContain("still holds");
+      expect(f.rows()[0]).toMatchObject({ state: "running" });
+      expect(f.archived).toEqual([]);
+    });
+
+    it("refuses retried without its own retry", async () => {
+      const f = fixture();
+      f.failedDeploy();
+      await f.pass();
+      const actor = await f.actor("thr_i1");
+      f.runs.takeAgentRetry("gh", `commit:${COMMIT}`, "coworker:thr_cw", 1);
+      expect(f.incidents.finish(actor!, "retried", "retried")).toContain("sa_release_retry");
+    });
+
+    it("kept_stopped turns its plugin hold into a kept hold", async () => {
+      const f = fixture();
+      f.hold();
+      await f.pass();
+      const actor = await f.actor("thr_i1");
+      expect(f.incidents.finish(actor!, "kept_stopped", "the build is broken on main")).toBeNull();
+      expect(f.runs.holds("gh")).toEqual([
+        expect.objectContaining({
+          cause: "kept",
+          actor: "incident:thr_i1",
+          reason: "Kept stopped by the incident task: the build is broken on main",
+        }),
+      ]);
+      await f.pass();
+      expect(f.spawned).toHaveLength(1);
+    });
+
+    it("refuses a finish from a task that is not running this incident", async () => {
+      const f = fixture();
+      f.hold();
+      await f.pass();
+      expect(
+        f.incidents.finish(
+          {
+            kind: "incident",
+            thread: "thr_i1",
+            stopKey: "hold:99",
+            repo: "a/b",
+          },
+          "repaired",
+          "x",
+        ),
+      ).toContain("not the running task");
+    });
+  });
+
+  it("says in the status what its task does", async () => {
+    const f = fixture();
+    f.hold();
+    expect(f.incidents.note(f.target)).toBeNull();
+    await f.pass();
+    expect(f.incidents.note(f.target)).toContain("task thr_i1 is working on it");
+  });
+});

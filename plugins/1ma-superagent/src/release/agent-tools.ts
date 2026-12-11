@@ -1,8 +1,9 @@
 import type { BbPluginApi, PluginAgentToolResult } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { strings } from "../../strings.js";
+import { incidentStrings, strings } from "../../strings.js";
 import type { BotCall } from "../bot.js";
 import type { Actor } from "./contract.js";
+import { INCIDENT_OUTCOMES, type Incidents } from "./incidents.js";
 import type { Releases } from "./releases.js";
 
 export const STATUS_TOOL = "sa_release_status";
@@ -16,6 +17,16 @@ export const RELEASE_AGENT_TOOLS = [
   ...(Object.keys(COMMAND_TOOLS) as (keyof typeof COMMAND_TOOLS)[]),
 ];
 
+export const FINISH_TOOL = "sa_incident_finish";
+// An incident task stops nothing: its own hold already stops releases.
+export const INCIDENT_TOOLS = [STATUS_TOOL, "sa_release_continue", "sa_release_retry", FINISH_TOOL];
+const finishInput = z
+  .object({
+    outcome: z.enum(INCIDENT_OUTCOMES),
+    summary: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+
 export type AgentActor = Exclude<Actor, { kind: "panel" }>;
 
 export interface ReleaseAgentDeps {
@@ -23,6 +34,7 @@ export interface ReleaseAgentDeps {
   // Who calls, or null when the task may not use these tools.
   readonly actor: (call: BotCall) => Promise<AgentActor | null>;
   readonly releases: Pick<Releases, "act" | "agentStatus">;
+  readonly incidents: Pick<Incidents, "finish">;
 }
 
 function refuse(text: string): PluginAgentToolResult {
@@ -51,6 +63,18 @@ export async function releaseCommand(
   return result.ok ? text || "done" : refuse(strings.releaseRefused(result.refusal ?? "", text));
 }
 
+export async function incidentFinish(
+  deps: ReleaseAgentDeps,
+  call: BotCall,
+  input: z.infer<typeof finishInput>,
+) {
+  const actor = await deps.actor(call);
+  if (actor?.kind !== "incident") return refuse(incidentStrings.notRunning);
+  if (!deps.control()) return refuse(strings.superagentInactive);
+  const refusal = deps.incidents.finish(actor, input.outcome, input.summary);
+  return refusal === null ? incidentStrings.closed(input.outcome) : refuse(refusal);
+}
+
 export function registerReleaseAgentTools(bb: BbPluginApi, deps: ReleaseAgentDeps): void {
   bb.agents.registerTool({
     name: STATUS_TOOL,
@@ -76,4 +100,17 @@ export function registerReleaseAgentTools(bb: BbPluginApi, deps: ReleaseAgentDep
       parameters: z.object({}).strict(),
       execute: (_input, ctx) => releaseCommand(deps, ctx, action),
     });
+  bb.agents.registerTool({
+    name: FINISH_TOOL,
+    description: incidentStrings.finishDescription,
+    presentation: {
+      label: {
+        pending: incidentStrings.finishPending,
+        completed: incidentStrings.finishCompleted,
+      },
+      icon: { glyph: "Workflow" },
+    },
+    parameters: finishInput,
+    execute: (input, ctx) => incidentFinish(deps, ctx, finishInput.parse(input)),
+  });
 }

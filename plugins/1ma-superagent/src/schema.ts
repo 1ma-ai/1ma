@@ -496,4 +496,29 @@ export const MIGRATIONS: string[] = [
   `INSERT INTO pr_claimant_reads (repo, number, server_id, thread_id, provider_id, gap)
    SELECT repo, number, '', 'provider:' || provider_id, provider_id, 1 FROM pr_author_gaps`,
   `DROP TABLE pr_author_gaps`,
+  // One row per stop of a release target that a task answers. `tries` counts the tasks started
+  // for it, `tried_json` their models; `token` names the task being started, so a restart finds it.
+  `CREATE TABLE release_incident_tasks (
+    target_id TEXT NOT NULL,
+    stop_key TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'reserving', 'running', 'closed')),
+    token TEXT,
+    thread_id TEXT,
+    model_key TEXT,
+    resumed INTEGER NOT NULL DEFAULT 0 CHECK (resumed IN (0, 1)),
+    tries INTEGER NOT NULL DEFAULT 0,
+    tried_json TEXT NOT NULL DEFAULT '[]',
+    last_failure TEXT,
+    outcome TEXT CHECK (outcome IN ('repaired', 'retried', 'kept_stopped', 'unresolved', 'cleared')),
+    summary TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    updated_at INTEGER NOT NULL,
+    CHECK ((state = 'closed') = (outcome IS NOT NULL)),
+    PRIMARY KEY (target_id, stop_key)
+  ) STRICT`,
+  `CREATE UNIQUE INDEX release_incident_tasks_active ON release_incident_tasks (target_id)
+   WHERE state IN ('reserving', 'running')`,
 ];

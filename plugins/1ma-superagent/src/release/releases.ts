@@ -42,6 +42,8 @@ export interface ReleaseIO {
   findHelper(repo: string, pr: number, head: string): Promise<string | null>;
   warn(message: string): void;
   changed(): void;
+  // What the target's incident task does, waits for or could not solve.
+  incidentNote?(target: Target): string | null;
 }
 
 interface LatestReview {
@@ -54,6 +56,9 @@ interface LatestReview {
   helper_thread: string | null;
   helper: number;
 }
+
+const joined = (waiting: string | null, note: string | null) =>
+  note === null ? waiting : waiting === null || waiting === "" ? note : `${waiting}. ${note}`;
 
 type ActResult = { ok: boolean; refusal: ActionRefusal | null; reply?: string };
 const done: ActResult = { ok: true, refusal: null };
@@ -270,7 +275,11 @@ export class Releases {
     const conflicts = run.heads.filter((head) => head.merge === "conflict");
     const reason = run.detail ?? run.outcome ?? "";
     const tail = run.tail === null || run.tail === "" ? null : run.tail.slice(-MESSAGE_TAIL);
-    const messages: { head: RunRow["heads"][number]; kind: string; text: string }[] = [];
+    const messages: {
+      head: RunRow["heads"][number];
+      kind: string;
+      text: string;
+    }[] = [];
     const failed = (head: RunRow["heads"][number], why: string, log: string | null) =>
       messages.push({
         head,
@@ -643,12 +652,14 @@ export class Releases {
           last.outcome !== "reverted",
       },
       publishedSha: this.store.lastReleased(target.id)?.candidateSha ?? null,
-      waiting:
+      waiting: joined(
         landings !== null && pass?.action !== "problem"
           ? landings.status(target)
           : pass
             ? strings.waitingReason(pass.action, pass.detail)
             : null,
+        this.io.incidentNote?.(target) ?? null,
+      ),
       canRetryLanding: landings?.canRetry(target) ?? false,
       lastPassAt: pass?.at ?? null,
     };
