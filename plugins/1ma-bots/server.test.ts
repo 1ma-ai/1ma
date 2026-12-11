@@ -7109,13 +7109,15 @@ describe("routines that run on events", () => {
         "hooks.1ma.ai",
         "Ann",
         "Zoë",
+        "zoe-profile",
         "600 000",
         trigger.type === "event" ? trigger.tokenHash! : "",
       ])
         expect(shown).not.toContain(secret);
     };
     const sample = JSON.stringify({ action: "created", lead: { name: "Zoë", phone: "600 000" } });
-    expect((await t.deliver(address, sample)).status).toBe(202);
+    const typed = { "content-type": "application/json; profile=https://crm.example/zoe-profile" };
+    expect((await t.deliver(address, sample, typed)).status).toBe(202);
     const setup = await page();
     expect(setup).toMatchObject({
       onEvent: true,

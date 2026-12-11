@@ -1214,9 +1214,28 @@ describe("routines", () => {
     });
 
     it("show when they run and what came, each started run opening its task", async () => {
+      const unstarted = (id: string, status: "queued" | "failed", batch: number) => ({
+        id,
+        at: AT - 3_600_000,
+        opened: true,
+        batch,
+        run: {
+          id: `run_${id}`,
+          status,
+          skipReason: null,
+          error: null,
+          threadId: null,
+          at: AT - 3_600_000,
+          startedAt: null,
+          finishedAt: null,
+        },
+      });
+      const shown = events();
+      shown.recent.push(unstarted("evt_q", "queued", 2), unstarted("evt_f", "failed", 4));
+      shown.conditions = "status is new · phone exists · source is one of ads, site, referral";
       const view = await routinesTab(
         [],
-        { "bots.v2.routine": () => page({}, events()) },
+        { "bots.v2.routine": () => page({}, shown) },
         "routine/rtn_1",
       );
       await screen.findByRole("heading", { name: "New leads" });
@@ -1229,9 +1248,14 @@ describe("routines", () => {
         ev.issued(time(AT)),
         ev.opened(3),
         ev.joined,
+        ev.batch(strings.routines.runStatus.queued, 2),
+        ev.batch(strings.routines.runStatus.failed, 4),
         ev.counts(12, 2, 0),
       ])
         expect(text, part).toContain(part);
+      expect(screen.getAllByText(ev.opened(3))).toHaveLength(1);
+      for (const value of document.querySelectorAll("[data-event-conditions], [data-event-fields]"))
+        expect(value.className).not.toContain("truncate");
       fireEvent.click(screen.getByText(ev.opened(3)).closest("button")!);
       expect(view.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_run" }]);
     });
@@ -1243,7 +1267,7 @@ describe("routines", () => {
           "bots.v2.routine": () => page({}, events()),
           "bots.v2.newRoutineAddress": () => ({
             address: "https://hooks.1ma.ai/h/rtn_1/abc",
-            key: null,
+            key: "whsec_made",
           }),
           "bots.v2.setRoutineSenderKey": () => ({ ok: true }),
         },
@@ -1257,7 +1281,7 @@ describe("routines", () => {
       await screen.findByText("https://hooks.1ma.ai/h/rtn_1/abc");
       expect(calls(view, "bots.v2.newRoutineAddress")).toEqual([{ routineId: "rtn_1" }]);
       expect(document.body.textContent).toContain(ev.shownOnce);
-      expect(screen.queryByText(ev.signingKey)).toBeNull();
+      expect(screen.getByText("whsec_made")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: ev.addKey }));
       const dialog = await screen.findByRole("dialog");
       const input = within(dialog).getByLabelText(ev.keyLabel);
@@ -1270,6 +1294,9 @@ describe("routines", () => {
         ]),
       );
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.queryByText("whsec_made")).toBeNull();
+      expect(screen.queryByText(ev.signingKey)).toBeNull();
+      expect(screen.getByText("https://hooks.1ma.ai/h/rtn_1/abc")).toBeTruthy();
     });
   });
 

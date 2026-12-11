@@ -685,10 +685,12 @@ function SenderKeyDialog({
   routineId,
   open,
   onOpenChange,
+  onSaved,
 }: {
   routineId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
 }) {
   const save = useRpcMutation({ contract: botsRpc, method: "bots.v2.setRoutineSenderKey" });
   const [key, setKey] = useState("");
@@ -711,6 +713,7 @@ function SenderKeyDialog({
             save.mutate({ routineId, key }).then(
               () => {
                 toast.success(ev.keySaved);
+                onSaved();
                 close();
               },
               (error: unknown) => toast.error(errorText(error)),
@@ -747,6 +750,14 @@ function SenderKeyDialog({
   );
 }
 
+// A batch's first event says what became of its run; a task opens only once
+// it has one.
+function eventLabel({ opened, run, batch }: RoutineEvents["recent"][number]): string {
+  if (!opened) return ev.joined;
+  if (run === null || run.threadId !== null) return ev.opened(batch);
+  return ev.batch(text.runStatus[run.status], batch);
+}
+
 // An event routine's trigger, what came in and what it started. Its address
 // and a key 1ma made are shown once, right after they are made.
 function EventSections({
@@ -778,10 +789,12 @@ function EventSections({
         {inSetup ? null : (
           <>
             <Line label={ev.conditions}>
-              <span className="min-w-0 flex-1 truncate">{events.conditions || ev.always}</span>
+              <span className="min-w-0 flex-1 break-words" data-event-conditions="">
+                {events.conditions || ev.always}
+              </span>
             </Line>
             <Line label={ev.sees}>
-              <span className="min-w-0 flex-1 truncate">
+              <span className="min-w-0 flex-1 break-words" data-event-fields="">
                 {events.fields.length === 0 ? ev.seesNothing : events.fields.join(", ")}
               </span>
             </Line>
@@ -835,7 +848,12 @@ function EventSections({
           onConfirm={() => void makeAddress()}
         />
       </ConfirmDeleteDialog>
-      <SenderKeyDialog routineId={routineId} open={keyOpen} onOpenChange={setKeyOpen} />
+      <SenderKeyDialog
+        routineId={routineId}
+        open={keyOpen}
+        onOpenChange={setKeyOpen}
+        onSaved={() => setIssued((shown) => (shown === null ? null : { ...shown, key: null }))}
+      />
     </ResourceActivitySection>
   );
   if (inSetup)
@@ -880,7 +898,7 @@ function EventSections({
                 <Dot className={event.opened ? "bg-success" : "bg-muted-foreground/50"} />
                 <span className="shrink-0 text-sm">{RUN_TIME.format(new Date(event.at))}</span>
                 <span className="min-w-0 flex-1 truncate text-xs text-subtle-foreground">
-                  {event.opened ? ev.opened(event.batch) : ev.joined}
+                  {eventLabel(event)}
                 </span>
               </>
             );

@@ -16,6 +16,13 @@ import type { Routine, RoutineRun } from "./store.js";
 import { conditionsInWords, isEvent, type EventRoutine } from "./tools.js";
 
 export const ROUTINES_SHOWN_MAX = 1_000;
+
+// A sample's type without its parameters, which the sender may fill with anything.
+const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]{1,64}\/[a-z0-9!#$&^_.+-]{1,64}$/u;
+const mediaType = (header: string) => {
+  const type = header.split(";", 1)[0]!.trim().toLowerCase();
+  return MEDIA_TYPE.test(type) ? type : "";
+};
 export const EVENTS_SHOWN = 10;
 
 // Routines as the owner's pages and the terminal show them, read at one
@@ -112,7 +119,7 @@ export function routineViews(
       samples: samplesOf(store, id, now).map((sample) => ({
         id: sample.id,
         at: sample.receivedAt,
-        contentType: sample.contentType,
+        contentType: mediaType(sample.contentType),
         size: Buffer.byteLength(sample.body, "utf8"),
         fields: fieldsOf(viewOf(sample.headers, sample.body, sample.contentType)).filter(
           ({ path }) => path.startsWith("body"),

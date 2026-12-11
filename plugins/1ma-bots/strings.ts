@@ -287,6 +287,7 @@ export const strings = {
       opened: (count: number) =>
         count === 1 ? "Started a run" : `Started a run · ${count} events`,
       joined: "Joined the next run",
+      batch: (state: string, count: number) => (count === 1 ? state : `${state} · ${count} events`),
       today: "Today",
       counts: (filtered: number, duplicate: number, over: number) =>
         `Filtered out ${filtered} · Duplicates ${duplicate} · Over the limit ${over}`,
