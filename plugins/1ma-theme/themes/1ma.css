@@ -43,6 +43,8 @@
   --1ma-status-working: oklch(0.55 0.2 260);
   --1ma-status-input: oklch(0.62 0.15 60);
   --1ma-status-unread: oklch(0.62 0.15 155);
+  /* 1ma: composer box shadow (rule at the end). */
+  --1ma-composer-shadow: 0 1px 2px rgb(0 0 0 / 5%);
   --diff-added: oklch(0.4 0.13 163);
   --diff-removed: oklch(0.4 0.17 28);
   --pr-merged: oklch(0.53 0.2 295);
@@ -125,6 +127,7 @@
   --1ma-status-working: oklch(0.72 0.14 255);
   --1ma-status-input: oklch(0.78 0.14 70);
   --1ma-status-unread: oklch(0.75 0.15 155);
+  --1ma-composer-shadow: 0 14px 32px -18px rgb(0 0 0 / 75%);
   --diff-added: oklch(0.77 0.17 163);
   --diff-removed: oklch(0.72 0.19 22);
   --pr-merged: oklch(0.68 0.18 295);
@@ -286,4 +289,13 @@ time {
   width: 6px;
   height: 6px;
   background-color: var(--1ma-status-unread);
+}
+
+/* The composer box: 16px corners and a lighter shadow, on every page and
+ * screen size. Its loading-error placeholder keeps the same corners. */
+:is([data-promptbox], [data-composer-placeholder]) {
+  border-radius: 1rem;
+}
+[data-promptbox] {
+  box-shadow: var(--1ma-composer-shadow);
 }
