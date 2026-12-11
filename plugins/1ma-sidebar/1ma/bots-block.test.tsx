@@ -13,7 +13,10 @@ vi.mock("./thread-drop.js", async (importOriginal) => {
   const module = await importOriginal<typeof ThreadDrop>();
   return { ...module, createBotDrop: () => (captured.drop = module.createBotDrop()) };
 });
-import type { ExperimentalSidebarNavigationItem } from "@get-bb/plugin-sdk/app";
+import type {
+  ExperimentalSidebarNavigationItem,
+  PluginSidebarThreadRowStatus,
+} from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { makePluginProject, makeSidebarThread } from "../app/model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../app/preferences/preferences-sync.js";
@@ -143,6 +146,7 @@ function render(options: {
   preferences?: Partial<ReturnType<typeof defaultPreferences>>;
   activeThreadId?: string;
   drafts?: string[];
+  rowStatuses?: Record<string, PluginSidebarThreadRowStatus>;
 }) {
   return renderSlot(
     registration,
@@ -161,6 +165,7 @@ function render(options: {
       },
       sidebarNavigation: { items: options.botsInstalled === false ? [] : [BOTS_PANEL] },
       sidebarDraftThreadIds: options.drafts,
+      sidebarRowStatuses: options.rowStatuses,
       settings: options.settings,
       rpc: {
         listPreferences: () => ({
@@ -342,6 +347,7 @@ describe("the bots block", () => {
         runtimeStatus: "active" as const,
       })),
       writes: { "bots.v2.mains": read },
+      preferences: { collapsedBots: ["bot_m"] },
     });
     await screen.findByText("Analyst");
     await within(botElement("bot_a")).findByText("Plain chat");
@@ -354,7 +360,11 @@ describe("the bots block", () => {
     expect(document.querySelector("[data-1ma-bot-status-badge]")).toBeNull();
     answer();
     await waitFor(() =>
-      expect(document.querySelectorAll("[data-1ma-bot-main-status]")).toHaveLength(2),
+      expect(
+        botElement("bot_m")
+          .querySelector("[data-1ma-bot-status-badge] [data-thread-status-glyph]")
+          ?.getAttribute("data-thread-status-glyph"),
+      ).toBe("runtime"),
     );
     expect(read).toHaveBeenCalledTimes(1);
   });
@@ -1010,54 +1020,6 @@ describe("the owner's review of 17.11: hiding a bot and its state at a glance", 
     fireEvent.click(screen.getByRole("menuitem", { name: strings.showBot }));
     await waitFor(() => expect(calls).toContainEqual({ botId: "bot_m", hidden: false }));
   });
-
-  it("the avatar shows the main conversation's state, dots for others working, and a failure elsewhere", async () => {
-    const extra = [1, 2, 3, 4].map((n) =>
-      makeSidebarThread({
-        id: `thr_w${n}`,
-        projectId: "proj_app",
-        title: `Working ${n}`,
-        createdAt: 10 + n,
-        status: "active",
-        runtimeStatus: "active",
-      }),
-    );
-    const failed = makeSidebarThread({
-      id: "thr_failed",
-      projectId: "proj_app",
-      title: "Failed",
-      createdAt: 20,
-      status: "error",
-    });
-    const main = makeSidebarThread({
-      id: "thr_main",
-      projectId: "proj_app",
-      title: "Main",
-      createdAt: 30,
-      status: "active",
-      runtimeStatus: "active",
-    });
-    const items = [main, ...extra, failed];
-    render({
-      main: () => ({ threadId: "thr_main" }),
-      threads: [...THREADS, ...items],
-      bots: () => ({
-        bots: [
-          {
-            ...marketer(),
-            threads: items.map((thread) => chat(thread.id)),
-          },
-        ],
-      }),
-    });
-    await screen.findByText("Marketer");
-    const avatar = botElement("bot_m").querySelector("[data-1ma-bot-avatar]")!;
-    await waitFor(() => expect(avatar.querySelector("[data-1ma-bot-main-status]")).not.toBeNull());
-    expect(avatar.querySelectorAll("[data-1ma-bot-other-working]")).toHaveLength(2);
-    expect(avatar.querySelector("[data-1ma-bot-other-working-more]")).not.toBeNull();
-    expect(avatar.querySelector("[data-1ma-bot-unread-error]")).not.toBeNull();
-    expect(avatar.getAttribute("title")).toContain(strings.othersWorking(4));
-  });
 });
 
 describe("the owner's choice of 30.11: whose thread is open, and what finished", () => {
@@ -1071,9 +1033,13 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     activeThreadId?: string;
     hidden?: boolean;
     drafts?: string[];
+    folded?: boolean;
+    rowStatuses?: Record<string, PluginSidebarThreadRowStatus>;
   }) {
     render({
       drafts: options.drafts,
+      rowStatuses: options.rowStatuses,
+      preferences: options.folded ? { collapsedBots: ["bot_m"] } : undefined,
       main: () => ({ threadId: "thr_main" }),
       threads: [...THREADS, ...options.items],
       activeThreadId: options.activeThreadId,
@@ -1082,6 +1048,11 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
   }
   const row = () => botElement("bot_m").querySelector<HTMLElement>("[data-1ma-bot-row]")!;
   const avatar = () => botElement("bot_m").querySelector<HTMLElement>("[data-1ma-bot-avatar]")!;
+  const mainRead = () => waitFor(() => expect(avatar().hasAttribute("aria-busy")).toBe(false));
+  const glyphs = () =>
+    Array.from(avatar().querySelectorAll("[data-thread-status-glyph]"), (glyph) =>
+      glyph.getAttribute("data-thread-status-glyph"),
+    );
 
   it.each([
     ["one of its threads", "thr_bot", true],
@@ -1105,23 +1076,21 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     fireEvent.click(await screen.findByText(strings.hiddenBots(1)));
     await screen.findByText("Marketer");
     expect(row().classList.contains("bg-sidebar-accent")).toBe(false);
-    expect(avatar().querySelector("[data-1ma-bot-unread-done]")).toBeNull();
+    expect(glyphs()).toEqual([]);
   });
 
   // Owner, 02.12: the spinner sat in a white oval.
-  it("draws the main task's state alone in a round badge", async () => {
+  it("draws the task's state alone in a round badge", async () => {
     show({
       items: [item("thr_main", { status: "active", runtimeStatus: "active" })],
       chats: [chat("thr_main")],
+      folded: true,
     });
     await screen.findByText("Marketer");
-    await waitFor(() =>
-      expect(avatar().querySelector("[data-1ma-bot-main-status]")).not.toBeNull(),
-    );
+    await waitFor(() => expect(glyphs()).toEqual(["runtime"]));
     const badge = avatar().querySelector<HTMLElement>("[data-1ma-bot-status-badge]")!;
-    expect(badge.className).toContain("rounded-full");
+    expect(badge.className.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "size-4"]));
     expect(badge.className).not.toMatch(/\b(pl|pr|px)-/);
-    expect(avatar().querySelector("[data-1ma-bot-main-status]")!.className).toContain("size-4");
   });
 
   // Owner, 02.12: the new-thread button sat over the role line.
@@ -1177,52 +1146,134 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
   });
 
   it("leaves an unsent draft to the thread's own row, off the face", async () => {
-    show({ items: [item("thr_main", read)], chats: [chat("thr_main")], drafts: ["thr_main"] });
-    await screen.findByText("Marketer");
-    await waitFor(() =>
-      expect(avatar().getAttribute("title")).toContain(strings.mainConversationStatus("")),
-    );
-    expect(avatar().querySelector("[data-1ma-bot-main-status]")).toBeNull();
-  });
-
-  it("puts bb's unread dot on the face for a finished reply not read yet", async () => {
     show({
-      items: [item("thr_main", read), item("thr_new")],
-      chats: [chat("thr_main"), chat("thr_new")],
+      items: [item("thr_main", read)],
+      chats: [chat("thr_main")],
+      drafts: ["thr_main"],
+      folded: true,
     });
     await screen.findByText("Marketer");
-    await waitFor(() =>
-      expect(avatar().getAttribute("title")).toContain(strings.mainConversationStatus("")),
-    );
-    const dot = avatar().querySelector("[data-1ma-bot-unread-done]");
-    expect(
-      dot?.querySelector("[data-thread-status-glyph]")?.getAttribute("data-thread-status-glyph"),
-    ).toBe("unread-success");
-    expect(avatar().getAttribute("title")).toContain(strings.unreadDone);
-    expect(avatar().querySelector("[data-1ma-bot-unread-error]")).toBeNull();
+    await mainRead();
+    expect(glyphs()).toEqual([]);
   });
 
   it.each([
-    ["every reply is read", [item("thr_main", read), item("thr_new", read)], [chat("thr_new")]],
+    [
+      "the main task",
+      "thr_main",
+      [item("thr_main", { status: "active", runtimeStatus: "active" })],
+    ],
+    [
+      "another task",
+      "thr_run",
+      [item("thr_main", read), item("thr_run", { status: "active", runtimeStatus: "active" })],
+    ],
+  ])(
+    "folded, it shows the working-draft glyph the row shows when %s works with an unsent draft",
+    async (_name, drafted, items) => {
+      show({ items, chats: [chat("thr_main"), chat("thr_run")], drafts: [drafted], folded: true });
+      await screen.findByText("Marketer");
+      await mainRead();
+      await waitFor(() => expect(glyphs()).toEqual(["working-draft"]));
+    },
+  );
+
+  it("folded, it skips an archived task, whose row shows no glyph", async () => {
+    show({
+      items: [item("thr_main", read), item("thr_old", { archivedAt: 3 })],
+      chats: [chat("thr_main"), chat("thr_old")],
+      folded: true,
+    });
+    await screen.findByText("Marketer");
+    await mainRead();
+    expect(glyphs()).toEqual([]);
+    expect(avatar().getAttribute("title")).toBeNull();
+  });
+
+  it.each([
+    ["read", read],
+    ["unread", {}],
+  ])("folded, it shows the work a plugin reports on another task's %s row", async (_name, seen) => {
+    show({
+      items: [item("thr_main"), item("thr_run", seen)],
+      chats: [chat("thr_main"), chat("thr_run")],
+      rowStatuses: {
+        thr_run: { icon: "AiContentGenerator01", label: "Plugin running", tone: "running" },
+      },
+      folded: true,
+    });
+    await screen.findByText("Marketer");
+    await mainRead();
+    await waitFor(() => expect(avatar().getAttribute("title")).toBe("Plugin running"));
+  });
+
+  // Owner, 10.12.2026: the face repeated what the rows below it say. Unfolded,
+  // the rows alone show the states.
+  it("leaves the states to the rows while the coworker is unfolded", async () => {
+    show({
+      items: [item("thr_main", { status: "active", runtimeStatus: "active" }), item("thr_new")],
+      chats: [chat("thr_main"), chat("thr_new")],
+    });
+    await screen.findByText("Marketer");
+    await mainRead();
+    expect(glyphs()).toEqual([]);
+    expect(avatar().getAttribute("aria-label")).toBe("Marketer");
+  });
+
+  // Owner, 10.12.2026: folded, the face shows the one glyph the most urgent
+  // task's row would show: waiting for the owner, then a failure, then work,
+  // then an unread result, then a queued message.
+  it.each([
+    ["every reply is read", [item("thr_main", read), item("thr_new", read)], [], null],
     [
       "the unread reply is in a thread marked done",
       [item("thr_main", read), item("thr_new")],
       [chat("thr_new", true)],
+      null,
+    ],
+    ["the main task finished unread", [item("thr_main")], [], "unread-success"],
+    [
+      "another task finished unread",
+      [item("thr_main", read), item("thr_new")],
+      [chat("thr_new")],
+      "unread-success",
     ],
     [
-      "another unread reply failed, which the red mark says",
-      [item("thr_main", read), item("thr_new", { status: "error" }), item("thr_ok")],
-      [chat("thr_new"), chat("thr_ok")],
+      "a task works while another finished unread",
+      [item("thr_main"), item("thr_run", { status: "active", runtimeStatus: "active" })],
+      [chat("thr_run")],
+      "runtime",
     ],
-    ["the main task shows its own", [item("thr_main"), item("thr_new")], [chat("thr_new")]],
-  ])("puts no dot on the face when %s", async (_name, items, chats) => {
-    show({ items, chats: [chat("thr_main"), ...chats] });
-    await screen.findByText("Marketer");
-    await waitFor(() =>
-      expect(avatar().getAttribute("title")).toContain(strings.mainConversationStatus("")),
-    );
-    expect(avatar().querySelector("[data-1ma-bot-unread-done]")).toBeNull();
-  });
+    [
+      "a task failed while another works",
+      [
+        item("thr_main", { status: "active", runtimeStatus: "active" }),
+        item("thr_new", { status: "error" }),
+      ],
+      [chat("thr_new")],
+      "unread-error",
+    ],
+    [
+      "a task waits for the owner while another failed",
+      [item("thr_main", { status: "error" }), item("thr_ask", { hasPendingInteraction: true })],
+      [chat("thr_ask")],
+      "waiting-for-input",
+    ],
+  ] satisfies [string, ReturnType<typeof makeSidebarThread>[], Bot["threads"], string | null][])(
+    "folded, it shows one glyph when %s",
+    async (_name, items, chats, expected) => {
+      show({ items, chats: [chat("thr_main"), ...chats], folded: true });
+      await screen.findByText("Marketer");
+      await mainRead();
+      await waitFor(() => expect(glyphs()).toEqual(expected === null ? [] : [expected]));
+      if (expected !== null) {
+        expect(avatar().getAttribute("title")).not.toBeNull();
+        expect(avatar().getAttribute("aria-label")).toBe(
+          `Marketer: ${avatar().getAttribute("title")}`,
+        );
+      }
+    },
+  );
 });
 
 describe("dragging conversations onto a bot", () => {

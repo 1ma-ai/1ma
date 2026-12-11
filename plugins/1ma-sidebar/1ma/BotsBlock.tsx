@@ -10,6 +10,7 @@ import {
   experimental_useSidebarNavigation as useSidebarNavigation,
   experimental_useSidebarThreads as useSidebarThreads,
   useBbNavigate,
+  useSidebarThreadRowStatuses,
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,7 @@ import {
   getSidebarThreadRowPaddingLeft,
 } from "@/components/ui/sidebar-row-classes";
 import { cn } from "@/lib/utils";
-import { usePluginThreadRowStatusForThreads } from "../app/list/groupRollups.js";
+import { useDraftThreadIds } from "../app/list/sidebarDraftPresence.js";
 import { BotThreadTree } from "./BotThreadTree.js";
 import { ThreadTreeGroupLine } from "../app/list/ProjectRow.js";
 import { TopLevelSidebarSection } from "../app/list/TopLevelSidebarSection.js";
@@ -484,33 +485,26 @@ export function useMainThread(
   return rows.find((thread) => thread.id === data[bot.id]) ?? null;
 }
 
-// The bot's state at a glance, drawn on its image: the glyph bb draws for its
-// main conversation (the one a click opens) on the corner, except a draft,
-// which that conversation's own row shows, a dot for each
-// other conversation that is working (two and a plus past three, the count in
-// the tooltip), and a mark for an unread reply elsewhere: red when it failed,
-// bb's unread dot when it finished, so it shows with the list folded too.
+// The bot's face, its expression following its work. Folded, its corner
+// carries the glyph of its most urgent task's row; an idle draft stays on the
+// row.
 function BotAvatar({
   bot,
   conversations,
   awaitingMembers,
+  folded,
 }: {
   bot: BotSummary;
   conversations: BotConversations;
   awaitingMembers: boolean;
+  folded: boolean;
 }) {
   const { open, done } = conversations;
   const face = useBotDropPlace(bot, "first");
   const read = useMainThread(bot, conversations);
   const main = awaitingMembers ? undefined : read;
-  const mainThreads = useMemo(() => (main ? [main] : NO_THREADS), [main]);
-  const rowStatus = usePluginThreadRowStatusForThreads(mainThreads);
-  const status = resolveThreadStatus({
-    thread: main ?? null,
-    hiddenThreads: NO_THREADS,
-    hasUnsubmittedDraft: false,
-    rowStatus,
-  });
+  const rowStatuses = useSidebarThreadRowStatuses();
+  const drafts = useDraftThreadIds();
   // A hidden bot's conversations show in their projects, so its row stays quiet.
   const quiet = bot.hidden || main === undefined;
   // Each conversation's own state, worked out the way bb's rows do.
@@ -518,43 +512,35 @@ function BotAvatar({
     resolveThreadStatus({
       thread,
       hiddenThreads: NO_THREADS,
-      hasUnsubmittedDraft: false,
-      rowStatus: null,
+      hasUnsubmittedDraft: drafts.has(thread.id),
+      rowStatus: rowStatuses.get(thread.id) ?? null,
     });
-  const others = quiet
-    ? 0
-    : open.filter((thread) => thread.id !== main?.id && own(thread).isWorking).length;
-  const unreadError =
-    !quiet &&
-    status.indicator !== "unread-error" &&
-    open.some((thread) => own(thread).indicator === "unread-error");
-  const unreadDone =
-    !quiet &&
-    !unreadError &&
-    status.indicator !== "unread-error" &&
-    status.indicator !== "unread-success" &&
-    open.some((thread) => own(thread).indicator === "unread-success");
-  const label = [
-    main ? strings.mainConversationStatus(status.label) : null,
-    others > 0 ? strings.othersWorking(others) : null,
-    unreadError ? strings.unreadError : null,
-    unreadDone ? strings.unreadDone : null,
-  ]
-    .filter((part) => part !== null)
-    .join("; ");
-  const dots = others > 3 ? 2 : others;
+  // Owner, 10.12.2026: a folded coworker shows the glyph its most urgent
+  // task's row would show; an unfolded one leaves the glyphs to the rows. An
+  // archived task's row shows no glyph.
+  const shown = main && !open.some((thread) => thread.id === main.id) ? [...open, main] : open;
+  const badge =
+    quiet || !folded
+      ? null
+      : shown
+          .filter((thread) => !thread.isArchived)
+          .map(own)
+          .reduce<ThreadState | null>(
+            (best, state) => (urgency(state) < urgency(best) ? state : best),
+            null,
+          );
   // The face counts every thread of the coworker: one marked done can still
   // run a command, and bb reports an unread error by its indicator only for
   // top-level threads.
   const all = [...open, ...done];
   const states = all.map(own);
-  const working = status.isWorking || states.some((state) => state.isWorking);
+  const working = states.some((state) => state.isWorking);
   const look = lookOfBot(bot);
   const expression = useCoworkerExpression({
     look,
     awake:
       working ||
-      [status, ...states].some(
+      states.some(
         (state) => state.indicator === "waiting-for-input" || state.indicator === "unread-error",
       ) ||
       all.some(
@@ -562,15 +548,16 @@ function BotAvatar({
       ),
     lastActive: activeAt(all),
   });
-  const showMain = !quiet && (status.indicator !== "none" || status.rowStatus !== null);
+  const label = badge?.label ?? null;
   return (
     <span
       ref={face}
       className="relative shrink-0"
       data-1ma-bot-avatar=""
       role="img"
-      aria-label={label === "" ? bot.name : `${bot.name}: ${label}`}
-      title={label === "" ? undefined : label}
+      aria-label={label === null ? bot.name : `${bot.name}: ${label}`}
+      aria-busy={main === undefined ? true : undefined}
+      title={label ?? undefined}
     >
       <CoworkerFace
         look={look}
@@ -578,54 +565,42 @@ function BotAvatar({
         working={main !== undefined && working}
         className="size-8"
       />
-      {unreadError ? (
-        <span
-          data-1ma-bot-unread-error=""
-          className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-destructive text-[9px] leading-none font-bold text-destructive-foreground"
-        >
-          !
-        </span>
-      ) : null}
-      {unreadDone ? (
-        <span
-          data-1ma-bot-unread-done=""
-          className="absolute -top-0.5 -right-0.5 flex rounded-full bg-sidebar p-px"
-        >
-          <ThreadStatusGlyph indicator="unread-success" />
-        </span>
-      ) : null}
-      {showMain || dots > 0 ? (
+      {badge ? (
         <span
           data-1ma-bot-status-badge=""
-          className={cn(
-            "absolute -right-1.5 -bottom-1 flex items-center gap-px rounded-full bg-sidebar",
-            dots > 0 && "pl-1",
-          )}
+          className="absolute -right-1.5 -bottom-1 flex size-4 items-center justify-center rounded-full bg-sidebar"
         >
-          {Array.from({ length: dots }, (_, index) => (
-            <span
-              key={index}
-              data-1ma-bot-other-working=""
-              className="size-1 rounded-full bg-sidebar-foreground/70 motion-safe:animate-pulse"
-            />
-          ))}
-          {others > 3 ? (
-            <span data-1ma-bot-other-working-more="" className="text-[9px] leading-none">
-              +
-            </span>
-          ) : null}
-          {showMain ? (
-            <span
-              data-1ma-bot-main-status={status.indicator}
-              className="flex size-4 items-center justify-center"
-            >
-              <ThreadStatusGlyph indicator={status.indicator} rowStatus={status.rowStatus} />
-            </span>
-          ) : null}
+          <ThreadStatusGlyph indicator={badge.indicator} rowStatus={badge.rowStatus} />
         </span>
       ) : null}
     </span>
   );
+}
+
+type ThreadState = ReturnType<typeof resolveThreadStatus>;
+
+// Owner, 10.12.2026: what needs the owner comes first, then what runs by
+// itself; a state with no glyph of its own never shows. A plugin's status
+// ranks where the row shows it in place of the indicator.
+function urgency(state: ThreadState | null): number {
+  if (state?.rowStatus) return state.rowStatus.tone === "running" ? 2 : 5;
+  switch (state?.indicator) {
+    case undefined:
+    case "none":
+    case "draft":
+      return Number.POSITIVE_INFINITY;
+    case "waiting-for-input":
+      return 0;
+    case "unread-error":
+    case "queued-failed":
+      return 1;
+    case "unread-success":
+      return 3;
+    case "queued-waiting":
+      return 4;
+    default:
+      return 2;
+  }
 }
 
 const NO_THREADS: readonly PluginSidebarThread[] = [];
@@ -783,7 +758,12 @@ function BotRow({
           onClick={() => void openBot()}
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 self-stretch py-1">
-          <BotAvatar bot={bot} conversations={conversations} awaitingMembers={awaitingMembers} />
+          <BotAvatar
+            bot={bot}
+            conversations={conversations}
+            awaitingMembers={awaitingMembers}
+            folded={isCollapsed}
+          />
           <span className="flex min-w-0 flex-1 flex-col">
             <span
               data-1ma-bot-title-line=""

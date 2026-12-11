@@ -5,7 +5,7 @@
 - Pinned tasks, custom sections, projects, machines, nested tasks, row actions and drag and drop.
 - With the 1ma Coworkers plugin installed, a **Coworkers** block above the projects: each coworker with its face, role, work status and number of tasks.
 - Click a coworker to open its first task; the arrow shows all its tasks as regular rows, and **Done: N** shows the finished ones.
-- The coworker whose task is open stays highlighted, and its face carries the unread dot when one of its tasks has a finished reply you have not read, even with its list folded.
+- The coworker whose task is open stays highlighted. With its list folded, its face carries the status glyph of its most urgent task (waiting for you, failed, working, unread reply, queued); unfolded, the tasks show their own.
 - **+** on a coworker opens the regular new-task composer for that coworker; **+** in the header creates a coworker or a section.
 - Sections group coworkers under a header that folds. Drag a coworker to reorder it or move it to another section, and drag a section header to reorder sections. Rename or remove a section from its **…** menu; removing it moves its coworkers out of sections.
 - A coworker's tasks appear only under the coworker. A hidden coworker's tasks stay in their projects.

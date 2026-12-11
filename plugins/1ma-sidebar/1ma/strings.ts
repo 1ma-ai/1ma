@@ -43,10 +43,6 @@ export const strings = {
   hideBot: "Hide until next activity",
   showBot: "Show in sidebar",
   hiddenBots: (count: number) => `${count} hidden`,
-  mainConversationStatus: (status: string | null) => `Main task: ${status ?? "idle"}`,
-  othersWorking: (count: number) => `${count} other task${count === 1 ? "" : "s"} working`,
-  unreadError: "a task failed",
-  unreadDone: "a finished task is unread",
   dropFirst: (count: number) => (count === 1 ? "Make first" : `Make these ${count} first`),
   dropLast: (count: number) => (count === 1 ? "Add to end" : `Add these ${count} to end`),
   assigned: (name: string, count: number) =>

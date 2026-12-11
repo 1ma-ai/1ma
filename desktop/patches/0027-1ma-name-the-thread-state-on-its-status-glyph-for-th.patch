@@ -1,0 +1,229 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Thu, 10 Dec 2026 21:27:30 +0100
+Subject: [PATCH] 1ma: name the thread state on its status glyph for themes
+
+ThreadStatusGlyph wraps the glyph it draws for a thread state in a
+display: contents span with data-thread-status-glyph set to the state,
+so a theme can colour each state wherever bb draws it. Archived threads,
+plugin row statuses and "none" get no wrapper. The child-task banner
+draws its own needs-input and working icons, so it wraps them the same
+way.
+---
+ .../banner/ThreadPromptContextBanner.test.tsx | 37 +++++++++++++++
+ .../banner/ThreadPromptContextBanner.tsx      | 45 +++++++++++--------
+ .../thread/ThreadStatusGlyph.test.tsx         | 42 +++++++++++++++++
+ .../components/thread/ThreadStatusGlyph.tsx   | 28 +++++++++++-
+ 4 files changed, 132 insertions(+), 20 deletions(-)
+
+diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
+index 2a55a41..20256fe 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
+@@ -510,6 +510,43 @@ describe("ThreadPromptContextBanner", () => {
+     expect(markup).toContain('data-icon="Loading"');
+   });
+ 
++  it("names the child threads' states on their glyphs for themes", () => {
++    const renderBanner = (expandedSection: string | null) => (
++      <MemoryRouter>
++        <Banner
++          gitSection={null}
++          gitSectionPending={false}
++          archivedSection={null}
++          environmentGoneSection={null}
++          childThreadsSection={{
++            items: [
++              childThreadItem("thr_blocked", "Install workspace tools", {
++                pending: true,
++              }),
++              childThreadItem("thr_working", "Investigate failing checks"),
++            ],
++            pendingInteractions: [],
++          }}
++          expandedSection={expandedSection}
++          onToggleSection={noop}
++        />
++      </MemoryRouter>
++    );
++
++    const expanded = renderToMarkup(renderBanner(CHILD_THREADS));
++    expect(expanded).toMatch(
++      /<span data-thread-status-glyph="waiting-for-input" class="contents"><[a-z]+[^>]*aria-label="Needs input"/,
++    );
++    expect(expanded).toMatch(
++      /<span data-thread-status-glyph="runtime" class="contents"><[a-z]+[^>]*aria-label="Working"/,
++    );
++
++    const collapsed = renderToMarkup(renderBanner(null));
++    expect(collapsed).toMatch(
++      /<span data-thread-status-glyph="waiting-for-input" class="contents"><[a-z]+[^>]*aria-label="Needs input"/,
++    );
++  });
++
+   it("counts a child waiting for a host as active banner work", () => {
+     expect(isThreadDisplayStatusBannerActive("waiting-for-host")).toBe(true);
+   });
+diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
+index f04bbfc..cdff1eb 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
+@@ -180,20 +180,27 @@ function ChildThreadsBody({
+         const content = (
+           <>
+             {item.hasPendingInteraction ? (
+-              <Icon
+-                name="CircleQuestion"
+-                className="size-3.5 shrink-0 text-muted-foreground/75 no-underline"
+-                aria-label="Needs input"
+-              />
++              <span
++                data-thread-status-glyph="waiting-for-input"
++                className="contents"
++              >
++                <Icon
++                  name="CircleQuestion"
++                  className="size-3.5 shrink-0 text-muted-foreground/75 no-underline"
++                  aria-label="Needs input"
++                />
++              </span>
+             ) : (
+-              <Icon
+-                name="Loading"
+-                className={cn(
+-                  "size-3.5 shrink-0 animate-spin no-underline motion-reduce:animate-none",
+-                  SIDEBAR_WORKING_STATUS_COLOR_CLASS,
+-                )}
+-                aria-label="Working"
+-              />
++              <span data-thread-status-glyph="runtime" className="contents">
++                <Icon
++                  name="Loading"
++                  className={cn(
++                    "size-3.5 shrink-0 animate-spin no-underline motion-reduce:animate-none",
++                    SIDEBAR_WORKING_STATUS_COLOR_CLASS,
++                  )}
++                  aria-label="Working"
++                />
++              </span>
+             )}
+             {pending ? (
+               <ChildQuestionSummary
+@@ -262,11 +269,13 @@ function ChildThreadsHeaderIcon({ needsInput }: { needsInput: boolean }) {
+         aria-hidden="true"
+       />
+       <span className="absolute -bottom-1.5 -right-1.5 inline-flex rounded-full bg-background">
+-        <Icon
+-          name="CircleQuestion"
+-          className="size-3 text-foreground/80"
+-          aria-label="Needs input"
+-        />
++        <span data-thread-status-glyph="waiting-for-input" className="contents">
++          <Icon
++            name="CircleQuestion"
++            className="size-3 text-foreground/80"
++            aria-label="Needs input"
++          />
++        </span>
+       </span>
+     </span>
+   ) : (
+diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
+index e10501e..61c84f6 100644
+--- a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
++++ b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
+@@ -35,6 +35,48 @@ describe("ThreadStatusGlyph", () => {
+     },
+   );
+ 
++  it.each([
++    "unread-error",
++    "queued-failed",
++    "waiting-for-input",
++    "queued-waiting",
++    "working-draft",
++    "workflow",
++    "background-agent",
++    "background-command",
++    "plan-mode",
++    "runtime",
++    "draft",
++    "unread-success",
++  ] satisfies PluginSidebarThreadIndicator[])(
++    "names the %s state on the glyph for themes",
++    (indicator) => {
++      const { container } = render(<ThreadStatusGlyph indicator={indicator} />);
++
++      const marked = container.querySelectorAll("[data-thread-status-glyph]");
++      expect(marked).toHaveLength(1);
++      expect(marked[0]?.getAttribute("data-thread-status-glyph")).toBe(
++        indicator,
++      );
++      expect(Array.from(marked[0]?.classList ?? [])).toEqual(["contents"]);
++    },
++  );
++
++  it("leaves archived threads and row statuses unnamed", () => {
++    const { container, rerender } = render(
++      <ThreadStatusGlyph indicator="runtime" archived />,
++    );
++    expect(container.querySelector("[data-thread-status-glyph]")).toBeNull();
++
++    rerender(
++      <ThreadStatusGlyph
++        indicator="draft"
++        rowStatus={{ icon: "AiContentGenerator01", label: "Improving" }}
++      />,
++    );
++    expect(container.querySelector("[data-thread-status-glyph]")).toBeNull();
++  });
++
+   it("shimmers named work and spins the runtime glyph unless motion is reduced", () => {
+     const { rerender } = render(<ThreadStatusGlyph indicator="workflow" />);
+     const workflow = screen.getByLabelText("Workflow running");
+diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.tsx
+index 0ccdb50..669fdde 100644
+--- a/apps/app/src/components/thread/ThreadStatusGlyph.tsx
++++ b/apps/app/src/components/thread/ThreadStatusGlyph.tsx
+@@ -127,7 +127,33 @@ export function ThreadStatusGlyph({
+       <PluginThreadRowStatusIndicator status={shownRowStatus} size={size} />
+     );
+   }
++  if (indicator === "none") {
++    return null;
++  }
++
++  return (
++    <span data-thread-status-glyph={indicator} className="contents">
++      <ThreadIndicatorGlyph
++        indicator={indicator}
++        hideIdleDraftLabel={hideIdleDraftLabel}
++        iconSizeClass={iconSizeClass}
++        size={size}
++      />
++    </span>
++  );
++}
+ 
++function ThreadIndicatorGlyph({
++  indicator,
++  hideIdleDraftLabel,
++  iconSizeClass,
++  size,
++}: {
++  indicator: Exclude<PluginSidebarThreadIndicator, "none">;
++  hideIdleDraftLabel: boolean;
++  iconSizeClass: string;
++  size: "default" | "compact";
++}) {
+   switch (indicator) {
+     case "unread-error":
+     case "queued-failed":
+@@ -191,7 +217,5 @@ export function ThreadStatusGlyph({
+           aria-label={threadIndicatorLabel(indicator) ?? undefined}
+         />
+       );
+-    case "none":
+-      return null;
+   }
+ }
