@@ -101,6 +101,7 @@ export const SidebarStickyTier = React.forwardRef<
         className,
       )}
     >
+      <span aria-hidden="true" data-sidebar-sticky-shield="" />
       {children}
     </div>
   );
