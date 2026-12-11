@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkDesignInventory } from "./design-inventory.mjs";
 import { applySeries, checkoutUpstream, describeFailures, git } from "./series.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -40,17 +41,18 @@ function parseArgs(argv) {
   const index = argv.indexOf("--out");
   if (index === -1 || !argv[index + 1]) {
     throw new Error(
-      "usage: node desktop/scripts/prepare.mjs --out <empty directory> [--no-rebrand | --update-rebrand-lock]",
+      "usage: node desktop/scripts/prepare.mjs --out <empty directory> [--no-rebrand | --update-rebrand-lock] [--update-design-lock]",
     );
   }
   return {
     out: path.resolve(argv[index + 1]),
     rebrand: !argv.includes("--no-rebrand"),
     updateLock: argv.includes("--update-rebrand-lock"),
+    updateDesignLock: argv.includes("--update-design-lock"),
   };
 }
 
-const { out, rebrand, updateLock } = parseArgs(process.argv.slice(2));
+const { out, rebrand, updateLock, updateDesignLock } = parseArgs(process.argv.slice(2));
 if (existsSync(out) && readdirSync(out).length > 0) {
   throw new Error(`${out} is not empty; prepare writes a fresh tree`);
 }
@@ -68,6 +70,12 @@ if (failed.length > 0) {
 // The patch series ends here; the asset swap and the rebrand come on top and are
 // never exported as patches.
 git(out, ["branch", "1ma-patches"]);
+checkDesignInventory(out, { update: updateDesignLock });
+console.log(
+  updateDesignLock
+    ? "wrote desktop/design/inventory.json; review its diff before committing"
+    : "bb's corners and shadows match desktop/design/inventory.json",
+);
 
 for (const [from, to] of ASSETS) {
   const source = path.join(repo, from);
