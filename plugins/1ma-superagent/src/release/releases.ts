@@ -71,6 +71,8 @@ type ActResult = { ok: boolean; refusal: ActionRefusal | null; reply?: string };
 const done: ActResult = { ok: true, refusal: null };
 const PANEL: Actor = { kind: "panel" };
 const AGENT_STATUS_ROWS = 10;
+// Pass decisions kept per target for the incident prompt.
+const PASS_LOG = 5;
 const refuse = (refusal: ActionRefusal): ActResult => ({ ok: false, refusal });
 
 const latestReviews = `
@@ -254,13 +256,31 @@ export class Releases {
   }
 
   private recordPass(targetId: string, action: string, detail: string | null) {
-    this.db
-      .prepare(
-        `INSERT INTO release_passes(target_id, at, action, detail) VALUES(?, ?, ?, ?)
-         ON CONFLICT(target_id) DO UPDATE SET at = excluded.at, action = excluded.action,
-           detail = excluded.detail`,
-      )
-      .run(targetId, this.now(), action, detail);
+    const now = this.now();
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO release_passes(target_id, at, action, detail) VALUES(?, ?, ?, ?)
+           ON CONFLICT(target_id) DO UPDATE SET at = excluded.at, action = excluded.action,
+             detail = excluded.detail`,
+        )
+        .run(targetId, now, action, detail);
+      const newest = this.db
+        .prepare<[string], { action: string; detail: string | null }>(
+          "SELECT action, detail FROM release_pass_log WHERE target_id = ? ORDER BY id DESC LIMIT 1",
+        )
+        .get(targetId);
+      if (newest?.action === action && newest.detail === detail) return;
+      this.db
+        .prepare("INSERT INTO release_pass_log(target_id, at, action, detail) VALUES(?, ?, ?, ?)")
+        .run(targetId, now, action, detail);
+      this.db
+        .prepare(
+          `DELETE FROM release_pass_log WHERE target_id = ? AND id NOT IN
+             (SELECT id FROM release_pass_log WHERE target_id = ? ORDER BY id DESC LIMIT ${PASS_LOG})`,
+        )
+        .run(targetId, targetId);
+    })();
   }
 
   private async report() {

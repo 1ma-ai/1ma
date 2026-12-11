@@ -19,6 +19,8 @@ export type IncidentModel = (typeof INCIDENT_MODELS)[number];
 export const INCIDENT_TRIES = 2;
 export const INCIDENT_LIMIT_MS = 3 * 3_600_000;
 export const INCIDENT_LOOKUP_MS = 10 * 60_000;
+// How often a first turn held for its read-back is asked again.
+export const INCIDENT_RECHECK_MS = 60_000;
 const LIMIT_PAUSE_MS = 60 * 60_000;
 const EARLIER = 5;
 const CONDITIONS = ["deploy_not_run", "deploy_blocked", "unreadable", "mismatch"] as const;
@@ -343,19 +345,20 @@ export class Incidents {
         this.fail(target, row, refusal);
         return;
       }
-      await this.io.resume(thread);
+      // Marked before the turn is let go: until then the dispatch hook holds it, and its tools act
+      // for nobody. A failed resume leaves the turn to its own send time.
+      const marked = this.db
+        .prepare(
+          `UPDATE release_incident_tasks SET resumed = 1, updated_at = ?
+           WHERE target_id = ? AND stop_key = ? AND state = 'running' AND thread_id = ?`,
+        )
+        .run(this.now(), row.target_id, row.stop_key, thread).changes;
+      if (marked === 1) await this.io.resume(thread);
     } catch (error) {
       const message = String(error);
       if (usageLimit(message)) this.fail(target, row, message);
       else this.io.warn(`incident start ${row.stop_key}: ${message.slice(0, 300)}`);
-      return;
     }
-    this.db
-      .prepare(
-        `UPDATE release_incident_tasks SET resumed = 1, updated_at = ?
-         WHERE target_id = ? AND stop_key = ? AND state = 'running' AND thread_id = ?`,
-      )
-      .run(this.now(), row.target_id, row.stop_key, thread);
   }
 
   private asked(row: IncidentTaskRow, view: Pick<TaskView, "providerId">, model: string) {
@@ -557,7 +560,7 @@ export class Incidents {
   // level it loses its run.
   async actor(thread: string): Promise<Extract<Actor, { kind: "incident" }> | null> {
     const row = this.running(thread);
-    if (row === undefined) return null;
+    if (row === undefined || row.resumed === 0) return null;
     const target = this.targetOf(row);
     if (target === undefined) return null;
     let view: TaskView;
@@ -585,6 +588,7 @@ export class Incidents {
     const row = this.running(actor.thread);
     return (
       row !== undefined &&
+      row.resumed === 1 &&
       row.stop_key === actor.stopKey &&
       row.repo === actor.repo &&
       this.targetOf(row) !== undefined
@@ -607,6 +611,11 @@ export class Incidents {
       JSON.stringify([execution.providerId, execution.model]) === row.model_key
       ? null
       : text.runsOnlyAs(providerId ?? "?", model ?? "?");
+  }
+
+  // A turn of a running task that was not read back yet waits for the read-back.
+  waits(thread: string): string | null {
+    return this.running(thread)?.resumed === 0 ? text.readingBack : null;
   }
 
   // A turn sent at once skips the dispatch hook; bb still reports it once dispatched.
@@ -696,15 +705,15 @@ export class Incidents {
     const iso = (at: number) => new Date(at).toISOString();
     const earlier = this.db
       .prepare<
-        [string, string, string],
+        [string, string, string, string],
         { outcome: string; summary: string | null; updated_at: number }
       >(
         `SELECT outcome, summary, updated_at FROM release_incident_tasks
-         WHERE target_id = ? AND cause = ? AND state = 'closed' AND stop_key <> ?
+         WHERE target_id = ? AND repo = ? AND cause = ? AND state = 'closed' AND stop_key <> ?
            AND outcome <> 'cleared'
          ORDER BY updated_at DESC LIMIT ${EARLIER}`,
       )
-      .all(target.id, row.cause, row.stop_key);
+      .all(target.id, row.repo, row.cause, row.stop_key);
     return text.prompt({
       stop: {
         target: target.id,
@@ -770,7 +779,7 @@ export class Incidents {
         };
   }
 
-  // The last pass decisions, newest first; a push target keeps only its latest.
+  // The last pass decisions, newest first.
   private decisions(target: Target): { at: number; action: string; detail: string | null }[] {
     if (target.landing === "github")
       return this.db
@@ -781,29 +790,34 @@ export class Incidents {
         .all(target.id);
     return this.db
       .prepare<[string], { at: number; action: string; detail: string | null }>(
-        "SELECT at, action, substr(detail, 1, 200) AS detail FROM release_passes WHERE target_id = ?",
+        `SELECT at, action, substr(detail, 1, 200) AS detail FROM release_pass_log
+         WHERE target_id = ? ORDER BY id DESC LIMIT ${EARLIER}`,
       )
       .all(target.id);
   }
 
-  // The incident line of a target's status: what its task does, waits for or could not solve.
+  // The incident lines of a target's status: what its task does or waits for, and every stop
+  // still open that no task could solve.
   note(target: Target): string | null {
-    const row = this.db
+    const open = new Set(this.stops(target).map((stop) => stop.key));
+    const lines = this.db
       .prepare<[string], IncidentTaskRow>(
         `SELECT * FROM release_incident_tasks WHERE target_id = ?
            AND (state <> 'closed' OR outcome = 'unresolved')
-         ORDER BY CASE state WHEN 'closed' THEN 1 ELSE 0 END, updated_at DESC LIMIT 1`,
+         ORDER BY CASE state WHEN 'closed' THEN 1 ELSE 0 END, updated_at DESC`,
       )
-      .get(target.id);
-    if (row === undefined) return null;
-    if (row.state === "closed") {
-      const open = this.stops(target).some((stop) => stop.key === row.stop_key);
-      return open ? text.unresolved(row.cause, row.last_failure ?? "") : null;
-    }
-    if (row.state === "queued")
-      return row.last_failure === null
-        ? text.queued(row.cause)
-        : text.waiting(row.cause, row.last_failure);
-    return text.working(row.cause, row.thread_id);
+      .all(target.id)
+      .flatMap((row) => {
+        if (row.state === "closed")
+          return open.has(row.stop_key) ? [text.unresolved(row.cause, row.last_failure ?? "")] : [];
+        if (row.state === "queued")
+          return [
+            row.last_failure === null
+              ? text.queued(row.cause)
+              : text.waiting(row.cause, row.last_failure),
+          ];
+        return [text.working(row.cause, row.thread_id)];
+      });
+    return lines.length === 0 ? null : lines.join(" ");
   }
 }

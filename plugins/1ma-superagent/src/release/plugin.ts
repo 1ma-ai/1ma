@@ -28,7 +28,7 @@ import {
   type Target,
 } from "./contract.js";
 import { Reviews, missingThread, ready, type Review } from "./reviews.js";
-import { Incidents, type TaskView } from "./incidents.js";
+import { INCIDENT_RECHECK_MS, Incidents, type TaskView } from "./incidents.js";
 
 const verdictTool = "sa_review_verdict";
 const replyTool = "sa_review_reply";
@@ -146,7 +146,9 @@ export function registerRelease(
     return (
       queue.find(
         (message) =>
-          message.originPluginId === "1ma-superagent" && message.waitingOn?.kind === "time",
+          message.originPluginId === "1ma-superagent" &&
+          (message.waitingOn?.kind === "time" ||
+            (message.waitingOn?.kind === "plugin" && message.waitingOn.pluginId === bb.pluginId)),
       ) ?? null
     );
   };
@@ -392,13 +394,15 @@ export function registerRelease(
     // Clearing the send time, unlike sending now, lets the dispatch hooks see the first turn.
     resume: async (threadId) => {
       const first = await waitingFirst(threadId);
-      if (first)
+      if (first?.waitingOn?.kind === "time")
         await bb.sdk.threads.queuedMessages.update({
           threadId,
           queuedMessageId: first.id,
           expectedUpdatedAt: first.updatedAt,
           sendAt: null,
         });
+      // A first turn already held by the dispatch hook goes once the hook is asked again.
+      else if (first) await bb.experimental_hooks.recheck("message.dispatch");
     },
     archive: async (threadId) => {
       try {
@@ -415,7 +419,11 @@ export function registerRelease(
     const refusal =
       reviews.admit(context.thread.id, context.requestedExecution) ??
       incidents.admit(context.thread.id, context.requestedExecution);
-    return refusal === null ? { action: "proceed" } : { action: "reject", message: refusal };
+    if (refusal !== null) return { action: "reject", message: refusal };
+    const wait = incidents.waits(context.thread.id);
+    return wait === null
+      ? { action: "proceed" }
+      : { action: "wait", reason: wait, sendAt: Date.now() + INCIDENT_RECHECK_MS };
   });
   bb.events.on("message.dispatched", ({ entry }) => {
     reviews.dispatched(entry.threadId, entry);

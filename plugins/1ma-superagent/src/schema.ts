@@ -523,4 +523,13 @@ export const MIGRATIONS: string[] = [
   ) STRICT`,
   `CREATE UNIQUE INDEX release_incident_tasks_active ON release_incident_tasks (target_id)
    WHERE state IN ('reserving', 'running')`,
+  // The last pass decisions of a target, newest kept: a new row only when the decision changes.
+  `CREATE TABLE release_pass_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT
+  ) STRICT`,
+  `CREATE INDEX release_pass_log_target ON release_pass_log (target_id, id)`,
 ];

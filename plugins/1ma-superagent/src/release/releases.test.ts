@@ -263,6 +263,37 @@ it("releases a live batch, tells each author once with the SHA and sends no noti
   expect(f.io.changed).toHaveBeenCalled();
 });
 
+it("keeps the last five pass decisions of a push target, one row per change", async () => {
+  const f = fixture();
+  const log = () =>
+    f.db
+      .prepare(
+        "SELECT id, action, detail FROM release_pass_log WHERE target_id = 'app' ORDER BY id",
+      )
+      .all() as { id: number; action: string; detail: string | null }[];
+  await f.passes(2);
+  expect(log()).toHaveLength(1);
+  f.record(1, H1);
+  f.review(1, H1);
+  f.record(2, H2);
+  f.review(2, H2);
+  await f.passes(8);
+  const rows = log();
+  expect(rows).toHaveLength(5);
+  expect(rows.at(-1)!.id).toBeGreaterThan(5);
+  rows
+    .slice(1)
+    .forEach((row, i) =>
+      expect([row.action, row.detail]).not.toEqual([rows[i]!.action, rows[i]!.detail]),
+    );
+  expect(
+    f.db.prepare("SELECT action, detail FROM release_passes WHERE target_id = 'app'").get(),
+  ).toEqual({
+    action: rows.at(-1)!.action,
+    detail: rows.at(-1)!.detail,
+  });
+});
+
 it("publishes no head whose review stopped counting after its run started", async () => {
   const f = fixture();
   f.record(1, H1);

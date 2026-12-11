@@ -11,6 +11,7 @@ import {
   type TaskView,
 } from "./incidents.js";
 import { ReleaseStore } from "./store.js";
+import { incidentStrings } from "../../strings.js";
 
 const OPUS = JSON.stringify(["claude-code", "claude-opus-5-5"]);
 const ASTRA = JSON.stringify(["codex", "gpt-6.2-astra"]);
@@ -716,6 +717,129 @@ describe("incident tasks", () => {
     );
     expect(prompt).toContain(
       `Last pass decisions, newest first: [{"at":"1970-01-01T00:16:40.000Z","action":"idle","detail":"up_to_date"}]`,
+    );
+  });
+
+  it("holds the first turn and gives no authority until the task is read back", async () => {
+    const f = fixture();
+    const generation = f.hold();
+    const firstTurn = f.io.firstTurn;
+    f.io.firstTurn = async () => {
+      throw new Error("queue unavailable");
+    };
+    await f.pass();
+    expect(f.rows()[0]).toMatchObject({ state: "running", thread_id: "thr_i1" });
+    expect(f.resumed).toEqual([]);
+    expect(f.incidents.waits("thr_i1")).toBe(incidentStrings.readingBack);
+    expect(await f.actor("thr_i1")).toBeNull();
+    const early = {
+      kind: "incident",
+      thread: "thr_i1",
+      stopKey: `hold:${generation}`,
+      repo: "a/b",
+    } as const;
+    expect(f.incidents.live(early)).toBe(false);
+    f.io.firstTurn = firstTurn;
+    await f.pass();
+    expect(f.resumed).toEqual(["thr_i1"]);
+    expect(f.incidents.waits("thr_i1")).toBeNull();
+    expect(await f.actor("thr_i1")).toEqual(early);
+    expect(f.incidents.live(early)).toBe(true);
+  });
+
+  it("keeps every record line in the prompt when each is long", async () => {
+    const f = fixture();
+    const esc = "\u001b";
+    f.setStatus(esc.repeat(1200));
+    f.db
+      .prepare(
+        "INSERT INTO release_incidents (target_id, key, kind, detail, at) VALUES ('gh', 'attempt:att2', 'attempt', ?, 1)",
+      )
+      .run(esc.repeat(1000));
+    for (let i = 0; i < 5; i++)
+      f.db
+        .prepare(
+          `INSERT INTO release_decisions (target_id, mode, at, line, reason, action, retryable)
+           VALUES ('gh', 'live', 1, ?, ?, 'idle', ?)`,
+        )
+        .run(
+          JSON.stringify({ kind: "up_to_date", sha: COMMIT }),
+          esc.repeat(300),
+          JSON.stringify({ attempt: { id: "att2", commit: COMMIT }, backoffs: [], retryAt: false }),
+        );
+    f.db
+      .prepare(
+        `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
+           deadline, detail, created_at, ended_at)
+         VALUES ('gh', 'att2', 'deploy', 'failed', ?, 1, 2, ?, 1, 2)`,
+      )
+      .run(COMMIT, esc.repeat(300));
+    f.db
+      .prepare(
+        `INSERT INTO release_incident_tasks (target_id, repo, stop_key, cause, detail, state, outcome,
+           summary, created_at, updated_at)
+         VALUES ('gh', 'a/b', 'attempt:att0', 'attempt', 'x', 'closed', 'repaired', ?, 1, 1)`,
+      )
+      .run(esc.repeat(160));
+    await f.pass();
+    f.incidents.failed("thr_i1", esc.repeat(300));
+    await f.pass();
+    const prompt = f.spawned[1]?.prompt ?? "";
+    expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(4096);
+    for (const label of [
+      "Finish with sa_incident_finish",
+      "\nStop: {",
+      "\nLast attempt: {",
+      "\nLast pass decisions, newest first: [",
+      "\nAn earlier task on this stop ended without a result: ",
+      "\nEarlier incidents of the same cause, newest first: [",
+      "\nRelease status now: ",
+    ])
+      expect(prompt).toContain(label);
+  });
+
+  it("gives a push target's task its last five pass decisions", async () => {
+    const f = fixture();
+    f.setTarget({
+      landing: "push",
+      verify: ["./verify"],
+      deploy: ["./deploy"],
+      deployed: ["./deployed"],
+    } as Partial<Target>);
+    for (let i = 1; i <= 7; i++)
+      f.db
+        .prepare(
+          "INSERT INTO release_pass_log (target_id, at, action, detail) VALUES ('gh', ?, ?, ?)",
+        )
+        .run(i, `a${i}`, `d${i}`);
+    f.hold();
+    await f.pass();
+    const line = (f.spawned[0]?.prompt ?? "")
+      .split("\n")
+      .find((l) => l.startsWith("Last pass decisions"));
+    expect(JSON.parse(line!.slice(line!.indexOf("[")))).toEqual(
+      [7, 6, 5, 4, 3].map((i) => ({
+        at: new Date(i).toISOString(),
+        action: `a${i}`,
+        detail: `d${i}`,
+      })),
+    );
+  });
+
+  it("names in the status every open stop no task solved, not only the newest", async () => {
+    const f = fixture();
+    f.condition("mismatch", 100);
+    f.condition("deploy_not_run", 200);
+    const insert = f.db.prepare(
+      `INSERT INTO release_incident_tasks (target_id, repo, stop_key, cause, detail, state, outcome,
+         last_failure, created_at, updated_at)
+       VALUES ('gh', 'a/b', ?, ?, 'x', 'closed', 'unresolved', ?, ?, ?)`,
+    );
+    insert.run("condition:mismatch:100", "condition:mismatch", "no fix for the mismatch", 1, 1);
+    insert.run("condition:deploy_not_run:200", "condition:deploy_not_run", "no fix", 2, 2);
+    f.db.prepare("DELETE FROM release_conditions WHERE kind = 'deploy_not_run'").run();
+    expect(f.incidents.note(f.target)).toBe(
+      incidentStrings.unresolved("condition:mismatch", "no fix for the mismatch"),
     );
   });
 

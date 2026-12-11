@@ -194,6 +194,12 @@ it("starts an incident task through the plugin, gives it only its tools and clos
           },
         }),
       );
+    db.prepare("UPDATE release_incident_tasks SET resumed = 0").run();
+    expect(await dispatch("high")).toMatchObject({
+      action: "wait",
+      reason: incidentStrings.readingBack,
+    });
+    db.prepare("UPDATE release_incident_tasks SET resumed = 1").run();
     expect(await dispatch("high")).toEqual({ action: "proceed" });
     expect(await dispatch("medium")).toEqual({
       action: "reject",
