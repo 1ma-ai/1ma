@@ -1898,12 +1898,8 @@ describe("the webhook gateway in front of the server", () => {
   const status = () => JSON.parse(server.bb(["gateway", "status", "--json"]));
   const samplesOf = async (routineId) =>
     (await rpc("bots.v2.routine", { routineId })).events.samples;
-  const pendingCard = (threadId) =>
-    waitFor(`a routine card in ${threadId}`, 60 * SECOND, async () => {
-      const cards = await server.api("GET", `/threads/${threadId}/interactions`);
-      return cards.find((card) => card.status === "pending") ?? null;
-    });
-  // An event routine in setup, its address freshly issued.
+  // An event routine in setup, its address freshly issued. The owner's own
+  // task creates one without a card: it is off until its conditions are set.
   async function eventRoutine(owner, bot, name) {
     await say(
       owner,
@@ -1914,11 +1910,14 @@ describe("the webhook gateway in front of the server", () => {
         onEvent: true,
       }),
     );
-    const card = await pendingCard(owner);
-    await server.api("POST", `/threads/${owner}/interactions/${card.id}/cancel`);
+    const routine = await waitFor(`the routine «${name}»`, 60 * SECOND, async () =>
+      (await rpc("bots.v2.routines", {})).routines.find((r) => r.name === name),
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message}\n${diagnose({ routines: await rpc("bots.v2.routines", {}), thread: await thread(owner) })}`,
+      );
+    });
     await waitStatus(owner, "idle");
-    const routine = (await rpc("bots.v2.routines", {})).routines.find((r) => r.name === name);
-    assert.ok(routine, diagnose({ routines: await rpc("bots.v2.routines", {}) }));
     const { address } = await rpc("bots.v2.newRoutineAddress", { routineId: routine.id });
     const pathname = new URL(address).pathname;
     const [, , id, token] = pathname.split("/");
