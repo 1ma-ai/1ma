@@ -1,0 +1,228 @@
+import {
+  createFakePluginHost,
+  makePluginAgentConfigurationContext,
+  makeThreadResponse,
+} from "@get-bb/plugin-sdk/testing";
+import { describe, expect, it } from "vitest";
+import { strings } from "../strings.js";
+import { createPlugin, PASS_SCHEDULE_NAME } from "../server.js";
+import { DETAIL_TOOL, OVERVIEW_TOOL } from "./bot-tools.js";
+import { type CoworkerSource, isCoworkerTask } from "./coworker.js";
+import { RELEASE_AGENT_TOOLS } from "./release/agent-tools.js";
+import { START_TOOL } from "./start-tool.js";
+import { repoPolicy } from "./repos.js";
+import { fakeExecutor, snapshot } from "./test-helpers.js";
+
+const COWORKER = "bot_main";
+const MEMBER = "thr_cw";
+const REMOTE = "https://github.com/example/app.git";
+const REPOS = JSON.stringify([{ repo: "example/app" }, { repo: "example/private" }]);
+const TARGET = {
+  id: "app",
+  repo: "example/app",
+  repoPath: "/src/app",
+  reviewModels: [{ providerId: "claude-code", model: "opus" }],
+  mode: "shadow",
+  verify: ["pnpm", "check"],
+};
+
+function source(change: Partial<CoworkerSource> = {}): CoworkerSource {
+  return {
+    control: () => true,
+    coworkerId: () => COWORKER,
+    policy: () => repoPolicy(JSON.parse(REPOS), ["example/private"]),
+    botOf: async (threadId) => (threadId === MEMBER ? COWORKER : null),
+    thread: async () => ({ parentThreadId: null, lifecycleOwnerThreadId: null }),
+    projectRemote: async () => REMOTE,
+    ...change,
+  };
+}
+
+const call = (threadId = MEMBER) => ({
+  threadId,
+  projectId: "proj_app",
+  signal: new AbortController().signal,
+});
+
+describe("a coworker's task", () => {
+  it("is a top-level task the bots plugin names as the coworker's", async () => {
+    expect(await isCoworkerTask(source(), call())).toBe(true);
+  });
+
+  it.each<[string, Partial<CoworkerSource>, string?]>([
+    ["an ordinary task", {}, "thr_other"],
+    ["another coworker's task", { botOf: async () => "bot_other" }],
+    [
+      "a child task",
+      { thread: async () => ({ parentThreadId: "thr_p", lifecycleOwnerThreadId: null }) },
+    ],
+    [
+      "a continuation another task owns",
+      { thread: async () => ({ parentThreadId: null, lifecycleOwnerThreadId: "thr_o" }) },
+    ],
+    ["an executor server", { control: () => false }],
+    ["no coworker set", { coworkerId: () => null }],
+    ["the bots plugin failing", { botOf: async () => Promise.reject(new Error("no bots")) }],
+    ["an unreadable task", { thread: async () => Promise.reject(new Error("gone")) }],
+    ["an excluded project", { projectRemote: async () => "https://github.com/example/private" }],
+  ])("is not %s", async (_name, change, thread) => {
+    expect(await isCoworkerTask(source(change), call(thread))).toBe(false);
+  });
+
+  it("is not a task the bots plugin does not answer for in time", async () => {
+    const hanging = source({ botOf: () => new Promise(() => {}) });
+    expect(await isCoworkerTask(hanging, call(), 20)).toBe(false);
+  });
+
+  it("is checked on every call, so an assignment or a reassignment counts at once", async () => {
+    let bot: string | null = null;
+    const changing = source({ botOf: async () => bot });
+    expect(await isCoworkerTask(changing, call())).toBe(false);
+    bot = COWORKER;
+    expect(await isCoworkerTask(changing, call())).toBe(true);
+    bot = "bot_other";
+    expect(await isCoworkerTask(changing, call())).toBe(false);
+  });
+
+  it("is not one when the coworker setting changes during the check", async () => {
+    let id = COWORKER;
+    const changing = source({
+      coworkerId: () => id,
+      botOf: async () => {
+        id = "bot_next";
+        return COWORKER;
+      },
+    });
+    expect(await isCoworkerTask(changing, call())).toBe(false);
+  });
+});
+
+async function setup(settings: Record<string, string> = {}) {
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "1ma-superagent",
+    settings: {
+      role: "control",
+      repos: REPOS,
+      excludedRepos: "example/private",
+      releaseTargets: JSON.stringify([TARGET]),
+      coworkerId: COWORKER,
+      coworkerRepo: "example/app",
+      ...settings,
+    },
+    sdk: {
+      plugins: {
+        callRpc: async ({ input }) =>
+          (input as { threadId: string }).threadId === MEMBER ? { botId: COWORKER } : null,
+      },
+      projects: { get: async () => ({ id: "proj_app", gitRemoteUrl: REMOTE }) },
+      threads: {
+        get: async ({ threadId }: { threadId: string }) => makeThreadResponse({ id: threadId }),
+      },
+    },
+  });
+  await createPlugin({
+    executors: () => [fakeExecutor("mac", { snapshot: async () => snapshot([]) })],
+    gh: () => async () => ({ status: "error", message: "unused" }),
+  })(bb);
+  await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+  return harness;
+}
+
+type Harness = Awaited<ReturnType<typeof setup>>;
+
+const offered = async (
+  harness: Harness,
+  context: Parameters<typeof makePluginAgentConfigurationContext>[0] = {},
+) =>
+  (
+    await harness.behavior.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({
+        thread: { id: MEMBER },
+        project: { gitRemoteUrl: REMOTE },
+        ...context,
+      }),
+    )
+  ).tools
+    .map((tool) => (typeof tool === "string" ? tool : tool.name))
+    .filter((name) => !["sa_review_reply", "sa_claim_pr"].includes(name))
+    .sort();
+
+const text = (result: unknown) => JSON.stringify(result);
+
+describe("the coworker's release tools", () => {
+  it("are offered to every top-level task that could be the coworker's", async () => {
+    const harness = await setup();
+    const tools = [OVERVIEW_TOOL, DETAIL_TOOL, ...RELEASE_AGENT_TOOLS].sort();
+    expect(await offered(harness)).toEqual(tools);
+    expect(await offered(harness, { thread: { id: "thr_other" } })).toEqual(tools);
+    expect(await offered(harness, { thread: { id: "thr_kid", parentThreadId: MEMBER } })).toEqual(
+      [],
+    );
+    expect(await offered(harness, { origin: { kind: null, pluginId: "1ma-superagent" } })).toEqual(
+      [],
+    );
+    expect(
+      await offered(harness, { project: { gitRemoteUrl: "https://github.com/example/private" } }),
+    ).toEqual([]);
+    await harness.lifecycle.dispose();
+  });
+
+  it("are offered to nobody without a complete coworker setting", async () => {
+    for (const settings of <Record<string, string>[]>[
+      { coworkerId: "" },
+      { coworkerRepo: "" },
+      { coworkerRepo: "example/x" },
+    ]) {
+      const harness = await setup(settings);
+      expect(await offered(harness)).toEqual([]);
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("let the coworker's own task read the work but not start chats on servers", async () => {
+    const harness = await setup();
+    const at = { threadId: MEMBER, projectId: "proj_app" };
+    const refused = { isError: true, content: [{ type: "text", text: strings.notMainBot }] };
+    expect(await harness.behavior.callAgentTool(OVERVIEW_TOOL, {}, at)).not.toEqual(refused);
+    expect(
+      await harness.behavior.callAgentTool(OVERVIEW_TOOL, {}, { ...at, threadId: "thr_other" }),
+    ).toEqual(refused);
+    expect(
+      await harness.behavior.callAgentTool(
+        START_TOOL,
+        { server: "mac", projectId: "proj_app", providerId: "codex", model: "m", prompt: "go" },
+        at,
+      ),
+    ).toEqual(refused);
+    await harness.lifecycle.dispose();
+  });
+
+  it("refuse other tasks and act for the coworker's own on its repository's target", async () => {
+    const harness = await setup();
+    const at = (threadId: string) => ({ threadId, projectId: "proj_app" });
+    for (const tool of RELEASE_AGENT_TOOLS)
+      expect(await harness.behavior.callAgentTool(tool, {}, at("thr_other"))).toEqual({
+        isError: true,
+        content: [{ type: "text", text: strings.notCoworker }],
+      });
+    const before = JSON.parse(
+      String(await harness.behavior.callAgentTool("sa_release_status", {}, at(MEMBER))),
+    );
+    expect(before).toMatchObject({ id: "app", repo: "example/app", holds: [], recentActs: [] });
+    expect(
+      await harness.behavior.callAgentTool("sa_release_stop", {}, at(MEMBER)),
+    ).not.toMatchObject({ isError: true });
+    const after = JSON.parse(
+      String(await harness.behavior.callAgentTool("sa_release_status", {}, at(MEMBER))),
+    );
+    expect(after).toMatchObject({
+      held: true,
+      holds: [{ cause: "person", actor: `coworker:${MEMBER}` }],
+      recentActs: [{ actor: `coworker:${MEMBER}`, action: "stop", outcome: "done" }],
+    });
+    expect(
+      text(await harness.behavior.callAgentTool("sa_release_retry", {}, at(MEMBER))),
+    ).toContain("not_allowed");
+    await harness.lifecycle.dispose();
+  });
+});

@@ -1,0 +1,80 @@
+import type { BotCall } from "./bot.js";
+import { repoFromRemoteUrl } from "./github/names.js";
+import { type RepoPolicy, isExcludedRepo } from "./repos.js";
+
+export const BOTS_PLUGIN_ID = "1ma-bots";
+export const MEMBERSHIP_TIMEOUT_MS = 5_000;
+
+export interface CoworkerSource {
+  readonly control: () => boolean;
+  readonly coworkerId: () => string | null;
+  readonly policy: () => RepoPolicy;
+  // The bot a task belongs to, from 1ma Coworkers.
+  readonly botOf: (threadId: string, signal: AbortSignal) => Promise<string | null>;
+  readonly thread: (
+    threadId: string,
+    signal: AbortSignal,
+  ) => Promise<{ parentThreadId: string | null; lifecycleOwnerThreadId: string | null }>;
+  readonly projectRemote: (projectId: string, signal: AbortSignal) => Promise<string | null>;
+}
+
+// A task is the coworker's when 1ma Coworkers says so within 5 s, it is a top-level task nobody
+// else owns, this server is the control and its project is not excluded. Each call is checked
+// anew, so an assignment or a reassignment counts at once; any failure refuses.
+export async function isCoworkerTask(
+  source: CoworkerSource,
+  call: BotCall,
+  timeoutMs = MEMBERSHIP_TIMEOUT_MS,
+): Promise<boolean> {
+  const id = source.coworkerId();
+  if (!source.control() || id === null) return false;
+  const signal = AbortSignal.any([call.signal, AbortSignal.timeout(timeoutMs)]);
+  try {
+    const [bot, thread, remote] = await Promise.race([
+      Promise.all([
+        source.botOf(call.threadId, signal),
+        source.thread(call.threadId, signal),
+        source.projectRemote(call.projectId, signal),
+      ]),
+      abortion(signal),
+    ]);
+    return (
+      bot === id &&
+      thread.parentThreadId === null &&
+      thread.lifecycleOwnerThreadId === null &&
+      !isExcludedRepo(source.policy(), repoFromRemoteUrl(remote)) &&
+      source.control() &&
+      source.coworkerId() === id
+    );
+  } catch {
+    return false;
+  }
+}
+
+function abortion(signal: AbortSignal): Promise<never> {
+  const aborted = new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  aborted.catch(() => {});
+  return aborted;
+}
+
+// The tools are offered to every task that could be the coworker's; each use is checked.
+export function mayBeCoworkerTask(
+  source: Pick<CoworkerSource, "control" | "coworkerId" | "policy">,
+  context: {
+    readonly thread: { readonly parentThreadId: string | null };
+    readonly project: { readonly gitRemoteUrl: string | null };
+    readonly origin: { readonly pluginId: string | null };
+  },
+  ownPluginId: string,
+): boolean {
+  return (
+    source.control() &&
+    source.coworkerId() !== null &&
+    context.thread.parentThreadId === null &&
+    context.origin.pluginId !== ownPluginId &&
+    !isExcludedRepo(source.policy(), repoFromRemoteUrl(context.project.gitRemoteUrl))
+  );
+}

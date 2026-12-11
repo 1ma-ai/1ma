@@ -240,6 +240,14 @@ export class ReleaseStore {
       .run(targetId, actor, action, outcome.slice(0, 500), now);
   }
 
+  agentRetries(targetId: string, limit: number) {
+    return this.db
+      .prepare(
+        `SELECT fact, actor, at FROM release_agent_retries WHERE target_id = ? ORDER BY at DESC LIMIT ?`,
+      )
+      .all(targetId, limit) as { fact: string; actor: string; at: number }[];
+  }
+
   acts(targetId: string, limit: number) {
     return this.db
       .prepare(

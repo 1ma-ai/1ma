@@ -380,6 +380,8 @@ export function registerRelease(
   });
   return {
     reviews,
+    releases,
+    control,
     pass: async (
       now: number,
       admit: () => boolean,

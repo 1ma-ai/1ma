@@ -1681,8 +1681,13 @@ describe("40: the commands (§4.6)", () => {
 });
 
 describe("agents' commands", () => {
-  const coworker: Actor = { kind: "coworker", thread: "thr_cw" };
-  const incident = (stopKey: string): Actor => ({ kind: "incident", thread: "thr_inc", stopKey });
+  const coworker: Actor = { kind: "coworker", thread: "thr_cw", repo: REPO };
+  const incident = (stopKey: string): Actor => ({
+    kind: "incident",
+    thread: "thr_inc",
+    repo: REPO,
+    stopKey,
+  });
   const causes = (f: Fixture) => f.runs.holds("gh").map((hold) => hold.cause);
 
   async function failedDeploy(f = fixture()) {

@@ -58,6 +58,7 @@ interface LatestReview {
 type ActResult = { ok: boolean; refusal: ActionRefusal | null; reply?: string };
 const done: ActResult = { ok: true, refusal: null };
 const PANEL: Actor = { kind: "panel" };
+const AGENT_STATUS_ROWS = 10;
 const refuse = (refusal: ActionRefusal): ActResult => ({ ok: false, refusal });
 
 const latestReviews = `
@@ -406,7 +407,8 @@ export class Releases {
 
   async act(action: ReleaseAction, actor: Actor = PANEL): Promise<ActResult> {
     const target = this.targets().find((t) => t.id === action.targetId);
-    if (!target) return refuse("unknown_target");
+    if (!target || (actor.kind !== "panel" && actor.repo !== target.repo))
+      return refuse("unknown_target");
     const result = await this.dispatch(target, action, actor);
     this.store.journal(
       target.id,
@@ -536,6 +538,24 @@ export class Releases {
       // The task may exist even though its start failed; `bindHelpers` looks it up later.
       this.io.warn(`helper spawn ${target.repo}#${row.pr}: ${String(error).slice(0, 300)}`);
     }
+  }
+
+  // The one target of `repo` as an agent sees it: the panel's view, the holds by cause, the agent
+  // retries used and the last commands.
+  agentStatus(repo: string) {
+    const [target, ...more] = this.targets().filter((t) => t.repo === repo);
+    if (!target || more.length > 0) return null;
+    const iso = (at: number) => new Date(at).toISOString();
+    return {
+      ...this.targetView(target),
+      holds: this.store.holds(target.id).map((hold) => ({ ...hold, since: iso(hold.since) })),
+      agentRetries: this.store
+        .agentRetries(target.id, AGENT_STATUS_ROWS)
+        .map((row) => ({ ...row, at: iso(row.at) })),
+      recentActs: this.store
+        .acts(target.id, AGENT_STATUS_ROWS)
+        .map((row) => ({ ...row, at: iso(row.at) })),
+    };
   }
 
   view(control: boolean): { control: boolean; targets: ReleaseTargetView[] } {

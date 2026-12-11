@@ -303,8 +303,9 @@ it("stops and continues a target", async () => {
 
 it("keeps a person's Stop of a push target apart from the plugin's hold", async () => {
   const f = fixture();
-  const coworker = { kind: "coworker", thread: "thr_cw" } as const;
-  const incident = (stopKey: string) => ({ kind: "incident", thread: "thr_inc", stopKey }) as const;
+  const coworker = { kind: "coworker", thread: "thr_cw", repo: "a/b" } as const;
+  const incident = (stopKey: string) =>
+    ({ kind: "incident", thread: "thr_inc", repo: "a/b", stopKey }) as const;
   const stop = { action: "stop", targetId: "app" } as const;
   const resume = { action: "continue", targetId: "app" } as const;
   await f.releases.act(stop, coworker);
@@ -337,6 +338,18 @@ it("keeps a person's Stop of a push target apart from the plugin's hold", async 
   expect(f.store.holds("app")).toEqual([]);
 });
 
+it("lets an agent act only on the target of the repository it was called for", async () => {
+  const f = fixture();
+  const elsewhere = { kind: "coworker", thread: "thr_cw", repo: "a/other" } as const;
+  expect(await f.releases.act({ action: "stop", targetId: "app" }, elsewhere)).toEqual({
+    ok: false,
+    refusal: "unknown_target",
+  });
+  expect(f.store.isHeld("app")).toBe(false);
+  expect(f.releases.agentStatus("a/other")).toBeNull();
+  expect(f.releases.agentStatus("a/b")).toMatchObject({ id: "app", holds: [] });
+});
+
 it("retries a run stopped for the owner only while main is still at its base", async () => {
   const f = fixture();
   f.state.prepareFails = true;
@@ -353,7 +366,7 @@ it("retries a run stopped for the owner only while main is still at its base", a
   ).toEqual({ ok: false, refusal: "main_moved" });
   f.state.main = BASE;
   const rerun = { action: "retry_run", targetId: "app", attemptId: "run-1" } as const;
-  expect(await f.releases.act(rerun, { kind: "coworker", thread: "thr_cw" })).toEqual({
+  expect(await f.releases.act(rerun, { kind: "coworker", thread: "thr_cw", repo: "a/b" })).toEqual({
     ok: false,
     refusal: "not_allowed",
   });

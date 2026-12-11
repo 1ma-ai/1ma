@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { strings } from "../strings.js";
 import type { Landing } from "./release/contract.js";
 import { toConfig } from "./settings.js";
 
@@ -187,5 +188,37 @@ describe("relay settings", () => {
       ],
     });
     expect(config.relayPeers.size).toBe(0);
+  });
+});
+
+describe("the superagent coworker", () => {
+  const coworkerConfig = (
+    coworkerId: string,
+    coworkerRepo: string,
+    targets = [target("a", "o/a", "push")],
+  ) => toConfig({ ...base, releaseTargets: JSON.stringify(targets), coworkerId, coworkerRepo });
+
+  it("is set only with its id and a repository of exactly one release target", () => {
+    expect(coworkerConfig("bot_main", "o/a")).toMatchObject({
+      coworkerId: "bot_main",
+      coworkerRepo: "o/a",
+    });
+    expect(coworkerConfig("", "")).toMatchObject({ coworkerId: null, coworkerRepo: null });
+    for (const [id, repo, problem] of [
+      ["bot_main", "", strings.coworkerIncomplete],
+      ["", "o/a", strings.coworkerIncomplete],
+      ["main", "o/a", strings.coworkerIncomplete],
+      ["bot_main", "o/b", strings.coworkerRepoNotTarget("o/b")],
+    ] as const) {
+      const result = coworkerConfig(id, repo);
+      expect(result).toMatchObject({ coworkerId: null, coworkerRepo: null });
+      expect(result.settingsProblems).toContain(problem);
+    }
+    const twice = coworkerConfig("bot_main", "o/a", [
+      target("a", "o/a", "push"),
+      target("b", "o/a", "github"),
+    ]);
+    expect(twice.coworkerId).toBeNull();
+    expect(twice.settingsProblems).toContain(strings.coworkerRepoNotTarget("o/a"));
   });
 });

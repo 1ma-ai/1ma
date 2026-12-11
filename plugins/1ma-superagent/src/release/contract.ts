@@ -144,10 +144,11 @@ export const ticketSchema = z.object({
 export const ticketKey = (repo: string, pr: number) => `release.${repo}#${pr}`;
 
 // Who acts on a release target: a person in the panel, the superagent coworker's own task, or the
-// incident task that answers one stop (`stopKey`).
+// incident task that answers one stop (`stopKey`). An agent acts only on the target of `repo`, the
+// coworker's repository as read when the tool was called.
 export type Actor =
   | { kind: "panel" }
-  | { kind: "coworker"; thread: string }
-  | { kind: "incident"; thread: string; stopKey: string };
+  | { kind: "coworker"; thread: string; repo: string }
+  | { kind: "incident"; thread: string; stopKey: string; repo: string };
 export const actorName = (actor: Actor) =>
   actor.kind === "panel" ? "panel" : `${actor.kind}:${actor.thread}`;
