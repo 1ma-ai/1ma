@@ -1686,6 +1686,7 @@ describe("1ma theme typography", () => {
     control: "8px",
     menu: "8px",
     menuItem: "4px",
+    badge: "4px",
     row: "6px",
     tooltip: "6px",
     option: "6px",
@@ -1695,6 +1696,12 @@ describe("1ma theme typography", () => {
     composer: "16px",
     userBubble: "16px",
     banner: "16px",
+  };
+  // A 28px field with small text takes the compact step; on a phone the
+  // shared input grows it to 40px, and it takes a field's step with it.
+  const COMPACT_FIELD = {
+    desktop: { height: "28px", radius: "6px" },
+    phone: { height: "40px", radius: "8px" },
   };
   const SHADOW = {
     light: {
@@ -1936,6 +1943,8 @@ describe("1ma theme typography", () => {
                   pressed: layersOf(shapes.outlinePressed),
                   line: layersOf(shapes.outlineLine.rest),
                   linePressed: layersOf(shapes.outlineLine.pressed),
+                  disabled: layersOf(shapes.outlineDisabled.shadow),
+                  lineDisabled: layersOf(shapes.outlineDisabled.line),
                 },
                 fill: {
                   radius: shapes.fillButton.radius,
@@ -1949,6 +1958,8 @@ describe("1ma theme typography", () => {
                   ...surface(shapes.selectTrigger),
                   line: layersOf(shapes.selectTrigger.line),
                 },
+                badge: surface(shapes.badge),
+                compactField: shapes.compactField,
                 approvalCard: surface(banners.approvalCard),
                 queuedList: surface(banners.queuedList),
                 questionCard: surface(banners.question.card),
@@ -1976,6 +1987,8 @@ describe("1ma theme typography", () => {
                   pressed: wantShadow.outlinePressed,
                   line: wantShadow.line,
                   linePressed: wantShadow.linePressed,
+                  disabled: wantShadow.disabled,
+                  lineDisabled: wantShadow.disabled,
                 },
                 fill: {
                   radius: SHAPE.button,
@@ -1990,6 +2003,8 @@ describe("1ma theme typography", () => {
                   shadow: wantShadow.outline,
                   line: wantShadow.line,
                 },
+                badge: { radius: SHAPE.badge, shadow: [] },
+                compactField: COMPACT_FIELD[device],
                 approvalCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
                 queuedList: { radius: SHAPE.banner, shadow: wantShadow.banner },
                 questionCard: { radius: SHAPE.banner, shadow: wantShadow.banner },

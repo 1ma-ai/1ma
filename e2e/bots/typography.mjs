@@ -417,6 +417,15 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   };
   const outlinePress = await pressed(cancel);
   const fillPressed = (await pressed(remove)).shadow;
+  // Disabled: no outline button of these pages is disabled on its own, so
+  // the state is set on the node and taken back.
+  await cancel.evaluate((node) => {
+    node.disabled = true;
+  });
+  const outlineDisabled = { shadow: (await ownShape(cancel)).shadow, line: await lineOf(cancel) };
+  await cancel.evaluate((node) => {
+    node.disabled = false;
+  });
   await page.keyboard.press("Escape");
   await title.waitFor({ state: "detached", timeout: 10_000 });
 
@@ -426,8 +435,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   const label = page.locator("[data-control-placement] > div:first-child p:first-child").first();
   await shoot(page, `${name}-settings`);
   const settingsGroup = (await shapeOf(page.locator("[data-control-placement]").first())).radius;
-  // A text field and a dropdown trigger of the General page. It shows no
-  // badge: those appear only on pages whose state the suite does not set.
+  // A text field and a dropdown trigger of the General page.
   const field = page.getByRole("textbox", { name: "New branch prefix", exact: true });
   const trigger = page.getByRole("button", {
     name: "Default task followup behavior",
@@ -437,6 +445,37 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await waitEnabled(page, trigger);
   const input = await ownShape(field);
   const selectTrigger = { ...(await ownShape(trigger)), line: await lineOf(trigger) };
+
+  // The badge of the marketplace every server starts with.
+  await page.goto(`${server.url}/settings/marketplaces`);
+  const official = page.getByText("Official", { exact: true });
+  await waitDrawn(page, official, `${name}-marketplaces`);
+  await shoot(page, `${name}-marketplaces`);
+  const badge = await ownShape(official);
+
+  // A 28px field with small text: the path typed by hand when adding a
+  // project. Phones grow it to the height of an ordinary field.
+  await page.goto(`${server.url}/settings/projects`);
+  const add = page.getByRole("button", { name: "Add a project", exact: true });
+  await waitDrawn(page, add, `${name}-projects`);
+  await waitEnabled(page, add);
+  await add.click();
+  const pathDialog = page.getByRole("dialog", { name: "Add project", exact: true });
+  const edit = pathDialog.getByRole("button", { name: "Edit path", exact: true });
+  await waitDrawn(page, edit, `${name}-add-project`);
+  await waitEnabled(page, edit);
+  await edit.click();
+  const pathField = pathDialog.getByRole("textbox", { name: "Project path", exact: true });
+  await waitDrawn(page, pathField, `${name}-project-path`);
+  await shoot(page, `${name}-project-path`);
+  const compactField = await pathField.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { height: style.height, radius: style.borderTopLeftRadius };
+  });
+  // The first Escape leaves the field, the second closes the dialog.
+  await pathField.press("Escape");
+  await page.keyboard.press("Escape");
+  await pathDialog.waitFor({ state: "detached", timeout: 10_000 });
   return {
     sidebarRow,
     status,
@@ -450,12 +489,15 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
       outlineButton,
       outlinePressed: outlinePress.shadow,
       outlineLine: { rest: outlineLine, pressed: outlinePress.line },
+      outlineDisabled,
       fillButton,
       fillPressed,
       tooltip,
       settingsGroup,
       input,
       selectTrigger,
+      badge,
+      compactField,
     },
     settingsTitle: await fontSize(section),
     settingsLabel: {
