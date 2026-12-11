@@ -561,6 +561,14 @@ approved on its own.
   result may leave; Kaneo's author must be readable after update and restore. Removal ends
   requests at once and live connections in a named time. Planka and Multica are excluded for this
   way of delivery by licence; AGPL ones are possible with duties
+  Reference for agents on the board: OpenAI Symphony (`docs/research/library.md`, 11.12.2026). A
+  ready card starts an agent in its own folder, the agent brings proof of work, cards wait for the
+  cards they depend on, and improvements an agent notices become new cards. People and agents share
+  one board, some cards taken by agents, some by people (owner, 11.12: an idea, not urgent)
+- **Agent control for companies** (stage 3 or later). Reference: Runlayer
+  (`docs/research/library.md`, 11.12.2026). Each agent its own identity and rights, risky actions
+  only with a person's approval, one log of all agent actions, a catalog of allowed tools and
+  connectors. Candidates for the later stage decision, no work now
 - **Bots around the clock** (stage 2). An always-on machine with an API key, not a person's plan
 - **Windows** (in parallel). Build and smoke check on a rented machine (to quote)
 - **Closing the source** (owner's decision). Then: a home for git-installed plugins, and builds
