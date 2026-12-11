@@ -1888,7 +1888,8 @@ describe("1ma theme typography", () => {
               device,
               name,
               threadId: sample,
-              splitThreadId: statusThreads.done,
+              // Opening a task reads it; the approval one is opened anyway.
+              splitThreadId: approvalThread,
             });
             const layers = async (values) =>
               layersOf((await shadowsOf(page, [values.join(", ") || "none"]))[0]);
