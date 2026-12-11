@@ -25,7 +25,7 @@ to keep their tests green.
 ---
  apps/app/src/components/ui/theme.css          | 84 +++++++++----------
  apps/app/src/components/ui/theme.test.ts      | 36 +++++++-
- apps/cli/src/__tests__/plugin-build.test.ts   |  2 +-
+ apps/cli/src/__tests__/plugin-build.test.ts   |  6 +-
  apps/mobile/global.css                        |  6 +-
  .../src/theme/generate-native-theme.test.ts   |  6 +-
  apps/mobile/src/theme/theme.native.ts         |  6 +-
@@ -33,7 +33,7 @@ to keep their tests green.
  packages/shared-ui/src/lib/utils.ts           | 11 ++-
  plugins/theme-preview/taxonomy.test.ts        | 33 ++++++++
  plugins/theme-preview/taxonomy.ts             |  7 +-
- 10 files changed, 134 insertions(+), 59 deletions(-)
+ 10 files changed, 137 insertions(+), 60 deletions(-)
  create mode 100644 plugins/theme-preview/taxonomy.test.ts
 
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
@@ -235,7 +235,7 @@ index 1055ce6..58c4055 100644
 +  });
 +});
 diff --git a/apps/cli/src/__tests__/plugin-build.test.ts b/apps/cli/src/__tests__/plugin-build.test.ts
-index f77c00f..f32dbd4 100644
+index f77c00f..48b0966 100644
 --- a/apps/cli/src/__tests__/plugin-build.test.ts
 +++ b/apps/cli/src/__tests__/plugin-build.test.ts
 @@ -125,7 +125,7 @@ describe("buildPluginApp", () => {
@@ -247,6 +247,17 @@ index f77c00f..f32dbd4 100644
      expect(css).toContain(".animate-in");
      expect(css).toContain(".fade-in-0");
      const scope =
+@@ -342,7 +342,9 @@ describe("buildPluginApp", () => {
+       jsxRuntime: { jsx: () => ({}), jsxs: () => ({}), Fragment: {} },
+       classVarianceAuthority: { cva: () => () => "" },
+       clsx: { clsx: () => "" },
+-      tailwindMerge: { twMerge: (value: string) => value },
++      tailwindMerge: createRequire(
++        new URL("../../../app/package.json", import.meta.url),
++      )("tailwind-merge"),
+       pluginSdkApp: {
+         definePluginApp: (setup: unknown) => ({
+           __bbPluginApp: true,
 diff --git a/apps/mobile/global.css b/apps/mobile/global.css
 index 1bd554c..8075213 100644
 --- a/apps/mobile/global.css
