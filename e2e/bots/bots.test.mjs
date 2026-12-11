@@ -55,6 +55,8 @@ import {
   colorsOf,
   measure,
   measureChrome,
+  shadowsOf,
+  STOCK_PLUGIN_THEME,
   newServerAppearance,
   openThread,
   px,
@@ -1644,7 +1646,9 @@ describe("1ma-sidebar with the bots block", () => {
 
 // The 1ma theme's type and text colors, measured on rendered elements of the
 // built server on a desktop and a phone, so a bb release that moves what the
-// theme styles fails here. Screenshots before (bb's palette) and after.
+// theme styles fails here. The type scale, corners and shadows live in bb's
+// base and hold under bb's own palette too. Screenshots before (bb's palette)
+// and after.
 describe("1ma theme typography", () => {
   const EXPECTED = {
     desktop: {
@@ -1668,8 +1672,16 @@ describe("1ma theme typography", () => {
       settingsTitle: 16,
     },
   };
-  // bb's own body text, from its type scale: what the palette replaces.
-  const BB_BODY = { desktop: 13, phone: 15 };
+  // Corners and shadows by role (t3's): controls and menus 8, the composer 16
+  // with the soft lift shadow (none but an inner line in dark), menus md.
+  const SHAPE = { button: "8px", menu: "8px", composer: "16px" };
+  const SHADOW = {
+    light: { lift: "0 1px 2px rgb(0 0 0 / 5%)", menu: "0 16px 40px -18px rgb(0 0 0 / 55%)" },
+    dark: {
+      lift: "inset 0 1px rgb(255 255 255 / 3%)",
+      menu: "0 18px 44px -18px rgb(0 0 0 / 80%)",
+    },
+  };
   const TEXT = { light: "oklch(0.21 0.006 285.885)", dark: "oklch(0.97 0 0)" };
   const INK = { light: "oklch(0.3211 0 0)", dark: "oklch(0.81 0 0)" };
   const THREAD_TITLE = "Typography sample";
@@ -1725,7 +1737,7 @@ describe("1ma theme typography", () => {
   ]) {
     for (const device of Object.keys(DEVICES)) {
       for (const theme of ["light", "dark"]) {
-        it(`${tag === "before" ? "shows bb's" : "applies the 1ma"} type on a ${device} in the ${theme} theme`, async () => {
+        it(`${tag === "before" ? "keeps the type scale, corners and shadows under bb's palette" : "applies the 1ma type"} on a ${device} in the ${theme} theme`, async () => {
           usePalette(palette);
           const { appearance } = await server.api("GET", "/system/config");
           assert.equal(appearance.themeId, palette);
@@ -1740,21 +1752,62 @@ describe("1ma theme typography", () => {
             await shoot(page, name);
             const seen = await measure(page);
             assert.equal(seen.phoneScale, device === "phone", "the phone type scale applies");
+            const want = EXPECTED[device];
+            const [lift, menuShadow] = await shadowsOf(page, [
+              SHADOW[theme].lift,
+              SHADOW[theme].menu,
+            ]);
+            assert.deepEqual(
+              {
+                body: px(seen.body),
+                composer: px(seen.composer),
+                composerRadius: seen.composerSurface.radius,
+                composerLift: seen.composerSurface.shadow.endsWith(lift),
+              },
+              {
+                body: want.body,
+                composer: want.composer,
+                composerRadius: SHAPE.composer,
+                composerLift: true,
+              },
+              `bb's base carries the type scale and the composer's shape (${seen.composerSurface.shadow})`,
+            );
+            const stockPlugin = await page.addStyleTag({ content: STOCK_PLUGIN_THEME });
+            assert.equal(
+              px((await measure(page)).body),
+              want.body,
+              "a plugin built against stock bb does not reset the type scale",
+            );
+            await stockPlugin.evaluate((node) => node.remove());
+            // Phones show menus in a drawer, so the popup is measured on desktops.
+            const assertShapes = ({ button, menu }) =>
+              assert.deepEqual(
+                {
+                  button,
+                  menuRadius: menu?.radius ?? null,
+                  menuShadow: menu === null ? null : menu.shadow.endsWith(menuShadow),
+                },
+                {
+                  button: SHAPE.button,
+                  menuRadius: device === "desktop" ? SHAPE.menu : null,
+                  menuShadow: device === "desktop" ? true : null,
+                },
+                `controls and menus take t3's corners and the popup shadow (${menu?.shadow})`,
+              );
 
             if (tag === "before") {
-              assert.equal(px(seen.body), BB_BODY[device], "bb's own type scale is the baseline");
-              await measureChrome(page, {
+              const chrome = await measureChrome(page, {
                 device,
                 name,
                 threadId: sample,
                 threadTitle: THREAD_TITLE,
                 statusThreads,
               });
+              assertShapes(chrome);
               assert.deepEqual(problems, []);
               return;
             }
 
-            const want = EXPECTED[device];
             assert.ok(seen.interLoaded, "Inter is loaded");
             assert.match(seen.proseFont, /^"Inter Variable"/);
             assert.deepEqual(
@@ -1794,13 +1847,14 @@ describe("1ma theme typography", () => {
               "text uses the 1ma color, answers at 90%; bb's ink, which surfaces derive from, is unchanged",
             );
 
-            const chrome = await measureChrome(page, {
+            const { button, menu, ...chrome } = await measureChrome(page, {
               device,
               name,
               threadId: sample,
               threadTitle: THREAD_TITLE,
               statusThreads,
             });
+            assertShapes({ button, menu });
             const [working, done] = await colorsOf(page, [
               STATUS[theme].working,
               STATUS[theme].done,

@@ -52,14 +52,7 @@ describe("1ma theme stylesheet", () => {
   const dark = tokens(block(".dark"));
 
   it("sets every documented bb theme token for light mode", () => {
-    for (const token of [
-      ...anchorsAndAccent,
-      ...textTiers,
-      ...semantic,
-      ...fonts,
-      ...ansi,
-      "--radius",
-    ]) {
+    for (const token of [...anchorsAndAccent, ...textTiers, ...semantic, ...fonts, ...ansi]) {
       expect(light.has(token), token).toBe(true);
     }
   });
@@ -110,20 +103,10 @@ describe("1ma theme stylesheet", () => {
     expect(light.get("--font-mono")).not.toContain("ui-monospace");
   });
 
-  it("sets 14px desktop and 16px phone body text, phone block after the desktop one", () => {
-    const desktop = css.indexOf(":root {\n  --text-2xs");
-    const phone = css.indexOf("@media (max-width: 767px) and (pointer: coarse) {\n  :root {");
-    expect(desktop, "desktop scale").toBeGreaterThanOrEqual(0);
-    expect(phone, "phone scale").toBeGreaterThan(desktop);
-    const desktopTokens = tokens(css.slice(desktop, css.indexOf("\n}", desktop)));
-    const phoneTokens = tokens(css.slice(phone, css.indexOf("\n  }", phone)));
-    expect(desktopTokens.get("--text-sm")).toBe("0.875rem");
-    // The phone block replaces bb's own phone set, so it repeats all of it.
-    for (const token of ["--text-2xs", "--text-xs", "--text-sm", "--text-base"]) {
-      expect(phoneTokens.has(token), token).toBe(true);
-    }
-    expect(phoneTokens.get("--text-sm")).toBe("1rem");
-    expect(phoneTokens.get("--text-base")).toBe("1rem");
+  it("leaves the type scale, corners and shadows to bb's base tokens", () => {
+    // The desktop design-tokens patch holds them, the same under every palette.
+    const set = [...tokens(css).keys()].filter((token) => /^--(text|radius|shadow)/.test(token));
+    expect(set).toEqual([]);
   });
 
   it("colors the working, waiting and unread status glyphs in both modes, and leaves failed and queued alone", () => {
