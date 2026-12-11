@@ -1,5 +1,5 @@
 import { waitFor } from "../lib/servers.mjs";
-import { fleet, packages, projects, server } from "./harness.mjs";
+import { BOTS, fleet, packages, projects, server } from "./harness.mjs";
 import { screenshot, threadLink, waitDrawn } from "./sidebar.mjs";
 
 export const PALETTE = "plugin:1ma-theme:1ma";
@@ -159,10 +159,24 @@ const ownShape = (locator) =>
     const style = getComputedStyle(node);
     return { radius: style.borderTopLeftRadius, shadow: style.boxShadow };
   });
+// t3's inner line of an outline button or trigger lives on its ::before.
+const lineOf = (locator) =>
+  locator.evaluate((node) => getComputedStyle(node, "::before").boxShadow);
+const blurActive = (page) =>
+  page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+// A control drawn before the settings it shows have loaded is disabled.
+const waitEnabled = (page, locator) =>
+  locator.and(page.locator(":enabled")).waitFor({ timeout: 30_000 });
 
 // The cards stacked on the composer: an approval card that waits for the
-// owner, and the queue of a task that is still working.
-export async function measureBanners(page, { name, approvalThread, workingThread, queued }) {
+// owner, the queue of a task that is still working, and a question card with
+// two questions (tabs) whose first one takes a typed answer.
+export async function measureBanners(
+  page,
+  { name, approvalThread, workingThread, queued, questionThread },
+) {
   await page.goto(`${server.url}/projects/${projects.alpha}/threads/${approvalThread}`);
   const approval = page
     .locator('section[aria-label="Approval needed"]')
@@ -176,7 +190,105 @@ export async function measureBanners(page, { name, approvalThread, workingThread
   await waitDrawn(page, row, `${name}-queued`);
   await shoot(page, `${name}-queued`);
   const queuedList = await ownShape(page.locator('[aria-label="Queued messages"]').first());
-  return { approvalCard, queuedList };
+  return {
+    approvalCard,
+    queuedList,
+    question: await measureQuestion(page, { name, questionThread }),
+  };
+}
+
+async function measureQuestion(page, { name, questionThread }) {
+  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${questionThread}`);
+  const card = page.locator('section[data-testid="user-question-banner"]').first();
+  const tabs = card.locator("[data-question-tabs] > div");
+  await waitDrawn(page, tabs.nth(1), `${name}-question`);
+  // The tab's own button is the hit area; the tab paints on its wrapper.
+  await tabs.nth(0).getByRole("button").click();
+  const option = card.locator("fieldset button[aria-pressed]").first();
+  await option.waitFor({ timeout: 10_000 });
+  await blurActive(page);
+  const shapes = {
+    card: await ownShape(card),
+    tab: (await ownShape(tabs.nth(0))).radius,
+    option: (await ownShape(option)).radius,
+  };
+  const other = card.getByRole("button", { name: "Other…", exact: true });
+  if ((await other.getAttribute("aria-pressed")) !== "true") await other.click();
+  const field = card.getByRole("textbox", { name: "Schedule answer", exact: true });
+  await field.waitFor({ timeout: 10_000 });
+  // A focused field drops its shadow; the shape at rest is wanted.
+  await blurActive(page);
+  await shoot(page, `${name}-question`);
+  const freeText = await ownShape(field);
+  // The last question unanswered: its submit button is disabled.
+  await tabs.nth(1).getByRole("button").click();
+  const submit = card.getByRole("button", { name: /^Submit/ });
+  await submit.and(page.locator(":disabled")).waitFor({ timeout: 10_000 });
+  return { ...shapes, freeText, disabledButton: (await ownShape(submit)).shadow };
+}
+
+// The composer's own popups on the sample thread: the suggestions typed "@"
+// opens and, on desktops, the model picker's popover and the pane
+// arrangement menu (phones show both in drawers).
+export async function measureComposer(page, { device, name }) {
+  const editor = page.locator("[data-promptbox-editor-content] .ProseMirror").first();
+  await editor.click();
+  await page.keyboard.type("@");
+  // The popup host only positions the menu; its child paints.
+  const panel = page.locator("[data-promptbox-typeahead-menu] > div").first();
+  await panel.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-suggestions`);
+  const suggestions = await ownShape(panel);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached", timeout: 10_000 });
+  await page.keyboard.press("Backspace");
+  await blurActive(page);
+  if (device !== "desktop") return { suggestions, popover: null, paneMenu: null, moveTile: null };
+
+  const picker = page.getByRole("button", { name: /^Provider, model and reasoning/ }).first();
+  await picker.click();
+  const popover = page.locator(`[id="${await picker.getAttribute("aria-controls")}"]`);
+  await popover.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-model-picker`);
+  const popoverShape = await ownShape(popover);
+  await page.keyboard.press("Escape");
+  await popover.waitFor({ state: "detached", timeout: 10_000 });
+
+  // The arrangement menu offers Move only while the panel has two tabs.
+  const showPanel = page.getByRole("button", { name: "Show right panel", exact: true }).first();
+  if (await showPanel.isVisible()) await showPanel.click();
+  const arrange = page.getByRole("button", { name: /^Maximize pane/ }).first();
+  await arrange.waitFor({ timeout: 10_000 });
+  const newTab = page.getByRole("button", { name: "Open new tab", exact: true }).first();
+  if (await newTab.isVisible()) await newTab.click();
+  await arrange.focus();
+  await page.keyboard.press("ArrowDown");
+  const menu = page.getByRole("menu", { name: "Pane arrangement", exact: true });
+  await menu.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-pane-menu`);
+  const paneMenu = await ownShape(menu);
+  const tile = menu.getByRole("menuitem", { name: "Move left", exact: true });
+  const moveTile = (await tile.count()) > 0 ? (await ownShape(tile)).radius : "absent";
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached", timeout: 10_000 });
+  await page.getByRole("button", { name: "Hide right panel", exact: true }).first().click();
+  return { suggestions, popover: popoverShape, paneMenu, moveTile };
+}
+
+// A dialog of the 1ma-bots plugin: removing a coworker asks first; Escape
+// closes the question.
+export async function measurePluginDialog(page, { name, botId }) {
+  await page.goto(`${server.url}/plugins/${BOTS}/bots/${botId}`);
+  const remove = page.getByRole("button", { name: "Remove coworker", exact: true });
+  await waitDrawn(page, remove, `${name}-bot-page`);
+  await remove.click();
+  const dialog = page.getByRole("dialog", { name: "Remove coworker", exact: true });
+  await dialog.waitFor({ timeout: 10_000 });
+  await shoot(page, `${name}-bot-dialog`);
+  const shape = await ownShape(dialog);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached", timeout: 10_000 });
+  return shape;
 }
 
 // The layers of a computed box-shadow that paint: Tailwind lists empty ring
@@ -287,10 +399,9 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   const remove = question.getByRole("button", { name: "Remove project", exact: true });
   // The dialog focuses a button as it opens, after a keyboard-opened menu
   // with a visible focus ring; the shapes below are of buttons at rest.
-  await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  });
+  await blurActive(page);
   const outlineButton = await ownShape(cancel);
+  const outlineLine = await lineOf(cancel);
   const fillButton = await ownShape(remove);
   // Pressed: the pointer goes down on the button and comes up elsewhere, so
   // nothing is clicked.
@@ -298,12 +409,13 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
     await button.hover();
     await page.mouse.down();
     const shape = await ownShape(button);
+    const line = await lineOf(button);
     await title.hover();
     await page.mouse.up();
-    return shape.shadow;
+    return { shadow: shape.shadow, line };
   };
-  const outlinePressed = await pressed(cancel);
-  const fillPressed = await pressed(remove);
+  const outlinePress = await pressed(cancel);
+  const fillPressed = (await pressed(remove)).shadow;
   await page.keyboard.press("Escape");
   await title.waitFor({ state: "detached", timeout: 10_000 });
 
@@ -313,6 +425,17 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   const label = page.locator("[data-control-placement] > div:first-child p:first-child").first();
   await shoot(page, `${name}-settings`);
   const settingsGroup = (await shapeOf(page.locator("[data-control-placement]").first())).radius;
+  // A text field and a dropdown trigger of the General page. It shows no
+  // badge: those appear only on pages whose state the suite does not set.
+  const field = page.getByRole("textbox", { name: "New branch prefix", exact: true });
+  const trigger = page.getByRole("button", {
+    name: "Default thread followup behavior",
+    exact: true,
+  });
+  await waitEnabled(page, field);
+  await waitEnabled(page, trigger);
+  const input = await ownShape(field);
+  const selectTrigger = { ...(await ownShape(trigger)), line: await lineOf(trigger) };
   return {
     sidebarRow,
     status,
@@ -324,11 +447,14 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
       menuItem: menuItemRadius,
       dialog,
       outlineButton,
-      outlinePressed,
+      outlinePressed: outlinePress.shadow,
+      outlineLine: { rest: outlineLine, pressed: outlinePress.line },
       fillButton,
       fillPressed,
       tooltip,
       settingsGroup,
+      input,
+      selectTrigger,
     },
     settingsTitle: await fontSize(section),
     settingsLabel: {

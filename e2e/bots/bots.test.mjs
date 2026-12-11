@@ -57,6 +57,8 @@ import {
   measure,
   measureBanners,
   measureChrome,
+  measureComposer,
+  measurePluginDialog,
   shadowsOf,
   STOCK_PLUGIN_THEME,
   newServerAppearance,
@@ -1674,16 +1676,19 @@ describe("1ma theme typography", () => {
       settingsTitle: 16,
     },
   };
-  // Corners and shadows by role, t3's: menu items 4; task rows and tooltips
-  // 6; controls, menus and code blocks 8; settings groups 12; dialogs, the
-  // composer, the user's bubble and the cards stacked on the composer 16
-  // (a dialog on a phone is a drawer, rounded at the top).
+  // Corners and shadows by role, t3's: menu items 4; task rows, tooltips
+  // and a question's options 6; controls, menus, popovers and code blocks 8;
+  // settings groups 12; dialogs, the composer, the user's bubble and the cards
+  // stacked on the composer 16 (a dialog on a phone is a drawer, rounded at
+  // the top).
   const SHAPE = {
     button: "8px",
+    control: "8px",
     menu: "8px",
     menuItem: "4px",
     row: "6px",
     tooltip: "6px",
+    option: "6px",
     codeFrame: "8px",
     settingsGroup: "12px",
     dialog: "16px",
@@ -1716,6 +1721,19 @@ describe("1ma theme typography", () => {
       "0 1px 2px 0 color-mix(in oklab, var(--destructive) 24%, transparent)",
     ],
     fillPressed: ["inset 0 1px rgb(0 0 0 / 8%)"],
+    disabled: [],
+    // t3's inner line of outline controls: on buttons and triggers a
+    // ::before shadow, black 4% below in light, white 6% above in dark, and
+    // a pressed button keeps a white 2% line in dark; fields, which cannot
+    // carry ::before, take the same line as an inset shadow.
+    line: {
+      light: { rest: ["0 1px rgb(0 0 0 / 4%)"], pressed: [] },
+      dark: {
+        rest: ["0 -1px rgb(255 255 255 / 6%)"],
+        pressed: ["0 -1px rgb(255 255 255 / 2%)"],
+      },
+    },
+    fieldLine: { light: "inset 0 -1px rgb(0 0 0 / 4%)", dark: "inset 0 1px rgb(255 255 255 / 6%)" },
   };
   const QUEUED = "[stub:reply queued typography]";
   const TEXT = { light: "oklch(0.21 0.006 285.885)", dark: "oklch(0.97 0 0)" };
@@ -1733,6 +1751,8 @@ describe("1ma theme typography", () => {
   let browser;
   let sample;
   let approvalThread;
+  let questionThread;
+  let pluginBot;
   const statusThreads = {};
 
   before(async () => {
@@ -1758,6 +1778,16 @@ describe("1ma theme typography", () => {
       const cards = await server.api("GET", `/threads/${approvalThread}/interactions`);
       return cards.some((card) => card.status === "pending");
     });
+    questionThread = regularThread(
+      projects.alpha,
+      "Question card",
+      "[stub:question When should the bot answer?]",
+    );
+    await waitFor("the question card", 60_000, async () => {
+      const cards = await server.api("GET", `/threads/${questionThread}/interactions`);
+      return cards.some((card) => card.status === "pending");
+    });
+    pluginBot = await createBot("Typography Bot", { role: "Sample" });
     await server.api("POST", `/threads/${statusThreads.working}/queued-messages`, {
       input: [{ type: "text", text: QUEUED, mentions: [] }],
     });
@@ -1774,6 +1804,13 @@ describe("1ma theme typography", () => {
         grantedPermissions: null,
       });
     }
+    const questions = questionThread
+      ? await server.api("GET", `/threads/${questionThread}/interactions`)
+      : [];
+    for (const card of questions.filter((candidate) => candidate.status === "pending")) {
+      await server.api("POST", `/threads/${questionThread}/interactions/${card.id}/cancel`);
+    }
+    if (pluginBot) await rpc("bots.v1.remove", { botId: pluginBot.id });
     signal("typography-done");
     await browser?.close();
     usePalette(BB_PALETTE);
@@ -1836,25 +1873,36 @@ describe("1ma theme typography", () => {
               "a plugin built against stock bb does not reset the type scale",
             );
             await stockPlugin.evaluate((node) => node.remove());
+            const composer = await measureComposer(page, { device, name });
             const layers = async (values) =>
               layersOf((await shadowsOf(page, [values.join(", ") || "none"]))[0]);
             const wantShadow = {
               dialog: await layers([SHADOW[theme].dialog]),
               banner: await layers([SHADOW[theme].banner]),
+              menu: await layers([SHADOW[theme].menu]),
               outline: await layers(CONTROL.outline),
               outlinePressed: await layers(CONTROL.outlinePressed),
+              line: await layers(CONTROL.line[theme].rest),
+              linePressed: await layers(CONTROL.line[theme].pressed),
+              field: await layers([...CONTROL.outline, CONTROL.fieldLine[theme]]),
               fill: await layers(CONTROL.fill),
               fillPressed: await layers(CONTROL.fillPressed),
+              disabled: await layers(CONTROL.disabled),
             };
-            // Phones show menus in a drawer and no tooltips, so the popup and
-            // the tooltip are measured on desktops.
+            const surface = (shape) =>
+              shape === null ? null : { radius: shape.radius, shadow: layersOf(shape.shadow) };
+            // Phones show menus and popovers in a drawer and no tooltips, so
+            // the popups, the pane menu and the tooltip are measured on
+            // desktops.
             const assertShapes = async ({ menu, shapes }) => {
               const banners = await measureBanners(page, {
                 name,
                 approvalThread,
                 workingThread: statusThreads.working,
                 queued: QUEUED,
+                questionThread,
               });
+              const pluginDialog = await measurePluginDialog(page, { name, botId: pluginBot.id });
               const desktop = device === "desktop";
               const roleShapes = {
                 codeFrame: seen.codeFrame.radius,
@@ -1869,21 +1917,32 @@ describe("1ma theme typography", () => {
                   radius: shapes.outlineButton.radius,
                   shadow: layersOf(shapes.outlineButton.shadow),
                   pressed: layersOf(shapes.outlinePressed),
+                  line: layersOf(shapes.outlineLine.rest),
+                  linePressed: layersOf(shapes.outlineLine.pressed),
                 },
                 fill: {
                   radius: shapes.fillButton.radius,
                   shadow: layersOf(shapes.fillButton.shadow),
                   pressed: layersOf(shapes.fillPressed),
                 },
+                disabledButton: layersOf(banners.question.disabledButton),
                 settingsGroup: shapes.settingsGroup,
-                approvalCard: {
-                  radius: banners.approvalCard.radius,
-                  shadow: layersOf(banners.approvalCard.shadow),
+                input: surface(shapes.input),
+                selectTrigger: {
+                  ...surface(shapes.selectTrigger),
+                  line: layersOf(shapes.selectTrigger.line),
                 },
-                queuedList: {
-                  radius: banners.queuedList.radius,
-                  shadow: layersOf(banners.queuedList.shadow),
-                },
+                approvalCard: surface(banners.approvalCard),
+                queuedList: surface(banners.queuedList),
+                questionCard: surface(banners.question.card),
+                questionTab: banners.question.tab,
+                questionOption: banners.question.option,
+                questionFreeText: surface(banners.question.freeText),
+                suggestions: surface(composer.suggestions),
+                popover: surface(composer.popover),
+                paneMenu: surface(composer.paneMenu),
+                moveTile: composer.moveTile,
+                pluginDialog: surface(pluginDialog),
               };
               const roleWant = {
                 codeFrame: SHAPE.codeFrame,
@@ -1898,15 +1957,33 @@ describe("1ma theme typography", () => {
                   radius: SHAPE.button,
                   shadow: wantShadow.outline,
                   pressed: wantShadow.outlinePressed,
+                  line: wantShadow.line,
+                  linePressed: wantShadow.linePressed,
                 },
                 fill: {
                   radius: SHAPE.button,
                   shadow: wantShadow.fill,
                   pressed: wantShadow.fillPressed,
                 },
+                disabledButton: wantShadow.disabled,
                 settingsGroup: SHAPE.settingsGroup,
+                input: { radius: SHAPE.control, shadow: wantShadow.field },
+                selectTrigger: {
+                  radius: SHAPE.control,
+                  shadow: wantShadow.outline,
+                  line: wantShadow.line,
+                },
                 approvalCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
                 queuedList: { radius: SHAPE.banner, shadow: wantShadow.banner },
+                questionCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
+                questionTab: SHAPE.control,
+                questionOption: SHAPE.option,
+                questionFreeText: { radius: SHAPE.control, shadow: wantShadow.field },
+                suggestions: { radius: SHAPE.menu, shadow: wantShadow.menu },
+                popover: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
+                paneMenu: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
+                moveTile: desktop ? SHAPE.menuItem : null,
+                pluginDialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
               };
               assert.deepEqual(
                 roleShapes,

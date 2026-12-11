@@ -31,7 +31,7 @@ let nextAsk = 1;
 // the turn stays open until the owner decides.
 function askPermission(sessionId, title) {
   const id = `stub-ask-${nextAsk++}`;
-  const answer = new Promise((resolve) => asked.set(id, resolve));
+  const answer = new Promise((resolve) => asked.set(id, (result) => resolve(result?.outcome)));
   send({
     id,
     method: "session/request_permission",
@@ -48,6 +48,48 @@ function askPermission(sessionId, title) {
         { optionId: "allow", name: "Allow", kind: "allow_once" },
         { optionId: "reject", name: "Reject", kind: "reject_once" },
       ],
+    },
+  });
+  return answer;
+}
+// A question card, the way an agent asks through an ACP form: two choice
+// questions, so the card shows tabs; the first one offers "Other" with a
+// companion text field, so bb adds a typed answer. Resolves with the whole
+// result the client sends back.
+function askQuestions(sessionId, message) {
+  const id = `stub-ask-${nextAsk++}`;
+  const answer = new Promise((resolve) => asked.set(id, resolve));
+  send({
+    id,
+    method: "elicitation/create",
+    params: {
+      sessionId,
+      mode: "form",
+      message,
+      requestedSchema: {
+        type: "object",
+        properties: {
+          schedule: {
+            type: "string",
+            title: "Schedule",
+            oneOf: [
+              { const: "night", title: "At night" },
+              { const: "day", title: "During the day" },
+              { const: "other", title: "Other" },
+            ],
+          },
+          schedule__other: { type: "string", title: "Other schedule" },
+          channel: {
+            type: "string",
+            title: "Channel",
+            oneOf: [
+              { const: "direct", title: "Direct messages" },
+              { const: "comments", title: "Comments" },
+            ],
+          },
+        },
+        required: ["schedule", "channel"],
+      },
     },
   });
   return answer;
@@ -128,6 +170,7 @@ async function handlePrompt(message) {
   const until = /\[stub:until ([\w-]+)\]/.exec(text);
   const fail = /\[stub:fail ([^\]]*)\]/.exec(text);
   const ask = /\[stub:ask ([^\]]*)\]/.exec(text);
+  const question = /\[stub:question ([^\]]*)\]/.exec(text);
   if (wait !== null) await sleep(Number(wait[1]) * 1000);
   if (until !== null) await untilSignal(until[1]);
   if (fail !== null) {
@@ -138,6 +181,10 @@ async function handlePrompt(message) {
     const outcome = await askPermission(sessionId, ask[1]);
     record({ kind: "asked", title: ask[1], outcome });
     say(sessionId, `asked ${ask[1]}: ${outcome?.outcome ?? "none"}`);
+  } else if (question !== null) {
+    const result = await askQuestions(sessionId, question[1]);
+    record({ kind: "questioned", message: question[1], result });
+    say(sessionId, `questioned ${question[1]}: ${result?.action ?? "none"}`);
   } else if (call !== null) {
     if (session?.mcp === undefined) {
       say(sessionId, "no tools");
@@ -223,7 +270,7 @@ createInterface({ input: process.stdin, terminal: false }).on("line", (line) => 
     return;
   }
   if (message.method === undefined) {
-    asked.get(message.id)?.(message.result?.outcome);
+    asked.get(message.id)?.(message.result);
     asked.delete(message.id);
     return;
   }
