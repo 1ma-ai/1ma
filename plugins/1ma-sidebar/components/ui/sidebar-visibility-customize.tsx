@@ -160,7 +160,7 @@ function SidebarCustomizeItem({
       style={style}
       role="listitem"
       className={cn(
-        "group relative flex min-h-7 select-none items-center rounded-md px-1 text-xs",
+        "group relative flex min-h-7 select-none items-center rounded-compact px-1 text-xs",
         COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
         "text-sidebar-foreground hover:bg-sidebar-accent focus-within:bg-sidebar-accent",
       )}
@@ -192,7 +192,7 @@ function SidebarCustomizeItem({
         type="button"
         disabled={item.disabled}
         className={cn(
-          "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1 text-left outline-none after:absolute after:inset-0 after:rounded-md after:content-[''] disabled:cursor-default disabled:opacity-50",
+          "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1 text-left outline-none after:absolute after:inset-0 after:rounded-compact after:content-[''] disabled:cursor-default disabled:opacity-50",
           COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
         )}
         onClick={(event) => {

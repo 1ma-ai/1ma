@@ -98,14 +98,14 @@ function QuestionOptionRow({
       aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
       onClick={onSelect}
       className={cn(
-        "flex w-full items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left transition-colors",
+        "flex w-full items-start gap-2.5 rounded-compact px-2.5 py-1.5 text-left transition-colors",
         checked ? "bg-surface-selected" : "hover:bg-state-hover",
       )}
     >
       <span
         className={cn(
           "flex size-4 shrink-0 items-center justify-center border",
-          multiSelect ? "rounded" : "rounded-full",
+          multiSelect ? "rounded-sm" : "rounded-full",
           checked
             ? "border-primary bg-primary text-primary-foreground"
             : "border-input",
