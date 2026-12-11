@@ -55,6 +55,12 @@ export async function newServerAppearance() {
 
 export const usePalette = (id) => server.bb(["theme", "set", id]);
 
+// The type scale of a plugin built against stock bb: the server keeps the
+// theme-layer tokens of a plugin sheet that differ from the host's, so such a
+// plugin loads these into every page (copied from a stock-built sheet).
+export const STOCK_PLUGIN_THEME =
+  "@layer theme{:root,:host{--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.8125rem;--text-sm--line-height:calc(1.25 / .875)}}";
+
 export const px = (value) => Math.round(parseFloat(value) * 10) / 10;
 const fontSize = async (locator) => px(await locator.evaluate((n) => getComputedStyle(n).fontSize));
 
@@ -113,6 +119,10 @@ export function measure(page) {
       inlineCode: style(`${prose} p code`).fontSize,
       codeBlock: style(`${prose} pre code`).fontSize,
       composer: style("[data-promptbox-editor-content] .ProseMirror").fontSize,
+      composerSurface: {
+        radius: style("[data-promptbox]").borderTopLeftRadius,
+        shadow: style("[data-promptbox]").boxShadow,
+      },
       colors: {
         text: colorOf("var(--1ma-text)"),
         foreground: colorOf("var(--foreground)"),
@@ -164,6 +174,14 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await item.waitFor({ timeout: 10_000 });
   await shoot(page, `${name}-menu`);
   const menuItem = await fontSize(item);
+  // Phones show menus in a drawer.
+  const menu =
+    device === "desktop"
+      ? await page.getByRole("menu").evaluate((n) => {
+          const style = getComputedStyle(n);
+          return { radius: style.borderTopLeftRadius, shadow: style.boxShadow };
+        })
+      : null;
 
   // "Remove" only asks for confirmation; Escape closes the question.
   await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
@@ -173,6 +191,10 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await title.waitFor({ timeout: 10_000 });
   await shoot(page, `${name}-dialog`);
   const dialogTitle = await fontSize(title);
+  const button = await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .evaluate((n) => getComputedStyle(n).borderTopLeftRadius);
   await page.keyboard.press("Escape");
   await title.waitFor({ state: "detached", timeout: 10_000 });
 
@@ -185,7 +207,9 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
     sidebarRow,
     status,
     menuItem,
+    menu,
     dialogTitle,
+    button,
     settingsTitle: await fontSize(section),
     settingsLabel: {
       size: await fontSize(label),
@@ -204,6 +228,22 @@ export const colorsOf = (page, values) =>
         const color = getComputedStyle(probe).color;
         probe.remove();
         return color;
+      }),
+    values,
+  );
+
+// Shadows as the browser serializes them, to find them in a computed
+// box-shadow (Tailwind lists its empty ring layers before the shadow).
+export const shadowsOf = (page, values) =>
+  page.evaluate(
+    (list) =>
+      list.map((value) => {
+        const probe = document.createElement("div");
+        probe.style.boxShadow = value;
+        document.body.append(probe);
+        const shadow = getComputedStyle(probe).boxShadow;
+        probe.remove();
+        return shadow;
       }),
     values,
   );
