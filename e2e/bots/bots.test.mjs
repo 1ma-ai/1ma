@@ -2020,6 +2020,29 @@ describe("the webhook gateway in front of the server", () => {
     assert.equal((await samplesOf(gw.a.id)).length, 2);
   });
 
+  it("holds a delivery while the bots plugin is not running and hands it over once it is back", async () => {
+    const body = JSON.stringify({ event: "while-reloading", pad: "r".repeat(321) });
+    server.bb(["plugin", "disable", BOTS]);
+    let delivered;
+    try {
+      const direct = await fetch(`${server.url}/api/v1/plugins/${BOTS}/http/hooks`, {
+        method: "POST",
+        headers: { "x-1ma-routine": gw.a.id, "x-1ma-token": gw.a.token },
+        body: "{}",
+      });
+      assert.equal(direct.status, 503, "bb answers 503 while the plugin is not running");
+      delivered = send(gw.trust, gw.a.path, { body });
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+    } finally {
+      server.bb(["plugin", "enable", BOTS]);
+    }
+    const answer = await delivered;
+    assert.equal(answer.status, 202, answer.body);
+    const samples = await samplesOf(gw.a.id);
+    assert.equal(samples.length, 3, JSON.stringify(samples));
+    assert.ok(samples.some((sample) => sample.size === Buffer.byteLength(body)));
+  });
+
   it("lets nobody with the gateway's token register a TCP, UDP or other-domain proxy on frps", async () => {
     const output = await foreignClient(
       gw.config,

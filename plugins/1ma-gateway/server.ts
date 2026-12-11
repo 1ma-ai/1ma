@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { CADDY, ensureBinary, FRPC, type Binary } from "./src/binaries.js";
-import { runChild } from "./src/child.js";
+import { ownBinary, runChild } from "./src/child.js";
 import { CONFIG_FILE, readConfig, type GatewayConfig } from "./src/config.js";
 import { caddyfile, frpcToml } from "./src/render.js";
 import { strings } from "./strings.js";
@@ -67,6 +67,7 @@ export default function plugin(bb: BbPluginApi): void {
                 XDG_CONFIG_HOME: work,
               },
               pidFile: join(work, "pid"),
+              ours: ownBinary(join(folder(), "bin"), binary.name),
             },
             signal,
             (line) => bb.log.info(strings.childLine(binary.name, line)),

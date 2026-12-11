@@ -87,6 +87,9 @@ ${acme}			disable_http_challenge
 			request_buffers ${BODY_MAX}
 			lb_try_duration 10s
 			lb_try_interval 500ms
+			lb_retry_match {
+				expression \`{rp.status_code} == 503\`
+			}
 		}
 	}
 	handle {

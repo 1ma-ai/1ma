@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { addressGuard } from "./dns-guard.mjs";
+import { addressGuard, pinnedCaa } from "./dns-guard.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { positionals, values } = parseArgs({
@@ -173,7 +173,7 @@ function vps() {
   writeFileSync(join(inputs, "domain"), domain);
   writeFileSync(join(inputs, "frps.crt"), readFileSync(at("frps.crt")));
   writeFileSync(join(inputs, "frps.key"), readFileSync(at("frps.key")), { mode: 0o600 });
-  for (const name of ["setup.sh", "frps-policy.py"])
+  for (const name of ["setup.sh", "frps-policy.py", "firewall.sh"])
     writeFileSync(join(inputs, name), readFileSync(join(here, name)), { mode: 0o700 });
   const archive = execFileSync("tar", ["-cf", "-", "-C", inputs, "."]);
   const remote =
@@ -256,9 +256,9 @@ async function readBack(caa) {
 async function dns() {
   const zone = encodeURIComponent(domain);
   const rrsets = await desec("GET", `/domains/${zone}/rrsets/`);
-  const blocked = addressGuard(rrsets);
-  if (blocked !== null) fail(`${domain}: ${blocked}`);
   const url = accountUrl();
+  const blocked = addressGuard(rrsets, url);
+  if (blocked !== null) fail(`${domain}: ${blocked}`);
   if (url === null) {
     fail(
       "Caddy has not registered its ACME account yet: reload the plugin, wait a minute, run again",
@@ -266,7 +266,7 @@ async function dns() {
   }
   const caa = `letsencrypt.org; accounturi=${url}; validationmethods=tls-alpn-01`;
   await desec("PUT", `/domains/${zone}/rrsets/`, [
-    { subname: "", type: "CAA", ttl: 3600, records: [`0 issue "${caa}"`, `0 issuewild ";"`] },
+    { subname: "", type: "CAA", ttl: 3600, records: pinnedCaa(url) },
   ]);
   for (let attempt = 0; !(await readBack(caa)); attempt++) {
     if (attempt === 30)

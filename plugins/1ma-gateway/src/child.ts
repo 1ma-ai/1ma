@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { createInterface } from "node:readline";
 
 export const STOP_GRACE_MS = 5_000;
@@ -13,6 +14,24 @@ export interface ChildSpec {
   env: NodeJS.ProcessEnv;
   /** Holds the pid while the child runs, so a later run can stop one left behind. */
   pidFile: string;
+  /** Whether an executable path is one of this child's binaries, of any version. */
+  ours: (executable: string) => boolean;
+}
+
+/**
+ * Any version of the binary `name` kept in `binDir` (`<name>-<version>`),
+ * also after the file was replaced while the process ran (the kernel then
+ * names it `<name>-<version> (deleted)`, which still matches).
+ */
+export function ownBinary(binDir: string, name: string): (executable: string) => boolean {
+  let folder: string;
+  try {
+    folder = realpathSync(binDir);
+  } catch {
+    folder = binDir;
+  }
+  return (executable) =>
+    dirname(executable) === folder && basename(executable).startsWith(`${name}-`);
 }
 
 const alive = (pid: number) => {
@@ -26,28 +45,37 @@ const alive = (pid: number) => {
 
 /**
  * Stops a child a dead run left behind: the pid in the file, only while its
- * executable is `command`. Another process that took the pid is left alone.
+ * executable is one of `ours`. Another process that took the pid is left
+ * alone. The file stays until the leftover is gone, so a failed stop is tried
+ * again on the next start.
  */
-export async function stopLeftover(pidFile: string, command: string): Promise<boolean> {
+export async function stopLeftover(
+  pidFile: string,
+  ours: (executable: string) => boolean,
+): Promise<boolean> {
   let pid: number;
   try {
     pid = Number.parseInt(readFileSync(pidFile, "utf8"), 10);
   } catch {
     return false;
   }
-  rmSync(pidFile, { force: true });
-  if (!Number.isInteger(pid) || pid <= 1) return false;
-  let executable: string;
-  try {
-    executable = readlinkSync(`/proc/${pid}/exe`);
-  } catch {
+  let executable: string | null = null;
+  if (Number.isInteger(pid) && pid > 1) {
+    try {
+      executable = readlinkSync(`/proc/${pid}/exe`);
+    } catch {}
+  }
+  if (executable === null || !ours(executable)) {
+    rmSync(pidFile, { force: true });
     return false;
   }
-  if (executable !== command) return false;
   process.kill(pid, "SIGTERM");
   const deadline = Date.now() + STOP_GRACE_MS;
   while (alive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
   if (alive(pid)) process.kill(pid, "SIGKILL");
+  for (let i = 0; i < 20 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+  if (alive(pid)) throw new Error(`a leftover ${basename(executable)} (pid ${pid}) did not stop`);
+  rmSync(pidFile, { force: true });
   return true;
 }
 
@@ -60,7 +88,7 @@ export async function runChild(
   signal: AbortSignal,
   onLine: (line: string) => void,
 ): Promise<void> {
-  await stopLeftover(spec.pidFile, spec.command);
+  await stopLeftover(spec.pidFile, spec.ours);
   if (signal.aborted) return;
   const child = spawn(spec.command, spec.args, {
     cwd: spec.cwd,

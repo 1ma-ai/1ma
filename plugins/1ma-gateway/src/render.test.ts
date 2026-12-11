@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { GatewayConfig } from "./config.js";
-import { caddyfile, frpcToml, HOOK_PATH, LOCAL_PORT, ROUTE } from "./render.js";
+import { BODY_MAX, caddyfile, frpcToml, HOOK_PATH, LOCAL_PORT, ROUTE } from "./render.js";
 
 const CONFIG: GatewayConfig = {
   domain: "hooks.example.com",
@@ -35,6 +35,9 @@ it("routes a hook to the bots intake with the routine and token as headers, neve
   expect(file).toContain(`rewrite * ${ROUTE}?\n`);
   expect(file).toContain("header_up X-1ma-Routine {re.hook.1}");
   expect(file).toContain("header_up X-1ma-Token {re.hook.2}");
+  // A 503 is bb saying the plugin is not running yet: the buffered body is sent again.
+  expect(file).toContain("lb_retry_match {\n\t\t\t\texpression `{rp.status_code} == 503`\n\t\t\t}");
+  expect(file).toContain(`request_buffers ${BODY_MAX}`);
   expect(file).toContain("header_up Host 127.0.0.1:38886");
   expect(file).toContain("reverse_proxy 127.0.0.1:38886");
   expect(file).toContain("max_size 64KiB");

@@ -1,11 +1,12 @@
 #!/bin/bash
 # Sets up the gateway VPS (Ubuntu 24.04, run as root). Inputs come as files in
 # the folder given as $1, written there by connect.mjs: frps.crt, frps.key,
-# token, domain, frps-policy.py. Safe to run again.
+# token, domain, frps-policy.py, firewall.sh. Safe to run again.
 set -euo pipefail
 in="$1"
 FRP_VERSION=0.72.0
 FRP_SHA256=daf719b32ca2778770bb92955e231a07414d754378b9af328aa2642862479804
+FRPS_SHA256=4ad311e0630cf12945041143b926f515458836e896ff93c253d43c98cf304b89
 POLICY_PORT=7400
 domain="$(cat "$in/domain")"
 [[ "$domain" =~ ^[a-z0-9.-]+$ ]] || { echo "bad domain" >&2; exit 1; }
@@ -25,13 +26,14 @@ apt-get -o DPkg::Lock::Timeout=600 update -q
 apt-get -o DPkg::Lock::Timeout=600 install -y -q unattended-upgrades ufw python3 curl
 systemctl enable --now unattended-upgrades
 
-# frps, pinned by hash.
-if [[ "$(/usr/local/bin/frps --version 2>/dev/null || true)" != "$FRP_VERSION" ]]; then
+# frps, pinned by hash: the archive and the executable; nothing else is run.
+if ! echo "$FRPS_SHA256  /usr/local/bin/frps" | sha256sum -c --status - 2>/dev/null; then
   work="$(mktemp -d)"
   curl -fsSL -o "$work/frp.tar.gz" \
     "https://github.com/fatedier/frp/releases/download/v${FRP_VERSION}/frp_${FRP_VERSION}_linux_amd64.tar.gz"
   echo "$FRP_SHA256  $work/frp.tar.gz" | sha256sum -c -
-  tar -xzf "$work/frp.tar.gz" -C "$work" "frp_${FRP_VERSION}_linux_amd64/frps"
+  tar -xzf "$work/frp.tar.gz" -C "$work" --no-same-owner "frp_${FRP_VERSION}_linux_amd64/frps"
+  echo "$FRPS_SHA256  $work/frp_${FRP_VERSION}_linux_amd64/frps" | sha256sum -c -
   install -m 755 "$work/frp_${FRP_VERSION}_linux_amd64/frps" /usr/local/bin/frps
   rm -rf "$work"
 fi
@@ -104,14 +106,9 @@ systemctl daemon-reload
 systemctl enable frps-policy frps
 systemctl restart frps-policy frps
 
-# Only SSH, the tunnel's control port and HTTPS come in; rules from before are dropped.
-ufw --force reset
-ufw default deny incoming
-ufw default allow outgoing
-ufw allow 22/tcp
-ufw allow 443/tcp
-ufw allow 7000/tcp
-ufw --force enable
+# Only SSH, the tunnel's control port and HTTPS come in.
+source "$in/firewall.sh"
+firewall
 
 sleep 2
 systemctl is-active frps-policy

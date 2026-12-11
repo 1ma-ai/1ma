@@ -1,9 +1,19 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { runChild, stopLeftover, type ChildSpec } from "./child.js";
+import { ownBinary, runChild, stopLeftover, type ChildSpec } from "./child.js";
 
 const SLEEP = realpathSync(
   execFileSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).trim(),
@@ -23,8 +33,10 @@ afterEach(() => {
   for (const pid of started.splice(0)) if (alive(pid)) process.kill(pid, "SIGKILL");
 });
 
-function leftover(): number {
-  const child = spawn(SLEEP, ["60"], { detached: true, stdio: "ignore" });
+const isSleep = (executable: string) => executable === SLEEP;
+
+function leftover(command = SLEEP): number {
+  const child = spawn(command, ["60"], { detached: true, stdio: "ignore" });
   child.unref();
   started.push(child.pid!);
   return child.pid!;
@@ -37,14 +49,22 @@ const waitFor = async (check: () => boolean) => {
 
 function spec(args: string[]): ChildSpec {
   const work = mkdtempSync(join(tmpdir(), "child-"));
-  return { name: "sleeper", command: SLEEP, args, cwd: work, env: {}, pidFile: join(work, "pid") };
+  return {
+    name: "sleeper",
+    command: SLEEP,
+    args,
+    cwd: work,
+    env: {},
+    pidFile: join(work, "pid"),
+    ours: isSleep,
+  };
 }
 
 it("stops a child a dead run left behind", async () => {
   const pid = leftover();
   const { pidFile } = spec([]);
   writeFileSync(pidFile, String(pid));
-  expect(await stopLeftover(pidFile, SLEEP)).toBe(true);
+  expect(await stopLeftover(pidFile, isSleep)).toBe(true);
   expect(await waitFor(() => !alive(pid))).toBe(true);
   expect(existsSync(pidFile)).toBe(false);
 });
@@ -53,8 +73,43 @@ it("leaves alone another program that holds the recorded pid", async () => {
   const pid = leftover();
   const { pidFile } = spec([]);
   writeFileSync(pidFile, String(pid));
-  expect(await stopLeftover(pidFile, "/usr/local/bin/caddy-not-this")).toBe(false);
+  expect(await stopLeftover(pidFile, (executable) => executable === "/usr/local/bin/caddy")).toBe(
+    false,
+  );
   expect(alive(pid)).toBe(true);
+});
+
+it("stops an earlier version of its own binary, also one whose file is gone, and nothing else", async () => {
+  const bin = join(mkdtempSync(join(tmpdir(), "plugin-")), "bin");
+  mkdirSync(bin);
+  const older = join(bin, "sleeper-1.0");
+  const removed = join(bin, "sleeper-0.9");
+  copyFileSync(SLEEP, older);
+  copyFileSync(SLEEP, removed);
+  const ours = ownBinary(bin, "sleeper");
+  const stranger = leftover();
+  const previous = leftover(older);
+  const vanished = leftover(removed);
+  const removedReal = realpathSync(removed);
+  await waitFor(() => {
+    try {
+      return readlinkSync(`/proc/${vanished}/exe`) === removedReal;
+    } catch {
+      return false;
+    }
+  });
+  rmSync(removed);
+  for (const [pid, stopped] of [
+    [previous, true],
+    [vanished, true],
+    [stranger, false],
+  ] as const) {
+    const { pidFile } = spec([]);
+    writeFileSync(pidFile, String(pid));
+    expect(await stopLeftover(pidFile, ours)).toBe(stopped);
+    expect(alive(pid)).toBe(!stopped);
+    expect(existsSync(pidFile)).toBe(false);
+  }
 });
 
 it("stops the child and resolves when the service is stopped", async () => {
