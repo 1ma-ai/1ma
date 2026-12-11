@@ -233,6 +233,86 @@ describe("runPrPass", () => {
     expect(t.prStore.claimants("example/app", 7)).toEqual([]);
   });
 
+  it("reads a chat no listing holds for every pull request it held, whichever repositories stay watched", async () => {
+    const repos = ["example/app", "example/lib"];
+    const pulls = repos.map((repo, i) =>
+      pull(i + 1, { repo, headRepo: repo, headRef: `feature/${i + 1}` }),
+    );
+    const watch = (watched: string[]) =>
+      repoPolicy(
+        watched.map((repo) => ({ repo, accounts: { mac: [], linux: ["linux-bot"] } })),
+        [],
+      );
+    const metadata: Record<string, unknown> = {
+      thr_f: {
+        claims: pulls.map((pr) => ({
+          repo: pr.repo,
+          number: pr.number,
+          branch: pr.headRef,
+          claimedAt: 1,
+          checkoutConfirmed: true,
+        })),
+      },
+    };
+    const t = setup({
+      folder: true,
+      threads: { mac: [], linux: [{ id: "thr_f" }] },
+      policy: watch(repos),
+      pulls,
+      metadata,
+    });
+    await t.run(10_000);
+    t.archive("linux");
+    await t.run(20_000);
+    for (const pr of pulls)
+      expect(t.prStore.get(pr.repo, pr.number)).toMatchObject({
+        deliveryThreadId: "thr_f",
+        linkConfirmedAt: 20_000,
+      });
+    t.settings.policy = watch(["example/lib"]);
+    delete metadata["thr_f"];
+    await t.run(30_000);
+    expect(t.prStore.get("example/lib", 2)).toMatchObject({ deliveryThreadId: null });
+    expect(t.prStore.claimants("example/lib", 2)).toEqual([]);
+  });
+
+  it("links no new pull request to a listed chat whose project became excluded, though it holds another's link", async () => {
+    const metadata: Record<string, unknown> = { thr_linux: claimsOf(7) };
+    const t = setup({
+      threads: { mac: [], linux: [{ id: "thr_linux", branch: "feature/7" }] },
+      policy: repoPolicy(
+        [{ repo: "example/app", accounts: { mac: ["mac-bot"], linux: ["linux-bot"] } }],
+        ["example/private"],
+      ),
+      metadata,
+      pulls: [pull(7), pull(8)],
+    });
+    await t.run(10_000);
+    expect(t.prStore.get("example/app", 7)).toMatchObject({ deliveryThreadId: "thr_linux" });
+    metadata["thr_linux"] = {
+      claims: [...claimsOf(7).claims, ...claimsOf(8).claims],
+    };
+    t.store.applySnapshot(
+      "linux",
+      {
+        threads: [threadSummary({ threadId: "thr_linux", environmentId: "env_thr_linux" })],
+        environments: [
+          { environmentId: "env_thr_linux", projectId: "proj_app", branch: "feature/7" },
+        ],
+        projects: [
+          { projectId: "proj_app", gitRemoteUrl: "https://github.com/example/private.git" },
+        ],
+      },
+      { observedAt: 3, completeness: "complete" },
+      null,
+    );
+    await t.run(20_000);
+    expect(t.prStore.get("example/app", 8)?.deliveryThreadId ?? null).toBeNull();
+    expect(t.prStore.get("example/app", 8)?.linkConfirmedAt ?? null).toBeNull();
+    // Seen in the excluded project, it is no claimant read without a listing: nothing confirms it.
+    expect(t.prStore.get("example/app", 7)?.linkConfirmedAt).toBe(10_000);
+  });
+
   describe("keeps a link it cannot see this pass", () => {
     const linked = () =>
       setup({
