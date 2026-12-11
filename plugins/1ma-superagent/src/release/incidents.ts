@@ -723,7 +723,7 @@ export class Incidents {
         cause: row.cause,
         detail: row.detail.slice(0, 600),
       },
-      lastAttempt: this.lastAttempt(target),
+      lastAttempt: this.lastAttempt(target, row.repo),
       decisions: this.decisions(target).map((d) => ({ ...d, at: iso(d.at) })),
       lastFailure: row.last_failure?.slice(0, 300) ?? null,
       earlier: earlier.map((e) => ({
@@ -736,7 +736,8 @@ export class Incidents {
   }
 
   // The newest attempt of the target: its commit, how it ended, why, and the end of its output.
-  private lastAttempt(target: Target) {
+  // A run of another repository under the same target id, or of an unknown one, is left out.
+  private lastAttempt(target: Target, repo: string) {
     if (target.landing === "github") {
       const landing = this.db
         .prepare<
@@ -767,7 +768,7 @@ export class Incidents {
           };
     }
     const run = this.runs.lastFinished(target.id);
-    return run === null
+    return run === null || run.repo !== repo
       ? null
       : {
           attempt: run.attemptId,

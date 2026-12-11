@@ -100,6 +100,7 @@ function harness() {
     store,
     host,
     config: {
+      repo: "o/app",
       repoPath: "/repos/app",
       remote: "origin",
       branch: "main",
@@ -155,6 +156,7 @@ describe("advanceRun", () => {
       intent: null,
       candidateSha: CANDIDATE,
       publishedShaBefore: BASE,
+      repo: "o/app",
     });
     expect(store.liveRun(TARGET)).toBeNull();
   });

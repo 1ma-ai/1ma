@@ -225,6 +225,7 @@ export class Releases {
       store: this.store,
       host: this.io.host,
       config: {
+        repo: target.repo,
         repoPath: target.repoPath,
         remote: "origin",
         branch: "main",

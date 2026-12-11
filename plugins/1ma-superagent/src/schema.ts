@@ -532,4 +532,6 @@ export const MIGRATIONS: string[] = [
     detail TEXT
   ) STRICT`,
   `CREATE INDEX release_pass_log_target ON release_pass_log (target_id, id)`,
+  // The repository a run released, so data of a target id moved to another repository stays apart.
+  `ALTER TABLE release_runs ADD COLUMN repo TEXT`,
 ];

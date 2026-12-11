@@ -716,7 +716,7 @@ describe("incident tasks", () => {
       `Last attempt: {"attempt":"att2","kind":"deploy","commit":"${COMMIT}","outcome":"failed","cause":"install failed","tail":null}`,
     );
     expect(prompt).toContain(
-      `Last pass decisions, newest first: [{"at":"1970-01-01T00:16:40.000Z","action":"idle","detail":"up_to_date"}]`,
+      `Last pass decisions, newest first:\n- {"at":"1970-01-01T00:16:40.000Z","action":"idle","detail":"up_to_date"}`,
     );
   });
 
@@ -756,13 +756,14 @@ describe("incident tasks", () => {
         "INSERT INTO release_incidents (target_id, key, kind, detail, at) VALUES ('gh', 'attempt:att2', 'attempt', ?, 1)",
       )
       .run(esc.repeat(1000));
-    for (let i = 0; i < 5; i++)
+    for (let i = 1; i <= 5; i++)
       f.db
         .prepare(
           `INSERT INTO release_decisions (target_id, mode, at, line, reason, action, retryable)
-           VALUES ('gh', 'live', 1, ?, ?, 'idle', ?)`,
+           VALUES ('gh', 'live', ?, ?, ?, 'idle', ?)`,
         )
         .run(
+          i,
           JSON.stringify({ kind: "up_to_date", sha: COMMIT }),
           esc.repeat(300),
           JSON.stringify({ attempt: { id: "att2", commit: COMMIT }, backoffs: [], retryAt: false }),
@@ -790,12 +791,16 @@ describe("incident tasks", () => {
       "Finish with sa_incident_finish",
       "\nStop: {",
       "\nLast attempt: {",
-      "\nLast pass decisions, newest first: [",
+      "\nLast pass decisions, newest first:\n- {",
       "\nAn earlier task on this stop ended without a result: ",
       "\nEarlier incidents of the same cause, newest first: [",
       "\nRelease status now: ",
     ])
       expect(prompt).toContain(label);
+    for (const i of [5, 4, 3, 2, 1])
+      expect(prompt).toContain(
+        `\n- {"at":"${new Date(i).toISOString()}","action":"idle","detail":"\\u001b`,
+      );
   });
 
   it("gives a push target's task its last five pass decisions", async () => {
@@ -814,16 +819,65 @@ describe("incident tasks", () => {
         .run(i, `a${i}`, `d${i}`);
     f.hold();
     await f.pass();
-    const line = (f.spawned[0]?.prompt ?? "")
-      .split("\n")
-      .find((l) => l.startsWith("Last pass decisions"));
-    expect(JSON.parse(line!.slice(line!.indexOf("[")))).toEqual(
+    const lines = (f.spawned[0]?.prompt ?? "").split("\n");
+    const first = lines.indexOf("Last pass decisions, newest first:") + 1;
+    expect(lines[first + 5]?.startsWith("- ")).toBe(false);
+    expect(lines.slice(first, first + 5).map((l) => JSON.parse(l.slice(2)) as unknown)).toEqual(
       [7, 6, 5, 4, 3].map((i) => ({
         at: new Date(i).toISOString(),
         action: `a${i}`,
         detail: `d${i}`,
       })),
     );
+  });
+
+  it("gives a task only the last attempt of its own repository under a reused target id", async () => {
+    const f = fixture();
+    f.setTarget({
+      landing: "push",
+      verify: ["./verify"],
+      deploy: ["./deploy"],
+      deployed: ["./deployed"],
+    } as Partial<Target>);
+    const finished = (attempt: string, repo: string | undefined) => {
+      f.runs.insertRun(
+        { targetId: "gh", attemptId: attempt, baseSha: COMMIT, heads: [], mode: "live", repo },
+        1,
+      );
+      f.db
+        .prepare(
+          `UPDATE release_runs SET step = 'failed', outcome = 'red', detail = 'deploy timed out',
+             tail = ? WHERE attempt_id = ?`,
+        )
+        .run(`diagnostic of ${attempt}`, attempt);
+    };
+    const lastAttempt = () =>
+      (f.spawned.at(-1)?.prompt ?? "").split("\n").find((l) => l.startsWith("Last attempt"));
+    finished("r1", "a/b");
+    f.setTarget({ repo: "c/d" });
+    f.setRepo("c/d");
+    f.hold("h1");
+    await f.pass();
+    expect(lastAttempt()).toBe("Last attempt: null");
+    expect(f.spawned.at(-1)?.prompt).not.toContain("diagnostic of r1");
+
+    const again = (attempt: string, repo: string | undefined) => {
+      f.db.prepare("DELETE FROM release_runs").run();
+      f.db.prepare("DELETE FROM release_incident_tasks").run();
+      f.runs.liftHolds("gh", ["plugin"]);
+      finished(attempt, repo);
+      f.hold(attempt);
+    };
+    again("r2", undefined);
+    await f.pass();
+    expect(f.spawned).toHaveLength(2);
+    expect(lastAttempt()).toBe("Last attempt: null");
+
+    again("r3", "c/d");
+    await f.pass();
+    expect(f.spawned).toHaveLength(3);
+    expect(lastAttempt()).toContain(`"attempt":"r3"`);
+    expect(lastAttempt()).toContain(`"tail":"diagnostic of r3"`);
   });
 
   it("names in the status every open stop no task solved, not only the newest", async () => {
