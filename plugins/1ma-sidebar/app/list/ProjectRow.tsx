@@ -1895,7 +1895,8 @@ function ShowMoreThreadsRow({
       className={cn(
         SIDEBAR_ROW_BASE_CLASS,
         COARSE_POINTER_ROW_HEIGHT_CLASS,
-        "cursor-pointer text-left text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
+        SIDEBAR_GROUP_TEXT_CLASS,
+        "cursor-pointer text-left text-xs outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
       )}
       style={{ paddingLeft: getSidebarThreadRowPaddingLeft(depth) }}
     >
@@ -1903,7 +1904,7 @@ function ShowMoreThreadsRow({
         <Icon
           name="ChevronRight"
           aria-hidden
-          className={cn("size-3.5", expanded ? "-rotate-90" : "rotate-90")}
+          className={cn("size-3", expanded ? "-rotate-90" : "rotate-90")}
         />
       </span>
       <span data-sidebar-show-more-label="" className="min-w-0 flex-1 truncate">

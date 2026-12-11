@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { strings } from "../../strings.js";
 import { WORKPLACES, type ChatDefaults, type NewChat } from "../contract.js";
 import { FIRST_MESSAGE_MAX } from "../limits.js";
-import { Field } from "./field.js";
+import { Field, NATIVE_SELECT_CLASS } from "./field.js";
 
 const text = strings.newChat;
 const LAST = "last";
@@ -30,7 +30,7 @@ function Choice({
       id={id}
       value={value ?? LAST}
       onChange={(event) => onChange(event.target.value === LAST ? undefined : event.target.value)}
-      className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base"
+      className={NATIVE_SELECT_CLASS}
     >
       <option value={LAST}>{text.lastTime}</option>
       {options.map((option) => (

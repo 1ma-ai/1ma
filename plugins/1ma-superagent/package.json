@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@get-bb/plugin-sdk": "0.6.132",
+    "@radix-ui/react-slot": "^1.2.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {
@@ -19,6 +20,9 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "better-sqlite3": "12.11.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "tailwind-merge": "^3.4.0",
     "typescript": "^5.9.0",
     "vitest": "^4.1.0"
   },

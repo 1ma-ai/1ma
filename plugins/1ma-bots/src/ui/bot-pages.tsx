@@ -24,7 +24,7 @@ import { lookOfBot } from "../avatar.js";
 import { botsRpc, type BotDetail, type Look, type BotSummary, type NewChat } from "../contract.js";
 import { GOAL_MAX, MEMORY_MAX } from "../limits.js";
 import { randomLook } from "../appearance.js";
-import { Field } from "./field.js";
+import { Field, NATIVE_SELECT_CLASS } from "./field.js";
 import { LookImage, LookPicker } from "./look-picker.js";
 import { NewChatFields } from "./new-chat-fields.js";
 import { PANEL_PATH } from "./panel.js";
@@ -433,7 +433,7 @@ function SectionField({
         onChange={(event) =>
           onChange(event.target.value === NO_SECTION ? null : event.target.value)
         }
-        className="h-8 min-w-0 self-start rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base"
+        className={cn(NATIVE_SELECT_CLASS, "self-start")}
       >
         <option value={NO_SECTION}>{strings.fields.noSection}</option>
         {sections.map((section) => (

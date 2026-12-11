@@ -38,9 +38,9 @@ function* files(dir) {
   }
 }
 
-export function scanDesign(tree) {
+export function scanDesign(tree, roots = ROOTS) {
   const rows = [];
-  for (const root of ROOTS) {
+  for (const root of roots) {
     for (const file of files(path.join(tree, root))) {
       const relative = path.relative(tree, file).split(path.sep).join("/");
       const lines = readFileSync(file, "utf8")
@@ -85,11 +85,8 @@ export function diffDesignInventory(expected, actual) {
   return { added: surplus(after, before), removed: surplus(before, after) };
 }
 
-export function checkDesignInventory(
-  tree,
-  { lockPath = path.join(DESIGN_DIR, "inventory.json"), update = false } = {},
-) {
-  const inventory = formatDesignInventory(scanDesign(tree));
+function checkLock(tree, { roots, lockPath, update, mismatch }) {
+  const inventory = formatDesignInventory(scanDesign(tree, roots));
   if (update) {
     writeFileSync(lockPath, inventory);
     return;
@@ -97,7 +94,40 @@ export function checkDesignInventory(
   const { added, removed } = diffDesignInventory(readFileSync(lockPath, "utf8"), inventory);
   if (added.length === 0 && removed.length === 0) return;
   const lines = [...removed.map((row) => `- ${row}`), ...added.map((row) => `+ ${row}`)];
-  throw new Error(
-    `bb's corners and shadows no longer match desktop/design/inventory.json (${added.length} new or changed, ${removed.length} gone):\n${lines.slice(0, 60).join("\n")}\nGive each new or changed site its role's step (desktop/design/README.md), in a patch where bb's step is wrong, and rerun prepare with --update-design-lock.`,
+  throw new Error(mismatch(added.length, removed.length, lines.slice(0, 60).join("\n")));
+}
+
+export function checkDesignInventory(
+  tree,
+  { lockPath = path.join(DESIGN_DIR, "inventory.json"), update = false } = {},
+) {
+  checkLock(tree, {
+    roots: ROOTS,
+    lockPath,
+    update,
+    mismatch: (added, removed, lines) =>
+      `bb's corners and shadows no longer match desktop/design/inventory.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (desktop/design/README.md), in a patch where bb's step is wrong, and rerun prepare with --update-design-lock.`,
+  });
+}
+
+export const PLUGINS_LOCK = path.join(DESIGN_DIR, "plugins.json");
+
+export function checkPluginsDesign(repo, { lockPath = PLUGINS_LOCK, update = false } = {}) {
+  checkLock(repo, {
+    roots: ["plugins"],
+    lockPath,
+    update,
+    mismatch: (added, removed, lines) =>
+      `The corners and shadows of 1ma's plugins no longer match desktop/design/plugins.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (desktop/design/README.md) and run pnpm run design:update.`,
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const update = process.argv.includes("--update");
+  checkPluginsDesign(path.resolve(DESIGN_DIR, "../.."), { update });
+  console.log(
+    update
+      ? "wrote desktop/design/plugins.json; review its diff before committing"
+      : "the corners and shadows of 1ma's plugins match desktop/design/plugins.json",
   );
 }
