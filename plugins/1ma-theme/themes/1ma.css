@@ -1,13 +1,13 @@
-/* 1ma theme. Started as an exact copy of bb's default palette, typography
- * and terminal colors (apps/app/src/components/ui/theme.css of the bb commit
+/* 1ma theme. Started as an exact copy of bb's default palette, fonts and
+ * terminal colors (apps/app/src/components/ui/theme.css of the bb commit
  * recorded in ../UPSTREAM.md); every value that differs from bb is a
  * deliberate 1ma choice, marked "1ma:" below.
  *
- * 1ma: text colors follow t3code's choices (MIT): Inter and zinc/neutral
- * text colors. Only text roles change; --ink and --canvas stay bb's because
- * bb derives surfaces, hover fills and borders from them. The type scale,
- * corners and shadows are bb's base tokens (desktop patch "design tokens"),
- * the same under every palette. */
+ * 1ma: text colors follow t3code's choices (MIT): zinc/neutral text colors.
+ * Only text roles change; --ink and --canvas stay bb's because bb derives
+ * surfaces, hover fills and borders from them. Text sizes and weights are
+ * bb's; corners and shadows are bb's base tokens (desktop patch "design
+ * tokens"), the same under every palette. */
 
 :root,
 .light {
@@ -48,11 +48,11 @@
   --diff-removed: oklch(0.4 0.17 28);
   --pr-merged: oklch(0.53 0.2 295);
   /* Fonts */
-  /* 1ma: Inter everywhere (bb bundles it, Cyrillic included), system fallback. */
-  --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
+  --font-sans: "Inter Variable", Inter, sans-serif;
   --font-serif: Georgia, serif;
-  /* 1ma: no ui-monospace, some engines map it to a proportional face. */
-  --font-mono: "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
   --font-terminal:
     "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Symbols Nerd Font Mono", ui-monospace,
     SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -165,68 +165,6 @@
 /* 1ma: element rules. Only on semantic roles and data attributes bb emits,
  * never on Tailwind class names; the e2e typography check (e2e/bots) fails
  * when bb moves one of them. */
-
-/* Menus, selects and pickers read like body text. */
-:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]) {
-  font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
-}
-
-:is([role="dialog"], [role="alertdialog"]) h2 {
-  font-size: 1.25rem;
-  line-height: 1.375;
-}
-
-section[data-settings-anchor] h2 {
-  font-size: 1rem;
-  line-height: 1.5rem;
-}
-
-/* A settings row's label (its description is the second paragraph). */
-[data-control-placement] > div:first-child p:first-child {
-  font-weight: 500;
-}
-
-time {
-  font-variant-numeric: tabular-nums;
-}
-
-[data-promptbox-editor-content] .ProseMirror p.is-editor-empty:first-child::before {
-  font-weight: 400;
-}
-
-/* Markdown (chat answers, plans, previews). After the dialog rule, so a
- * heading inside a dialog's markdown keeps the markdown size. */
-[data-markdown-preview] :is(h1, h2, h3, h4) {
-  font-weight: 600;
-  line-height: 1.3;
-}
-[data-markdown-preview] h1 {
-  font-size: 1.25rem;
-}
-[data-markdown-preview] h2 {
-  font-size: 1.125rem;
-}
-[data-markdown-preview] h3 {
-  font-size: 1rem;
-}
-[data-markdown-preview] h4 {
-  font-size: var(--text-sm);
-}
-[data-markdown-preview] :is(h5, h6) {
-  text-transform: none;
-}
-[data-markdown-preview] :not(pre) > code {
-  font-size: 0.85em;
-}
-[data-markdown-preview] :is(pre, pre code) {
-  font-size: 0.8125rem;
-}
-@media (max-width: 767px) and (pointer: coarse) {
-  [data-markdown-preview] :is(pre, pre code) {
-    font-size: var(--text-xs);
-  }
-}
 
 /* Assistant answers read at 90% of the text color; headings, user messages
  * and everything else stay at full color. bb wraps only assistant prose in
