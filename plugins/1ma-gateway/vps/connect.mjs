@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { addressGuard } from "./dns-guard.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { positionals, values } = parseArgs({
@@ -255,11 +256,10 @@ async function readBack(caa) {
 async function dns() {
   const zone = encodeURIComponent(domain);
   const rrsets = await desec("GET", `/domains/${zone}/rrsets/`);
-  const a = rrsets.find((r) => r.subname === "" && r.type === "A");
+  const blocked = addressGuard(rrsets);
+  if (blocked !== null) fail(`${domain}: ${blocked}`);
   const url = accountUrl();
   if (url === null) {
-    if (a !== undefined)
-      fail(`${domain} has an A record but Caddy has no ACME account: remove the A record first`);
     fail(
       "Caddy has not registered its ACME account yet: reload the plugin, wait a minute, run again",
     );

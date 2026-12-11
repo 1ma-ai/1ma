@@ -31,7 +31,8 @@ it("accepts only /h/<routine>/<token> as a hook address", () => {
 it("routes a hook to the bots intake with the routine and token as headers, never in the URL", () => {
   const file = caddyfile(CONFIG, "/data", 38886);
   expect(file).toContain(`path_regexp hook ${HOOK_PATH}`);
-  expect(file).toContain(`rewrite * ${ROUTE}\n`);
+  // The trailing "?" replaces the caller's query with none.
+  expect(file).toContain(`rewrite * ${ROUTE}?\n`);
   expect(file).toContain("header_up X-1ma-Routine {re.hook.1}");
   expect(file).toContain("header_up X-1ma-Token {re.hook.2}");
   expect(file).toContain("header_up Host 127.0.0.1:38886");

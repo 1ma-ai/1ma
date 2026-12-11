@@ -79,7 +79,7 @@ ${acme}			disable_http_challenge
 		request_body {
 			max_size ${BODY_MAX}
 		}
-		rewrite * ${ROUTE}
+		rewrite * ${ROUTE}?
 		reverse_proxy ${upstream} {
 			header_up Host ${upstream}
 			header_up X-1ma-Routine {re.hook.1}

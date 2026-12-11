@@ -104,7 +104,8 @@ systemctl daemon-reload
 systemctl enable frps-policy frps
 systemctl restart frps-policy frps
 
-# Only SSH, the tunnel's control port and HTTPS come in.
+# Only SSH, the tunnel's control port and HTTPS come in; rules from before are dropped.
+ufw --force reset
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow 22/tcp
@@ -113,5 +114,6 @@ ufw allow 7000/tcp
 ufw --force enable
 
 sleep 2
-systemctl is-active frps-policy frps
+systemctl is-active frps-policy
+systemctl is-active frps
 echo "setup done"

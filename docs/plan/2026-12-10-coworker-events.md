@@ -261,7 +261,7 @@ Two facts change how the gateway is run; what it does and the review findings ab
   services" cannot hold. Instead a new plugin **`1ma-gateway`** (`bb-plugin-1ma-gateway`, server
   entry, nothing visible to the user yet) runs `frpc` and Caddy as its child processes: it starts
   them when its configuration file exists, restarts either one after it exits (1 s, doubling to
-  60 s, reset after 10 minutes up), and stops both in `dispose` (TERM, KILL after 5 s). It lives
+  60 s, reset after 5 minutes up: bb's own service supervisor), and stops both in `dispose` (TERM, KILL after 5 s). It lives
   and updates with 1ma, needs nothing outside it, and later serves clients the same way. Repo rule:
   a missing ability is a plugin first, not a script on a schedule.
 - **A 1ma process that dies without `dispose`** can leave both children running (Linux reparents
