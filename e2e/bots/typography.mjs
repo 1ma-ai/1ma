@@ -263,6 +263,10 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   await page.keyboard.press("ArrowDown");
   const menu = page.getByRole("menu", { name: "Pane arrangement", exact: true });
   await menu.waitFor({ timeout: 10_000 });
+  // The shot shows the menu once its fade-in has ended.
+  await menu.evaluate((node) =>
+    Promise.all(node.getAnimations({ subtree: true }).map((run) => run.finished)),
+  );
   await shoot(page, `${name}-pane-menu`);
   const paneMenu = await ownShape(menu);
   const moveTile = (await ownShape(menu.getByRole("menuitem", { name: "Move left", exact: true })))

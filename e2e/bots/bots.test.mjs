@@ -1671,28 +1671,25 @@ describe("1ma-sidebar with the bots block", () => {
 // base and hold under bb's own palette too. Screenshots before (bb's palette)
 // and after.
 describe("1ma theme typography", () => {
-  const EXPECTED = {
-    desktop: {
-      body: 14,
-      heading: 18,
-      codeBlock: 13,
-      composer: 14,
-      sidebarRow: 14,
-      menuItem: 14,
-      dialogTitle: 20,
-      settingsTitle: 16,
-    },
-    phone: {
-      body: 16,
-      heading: 18,
-      codeBlock: 14,
-      composer: 16,
-      sidebarRow: 16,
-      menuItem: 16,
-      dialogTitle: 20,
-      settingsTitle: 16,
-    },
-  };
+  // Text keeps bb's sizes and weights under every palette: the 1ma palette
+  // changes text colours only. bb's body text is 13px on desktops and 15px
+  // on phones.
+  const BB_BODY = { desktop: 13, phone: 15 };
+  // What bb's palette drew, by device and theme, for the 1ma palette to match.
+  const bbType = {};
+  const typeOf = (seen, chrome) => ({
+    body: px(seen.body),
+    heading: px(seen.heading.size),
+    headingWeight: seen.heading.weight,
+    inlineCode: px(seen.inlineCode),
+    codeBlock: px(seen.codeBlock),
+    composer: px(seen.composer),
+    sidebarRow: chrome.sidebarRow,
+    menuItem: chrome.menuItem,
+    dialogTitle: chrome.dialogTitle,
+    settingsTitle: chrome.settingsTitle,
+    settingsLabel: chrome.settingsLabel,
+  });
   // Corners and shadows by role, t3's: menu items 4; task rows, tooltips
   // and a question's options 6; controls, menus, popovers and code blocks 8;
   // settings groups 12; dialogs, the composer, the user's bubble and the cards
@@ -1866,7 +1863,7 @@ describe("1ma theme typography", () => {
   ]) {
     for (const device of Object.keys(DEVICES)) {
       for (const theme of ["light", "dark"]) {
-        it(`${tag === "before" ? "keeps the type scale, corners and shadows under bb's palette" : "applies the 1ma type"} on a ${device} in the ${theme} theme`, async () => {
+        it(`${tag === "before" ? "keeps bb's type, corners and shadows under bb's palette" : "keeps bb's type under the 1ma palette"} on a ${device} in the ${theme} theme`, async () => {
           usePalette(palette);
           const { appearance } = await server.api("GET", "/system/config");
           assert.equal(appearance.themeId, palette);
@@ -1881,7 +1878,6 @@ describe("1ma theme typography", () => {
             await shoot(page, name);
             const seen = await measure(page);
             assert.equal(seen.phoneScale, device === "phone", "the phone type scale applies");
-            const want = EXPECTED[device];
             const [lift, menuShadow] = await shadowsOf(page, [
               SHADOW[theme].lift,
               SHADOW[theme].menu,
@@ -1889,23 +1885,21 @@ describe("1ma theme typography", () => {
             assert.deepEqual(
               {
                 body: px(seen.body),
-                composer: px(seen.composer),
                 composerRadius: seen.composerSurface.radius,
                 composerLift: seen.composerSurface.shadow.endsWith(lift),
               },
               {
-                body: want.body,
-                composer: want.composer,
+                body: BB_BODY[device],
                 composerRadius: SHAPE.composer,
                 composerLift: true,
               },
-              `bb's base carries the type scale and the composer's shape (${seen.composerSurface.shadow})`,
+              `bb's type scale and bb's base carry the composer's shape (${seen.composerSurface.shadow})`,
             );
             const stockPlugin = await page.addStyleTag({ content: STOCK_PLUGIN_THEME });
             assert.equal(
               px((await measure(page)).body),
-              want.body,
-              "a plugin built against stock bb does not reset the type scale",
+              BB_BODY[device],
+              "a plugin built against stock bb does not change the body text's size",
             );
             await stockPlugin.evaluate((node) => node.remove());
             const composer = await measureComposer(page, {
@@ -2056,6 +2050,7 @@ describe("1ma theme typography", () => {
                 threadTitle: THREAD_TITLE,
                 statusThreads,
               });
+              bbType[`${device}-${theme}`] = typeOf(seen, chrome);
               await assertShapes(chrome);
               assert.deepEqual(problems, []);
               return;
@@ -2063,24 +2058,6 @@ describe("1ma theme typography", () => {
 
             assert.ok(seen.interLoaded, "Inter is loaded");
             assert.match(seen.proseFont, /^"Inter Variable"/);
-            assert.deepEqual(
-              {
-                body: px(seen.body),
-                heading: px(seen.heading.size),
-                headingWeight: seen.heading.weight,
-                inlineCode: px(seen.inlineCode),
-                codeBlock: px(seen.codeBlock),
-                composer: px(seen.composer),
-              },
-              {
-                body: want.body,
-                heading: want.heading,
-                headingWeight: "600",
-                inlineCode: px(want.body * 0.85),
-                codeBlock: want.codeBlock,
-                composer: want.composer,
-              },
-            );
             const [text, ink, answer] = await colorsOf(page, [
               TEXT[theme],
               INK[theme],
@@ -2100,7 +2077,7 @@ describe("1ma theme typography", () => {
               "text uses the 1ma color, answers at 90%; bb's ink, which surfaces derive from, is unchanged",
             );
 
-            const { menu, shapes, ...chrome } = await measureChrome(page, {
+            const { menu, shapes, status, ...chrome } = await measureChrome(page, {
               device,
               name,
               threadId: sample,
@@ -2111,14 +2088,18 @@ describe("1ma theme typography", () => {
               STATUS[theme].working,
               STATUS[theme].done,
             ]);
-            assert.deepEqual(chrome, {
-              sidebarRow: want.sidebarRow,
-              status: { working, done: { color: done, width: "6px", height: "6px" } },
-              menuItem: want.menuItem,
-              dialogTitle: want.dialogTitle,
-              settingsTitle: want.settingsTitle,
-              settingsLabel: { size: want.body, weight: "500" },
+            assert.deepEqual(status, {
+              working,
+              done: { color: done, width: "6px", height: "6px" },
             });
+            const type = typeOf(seen, chrome);
+            const bb = bbType[`${device}-${theme}`];
+            assert.ok(bb, "bb's palette was measured first");
+            assert.deepEqual(
+              type,
+              bb,
+              `the 1ma palette changes no text size or weight\nactual ${JSON.stringify(type)}\nwanted ${JSON.stringify(bb)}`,
+            );
             await assertShapes({ menu, shapes });
             assert.deepEqual(problems, []);
           } finally {
