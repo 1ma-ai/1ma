@@ -19,10 +19,12 @@ The phone app's radius mirror and generated native theme follow theme.css
 to keep their tests green.
 ---
  apps/app/src/components/ui/theme.css          | 84 +++++++++----------
+ apps/app/src/components/ui/theme.test.ts      |  4 +-
+ apps/cli/src/__tests__/plugin-build.test.ts   |  2 +-
  apps/mobile/global.css                        |  6 +-
  .../src/theme/generate-native-theme.test.ts   |  6 +-
  apps/mobile/src/theme/theme.native.ts         |  6 +-
- 4 files changed, 51 insertions(+), 51 deletions(-)
+ 6 files changed, 54 insertions(+), 54 deletions(-)
 
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
 index a741dde..8910a44 100644
@@ -164,6 +166,34 @@ index a741dde..8910a44 100644
    /* ANSI 16-color palette (dark mode) tuned for readable terminal output. */
    --ansi-0: #858585;
    --ansi-1: #d85e5e;
+diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
+index 1055ce6..5205a74 100644
+--- a/apps/app/src/components/ui/theme.test.ts
++++ b/apps/app/src/components/ui/theme.test.ts
+@@ -321,8 +321,8 @@ describe("theme.css Cadence text tokens", () => {
+     expect(css).toMatch(
+       /--color-destructive-text:\s*var\(--destructive-text\);/,
+     );
+-    expect(css).toMatch(/--text-2xs:\s*0\.625rem;/);
+-    expect(css).toMatch(/--text-2xs--line-height:\s*0\.875rem;/);
++    expect(css).toMatch(/--text-2xs:\s*0\.6875rem;/);
++    expect(css).toMatch(/--text-2xs--line-height:\s*1rem;/);
+   });
+ 
+   for (const mode of MODES) {
+diff --git a/apps/cli/src/__tests__/plugin-build.test.ts b/apps/cli/src/__tests__/plugin-build.test.ts
+index f77c00f..f32dbd4 100644
+--- a/apps/cli/src/__tests__/plugin-build.test.ts
++++ b/apps/cli/src/__tests__/plugin-build.test.ts
+@@ -125,7 +125,7 @@ describe("buildPluginApp", () => {
+     );
+     expect(css).toMatch(/\.rounded-lg\s*\{[^}]*var\(--radius\)/);
+     expect(css).toMatch(/\.text-sm\s*\{[^}]*var\(--text-sm/);
+-    expect(css).toContain("--text-sm:.8125rem");
++    expect(css).toContain("--text-sm:.875rem");
+     expect(css).toContain(".animate-in");
+     expect(css).toContain(".fade-in-0");
+     const scope =
 diff --git a/apps/mobile/global.css b/apps/mobile/global.css
 index 1bd554c..8075213 100644
 --- a/apps/mobile/global.css
