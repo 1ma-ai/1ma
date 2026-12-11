@@ -446,9 +446,9 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   const input = await ownShape(field);
   const selectTrigger = { ...(await ownShape(trigger)), line: await lineOf(trigger) };
 
-  // The badge of the marketplace every server starts with.
+  // The badge of the marketplaces every server starts with.
   await page.goto(`${server.url}/settings/marketplaces`);
-  const official = page.getByText("Official", { exact: true });
+  const official = page.getByText("Official", { exact: true }).first();
   await waitDrawn(page, official, `${name}-marketplaces`);
   await shoot(page, `${name}-marketplaces`);
   const badge = await ownShape(official);
