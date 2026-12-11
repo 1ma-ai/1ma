@@ -251,6 +251,7 @@ only) **before part 2a is coded**:
   plugin reloads, rewrites to the plugin route and sends the local upstream `Host` (bb's host guard
   refuses a public host name). Both Caddy log streams drop the token. Both as user systemd services.
   The tunnel never reaches the 1ma server port itself.
+
 ### Revision of 11.12.2026 (step 3, before code)
 
 Two facts change how the gateway is run; what it does and the review findings above stay.
@@ -291,7 +292,7 @@ Two facts change how the gateway is run; what it does and the review findings ab
   nobody can validate for it; (2) Caddy starts and registers its Let's Encrypt account on this
   server (its first order fails while there is no `A`); (3) the script reads the account URL from
   Caddy's storage and publishes `CAA 0 issue "letsencrypt.org; accounturi=<url>;
-  validationmethods=tls-alpn-01"` and `CAA 0 issuewild ";"`; (4) it reads them back from both
+validationmethods=tls-alpn-01"` and `CAA 0 issuewild ";"`; (4) it reads them back from both
   deSEC name servers; (5) only then it publishes `A` to the VPS and reloads the plugin. It refuses
   to publish `A` while the CAA set differs.
 - **Caddy** listens on `127.0.0.1` only (`default_bind`, its HTTP port moved to loopback and

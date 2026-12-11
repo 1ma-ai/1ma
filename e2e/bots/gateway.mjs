@@ -40,6 +40,11 @@ function start(name, command, args, env = {}) {
   child.stdout.pipe(log);
   child.stderr.pipe(log);
   children.push(child);
+  child.ended = new Promise((_, reject) => {
+    child.once("error", (error) => reject(new Error(`${name} did not start: ${error.message}`)));
+    child.once("exit", (code, sig) => reject(new Error(`${name} exited (${code ?? sig})`)));
+  });
+  child.ended.catch(() => {});
   return child;
 }
 
@@ -117,7 +122,7 @@ export async function startServers() {
   const pebbleCa = authority("pebble", ["DNS:localhost", "IP:127.0.0.1"]);
   const token = randomBytes(32).toString("base64url");
 
-  start("policy", "python3", [
+  const policy = start("policy", "python3", [
     path.join(pluginDir, "vps/frps-policy.py"),
     String(POLICY_PORT),
     DOMAIN,
@@ -143,7 +148,7 @@ path = "/"
 ops = ["NewProxy"]
 `,
   );
-  start("frps", path.join(tools, "frps"), ["-c", path.join(root, "frps.toml")]);
+  const frps = start("frps", path.join(tools, "frps"), ["-c", path.join(root, "frps.toml")]);
   writeFileSync(
     path.join(root, "pebble.json"),
     JSON.stringify({
@@ -159,11 +164,19 @@ ops = ["NewProxy"]
       },
     }),
   );
-  start("pebble", path.join(tools, "pebble"), ["-config", path.join(root, "pebble.json")], {
-    PEBBLE_VA_NOSLEEP: "1",
-    PEBBLE_WFE_NONCEREJECT: "0",
-  });
-  await Promise.all([FRPS_PORT, PEBBLE_PORT, PEBBLE_MANAGEMENT_PORT].map(listening));
+  const pebble = start(
+    "pebble",
+    path.join(tools, "pebble"),
+    ["-config", path.join(root, "pebble.json")],
+    {
+      PEBBLE_VA_NOSLEEP: "1",
+      PEBBLE_WFE_NONCEREJECT: "0",
+    },
+  );
+  await Promise.race([
+    Promise.all([POLICY_PORT, FRPS_PORT, PEBBLE_PORT, PEBBLE_MANAGEMENT_PORT].map(listening)),
+    ...[policy, frps, pebble].map((child) => child.ended),
+  ]);
   return {
     domain: DOMAIN,
     server: { address: "127.0.0.1", port: FRPS_PORT, name: FRPS_NAME },
