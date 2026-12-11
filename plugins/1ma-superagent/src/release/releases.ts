@@ -350,13 +350,13 @@ export class Releases {
     for (const helper of stale) await this.settleHelper(helper.repo, helper.pr, helper.head_sha);
   }
 
-  private async settleHelper(repo: string, pr: number, head: string): Promise<boolean> {
+  private async settleHelper(repo: string, pr: number, head: string) {
     let found: string | null;
     try {
       found = await this.io.findHelper(repo, pr, head);
     } catch (error) {
       this.io.warn(`helper lookup ${repo}#${pr}: ${String(error).slice(0, 300)}`);
-      return false;
+      return;
     }
     if (found === null) {
       this.db
@@ -364,10 +364,9 @@ export class Releases {
           "DELETE FROM release_helpers WHERE repo = ? AND pr = ? AND head_sha = ? AND thread_id IS NULL",
         )
         .run(repo, pr, head);
-      return false;
+      return;
     }
     this.bindHelper(repo, pr, head, found);
-    return true;
   }
 
   private bindHelper(repo: string, pr: number, head: string, thread: string) {
@@ -500,8 +499,8 @@ export class Releases {
       });
       this.bindHelper(target.repo, row.pr, row.head_sha, thread);
     } catch (error) {
+      // The task may exist even though its start failed; `bindHelpers` looks it up later.
       this.io.warn(`helper spawn ${target.repo}#${row.pr}: ${String(error).slice(0, 300)}`);
-      await this.settleHelper(target.repo, row.pr, row.head_sha);
     }
   }
 

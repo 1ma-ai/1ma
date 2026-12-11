@@ -80,6 +80,12 @@ function fixture(mode: "live" | "shadow" = "live") {
         "reviewer",
     ),
     find: vi.fn(async (): Promise<string | null> => null),
+    runsAs: vi.fn(
+      async (
+        _thread: string,
+      ): Promise<{ providerId: string; model: string; reasoningLevel: string } | null> =>
+        io.spawn.mock.lastCall?.[3] ?? null,
+    ),
     clean: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
     send: vi.fn(async (_message: unknown, _row: unknown) => "queued" as const),
@@ -494,6 +500,69 @@ it("needs passing reviews from two families when an earlier claimant's family is
   expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
   f.db.prepare("UPDATE release_reviews SET model_key=? WHERE attempt=2").run(key(opus));
   expect(f.queue()).toEqual([]);
+});
+
+it("needs one more family for each author whose family is unknown", async () => {
+  const f = family([opus, astra, glm, deepseek]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.claimant("acp-opencode", "first");
+  f.record({}, "first");
+  f.links.markChatModelGap("a/b", 1, "acp-opencode");
+  f.claimant("acp-other", "third");
+  f.record({}, "third");
+  f.links.observeChatModel("a/b", 1, "acp-other", "kimi-k3", 1);
+  f.claimant("codex", "second");
+  f.record({}, "second");
+  for (const reviewer of [opus, glm]) {
+    await f.pass();
+    expect(f.spawned().at(-1)).toEqual({ ...reviewer, reasoningLevel: "high" });
+    await f.reviews.verdict("reviewer", { blockers: [] });
+    expect(f.queue()).toEqual([]);
+    f.keep();
+  }
+  await f.pass();
+  expect(f.spawned().at(-1)).toEqual({ ...deepseek, reasoningLevel: "high" });
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
+});
+
+it("says when no configured reviewer family is left, apart from a limit", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.claimant("acp-opencode", "first");
+  f.record({}, "first");
+  f.links.markChatModelGap("a/b", 1, "acp-opencode");
+  f.claimant("acp-other", "third");
+  f.record({}, "third");
+  f.links.observeChatModel("a/b", 1, "acp-other", "kimi-k3", 1);
+  f.claimant("codex", "second");
+  f.record({}, "second");
+  for (let i = 0; i < 2; i++) {
+    await f.pass();
+    await f.reviews.verdict("reviewer", { blockers: [] });
+    f.keep();
+  }
+  await f.pass();
+  expect(f.rows().at(-1)).toMatchObject({ state: "waiting_models", owner_attention: "no_family" });
+  expect(f.queue()).toEqual([]);
+});
+
+it("refuses a verdict from a model other than the one asked", async () => {
+  const f = family([opus, astra, glm]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...astra, reasoningLevel: "high" }]);
+  f.io.runsAs.mockResolvedValueOnce({ ...opus, reasoningLevel: "high" });
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  f.io.runsAs.mockResolvedValueOnce({ ...glm, reasoningLevel: "high" });
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  f.io.runsAs.mockResolvedValueOnce({ ...astra, reasoningLevel: "medium" });
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  f.io.runsAs.mockResolvedValueOnce(null);
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(false);
+  expect(f.rows()[0]?.state).toBe("running");
+  expect(await f.reviews.verdict("reviewer", { blockers: [] })).toBe(true);
+  expect(f.queue()).toEqual([{ pr: 1, sha: pull.headSha }]);
 });
 
 it("takes a known author's single passing review as enough", async () => {

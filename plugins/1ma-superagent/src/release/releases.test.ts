@@ -386,6 +386,24 @@ it("starts one helper per head when two passes overlap on several heads", async 
   expect(f.io.spawnHelper.mock.calls.map(([, request]) => request.pr).sort()).toEqual([1, 2]);
 });
 
+it("binds a helper that shows up late after its start seemed to fail", async () => {
+  const f = fixture();
+  f.record(1, H1);
+  f.review(1, H1, {
+    blockers: [{ file: "x", line: 1, scenario: "s" }],
+    attention: "author_silent",
+  });
+  f.io.spawnHelper.mockRejectedValueOnce(Error("lost response"));
+  f.io.findHelper.mockResolvedValue(null);
+  await f.pass();
+  await f.pass();
+  f.io.findHelper.mockResolvedValue("thr_late");
+  f.tick(5 * 60_000);
+  await f.pass();
+  expect(f.io.spawnHelper).toHaveBeenCalledOnce();
+  expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBe("thr_late");
+});
+
 it("starts no helper for a shadow target", async () => {
   const f = fixture("shadow");
   f.record(1, H1);
@@ -397,7 +415,7 @@ it("starts no helper for a shadow target", async () => {
   expect(f.io.spawnHelper).not.toHaveBeenCalled();
 });
 
-it("starts the helper again on the next pass when the spawn surely failed", async () => {
+it("starts the helper again only once a late lookup finds no task", async () => {
   const f = fixture();
   f.record(1, H1);
   f.review(1, H1, {
@@ -407,6 +425,9 @@ it("starts the helper again on the next pass when the spawn surely failed", asyn
   f.io.spawnHelper.mockRejectedValueOnce(Error("boom"));
   await f.pass();
   expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBeNull();
+  await f.pass();
+  expect(f.io.spawnHelper).toHaveBeenCalledOnce();
+  f.tick(5 * 60_000);
   await f.pass();
   expect(f.io.spawnHelper).toHaveBeenCalledTimes(2);
   expect(f.releases.view(true).targets[0]?.queue[0]?.helperThreadId).toBe("thr_helper");
@@ -459,6 +480,7 @@ it("delivers a release message after the pull request was merged", async () => {
       prepare: vi.fn(),
       spawn: vi.fn(),
       find: vi.fn(),
+      runsAs: vi.fn(),
       resume: vi.fn(),
       clean: vi.fn(async () => {}),
       language: async () => "en" as const,

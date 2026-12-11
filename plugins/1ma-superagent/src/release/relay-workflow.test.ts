@@ -46,9 +46,11 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
   const sent: string[] = [];
   const reviewers: Record<string, { review: { attemptId: string } }> = {};
   const prompts = new Map<string, string>();
+  const runs = new Map<string, Parameters<PluginBbSdk["threads"]["spawn"]>[0]>();
   const spawn = vi.fn(async (args: Parameters<PluginBbSdk["threads"]["spawn"]>[0]) => {
     const id = "thr_review" + (Object.keys(reviewers).length + 1);
     reviewers[id] = reviewMetadata.parse(args.pluginMetadata);
+    runs.set(id, args);
     prompts.set(id, args.prompt ?? "");
     return makeThreadResponse({ id });
   });
@@ -99,7 +101,23 @@ async function twoServers(options: { listed?: boolean; authorProject?: string } 
           },
         },
         get: async ({ threadId }) =>
-          makeThreadResponse({ id: threadId, originPluginId: "1ma-superagent" }),
+          makeThreadResponse({
+            id: threadId,
+            originPluginId: "1ma-superagent",
+            providerId: runs.get(threadId)?.providerId,
+          }),
+        defaultExecutionOptions: async ({ threadId }) => {
+          const run = runs.get(threadId);
+          return run?.model === undefined
+            ? null
+            : {
+                model: run.model,
+                reasoningLevel: run.reasoningLevel ?? "medium",
+                permissionMode: "auto" as const,
+                serviceTier: "default",
+                source: "client/thread/start" as const,
+              };
+        },
         getPluginMetadata: async ({ threadId }) => reviewers[threadId],
         delete: async ({ threadId }) => ({ ok: true, threadId }),
       },

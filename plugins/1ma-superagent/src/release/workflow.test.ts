@@ -72,9 +72,11 @@ it.each([
     const removed: string[] = [];
     const prompts = new Map<string, string>();
     const dispatched: string[] = [];
+    const runs = new Map<string, Parameters<PluginBbSdk["threads"]["spawn"]>[0]>();
     const spawn = vi.fn(async (args: Parameters<PluginBbSdk["threads"]["spawn"]>[0]) => {
       const id = "thr_review" + (Object.keys(reviewers).length + 1);
       reviewers[id] = reviewMetadata.parse(args.pluginMetadata);
+      runs.set(id, args);
       prompts.set(id, args.prompt ?? "");
       if (id === "thr_review1") throw Error("response lost");
       return makeThreadResponse({ id });
@@ -136,7 +138,23 @@ it.each([
             },
           },
           get: async ({ threadId }) =>
-            makeThreadResponse({ id: threadId, originPluginId: "1ma-superagent" }),
+            makeThreadResponse({
+              id: threadId,
+              originPluginId: "1ma-superagent",
+              providerId: runs.get(threadId)?.providerId,
+            }),
+          defaultExecutionOptions: async ({ threadId }) => {
+            const run = runs.get(threadId);
+            return run?.model === undefined
+              ? null
+              : {
+                  model: run.model,
+                  reasoningLevel: run.reasoningLevel ?? "medium",
+                  permissionMode: "auto" as const,
+                  serviceTier: "default",
+                  source: "client/thread/start" as const,
+                };
+          },
           getPluginMetadata: async ({ threadId }) => reviewers[threadId],
           delete: async ({ threadId, childThreadsConfirmed }) => {
             if (!childThreadsConfirmed) throw Error("child_threads_confirmation_required");

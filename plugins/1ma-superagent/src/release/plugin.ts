@@ -149,6 +149,19 @@ export function registerRelease(
           mode: "auto",
         });
     },
+    runsAs: async (threadId) => {
+      const [thread, options] = await Promise.all([
+        bb.sdk.threads.get({ threadId, signal }),
+        bb.sdk.threads.defaultExecutionOptions({ threadId, signal }),
+      ]);
+      return options === null
+        ? null
+        : {
+            providerId: thread.providerId,
+            model: options.model,
+            reasoningLevel: options.reasoningLevel,
+          };
+    },
     clean: async (row) => {
       try {
         if (row.thread_id) {
