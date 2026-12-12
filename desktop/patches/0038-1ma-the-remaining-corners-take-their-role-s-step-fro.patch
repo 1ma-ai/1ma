@@ -1,73 +1,85 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <noreply@1ma.invalid>
-Date: Sat, 12 Dec 2026 21:03:31 +0100
+Date: Sat, 12 Dec 2026 22:01:29 +0100
 Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  scale
 
 ---
- .../components/dialogs/AddMachineDialog.tsx   |  2 +-
- .../dialogs/ProjectMachineSetupDialog.tsx     |  2 +-
- .../machines/MachineReconnectDialog.tsx       |  2 +-
- .../components/machines/MoveServerDialog.tsx  |  4 +-
- .../plugin/PluginSidebarFooterItems.tsx       |  2 +-
- .../plugin/management/AddPluginDialog.tsx     |  6 +-
- .../promptbox/CompactBeforeSendChip.tsx       |  2 +-
- .../promptbox/MicrophonePreferences.tsx       |  4 +-
- .../settings/BrowserImportDialog.tsx          |  4 +-
- .../settings/BrowserSettingsSection.tsx       |  2 +-
- .../settings/KeyboardSettingsSection.tsx      |  2 +-
- .../settings/MarketplacesSettingsSection.tsx  |  2 +-
- .../settings/SidebarFooterSettings.tsx        |  2 +-
- .../showcase-hero/ShowcaseArchetypeCards.tsx  |  2 +-
- .../PendingInteractionShell.tsx               |  2 +-
- .../ThreadPendingInteractionBanner.tsx        |  6 +-
- .../timeline/ThreadContextWindowDetails.tsx   |  2 +-
- .../UserQuestionInteractionContent.tsx        |  2 +-
- .../src/components/ui/corner-scale.test.ts    | 99 +++++++++++++++++++
- apps/app/src/components/ui/detail-card.tsx    |  2 +-
- apps/app/src/components/ui/image-lightbox.tsx |  2 +-
- apps/app/src/components/ui/theme.css          |  1 +
- .../components/ThreadOutline.tsx              |  4 +-
- .../src/lib/split-drag/splitDragSession.ts    |  4 +-
- .../thread-detail/PaneMaximizeButton.tsx      |  4 +-
- .../r/activity-row-styles.json                |  2 +-
- packages/plugin-registry/r/chart.json         |  2 +-
- .../r/mcp-elicitation-field.json              |  2 +-
- .../r/mcp-elicitation-form.json               |  2 +-
- .../r/resource-collection.json                |  2 +-
- .../r/resource-detail-shell.json              |  2 +-
- .../plugin-registry/r/resource-toolbar.json   |  2 +-
- .../r/schedule-time-fields.json               |  2 +-
- .../components/ui/activity-row-styles.test.ts | 21 ++++
- .../src/components/ui/activity-row-styles.ts  | 10 +-
- .../shared-ui/src/components/ui/chart.tsx     |  4 +-
- .../src/components/ui/diff-stats-tally.tsx    |  2 +-
- .../components/ui/mcp-elicitation-field.tsx   |  6 +-
- .../components/ui/mcp-elicitation-form.tsx    |  2 +-
- .../src/components/ui/resource/collection.tsx |  2 +-
- .../components/ui/resource/corners.test.tsx   | 37 +++++++
- .../components/ui/resource/detail-shell.tsx   |  4 +-
- .../src/components/ui/resource/toolbar.tsx    |  2 +-
- .../components/ui/schedule-time-fields.tsx    |  2 +-
- plugins/account-pool/settings-section.tsx     |  2 +-
- plugins/conductor/app/project-avatar.tsx      |  2 +-
- plugins/connect/sections.tsx                  |  8 +-
- plugins/git/ui/diff/GitDiffTabContent.tsx     | 10 +-
- plugins/memory/app.tsx                        |  6 +-
- plugins/plugin-api-docs/src/wireframes.tsx    |  2 +-
- plugins/prompt-library/app.tsx                |  4 +-
- plugins/provider-codex/app.tsx                |  6 +-
- plugins/provider-usage/usage-feedback.tsx     |  2 +-
- plugins/secrets/app.tsx                       |  2 +-
- plugins/storage-retention/app.tsx             |  4 +-
- plugins/tasks/shell/topbar.tsx                |  2 +-
- plugins/tasks/views/detail/threads.tsx        |  2 +-
- plugins/theme-preview/taxonomy.ts             |  1 +
- plugins/workflows/src/app.tsx                 |  4 +-
- 59 files changed, 245 insertions(+), 86 deletions(-)
+ .../components/dialogs/AddMachineDialog.tsx   |   2 +-
+ .../dialogs/ProjectMachineSetupDialog.tsx     |   2 +-
+ .../machines/MachineReconnectDialog.tsx       |   2 +-
+ .../components/machines/MoveServerDialog.tsx  |   4 +-
+ .../plugin/PluginSidebarFooterItems.tsx       |   2 +-
+ .../plugin/management/AddPluginDialog.tsx     |   6 +-
+ .../promptbox/CompactBeforeSendChip.tsx       |   2 +-
+ .../promptbox/FailedVoiceRecordings.test.tsx  |  37 ++++
+ .../promptbox/MicrophonePreferences.tsx       |   4 +-
+ .../settings/BrowserImportDialog.tsx          |   4 +-
+ .../settings/BrowserSettingsSection.tsx       |   2 +-
+ .../settings/KeyboardSettingsSection.tsx      |   2 +-
+ .../settings/MarketplacesSettingsSection.tsx  |   2 +-
+ .../settings/SidebarFooterSettings.tsx        |   2 +-
+ .../showcase-hero/ShowcaseArchetypeCards.tsx  |   2 +-
+ .../showcase-hero/scene-primitives.test.tsx   |  15 ++
+ .../PendingInteractionShell.tsx               |   2 +-
+ .../ThreadPendingInteractionBanner.tsx        |   6 +-
+ .../timeline/ThreadContextWindowDetails.tsx   |   2 +-
+ .../UserQuestionInteractionContent.tsx        |   2 +-
+ .../src/components/ui/corner-scale.test.ts    | 205 ++++++++++++++++++
+ apps/app/src/components/ui/detail-card.tsx    |   2 +-
+ apps/app/src/components/ui/image-lightbox.tsx |   2 +-
+ apps/app/src/components/ui/theme.css          |   1 +
+ apps/app/src/components/ui/theme.test.ts      |   8 +
+ .../components/ThreadOutline.tsx              |   4 +-
+ .../src/lib/split-drag/splitDragSession.ts    |   4 +-
+ .../thread-detail/PaneMaximizeButton.tsx      |   4 +-
+ .../r/activity-row-styles.json                |   2 +-
+ packages/plugin-registry/r/chart.json         |   2 +-
+ .../r/mcp-elicitation-field.json              |   2 +-
+ .../r/mcp-elicitation-form.json               |   2 +-
+ .../r/resource-collection.json                |   2 +-
+ .../r/resource-detail-shell.json              |   2 +-
+ .../plugin-registry/r/resource-toolbar.json   |   2 +-
+ .../r/schedule-time-fields.json               |   2 +-
+ .../components/ui/activity-row-styles.test.ts |  21 ++
+ .../src/components/ui/activity-row-styles.ts  |  10 +-
+ .../shared-ui/src/components/ui/chart.tsx     |   4 +-
+ .../src/components/ui/diff-stats-tally.tsx    |   2 +-
+ .../components/ui/mcp-elicitation-field.tsx   |   6 +-
+ .../components/ui/mcp-elicitation-form.tsx    |   2 +-
+ .../src/components/ui/resource/collection.tsx |   2 +-
+ .../components/ui/resource/corners.test.tsx   |  37 ++++
+ .../components/ui/resource/detail-shell.tsx   |   4 +-
+ .../src/components/ui/resource/toolbar.tsx    |   2 +-
+ .../components/ui/schedule-time-fields.tsx    |   2 +-
+ plugins/account-pool/settings-section.tsx     |   2 +-
+ plugins/conductor/app/project-avatar.test.tsx |  14 ++
+ plugins/conductor/app/project-avatar.tsx      |   2 +-
+ plugins/connect/sections.tsx                  |   8 +-
+ plugins/git/ui/diff/GitDiffTabContent.tsx     |  10 +-
+ plugins/memory/app.tsx                        |   6 +-
+ .../plugin-api-docs/src/wireframes.test.tsx   |  15 ++
+ plugins/plugin-api-docs/src/wireframes.tsx    |   2 +-
+ plugins/prompt-library/app.tsx                |   4 +-
+ plugins/provider-codex/app.tsx                |   6 +-
+ plugins/provider-usage/usage-feedback.tsx     |   2 +-
+ plugins/secrets/app.tsx                       |   2 +-
+ plugins/storage-retention/app.tsx             |   4 +-
+ plugins/tasks/shell/topbar.tsx                |   2 +-
+ plugins/tasks/views/board/index.test.tsx      |  51 +++++
+ plugins/tasks/views/board/index.tsx           |   4 +-
+ plugins/tasks/views/detail/threads.tsx        |   2 +-
+ plugins/theme-preview/taxonomy.ts             |   1 +
+ plugins/workflows/src/app.tsx                 |   4 +-
+ 66 files changed, 493 insertions(+), 88 deletions(-)
+ create mode 100644 apps/app/src/components/promptbox/FailedVoiceRecordings.test.tsx
+ create mode 100644 apps/app/src/components/showcase-hero/scene-primitives.test.tsx
  create mode 100644 apps/app/src/components/ui/corner-scale.test.ts
  create mode 100644 packages/shared-ui/src/components/ui/activity-row-styles.test.ts
  create mode 100644 packages/shared-ui/src/components/ui/resource/corners.test.tsx
+ create mode 100644 plugins/conductor/app/project-avatar.test.tsx
+ create mode 100644 plugins/plugin-api-docs/src/wireframes.test.tsx
+ create mode 100644 plugins/tasks/views/board/index.test.tsx
 
 diff --git a/apps/app/src/components/dialogs/AddMachineDialog.tsx b/apps/app/src/components/dialogs/AddMachineDialog.tsx
 index 3d68842..f714300 100644
@@ -187,6 +199,49 @@ index c0df89a..dcef9f7 100644
            <Icon
              name="CircleArrowShrink"
              className="mt-px size-3.5 shrink-0"
+diff --git a/apps/app/src/components/promptbox/FailedVoiceRecordings.test.tsx b/apps/app/src/components/promptbox/FailedVoiceRecordings.test.tsx
+new file mode 100644
+index 0000000..bca52ce
+--- /dev/null
++++ b/apps/app/src/components/promptbox/FailedVoiceRecordings.test.tsx
+@@ -0,0 +1,37 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { FailedVoiceRecordings } from "./FailedVoiceRecordings";
++
++afterEach(cleanup);
++
++describe("FailedVoiceRecordings", () => {
++  it("rounds a failed recording as a notice", () => {
++    render(
++      <FailedVoiceRecordings
++        recordings={[
++          {
++            id: "rec_1",
++            key: "thread/thr_1",
++            file: new File(["audio"], "voice.webm"),
++            promptContext: undefined,
++            delivery: "insert",
++            createdAt: 0,
++            errorMessage: "Network error",
++            retrying: false,
++          },
++        ]}
++        className=""
++        retryDisabled={false}
++        onRetry={() => {}}
++        onDownload={() => {}}
++        onDiscard={() => {}}
++      />,
++    );
++    const corners = [
++      ...screen.getByRole("group", { name: "Voice input failed" }).classList,
++    ].filter((token) => token.startsWith("rounded"));
++    expect(corners).toEqual(["rounded-lg"]);
++  });
++});
 diff --git a/apps/app/src/components/promptbox/MicrophonePreferences.tsx b/apps/app/src/components/promptbox/MicrophonePreferences.tsx
 index 23e495b..aa8a5fb 100644
 --- a/apps/app/src/components/promptbox/MicrophonePreferences.tsx
@@ -296,6 +351,27 @@ index febb46e..b08df1e 100644
          "bg-background p-3 text-left transition-colors duration-150 hover:duration-0",
          "hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring",
          "focus-visible:outline-none",
+diff --git a/apps/app/src/components/showcase-hero/scene-primitives.test.tsx b/apps/app/src/components/showcase-hero/scene-primitives.test.tsx
+new file mode 100644
+index 0000000..660b25d
+--- /dev/null
++++ b/apps/app/src/components/showcase-hero/scene-primitives.test.tsx
+@@ -0,0 +1,15 @@
++// @vitest-environment jsdom
++
++import { render } from "@testing-library/react";
++import { describe, expect, it } from "vitest";
++import { SceneCard } from "./scene-primitives";
++
++describe("SceneCard", () => {
++  it("rounds a miniature card as a card", () => {
++    const { container } = render(<SceneCard>Task</SceneCard>);
++    const corners = [...container.firstElementChild!.classList].filter(
++      (token) => token.startsWith("rounded"),
++    );
++    expect(corners).toEqual(["rounded-lg"]);
++  });
++});
 diff --git a/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx b/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
 index c6c90c8..de99de7 100644
 --- a/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
@@ -368,21 +444,30 @@ index 202f92d..13bb9c6 100644
        ) : null}
 diff --git a/apps/app/src/components/ui/corner-scale.test.ts b/apps/app/src/components/ui/corner-scale.test.ts
 new file mode 100644
-index 0000000..0c8cbc6
+index 0000000..4120ae4
 --- /dev/null
 +++ b/apps/app/src/components/ui/corner-scale.test.ts
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,205 @@
 +import { readdirSync, readFileSync, statSync } from "node:fs";
 +import { dirname, join, relative } from "node:path";
 +import { fileURLToPath } from "node:url";
 +import { describe, expect, it } from "vitest";
 +
-+const CLASS_STRING = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/gu;
++const CLASS_TOKEN = /[^\s"'`{},;]*rounded[^\s"'`{},;]*/gu;
 +const CORNER =
-+  /^(?:[^\s:]+:)*rounded(?:-(?:t|r|b|l|s|e|tl|tr|br|bl|ss|se|es|ee))?(?:-(.+))?$/u;
++  /^(?:[^\s:]+:)*!?rounded(?:-(?:t|r|b|l|s|e|tl|tr|br|bl|ss|se|es|ee))?(?:-(.+?))?!?$/u;
++const FRAME_RADIUS = "(--bb-frame-card-radius)";
++const CLASS_STRING = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/gu;
 +const CONTROL_HEIGHT = /^h-\d/u;
++const MARK_SIZE = /^size-(?:0\.5|1|1\.5|2|2\.5|3)$/u;
++const MARK_CORNER = /^rounded-(?:xs|full|none)$/u;
 +const NOTICE_SURFACE =
 +  /(?:^|\s)bg-(?:surface-destructive|surface-warning|destructive\/\d+|warning\/\d+|success\/\d+)(?=\s|$)/u;
++const INLINE_RADIUS =
++  /(?:borderRadius\s*:\s*([^,}\n]+)|border-radius\s*:\s*([^;}"'`\n]+))/gu;
++const RADIUS_VALUE =
++  /^(?:var\(--(?:bb-)?radius-([a-z0-9]+)\b.*\)|0|inherit|9999px|calc\(infinity \* 1px\))$/u;
++const LITERAL = /^(?:-?\d|["'`])/u;
 +
 +const here = dirname(fileURLToPath(import.meta.url));
 +const repoRoot = join(here, "..", "..", "..", "..", "..");
@@ -410,7 +495,7 @@ index 0000000..0c8cbc6
 +    if (statSync(path).isDirectory()) {
 +      yield* sourceFiles(path);
 +    } else if (
-+      /\.tsx?$/u.test(entry) &&
++      /\.(?:tsx?|css)$/u.test(entry) &&
 +      !/\.(?:test|stories)\.tsx?$/u.test(entry) &&
 +      !/\.d\.ts$/u.test(entry)
 +    ) {
@@ -419,16 +504,62 @@ index 0000000..0c8cbc6
 +  }
 +}
 +
-+function* classStrings(): Generator<{ at: string; classes: string[] }> {
++function lineOf(source: string, index: number): number {
++  return source.slice(0, index).split("\n").length;
++}
++
++function cornerOffenders(source: string): string[] {
++  const offenders: string[] = [];
++  for (const match of source.matchAll(CLASS_TOKEN)) {
++    if (match[0] === "rounded") continue;
++    const corner = CORNER.exec(match[0]);
++    if (!corner) continue;
++    const step = corner[1];
++    if (step === undefined || !(SCALE.has(step) || step === FRAME_RADIUS)) {
++      offenders.push(`${lineOf(source, match.index)} ${match[0]}`);
++    }
++  }
++  for (const match of source.matchAll(CLASS_STRING)) {
++    if (
++      match[0]
++        .slice(1, -1)
++        .split(/[\s"'`,]+/u)
++        .includes("rounded")
++    ) {
++      offenders.push(`${lineOf(source, match.index)} rounded`);
++    }
++  }
++  for (const match of source.matchAll(INLINE_RADIUS)) {
++    const raw = (match[1] ?? match[2])!.trim();
++    if (match[1] !== undefined && !LITERAL.test(raw)) continue;
++    const scaled = RADIUS_VALUE.exec(
++      raw.replace(/^["'`](.*)["'`]$/u, "$1").trim(),
++    );
++    if (!scaled || (scaled[1] !== undefined && !SCALE.has(scaled[1]))) {
++      offenders.push(`${lineOf(source, match.index)} ${match[0].trim()}`);
++    }
++  }
++  return offenders;
++}
++
++function* classStrings(): Generator<{
++  at: string;
++  classes: string[];
++  lines: string[][];
++}> {
 +  for (const root of roots) {
 +    for (const file of sourceFiles(root)) {
++      if (file.endsWith(".css")) continue;
 +      const source = readFileSync(file, "utf8");
 +      for (const match of source.matchAll(CLASS_STRING)) {
 +        const text = match[0].slice(1, -1);
 +        if (!text.includes("rounded")) continue;
 +        yield {
-+          at: `${relative(repoRoot, file)}:${source.slice(0, match.index).split("\n").length}`,
++          at: `${relative(repoRoot, file)}:${lineOf(source, match.index)}`,
 +          classes: text.split(/[\s"'`,]+/u).filter(Boolean),
++          lines: text
++            .split("\n")
++            .map((line) => line.split(/[\s"'`,]+/u).filter(Boolean)),
 +        };
 +      }
 +    }
@@ -436,21 +567,69 @@ index 0000000..0c8cbc6
 +}
 +
 +describe("corners", () => {
-+  it("come from the theme's scale, never a size of their own", () => {
++  it("catch an off-scale corner however the source writes it", () => {
 +    expect(themeSteps).toEqual(
 +      expect.arrayContaining(["xs", "sm", "compact", "md", "lg", "xl"]),
 +    );
++    const cases = [
++      'className="flex\n  rounded-[10px]\n  border"',
++      'cn("hover:!rounded-t-[10px]")',
++      '`flex ${open ? `rounded-[10px]` : ""}`',
++      "`rounded-${size}`",
++      'className="rounded-(--local-size)"',
++      'className="rounded"',
++      "style={{ borderRadius: 10 }}",
++      'style={{ borderRadius: "10px" }}',
++      'style={{ borderRadius: "var(--radius-huge)" }}',
++      "const css = `.pin { border-radius: 4px; }`;",
++      "const css = `code { border-radius: calc(var(--radius) * 0.6); }`;",
++      ".chip { border-radius: var(--radius); }",
++    ];
++    for (const source of cases) {
++      expect(cornerOffenders(source), source).toHaveLength(1);
++    }
++    const allowed = [
++      'className="rounded-md! hover:!rounded-t-lg data-[open]:rounded-b-none"',
++      'className="rounded-[inherit] rounded-(--bb-frame-card-radius)"',
++      "style={{ borderRadius: RADIUS.lg, padding: 0 }}",
++      'style={{ borderRadius: "var(--radius-md)" }}',
++      "style={{ borderRadius: 0 }}",
++      "const css = `.pin { border-radius: calc(infinity * 1px); }`;",
++      ".chip { border-radius: var(--bb-radius-sm); }",
++      ".overlay { border-radius: inherit; }",
++      "const roundedCorners = true;",
++      "const rounded = Math.round(offset);",
++    ];
++    for (const source of allowed) {
++      expect(cornerOffenders(source), source).toEqual([]);
++    }
++  });
++
++  it("come from the theme's scale, never a size of their own", () => {
 +    const offenders: string[] = [];
-+    for (const { at, classes } of classStrings()) {
-+      for (const token of classes) {
-+        const corner = CORNER.exec(token);
-+        if (!corner) continue;
-+        const step = corner[1];
-+        if (
-+          step === undefined ||
-+          !(SCALE.has(step) || /^\(--[\w-]+\)$/u.test(step))
-+        ) {
-+          offenders.push(`${at} ${token}`);
++    for (const root of roots) {
++      let corners = 0;
++      for (const file of sourceFiles(root)) {
++        const source = readFileSync(file, "utf8");
++        corners += [...source.matchAll(CLASS_TOKEN)].length;
++        for (const offender of cornerOffenders(source)) {
++          offenders.push(`${relative(repoRoot, file)}:${offender}`);
++        }
++      }
++      expect(corners, relative(repoRoot, root)).toBeGreaterThan(0);
++    }
++    expect(offenders).toEqual([]);
++  });
++
++  it("round marks of 12px and less with the smallest step, or fully", () => {
++    const offenders: string[] = [];
++    for (const { at, lines } of classStrings()) {
++      for (const classes of lines) {
++        if (!classes.some((token) => MARK_SIZE.test(token))) continue;
++        for (const token of classes) {
++          if (/^rounded(?:-|$)/u.test(token) && !MARK_CORNER.test(token)) {
++            offenders.push(`${at} ${token}`);
++          }
 +        }
 +      }
 +    }
@@ -459,7 +638,9 @@ index 0000000..0c8cbc6
 +
 +  it("round notices as cards, rows or badges, never as controls", () => {
 +    const offenders: string[] = [];
++    let strings = 0;
 +    for (const { at, classes } of classStrings()) {
++      strings += 1;
 +      if (classes.some((token) => CONTROL_HEIGHT.test(token))) continue;
 +      if (
 +        NOTICE_SURFACE.test(classes.join(" ")) &&
@@ -468,6 +649,7 @@ index 0000000..0c8cbc6
 +        offenders.push(at);
 +      }
 +    }
++    expect(strings).toBeGreaterThan(0);
 +    expect(offenders).toEqual([]);
 +  });
 +});
@@ -509,6 +691,25 @@ index c6025fc..0f063b2 100644
    --radius-sm: calc(var(--radius) - 4px);
    --radius-compact: calc(var(--radius) - 2px);
    --radius-md: var(--radius);
+diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
+index 2eae441..7999010 100644
+--- a/apps/app/src/components/ui/theme.test.ts
++++ b/apps/app/src/components/ui/theme.test.ts
+@@ -544,6 +544,14 @@ describe("theme.css corner and shadow steps", () => {
+       (match) => match[1],
+     );
+ 
++  it("keeps every corner step a variable at runtime, for inline styles and plugin CSS", () => {
++    const block = css.slice(
++      css.lastIndexOf("@theme", css.indexOf("--radius-sm:")),
++      css.indexOf("--radius-sm:"),
++    );
++    expect(block).toMatch(/^@theme inline static \{/u);
++  });
++
+   it("lets a caller's class replace a component's corner step", () => {
+     expect(steps("radius")).toContain("compact");
+     for (const step of steps("radius")) {
 diff --git a/apps/app/src/core-contributions/components/ThreadOutline.tsx b/apps/app/src/core-contributions/components/ThreadOutline.tsx
 index 09c0109..e453e65 100644
 --- a/apps/app/src/core-contributions/components/ThreadOutline.tsx
@@ -913,6 +1114,26 @@ index b5bfffe..5ba024c 100644
            >
              {error}
            </div>
+diff --git a/plugins/conductor/app/project-avatar.test.tsx b/plugins/conductor/app/project-avatar.test.tsx
+new file mode 100644
+index 0000000..32a788e
+--- /dev/null
++++ b/plugins/conductor/app/project-avatar.test.tsx
+@@ -0,0 +1,14 @@
++// @vitest-environment jsdom
++import { render } from "@testing-library/react";
++import { describe, expect, it } from "vitest";
++import { ProjectAvatar } from "./project-avatar.js";
++
++describe("ProjectAvatar", () => {
++  it("is round like every avatar", () => {
++    const { container } = render(<ProjectAvatar name="acme" />);
++    const corners = [...container.firstElementChild!.classList].filter(
++      (token) => token.startsWith("rounded"),
++    );
++    expect(corners).toEqual(["rounded-full"]);
++  });
++});
 diff --git a/plugins/conductor/app/project-avatar.tsx b/plugins/conductor/app/project-avatar.tsx
 index 30b68d6..b09402d 100644
 --- a/plugins/conductor/app/project-avatar.tsx
@@ -1046,6 +1267,27 @@ index fc71cca..541c18d 100644
            No memories stored yet.
          </div>
        ) : (
+diff --git a/plugins/plugin-api-docs/src/wireframes.test.tsx b/plugins/plugin-api-docs/src/wireframes.test.tsx
+new file mode 100644
+index 0000000..f4a842c
+--- /dev/null
++++ b/plugins/plugin-api-docs/src/wireframes.test.tsx
+@@ -0,0 +1,15 @@
++// @vitest-environment jsdom
++import { render, screen } from "@testing-library/react";
++import { describe, expect, it } from "vitest";
++import { SettingsWireframe } from "./wireframes.js";
++
++describe("SettingsWireframe", () => {
++  it("rounds the plugin's own settings group as a settings group", () => {
++    render(<SettingsWireframe />);
++    const group = screen.getByText("Your section").nextElementSibling!;
++    const corners = [...group.classList].filter((token) =>
++      token.startsWith("rounded"),
++    );
++    expect(corners).toEqual(["rounded-lg"]);
++  });
++});
 diff --git a/plugins/plugin-api-docs/src/wireframes.tsx b/plugins/plugin-api-docs/src/wireframes.tsx
 index d6eb1dd..d7efdc3 100644
 --- a/plugins/plugin-api-docs/src/wireframes.tsx
@@ -1171,6 +1413,85 @@ index 57be105..7ca2f8a 100644
          view === mode
            ? "bg-background text-foreground shadow-2xs"
            : "text-muted-foreground hover:text-foreground",
+diff --git a/plugins/tasks/views/board/index.test.tsx b/plugins/tasks/views/board/index.test.tsx
+new file mode 100644
+index 0000000..a3cfd51
+--- /dev/null
++++ b/plugins/tasks/views/board/index.test.tsx
+@@ -0,0 +1,51 @@
++// @vitest-environment jsdom
++import { act, cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { makeTask } from "../../test-fixtures.js";
++import { EMPTY_META } from "./board-data.js";
++import { BOARD_STATUSES } from "./drop-position.js";
++import { BoardSkeleton, TaskCard } from "./index.js";
++
++function corners(element: Element): string[] {
++  return [...element.classList].filter((token) => token.startsWith("rounded"));
++}
++
++afterEach(() => {
++  cleanup();
++  vi.useRealTimers();
++});
++
++describe("board corners", () => {
++  it("rounds a task card and its drag preview as cards", () => {
++    render(
++      <>
++        <TaskCard task={makeTask()} labelsById={new Map()} meta={EMPTY_META} />
++        <TaskCard
++          task={makeTask({ key: "TSK-2" })}
++          labelsById={new Map()}
++          meta={EMPTY_META}
++          ghost
++        />
++      </>,
++    );
++    for (const key of ["TSK-1", "TSK-2"]) {
++      const card = screen.getByText(key).closest("[data-task-key]")!;
++      expect(corners(card)).toEqual(["rounded-lg"]);
++    }
++  });
++
++  it("rounds the card placeholders while the board loads as cards", () => {
++    vi.useFakeTimers();
++    const { container } = render(<BoardSkeleton />);
++    act(() => {
++      vi.advanceTimersByTime(200);
++    });
++    const placeholders = [
++      ...container.querySelectorAll(".animate-pulse"),
++    ].filter((element) => !element.classList.contains("h-5"));
++    expect(placeholders).toHaveLength(BOARD_STATUSES.length * 3);
++    for (const placeholder of placeholders) {
++      expect(corners(placeholder)).toEqual(["rounded-lg"]);
++    }
++  });
++});
+diff --git a/plugins/tasks/views/board/index.tsx b/plugins/tasks/views/board/index.tsx
+index 18a33a4..8ae557d 100644
+--- a/plugins/tasks/views/board/index.tsx
++++ b/plugins/tasks/views/board/index.tsx
+@@ -86,7 +86,7 @@ interface TaskCardProps {
+   onClick?: () => void;
+ }
+ 
+-function TaskCard({
++export function TaskCard({
+   task,
+   labelsById,
+   meta,
+@@ -153,7 +153,7 @@ function TaskCard({
+   );
+ }
+ 
+-function BoardSkeleton() {
++export function BoardSkeleton() {
+   return (
+     <DelayedLoading>
+       <div className="flex h-full items-start gap-3 overflow-x-auto p-4">
 diff --git a/plugins/tasks/views/detail/threads.tsx b/plugins/tasks/views/detail/threads.tsx
 index 6e6e9fa..11845b8 100644
 --- a/plugins/tasks/views/detail/threads.tsx
