@@ -35,6 +35,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../components/ThreadOutline.tsx              |   4 +-
  .../src/lib/split-drag/splitDragSession.ts    |   4 +-
  .../thread-detail/PaneMaximizeButton.tsx      |   4 +-
+ apps/mobile/scripts/generate-native-theme.ts  |  12 +-
  .../r/activity-row-styles.json                |   2 +-
  packages/plugin-registry/r/chart.json         |   2 +-
  .../r/mcp-elicitation-field.json              |   2 +-
@@ -62,7 +63,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  plugins/docs/app.tsx                          |  10 +-
  plugins/git/ui/diff/GitDiffTabContent.tsx     |  10 +-
  plugins/memory/app.tsx                        |   6 +-
- .../plugin-api-docs/src/wireframes.test.tsx   |  15 ++
+ .../plugin-api-docs/src/wireframes.test.tsx   |  21 ++
  plugins/plugin-api-docs/src/wireframes.tsx    |   4 +-
  plugins/prompt-library/app.tsx                |   4 +-
  plugins/provider-codex/app.tsx                |   6 +-
@@ -83,7 +84,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  plugins/theme-preview/app.tsx                 |  60 ++---
  plugins/theme-preview/taxonomy.ts             |   1 +
  plugins/workflows/src/app.tsx                 |   4 +-
- 78 files changed, 571 insertions(+), 155 deletions(-)
+ 79 files changed, 585 insertions(+), 159 deletions(-)
  create mode 100644 apps/app/src/components/promptbox/FailedVoiceRecordings.test.tsx
  create mode 100644 apps/app/src/components/showcase-hero/scene-primitives.test.tsx
  create mode 100644 apps/app/src/components/ui/corner-scale.test.ts
@@ -831,6 +832,30 @@ index d08d695..50ff8cf 100644
            ARRANGEMENT_REGION_CLASS[side],
          )}
        />
+diff --git a/apps/mobile/scripts/generate-native-theme.ts b/apps/mobile/scripts/generate-native-theme.ts
+index 7208682..d8cd65a 100644
+--- a/apps/mobile/scripts/generate-native-theme.ts
++++ b/apps/mobile/scripts/generate-native-theme.ts
+@@ -466,11 +466,15 @@ function readRadii(
+   mobileCss: string,
+   lightTokens: ReadonlyMap<string, string>,
+ ): NativeRadii {
+-  const inline = splitRules(stripComments(themeCss)).find(
+-    (rule) => rule.prelude === "@theme inline",
++  const inline = splitRules(stripComments(themeCss)).filter((rule) =>
++    /^@theme inline(?: static)?$/u.test(rule.prelude),
++  );
++  if (inline.length === 0) {
++    throw new Error("theme.css has no `@theme inline` block");
++  }
++  const declared = new Map(
++    inline.flatMap((rule) => parseCustomProperties(rule.body)),
+   );
+-  if (!inline) throw new Error("theme.css has no `@theme inline` block");
+-  const declared = new Map(parseCustomProperties(inline.body));
+   const radius = (name: string): number => {
+     const raw = declared.get(name);
+     if (raw === undefined)
 diff --git a/packages/plugin-registry/r/activity-row-styles.json b/packages/plugin-registry/r/activity-row-styles.json
 index c90ad12..6c2e597 100644
 --- a/packages/plugin-registry/r/activity-row-styles.json
@@ -1408,18 +1433,24 @@ index fc71cca..541c18d 100644
        ) : (
 diff --git a/plugins/plugin-api-docs/src/wireframes.test.tsx b/plugins/plugin-api-docs/src/wireframes.test.tsx
 new file mode 100644
-index 0000000..f4a842c
+index 0000000..879228b
 --- /dev/null
 +++ b/plugins/plugin-api-docs/src/wireframes.test.tsx
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,21 @@
 +// @vitest-environment jsdom
 +import { render, screen } from "@testing-library/react";
 +import { describe, expect, it } from "vitest";
-+import { SettingsWireframe } from "./wireframes.js";
++import { SettingsWireframe, SurfaceMapContext } from "./wireframes.js";
 +
 +describe("SettingsWireframe", () => {
 +  it("rounds the plugin's own settings group as a settings group", () => {
-+    render(<SettingsWireframe />);
++    render(
++      <SurfaceMapContext.Provider
++        value={{ activeId: null, setActiveId: () => {}, numberOf: () => null }}
++      >
++        <SettingsWireframe />
++      </SurfaceMapContext.Provider>,
++    );
 +    const group = screen.getByText("Your section").nextElementSibling!;
 +    const corners = [...group.classList].filter((token) =>
 +      token.startsWith("rounded"),
