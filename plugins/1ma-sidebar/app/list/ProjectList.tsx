@@ -361,7 +361,7 @@ function ProjectListNavigationLoadingRow({
       data-sidebar="navigation-loading-row"
       className="flex h-7 items-center gap-2 rounded-compact"
     >
-      <Skeleton className="size-4 shrink-0 rounded-md bg-sidebar-border/60" />
+      <Skeleton className="size-4 shrink-0 rounded-full bg-sidebar-border/60" />
       <Skeleton
         className={cn(
           "h-3 rounded-sm bg-sidebar-border/50",

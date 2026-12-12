@@ -1,0 +1,962 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 16:09:37 +0100
+Subject: [PATCH] 1ma: chat cards take the card step and placeholders take the
+ shape they stand in for
+
+---
+ .../onboarding/OnboardingViews.test.tsx       | 49 +++++++++++
+ .../components/onboarding/OnboardingViews.tsx | 19 ++--
+ .../components/pickers/ModelReasoningMenu.tsx |  2 +-
+ .../PluginPendingInteractionComposer.tsx      |  2 +-
+ .../src/components/plugin/PluginSettings.tsx  |  2 +-
+ .../settings/LazySettingsSidebar.tsx          |  2 +-
+ .../sidebar/ThreadListPlaceholder.tsx         |  2 +-
+ .../ThreadTimelineLoadingSkeleton.test.tsx    | 39 +++++++++
+ .../ThreadTimelineLoadingSkeleton.tsx         |  8 +-
+ .../ui/markdown-code-fence-renderers.tsx      |  2 +-
+ .../src/components/ui/skeleton-shapes.test.ts | 86 +++++++++++++++++++
+ apps/app/src/views/ToolsView.tsx              |  6 +-
+ packages/plugin-registry/r/resource-row.json  |  2 +-
+ packages/plugin-registry/r/skeleton.json      |  2 +-
+ .../src/components/ui/resource/row.tsx        |  2 +-
+ .../shared-ui/src/components/ui/skeleton.tsx  |  2 +-
+ plugins/browser-automation/app.test.tsx       | 24 ++++++
+ plugins/browser-automation/app.tsx            |  6 +-
+ .../app/sidebar/WorkspaceSidebar.tsx          |  6 +-
+ plugins/docs/app.test.tsx                     | 24 ++++++
+ plugins/docs/app.tsx                          |  4 +-
+ plugins/git/ui/diff/GitDiffTabContent.tsx     |  2 +-
+ plugins/github/app.test.tsx                   | 62 ++++++++++++-
+ plugins/github/app.tsx                        |  6 +-
+ plugins/inline-vis/app.test.tsx               | 26 ++++++
+ plugins/inline-vis/app.tsx                    |  8 +-
+ plugins/tasks/shell/sidebar.tsx               |  2 +-
+ plugins/tasks/views/embed/embed.test.tsx      | 37 ++++++++
+ plugins/tasks/views/embed/index.tsx           |  6 +-
+ plugins/thread-list/app/list/ProjectList.tsx  |  2 +-
+ plugins/workflows/src/app.test.tsx            |  3 +
+ plugins/workflows/src/app.tsx                 |  2 +-
+ 32 files changed, 397 insertions(+), 50 deletions(-)
+ create mode 100644 apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
+ create mode 100644 apps/app/src/components/ui/skeleton-shapes.test.ts
+
+diff --git a/apps/app/src/components/onboarding/OnboardingViews.test.tsx b/apps/app/src/components/onboarding/OnboardingViews.test.tsx
+index e7d466a..bb232d5 100644
+--- a/apps/app/src/components/onboarding/OnboardingViews.test.tsx
++++ b/apps/app/src/components/onboarding/OnboardingViews.test.tsx
+@@ -15,6 +15,7 @@ import {
+   AgentSignInPanel,
+   AgentStep,
+   OnboardingLayout,
++  OnboardingPluginGridSkeleton,
+   ProjectsStep,
+   type AgentLoadingRow,
+   type OnboardingAgent,
+@@ -67,6 +68,54 @@ describe("AgentStep", () => {
+   });
+ });
+ 
++describe("Onboarding loading placeholders", () => {
++  function placeholders(root: HTMLElement) {
++    return Array.from(root.querySelectorAll<HTMLElement>(".animate-pulse"));
++  }
++
++  function expectIconThenLines(row: HTMLElement) {
++    const [icon, ...lines] = placeholders(row);
++    expect(icon!.className).toContain("rounded-full");
++    expect(lines).toHaveLength(2);
++    for (const line of lines) expect(line.className).toContain("rounded-sm");
++    expect(row.querySelector(".bg-state-hover")).toBeNull();
++  }
++
++  it("draws a loading agent with the shared placeholder and a round icon", () => {
++    renderAgents([{ loadingKey: "claude-code" }]);
++
++    expectIconThenLines(screen.getByTestId("agent-row-skeleton"));
++  });
++
++  it("draws scanned projects with the shared placeholder and round icons", () => {
++    render(
++      <ProjectsStep
++        status={{ kind: "scanning" }}
++        repos={[]}
++        selectedIds={new Set()}
++        onToggle={vi.fn()}
++        onSelectAll={vi.fn()}
++        onSelectNone={vi.fn()}
++        onAddFolder={vi.fn()}
++        onRetry={vi.fn()}
++      />,
++    );
++
++    const rows = screen.getAllByRole("listitem");
++    expect(rows).toHaveLength(4);
++    for (const row of rows) expectIconThenLines(row);
++  });
++
++  it("draws loading plugins with the shared placeholder as text lines", () => {
++    const { container } = render(<OnboardingPluginGridSkeleton count={2} />);
++
++    const lines = placeholders(container);
++    expect(lines).toHaveLength(6);
++    for (const line of lines) expect(line.className).toContain("rounded-sm");
++    expect(container.querySelector(".bg-state-hover")).toBeNull();
++  });
++});
++
+ describe("AgentStep failures and sign-in", () => {
+   it("keeps a failed install quiet and keeps a way out of signing in", () => {
+     const onCancelSignIn = vi.fn();
+diff --git a/apps/app/src/components/onboarding/OnboardingViews.tsx b/apps/app/src/components/onboarding/OnboardingViews.tsx
+index 3f390a2..9fce732 100644
+--- a/apps/app/src/components/onboarding/OnboardingViews.tsx
++++ b/apps/app/src/components/onboarding/OnboardingViews.tsx
+@@ -7,6 +7,7 @@ import { Checkbox } from "@bb/shared-ui/checkbox";
+ import { Icon } from "@bb/shared-ui/icon";
+ import { CONTROL_HOVER_TRANSITION } from "@bb/shared-ui/motion";
+ import { ResourceBrowseGrid } from "@bb/shared-ui/resource-list";
++import { Skeleton } from "@bb/shared-ui/skeleton";
+ import {
+   DisclosureToggle,
+   InlinePanel,
+@@ -482,10 +483,10 @@ function AgentRowSkeleton() {
+       data-testid="agent-row-skeleton"
+       className="flex items-center gap-3 px-3 py-3"
+     >
+-      <span className="size-6 rounded-md bg-state-hover" />
++      <Skeleton className="size-6 shrink-0 rounded-full" />
+       <span className="flex flex-1 flex-col gap-1.5">
+-        <span className="h-3 w-28 rounded-sm bg-state-hover" />
+-        <span className="h-2.5 w-40 rounded-sm bg-state-hover" />
++        <Skeleton className="h-3 w-28" />
++        <Skeleton className="h-2.5 w-40" />
+       </span>
+     </li>
+   );
+@@ -614,10 +615,10 @@ export function ProjectsStep({
+         <ul className={ONBOARDING_LIST_CLASS}>
+           {[0, 1, 2, 3].map((index) => (
+             <li key={index} className="flex items-center gap-3 px-3 py-3">
+-              <span className="size-4 rounded-sm bg-state-hover" />
++              <Skeleton className="size-4 shrink-0 rounded-full" />
+               <span className="flex flex-1 flex-col gap-1.5">
+-                <span className="h-3 w-32 rounded-sm bg-state-hover" />
+-                <span className="h-2.5 w-56 rounded-sm bg-state-hover" />
++                <Skeleton className="h-3 w-32" />
++                <Skeleton className="h-2.5 w-56" />
+               </span>
+             </li>
+           ))}
+@@ -770,9 +771,9 @@ export function OnboardingPluginGridSkeleton({ count }: { count: number }) {
+           key={index}
+           className="flex min-h-36 flex-col gap-3 rounded-lg border border-border p-3"
+         >
+-          <span className="h-4 w-32 rounded-sm bg-state-hover" />
+-          <span className="h-3 w-full rounded-sm bg-state-hover" />
+-          <span className="h-3 w-2/3 rounded-sm bg-state-hover" />
++          <Skeleton className="h-4 w-32" />
++          <Skeleton className="h-3 w-full" />
++          <Skeleton className="h-3 w-2/3" />
+         </div>
+       ))}
+     </>
+diff --git a/apps/app/src/components/pickers/ModelReasoningMenu.tsx b/apps/app/src/components/pickers/ModelReasoningMenu.tsx
+index e5e9688..de99b3e 100644
+--- a/apps/app/src/components/pickers/ModelReasoningMenu.tsx
++++ b/apps/app/src/components/pickers/ModelReasoningMenu.tsx
+@@ -317,7 +317,7 @@ export function ModelReasoningMenu({
+                   <Skeleton
+                     key={key}
+                     data-reasoning-loading-placeholder="menu"
+-                    className="h-6 min-w-0 flex-auto rounded-sm max-md:pointer-coarse:h-9"
++                    className="h-6 min-w-0 flex-auto rounded-compact max-md:pointer-coarse:h-9"
+                   />
+                 ))}
+               </div>
+diff --git a/apps/app/src/components/plugin/PluginPendingInteractionComposer.tsx b/apps/app/src/components/plugin/PluginPendingInteractionComposer.tsx
+index 818312d..46ac27f 100644
+--- a/apps/app/src/components/plugin/PluginPendingInteractionComposer.tsx
++++ b/apps/app/src/components/plugin/PluginPendingInteractionComposer.tsx
+@@ -166,7 +166,7 @@ export function PluginPendingInteractionComposer({
+               data-testid="plugin-interaction-loading"
+             >
+               <Skeleton className="h-4 w-2/3" />
+-              <Skeleton className="h-9 w-full" />
++              <Skeleton className="h-9 w-full rounded-md" />
+             </div>
+           )}
+         </>
+diff --git a/apps/app/src/components/plugin/PluginSettings.tsx b/apps/app/src/components/plugin/PluginSettings.tsx
+index 2dd1c7f..671b78a 100644
+--- a/apps/app/src/components/plugin/PluginSettings.tsx
++++ b/apps/app/src/components/plugin/PluginSettings.tsx
+@@ -496,7 +496,7 @@ function PluginSettingsPageSkeleton() {
+       <div aria-hidden>
+         <header className="flex items-start justify-between gap-4">
+           <div className="flex min-w-0 items-start gap-3">
+-            <Skeleton className="size-9 shrink-0" />
++            <Skeleton className="size-9 shrink-0 rounded-full" />
+             <div className="min-w-0">
+               <div className="flex h-7 items-center">
+                 <Skeleton className="h-4 w-44 max-w-full" />
+diff --git a/apps/app/src/components/settings/LazySettingsSidebar.tsx b/apps/app/src/components/settings/LazySettingsSidebar.tsx
+index cf01c29..1e68b96 100644
+--- a/apps/app/src/components/settings/LazySettingsSidebar.tsx
++++ b/apps/app/src/components/settings/LazySettingsSidebar.tsx
+@@ -17,7 +17,7 @@ function SettingsSidebarPlaceholder({
+           aria-label="Loading settings navigation"
+           className="space-y-3 p-3"
+         >
+-          <Skeleton className="h-8 w-full" />
++          <Skeleton className="h-8 w-full rounded-compact" />
+           <Skeleton className="h-4 w-2/3" />
+           <Skeleton className="h-4 w-1/2" />
+         </div>
+diff --git a/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx b/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
+index 41c6345..9a2622a 100644
+--- a/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
++++ b/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
+@@ -14,7 +14,7 @@ function LoadingRow({ textWidthClassName }: { textWidthClassName: string }) {
+       data-sidebar="navigation-loading-row"
+       className="flex h-7 items-center gap-2 rounded-compact"
+     >
+-      <Skeleton className="size-4 shrink-0 rounded-md bg-sidebar-border/60" />
++      <Skeleton className="size-4 shrink-0 rounded-full bg-sidebar-border/60" />
+       <Skeleton
+         className={cn(
+           "h-3 rounded-sm bg-sidebar-border/50",
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
+new file mode 100644
+index 0000000..a7d098d
+--- /dev/null
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
+@@ -0,0 +1,39 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { ThreadTimelineLoadingSkeleton } from "./ThreadTimelineLoadingSkeleton";
++
++afterEach(() => {
++  cleanup();
++});
++
++function cornersOf(element: Element): string[] {
++  return [...element.classList].filter(
++    (token) => token === "rounded" || token.startsWith("rounded-"),
++  );
++}
++
++describe("ThreadTimelineLoadingSkeleton", () => {
++  it("shapes each placeholder like what it stands in for", () => {
++    render(<ThreadTimelineLoadingSkeleton />);
++    const placeholders = [
++      ...screen
++        .getByRole("status", { name: "Loading thread" })
++        .querySelectorAll(".animate-pulse"),
++    ];
++    const [bubble, ...rest] = placeholders;
++    const icons = rest.filter((element) =>
++      element.classList.contains("size-3.5"),
++    );
++    const lines = rest.filter(
++      (element) => !element.classList.contains("size-3.5"),
++    );
++
++    expect(cornersOf(bubble!)).toEqual(["rounded-xl"]);
++    expect(icons).toHaveLength(3);
++    for (const icon of icons) expect(cornersOf(icon)).toEqual(["rounded-full"]);
++    expect(lines).toHaveLength(8);
++    for (const line of lines) expect(cornersOf(line)).toEqual(["rounded-sm"]);
++  });
++});
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx
+index aa9bfcf..b1e9231 100644
+--- a/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx
+@@ -4,7 +4,7 @@ export function ThreadTimelineLoadingSkeleton() {
+   return (
+     <div className="mt-6 space-y-5" role="status" aria-label="Loading thread">
+       <div className="flex justify-end px-2">
+-        <Skeleton className="h-12 w-3/5" />
++        <Skeleton className="h-12 w-3/5 rounded-xl" />
+       </div>
+       <div className="space-y-2 px-2">
+         <Skeleton className="h-3.5 w-11/12" />
+@@ -13,15 +13,15 @@ export function ThreadTimelineLoadingSkeleton() {
+       </div>
+       <div className="space-y-2.5 px-2">
+         <div className="flex items-center gap-2">
+-          <Skeleton className="size-3.5 shrink-0 rounded" />
++          <Skeleton className="size-3.5 shrink-0 rounded-full" />
+           <Skeleton className="h-3 w-2/5" />
+         </div>
+         <div className="flex items-center gap-2">
+-          <Skeleton className="size-3.5 shrink-0 rounded" />
++          <Skeleton className="size-3.5 shrink-0 rounded-full" />
+           <Skeleton className="h-3 w-1/2" />
+         </div>
+         <div className="flex items-center gap-2">
+-          <Skeleton className="size-3.5 shrink-0 rounded" />
++          <Skeleton className="size-3.5 shrink-0 rounded-full" />
+           <Skeleton className="h-3 w-1/3" />
+         </div>
+       </div>
+diff --git a/apps/app/src/components/ui/markdown-code-fence-renderers.tsx b/apps/app/src/components/ui/markdown-code-fence-renderers.tsx
+index ddf3b02..b305cd8 100644
+--- a/apps/app/src/components/ui/markdown-code-fence-renderers.tsx
++++ b/apps/app/src/components/ui/markdown-code-fence-renderers.tsx
+@@ -390,7 +390,7 @@ function CodeFenceReservedBox({
+         marginBottom: box.marginBottom,
+       }}
+     >
+-      <Skeleton className="size-full rounded-lg" />
++      <Skeleton className="size-full rounded-md" />
+     </div>
+   );
+ }
+diff --git a/apps/app/src/components/ui/skeleton-shapes.test.ts b/apps/app/src/components/ui/skeleton-shapes.test.ts
+new file mode 100644
+index 0000000..289904f
+--- /dev/null
++++ b/apps/app/src/components/ui/skeleton-shapes.test.ts
+@@ -0,0 +1,86 @@
++import { readdirSync, readFileSync, statSync } from "node:fs";
++import { dirname, join, relative } from "node:path";
++import { fileURLToPath } from "node:url";
++import { describe, expect, it } from "vitest";
++
++const SKELETON_ELEMENT = /<Skeleton\b[\s\S]*?\/>/gu;
++const SQUARE = /(?:^|[\s"'`{(])size-(?!full\b)[\w.[\]-]+/u;
++const NON_TEXT_RADIUS =
++  /(?:^|[\s"'`])rounded-(?:full|compact|md|lg|xl)(?=[\s"'`]|$)/u;
++const CLASS_STRING = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/gu;
++const PULSE = /(?:^|\s)animate-pulse(?=\s|$)/u;
++const BLOCK_HEIGHT = /(?:^|\s)h-\d/u;
++
++const here = dirname(fileURLToPath(import.meta.url));
++const repoRoot = join(here, "..", "..", "..", "..", "..");
++const sharedSkeleton = join(
++  repoRoot,
++  "packages",
++  "shared-ui",
++  "src",
++  "components",
++  "ui",
++  "skeleton.tsx",
++);
++const roots = [
++  join(here, "..", ".."),
++  join(repoRoot, "packages", "shared-ui", "src"),
++  join(repoRoot, "plugins"),
++];
++
++function* sourceFiles(dir: string): Generator<string> {
++  for (const entry of readdirSync(dir)) {
++    if (entry === "node_modules" || entry === "dist") continue;
++    const path = join(dir, entry);
++    if (statSync(path).isDirectory()) {
++      yield* sourceFiles(path);
++    } else if (
++      /\.tsx$/u.test(entry) &&
++      !/\.(?:test|stories)\.tsx$/u.test(entry)
++    ) {
++      yield path;
++    }
++  }
++}
++
++function lineOf(source: string, index: number): number {
++  return source.slice(0, index).split("\n").length;
++}
++
++describe("loading placeholders", () => {
++  it("give square placeholders the shape of the icon or control they stand in for", () => {
++    const offenders: string[] = [];
++    for (const root of roots) {
++      for (const file of sourceFiles(root)) {
++        const source = readFileSync(file, "utf8");
++        for (const match of source.matchAll(SKELETON_ELEMENT)) {
++          if (SQUARE.test(match[0]) && !NON_TEXT_RADIUS.test(match[0])) {
++            offenders.push(
++              `${relative(repoRoot, file)}:${lineOf(source, match.index)}`,
++            );
++          }
++        }
++      }
++    }
++    expect(offenders).toEqual([]);
++  });
++
++  it("draw every pulsing block through the shared Skeleton", () => {
++    const offenders: string[] = [];
++    for (const root of roots) {
++      for (const file of sourceFiles(root)) {
++        if (file === sharedSkeleton) continue;
++        const source = readFileSync(file, "utf8");
++        for (const match of source.matchAll(CLASS_STRING)) {
++          const classes = match[0].slice(1, -1);
++          if (PULSE.test(classes) && BLOCK_HEIGHT.test(classes)) {
++            offenders.push(
++              `${relative(repoRoot, file)}:${lineOf(source, match.index)}`,
++            );
++          }
++        }
++      }
++    }
++    expect(offenders).toEqual([]);
++  });
++});
+diff --git a/apps/app/src/views/ToolsView.tsx b/apps/app/src/views/ToolsView.tsx
+index 835bf61..f75eb3e 100644
+--- a/apps/app/src/views/ToolsView.tsx
++++ b/apps/app/src/views/ToolsView.tsx
+@@ -106,9 +106,9 @@ function ResourceBodyFallback() {
+     <div className="h-full overflow-y-auto">
+       <div className="mx-auto w-full max-w-5xl px-4 pb-4 pt-2 md:px-5">
+         <div className="space-y-2">
+-          <Skeleton className="h-8 w-full" />
+-          <Skeleton className="h-24 w-full rounded-md" />
+-          <Skeleton className="h-24 w-full rounded-md" />
++          <Skeleton className="h-8 w-full rounded-md" />
++          <Skeleton className="h-24 w-full rounded-lg" />
++          <Skeleton className="h-24 w-full rounded-lg" />
+         </div>
+       </div>
+     </div>
+diff --git a/packages/plugin-registry/r/resource-row.json b/packages/plugin-registry/r/resource-row.json
+index 4e88f27..ddc0c60 100644
+--- a/packages/plugin-registry/r/resource-row.json
++++ b/packages/plugin-registry/r/resource-row.json
+@@ -17,7 +17,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/resource/row.tsx",
+-      "content": "import type { ReactNode } from \"react\";\nimport { Button } from \"../button\";\nimport { EmptyStatePanel } from \"../empty-state\";\nimport {\n  DropdownMenu,\n  DropdownMenuContent,\n  DropdownMenuItem,\n  DropdownMenuSeparator,\n  DropdownMenuTrigger,\n} from \"../dropdown-menu\";\nimport { Icon, type IconName } from \"../icon\";\nimport { Skeleton } from \"../skeleton\";\nimport {\n  Tooltip,\n  TooltipContent,\n  TooltipProvider,\n  TooltipTrigger,\n} from \"../tooltip\";\nimport { cn } from \"../../../lib/utils\";\nimport { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from \"../hover-reveal\";\n\nexport function targetsResourceAction(event: {\n  currentTarget: Element;\n  target: EventTarget;\n}): boolean {\n  const { currentTarget, target } = event;\n  return (\n    target instanceof Element &&\n    (!currentTarget.contains(target) ||\n      target.closest(\"a, button, [data-row-action]\") !== null)\n  );\n}\n\nexport type ResourceOverflowMenuItem =\n  | {\n      kind?: \"item\";\n      label: string;\n      icon?: IconName;\n      tone?: \"default\" | \"destructive\";\n      disabled?: boolean;\n      disabledReason?: string;\n      onSelect: () => void;\n    }\n  | { kind: \"separator\" };\n\nexport function ResourceOverflowMenu({\n  label,\n  disabled = false,\n  items,\n}: {\n  label: string;\n  disabled?: boolean;\n  items: readonly ResourceOverflowMenuItem[];\n}) {\n  return (\n    <DropdownMenu>\n      <DropdownMenuTrigger asChild>\n        <Button\n          type=\"button\"\n          variant=\"ghost\"\n          size=\"icon\"\n          className=\"size-7 p-0 text-muted-foreground hover:text-foreground\"\n          aria-label={label}\n          disabled={disabled}\n        >\n          <Icon name=\"MoreHorizontal\" className=\"size-4\" aria-hidden />\n        </Button>\n      </DropdownMenuTrigger>\n      <DropdownMenuContent\n        align=\"end\"\n        className=\"w-max min-w-32 max-w-72\"\n        mobileTitle={label}\n      >\n        {items.map((item, index) => {\n          if (item.kind === \"separator\") {\n            return <DropdownMenuSeparator key={`separator-${index}`} />;\n          }\n          const menuItem = (\n            <DropdownMenuItem\n              key={item.label}\n              variant={item.tone === \"destructive\" ? \"destructive\" : \"default\"}\n              disabled={item.disabled && item.disabledReason === undefined}\n              aria-disabled={item.disabled || undefined}\n              className={cn(\n                item.disabled && \"text-muted-foreground\",\n                item.disabledReason !== undefined &&\n                  \"cursor-not-allowed focus:bg-transparent\",\n              )}\n              onSelect={(event) => {\n                if (item.disabled) {\n                  event.preventDefault();\n                  return;\n                }\n                item.onSelect();\n              }}\n            >\n              {item.icon ? (\n                <Icon\n                  name={item.icon}\n                  className={cn(\n                    \"size-4 shrink-0\",\n                    item.disabled && \"opacity-50\",\n                  )}\n                  aria-hidden\n                />\n              ) : null}\n              <span className=\"min-w-0 truncate\">{item.label}</span>\n            </DropdownMenuItem>\n          );\n          if (!item.disabled || item.disabledReason === undefined) {\n            return menuItem;\n          }\n          return (\n            <TooltipProvider key={item.label} delayDuration={250}>\n              <Tooltip>\n                <TooltipTrigger asChild>{menuItem}</TooltipTrigger>\n                <TooltipContent side=\"left\">\n                  {item.disabledReason}\n                </TooltipContent>\n              </Tooltip>\n            </TooltipProvider>\n          );\n        })}\n      </DropdownMenuContent>\n    </DropdownMenu>\n  );\n}\n\nexport function ResourceActionButton({\n  label,\n  tooltipLabel,\n  icon,\n  loading = false,\n  disabled = false,\n  disabledReason,\n  className,\n  onClick,\n}: {\n  label: string;\n  tooltipLabel?: string;\n  icon: IconName;\n  loading?: boolean;\n  disabled?: boolean;\n  disabledReason?: ReactNode;\n  className?: string;\n  onClick: () => void;\n}) {\n  return (\n    <TooltipProvider delayDuration={250}>\n      <Tooltip>\n        <TooltipTrigger asChild>\n          <Button\n            type=\"button\"\n            variant=\"ghost\"\n            size=\"icon\"\n            className={cn(\n              \"size-6 p-0 text-muted-foreground hover:text-foreground\",\n              disabled &&\n                disabledReason !== undefined &&\n                \"cursor-not-allowed opacity-50 hover:bg-transparent hover:text-muted-foreground\",\n              className,\n            )}\n            aria-label={label}\n            aria-busy={loading}\n            aria-disabled={disabled || undefined}\n            disabled={disabled && disabledReason === undefined}\n            onClick={(event) => {\n              if (disabled) {\n                event.preventDefault();\n                event.stopPropagation();\n                return;\n              }\n              onClick();\n            }}\n          >\n            <Icon\n              name={loading ? \"Loading\" : icon}\n              className={cn(\"size-4\", loading && \"animate-spin\")}\n            />\n          </Button>\n        </TooltipTrigger>\n        <TooltipContent>\n          {disabled && disabledReason\n            ? disabledReason\n            : (tooltipLabel ?? label)}\n        </TooltipContent>\n      </Tooltip>\n    </TooltipProvider>\n  );\n}\n\nexport function ResourceRow({\n  leading,\n  title,\n  titleMeta,\n  titleAside,\n  description,\n  state,\n  muted = false,\n  persistentActions,\n  trailingMeta,\n  actions,\n  trailingVisual,\n  actionsVisibility = \"hover\",\n  className,\n  openLabel,\n  onOpen,\n}: {\n  leading?: ReactNode;\n  title: ReactNode;\n  titleMeta?: ReactNode;\n  titleAside?: ReactNode;\n  description?: ReactNode;\n  state?: ReactNode;\n  muted?: boolean;\n  persistentActions?: ReactNode;\n  trailingMeta?: ReactNode;\n  actions?: ReactNode;\n  trailingVisual?: ReactNode;\n  actionsVisibility?: \"hover\" | \"always\";\n  className?: string;\n  openLabel?: string;\n  onOpen: () => void;\n}) {\n  const hasLeading =\n    leading !== undefined && leading !== null && leading !== false;\n  const openButton = (\n    <button\n      type=\"button\"\n      aria-label={openLabel}\n      onClick={onOpen}\n      className={cn(\n        \"block min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\",\n        !titleAside && \"w-full\",\n      )}\n    >\n      <span className=\"flex min-w-0 items-baseline gap-2\">\n        <span className=\"min-w-0 truncate text-sm font-medium text-foreground\">\n          {title}\n        </span>\n        {titleMeta ? (\n          <span className=\"min-w-0 truncate text-xs font-normal text-muted-foreground\">\n            {titleMeta}\n          </span>\n        ) : null}\n        {state}\n      </span>\n    </button>\n  );\n  return (\n    <div\n      data-resource-row\n      className={cn(\n        \"group grid min-w-0 cursor-pointer items-center gap-3 bg-transparent py-3 text-left focus-visible:outline-none\",\n        hasLeading\n          ? \"grid-cols-[1.5rem_minmax(0,1fr)_auto]\"\n          : \"grid-cols-[minmax(0,1fr)_auto]\",\n        muted && \"opacity-60\",\n        className,\n      )}\n      onClick={(event) => {\n        if (targetsResourceAction(event)) return;\n        onOpen();\n      }}\n    >\n      {hasLeading ? (\n        <span className=\"flex size-6 shrink-0 items-center justify-center\">\n          {leading}\n        </span>\n      ) : null}\n      <span className=\"min-w-0\">\n        {titleAside ? (\n          <span className=\"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5\">\n            {openButton}\n            {titleAside}\n          </span>\n        ) : (\n          openButton\n        )}\n        {description ? (\n          <span className=\"mt-0.5 block truncate text-xs leading-snug text-muted-foreground\">\n            {description}\n          </span>\n        ) : null}\n      </span>\n      {trailingMeta || persistentActions || actions || trailingVisual ? (\n        <span className=\"flex shrink-0 items-center gap-1\">\n          {trailingMeta ? (\n            <span className=\"flex shrink-0 items-center\">{trailingMeta}</span>\n          ) : null}\n          {persistentActions ? (\n            <span\n              data-row-action\n              className=\"flex shrink-0 cursor-default items-center gap-0.5\"\n            >\n              {persistentActions}\n            </span>\n          ) : null}\n          {actions ? (\n            <span\n              data-row-action\n              className={cn(\n                \"flex shrink-0 cursor-default items-center gap-0.5 transition-opacity\",\n                actionsVisibility === \"hover\" && [\n                  \"opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100\",\n                  HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,\n                ],\n              )}\n            >\n              {actions}\n            </span>\n          ) : null}\n          {trailingVisual ? (\n            <span className=\"flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md\">\n              {trailingVisual}\n            </span>\n          ) : null}\n        </span>\n      ) : null}\n    </div>\n  );\n}\n\nexport function ResourceRowDetailChevron() {\n  return (\n    <Icon\n      name=\"ChevronRight\"\n      className={cn(\n        \"size-3.5 text-subtle-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100\",\n        HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,\n      )}\n      aria-hidden\n    />\n  );\n}\n\nexport function ResourceListPanel({\n  children,\n  className,\n}: {\n  children: ReactNode;\n  className?: string;\n}) {\n  return (\n    <div\n      data-resource-list-panel\n      className={cn(\n        \"overflow-hidden rounded-lg border border-border bg-card px-4 py-1\",\n        className,\n      )}\n    >\n      <div className=\"cursor-default divide-y divide-border\">{children}</div>\n    </div>\n  );\n}\n\nexport function ResourceListState({\n  state,\n  message,\n  onRetry,\n  loadingRows = 4,\n  layout = \"list\",\n  maxWidthClassName = \"max-w-3xl\",\n}: {\n  state: \"loading\" | \"empty\" | \"error\";\n  message: string;\n  onRetry?: () => void;\n  loadingRows?: number;\n  layout?: \"list\" | \"detail\";\n  maxWidthClassName?: string;\n}) {\n  const frame = (children: ReactNode) =>\n    layout === \"detail\" ? (\n      <div\n        data-resource-detail-state\n        className={cn(\"mx-auto w-full\", maxWidthClassName)}\n      >\n        {children}\n      </div>\n    ) : (\n      children\n    );\n\n  if (state === \"loading\") {\n    return frame(\n      <ResourceListPanel>\n        <span role=\"status\" className=\"sr-only\">\n          {message}\n        </span>\n        <div aria-hidden=\"true\">\n          {Array.from({ length: loadingRows }, (_, index) => (\n            <div\n              key={index}\n              className=\"grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3\"\n            >\n              <Skeleton className=\"size-6 rounded-sm\" />\n              <div className=\"space-y-1.5\">\n                <Skeleton className=\"h-3.5 w-36\" />\n                <Skeleton className=\"h-3 w-56 max-w-full\" />\n              </div>\n            </div>\n          ))}\n        </div>\n      </ResourceListPanel>,\n    );\n  }\n\n  return frame(\n    <EmptyStatePanel\n      role={state === \"error\" ? \"alert\" : \"status\"}\n      className=\"py-6\"\n    >\n      <div className=\"flex flex-col items-center gap-2\">\n        <span>{message}</span>\n        {state === \"error\" && onRetry ? (\n          <Button variant=\"outline\" size=\"sm\" onClick={onRetry}>\n            Retry\n          </Button>\n        ) : null}\n      </div>\n    </EmptyStatePanel>,\n  );\n}\n",
++      "content": "import type { ReactNode } from \"react\";\nimport { Button } from \"../button\";\nimport { EmptyStatePanel } from \"../empty-state\";\nimport {\n  DropdownMenu,\n  DropdownMenuContent,\n  DropdownMenuItem,\n  DropdownMenuSeparator,\n  DropdownMenuTrigger,\n} from \"../dropdown-menu\";\nimport { Icon, type IconName } from \"../icon\";\nimport { Skeleton } from \"../skeleton\";\nimport {\n  Tooltip,\n  TooltipContent,\n  TooltipProvider,\n  TooltipTrigger,\n} from \"../tooltip\";\nimport { cn } from \"../../../lib/utils\";\nimport { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from \"../hover-reveal\";\n\nexport function targetsResourceAction(event: {\n  currentTarget: Element;\n  target: EventTarget;\n}): boolean {\n  const { currentTarget, target } = event;\n  return (\n    target instanceof Element &&\n    (!currentTarget.contains(target) ||\n      target.closest(\"a, button, [data-row-action]\") !== null)\n  );\n}\n\nexport type ResourceOverflowMenuItem =\n  | {\n      kind?: \"item\";\n      label: string;\n      icon?: IconName;\n      tone?: \"default\" | \"destructive\";\n      disabled?: boolean;\n      disabledReason?: string;\n      onSelect: () => void;\n    }\n  | { kind: \"separator\" };\n\nexport function ResourceOverflowMenu({\n  label,\n  disabled = false,\n  items,\n}: {\n  label: string;\n  disabled?: boolean;\n  items: readonly ResourceOverflowMenuItem[];\n}) {\n  return (\n    <DropdownMenu>\n      <DropdownMenuTrigger asChild>\n        <Button\n          type=\"button\"\n          variant=\"ghost\"\n          size=\"icon\"\n          className=\"size-7 p-0 text-muted-foreground hover:text-foreground\"\n          aria-label={label}\n          disabled={disabled}\n        >\n          <Icon name=\"MoreHorizontal\" className=\"size-4\" aria-hidden />\n        </Button>\n      </DropdownMenuTrigger>\n      <DropdownMenuContent\n        align=\"end\"\n        className=\"w-max min-w-32 max-w-72\"\n        mobileTitle={label}\n      >\n        {items.map((item, index) => {\n          if (item.kind === \"separator\") {\n            return <DropdownMenuSeparator key={`separator-${index}`} />;\n          }\n          const menuItem = (\n            <DropdownMenuItem\n              key={item.label}\n              variant={item.tone === \"destructive\" ? \"destructive\" : \"default\"}\n              disabled={item.disabled && item.disabledReason === undefined}\n              aria-disabled={item.disabled || undefined}\n              className={cn(\n                item.disabled && \"text-muted-foreground\",\n                item.disabledReason !== undefined &&\n                  \"cursor-not-allowed focus:bg-transparent\",\n              )}\n              onSelect={(event) => {\n                if (item.disabled) {\n                  event.preventDefault();\n                  return;\n                }\n                item.onSelect();\n              }}\n            >\n              {item.icon ? (\n                <Icon\n                  name={item.icon}\n                  className={cn(\n                    \"size-4 shrink-0\",\n                    item.disabled && \"opacity-50\",\n                  )}\n                  aria-hidden\n                />\n              ) : null}\n              <span className=\"min-w-0 truncate\">{item.label}</span>\n            </DropdownMenuItem>\n          );\n          if (!item.disabled || item.disabledReason === undefined) {\n            return menuItem;\n          }\n          return (\n            <TooltipProvider key={item.label} delayDuration={250}>\n              <Tooltip>\n                <TooltipTrigger asChild>{menuItem}</TooltipTrigger>\n                <TooltipContent side=\"left\">\n                  {item.disabledReason}\n                </TooltipContent>\n              </Tooltip>\n            </TooltipProvider>\n          );\n        })}\n      </DropdownMenuContent>\n    </DropdownMenu>\n  );\n}\n\nexport function ResourceActionButton({\n  label,\n  tooltipLabel,\n  icon,\n  loading = false,\n  disabled = false,\n  disabledReason,\n  className,\n  onClick,\n}: {\n  label: string;\n  tooltipLabel?: string;\n  icon: IconName;\n  loading?: boolean;\n  disabled?: boolean;\n  disabledReason?: ReactNode;\n  className?: string;\n  onClick: () => void;\n}) {\n  return (\n    <TooltipProvider delayDuration={250}>\n      <Tooltip>\n        <TooltipTrigger asChild>\n          <Button\n            type=\"button\"\n            variant=\"ghost\"\n            size=\"icon\"\n            className={cn(\n              \"size-6 p-0 text-muted-foreground hover:text-foreground\",\n              disabled &&\n                disabledReason !== undefined &&\n                \"cursor-not-allowed opacity-50 hover:bg-transparent hover:text-muted-foreground\",\n              className,\n            )}\n            aria-label={label}\n            aria-busy={loading}\n            aria-disabled={disabled || undefined}\n            disabled={disabled && disabledReason === undefined}\n            onClick={(event) => {\n              if (disabled) {\n                event.preventDefault();\n                event.stopPropagation();\n                return;\n              }\n              onClick();\n            }}\n          >\n            <Icon\n              name={loading ? \"Loading\" : icon}\n              className={cn(\"size-4\", loading && \"animate-spin\")}\n            />\n          </Button>\n        </TooltipTrigger>\n        <TooltipContent>\n          {disabled && disabledReason\n            ? disabledReason\n            : (tooltipLabel ?? label)}\n        </TooltipContent>\n      </Tooltip>\n    </TooltipProvider>\n  );\n}\n\nexport function ResourceRow({\n  leading,\n  title,\n  titleMeta,\n  titleAside,\n  description,\n  state,\n  muted = false,\n  persistentActions,\n  trailingMeta,\n  actions,\n  trailingVisual,\n  actionsVisibility = \"hover\",\n  className,\n  openLabel,\n  onOpen,\n}: {\n  leading?: ReactNode;\n  title: ReactNode;\n  titleMeta?: ReactNode;\n  titleAside?: ReactNode;\n  description?: ReactNode;\n  state?: ReactNode;\n  muted?: boolean;\n  persistentActions?: ReactNode;\n  trailingMeta?: ReactNode;\n  actions?: ReactNode;\n  trailingVisual?: ReactNode;\n  actionsVisibility?: \"hover\" | \"always\";\n  className?: string;\n  openLabel?: string;\n  onOpen: () => void;\n}) {\n  const hasLeading =\n    leading !== undefined && leading !== null && leading !== false;\n  const openButton = (\n    <button\n      type=\"button\"\n      aria-label={openLabel}\n      onClick={onOpen}\n      className={cn(\n        \"block min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\",\n        !titleAside && \"w-full\",\n      )}\n    >\n      <span className=\"flex min-w-0 items-baseline gap-2\">\n        <span className=\"min-w-0 truncate text-sm font-medium text-foreground\">\n          {title}\n        </span>\n        {titleMeta ? (\n          <span className=\"min-w-0 truncate text-xs font-normal text-muted-foreground\">\n            {titleMeta}\n          </span>\n        ) : null}\n        {state}\n      </span>\n    </button>\n  );\n  return (\n    <div\n      data-resource-row\n      className={cn(\n        \"group grid min-w-0 cursor-pointer items-center gap-3 bg-transparent py-3 text-left focus-visible:outline-none\",\n        hasLeading\n          ? \"grid-cols-[1.5rem_minmax(0,1fr)_auto]\"\n          : \"grid-cols-[minmax(0,1fr)_auto]\",\n        muted && \"opacity-60\",\n        className,\n      )}\n      onClick={(event) => {\n        if (targetsResourceAction(event)) return;\n        onOpen();\n      }}\n    >\n      {hasLeading ? (\n        <span className=\"flex size-6 shrink-0 items-center justify-center\">\n          {leading}\n        </span>\n      ) : null}\n      <span className=\"min-w-0\">\n        {titleAside ? (\n          <span className=\"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5\">\n            {openButton}\n            {titleAside}\n          </span>\n        ) : (\n          openButton\n        )}\n        {description ? (\n          <span className=\"mt-0.5 block truncate text-xs leading-snug text-muted-foreground\">\n            {description}\n          </span>\n        ) : null}\n      </span>\n      {trailingMeta || persistentActions || actions || trailingVisual ? (\n        <span className=\"flex shrink-0 items-center gap-1\">\n          {trailingMeta ? (\n            <span className=\"flex shrink-0 items-center\">{trailingMeta}</span>\n          ) : null}\n          {persistentActions ? (\n            <span\n              data-row-action\n              className=\"flex shrink-0 cursor-default items-center gap-0.5\"\n            >\n              {persistentActions}\n            </span>\n          ) : null}\n          {actions ? (\n            <span\n              data-row-action\n              className={cn(\n                \"flex shrink-0 cursor-default items-center gap-0.5 transition-opacity\",\n                actionsVisibility === \"hover\" && [\n                  \"opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100\",\n                  HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,\n                ],\n              )}\n            >\n              {actions}\n            </span>\n          ) : null}\n          {trailingVisual ? (\n            <span className=\"flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md\">\n              {trailingVisual}\n            </span>\n          ) : null}\n        </span>\n      ) : null}\n    </div>\n  );\n}\n\nexport function ResourceRowDetailChevron() {\n  return (\n    <Icon\n      name=\"ChevronRight\"\n      className={cn(\n        \"size-3.5 text-subtle-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100\",\n        HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,\n      )}\n      aria-hidden\n    />\n  );\n}\n\nexport function ResourceListPanel({\n  children,\n  className,\n}: {\n  children: ReactNode;\n  className?: string;\n}) {\n  return (\n    <div\n      data-resource-list-panel\n      className={cn(\n        \"overflow-hidden rounded-lg border border-border bg-card px-4 py-1\",\n        className,\n      )}\n    >\n      <div className=\"cursor-default divide-y divide-border\">{children}</div>\n    </div>\n  );\n}\n\nexport function ResourceListState({\n  state,\n  message,\n  onRetry,\n  loadingRows = 4,\n  layout = \"list\",\n  maxWidthClassName = \"max-w-3xl\",\n}: {\n  state: \"loading\" | \"empty\" | \"error\";\n  message: string;\n  onRetry?: () => void;\n  loadingRows?: number;\n  layout?: \"list\" | \"detail\";\n  maxWidthClassName?: string;\n}) {\n  const frame = (children: ReactNode) =>\n    layout === \"detail\" ? (\n      <div\n        data-resource-detail-state\n        className={cn(\"mx-auto w-full\", maxWidthClassName)}\n      >\n        {children}\n      </div>\n    ) : (\n      children\n    );\n\n  if (state === \"loading\") {\n    return frame(\n      <ResourceListPanel>\n        <span role=\"status\" className=\"sr-only\">\n          {message}\n        </span>\n        <div aria-hidden=\"true\">\n          {Array.from({ length: loadingRows }, (_, index) => (\n            <div\n              key={index}\n              className=\"grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3\"\n            >\n              <Skeleton className=\"size-6 rounded-full\" />\n              <div className=\"space-y-1.5\">\n                <Skeleton className=\"h-3.5 w-36\" />\n                <Skeleton className=\"h-3 w-56 max-w-full\" />\n              </div>\n            </div>\n          ))}\n        </div>\n      </ResourceListPanel>,\n    );\n  }\n\n  return frame(\n    <EmptyStatePanel\n      role={state === \"error\" ? \"alert\" : \"status\"}\n      className=\"py-6\"\n    >\n      <div className=\"flex flex-col items-center gap-2\">\n        <span>{message}</span>\n        {state === \"error\" && onRetry ? (\n          <Button variant=\"outline\" size=\"sm\" onClick={onRetry}>\n            Retry\n          </Button>\n        ) : null}\n      </div>\n    </EmptyStatePanel>,\n  );\n}\n",
+       "type": "registry:ui",
+       "target": "components/ui/resource/row.tsx"
+     }
+diff --git a/packages/plugin-registry/r/skeleton.json b/packages/plugin-registry/r/skeleton.json
+index 0cce140..43d76a0 100644
+--- a/packages/plugin-registry/r/skeleton.json
++++ b/packages/plugin-registry/r/skeleton.json
+@@ -10,7 +10,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/skeleton.tsx",
+-      "content": "import type { HTMLAttributes } from \"react\";\nimport { cn } from \"../../lib/utils\";\n\nexport function Skeleton({\n  className,\n  ...props\n}: HTMLAttributes<HTMLDivElement>) {\n  return (\n    <div\n      className={cn(\"animate-pulse rounded-md bg-surface-selected\", className)}\n      {...props}\n    />\n  );\n}\n",
++      "content": "import type { HTMLAttributes } from \"react\";\nimport { cn } from \"../../lib/utils\";\n\nexport function Skeleton({\n  className,\n  ...props\n}: HTMLAttributes<HTMLDivElement>) {\n  return (\n    <div\n      className={cn(\"animate-pulse rounded-sm bg-surface-selected\", className)}\n      {...props}\n    />\n  );\n}\n",
+       "type": "registry:ui",
+       "target": "components/ui/skeleton.tsx"
+     }
+diff --git a/packages/shared-ui/src/components/ui/resource/row.tsx b/packages/shared-ui/src/components/ui/resource/row.tsx
+index cf7fbf3..c860404 100644
+--- a/packages/shared-ui/src/components/ui/resource/row.tsx
++++ b/packages/shared-ui/src/components/ui/resource/row.tsx
+@@ -393,7 +393,7 @@ export function ResourceListState({
+               key={index}
+               className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3"
+             >
+-              <Skeleton className="size-6 rounded-sm" />
++              <Skeleton className="size-6 rounded-full" />
+               <div className="space-y-1.5">
+                 <Skeleton className="h-3.5 w-36" />
+                 <Skeleton className="h-3 w-56 max-w-full" />
+diff --git a/packages/shared-ui/src/components/ui/skeleton.tsx b/packages/shared-ui/src/components/ui/skeleton.tsx
+index 3bbb429..40cbfeb 100644
+--- a/packages/shared-ui/src/components/ui/skeleton.tsx
++++ b/packages/shared-ui/src/components/ui/skeleton.tsx
+@@ -7,7 +7,7 @@ export function Skeleton({
+ }: HTMLAttributes<HTMLDivElement>) {
+   return (
+     <div
+-      className={cn("animate-pulse rounded-md bg-surface-selected", className)}
++      className={cn("animate-pulse rounded-sm bg-surface-selected", className)}
+       {...props}
+     />
+   );
+diff --git a/plugins/browser-automation/app.test.tsx b/plugins/browser-automation/app.test.tsx
+index d0a72cf..b9e2df7 100644
+--- a/plugins/browser-automation/app.test.tsx
++++ b/plugins/browser-automation/app.test.tsx
+@@ -103,6 +103,27 @@ describe("inline browser preview", () => {
+     );
+   });
+ 
++  it("draws the card on the card step and the page inside it with a plain border", async () => {
++    let polls = 0;
++    const slot = renderSlot(directive, props(), {
++      rpc: {
++        preview: async () => {
++          polls += 1;
++          return polls === 1 ? { session, frame: frame(1) } : hang();
++        },
++      },
++    });
++    const image = await slot.findByAltText("Live view of Cart");
++    const card = slot.getByRole("region", { name: "Browser preview" });
++    expect(card.className).toContain("rounded-lg");
++    expect(card.className).not.toContain("rounded-md");
++    const page = image.parentElement!;
++    expect(page.className.split(" ")).toContain("border-border");
++    expect(page.className).not.toContain("border-border/60");
++    expect(page.className).toContain("rounded-sm");
++    expect(page.className).not.toContain("rounded-md");
++  });
++
+   it("labels pages that have no web address without dumping their URL", async () => {
+     const slot = renderSlot(directive, props(), {
+       rpc: {
+@@ -311,6 +332,9 @@ describe("expanded browser preview", () => {
+       ),
+     );
+     expect(dialog.textContent).toContain("shop.test/cart · Live");
++    const page = dialog.querySelector("img")!.parentElement!;
++    expect(page.className).toContain("rounded-md");
++    expect(page.className.split(" ")).toContain("border-border");
+     expect(new Set(sizes(lightbox))).toEqual(new Set(["full"]));
+     const pausedAt = cardPolls;
+     await new Promise((resolve) => setTimeout(resolve, 600));
+diff --git a/plugins/browser-automation/app.tsx b/plugins/browser-automation/app.tsx
+index 3f0133a..b12101e 100644
+--- a/plugins/browser-automation/app.tsx
++++ b/plugins/browser-automation/app.tsx
+@@ -194,7 +194,7 @@ function PreviewImage({
+   return (
+     <div
+       className={cn(
+-        "overflow-hidden rounded-md border border-border/60 bg-background",
++        "overflow-hidden rounded-md border border-border bg-background",
+         className,
+       )}
+       style={{
+@@ -296,7 +296,7 @@ function BrowserPreviewCard({
+       ref={observe}
+       aria-label="Browser preview"
+       title={source}
+-      className="my-2 overflow-hidden rounded-md border border-border bg-surface-recessed"
++      className="my-2 overflow-hidden rounded-lg border border-border bg-surface-recessed"
+     >
+       <div
+         role="group"
+@@ -376,7 +376,7 @@ function BrowserPreviewCard({
+             frame={frame}
+             status={status}
+             title={title}
+-            className="mx-auto w-full max-w-md"
++            className="mx-auto w-full max-w-md rounded-sm"
+           />
+         </div>
+       ) : null}
+diff --git a/plugins/conductor/app/sidebar/WorkspaceSidebar.tsx b/plugins/conductor/app/sidebar/WorkspaceSidebar.tsx
+index 3df68c7..a8a89db 100644
+--- a/plugins/conductor/app/sidebar/WorkspaceSidebar.tsx
++++ b/plugins/conductor/app/sidebar/WorkspaceSidebar.tsx
+@@ -16,6 +16,7 @@ import {
+   type PluginThreadListProps,
+ } from "@get-bb/plugin-sdk/app";
+ import { Icon } from "@/components/ui/icon";
++import { Skeleton } from "@/components/ui/skeleton";
+ import {
+   Tooltip,
+   TooltipContent,
+@@ -458,10 +459,7 @@ export function WorkspaceSidebar({
+     return (
+       <div className="flex flex-col gap-1 px-2 py-2" aria-busy="true">
+         {[0, 1, 2, 3].map((index) => (
+-          <div
+-            key={index}
+-            className="h-7 animate-pulse rounded-md bg-foreground/5"
+-          />
++          <Skeleton key={index} className="h-7 rounded-compact" />
+         ))}
+       </div>
+     );
+diff --git a/plugins/docs/app.test.tsx b/plugins/docs/app.test.tsx
+index 7fb911f..b34ed38 100644
+--- a/plugins/docs/app.test.tsx
++++ b/plugins/docs/app.test.tsx
+@@ -1393,6 +1393,30 @@ describe("Docs nav panel", () => {
+     });
+   });
+ 
++  it("draws a malformed Docs link notice on the card step, like the card", () => {
++    const slot = renderSlot(
++      app.messageDirectives[0]!,
++      {
++        attributes: { vault: "personal" },
++        source: `::docs{vault="personal"}`,
++        message: {
++          id: "msg_invalid",
++          threadId: "thr_1",
++          turnId: "turn_1",
++          projectId: null,
++        },
++        openWorkspaceFile: null,
++      },
++      { rpc: {} },
++    );
++
++    const notice = slot.getByText(
++      "Invalid Docs link. Expected a vault and a Markdown or HTML path.",
++    );
++    expect(notice.className).toContain("rounded-lg");
++    expect(notice.className).not.toContain("rounded-md");
++  });
++
+   it("opens HTML Docs directive cards in the thread panel or full editor", () => {
+     const openTab = vi.fn(() => true);
+     const slot = renderDocument("plans/release.html", "Release plan", {
+diff --git a/plugins/docs/app.tsx b/plugins/docs/app.tsx
+index 7476d3b..15ced8e 100644
+--- a/plugins/docs/app.tsx
++++ b/plugins/docs/app.tsx
+@@ -963,7 +963,7 @@ function DocumentSkeleton() {
+             <div className="space-y-3">
+               {["w-11/12", "w-4/5", "w-2/3"].map((width) => (
+                 <div className="flex items-center gap-3" key={width}>
+-                  <Skeleton className="size-4 shrink-0" />
++                  <Skeleton className="size-4 shrink-0 rounded-full" />
+                   <Skeleton className={cn("h-4", width)} />
+                 </div>
+               ))}
+@@ -1313,7 +1313,7 @@ function DocsDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
+   const document = parseDocumentRef(attributes);
+   if (!document) {
+     return (
+-      <div className="my-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
++      <div className="my-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+         Invalid Docs link. Expected a vault and a Markdown or HTML path.
+       </div>
+     );
+diff --git a/plugins/git/ui/diff/GitDiffTabContent.tsx b/plugins/git/ui/diff/GitDiffTabContent.tsx
+index a7f6345..4cd44fc 100644
+--- a/plugins/git/ui/diff/GitDiffTabContent.tsx
++++ b/plugins/git/ui/diff/GitDiffTabContent.tsx
+@@ -33,7 +33,7 @@ export function GitDiffLoadingSkeleton() {
+             >
+               <div className="flex h-8 items-center justify-between gap-2 py-1.5 pl-2 pr-3">
+                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
+-                  <Skeleton className="size-4 shrink-0 rounded-sm" />
++                  <Skeleton className="size-4 shrink-0 rounded-full" />
+                   <Skeleton className="h-3 w-48 max-w-full rounded-sm" />
+                 </div>
+                 <Skeleton className="h-3 w-14 shrink-0 rounded-sm" />
+diff --git a/plugins/github/app.test.tsx b/plugins/github/app.test.tsx
+index 5345960..196f145 100644
+--- a/plugins/github/app.test.tsx
++++ b/plugins/github/app.test.tsx
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ 
+-import { describe, expect, it } from "vitest";
++import { describe, expect, it, vi } from "vitest";
+ import { act } from "react";
+ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+ 
+@@ -188,3 +188,63 @@ describe("GitHub app navigation", () => {
+     slot.lifecycle.unmount();
+   });
+ });
++
++describe("GitHub loading placeholders", () => {
++  const status = () => ({
++    ghOk: true,
++    ghState: "ready",
++    ghError: null,
++    repos: [{ repo: "get-bb/bb", projectId: null }],
++    lastSyncedAt: null,
++  });
++  const pending = () => new Promise<never>(() => {});
++
++  it("draws the row action as a button and the issue body as a card", async () => {
++    const list = renderSlot(
++      app.navPanels[0]!,
++      { subPath: "issues" },
++      {
++        rpc: {
++          listItems: pending,
++          listLinks: () => ({ links: {} }),
++          status,
++          viewer: () => ({ login: "octocat" }),
++        },
++      },
++    );
++    const actions = await vi.waitFor(() => {
++      const found = Array.from(
++        list.container.querySelectorAll<HTMLElement>(".animate-pulse.h-7"),
++      );
++      expect(found).toHaveLength(4);
++      return found;
++    });
++    for (const action of actions) {
++      expect(action.className).toContain("rounded-md");
++    }
++    list.lifecycle.unmount();
++
++    const detail = renderSlot(
++      app.navPanels[0]!,
++      { subPath: "issues/get-bb/bb/42" },
++      {
++        rpc: {
++          getIssue: pending,
++          listItems: pending,
++          listLinks: () => ({ links: {} }),
++          status,
++          viewer: () => ({ login: "octocat" }),
++        },
++      },
++    );
++    const body = await vi.waitFor(() => {
++      const found = detail.container.querySelector<HTMLElement>(
++        ".animate-pulse.h-32",
++      );
++      expect(found).not.toBeNull();
++      return found!;
++    });
++    expect(body.className).toContain("rounded-lg");
++    detail.lifecycle.unmount();
++  });
++});
+diff --git a/plugins/github/app.tsx b/plugins/github/app.tsx
+index 6dc165e..9716e10 100644
+--- a/plugins/github/app.tsx
++++ b/plugins/github/app.tsx
+@@ -728,7 +728,7 @@ function TableSkeleton() {
+                 <Skeleton className="h-3 w-10" />
+               </span>
+               <span className={`${COL.assignee} flex @[48rem]:order-3`}>
+-                <Skeleton className="size-5 rounded-full @[48rem]:h-3 @[48rem]:w-16" />
++                <Skeleton className="size-5 rounded-full @[48rem]:h-3 @[48rem]:w-16 @[48rem]:rounded-sm" />
+               </span>
+               <span className={`${COL.status} @[48rem]:order-4`}>
+                 <Skeleton className="h-3 w-16" />
+@@ -737,7 +737,7 @@ function TableSkeleton() {
+                 <Skeleton className="ml-auto h-3 w-12" />
+               </span>
+               <span className={`${COL.actions} @[48rem]:order-6`}>
+-                <Skeleton className="h-7 w-20" />
++                <Skeleton className="h-7 w-20 rounded-md" />
+               </span>
+             </span>
+           </div>
+@@ -753,7 +753,7 @@ function DetailSkeleton() {
+       <div className="flex flex-col gap-4">
+         <Skeleton className="h-4 w-40" />
+         <Skeleton className="h-7 w-2/3" />
+-        <Skeleton className="h-32 w-full" />
++        <Skeleton className="h-32 w-full rounded-lg" />
+       </div>
+     </DelayedLoading>
+   );
+diff --git a/plugins/inline-vis/app.test.tsx b/plugins/inline-vis/app.test.tsx
+index ea22177..0a7247f 100644
+--- a/plugins/inline-vis/app.test.tsx
++++ b/plugins/inline-vis/app.test.tsx
+@@ -206,6 +206,30 @@ describe("InlineVisDirective", () => {
+     expect(slot.rpcCalls).toEqual([]);
+   });
+ 
++  it.each([
++    ["a missing file", {}, {}],
++    ["an invalid height", { file: "demo.html", height: "79" }, {}],
++    [
++      "a failed load",
++      { file: "demo.html" },
++      {
++        preparePreview: () => {
++          throw new Error("Unavailable");
++        },
++      },
++    ],
++  ])("draws the notice for %s on the card step", async (_, attributes, rpc) => {
++    const slot = renderSlot(
++      app.messageDirectives[0]!,
++      directiveProps(attributes),
++      { rpc },
++    );
++
++    const alert = await slot.findByRole("alert");
++    expect(alert.className).toContain("rounded-lg");
++    expect(alert.className).not.toContain("rounded-md");
++  });
++
+   it("shows the rpc validation error for an unknown source", async () => {
+     const slot = renderSlot(
+       app.messageDirectives[0]!,
+@@ -783,6 +807,8 @@ describe("InlineVisDirective", () => {
+     const card = slot.getByRole("region", { name: "notes.md" });
+     expect(card.contains(markdown)).toBe(true);
+     expect(card.className).toBe(loadingCard.className);
++    expect(card.className).toContain("rounded-lg");
++    expect(card.className).not.toContain("rounded-md");
+   });
+ 
+   it.each([
+diff --git a/plugins/inline-vis/app.tsx b/plugins/inline-vis/app.tsx
+index c823895..b79c598 100644
+--- a/plugins/inline-vis/app.tsx
++++ b/plugins/inline-vis/app.tsx
+@@ -134,7 +134,7 @@ function DocumentCard({
+   return (
+     <section
+       aria-label={file}
+-      className="my-2 min-w-0 overflow-hidden rounded-md border border-border bg-background"
++      className="my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-background"
+     >
+       <header className="flex items-center gap-2 border-b border-border py-1.5 pl-3 pr-1.5">
+         <Icon
+@@ -624,7 +624,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
++        className="my-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
+         title={source}
+       >
+         inline-vis requires a file attribute, e.g.{" "}
+@@ -637,7 +637,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
++        className="my-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
+         title={source}
+       >
+         {state.message}
+@@ -683,7 +683,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
++        className="my-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+         title={source}
+       >
+         Failed to load {state.file}: {state.message}
+diff --git a/plugins/tasks/shell/sidebar.tsx b/plugins/tasks/shell/sidebar.tsx
+index 90130d0..d2949f8 100644
+--- a/plugins/tasks/shell/sidebar.tsx
++++ b/plugins/tasks/shell/sidebar.tsx
+@@ -146,7 +146,7 @@ function SidebarSkeleton() {
+       <div className="space-y-2 px-2 pt-2">
+         {["w-3/4", "w-2/3", "w-4/5", "w-3/5", "w-2/3"].map((width, index) => (
+           <div className="flex h-7 items-center gap-2 px-2" key={index}>
+-            <Skeleton className="size-3 rounded-sm" />
++            <Skeleton className="size-3 rounded-full" />
+             <Skeleton className={cn("h-3", width)} />
+           </div>
+         ))}
+diff --git a/plugins/tasks/views/embed/embed.test.tsx b/plugins/tasks/views/embed/embed.test.tsx
+index fb5a00f..d84cdaf 100644
+--- a/plugins/tasks/views/embed/embed.test.tsx
++++ b/plugins/tasks/views/embed/embed.test.tsx
+@@ -73,6 +73,43 @@ describe("Task directive card", () => {
+     expect(slot.getByText("TSK-4").closest("[aria-hidden]")).toBeTruthy();
+   });
+ 
++  it("draws the card, its focus ring and its loading and missing states on the card step", async () => {
++    const loaded = renderSlot(
++      app.messageDirectives[0]!,
++      directiveProps({ key: "TSK-4" }),
++      { rpc: { getTaskByKey: () => ({ task }) } },
++    );
++    const main = await loaded.findByRole("button", {
++      name: "TSK-4 — Ship task embeds, in progress, high priority — open in side panel",
++    });
++    expect(main.className).toContain("after:rounded-lg");
++    expect(main.parentElement!.className).toContain("rounded-lg");
++    expect(main.parentElement!.className).not.toContain("rounded-md");
++    cleanup();
++
++    const loading = renderSlot(
++      app.messageDirectives[0]!,
++      directiveProps({ key: "TSK-4" }),
++      { rpc: { getTaskByKey: () => new Promise<{ task: null }>(() => {}) } },
++    );
++    const status = loading.getByRole("status", { name: "Loading task TSK-4" });
++    expect(status.parentElement!.className).toContain("rounded-lg");
++    expect(status.parentElement!.className).not.toContain("rounded-md");
++    cleanup();
++
++    const missing = renderSlot(
++      app.messageDirectives[0]!,
++      directiveProps({ key: "TSK-9" }),
++      { rpc: { getTaskByKey: () => ({ task: null }) } },
++    );
++    const copy = await missing.findByText(
++      "Task not found — deleted, or its key changed",
++    );
++    const shell = copy.closest(".border-dashed")!;
++    expect(shell.className).toContain("rounded-lg");
++    expect(shell.className).not.toContain("rounded-md");
++  });
++
+   it("omits the priority glyph and spoken priority when priority is none", async () => {
+     const slot = renderSlot(
+       app.messageDirectives[0]!,
+diff --git a/plugins/tasks/views/embed/index.tsx b/plugins/tasks/views/embed/index.tsx
+index c47e2b0..ac29b42 100644
+--- a/plugins/tasks/views/embed/index.tsx
++++ b/plugins/tasks/views/embed/index.tsx
+@@ -97,8 +97,8 @@ function CardShell({
+     <div
+       className={
+         dashed
+-          ? "my-3 flex h-11 items-center gap-1 rounded-md border border-dashed border-border bg-surface-recessed-solid px-2"
+-          : `relative my-3 flex h-11 items-center gap-1 rounded-md border border-border bg-card px-2 shadow-sm${interactive ? " select-none transition-colors hover:bg-state-hover" : ""}`
++          ? "my-3 flex h-11 items-center gap-1 rounded-lg border border-dashed border-border bg-surface-recessed-solid px-2"
++          : `relative my-3 flex h-11 items-center gap-1 rounded-lg border border-border bg-card px-2 shadow-sm${interactive ? " select-none transition-colors hover:bg-state-hover" : ""}`
+       }
+     >
+       {children}
+@@ -216,7 +216,7 @@ export function TaskDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
+     <CardShell interactive>
+       <button
+         type="button"
+-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:ring-1 focus-visible:after:ring-ring"
++        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-1 focus-visible:after:ring-ring"
+         aria-label={embedAriaLabel(task)}
+         onClick={openInSidePanel}
+       >
+diff --git a/plugins/thread-list/app/list/ProjectList.tsx b/plugins/thread-list/app/list/ProjectList.tsx
+index f30fe48..1a42069 100644
+--- a/plugins/thread-list/app/list/ProjectList.tsx
++++ b/plugins/thread-list/app/list/ProjectList.tsx
+@@ -358,7 +358,7 @@ function ProjectListNavigationLoadingRow({
+       data-sidebar="navigation-loading-row"
+       className="flex h-7 items-center gap-2 rounded-compact"
+     >
+-      <Skeleton className="size-4 shrink-0 rounded-md bg-sidebar-border/60" />
++      <Skeleton className="size-4 shrink-0 rounded-full bg-sidebar-border/60" />
+       <Skeleton
+         className={cn(
+           "h-3 rounded-sm bg-sidebar-border/50",
+diff --git a/plugins/workflows/src/app.test.tsx b/plugins/workflows/src/app.test.tsx
+index af60399..ff0a249 100644
+--- a/plugins/workflows/src/app.test.tsx
++++ b/plugins/workflows/src/app.test.tsx
+@@ -467,6 +467,9 @@ describe("workflow-preview directive", () => {
+     );
+ 
+     await slot.findByText("Review the release");
++    const card = slot.getByRole("region", { name: "Workflow" });
++    expect(card.className).toContain("rounded-lg");
++    expect(card.className).not.toContain("rounded-md");
+     expect(slot.getByText("Discover")).toBeTruthy();
+     expect(slot.getAllByText("Review")).toHaveLength(1);
+     expect(slot.getByText("Adversarial review")).toBeTruthy();
+diff --git a/plugins/workflows/src/app.tsx b/plugins/workflows/src/app.tsx
+index e2d76d6..25ce01b 100644
+--- a/plugins/workflows/src/app.tsx
++++ b/plugins/workflows/src/app.tsx
+@@ -705,7 +705,7 @@ function WorkflowPreviewLoaded({
+   const settledAgents = settledAgentCount(shared.progress.agents);
+   return (
+     <section
+-      className="my-2 overflow-hidden rounded-md border border-border bg-surface-recessed"
++      className="my-2 overflow-hidden rounded-lg border border-border bg-surface-recessed"
+       title={source}
+       aria-label="Workflow"
+     >
