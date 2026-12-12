@@ -100,7 +100,9 @@ export function routineViews(
       ),
       maxPerHour: trigger.maxPerHour,
       addressIssuedAt: trigger.issuedAt,
-      signature: signature.scheme === "none" ? "none" : signature.keyOrigin,
+      signature: signature.scheme === "standard-webhooks" ? signature.keyOrigin : signature.scheme,
+      github:
+        signature.scheme === "github" ? { repo: signature.repo, events: signature.events } : null,
       recent: recentEvents(store, id, EVENTS_SHOWN).map((event) => {
         const run = data.getRun(store, event.runId);
         return {

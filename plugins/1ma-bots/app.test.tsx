@@ -1200,6 +1200,7 @@ describe("routines", () => {
       setupUntil: null,
       conditions: "status is new · phone exists",
       fields: ["lead.name", "lead.phone"],
+      github: null,
       maxPerHour: 10,
       addressIssuedAt: AT,
       signature: "none",

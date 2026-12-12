@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// GitHub's CLI for the e2e server: `gh api` against one repository, e2e/site,
+// whose webhooks live in gh.json next to the stub log. Every call is
+// recorded with its arguments and stdin in gh.log there. Anything else
+// answers as a gh with no login does.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const folder = path.dirname(process.env.E2E_STUB_LOG ?? "");
+const stateFile = path.join(folder, "gh.json");
+const args = process.argv.slice(2);
+const stdin = args.includes("--input") ? readFileSync(0, "utf8") : null;
+if (process.env.E2E_STUB_LOG !== undefined)
+  appendFileSync(path.join(folder, "gh.log"), `${JSON.stringify({ args, stdin })}\n`);
+
+const answer = (value) => {
+  if (value !== undefined) process.stdout.write(JSON.stringify(value));
+  process.exit(0);
+};
+const refuse = (status, message) => {
+  process.stdout.write(JSON.stringify({ message, status: String(status) }));
+  process.stderr.write(`gh: ${message} (HTTP ${status})\n`);
+  process.exit(1);
+};
+
+if (args[0] !== "api") {
+  process.stderr.write("You are not logged into any GitHub hosts. To log in, run: gh auth login\n");
+  process.exit(4);
+}
+const method = args[args.indexOf("--method") + 1] ?? "GET";
+const [route] = args.at(-1).split("?");
+const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { hooks: [], next: 1 };
+const save = () => writeFileSync(stateFile, JSON.stringify(state));
+const body = stdin === null ? {} : JSON.parse(stdin);
+const parts = route.split("/").filter(Boolean);
+
+if (parts[0] !== "repos" || `${parts[1]}/${parts[2]}` !== "e2e/site") refuse(404, "Not Found");
+const rest = parts.slice(3);
+if (rest.length === 0 && method === "GET") answer({ full_name: "e2e/site", permissions: { admin: true } });
+if (rest[0] !== "hooks") refuse(404, "Not Found");
+if (rest.length === 1 && method === "GET") answer([state.hooks]);
+if (rest.length === 1 && method === "POST") {
+  const hook = { id: state.next++, events: body.events, active: body.active, config: body.config };
+  state.hooks.push(hook);
+  save();
+  answer(hook);
+}
+const hook = state.hooks.find((each) => each.id === Number(rest[1]));
+if (hook === undefined) refuse(404, "Not Found");
+if (rest.length === 2 && method === "PATCH") {
+  Object.assign(hook, { events: body.events, active: body.active, config: body.config });
+  save();
+  answer(hook);
+}
+if (rest.length === 2 && method === "DELETE") {
+  state.hooks = state.hooks.filter((each) => each !== hook);
+  save();
+  answer(undefined);
+}
+if (rest[2] === "deliveries" && method === "GET") answer([[]]);
+refuse(404, "Not Found");

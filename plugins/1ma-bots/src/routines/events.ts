@@ -13,6 +13,8 @@ export const SAMPLES_KEPT = 5;
 export const SAMPLES_KEPT_MS = 7 * DAY_MS;
 export const SETUP_MS = DAY_MS;
 export const DELIVERY_ID_KEPT_MS = DAY_MS;
+// Longer than the 3 days GitHub lets a delivery be sent again.
+export const GITHUB_DELIVERY_KEPT_MS = 4 * DAY_MS;
 export const BODY_HASH_KEPT_MS = 60_000;
 export const COUNTS_KEPT_DAYS = 30;
 
@@ -278,7 +280,9 @@ export function signingKeyFiles(store: BotStore): Set<string> {
         `SELECT id, json_extract("trigger", '$.signature.keyId') AS keyId
            FROM routines WHERE owner_id = ?
            AND json_extract("trigger", '$.type') = 'event'
-           AND json_extract("trigger", '$.signature.scheme') = 'standard-webhooks'`,
+           AND (json_extract("trigger", '$.signature.scheme') = 'standard-webhooks'
+             OR (json_extract("trigger", '$.signature.scheme') = 'github'
+               AND json_extract("trigger", '$.signature.keyId') IS NOT NULL))`,
       )
       .all(store.owner)
       .map(({ id, keyId }) => keyFileName(id, keyId ?? undefined)),

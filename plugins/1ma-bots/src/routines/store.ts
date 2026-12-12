@@ -182,6 +182,13 @@ const triggerSchema = z.discriminatedUnion("type", [
         keyOrigin: z.enum(["made", "imported"]),
         keyId: z.string().optional(),
       }),
+      z.object({
+        scheme: z.literal("github"),
+        keyId: z.string().optional(),
+        repo: z.string(),
+        events: z.array(z.string()),
+        hook: z.object({ repo: z.string(), id: z.number() }).nullable(),
+      }),
     ]),
     filter: eventFilterSchema.nullable(),
     maxPerHour: z.number(),

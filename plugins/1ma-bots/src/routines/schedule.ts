@@ -16,9 +16,18 @@ export interface EventFilter {
   pick: string[];
 }
 
+// The webhook 1ma installed in a GitHub repository.
+export interface GitHubHook {
+  repo: string;
+  id: number;
+}
+
 export type EventSignature =
   | { scheme: "none" }
-  | { scheme: "standard-webhooks"; keyOrigin: "made" | "imported"; keyId?: string };
+  | { scheme: "standard-webhooks"; keyOrigin: "made" | "imported"; keyId?: string }
+  // repo and events are what the routine should receive; hook is what is
+  // installed in GitHub, kept until GitHub confirms it is gone.
+  | { scheme: "github"; keyId?: string; repo: string; events: string[]; hook: GitHubHook | null };
 
 export interface EventTrigger {
   type: "event";

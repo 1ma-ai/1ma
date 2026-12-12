@@ -408,7 +408,8 @@ export const routineEventsSchema = z.object({
   fields: z.array(z.string()),
   maxPerHour: z.number().int(),
   addressIssuedAt: z.number().nullable(),
-  signature: z.enum(["none", "made", "imported"]),
+  signature: z.enum(["none", "made", "imported", "github"]),
+  github: z.object({ repo: z.string(), events: z.array(z.string()) }).nullable(),
   recent: z.array(
     z.object({
       id: z.string(),
@@ -599,7 +600,8 @@ export const routineWrites = {
   // A new address for an event routine, shown this once; the old one stops.
   "bots.v2.newRoutineAddress": {
     input: routineId,
-    output: z.object({ address: z.string(), key: z.string().nullable() }),
+    // A GitHub routine's address goes into GitHub: none is shown.
+    output: z.object({ address: z.string().nullable(), key: z.string().nullable() }),
   },
   // The sender's own signing key; it is never shown again.
   "bots.v2.setRoutineSenderKey": {
