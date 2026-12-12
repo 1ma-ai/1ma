@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,7 @@ export const REGISTRY_DIR = path.resolve(
 );
 export const SCAFFOLD = "packages/templates/src/plugin-scaffold.ts";
 const GENERATED = "packages/plugin-registry/r";
+export const GENERATOR = "packages/plugin-registry/scripts/build-registry.mjs";
 
 const URL_FROM =
   "`https://raw.githubusercontent.com/get-bb/bb/${registryRef(bbVersion)}/packages/plugin-registry/r/{name}.json`";
@@ -68,5 +70,19 @@ export function checkRegistry(tree, { dir = REGISTRY_DIR, update = false } = {})
   if (lines.length === 0) return;
   throw new Error(
     `The plugin component registry no longer matches desktop/registry/r (${lines.length} components):\n${lines.slice(0, 60).join("\n")}\nRerun prepare with --update-registry-lock and commit desktop/registry/r.`,
+  );
+}
+
+export function checkPatchedRegistry(tree) {
+  if (!existsSync(path.join(tree, GENERATOR))) {
+    throw new Error(`bb no longer has ${GENERATOR}; update desktop/scripts/registry.mjs`);
+  }
+  const result = spawnSync(process.execPath, [GENERATOR, "--check"], {
+    cwd: tree,
+    encoding: "utf8",
+  });
+  if (result.status === 0) return;
+  throw new Error(
+    `The 1ma patches leave bb's ${GENERATED} stale:\n${`${result.stderr}${result.stdout}`.trim()}\nRun node ${GENERATOR} in the bb tree, amend the patch that changed the component, and export it again.`,
   );
 }
