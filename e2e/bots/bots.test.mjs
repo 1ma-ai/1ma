@@ -63,6 +63,7 @@ import {
   measureChrome,
   measureComposer,
   measureCompactChip,
+  measureSend,
   measurePluginDialog,
   shadowsOf,
   STOCK_PLUGIN_THEME,
@@ -1788,6 +1789,8 @@ describe("1ma theme typography", () => {
     userBubble: "16px",
     banner: "16px",
   };
+  // Send and stop are round (D4): every corner reaches half the height.
+  const ROUND = ["round", "round", "round", "round"];
   // A 28px field with small text takes the compact step; on a phone the
   // shared input grows it to 40px, and it takes a field's step with it.
   const COMPACT_FIELD = {
@@ -2020,6 +2023,12 @@ describe("1ma theme typography", () => {
                 name,
                 threadId: sample,
               });
+              const send = await measureSend(page, {
+                device,
+                name,
+                threadId: sample,
+                workingThreadId: statusThreads.working,
+              });
               const desktop = device === "desktop";
               const roleShapes = {
                 codeFrame: seen.codeFrame.radius,
@@ -2067,6 +2076,16 @@ describe("1ma theme typography", () => {
                 pluginDialog: surface(pluginDialog.dialog),
                 botSelect: surface(pluginDialog.select),
                 compactChip,
+                send: {
+                  ...send,
+                  menu: desktop
+                    ? {
+                        opens: send.menu.mouse.length > 0,
+                        sameByKeyboard: send.menu.keyboard.join("|") === send.menu.mouse.join("|"),
+                        saveDraft: send.menu.mouse.some((item) => item.startsWith("Save draft")),
+                      }
+                    : send.menu,
+                },
               };
               const roleWant = {
                 codeFrame: SHAPE.codeFrame,
@@ -2115,11 +2134,28 @@ describe("1ma theme typography", () => {
                 pluginDialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
                 botSelect: { radius: SHAPE.control, shadow: wantShadow.field },
                 compactChip: SHAPE.button,
+                send: desktop
+                  ? {
+                      empty: { width: 32, height: 32, corners: ROUND },
+                      withText: {
+                        group: { width: 56, height: 32, corners: ROUND },
+                        submit: ["round", "0px", "0px", "round"],
+                        options: ["0px", "round", "round", "0px"],
+                      },
+                      menu: { opens: true, sameByKeyboard: true, saveDraft: true },
+                      stop: { width: 32, height: 32, corners: ROUND },
+                    }
+                  : {
+                      empty: { width: 40, height: 40, corners: ROUND },
+                      withText: { submit: { width: 40, height: 40, corners: ROUND }, options: 0 },
+                      menu: { longPress: true, kept: "Round" },
+                      stop: { width: 40, height: 40, corners: ROUND },
+                    },
               };
               assert.deepEqual(
                 roleShapes,
                 roleWant,
-                `every surface takes its role's corner and shadow\nactual ${JSON.stringify(roleShapes)}\nwanted ${JSON.stringify(roleWant)}`,
+                `every surface takes its role's corner and shadow\nactual ${JSON.stringify(roleShapes)}\nwanted ${JSON.stringify(roleWant)}\nsend menu ${JSON.stringify(send.menu)}`,
               );
             };
 

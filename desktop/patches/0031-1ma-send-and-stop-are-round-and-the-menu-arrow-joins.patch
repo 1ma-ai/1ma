@@ -1,0 +1,359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 01:09:44 +0100
+Subject: [PATCH] 1ma: send and stop are round, and the menu arrow joins send
+ into one pill
+
+---
+ .../promptbox/PromptBoxInternal.test.tsx      | 92 +++++++++++++++++++
+ .../promptbox/VoiceInputTextarea.test.tsx     | 40 ++++++++
+ .../promptbox/VoiceInputTextarea.tsx          |  5 +-
+ .../promptbox/VoiceRecordingBar.test.tsx      |  4 +-
+ .../promptbox/VoiceRecordingBar.tsx           | 12 +--
+ .../src/components/promptbox/voice-control.ts |  2 +
+ plugins/composer/src/ComposerSendMenu.tsx     |  5 +-
+ plugins/composer/src/PromptBoxInternal.tsx    | 10 +-
+ plugins/composer/src/send-shape.ts            |  1 +
+ 9 files changed, 155 insertions(+), 16 deletions(-)
+ create mode 100644 apps/app/src/components/promptbox/VoiceInputTextarea.test.tsx
+ create mode 100644 apps/app/src/components/promptbox/voice-control.ts
+ create mode 100644 plugins/composer/src/send-shape.ts
+
+diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+index e48bf18..86135cf 100644
+--- a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
++++ b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+@@ -2762,6 +2762,98 @@ describe("ComposerBox size controls", () => {
+   });
+ });
+ 
++describe("ComposerBox send and stop shape", () => {
++  const primaryAction = () =>
++    document.querySelector<HTMLElement>("[data-promptbox-submit-action]");
++
++  it("joins a round send and its menu arrow into one pill once there is text", () => {
++    render(
++      <ControlledComposerBox
++        {...createPromptBoxProps({
++          value: "Follow up",
++          submission: {
++            onModifierSubmit: vi.fn(),
++            showModifierSubmitAction: true,
++          },
++        })}
++      />,
++    );
++
++    const group = document.querySelector<HTMLElement>(
++      "[data-promptbox-send-menu]",
++    );
++    expect(group?.classList).toContain("rounded-full");
++    expect(group?.classList).not.toContain("rounded-md");
++    expect(group?.className).toContain(
++      "[&_[data-promptbox-submit-action]]:rounded-r-none",
++    );
++    expect(primaryAction()?.classList).toContain("rounded-full");
++    const options = screen.getByRole("button", { name: "Send options" });
++    expect(options.classList).toContain("rounded-full");
++    expect(options.classList).toContain("rounded-l-none");
++  });
++
++  it.each([false, true])(
++    "draws stop and the empty composer's primary action round, and leaves the other actions on their step (coarse pointer: %s)",
++    (isCoarse) => {
++      const restoreMatchMedia = mockPointerCoarse(isCoarse);
++      try {
++        const compact = isCoarse
++          ? ({ when: "always", placeholder: "Ask a follow-up" } as const)
++          : undefined;
++        const running = render(
++          <ControlledComposerBox
++            {...createPromptBoxProps({
++              submission: { isRunning: true, onStop: vi.fn() },
++              compact,
++              voice: createVoiceConfig({ start: vi.fn() }),
++            })}
++          />,
++        );
++        expect(
++          screen.getByRole("button", { name: "Stop run" }).classList,
++        ).toContain("rounded-full");
++        expect(
++          screen.getByRole("button", { name: "Start voice input" }).classList,
++        ).not.toContain("rounded-full");
++        running.unmount();
++
++        render(
++          <ControlledComposerBox
++            {...createPromptBoxProps({
++              compact,
++              voice: createVoiceConfig({ start: vi.fn() }),
++            })}
++          />,
++        );
++        expect(primaryAction()?.getAttribute("aria-label")).toBe(
++          isCoarse ? "Start voice input" : "Submit (Enter)",
++        );
++        expect(primaryAction()?.classList).toContain("rounded-full");
++      } finally {
++        restoreMatchMedia();
++      }
++    },
++  );
++
++  it("draws send round on a coarse-pointer phone, where it has no arrow", () => {
++    const restoreMatchMedia = mockPointerCoarse(true);
++    try {
++      render(
++        <ControlledComposerBox
++          {...createPromptBoxProps({
++            value: "Follow up",
++            compact: { when: "always", placeholder: "Ask a follow-up" },
++          })}
++        />,
++      );
++      expect(primaryAction()?.classList).toContain("rounded-full");
++    } finally {
++      restoreMatchMedia();
++    }
++  });
++});
++
+ describe("ComposerBox plugin composer actions", () => {
+   it("mounts scope-matched actions in deterministic order before voice", () => {
+     setPluginSlotRegistrations(
+diff --git a/apps/app/src/components/promptbox/VoiceInputTextarea.test.tsx b/apps/app/src/components/promptbox/VoiceInputTextarea.test.tsx
+new file mode 100644
+index 0000000..98f688f
+--- /dev/null
++++ b/apps/app/src/components/promptbox/VoiceInputTextarea.test.tsx
+@@ -0,0 +1,40 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { VoiceInputTextarea } from "./VoiceInputTextarea";
++
++const voice = vi.hoisted(() => ({
++  isSupported: true,
++  isListening: true,
++  isRecording: true,
++  isProcessing: false,
++  stream: null,
++  microphoneWarning: null,
++  failedRecordings: [],
++  start: () => {},
++  stop: () => {},
++  cancel: () => {},
++  retry: () => {},
++  download: () => {},
++  discard: () => {},
++}));
++
++vi.mock("@/hooks/useVoiceInput", () => ({ useVoiceInput: () => voice }));
++vi.mock("@/lib/api", () => ({ transcribeVoiceInput: vi.fn() }));
++vi.mock("./WaveformVisualizer", () => ({
++  WaveformVisualizer: () => <div data-testid="waveform" />,
++}));
++
++afterEach(cleanup);
++
++describe("VoiceInputTextarea", () => {
++  it("draws its recording controls as circles, like the composer's", () => {
++    render(<VoiceInputTextarea value="" onValueChange={vi.fn()} />);
++    const cancel = screen.getByRole("button", { name: "Cancel recording" });
++    const stop = screen.getByRole("button", { name: "Stop and add text" });
++    expect(cancel.className).toContain("rounded-full");
++    expect(stop.className).toContain("rounded-full");
++    expect(stop.className).not.toContain("rounded-md");
++  });
++});
+diff --git a/apps/app/src/components/promptbox/VoiceInputTextarea.tsx b/apps/app/src/components/promptbox/VoiceInputTextarea.tsx
+index 07d2ec4..fb91970 100644
+--- a/apps/app/src/components/promptbox/VoiceInputTextarea.tsx
++++ b/apps/app/src/components/promptbox/VoiceInputTextarea.tsx
+@@ -9,6 +9,7 @@ import { transcribeVoiceInput } from "@/lib/api";
+ import { WaveformVisualizer } from "./WaveformVisualizer";
+ import { VoiceInputButton } from "./VoiceInputButton";
+ import { FailedVoiceRecordings } from "./FailedVoiceRecordings";
++import { VOICE_CONTROL_CLASS } from "./voice-control";
+ 
+ function appendTranscript(value: string, transcript: string): string {
+   return value && !/\s$/.test(value)
+@@ -93,7 +94,7 @@ export function VoiceInputTextarea({
+                     ? "Cancel transcription"
+                     : "Cancel recording"
+                 }
+-                className="size-8 rounded-full p-0 max-md:pointer-coarse:size-10"
++                className={VOICE_CONTROL_CLASS}
+                 onClick={voice.cancel}
+                 disabled={disabled}
+               >
+@@ -117,7 +118,7 @@ export function VoiceInputTextarea({
+                     ? "Transcribing voice input"
+                     : "Stop and add text"
+                 }
+-                className="size-8 rounded-md p-0 max-md:pointer-coarse:size-10"
++                className={VOICE_CONTROL_CLASS}
+                 disabled={disabled || voice.isProcessing}
+                 onClick={() => voice.stop("insert")}
+               >
+diff --git a/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx b/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
+index 8903d96..b9b5e8c 100644
+--- a/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
++++ b/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
+@@ -42,12 +42,12 @@ describe("VoiceRecordingBar", () => {
+     ).toBeTruthy();
+     expect(stop.querySelector('[data-icon-name="Square"]')).toBeTruthy();
+     expect(stop.className).toContain("bg-secondary");
+-    expect(stop.className).toContain("rounded-md");
++    expect(stop.className).toContain("rounded-full");
+     expect(
+       send.querySelector('[data-icon-name="CornerDownLeft"]'),
+     ).toBeTruthy();
+     expect(send.className).toContain("bg-foreground");
+-    expect(send.className).toContain("rounded-md");
++    expect(send.className).toContain("rounded-full");
+     fireEvent.click(stop);
+     fireEvent.click(send);
+     expect(onConfirm).toHaveBeenCalledOnce();
+diff --git a/apps/app/src/components/promptbox/VoiceRecordingBar.tsx b/apps/app/src/components/promptbox/VoiceRecordingBar.tsx
+index 49378ff..affcb2c 100644
+--- a/apps/app/src/components/promptbox/VoiceRecordingBar.tsx
++++ b/apps/app/src/components/promptbox/VoiceRecordingBar.tsx
+@@ -9,6 +9,7 @@ import {
+ } from "@bb/shared-ui/tooltip";
+ import type { VoiceDelivery } from "@/lib/voice-recording-store";
+ import { WaveformVisualizer } from "./WaveformVisualizer.js";
++import { VOICE_CONTROL_CLASS } from "./voice-control";
+ 
+ interface VoiceRecordingBarProps {
+   isCompact: boolean;
+@@ -22,11 +23,6 @@ interface VoiceRecordingBarProps {
+   onCancel: () => void;
+ }
+ 
+-const CONTROL_BUTTON_CLASS =
+-  "size-8 rounded-full p-0 max-md:pointer-coarse:size-10";
+-const ACTION_BUTTON_CLASS =
+-  "size-8 rounded-md p-0 max-md:pointer-coarse:size-10";
+-
+ export function VoiceRecordingBar({
+   isCompact,
+   state,
+@@ -57,7 +53,7 @@ export function VoiceRecordingBar({
+           isTranscribing ? "Cancel transcription" : "Cancel recording"
+         }
+         onClick={onCancel}
+-        className={CONTROL_BUTTON_CLASS}
++        className={VOICE_CONTROL_CLASS}
+       >
+         <Icon name="X" className="size-4" />
+       </Button>
+@@ -91,7 +87,7 @@ export function VoiceRecordingBar({
+               disabled={isTranscribing}
+               onClick={onConfirm}
+               className={cn(
+-                ACTION_BUTTON_CLASS,
++                VOICE_CONTROL_CLASS,
+                 isConfirming && "disabled:opacity-100",
+               )}
+             >
+@@ -119,7 +115,7 @@ export function VoiceRecordingBar({
+               disabled={isTranscribing}
+               onClick={onSend}
+               className={cn(
+-                ACTION_BUTTON_CLASS,
++                VOICE_CONTROL_CLASS,
+                 isSending && "disabled:opacity-100",
+               )}
+             >
+diff --git a/apps/app/src/components/promptbox/voice-control.ts b/apps/app/src/components/promptbox/voice-control.ts
+new file mode 100644
+index 0000000..69076cd
+--- /dev/null
++++ b/apps/app/src/components/promptbox/voice-control.ts
+@@ -0,0 +1,2 @@
++export const VOICE_CONTROL_CLASS =
++  "size-8 rounded-full p-0 max-md:pointer-coarse:size-10";
+diff --git a/plugins/composer/src/ComposerSendMenu.tsx b/plugins/composer/src/ComposerSendMenu.tsx
+index 461a662..70f995c 100644
+--- a/plugins/composer/src/ComposerSendMenu.tsx
++++ b/plugins/composer/src/ComposerSendMenu.tsx
+@@ -11,6 +11,7 @@ import { Icon } from "@/components/ui/icon";
+ import { cn } from "@/lib/utils";
+ import { CONTROL_HOVER_TRANSITION } from "@/components/ui/motion";
+ import { CompactLongPressMenu } from "@/components/ui/compact-long-press-menu";
++import { SEND_SHAPE_CLASS } from "./send-shape";
+ import {
+   experimental_useComposerContributions as useComposerContributions,
+   type ExperimentalComposerAction,
+@@ -98,7 +99,8 @@ export function ComposerSendMenu({
+     <div
+       data-promptbox-send-menu=""
+       className={cn(
+-        "group/send ml-1 inline-flex items-center rounded-md [&_[data-promptbox-submit-action]]:ml-0",
++        "group/send ml-1 inline-flex items-center [&_[data-promptbox-submit-action]]:ml-0",
++        SEND_SHAPE_CLASS,
+         CONTROL_HOVER_TRANSITION,
+         "bg-foreground text-background [&_button]:!bg-transparent [&_button]:!text-inherit [&_button]:!opacity-100",
+         hasInput && "[&_[data-promptbox-submit-action]]:rounded-r-none",
+@@ -118,6 +120,7 @@ export function ComposerSendMenu({
+             disabled={!canSubmit}
+             aria-hidden={hasInput ? undefined : true}
+             className={cn(
++              SEND_SHAPE_CLASS,
+               "min-w-0 overflow-hidden rounded-l-none px-0 transition-[width] duration-150 ease-out motion-reduce:transition-none",
+               hasInput ? "w-6" : "w-0",
+             )}
+diff --git a/plugins/composer/src/PromptBoxInternal.tsx b/plugins/composer/src/PromptBoxInternal.tsx
+index de29b4a..1a61a2c 100644
+--- a/plugins/composer/src/PromptBoxInternal.tsx
++++ b/plugins/composer/src/PromptBoxInternal.tsx
+@@ -70,6 +70,7 @@ import {
+   TooltipTrigger,
+ } from "@/components/ui/tooltip";
+ import { ComposerPopupHost } from "./ComposerPopupHost";
++import { SEND_SHAPE_CLASS } from "./send-shape";
+ import {
+   COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS,
+   COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
+@@ -363,6 +364,7 @@ function PromptSubmitButton({
+       }}
+       className={cn(
+         className,
++        SEND_SHAPE_CLASS,
+         label !== undefined && !isCompact && "size-auto h-8 gap-1.5 px-2.5",
+       )}
+     >
+@@ -3619,11 +3621,12 @@ export function PromptBoxInternal({
+                         variant="secondary"
+                         aria-label="Stop run"
+                         onClick={onStop}
+-                        className={
++                        className={cn(
+                           showCompactLayout
+                             ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
+-                            : COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS
+-                        }
++                            : COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
++                          SEND_SHAPE_CLASS,
++                        )}
+                       >
+                         <Icon
+                           name="Square"
+@@ -3647,6 +3650,7 @@ export function PromptBoxInternal({
+                                 "ml-1",
+                                 COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS,
+                               ],
++                          SEND_SHAPE_CLASS,
+                           "transition-colors",
+                         )}
+                       >
+diff --git a/plugins/composer/src/send-shape.ts b/plugins/composer/src/send-shape.ts
+new file mode 100644
+index 0000000..763831c
+--- /dev/null
++++ b/plugins/composer/src/send-shape.ts
+@@ -0,0 +1 @@
++export const SEND_SHAPE_CLASS = "rounded-full";

@@ -315,6 +315,109 @@ export async function measureCompactChip(page, { device, name, threadId }) {
   }
 }
 
+// Send and stop (plan D4). Each corner reads "round" when its radius
+// reaches half the button's height. Desktop: send alone is a circle; with
+// text the menu arrow joins it into one pill, and the arrow opens the same
+// menu by mouse and by keyboard. Phone: no arrow; a long press opens the menu
+// and sends nothing. Stop, on a working task, is a circle.
+export async function measureSend(page, { device, name, threadId, workingThreadId }) {
+  const shapeOf = (locator) =>
+    locator.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const corner = (value) =>
+        parseFloat(value) >= box.height / 2 ? "round" : `${Math.round(parseFloat(value))}px`;
+      return {
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+        corners: [
+          style.borderTopLeftRadius,
+          style.borderTopRightRadius,
+          style.borderBottomRightRadius,
+          style.borderBottomLeftRadius,
+        ].map(corner),
+      };
+    });
+  const settled = (locator) =>
+    locator.evaluate((node) =>
+      Promise.all(node.getAnimations({ subtree: true }).map((run) => run.finished)),
+    );
+  // Desktop closes the menu with Escape; a phone closes its drawer with a
+  // tap on the dimmed backdrop, as a person does.
+  const menuItems = async () => {
+    const items = page.getByRole("menuitem");
+    await items.first().waitFor({ timeout: 10_000 });
+    const names = (await items.allInnerTexts()).map((text) => text.trim());
+    if (device === "desktop") {
+      await page.keyboard.press("Escape");
+    } else {
+      await page
+        .locator('[data-persistent-drawer-backdrop][data-state="open"]')
+        .click({ position: { x: 20, y: 20 } });
+    }
+    await items.first().waitFor({ state: "detached", timeout: 10_000 });
+    return names;
+  };
+  const submit = page.locator("[data-promptbox-submit-action]:visible").first();
+  const editor = page.locator("[data-promptbox-editor-content] .ProseMirror").first();
+  const empty = await shapeOf(submit);
+  await editor.click();
+  await page.keyboard.type("Round");
+  let withText;
+  let menu;
+  if (device === "desktop") {
+    const group = page.locator("[data-promptbox-send-menu]").first();
+    const options = group.getByRole("button", { name: "Send options", exact: true });
+    await options.waitFor({ timeout: 10_000 });
+    await settled(group);
+    await shoot(page, `${name}-send-pill`);
+    withText = {
+      group: await shapeOf(group),
+      submit: (await shapeOf(submit)).corners,
+      options: (await shapeOf(options)).corners,
+    };
+    await options.click();
+    const mouse = await menuItems();
+    await options.focus();
+    await page.keyboard.press("Enter");
+    const keyboard = await menuItems();
+    menu = { mouse, keyboard };
+  } else {
+    withText = {
+      submit: await shapeOf(submit),
+      options: await page.getByRole("button", { name: "Send options", exact: true }).count(),
+    };
+    const box = await submit.boundingBox();
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    // The session stays attached: detaching it turns the page's touch
+    // emulation off, and the phone would be measured with a mouse.
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await page.waitForTimeout(1_000);
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await shoot(page, `${name}-send-long-press`);
+    const items = await menuItems();
+    await page.waitForTimeout(500);
+    menu = { longPress: items.length > 0, kept: (await editor.innerText()).trim() };
+    if (!(await page.evaluate(() => matchMedia("(pointer: coarse)").matches))) {
+      throw new Error("the long press left the phone without its touch pointer");
+    }
+  }
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Backspace");
+  await blurActive(page);
+
+  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${workingThreadId}`);
+  const stop = page.getByRole("button", { name: "Stop run", exact: true }).first();
+  await waitDrawn(page, stop, `${name}-stop`);
+  await shoot(page, `${name}-stop`);
+  const stopShape = await shapeOf(stop);
+  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
+  await waitDrawn(page, page.locator(`${ANSWER} h2`).first(), `${name}-after-send`);
+  return { empty, withText, menu, stop: stopShape };
+}
+
 export async function measurePluginDialog(page, { name, botId }) {
   await page.goto(`${server.url}/plugins/${BOTS}/bots/${botId}`);
   const remove = page.getByRole("button", { name: "Remove coworker", exact: true });
