@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 15:25:09 +0100
+Subject: [PATCH] 1ma: actions that send to the agent are round everywhere
+
+---
+ .../banner/QueuedMessagesList.test.tsx        | 16 +++++++++++++
+ .../user-questions/QuestionForm.test.tsx      | 24 +++++++++++++++++++
+ 2 files changed, 40 insertions(+)
+
+diff --git a/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx b/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx
+index 6ac2691..11d1485 100644
+--- a/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx
++++ b/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx
+@@ -757,6 +757,22 @@ describe("QueuedMessagesList", () => {
+     }
+   });
+ 
++  it("rounds Send now like the composer's send and keeps edit and delete on the button step", () => {
++    const { getByRole } = renderQueuedMessages([
++      makeQueuedMessage("q_one", "First queued message"),
++    ]);
++    expandQueue();
++
++    expect(
++      getByRole("button", { name: "Send queued message 1 now" }).classList,
++    ).toContain("rounded-full");
++    for (const name of ["Edit queued message 1", "Delete queued message 1"]) {
++      const button = getByRole("button", { name });
++      expect(button.classList).toContain("rounded-md");
++      expect(button.classList).not.toContain("rounded-full");
++    }
++  });
++
+   it("changes, removes, or reports a failed change to a scheduled row's send time", async () => {
+     const sendAtDate = new Date(Date.now() + 2 * 24 * 3_600_000);
+     sendAtDate.setHours(14, 30, 0, 0);
+diff --git a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
+index 31b8ce4..77e16b6 100644
+--- a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
++++ b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
+@@ -595,6 +595,30 @@ describe("multi-select and multi-question flows", () => {
+     });
+   });
+ 
++  it("rounds Next and Submit like the composer's send and keeps the other controls on their steps", () => {
++    const slot = render(multi);
++    const next = getButtonByText(slot, "Next");
++    const cancel = getButtonByText(slot, "Cancel");
++    expect(next.classList).toContain("rounded-full");
++    expect(cancel.classList).toContain("rounded-md");
++    expect(cancel.classList).not.toContain("rounded-full");
++    for (const prompt of ["Which extras?", "Which database?"]) {
++      const tab = slot.getByTitle(prompt);
++      expect(tab.classList).toContain("rounded-compact");
++      expect(tab.parentElement?.classList).toContain("rounded-compact");
++      expect(tab.parentElement?.classList).not.toContain("rounded-md");
++    }
++
++    fireEvent.click(getButtonByText(slot, "Metrics"));
++    fireEvent.click(next);
++    const back = getButtonByText(slot, "Back");
++    expect(getButtonByText(slot, "Submit answer").classList).toContain(
++      "rounded-full",
++    );
++    expect(back.classList).toContain("rounded-md");
++    expect(back.classList).not.toContain("rounded-full");
++  });
++
+   it("keeps several options selected and walks both questions before submitting", () => {
+     const submit = vi.fn<(value: InteractionResponse) => Promise<void>>(
+       async () => undefined,
