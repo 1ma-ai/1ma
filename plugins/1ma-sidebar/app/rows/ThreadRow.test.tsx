@@ -1468,7 +1468,7 @@ describe("ThreadRow", () => {
     },
   );
 
-  it("renders a sticky parent tier with its guide line", () => {
+  it("renders a sticky parent tier with its branch into the parent's line", () => {
     const { container } = renderThreadRow({
       options: {
         kind: "parent",
@@ -1478,6 +1478,7 @@ describe("ThreadRow", () => {
         childCount: 1,
         hiddenThreads: [],
         stickyLevel: 1,
+        treeBranch: "through",
         onToggleCollapsed: vi.fn(),
       },
     });
@@ -1488,10 +1489,19 @@ describe("ThreadRow", () => {
     expect(
       tier?.style.getPropertyValue("--bb-sidebar-sticky-parent-level"),
     ).toBe("1");
-    expect(tier?.style.paddingLeft).toBe("56px");
-    expect(tier?.querySelector('[aria-hidden="true"].w-px')).not.toBeNull();
+    expect(tier?.style.marginLeft).toBe("48px");
+    expect(tier?.style.paddingLeft).toBe("8px");
     expect(
-      tier?.querySelector(':scope > [data-sidebar-sticky-shield][aria-hidden="true"]'),
+      tier
+        ?.querySelector(
+          ':scope > [data-sidebar-tree-branch][aria-hidden="true"]',
+        )
+        ?.getAttribute("data-sidebar-tree-branch"),
+    ).toBe("through");
+    expect(
+      tier?.querySelector(
+        ':scope > [data-sidebar-sticky-shield][aria-hidden="true"]',
+      ),
     ).not.toBeNull();
   });
 

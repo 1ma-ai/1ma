@@ -7,7 +7,6 @@ import {
   memo,
   useCallback,
   useState,
-  type CSSProperties,
   type MouseEvent,
   type MouseEventHandler,
   type ReactNode,
@@ -31,9 +30,13 @@ import type { SidebarThread } from "../model/sidebar-thread.js";
 import {
   SIDEBAR_ROW_BASE_CLASS,
   SIDEBAR_GROUP_TEXT_CLASS,
-  getSidebarThreadRowPaddingLeft,
+  getSidebarTreeRowStyle,
 } from "@/components/ui/sidebar-row-classes";
 import { SidebarChildToggleChevron } from "../rows/SidebarChildToggleChevron.js";
+import {
+  SidebarTreeBranch,
+  type SidebarTreeBranchKind,
+} from "../rows/SidebarTreeBranch.js";
 import { experimental_ThreadStatusGlyph as ThreadStatusGlyph } from "@get-bb/plugin-sdk/app";
 import type { SidebarSortableDragBindings } from "@/components/ui/sortable-motion";
 import type { ConsumeDragClickSuppression } from "@/components/ui/use-drag-click-suppression";
@@ -59,6 +62,7 @@ interface SidebarSectionRowProps {
   isCollapsed: boolean;
   onToggleCollapsed: () => void;
   stickyLevel?: number;
+  treeBranch?: SidebarTreeBranchKind;
   consumeClickSuppression?: ConsumeDragClickSuppression;
   dragBindings?: SidebarSortableDragBindings;
   isDropTargetActive?: boolean;
@@ -87,6 +91,7 @@ function SidebarSectionRowComponent({
   onCloseAutoFocus,
   onRemove,
   stickyLevel,
+  treeBranch,
 }: SidebarSectionRowProps) {
   const [isActionsOpen, setIsActionsOpen] = useState(false);
   const collapsedSplitIndicator = useThreadGroupSplitIndicator(
@@ -128,9 +133,7 @@ function SidebarSectionRowComponent({
     dragBindings && !dragBindings.disabled && "select-none",
     isDropTargetActive && "bg-sidebar-accent text-sidebar-accent-foreground",
   );
-  const style: CSSProperties = {
-    paddingLeft: getSidebarThreadRowPaddingLeft(depth),
-  };
+  const style = getSidebarTreeRowStyle(depth);
   const handleClickCapture = useCallback<MouseEventHandler<HTMLElement>>(
     (event) => {
       if (labelEditor || !consumeClickSuppression?.()) {
@@ -143,6 +146,7 @@ function SidebarSectionRowComponent({
   );
   const content = (
     <>
+      {treeBranch ? <SidebarTreeBranch kind={treeBranch} /> : null}
       <button
         type="button"
         aria-hidden="true"
