@@ -107,7 +107,7 @@ export function landingChanged(target: Target, used: UsedLandings): boolean {
 }
 // The repositories each target id has release history with.
 export type UsedRepos = ReadonlyMap<string, ReadonlySet<string>>;
-export function repoChanged(target: Target, used: UsedRepos): boolean {
+export function repoChanged(target: Pick<Target, "id" | "repo">, used: UsedRepos): boolean {
   const repos = used.get(target.id);
   return repos !== undefined && [...repos].some((repo) => repo !== target.repo);
 }

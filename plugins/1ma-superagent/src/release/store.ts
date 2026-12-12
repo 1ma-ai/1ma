@@ -1659,6 +1659,33 @@ export class LandingStore {
     return used;
   }
 
+  // Deploys kept from before deploys recorded their repository get one when this version starts:
+  // the repositories the target id's other history names, else the repository the id is configured
+  // with now, the one it deployed for. An id with neither stays unbound. Returns whether any was bound.
+  bindDeploys(targets: readonly { id: string; repo: string }[]) {
+    const unbound = this.db
+      .prepare<[], { target_id: string }>(
+        `SELECT DISTINCT target_id FROM release_landings l WHERE kind = 'deploy'
+           AND NOT EXISTS (SELECT 1 FROM release_deploy_repos d WHERE d.target_id = l.target_id)`,
+      )
+      .all();
+    if (unbound.length === 0) return false;
+    const used = this.usedRepos();
+    const bind = this.db.prepare(
+      "INSERT OR IGNORE INTO release_deploy_repos (target_id, repo) VALUES (?, ?)",
+    );
+    let bound = false;
+    this.db.transaction(() => {
+      for (const { target_id: id } of unbound) {
+        const configured = targets.find((target) => target.id === id)?.repo;
+        const repos = [...(used.get(id) ?? (configured === undefined ? [] : [configured]))];
+        for (const repo of repos) bind.run(id, repo);
+        bound ||= repos.length > 0;
+      }
+    })();
+    return bound;
+  }
+
   usedLandings(): UsedLandings {
     const rows = this.db
       .prepare<[], { target_id: string; landing: string }>(
