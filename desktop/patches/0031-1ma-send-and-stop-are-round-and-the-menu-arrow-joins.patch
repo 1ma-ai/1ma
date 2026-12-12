@@ -6,10 +6,17 @@ Subject: [PATCH] 1ma: send and stop are round, and the menu arrow joins send
 
 ---
  .../promptbox/PromptBoxInternal.test.tsx      | 92 +++++++++++++++++++
+ .../promptbox/VoiceInputTextarea.test.tsx     | 40 ++++++++
+ .../promptbox/VoiceInputTextarea.tsx          |  5 +-
+ .../promptbox/VoiceRecordingBar.test.tsx      |  4 +-
+ .../promptbox/VoiceRecordingBar.tsx           | 12 +--
+ .../src/components/promptbox/voice-control.ts |  2 +
  plugins/composer/src/ComposerSendMenu.tsx     |  5 +-
  plugins/composer/src/PromptBoxInternal.tsx    | 10 +-
  plugins/composer/src/send-shape.ts            |  1 +
- 4 files changed, 104 insertions(+), 4 deletions(-)
+ 9 files changed, 155 insertions(+), 16 deletions(-)
+ create mode 100644 apps/app/src/components/promptbox/VoiceInputTextarea.test.tsx
+ create mode 100644 apps/app/src/components/promptbox/voice-control.ts
  create mode 100644 plugins/composer/src/send-shape.ts
 
 diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
@@ -115,6 +122,160 @@ index e48bf18..86135cf 100644
  describe("ComposerBox plugin composer actions", () => {
    it("mounts scope-matched actions in deterministic order before voice", () => {
      setPluginSlotRegistrations(
+diff --git a/apps/app/src/components/promptbox/VoiceInputTextarea.test.tsx b/apps/app/src/components/promptbox/VoiceInputTextarea.test.tsx
+new file mode 100644
+index 0000000..98f688f
+--- /dev/null
++++ b/apps/app/src/components/promptbox/VoiceInputTextarea.test.tsx
+@@ -0,0 +1,40 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { VoiceInputTextarea } from "./VoiceInputTextarea";
++
++const voice = vi.hoisted(() => ({
++  isSupported: true,
++  isListening: true,
++  isRecording: true,
++  isProcessing: false,
++  stream: null,
++  microphoneWarning: null,
++  failedRecordings: [],
++  start: () => {},
++  stop: () => {},
++  cancel: () => {},
++  retry: () => {},
++  download: () => {},
++  discard: () => {},
++}));
++
++vi.mock("@/hooks/useVoiceInput", () => ({ useVoiceInput: () => voice }));
++vi.mock("@/lib/api", () => ({ transcribeVoiceInput: vi.fn() }));
++vi.mock("./WaveformVisualizer", () => ({
++  WaveformVisualizer: () => <div data-testid="waveform" />,
++}));
++
++afterEach(cleanup);
++
++describe("VoiceInputTextarea", () => {
++  it("draws its recording controls as circles, like the composer's", () => {
++    render(<VoiceInputTextarea value="" onValueChange={vi.fn()} />);
++    const cancel = screen.getByRole("button", { name: "Cancel recording" });
++    const stop = screen.getByRole("button", { name: "Stop and add text" });
++    expect(cancel.className).toContain("rounded-full");
++    expect(stop.className).toContain("rounded-full");
++    expect(stop.className).not.toContain("rounded-md");
++  });
++});
+diff --git a/apps/app/src/components/promptbox/VoiceInputTextarea.tsx b/apps/app/src/components/promptbox/VoiceInputTextarea.tsx
+index 07d2ec4..fb91970 100644
+--- a/apps/app/src/components/promptbox/VoiceInputTextarea.tsx
++++ b/apps/app/src/components/promptbox/VoiceInputTextarea.tsx
+@@ -9,6 +9,7 @@ import { transcribeVoiceInput } from "@/lib/api";
+ import { WaveformVisualizer } from "./WaveformVisualizer";
+ import { VoiceInputButton } from "./VoiceInputButton";
+ import { FailedVoiceRecordings } from "./FailedVoiceRecordings";
++import { VOICE_CONTROL_CLASS } from "./voice-control";
+ 
+ function appendTranscript(value: string, transcript: string): string {
+   return value && !/\s$/.test(value)
+@@ -93,7 +94,7 @@ export function VoiceInputTextarea({
+                     ? "Cancel transcription"
+                     : "Cancel recording"
+                 }
+-                className="size-8 rounded-full p-0 max-md:pointer-coarse:size-10"
++                className={VOICE_CONTROL_CLASS}
+                 onClick={voice.cancel}
+                 disabled={disabled}
+               >
+@@ -117,7 +118,7 @@ export function VoiceInputTextarea({
+                     ? "Transcribing voice input"
+                     : "Stop and add text"
+                 }
+-                className="size-8 rounded-md p-0 max-md:pointer-coarse:size-10"
++                className={VOICE_CONTROL_CLASS}
+                 disabled={disabled || voice.isProcessing}
+                 onClick={() => voice.stop("insert")}
+               >
+diff --git a/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx b/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
+index 8903d96..b9b5e8c 100644
+--- a/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
++++ b/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
+@@ -42,12 +42,12 @@ describe("VoiceRecordingBar", () => {
+     ).toBeTruthy();
+     expect(stop.querySelector('[data-icon-name="Square"]')).toBeTruthy();
+     expect(stop.className).toContain("bg-secondary");
+-    expect(stop.className).toContain("rounded-md");
++    expect(stop.className).toContain("rounded-full");
+     expect(
+       send.querySelector('[data-icon-name="CornerDownLeft"]'),
+     ).toBeTruthy();
+     expect(send.className).toContain("bg-foreground");
+-    expect(send.className).toContain("rounded-md");
++    expect(send.className).toContain("rounded-full");
+     fireEvent.click(stop);
+     fireEvent.click(send);
+     expect(onConfirm).toHaveBeenCalledOnce();
+diff --git a/apps/app/src/components/promptbox/VoiceRecordingBar.tsx b/apps/app/src/components/promptbox/VoiceRecordingBar.tsx
+index 49378ff..affcb2c 100644
+--- a/apps/app/src/components/promptbox/VoiceRecordingBar.tsx
++++ b/apps/app/src/components/promptbox/VoiceRecordingBar.tsx
+@@ -9,6 +9,7 @@ import {
+ } from "@bb/shared-ui/tooltip";
+ import type { VoiceDelivery } from "@/lib/voice-recording-store";
+ import { WaveformVisualizer } from "./WaveformVisualizer.js";
++import { VOICE_CONTROL_CLASS } from "./voice-control";
+ 
+ interface VoiceRecordingBarProps {
+   isCompact: boolean;
+@@ -22,11 +23,6 @@ interface VoiceRecordingBarProps {
+   onCancel: () => void;
+ }
+ 
+-const CONTROL_BUTTON_CLASS =
+-  "size-8 rounded-full p-0 max-md:pointer-coarse:size-10";
+-const ACTION_BUTTON_CLASS =
+-  "size-8 rounded-md p-0 max-md:pointer-coarse:size-10";
+-
+ export function VoiceRecordingBar({
+   isCompact,
+   state,
+@@ -57,7 +53,7 @@ export function VoiceRecordingBar({
+           isTranscribing ? "Cancel transcription" : "Cancel recording"
+         }
+         onClick={onCancel}
+-        className={CONTROL_BUTTON_CLASS}
++        className={VOICE_CONTROL_CLASS}
+       >
+         <Icon name="X" className="size-4" />
+       </Button>
+@@ -91,7 +87,7 @@ export function VoiceRecordingBar({
+               disabled={isTranscribing}
+               onClick={onConfirm}
+               className={cn(
+-                ACTION_BUTTON_CLASS,
++                VOICE_CONTROL_CLASS,
+                 isConfirming && "disabled:opacity-100",
+               )}
+             >
+@@ -119,7 +115,7 @@ export function VoiceRecordingBar({
+               disabled={isTranscribing}
+               onClick={onSend}
+               className={cn(
+-                ACTION_BUTTON_CLASS,
++                VOICE_CONTROL_CLASS,
+                 isSending && "disabled:opacity-100",
+               )}
+             >
+diff --git a/apps/app/src/components/promptbox/voice-control.ts b/apps/app/src/components/promptbox/voice-control.ts
+new file mode 100644
+index 0000000..69076cd
+--- /dev/null
++++ b/apps/app/src/components/promptbox/voice-control.ts
+@@ -0,0 +1,2 @@
++export const VOICE_CONTROL_CLASS =
++  "size-8 rounded-full p-0 max-md:pointer-coarse:size-10";
 diff --git a/plugins/composer/src/ComposerSendMenu.tsx b/plugins/composer/src/ComposerSendMenu.tsx
 index 461a662..70f995c 100644
 --- a/plugins/composer/src/ComposerSendMenu.tsx
