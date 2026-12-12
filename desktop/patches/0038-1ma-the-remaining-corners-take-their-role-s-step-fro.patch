@@ -1,0 +1,190 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 21:03:30 +0100
+Subject: [PATCH] 1ma: the remaining corners take their role's step from the
+ scale
+
+---
+ .../src/components/ui/corner-scale.test.ts    | 99 +++++++++++++++++++
+ .../components/ui/activity-row-styles.test.ts | 21 ++++
+ .../components/ui/resource/corners.test.tsx   | 37 +++++++
+ 3 files changed, 157 insertions(+)
+ create mode 100644 apps/app/src/components/ui/corner-scale.test.ts
+ create mode 100644 packages/shared-ui/src/components/ui/activity-row-styles.test.ts
+ create mode 100644 packages/shared-ui/src/components/ui/resource/corners.test.tsx
+
+diff --git a/apps/app/src/components/ui/corner-scale.test.ts b/apps/app/src/components/ui/corner-scale.test.ts
+new file mode 100644
+index 0000000..0c8cbc6
+--- /dev/null
++++ b/apps/app/src/components/ui/corner-scale.test.ts
+@@ -0,0 +1,99 @@
++import { readdirSync, readFileSync, statSync } from "node:fs";
++import { dirname, join, relative } from "node:path";
++import { fileURLToPath } from "node:url";
++import { describe, expect, it } from "vitest";
++
++const CLASS_STRING = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/gu;
++const CORNER =
++  /^(?:[^\s:]+:)*rounded(?:-(?:t|r|b|l|s|e|tl|tr|br|bl|ss|se|es|ee))?(?:-(.+))?$/u;
++const CONTROL_HEIGHT = /^h-\d/u;
++const NOTICE_SURFACE =
++  /(?:^|\s)bg-(?:surface-destructive|surface-warning|destructive\/\d+|warning\/\d+|success\/\d+)(?=\s|$)/u;
++
++const here = dirname(fileURLToPath(import.meta.url));
++const repoRoot = join(here, "..", "..", "..", "..", "..");
++const roots = [
++  join(here, "..", ".."),
++  join(repoRoot, "packages", "shared-ui", "src"),
++  join(repoRoot, "plugins"),
++];
++
++const theme = readFileSync(join(here, "theme.css"), "utf8");
++const themeSteps = [
++  ...theme
++    .slice(
++      theme.indexOf("@theme inline"),
++      theme.indexOf("}", theme.indexOf("--radius-sm:")),
++    )
++    .matchAll(/--radius-([a-z0-9]+):/gu),
++].map((match) => match[1]);
++const SCALE = new Set([...themeSteps, "none", "full", "[inherit]"]);
++
++function* sourceFiles(dir: string): Generator<string> {
++  for (const entry of readdirSync(dir)) {
++    if (entry === "node_modules" || entry === "dist") continue;
++    const path = join(dir, entry);
++    if (statSync(path).isDirectory()) {
++      yield* sourceFiles(path);
++    } else if (
++      /\.tsx?$/u.test(entry) &&
++      !/\.(?:test|stories)\.tsx?$/u.test(entry) &&
++      !/\.d\.ts$/u.test(entry)
++    ) {
++      yield path;
++    }
++  }
++}
++
++function* classStrings(): Generator<{ at: string; classes: string[] }> {
++  for (const root of roots) {
++    for (const file of sourceFiles(root)) {
++      const source = readFileSync(file, "utf8");
++      for (const match of source.matchAll(CLASS_STRING)) {
++        const text = match[0].slice(1, -1);
++        if (!text.includes("rounded")) continue;
++        yield {
++          at: `${relative(repoRoot, file)}:${source.slice(0, match.index).split("\n").length}`,
++          classes: text.split(/[\s"'`,]+/u).filter(Boolean),
++        };
++      }
++    }
++  }
++}
++
++describe("corners", () => {
++  it("come from the theme's scale, never a size of their own", () => {
++    expect(themeSteps).toEqual(
++      expect.arrayContaining(["xs", "sm", "compact", "md", "lg", "xl"]),
++    );
++    const offenders: string[] = [];
++    for (const { at, classes } of classStrings()) {
++      for (const token of classes) {
++        const corner = CORNER.exec(token);
++        if (!corner) continue;
++        const step = corner[1];
++        if (
++          step === undefined ||
++          !(SCALE.has(step) || /^\(--[\w-]+\)$/u.test(step))
++        ) {
++          offenders.push(`${at} ${token}`);
++        }
++      }
++    }
++    expect(offenders).toEqual([]);
++  });
++
++  it("round notices as cards, rows or badges, never as controls", () => {
++    const offenders: string[] = [];
++    for (const { at, classes } of classStrings()) {
++      if (classes.some((token) => CONTROL_HEIGHT.test(token))) continue;
++      if (
++        NOTICE_SURFACE.test(classes.join(" ")) &&
++        classes.includes("rounded-md")
++      ) {
++        offenders.push(at);
++      }
++    }
++    expect(offenders).toEqual([]);
++  });
++});
+diff --git a/packages/shared-ui/src/components/ui/activity-row-styles.test.ts b/packages/shared-ui/src/components/ui/activity-row-styles.test.ts
+new file mode 100644
+index 0000000..2894ca1
+--- /dev/null
++++ b/packages/shared-ui/src/components/ui/activity-row-styles.test.ts
+@@ -0,0 +1,21 @@
++import { describe, expect, it } from "vitest";
++import { activityRowClass, type ActivityRowState } from "./activity-row-styles";
++
++const STATES: ActivityRowState[] = [
++  "active",
++  "pending",
++  "completed",
++  "failed",
++  "muted",
++];
++
++describe("activityRowClass", () => {
++  it("rounds every work row with the row step", () => {
++    for (const state of STATES) {
++      const corners = activityRowClass(state)
++        .split(" ")
++        .filter((token) => token.startsWith("rounded"));
++      expect(corners).toEqual(["rounded-compact"]);
++    }
++  });
++});
+diff --git a/packages/shared-ui/src/components/ui/resource/corners.test.tsx b/packages/shared-ui/src/components/ui/resource/corners.test.tsx
+new file mode 100644
+index 0000000..760cbd5
+--- /dev/null
++++ b/packages/shared-ui/src/components/ui/resource/corners.test.tsx
+@@ -0,0 +1,37 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { ResourceBrowseCard } from "./collection";
++import { ResourceDetailPanel } from "./detail-shell";
++
++afterEach(cleanup);
++
++function cornersOf(element: Element): string[] {
++  return [...element.classList].filter((token) => token.startsWith("rounded"));
++}
++
++describe("resource corners", () => {
++  it("rounds raised and recessed detail panels as cards", () => {
++    for (const surface of ["raised", "recessed"] as const) {
++      const { container, unmount } = render(
++        <ResourceDetailPanel surface={surface}>Body</ResourceDetailPanel>,
++      );
++      expect(cornersOf(container.firstElementChild!)).toEqual(["rounded-lg"]);
++      unmount();
++    }
++  });
++
++  it("draws a browse card's focus ring on the card's own corners", () => {
++    render(
++      <ResourceBrowseCard
++        title="Plugin"
++        openLabel="Open plugin"
++        onOpen={() => {}}
++      />,
++    );
++    const open = screen.getByRole("button", { name: "Open plugin" });
++    expect(cornersOf(open.parentElement!)).toEqual(["rounded-lg"]);
++    expect(cornersOf(open)).toEqual(["rounded-[inherit]"]);
++  });
++});
