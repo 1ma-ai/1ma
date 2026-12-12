@@ -55,7 +55,14 @@ The steps are `calc(var(--radius) ± n)` with `--radius` 8px, in
 | Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, code, diff and terminal blocks, list containers                                                 | `md`      |
 | Cards, settings groups, empty states, the tab list                                                                                                                                  | `lg`      |
 | Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble, cards on and above the composer, the queue, the question card                            | `xl`      |
-| Avatars, status dots, the send and stop buttons                                                                                                                                     | `full`    |
+| Avatars, status dots, buttons that send to the agent (see below)                                                                                                                    | `full`    |
+
+Buttons that send to the agent are round, as in t3: the composer's send and
+stop (and its voice controls), the question card's Next and Submit, and the
+queue's Send now. They all take one shared class, `SEND_SHAPE_CLASS` from
+`@bb/shared-ui/send-shape`, so a new sending action takes it too instead of
+its own `rounded-full`. Every other action next to them (Back, Cancel, Edit,
+Delete, Allow and Deny) keeps its control's step.
 
 ## Shadows by role
 
