@@ -1,6 +1,8 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
+import { fakeGh } from "./fake-gh.js";
+import { gitHubApi, gitHubHooks } from "./github.js";
 import { routineKeys } from "./keys.js";
 import type { RoutineScheduler } from "./scheduler.js";
 import { createRoutine, getRoutine, setRoutineEnabled } from "./store.js";
@@ -19,6 +21,7 @@ function setup(mayConfirm: RoutineToolHost["mayConfirm"]) {
     () => {},
   );
   const bot = store.create({ name: "Marketer" });
+  const keys = routineKeys(() => bb.storage.experimental_directory());
   const host: RoutineToolHost = {
     store,
     now: () => NOW,
@@ -34,8 +37,16 @@ function setup(mayConfirm: RoutineToolHost["mayConfirm"]) {
     pausedAll: async () => false,
     ask: () => new Promise(() => {}),
     botOfThread: () => bot.id,
-    keys: routineKeys(() => bb.storage.experimental_directory()),
+    keys,
     warn: () => {},
+    github: gitHubHooks({
+      store,
+      now: () => NOW,
+      keys,
+      api: gitHubApi(fakeGh().run),
+      warn: () => {},
+      sleep: async () => {},
+    }),
   };
   const tool = (name: string) => routineTools(host).find((each) => each.name === name)!;
   const ctx = { threadId: "thr_letter", projectId: "", signal: new AbortController().signal };

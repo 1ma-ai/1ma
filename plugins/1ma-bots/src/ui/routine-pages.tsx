@@ -260,8 +260,9 @@ function useRoutineActions() {
   const confirmDelete = (onDeleted?: () => void) => {
     if (deleteTarget === null) return;
     remove.mutate({ routineId: deleteTarget.id }).then(
-      () => {
-        toast.success(text.removed);
+      ({ left }) => {
+        if (left.length > 0) toast.warning(text.events.githubLeft(left));
+        else toast.success(text.removed);
         setDeleteTarget(null);
         onDeleted?.();
       },
@@ -778,8 +779,9 @@ function EventSections({
   const [keyOpen, setKeyOpen] = useState(false);
   const makeAddress = () =>
     renew.mutate({ routineId }).then(
-      (made) => {
-        setIssued(made);
+      ({ address, key, left }) => {
+        if (left.length > 0) toast.warning(ev.githubLeft(left));
+        setIssued(address === null ? null : { address, key });
         setConfirming(false);
       },
       (error: unknown) => toast.error(errorText(error)),
@@ -821,10 +823,20 @@ function EventSections({
           </Button>
         </Line>
         <Line label={ev.signature}>
-          <span className="min-w-0 flex-1 truncate">{ev.signatureOf[events.signature]}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => setKeyOpen(true)}>
-            {events.signature === "imported" ? ev.replaceKey : ev.addKey}
-          </Button>
+          {events.github === null ? (
+            <>
+              <span className="min-w-0 flex-1 truncate">
+                {events.signature === "github" ? null : ev.signatureOf[events.signature]}
+              </span>
+              <Button type="button" variant="outline" size="sm" onClick={() => setKeyOpen(true)}>
+                {events.signature === "imported" ? ev.replaceKey : ev.addKey}
+              </Button>
+            </>
+          ) : (
+            <span className="min-w-0 flex-1 truncate" data-event-github="">
+              {ev.github(events.github.repo, events.github.events)}
+            </span>
+          )}
         </Line>
       </ResourceDetailCollection>
       {issued === null ? null : (
@@ -842,7 +854,7 @@ function EventSections({
       >
         <ConfirmDeleteDialogContent
           title={ev.newAddressTitle}
-          description={ev.newAddressConfirm}
+          description={events.github === null ? ev.newAddressConfirm : ev.newAddressConfirmGitHub}
           confirmLabel={ev.newAddress}
           pending={renew.isPending}
           onCancel={() => setConfirming(false)}

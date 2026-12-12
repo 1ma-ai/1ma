@@ -24,6 +24,14 @@ import {
   SETUP_MS,
   type Sample,
 } from "./events.js";
+import {
+  gitHubSignatureOf,
+  isConnected,
+  validEvents,
+  validRepo,
+  type GitHubHooks,
+  type GitHubSignature,
+} from "./github.js";
 import { addressOf } from "./hooks.js";
 import type { RoutineKeys } from "./keys.js";
 import {
@@ -39,6 +47,7 @@ import {
   type EventFilter,
   type EventSignature,
   type EventTrigger,
+  type GitHubLeft,
   type RoutineTrigger,
 } from "./schedule.js";
 import { languageOf, type RoutineScheduler } from "./scheduler.js";
@@ -62,6 +71,8 @@ export const ROUTINE_TOOLS = [
   "routine_event_address",
   "routine_events",
   "routine_test_filter",
+  "routine_github_connect",
+  "routine_github_redeliver",
 ] as const;
 
 export type Via = "tool" | "terminal";
@@ -80,6 +91,7 @@ export interface RoutineToolHost {
   ask(request: PluginInteractionRequest, signal?: AbortSignal): Promise<PluginInteractionResult>;
   botOfThread(threadId: string): string;
   keys: RoutineKeys;
+  github: GitHubHooks;
   warn(message: string): void;
 }
 
@@ -136,6 +148,14 @@ const signature = z
   .describe(
     "none: the address alone is the key (forms, CRMs, ERPs). standard-webhooks: 1ma makes a signing key for senders that sign the Standard Webhooks or Svix way.",
   );
+const githubFields = z
+  .strictObject({
+    repo: z.string().trim().describe("The repository, owner/name."),
+    events: z
+      .array(z.string().trim())
+      .describe('GitHub event names (issues, pull_request, push…) or ["*"].'),
+  })
+  .describe("For GitHub: the repository and events; then call routine_github_connect.");
 const filterFields = {
   where: z
     .array(
@@ -173,18 +193,29 @@ const opens = (key: string) => {
   }
 };
 
-const signatureOf = (scheme: (typeof SIGNATURES)[number]): EventSignature =>
+const signatureOf = (scheme: Signature): Exclude<EventSignature, { scheme: "github" }> =>
   scheme === "none" ? { scheme } : { scheme, keyOrigin: "made" };
 
 function eventTriggerOf(input: {
   signature?: (typeof SIGNATURES)[number];
+  github?: { repo: string; events: string[] };
   maxPerHour?: number;
 }): EventTrigger {
+  if (input.github !== undefined && input.signature !== undefined)
+    throw new BotsError("invalid", agentText.routines.noGithubWithSignature);
   return {
     type: "event",
     tokenHash: null,
     issuedAt: null,
-    signature: signatureOf(input.signature ?? "none"),
+    signature:
+      input.github === undefined
+        ? signatureOf(input.signature ?? "none")
+        : {
+            scheme: "github",
+            repo: validRepo(input.github.repo),
+            events: validEvents(input.github.events),
+            hook: null,
+          },
     filter: null,
     maxPerHour: input.maxPerHour ?? EVENTS_PER_HOUR_DEFAULT,
     setupUntil: null,
@@ -209,12 +240,23 @@ function filterOf(
   return filter;
 }
 
+export const leftLines = (left: readonly GitHubLeft[]) =>
+  left.map(({ repo, reason }) => agentText.github.left(repo, reason));
+
 // A trigger as tools show it: never the address's hash.
 function publicTrigger(trigger: RoutineTrigger) {
   if (trigger.type !== "event") return trigger;
+  const { signature } = trigger;
   return {
     type: trigger.type,
-    signature: trigger.signature.scheme,
+    signature: signature.scheme,
+    ...(signature.scheme === "github" && {
+      github: {
+        repo: signature.repo,
+        events: signature.events,
+        connected: isConnected(signature),
+      },
+    }),
     addressIssuedAt: iso(trigger.issuedAt),
     inSetup: trigger.filter === null,
     setupUntil: iso(trigger.setupUntil),
@@ -345,11 +387,11 @@ export function routineActions(host: RoutineToolHost) {
       if (keyId !== undefined) host.keys.remove(routine.id, keyId);
       throw error;
     }
-    if (before.scheme === "standard-webhooks") {
+    if (before.scheme !== "none") {
       const now = data.getRoutine(store, routine.id)?.trigger;
       const kept =
         now?.type === "event" &&
-        now.signature.scheme === "standard-webhooks" &&
+        now.signature.scheme === before.scheme &&
         now.signature.keyId === before.keyId;
       if (!kept) host.keys.remove(routine.id, before.keyId);
     }
@@ -363,13 +405,16 @@ export function routineActions(host: RoutineToolHost) {
     newAddress(id: string, scheme: Signature | undefined, asker: Asker) {
       const routine = eventOf(id, asker);
       const own = routine.trigger.signature;
+      if (own.scheme === "github" && scheme === undefined)
+        throw new BotsError("invalid", agentText.routines.githubAddress);
       const signature =
-        scheme === undefined ||
-        (scheme === own.scheme &&
-          own.scheme === "standard-webhooks" &&
-          own.keyOrigin === "imported")
+        own.scheme !== "github" &&
+        (scheme === undefined ||
+          (scheme === own.scheme &&
+            own.scheme === "standard-webhooks" &&
+            own.keyOrigin === "imported"))
           ? own
-          : signatureOf(scheme);
+          : signatureOf(scheme ?? "none");
       const key =
         signature.scheme !== "none" && signature.keyOrigin === "made" ? host.keys.make() : null;
       const token = rekeyed(routine, key, (keyId) =>
@@ -390,6 +435,8 @@ export function routineActions(host: RoutineToolHost) {
       if (size < 24 || size > 64 || !opens(key))
         throw new BotsError("invalid", strings.routines.badKey);
       const routine = eventOf(id, asker);
+      if (routine.trigger.signature.scheme === "github")
+        throw new BotsError("invalid", strings.routines.githubKey);
       rekeyed(routine, key, (keyId) =>
         data.updateRoutine(
           store,
@@ -426,12 +473,16 @@ export function routineActions(host: RoutineToolHost) {
         routineOf(id, asker);
         return data.setRoutineEnabled(store, id, false, host.now());
       }),
-    remove: (id: string, asker: Asker) =>
-      store.transaction(() => {
-        const routine = routineOf(id, asker);
+    // Deletes the routine, then its GitHub webhook; says why one is left.
+    async remove(id: string, asker: Asker) {
+      const routine = store.transaction(() => {
+        const found = routineOf(id, asker);
         data.deleteRoutine(store, id);
-        return routine;
-      }),
+        return found;
+      });
+      const left = await host.github.release(routine.id, gitHubSignatureOf(routine));
+      return { routine, left };
+    },
     async runNow(id: string, asker: Asker) {
       const routine = routineOf(id, asker);
       settingsOf(routine.botId, asker);
@@ -702,6 +753,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
           .optional()
           .describe("Runs when another system sends an event, instead of a schedule."),
         signature,
+        github: githubFields.optional(),
         maxPerHour,
       }),
       execute: async (input, ctx, via) => {
@@ -710,7 +762,9 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
           throw new BotsError("invalid", agentText.routines.oneEventTrigger);
         if (
           input.onEvent !== true &&
-          (input.signature !== undefined || input.maxPerHour !== undefined)
+          (input.signature !== undefined ||
+            input.github !== undefined ||
+            input.maxPerHour !== undefined)
         )
           throw new BotsError("invalid", agentText.routines.noFilterFields);
         const trigger = input.onEvent === true ? eventTriggerOf(input) : triggerOf(input);
@@ -738,6 +792,10 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
             ? `\n${agentText.routines.branchWorkplace}`
             : "";
         if (isEvent(routine)) {
+          if (routine.trigger.signature.scheme === "github")
+            return mayConfirm
+              ? agentText.routines.githubNext(routine.name, routine.id) + note
+              : agentText.routines.proposed(routine.name, routine.id) + note;
           if (!mayConfirm)
             return `${agentText.routines.proposed(routine.name, routine.id)} ${agentText.routines.noAddressYet}${note}`;
           return `${agentText.routines.created(routine.name, routine.id)}\n${issue(routine, input.signature)}${note}`;
@@ -857,21 +915,30 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       execute: async ({ routine: id }, ctx, via) => {
         const before = routineOf(id);
         if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("delete");
+        const deleted: { signature: GitHubSignature | null } = { signature: null };
         return confirmed(
           via,
           ctx,
-          (signal) =>
-            confirm(
+          async (signal) => {
+            const result = await confirm(
               "delete",
               before,
               before,
               () => {
+                deleted.signature = gitHubSignatureOf(data.getRoutine(store, before.id));
                 data.deleteRoutine(store, before.id);
                 return agentText.routines.deleted(before.name, before.id);
               },
               ctx,
               signal,
-            ),
+            );
+            const { signature } = deleted;
+            if (signature === null || data.getRoutine(store, before.id) !== null) return result;
+            const left = await host.github.release(before.id, signature);
+            return left.length === 0 || typeof result !== "string"
+              ? result
+              : [result, ...leftLines(left)].join("\n");
+          },
           before,
         );
       },
@@ -895,6 +962,10 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         eventRoutineOf(id);
         if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("address");
         const routine = eventRoutineOf(id);
+        if (routine.trigger.signature.scheme === "github" && scheme !== undefined) {
+          const { result, left } = await host.github.leave(id, () => issue(routine, scheme));
+          return [agentText.routines.addressStopped, result, ...leftLines(left)].join("\n");
+        }
         const text = issue(routine, scheme);
         return routine.trigger.tokenHash === null
           ? text
@@ -948,6 +1019,40 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
             };
           }),
         });
+      },
+    }),
+    tool({
+      name: "routine_github_connect",
+      description: agentText.tools.routineGithubConnect,
+      parameters: z.object({
+        routine: routineId,
+        repo: z.string().trim().optional().describe("The repository, owner/name."),
+        events: z
+          .array(z.string().trim())
+          .optional()
+          .describe('GitHub event names (issues, pull_request, push…) or ["*"].'),
+      }),
+      execute: async ({ routine: id, repo, events }, ctx) => {
+        eventRoutineOf(id);
+        if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("github");
+        const connected = await host.github.connect(id, {
+          ...(repo !== undefined && { repo }),
+          ...(events !== undefined && { events }),
+        });
+        return [
+          agentText.github.connected(connected.repo, connected.events, connected.pinged),
+          ...leftLines(connected.left),
+        ].join("\n");
+      },
+    }),
+    tool({
+      name: "routine_github_redeliver",
+      description: agentText.tools.routineGithubRedeliver,
+      parameters: z.object({ routine: routineId }),
+      execute: async ({ routine: id }) => {
+        eventRoutineOf(id);
+        const { asked, notAccepted, left } = await host.github.redeliver(id);
+        return agentText.github.redelivered(asked, notAccepted, left);
       },
     }),
   ];

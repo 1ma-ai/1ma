@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Webhook } from "standardwebhooks";
 import type { BotStore } from "../store.js";
 import {
@@ -7,6 +7,7 @@ import {
   BODY_HASH_KEPT_MS,
   count,
   DELIVERY_ID_KEPT_MS,
+  GITHUB_DELIVERY_KEPT_MS,
   tokenMatches,
 } from "./events.js";
 import type { RoutineKeys } from "./keys.js";
@@ -25,6 +26,7 @@ export const PER_MINUTE = 60;
 const MINUTE_MS = 60_000;
 const DELIVERY_HEADERS = ["idempotency-key", "x-github-delivery", "x-request-id"] as const;
 const SIGNED = ["id", "timestamp", "signature"] as const;
+const GITHUB_SIGNATURE = /^sha256=([0-9a-f]{64})$/iu;
 
 export const addressOf = (routineId: string, token: string) =>
   `${HOOKS_ADDRESS}/${routineId}/${token}`;
@@ -35,6 +37,8 @@ export interface HookHost {
   keys: RoutineKeys;
   pausedAll(): Promise<boolean>;
   warn(message: string): void;
+  // GitHub's signed test event reached a routine.
+  pinged(routineId: string): void;
 }
 
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -115,6 +119,15 @@ export function createHookIntake(host: HookHost) {
   const verified = (routine: EventRoutine, headers: Headers, bytes: Uint8Array) => {
     const { signature } = routine.trigger;
     if (signature.scheme === "none") return { ok: true, id: null };
+    if (signature.scheme === "github") {
+      // Not connected yet: no key, nothing is taken.
+      const key =
+        signature.keyId === undefined ? null : host.keys.read(routine.id, signature.keyId);
+      const given = GITHUB_SIGNATURE.exec(headers.get("x-hub-signature-256") ?? "")?.[1];
+      if (key === null || given === undefined) return { ok: false, id: null };
+      const expected = createHmac("sha256", key).update(bytes).digest();
+      return { ok: timingSafeEqual(expected, Buffer.from(given, "hex")), id: null };
+    }
     const key = host.keys.read(routine.id, signature.keyId);
     const signed = signedHeaders(headers);
     if (key === null) host.warn(`routine ${routine.id} has no signing key`);
@@ -128,13 +141,22 @@ export function createHookIntake(host: HookHost) {
   };
 
   // Ids are kept hashed: a sender may use its own address as one.
-  const deliveryKey = (headers: Headers, verifiedId: string | null, bytes: Uint8Array) => {
+  const deliveryKey = (
+    headers: Headers,
+    verifiedId: string | null,
+    bytes: Uint8Array,
+    github: boolean,
+  ) => {
     const id =
       verifiedId ??
       DELIVERY_HEADERS.map((name) => headers.get(name)).find(
         (value): value is string => value !== null && value !== "",
       );
-    if (id !== undefined) return { key: `id:${sha256(id)}`, keptMs: DELIVERY_ID_KEPT_MS };
+    if (id !== undefined)
+      return {
+        key: `id:${sha256(id)}`,
+        keptMs: github ? GITHUB_DELIVERY_KEPT_MS : DELIVERY_ID_KEPT_MS,
+      };
     return { key: `body:${sha256(bytes)}`, keptMs: BODY_HASH_KEPT_MS };
   };
 
@@ -176,6 +198,8 @@ export function createHookIntake(host: HookHost) {
     const parsed = viewOf(headers, text, contentType);
     if (!webhookBodyFits(parsed.body)) return bare(413);
     const call = { headers, body: scrubDecoded(parsed.body, token) };
+    const ping = trigger.signature.scheme === "github" && headers["x-github-event"] === "ping";
+    if (ping) host.pinged(routine.id);
     if (trigger.filter === null) {
       if (trigger.setupUntil === null || now >= trigger.setupUntil) {
         count(store, routine.id, "paused", now);
@@ -187,6 +211,11 @@ export function createHookIntake(host: HookHost) {
           : { contentType: "application/json", headers, body: JSON.stringify(call.body) };
       addSample(store, routine.id, sample, now);
       return json(202, { status: "sample" });
+    }
+    // GitHub's test event shows a connection works; it never starts a run.
+    if (ping) {
+      count(store, routine.id, "filtered", now);
+      return json(202, { status: "filtered" });
     }
     if (!routine.enabled || routine.pausedReason !== null) {
       count(store, routine.id, "paused", now);
@@ -200,7 +229,7 @@ export function createHookIntake(host: HookHost) {
       store,
       routine.id,
       {
-        ...deliveryKey(request.headers, signature.id, bytes),
+        ...deliveryKey(request.headers, signature.id, bytes, trigger.signature.scheme === "github"),
         data: pickedData(trigger.filter, call),
       },
       now,

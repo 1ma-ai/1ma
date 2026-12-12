@@ -21,7 +21,7 @@ import {
 import { BotsPanel, parseCapabilities, parseRoute } from "./src/ui/bot-pages.js";
 import { strings } from "./strings.js";
 
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
 // jsdom has no ResizeObserver; the shared checkbox measures itself with one inside a form.
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -273,6 +273,40 @@ async function openPage(
   await waitFor(() => expect(select.options).toHaveLength(sections().length + 1));
   return { view, updates, select };
 }
+
+describe("removing a coworker", () => {
+  it("warns about GitHub webhooks that stayed, then leaves the page", async () => {
+    vi.mocked(toast.warning).mockClear();
+    const left = [
+      { repo: "acme/site", reason: "Not Found" },
+      { repo: "acme/site", reason: "Server Error" },
+    ];
+    const app = await loadPluginApp(() => import("./app.js"));
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const view = renderSlot(panel, { subPath: "bot_1" } as never, {
+      pluginId: "1ma-bots",
+      rpc: {
+        "bots.v2.get": () => detailOf(null),
+        "bots.v2.list": () => ({ bots: [], sections: SECTIONS }),
+        "bots.v1.events": () => ({ events: [] }),
+        "bots.v2.routines": () => ({ routines: [], total: 0 }),
+        "bots.v1.remove": () => ({ ok: true, left }),
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: strings.remove }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.remove }));
+    await waitFor(() =>
+      expect(vi.mocked(toast.warning)).toHaveBeenCalledWith(
+        strings.routines.events.githubLeft(left),
+      ),
+    );
+    expect(String(vi.mocked(toast.warning).mock.calls[0]![0])).toContain("in acme/site.");
+    await waitFor(() =>
+      expect(view.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel" }),
+    );
+  });
+});
 
 describe("the coworker page's section", () => {
   it("moves the coworker to the section chosen here", async () => {
@@ -1089,7 +1123,7 @@ describe("routines", () => {
       "bots.v2.setRoutineEnabled": () => ({ ok: true }),
       "bots.v2.removeRoutine": () => {
         shown = [];
-        return { ok: true };
+        return { ok: true, left: [] };
       },
     });
     const menu = async (item: string) => {
@@ -1121,6 +1155,33 @@ describe("routines", () => {
     );
     await view.behavior.experimental_invalidateRpc(null);
     await screen.findByText(strings.routines.none);
+  });
+
+  it("warn when a deleted routine's GitHub webhook stayed", async () => {
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.warning).mockClear();
+    let shown = [routine("rtn_1", "Weekly report")];
+    const left = [{ repo: "acme/site", reason: "Not Found" }];
+    await routinesTab([], {
+      "bots.v2.routines": () => ({ routines: shown, total: shown.length }),
+      "bots.v2.removeRoutine": () => {
+        shown = [];
+        return { ok: true, left };
+      },
+    });
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: strings.routines.actions("Weekly report") }),
+      { key: "Enter" },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.routines.remove }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.routines.remove }));
+    await waitFor(() =>
+      expect(vi.mocked(toast.warning)).toHaveBeenCalledWith(
+        strings.routines.events.githubLeft(left),
+      ),
+    );
+    expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
   });
 
   it("open a new task with the chosen coworker, asking what to do and when", async () => {
@@ -1200,6 +1261,7 @@ describe("routines", () => {
       setupUntil: null,
       conditions: "status is new · phone exists",
       fields: ["lead.name", "lead.phone"],
+      github: null,
       maxPerHour: 10,
       addressIssuedAt: AT,
       signature: "none",
@@ -1333,6 +1395,43 @@ describe("routines", () => {
       expect(view.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_run" }]);
     });
 
+    it("show the GitHub connection, renew it there and warn about a webhook that stayed", async () => {
+      vi.mocked(toast.warning).mockClear();
+      const left = [{ repo: "acme/old", reason: "Not Found" }];
+      const view = await routinesTab(
+        [],
+        {
+          "bots.v2.routine": () =>
+            page(
+              {},
+              events({
+                signature: "github",
+                github: { repo: "acme/site", events: ["issues", "push"] },
+              }),
+            ),
+          "bots.v2.newRoutineAddress": () => ({ address: null, key: null, left }),
+        },
+        "routine/rtn_1",
+      );
+      const row = await waitFor(() => {
+        const found = document.querySelector("[data-event-github]");
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      expect(row.textContent).toBe(ev.github("acme/site", ["issues", "push"]));
+      expect(screen.queryByRole("button", { name: ev.addKey })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: ev.newAddress }));
+      const confirm = await screen.findByRole("dialog");
+      expect(confirm.textContent).toContain(ev.newAddressConfirmGitHub);
+      fireEvent.click(within(confirm).getByRole("button", { name: ev.newAddress }));
+      await waitFor(() =>
+        expect(vi.mocked(toast.warning)).toHaveBeenCalledWith(ev.githubLeft(left)),
+      );
+      expect(calls(view, "bots.v2.newRoutineAddress")).toEqual([{ routineId: "rtn_1" }]);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(document.body.textContent).not.toContain(ev.shownOnce);
+    });
+
     it("give a new address once after the owner confirms, and take the sender's key", async () => {
       const view = await routinesTab(
         [],
@@ -1341,6 +1440,7 @@ describe("routines", () => {
           "bots.v2.newRoutineAddress": () => ({
             address: "https://hooks.1ma.ai/h/rtn_1/abc",
             key: "whsec_made",
+            left: [],
           }),
           "bots.v2.setRoutineSenderKey": () => ({ ok: true }),
         },

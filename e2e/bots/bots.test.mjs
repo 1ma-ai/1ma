@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createHmac, randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +30,7 @@ import {
   signal,
   startConversation,
   stubCall,
+  stubLog,
   stubRecords,
   thread,
   waitNotice,
@@ -2795,6 +2797,106 @@ describe("the webhook gateway in front of the server", () => {
     const samples = await samplesOf(gw.a.id);
     assert.equal(samples.length, 3, JSON.stringify(samples));
     assert.ok(samples.some((sample) => sample.size === Buffer.byteLength(body)));
+  });
+
+  it("connects a GitHub routine through gh, takes GitHub's signed events through the name and runs once per delivery", async () => {
+    const ghState = () => {
+      const file = path.join(path.dirname(stubLog), "gh.json");
+      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { hooks: [] };
+    };
+    const ghCalls = () => {
+      const file = path.join(path.dirname(stubLog), "gh.log");
+      return existsSync(file)
+        ? readFileSync(file, "utf8")
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => JSON.parse(line))
+        : [];
+    };
+    const name = "GitHub issues";
+    await say(
+      gw.owner,
+      stubCall("routine_create", {
+        coworker: gw.bot.id,
+        name,
+        message: "[stub:reply github-run]",
+        onEvent: true,
+        github: { repo: "e2e/site", events: ["issues"] },
+      }),
+    );
+    const routine = await waitFor(`the routine «${name}»`, 60 * SECOND, async () =>
+      (await rpc("bots.v2.routines", {})).routines.find((r) => r.name === name),
+    );
+    await waitStatus(gw.owner, "idle");
+    await say(gw.owner, stubCall("routine_github_connect", { routine: routine.id }));
+    const hook = await waitFor(
+      "the webhook in e2e/site",
+      60 * SECOND,
+      async () => ghState().hooks[0],
+    );
+    await waitStatus(gw.owner, "idle");
+    const { pathname } = new URL(hook.config.url);
+    const token = pathname.split("/").at(-1);
+    assert.equal(pathname.split("/")[2], routine.id);
+    assert.deepEqual(hook.events, ["issues"]);
+    for (const call of ghCalls()) {
+      assert.ok(!call.args.join(" ").includes(token), "no address in gh's arguments");
+      assert.ok(!call.args.join(" ").includes(hook.config.secret), "no secret in gh's arguments");
+    }
+    assert.deepEqual(logsHolding(token), []);
+    assert.deepEqual(logsHolding(hook.config.secret), []);
+
+    const fromGitHub = (event, body, delivery = randomUUID(), secret = hook.config.secret) =>
+      send(gw.trust, pathname, {
+        body,
+        headers: {
+          "x-github-event": event,
+          "x-github-delivery": delivery,
+          "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+        },
+      });
+    const opened = JSON.stringify({ action: "opened", issue: { title: "Broken form" } });
+    assert.equal((await fromGitHub("ping", JSON.stringify({ zen: "Hi" }))).status, 202);
+    assert.equal((await fromGitHub("issues", opened)).status, 202);
+    assert.equal((await fromGitHub("issues", opened, randomUUID(), "wrong")).status, 404);
+    assert.equal((await samplesOf(routine.id)).length, 2);
+
+    await say(
+      gw.owner,
+      stubCall("routine_update", {
+        routine: routine.id,
+        where: [{ path: "body.action", op: "=", values: ["opened"] }],
+        pick: ["body.issue.title"],
+      }),
+    );
+    const card = await waitFor("the card to turn the routine on", 60 * SECOND, async () =>
+      (await server.api("GET", `/threads/${gw.owner}/interactions`)).find(
+        (each) => each.status === "pending",
+      ),
+    );
+    await server.api("POST", `/threads/${gw.owner}/interactions/${card.id}/respond`, {
+      value: { answers: { routine: { selected: ["yes"] } } },
+    });
+    await waitFor(
+      "the routine to be on",
+      60 * SECOND,
+      async () => (await rpc("bots.v2.routine", { routineId: routine.id })).enabled,
+    );
+    const delivery = randomUUID();
+    const first = await fromGitHub("issues", opened, delivery);
+    const taken = JSON.parse(first.body);
+    assert.equal(taken.status, "queued", first.body);
+    assert.match(taken.eventId, /\S/u, first.body);
+    const again = await fromGitHub("issues", opened, delivery);
+    assert.deepEqual(JSON.parse(again.body), { status: "duplicate" });
+    const ran = await waitFor("one run of the routine", 120 * SECOND, async () => {
+      const { runs } = await rpc("bots.v2.routine", { routineId: routine.id });
+      return runs.length > 0 && runs[0].threadId !== null ? runs : null;
+    });
+    assert.equal(ran.length, 1, JSON.stringify(ran));
+
+    await rpc("bots.v2.removeRoutine", { routineId: routine.id });
+    assert.deepEqual(ghState().hooks, []);
   });
 
   it("lets nobody with the gateway's token register a TCP, UDP or other-domain proxy on frps", async () => {

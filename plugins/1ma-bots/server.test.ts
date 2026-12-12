@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Webhook } from "standardwebhooks";
@@ -37,6 +37,7 @@ import {
   updateRoutine,
 } from "./src/routines/store.js";
 import { HOOKS_PATH } from "./src/routines/hooks.js";
+import { fakeGh, ghRefusal, type FakeHook } from "./src/routines/fake-gh.js";
 import { ROUTINE_TOOLS } from "./src/routines/tools.js";
 import { BotStore, INSTALLATION_OWNER } from "./src/store.js";
 import { assignmentOf, seenThread, topMove, type TreeRow } from "./src/ui/seen.js";
@@ -443,7 +444,8 @@ function setup(settings: Record<string, number> = {}) {
       },
     },
   });
-  botsPlugin(host.bb, () => clock);
+  const gh = fakeGh();
+  botsPlugin(host.bb, () => clock, undefined, gh.run);
   const { harness } = host;
   hosts.push(harness);
   const rpc = <T>(method: string, input: unknown = {}) =>
@@ -536,6 +538,7 @@ function setup(settings: Record<string, number> = {}) {
       .filter(([args]) => (args as { senderThreadId?: string }).senderThreadId !== undefined);
   return {
     bb: host.bb,
+    gh,
     notes,
     letters,
     recordTurn,
@@ -931,6 +934,8 @@ describe("an old conversation bound to a bot", () => {
       "routine_delete",
       "routine_event_address",
       "routine_events",
+      "routine_github_connect",
+      "routine_github_redeliver",
       "routine_list",
       "routine_pause",
       "routine_run_now",
@@ -7300,6 +7305,247 @@ describe("routines that run on events", () => {
     expect(await sentWith(signed, sender)).toBe(404);
     expect(await sentWith(moved, sender)).toBe(202);
     expect(keyFiles()).toHaveLength(1);
+  });
+
+  describe("on GitHub", () => {
+    const ISSUE = JSON.stringify({ action: "opened", issue: { title: "Broken form" } });
+    const GITHUB = { repo: "acme/site", events: ["issues"] };
+
+    async function onGitHub() {
+      const t = await events();
+      t.gh.repo("acme/site");
+      t.gh.repo("acme/app");
+      t.gh.repo("acme/private", false);
+      const addressOf = (hook: FakeHook) => {
+        const [routineId, token] = hook.config.url.split("/h/")[1]!.split("/");
+        return { routineId: routineId!, token: token! };
+      };
+      const toHook = (hook: FakeHook, event: string, body: string) =>
+        t.deliver(addressOf(hook), body, {
+          "x-github-event": event,
+          "x-github-delivery": randomUUID(),
+          "x-hub-signature-256": `sha256=${createHmac("sha256", hook.config.secret!).update(body).digest("hex")}`,
+        });
+      t.gh.onChange(async (hook) => {
+        await toHook(hook, "ping", JSON.stringify({ zen: "Hi", hook_id: hook.id }));
+      });
+      const createdOnGitHub = async (name = "Issues") => {
+        const answer = await t.text("routine_create", { ...LEADS, name, github: GITHUB });
+        return { answer, routineId: /rtn_[0-9a-f]{16}/u.exec(answer)![0] };
+      };
+      const connected = async (name?: string) => {
+        const { routineId } = await createdOnGitHub(name);
+        await t.text("routine_github_connect", { routine: routineId });
+        return routineId;
+      };
+      const hooks = () => t.gh.hooks("acme/site");
+      return { ...t, addressOf, toHook, createdOnGitHub, connected, hooks };
+    }
+
+    it("are connected from chat, and no answer, log or GitHub argument shows their address", async () => {
+      const t = await onGitHub();
+      const { answer, routineId } = await t.createdOnGitHub();
+      expect(answer).toContain("routine_github_connect");
+      expect(t.hooks()).toHaveLength(0);
+      await expect(
+        t.call("routine_github_connect", { routine: routineId, repo: "acme/private" }),
+      ).rejects.toThrow(agentText.github.noAdmin("acme/private"));
+      await expect(
+        t.call("routine_github_connect", { routine: routineId, repo: "acme/missing" }),
+      ).rejects.toThrow("Not Found");
+      await expect(t.call("routine_event_address", { routine: routineId })).rejects.toThrow(
+        agentText.routines.githubAddress,
+      );
+      const done = await t.text("routine_github_connect", { routine: routineId });
+      expect(done).toBe(agentText.github.connected("acme/site", ["issues"], true));
+      const [hook] = t.hooks();
+      expect(hook!.events).toEqual(["issues"]);
+      expect((await t.toHook(hook!, "issues", ISSUE)).status).toBe(202);
+      await t.text("routine_events", { routine: routineId, values: true });
+      await t.text("routine_list", {});
+      const { token } = t.addressOf(hook!);
+      for (const text of [
+        ...t.results,
+        ...t.harness.logEntries.map(({ message }) => message),
+        ...t.gh.calls.map((call) => call.args.join(" ")),
+      ]) {
+        expect(text).not.toContain(token);
+        expect(text).not.toContain(hook!.config.secret);
+      }
+      expect(t.gh.calls.some((call) => call.input?.includes(token) === true)).toBe(true);
+    });
+
+    it("are connected only in the owner's own turn", async () => {
+      const t = await onGitHub();
+      const { routineId } = await t.createdOnGitHub();
+      t.recordTurn("thr_chat", "agent", "thr_other");
+      await expect(t.call("routine_github_connect", { routine: routineId })).rejects.toThrow(
+        /owner/iu,
+      );
+      expect(t.gh.calls).toHaveLength(0);
+    });
+
+    it("lose their hook when deleted from chat, from the page, with their coworker, or when they stop taking GitHub's events", async () => {
+      const t = await onGitHub();
+      const fromChat = await t.connected("From chat");
+      const fromPage = await t.connected("From page");
+      const switched = await t.connected("Switched");
+      expect(t.hooks()).toHaveLength(3);
+
+      const result = t.call("routine_delete", { routine: fromChat });
+      t.harness.behavior.submitInteraction((await t.card()).id, YES);
+      expect(t.textOf(await result)).toContain("deleted");
+      expect(t.hooks()).toHaveLength(2);
+
+      await t.rpc("bots.v2.removeRoutine", { routineId: fromPage });
+      expect(t.hooks()).toHaveLength(1);
+
+      const answer = await t.text("routine_event_address", {
+        routine: switched,
+        signature: "none",
+      });
+      expect(answer).toMatch(ADDRESS);
+      expect(t.hooks()).toHaveLength(0);
+      expect(t.routine(switched).trigger).toMatchObject({ signature: { scheme: "none" } });
+
+      await t.connected("With coworker");
+      expect(t.hooks()).toHaveLength(1);
+      await t.rpc("bots.v1.remove", { botId: t.bot.id });
+      expect(t.hooks()).toHaveLength(0);
+    });
+
+    it("say which hook stayed when GitHub refuses its removal", async () => {
+      const t = await onGitHub();
+      const routineId = await t.connected();
+      t.gh.intercept((call) =>
+        call.method === "DELETE" ? ghRefusal(403, "Must have admin rights") : undefined,
+      );
+      const result = t.call("routine_delete", { routine: routineId });
+      t.harness.behavior.submitInteraction((await t.card()).id, YES);
+      expect(t.textOf(await result)).toContain(
+        agentText.github.left("acme/site", "Must have admin rights"),
+      );
+    });
+
+    it("say on the page and for the coworker which hooks stayed, even when others went", async () => {
+      const t = await onGitHub();
+      const refusing = (routineId: string) =>
+        t.gh.intercept((call) => {
+          if (call.method !== "DELETE") return undefined;
+          const hook = t.hooks().find((each) => call.path.endsWith(`/hooks/${each.id}`));
+          return hook?.config.url.includes(routineId) === true
+            ? ghRefusal(403, "Must have admin rights")
+            : undefined;
+        });
+      const refused = [{ repo: "acme/site", reason: "Must have admin rights" }];
+      const kept = await t.connected("Kept");
+      await t.connected("Gone");
+      const third = await t.connected("Third");
+      const stop = refusing(kept);
+      expect(await t.rpc("bots.v2.removeRoutine", { routineId: kept })).toEqual({
+        ok: true,
+        left: refused,
+      });
+      stop();
+      refusing(third);
+      expect(await t.rpc("bots.v1.remove", { botId: t.bot.id })).toEqual({
+        ok: true,
+        left: refused,
+      });
+      expect(t.hooks().map((hook) => t.addressOf(hook).routineId)).toEqual([kept, third]);
+    });
+
+    it("say on the page which old hook stayed when a new address finishes a move, and count as connected only then", async () => {
+      const t = await onGitHub();
+      const routineId = await t.connected();
+      const listed = async () =>
+        (
+          JSON.parse(await t.text("routine_list", {})) as {
+            routines: { id: string; trigger: { github: { connected: boolean } } }[];
+          }
+        ).routines.find((each) => each.id === routineId)!.trigger.github.connected;
+      expect(await listed()).toBe(true);
+      const stop = t.gh.intercept((call) =>
+        call.method === "POST" ? ghRefusal(422, "Hook limit reached") : undefined,
+      );
+      await expect(
+        t.call("routine_github_connect", { routine: routineId, repo: "acme/app" }),
+      ).rejects.toThrow("Hook limit reached");
+      expect(await listed()).toBe(false);
+      stop();
+      t.gh.intercept((call) =>
+        call.method === "DELETE" ? ghRefusal(403, "Must have admin rights") : undefined,
+      );
+      expect(await t.rpc("bots.v2.newRoutineAddress", { routineId })).toEqual({
+        address: null,
+        key: null,
+        left: [{ repo: "acme/site", reason: "Must have admin rights" }],
+      });
+      expect(t.gh.hooks("acme/app")).toHaveLength(1);
+      expect(await listed()).toBe(true);
+    });
+
+    it("keep a coworker with GitHub routines from removal by another plugin", async () => {
+      const t = await onGitHub();
+      const routineId = await t.connected();
+      const calls = t.gh.calls.length;
+      await expect(
+        t.harness.behavior.callRpc(
+          "bots.v1.remove",
+          { botId: t.bot.id },
+          { experimental_caller: { kind: "plugin", pluginId: "1ma-superagent" } },
+        ),
+      ).rejects.toThrow(strings.routines.ownerOnly);
+      expect(t.store.get(t.bot.id).id).toBe(t.bot.id);
+      expect(getRoutine(t.store, routineId)).not.toBeNull();
+      expect(t.hooks()).toHaveLength(1);
+      expect(t.gh.calls).toHaveLength(calls);
+    });
+
+    it("get a new address from the owner's page straight into GitHub, and never a key of the sender", async () => {
+      const t = await onGitHub();
+      const routineId = await t.connected();
+      const [before] = t.hooks().map((hook) => structuredClone(hook));
+      const renewed = await t.rpc("bots.v2.newRoutineAddress", { routineId });
+      expect(renewed).toEqual({ address: null, key: null, left: [] });
+      const [after] = t.hooks();
+      expect(after!.id).toBe(before!.id);
+      expect((await t.toHook(before!, "issues", ISSUE)).status).toBe(404);
+      expect((await t.toHook(after!, "issues", ISSUE)).status).toBe(202);
+      t.gh.intercept((call) =>
+        call.method === "PATCH" ? ghRefusal(422, "Validation failed") : undefined,
+      );
+      await expect(t.rpc("bots.v2.newRoutineAddress", { routineId })).rejects.toThrow(
+        strings.routines.events.githubRefused("Validation failed"),
+      );
+      await expect(
+        t.rpc("bots.v2.setRoutineSenderKey", {
+          routineId,
+          key: `whsec_${randomBytes(32).toString("base64")}`,
+        }),
+      ).rejects.toThrow();
+      expect(t.routine(routineId).trigger).toMatchObject({ signature: { scheme: "github" } });
+    });
+
+    it("show the repository and events on the page, and keep their key when stray keys go", async () => {
+      const t = await onGitHub();
+      const routineId = await t.connected();
+      const detail = await t.rpc<{ events: { signature: string; github: unknown } }>(
+        "bots.v2.routine",
+        { routineId },
+      );
+      expect(detail.events).toMatchObject({
+        signature: "github",
+        github: { repo: "acme/site", events: ["issues"] },
+      });
+      const folder = join(t.bb.storage.experimental_directory(), "routine-keys");
+      const kept = readdirSync(folder);
+      expect(kept).toHaveLength(1);
+      writeFileSync(join(folder, "rtn_00000000000000aa"), "stray");
+      const stop = t.service();
+      await vi.waitFor(() => expect(readdirSync(folder)).toEqual(kept));
+      await stop();
+    });
   });
 });
 

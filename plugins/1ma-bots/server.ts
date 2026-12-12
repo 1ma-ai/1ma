@@ -79,6 +79,15 @@ import {
 } from "./src/memory.js";
 import { chatStart, rememberedEnvironment, WORKPLACE_PROVIDERS } from "./src/new-chat.js";
 import { eventsOfRun, pickedNow, pruneEvents, signingKeyFiles } from "./src/routines/events.js";
+import {
+  gitHubApi,
+  GitHubRefused,
+  gitHubHooks,
+  gitHubSignatureOf,
+  spawnGh,
+  type GhRunner,
+} from "./src/routines/github.js";
+import type { GitHubLeft } from "./src/routines/schedule.js";
 import { createHookIntake, HOOKS_PATH } from "./src/routines/hooks.js";
 import { routineKeys } from "./src/routines/keys.js";
 import { eventMessage } from "./src/routines/payload.js";
@@ -97,6 +106,7 @@ import {
 import {
   coworkerRoutinesTool,
   eventsReport,
+  leftLines,
   ROUTINE_TOOLS,
   routineActions,
   routineTools,
@@ -264,6 +274,7 @@ export default function botsPlugin(
   bb: BbPluginApi,
   now: () => number = Date.now,
   sleep: (ms: number, signal?: AbortSignal) => Promise<void> = sleepUnlessAborted,
+  gh: GhRunner = spawnGh(),
 ): void {
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
@@ -1932,12 +1943,21 @@ export default function botsPlugin(
       .parse((await settings.get()).pauseRoutines);
 
   const routineKeyFiles = routineKeys(() => bb.storage.experimental_directory());
+  const gitHub = gitHubHooks({
+    store,
+    now,
+    keys: routineKeyFiles,
+    api: gitHubApi(gh),
+    warn: (message) => bb.log.warn(message),
+    sleep: (ms) => sleep(ms),
+  });
   const intake = createHookIntake({
     store,
     now,
     keys: routineKeyFiles,
     pausedAll,
     warn: (message) => bb.log.warn(message),
+    pinged: (routineId) => gitHub.pinged(routineId),
   });
   bb.http.route("POST", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
   bb.http.route("GET", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
@@ -2110,6 +2130,7 @@ export default function botsPlugin(
       bb.ui.requestInput(request, { ...(signal && { signal }) }),
     botOfThread: requireBot,
     keys: routineKeyFiles,
+    github: gitHub,
     warn: (message: string) => bb.log.warn(message),
   };
   for (const tool of [...routineTools(routineHost), coworkerRoutinesTool(routineHost)])
@@ -2180,9 +2201,19 @@ export default function botsPlugin(
     "bots.v1.update": (input, ctx) => store.releasedDetail(update(input, actorOf(ctx)).id),
     "bots.v2.create": (input, ctx) => create(input, actorOf(ctx)),
     "bots.v2.update": (input, ctx) => update(input, actorOf(ctx)),
-    "bots.v1.remove": ({ botId }) => {
+    "bots.v1.remove": async ({ botId }, ctx) => {
+      const gitHubOnes = routinesOf(store, botId).flatMap((routine) => {
+        const signature = gitHubSignatureOf(routine);
+        return signature === null ? [] : [{ routineId: routine.id, signature }];
+      });
+      // Their webhooks go through the server's GitHub login: only the owner
+      // removes such a coworker.
+      if (gitHubOnes.length > 0) asOwner(ctx);
       store.remove(botId);
-      return { ok: true as const };
+      const left: GitHubLeft[] = [];
+      for (const { routineId, signature } of gitHubOnes)
+        left.push(...(await gitHub.release(routineId, signature)));
+      return { ok: true as const, left };
     },
     "bots.v1.setHidden": ({ botId, hidden }, ctx) => {
       store.setHidden(botId, hidden, actorOf(ctx));
@@ -2279,15 +2310,34 @@ export default function botsPlugin(
       const { run } = await ownerRoutines.runNow(routineId, "owner");
       return { threadId: run.threadId };
     },
-    "bots.v2.removeRoutine": ({ routineId }, ctx) => {
+    "bots.v2.removeRoutine": async ({ routineId }, ctx) => {
       asOwner(ctx);
-      ownerRoutines.remove(routineId, "owner");
-      return { ok: true as const };
+      const { left } = await ownerRoutines.remove(routineId, "owner");
+      return { ok: true as const, left };
     },
-    "bots.v2.newRoutineAddress": ({ routineId }, ctx) => {
+    // A GitHub routine's new address goes into GitHub, not on the screen.
+    "bots.v2.newRoutineAddress": async ({ routineId }, ctx) => {
       asOwner(ctx);
+      if (gitHubSignatureOf(ownerRoutines.eventOf(routineId, "owner")) !== null) {
+        let left: GitHubLeft[];
+        try {
+          ({ left } = await gitHub.connect(routineId, {}));
+        } catch (error) {
+          throw new BotsError(
+            "conflict",
+            strings.routines.events.githubRefused(
+              error instanceof GitHubRefused
+                ? error.reason
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
+            ),
+          );
+        }
+        return { address: null, key: null, left };
+      }
       const { address, key } = ownerRoutines.newAddress(routineId, undefined, "owner");
-      return { address, key };
+      return { address, key, left: [] };
     },
     "bots.v2.setRoutineSenderKey": ({ routineId, key }, ctx) => {
       asOwner(ctx);
@@ -2408,10 +2458,17 @@ export default function botsPlugin(
         );
       },
     ),
-    "routine delete": routineVerb(agentText.terminal.routineDelete, "routine_delete", {}, (id) => {
-      const routine = ownerRoutines.remove(id, "owner");
-      return agentText.routines.deleted(routine.name, routine.id);
-    }),
+    "routine delete": routineVerb(
+      agentText.terminal.routineDelete,
+      "routine_delete",
+      {},
+      async (id) => {
+        const { routine, left } = await ownerRoutines.remove(id, "owner");
+        return [agentText.routines.deleted(routine.name, routine.id), ...leftLines(left)].join(
+          "\n",
+        );
+      },
+    ),
     "routine events": routineVerb(agentText.terminal.routineEvents, "routine_events", {}, (id) =>
       JSON.stringify(eventsReport(store, ownerRoutines.routineOf(id, "owner"), false, now())),
     ),

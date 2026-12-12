@@ -15,6 +15,8 @@ import {
   SETUP_MS,
 } from "./events.js";
 import { addressOf, BODY_MAX, createHookIntake, PER_MINUTE } from "./hooks.js";
+import { fakeGh } from "./fake-gh.js";
+import { gitHubApi, gitHubHooks } from "./github.js";
 import { routineKeys } from "./keys.js";
 import { eventMessage } from "./payload.js";
 import type { EventFilter, EventSignature, EventTrigger } from "./schedule.js";
@@ -63,6 +65,7 @@ function setup() {
       keys,
       pausedAll: async () => state.pausedAll,
       warn: (message) => state.warnings.push(message),
+      pinged: () => {},
     });
   const intake = intakeOf();
   const bot = store.create({ name: "Ops" });
@@ -657,6 +660,14 @@ describe("an event filter tried on samples", () => {
       botOfThread: () => t.bot.id,
       keys: t.keys,
       warn: () => {},
+      github: gitHubHooks({
+        store: t.store,
+        now: () => t.clock.now,
+        keys: t.keys,
+        api: gitHubApi(fakeGh().run),
+        warn: () => {},
+        sleep: async () => {},
+      }),
     };
     const tools = routineTools(host);
     const call = async (name: string, input: Record<string, unknown>) =>
