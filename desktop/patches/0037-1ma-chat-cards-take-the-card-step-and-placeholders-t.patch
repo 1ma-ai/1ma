@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 16:09:37 +0100
+Subject: [PATCH] 1ma: chat cards take the card step and placeholders take the
+ shape they stand in for
+
+---
+ .../ThreadTimelineLoadingSkeleton.test.tsx    | 39 +++++++++++++++++++
+ plugins/browser-automation/app.test.tsx       | 21 ++++++++++
+ plugins/inline-vis/app.test.tsx               | 30 ++++++++++++++
+ plugins/workflows/src/app.test.tsx            |  3 ++
+ 4 files changed, 93 insertions(+)
+ create mode 100644 apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
+
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
+new file mode 100644
+index 0000000..a7d098d
+--- /dev/null
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
+@@ -0,0 +1,39 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { ThreadTimelineLoadingSkeleton } from "./ThreadTimelineLoadingSkeleton";
++
++afterEach(() => {
++  cleanup();
++});
++
++function cornersOf(element: Element): string[] {
++  return [...element.classList].filter(
++    (token) => token === "rounded" || token.startsWith("rounded-"),
++  );
++}
++
++describe("ThreadTimelineLoadingSkeleton", () => {
++  it("shapes each placeholder like what it stands in for", () => {
++    render(<ThreadTimelineLoadingSkeleton />);
++    const placeholders = [
++      ...screen
++        .getByRole("status", { name: "Loading thread" })
++        .querySelectorAll(".animate-pulse"),
++    ];
++    const [bubble, ...rest] = placeholders;
++    const icons = rest.filter((element) =>
++      element.classList.contains("size-3.5"),
++    );
++    const lines = rest.filter(
++      (element) => !element.classList.contains("size-3.5"),
++    );
++
++    expect(cornersOf(bubble!)).toEqual(["rounded-xl"]);
++    expect(icons).toHaveLength(3);
++    for (const icon of icons) expect(cornersOf(icon)).toEqual(["rounded-full"]);
++    expect(lines).toHaveLength(8);
++    for (const line of lines) expect(cornersOf(line)).toEqual(["rounded-sm"]);
++  });
++});
+diff --git a/plugins/browser-automation/app.test.tsx b/plugins/browser-automation/app.test.tsx
+index d0a72cf..b7aac6a 100644
+--- a/plugins/browser-automation/app.test.tsx
++++ b/plugins/browser-automation/app.test.tsx
+@@ -103,6 +103,24 @@ describe("inline browser preview", () => {
+     );
+   });
+ 
++  it("draws the card on the card step and the page inside it with a plain border", async () => {
++    const slot = renderSlot(directive, props(), {
++      rpc: {
++        preview: async ({ afterSequence }: { afterSequence: number }) =>
++          afterSequence === 0 ? { session, frame: frame(1) } : hang(),
++      },
++    });
++    const image = await slot.findByAltText("Live view of Cart");
++    const card = slot.getByRole("region", { name: "Browser preview" });
++    expect(card.className).toContain("rounded-lg");
++    expect(card.className).not.toContain("rounded-md");
++    const page = image.parentElement!;
++    expect(page.className.split(" ")).toContain("border-border");
++    expect(page.className).not.toContain("border-border/60");
++    expect(page.className).toContain("rounded-sm");
++    expect(page.className).not.toContain("rounded-md");
++  });
++
+   it("labels pages that have no web address without dumping their URL", async () => {
+     const slot = renderSlot(directive, props(), {
+       rpc: {
+@@ -311,6 +329,9 @@ describe("expanded browser preview", () => {
+       ),
+     );
+     expect(dialog.textContent).toContain("shop.test/cart · Live");
++    const page = dialog.querySelector("img")!.parentElement!;
++    expect(page.className).toContain("rounded-md");
++    expect(page.className.split(" ")).toContain("border-border");
+     expect(new Set(sizes(lightbox))).toEqual(new Set(["full"]));
+     const pausedAt = cardPolls;
+     await new Promise((resolve) => setTimeout(resolve, 600));
+diff --git a/plugins/inline-vis/app.test.tsx b/plugins/inline-vis/app.test.tsx
+index ea22177..305b4a4 100644
+--- a/plugins/inline-vis/app.test.tsx
++++ b/plugins/inline-vis/app.test.tsx
+@@ -206,6 +206,34 @@ describe("InlineVisDirective", () => {
+     expect(slot.rpcCalls).toEqual([]);
+   });
+ 
++  it("draws its notices on the card step", async () => {
++    const notices = [
++      renderSlot(app.messageDirectives[0]!, directiveProps({}), { rpc: {} }),
++      renderSlot(
++        app.messageDirectives[0]!,
++        directiveProps({ file: "demo.html", height: "79" }),
++        { rpc: {} },
++      ),
++      renderSlot(
++        app.messageDirectives[0]!,
++        directiveProps({ file: "demo.html" }),
++        {
++          rpc: {
++            preparePreview: () => {
++              throw new Error("Unavailable");
++            },
++          },
++        },
++      ),
++    ];
++
++    for (const slot of notices) {
++      const alert = await slot.findByRole("alert");
++      expect(alert.className).toContain("rounded-lg");
++      expect(alert.className).not.toContain("rounded-md");
++    }
++  });
++
+   it("shows the rpc validation error for an unknown source", async () => {
+     const slot = renderSlot(
+       app.messageDirectives[0]!,
+@@ -783,6 +811,8 @@ describe("InlineVisDirective", () => {
+     const card = slot.getByRole("region", { name: "notes.md" });
+     expect(card.contains(markdown)).toBe(true);
+     expect(card.className).toBe(loadingCard.className);
++    expect(card.className).toContain("rounded-lg");
++    expect(card.className).not.toContain("rounded-md");
+   });
+ 
+   it.each([
+diff --git a/plugins/workflows/src/app.test.tsx b/plugins/workflows/src/app.test.tsx
+index af60399..ff0a249 100644
+--- a/plugins/workflows/src/app.test.tsx
++++ b/plugins/workflows/src/app.test.tsx
+@@ -467,6 +467,9 @@ describe("workflow-preview directive", () => {
+     );
+ 
+     await slot.findByText("Review the release");
++    const card = slot.getByRole("region", { name: "Workflow" });
++    expect(card.className).toContain("rounded-lg");
++    expect(card.className).not.toContain("rounded-md");
+     expect(slot.getByText("Discover")).toBeTruthy();
+     expect(slot.getAllByText("Review")).toHaveLength(1);
+     expect(slot.getByText("Adversarial review")).toBeTruthy();
