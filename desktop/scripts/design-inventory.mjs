@@ -114,7 +114,7 @@ export function checkDesignInventory(
     lockPath,
     update,
     mismatch: (added, removed, lines) =>
-      `bb's corners and shadows no longer match desktop/design/inventory.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (desktop/design/README.md), in a patch where bb's step is wrong, and rerun prepare with --update-design-lock.`,
+      `bb's corners and shadows no longer match desktop/design/inventory.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (docs/design-system.md), in a patch where bb's step is wrong, and rerun prepare with --update-design-lock.`,
   });
 }
 
@@ -126,7 +126,7 @@ export function checkPluginsDesign(repo, { lockPath = PLUGINS_LOCK, update = fal
     lockPath,
     update,
     mismatch: (added, removed, lines) =>
-      `The corners and shadows of 1ma's plugins no longer match desktop/design/plugins.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (desktop/design/README.md) and run pnpm run design:update.`,
+      `The corners and shadows of 1ma's plugins no longer match desktop/design/plugins.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (docs/design-system.md) and run pnpm run design:update.`,
   });
 }
 

@@ -9,6 +9,7 @@
     "pnpm-lock.yaml",
     "desktop/rebrand/inventory.json",
     "desktop/design/inventory.json",
+    "desktop/registry/r/**",
     "plugins/1ma-bots/components/ui/**",
     "desktop/design/plugins.json",
     "plugins/1ma-superagent/components/ui/**",

@@ -12,6 +12,7 @@ import {
   rebrandString,
   rebrandTree,
   requireEveryRuleMatches,
+  withOneMaCommit,
 } from "./rebrand.mjs";
 
 // Rules limited to one file or folder of bb's tree name files these fixtures do
@@ -1825,4 +1826,46 @@ test("a lone noun the UI displays is product text, the same word as a value stay
   assert.match(result, /lookup\(project, "thread"\)/u);
   assert.match(result, /compact \? "thread-compact" : "thread"/u);
   assert.match(result, /\["clear-thread"\]/u);
+});
+
+describe("a testReplace rule that names the 1ma commit", () => {
+  const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+  const URL_TEST = "packages/templates/test/plugin-scaffold.test.ts";
+  const fixture = () =>
+    tree({
+      "packages/templates/package.json": manifest("@bb/templates"),
+      [URL_TEST]: 'expect(url).toBe("https://example.test/desktop-v0.9.0/r/{name}.json");\n',
+    });
+  const pin = {
+    file: URL_TEST,
+    find: '"https://example.test/desktop-v0.9.0/r/{name}.json"',
+    replace: '"https://example.test/<oneMaCommit>/r/{name}.json"',
+    reason: "test",
+  };
+
+  test("expects the commit the tree is prepared from", () => {
+    const root = fixture();
+    after(() => rmSync(root, { recursive: true, force: true }));
+    rebrandTree(root, withOneMaCommit({ ...rules, testReplace: [pin], testKeep: [] }, COMMIT), {
+      write: true,
+    });
+    assert.equal(
+      readFileSync(path.join(root, URL_TEST), "utf8"),
+      `expect(url).toBe("https://example.test/${COMMIT}/r/{name}.json");\n`,
+    );
+  });
+
+  test("never writes the placeholder into a test", () => {
+    const root = fixture();
+    after(() => rmSync(root, { recursive: true, force: true }));
+    assert.throws(
+      () => rebrandTree(root, { ...rules, testReplace: [pin], testKeep: [] }, { write: true }),
+      /<oneMaCommit>/,
+    );
+    assert.match(readFileSync(path.join(root, URL_TEST), "utf8"), /desktop-v0\.9\.0/);
+  });
+
+  test("takes only a full commit", () => {
+    assert.throws(() => withOneMaCommit({ ...rules, testReplace: [pin] }, "main"), /commit/);
+  });
 });

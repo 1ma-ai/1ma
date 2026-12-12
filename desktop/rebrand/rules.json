@@ -362,6 +362,18 @@
   ],
   "replace": [
     {
+      "file": "plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md",
+      "text": "registry is pinned to the release tag matching the running",
+      "to": "registry is pinned to the 1ma commit the running",
+      "reason": "new plugins take their components from 1ma's registry at the 1ma commit the app was built from, and those components follow 1ma's design system (owner's decision D9 of 11 December 2026)"
+    },
+    {
+      "file": "plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md",
+      "text": "BB. Import via",
+      "to": "1ma was built from; those components follow 1ma's design system ([docs/design-system.md](https://github.com/1ma-ai/1ma/blob/main/docs/design-system.md)). Import via",
+      "reason": "new plugins take their components from 1ma's registry at the 1ma commit the app was built from, and those components follow 1ma's design system (owner's decision D9 of 11 December 2026)"
+    },
+    {
       "file": "plugins/push-notifications/skills/push-notifications/SKILL.md",
       "text": "`thread` prints",
       "to": "`task` prints",
@@ -564,6 +576,12 @@
     }
   ],
   "testReplace": [
+    {
+      "file": "packages/templates/test/plugin-scaffold.test.ts",
+      "find": "\"https://raw.githubusercontent.com/get-bb/bb/desktop-v0.9.0/packages/plugin-registry/r/{name}.json\"",
+      "replace": "\"https://raw.githubusercontent.com/1ma-ai/1ma/<oneMaCommit>/desktop/registry/r/{name}.json\"",
+      "reason": "prepare pins the scaffold's component registry to 1ma's desktop/registry/r at the 1ma commit the tree is prepared from (desktop/scripts/registry.mjs, owner's decision D9 of 11 December 2026)"
+    },
     {
       "file": "plugins/thread-list/app/list/ProjectList.sectionCreate.test.tsx",
       "find": "Threads actions",
