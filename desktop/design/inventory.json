@@ -1125,7 +1125,6 @@
 ["plugins/tasks/views/activity/task-activity.tsx","className=\"h-24 w-auto min-w-15 max-w-full cursor-zoom-in rounded-md border border-border bg-muted object-cover hover:border-input @2xl:h-32 @2xl:min-w-20\""],
 ["plugins/tasks/views/activity/task-activity.tsx","className=\"inline-flex min-w-0 max-w-60 items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs shadow-2xs hover:border-input hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\""],
 ["plugins/tasks/views/activity/task-activity.tsx","className=\"mx-[7px] size-2 shrink-0 rounded-full border-2 border-muted bg-card\""],
-["plugins/tasks/views/activity/task-activity.tsx","className=\"size-6.5 shrink-0 rounded-md bg-foreground text-background hover:bg-foreground/90\""],
 ["plugins/tasks/views/activity/task-activity.tsx","className=\"z-[1] mt-px flex size-[22px] shrink-0 items-center justify-center rounded-full bg-attention text-2xs font-bold text-background outline outline-2 outline-background\""],
 ["plugins/tasks/views/board/index.tsx","<Skeleton className=\"h-14 w-full rounded-md\" />"],
 ["plugins/tasks/views/board/index.tsx","<Skeleton className=\"h-20 w-full rounded-md\" />"],
