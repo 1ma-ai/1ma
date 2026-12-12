@@ -6,26 +6,38 @@ Subject: [PATCH] 1ma: chat cards take the card step and placeholders take the
 
 ---
  .../onboarding/OnboardingViews.test.tsx       | 49 +++++++++++
+ .../components/onboarding/OnboardingViews.tsx | 19 ++--
+ .../components/pickers/ModelReasoningMenu.tsx |  2 +-
+ .../PluginPendingInteractionComposer.tsx      |  2 +-
+ .../src/components/plugin/PluginSettings.tsx  |  2 +-
+ .../settings/LazySettingsSidebar.tsx          |  2 +-
  .../sidebar/ThreadListPlaceholder.tsx         |  2 +-
  .../ThreadTimelineLoadingSkeleton.test.tsx    | 39 +++++++++
  .../ThreadTimelineLoadingSkeleton.tsx         |  8 +-
+ .../ui/markdown-code-fence-renderers.tsx      |  2 +-
  .../src/components/ui/skeleton-shapes.test.ts | 86 +++++++++++++++++++
+ apps/app/src/views/ToolsView.tsx              |  6 +-
+ packages/plugin-registry/r/resource-row.json  |  2 +-
  packages/plugin-registry/r/skeleton.json      |  2 +-
+ .../src/components/ui/resource/row.tsx        |  2 +-
  .../shared-ui/src/components/ui/skeleton.tsx  |  2 +-
  plugins/browser-automation/app.test.tsx       | 24 ++++++
  plugins/browser-automation/app.tsx            |  6 +-
+ .../app/sidebar/WorkspaceSidebar.tsx          |  6 +-
  plugins/docs/app.test.tsx                     | 24 ++++++
- plugins/docs/app.tsx                          |  2 +-
+ plugins/docs/app.tsx                          |  4 +-
  plugins/git/ui/diff/GitDiffTabContent.tsx     |  2 +-
  plugins/github/app.test.tsx                   | 62 ++++++++++++-
+ plugins/github/app.tsx                        |  6 +-
  plugins/inline-vis/app.test.tsx               | 26 ++++++
- plugins/inline-vis/app.tsx                    |  2 +-
+ plugins/inline-vis/app.tsx                    |  8 +-
  plugins/tasks/shell/sidebar.tsx               |  2 +-
  plugins/tasks/views/embed/embed.test.tsx      | 37 ++++++++
+ plugins/tasks/views/embed/index.tsx           |  6 +-
  plugins/thread-list/app/list/ProjectList.tsx  |  2 +-
  plugins/workflows/src/app.test.tsx            |  3 +
  plugins/workflows/src/app.tsx                 |  2 +-
- 20 files changed, 365 insertions(+), 17 deletions(-)
+ 32 files changed, 397 insertions(+), 50 deletions(-)
  create mode 100644 apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
  create mode 100644 apps/app/src/components/ui/skeleton-shapes.test.ts
 
@@ -96,6 +108,111 @@ index e7d466a..bb232d5 100644
  describe("AgentStep failures and sign-in", () => {
    it("keeps a failed install quiet and keeps a way out of signing in", () => {
      const onCancelSignIn = vi.fn();
+diff --git a/apps/app/src/components/onboarding/OnboardingViews.tsx b/apps/app/src/components/onboarding/OnboardingViews.tsx
+index 3f390a2..9fce732 100644
+--- a/apps/app/src/components/onboarding/OnboardingViews.tsx
++++ b/apps/app/src/components/onboarding/OnboardingViews.tsx
+@@ -7,6 +7,7 @@ import { Checkbox } from "@bb/shared-ui/checkbox";
+ import { Icon } from "@bb/shared-ui/icon";
+ import { CONTROL_HOVER_TRANSITION } from "@bb/shared-ui/motion";
+ import { ResourceBrowseGrid } from "@bb/shared-ui/resource-list";
++import { Skeleton } from "@bb/shared-ui/skeleton";
+ import {
+   DisclosureToggle,
+   InlinePanel,
+@@ -482,10 +483,10 @@ function AgentRowSkeleton() {
+       data-testid="agent-row-skeleton"
+       className="flex items-center gap-3 px-3 py-3"
+     >
+-      <span className="size-6 rounded-md bg-state-hover" />
++      <Skeleton className="size-6 shrink-0 rounded-full" />
+       <span className="flex flex-1 flex-col gap-1.5">
+-        <span className="h-3 w-28 rounded-sm bg-state-hover" />
+-        <span className="h-2.5 w-40 rounded-sm bg-state-hover" />
++        <Skeleton className="h-3 w-28" />
++        <Skeleton className="h-2.5 w-40" />
+       </span>
+     </li>
+   );
+@@ -614,10 +615,10 @@ export function ProjectsStep({
+         <ul className={ONBOARDING_LIST_CLASS}>
+           {[0, 1, 2, 3].map((index) => (
+             <li key={index} className="flex items-center gap-3 px-3 py-3">
+-              <span className="size-4 rounded-sm bg-state-hover" />
++              <Skeleton className="size-4 shrink-0 rounded-full" />
+               <span className="flex flex-1 flex-col gap-1.5">
+-                <span className="h-3 w-32 rounded-sm bg-state-hover" />
+-                <span className="h-2.5 w-56 rounded-sm bg-state-hover" />
++                <Skeleton className="h-3 w-32" />
++                <Skeleton className="h-2.5 w-56" />
+               </span>
+             </li>
+           ))}
+@@ -770,9 +771,9 @@ export function OnboardingPluginGridSkeleton({ count }: { count: number }) {
+           key={index}
+           className="flex min-h-36 flex-col gap-3 rounded-lg border border-border p-3"
+         >
+-          <span className="h-4 w-32 rounded-sm bg-state-hover" />
+-          <span className="h-3 w-full rounded-sm bg-state-hover" />
+-          <span className="h-3 w-2/3 rounded-sm bg-state-hover" />
++          <Skeleton className="h-4 w-32" />
++          <Skeleton className="h-3 w-full" />
++          <Skeleton className="h-3 w-2/3" />
+         </div>
+       ))}
+     </>
+diff --git a/apps/app/src/components/pickers/ModelReasoningMenu.tsx b/apps/app/src/components/pickers/ModelReasoningMenu.tsx
+index e5e9688..de99b3e 100644
+--- a/apps/app/src/components/pickers/ModelReasoningMenu.tsx
++++ b/apps/app/src/components/pickers/ModelReasoningMenu.tsx
+@@ -317,7 +317,7 @@ export function ModelReasoningMenu({
+                   <Skeleton
+                     key={key}
+                     data-reasoning-loading-placeholder="menu"
+-                    className="h-6 min-w-0 flex-auto rounded-sm max-md:pointer-coarse:h-9"
++                    className="h-6 min-w-0 flex-auto rounded-compact max-md:pointer-coarse:h-9"
+                   />
+                 ))}
+               </div>
+diff --git a/apps/app/src/components/plugin/PluginPendingInteractionComposer.tsx b/apps/app/src/components/plugin/PluginPendingInteractionComposer.tsx
+index 818312d..46ac27f 100644
+--- a/apps/app/src/components/plugin/PluginPendingInteractionComposer.tsx
++++ b/apps/app/src/components/plugin/PluginPendingInteractionComposer.tsx
+@@ -166,7 +166,7 @@ export function PluginPendingInteractionComposer({
+               data-testid="plugin-interaction-loading"
+             >
+               <Skeleton className="h-4 w-2/3" />
+-              <Skeleton className="h-9 w-full" />
++              <Skeleton className="h-9 w-full rounded-md" />
+             </div>
+           )}
+         </>
+diff --git a/apps/app/src/components/plugin/PluginSettings.tsx b/apps/app/src/components/plugin/PluginSettings.tsx
+index 2dd1c7f..671b78a 100644
+--- a/apps/app/src/components/plugin/PluginSettings.tsx
++++ b/apps/app/src/components/plugin/PluginSettings.tsx
+@@ -496,7 +496,7 @@ function PluginSettingsPageSkeleton() {
+       <div aria-hidden>
+         <header className="flex items-start justify-between gap-4">
+           <div className="flex min-w-0 items-start gap-3">
+-            <Skeleton className="size-9 shrink-0" />
++            <Skeleton className="size-9 shrink-0 rounded-full" />
+             <div className="min-w-0">
+               <div className="flex h-7 items-center">
+                 <Skeleton className="h-4 w-44 max-w-full" />
+diff --git a/apps/app/src/components/settings/LazySettingsSidebar.tsx b/apps/app/src/components/settings/LazySettingsSidebar.tsx
+index cf01c29..1e68b96 100644
+--- a/apps/app/src/components/settings/LazySettingsSidebar.tsx
++++ b/apps/app/src/components/settings/LazySettingsSidebar.tsx
+@@ -17,7 +17,7 @@ function SettingsSidebarPlaceholder({
+           aria-label="Loading settings navigation"
+           className="space-y-3 p-3"
+         >
+-          <Skeleton className="h-8 w-full" />
++          <Skeleton className="h-8 w-full rounded-compact" />
+           <Skeleton className="h-4 w-2/3" />
+           <Skeleton className="h-4 w-1/2" />
+         </div>
 diff --git a/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx b/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
 index 41c6345..9a2622a 100644
 --- a/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
@@ -186,6 +303,19 @@ index aa9bfcf..b1e9231 100644
            <Skeleton className="h-3 w-1/3" />
          </div>
        </div>
+diff --git a/apps/app/src/components/ui/markdown-code-fence-renderers.tsx b/apps/app/src/components/ui/markdown-code-fence-renderers.tsx
+index ddf3b02..b305cd8 100644
+--- a/apps/app/src/components/ui/markdown-code-fence-renderers.tsx
++++ b/apps/app/src/components/ui/markdown-code-fence-renderers.tsx
+@@ -390,7 +390,7 @@ function CodeFenceReservedBox({
+         marginBottom: box.marginBottom,
+       }}
+     >
+-      <Skeleton className="size-full rounded-lg" />
++      <Skeleton className="size-full rounded-md" />
+     </div>
+   );
+ }
 diff --git a/apps/app/src/components/ui/skeleton-shapes.test.ts b/apps/app/src/components/ui/skeleton-shapes.test.ts
 new file mode 100644
 index 0000000..289904f
@@ -278,6 +408,36 @@ index 0000000..289904f
 +    expect(offenders).toEqual([]);
 +  });
 +});
+diff --git a/apps/app/src/views/ToolsView.tsx b/apps/app/src/views/ToolsView.tsx
+index 835bf61..f75eb3e 100644
+--- a/apps/app/src/views/ToolsView.tsx
++++ b/apps/app/src/views/ToolsView.tsx
+@@ -106,9 +106,9 @@ function ResourceBodyFallback() {
+     <div className="h-full overflow-y-auto">
+       <div className="mx-auto w-full max-w-5xl px-4 pb-4 pt-2 md:px-5">
+         <div className="space-y-2">
+-          <Skeleton className="h-8 w-full" />
+-          <Skeleton className="h-24 w-full rounded-md" />
+-          <Skeleton className="h-24 w-full rounded-md" />
++          <Skeleton className="h-8 w-full rounded-md" />
++          <Skeleton className="h-24 w-full rounded-lg" />
++          <Skeleton className="h-24 w-full rounded-lg" />
+         </div>
+       </div>
+     </div>
+diff --git a/packages/plugin-registry/r/resource-row.json b/packages/plugin-registry/r/resource-row.json
+index 4e88f27..ddc0c60 100644
+--- a/packages/plugin-registry/r/resource-row.json
++++ b/packages/plugin-registry/r/resource-row.json
+@@ -17,7 +17,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/resource/row.tsx",
+-      "content": "import type { ReactNode } from \"react\";\nimport { Button } from \"../button\";\nimport { EmptyStatePanel } from \"../empty-state\";\nimport {\n  DropdownMenu,\n  DropdownMenuContent,\n  DropdownMenuItem,\n  DropdownMenuSeparator,\n  DropdownMenuTrigger,\n} from \"../dropdown-menu\";\nimport { Icon, type IconName } from \"../icon\";\nimport { Skeleton } from \"../skeleton\";\nimport {\n  Tooltip,\n  TooltipContent,\n  TooltipProvider,\n  TooltipTrigger,\n} from \"../tooltip\";\nimport { cn } from \"../../../lib/utils\";\nimport { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from \"../hover-reveal\";\n\nexport function targetsResourceAction(event: {\n  currentTarget: Element;\n  target: EventTarget;\n}): boolean {\n  const { currentTarget, target } = event;\n  return (\n    target instanceof Element &&\n    (!currentTarget.contains(target) ||\n      target.closest(\"a, button, [data-row-action]\") !== null)\n  );\n}\n\nexport type ResourceOverflowMenuItem =\n  | {\n      kind?: \"item\";\n      label: string;\n      icon?: IconName;\n      tone?: \"default\" | \"destructive\";\n      disabled?: boolean;\n      disabledReason?: string;\n      onSelect: () => void;\n    }\n  | { kind: \"separator\" };\n\nexport function ResourceOverflowMenu({\n  label,\n  disabled = false,\n  items,\n}: {\n  label: string;\n  disabled?: boolean;\n  items: readonly ResourceOverflowMenuItem[];\n}) {\n  return (\n    <DropdownMenu>\n      <DropdownMenuTrigger asChild>\n        <Button\n          type=\"button\"\n          variant=\"ghost\"\n          size=\"icon\"\n          className=\"size-7 p-0 text-muted-foreground hover:text-foreground\"\n          aria-label={label}\n          disabled={disabled}\n        >\n          <Icon name=\"MoreHorizontal\" className=\"size-4\" aria-hidden />\n        </Button>\n      </DropdownMenuTrigger>\n      <DropdownMenuContent\n        align=\"end\"\n        className=\"w-max min-w-32 max-w-72\"\n        mobileTitle={label}\n      >\n        {items.map((item, index) => {\n          if (item.kind === \"separator\") {\n            return <DropdownMenuSeparator key={`separator-${index}`} />;\n          }\n          const menuItem = (\n            <DropdownMenuItem\n              key={item.label}\n              variant={item.tone === \"destructive\" ? \"destructive\" : \"default\"}\n              disabled={item.disabled && item.disabledReason === undefined}\n              aria-disabled={item.disabled || undefined}\n              className={cn(\n                item.disabled && \"text-muted-foreground\",\n                item.disabledReason !== undefined &&\n                  \"cursor-not-allowed focus:bg-transparent\",\n              )}\n              onSelect={(event) => {\n                if (item.disabled) {\n                  event.preventDefault();\n                  return;\n                }\n                item.onSelect();\n              }}\n            >\n              {item.icon ? (\n                <Icon\n                  name={item.icon}\n                  className={cn(\n                    \"size-4 shrink-0\",\n                    item.disabled && \"opacity-50\",\n                  )}\n                  aria-hidden\n                />\n              ) : null}\n              <span className=\"min-w-0 truncate\">{item.label}</span>\n            </DropdownMenuItem>\n          );\n          if (!item.disabled || item.disabledReason === undefined) {\n            return menuItem;\n          }\n          return (\n            <TooltipProvider key={item.label} delayDuration={250}>\n              <Tooltip>\n                <TooltipTrigger asChild>{menuItem}</TooltipTrigger>\n                <TooltipContent side=\"left\">\n                  {item.disabledReason}\n                </TooltipContent>\n              </Tooltip>\n            </TooltipProvider>\n          );\n        })}\n      </DropdownMenuContent>\n    </DropdownMenu>\n  );\n}\n\nexport function ResourceActionButton({\n  label,\n  tooltipLabel,\n  icon,\n  loading = false,\n  disabled = false,\n  disabledReason,\n  className,\n  onClick,\n}: {\n  label: string;\n  tooltipLabel?: string;\n  icon: IconName;\n  loading?: boolean;\n  disabled?: boolean;\n  disabledReason?: ReactNode;\n  className?: string;\n  onClick: () => void;\n}) {\n  return (\n    <TooltipProvider delayDuration={250}>\n      <Tooltip>\n        <TooltipTrigger asChild>\n          <Button\n            type=\"button\"\n            variant=\"ghost\"\n            size=\"icon\"\n            className={cn(\n              \"size-6 p-0 text-muted-foreground hover:text-foreground\",\n              disabled &&\n                disabledReason !== undefined &&\n                \"cursor-not-allowed opacity-50 hover:bg-transparent hover:text-muted-foreground\",\n              className,\n            )}\n            aria-label={label}\n            aria-busy={loading}\n            aria-disabled={disabled || undefined}\n            disabled={disabled && disabledReason === undefined}\n            onClick={(event) => {\n              if (disabled) {\n                event.preventDefault();\n                event.stopPropagation();\n                return;\n              }\n              onClick();\n            }}\n          >\n            <Icon\n              name={loading ? \"Loading\" : icon}\n              className={cn(\"size-4\", loading && \"animate-spin\")}\n            />\n          </Button>\n        </TooltipTrigger>\n        <TooltipContent>\n          {disabled && disabledReason\n            ? disabledReason\n            : (tooltipLabel ?? label)}\n        </TooltipContent>\n      </Tooltip>\n    </TooltipProvider>\n  );\n}\n\nexport function ResourceRow({\n  leading,\n  title,\n  titleMeta,\n  titleAside,\n  description,\n  state,\n  muted = false,\n  persistentActions,\n  trailingMeta,\n  actions,\n  trailingVisual,\n  actionsVisibility = \"hover\",\n  className,\n  openLabel,\n  onOpen,\n}: {\n  leading?: ReactNode;\n  title: ReactNode;\n  titleMeta?: ReactNode;\n  titleAside?: ReactNode;\n  description?: ReactNode;\n  state?: ReactNode;\n  muted?: boolean;\n  persistentActions?: ReactNode;\n  trailingMeta?: ReactNode;\n  actions?: ReactNode;\n  trailingVisual?: ReactNode;\n  actionsVisibility?: \"hover\" | \"always\";\n  className?: string;\n  openLabel?: string;\n  onOpen: () => void;\n}) {\n  const hasLeading =\n    leading !== undefined && leading !== null && leading !== false;\n  const openButton = (\n    <button\n      type=\"button\"\n      aria-label={openLabel}\n      onClick={onOpen}\n      className={cn(\n        \"block min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\",\n        !titleAside && \"w-full\",\n      )}\n    >\n      <span className=\"flex min-w-0 items-baseline gap-2\">\n        <span className=\"min-w-0 truncate text-sm font-medium text-foreground\">\n          {title}\n        </span>\n        {titleMeta ? (\n          <span className=\"min-w-0 truncate text-xs font-normal text-muted-foreground\">\n            {titleMeta}\n          </span>\n        ) : null}\n        {state}\n      </span>\n    </button>\n  );\n  return (\n    <div\n      data-resource-row\n      className={cn(\n        \"group grid min-w-0 cursor-pointer items-center gap-3 bg-transparent py-3 text-left focus-visible:outline-none\",\n        hasLeading\n          ? \"grid-cols-[1.5rem_minmax(0,1fr)_auto]\"\n          : \"grid-cols-[minmax(0,1fr)_auto]\",\n        muted && \"opacity-60\",\n        className,\n      )}\n      onClick={(event) => {\n        if (targetsResourceAction(event)) return;\n        onOpen();\n      }}\n    >\n      {hasLeading ? (\n        <span className=\"flex size-6 shrink-0 items-center justify-center\">\n          {leading}\n        </span>\n      ) : null}\n      <span className=\"min-w-0\">\n        {titleAside ? (\n          <span className=\"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5\">\n            {openButton}\n            {titleAside}\n          </span>\n        ) : (\n          openButton\n        )}\n        {description ? (\n          <span className=\"mt-0.5 block truncate text-xs leading-snug text-muted-foreground\">\n            {description}\n          </span>\n        ) : null}\n      </span>\n      {trailingMeta || persistentActions || actions || trailingVisual ? (\n        <span className=\"flex shrink-0 items-center gap-1\">\n          {trailingMeta ? (\n            <span className=\"flex shrink-0 items-center\">{trailingMeta}</span>\n          ) : null}\n          {persistentActions ? (\n            <span\n              data-row-action\n              className=\"flex shrink-0 cursor-default items-center gap-0.5\"\n            >\n              {persistentActions}\n            </span>\n          ) : null}\n          {actions ? (\n            <span\n              data-row-action\n              className={cn(\n                \"flex shrink-0 cursor-default items-center gap-0.5 transition-opacity\",\n                actionsVisibility === \"hover\" && [\n                  \"opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100\",\n                  HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,\n                ],\n              )}\n            >\n              {actions}\n            </span>\n          ) : null}\n          {trailingVisual ? (\n            <span className=\"flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md\">\n              {trailingVisual}\n            </span>\n          ) : null}\n        </span>\n      ) : null}\n    </div>\n  );\n}\n\nexport function ResourceRowDetailChevron() {\n  return (\n    <Icon\n      name=\"ChevronRight\"\n      className={cn(\n        \"size-3.5 text-subtle-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100\",\n        HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,\n      )}\n      aria-hidden\n    />\n  );\n}\n\nexport function ResourceListPanel({\n  children,\n  className,\n}: {\n  children: ReactNode;\n  className?: string;\n}) {\n  return (\n    <div\n      data-resource-list-panel\n      className={cn(\n        \"overflow-hidden rounded-lg border border-border bg-card px-4 py-1\",\n        className,\n      )}\n    >\n      <div className=\"cursor-default divide-y divide-border\">{children}</div>\n    </div>\n  );\n}\n\nexport function ResourceListState({\n  state,\n  message,\n  onRetry,\n  loadingRows = 4,\n  layout = \"list\",\n  maxWidthClassName = \"max-w-3xl\",\n}: {\n  state: \"loading\" | \"empty\" | \"error\";\n  message: string;\n  onRetry?: () => void;\n  loadingRows?: number;\n  layout?: \"list\" | \"detail\";\n  maxWidthClassName?: string;\n}) {\n  const frame = (children: ReactNode) =>\n    layout === \"detail\" ? (\n      <div\n        data-resource-detail-state\n        className={cn(\"mx-auto w-full\", maxWidthClassName)}\n      >\n        {children}\n      </div>\n    ) : (\n      children\n    );\n\n  if (state === \"loading\") {\n    return frame(\n      <ResourceListPanel>\n        <span role=\"status\" className=\"sr-only\">\n          {message}\n        </span>\n        <div aria-hidden=\"true\">\n          {Array.from({ length: loadingRows }, (_, index) => (\n            <div\n              key={index}\n              className=\"grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3\"\n            >\n              <Skeleton className=\"size-6 rounded-sm\" />\n              <div className=\"space-y-1.5\">\n                <Skeleton className=\"h-3.5 w-36\" />\n                <Skeleton className=\"h-3 w-56 max-w-full\" />\n              </div>\n            </div>\n          ))}\n        </div>\n      </ResourceListPanel>,\n    );\n  }\n\n  return frame(\n    <EmptyStatePanel\n      role={state === \"error\" ? \"alert\" : \"status\"}\n      className=\"py-6\"\n    >\n      <div className=\"flex flex-col items-center gap-2\">\n        <span>{message}</span>\n        {state === \"error\" && onRetry ? (\n          <Button variant=\"outline\" size=\"sm\" onClick={onRetry}>\n            Retry\n          </Button>\n        ) : null}\n      </div>\n    </EmptyStatePanel>,\n  );\n}\n",
++      "content": "import type { ReactNode } from \"react\";\nimport { Button } from \"../button\";\nimport { EmptyStatePanel } from \"../empty-state\";\nimport {\n  DropdownMenu,\n  DropdownMenuContent,\n  DropdownMenuItem,\n  DropdownMenuSeparator,\n  DropdownMenuTrigger,\n} from \"../dropdown-menu\";\nimport { Icon, type IconName } from \"../icon\";\nimport { Skeleton } from \"../skeleton\";\nimport {\n  Tooltip,\n  TooltipContent,\n  TooltipProvider,\n  TooltipTrigger,\n} from \"../tooltip\";\nimport { cn } from \"../../../lib/utils\";\nimport { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from \"../hover-reveal\";\n\nexport function targetsResourceAction(event: {\n  currentTarget: Element;\n  target: EventTarget;\n}): boolean {\n  const { currentTarget, target } = event;\n  return (\n    target instanceof Element &&\n    (!currentTarget.contains(target) ||\n      target.closest(\"a, button, [data-row-action]\") !== null)\n  );\n}\n\nexport type ResourceOverflowMenuItem =\n  | {\n      kind?: \"item\";\n      label: string;\n      icon?: IconName;\n      tone?: \"default\" | \"destructive\";\n      disabled?: boolean;\n      disabledReason?: string;\n      onSelect: () => void;\n    }\n  | { kind: \"separator\" };\n\nexport function ResourceOverflowMenu({\n  label,\n  disabled = false,\n  items,\n}: {\n  label: string;\n  disabled?: boolean;\n  items: readonly ResourceOverflowMenuItem[];\n}) {\n  return (\n    <DropdownMenu>\n      <DropdownMenuTrigger asChild>\n        <Button\n          type=\"button\"\n          variant=\"ghost\"\n          size=\"icon\"\n          className=\"size-7 p-0 text-muted-foreground hover:text-foreground\"\n          aria-label={label}\n          disabled={disabled}\n        >\n          <Icon name=\"MoreHorizontal\" className=\"size-4\" aria-hidden />\n        </Button>\n      </DropdownMenuTrigger>\n      <DropdownMenuContent\n        align=\"end\"\n        className=\"w-max min-w-32 max-w-72\"\n        mobileTitle={label}\n      >\n        {items.map((item, index) => {\n          if (item.kind === \"separator\") {\n            return <DropdownMenuSeparator key={`separator-${index}`} />;\n          }\n          const menuItem = (\n            <DropdownMenuItem\n              key={item.label}\n              variant={item.tone === \"destructive\" ? \"destructive\" : \"default\"}\n              disabled={item.disabled && item.disabledReason === undefined}\n              aria-disabled={item.disabled || undefined}\n              className={cn(\n                item.disabled && \"text-muted-foreground\",\n                item.disabledReason !== undefined &&\n                  \"cursor-not-allowed focus:bg-transparent\",\n              )}\n              onSelect={(event) => {\n                if (item.disabled) {\n                  event.preventDefault();\n                  return;\n                }\n                item.onSelect();\n              }}\n            >\n              {item.icon ? (\n                <Icon\n                  name={item.icon}\n                  className={cn(\n                    \"size-4 shrink-0\",\n                    item.disabled && \"opacity-50\",\n                  )}\n                  aria-hidden\n                />\n              ) : null}\n              <span className=\"min-w-0 truncate\">{item.label}</span>\n            </DropdownMenuItem>\n          );\n          if (!item.disabled || item.disabledReason === undefined) {\n            return menuItem;\n          }\n          return (\n            <TooltipProvider key={item.label} delayDuration={250}>\n              <Tooltip>\n                <TooltipTrigger asChild>{menuItem}</TooltipTrigger>\n                <TooltipContent side=\"left\">\n                  {item.disabledReason}\n                </TooltipContent>\n              </Tooltip>\n            </TooltipProvider>\n          );\n        })}\n      </DropdownMenuContent>\n    </DropdownMenu>\n  );\n}\n\nexport function ResourceActionButton({\n  label,\n  tooltipLabel,\n  icon,\n  loading = false,\n  disabled = false,\n  disabledReason,\n  className,\n  onClick,\n}: {\n  label: string;\n  tooltipLabel?: string;\n  icon: IconName;\n  loading?: boolean;\n  disabled?: boolean;\n  disabledReason?: ReactNode;\n  className?: string;\n  onClick: () => void;\n}) {\n  return (\n    <TooltipProvider delayDuration={250}>\n      <Tooltip>\n        <TooltipTrigger asChild>\n          <Button\n            type=\"button\"\n            variant=\"ghost\"\n            size=\"icon\"\n            className={cn(\n              \"size-6 p-0 text-muted-foreground hover:text-foreground\",\n              disabled &&\n                disabledReason !== undefined &&\n                \"cursor-not-allowed opacity-50 hover:bg-transparent hover:text-muted-foreground\",\n              className,\n            )}\n            aria-label={label}\n            aria-busy={loading}\n            aria-disabled={disabled || undefined}\n            disabled={disabled && disabledReason === undefined}\n            onClick={(event) => {\n              if (disabled) {\n                event.preventDefault();\n                event.stopPropagation();\n                return;\n              }\n              onClick();\n            }}\n          >\n            <Icon\n              name={loading ? \"Loading\" : icon}\n              className={cn(\"size-4\", loading && \"animate-spin\")}\n            />\n          </Button>\n        </TooltipTrigger>\n        <TooltipContent>\n          {disabled && disabledReason\n            ? disabledReason\n            : (tooltipLabel ?? label)}\n        </TooltipContent>\n      </Tooltip>\n    </TooltipProvider>\n  );\n}\n\nexport function ResourceRow({\n  leading,\n  title,\n  titleMeta,\n  titleAside,\n  description,\n  state,\n  muted = false,\n  persistentActions,\n  trailingMeta,\n  actions,\n  trailingVisual,\n  actionsVisibility = \"hover\",\n  className,\n  openLabel,\n  onOpen,\n}: {\n  leading?: ReactNode;\n  title: ReactNode;\n  titleMeta?: ReactNode;\n  titleAside?: ReactNode;\n  description?: ReactNode;\n  state?: ReactNode;\n  muted?: boolean;\n  persistentActions?: ReactNode;\n  trailingMeta?: ReactNode;\n  actions?: ReactNode;\n  trailingVisual?: ReactNode;\n  actionsVisibility?: \"hover\" | \"always\";\n  className?: string;\n  openLabel?: string;\n  onOpen: () => void;\n}) {\n  const hasLeading =\n    leading !== undefined && leading !== null && leading !== false;\n  const openButton = (\n    <button\n      type=\"button\"\n      aria-label={openLabel}\n      onClick={onOpen}\n      className={cn(\n        \"block min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\",\n        !titleAside && \"w-full\",\n      )}\n    >\n      <span className=\"flex min-w-0 items-baseline gap-2\">\n        <span className=\"min-w-0 truncate text-sm font-medium text-foreground\">\n          {title}\n        </span>\n        {titleMeta ? (\n          <span className=\"min-w-0 truncate text-xs font-normal text-muted-foreground\">\n            {titleMeta}\n          </span>\n        ) : null}\n        {state}\n      </span>\n    </button>\n  );\n  return (\n    <div\n      data-resource-row\n      className={cn(\n        \"group grid min-w-0 cursor-pointer items-center gap-3 bg-transparent py-3 text-left focus-visible:outline-none\",\n        hasLeading\n          ? \"grid-cols-[1.5rem_minmax(0,1fr)_auto]\"\n          : \"grid-cols-[minmax(0,1fr)_auto]\",\n        muted && \"opacity-60\",\n        className,\n      )}\n      onClick={(event) => {\n        if (targetsResourceAction(event)) return;\n        onOpen();\n      }}\n    >\n      {hasLeading ? (\n        <span className=\"flex size-6 shrink-0 items-center justify-center\">\n          {leading}\n        </span>\n      ) : null}\n      <span className=\"min-w-0\">\n        {titleAside ? (\n          <span className=\"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5\">\n            {openButton}\n            {titleAside}\n          </span>\n        ) : (\n          openButton\n        )}\n        {description ? (\n          <span className=\"mt-0.5 block truncate text-xs leading-snug text-muted-foreground\">\n            {description}\n          </span>\n        ) : null}\n      </span>\n      {trailingMeta || persistentActions || actions || trailingVisual ? (\n        <span className=\"flex shrink-0 items-center gap-1\">\n          {trailingMeta ? (\n            <span className=\"flex shrink-0 items-center\">{trailingMeta}</span>\n          ) : null}\n          {persistentActions ? (\n            <span\n              data-row-action\n              className=\"flex shrink-0 cursor-default items-center gap-0.5\"\n            >\n              {persistentActions}\n            </span>\n          ) : null}\n          {actions ? (\n            <span\n              data-row-action\n              className={cn(\n                \"flex shrink-0 cursor-default items-center gap-0.5 transition-opacity\",\n                actionsVisibility === \"hover\" && [\n                  \"opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100\",\n                  HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,\n                ],\n              )}\n            >\n              {actions}\n            </span>\n          ) : null}\n          {trailingVisual ? (\n            <span className=\"flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md\">\n              {trailingVisual}\n            </span>\n          ) : null}\n        </span>\n      ) : null}\n    </div>\n  );\n}\n\nexport function ResourceRowDetailChevron() {\n  return (\n    <Icon\n      name=\"ChevronRight\"\n      className={cn(\n        \"size-3.5 text-subtle-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100\",\n        HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,\n      )}\n      aria-hidden\n    />\n  );\n}\n\nexport function ResourceListPanel({\n  children,\n  className,\n}: {\n  children: ReactNode;\n  className?: string;\n}) {\n  return (\n    <div\n      data-resource-list-panel\n      className={cn(\n        \"overflow-hidden rounded-lg border border-border bg-card px-4 py-1\",\n        className,\n      )}\n    >\n      <div className=\"cursor-default divide-y divide-border\">{children}</div>\n    </div>\n  );\n}\n\nexport function ResourceListState({\n  state,\n  message,\n  onRetry,\n  loadingRows = 4,\n  layout = \"list\",\n  maxWidthClassName = \"max-w-3xl\",\n}: {\n  state: \"loading\" | \"empty\" | \"error\";\n  message: string;\n  onRetry?: () => void;\n  loadingRows?: number;\n  layout?: \"list\" | \"detail\";\n  maxWidthClassName?: string;\n}) {\n  const frame = (children: ReactNode) =>\n    layout === \"detail\" ? (\n      <div\n        data-resource-detail-state\n        className={cn(\"mx-auto w-full\", maxWidthClassName)}\n      >\n        {children}\n      </div>\n    ) : (\n      children\n    );\n\n  if (state === \"loading\") {\n    return frame(\n      <ResourceListPanel>\n        <span role=\"status\" className=\"sr-only\">\n          {message}\n        </span>\n        <div aria-hidden=\"true\">\n          {Array.from({ length: loadingRows }, (_, index) => (\n            <div\n              key={index}\n              className=\"grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3\"\n            >\n              <Skeleton className=\"size-6 rounded-full\" />\n              <div className=\"space-y-1.5\">\n                <Skeleton className=\"h-3.5 w-36\" />\n                <Skeleton className=\"h-3 w-56 max-w-full\" />\n              </div>\n            </div>\n          ))}\n        </div>\n      </ResourceListPanel>,\n    );\n  }\n\n  return frame(\n    <EmptyStatePanel\n      role={state === \"error\" ? \"alert\" : \"status\"}\n      className=\"py-6\"\n    >\n      <div className=\"flex flex-col items-center gap-2\">\n        <span>{message}</span>\n        {state === \"error\" && onRetry ? (\n          <Button variant=\"outline\" size=\"sm\" onClick={onRetry}>\n            Retry\n          </Button>\n        ) : null}\n      </div>\n    </EmptyStatePanel>,\n  );\n}\n",
+       "type": "registry:ui",
+       "target": "components/ui/resource/row.tsx"
+     }
 diff --git a/packages/plugin-registry/r/skeleton.json b/packages/plugin-registry/r/skeleton.json
 index 0cce140..43d76a0 100644
 --- a/packages/plugin-registry/r/skeleton.json
@@ -291,6 +451,19 @@ index 0cce140..43d76a0 100644
        "type": "registry:ui",
        "target": "components/ui/skeleton.tsx"
      }
+diff --git a/packages/shared-ui/src/components/ui/resource/row.tsx b/packages/shared-ui/src/components/ui/resource/row.tsx
+index cf7fbf3..c860404 100644
+--- a/packages/shared-ui/src/components/ui/resource/row.tsx
++++ b/packages/shared-ui/src/components/ui/resource/row.tsx
+@@ -393,7 +393,7 @@ export function ResourceListState({
+               key={index}
+               className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3"
+             >
+-              <Skeleton className="size-6 rounded-sm" />
++              <Skeleton className="size-6 rounded-full" />
+               <div className="space-y-1.5">
+                 <Skeleton className="h-3.5 w-36" />
+                 <Skeleton className="h-3 w-56 max-w-full" />
 diff --git a/packages/shared-ui/src/components/ui/skeleton.tsx b/packages/shared-ui/src/components/ui/skeleton.tsx
 index 3bbb429..40cbfeb 100644
 --- a/packages/shared-ui/src/components/ui/skeleton.tsx
@@ -377,6 +550,30 @@ index 3f0133a..b12101e 100644
            />
          </div>
        ) : null}
+diff --git a/plugins/conductor/app/sidebar/WorkspaceSidebar.tsx b/plugins/conductor/app/sidebar/WorkspaceSidebar.tsx
+index 3df68c7..a8a89db 100644
+--- a/plugins/conductor/app/sidebar/WorkspaceSidebar.tsx
++++ b/plugins/conductor/app/sidebar/WorkspaceSidebar.tsx
+@@ -16,6 +16,7 @@ import {
+   type PluginThreadListProps,
+ } from "@get-bb/plugin-sdk/app";
+ import { Icon } from "@/components/ui/icon";
++import { Skeleton } from "@/components/ui/skeleton";
+ import {
+   Tooltip,
+   TooltipContent,
+@@ -458,10 +459,7 @@ export function WorkspaceSidebar({
+     return (
+       <div className="flex flex-col gap-1 px-2 py-2" aria-busy="true">
+         {[0, 1, 2, 3].map((index) => (
+-          <div
+-            key={index}
+-            className="h-7 animate-pulse rounded-md bg-foreground/5"
+-          />
++          <Skeleton key={index} className="h-7 rounded-compact" />
+         ))}
+       </div>
+     );
 diff --git a/plugins/docs/app.test.tsx b/plugins/docs/app.test.tsx
 index 7fb911f..b34ed38 100644
 --- a/plugins/docs/app.test.tsx
@@ -413,7 +610,7 @@ index 7fb911f..b34ed38 100644
      const openTab = vi.fn(() => true);
      const slot = renderDocument("plans/release.html", "Release plan", {
 diff --git a/plugins/docs/app.tsx b/plugins/docs/app.tsx
-index 7476d3b..eb97a4a 100644
+index 7476d3b..15ced8e 100644
 --- a/plugins/docs/app.tsx
 +++ b/plugins/docs/app.tsx
 @@ -963,7 +963,7 @@ function DocumentSkeleton() {
@@ -425,6 +622,15 @@ index 7476d3b..eb97a4a 100644
                    <Skeleton className={cn("h-4", width)} />
                  </div>
                ))}
+@@ -1313,7 +1313,7 @@ function DocsDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
+   const document = parseDocumentRef(attributes);
+   if (!document) {
+     return (
+-      <div className="my-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
++      <div className="my-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+         Invalid Docs link. Expected a vault and a Markdown or HTML path.
+       </div>
+     );
 diff --git a/plugins/git/ui/diff/GitDiffTabContent.tsx b/plugins/git/ui/diff/GitDiffTabContent.tsx
 index a7f6345..4cd44fc 100644
 --- a/plugins/git/ui/diff/GitDiffTabContent.tsx
@@ -514,6 +720,37 @@ index 5345960..196f145 100644
 +    detail.lifecycle.unmount();
 +  });
 +});
+diff --git a/plugins/github/app.tsx b/plugins/github/app.tsx
+index 6dc165e..9716e10 100644
+--- a/plugins/github/app.tsx
++++ b/plugins/github/app.tsx
+@@ -728,7 +728,7 @@ function TableSkeleton() {
+                 <Skeleton className="h-3 w-10" />
+               </span>
+               <span className={`${COL.assignee} flex @[48rem]:order-3`}>
+-                <Skeleton className="size-5 rounded-full @[48rem]:h-3 @[48rem]:w-16" />
++                <Skeleton className="size-5 rounded-full @[48rem]:h-3 @[48rem]:w-16 @[48rem]:rounded-sm" />
+               </span>
+               <span className={`${COL.status} @[48rem]:order-4`}>
+                 <Skeleton className="h-3 w-16" />
+@@ -737,7 +737,7 @@ function TableSkeleton() {
+                 <Skeleton className="ml-auto h-3 w-12" />
+               </span>
+               <span className={`${COL.actions} @[48rem]:order-6`}>
+-                <Skeleton className="h-7 w-20" />
++                <Skeleton className="h-7 w-20 rounded-md" />
+               </span>
+             </span>
+           </div>
+@@ -753,7 +753,7 @@ function DetailSkeleton() {
+       <div className="flex flex-col gap-4">
+         <Skeleton className="h-4 w-40" />
+         <Skeleton className="h-7 w-2/3" />
+-        <Skeleton className="h-32 w-full" />
++        <Skeleton className="h-32 w-full rounded-lg" />
+       </div>
+     </DelayedLoading>
+   );
 diff --git a/plugins/inline-vis/app.test.tsx b/plugins/inline-vis/app.test.tsx
 index ea22177..0a7247f 100644
 --- a/plugins/inline-vis/app.test.tsx
@@ -559,7 +796,7 @@ index ea22177..0a7247f 100644
  
    it.each([
 diff --git a/plugins/inline-vis/app.tsx b/plugins/inline-vis/app.tsx
-index c823895..47a2f47 100644
+index c823895..b79c598 100644
 --- a/plugins/inline-vis/app.tsx
 +++ b/plugins/inline-vis/app.tsx
 @@ -134,7 +134,7 @@ function DocumentCard({
@@ -571,6 +808,33 @@ index c823895..47a2f47 100644
      >
        <header className="flex items-center gap-2 border-b border-border py-1.5 pl-3 pr-1.5">
          <Icon
+@@ -624,7 +624,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
++        className="my-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
+         title={source}
+       >
+         inline-vis requires a file attribute, e.g.{" "}
+@@ -637,7 +637,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
++        className="my-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
+         title={source}
+       >
+         {state.message}
+@@ -683,7 +683,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
++        className="my-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+         title={source}
+       >
+         Failed to load {state.file}: {state.message}
 diff --git a/plugins/tasks/shell/sidebar.tsx b/plugins/tasks/shell/sidebar.tsx
 index 90130d0..d2949f8 100644
 --- a/plugins/tasks/shell/sidebar.tsx
@@ -632,6 +896,30 @@ index fb5a00f..d84cdaf 100644
    it("omits the priority glyph and spoken priority when priority is none", async () => {
      const slot = renderSlot(
        app.messageDirectives[0]!,
+diff --git a/plugins/tasks/views/embed/index.tsx b/plugins/tasks/views/embed/index.tsx
+index c47e2b0..ac29b42 100644
+--- a/plugins/tasks/views/embed/index.tsx
++++ b/plugins/tasks/views/embed/index.tsx
+@@ -97,8 +97,8 @@ function CardShell({
+     <div
+       className={
+         dashed
+-          ? "my-3 flex h-11 items-center gap-1 rounded-md border border-dashed border-border bg-surface-recessed-solid px-2"
+-          : `relative my-3 flex h-11 items-center gap-1 rounded-md border border-border bg-card px-2 shadow-sm${interactive ? " select-none transition-colors hover:bg-state-hover" : ""}`
++          ? "my-3 flex h-11 items-center gap-1 rounded-lg border border-dashed border-border bg-surface-recessed-solid px-2"
++          : `relative my-3 flex h-11 items-center gap-1 rounded-lg border border-border bg-card px-2 shadow-sm${interactive ? " select-none transition-colors hover:bg-state-hover" : ""}`
+       }
+     >
+       {children}
+@@ -216,7 +216,7 @@ export function TaskDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
+     <CardShell interactive>
+       <button
+         type="button"
+-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:ring-1 focus-visible:after:ring-ring"
++        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-1 focus-visible:after:ring-ring"
+         aria-label={embedAriaLabel(task)}
+         onClick={openInSidePanel}
+       >
 diff --git a/plugins/thread-list/app/list/ProjectList.tsx b/plugins/thread-list/app/list/ProjectList.tsx
 index f30fe48..1a42069 100644
 --- a/plugins/thread-list/app/list/ProjectList.tsx
