@@ -5,13 +5,37 @@ Subject: [PATCH] 1ma: chat cards take the card step and placeholders take the
  shape they stand in for
 
 ---
+ .../sidebar/ThreadListPlaceholder.tsx         |  2 +-
  .../ThreadTimelineLoadingSkeleton.test.tsx    | 39 +++++++++++++++++++
- plugins/browser-automation/app.test.tsx       | 21 ++++++++++
+ .../ThreadTimelineLoadingSkeleton.tsx         |  8 ++--
+ packages/plugin-registry/r/skeleton.json      |  2 +-
+ .../shared-ui/src/components/ui/skeleton.tsx  |  2 +-
+ plugins/browser-automation/app.test.tsx       | 24 ++++++++++++
+ plugins/browser-automation/app.tsx            |  6 +--
+ plugins/docs/app.tsx                          |  2 +-
+ plugins/git/ui/diff/GitDiffTabContent.tsx     |  2 +-
  plugins/inline-vis/app.test.tsx               | 30 ++++++++++++++
+ plugins/inline-vis/app.tsx                    |  8 ++--
+ plugins/tasks/shell/sidebar.tsx               |  2 +-
+ plugins/thread-list/app/list/ProjectList.tsx  |  2 +-
  plugins/workflows/src/app.test.tsx            |  3 ++
- 4 files changed, 93 insertions(+)
+ plugins/workflows/src/app.tsx                 |  2 +-
+ 15 files changed, 115 insertions(+), 19 deletions(-)
  create mode 100644 apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
 
+diff --git a/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx b/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
+index 41c6345..9a2622a 100644
+--- a/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
++++ b/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
+@@ -14,7 +14,7 @@ function LoadingRow({ textWidthClassName }: { textWidthClassName: string }) {
+       data-sidebar="navigation-loading-row"
+       className="flex h-7 items-center gap-2 rounded-compact"
+     >
+-      <Skeleton className="size-4 shrink-0 rounded-md bg-sidebar-border/60" />
++      <Skeleton className="size-4 shrink-0 rounded-full bg-sidebar-border/60" />
+       <Skeleton
+         className={cn(
+           "h-3 rounded-sm bg-sidebar-border/50",
 diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
 new file mode 100644
 index 0000000..a7d098d
@@ -57,19 +81,80 @@ index 0000000..a7d098d
 +    for (const line of lines) expect(cornersOf(line)).toEqual(["rounded-sm"]);
 +  });
 +});
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx
+index aa9bfcf..b1e9231 100644
+--- a/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx
+@@ -4,7 +4,7 @@ export function ThreadTimelineLoadingSkeleton() {
+   return (
+     <div className="mt-6 space-y-5" role="status" aria-label="Loading thread">
+       <div className="flex justify-end px-2">
+-        <Skeleton className="h-12 w-3/5" />
++        <Skeleton className="h-12 w-3/5 rounded-xl" />
+       </div>
+       <div className="space-y-2 px-2">
+         <Skeleton className="h-3.5 w-11/12" />
+@@ -13,15 +13,15 @@ export function ThreadTimelineLoadingSkeleton() {
+       </div>
+       <div className="space-y-2.5 px-2">
+         <div className="flex items-center gap-2">
+-          <Skeleton className="size-3.5 shrink-0 rounded" />
++          <Skeleton className="size-3.5 shrink-0 rounded-full" />
+           <Skeleton className="h-3 w-2/5" />
+         </div>
+         <div className="flex items-center gap-2">
+-          <Skeleton className="size-3.5 shrink-0 rounded" />
++          <Skeleton className="size-3.5 shrink-0 rounded-full" />
+           <Skeleton className="h-3 w-1/2" />
+         </div>
+         <div className="flex items-center gap-2">
+-          <Skeleton className="size-3.5 shrink-0 rounded" />
++          <Skeleton className="size-3.5 shrink-0 rounded-full" />
+           <Skeleton className="h-3 w-1/3" />
+         </div>
+       </div>
+diff --git a/packages/plugin-registry/r/skeleton.json b/packages/plugin-registry/r/skeleton.json
+index 0cce140..43d76a0 100644
+--- a/packages/plugin-registry/r/skeleton.json
++++ b/packages/plugin-registry/r/skeleton.json
+@@ -10,7 +10,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/skeleton.tsx",
+-      "content": "import type { HTMLAttributes } from \"react\";\nimport { cn } from \"../../lib/utils\";\n\nexport function Skeleton({\n  className,\n  ...props\n}: HTMLAttributes<HTMLDivElement>) {\n  return (\n    <div\n      className={cn(\"animate-pulse rounded-md bg-surface-selected\", className)}\n      {...props}\n    />\n  );\n}\n",
++      "content": "import type { HTMLAttributes } from \"react\";\nimport { cn } from \"../../lib/utils\";\n\nexport function Skeleton({\n  className,\n  ...props\n}: HTMLAttributes<HTMLDivElement>) {\n  return (\n    <div\n      className={cn(\"animate-pulse rounded-sm bg-surface-selected\", className)}\n      {...props}\n    />\n  );\n}\n",
+       "type": "registry:ui",
+       "target": "components/ui/skeleton.tsx"
+     }
+diff --git a/packages/shared-ui/src/components/ui/skeleton.tsx b/packages/shared-ui/src/components/ui/skeleton.tsx
+index 3bbb429..40cbfeb 100644
+--- a/packages/shared-ui/src/components/ui/skeleton.tsx
++++ b/packages/shared-ui/src/components/ui/skeleton.tsx
+@@ -7,7 +7,7 @@ export function Skeleton({
+ }: HTMLAttributes<HTMLDivElement>) {
+   return (
+     <div
+-      className={cn("animate-pulse rounded-md bg-surface-selected", className)}
++      className={cn("animate-pulse rounded-sm bg-surface-selected", className)}
+       {...props}
+     />
+   );
 diff --git a/plugins/browser-automation/app.test.tsx b/plugins/browser-automation/app.test.tsx
-index d0a72cf..b7aac6a 100644
+index d0a72cf..b9e2df7 100644
 --- a/plugins/browser-automation/app.test.tsx
 +++ b/plugins/browser-automation/app.test.tsx
-@@ -103,6 +103,24 @@ describe("inline browser preview", () => {
+@@ -103,6 +103,27 @@ describe("inline browser preview", () => {
      );
    });
  
 +  it("draws the card on the card step and the page inside it with a plain border", async () => {
++    let polls = 0;
 +    const slot = renderSlot(directive, props(), {
 +      rpc: {
-+        preview: async ({ afterSequence }: { afterSequence: number }) =>
-+          afterSequence === 0 ? { session, frame: frame(1) } : hang(),
++        preview: async () => {
++          polls += 1;
++          return polls === 1 ? { session, frame: frame(1) } : hang();
++        },
 +      },
 +    });
 +    const image = await slot.findByAltText("Live view of Cart");
@@ -86,7 +171,7 @@ index d0a72cf..b7aac6a 100644
    it("labels pages that have no web address without dumping their URL", async () => {
      const slot = renderSlot(directive, props(), {
        rpc: {
-@@ -311,6 +329,9 @@ describe("expanded browser preview", () => {
+@@ -311,6 +332,9 @@ describe("expanded browser preview", () => {
        ),
      );
      expect(dialog.textContent).toContain("shop.test/cart · Live");
@@ -96,6 +181,63 @@ index d0a72cf..b7aac6a 100644
      expect(new Set(sizes(lightbox))).toEqual(new Set(["full"]));
      const pausedAt = cardPolls;
      await new Promise((resolve) => setTimeout(resolve, 600));
+diff --git a/plugins/browser-automation/app.tsx b/plugins/browser-automation/app.tsx
+index 3f0133a..b12101e 100644
+--- a/plugins/browser-automation/app.tsx
++++ b/plugins/browser-automation/app.tsx
+@@ -194,7 +194,7 @@ function PreviewImage({
+   return (
+     <div
+       className={cn(
+-        "overflow-hidden rounded-md border border-border/60 bg-background",
++        "overflow-hidden rounded-md border border-border bg-background",
+         className,
+       )}
+       style={{
+@@ -296,7 +296,7 @@ function BrowserPreviewCard({
+       ref={observe}
+       aria-label="Browser preview"
+       title={source}
+-      className="my-2 overflow-hidden rounded-md border border-border bg-surface-recessed"
++      className="my-2 overflow-hidden rounded-lg border border-border bg-surface-recessed"
+     >
+       <div
+         role="group"
+@@ -376,7 +376,7 @@ function BrowserPreviewCard({
+             frame={frame}
+             status={status}
+             title={title}
+-            className="mx-auto w-full max-w-md"
++            className="mx-auto w-full max-w-md rounded-sm"
+           />
+         </div>
+       ) : null}
+diff --git a/plugins/docs/app.tsx b/plugins/docs/app.tsx
+index 7476d3b..eb97a4a 100644
+--- a/plugins/docs/app.tsx
++++ b/plugins/docs/app.tsx
+@@ -963,7 +963,7 @@ function DocumentSkeleton() {
+             <div className="space-y-3">
+               {["w-11/12", "w-4/5", "w-2/3"].map((width) => (
+                 <div className="flex items-center gap-3" key={width}>
+-                  <Skeleton className="size-4 shrink-0" />
++                  <Skeleton className="size-4 shrink-0 rounded-full" />
+                   <Skeleton className={cn("h-4", width)} />
+                 </div>
+               ))}
+diff --git a/plugins/git/ui/diff/GitDiffTabContent.tsx b/plugins/git/ui/diff/GitDiffTabContent.tsx
+index a7f6345..4cd44fc 100644
+--- a/plugins/git/ui/diff/GitDiffTabContent.tsx
++++ b/plugins/git/ui/diff/GitDiffTabContent.tsx
+@@ -33,7 +33,7 @@ export function GitDiffLoadingSkeleton() {
+             >
+               <div className="flex h-8 items-center justify-between gap-2 py-1.5 pl-2 pr-3">
+                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
+-                  <Skeleton className="size-4 shrink-0 rounded-sm" />
++                  <Skeleton className="size-4 shrink-0 rounded-full" />
+                   <Skeleton className="h-3 w-48 max-w-full rounded-sm" />
+                 </div>
+                 <Skeleton className="h-3 w-14 shrink-0 rounded-sm" />
 diff --git a/plugins/inline-vis/app.test.tsx b/plugins/inline-vis/app.test.tsx
 index ea22177..305b4a4 100644
 --- a/plugins/inline-vis/app.test.tsx
@@ -144,6 +286,72 @@ index ea22177..305b4a4 100644
    });
  
    it.each([
+diff --git a/plugins/inline-vis/app.tsx b/plugins/inline-vis/app.tsx
+index c823895..b79c598 100644
+--- a/plugins/inline-vis/app.tsx
++++ b/plugins/inline-vis/app.tsx
+@@ -134,7 +134,7 @@ function DocumentCard({
+   return (
+     <section
+       aria-label={file}
+-      className="my-2 min-w-0 overflow-hidden rounded-md border border-border bg-background"
++      className="my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-background"
+     >
+       <header className="flex items-center gap-2 border-b border-border py-1.5 pl-3 pr-1.5">
+         <Icon
+@@ -624,7 +624,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
++        className="my-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
+         title={source}
+       >
+         inline-vis requires a file attribute, e.g.{" "}
+@@ -637,7 +637,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
++        className="my-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
+         title={source}
+       >
+         {state.message}
+@@ -683,7 +683,7 @@ function InlineVisDirective({
+     return (
+       <div
+         role="alert"
+-        className="my-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
++        className="my-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+         title={source}
+       >
+         Failed to load {state.file}: {state.message}
+diff --git a/plugins/tasks/shell/sidebar.tsx b/plugins/tasks/shell/sidebar.tsx
+index 90130d0..d2949f8 100644
+--- a/plugins/tasks/shell/sidebar.tsx
++++ b/plugins/tasks/shell/sidebar.tsx
+@@ -146,7 +146,7 @@ function SidebarSkeleton() {
+       <div className="space-y-2 px-2 pt-2">
+         {["w-3/4", "w-2/3", "w-4/5", "w-3/5", "w-2/3"].map((width, index) => (
+           <div className="flex h-7 items-center gap-2 px-2" key={index}>
+-            <Skeleton className="size-3 rounded-sm" />
++            <Skeleton className="size-3 rounded-full" />
+             <Skeleton className={cn("h-3", width)} />
+           </div>
+         ))}
+diff --git a/plugins/thread-list/app/list/ProjectList.tsx b/plugins/thread-list/app/list/ProjectList.tsx
+index f30fe48..1a42069 100644
+--- a/plugins/thread-list/app/list/ProjectList.tsx
++++ b/plugins/thread-list/app/list/ProjectList.tsx
+@@ -358,7 +358,7 @@ function ProjectListNavigationLoadingRow({
+       data-sidebar="navigation-loading-row"
+       className="flex h-7 items-center gap-2 rounded-compact"
+     >
+-      <Skeleton className="size-4 shrink-0 rounded-md bg-sidebar-border/60" />
++      <Skeleton className="size-4 shrink-0 rounded-full bg-sidebar-border/60" />
+       <Skeleton
+         className={cn(
+           "h-3 rounded-sm bg-sidebar-border/50",
 diff --git a/plugins/workflows/src/app.test.tsx b/plugins/workflows/src/app.test.tsx
 index af60399..ff0a249 100644
 --- a/plugins/workflows/src/app.test.tsx
@@ -158,3 +366,16 @@ index af60399..ff0a249 100644
      expect(slot.getByText("Discover")).toBeTruthy();
      expect(slot.getAllByText("Review")).toHaveLength(1);
      expect(slot.getByText("Adversarial review")).toBeTruthy();
+diff --git a/plugins/workflows/src/app.tsx b/plugins/workflows/src/app.tsx
+index e2d76d6..25ce01b 100644
+--- a/plugins/workflows/src/app.tsx
++++ b/plugins/workflows/src/app.tsx
+@@ -705,7 +705,7 @@ function WorkflowPreviewLoaded({
+   const settledAgents = settledAgentCount(shared.progress.agents);
+   return (
+     <section
+-      className="my-2 overflow-hidden rounded-md border border-border bg-surface-recessed"
++      className="my-2 overflow-hidden rounded-lg border border-border bg-surface-recessed"
+       title={source}
+       aria-label="Workflow"
+     >
