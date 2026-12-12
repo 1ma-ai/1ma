@@ -11,6 +11,7 @@ import { type CoworkerSource, isCoworkerTask } from "./coworker.js";
 import { RELEASE_AGENT_TOOLS } from "./release/agent-tools.js";
 import { START_TOOL } from "./start-tool.js";
 import { repoPolicy } from "./repos.js";
+import { MIGRATIONS } from "./schema.js";
 import { fakeExecutor, snapshot } from "./test-helpers.js";
 
 const COWORKER = "bot_main";
@@ -214,6 +215,77 @@ describe("the coworker's release tools", () => {
     await harness.lifecycle.dispose();
   });
 
+  it("show no repository the deploys its target id made before deploys kept their repository", async () => {
+    const github = {
+      id: TARGET.id,
+      repo: TARGET.repo,
+      repoPath: TARGET.repoPath,
+      reviewModels: TARGET.reviewModels,
+      landing: "github",
+      workflow: "ci.yml",
+      buildJobs: ["test"],
+      installRecord: "/data/record.json",
+    };
+    let remote = REMOTE;
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "1ma-superagent",
+      settings: {
+        role: "control",
+        repos: JSON.stringify([{ repo: "example/app" }, { repo: "example/new" }]),
+        releaseTargets: JSON.stringify([github]),
+        coworkerId: COWORKER,
+        coworkerRepo: "example/app",
+      },
+      sdk: {
+        plugins: {
+          callRpc: async ({ input }) =>
+            (input as { threadId: string }).threadId === MEMBER ? { botId: COWORKER } : null,
+        },
+        projects: { get: async () => ({ id: "proj_app", gitRemoteUrl: remote }) },
+        threads: {
+          get: async ({ threadId }: { threadId: string }) => makeThreadResponse({ id: threadId }),
+        },
+      },
+    });
+    // A deploy the previous version wrote, its id's only history, then the upgrade.
+    const db = bb.storage.database();
+    bb.storage.migrate(db, MIGRATIONS.slice(0, -1));
+    const at = Date.now() - 60_000;
+    db.prepare(
+      `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
+         deadline, detail, created_at, ended_at)
+       VALUES ('app', 'd1', 'deploy', 'not_run', ?, ?, ?, 'old repo deploy detail', ?, ?)`,
+    ).run("c".repeat(40), at, at, at, at);
+    await createPlugin({
+      executors: () => [fakeExecutor("mac", { snapshot: async () => snapshot([]) })],
+      gh: () => async () => ({ status: "error", message: "unused" }),
+    })(bb);
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    const outcomes = async () =>
+      JSON.stringify(
+        await harness.behavior.callAgentTool(
+          "sa_release_outcomes",
+          { days: 1 },
+          { threadId: MEMBER, projectId: "proj_app" },
+        ),
+      );
+    const shows = async (repo: string) => {
+      const text = await outcomes();
+      expect(text).toContain(repo);
+      expect(text).not.toContain("old repo deploy detail");
+      expect(text).not.toContain("not_run");
+    };
+    await shows("example/app");
+    await harness.behavior.setSettings({
+      releaseTargets: JSON.stringify([{ ...github, repo: "example/new" }]),
+      coworkerRepo: "example/new",
+    });
+    remote = "https://github.com/example/new.git";
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    await shows("example/new");
+    await harness.lifecycle.dispose();
+  });
+
   it("refuse other tasks and act for the coworker's own on its repository's target", async () => {
     const harness = await setup();
     const at = (threadId: string) => ({ threadId, projectId: "proj_app" });
@@ -240,6 +312,14 @@ describe("the coworker's release tools", () => {
     expect(
       text(await harness.behavior.callAgentTool("sa_release_retry", {}, at(MEMBER))),
     ).toContain("not_allowed");
+    const outcomes = JSON.parse(
+      String(await harness.behavior.callAgentTool("sa_release_outcomes", { days: 1 }, at(MEMBER))),
+    );
+    expect(outcomes).toMatchObject({
+      target: "app",
+      repo: "example/app",
+      stops: { commands: { "coworker stop": 1 }, openHolds: [{ cause: "person" }] },
+    });
     await harness.lifecycle.dispose();
   });
 });

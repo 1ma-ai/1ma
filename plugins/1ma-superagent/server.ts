@@ -175,6 +175,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
     const landings = new LandingStore(db);
     const localFacts = () => ({
       usedLandings: landings.usedLandings(),
+      usedRepos: landings.usedRepos(),
       recordPath: recordPath(process.env),
     });
     let config = toConfig(initial, localFacts());

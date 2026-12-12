@@ -5,6 +5,7 @@ import type { PullRequest } from "../github/reader.js";
 import type { TargetRefusal } from "../settings.js";
 import { type Actor, actorName, type Target } from "./contract.js";
 import { GithubLandings, type LandingIO } from "./landing.js";
+import { releaseOutcomes } from "./outcomes.js";
 import type {
   ActionRefusal,
   ReleaseAction,
@@ -87,6 +88,7 @@ const latestReviews = `
 
 export function targetProblem(target: Target, refusal: TargetRefusal | null = null): string | null {
   if (!TARGET_ID.test(target.id)) return strings.targetIdProblem;
+  if (refusal === "repo_changed") return landingStrings.repoChanged;
   if (refusal === "landing_changed") return landingStrings.landingChanged;
   if (refusal === "install_record") return landingStrings.installRecord;
   if (target.landing === "github") return null;
@@ -600,11 +602,27 @@ export class Releases {
     }
   }
 
+  // The one release target of a coworker's repository, or null when there is none or several, or
+  // when its id still holds another repository's history.
+  private agentTarget(repo: string) {
+    const [target, ...more] = this.targets().filter((t) => t.repo === repo);
+    return target === undefined || more.length > 0 || this.refusal(target.id) === "repo_changed"
+      ? null
+      : target;
+  }
+
+  // What happened to releases of `repo` in the last `days` days.
+  agentOutcomes(repo: string, days: number) {
+    const target = this.agentTarget(repo);
+    const to = this.now();
+    return target === null ? null : releaseOutcomes(this.db, target, to - days * 86_400_000, to);
+  }
+
   // The one target of `repo` as an agent sees it: the panel's view with the first queue rows and
   // the agent's own Retry, the holds by cause, the agent retries used and the last commands.
   agentStatus(repo: string) {
-    const [target, ...more] = this.targets().filter((t) => t.repo === repo);
-    if (!target || more.length > 0) return null;
+    const target = this.agentTarget(repo);
+    if (target === null) return null;
     const iso = (at: number) => new Date(at).toISOString();
     const view = this.targetView(target);
     const retry =

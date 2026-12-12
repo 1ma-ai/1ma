@@ -1305,7 +1305,7 @@ class Pass {
     if (
       !this.store.insertDeploy(
         this.lease,
-        { attemptId, commit: action.commit, retryOf: action.retryOf },
+        { attemptId, commit: action.commit, retryOf: action.retryOf, repo: this.target.repo },
         this.now(),
       )
     )

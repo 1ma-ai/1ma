@@ -10,14 +10,17 @@ import {
   type SpawnRequest,
   type TaskView,
 } from "./incidents.js";
-import { ReleaseStore } from "./store.js";
+import { workingTargets } from "../settings.js";
+import { repoChanged } from "./contract.js";
+import { LandingStore, ReleaseStore } from "./store.js";
 import { incidentStrings } from "../../strings.js";
 
 const OPUS = JSON.stringify(["claude-code", "claude-opus-5-5"]);
 const ASTRA = JSON.stringify(["codex", "gpt-6.2-astra"]);
 const COMMIT = "c".repeat(40);
 
-function fixture() {
+// `wired`: targets reach incident tasks through the plugin's settings refusal, not directly.
+function fixture(wired = false) {
   const db = new Database(":memory:");
   MIGRATIONS.forEach((sql) => db.exec(sql));
   let now = 1_000_000;
@@ -77,9 +80,17 @@ function fixture() {
     status: () => statusText,
     warn: () => {},
   };
+  const landings = new LandingStore(db);
+  const working = () =>
+    workingTargets({
+      releaseTargets: [target],
+      refusedTargets: new Map(
+        repoChanged(target, landings.usedRepos()) ? [[target.id, "repo_changed" as const]] : [],
+      ),
+    });
   const incidents = new Incidents(
     db,
-    () => [target],
+    () => (wired ? working() : [target]),
     () => repo,
     io,
     () => now,
@@ -177,6 +188,7 @@ function fixture() {
       spawnError = error;
     },
     actor: (thread: string) => incidents.actor(thread),
+    used: () => landings.usedRepos(),
   };
 }
 
@@ -222,6 +234,28 @@ describe("incident tasks", () => {
     await f.pass();
     expect(f.spawned).toEqual([]);
     expect(f.rows()).toEqual([]);
+  });
+
+  it("does no work for an id moved to another repository and keeps the id for its old one", async () => {
+    const f = fixture(true);
+    f.db
+      .prepare(
+        `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
+           deadline, created_at, ended_at, deploy_repo)
+         VALUES ('gh', 'd1', 'deploy', 'failed', ?, 1, 1, 1, 2, 'a/b')`,
+      )
+      .run(COMMIT);
+    f.hold();
+    f.setTarget({ repo: "n/new" });
+    f.setRepo("n/new");
+    await f.pass();
+    expect(f.spawned).toEqual([]);
+    expect(f.rows()).toEqual([]);
+    expect(f.used()).toEqual(new Map([["gh", new Set(["a/b"])]]));
+    f.setTarget({ repo: "a/b" });
+    f.setRepo("a/b");
+    await f.pass();
+    expect(f.spawned).toHaveLength(1);
   });
 
   it("waits while a person's or a kept hold stands and keeps the queued stop", async () => {
@@ -703,8 +737,8 @@ describe("incident tasks", () => {
     f.db
       .prepare(
         `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
-           deadline, detail, created_at, ended_at)
-         VALUES ('gh', 'att2', 'deploy', 'failed', ?, 1, 2, 'install failed', 1, 2)`,
+           deadline, detail, created_at, ended_at, deploy_repo)
+         VALUES ('gh', 'att2', 'deploy', 'failed', ?, 1, 2, 'install failed', 1, 2, 'a/b')`,
       )
       .run(COMMIT);
     await f.pass();
@@ -771,8 +805,8 @@ describe("incident tasks", () => {
     f.db
       .prepare(
         `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
-           deadline, detail, created_at, ended_at)
-         VALUES ('gh', 'att2', 'deploy', 'failed', ?, 1, 2, ?, 1, 2)`,
+           deadline, detail, created_at, ended_at, deploy_repo)
+         VALUES ('gh', 'att2', 'deploy', 'failed', ?, 1, 2, ?, 1, 2, 'a/b')`,
       )
       .run(COMMIT, esc.repeat(300));
     f.db
@@ -878,6 +912,33 @@ describe("incident tasks", () => {
     expect(f.spawned).toHaveLength(3);
     expect(lastAttempt()).toContain(`"attempt":"r3"`);
     expect(lastAttempt()).toContain(`"tail":"diagnostic of r3"`);
+  });
+
+  it("gives a GitHub task only the last deploy of its own repository", async () => {
+    const f = fixture();
+    const lastAttempt = () =>
+      (f.spawned.at(-1)?.prompt ?? "").split("\n").find((l) => l.startsWith("Last attempt"));
+    const deploy = (attempt: string, at: number, repo: string | null) =>
+      f.db
+        .prepare(
+          `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
+             deadline, detail, created_at, ended_at, deploy_repo)
+           VALUES ('gh', ?, 'deploy', 'failed', ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(attempt, COMMIT, at, at, `${attempt} detail`, at, at + 1, repo);
+    deploy("d0", 1, null);
+    f.hold("h0");
+    await f.pass();
+    expect(lastAttempt()).toBe("Last attempt: null");
+    expect(f.spawned.at(-1)?.prompt).not.toContain("d0 detail");
+
+    f.db.prepare("DELETE FROM release_incident_tasks").run();
+    f.runs.liftHolds("gh", ["plugin"]);
+    deploy("d1", 10, "a/b");
+    f.hold("h1");
+    await f.pass();
+    expect(f.spawned).toHaveLength(2);
+    expect(lastAttempt()).toContain(`"cause":"d1 detail"`);
   });
 
   it("names in the status every open stop no task solved, not only the newest", async () => {

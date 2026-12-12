@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { type Landing, RELEASE_MODES, type UsedLandings } from "./contract.js";
+import { type Landing, RELEASE_MODES, type UsedLandings, type UsedRepos } from "./contract.js";
 import {
   type Action,
   type Line,
@@ -1096,21 +1096,32 @@ export class LandingStore {
 
   insertDeploy(
     lease: Lease,
-    deploy: { attemptId: string; commit: string; retryOf: string | null },
+    deploy: { attemptId: string; commit: string; retryOf: string | null; repo: string },
     now: number,
   ): boolean {
-    return this.admit(lease, now, {
-      attemptId: deploy.attemptId,
-      kind: "deploy",
-      state: "running",
-      repo: null,
-      pr: null,
-      head: null,
-      base: null,
-      commit: deploy.commit,
-      startedAt: now,
-      retryOf: deploy.retryOf,
-    });
+    return this.db.transaction(() => {
+      if (
+        !this.admit(lease, now, {
+          attemptId: deploy.attemptId,
+          kind: "deploy",
+          state: "running",
+          repo: null,
+          pr: null,
+          head: null,
+          base: null,
+          commit: deploy.commit,
+          startedAt: now,
+          retryOf: deploy.retryOf,
+        })
+      )
+        return false;
+      this.db
+        .prepare(
+          "UPDATE release_landings SET deploy_repo = ? WHERE target_id = ? AND attempt_id = ?",
+        )
+        .run(deploy.repo, lease.targetId, deploy.attemptId);
+      return true;
+    })();
   }
 
   private admit(
@@ -1625,6 +1636,24 @@ export class LandingStore {
       const retries = held === null ? 0 : this.deleteUnheldRetries(targetId, held);
       return { landings, decisions, reported, incidents, retries };
     });
+  }
+
+  usedRepos(): UsedRepos {
+    const rows = this.db
+      .prepare<[], { target_id: string; repo: string }>(
+        `SELECT DISTINCT target_id, repo FROM release_runs WHERE repo IS NOT NULL
+         UNION SELECT DISTINCT target_id, repo FROM release_landings WHERE repo IS NOT NULL
+         UNION SELECT DISTINCT target_id, repo FROM release_reviews
+         UNION SELECT DISTINCT target_id, repo FROM release_incident_tasks
+         UNION SELECT DISTINCT target_id, repo FROM release_owed
+         UNION SELECT DISTINCT target_id, deploy_repo FROM release_landings
+           WHERE deploy_repo IS NOT NULL`,
+      )
+      .all();
+    const used = new Map<string, Set<string>>();
+    for (const row of rows)
+      used.set(row.target_id, (used.get(row.target_id) ?? new Set()).add(row.repo));
+    return used;
   }
 
   usedLandings(): UsedLandings {

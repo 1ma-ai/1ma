@@ -16,6 +16,7 @@ import {
 } from "./store.js";
 
 const TARGET = "gh";
+const REPO = "o/gh";
 const M = "a".repeat(40);
 const G = "b".repeat(40);
 const H = "c".repeat(40);
@@ -74,9 +75,9 @@ describe("target lease", () => {
     const late = LEASE_MS + 1;
     must(store.takeLease(TARGET, "next", late));
     expect(store.insertMerge(lease, merge("m1"), late)).toBe(false);
-    expect(store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null }, late)).toBe(
-      false,
-    );
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, late),
+    ).toBe(false);
     expect(store.putCondition(lease, { kind: "build_missing", sha: M, since: 1 }, late)).toBe(
       false,
     );
@@ -123,7 +124,9 @@ describe("landing admission", () => {
     const { store, lease, releases } = setup(0);
     expect(store.insertMerge(lease, merge("m1"), 1)).toBe(true);
     expect(store.insertMerge(lease, merge("m2"), 2)).toBe(false);
-    expect(store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null }, 2)).toBe(false);
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, 2),
+    ).toBe(false);
     expect(store.endMerge(lease, "m1", { state: "not_merged" }, 3)).toBe(true);
 
     releases.addHold(TARGET, "plugin", "restore failed", "plugin", 4);
@@ -148,9 +151,9 @@ describe("landing admission", () => {
 
   it("stores the deadline as lease expiry minus 60 s, unmoved by a renewal", () => {
     const { store, lease } = setup(1_000);
-    expect(store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: "f1" }, 2_000)).toBe(
-      true,
-    );
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: "f1", repo: REPO }, 2_000),
+    ).toBe(true);
     expect(store.renewLease(lease, 3_000)).toBe(true);
     expect(store.liveLanding(TARGET)).toEqual({
       kind: "deploy",
@@ -200,7 +203,7 @@ describe("landing states", () => {
 
   it("moves a deploy only from running to an end", () => {
     const { store, lease } = setup(0);
-    store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null }, 1);
+    store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, 1);
     expect(store.endMerge(lease, "d1", { state: "stopped", detail: "x" }, 2)).toBe(false);
     expect(store.recordMergeAnswer(lease, "d1", 200, 2)).toBe(false);
     expect(store.endDeploy(lease, "d1", "stopped", "ended without a result", 3)).toBe(true);
@@ -555,6 +558,78 @@ describe("prune", () => {
   });
 });
 
+describe("used repositories", () => {
+  it("come from every table that stores a repository, legacy runs without one left out", () => {
+    const { db, store, releases } = setup(0);
+    releases.insertRun(
+      { targetId: "app", attemptId: "r1", baseSha: M, heads: [], mode: "live", repo: "o/app" },
+      1,
+    );
+    releases.insertRun(
+      { targetId: "legacy", attemptId: "r2", baseSha: M, heads: [], mode: "live" },
+      1,
+    );
+    db.prepare(
+      `INSERT INTO release_landings (target_id, attempt_id, kind, state, repo, pr, head, base, deadline, created_at)
+       VALUES ('gh', 'm1', 'merge', 'sending', 'o/gh', 1, 'h', 'b', 0, 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO release_reviews (attempt_id, target_id, repo, pr, head_sha, attempt, model_index,
+         repo_path, state, created_at, updated_at)
+       VALUES ('v1', 'gh', 'o/old', 1, 'h', 1, 0, '/repo', 'done', 1, 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO release_incident_tasks (target_id, repo, stop_key, cause, detail, state, created_at, updated_at)
+       VALUES ('inc', 'o/inc', 'k', 'hold', 'd', 'queued', 1, 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO release_owed (target_id, fact_key, repo, pr, kind, text, created_at)
+       VALUES ('owed', 'f', 'o/owed', 1, 'k', 't', 1)`,
+    ).run();
+    expect(store.usedRepos()).toEqual(
+      new Map([
+        ["app", new Set(["o/app"])],
+        ["gh", new Set(["o/gh", "o/old"])],
+        ["inc", new Set(["o/inc"])],
+        ["owed", new Set(["o/owed"])],
+      ]),
+    );
+  });
+});
+
+describe("deploy repositories", () => {
+  it("keep the repository a target deployed for while its deploys are kept", () => {
+    const { store, lease } = setup(0);
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, 1),
+    ).toBe(true);
+    expect(store.endDeploy(lease, "d1", "failed", "install failed", 2)).toBe(true);
+    expect(store.usedRepos()).toEqual(new Map([[TARGET, new Set([REPO])]]));
+    const late = 2 + KEEP_MS + 1;
+    const next = must(store.takeLease(TARGET, "next", late));
+    expect(store.prune(next, null, late)).toMatchObject({ landings: 1 });
+    expect(store.usedRepos()).toEqual(new Map());
+  });
+
+  it("count for no repository when written before deploys stored one", () => {
+    const db = new Database(":memory:");
+    for (const statement of MIGRATIONS.slice(0, -1)) db.exec(statement);
+    db.prepare(
+      `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
+         deadline, created_at, ended_at)
+       VALUES (?, 'd0', 'deploy', 'not_run', ?, 1, 1, 1, 2)`,
+    ).run(TARGET, G);
+    db.exec(must(MIGRATIONS.at(-1)));
+    const store = new LandingStore(db);
+    expect(store.usedRepos()).toEqual(new Map());
+    const lease = must(store.takeLease(TARGET, "t", 3));
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: "new/app" }, 3),
+    ).toBe(true);
+    expect(store.usedRepos()).toEqual(new Map([[TARGET, new Set(["new/app"])]]));
+  });
+});
+
 describe("used landings", () => {
   it("come from push runs, landings and decisions", () => {
     const { store, lease, releases } = setup(0);
@@ -564,7 +639,7 @@ describe("used landings", () => {
     );
     store.writeDecision(lease, "shadow", wait({ kind: "record_unknown" }), 1);
     const other = must(store.takeLease("gh2", "t2", 0));
-    store.insertDeploy(other, { attemptId: "d1", commit: G, retryOf: null }, 1);
+    store.insertDeploy(other, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, 1);
     expect(store.usedLandings()).toEqual(
       new Map([
         ["push-id", new Set(["push"])],
