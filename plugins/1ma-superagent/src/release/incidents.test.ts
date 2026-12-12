@@ -12,6 +12,7 @@ import {
 } from "./incidents.js";
 import { workingTargets } from "../settings.js";
 import { repoChanged } from "./contract.js";
+import { exactModels, newest, type ModelName, type ModelResolver } from "./model-names.js";
 import { LandingStore, ReleaseStore } from "./store.js";
 import { incidentStrings } from "../../strings.js";
 
@@ -88,12 +89,25 @@ function fixture(wired = false) {
         repoChanged(target, landings.usedRepos()) ? [[target.id, "repo_changed" as const]] : [],
       ),
     });
+  // The models each provider lists now; a provider left out has not been read yet.
+  const lists = new Map<string, readonly string[]>([
+    ["claude-code", ["claude-opus-5-5"]],
+    ["codex", ["gpt-6.2-astra"]],
+  ]);
+  const models: ModelResolver = {
+    resolve: (choice) => {
+      const list = lists.get(choice.providerId);
+      return exactModels.resolve(choice) ?? (list ? newest(choice.model as ModelName, list) : null);
+    },
+  };
   const incidents = new Incidents(
     db,
     () => (wired ? working() : [target]),
     () => repo,
     io,
     () => now,
+    undefined,
+    models,
   );
   const runs = new ReleaseStore(db);
   const journal = (key: string, kind: string, detail: string) =>
@@ -189,6 +203,7 @@ function fixture(wired = false) {
     },
     actor: (thread: string) => incidents.actor(thread),
     used: () => landings.usedRepos(),
+    lists,
   };
 }
 
@@ -389,6 +404,73 @@ describe("incident tasks", () => {
       f.tick(1_500_000);
       await f.pass();
       expect(f.spawned).toHaveLength(1);
+    });
+
+    it("starts a family on its newest listed model and counts the try for the family", async () => {
+      const f = fixture();
+      f.lists.set("claude-code", [
+        "claude-opus-5-5",
+        "claude-opus-5-10",
+        "claude-opus-5-6",
+        "opus",
+      ]);
+      f.hold();
+      await f.pass();
+      expect(f.spawned[0]?.model).toEqual({
+        providerId: "claude-code",
+        model: "claude-opus-5-10",
+        reasoningLevel: "high",
+      });
+      expect(f.rows()[0]?.model_key).toBe(JSON.stringify(["claude-code", "claude-opus-5-10"]));
+      expect(f.db.prepare("SELECT tried_json FROM release_incident_tasks").pluck().get()).toBe(
+        JSON.stringify([JSON.stringify(["claude-code", "opus"])]),
+      );
+      f.incidents.failed("thr_i1", "crashed");
+      // A newer Opus listed later is the same family: Astra gets the remaining try.
+      f.lists.set("claude-code", ["claude-opus-5-11"]);
+      await f.pass();
+      expect(f.spawned.map((request) => request.model.model)).toEqual([
+        "claude-opus-5-10",
+        "gpt-6.2-astra",
+      ]);
+    });
+
+    it("gives the try to Astra while no Opus is listed, and waits while neither is", async () => {
+      const f = fixture();
+      f.lists.delete("claude-code");
+      f.hold();
+      await f.pass();
+      expect(f.spawned.map((request) => request.model.model)).toEqual(["gpt-6.2-astra"]);
+      expect(f.rows()[0]?.tries).toBe(1);
+
+      const g = fixture();
+      g.lists.clear();
+      g.hold();
+      await g.pass();
+      expect(g.spawned).toEqual([]);
+      expect(g.rows()[0]).toMatchObject({
+        state: "queued",
+        tries: 0,
+        last_failure: incidentStrings.waitsForModelList,
+      });
+      g.lists.set("claude-code", ["claude-opus-5-6"]);
+      await g.pass();
+      expect(g.spawned.map((request) => request.model.model)).toEqual(["claude-opus-5-6"]);
+    });
+
+    it("counts a try stored with an exact id before families for its family", async () => {
+      const f = fixture();
+      f.lists.clear();
+      f.hold();
+      await f.pass();
+      f.db
+        .prepare("UPDATE release_incident_tasks SET tries = 1, tried_json = ?")
+        .run(JSON.stringify([OPUS]));
+      f.lists.set("claude-code", ["claude-opus-5-6"]);
+      f.lists.set("codex", ["gpt-6.3-astra", "gpt-6.2-astra"]);
+      await f.pass();
+      expect(f.spawned.map((request) => request.model.model)).toEqual(["gpt-6.3-astra"]);
+      expect(f.rows()[0]?.tries).toBe(2);
     });
 
     it("fails a task whose first turn waits on another model and never resumes it", async () => {

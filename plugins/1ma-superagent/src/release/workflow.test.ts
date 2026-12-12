@@ -99,7 +99,7 @@ it.each([
             repoPath: "/repo",
             ownerPaths: [],
             reviewModels: [
-              { providerId: "codex", model: "gpt-6.2-sol" },
+              { providerId: "codex", model: "sol" },
               {
                 providerId: "acp-opencode",
                 model: "opencode-go/deepseek-v4.1-flash",
@@ -116,6 +116,17 @@ it.each([
       },
       sdk: {
         system: { config: async () => ({ primaryHostId: "mac" }) },
+        // The reviewer named by family runs on the newest Sol the provider lists.
+        providers: {
+          models: async () =>
+            ({
+              modelLoadError: null,
+              models: ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-astra"].map((id) => ({
+                id,
+                model: id,
+              })),
+            }) as never,
+        },
         projects: {
           list: async () => [
             { id: "app", gitRemoteUrl: "https://github.com/" + repo, sources: [] },

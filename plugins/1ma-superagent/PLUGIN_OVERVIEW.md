@@ -28,7 +28,8 @@ In projects without a remote, tasks get the claim tool once the machine finds a 
 - Gives the superagent coworker's own tasks the same stop, continue and retry
   commands for its repository's target, with one agent retry per commit.
 - When that target stops, starts one incident task at a time on Claude Opus,
-  then GPT Astra, at high reasoning. The task finds the cause, may retry the
+  then GPT Astra, at high reasoning, each on the newest model its provider
+  lists; review models may also be named by family. The task finds the cause, may retry the
   deploy or lift only its own stop, and closes the incident as repaired,
   retried or kept stopped. Nobody is asked; after two failed tries the stop
   is shown as unresolved.

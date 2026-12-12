@@ -494,6 +494,7 @@ export const incidentStrings = {
   runsOnlyAs: (providerId: string, model: string) =>
     `This incident task runs only on ${providerId} ${model} at high reasoning.`,
   noModel: "no incident model is left to try",
+  waitsForModelList: "no incident model is listed by its provider yet",
   waitsForModel: (at: number) =>
     `every incident model is at its usage limit until ${new Date(at).toISOString()}`,
   queued: (cause: string) => `Incident ${cause}: a task starts on the next pass.`,
