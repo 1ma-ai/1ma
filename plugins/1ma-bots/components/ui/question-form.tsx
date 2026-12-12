@@ -21,6 +21,7 @@ import {
 } from "react";
 import { Button } from "./button";
 import { Icon } from "./icon";
+import { SEND_SHAPE_CLASS } from "./send-shape";
 import { OverflowFade } from "./overflow-fade";
 import { TEXTAREA_CLASS } from "./textarea";
 import { VoiceInputTextarea } from "./voice-input-textarea";
@@ -266,7 +267,7 @@ function QuestionTabs({
                   tabRefs.current[index] = element;
                 }}
                 className={cn(
-                  "relative inline-flex h-7 shrink-0 items-center rounded-md",
+                  "relative inline-flex h-7 shrink-0 items-center rounded-compact",
                   isActive
                     ? "bg-muted text-foreground"
                     : "text-muted-foreground hover:bg-state-hover",
@@ -278,7 +279,7 @@ function QuestionTabs({
                   onClick={() => onSelect(index)}
                   aria-pressed={isActive}
                   title={question.prompt}
-                  className="flex h-full min-w-0 items-center rounded-md px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="flex h-full min-w-0 items-center rounded-compact px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <span
                     className={cn(
@@ -698,7 +699,7 @@ export function QuestionForm({
           <Button
             type="button"
             size="sm"
-            className={compactButtonClass}
+            className={cn(compactButtonClass, SEND_SHAPE_CLASS)}
             aria-keyshortcuts={actionShortcuts.get("submit")?.ariaKeyshortcuts}
             disabled={navigationDisabled || (isLast && !canSubmit)}
             onClick={handleAdvance}
