@@ -19,16 +19,16 @@ import { RELEASES_TAG, releasesRpcContract } from "./panel-contract.js";
 import type { LandingHost } from "./landing.js";
 import { Releases } from "./releases.js";
 import type { ReleaseHost } from "./run.js";
+import { ticketSchema, ticketKey, replySchema, reviewMetadata, verdictSchema } from "./contract.js";
+import { Reviews, missingThread, ready, type Review, type ReviewIO } from "./reviews.js";
 import {
-  ticketSchema,
-  ticketKey,
-  replySchema,
-  reviewMetadata,
-  verdictSchema,
-  type Target,
-} from "./contract.js";
-import { Reviews, missingThread, ready, type Review } from "./reviews.js";
-import { INCIDENT_RECHECK_MS, Incidents, type TaskView } from "./incidents.js";
+  INCIDENT_MODELS,
+  INCIDENT_RECHECK_MS,
+  Incidents,
+  type IncidentIO,
+  type TaskView,
+} from "./incidents.js";
+import { ModelCatalog } from "./model-names.js";
 
 const verdictTool = "sa_review_verdict";
 const replyTool = "sa_review_reply";
@@ -89,6 +89,21 @@ export function registerRelease(
     if (!hostId) throw Error("review_host_missing");
     return { hostId, signal, timeoutMs: 120000 };
   };
+  // The newest model of each family a target or an incident task names, as its provider lists it.
+  const models = new ModelCatalog(
+    async (providerId) => {
+      const { hostId } = await machine();
+      const listed = await bb.sdk.providers.models({
+        hostId,
+        providerId,
+        preferCached: true,
+        signal,
+      });
+      if (listed.modelLoadError) throw Error(listed.modelLoadError.code);
+      return listed.models.map((model) => model.id);
+    },
+    (message) => bb.log.warn(message),
+  );
   const executor = (id: ServerId) => {
     const result = executors().find((e) => e.serverId === id);
     if (!result) throw Error("server_offline");
@@ -155,7 +170,7 @@ export function registerRelease(
     );
   };
   const language = () => ownerLanguage(bb.sdk.threads.events, config().mainBotThreadId, signal)();
-  const reviews = new Reviews(db, working, {
+  const reviewIO: ReviewIO = {
     warn: (message) => bb.log.warn(message),
     prepare: async (row) =>
       host.call(
@@ -243,7 +258,8 @@ export function registerRelease(
       }
       return client.send(message.thread_id, message.text, signal, message.message_id);
     },
-  });
+  };
+  const reviews = new Reviews(db, working, reviewIO, Date.now, models);
   const releaseClient = bb.hosts.experimental_client({ contract: hostContract });
   const long = async () => ({ ...(await machine()), timeoutMs: LONG_HOST_CALL_MS });
   const releaseHost: ReleaseHost = {
@@ -259,13 +275,6 @@ export function registerRelease(
       releaseClient.call("releaseRevertCommit", input, await long()),
     releaseCleanup: async (input) => releaseClient.call("releaseCleanup", input, await long()),
   };
-  const helperModel = (target: Target) =>
-    target.reviewModels.find(
-      (m) =>
-        !db
-          .prepare("SELECT 1 FROM release_model_limits WHERE model_key=? AND available_at>?")
-          .get(JSON.stringify([m.providerId, m.model]), Date.now()),
-    );
   const landingHost: LandingHost = {
     ghMerge: gatedMerge(gate, machine, (input, at) => releaseClient.call("ghMerge", input, at)),
     releaseChain: async (input) => releaseClient.call("releaseChain", input, await machine()),
@@ -289,7 +298,7 @@ export function registerRelease(
         if (!control()) throw Error("release_disabled");
         const { hostId } = await machine();
         const project = await projectFor(hostId, target.repoPath, target.repo);
-        const model = helperModel(target);
+        const model = reviews.helperModel(target);
         if (!model) throw Error("helper_models_unavailable");
         const thread = await bb.sdk.threads.spawn({
           projectId: project.id,
@@ -336,7 +345,7 @@ export function registerRelease(
       signal,
     },
   );
-  const incidents: Incidents = new Incidents(db, working, () => config().coworkerRepo, {
+  const incidentIO: IncidentIO = {
     spawn: async ({ target, stopKey, token, model, title, prompt }) => {
       if (!control()) throw Error("release_disabled");
       const { hostId } = await machine();
@@ -416,7 +425,16 @@ export function registerRelease(
     status: (target): string =>
       JSON.stringify(releases.agentStatus(target.repo) ?? { id: target.id }),
     warn: (message) => bb.log.warn(message),
-  });
+  };
+  const incidents = new Incidents(
+    db,
+    working,
+    () => config().coworkerRepo,
+    incidentIO,
+    Date.now,
+    undefined,
+    models,
+  );
   bb.experimental_hooks.on("message.dispatch", (context) => {
     const refusal =
       reviews.admit(context.thread.id, context.requestedExecution) ??
@@ -558,6 +576,7 @@ export function registerRelease(
             }
           }
         }
+      await models.refresh([...targets().flatMap((t) => t.reviewModels), ...INCIDENT_MODELS]);
       await reviews.pass(now, admit);
       // Incident tasks run even when the release pass failed: their stops are read from the record.
       try {

@@ -49,6 +49,17 @@ it("starts an incident task through the plugin, gives it only its tools and clos
     experimental_callHostRpc: () => null,
     sdk: {
       system: { config: async () => ({ primaryHostId: "linux" }) },
+      // The incident task starts on the newest Opus the provider lists.
+      providers: {
+        models: async ({ providerId } = {}) =>
+          ({
+            modelLoadError: null,
+            models: (providerId === "claude-code"
+              ? ["claude-opus-5-5", "claude-opus-5-6", "opus"]
+              : ["gpt-6.3-astra"]
+            ).map((id) => ({ id, model: id })),
+          }) as never,
+      },
       plugins: {
         callRpc: async ({ input }) =>
           (input as { threadId: string }).threadId === MEMBER ? { botId: COWORKER } : null,
@@ -144,7 +155,7 @@ it("starts an incident task through the plugin, gives it only its tools and clos
     expect(spawns).toHaveLength(1);
     expect(spawns[0]).toMatchObject({
       providerId: "claude-code",
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       reasoningLevel: "high",
       pluginMetadata: {
         incident: { targetId: "app", stopKey: `hold:${generation}` },
@@ -189,7 +200,7 @@ it("starts an incident task through the plugin, gives it only its tools and clos
           thread: { id: "thr_inc1" },
           requestedExecution: {
             providerId: "claude-code",
-            model: "claude-opus-5-5",
+            model: "claude-opus-5-6",
             reasoningLevel,
           },
         }),
@@ -203,7 +214,7 @@ it("starts an incident task through the plugin, gives it only its tools and clos
     expect(await dispatch("high")).toEqual({ action: "proceed" });
     expect(await dispatch("medium")).toEqual({
       action: "reject",
-      message: incidentStrings.runsOnlyAs("claude-code", "claude-opus-5-5"),
+      message: incidentStrings.runsOnlyAs("claude-code", "claude-opus-5-6"),
     });
 
     const at = { threadId: "thr_inc1", projectId: "proj_app" };

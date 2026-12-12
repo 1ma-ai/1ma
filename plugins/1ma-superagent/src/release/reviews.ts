@@ -10,6 +10,7 @@ import {
   storedFamilies,
   type Family,
 } from "./families.js";
+import { exactModels, type ModelResolver } from "./model-names.js";
 import { LANDING_MESSAGE_KINDS } from "./store.js";
 
 const MINUTE = 60000;
@@ -103,6 +104,7 @@ export class Reviews {
     private targets: () => Target[],
     private io: ReviewIO,
     private now: () => number = Date.now,
+    private models: ModelResolver = exactModels,
   ) {}
   private current(row: Review) {
     if (!this.targets().some((t) => t.id === row.target_id && t.repo === row.repo)) return;
@@ -455,18 +457,31 @@ export class Reviews {
   private excluded(row: Review, authors: ReadonlySet<Family>) {
     return authors.has("unknown") ? new Set([...authors, ...this.passed(row, authors)]) : authors;
   }
+  private limited(providerId: string, model: string) {
+    return !!this.db
+      .prepare("SELECT 1 FROM release_model_limits WHERE model_key=? AND available_at>?")
+      .get(JSON.stringify([providerId, model]), this.now());
+  }
+  // The first configured reviewer of a family still allowed whose model is listed and not limited,
+  // with the exact model it runs on.
   private pick(target: Target, excluded: ReadonlySet<Family>) {
-    const models = target.reviewModels;
-    for (const family of reviewerFamilies(excluded)) {
-      const index = models.findIndex(
-        (m) =>
+    for (const family of reviewerFamilies(excluded))
+      for (const [index, m] of target.reviewModels.entries()) {
+        const model = this.models.resolve(m);
+        if (
           familyOf(m.providerId, m.model) === family &&
-          !this.db
-            .prepare("SELECT 1 FROM release_model_limits WHERE model_key=? AND available_at>?")
-            .get(JSON.stringify([m.providerId, m.model]), this.now()),
-      );
-      const model = models[index];
-      if (model) return { index, model };
+          model !== null &&
+          !this.limited(m.providerId, model)
+        )
+          return { index, model: { ...m, model } };
+      }
+    return undefined;
+  }
+  // The model a helper task runs on: the first configured reviewer listed and not limited.
+  helperModel(target: Target) {
+    for (const m of target.reviewModels) {
+      const model = this.models.resolve(m);
+      if (model !== null && !this.limited(m.providerId, model)) return { ...m, model };
     }
     return undefined;
   }
@@ -495,6 +510,10 @@ export class Reviews {
     const left = new Set(reviewerFamilies(this.excluded(row, authors.families)));
     const free = target.reviewModels
       .filter((m) => left.has(familyOf(m.providerId, m.model)))
+      .flatMap((m) => {
+        const model = this.models.resolve(m);
+        return model === null ? [] : [{ ...m, model }];
+      })
       .map(
         (m) =>
           this.db
@@ -515,7 +534,7 @@ export class Reviews {
     };
   }
   // `no_family`: no configured reviewer is of a family still allowed, so only a settings change
-  // helps; `waiting_models`: such reviewers exist and are all limited for now.
+  // helps; `waiting_models`: such reviewers exist and are all limited or not listed yet.
   private shortage(target: Target, excluded: ReadonlySet<Family>) {
     const allowed = new Set(reviewerFamilies(excluded));
     return target.reviewModels.some((m) => allowed.has(familyOf(m.providerId, m.model)))

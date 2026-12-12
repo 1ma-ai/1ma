@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { coAuthors, TRAILER_FORMAT } from "./review-host.js";
 import { trailerFamilies } from "./families.js";
+import { exactModels, newest, type ModelName, type ModelResolver } from "./model-names.js";
 
 const target = {
   id: "app",
@@ -108,7 +109,15 @@ function fixture(mode: "live" | "shadow" = "live") {
   const config = { mode, reviewModels: target.reviewModels };
   let configured = true;
   const targets = () => (configured ? [{ ...target, ...config }] : []);
-  const reviews = new Reviews(db, targets, io, () => now);
+  // The models each provider lists now; a provider left out has not been read yet.
+  const lists = new Map<string, readonly string[]>();
+  const models: ModelResolver = {
+    resolve: (choice) => {
+      const list = lists.get(choice.providerId);
+      return exactModels.resolve(choice) ?? (list ? newest(choice.model as ModelName, list) : null);
+    },
+  };
+  const reviews = new Reviews(db, targets, io, () => now, models);
   const releases = new Releases(db, targets, {} as ReleaseIO, reviews, () => now);
   const rows = () =>
     db.prepare("SELECT * FROM release_reviews ORDER BY attempt").all() as {
@@ -124,6 +133,7 @@ function fixture(mode: "live" | "shadow" = "live") {
   return {
     db,
     links,
+    lists,
     config,
     configure: (value: boolean) => {
       configured = value;
@@ -440,6 +450,74 @@ it("sends a Codex author's pull to Claude and falls back past an exhausted model
   g.cool(astra);
   await g.pass();
   expect(g.spawned()).toEqual([{ ...glm, reasoningLevel: "high" }]);
+});
+
+it("starts a reviewer named by family on the newest model its provider lists", async () => {
+  const f = family([glm, { providerId: "codex", model: "astra" }]);
+  f.lists.set("codex", ["gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.3-sol"]);
+  await f.pass();
+  expect(f.spawned()).toEqual([
+    { providerId: "codex", model: "gpt-6.3-astra", reasoningLevel: "high" },
+  ]);
+  expect(f.rows()[0]).toMatchObject({ model_key: key({ ...astra, model: "gpt-6.3-astra" }) });
+  // A limit is kept for the exact model that ran.
+  f.reviews.failed("reviewer", "You have hit your usage limit");
+  expect(f.limits()).toEqual([key({ ...astra, model: "gpt-6.3-astra" })]);
+});
+
+it("starts a helper on the first configured model that is listed and not limited", () => {
+  const f = family([{ providerId: "codex", model: "astra" }, glm]);
+  const helper = () => f.reviews.helperModel({ ...target, reviewModels: f.config.reviewModels });
+  expect(helper()).toEqual(glm);
+  f.lists.set("codex", ["gpt-6.2-astra", "gpt-6.3-astra"]);
+  expect(helper()).toEqual({ providerId: "codex", model: "gpt-6.3-astra" });
+  f.cool({ providerId: "codex", model: "gpt-6.3-astra" });
+  expect(helper()).toEqual(glm);
+  f.cool(glm);
+  expect(helper()).toBeUndefined();
+});
+
+it("waits for a family reviewer its provider has not listed yet, as for a limited one", async () => {
+  const f = family([{ providerId: "codex", model: "astra" }]);
+  await f.pass();
+  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: "waiting_models" }]);
+  expect(f.io.prepare).not.toHaveBeenCalled();
+  expect(f.view().queue[0]?.families).toMatchObject({ configured: 1, limitedUntil: null });
+  f.lists.set("codex", ["gpt-6.3-astra"]);
+  await f.pass();
+  expect(f.spawned()).toEqual([
+    { providerId: "codex", model: "gpt-6.3-astra", reasoningLevel: "high" },
+  ]);
+});
+
+it("counts a family reviewer not listed yet among the configured families", async () => {
+  const f = family([
+    { providerId: "claude-code", model: "opus" },
+    { providerId: "acp-opencode", model: "glm" },
+  ]);
+  f.lists.set("claude-code", ["claude-opus-5-5"]);
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: [] });
+  f.claimant("acp-opencode", "first");
+  f.record({}, "first");
+  f.gap("acp-opencode", "first");
+  f.claimant("codex", "second");
+  f.record({}, "second");
+  await f.pass();
+  expect(f.spawned()).toEqual([{ ...opus, reasoningLevel: "high" }]);
+  await f.reviews.verdict("reviewer", { blockers: [] });
+  f.keep();
+  await f.pass();
+  expect(f.rows().map((r) => [r.state, r.owner_attention])).toEqual([
+    ["done", null],
+    ["waiting_models", "waiting_models"],
+  ]);
+  f.lists.set("acp-opencode", ["opencode-go/glm-5.3", "opencode-go/glm-5.4"]);
+  await f.pass();
+  expect(f.spawned()[1]).toEqual({
+    providerId: "acp-opencode",
+    model: "opencode-go/glm-5.4",
+    reasoningLevel: "high",
+  });
 });
 
 it("keeps both families of a pull written with two models out of the review", async () => {
