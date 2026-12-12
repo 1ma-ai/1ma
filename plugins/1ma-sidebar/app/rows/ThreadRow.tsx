@@ -79,8 +79,7 @@ import {
   SIDEBAR_ROW_OPEN_IN_SPLIT_STATE_CLASS,
   SIDEBAR_ROW_SELECTED_STATE_CLASS,
   SIDEBAR_STATUS_GLYPH_BOX_CLASS,
-  getSidebarThreadGroupLineLeft,
-  getSidebarThreadRowPaddingLeft,
+  getSidebarTreeRowStyle,
 } from "@/components/ui/sidebar-row-classes";
 import type {
   SidebarNestTargetState,
@@ -109,6 +108,10 @@ import {
   ThreadRowActionsEditor,
   focusFirstRowActionSlot,
 } from "../list/ThreadRowActionsCustomize.js";
+import {
+  SidebarTreeBranch,
+  type SidebarTreeBranchKind,
+} from "./SidebarTreeBranch.js";
 
 const SIDEBAR_TITLE_DOUBLE_CLICK_MS = 400;
 
@@ -139,6 +142,7 @@ interface ThreadRowBaseOptions {
   consumeClickSuppression?: ConsumeDragClickSuppression;
   dragBindings?: SidebarSortableDragBindings;
   nestDrop?: ThreadRowNestDrop;
+  treeBranch?: SidebarTreeBranchKind;
 }
 
 export type ThreadRowOptions =
@@ -198,12 +202,6 @@ function getHoverActionsInsetStyle(actionCount: number): CSSProperties {
   return {
     "--bb-sidebar-hover-actions-inset": `calc(var(--spacing) * ${7.5 * actionCount})`,
   } as CSSProperties;
-}
-
-function getThreadRowStyle(depth: number): CSSProperties {
-  return {
-    paddingLeft: getSidebarThreadRowPaddingLeft(depth),
-  };
 }
 
 function renderThreadRowContainer({
@@ -466,9 +464,7 @@ function ThreadRowComponent({
     reorderPlacement && REORDER_PLACEMENT_CLASS[reorderPlacement],
     isCustomizingActions && "bg-sidebar-accent",
   );
-  const rowStyle = getThreadRowStyle(options.depth);
-  const parentGuideLeft =
-    options.depth > 0 ? getSidebarThreadGroupLineLeft(options.depth - 1) : null;
+  const rowStyle = getSidebarTreeRowStyle(options.depth);
   const handleRowClickCapture = useCallback<ThreadRowClickCaptureHandler>(
     (event) => {
       if (!options.consumeClickSuppression?.()) {
@@ -520,12 +516,8 @@ function ThreadRowComponent({
 
   const rowContent = (
     <>
-      {parentOptions?.stickyLevel !== undefined && parentGuideLeft !== null ? (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-0.5 top-0 z-[1] w-px bg-border-hairline opacity-70"
-          style={{ left: parentGuideLeft }}
-        />
+      {options.treeBranch ? (
+        <SidebarTreeBranch kind={options.treeBranch} />
       ) : null}
       <span
         className={cn(

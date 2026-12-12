@@ -141,9 +141,14 @@ import { limitItems } from "../model/thread-limit.js";
 import { useDraftThreadIds } from "./sidebarDraftPresence.js";
 import {
   SIDEBAR_ROW_BASE_CLASS,
-  getSidebarThreadGroupLineLeft,
-  getSidebarThreadRowPaddingLeft,
+  getSidebarTreeRowStyle,
 } from "@/components/ui/sidebar-row-classes";
+import {
+  SidebarTreeBranch,
+  SidebarTreeLine,
+  getSidebarTreeBranchKind,
+  type SidebarTreeBranchKind,
+} from "../rows/SidebarTreeBranch.js";
 import {
   resolveSectionDropTargetState,
   SectionDropTargetOverlay,
@@ -287,6 +292,7 @@ interface ThreadTreeNodeRowProps {
   projectId: string;
   node: ProjectThreadNode;
   depthOffset: number;
+  treeBranch?: SidebarTreeBranchKind;
   isEnvGrouped: boolean;
   selectedThreadId?: string;
   collapsedThreadIds: Set<string>;
@@ -306,6 +312,7 @@ interface ThreadTreeItemRowProps {
   projectId: string | null;
   item: ProjectThreadItem;
   depthOffset: number;
+  treeBranch?: SidebarTreeBranchKind;
   selectedThreadId?: string;
   collapsedThreadIds: Set<string>;
   collapsedEnvironmentIds: Set<string>;
@@ -325,6 +332,7 @@ interface ThreadTreeItemRowProps {
 interface SectionTreeItemRowProps {
   section: SidebarSectionGroup;
   depthOffset: number;
+  treeBranch?: SidebarTreeBranchKind;
   selectedThreadId?: string;
   collapsedThreadIds: Set<string>;
   collapsedEnvironmentIds: Set<string>;
@@ -362,6 +370,7 @@ interface EnvironmentThreadGroupRowProps {
   projectId: string;
   environmentThreadGroup: EnvironmentThreadGroup;
   depthOffset: number;
+  treeBranch?: SidebarTreeBranchKind;
   selectedThreadId?: string;
   isCollapsed: boolean;
   collapsedThreadIds: Set<string>;
@@ -369,14 +378,6 @@ interface EnvironmentThreadGroupRowProps {
   onProjectSelect?: () => void;
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
-}
-
-interface ThreadTreeGroupLineProps {
-  parentRowDepth: number;
-}
-
-interface ThreadTreeLineContinuationProps {
-  parentRowDepth: number;
 }
 
 interface GetThreadNodeStickyLevelArgs {
@@ -391,7 +392,7 @@ interface EnvironmentThreadGroupHeaderProps {
   representativeThread: SidebarThread;
   rowDepth: number;
   stickyLevel?: number;
-  parentLineDepth?: number;
+  treeBranch?: SidebarTreeBranchKind;
   hiddenThreads: readonly SidebarThread[];
   isCollapsed: boolean;
   archiveThreadsPending: boolean;
@@ -438,6 +439,7 @@ function getThreadRowOptions({
   nodeDepth,
   onToggleThreadCollapsed,
   stickyLevel,
+  treeBranch,
 }: GetThreadRowOptionsArgs): ThreadRowOptions {
   const depth = getThreadRowDepth({ depthOffset, nodeDepth });
   const baseOptions = {
@@ -446,6 +448,7 @@ function getThreadRowOptions({
     ...(consumeClickSuppression ? { consumeClickSuppression } : {}),
     ...(dragBindings ? { dragBindings } : {}),
     ...(nestDrop ? { nestDrop } : {}),
+    ...(treeBranch ? { treeBranch } : {}),
   };
 
   if (!isParent) {
@@ -479,6 +482,7 @@ interface GetThreadRowOptionsArgs {
   nodeDepth: number;
   onToggleThreadCollapsed: (threadId: string) => void;
   stickyLevel?: number;
+  treeBranch?: SidebarTreeBranchKind;
 }
 
 interface GetThreadRowDepthArgs {
@@ -492,30 +496,6 @@ function getThreadNodeStickyLevel({
 }: GetThreadNodeStickyLevelArgs): number | undefined {
   const level = node.depth + depthOffset;
   return level < SIDEBAR_STICKY_PARENT_DEPTH_CAP ? level : undefined;
-}
-
-export function ThreadTreeGroupLine({
-  parentRowDepth,
-}: ThreadTreeGroupLineProps) {
-  return (
-    <span
-      className="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-border-hairline opacity-70"
-      style={{ left: getSidebarThreadGroupLineLeft(parentRowDepth) }}
-      aria-hidden="true"
-    />
-  );
-}
-
-function ThreadTreeLineContinuation({
-  parentRowDepth,
-}: ThreadTreeLineContinuationProps) {
-  return (
-    <span
-      className="pointer-events-none absolute -bottom-0.5 top-0 z-[1] w-px bg-border-hairline opacity-70"
-      style={{ left: getSidebarThreadGroupLineLeft(parentRowDepth) }}
-      aria-hidden="true"
-    />
-  );
 }
 
 function ProjectThreadTreeGroup({
@@ -745,7 +725,7 @@ function EnvironmentThreadGroupHeader({
   representativeThread,
   rowDepth,
   stickyLevel,
-  parentLineDepth,
+  treeBranch,
   hiddenThreads,
   isCollapsed,
   archiveThreadsPending,
@@ -811,14 +791,10 @@ function EnvironmentThreadGroupHeader({
     SIDEBAR_ROW_BASE_CLASS,
     COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
   );
-  const style = {
-    paddingLeft: getSidebarThreadRowPaddingLeft(rowDepth),
-  };
+  const style = getSidebarTreeRowStyle(rowDepth);
   const content = (
     <>
-      {parentLineDepth === undefined ? null : (
-        <ThreadTreeLineContinuation parentRowDepth={parentLineDepth} />
-      )}
+      {treeBranch ? <SidebarTreeBranch kind={treeBranch} /> : null}
       <span
         className={cn(
           "pointer-events-none relative z-10 inline-flex shrink-0 items-center justify-center",
@@ -944,6 +920,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
   projectId,
   environmentThreadGroup,
   depthOffset,
+  treeBranch,
   selectedThreadId,
   isCollapsed,
   onProjectSelect,
@@ -961,13 +938,6 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
     depthOffset,
     nodeDepth,
   });
-  const parentLineDepth =
-    nodeDepth > 0
-      ? getThreadRowDepth({
-          depthOffset,
-          nodeDepth: nodeDepth - 1,
-        })
-      : undefined;
   const navigate = useBbNavigate();
   const sectionWhenUnpinned = nodes.every(
     (node) => node.thread.sectionId === representativeThread.sectionId,
@@ -1019,7 +989,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
             depthOffset,
             node: representativeNode,
           })}
-          parentLineDepth={parentLineDepth}
+          treeBranch={treeBranch}
           hiddenThreads={stats.hiddenThreads}
           isCollapsed={isCollapsed}
           archiveThreadsPending={archiveThreadsPending}
@@ -1029,7 +999,9 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
         />
         {!isCollapsed ? (
           <div className="relative space-y-px">
-            <ThreadTreeGroupLine parentRowDepth={rowDepth} />
+            {treeBranch === "through" ? (
+              <SidebarTreeLine parentRowDepth={rowDepth - 1} />
+            ) : null}
             <SidebarWindowedItems
               itemKeys={itemKeys}
               estimateRows={estimateRows}
@@ -1047,6 +1019,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
                     item={nodeItems[index]}
                     sectionDnd={sectionDnd}
                     depthOffset={depthOffset + 1}
+                    treeBranch={getSidebarTreeBranchKind(index, nodes.length)}
                     isEnvGrouped
                     selectedThreadId={selectedThreadIdWithin(
                       nodeItems[index],
@@ -1125,6 +1098,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
   projectId,
   item,
   depthOffset,
+  treeBranch,
   selectedThreadId,
   collapsedThreadIds,
   collapsedEnvironmentIds,
@@ -1145,6 +1119,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
       <SectionTreeItemRow
         section={item.group}
         depthOffset={depthOffset}
+        treeBranch={treeBranch}
         selectedThreadId={selectedThreadId}
         collapsedThreadIds={collapsedThreadIds}
         collapsedEnvironmentIds={collapsedEnvironmentIds}
@@ -1169,6 +1144,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
         projectId={projectId ?? item.node.thread.projectId}
         node={item.node}
         depthOffset={depthOffset}
+        treeBranch={treeBranch}
         isEnvGrouped={isEnvGrouped}
         selectedThreadId={selectedThreadId}
         collapsedThreadIds={collapsedThreadIds}
@@ -1194,6 +1170,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
       sortableRef={sortableRef}
       sortableStyle={sortableStyle}
       depthOffset={depthOffset}
+      treeBranch={treeBranch}
       selectedThreadId={selectedThreadId}
       isCollapsed={collapsedEnvironmentIds.has(item.group.environmentId)}
       collapsedThreadIds={collapsedThreadIds}
@@ -1205,34 +1182,27 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
   );
 });
 
-function getNestDropPreviewRowStyle(depth: number): CSSProperties {
-  const indent =
-    getSidebarThreadRowPaddingLeft(depth) - getSidebarThreadRowPaddingLeft(0);
-  return {
-    paddingLeft: getSidebarThreadRowPaddingLeft(0),
-    marginLeft: indent > 0 ? indent : undefined,
-    width: indent > 0 ? `calc(100% - ${indent}px)` : undefined,
-  };
-}
-
 export function NestDropPreviewRow({
   depth,
   thread,
+  treeBranch,
 }: {
   depth: number;
   thread: SidebarThread;
+  treeBranch: SidebarTreeBranchKind;
 }) {
   return (
     <div
       aria-hidden="true"
       data-sidebar-nest-drop-preview="true"
-      style={getNestDropPreviewRowStyle(depth)}
+      style={getSidebarTreeRowStyle(depth)}
       className={cn(
         SIDEBAR_ROW_BASE_CLASS,
         COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
-        "pointer-events-none overflow-hidden text-sidebar-foreground opacity-50",
+        "pointer-events-none relative text-sidebar-foreground opacity-50",
       )}
     >
+      <SidebarTreeBranch kind={treeBranch} />
       <span className="min-w-0 flex-1 truncate">{thread.displayTitle}</span>
     </div>
   );
@@ -1274,6 +1244,7 @@ export function SectionThreadDragOverlay({
 const SectionTreeItemRow = memo(function SectionTreeItemRow({
   section,
   depthOffset,
+  treeBranch,
   selectedThreadId,
   collapsedThreadIds,
   collapsedEnvironmentIds,
@@ -1334,8 +1305,8 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
 
   const childrenArea = showChildren ? (
     <div className="relative space-y-px">
-      {depthOffset > 0 ? (
-        <ThreadTreeGroupLine parentRowDepth={headerDepth} />
+      {treeBranch === "through" ? (
+        <SidebarTreeLine parentRowDepth={headerDepth - 1} />
       ) : null}
       {showChildren ? (
         <SectionDndSortableList sectionDnd={sectionDnd} parentKey={section.key}>
@@ -1356,6 +1327,11 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
                     projectId={getItemProjectId(item)}
                     item={item}
                     depthOffset={depthOffset === 0 ? 0 : depthOffset + 1}
+                    treeBranch={
+                      depthOffset === 0
+                        ? undefined
+                        : getSidebarTreeBranchKind(index, section.items.length)
+                    }
                     selectedThreadId={selectedThreadIdWithin(
                       item,
                       selectedThreadId,
@@ -1458,6 +1434,7 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
         onRemove={onRemoveSection ? () => onRemoveSection(section) : undefined}
         onToggleCollapsed={handleToggleCollapsed}
         stickyLevel={stickyLevel}
+        treeBranch={treeBranch}
       />
       <ThreadCreationPlacementScope group={`section:${section.id}`}>
         {childrenArea}
@@ -1470,6 +1447,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
   projectId,
   node,
   depthOffset,
+  treeBranch,
   isEnvGrouped,
   selectedThreadId,
   collapsedThreadIds,
@@ -1551,6 +1529,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
         stickyLevel: hasChildren
           ? getThreadNodeStickyLevel({ depthOffset, node })
           : undefined,
+        treeBranch,
       }),
     [
       consumeClickSuppression,
@@ -1563,6 +1542,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       nestDrop,
       node,
       onToggleThreadCollapsed,
+      treeBranch,
     ],
   );
   const rowProjectId = node.thread.projectId;
@@ -1575,24 +1555,36 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       selectedThreadId,
     });
   const row = (
-    <>
-      <ThreadRow
-        thread={node.thread}
-        crossProjectId={crossProjectId}
-        isActive={selectedThreadId === node.thread.id}
-        onProjectSelect={onProjectSelect}
-        options={options}
-      />
-      <WorkflowRuns
-        thread={node.thread}
-        depth={parentRowDepth + 1}
-        onProjectSelect={onProjectSelect}
-      />
-    </>
+    <ThreadRow
+      thread={node.thread}
+      crossProjectId={crossProjectId}
+      isActive={selectedThreadId === node.thread.id}
+      onProjectSelect={onProjectSelect}
+      options={options}
+    />
+  );
+  const childrenShown = showChildren || nestPreviewThread !== null;
+  const runs = (gapAfterRow: "px" | "0.5" | null) => (
+    <WorkflowRuns
+      thread={node.thread}
+      depth={parentRowDepth + 1}
+      last={gapAfterRow !== null}
+      line={
+        gapAfterRow !== null && treeBranch === "through"
+          ? { parentRowDepth: parentRowDepth - 1, gapAbove: gapAfterRow }
+          : undefined
+      }
+      onProjectSelect={onProjectSelect}
+    />
   );
 
   if (!hasChildren && !sortableRef && nestPreviewThread === null) {
-    return row;
+    return (
+      <>
+        {row}
+        {runs("px")}
+      </>
+    );
   }
 
   return (
@@ -1604,9 +1596,13 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       )}
     >
       {row}
-      {showChildren || nestPreviewThread !== null ? (
+      {childrenShown ? null : runs("0.5")}
+      {childrenShown ? (
         <div className="relative space-y-px">
-          <ThreadTreeGroupLine parentRowDepth={parentRowDepth} />
+          {treeBranch === "through" ? (
+            <SidebarTreeLine parentRowDepth={parentRowDepth - 1} />
+          ) : null}
+          {runs(null)}
           {showChildren ? (
             <SidebarWindowedItems
               itemKeys={itemKeys}
@@ -1626,12 +1622,22 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
                       <NestDropPreviewRow
                         depth={parentRowDepth + 1}
                         thread={nestPreviewThread}
+                        treeBranch="through"
                       />
                     ) : null}
                     <SectionDndItemRow
                       projectId={rowProjectId}
                       item={item}
                       depthOffset={depthOffset}
+                      treeBranch={
+                        nestPreviewThread !== null &&
+                        nestPreviewBeforeKey === null
+                          ? "through"
+                          : getSidebarTreeBranchKind(
+                              index,
+                              node.children.length,
+                            )
+                      }
                       selectedThreadId={selectedThreadIdWithin(
                         item,
                         selectedThreadId,
@@ -1654,6 +1660,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
             <NestDropPreviewRow
               depth={parentRowDepth + 1}
               thread={nestPreviewThread}
+              treeBranch="last"
             />
           ) : null}
         </div>
@@ -1685,6 +1692,9 @@ interface SectionThreadTreeItemsProps {
   onCreateThreadInSection?: (sectionId: string, split: boolean) => void;
   onRemoveSection?: (section: SidebarSectionDefinition) => void;
   footer?: ReactNode;
+  // The branch the list's final row (the footer, when there is one) draws
+  // into the line above the list; unset when the list hangs from no line.
+  treeEnd?: SidebarTreeBranchKind;
 }
 
 function itemContainsRename(
@@ -1784,6 +1794,7 @@ export function SectionThreadTreeItems({
   onCreateThreadInSection,
   onRemoveSection,
   footer,
+  treeEnd,
 }: SectionThreadTreeItemsProps) {
   const { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys } =
     useWindowedThreadItems({
@@ -1810,6 +1821,13 @@ export function SectionThreadTreeItems({
               projectId={projectId ?? getItemProjectId(item)}
               item={item}
               depthOffset={depthOffset}
+              treeBranch={
+                treeEnd === undefined
+                  ? undefined
+                  : index < items.length - 1 || footer
+                    ? "through"
+                    : treeEnd
+              }
               selectedThreadId={selectedThreadIdWithin(item, selectedThreadId)}
               collapsedThreadIds={collapsedThreadIds}
               collapsedEnvironmentIds={collapsedEnvironmentIds}
@@ -1872,12 +1890,14 @@ function ShowMoreThreadsRow({
   hiddenCount,
   expanded,
   depth,
+  treeBranch,
   onToggle,
 }: {
   hiddenThreads: readonly SidebarThread[];
   hiddenCount: number;
   expanded: boolean;
   depth: number;
+  treeBranch?: SidebarTreeBranchKind;
   onToggle: () => void;
 }) {
   // Only the hidden threads' own status: a plugin's row badge belongs to its
@@ -1896,10 +1916,11 @@ function ShowMoreThreadsRow({
         SIDEBAR_ROW_BASE_CLASS,
         COARSE_POINTER_ROW_HEIGHT_CLASS,
         SIDEBAR_GROUP_TEXT_CLASS,
-        "cursor-pointer text-left text-xs outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
+        "relative cursor-pointer text-left text-xs outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
       )}
-      style={{ paddingLeft: getSidebarThreadRowPaddingLeft(depth) }}
+      style={getSidebarTreeRowStyle(depth)}
     >
+      {treeBranch ? <SidebarTreeBranch kind={treeBranch} /> : null}
       <span className="flex size-4 shrink-0 items-center justify-center">
         <Icon
           name="ChevronRight"
@@ -1936,11 +1957,14 @@ export function useLimitedThreadItems({
   limit,
   selectedThreadId,
   depth,
+  treeEnd,
 }: {
   items: readonly ProjectThreadItem[];
   limit: number;
   selectedThreadId?: string;
   depth: number;
+  /** The branch the Show more row draws, when the list hangs from a line. */
+  treeEnd?: SidebarTreeBranchKind;
 }): { items: readonly ProjectThreadItem[]; footer: ReactNode } {
   const [expanded, setExpanded] = useState(false);
   const draftThreadIds = useDraftThreadIds();
@@ -1971,6 +1995,7 @@ export function useLimitedThreadItems({
         hiddenCount={limited.hiddenCount}
         expanded={expanded}
         depth={depth}
+        treeBranch={treeEnd}
         onToggle={() => setExpanded((value) => !value)}
       />
     ),

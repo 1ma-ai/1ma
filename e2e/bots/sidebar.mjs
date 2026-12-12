@@ -83,17 +83,14 @@ export async function parentRowGeometry(page, { row, title, chevron, child }) {
   const childPadding = await child
     .first()
     .evaluate((link) => getComputedStyle(link.closest("[data-sidebar-rename-row]")).paddingLeft);
+  // The child's branch into its parent's line, as bb draws it: a child row
+  // starts right of the line and hangs from it.
   const guide = await child.first().evaluate((link) => {
-    const rowLeft = link.closest("[data-sidebar-rename-row]").getBoundingClientRect().left;
-    for (let node = link.parentElement; node !== null; node = node.parentElement) {
-      const line = [...node.children].find(
-        (element) =>
-          element.matches("span[aria-hidden='true']") &&
-          element.className.includes("bg-border-hairline"),
-      );
-      if (line) return Math.round(line.getBoundingClientRect().left - rowLeft);
-    }
-    return null;
+    const row = link.closest(".bb-sidebar-hover-actions-row");
+    const branch = row?.querySelector(":scope > [data-sidebar-tree-branch]");
+    if (!branch) return null;
+    const { left, width } = branch.getBoundingClientRect();
+    return Math.round(left - row.getBoundingClientRect().left) + "/" + Math.round(width);
   });
   const background = await row
     .first()
