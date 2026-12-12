@@ -13,6 +13,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../plugin/management/AddPluginDialog.tsx     |   6 +-
  .../promptbox/CompactBeforeSendChip.tsx       |   2 +-
  .../promptbox/FailedVoiceRecordings.test.tsx  |  37 ++++
+ .../promptbox/FailedVoiceRecordings.tsx       |   2 +-
  .../promptbox/MicrophonePreferences.tsx       |   4 +-
  .../settings/BrowserImportDialog.tsx          |   4 +-
  .../settings/BrowserSettingsSection.tsx       |   2 +-
@@ -21,6 +22,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../settings/SidebarFooterSettings.tsx        |   2 +-
  .../showcase-hero/ShowcaseArchetypeCards.tsx  |   2 +-
  .../showcase-hero/scene-primitives.test.tsx   |  15 ++
+ .../showcase-hero/scene-primitives.tsx        |   2 +-
  .../PendingInteractionShell.tsx               |   2 +-
  .../ThreadPendingInteractionBanner.tsx        |   6 +-
  .../timeline/ThreadContextWindowDetails.tsx   |   2 +-
@@ -28,7 +30,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../src/components/ui/corner-scale.test.ts    | 205 ++++++++++++++++++
  apps/app/src/components/ui/detail-card.tsx    |   2 +-
  apps/app/src/components/ui/image-lightbox.tsx |   2 +-
- apps/app/src/components/ui/theme.css          |   1 +
+ apps/app/src/components/ui/theme.css          |  15 +-
  apps/app/src/components/ui/theme.test.ts      |   8 +
  .../components/ThreadOutline.tsx              |   4 +-
  .../src/lib/split-drag/splitDragSession.ts    |   4 +-
@@ -53,25 +55,35 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../src/components/ui/resource/toolbar.tsx    |   2 +-
  .../components/ui/schedule-time-fields.tsx    |   2 +-
  plugins/account-pool/settings-section.tsx     |   2 +-
+ plugins/agent-annotations/page-script.ts      |  21 +-
  plugins/conductor/app/project-avatar.test.tsx |  14 ++
  plugins/conductor/app/project-avatar.tsx      |   2 +-
  plugins/connect/sections.tsx                  |   8 +-
+ plugins/docs/app.tsx                          |  10 +-
  plugins/git/ui/diff/GitDiffTabContent.tsx     |  10 +-
  plugins/memory/app.tsx                        |   6 +-
  .../plugin-api-docs/src/wireframes.test.tsx   |  15 ++
- plugins/plugin-api-docs/src/wireframes.tsx    |   2 +-
+ plugins/plugin-api-docs/src/wireframes.tsx    |   4 +-
  plugins/prompt-library/app.tsx                |   4 +-
  plugins/provider-codex/app.tsx                |   6 +-
  plugins/provider-usage/usage-feedback.tsx     |   2 +-
  plugins/secrets/app.tsx                       |   2 +-
  plugins/storage-retention/app.tsx             |   4 +-
- plugins/tasks/shell/topbar.tsx                |   2 +-
+ plugins/tasks/editor/tasks-editor.tsx         |   8 +-
+ plugins/tasks/shell/sidebar.tsx               |   2 +-
+ plugins/tasks/shell/topbar.tsx                |   6 +-
  plugins/tasks/views/board/index.test.tsx      |  51 +++++
- plugins/tasks/views/board/index.tsx           |   4 +-
+ plugins/tasks/views/board/index.tsx           |  12 +-
+ plugins/tasks/views/detail/rail.tsx           |   2 +-
  plugins/tasks/views/detail/threads.tsx        |   2 +-
+ plugins/tasks/views/list/property-menus.tsx   |   2 +-
+ plugins/tasks/views/list/row.tsx              |   2 +-
+ plugins/tasks/views/manage/manage-panel.tsx   |   2 +-
+ .../tasks/views/manage/new-task-dialog.tsx    |   4 +-
+ plugins/theme-preview/app.tsx                 |  60 ++---
  plugins/theme-preview/taxonomy.ts             |   1 +
  plugins/workflows/src/app.tsx                 |   4 +-
- 66 files changed, 493 insertions(+), 88 deletions(-)
+ 78 files changed, 571 insertions(+), 155 deletions(-)
  create mode 100644 apps/app/src/components/promptbox/FailedVoiceRecordings.test.tsx
  create mode 100644 apps/app/src/components/showcase-hero/scene-primitives.test.tsx
  create mode 100644 apps/app/src/components/ui/corner-scale.test.ts
@@ -242,6 +254,19 @@ index 0000000..bca52ce
 +    expect(corners).toEqual(["rounded-lg"]);
 +  });
 +});
+diff --git a/apps/app/src/components/promptbox/FailedVoiceRecordings.tsx b/apps/app/src/components/promptbox/FailedVoiceRecordings.tsx
+index 26cb483..ac45a09 100644
+--- a/apps/app/src/components/promptbox/FailedVoiceRecordings.tsx
++++ b/apps/app/src/components/promptbox/FailedVoiceRecordings.tsx
+@@ -44,7 +44,7 @@ export function FailedVoiceRecordings({
+               key={recording.id}
+               role="group"
+               aria-label="Voice input failed"
+-              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-md bg-muted py-1 pl-2.5 pr-1 md:flex"
++              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-lg bg-muted py-1 pl-2.5 pr-1 md:flex"
+             >
+               <Icon
+                 name="Mic"
 diff --git a/apps/app/src/components/promptbox/MicrophonePreferences.tsx b/apps/app/src/components/promptbox/MicrophonePreferences.tsx
 index 23e495b..aa8a5fb 100644
 --- a/apps/app/src/components/promptbox/MicrophonePreferences.tsx
@@ -372,6 +397,19 @@ index 0000000..660b25d
 +    expect(corners).toEqual(["rounded-lg"]);
 +  });
 +});
+diff --git a/apps/app/src/components/showcase-hero/scene-primitives.tsx b/apps/app/src/components/showcase-hero/scene-primitives.tsx
+index be976e4..de68f5d 100644
+--- a/apps/app/src/components/showcase-hero/scene-primitives.tsx
++++ b/apps/app/src/components/showcase-hero/scene-primitives.tsx
+@@ -30,7 +30,7 @@ export function SceneCard({
+ }) {
+   return (
+     <div
+-      className={cn("rounded-md border p-1.5", className)}
++      className={cn("rounded-lg border p-1.5", className)}
+       style={{
+         background: "var(--canvas)",
+         borderColor: neutral(11),
 diff --git a/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx b/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
 index c6c90c8..de99de7 100644
 --- a/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
@@ -680,17 +718,38 @@ index f5919b4..10bf604 100644
            <Icon name="Loading" className="size-5 animate-spin" />
            <span>Loading image…</span>
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index c6025fc..0f063b2 100644
+index c6025fc..8a1c2c5 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
-@@ -93,6 +93,7 @@
+@@ -93,12 +93,6 @@
    --font-mono: var(--font-mono);
    --font-serif: var(--font-serif);
  
+-  --radius-sm: calc(var(--radius) - 4px);
+-  --radius-compact: calc(var(--radius) - 2px);
+-  --radius-md: var(--radius);
+-  --radius-lg: calc(var(--radius) + 4px);
+-  --radius-xl: calc(var(--radius) + 8px);
+-
+   --shadow-2xs: var(--shadow-2xs);
+   --shadow-xs: var(--shadow-xs);
+   --shadow-sm: var(--shadow-sm);
+@@ -111,6 +105,15 @@
+   --shadow-banner: var(--shadow-banner);
+ }
+ 
++@theme inline static {
 +  --radius-xs: calc(var(--radius) - 6px);
-   --radius-sm: calc(var(--radius) - 4px);
-   --radius-compact: calc(var(--radius) - 2px);
-   --radius-md: var(--radius);
++  --radius-sm: calc(var(--radius) - 4px);
++  --radius-compact: calc(var(--radius) - 2px);
++  --radius-md: var(--radius);
++  --radius-lg: calc(var(--radius) + 4px);
++  --radius-xl: calc(var(--radius) + 8px);
++}
++
+ /*
+  * Typography scale overrides.
+  *
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
 index 2eae441..7999010 100644
 --- a/apps/app/src/components/ui/theme.test.ts
@@ -1114,6 +1173,52 @@ index b5bfffe..5ba024c 100644
            >
              {error}
            </div>
+diff --git a/plugins/agent-annotations/page-script.ts b/plugins/agent-annotations/page-script.ts
+index dc1de12..a02242d 100644
+--- a/plugins/agent-annotations/page-script.ts
++++ b/plugins/agent-annotations/page-script.ts
+@@ -40,7 +40,8 @@ export const THEME_TOKENS = [
+   "state-hover",
+   "font-sans",
+   "font-mono",
+-  "radius",
++  "radius-sm",
++  "radius-md",
+ ] as const;
+ 
+ function installAgentAnnotations(
+@@ -100,22 +101,22 @@ function installAgentAnnotations(
+   ];
+   const css = `
+     .hover, .outline, .label, .pin, .editor { position: fixed; box-sizing: border-box; }
+-    .hover { display: none; pointer-events: none; border: 1.5px solid var(--bb-primary); border-radius: 4px; background: color-mix(in oklab, var(--bb-primary) 10%, transparent); }
+-    .outline { pointer-events: none; border: 1.5px dashed color-mix(in oklab, var(--bb-primary) 70%, transparent); border-radius: 4px; }
+-    .label { display: none; pointer-events: none; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 6px; border-radius: 6px; background: var(--bb-primary); color: var(--bb-primary-foreground); font: 500 11px/16px var(--bb-font-mono, ui-monospace, monospace); }
+-    .pin { pointer-events: auto; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 999px; background: var(--bb-primary); color: var(--bb-primary-foreground); font: 600 11px/20px var(--bb-font-sans, system-ui, sans-serif); text-align: center; box-shadow: 0 0 0 2px var(--bb-canvas), 0 1px 4px rgb(0 0 0 / 0.3); cursor: pointer; padding: 0; border: 0; }
++    .hover { display: none; pointer-events: none; border: 1.5px solid var(--bb-primary); border-radius: var(--bb-radius-sm, 4px); background: color-mix(in oklab, var(--bb-primary) 10%, transparent); }
++    .outline { pointer-events: none; border: 1.5px dashed color-mix(in oklab, var(--bb-primary) 70%, transparent); border-radius: var(--bb-radius-sm, 4px); }
++    .label { display: none; pointer-events: none; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 6px; border-radius: var(--bb-radius-sm, 4px); background: var(--bb-primary); color: var(--bb-primary-foreground); font: 500 11px/16px var(--bb-font-mono, ui-monospace, monospace); }
++    .pin { pointer-events: auto; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: calc(infinity * 1px); background: var(--bb-primary); color: var(--bb-primary-foreground); font: 600 11px/20px var(--bb-font-sans, system-ui, sans-serif); text-align: center; box-shadow: 0 0 0 2px var(--bb-canvas), 0 1px 4px rgb(0 0 0 / 0.3); cursor: pointer; padding: 0; border: 0; }
+     .pin:focus-visible { outline: 2px solid var(--bb-ring); outline-offset: 2px; }
+-    .editor { pointer-events: auto; width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; border: 1px solid var(--bb-border); border-radius: calc(var(--bb-radius, 0.5rem) + 4px); background: var(--bb-popover); color: var(--bb-popover-foreground); box-shadow: 0 12px 32px color-mix(in oklab, var(--bb-ink) 22%, transparent); font: 400 13px/1.4 var(--bb-font-sans, system-ui, sans-serif); }
++    .editor { pointer-events: auto; width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; border: 1px solid var(--bb-border); border-radius: var(--bb-radius-md, 8px); background: var(--bb-popover); color: var(--bb-popover-foreground); box-shadow: 0 12px 32px color-mix(in oklab, var(--bb-ink) 22%, transparent); font: 400 13px/1.4 var(--bb-font-sans, system-ui, sans-serif); }
+     .editor-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 0; min-width: 0; }
+     .editor-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--bb-muted-foreground); font: 500 11px/18px var(--bb-font-mono, ui-monospace, monospace); }
+-    .target-tag { flex-shrink: 0; color: var(--bb-popover-foreground); background: var(--bb-state-hover); padding: 0 6px; border-radius: 5px; white-space: nowrap; }
++    .target-tag { flex-shrink: 0; color: var(--bb-popover-foreground); background: var(--bb-state-hover); padding: 0 6px; border-radius: var(--bb-radius-sm, 4px); white-space: nowrap; }
+     .target-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+-    .editor-number { flex-shrink: 0; width: 18px; height: 18px; border-radius: 999px; background: var(--bb-primary); color: var(--bb-primary-foreground); font: 600 10px/18px var(--bb-font-sans, system-ui, sans-serif); text-align: center; }
+-    textarea { box-sizing: border-box; display: block; width: calc(100% - 20px); min-height: 68px; max-height: 240px; resize: vertical; margin: 8px 10px 0; padding: 7px 9px; border: 1px solid var(--bb-border); border-radius: 7px; background: var(--bb-canvas); color: inherit; font: inherit; outline: none; }
++    .editor-number { flex-shrink: 0; width: 18px; height: 18px; border-radius: calc(infinity * 1px); background: var(--bb-primary); color: var(--bb-primary-foreground); font: 600 10px/18px var(--bb-font-sans, system-ui, sans-serif); text-align: center; }
++    textarea { box-sizing: border-box; display: block; width: calc(100% - 20px); min-height: 68px; max-height: 240px; resize: vertical; margin: 8px 10px 0; padding: 7px 9px; border: 1px solid var(--bb-border); border-radius: var(--bb-radius-md, 8px); background: var(--bb-canvas); color: inherit; font: inherit; outline: none; }
+     textarea::placeholder { color: var(--bb-muted-foreground); }
+     textarea:focus { border-color: var(--bb-ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--bb-ring) 12%, transparent); }
+     .actions { display: flex; align-items: center; gap: 6px; padding: 8px 10px 10px; min-width: 0; }
+-    button { flex-shrink: 0; white-space: nowrap; height: 28px; padding: 0 11px; border: 1px solid transparent; border-radius: 7px; font: 500 12px/16px var(--bb-font-sans, system-ui, sans-serif); cursor: pointer; }
++    button { flex-shrink: 0; white-space: nowrap; height: 28px; padding: 0 11px; border: 1px solid transparent; border-radius: var(--bb-radius-md, 8px); font: 500 12px/16px var(--bb-font-sans, system-ui, sans-serif); cursor: pointer; }
+     button:focus-visible { outline: 2px solid var(--bb-ring); outline-offset: 1px; }
+     .cancel { margin-left: auto; border-color: var(--bb-border); background: transparent; color: inherit; }
+     .delete { padding: 0 6px; margin-left: -6px; background: transparent; color: var(--bb-muted-foreground); }
 diff --git a/plugins/conductor/app/project-avatar.test.tsx b/plugins/conductor/app/project-avatar.test.tsx
 new file mode 100644
 index 0000000..32a788e
@@ -1135,7 +1240,7 @@ index 0000000..32a788e
 +  });
 +});
 diff --git a/plugins/conductor/app/project-avatar.tsx b/plugins/conductor/app/project-avatar.tsx
-index 30b68d6..b09402d 100644
+index 30b68d6..10d78e0 100644
 --- a/plugins/conductor/app/project-avatar.tsx
 +++ b/plugins/conductor/app/project-avatar.tsx
 @@ -3,7 +3,7 @@ export function ProjectAvatar({ name }: { name: string }) {
@@ -1143,7 +1248,7 @@ index 30b68d6..b09402d 100644
      <span
        aria-hidden="true"
 -      className="inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-foreground/10 text-2xs font-semibold leading-none text-foreground/80"
-+      className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm bg-foreground/10 text-2xs font-semibold leading-none text-foreground/80"
++      className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-2xs font-semibold leading-none text-foreground/80"
      >
        {letter}
      </span>
@@ -1187,6 +1292,40 @@ index 4b5b851..288e807 100644
          >
            <Icon name="Check" className="size-3.5 text-success" />
            {flash}
+diff --git a/plugins/docs/app.tsx b/plugins/docs/app.tsx
+index 15ced8e..91f202e 100644
+--- a/plugins/docs/app.tsx
++++ b/plugins/docs/app.tsx
+@@ -388,16 +388,16 @@ const EDITOR_CSS = `
+ .bb-simple-notes-editor .tiptap li::marker { color: var(--muted-foreground); }
+ .bb-simple-notes-editor .tiptap a { color: inherit; font-weight: 500; text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 30%, transparent); cursor: pointer; }
+ .bb-simple-notes-editor .tiptap a:hover { text-decoration-color: currentColor; }
+-.bb-simple-notes-editor .tiptap a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 0.125em; }
++.bb-simple-notes-editor .tiptap a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-xs); }
+ .bb-simple-notes-editor .tiptap strong { font-weight: 600; }
+-.bb-simple-notes-editor .tiptap code { background: var(--muted); border-radius: min(calc(var(--radius) * 0.6), 0.35em); padding: 0.125em 0.3em; font-size: 0.85em; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+-.bb-simple-notes-editor .tiptap pre { background: var(--muted); border-radius: var(--radius); padding: 0.75em 1em; overflow-x: auto; font-size: 0.875em; line-height: 1.5; margin: 1.43em 0 0; tab-size: 2; }
++.bb-simple-notes-editor .tiptap code { background: var(--muted); border-radius: var(--radius-sm); padding: 0.125em 0.3em; font-size: 0.85em; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
++.bb-simple-notes-editor .tiptap pre { background: var(--muted); border-radius: var(--radius-md); padding: 0.75em 1em; overflow-x: auto; font-size: 0.875em; line-height: 1.5; margin: 1.43em 0 0; tab-size: 2; }
+ .bb-simple-notes-editor .tiptap pre code { background: none; padding: 0; font-size: inherit; }
+ .bb-simple-notes-editor .tiptap pre[data-html-block] { background: none; padding: 0; border-radius: 0; font: inherit; white-space: pre-wrap; }
+ .bb-simple-notes-editor .tiptap blockquote { border-left: 2px solid var(--border); padding-left: 1em; margin: 1.25em 0 0; }
+ .bb-simple-notes-editor .tiptap hr { border: none; border-top: 1px solid var(--border); margin: 3em 0 0; }
+ .bb-simple-notes-editor .tiptap hr + :is(h1, h2, h3, h4) { margin-top: 1.25em; }
+-.bb-simple-notes-editor .tiptap img { display: block; max-width: 100%; max-height: 38rem; margin: 1.5em auto 0; border-radius: var(--radius); border: 1px solid var(--border); }
++.bb-simple-notes-editor .tiptap img { display: block; max-width: 100%; max-height: 38rem; margin: 1.5em auto 0; border-radius: var(--radius-md); border: 1px solid var(--border); }
+ .bb-simple-notes-editor .tiptap .tableWrapper { margin: 1.5em 0 0; overflow-x: auto; }
+ .bb-simple-notes-editor .tiptap table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+ .bb-simple-notes-editor .tiptap th,
+@@ -419,7 +419,7 @@ const EDITOR_CSS = `
+ .bb-simple-notes-editor .tiptap ul[data-type="taskList"] li[data-checked="true"] > div { color: var(--muted-foreground); text-decoration: line-through; }
+ .bb-simple-notes-editor .tiptap p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--muted-foreground); }
+ .bb-simple-notes-editor .tiptap ::selection { background: color-mix(in oklab, var(--primary) 22%, transparent); }
+-.simple-html-embed { margin:1.5em 0 0; overflow:hidden; border:1px solid var(--border); border-radius:var(--radius); background:var(--background); }
++.simple-html-embed { margin:1.5em 0 0; overflow:hidden; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--background); }
+ .simple-html-embed-header { border-bottom:1px solid var(--border); background:var(--muted); padding:.45rem .7rem; color:var(--muted-foreground); font:11px var(--font-mono,monospace); }
+ .simple-html-embed iframe { display:block; width:100%; border:0; background:white; }
+ .bb-docs-panel .tiptap { max-width: none; padding: 1rem 0 3rem; font-size: 14px; }
 diff --git a/plugins/git/ui/diff/GitDiffTabContent.tsx b/plugins/git/ui/diff/GitDiffTabContent.tsx
 index 4cd44fc..ee132b0 100644
 --- a/plugins/git/ui/diff/GitDiffTabContent.tsx
@@ -1289,7 +1428,7 @@ index 0000000..f4a842c
 +  });
 +});
 diff --git a/plugins/plugin-api-docs/src/wireframes.tsx b/plugins/plugin-api-docs/src/wireframes.tsx
-index d6eb1dd..d7efdc3 100644
+index d6eb1dd..9e3af11 100644
 --- a/plugins/plugin-api-docs/src/wireframes.tsx
 +++ b/plugins/plugin-api-docs/src/wireframes.tsx
 @@ -1740,7 +1740,7 @@ export function AppShellRightPanel({
@@ -1301,6 +1440,15 @@ index d6eb1dd..d7efdc3 100644
                <span className="block h-2 w-2/5 rounded-sm bg-foreground/50" />
                <span className="block h-2 w-4/5 rounded-sm bg-muted/60" />
                <span className="block h-2 w-3/5 rounded-sm bg-muted/60" />
+@@ -2447,7 +2447,7 @@ export function SettingsWireframe({ mobile = false }: { mobile?: boolean }) {
+             </span>
+             <span
+               aria-hidden
+-              className="block space-y-2 rounded-md border border-border bg-card p-2.5"
++              className="block space-y-2 rounded-lg border border-border bg-card p-2.5"
+             >
+               <span className="flex flex-wrap items-center justify-between gap-2">
+                 <span className="text-foreground">Connected as @acme-bot</span>
 diff --git a/plugins/prompt-library/app.tsx b/plugins/prompt-library/app.tsx
 index d70467e..cdf6160 100644
 --- a/plugins/prompt-library/app.tsx
@@ -1400,8 +1548,50 @@ index b766a28..7069386 100644
              >
                <p className="text-xs tabular-nums">
                  {plural(selectedEntries.length, "instance")} selected ·{" "}
+diff --git a/plugins/tasks/editor/tasks-editor.tsx b/plugins/tasks/editor/tasks-editor.tsx
+index 3aa0ab9..5c6d658 100644
+--- a/plugins/tasks/editor/tasks-editor.tsx
++++ b/plugins/tasks/editor/tasks-editor.tsx
+@@ -64,12 +64,12 @@ const EDITOR_CSS = `
+ .bb-tasks-editor .tiptap a { color: inherit; font-weight: 500; text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 30%, transparent); cursor: pointer; }
+ .bb-tasks-editor .tiptap a:hover { text-decoration-color: currentColor; }
+ .bb-tasks-editor .tiptap strong { font-weight: 600; }
+-.bb-tasks-editor .tiptap code { background: var(--muted); border-radius: min(calc(var(--radius) * 0.6), 0.35em); padding: 0.125em 0.3em; font-size: 0.85em; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+-.bb-tasks-editor .tiptap pre { background: var(--muted); border-radius: var(--radius); padding: 0.65em 0.85em; overflow-x: auto; font-size: 0.875em; line-height: 1.5; margin: 0.9em 0 0; tab-size: 2; }
++.bb-tasks-editor .tiptap code { background: var(--muted); border-radius: var(--radius-sm); padding: 0.125em 0.3em; font-size: 0.85em; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
++.bb-tasks-editor .tiptap pre { background: var(--muted); border-radius: var(--radius-md); padding: 0.65em 0.85em; overflow-x: auto; font-size: 0.875em; line-height: 1.5; margin: 0.9em 0 0; tab-size: 2; }
+ .bb-tasks-editor .tiptap pre code { background: none; padding: 0; font-size: inherit; }
+ .bb-tasks-editor .tiptap blockquote { border-left: 2px solid var(--border); padding-left: 0.85em; margin: 0.75em 0 0; color: var(--muted-foreground); }
+ .bb-tasks-editor .tiptap hr { border: none; border-top: 1px solid var(--border); margin: 1.5em 0 0; }
+-.bb-tasks-editor .tiptap img { display: block; max-width: 100%; max-height: 24rem; margin: 0.9em 0 0; border-radius: var(--radius); border: 1px solid var(--border); }
++.bb-tasks-editor .tiptap img { display: block; max-width: 100%; max-height: 24rem; margin: 0.9em 0 0; border-radius: var(--radius-md); border: 1px solid var(--border); }
+ .bb-tasks-editor .tiptap .tableWrapper { margin: 0.9em 0 0; overflow-x: auto; }
+ .bb-tasks-editor .tiptap table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+ .bb-tasks-editor .tiptap th,
+@@ -89,7 +89,7 @@ const EDITOR_CSS = `
+ .bb-tasks-editor .tiptap p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--muted-foreground); }
+ .bb-tasks-editor .tiptap ::selection { background: color-mix(in oklab, var(--primary) 22%, transparent); }
+ .bb-tasks-editor .bb-tasks-mention {
+-  display: inline; border-radius: calc(var(--radius) * 0.75);
++  display: inline; border-radius: var(--radius-sm);
+   background: color-mix(in oklab, var(--primary) 12%, transparent);
+   color: var(--primary); padding: 0.05em 0.35em;
+   font-size: 0.9em; font-weight: 500; white-space: nowrap;
+diff --git a/plugins/tasks/shell/sidebar.tsx b/plugins/tasks/shell/sidebar.tsx
+index d2949f8..1a054f3 100644
+--- a/plugins/tasks/shell/sidebar.tsx
++++ b/plugins/tasks/shell/sidebar.tsx
+@@ -96,7 +96,7 @@ function ProjectDot({ color }: { color: string }) {
+   return (
+     <span
+       aria-hidden
+-      className="size-3 shrink-0 rounded-sm"
++      className="size-3 shrink-0 rounded-xs"
+       style={{ backgroundColor: color }}
+     />
+   );
 diff --git a/plugins/tasks/shell/topbar.tsx b/plugins/tasks/shell/topbar.tsx
-index 57be105..7ca2f8a 100644
+index 57be105..a2bcf68 100644
 --- a/plugins/tasks/shell/topbar.tsx
 +++ b/plugins/tasks/shell/topbar.tsx
 @@ -106,7 +106,7 @@ function ViewToggle({
@@ -1413,6 +1603,24 @@ index 57be105..7ca2f8a 100644
          view === mode
            ? "bg-background text-foreground shadow-2xs"
            : "text-muted-foreground hover:text-foreground",
+@@ -241,7 +241,7 @@ export function TasksTopbar({
+             {project ? (
+               <span
+                 aria-hidden
+-                className="size-3 shrink-0 rounded-sm"
++                className="size-3 shrink-0 rounded-xs"
+                 style={{ backgroundColor: project.color }}
+               />
+             ) : null}
+@@ -276,7 +276,7 @@ export function TasksTopbar({
+               >
+                 <span
+                   aria-hidden
+-                  className="size-3 shrink-0 rounded-sm"
++                  className="size-3 shrink-0 rounded-xs"
+                   style={{ backgroundColor: project.color }}
+                 />
+                 <span className="truncate font-medium">{project.name}</span>
 diff --git a/plugins/tasks/views/board/index.test.tsx b/plugins/tasks/views/board/index.test.tsx
 new file mode 100644
 index 0000000..a3cfd51
@@ -1471,7 +1679,7 @@ index 0000000..a3cfd51
 +  });
 +});
 diff --git a/plugins/tasks/views/board/index.tsx b/plugins/tasks/views/board/index.tsx
-index 18a33a4..8ae557d 100644
+index 18a33a4..a924910 100644
 --- a/plugins/tasks/views/board/index.tsx
 +++ b/plugins/tasks/views/board/index.tsx
 @@ -86,7 +86,7 @@ interface TaskCardProps {
@@ -1483,6 +1691,15 @@ index 18a33a4..8ae557d 100644
    task,
    labelsById,
    meta,
+@@ -106,7 +106,7 @@ function TaskCard({
+       onPointerDown={onPointerDown}
+       onClick={onClick}
+       className={cn(
+-        "shrink-0 rounded-md border border-border bg-card px-2.5 py-2 shadow-2xs select-none",
++        "shrink-0 rounded-lg border border-border bg-card px-2.5 py-2 shadow-2xs select-none",
+         ghost
+           ? "rotate-2 shadow-md"
+           : "cursor-pointer touch-none hover:border-input",
 @@ -153,7 +153,7 @@ function TaskCard({
    );
  }
@@ -1492,6 +1709,32 @@ index 18a33a4..8ae557d 100644
    return (
      <DelayedLoading>
        <div className="flex h-full items-start gap-3 overflow-x-auto p-4">
+@@ -163,9 +163,9 @@ function BoardSkeleton() {
+             className="flex w-[230px] shrink-0 flex-col gap-2 p-1"
+           >
+             <Skeleton className="h-5 w-24" />
+-            <Skeleton className="h-20 w-full rounded-md" />
+-            <Skeleton className="h-20 w-full rounded-md" />
+-            <Skeleton className="h-14 w-full rounded-md" />
++            <Skeleton className="h-20 w-full rounded-lg" />
++            <Skeleton className="h-20 w-full rounded-lg" />
++            <Skeleton className="h-14 w-full rounded-lg" />
+           </div>
+         ))}
+       </div>
+diff --git a/plugins/tasks/views/detail/rail.tsx b/plugins/tasks/views/detail/rail.tsx
+index a65fae3..70ee16c 100644
+--- a/plugins/tasks/views/detail/rail.tsx
++++ b/plugins/tasks/views/detail/rail.tsx
+@@ -326,7 +326,7 @@ function ProjectSwatch({ project }: { project: Project | undefined }) {
+   return (
+     <span
+       aria-hidden
+-      className="size-3 shrink-0 rounded-sm"
++      className="size-3 shrink-0 rounded-xs"
+       style={{ backgroundColor: project?.color }}
+     />
+   );
 diff --git a/plugins/tasks/views/detail/threads.tsx b/plugins/tasks/views/detail/threads.tsx
 index 6e6e9fa..11845b8 100644
 --- a/plugins/tasks/views/detail/threads.tsx
@@ -1505,6 +1748,285 @@ index 6e6e9fa..11845b8 100644
        <span
          className={cn(
            "flex shrink-0 items-center gap-1.5 text-xs font-medium",
+diff --git a/plugins/tasks/views/list/property-menus.tsx b/plugins/tasks/views/list/property-menus.tsx
+index 73038b3..e876918 100644
+--- a/plugins/tasks/views/list/property-menus.tsx
++++ b/plugins/tasks/views/list/property-menus.tsx
+@@ -421,7 +421,7 @@ export function TaskContextMenu({
+                   <span className="flex flex-1 items-center gap-2">
+                     <span
+                       aria-hidden
+-                      className="size-2.5 shrink-0 rounded-sm"
++                      className="size-2.5 shrink-0 rounded-xs"
+                       style={{ backgroundColor: project.color }}
+                     />
+                     {project.name}
+diff --git a/plugins/tasks/views/list/row.tsx b/plugins/tasks/views/list/row.tsx
+index 7be2ecb..ed89cc9 100644
+--- a/plugins/tasks/views/list/row.tsx
++++ b/plugins/tasks/views/list/row.tsx
+@@ -274,7 +274,7 @@ export const TaskRow = memo(function TaskRow({
+             <span
+               aria-hidden
+               title={project.name}
+-              className="size-2.5 shrink-0 rounded-sm"
++              className="size-2.5 shrink-0 rounded-xs"
+               style={{ backgroundColor: project.color }}
+             />
+           ) : null}
+diff --git a/plugins/tasks/views/manage/manage-panel.tsx b/plugins/tasks/views/manage/manage-panel.tsx
+index 1a97557..086dc56 100644
+--- a/plugins/tasks/views/manage/manage-panel.tsx
++++ b/plugins/tasks/views/manage/manage-panel.tsx
+@@ -161,7 +161,7 @@ function LabelsSection() {
+               <span className="flex items-center gap-2">
+                 <span
+                   aria-hidden
+-                  className="size-2.5 rounded-sm"
++                  className="size-2.5 rounded-xs"
+                   style={{ backgroundColor: project.color }}
+                 />
+                 {project.name}
+diff --git a/plugins/tasks/views/manage/new-task-dialog.tsx b/plugins/tasks/views/manage/new-task-dialog.tsx
+index e7c6ff7..edafc32 100644
+--- a/plugins/tasks/views/manage/new-task-dialog.tsx
++++ b/plugins/tasks/views/manage/new-task-dialog.tsx
+@@ -118,7 +118,7 @@ function TaskFieldPicker<Value extends string>({
+                   {option.color ? (
+                     <span
+                       aria-hidden
+-                      className="size-2.5 rounded-sm"
++                      className="size-2.5 rounded-xs"
+                       style={{ backgroundColor: option.color }}
+                     />
+                   ) : null}
+@@ -403,7 +403,7 @@ export function NewTaskDialog({
+           {project ? (
+             <span
+               aria-hidden
+-              className="size-3 shrink-0 rounded-sm"
++              className="size-3 shrink-0 rounded-xs"
+               style={{ backgroundColor: project.color }}
+             />
+           ) : null}
+diff --git a/plugins/theme-preview/app.tsx b/plugins/theme-preview/app.tsx
+index ff27e6b..01f1cbe 100644
+--- a/plugins/theme-preview/app.tsx
++++ b/plugins/theme-preview/app.tsx
+@@ -107,11 +107,19 @@ const SANS = v("font-sans", "ui-sans-serif, system-ui, sans-serif");
+ const MONO = v("font-mono", "ui-monospace, SFMono-Regular, Menlo, monospace");
+ const space = (units: number): string =>
+   `calc(var(--spacing, 0.25rem) * ${units})`;
+-const RADIUS_MD = v("radius-md", "calc(var(--radius, 0.5rem) - 2px)");
+-const RADIUS_LG = v("radius-lg", v("radius", "0.5rem"));
+-
+-const R_BUBBLE = 16;
+-const R_BLOCK = 10;
++type RadiusStep = (typeof RADIUS_SPECIMENS)[number]["id"] extends infer Id
++  ? Id extends `radius-${infer Step}`
++    ? Step
++    : never
++  : never;
++
++const radius = (step: RadiusStep | "full"): string => {
++  if (step === "full") return "calc(infinity * 1px)";
++  const specimen = RADIUS_SPECIMENS.find(
++    (candidate) => candidate.id === `radius-${step}`,
++  )!;
++  return v(specimen.id, specimen.source);
++};
+ 
+ const VIEWS = MOCK_VIEWS.map((view) => view.id);
+ type View = (typeof MOCK_VIEWS)[number]["id"];
+@@ -151,7 +159,7 @@ function Dot({ color, size = 6 }: { color: string; size?: number }) {
+         display: "inline-block",
+         width: size,
+         height: size,
+-        borderRadius: 999,
++        borderRadius: radius("full"),
+         background: color,
+         flex: "none",
+       }}
+@@ -404,7 +412,7 @@ function Bubble({ children }: { children: ReactNode }) {
+         maxWidth: "70%",
+         background: v("surface-recessed", "rgba(127,127,127,.05)"),
+         boxShadow: `inset 0 0 0 1px ${v("border-seam", v("border"))}`,
+-        borderRadius: R_BUBBLE,
++        borderRadius: radius("xl"),
+         padding: "10px 14px",
+       }}
+     >
+@@ -434,7 +442,7 @@ function CodeBlock() {
+   return (
+     <div
+       style={{
+-        borderRadius: R_BLOCK,
++        borderRadius: radius("md"),
+         overflow: "hidden",
+         boxShadow: `inset 0 0 0 1px ${v("border-seam", v("border"))}`,
+         fontFamily: MONO,
+@@ -478,7 +486,7 @@ function Composer({
+   return (
+     <div
+       style={{
+-        borderRadius: R_BUBBLE,
++        borderRadius: radius("xl"),
+         background: v("background", v("canvas")),
+         padding: "12px 12px 10px",
+         display: "flex",
+@@ -513,7 +521,7 @@ function Composer({
+           style={{
+             width: mobile ? 36 : 26,
+             height: mobile ? 36 : 26,
+-            borderRadius: 8,
++            borderRadius: radius("full"),
+             background: v("muted"),
+             color: v("muted-foreground"),
+             display: "grid",
+@@ -536,7 +544,7 @@ function VerificationCard() {
+   return (
+     <div
+       style={{
+-        borderRadius: R_BLOCK,
++        borderRadius: radius("lg"),
+         background: v("surface-recessed", "rgba(127,127,127,.05)"),
+         boxShadow: `inset 0 0 0 1px ${v("border-seam", v("border"))}`,
+         padding: "10px 12px",
+@@ -600,7 +608,7 @@ function ThreadTocFixture() {
+         style={{
+           minWidth: 0,
+           flex: 1,
+-          borderRadius: RADIUS_LG,
++          borderRadius: radius("md"),
+           border: `1px solid ${v("border")}`,
+           background: v("popover"),
+           boxShadow: v("shadow-lg"),
+@@ -685,7 +693,7 @@ function ThreadTocFixture() {
+             style={{
+               width: active === index ? 14 : 8,
+               height: 3,
+-              borderRadius: 999,
++              borderRadius: radius("full"),
+               background:
+                 active === index
+                   ? `color-mix(in oklab, ${v("foreground")} 70%, transparent)`
+@@ -830,7 +838,7 @@ function Thread({
+                       fontWeight: 600,
+                       background: v("surface-recessed"),
+                       padding: "1px 5px",
+-                      borderRadius: 4,
++                      borderRadius: radius("sm"),
+                     }}
+                   >
+                     --card
+@@ -893,7 +901,7 @@ function Thread({
+                       fontWeight: 600,
+                       background: v("surface-recessed"),
+                       padding: "1px 5px",
+-                      borderRadius: 4,
++                      borderRadius: radius("sm"),
+                     }}
+                   >
+                     .fixed.bg-sidebar
+@@ -962,7 +970,7 @@ function Thread({
+                             v("surface-selected"),
+                           ),
+                           color: v("foreground"),
+-                          borderRadius: 3,
++                          borderRadius: radius("sm"),
+                           padding: "0 3px",
+                           WebkitBoxDecorationBreak: "clone",
+                           boxDecorationBreak: "clone",
+@@ -1107,7 +1115,7 @@ function InfoPanel({ mobile = false }: { mobile?: boolean }) {
+           </div>
+           <div
+             style={{
+-              borderRadius: R_BLOCK,
++              borderRadius: radius("lg"),
+               background: v("surface-recessed-soft-solid", v("card")),
+               boxShadow: `inset 0 0 0 1px ${v("border-hairline", v("border"))}`,
+               padding: "10px 12px",
+@@ -1237,7 +1245,7 @@ function SettingsPage({
+           </h2>
+           <div
+             style={{
+-              borderRadius: RADIUS_LG,
++              borderRadius: radius("lg"),
+               border: `1px solid ${v("border")}`,
+               background: v("card"),
+               padding: "14px 16px",
+@@ -1267,7 +1275,7 @@ function SettingsPage({
+                       style={{
+                         width: 12,
+                         height: 12,
+-                        borderRadius: 3,
++                        borderRadius: radius("xs"),
+                         background: v("foreground"),
+                       }}
+                     />
+@@ -1617,7 +1625,7 @@ function Frame({
+               : frameHeightForWidth(width),
+             display: "flex",
+             overflow: "hidden",
+-            borderRadius: 12,
++            borderRadius: radius("lg"),
+             position: "relative",
+             boxSizing: "border-box",
+             boxShadow: v("shadow-lg", "0 10px 30px rgba(0,0,0,.25)"),
+@@ -2147,7 +2155,7 @@ function ColorSegment({
+           style={{
+             width: 24,
+             height: 16,
+-            borderRadius: 5,
++            borderRadius: radius("sm"),
+             background: color?.value ? v(name) : "transparent",
+             boxShadow: `inset 0 0 0 1px ${color?.sidebar ? v("warning") : v("border-hairline", v("border"))}`,
+           }}
+@@ -2193,7 +2201,7 @@ function SystemBlock({
+         minWidth: 0,
+         overflow: "hidden",
+         border: `1px solid ${v("border-hairline", v("border"))}`,
+-        borderRadius: RADIUS_MD,
++        borderRadius: radius("md"),
+         background: v("card"),
+       }}
+     >
+@@ -2361,7 +2369,7 @@ function ShadowSheet({ computed }: { computed: Computed }) {
+           style={{
+             width: 54,
+             height: 26,
+-            borderRadius: RADIUS_MD,
++            borderRadius: radius("md"),
+             background: v("card"),
+             boxShadow: v("shadow-md", v("shadow")),
+           }}
+@@ -2381,7 +2389,7 @@ function ShadowSheet({ computed }: { computed: Computed }) {
+                 style={{
+                   width: 24,
+                   height: 16,
+-                  borderRadius: 5,
++                  borderRadius: radius("sm"),
+                   background: shadowColor?.rgb || "transparent",
+                   boxShadow: `inset 0 0 0 1px ${v("border-hairline", v("border"))}`,
+                 }}
+@@ -3077,7 +3085,7 @@ function Chips({
+           style={{
+             width: w,
+             height: h,
+-            borderRadius: 3,
++            borderRadius: radius("sm"),
+             flex: "none",
+             background: swatch?.[key] ?? "transparent",
+             boxShadow: `inset 0 0 0 1px ${swatch?.[key] ? v("border-hairline", v("border")) : v("border")}`,
+@@ -3131,7 +3139,7 @@ function ModeSwitch({
+         display: "flex",
+         gap: 2,
+         padding: 2,
+-        borderRadius: RADIUS_MD,
++        borderRadius: radius("md"),
+         borderWidth: 1,
+         borderStyle: "solid",
+         flex: "none",
 diff --git a/plugins/theme-preview/taxonomy.ts b/plugins/theme-preview/taxonomy.ts
 index 858c89c..a5fe9a1 100644
 --- a/plugins/theme-preview/taxonomy.ts
