@@ -42,11 +42,12 @@ import {
   SIDEBAR_ROW_BASE_CLASS,
   SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
   getSidebarThreadRowPaddingLeft,
+  getSidebarTreeRowStyle,
 } from "@/components/ui/sidebar-row-classes";
 import { cn } from "@/lib/utils";
 import { useDraftThreadIds } from "../app/list/sidebarDraftPresence.js";
 import { BotThreadTree } from "./BotThreadTree.js";
-import { ThreadTreeGroupLine } from "../app/list/ProjectRow.js";
+import { SidebarTreeBranch } from "../app/rows/SidebarTreeBranch.js";
 import { TopLevelSidebarSection } from "../app/list/TopLevelSidebarSection.js";
 import type { ThreadComparator } from "../app/model/project-thread-groups.js";
 import {
@@ -874,9 +875,14 @@ function BotRow({
       </div>
       {hasChildren && !isCollapsed ? (
         <div className="relative space-y-px">
-          <ThreadTreeGroupLine parentRowDepth={0} />
           {open.length > 0 ? (
-            <BotThreadTree bot={bot} threads={open} limit={threadLimit} {...treeProps} />
+            <BotThreadTree
+              bot={bot}
+              threads={open}
+              limit={threadLimit}
+              treeEnd={doneCount > 0 ? "through" : "last"}
+              {...treeProps}
+            />
           ) : null}
           {doneCount > 0 ? (
             <button
@@ -885,13 +891,14 @@ function BotRow({
                 SIDEBAR_ROW_BASE_CLASS,
                 COARSE_POINTER_ROW_HEIGHT_CLASS,
                 SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
-                "w-full gap-1 text-xs",
+                "relative gap-1 text-xs",
                 SIDEBAR_GROUP_TEXT_CLASS,
               )}
-              style={{ paddingLeft: getSidebarThreadRowPaddingLeft(1) }}
+              style={getSidebarTreeRowStyle(1)}
               aria-expanded={showDone}
               onClick={() => setShowDone(!showDone)}
             >
+              <SidebarTreeBranch kind={showDone ? "through" : "last"} />
               {strings.done(doneCount)}
               <Icon
                 name="ChevronRight"
@@ -900,7 +907,7 @@ function BotRow({
             </button>
           ) : null}
           {showDone && doneCount > 0 ? (
-            <BotThreadTree bot={bot} threads={done} {...treeProps} />
+            <BotThreadTree bot={bot} threads={done} treeEnd="last" {...treeProps} />
           ) : null}
         </div>
       ) : null}

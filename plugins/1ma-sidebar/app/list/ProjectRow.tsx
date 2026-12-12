@@ -1555,24 +1555,36 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       selectedThreadId,
     });
   const row = (
-    <>
-      <ThreadRow
-        thread={node.thread}
-        crossProjectId={crossProjectId}
-        isActive={selectedThreadId === node.thread.id}
-        onProjectSelect={onProjectSelect}
-        options={options}
-      />
-      <WorkflowRuns
-        thread={node.thread}
-        depth={parentRowDepth + 1}
-        onProjectSelect={onProjectSelect}
-      />
-    </>
+    <ThreadRow
+      thread={node.thread}
+      crossProjectId={crossProjectId}
+      isActive={selectedThreadId === node.thread.id}
+      onProjectSelect={onProjectSelect}
+      options={options}
+    />
+  );
+  const childrenShown = showChildren || nestPreviewThread !== null;
+  const runs = (gapAfterRow: "px" | "0.5" | null) => (
+    <WorkflowRuns
+      thread={node.thread}
+      depth={parentRowDepth + 1}
+      last={gapAfterRow !== null}
+      line={
+        gapAfterRow !== null && treeBranch === "through"
+          ? { parentRowDepth: parentRowDepth - 1, gapAbove: gapAfterRow }
+          : undefined
+      }
+      onProjectSelect={onProjectSelect}
+    />
   );
 
   if (!hasChildren && !sortableRef && nestPreviewThread === null) {
-    return row;
+    return (
+      <>
+        {row}
+        {runs("px")}
+      </>
+    );
   }
 
   return (
@@ -1584,11 +1596,13 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       )}
     >
       {row}
-      {showChildren || nestPreviewThread !== null ? (
+      {childrenShown ? null : runs("0.5")}
+      {childrenShown ? (
         <div className="relative space-y-px">
           {treeBranch === "through" ? (
             <SidebarTreeLine parentRowDepth={parentRowDepth - 1} />
           ) : null}
+          {runs(null)}
           {showChildren ? (
             <SidebarWindowedItems
               itemKeys={itemKeys}
@@ -1678,6 +1692,9 @@ interface SectionThreadTreeItemsProps {
   onCreateThreadInSection?: (sectionId: string, split: boolean) => void;
   onRemoveSection?: (section: SidebarSectionDefinition) => void;
   footer?: ReactNode;
+  // The branch the list's final row (the footer, when there is one) draws
+  // into the line above the list; unset when the list hangs from no line.
+  treeEnd?: SidebarTreeBranchKind;
 }
 
 function itemContainsRename(
@@ -1777,6 +1794,7 @@ export function SectionThreadTreeItems({
   onCreateThreadInSection,
   onRemoveSection,
   footer,
+  treeEnd,
 }: SectionThreadTreeItemsProps) {
   const { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys } =
     useWindowedThreadItems({
@@ -1803,6 +1821,13 @@ export function SectionThreadTreeItems({
               projectId={projectId ?? getItemProjectId(item)}
               item={item}
               depthOffset={depthOffset}
+              treeBranch={
+                treeEnd === undefined
+                  ? undefined
+                  : index < items.length - 1 || footer
+                    ? "through"
+                    : treeEnd
+              }
               selectedThreadId={selectedThreadIdWithin(item, selectedThreadId)}
               collapsedThreadIds={collapsedThreadIds}
               collapsedEnvironmentIds={collapsedEnvironmentIds}
@@ -1865,12 +1890,14 @@ function ShowMoreThreadsRow({
   hiddenCount,
   expanded,
   depth,
+  treeBranch,
   onToggle,
 }: {
   hiddenThreads: readonly SidebarThread[];
   hiddenCount: number;
   expanded: boolean;
   depth: number;
+  treeBranch?: SidebarTreeBranchKind;
   onToggle: () => void;
 }) {
   // Only the hidden threads' own status: a plugin's row badge belongs to its
@@ -1889,10 +1916,11 @@ function ShowMoreThreadsRow({
         SIDEBAR_ROW_BASE_CLASS,
         COARSE_POINTER_ROW_HEIGHT_CLASS,
         SIDEBAR_GROUP_TEXT_CLASS,
-        "cursor-pointer text-left text-xs outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
+        "relative cursor-pointer text-left text-xs outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
       )}
-      style={{ paddingLeft: getSidebarThreadRowPaddingLeft(depth) }}
+      style={getSidebarTreeRowStyle(depth)}
     >
+      {treeBranch ? <SidebarTreeBranch kind={treeBranch} /> : null}
       <span className="flex size-4 shrink-0 items-center justify-center">
         <Icon
           name="ChevronRight"
@@ -1929,11 +1957,14 @@ export function useLimitedThreadItems({
   limit,
   selectedThreadId,
   depth,
+  treeEnd,
 }: {
   items: readonly ProjectThreadItem[];
   limit: number;
   selectedThreadId?: string;
   depth: number;
+  /** The branch the Show more row draws, when the list hangs from a line. */
+  treeEnd?: SidebarTreeBranchKind;
 }): { items: readonly ProjectThreadItem[]; footer: ReactNode } {
   const [expanded, setExpanded] = useState(false);
   const draftThreadIds = useDraftThreadIds();
@@ -1964,6 +1995,7 @@ export function useLimitedThreadItems({
         hiddenCount={limited.hiddenCount}
         expanded={expanded}
         depth={depth}
+        treeBranch={treeEnd}
         onToggle={() => setExpanded((value) => !value)}
       />
     ),
