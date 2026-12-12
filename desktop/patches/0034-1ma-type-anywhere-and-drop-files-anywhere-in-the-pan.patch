@@ -16,24 +16,24 @@ undo history. A composer hidden behind a question takes no files. The
 composer box itself lights up while files are over it.
 ---
  .../commands/AppCommandProvider.tsx           |  43 ++-
- .../AppCommandProvider.typeAnywhere.test.tsx  | 258 ++++++++++++++++++
+ .../AppCommandProvider.typeAnywhere.test.tsx  | 307 ++++++++++++++++++
  .../plugin/PluginPanelRightPanelHost.test.tsx |  20 ++
  .../plugin/PluginPanelRightPanelHost.tsx      |   7 +-
- .../promptbox/ComposerFileDropZone.test.tsx   | 254 +++++++++++++++++
- .../promptbox/ComposerFileDropZone.tsx        |  86 ++++++
- .../promptbox/PromptBoxInternal.test.tsx      |  54 ++++
- .../promptbox/composer-contract.test.tsx      |  35 +++
+ .../promptbox/ComposerFileDropZone.test.tsx   | 254 +++++++++++++++
+ .../promptbox/ComposerFileDropZone.tsx        |  86 +++++
+ .../promptbox/PromptBoxInternal.test.tsx      |  54 +++
+ .../promptbox/composer-contract.test.tsx      |  35 ++
  .../components/promptbox/composer-root.tsx    |   6 +
  apps/app/src/lib/composer-file-drop.ts        |  39 +++
- apps/app/src/lib/pane-composer-focus.ts       |  55 +++-
+ apps/app/src/lib/pane-composer-focus.ts       |  62 +++-
  .../src/test/fixtures/minimal-composer.tsx    |   6 +
- apps/app/src/views/RootComposeHome.tsx        | 134 ++++-----
+ apps/app/src/views/RootComposeHome.tsx        | 134 ++++----
  .../src/views/thread-detail/ThreadScreen.tsx  |  13 +-
  docs/api_to_audit.md                          |   5 +-
  packages/plugin-sdk/src/app-contract.ts       |  14 +-
- plugins/composer/src/PromptBoxInternal.tsx    |  36 +++
+ plugins/composer/src/PromptBoxInternal.tsx    |  36 ++
  plugins/plugin-api-docs/src/surfaces.ts       |   1 +
- 18 files changed, 984 insertions(+), 82 deletions(-)
+ 18 files changed, 1040 insertions(+), 82 deletions(-)
  create mode 100644 apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
  create mode 100644 apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
  create mode 100644 apps/app/src/components/promptbox/ComposerFileDropZone.tsx
@@ -119,10 +119,10 @@ index 4f89a09..4de88cb 100644
      const desktop = getBbDesktopInfo();
 diff --git a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
 new file mode 100644
-index 0000000..a392f81
+index 0000000..1a80954
 --- /dev/null
 +++ b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,307 @@
 +// @vitest-environment jsdom
 +
 +import { cleanup, render, screen } from "@testing-library/react";
@@ -249,6 +249,55 @@ index 0000000..a392f81
 +    });
 +    press(screen.getByRole("button", { name: "Main timeline" }), { key: "m" });
 +    expect(focused.names).toEqual(["side chat", "main"]);
++  });
++
++  it("never types into the next split pane when the pane the key was pressed in has no composer", () => {
++    renderProvider(
++      <div>
++        <div data-split-pane-id="left">
++          <Composer name="left" />
++        </div>
++        <div data-split-pane-id="right" data-testid="right pane" tabIndex={-1}>
++          <button type="button">Unarchive</button>
++        </div>
++      </div>,
++    );
++    active.shell = screen.getByTestId("left shell");
++    press(screen.getByRole("button", { name: "Unarchive" }), { key: "u" });
++    press(screen.getByTestId("right pane"), { key: "r" });
++    expect(focused.names).toEqual([]);
++  });
++
++  it("never types into another thread window when the window the key was pressed in has no composer", () => {
++    renderProvider(
++      <div>
++        <div data-composer-file-drop-zone="" data-thread-window="">
++          <Composer name="main" />
++        </div>
++        <div data-composer-file-drop-zone="" data-thread-window="">
++          <button type="button">Unarchive</button>
++        </div>
++      </div>,
++    );
++    press(screen.getByRole("button", { name: "Unarchive" }), { key: "u" });
++    expect(focused.names).toEqual([]);
++  });
++
++  it("types once into the split pane the key was pressed in", () => {
++    renderProvider(
++      <div>
++        <div data-split-pane-id="left">
++          <Composer name="left" />
++        </div>
++        <div data-split-pane-id="right">
++          <button type="button">Right timeline</button>
++          <Composer name="right" />
++        </div>
++      </div>,
++    );
++    active.shell = screen.getByTestId("left shell");
++    press(screen.getByRole("button", { name: "Right timeline" }), { key: "r" });
++    expect(focused.names).toEqual(["right"]);
 +  });
 +
 +  it("returns to the draft the caret was in last when a pane holds two", () => {
@@ -994,10 +1043,10 @@ index 0000000..55f5b07
 +  return null;
 +}
 diff --git a/apps/app/src/lib/pane-composer-focus.ts b/apps/app/src/lib/pane-composer-focus.ts
-index c6e44dc..53d9721 100644
+index c6e44dc..05e0748 100644
 --- a/apps/app/src/lib/pane-composer-focus.ts
 +++ b/apps/app/src/lib/pane-composer-focus.ts
-@@ -1,23 +1,68 @@
+@@ -1,23 +1,75 @@
  const composerFocusTargets = new Map<HTMLElement, () => boolean>();
 +const lastFocusedAt = new Map<HTMLElement, number>();
 +let focusClock = 0;
@@ -1051,8 +1100,15 @@ index c6e44dc..53d9721 100644
 +  return root.closest("[hidden]") !== null;
 +}
 +
++const COMPOSER_SCOPE = "[data-composer-file-drop-zone], [data-split-pane-id]";
++
 +export function focusComposerNear(start: Node): boolean {
-+  return composerRootsNear(composerFocusTargets.keys(), start).some(
++  const element = start instanceof Element ? start : start.parentElement;
++  const scope = element?.closest(COMPOSER_SCOPE) ?? null;
++  const roots = [...composerFocusTargets.keys()].filter(
++    (root) => scope === null || scope.contains(root),
++  );
++  return composerRootsNear(roots, start).some(
 +    (root) =>
 +      !isComposerRootHidden(root) &&
 +      composerFocusTargets.get(root)?.() === true,
