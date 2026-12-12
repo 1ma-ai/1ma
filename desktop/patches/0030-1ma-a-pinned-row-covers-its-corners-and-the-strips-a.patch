@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 00:02:02 +0100
+Subject: [PATCH] 1ma: a pinned row covers its corners and the strips around it
+
+A pinned sidebar row is rounded, so its own background stops at its
+corners. A highlighted row scrolling beneath showed through those
+corners and through the strip below, which read as a line between a
+pinned parent and its subtasks. Each sticky tier now holds one
+aria-hidden layer behind the row: a sidebar-coloured spread follows the
+row's rounded shape and fills the corners, and a clip keeps it to the
+row and the strips above and below that the ::before and ::after
+shields used to cover.
+---
+ apps/app/src/components/ui/theme.css          | 30 +++++++++----------
+ apps/app/src/components/ui/theme.test.ts      | 19 ++++++++++++
+ .../thread-list/app/rows/ThreadRow.test.tsx   |  3 ++
+ plugins/thread-list/app/ui/sidebar.tsx        |  1 +
+ 4 files changed, 37 insertions(+), 16 deletions(-)
+
+diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
+index ce7ba36..c6025fc 100644
+--- a/apps/app/src/components/ui/theme.css
++++ b/apps/app/src/components/ui/theme.css
+@@ -233,25 +233,23 @@
+     isolation: isolate;
+   }
+ 
+-  [data-sidebar-sticky-stack] [data-sidebar-sticky-tier]::before,
+-  [data-sidebar-sticky-stack] [data-sidebar-sticky-tier]::after {
+-    content: "";
++  [data-sidebar-sticky-stack] [data-sidebar-sticky-shield] {
+     position: absolute;
+-    left: 0;
+-    right: 0;
++    inset: 0;
+     z-index: -1;
+     pointer-events: none;
+-    background-color: var(--sidebar);
+-  }
+-
+-  [data-sidebar-sticky-stack] [data-sidebar-sticky-tier]::before {
+-    bottom: 100%;
+-    height: var(--bb-sidebar-sticky-tier-shield-top-height, 0);
+-  }
+-
+-  [data-sidebar-sticky-stack] [data-sidebar-sticky-tier]::after {
+-    top: 100%;
+-    height: var(--bb-sidebar-sticky-tier-shield-bottom-height, 0);
++    border-radius: inherit;
++    box-shadow: 0 0 0
++      calc(
++        var(--bb-sidebar-sticky-tier-height) +
++          var(--bb-sidebar-sticky-tier-shield-top-height, 0px) +
++          var(--bb-sidebar-sticky-tier-shield-bottom-height, 0px)
++      )
++      var(--sidebar);
++    clip-path: inset(
++      calc(-1 * var(--bb-sidebar-sticky-tier-shield-top-height, 0px)) 0
++        calc(-1 * var(--bb-sidebar-sticky-tier-shield-bottom-height, 0px)) 0
++    );
+   }
+ 
+   /* The shared active-context surface is translucent so it can tint tabs and
+diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
+index 012f9e8..2eae441 100644
+--- a/apps/app/src/components/ui/theme.test.ts
++++ b/apps/app/src/components/ui/theme.test.ts
+@@ -170,6 +170,25 @@ describe("theme.css neutral ramp", () => {
+     expect(rule).toContain("linear-gradient(var(--sidebar), var(--sidebar))");
+   });
+ 
++  it("fills a pinned row's rounded corners and the strips around it from one sidebar layer", () => {
++    const compact = css.replace(/\s+/g, " ");
++    const rule = compact.match(
++      /\[data-sidebar-sticky-stack\] \[data-sidebar-sticky-shield\] \{([^}]*)\}/,
++    )?.[1];
++
++    expect(rule).toContain("position: absolute");
++    expect(rule).toContain("inset: 0");
++    expect(rule).toContain("z-index: -1");
++    expect(rule).toContain("border-radius: inherit");
++    expect(rule).toContain(
++      "box-shadow: 0 0 0 calc( var(--bb-sidebar-sticky-tier-height) + var(--bb-sidebar-sticky-tier-shield-top-height, 0px) + var(--bb-sidebar-sticky-tier-shield-bottom-height, 0px) ) var(--sidebar)",
++    );
++    expect(rule).toContain(
++      "clip-path: inset( calc(-1 * var(--bb-sidebar-sticky-tier-shield-top-height, 0px)) 0 calc(-1 * var(--bb-sidebar-sticky-tier-shield-bottom-height, 0px)) 0 )",
++    );
++    expect(compact).not.toMatch(/\[data-sidebar-sticky-tier\]::(before|after)/);
++  });
++
+   it("caps the scrollport strip above pinned sidebar rows", () => {
+     const rule = css
+       .replace(/\s+/g, " ")
+diff --git a/plugins/thread-list/app/rows/ThreadRow.test.tsx b/plugins/thread-list/app/rows/ThreadRow.test.tsx
+index abd5e3a..80b56ba 100644
+--- a/plugins/thread-list/app/rows/ThreadRow.test.tsx
++++ b/plugins/thread-list/app/rows/ThreadRow.test.tsx
+@@ -1490,6 +1490,9 @@ describe("ThreadRow", () => {
+     ).toBe("1");
+     expect(tier?.style.paddingLeft).toBe("56px");
+     expect(tier?.querySelector('[aria-hidden="true"].w-px')).not.toBeNull();
++    expect(
++      tier?.querySelector(':scope > [data-sidebar-sticky-shield][aria-hidden="true"]'),
++    ).not.toBeNull();
+   });
+ 
+   it("shows its Command shortcut in place of an active indicator", () => {
+diff --git a/plugins/thread-list/app/ui/sidebar.tsx b/plugins/thread-list/app/ui/sidebar.tsx
+index 184ce92..101d37f 100644
+--- a/plugins/thread-list/app/ui/sidebar.tsx
++++ b/plugins/thread-list/app/ui/sidebar.tsx
+@@ -101,6 +101,7 @@ export const SidebarStickyTier = React.forwardRef<
+         className,
+       )}
+     >
++      <span aria-hidden="true" data-sidebar-sticky-shield="" />
+       {children}
+     </div>
+   );

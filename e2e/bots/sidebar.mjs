@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { inflateSync } from "node:zlib";
 import { requireEnv } from "../lib/servers.mjs";
 import { SIDEBAR, screenshotDir, server } from "./harness.mjs";
 
@@ -167,4 +168,21 @@ export async function gapAbove(page, header) {
   const above = bottoms.filter((bottom) => bottom <= top);
   if (above.length === 0) throw new Error(`no task row above ${header}`);
   return top - Math.max(...above);
+}
+
+// One screen pixel as [r, g, b]. A one-pixel PNG row is its filter byte and
+// the pixel itself: every PNG filter predicts zero for the first pixel of the
+// first row, so the bytes are the colour as they are.
+export async function pixelAt(page, x, y) {
+  const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+  const data = [];
+  for (let at = 8; at < png.length;) {
+    const length = png.readUInt32BE(at);
+    if (png.toString("ascii", at + 4, at + 8) === "IDAT") {
+      data.push(png.subarray(at + 8, at + 8 + length));
+    }
+    at += 12 + length;
+  }
+  const [, r, g, b] = inflateSync(Buffer.concat(data));
+  return [r, g, b];
 }

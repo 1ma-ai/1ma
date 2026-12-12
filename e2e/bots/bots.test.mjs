@@ -41,11 +41,13 @@ import {
   launch,
   parentRowGeometry,
   openApp,
+  pixelAt,
   screenshot,
   groupsOf,
   selectSidebar,
   sidebarChoice,
   threadLink,
+  VIEWPORT,
   waitDrawn,
 } from "./sidebar.mjs";
 import {
@@ -908,6 +910,78 @@ describe("1ma-sidebar with the bots block", () => {
       await context.close();
     }
   });
+
+  // Owner, 11.12.2026: a pinned parent stays pinned, and what scrolls under it
+  // must not show through its rounded corners. The selected child is half
+  // under the pinned row, so a corner that lets it through has its tint.
+  for (const theme of ["light", "dark"]) {
+    it(`covers what scrolls under a pinned parent row, corners included, in the ${theme} theme`, async () => {
+      const { context, page, problems } = await openApp(browser, theme);
+      try {
+        await waitDrawn(page, threadLink(page, fixture.parentChild), "stock-child");
+        await threadLink(page, fixture.parentChild).click();
+        await page.setViewportSize({ width: VIEWPORT.width, height: 300 });
+        await page.mouse.move(VIEWPORT.width - 10, 10);
+        const tier = page.locator('[data-sidebar-sticky-tier="parent"]', {
+          has: threadLink(page, fixture.parent),
+        });
+        const placed = await tier.first().evaluate((element, childId) => {
+          const child = document
+            .querySelector(`a[data-sidebar-thread-id="${childId}"]`)
+            .closest("[data-sidebar-rename-row]");
+          let scroller = element.parentElement;
+          while (
+            scroller !== null &&
+            !(
+              scroller.scrollHeight > scroller.clientHeight &&
+              /auto|scroll/.test(getComputedStyle(scroller).overflowY)
+            )
+          ) {
+            scroller = scroller.parentElement;
+          }
+          if (scroller === null) return { scroller: false };
+          const view = scroller.getBoundingClientRect().top;
+          const top = Number.parseFloat(getComputedStyle(element).top);
+          const height = element.getBoundingClientRect().height;
+          const before = child.getBoundingClientRect();
+          scroller.scrollTo({
+            top: scroller.scrollTop + before.top - (view + top + height - before.height / 2),
+            behavior: "instant",
+          });
+          const box = element.getBoundingClientRect();
+          const after = child.getBoundingClientRect();
+          return {
+            scroller: true,
+            pinnedAt: Math.round(box.top - view - top),
+            childUnder: after.top < box.bottom && after.bottom > box.bottom,
+            box: { x: box.x, y: box.y, width: box.width, height: box.height },
+          };
+        }, fixture.parentChild);
+        assert.equal(placed.scroller, true, "the sidebar scrolls at this height");
+        assert.equal(placed.pinnedAt, 0, "the parent row is pinned");
+        assert.equal(placed.childUnder, true, "the selected child is half under the pinned row");
+        const { box } = placed;
+        await page.screenshot({
+          path: `${screenshotDir}/pinned-parent-${theme}.png`,
+          clip: { x: box.x - 8, y: box.y - 8, width: box.width + 16, height: box.height + 40 },
+        });
+        const bottom = Math.floor(box.y + box.height) - 1;
+        const row = await pixelAt(page, Math.round(box.x + box.width / 2), bottom);
+        const corners = {
+          left: await pixelAt(page, Math.ceil(box.x), bottom),
+          right: await pixelAt(page, Math.floor(box.x + box.width) - 1, bottom),
+        };
+        assert.deepEqual(
+          corners,
+          { left: row, right: row },
+          "the pinned row's bottom corners show the sidebar, not the row under them",
+        );
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  }
 
   it("starts from the compact sidebar and the standard mention menu with first-turn tools", async () => {
     const previousThreads = await activeThreadIds();

@@ -465,6 +465,8 @@
 ["apps/app/src/components/ui/theme.css","--shadow: 0 1px 2px 0 rgb(0 0 0 / 5%);"],
 ["apps/app/src/components/ui/theme.css","--shadow: 0 1px 2px 0 rgb(0 0 0 / 5%);"],
 ["apps/app/src/components/ui/theme.css","--shadow: var(--shadow);"],
+["apps/app/src/components/ui/theme.css","border-radius: inherit;"],
+["apps/app/src/components/ui/theme.css","box-shadow: 0 0 0 calc( var(--bb-sidebar-sticky-tier-height) + var(--bb-sidebar-sticky-tier-shield-top-height, 0px) + var(--bb-sidebar-sticky-tier-shield-bottom-height, 0px) ) var(--sidebar);"],
 ["apps/app/src/components/workspace-open-target/WorkspaceOpenTargetIcon.tsx","className={cn(className, \"shrink-0 rounded-sm\")}"],
 ["apps/app/src/components/workspace-open-target/WorkspaceOpenTargetIcon.tsx","className={cn(className, \"shrink-0 rounded-sm\")}"],
 ["apps/app/src/core-contributions/components/ThreadInfoEntries.tsx","className=\"-mx-1 h-5 rounded-sm font-normal text-foreground hover:bg-state-hover data-[state=open]:bg-state-hover\""],
