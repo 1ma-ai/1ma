@@ -12,7 +12,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../plugin/PluginSidebarFooterItems.tsx       |   2 +-
  .../plugin/management/AddPluginDialog.tsx     |   6 +-
  .../promptbox/CompactBeforeSendChip.tsx       |   2 +-
- .../promptbox/FailedVoiceRecordings.test.tsx  |  37 +++
+ .../promptbox/FailedVoiceRecordings.test.tsx  |  37 ++
  .../promptbox/FailedVoiceRecordings.tsx       |   2 +-
  .../promptbox/MicrophonePreferences.tsx       |   4 +-
  .../settings/BrowserImportDialog.tsx          |   4 +-
@@ -27,7 +27,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../ThreadPendingInteractionBanner.tsx        |   6 +-
  .../timeline/ThreadContextWindowDetails.tsx   |   2 +-
  .../UserQuestionInteractionContent.tsx        |   2 +-
- .../src/components/ui/corner-scale.test.ts    | 276 ++++++++++++++++++
+ .../src/components/ui/corner-scale.test.ts    | 491 ++++++++++++++++++
  apps/app/src/components/ui/detail-card.tsx    |   2 +-
  apps/app/src/components/ui/image-lightbox.tsx |   2 +-
  apps/app/src/components/ui/theme.css          |  15 +-
@@ -40,18 +40,20 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  packages/plugin-registry/r/chart.json         |   2 +-
  .../r/mcp-elicitation-field.json              |   2 +-
  .../r/mcp-elicitation-form.json               |   2 +-
+ .../plugin-registry/r/navigation-menu.json    |   2 +-
  .../r/resource-collection.json                |   2 +-
  .../r/resource-detail-shell.json              |   2 +-
  .../plugin-registry/r/resource-toolbar.json   |   2 +-
  .../r/schedule-time-fields.json               |   2 +-
- .../components/ui/activity-row-styles.test.ts |  21 ++
+ .../components/ui/activity-row-styles.test.ts |  21 +
  .../src/components/ui/activity-row-styles.ts  |  10 +-
  .../shared-ui/src/components/ui/chart.tsx     |   4 +-
  .../src/components/ui/diff-stats-tally.tsx    |   2 +-
  .../components/ui/mcp-elicitation-field.tsx   |   6 +-
  .../components/ui/mcp-elicitation-form.tsx    |   2 +-
+ .../src/components/ui/navigation-menu.tsx     |   2 +-
  .../src/components/ui/resource/collection.tsx |   2 +-
- .../components/ui/resource/corners.test.tsx   |  37 +++
+ .../components/ui/resource/corners.test.tsx   |  37 ++
  .../components/ui/resource/detail-shell.tsx   |   4 +-
  .../src/components/ui/resource/toolbar.tsx    |   2 +-
  .../components/ui/schedule-time-fields.tsx    |   2 +-
@@ -63,7 +65,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  plugins/docs/app.tsx                          |  10 +-
  plugins/git/ui/diff/GitDiffTabContent.tsx     |  10 +-
  plugins/memory/app.tsx                        |   6 +-
- .../plugin-api-docs/src/wireframes.test.tsx   |  21 ++
+ .../plugin-api-docs/src/wireframes.test.tsx   |  21 +
  plugins/plugin-api-docs/src/wireframes.tsx    |   4 +-
  plugins/prompt-library/app.tsx                |   4 +-
  plugins/provider-codex/app.tsx                |   6 +-
@@ -73,7 +75,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  plugins/tasks/editor/tasks-editor.tsx         |   8 +-
  plugins/tasks/shell/sidebar.tsx               |   2 +-
  plugins/tasks/shell/topbar.tsx                |   6 +-
- plugins/tasks/views/board/index.test.tsx      |  51 ++++
+ plugins/tasks/views/board/index.test.tsx      |  51 ++
  plugins/tasks/views/board/index.tsx           |  12 +-
  plugins/tasks/views/detail/rail.tsx           |   2 +-
  plugins/tasks/views/detail/threads.tsx        |   2 +-
@@ -82,10 +84,10 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  plugins/tasks/views/manage/manage-panel.tsx   |   2 +-
  .../tasks/views/manage/new-task-dialog.tsx    |   4 +-
  plugins/theme-preview/app.test.tsx            |  29 ++
- plugins/theme-preview/app.tsx                 |  60 ++--
+ plugins/theme-preview/app.tsx                 |  60 ++-
  plugins/theme-preview/taxonomy.ts             |   1 +
  plugins/workflows/src/app.tsx                 |   4 +-
- 80 files changed, 685 insertions(+), 159 deletions(-)
+ 82 files changed, 902 insertions(+), 161 deletions(-)
  create mode 100644 apps/app/src/components/promptbox/FailedVoiceRecordings.test.tsx
  create mode 100644 apps/app/src/components/showcase-hero/scene-primitives.test.tsx
  create mode 100644 apps/app/src/components/ui/corner-scale.test.ts
@@ -484,30 +486,37 @@ index 202f92d..13bb9c6 100644
        ) : null}
 diff --git a/apps/app/src/components/ui/corner-scale.test.ts b/apps/app/src/components/ui/corner-scale.test.ts
 new file mode 100644
-index 0000000..96d800a
+index 0000000..cde2d2e
 --- /dev/null
 +++ b/apps/app/src/components/ui/corner-scale.test.ts
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,491 @@
 +import { readdirSync, readFileSync, statSync } from "node:fs";
 +import { dirname, join, relative } from "node:path";
 +import { fileURLToPath } from "node:url";
++import ts from "typescript";
 +import { describe, expect, it } from "vitest";
 +
 +const CLASS_TOKEN = /[^\s"'`{},;]*rounded[^\s"'`{},;]*/gu;
 +const CORNER =
 +  /^(?:[^\s:]+:)*!?rounded(?:-(?:t|r|b|l|s|e|tl|tr|br|bl|ss|se|es|ee))?(?:-(.+?))?!?$/u;
 +const FRAME_RADIUS = "(--bb-frame-card-radius)";
-+const CLASS_STRING = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/gu;
 +const CONTROL_HEIGHT = /^h-\d/u;
 +const MARK_SIZE = /^size-(?:0\.5|1|1\.5|2|2\.5|3)$/u;
-+const MARK_CORNER = /^rounded-(?:xs|full|none)$/u;
++const MARK_WIDTH = /^w-(?:0\.5|1|1\.5|2|2\.5|3)$/u;
++const MARK_HEIGHT = /^h-(?:0\.5|1|1\.5|2|2\.5|3)$/u;
++const MARK_CORNER =
++  /^rounded(?:-(?:t|r|b|l|s|e|tl|tr|br|bl|ss|se|es|ee))?-(?:xs|full|none)$/u;
++const MARK_PX = 12;
 +const NOTICE_SURFACE =
 +  /(?:^|\s)bg-(?:surface-destructive|surface-warning|destructive\/\d+|warning\/\d+|success\/\d+)(?=\s|$)/u;
-+const INLINE_RADIUS =
-+  /(?:borderRadius\s*:\s*([^,}\n]+)|border-radius\s*:\s*([^;}"'`\n]+))/gu;
++const CSS_RADIUS =
++  /border(?:-(?:top|bottom|start|end))?(?:-(?:left|right|start|end))?-radius\s*:\s*([^;}"'`\n]+)/gu;
++const STYLE_RADIUS =
++  /^border(?:Top|Bottom|Start|End)?(?:Left|Right|Start|End)?Radius$/u;
 +const RADIUS_VALUE =
 +  /^(?:var\(--(?:bb-)?radius-([a-z0-9]+)\b.*\)|0|inherit|9999px|calc\(infinity \* 1px\))$/u;
-+const LITERAL = /^(?:-?\d|["'`])/u;
++const MARK_VALUE =
++  /^(?:var\(--(?:bb-)?radius-xs\b.*\)|0|9999px|calc\(infinity \* 1px\))$/u;
 +
 +const here = dirname(fileURLToPath(import.meta.url));
 +const repoRoot = join(here, "..", "..", "..", "..", "..");
@@ -544,82 +553,293 @@ index 0000000..96d800a
 +  }
 +}
 +
++type Text = { line: number; text: string };
++type StyleRadius = { line: number; source: string; value: ts.Expression };
++type Scan = {
++  texts: Text[];
++  radii: StyleRadius[];
++  marks: StyleRadius[];
++  consts: Map<string, ts.Expression>;
++};
++
 +function lineOf(source: string, index: number): number {
 +  return source.slice(0, index).split("\n").length;
 +}
 +
-+function cornerOffenders(source: string, _file?: string): string[] {
-+  const offenders: string[] = [];
-+  for (const match of source.matchAll(CLASS_TOKEN)) {
-+    if (match[0] === "rounded") continue;
-+    const corner = CORNER.exec(match[0]);
-+    if (!corner) continue;
-+    const step = corner[1];
-+    if (step === undefined || !(SCALE.has(step) || step === FRAME_RADIUS)) {
-+      offenders.push(`${lineOf(source, match.index)} ${match[0]}`);
++function propertyName(name: ts.PropertyName): string | undefined {
++  return ts.isIdentifier(name) ||
++    ts.isStringLiteral(name) ||
++    ts.isNoSubstitutionTemplateLiteral(name)
++    ? name.text
++    : undefined;
++}
++
++function unwrap(expression: ts.Expression): ts.Expression {
++  let current = expression;
++  while (
++    ts.isParenthesizedExpression(current) ||
++    ts.isAsExpression(current) ||
++    ts.isSatisfiesExpression(current) ||
++    ts.isNonNullExpression(current)
++  ) {
++    current = current.expression;
++  }
++  return current;
++}
++
++function resolve(
++  expression: ts.Expression,
++  consts: Map<string, ts.Expression>,
++  seen = new Set<string>(),
++): ts.Expression {
++  const current = unwrap(expression);
++  if (ts.isIdentifier(current)) {
++    const target = consts.get(current.text);
++    if (!target || seen.has(current.text)) return current;
++    seen.add(current.text);
++    return resolve(target, consts, seen);
++  }
++  if (ts.isPropertyAccessExpression(current)) {
++    const owner = resolve(current.expression, consts, seen);
++    if (!ts.isObjectLiteralExpression(owner)) return current;
++    for (const property of owner.properties) {
++      if (
++        ts.isPropertyAssignment(property) &&
++        propertyName(property.name) === current.name.text
++      ) {
++        return resolve(property.initializer, consts, seen);
++      }
 +    }
 +  }
-+  for (const match of source.matchAll(CLASS_STRING)) {
++  return current;
++}
++
++function scan(source: string, file: string): Scan {
++  const result: Scan = { texts: [], radii: [], marks: [], consts: new Map() };
++  if (file.endsWith(".css")) {
++    result.texts.push({ line: 1, text: source });
++    return result;
++  }
++  const sourceFile = ts.createSourceFile(
++    file,
++    source,
++    ts.ScriptTarget.Latest,
++    true,
++    file.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.TSX,
++  );
++  const line = (node: ts.Node) =>
++    sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line +
++    1;
++  const collect = (node: ts.Node): void => {
 +    if (
-+      match[0]
-+        .slice(1, -1)
-+        .split(/[\s"'`,]+/u)
-+        .includes("rounded")
++      ts.isVariableDeclaration(node) &&
++      ts.isIdentifier(node.name) &&
++      node.initializer &&
++      ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const
 +    ) {
-+      offenders.push(`${lineOf(source, match.index)} rounded`);
++      result.consts.set(node.name.text, node.initializer);
++    }
++    ts.forEachChild(node, collect);
++  };
++  collect(sourceFile);
++  const pixels = (value: ts.Expression | undefined) => {
++    const size = value && resolve(value, result.consts);
++    return size && ts.isNumericLiteral(size) ? Number(size.text) : Infinity;
++  };
++  const visit = (node: ts.Node): void => {
++    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
++    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
++      result.texts.push({ line: line(node), text: node.text });
++    } else if (ts.isTemplateExpression(node)) {
++      result.texts.push({
++        line: line(node),
++        text:
++          node.head.text +
++          node.templateSpans.map((span) => `\${}${span.literal.text}`).join(""),
++      });
++    } else if (ts.isObjectLiteralExpression(node)) {
++      const values = new Map<string, ts.Expression>();
++      for (const property of node.properties) {
++        if (ts.isPropertyAssignment(property)) {
++          const name = propertyName(property.name);
++          if (name !== undefined) values.set(name, property.initializer);
++        } else if (ts.isShorthandPropertyAssignment(property)) {
++          values.set(property.name.text, property.name);
++        }
++      }
++      const mark =
++        pixels(values.get("width")) <= MARK_PX &&
++        pixels(values.get("height")) <= MARK_PX;
++      for (const [name, value] of values) {
++        if (!STYLE_RADIUS.test(name)) continue;
++        const found = {
++          line: line(value),
++          source: `${name}: ${value.getText(sourceFile)}`,
++          value,
++        };
++        result.radii.push(found);
++        if (mark) result.marks.push(found);
++      }
++    } else if (
++      ts.isBinaryExpression(node) &&
++      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
++      ts.isPropertyAccessExpression(node.left) &&
++      STYLE_RADIUS.test(node.left.name.text)
++    ) {
++      result.radii.push({
++        line: line(node),
++        source: node.getText(sourceFile),
++        value: node.right,
++      });
++    }
++    ts.forEachChild(node, visit);
++  };
++  visit(sourceFile);
++  return result;
++}
++
++function literalText(expression: ts.Expression): string | undefined {
++  if (
++    ts.isStringLiteral(expression) ||
++    ts.isNoSubstitutionTemplateLiteral(expression)
++  ) {
++    return expression.text.trim();
++  }
++  if (ts.isNumericLiteral(expression)) return expression.text;
++  if (
++    ts.isPrefixUnaryExpression(expression) &&
++    expression.operator === ts.SyntaxKind.MinusToken
++  ) {
++    return `-${expression.operand.getText()}`;
++  }
++  return undefined;
++}
++
++function styleRadiusFits(
++  expression: ts.Expression,
++  consts: Map<string, ts.Expression>,
++  fits: (value: string) => boolean,
++  steps: Set<string>,
++): boolean {
++  const value = resolve(expression, consts);
++  if (ts.isConditionalExpression(value)) {
++    return (
++      styleRadiusFits(value.whenTrue, consts, fits, steps) &&
++      styleRadiusFits(value.whenFalse, consts, fits, steps)
++    );
++  }
++  const literal = literalText(value);
++  if (literal !== undefined) return literal === "" || fits(literal);
++  if (ts.isTemplateExpression(value) || ts.isBinaryExpression(value)) {
++    return false;
++  }
++  if (
++    ts.isCallExpression(value) &&
++    ts.isIdentifier(value.expression) &&
++    value.expression.text === "radius"
++  ) {
++    const step = value.arguments[0] && unwrap(value.arguments[0]);
++    return !(step && ts.isStringLiteral(step)) || steps.has(step.text);
++  }
++  return true;
++}
++
++function scaled(value: string): boolean {
++  const match = RADIUS_VALUE.exec(value);
++  return Boolean(match) && (match![1] === undefined || SCALE.has(match![1]));
++}
++
++function cornerOffenders(
++  source: string | Scan,
++  file = "fixture.tsx",
++): string[] {
++  const offenders: string[] = [];
++  const { texts, radii, consts } =
++    typeof source === "string" ? scan(source, file) : source;
++  for (const { line, text } of texts) {
++    for (const match of text.matchAll(CLASS_TOKEN)) {
++      const at = line + lineOf(text, match.index) - 1;
++      const corner = CORNER.exec(match[0]);
++      if (!corner) continue;
++      const step = corner[1];
++      if (step === undefined || !(SCALE.has(step) || step === FRAME_RADIUS)) {
++        offenders.push(`${at} ${match[0]}`);
++      }
++    }
++    for (const match of text.matchAll(CSS_RADIUS)) {
++      if (!scaled(match[1]!.trim())) {
++        offenders.push(
++          `${line + lineOf(text, match.index) - 1} ${match[0].trim()}`,
++        );
++      }
 +    }
 +  }
-+  for (const match of source.matchAll(INLINE_RADIUS)) {
-+    const raw = (match[1] ?? match[2])!.trim();
-+    if (match[1] !== undefined && !LITERAL.test(raw)) continue;
-+    const scaled = RADIUS_VALUE.exec(
-+      raw.replace(/^["'`](.*)["'`]$/u, "$1").trim(),
-+    );
-+    if (!scaled || (scaled[1] !== undefined && !SCALE.has(scaled[1]))) {
-+      offenders.push(`${lineOf(source, match.index)} ${match[0].trim()}`);
++  for (const { line, source: written, value } of radii) {
++    if (!styleRadiusFits(value, consts, scaled, SCALE)) {
++      offenders.push(`${line} ${written}`);
 +    }
 +  }
 +  return offenders;
 +}
 +
-+function* classStrings(): Generator<{
-+  at: string;
-+  classes: string[];
-+  lines: string[][];
-+}> {
-+  for (const root of roots) {
-+    for (const file of sourceFiles(root)) {
-+      if (file.endsWith(".css")) continue;
-+      const source = readFileSync(file, "utf8");
-+      for (const match of source.matchAll(CLASS_STRING)) {
-+        const text = match[0].slice(1, -1);
++function markOffenders(source: string | Scan, file = "fixture.tsx"): string[] {
++  const offenders: string[] = [];
++  const { texts, marks, consts } =
++    typeof source === "string" ? scan(source, file) : source;
++  for (const { line, text } of texts) {
++    const classes = text.split(/[\s"'`,]+/u);
++    const mark =
++      classes.some((token) => MARK_SIZE.test(token)) ||
++      (classes.some((token) => MARK_WIDTH.test(token)) &&
++        classes.some((token) => MARK_HEIGHT.test(token)));
++    if (!mark) continue;
++    for (const token of classes) {
++      if (/^rounded(?:-|$)/u.test(token) && !MARK_CORNER.test(token)) {
++        offenders.push(`${line} ${token}`);
++      }
++    }
++  }
++  for (const { line, source: written, value } of marks) {
++    if (
++      !styleRadiusFits(
++        value,
++        consts,
++        (literal) => MARK_VALUE.test(literal),
++        new Set(["xs", "full"]),
++      )
++    ) {
++      offenders.push(`${line} ${written}`);
++    }
++  }
++  return offenders;
++}
++
++const scans = roots.map((root) => ({
++  root: relative(repoRoot, root),
++  files: [...sourceFiles(root)].map((file) => {
++    const source = readFileSync(file, "utf8");
++    return {
++      at: relative(repoRoot, file),
++      css: file.endsWith(".css"),
++      corners: [...source.matchAll(CLASS_TOKEN)].length,
++      scan: scan(source, file),
++    };
++  }),
++}));
++
++function* classStrings(): Generator<{ at: string; classes: string[] }> {
++  for (const { files } of scans) {
++    for (const { at, css, scan: scanned } of files) {
++      if (css) continue;
++      for (const { line, text } of scanned.texts) {
 +        if (!text.includes("rounded")) continue;
 +        yield {
-+          at: `${relative(repoRoot, file)}:${lineOf(source, match.index)}`,
++          at: `${at}:${line}`,
 +          classes: text.split(/[\s"'`,]+/u).filter(Boolean),
-+          lines: text
-+            .split("\n")
-+            .map((line) => line.split(/[\s"'`,]+/u).filter(Boolean)),
 +        };
 +      }
 +    }
 +  }
-+}
-+
-+function markOffenders(source: string): string[] {
-+  const offenders: string[] = [];
-+  for (const match of source.matchAll(CLASS_STRING)) {
-+    for (const line of match[0].slice(1, -1).split("\n")) {
-+      const classes = line.split(/[\s"'`,]+/u).filter(Boolean);
-+      if (!classes.some((token) => MARK_SIZE.test(token))) continue;
-+      for (const token of classes) {
-+        if (/^rounded(?:-|$)/u.test(token) && !MARK_CORNER.test(token)) {
-+          offenders.push(`${lineOf(source, match.index)} ${token}`);
-+        }
-+      }
-+    }
-+  }
-+  return offenders;
 +}
 +
 +describe("corners", () => {
@@ -718,29 +938,26 @@ index 0000000..96d800a
 +
 +  it("come from the theme's scale, never a size of their own", () => {
 +    const offenders: string[] = [];
-+    for (const root of roots) {
-+      let corners = 0;
-+      for (const file of sourceFiles(root)) {
-+        const source = readFileSync(file, "utf8");
-+        corners += [...source.matchAll(CLASS_TOKEN)].length;
-+        for (const offender of cornerOffenders(source)) {
-+          offenders.push(`${relative(repoRoot, file)}:${offender}`);
++    for (const { root, files } of scans) {
++      expect(
++        files.reduce((sum, file) => sum + file.corners, 0),
++        root,
++      ).toBeGreaterThan(0);
++      for (const { at, scan: scanned } of files) {
++        for (const offender of cornerOffenders(scanned)) {
++          offenders.push(`${at}:${offender}`);
 +        }
 +      }
-+      expect(corners, relative(repoRoot, root)).toBeGreaterThan(0);
 +    }
 +    expect(offenders).toEqual([]);
 +  });
 +
 +  it("round marks of 12px and less with the smallest step, or fully", () => {
 +    const offenders: string[] = [];
-+    for (const { at, lines } of classStrings()) {
-+      for (const classes of lines) {
-+        if (!classes.some((token) => MARK_SIZE.test(token))) continue;
-+        for (const token of classes) {
-+          if (/^rounded(?:-|$)/u.test(token) && !MARK_CORNER.test(token)) {
-+            offenders.push(`${at} ${token}`);
-+          }
++    for (const { files } of scans) {
++      for (const { at, scan: scanned } of files) {
++        for (const offender of markOffenders(scanned)) {
++          offenders.push(`${at}:${offender}`);
 +        }
 +      }
 +    }
@@ -980,6 +1197,19 @@ index fd48acc..1f17e60 100644
        "type": "registry:ui",
        "target": "components/ui/mcp-elicitation-form.tsx"
      }
+diff --git a/packages/plugin-registry/r/navigation-menu.json b/packages/plugin-registry/r/navigation-menu.json
+index c28a7a9..2c64d0a 100644
+--- a/packages/plugin-registry/r/navigation-menu.json
++++ b/packages/plugin-registry/r/navigation-menu.json
+@@ -15,7 +15,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/navigation-menu.tsx",
+-      "content": "import * as React from \"react\";\nimport * as NavigationMenuPrimitive from \"@radix-ui/react-navigation-menu\";\nimport { cva } from \"class-variance-authority\";\n\nimport { cn } from \"../../lib/utils\";\nimport { Icon } from \"./icon\";\n\nconst NavigationMenu = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Root>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Root>\n>(({ className, children, ...props }, ref) => (\n  <NavigationMenuPrimitive.Root\n    ref={ref}\n    className={cn(\n      \"relative z-10 flex max-w-max flex-1 items-center justify-center\",\n      className,\n    )}\n    {...props}\n  >\n    {children}\n    <NavigationMenuViewport />\n  </NavigationMenuPrimitive.Root>\n));\nNavigationMenu.displayName = NavigationMenuPrimitive.Root.displayName;\n\nconst NavigationMenuList = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.List>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.List>\n>(({ className, ...props }, ref) => (\n  <NavigationMenuPrimitive.List\n    ref={ref}\n    className={cn(\n      \"group flex flex-1 list-none items-center justify-center space-x-1\",\n      className,\n    )}\n    {...props}\n  />\n));\nNavigationMenuList.displayName = NavigationMenuPrimitive.List.displayName;\n\nconst NavigationMenuItem = NavigationMenuPrimitive.Item;\n\nconst navigationMenuTriggerStyle = cva(\n  \"group inline-flex h-9 w-max items-center justify-center rounded-md bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus:outline-none disabled:pointer-events-none disabled:opacity-50 data-[state=open]:text-accent-foreground data-[state=open]:bg-accent/50 data-[state=open]:hover:bg-accent data-[state=open]:focus:bg-accent\",\n);\n\nconst NavigationMenuTrigger = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Trigger>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Trigger>\n>(({ className, children, ...props }, ref) => (\n  <NavigationMenuPrimitive.Trigger\n    ref={ref}\n    className={cn(navigationMenuTriggerStyle(), \"group\", className)}\n    {...props}\n  >\n    {children}{\" \"}\n    <Icon\n      name=\"ChevronDown\"\n      className=\"relative top-[1px] ml-1 h-3 w-3 transition duration-300 group-data-[state=open]:rotate-180\"\n      aria-hidden=\"true\"\n    />\n  </NavigationMenuPrimitive.Trigger>\n));\nNavigationMenuTrigger.displayName = NavigationMenuPrimitive.Trigger.displayName;\n\nconst NavigationMenuContent = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Content>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Content>\n>(({ className, ...props }, ref) => (\n  <NavigationMenuPrimitive.Content\n    ref={ref}\n    className={cn(\n      \"left-0 top-0 w-full data-[motion^=from-]:animate-in data-[motion^=to-]:animate-out data-[motion^=from-]:fade-in data-[motion^=to-]:fade-out data-[motion=from-end]:slide-in-from-right-52 data-[motion=from-start]:slide-in-from-left-52 data-[motion=to-end]:slide-out-to-right-52 data-[motion=to-start]:slide-out-to-left-52 md:absolute md:w-auto \",\n      className,\n    )}\n    {...props}\n  />\n));\nNavigationMenuContent.displayName = NavigationMenuPrimitive.Content.displayName;\n\nconst NavigationMenuLink = NavigationMenuPrimitive.Link;\n\nconst NavigationMenuViewport = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Viewport>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Viewport>\n>(({ className, ...props }, ref) => (\n  <div className={cn(\"absolute left-0 top-full flex justify-center\")}>\n    <NavigationMenuPrimitive.Viewport\n      className={cn(\n        \"origin-top-center relative mt-1.5 h-[var(--radix-navigation-menu-viewport-height)] w-full overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-90 md:w-[var(--radix-navigation-menu-viewport-width)]\",\n        className,\n      )}\n      ref={ref}\n      {...props}\n    />\n  </div>\n));\nNavigationMenuViewport.displayName =\n  NavigationMenuPrimitive.Viewport.displayName;\n\nconst NavigationMenuIndicator = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Indicator>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Indicator>\n>(({ className, ...props }, ref) => (\n  <NavigationMenuPrimitive.Indicator\n    ref={ref}\n    className={cn(\n      \"top-full z-[1] flex h-1.5 items-end justify-center overflow-hidden data-[state=visible]:animate-in data-[state=hidden]:animate-out data-[state=hidden]:fade-out data-[state=visible]:fade-in\",\n      className,\n    )}\n    {...props}\n  >\n    <div className=\"relative top-[60%] h-2 w-2 rotate-45 rounded-tl-sm bg-border shadow-md\" />\n  </NavigationMenuPrimitive.Indicator>\n));\nNavigationMenuIndicator.displayName =\n  NavigationMenuPrimitive.Indicator.displayName;\n\nexport {\n  navigationMenuTriggerStyle,\n  NavigationMenu,\n  NavigationMenuList,\n  NavigationMenuItem,\n  NavigationMenuContent,\n  NavigationMenuTrigger,\n  NavigationMenuLink,\n  NavigationMenuIndicator,\n  NavigationMenuViewport,\n};\n",
++      "content": "import * as React from \"react\";\nimport * as NavigationMenuPrimitive from \"@radix-ui/react-navigation-menu\";\nimport { cva } from \"class-variance-authority\";\n\nimport { cn } from \"../../lib/utils\";\nimport { Icon } from \"./icon\";\n\nconst NavigationMenu = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Root>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Root>\n>(({ className, children, ...props }, ref) => (\n  <NavigationMenuPrimitive.Root\n    ref={ref}\n    className={cn(\n      \"relative z-10 flex max-w-max flex-1 items-center justify-center\",\n      className,\n    )}\n    {...props}\n  >\n    {children}\n    <NavigationMenuViewport />\n  </NavigationMenuPrimitive.Root>\n));\nNavigationMenu.displayName = NavigationMenuPrimitive.Root.displayName;\n\nconst NavigationMenuList = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.List>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.List>\n>(({ className, ...props }, ref) => (\n  <NavigationMenuPrimitive.List\n    ref={ref}\n    className={cn(\n      \"group flex flex-1 list-none items-center justify-center space-x-1\",\n      className,\n    )}\n    {...props}\n  />\n));\nNavigationMenuList.displayName = NavigationMenuPrimitive.List.displayName;\n\nconst NavigationMenuItem = NavigationMenuPrimitive.Item;\n\nconst navigationMenuTriggerStyle = cva(\n  \"group inline-flex h-9 w-max items-center justify-center rounded-md bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus:outline-none disabled:pointer-events-none disabled:opacity-50 data-[state=open]:text-accent-foreground data-[state=open]:bg-accent/50 data-[state=open]:hover:bg-accent data-[state=open]:focus:bg-accent\",\n);\n\nconst NavigationMenuTrigger = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Trigger>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Trigger>\n>(({ className, children, ...props }, ref) => (\n  <NavigationMenuPrimitive.Trigger\n    ref={ref}\n    className={cn(navigationMenuTriggerStyle(), \"group\", className)}\n    {...props}\n  >\n    {children}{\" \"}\n    <Icon\n      name=\"ChevronDown\"\n      className=\"relative top-[1px] ml-1 h-3 w-3 transition duration-300 group-data-[state=open]:rotate-180\"\n      aria-hidden=\"true\"\n    />\n  </NavigationMenuPrimitive.Trigger>\n));\nNavigationMenuTrigger.displayName = NavigationMenuPrimitive.Trigger.displayName;\n\nconst NavigationMenuContent = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Content>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Content>\n>(({ className, ...props }, ref) => (\n  <NavigationMenuPrimitive.Content\n    ref={ref}\n    className={cn(\n      \"left-0 top-0 w-full data-[motion^=from-]:animate-in data-[motion^=to-]:animate-out data-[motion^=from-]:fade-in data-[motion^=to-]:fade-out data-[motion=from-end]:slide-in-from-right-52 data-[motion=from-start]:slide-in-from-left-52 data-[motion=to-end]:slide-out-to-right-52 data-[motion=to-start]:slide-out-to-left-52 md:absolute md:w-auto \",\n      className,\n    )}\n    {...props}\n  />\n));\nNavigationMenuContent.displayName = NavigationMenuPrimitive.Content.displayName;\n\nconst NavigationMenuLink = NavigationMenuPrimitive.Link;\n\nconst NavigationMenuViewport = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Viewport>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Viewport>\n>(({ className, ...props }, ref) => (\n  <div className={cn(\"absolute left-0 top-full flex justify-center\")}>\n    <NavigationMenuPrimitive.Viewport\n      className={cn(\n        \"origin-top-center relative mt-1.5 h-[var(--radix-navigation-menu-viewport-height)] w-full overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-90 md:w-[var(--radix-navigation-menu-viewport-width)]\",\n        className,\n      )}\n      ref={ref}\n      {...props}\n    />\n  </div>\n));\nNavigationMenuViewport.displayName =\n  NavigationMenuPrimitive.Viewport.displayName;\n\nconst NavigationMenuIndicator = React.forwardRef<\n  React.ElementRef<typeof NavigationMenuPrimitive.Indicator>,\n  React.ComponentPropsWithoutRef<typeof NavigationMenuPrimitive.Indicator>\n>(({ className, ...props }, ref) => (\n  <NavigationMenuPrimitive.Indicator\n    ref={ref}\n    className={cn(\n      \"top-full z-[1] flex h-1.5 items-end justify-center overflow-hidden data-[state=visible]:animate-in data-[state=hidden]:animate-out data-[state=hidden]:fade-out data-[state=visible]:fade-in\",\n      className,\n    )}\n    {...props}\n  >\n    <div className=\"relative top-[60%] h-2 w-2 rotate-45 rounded-tl-xs bg-border shadow-md\" />\n  </NavigationMenuPrimitive.Indicator>\n));\nNavigationMenuIndicator.displayName =\n  NavigationMenuPrimitive.Indicator.displayName;\n\nexport {\n  navigationMenuTriggerStyle,\n  NavigationMenu,\n  NavigationMenuList,\n  NavigationMenuItem,\n  NavigationMenuContent,\n  NavigationMenuTrigger,\n  NavigationMenuLink,\n  NavigationMenuIndicator,\n  NavigationMenuViewport,\n};\n",
+       "type": "registry:ui",
+       "target": "components/ui/navigation-menu.tsx"
+     }
 diff --git a/packages/plugin-registry/r/resource-collection.json b/packages/plugin-registry/r/resource-collection.json
 index 8f55e0d..d670002 100644
 --- a/packages/plugin-registry/r/resource-collection.json
@@ -1159,6 +1389,19 @@ index efb733a..dba42fe 100644
                  <Icon
                    name="Globe"
                    className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+diff --git a/packages/shared-ui/src/components/ui/navigation-menu.tsx b/packages/shared-ui/src/components/ui/navigation-menu.tsx
+index 06f1265..7dc4cf0 100644
+--- a/packages/shared-ui/src/components/ui/navigation-menu.tsx
++++ b/packages/shared-ui/src/components/ui/navigation-menu.tsx
+@@ -110,7 +110,7 @@ const NavigationMenuIndicator = React.forwardRef<
+     )}
+     {...props}
+   >
+-    <div className="relative top-[60%] h-2 w-2 rotate-45 rounded-tl-sm bg-border shadow-md" />
++    <div className="relative top-[60%] h-2 w-2 rotate-45 rounded-tl-xs bg-border shadow-md" />
+   </NavigationMenuPrimitive.Indicator>
+ ));
+ NavigationMenuIndicator.displayName =
 diff --git a/packages/shared-ui/src/components/ui/resource/collection.tsx b/packages/shared-ui/src/components/ui/resource/collection.tsx
 index 7a2a7ba..1288062 100644
 --- a/packages/shared-ui/src/components/ui/resource/collection.tsx
@@ -1953,7 +2196,7 @@ index a9344d1..aea5c84 100644
      const selections: Array<{ themeId: string }> = [];
      renderPreview({
 diff --git a/plugins/theme-preview/app.tsx b/plugins/theme-preview/app.tsx
-index ff27e6b..01f1cbe 100644
+index ff27e6b..8595a69 100644
 --- a/plugins/theme-preview/app.tsx
 +++ b/plugins/theme-preview/app.tsx
 @@ -107,11 +107,19 @@ const SANS = v("font-sans", "ui-sans-serif, system-ui, sans-serif");
@@ -2157,7 +2400,7 @@ index ff27e6b..01f1cbe 100644
              width: w,
              height: h,
 -            borderRadius: 3,
-+            borderRadius: radius("sm"),
++            borderRadius: radius(Math.max(w, h) <= 12 ? "xs" : "sm"),
              flex: "none",
              background: swatch?.[key] ?? "transparent",
              boxShadow: `inset 0 0 0 1px ${swatch?.[key] ? v("border-hairline", v("border")) : v("border")}`,

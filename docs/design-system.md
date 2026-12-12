@@ -36,11 +36,16 @@ static theme block), so an inline style or a plugin's CSS takes a step as
 outside a class is `calc(infinity * 1px)`. A plugin that draws inside a web
 page passes the steps it needs into the page as its own variables (the
 annotation overlay's `--bb-radius-sm` and `--bb-radius-md`). bb's
-`corner-scale.test.ts` holds these rules: it reads the steps from
-`theme.css` and fails on any other corner, as a class in any syntax
-(across lines, in nested templates, with variants and `!`) or as an inline
-or CSS radius, in the app, shared components and plugins. It also fails
-when a mark of 12px or less takes a step other than `xs` or `full`.
+`corner-scale.test.ts` holds these rules. It reads the steps from
+`theme.css` and parses every source with TypeScript, so it fails on any
+other corner: as a class in any string (across lines, in nested templates,
+with variants and `!`), as an inline radius or one of its sides (a number,
+a string, a constant or object field holding one, or a formula of its
+own), or as a CSS radius, in the app, shared components and plugins. It
+also fails when a mark of 12px or less (a `size-*` class, a `w-*` and
+`h-*` pair, or an inline width and height) takes a step other than `xs`
+or `full`. A mark sized at run time, such as Theme Preview's colour
+swatches, has its own test.
 
 ## Principles
 
