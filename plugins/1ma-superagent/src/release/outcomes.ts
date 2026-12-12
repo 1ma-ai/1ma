@@ -19,8 +19,9 @@ const some = (prs: readonly number[]) => ({ prs: prs.slice(0, ROWS), prCount: pr
 
 // What happened to one release target's merges, deploys, stops and reviews in [from, to): counts and
 // the newest few cases, so a weekly review can name what failed and what the review let through.
-// Rows that store a repository count only when it is the target's; the others belong to the id,
-// which the settings refuse to reuse for another repository while its history lasts.
+// Rows that store a repository count only when it is the target's: deploys and runs written before
+// they stored one count for none. The others belong to the id, which the settings refuse to
+// reuse for another repository while its history lasts.
 export function releaseOutcomes(db: Database.Database, target: Target, from: number, to: number) {
   const id = target.id;
   const window = [id, from, to] as const;
@@ -49,8 +50,9 @@ export function releaseOutcomes(db: Database.Database, target: Target, from: num
           deploys: counts(
             all<Counted>(
               `SELECT state AS key, COUNT(*) AS n FROM release_landings
-               WHERE target_id = ? AND kind = 'deploy' AND ended_at >= ? AND ended_at < ? GROUP BY state`,
-              ...window,
+               WHERE target_id = ? AND deploy_repo = ? AND kind = 'deploy'
+                 AND ended_at >= ? AND ended_at < ? GROUP BY state`,
+              ...owned,
             ),
           ),
           // Each failed deploy, the pull requests merged as its commit, and the first deploy that
@@ -63,17 +65,20 @@ export function releaseOutcomes(db: Database.Database, target: Target, from: num
             detail: string | null;
           }>(
             `SELECT created_at, ended_at, commit_sha, state, detail FROM release_landings
-             WHERE target_id = ? AND kind = 'deploy' AND state IN ('failed', 'not_run', 'stopped')
+             WHERE target_id = ? AND deploy_repo = ? AND kind = 'deploy'
+               AND state IN ('failed', 'not_run', 'stopped')
                AND ended_at >= ? AND ended_at < ? ORDER BY ended_at DESC LIMIT ${ROWS}`,
-            ...window,
+            ...owned,
           ).map((row) => {
             const after = db
               .prepare(
                 `SELECT commit_sha, ended_at FROM release_landings
-                 WHERE target_id = ? AND kind = 'deploy' AND state = 'done' AND created_at > ?
-                 ORDER BY created_at LIMIT 1`,
+                 WHERE target_id = ? AND deploy_repo = ? AND kind = 'deploy' AND state = 'done'
+                   AND created_at > ? ORDER BY created_at LIMIT 1`,
               )
-              .get(id, row.created_at) as { commit_sha: string; ended_at: number } | undefined;
+              .get(id, target.repo, row.created_at) as
+              | { commit_sha: string; ended_at: number }
+              | undefined;
             return {
               at: iso(row.ended_at),
               commit: row.commit_sha,

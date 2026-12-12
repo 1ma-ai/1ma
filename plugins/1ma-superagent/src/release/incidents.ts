@@ -736,7 +736,7 @@ export class Incidents {
   }
 
   // The newest attempt of the target: its commit, how it ended, why, and the end of its output.
-  // A run of another repository under the same target id, or of an unknown one, is left out.
+  // An attempt of another repository under the same target id, or of an unknown one, is left out.
   private lastAttempt(target: Target, repo: string) {
     if (target.landing === "github") {
       const landing = this.db
@@ -750,13 +750,15 @@ export class Incidents {
             merge_sha: string | null;
             head: string | null;
             detail: string | null;
+            repo: string | null;
           }
         >(
-          `SELECT attempt_id, kind, state, commit_sha, merge_sha, head, detail FROM release_landings
+          `SELECT attempt_id, kind, state, commit_sha, merge_sha, head, detail,
+             COALESCE(repo, deploy_repo) AS repo FROM release_landings
            WHERE target_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
         )
         .get(target.id);
-      return landing === undefined
+      return landing === undefined || landing.repo !== repo
         ? null
         : {
             attempt: landing.attempt_id,

@@ -50,14 +50,15 @@ function fixture() {
     state: string,
     at: number,
     detail: string | null = null,
+    repo: string | null = "a/b",
   ) =>
     db
       .prepare(
         `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
-           deadline, detail, created_at, ended_at)
-         VALUES ('gh', ?, 'deploy', ?, ?, ?, 0, ?, ?, ?)`,
+           deadline, detail, created_at, ended_at, deploy_repo)
+         VALUES ('gh', ?, 'deploy', ?, ?, ?, 0, ?, ?, ?, ?)`,
       )
-      .run(attempt, state, commit, at - 1, detail, at - 1, at);
+      .run(attempt, state, commit, at - 1, detail, at - 1, at, repo);
   const review = (
     attempt: string,
     pr: number,
@@ -128,6 +129,25 @@ describe("release outcomes", () => {
       sameCommit: true,
       hoursLater: 1,
     });
+  });
+
+  it("leaves out deploys of another repository and those written before deploys stored one", () => {
+    const f = fixture();
+    f.deploy("d0", X, "not_run", IN - 2 * HOUR, "old repo deploy detail", null);
+    f.deploy("d1", X, "failed", IN - HOUR, "other repo deploy detail", "old/app");
+    f.deploy("d2", X, "done", IN - HOUR / 2, null, "old/app");
+    f.deploy("d3", Y, "failed", IN, "own deploy detail");
+    f.deploy("d4", Y, "done", IN + HOUR, null, null);
+    f.deploy("d5", Z, "done", IN + 3 * HOUR);
+    const out = releaseOutcomes(f.db, github, FROM, TO);
+    expect(out.deploys).toEqual({ failed: 1, done: 1 });
+    expect(out.failedDeploys).toEqual([
+      expect.objectContaining({
+        detail: "own deploy detail",
+        nextDone: { commit: Z, sameCommit: false, hoursLater: 3 },
+      }),
+    ]);
+    expect(JSON.stringify(out)).not.toMatch(/old repo|other repo/);
   });
 
   it("counts a push target's runs where they finished and names every run that did not release", () => {

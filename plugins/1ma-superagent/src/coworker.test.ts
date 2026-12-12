@@ -215,7 +215,7 @@ describe("the coworker's release tools", () => {
     await harness.lifecycle.dispose();
   });
 
-  it("do not show another repository the deploys its target id made before deploys kept their repository", async () => {
+  it("show no repository the deploys its target id made before deploys kept their repository", async () => {
     const github = {
       id: TARGET.id,
       repo: TARGET.repo,
@@ -269,15 +269,20 @@ describe("the coworker's release tools", () => {
           { threadId: MEMBER, projectId: "proj_app" },
         ),
       );
-    expect(await outcomes()).toContain("old repo deploy detail");
+    const shows = async (repo: string) => {
+      const text = await outcomes();
+      expect(text).toContain(repo);
+      expect(text).not.toContain("old repo deploy detail");
+      expect(text).not.toContain("not_run");
+    };
+    await shows("example/app");
     await harness.behavior.setSettings({
       releaseTargets: JSON.stringify([{ ...github, repo: "example/new" }]),
       coworkerRepo: "example/new",
     });
     remote = "https://github.com/example/new.git";
-    expect(await outcomes()).not.toContain("old repo deploy detail");
-    expect(await outcomes()).not.toContain("not_run");
-    expect(await outcomes()).not.toContain(strings.notCoworker);
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    await shows("example/new");
     await harness.lifecycle.dispose();
   });
 

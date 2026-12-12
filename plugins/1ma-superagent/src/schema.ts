@@ -534,10 +534,6 @@ export const MIGRATIONS: string[] = [
   `CREATE INDEX release_pass_log_target ON release_pass_log (target_id, id)`,
   // The repository a run released, so data of a target id moved to another repository stays apart.
   `ALTER TABLE release_runs ADD COLUMN repo TEXT`,
-  // The repository a target id deployed for: deploy rows carry no repository of their own.
-  `CREATE TABLE release_deploy_repos (
-    target_id TEXT NOT NULL,
-    repo TEXT NOT NULL,
-    PRIMARY KEY (target_id, repo)
-  ) STRICT`,
+  // The repository a deploy released. Deploys written before have none and count for no repository.
+  `ALTER TABLE release_landings ADD COLUMN deploy_repo TEXT`,
 ];

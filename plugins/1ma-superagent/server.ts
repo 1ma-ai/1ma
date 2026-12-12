@@ -179,7 +179,6 @@ export function createPlugin(options: SuperagentOptions = {}) {
       recordPath: recordPath(process.env),
     });
     let config = toConfig(initial, localFacts());
-    if (landings.bindDeploys(config.releaseTargets)) config = toConfig(initial, localFacts());
     let generation = 0;
     const warnRepos = (raw: string) => {
       const problem = reposProblem(raw);

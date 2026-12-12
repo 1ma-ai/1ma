@@ -1116,8 +1116,10 @@ export class LandingStore {
       )
         return false;
       this.db
-        .prepare("INSERT OR IGNORE INTO release_deploy_repos (target_id, repo) VALUES (?, ?)")
-        .run(lease.targetId, deploy.repo);
+        .prepare(
+          "UPDATE release_landings SET deploy_repo = ? WHERE target_id = ? AND attempt_id = ?",
+        )
+        .run(deploy.repo, lease.targetId, deploy.attemptId);
       return true;
     })();
   }
@@ -1632,12 +1634,6 @@ export class LandingStore {
         targetId,
       );
       const retries = held === null ? 0 : this.deleteUnheldRetries(targetId, held);
-      run(
-        `DELETE FROM release_deploy_repos WHERE target_id = ? AND NOT EXISTS
-           (SELECT 1 FROM release_landings WHERE target_id = ? AND kind = 'deploy')`,
-        targetId,
-        targetId,
-      );
       return { landings, decisions, reported, incidents, retries };
     });
   }
@@ -1650,40 +1646,14 @@ export class LandingStore {
          UNION SELECT DISTINCT target_id, repo FROM release_reviews
          UNION SELECT DISTINCT target_id, repo FROM release_incident_tasks
          UNION SELECT DISTINCT target_id, repo FROM release_owed
-         UNION SELECT target_id, repo FROM release_deploy_repos`,
+         UNION SELECT DISTINCT target_id, deploy_repo FROM release_landings
+           WHERE deploy_repo IS NOT NULL`,
       )
       .all();
     const used = new Map<string, Set<string>>();
     for (const row of rows)
       used.set(row.target_id, (used.get(row.target_id) ?? new Set()).add(row.repo));
     return used;
-  }
-
-  // Deploys kept from before deploys recorded their repository get one when this version starts:
-  // the repositories the target id's other history names, else the repository the id is configured
-  // with now, the one it deployed for. An id with neither stays unbound. Returns whether any was bound.
-  bindDeploys(targets: readonly { id: string; repo: string }[]) {
-    const unbound = this.db
-      .prepare<[], { target_id: string }>(
-        `SELECT DISTINCT target_id FROM release_landings l WHERE kind = 'deploy'
-           AND NOT EXISTS (SELECT 1 FROM release_deploy_repos d WHERE d.target_id = l.target_id)`,
-      )
-      .all();
-    if (unbound.length === 0) return false;
-    const used = this.usedRepos();
-    const bind = this.db.prepare(
-      "INSERT OR IGNORE INTO release_deploy_repos (target_id, repo) VALUES (?, ?)",
-    );
-    let bound = false;
-    this.db.transaction(() => {
-      for (const { target_id: id } of unbound) {
-        const configured = targets.find((target) => target.id === id)?.repo;
-        const repos = [...(used.get(id) ?? (configured === undefined ? [] : [configured]))];
-        for (const repo of repos) bind.run(id, repo);
-        bound ||= repos.length > 0;
-      }
-    })();
-    return bound;
   }
 
   usedLandings(): UsedLandings {

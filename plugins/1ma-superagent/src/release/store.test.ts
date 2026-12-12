@@ -2,7 +2,6 @@ import Database from "better-sqlite3";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type { z } from "zod";
 import { MIGRATIONS } from "../schema.js";
-import { repoChanged } from "./contract.js";
 import { type Action, type Line, NOTHING_TO_RETRY, type Retryable } from "./landing-core.js";
 import {
   DEADLINE_MARGIN_MS,
@@ -105,7 +104,6 @@ describe("target lease", () => {
       "release_decisions",
       "release_reported",
       "release_incidents",
-      "release_deploy_repos",
     ])
       expect(count(db, table)).toBe(0);
   });
@@ -613,36 +611,22 @@ describe("deploy repositories", () => {
     expect(store.usedRepos()).toEqual(new Map());
   });
 
-  it("are given to deploys kept from before deploys recorded them when this version starts", () => {
+  it("count for no repository when written before deploys stored one", () => {
     const db = new Database(":memory:");
     for (const statement of MIGRATIONS.slice(0, -1)) db.exec(statement);
-    const deploy = db.prepare(
+    db.prepare(
       `INSERT INTO release_landings (target_id, attempt_id, kind, state, commit_sha, started_at,
          deadline, created_at, ended_at)
-       VALUES (?, 'd1', 'deploy', 'not_run', ?, 1, 1, 1, 2)`,
-    );
-    for (const id of ["app", "merged", "gone"]) deploy.run(id, G);
-    db.prepare(
-      `INSERT INTO release_landings (target_id, attempt_id, kind, state, repo, pr, head, base,
-         deadline, created_at, ended_at)
-       VALUES ('merged', 'm1', 'merge', 'not_merged', 'old/m', 7, ?, ?, 1, 1, 2)`,
-    ).run(H, M);
+       VALUES (?, 'd0', 'deploy', 'not_run', ?, 1, 1, 1, 2)`,
+    ).run(TARGET, G);
     db.exec(must(MIGRATIONS.at(-1)));
     const store = new LandingStore(db);
-    const configured = [
-      { id: "app", repo: "old/app" },
-      { id: "merged", repo: "new/m" },
-    ];
-    expect(store.bindDeploys(configured)).toBe(true);
-    const bound = new Map([
-      ["app", new Set(["old/app"])],
-      ["merged", new Set(["old/m"])],
-    ]);
-    expect(store.usedRepos()).toEqual(bound);
-    // Bound once: a later move of the id is refused, not bound again.
-    expect(store.bindDeploys([{ id: "app", repo: "new/app" }])).toBe(false);
-    expect(store.usedRepos()).toEqual(bound);
-    expect(repoChanged({ id: "app", repo: "new/app" }, store.usedRepos())).toBe(true);
+    expect(store.usedRepos()).toEqual(new Map());
+    const lease = must(store.takeLease(TARGET, "t", 3));
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: "new/app" }, 3),
+    ).toBe(true);
+    expect(store.usedRepos()).toEqual(new Map([[TARGET, new Set(["new/app"])]]));
   });
 });
 
