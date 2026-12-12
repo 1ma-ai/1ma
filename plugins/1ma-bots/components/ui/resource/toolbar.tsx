@@ -481,7 +481,7 @@ export const ResourceControlButton = forwardRef<
             {count !== undefined && count > 0 ? (
               <span
                 aria-hidden
-                className="rounded bg-surface-recessed px-1 text-2xs"
+                className="rounded-sm bg-surface-recessed px-1 text-2xs"
               >
                 {count}
               </span>

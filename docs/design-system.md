@@ -15,6 +15,7 @@ December 2026).
 
 | Class             | 1ma    | Tailwind's default |
 | ----------------- | ------ | ------------------ |
+| `rounded-xs`      | 2px    | 2px                |
 | `rounded-sm`      | 4px    | 4px                |
 | `rounded-compact` | 6px    | (none)             |
 | `rounded-md`      | 8px    | 6px                |
@@ -25,7 +26,12 @@ December 2026).
 The steps are `calc(var(--radius) ± n)` with `--radius` 8px, in
 `apps/app/src/components/ui/theme.css` of the prepared tree. Do not use
 `rounded-2xl`, `rounded-3xl`, bare `rounded` or arbitrary values such as
-`rounded-[10px]`: they are outside the scale.
+`rounded-[10px]`: they are outside the scale and do not follow a theme's
+`--radius`. The only other value is `rounded-[inherit]`, for an overlay that
+repeats its parent's corner (a card's focus ring). bb's
+`corner-scale.test.ts` holds this rule: it reads the steps from `theme.css`
+and fails on any other corner class in the app, shared components and
+plugins.
 
 ## Principles
 
@@ -48,14 +54,15 @@ The steps are `calc(var(--radius) ± n)` with `--radius` 8px, in
 
 ## Corners by role
 
-| Role                                                                                                                                                                                | Step      |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| Menu and select items, badges, inline code, inline text buttons, buttons of 20px and less, text-line placeholders                                                                   | `sm`      |
-| Sidebar rows (projects, tasks, sections), list rows of 24–32px, tab pills, tooltips, compact 28px fields (see "Controls"), question options, timeline work rows, tool result frames | `compact` |
-| Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, code, diff and terminal blocks, diagrams, list containers                                       | `md`      |
-| Cards (in the chat too: browser previews, document and task cards and notices, workflow cards), settings groups, empty states, the tab list                                         | `lg`      |
-| Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble and its placeholder, cards on and above the composer, the queue, the question card        | `xl`      |
-| Avatars, status dots and icon placeholders, buttons that send to the agent (see below)                                                                                              | `full`    |
+| Role                                                                                                                                                                                                                                                                    | Step      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Marks under 12px: chart legend swatches, the squares of the diff tally, parts of a drawn icon                                                                                                                                                                           | `xs`      |
+| Menu and select items, badges, inline code, inline text buttons, buttons of 20px and less, text-line placeholders                                                                                                                                                       | `sm`      |
+| Sidebar rows (projects, tasks, sections), list rows of 24–32px, tab pills, tooltips, compact 28px fields (see "Controls"), question options (an MCP form's too), timeline and card work rows, tool result frames                                                        | `compact` |
+| Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, toasts (as in t3), code, diff and terminal blocks, diagrams, list containers                                                                                                        | `md`      |
+| Cards (in the chat too: browser previews, document and task cards, workflow cards), notices everywhere (errors, warnings and hints in cards, dialogs, settings and plugins), settings groups, panels inside dialogs, resource detail panels, empty states, the tab list | `lg`      |
+| Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble and its placeholder, cards on and above the composer, the queue, the question card                                                                                            | `xl`      |
+| Avatars, status dots and icon placeholders, buttons that send to the agent (see below)                                                                                                                                                                                  | `full`    |
 
 Buttons that send the person's message or typed answer to the agent are
 round, as in t3: the composer's send and stop (and its voice controls), the

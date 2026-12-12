@@ -367,7 +367,7 @@ export function ResourceBrowseCard({
           tabIndex={pointerOnlyOpen ? -1 : undefined}
           data-resource-card-pointer-action={pointerOnlyOpen ? "" : undefined}
           onClick={(event) => onOpen(event.currentTarget)}
-          className="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default"
+          className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default"
         />
       ) : null}
       {hasLeading ? (

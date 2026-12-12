@@ -18,9 +18,9 @@ export function ResourceDetailPanel({
       className={cn(
         "overflow-hidden",
         surface === "raised" &&
-          "rounded-md border border-border bg-surface-raised shadow-sm",
+          "rounded-lg border border-border bg-surface-raised shadow-sm",
         surface === "recessed" &&
-          "rounded-md border border-border bg-surface-recessed/70",
+          "rounded-lg border border-border bg-surface-recessed/70",
         className,
       )}
     >
