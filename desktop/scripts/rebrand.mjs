@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   readdirSync,
@@ -49,6 +50,23 @@ const VISIBLE_PROPERTIES = new Set([
 
 export function loadRules(directory = REBRAND_DIR) {
   return JSON.parse(readFileSync(path.join(directory, "rules.json"), "utf8"));
+}
+
+const ONE_MA_COMMIT = "<oneMaCommit>";
+
+// A testReplace rule may expect a value prepare pins to the 1ma commit the tree
+// is prepared from; <oneMaCommit> in its replacement stands for that commit.
+export function withOneMaCommit(rules, commit) {
+  if (!/^[0-9a-f]{40}$/.test(commit)) {
+    throw new Error(`testReplace rules take a full 1ma commit, not ${JSON.stringify(commit)}`);
+  }
+  return {
+    ...rules,
+    testReplace: rules.testReplace.map((entry) => ({
+      ...entry,
+      replace: entry.replace.replaceAll(ONE_MA_COMMIT, commit),
+    })),
+  };
 }
 
 // The code span around index: the text between an odd backtick before it and
@@ -1819,6 +1837,11 @@ export function excluded(file, rules) {
 }
 
 export function rebrandTree(root, rules, { write = false } = {}) {
+  for (const entry of rules.testReplace)
+    if (entry.replace.includes(ONE_MA_COMMIT))
+      throw new Error(
+        `${entry.file}: a testReplace rule expects ${ONE_MA_COMMIT}; prepare the tree with withOneMaCommit`,
+      );
   const files = [];
   const skip = new Set(rules.skipDirectories);
   for (const top of rules.roots) {
@@ -2209,7 +2232,8 @@ function main(argv) {
       "usage: node desktop/scripts/rebrand.mjs apply|check|update <prepared bb tree>",
     );
   }
-  const rules = loadRules();
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: REBRAND_DIR, encoding: "utf8" });
+  const rules = withOneMaCommit(loadRules(), head.stdout.trim());
   const lockPath = path.join(REBRAND_DIR, "inventory.json");
   const { inventory, changed, counts, unmatched } = rebrandTree(path.resolve(tree), rules, {
     write: command === "apply",

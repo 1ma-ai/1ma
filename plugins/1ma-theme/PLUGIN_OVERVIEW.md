@@ -4,8 +4,6 @@
 
 - The "1ma" palette in Settings → Appearance and in `1ma theme list`
   (id `plugin:1ma-theme:1ma`): light and dark modes, fonts, terminal colours.
-- The `1ma-design-system` skill: the corner, shadow and text steps by role and
-  where a plugin takes its components, for agents that build what users see.
 
 ## How it works
 

@@ -33,8 +33,9 @@ The steps are `calc(var(--radius) ± n)` with `--radius` 8px, in
    `rounded-xl shadow-lg` because it is a dialog, not because it should look
    rounder. Find the role in the tables below and take its step.
 2. **Use the shared component.** Buttons, inputs, selects, menus, dialogs and
-   tooltips already carry their role's corner, shadow, states and spacing. Do
-   not re-pad or re-round them from outside.
+   tooltips already carry their role's corner, shadow, states and spacing. Pick
+   one of their sizes; do not re-pad or re-round them from outside, except
+   with the one compact field recipe under "Controls".
 3. **A theme sets only its palette.** Colours, fonts and terminal colours. No
    rule in a theme or a plugin aims at one element of another surface from
    outside (`[role=dialog] h2 { … }`): change the component that draws it.
@@ -47,18 +48,14 @@ The steps are `calc(var(--radius) ± n)` with `--radius` 8px, in
 
 ## Corners by role
 
-| Role                                                                                                                                                                                       | Step      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
-| Menu and select items, badges, inline code, inline text buttons, buttons of 20px and less                                                                                                  | `sm`      |
-| Sidebar rows (projects, tasks, sections), list rows of 24–32px, tooltips, compact (28px, small text) inputs, selects and toggles, question options, timeline work rows, tool result frames | `compact` |
-| Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, code, diff and terminal blocks, list containers                                                        | `md`      |
-| Cards, settings groups, empty states, the tab list                                                                                                                                         | `lg`      |
-| Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble, cards on and above the composer, the queue, the question card                                   | `xl`      |
-| Avatars, status dots, the send and stop buttons                                                                                                                                            | `full`    |
-
-A compact input that grows to a regular 40px field on a phone (the shared
-`Input` on a narrow touch screen) takes the regular field's step there:
-`rounded-compact max-md:pointer-coarse:rounded-md`.
+| Role                                                                                                                                                                                | Step      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Menu and select items, badges, inline code, inline text buttons, buttons of 20px and less                                                                                           | `sm`      |
+| Sidebar rows (projects, tasks, sections), list rows of 24–32px, tab pills, tooltips, compact 28px fields (see "Controls"), question options, timeline work rows, tool result frames | `compact` |
+| Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, code, diff and terminal blocks, list containers                                                 | `md`      |
+| Cards, settings groups, empty states, the tab list                                                                                                                                  | `lg`      |
+| Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble, cards on and above the composer, the queue, the question card                            | `xl`      |
+| Avatars, status dots, the send and stop buttons                                                                                                                                     | `full`    |
 
 ## Shadows by role
 
@@ -72,18 +69,16 @@ A compact input that grows to a regular 40px field on a phone (the shared
 | `lift`   | The composer                                                                                                  | `0 1px 2px rgb(0 0 0/5%)`          | `inset 0 1px rgb(255 255 255/3%)` (no drop shadow)                  |
 | `banner` | Cards on or above the composer: approval, question, queue                                                     | `0 1px 2px rgb(0 0 0/5%)`          | `0 14px 32px -18px rgb(0 0 0/75%)`                                  |
 
-Control states, as t3code draws them:
+Control states, as t3code draws them ("pressed" in bb is `:active`,
+`aria-pressed` and `data-state=open|on`):
 
-- **Outline controls** add a 1px inner line to `xs`: black 4% at the bottom,
-  white 6% at the top in dark mode. Buttons, triggers, toggles and checkboxes
-  draw it as a `::before` with the control's corner; native `input` and
-  `textarea` cannot, so they carry it as an inset shadow inside the border.
-- **Filled buttons** take `xs` in the button's own colour at 24%
-  (`shadow-primary/24`) and a white 16% highlight at the top.
-- **No shadow** while pressed, open or disabled; inputs and triggers also while
-  focused or invalid, checkboxes while checked or invalid. A pressed filled
-  button gets a black 8% inner line instead. In bb "pressed" is `:active`,
-  `aria-pressed` and `data-state=open|on`.
+| Control                              | At rest                                                                                                                        | Pressed or open                                       | Disabled           | Focused or invalid          |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- | ------------------ | --------------------------- |
+| Outline button, outline toggle       | `xs` and a 1px inner line drawn as `::before` with the control's corner: black 4% at the bottom; dark mode white 6% at the top | no shadow; dark mode keeps a white 2% line at the top | no shadow, no line | no change                   |
+| Select trigger                       | as the outline button                                                                                                          | no shadow, no line                                    | no shadow, no line | no shadow, no line          |
+| Input, textarea                      | `xs` and the same line as an inset shadow inside the border (a native field has no `::before`)                                 | —                                                     | no shadow, no line | no shadow, no line          |
+| Checkbox                             | `xs` and the line of the outline button                                                                                        | checked: no shadow, no line                           | no shadow, no line | invalid: no shadow, no line |
+| Filled button (default, destructive) | `xs` in the button's own colour at 24% (`shadow-primary/24`) and a white 16% line at the top                                   | no shadow; a black 8% inner line at the top           | no shadow, no line | no change                   |
 
 ## Text
 
@@ -100,8 +95,8 @@ are bb's: regular, `font-medium` for labels and buttons, `font-semibold` for
 titles. The font is Inter (`--font-sans`), set by the palette.
 
 Text colour tiers, from strongest to quietest: `foreground`,
-`muted-foreground`, `subtle-foreground`. Assistant answers read at 90% of
-`foreground`. Do not write colour literals; take a token.
+`muted-foreground`, `subtle-foreground` (the 1ma palette gives the last two
+the same value). Assistant answers read at 90% of `foreground`.
 
 Open item: the 90% tone is still a rule of the 1ma palette
 (`plugins/1ma-theme/themes/1ma.css`) aimed at bb's message markup, the one
@@ -110,31 +105,74 @@ assistant message component carries it.
 
 ## Colour
 
-Surfaces and text come from the palette's tokens (`background`, `card`,
-`popover`, `surface-raised`, `surface-recessed`, `foreground` tiers, `border`,
-`input`, `ring`, `primary`, `destructive`). Hover and pressed fills are
-`bg-state-hover` and `bg-state-active`. Task status uses
-`text-status-working`, `text-status-input` and `text-status-unread`, defined in
-bb's base for light and dark.
+Do not write colour literals; take a token.
 
-## Controls and states
+| Role                    | Tokens                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| Page and panels         | `background`, `card`, `popover`, `surface-raised`, `surface-recessed`        |
+| Text                    | `foreground`, `muted-foreground`, `subtle-foreground`                        |
+| Lines and focus         | `border`, `input`, `ring`                                                    |
+| Actions                 | `primary`, `destructive`, each with its `-foreground`                        |
+| Hover and pressed fills | `bg-state-hover`, `bg-state-active`                                          |
+| Task status             | `text-status-working`, `text-status-input`, `text-status-unread` (bb's base) |
 
-| Control                | Height                                        |
-| ---------------------- | --------------------------------------------- |
-| Button                 | 36px; `sm` 32px; `lg` 40px; `icon` 36×36      |
-| Select trigger, toggle | 36px; compact 28px                            |
-| Send and stop          | 32px, round (`rounded-full`); 40px on a phone |
+## Controls
 
-- Focus: `focus-visible:ring-1 ring-ring`, no outline.
-- Disabled: 50% opacity and no pointer events.
-- Hover: colour changes are instant on hover and fade out over 150ms
-  (`CONTROL_HOVER_TRANSITION`); list rows do not animate.
+Sizes the shared components offer; pick one with the component's `size` prop.
+
+| Control        | Sizes                                                                                    | Corner |
+| -------------- | ---------------------------------------------------------------------------------------- | ------ |
+| Button         | `default` 36px (`px-4`); `sm` 32px (`px-3`, `text-xs`); `lg` 40px (`px-8`); `icon` 36×36 | `md`   |
+| Toggle         | `default` 36px; `sm` 32px; `lg` 40px                                                     | `md`   |
+| Input          | 36px; 40px on a phone                                                                    | `md`   |
+| Select trigger | 36px                                                                                     | `md`   |
+| Send and stop  | 32px; 40px on a phone                                                                    | `full` |
+
+The shared controls have no 28px size. Where a dense form needs one (bb's
+remote folder and machine setup dialogs), the field is an `Input` given
+`h-7 rounded-compact text-xs max-md:pointer-coarse:rounded-md` at the call
+site: 28px with the `compact` corner on a desktop, the regular 40px field with
+`md` on a phone. This is the one supported override; selects and toggles keep
+their sizes.
+
+| State    | Rule                                                                                                                                   |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Focus    | `focus-visible:ring-1 ring-ring`, no outline                                                                                           |
+| Disabled | 50% opacity. Buttons and toggles also take no pointer events; inputs, select triggers and checkboxes show `cursor-not-allowed` instead |
+| Hover    | see "Motion"                                                                                                                           |
+
+## Spacing
+
+| Surface                  | Spacing (shared classes)                                                                                                                  |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Dialog                   | `p-6`, `gap-4` between header, body and footer; footer buttons `gap-2`, stacked in reverse on a narrow screen                             |
+| Dialog as a bottom sheet | body `px-4 pt-2 pb-4`, `gap-4`                                                                                                            |
+| Menu                     | panel `p-1`; item `px-2`, 5px vertical (8px on a phone), `gap-2` to its icon, `text-xs`; items with a check or radio column indent `pl-8` |
+| Select list              | panel `p-1`; item `py-1.5 pl-2 pr-8`, `text-sm`                                                                                           |
+| Popover                  | `p-4`, 384px wide                                                                                                                         |
+| Tooltip                  | `px-3 py-1.5`, `text-xs`                                                                                                                  |
+| Settings group           | `rounded-lg border bg-card px-4 py-3.5`; rows `py-2.5`, the first and last flush with the group; label and control `gap-3` to `gap-5`     |
+| Composer                 | `rounded-xl border shadow-lift`; attachments `px-3 pt-1.5`; toolbar `pt-1.5 pb-2 pl-3.5 pr-[13px]`, `gap-3`; toolbar chips 32px, `px-2.5` |
 
 ## Icons
 
 Use the host's icon component by name (`experimental_Icon` from
-`@get-bb/plugin-sdk/app`), not an icon package of your own. Icons in buttons
-are 16px (`size-4`); detail-row icons are 12px, 16px on a phone.
+`@get-bb/plugin-sdk/app`), not an icon package of your own.
+
+| Where                                 | Size                  |
+| ------------------------------------- | --------------------- |
+| Buttons, toggles, menu items, selects | 16px (`size-4`)       |
+| Detail rows                           | 12px; 16px on a phone |
+| Menu radio dot                        | 8px                   |
+
+## Motion
+
+| What                               | Rule                                                                                   |
+| ---------------------------------- | -------------------------------------------------------------------------------------- |
+| Control hover                      | colour changes at once on hover and fades back over 150ms (`CONTROL_HOVER_TRANSITION`) |
+| List rows                          | no transition (`LIST_HOVER_TRANSITION`)                                                |
+| Dialogs, menus, popovers, tooltips | fade and zoom from 95% in and out (`animate-in`, `animate-out`); dialogs 200ms         |
+| Composer toolbar                   | 180ms, `cubic-bezier(0.16,1,0.3,1)`; none with reduced motion                          |
 
 ## How a plugin gets this
 
@@ -147,7 +185,9 @@ are 16px (`size-4`); detail-row icons are 12px, 16px on a phone.
   from 1ma's registry, `desktop/registry/r/` of the 1ma commit the app was
   built from, so a new plugin's components already carry 1ma's corners,
   shadows and states. Edit the copies freely; they do not update by
-  themselves.
+  themselves. The registry URL resolves only once that commit is on GitHub:
+  an app built from an unpushed commit still copies the starter components,
+  but `npx shadcn add` fails until the commit is pushed.
 - **1ma's own plugins** take their bb copies from the prepared (patched) tree
   (`plugins/1ma-sidebar/UPSTREAM.md`, `plugins/1ma-bots/components/ui/REGISTRY.md`).
 

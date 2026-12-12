@@ -7,7 +7,6 @@ export const REGISTRY_DIR = path.resolve(
   "../registry/r",
 );
 export const SCAFFOLD = "packages/templates/src/plugin-scaffold.ts";
-export const SCAFFOLD_TEST = "packages/templates/test/plugin-scaffold.test.ts";
 const GENERATED = "packages/plugin-registry/r";
 
 const URL_FROM =
@@ -15,12 +14,7 @@ const URL_FROM =
 const URL_TO =
   "`https://raw.githubusercontent.com/1ma-ai/1ma/${registryRef(bbVersion)}/desktop/registry/r/{name}.json`";
 const REF_FROM = 'return bbVersion === "0.0.0" ? "main" : `desktop-v${bbVersion}`;';
-const refTo = (commit) => `return bbVersion === "0.0.0" ? "main" : "${commit}";`;
-const TEST_URL_FROM =
-  '"https://raw.githubusercontent.com/get-bb/bb/desktop-v0.9.0/packages/plugin-registry/r/{name}.json"';
-const testUrlTo = (commit) =>
-  `"https://raw.githubusercontent.com/1ma-ai/1ma/${commit}/desktop/registry/r/{name}.json"`;
-
+const refTo = (commit) => `return "${commit}";`;
 function replaceOnce(text, from, to) {
   const at = text.indexOf(from);
   if (at === -1 || text.indexOf(from, at + 1) !== -1) return null;
@@ -40,15 +34,7 @@ export function pinRegistry(tree, commit) {
       `bb's ${SCAFFOLD} no longer names its component registry as desktop/scripts/registry.mjs expects; point the new registry URL at 1ma's desktop/registry/r there`,
     );
   }
-  const testFile = path.join(tree, SCAFFOLD_TEST);
-  const tested = replaceOnce(readFileSync(testFile, "utf8"), TEST_URL_FROM, testUrlTo(commit));
-  if (tested === null) {
-    throw new Error(
-      `bb's ${SCAFFOLD_TEST} no longer expects the registry URL desktop/scripts/registry.mjs pins; update the expected URL there`,
-    );
-  }
   writeFileSync(file, pinned);
-  writeFileSync(testFile, tested);
 }
 
 const listing = (dir) =>

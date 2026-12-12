@@ -11,7 +11,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkDesignInventory } from "./design-inventory.mjs";
-import { SCAFFOLD, SCAFFOLD_TEST, checkRegistry, pinRegistry } from "./registry.mjs";
+import { SCAFFOLD, checkRegistry, pinRegistry } from "./registry.mjs";
 import { applySeries, checkoutUpstream, describeFailures, git } from "./series.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -104,8 +104,9 @@ if (rebrand) {
     loadRules,
     rebrandTree,
     requireEveryRuleMatches,
+    withOneMaCommit,
   } = await import("./rebrand.mjs");
-  const rules = loadRules();
+  const rules = withOneMaCommit(loadRules(), oneMaCommit);
   const result = rebrandTree(out, rules, { write: true });
   requireEveryRuleMatches(result.unmatched);
   for (const { run, writes } of rules.derived) {
@@ -123,12 +124,7 @@ if (rebrand) {
       ? "wrote desktop/registry/r; review its diff before committing"
       : `the plugin component registry matches desktop/registry/r; new plugins take it from 1ma ${oneMaCommit.slice(0, 7)}`,
   );
-  const staged = [
-    ...result.changed,
-    ...rules.derived.map(({ writes }) => writes),
-    SCAFFOLD,
-    SCAFFOLD_TEST,
-  ];
+  const staged = [...result.changed, ...rules.derived.map(({ writes }) => writes), SCAFFOLD];
   const inventory = formatInventory(result.inventory);
   const lockPath = path.join(REBRAND_DIR, "inventory.json");
   if (updateLock) {

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { REGISTRY_DIR, SCAFFOLD, SCAFFOLD_TEST, checkRegistry, pinRegistry } from "./registry.mjs";
+import { REGISTRY_DIR, SCAFFOLD, checkRegistry, pinRegistry } from "./registry.mjs";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "1ma-registry-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -28,13 +28,6 @@ const BB_SCAFFOLD = [
   "      registries: {",
   '        "@bb": `https://raw.githubusercontent.com/get-bb/bb/${registryRef(bbVersion)}/packages/plugin-registry/r/{name}.json`,',
   "      },",
-].join("\n");
-
-// bb's scaffold test, which expects the URL a 0.9.0 install writes.
-const BB_SCAFFOLD_TEST = [
-  '    expect(components.registries["@bb"]).toBe(',
-  '      "https://raw.githubusercontent.com/get-bb/bb/desktop-v0.9.0/packages/plugin-registry/r/{name}.json",',
-  "    );",
 ].join("\n");
 
 function tree(files) {
@@ -61,8 +54,8 @@ describe("1ma's plugin component registry", () => {
     );
   });
 
-  test("points a new plugin's components.json at this 1ma commit's registry", () => {
-    const root = tree({ [SCAFFOLD]: BB_SCAFFOLD, [SCAFFOLD_TEST]: BB_SCAFFOLD_TEST });
+  test("points a new plugin's components.json at this 1ma commit's registry, development builds too", () => {
+    const root = tree({ [SCAFFOLD]: BB_SCAFFOLD });
     pinRegistry(root, COMMIT);
     const pinned = readFileSync(path.join(root, SCAFFOLD), "utf8");
     assert.ok(
@@ -71,41 +64,25 @@ describe("1ma's plugin component registry", () => {
       ),
       pinned,
     );
-    assert.ok(pinned.includes(`return bbVersion === "0.0.0" ? "main" : "${COMMIT}";`), pinned);
+    assert.ok(pinned.includes(`return "${COMMIT}";`), pinned);
+    assert.ok(!pinned.includes('"main"'), pinned);
     assert.ok(!pinned.includes("get-bb/bb"), pinned);
     assert.ok(!pinned.includes("desktop-v"), pinned);
-  });
-
-  test("has bb's scaffold test expect the pinned URL", () => {
-    const root = tree({ [SCAFFOLD]: BB_SCAFFOLD, [SCAFFOLD_TEST]: BB_SCAFFOLD_TEST });
-    pinRegistry(root, COMMIT);
-    assert.equal(
-      readFileSync(path.join(root, SCAFFOLD_TEST), "utf8"),
-      BB_SCAFFOLD_TEST.replace(
-        "https://raw.githubusercontent.com/get-bb/bb/desktop-v0.9.0/packages/plugin-registry/r/{name}.json",
-        `https://raw.githubusercontent.com/1ma-ai/1ma/${COMMIT}/desktop/registry/r/{name}.json`,
-      ),
-    );
   });
 
   test("stops when bb no longer writes the registry URL as 1ma expects", () => {
     const root = tree({
       [SCAFFOLD]: BB_SCAFFOLD.replace("get-bb/bb/", "get-bb/bb-ui/"),
-      [SCAFFOLD_TEST]: BB_SCAFFOLD_TEST,
     });
     assert.throws(() => pinRegistry(root, COMMIT), /plugin-scaffold\.ts/);
     const moved = tree({
       [SCAFFOLD]: BB_SCAFFOLD.replace("desktop-v", "v"),
-      [SCAFFOLD_TEST]: BB_SCAFFOLD_TEST,
     });
     assert.throws(() => pinRegistry(moved, COMMIT), /plugin-scaffold\.ts/);
-    const untested = tree({ [SCAFFOLD]: BB_SCAFFOLD, [SCAFFOLD_TEST]: "no URL here\n" });
-    assert.throws(() => pinRegistry(untested, COMMIT), /plugin-scaffold\.test\.ts/);
-    assert.equal(readFileSync(path.join(untested, SCAFFOLD), "utf8"), BB_SCAFFOLD);
   });
 
   test("refuses anything but a full commit", () => {
-    const root = tree({ [SCAFFOLD]: BB_SCAFFOLD, [SCAFFOLD_TEST]: BB_SCAFFOLD_TEST });
+    const root = tree({ [SCAFFOLD]: BB_SCAFFOLD });
     assert.throws(() => pinRegistry(root, "main"), /commit/);
     assert.equal(readFileSync(path.join(root, SCAFFOLD), "utf8"), BB_SCAFFOLD);
   });
