@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 00:56:32 +0100
+Subject: [PATCH] 1ma: tests for a round send and stop
+
+---
+ .../promptbox/PromptBoxInternal.test.tsx      | 92 +++++++++++++++++++
+ 1 file changed, 92 insertions(+)
+
+diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+index e48bf18..86135cf 100644
+--- a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
++++ b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+@@ -2762,6 +2762,98 @@ describe("ComposerBox size controls", () => {
+   });
+ });
+ 
++describe("ComposerBox send and stop shape", () => {
++  const primaryAction = () =>
++    document.querySelector<HTMLElement>("[data-promptbox-submit-action]");
++
++  it("joins a round send and its menu arrow into one pill once there is text", () => {
++    render(
++      <ControlledComposerBox
++        {...createPromptBoxProps({
++          value: "Follow up",
++          submission: {
++            onModifierSubmit: vi.fn(),
++            showModifierSubmitAction: true,
++          },
++        })}
++      />,
++    );
++
++    const group = document.querySelector<HTMLElement>(
++      "[data-promptbox-send-menu]",
++    );
++    expect(group?.classList).toContain("rounded-full");
++    expect(group?.classList).not.toContain("rounded-md");
++    expect(group?.className).toContain(
++      "[&_[data-promptbox-submit-action]]:rounded-r-none",
++    );
++    expect(primaryAction()?.classList).toContain("rounded-full");
++    const options = screen.getByRole("button", { name: "Send options" });
++    expect(options.classList).toContain("rounded-full");
++    expect(options.classList).toContain("rounded-l-none");
++  });
++
++  it.each([false, true])(
++    "draws stop and the empty composer's primary action round, and leaves the other actions on their step (coarse pointer: %s)",
++    (isCoarse) => {
++      const restoreMatchMedia = mockPointerCoarse(isCoarse);
++      try {
++        const compact = isCoarse
++          ? ({ when: "always", placeholder: "Ask a follow-up" } as const)
++          : undefined;
++        const running = render(
++          <ControlledComposerBox
++            {...createPromptBoxProps({
++              submission: { isRunning: true, onStop: vi.fn() },
++              compact,
++              voice: createVoiceConfig({ start: vi.fn() }),
++            })}
++          />,
++        );
++        expect(
++          screen.getByRole("button", { name: "Stop run" }).classList,
++        ).toContain("rounded-full");
++        expect(
++          screen.getByRole("button", { name: "Start voice input" }).classList,
++        ).not.toContain("rounded-full");
++        running.unmount();
++
++        render(
++          <ControlledComposerBox
++            {...createPromptBoxProps({
++              compact,
++              voice: createVoiceConfig({ start: vi.fn() }),
++            })}
++          />,
++        );
++        expect(primaryAction()?.getAttribute("aria-label")).toBe(
++          isCoarse ? "Start voice input" : "Submit (Enter)",
++        );
++        expect(primaryAction()?.classList).toContain("rounded-full");
++      } finally {
++        restoreMatchMedia();
++      }
++    },
++  );
++
++  it("draws send round on a coarse-pointer phone, where it has no arrow", () => {
++    const restoreMatchMedia = mockPointerCoarse(true);
++    try {
++      render(
++        <ControlledComposerBox
++          {...createPromptBoxProps({
++            value: "Follow up",
++            compact: { when: "always", placeholder: "Ask a follow-up" },
++          })}
++        />,
++      );
++      expect(primaryAction()?.classList).toContain("rounded-full");
++    } finally {
++      restoreMatchMedia();
++    }
++  });
++});
++
+ describe("ComposerBox plugin composer actions", () => {
+   it("mounts scope-matched actions in deterministic order before voice", () => {
+     setPluginSlotRegistrations(
