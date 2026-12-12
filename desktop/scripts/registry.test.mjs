@@ -11,7 +11,14 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { REGISTRY_DIR, SCAFFOLD, checkRegistry, pinRegistry } from "./registry.mjs";
+import {
+  GENERATOR,
+  REGISTRY_DIR,
+  SCAFFOLD,
+  checkPatchedRegistry,
+  checkRegistry,
+  pinRegistry,
+} from "./registry.mjs";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "1ma-registry-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -144,5 +151,39 @@ describe("1ma's plugin component registry", () => {
     const committed = path.join(tree({ "r/button.json": "{}\n" }), "r");
     assert.throws(() => checkRegistry(root, { dir: committed }), /packages\/plugin-registry\/r/);
     assert.ok(existsSync(path.join(committed, "button.json")));
+  });
+});
+
+describe("bb's registry after the 1ma patches", () => {
+  const generator = (stale) =>
+    [
+      'const check = process.argv.includes("--check");',
+      `if (check && ${stale}) {`,
+      '  console.error("plugin registry is stale (changed r/skeleton.json). Run: node packages/plugin-registry/scripts/build-registry.mjs");',
+      "  process.exit(1);",
+      "}",
+      'if (!check) console.error("the check must not rewrite the registry");',
+      "process.exit(check ? 0 : 2);",
+    ].join("\n");
+
+  test("passes while bb's generator finds its committed registry up to date", () => {
+    const root = tree({ [GENERATOR]: generator(false) });
+    assert.doesNotThrow(() => checkPatchedRegistry(root));
+  });
+
+  test("stops when a patch changes a component without regenerating bb's registry, and says how to fix it", () => {
+    const root = tree({ [GENERATOR]: generator(true) });
+    assert.throws(
+      () => checkPatchedRegistry(root),
+      (error) =>
+        /packages\/plugin-registry\/r/.test(error.message) &&
+        /changed r\/skeleton\.json/.test(error.message) &&
+        /amend the patch/.test(error.message),
+    );
+  });
+
+  test("stops when bb no longer has the generator", () => {
+    const root = tree({ "README.md": "no generator\n" });
+    assert.throws(() => checkPatchedRegistry(root), /build-registry\.mjs/);
   });
 });
