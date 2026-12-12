@@ -2483,9 +2483,10 @@ describe("1ma theme typography", () => {
   }
 
   // Files dragged over a pane outline the whole pane, as in t3 but in 1ma's
-  // colors and with no label, and attach to its composer wherever they are
-  // dropped; the composer lights up while they are over it. A drop is one
-  // undo step. A key typed outside any field types into the composer.
+  // colors, with a round "Drop files to attach" pill in the middle that has
+  // a menu's shadow (owner, 12.12.2026), and attach to its composer wherever
+  // they are dropped; the composer itself keeps still under them. A drop is
+  // one undo step. A key typed outside any field types into the composer.
   const dragFiles = async (page, target, type) => {
     const files = await page.evaluateHandle(() => {
       const transfer = new DataTransfer();
@@ -2494,16 +2495,23 @@ describe("1ma theme typography", () => {
     });
     await target.dispatchEvent(type, { dataTransfer: files });
   };
-  const checkFileDrop = async (page, { pane, outside, name }) => {
+  const checkFileDrop = async (page, { pane, outside, name, theme }) => {
     const overlay = pane.locator("[data-composer-file-drop-overlay]");
+    const pill = overlay.locator("[data-composer-file-drop-pill]");
     const form = pane.locator("[data-promptbox]").first();
     const editor = form.locator('[contenteditable="true"]').first();
-    const resting = await form.evaluate((node) => getComputedStyle(node).boxShadow);
+    const restingOf = () =>
+      form.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { shadow: style.boxShadow, background: style.backgroundImage };
+      });
+    const resting = await restingOf();
+    const menuShadow = layersOf((await shadowsOf(page, [SHADOW[theme].menu]))[0]);
     await dragFiles(page, outside, "dragenter");
     await dragFiles(page, outside, "dragover");
     await overlay.waitFor({ timeout: 10 * SECOND });
     const drawn = await page.evaluate(
-      ([paneNode, overlayNode, formNode]) => {
+      ([paneNode, overlayNode, formNode, pillNode]) => {
         const probe = document.createElement("span");
         probe.style.borderColor = "color-mix(in oklab, var(--primary) 60%, transparent)";
         document.body.append(probe);
@@ -2513,6 +2521,8 @@ describe("1ma theme typography", () => {
         const box = overlayNode.getBoundingClientRect();
         const paneBox = paneNode.getBoundingClientRect();
         const formBox = formNode.getBoundingClientRect();
+        const pillBox = pillNode.getBoundingClientRect();
+        const pillStyle = getComputedStyle(pillNode);
         return {
           border: `${style.borderTopWidth} ${style.borderTopStyle}`,
           color: style.borderTopColor === wanted,
@@ -2523,10 +2533,26 @@ describe("1ma theme typography", () => {
             box.left <= formBox.left &&
             box.right >= formBox.right &&
             box.bottom >= formBox.bottom - 1,
+          pill: {
+            radius:
+              parseFloat(pillStyle.borderTopLeftRadius) >= pillBox.height / 2
+                ? "round"
+                : pillStyle.borderTopLeftRadius,
+            shadow: pillStyle.boxShadow,
+            centred:
+              Math.abs(pillBox.left + pillBox.width / 2 - (box.left + box.width / 2)) <= 1 &&
+              Math.abs(pillBox.top + pillBox.height / 2 - (box.top + box.height / 2)) <= 1,
+          },
         };
       },
-      [await pane.elementHandle(), await overlay.elementHandle(), await form.elementHandle()],
+      [
+        await pane.elementHandle(),
+        await overlay.elementHandle(),
+        await form.elementHandle(),
+        await pill.elementHandle(),
+      ],
     );
+    drawn.pill.shadow = layersOf(drawn.pill.shadow);
     await shoot(page, `file-drop-${name}`);
     assert.deepEqual(
       drawn,
@@ -2534,34 +2560,25 @@ describe("1ma theme typography", () => {
         border: "2px dashed",
         color: true,
         radius: "16px",
-        text: "",
+        text: "Drop files to attach",
         inset: [8, 8],
         coversComposer: true,
+        pill: { radius: "round", shadow: menuShadow, centred: true },
       },
-      "files over the pane outline all of it, composer included, with a dashed primary line and no label",
+      "files over the pane outline all of it, composer included, with a dashed primary line and a round pill in the middle",
     );
     await dragFiles(page, form, "dragenter");
-    const lit = await form.evaluate((node) => {
-      const style = getComputedStyle(node);
-      return {
-        gradient: style.backgroundImage.startsWith("linear-gradient"),
-        shadow: style.boxShadow,
-      };
-    });
+    await dragFiles(page, form, "dragover");
     assert.deepEqual(
-      { gradient: lit.gradient, ring: lit.shadow !== resting && lit.shadow.includes("inset") },
-      { gradient: true, ring: true },
-      "the composer lights up while files are over it",
+      { overlay: await overlay.isVisible(), composer: await restingOf() },
+      { overlay: true, composer: resting },
+      "the composer keeps still while files are over it, and the pane keeps its pill",
     );
     await dragFiles(page, outside, "drop");
     await overlay.waitFor({ state: "detached", timeout: 10 * SECOND });
     const chip = form.getByRole("button", { name: "Remove notes.txt" });
     await chip.waitFor({ timeout: 30 * SECOND });
-    assert.equal(
-      await form.evaluate((node) => getComputedStyle(node).boxShadow),
-      resting,
-      "the composer stops glowing after the drop",
-    );
+    assert.deepEqual(await restingOf(), resting, "the composer is unchanged after the drop");
     await editor.click();
     await page.keyboard.press("Control+z");
     await chip.waitFor({ state: "detached", timeout: 10 * SECOND });
@@ -2596,6 +2613,7 @@ describe("1ma theme typography", () => {
           pane: page.locator("[data-thread-window]").first(),
           outside: page.locator(ANSWER).first(),
           name: `thread-${theme}`,
+          theme,
         });
         await page.goto(server.url);
         const home = page.locator('[data-testid="root-compose-compact-home"]');
@@ -2609,6 +2627,7 @@ describe("1ma theme typography", () => {
           ),
           outside: home,
           name: `home-${theme}`,
+          theme,
         });
         assert.deepEqual(problems, []);
       } finally {

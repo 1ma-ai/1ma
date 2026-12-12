@@ -1,0 +1,179 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 22:48:57 +0100
+Subject: [PATCH] 1ma: dropped files show a pill in the pane and send takes an
+ up arrow
+
+---
+ .../promptbox/ComposerFileDropZone.test.tsx   | 28 +++++++-
+ .../promptbox/PromptBoxInternal.test.tsx      | 67 ++++++-------------
+ .../plugin-api-docs/test/wireframes.test.ts   |  4 +-
+ 3 files changed, 50 insertions(+), 49 deletions(-)
+
+diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+index d620811..f4afeea 100644
+--- a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
++++ b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+@@ -55,7 +55,7 @@ describe("ComposerFileDropZone", () => {
+     expect(zone.classList).toContain("relative");
+   });
+ 
+-  it("outlines the whole pane while files are dragged over it, without a label", () => {
++  it("outlines the whole pane while files are dragged over it and names the drop in a pill", () => {
+     const { overlay } = renderZone();
+     expect(overlay()).toBeNull();
+     fireEvent.dragEnter(screen.getByText("Timeline"), {
+@@ -69,6 +69,9 @@ describe("ComposerFileDropZone", () => {
+         "pointer-events-none",
+         "absolute",
+         "inset-2",
++        "flex",
++        "items-center",
++        "justify-center",
+         "rounded-xl",
+         "border-2",
+         "border-dashed",
+@@ -76,8 +79,27 @@ describe("ComposerFileDropZone", () => {
+         "bg-primary/[0.035]",
+       ]),
+     );
+-    expect(shown?.textContent).toBe("");
+-    expect(shown?.childElementCount).toBe(0);
++    const pill = shown?.querySelector<HTMLElement>(
++      "[data-composer-file-drop-pill]",
++    );
++    expect(pill?.textContent).toBe("Drop files to attach");
++    expect([...(pill?.classList ?? [])]).toEqual(
++      expect.arrayContaining([
++        "rounded-full",
++        "border",
++        "border-border",
++        "bg-background",
++        "shadow-md",
++        "px-3.5",
++        "py-2",
++        "text-sm",
++        "font-medium",
++      ]),
++    );
++    const icon = pill?.querySelector<HTMLElement>('[data-icon="Paperclip"]');
++    expect([...(icon?.classList ?? [])]).toEqual(
++      expect.arrayContaining(["size-4", "text-muted-foreground"]),
++    );
+   });
+ 
+   it("ignores drags that carry no files", () => {
+diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+index 354b6f6..c45b802 100644
+--- a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
++++ b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+@@ -33,7 +33,6 @@ import {
+ import {
+   act,
+   cleanup,
+-  createEvent,
+   fireEvent,
+   render as renderWithoutProviders,
+   screen,
+@@ -2767,6 +2766,17 @@ describe("ComposerBox send and stop shape", () => {
+   const primaryAction = () =>
+     document.querySelector<HTMLElement>("[data-promptbox-submit-action]");
+ 
++  it("sends with an arrow pointing up", () => {
++    render(
++      <ControlledComposerBox
++        {...createPromptBoxProps({ value: "Follow up" })}
++      />,
++    );
++
++    const icon = primaryAction()?.querySelector("[data-icon]");
++    expect(icon?.getAttribute("data-icon")).toBe("ArrowUp");
++  });
++
+   it("joins a round send and its menu arrow into one pill once there is text", () => {
+     render(
+       <ControlledComposerBox
+@@ -5534,57 +5544,24 @@ describe("ComposerBox prompt actions", () => {
+     expect(onAttachFiles).toHaveBeenCalledWith([image]);
+   });
+ 
+-  it("lights up while files are dragged over it and stays opaque", () => {
+-    renderPromptBox("", { onAttachFiles: vi.fn().mockResolvedValue([]) });
++  it("leaves dragged files to the pane's overlay and still attaches a drop", async () => {
++    const onAttachFiles = vi.fn().mockResolvedValue([]);
++    renderPromptBox("", { onAttachFiles });
+     const form = document.querySelector<HTMLElement>("[data-promptbox]");
+     if (form === null) throw new Error("Prompt box was not rendered");
+-    const lit = [
+-      "from-accent/45",
+-      "to-accent/45",
+-      "ring-1",
+-      "ring-inset",
+-      "ring-primary/70",
+-    ];
+-    const files = { types: ["Files"], files: [], dropEffect: "none" };
++    const idle = form.className;
++    const image = new File(["image"], "photo.png", { type: "image/png" });
+ 
+     fireEvent.dragEnter(form, {
+-      dataTransfer: { ...files, types: ["text/plain"] },
+-    });
+-    expect(form.classList).not.toContain("ring-primary/70");
+-
+-    fireEvent.dragEnter(form, { dataTransfer: files });
+-    expect([...form.classList]).toEqual(expect.arrayContaining(lit));
+-    expect(form.classList).toContain("bg-background");
+-
+-    const dragLeave = (element: Element, relatedTarget: Element) => {
+-      const event = createEvent.dragLeave(element, { dataTransfer: files });
+-      Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
+-      fireEvent(element, event);
+-    };
+-    dragLeave(getPromptEditorElement(), form);
+-    expect(form.classList).toContain("ring-primary/70");
+-    dragLeave(form, document.body);
+-    expect(form.classList).not.toContain("ring-primary/70");
+-
+-    fireEvent.dragEnter(form, { dataTransfer: files });
+-    fireEvent.drop(form, { dataTransfer: files });
+-    expect(form.classList).not.toContain("ring-primary/70");
+-
+-    fireEvent.dragEnter(form, { dataTransfer: files });
+-    act(() => {
+-      window.dispatchEvent(new Event("dragend"));
++      dataTransfer: { types: ["Files"], files: [], dropEffect: "none" },
+     });
+-    expect(form.classList).not.toContain("ring-primary/70");
+-  });
++    expect(form.className).toBe(idle);
+ 
+-  it("does not light up for dragged files when it cannot attach them", () => {
+-    renderPromptBox("");
+-    const form = document.querySelector<HTMLElement>("[data-promptbox]");
+-    if (form === null) throw new Error("Prompt box was not rendered");
+-    fireEvent.dragEnter(form, {
+-      dataTransfer: { types: ["Files"], files: [], dropEffect: "none" },
++    fireEvent.drop(form, {
++      dataTransfer: { types: ["Files"], files: [image], dropEffect: "copy" },
+     });
+-    expect(form.classList).not.toContain("ring-primary/70");
++    await waitFor(() => expect(onAttachFiles).toHaveBeenCalledWith([image]));
++    expect(form.className).toBe(idle);
+   });
+ 
+   it("attaches pasted text of 5,000 characters as a file and keeps the draft", async () => {
+diff --git a/plugins/plugin-api-docs/test/wireframes.test.ts b/plugins/plugin-api-docs/test/wireframes.test.ts
+index 924338f..c096970 100644
+--- a/plugins/plugin-api-docs/test/wireframes.test.ts
++++ b/plugins/plugin-api-docs/test/wireframes.test.ts
+@@ -429,7 +429,9 @@ describe("guide fixture boundaries", () => {
+     ).toHaveLength(1);
+     expect(markup).toContain('data-guide-target="composer-actions"');
+     expect(markup).toContain('data-guide-badge="composer-actions"');
+-    expect(markup).toContain('data-guide-icon="CornerDownLeft"');
++    expect(markup).toMatch(
++      /data-guide-icon="ArrowUp" class="[^"]*\brounded-full\b/,
++    );
+   });
+ 
+   it("keeps composer badges in a Guide-owned layer separate from host controls", () => {
