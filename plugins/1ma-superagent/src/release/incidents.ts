@@ -3,19 +3,21 @@ import type Database from "better-sqlite3";
 import { incidentStrings as text } from "../../strings.js";
 import { actorName, type Actor, type Target } from "./contract.js";
 import { usageLimit } from "./reviews.js";
+import { exactModels, nameFor, type ModelResolver } from "./model-names.js";
 import { LandingStore, ReleaseStore } from "./store.js";
 
-// The models an incident task runs on, in the order they are tried: exact ids, never an alias or a
-// default, so a Fable default anywhere changes nothing.
+// The models an incident task runs on, in the order they are tried: families, each started on its
+// newest listed model, never a provider default, so a Fable default anywhere changes nothing. A try
+// counts for the family, so a newer model of a family already tried is not tried again.
 export const INCIDENT_MODELS = [
-  {
-    providerId: "claude-code",
-    model: "claude-opus-5-5",
-    reasoningLevel: "high",
-  },
-  { providerId: "codex", model: "gpt-6.2-astra", reasoningLevel: "high" },
+  { providerId: "claude-code", model: "opus", reasoningLevel: "high" },
+  { providerId: "codex", model: "astra", reasoningLevel: "high" },
 ] as const;
-export type IncidentModel = (typeof INCIDENT_MODELS)[number];
+export interface IncidentModel {
+  readonly providerId: string;
+  readonly model: string;
+  readonly reasoningLevel: "high";
+}
 export const INCIDENT_TRIES = 2;
 export const INCIDENT_LIMIT_MS = 3 * 3_600_000;
 export const INCIDENT_LOOKUP_MS = 10 * 60_000;
@@ -92,6 +94,16 @@ export interface IncidentIO {
 const keyOf = (model: { providerId: string; model: string }) =>
   JSON.stringify([model.providerId, model.model]);
 
+// The families tried. A try stored with an exact id, before families were tried, counts for its
+// family.
+function triedKeys(json: string) {
+  return (JSON.parse(json) as string[]).map((key) => {
+    const [providerId, model] = JSON.parse(key) as [string, string];
+    const family = nameFor(INCIDENT_MODELS, providerId, model);
+    return family === undefined ? key : keyOf(family);
+  });
+}
+
 function networkError(message: string) {
   return /timeout|timed out|abort|network|fetch failed|connection (lost|reset)|response lost|ECONNRESET|socket hang up/i.test(
     message,
@@ -110,6 +122,7 @@ export class Incidents {
     private readonly io: IncidentIO,
     private readonly now: () => number = Date.now,
     private readonly newToken: () => string = () => randomBytes(16).toString("hex"),
+    private readonly models: ModelResolver = exactModels,
   ) {
     this.runs = new ReleaseStore(db);
     this.landings = new LandingStore(db);
@@ -392,7 +405,7 @@ export class Incidents {
       .all(target.id)
       .find((candidate) => keys.has(candidate.stop_key));
     if (row === undefined) return;
-    const tried = JSON.parse(row.tried_json) as string[];
+    const tried = triedKeys(row.tried_json);
     const untried = INCIDENT_MODELS.filter((model) => !tried.includes(keyOf(model)));
     if (row.tries >= INCIDENT_TRIES || untried.length === 0) {
       this.db.transaction(() =>
@@ -400,15 +413,27 @@ export class Incidents {
       )();
       return;
     }
-    const model = untried.find((candidate) => !this.limited(candidate));
-    if (model === undefined) {
+    const listed = untried.flatMap((candidate) => {
+      const id = this.models.resolve(candidate);
+      return id === null ? [] : [{ family: keyOf(candidate), model: { ...candidate, model: id } }];
+    });
+    const chosen = listed.find((candidate) => !this.limited(candidate.model));
+    if (chosen === undefined) {
       this.db
         .prepare(
           "UPDATE release_incident_tasks SET last_failure = ?, updated_at = ? WHERE target_id = ? AND stop_key = ?",
         )
-        .run(text.waitsForModel(this.limitEnds(untried)), this.now(), target.id, row.stop_key);
+        .run(
+          listed.length === 0
+            ? text.waitsForModelList
+            : text.waitsForModel(this.limitEnds(listed.map((candidate) => candidate.model))),
+          this.now(),
+          target.id,
+          row.stop_key,
+        );
       return;
     }
+    const { model } = chosen;
     const token = this.newToken();
     const now = this.now();
     const reserved = this.db
@@ -421,7 +446,7 @@ export class Incidents {
       .run(
         token,
         keyOf(model),
-        JSON.stringify([...tried, keyOf(model)]),
+        JSON.stringify([...tried, chosen.family]),
         now,
         now,
         target.id,
