@@ -393,7 +393,7 @@ export function ResourceListState({
               key={index}
               className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3"
             >
-              <Skeleton className="size-6 rounded-sm" />
+              <Skeleton className="size-6 rounded-full" />
               <div className="space-y-1.5">
                 <Skeleton className="h-3.5 w-36" />
                 <Skeleton className="h-3 w-56 max-w-full" />

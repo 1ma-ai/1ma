@@ -42,7 +42,7 @@
 ["plugins/1ma-bots/components/ui/resource/detail-shell.tsx","\"overflow-hidden rounded-xl border border-border bg-background\","],
 ["plugins/1ma-bots/components/ui/resource/detail-shell.tsx","\"rounded-md border border-border bg-surface-raised shadow-sm\","],
 ["plugins/1ma-bots/components/ui/resource/detail-shell.tsx","\"rounded-md border border-border bg-surface-recessed/70\","],
-["plugins/1ma-bots/components/ui/resource/row.tsx","<Skeleton className=\"size-6 rounded-sm\" />"],
+["plugins/1ma-bots/components/ui/resource/row.tsx","<Skeleton className=\"size-6 rounded-full\" />"],
 ["plugins/1ma-bots/components/ui/resource/row.tsx","<span className=\"flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md\">"],
 ["plugins/1ma-bots/components/ui/resource/row.tsx","\"block min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\","],
 ["plugins/1ma-bots/components/ui/resource/row.tsx","\"overflow-hidden rounded-lg border border-border bg-card px-4 py-1\","],
