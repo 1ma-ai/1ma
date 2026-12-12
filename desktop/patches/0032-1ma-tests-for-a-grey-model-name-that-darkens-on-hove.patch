@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 01:46:47 +0100
+Subject: [PATCH] 1ma: tests for a grey model name that darkens on hover and
+ while open
+
+---
+ .../pickers/ModelReasoningPicker.test.tsx         | 15 +++++++++++++++
+ .../promptbox/ThreadEnvironmentSummary.test.tsx   |  2 ++
+ 2 files changed, 17 insertions(+)
+
+diff --git a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
+index b58c38a..749f25a 100644
+--- a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
++++ b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
+@@ -357,6 +357,21 @@ describe("ModelReasoningPicker", () => {
+     expect(onReasoningChange).not.toHaveBeenCalled();
+   });
+ 
++  it("draws a muted trigger grey, and in the text colour on hover and while open", async () => {
++    renderPicker({ muted: true });
++    const trigger = screen.getByRole("button", {
++      name: "Provider, model and reasoning",
++    });
++    expect(trigger.classList).toContain("text-muted-foreground");
++    expect(trigger.classList).toContain("hover:text-foreground");
++    expect(trigger.classList).toContain("data-[state=open]:text-foreground");
++    expect(trigger.classList).not.toContain("hover:text-muted-foreground");
++    fireEvent.click(trigger);
++    await waitFor(() =>
++      expect(trigger.getAttribute("data-state")).toBe("open"),
++    );
++  });
++
+   it("keeps the page interactive and closes when focus leaves", async () => {
+     renderPicker();
+     const trigger = screen.getByRole("button", {
+diff --git a/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx b/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
+index 50af156..bf51003 100644
+--- a/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
++++ b/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
+@@ -89,6 +89,8 @@ describe("ThreadEnvironmentSummary", () => {
+       "Environment: Bersabel's MacBook Pro",
+     );
+     expect(environmentDisplay!.hasAttribute("tabindex")).toBe(false);
++    expect(environmentDisplay!.classList).toContain("text-muted-foreground");
++    expect(environmentDisplay!.className).not.toContain("hover:");
+   });
+ 
+   it("keeps matching environment and branch labels visibly separate", () => {

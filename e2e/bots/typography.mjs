@@ -243,16 +243,44 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   await panel.waitFor({ state: "detached", timeout: 10_000 });
   await page.keyboard.press("Backspace");
   await blurActive(page);
-  if (device !== "desktop") return { suggestions, popover: null, paneMenu: null, moveTile: null };
+  if (device !== "desktop") {
+    return { suggestions, popover: null, paneMenu: null, moveTile: null, modelTone: null };
+  }
 
+  // The model name is grey at rest and takes the text colour under the
+  // pointer and while its popover is open, as in t3. The pointer
+  // rests in the page's corner, away from the trigger.
   const picker = page.getByRole("button", { name: /^Provider, model and reasoning/ }).first();
+  const toneOf = () =>
+    picker.evaluate(async (node) => {
+      await Promise.all(node.getAnimations().map((run) => run.finished));
+      const colorOf = (value) => {
+        const probe = document.createElement("span");
+        probe.style.color = value;
+        document.body.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      };
+      const color = getComputedStyle(node).color;
+      if (color === colorOf("var(--muted-foreground)")) return "muted";
+      if (color === colorOf("var(--foreground)")) return "foreground";
+      return color;
+    });
+  await page.mouse.move(1, 1);
+  const rest = await toneOf();
+  await picker.hover();
+  const hover = await toneOf();
   await picker.click();
   const popover = page.locator(`[id="${await picker.getAttribute("aria-controls")}"]`);
   await popover.waitFor({ timeout: 10_000 });
+  await page.mouse.move(1, 1);
+  const open = await toneOf();
   await shoot(page, `${name}-model-picker`);
   const popoverShape = await ownShape(popover);
   await page.keyboard.press("Escape");
   await popover.waitFor({ state: "detached", timeout: 10_000 });
+  const modelTone = { rest, hover, open };
 
   // A pane has the arrangement menu only in a split: a second task opens
   // beside this one and its pane closes again.
@@ -277,7 +305,7 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   await arrange.waitFor({ state: "detached", timeout: 10_000 });
   await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
   await waitDrawn(page, page.locator(`${ANSWER} h2`).first(), `${name}-after-split`);
-  return { suggestions, popover: popoverShape, paneMenu, moveTile };
+  return { suggestions, popover: popoverShape, paneMenu, moveTile, modelTone };
 }
 
 // A dialog of the 1ma-bots plugin: removing a coworker asks first; Escape
