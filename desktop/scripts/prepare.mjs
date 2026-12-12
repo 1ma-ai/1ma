@@ -11,7 +11,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkDesignInventory } from "./design-inventory.mjs";
-import { SCAFFOLD, checkRegistry, pinRegistry } from "./registry.mjs";
+import { SCAFFOLD, checkPatchedRegistry, checkRegistry, pinRegistry } from "./registry.mjs";
 import { applySeries, checkoutUpstream, describeFailures, git } from "./series.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -79,6 +79,8 @@ if (failed.length > 0) {
 // The patch series ends here; the asset swap and the rebrand come on top and are
 // never exported as patches.
 git(out, ["branch", "1ma-patches"]);
+checkPatchedRegistry(out);
+console.log("bb's plugin component registry is up to date with the patched sources");
 checkDesignInventory(out, { update: updateDesignLock });
 console.log(
   updateDesignLock
