@@ -12,7 +12,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../plugin/PluginSidebarFooterItems.tsx       |   2 +-
  .../plugin/management/AddPluginDialog.tsx     |   6 +-
  .../promptbox/CompactBeforeSendChip.tsx       |   2 +-
- .../promptbox/FailedVoiceRecordings.test.tsx  |  37 ++++
+ .../promptbox/FailedVoiceRecordings.test.tsx  |  37 +++
  .../promptbox/FailedVoiceRecordings.tsx       |   2 +-
  .../promptbox/MicrophonePreferences.tsx       |   4 +-
  .../settings/BrowserImportDialog.tsx          |   4 +-
@@ -21,13 +21,13 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../settings/MarketplacesSettingsSection.tsx  |   2 +-
  .../settings/SidebarFooterSettings.tsx        |   2 +-
  .../showcase-hero/ShowcaseArchetypeCards.tsx  |   2 +-
- .../showcase-hero/scene-primitives.test.tsx   |  15 ++
+ .../showcase-hero/scene-primitives.test.tsx   |  15 +
  .../showcase-hero/scene-primitives.tsx        |   2 +-
  .../PendingInteractionShell.tsx               |   2 +-
  .../ThreadPendingInteractionBanner.tsx        |   6 +-
  .../timeline/ThreadContextWindowDetails.tsx   |   2 +-
  .../UserQuestionInteractionContent.tsx        |   2 +-
- .../src/components/ui/corner-scale.test.ts    | 205 ++++++++++++++++++
+ .../src/components/ui/corner-scale.test.ts    | 276 ++++++++++++++++++
  apps/app/src/components/ui/detail-card.tsx    |   2 +-
  apps/app/src/components/ui/image-lightbox.tsx |   2 +-
  apps/app/src/components/ui/theme.css          |  15 +-
@@ -51,13 +51,13 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  .../components/ui/mcp-elicitation-field.tsx   |   6 +-
  .../components/ui/mcp-elicitation-form.tsx    |   2 +-
  .../src/components/ui/resource/collection.tsx |   2 +-
- .../components/ui/resource/corners.test.tsx   |  37 ++++
+ .../components/ui/resource/corners.test.tsx   |  37 +++
  .../components/ui/resource/detail-shell.tsx   |   4 +-
  .../src/components/ui/resource/toolbar.tsx    |   2 +-
  .../components/ui/schedule-time-fields.tsx    |   2 +-
  plugins/account-pool/settings-section.tsx     |   2 +-
  plugins/agent-annotations/page-script.ts      |  21 +-
- plugins/conductor/app/project-avatar.test.tsx |  14 ++
+ plugins/conductor/app/project-avatar.test.tsx |  14 +
  plugins/conductor/app/project-avatar.tsx      |   2 +-
  plugins/connect/sections.tsx                  |   8 +-
  plugins/docs/app.tsx                          |  10 +-
@@ -73,7 +73,7 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  plugins/tasks/editor/tasks-editor.tsx         |   8 +-
  plugins/tasks/shell/sidebar.tsx               |   2 +-
  plugins/tasks/shell/topbar.tsx                |   6 +-
- plugins/tasks/views/board/index.test.tsx      |  51 +++++
+ plugins/tasks/views/board/index.test.tsx      |  51 ++++
  plugins/tasks/views/board/index.tsx           |  12 +-
  plugins/tasks/views/detail/rail.tsx           |   2 +-
  plugins/tasks/views/detail/threads.tsx        |   2 +-
@@ -81,10 +81,11 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  plugins/tasks/views/list/row.tsx              |   2 +-
  plugins/tasks/views/manage/manage-panel.tsx   |   2 +-
  .../tasks/views/manage/new-task-dialog.tsx    |   4 +-
- plugins/theme-preview/app.tsx                 |  60 ++---
+ plugins/theme-preview/app.test.tsx            |  29 ++
+ plugins/theme-preview/app.tsx                 |  60 ++--
  plugins/theme-preview/taxonomy.ts             |   1 +
  plugins/workflows/src/app.tsx                 |   4 +-
- 79 files changed, 585 insertions(+), 159 deletions(-)
+ 80 files changed, 685 insertions(+), 159 deletions(-)
  create mode 100644 apps/app/src/components/promptbox/FailedVoiceRecordings.test.tsx
  create mode 100644 apps/app/src/components/showcase-hero/scene-primitives.test.tsx
  create mode 100644 apps/app/src/components/ui/corner-scale.test.ts
@@ -483,10 +484,10 @@ index 202f92d..13bb9c6 100644
        ) : null}
 diff --git a/apps/app/src/components/ui/corner-scale.test.ts b/apps/app/src/components/ui/corner-scale.test.ts
 new file mode 100644
-index 0000000..4120ae4
+index 0000000..96d800a
 --- /dev/null
 +++ b/apps/app/src/components/ui/corner-scale.test.ts
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,276 @@
 +import { readdirSync, readFileSync, statSync } from "node:fs";
 +import { dirname, join, relative } from "node:path";
 +import { fileURLToPath } from "node:url";
@@ -547,7 +548,7 @@ index 0000000..4120ae4
 +  return source.slice(0, index).split("\n").length;
 +}
 +
-+function cornerOffenders(source: string): string[] {
++function cornerOffenders(source: string, _file?: string): string[] {
 +  const offenders: string[] = [];
 +  for (const match of source.matchAll(CLASS_TOKEN)) {
 +    if (match[0] === "rounded") continue;
@@ -605,42 +606,113 @@ index 0000000..4120ae4
 +  }
 +}
 +
++function markOffenders(source: string): string[] {
++  const offenders: string[] = [];
++  for (const match of source.matchAll(CLASS_STRING)) {
++    for (const line of match[0].slice(1, -1).split("\n")) {
++      const classes = line.split(/[\s"'`,]+/u).filter(Boolean);
++      if (!classes.some((token) => MARK_SIZE.test(token))) continue;
++      for (const token of classes) {
++        if (/^rounded(?:-|$)/u.test(token) && !MARK_CORNER.test(token)) {
++          offenders.push(`${lineOf(source, match.index)} ${token}`);
++        }
++      }
++    }
++  }
++  return offenders;
++}
++
 +describe("corners", () => {
 +  it("catch an off-scale corner however the source writes it", () => {
 +    expect(themeSteps).toEqual(
 +      expect.arrayContaining(["xs", "sm", "compact", "md", "lg", "xl"]),
 +    );
 +    const cases = [
-+      'className="flex\n  rounded-[10px]\n  border"',
++      '<div className="flex\n  rounded-[10px]\n  border" />',
++      '<div className="flex\n  rounded\n  border" />',
 +      'cn("hover:!rounded-t-[10px]")',
 +      '`flex ${open ? `rounded-[10px]` : ""}`',
++      '`flex ${open ? `rounded` : ""}`',
 +      "`rounded-${size}`",
-+      'className="rounded-(--local-size)"',
-+      'className="rounded"',
-+      "style={{ borderRadius: 10 }}",
-+      'style={{ borderRadius: "10px" }}',
-+      'style={{ borderRadius: "var(--radius-huge)" }}',
++      '<div className="rounded-(--local-size)" />',
++      '<div className="rounded" />',
++      "<div style={{ borderRadius: 10 }} />",
++      '<div style={{ borderRadius: "10px" }} />',
++      '<div style={{ borderRadius: "var(--radius-huge)" }} />',
++      "<div style={{ borderTopLeftRadius: 10 }} />",
++      "<div style={{ borderRadius: open ? 10 : 0 }} />",
++      "<div style={{ borderRadius: `${size}px` }} />",
++      "const R_BLOCK = 10;\n<div style={{ borderRadius: R_BLOCK }} />",
++      "const R = { block: 10 };\n<div style={{ borderRadius: R.block }} />",
++      "const borderRadius = 10;\n<div style={{ borderRadius }} />",
++      'node.style.borderRadius = "10px";',
++      '<div style={{ borderRadius: radius("huge") }} />',
 +      "const css = `.pin { border-radius: 4px; }`;",
++      "const css = `.pin { border-top-left-radius: 4px; }`;",
 +      "const css = `code { border-radius: calc(var(--radius) * 0.6); }`;",
-+      ".chip { border-radius: var(--radius); }",
 +    ];
 +    for (const source of cases) {
 +      expect(cornerOffenders(source), source).toHaveLength(1);
 +    }
++    const css = [
++      ".chip { border-radius: var(--radius); }",
++      ".chip { border-top-left-radius: 10px; }",
++      ".chip { @apply rounded; }",
++    ];
++    for (const source of css) {
++      expect(cornerOffenders(source, "fixture.css"), source).toHaveLength(1);
++    }
 +    const allowed = [
-+      'className="rounded-md! hover:!rounded-t-lg data-[open]:rounded-b-none"',
-+      'className="rounded-[inherit] rounded-(--bb-frame-card-radius)"',
-+      "style={{ borderRadius: RADIUS.lg, padding: 0 }}",
-+      'style={{ borderRadius: "var(--radius-md)" }}',
-+      "style={{ borderRadius: 0 }}",
++      '<div className="rounded-md! hover:!rounded-t-lg data-[open]:rounded-b-none" />',
++      '<div className="rounded-[inherit] rounded-(--bb-frame-card-radius)" />',
++      "<div style={{ borderRadius: RADIUS.lg, padding: 0 }} />",
++      '<div style={{ borderRadius: radius("md") }} />',
++      "<div style={{ borderRadius: radius(step) }} />",
++      "<div style={{ borderTopLeftRadius: specimen.source }} />",
++      '<div style={{ borderRadius: "var(--radius-md)" }} />',
++      '<div style={{ borderRadius: open ? "var(--radius-md)" : 0 }} />',
++      'node.style.borderRadius = "";',
++      "<div style={{ borderRadius: 0 }} />",
 +      "const css = `.pin { border-radius: calc(infinity * 1px); }`;",
-+      ".chip { border-radius: var(--bb-radius-sm); }",
-+      ".overlay { border-radius: inherit; }",
 +      "const roundedCorners = true;",
 +      "const rounded = Math.round(offset);",
++      'import { rounded } from "./rounded";',
 +    ];
 +    for (const source of allowed) {
 +      expect(cornerOffenders(source), source).toEqual([]);
++    }
++    for (const source of [
++      ".chip { border-radius: var(--bb-radius-sm); }",
++      ".overlay { border-radius: inherit; }",
++    ]) {
++      expect(cornerOffenders(source, "fixture.css"), source).toEqual([]);
++    }
++  });
++
++  it("catch a small mark that takes a step above the smallest", () => {
++    const cases = [
++      '<span className="size-3 rounded-sm" />',
++      '<span className="size-3\n  rounded-sm" />',
++      '<span className="h-2 w-2 rounded-sm" />',
++      '<span className="h-2 w-2 rotate-45 rounded-tl-sm" />',
++      "`size-2 ${tone} rounded-md`",
++      '<span style={{ width: 6, height: 11, borderRadius: radius("sm") }} />',
++      "const W = 6;\n<span style={{ width: W, height: W, borderRadius: 4 }} />",
++    ];
++    for (const source of cases) {
++      expect(markOffenders(source), source).toHaveLength(1);
++    }
++    const allowed = [
++      '<span className="size-3 rounded-full" />',
++      '<span className="size-2 rounded-xs" />',
++      '<span className="h-2 w-2 rotate-45 rounded-tl-xs" />',
++      '<span className="h-2 w-16 rounded-sm" />',
++      '<span style={{ width: 6, height: 11, borderRadius: radius("xs") }} />',
++      '<span style={{ width: 8, height: 14, borderRadius: radius("sm") }} />',
++      '<span style={{ width: w, height: h, borderRadius: radius("sm") }} />',
++    ];
++    for (const source of allowed) {
++      expect(markOffenders(source), source).toEqual([]);
 +    }
 +  });
 +
@@ -1840,6 +1912,46 @@ index e7c6ff7..edafc32 100644
                style={{ backgroundColor: project.color }}
              />
            ) : null}
+diff --git a/plugins/theme-preview/app.test.tsx b/plugins/theme-preview/app.test.tsx
+index a9344d1..aea5c84 100644
+--- a/plugins/theme-preview/app.test.tsx
++++ b/plugins/theme-preview/app.test.tsx
+@@ -409,6 +409,35 @@ describe("Theme Preview", () => {
+     expect(active?.textContent).toContain("Default");
+   });
+ 
++  it("rounds the picker's colour marks by their size", async () => {
++    renderPreview({
++      themeCatalog: () => DEFAULT_CATALOG,
++      setTheme: () => DEFAULT_CATALOG,
++    });
++
++    const control = themeControl();
++    await waitFor(() => expect(control.textContent).toContain("Default"));
++    const closed = [
++      ...control.querySelectorAll<HTMLElement>('span[title^="--"]'),
++    ];
++    expect(closed).toHaveLength(5);
++    for (const mark of closed) {
++      expect(mark.getAttribute("style")).toMatch(/width: 6px; height: 11px;/u);
++      expect(mark.getAttribute("style")).toContain("var(--radius-xs");
++    }
++    openThemeMenu();
++
++    const listbox = await screen.findByRole("listbox");
++    const listed = [
++      ...listbox.querySelectorAll<HTMLElement>('span[title^="--"]'),
++    ];
++    expect(listed.length).toBeGreaterThan(0);
++    for (const mark of listed) {
++      expect(mark.getAttribute("style")).toMatch(/width: 8px; height: 14px;/u);
++      expect(mark.getAttribute("style")).toContain("var(--radius-sm");
++    }
++  });
++
+   it("uses light and dark icons while preserving keyboard mode selection", async () => {
+     const selections: Array<{ themeId: string }> = [];
+     renderPreview({
 diff --git a/plugins/theme-preview/app.tsx b/plugins/theme-preview/app.tsx
 index ff27e6b..01f1cbe 100644
 --- a/plugins/theme-preview/app.tsx
