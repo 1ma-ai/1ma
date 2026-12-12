@@ -1,0 +1,494 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 15:40:55 +0100
+Subject: [PATCH] 1ma: actions that send to the agent are round everywhere
+
+---
+ .../banner/QueuedMessagesList.test.tsx        | 16 ++++++++++++
+ .../promptbox/banner/QueuedMessagesList.tsx   |  2 ++
+ .../src/components/promptbox/voice-control.ts |  5 ++--
+ .../user-questions/QuestionForm.test.tsx      | 24 ++++++++++++++++++
+ packages/plugin-registry/r/index.json         |  4 +++
+ .../r/mcp-elicitation-form.json               |  5 ++--
+ packages/plugin-registry/r/question-form.json |  3 ++-
+ packages/plugin-registry/r/send-shape.json    | 15 +++++++++++
+ packages/shared-ui/package.json               |  5 ++++
+ .../components/ui/mcp-elicitation-form.tsx    | 12 ++++++++-
+ .../src/components/ui/question-form.tsx       |  7 +++---
+ .../src/components/ui}/send-shape.ts          |  0
+ plugins/composer/src/ComposerSendMenu.tsx     |  2 +-
+ plugins/composer/src/PromptBoxInternal.tsx    |  2 +-
+ .../src/mcp-elicitation-view.test.tsx         | 16 ++++++++++++
+ plugins/provider-pi/app.test.tsx              | 25 +++++++++++++++++++
+ plugins/provider-pi/app.tsx                   |  8 +++++-
+ plugins/scheduled-send/app.test.tsx           | 10 ++++++++
+ plugins/scheduled-send/app.tsx                |  7 +++++-
+ .../views/activity/task-activity.test.tsx     | 12 +++++++++
+ .../tasks/views/activity/task-activity.tsx    |  6 ++++-
+ 21 files changed, 172 insertions(+), 14 deletions(-)
+ create mode 100644 packages/plugin-registry/r/send-shape.json
+ rename {plugins/composer/src => packages/shared-ui/src/components/ui}/send-shape.ts (100%)
+
+diff --git a/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx b/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx
+index 6ac2691..11d1485 100644
+--- a/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx
++++ b/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx
+@@ -757,6 +757,22 @@ describe("QueuedMessagesList", () => {
+     }
+   });
+ 
++  it("rounds Send now like the composer's send and keeps edit and delete on the button step", () => {
++    const { getByRole } = renderQueuedMessages([
++      makeQueuedMessage("q_one", "First queued message"),
++    ]);
++    expandQueue();
++
++    expect(
++      getByRole("button", { name: "Send queued message 1 now" }).classList,
++    ).toContain("rounded-full");
++    for (const name of ["Edit queued message 1", "Delete queued message 1"]) {
++      const button = getByRole("button", { name });
++      expect(button.classList).toContain("rounded-md");
++      expect(button.classList).not.toContain("rounded-full");
++    }
++  });
++
+   it("changes, removes, or reports a failed change to a scheduled row's send time", async () => {
+     const sendAtDate = new Date(Date.now() + 2 * 24 * 3_600_000);
+     sendAtDate.setHours(14, 30, 0, 0);
+diff --git a/apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx b/apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx
+index c439c5a..12f26f8 100644
+--- a/apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx
++++ b/apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx
+@@ -90,6 +90,7 @@ import {
+ import { PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS } from "@bb/shared-ui/prompt-banner-actions";
+ import { useScrollOverflowState } from "@bb/shared-ui/use-scroll-overflow-state";
+ import { OverflowFade } from "@bb/shared-ui/overflow-fade";
++import { SEND_SHAPE_CLASS } from "@bb/shared-ui/send-shape";
+ import { InlineMessageEditorFrame } from "@/components/promptbox/InlineMessageEditorFrame";
+ import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+ import {
+@@ -1016,6 +1017,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
+                         variant="ghost"
+                         className={cn(
+                           "shrink-0 text-muted-foreground",
++                          SEND_SHAPE_CLASS,
+                           compact ? "size-7" : "size-8",
+                         )}
+                         disabled={actionDisabled || sendDisabled}
+diff --git a/apps/app/src/components/promptbox/voice-control.ts b/apps/app/src/components/promptbox/voice-control.ts
+index 69076cd..dfb18ba 100644
+--- a/apps/app/src/components/promptbox/voice-control.ts
++++ b/apps/app/src/components/promptbox/voice-control.ts
+@@ -1,2 +1,3 @@
+-export const VOICE_CONTROL_CLASS =
+-  "size-8 rounded-full p-0 max-md:pointer-coarse:size-10";
++import { SEND_SHAPE_CLASS } from "@bb/shared-ui/send-shape";
++
++export const VOICE_CONTROL_CLASS = `size-8 ${SEND_SHAPE_CLASS} p-0 max-md:pointer-coarse:size-10`;
+diff --git a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
+index 31b8ce4..77e16b6 100644
+--- a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
++++ b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
+@@ -595,6 +595,30 @@ describe("multi-select and multi-question flows", () => {
+     });
+   });
+ 
++  it("rounds Next and Submit like the composer's send and keeps the other controls on their steps", () => {
++    const slot = render(multi);
++    const next = getButtonByText(slot, "Next");
++    const cancel = getButtonByText(slot, "Cancel");
++    expect(next.classList).toContain("rounded-full");
++    expect(cancel.classList).toContain("rounded-md");
++    expect(cancel.classList).not.toContain("rounded-full");
++    for (const prompt of ["Which extras?", "Which database?"]) {
++      const tab = slot.getByTitle(prompt);
++      expect(tab.classList).toContain("rounded-compact");
++      expect(tab.parentElement?.classList).toContain("rounded-compact");
++      expect(tab.parentElement?.classList).not.toContain("rounded-md");
++    }
++
++    fireEvent.click(getButtonByText(slot, "Metrics"));
++    fireEvent.click(next);
++    const back = getButtonByText(slot, "Back");
++    expect(getButtonByText(slot, "Submit answer").classList).toContain(
++      "rounded-full",
++    );
++    expect(back.classList).toContain("rounded-md");
++    expect(back.classList).not.toContain("rounded-full");
++  });
++
+   it("keeps several options selected and walks both questions before submitting", () => {
+     const submit = vi.fn<(value: InteractionResponse) => Promise<void>>(
+       async () => undefined,
+diff --git a/packages/plugin-registry/r/index.json b/packages/plugin-registry/r/index.json
+index 528205c..6e7f70e 100644
+--- a/packages/plugin-registry/r/index.json
++++ b/packages/plugin-registry/r/index.json
+@@ -353,6 +353,10 @@
+       "name": "select",
+       "type": "registry:ui"
+     },
++    {
++      "name": "send-shape",
++      "type": "registry:ui"
++    },
+     {
+       "name": "separator",
+       "type": "registry:ui"
+diff --git a/packages/plugin-registry/r/mcp-elicitation-form.json b/packages/plugin-registry/r/mcp-elicitation-form.json
+index b576f76..fd48acc 100644
+--- a/packages/plugin-registry/r/mcp-elicitation-form.json
++++ b/packages/plugin-registry/r/mcp-elicitation-form.json
+@@ -7,12 +7,13 @@
+   "registryDependencies": [
+     "@bb/button",
+     "@bb/icon",
+-    "@bb/mcp-elicitation-field"
++    "@bb/mcp-elicitation-field",
++    "@bb/send-shape"
+   ],
+   "files": [
+     {
+       "path": "registry/components/ui/mcp-elicitation-form.tsx",
+-      "content": "import { useMemo, useState } from \"react\";\nimport {\n  UrlLink,\n  experimental_parseMcpElicitation as parseMcpElicitation,\n  experimental_validateMcpFormContent as validateMcpFormContent,\n  useBbNavigate,\n  type JsonValue,\n  type McpElicitation,\n  type McpElicitationResponse,\n  type PluginPendingInteractionProps,\n} from \"@get-bb/plugin-sdk/app\";\nimport { Button } from \"./button\";\nimport { Icon } from \"./icon\";\nimport {\n  McpElicitationField,\n  type McpFormDraftValue,\n} from \"./mcp-elicitation-field\";\n\ntype McpElicitationSubmissionState =\n  | { status: \"ready\" }\n  | { status: \"pending\" }\n  | { status: \"failed\"; message: string };\n\nexport interface McpElicitationSubmission {\n  state: McpElicitationSubmissionState;\n  busy: boolean;\n  respond(response: JsonValue): Promise<void>;\n  stopTurn(): Promise<void>;\n  fail(message: string): void;\n  reset(): void;\n}\n\nexport function useMcpElicitationSubmission({\n  submit,\n  cancel,\n}: Pick<\n  PluginPendingInteractionProps,\n  \"submit\" | \"cancel\"\n>): McpElicitationSubmission {\n  const [state, setState] = useState<McpElicitationSubmissionState>({\n    status: \"ready\",\n  });\n  const busy = state.status === \"pending\";\n  return {\n    state,\n    busy,\n    async respond(response) {\n      if (busy) return;\n      setState({ status: \"pending\" });\n      try {\n        await submit(response);\n      } catch {\n        setState({\n          status: \"failed\",\n          message: \"Could not send this response. Try again or stop the turn.\",\n        });\n      }\n    },\n    async stopTurn() {\n      if (busy) return;\n      setState({ status: \"pending\" });\n      try {\n        await cancel();\n      } catch {\n        setState({\n          status: \"failed\",\n          message: \"Could not stop this turn. Try again.\",\n        });\n      }\n    },\n    fail(message) {\n      setState({ status: \"failed\", message });\n    },\n    reset() {\n      setState({ status: \"ready\" });\n    },\n  };\n}\n\nexport function McpServerHeading({\n  serverName,\n  detail,\n}: {\n  serverName: string;\n  detail: string;\n}) {\n  return (\n    <div className=\"flex min-w-0 items-center gap-3\">\n      <span className=\"flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-raised text-muted-foreground\">\n        <Icon name=\"Plug02\" aria-hidden className=\"size-4\" />\n      </span>\n      <div className=\"min-w-0\">\n        <p className=\"truncate text-sm font-medium text-foreground\">\n          {serverName}\n        </p>\n        <p className=\"text-xs text-muted-foreground\">{detail}</p>\n      </div>\n    </div>\n  );\n}\n\nexport function McpElicitationStatus({\n  submission,\n  stoppable,\n}: {\n  submission: McpElicitationSubmission;\n  stoppable: boolean;\n}) {\n  return (\n    <>\n      {submission.state.status === \"failed\" ? (\n        <p className=\"text-sm text-destructive-text\" role=\"alert\">\n          {submission.state.message}\n        </p>\n      ) : null}\n      {submission.busy ? (\n        <p className=\"text-xs text-muted-foreground\" role=\"status\">\n          Sending response…\n        </p>\n      ) : null}\n      {stoppable || submission.state.status === \"failed\" ? (\n        <Button\n          type=\"button\"\n          size=\"sm\"\n          variant=\"ghost\"\n          disabled={submission.busy}\n          onClick={() => void submission.stopTurn()}\n        >\n          Stop turn\n        </Button>\n      ) : null}\n    </>\n  );\n}\n\nfunction initialDrafts(\n  elicitation: McpElicitation | null,\n): Map<string, McpFormDraftValue> {\n  if (elicitation?.kind !== \"form\") return new Map();\n  return new Map(\n    elicitation.fields.flatMap((field) =>\n      field.defaultValue === null\n        ? []\n        : [\n            [\n              field.name,\n              typeof field.defaultValue === \"number\"\n                ? String(field.defaultValue)\n                : field.defaultValue,\n            ] as const,\n          ],\n    ),\n  );\n}\n\nexport function McpElicitationForm({\n  interaction,\n  submit,\n  cancel,\n}: PluginPendingInteractionProps) {\n  const navigate = useBbNavigate();\n  const elicitation = useMemo(\n    () => parseMcpElicitation(interaction.payload),\n    [interaction.payload],\n  );\n  const submission = useMcpElicitationSubmission({ submit, cancel });\n  const busy = submission.busy;\n  const [drafts, setDrafts] = useState(() => initialDrafts(elicitation));\n  const [formErrors, setFormErrors] = useState<{\n    fields: Map<string, string>;\n    formError: string | null;\n  }>({ fields: new Map(), formError: null });\n  const [urlOpened, setUrlOpened] = useState(false);\n\n  const respond = (response: McpElicitationResponse) =>\n    void submission.respond(response);\n\n  const submitForm = () => {\n    if (busy || elicitation?.kind !== \"form\") return;\n    const content = Object.fromEntries(\n      elicitation.fields.flatMap<[string, McpFormDraftValue | number]>(\n        (field) => {\n          const value = drafts.get(field.name);\n          if (value === undefined) return [];\n          if (field.kind === \"number\" || field.kind === \"integer\") {\n            if (typeof value === \"string\" && value.trim() === \"\") return [];\n            return [[field.name, Number(value)]];\n          }\n          return [[field.name, value]];\n        },\n      ),\n    );\n    const result = validateMcpFormContent(elicitation.fields, content);\n    if (!result.success) {\n      submission.reset();\n      setFormErrors({\n        fields: new Map(Object.entries(result.errors)),\n        formError: result.formError,\n      });\n      return;\n    }\n    setFormErrors({ fields: new Map(), formError: null });\n    respond({ action: \"accept\", content: result.data });\n  };\n\n  const openRequestedUrl = () => {\n    if (busy || elicitation?.kind !== \"url\") return;\n    if (!urlOpened) {\n      const failure =\n        \"Could not open this link. Try again or decline the request.\";\n      try {\n        if (!navigate.openUrl(elicitation.url)) {\n          submission.fail(failure);\n          return;\n        }\n      } catch {\n        submission.fail(failure);\n        return;\n      }\n      setUrlOpened(true);\n    }\n    respond({ action: \"accept\" });\n  };\n\n  return (\n    <form\n      className=\"flex min-w-0 flex-col gap-3\"\n      aria-busy={busy}\n      noValidate\n      onSubmit={(event) => {\n        event.preventDefault();\n        submitForm();\n      }}\n    >\n      {elicitation ? (\n        <>\n          <McpServerHeading\n            serverName={elicitation.serverName}\n            detail=\"MCP server\"\n          />\n          {elicitation.message !== interaction.title ? (\n            <p className=\"whitespace-pre-wrap break-words text-sm text-foreground\">\n              {elicitation.message}\n            </p>\n          ) : null}\n          {elicitation.kind === \"form\" ? (\n            <fieldset\n              disabled={busy}\n              aria-label=\"Form fields\"\n              className=\"min-w-0 space-y-4\"\n            >\n              {elicitation.fields.map((field) => (\n                <McpElicitationField\n                  key={field.name}\n                  field={field}\n                  value={drafts.get(field.name)}\n                  error={formErrors.fields.get(field.name)}\n                  disabled={busy}\n                  onChange={(value) => {\n                    setDrafts((current) => {\n                      const next = new Map(current);\n                      if (value === undefined) next.delete(field.name);\n                      else next.set(field.name, value);\n                      return next;\n                    });\n                    setFormErrors((current) => {\n                      const next = new Map(current.fields);\n                      next.delete(field.name);\n                      return { ...current, fields: next };\n                    });\n                  }}\n                />\n              ))}\n              {formErrors.formError ? (\n                <p role=\"alert\" className=\"text-sm text-destructive-text\">\n                  {formErrors.formError}\n                </p>\n              ) : null}\n            </fieldset>\n          ) : elicitation.kind === \"url\" ? (\n            <div className=\"space-y-2\">\n              <div className=\"flex min-w-0 items-start gap-2 rounded-md border border-border bg-surface-raised px-2.5 py-2\">\n                <Icon\n                  name=\"Globe\"\n                  className=\"mt-0.5 size-3.5 shrink-0 text-muted-foreground\"\n                  aria-hidden\n                />\n                <div className=\"min-w-0 text-xs\">\n                  <p className=\"break-all font-medium text-foreground\">\n                    {new URL(elicitation.url).host}\n                  </p>\n                  <p className=\"break-all text-muted-foreground\">\n                    {elicitation.url}\n                  </p>\n                </div>\n              </div>\n              {urlOpened && !busy ? (\n                <UrlLink\n                  href={elicitation.url}\n                  className=\"text-sm text-primary underline\"\n                >\n                  Open link again\n                </UrlLink>\n              ) : null}\n            </div>\n          ) : (\n            <p className=\"whitespace-pre-wrap break-words text-sm text-muted-foreground\">\n              {elicitation.reason}\n            </p>\n          )}\n          <footer\n            className={`flex flex-wrap items-center justify-between gap-2 ${elicitation.kind === \"form\" ? \"sticky -bottom-3 z-10 -mx-3 -mb-3 border-t border-border-hairline bg-surface-recessed-solid px-3 pb-3 pt-2.5\" : \"mt-1\"}`}\n          >\n            <div className=\"ml-auto flex flex-wrap items-center justify-end gap-2\">\n              <Button\n                type=\"button\"\n                size=\"sm\"\n                variant=\"outline\"\n                disabled={busy}\n                onClick={() => respond({ action: \"decline\" })}\n              >\n                Decline\n              </Button>\n              {elicitation.kind === \"form\" ? (\n                <Button type=\"submit\" size=\"sm\" disabled={busy}>\n                  {elicitation.fields.length === 0\n                    ? \"Accept\"\n                    : \"Submit response\"}\n                </Button>\n              ) : elicitation.kind === \"url\" ? (\n                <Button\n                  type=\"button\"\n                  size=\"sm\"\n                  disabled={busy}\n                  onClick={openRequestedUrl}\n                >\n                  {urlOpened\n                    ? \"Retry response\"\n                    : `Open ${new URL(elicitation.url).host}`}\n                  <Icon name=\"ArrowUpRight\" className=\"size-3\" aria-hidden />\n                </Button>\n              ) : null}\n            </div>\n          </footer>\n        </>\n      ) : (\n        <p className=\"text-sm text-muted-foreground\" role=\"alert\">\n          This request could not be displayed.\n        </p>\n      )}\n      <McpElicitationStatus\n        submission={submission}\n        stoppable={elicitation === null}\n      />\n    </form>\n  );\n}\n",
++      "content": "import { useMemo, useState } from \"react\";\nimport {\n  UrlLink,\n  experimental_parseMcpElicitation as parseMcpElicitation,\n  experimental_validateMcpFormContent as validateMcpFormContent,\n  useBbNavigate,\n  type JsonValue,\n  type McpElicitation,\n  type McpElicitationResponse,\n  type PluginPendingInteractionProps,\n} from \"@get-bb/plugin-sdk/app\";\nimport { Button } from \"./button\";\nimport { Icon } from \"./icon\";\nimport {\n  McpElicitationField,\n  type McpFormDraftValue,\n} from \"./mcp-elicitation-field\";\nimport { SEND_SHAPE_CLASS } from \"./send-shape\";\n\ntype McpElicitationSubmissionState =\n  | { status: \"ready\" }\n  | { status: \"pending\" }\n  | { status: \"failed\"; message: string };\n\nexport interface McpElicitationSubmission {\n  state: McpElicitationSubmissionState;\n  busy: boolean;\n  respond(response: JsonValue): Promise<void>;\n  stopTurn(): Promise<void>;\n  fail(message: string): void;\n  reset(): void;\n}\n\nexport function useMcpElicitationSubmission({\n  submit,\n  cancel,\n}: Pick<\n  PluginPendingInteractionProps,\n  \"submit\" | \"cancel\"\n>): McpElicitationSubmission {\n  const [state, setState] = useState<McpElicitationSubmissionState>({\n    status: \"ready\",\n  });\n  const busy = state.status === \"pending\";\n  return {\n    state,\n    busy,\n    async respond(response) {\n      if (busy) return;\n      setState({ status: \"pending\" });\n      try {\n        await submit(response);\n      } catch {\n        setState({\n          status: \"failed\",\n          message: \"Could not send this response. Try again or stop the turn.\",\n        });\n      }\n    },\n    async stopTurn() {\n      if (busy) return;\n      setState({ status: \"pending\" });\n      try {\n        await cancel();\n      } catch {\n        setState({\n          status: \"failed\",\n          message: \"Could not stop this turn. Try again.\",\n        });\n      }\n    },\n    fail(message) {\n      setState({ status: \"failed\", message });\n    },\n    reset() {\n      setState({ status: \"ready\" });\n    },\n  };\n}\n\nexport function McpServerHeading({\n  serverName,\n  detail,\n}: {\n  serverName: string;\n  detail: string;\n}) {\n  return (\n    <div className=\"flex min-w-0 items-center gap-3\">\n      <span className=\"flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-raised text-muted-foreground\">\n        <Icon name=\"Plug02\" aria-hidden className=\"size-4\" />\n      </span>\n      <div className=\"min-w-0\">\n        <p className=\"truncate text-sm font-medium text-foreground\">\n          {serverName}\n        </p>\n        <p className=\"text-xs text-muted-foreground\">{detail}</p>\n      </div>\n    </div>\n  );\n}\n\nexport function McpElicitationStatus({\n  submission,\n  stoppable,\n}: {\n  submission: McpElicitationSubmission;\n  stoppable: boolean;\n}) {\n  return (\n    <>\n      {submission.state.status === \"failed\" ? (\n        <p className=\"text-sm text-destructive-text\" role=\"alert\">\n          {submission.state.message}\n        </p>\n      ) : null}\n      {submission.busy ? (\n        <p className=\"text-xs text-muted-foreground\" role=\"status\">\n          Sending response…\n        </p>\n      ) : null}\n      {stoppable || submission.state.status === \"failed\" ? (\n        <Button\n          type=\"button\"\n          size=\"sm\"\n          variant=\"ghost\"\n          disabled={submission.busy}\n          onClick={() => void submission.stopTurn()}\n        >\n          Stop turn\n        </Button>\n      ) : null}\n    </>\n  );\n}\n\nfunction initialDrafts(\n  elicitation: McpElicitation | null,\n): Map<string, McpFormDraftValue> {\n  if (elicitation?.kind !== \"form\") return new Map();\n  return new Map(\n    elicitation.fields.flatMap((field) =>\n      field.defaultValue === null\n        ? []\n        : [\n            [\n              field.name,\n              typeof field.defaultValue === \"number\"\n                ? String(field.defaultValue)\n                : field.defaultValue,\n            ] as const,\n          ],\n    ),\n  );\n}\n\nexport function McpElicitationForm({\n  interaction,\n  submit,\n  cancel,\n}: PluginPendingInteractionProps) {\n  const navigate = useBbNavigate();\n  const elicitation = useMemo(\n    () => parseMcpElicitation(interaction.payload),\n    [interaction.payload],\n  );\n  const submission = useMcpElicitationSubmission({ submit, cancel });\n  const busy = submission.busy;\n  const [drafts, setDrafts] = useState(() => initialDrafts(elicitation));\n  const [formErrors, setFormErrors] = useState<{\n    fields: Map<string, string>;\n    formError: string | null;\n  }>({ fields: new Map(), formError: null });\n  const [urlOpened, setUrlOpened] = useState(false);\n\n  const respond = (response: McpElicitationResponse) =>\n    void submission.respond(response);\n\n  const submitForm = () => {\n    if (busy || elicitation?.kind !== \"form\") return;\n    const content = Object.fromEntries(\n      elicitation.fields.flatMap<[string, McpFormDraftValue | number]>(\n        (field) => {\n          const value = drafts.get(field.name);\n          if (value === undefined) return [];\n          if (field.kind === \"number\" || field.kind === \"integer\") {\n            if (typeof value === \"string\" && value.trim() === \"\") return [];\n            return [[field.name, Number(value)]];\n          }\n          return [[field.name, value]];\n        },\n      ),\n    );\n    const result = validateMcpFormContent(elicitation.fields, content);\n    if (!result.success) {\n      submission.reset();\n      setFormErrors({\n        fields: new Map(Object.entries(result.errors)),\n        formError: result.formError,\n      });\n      return;\n    }\n    setFormErrors({ fields: new Map(), formError: null });\n    respond({ action: \"accept\", content: result.data });\n  };\n\n  const openRequestedUrl = () => {\n    if (busy || elicitation?.kind !== \"url\") return;\n    if (!urlOpened) {\n      const failure =\n        \"Could not open this link. Try again or decline the request.\";\n      try {\n        if (!navigate.openUrl(elicitation.url)) {\n          submission.fail(failure);\n          return;\n        }\n      } catch {\n        submission.fail(failure);\n        return;\n      }\n      setUrlOpened(true);\n    }\n    respond({ action: \"accept\" });\n  };\n\n  return (\n    <form\n      className=\"flex min-w-0 flex-col gap-3\"\n      aria-busy={busy}\n      noValidate\n      onSubmit={(event) => {\n        event.preventDefault();\n        submitForm();\n      }}\n    >\n      {elicitation ? (\n        <>\n          <McpServerHeading\n            serverName={elicitation.serverName}\n            detail=\"MCP server\"\n          />\n          {elicitation.message !== interaction.title ? (\n            <p className=\"whitespace-pre-wrap break-words text-sm text-foreground\">\n              {elicitation.message}\n            </p>\n          ) : null}\n          {elicitation.kind === \"form\" ? (\n            <fieldset\n              disabled={busy}\n              aria-label=\"Form fields\"\n              className=\"min-w-0 space-y-4\"\n            >\n              {elicitation.fields.map((field) => (\n                <McpElicitationField\n                  key={field.name}\n                  field={field}\n                  value={drafts.get(field.name)}\n                  error={formErrors.fields.get(field.name)}\n                  disabled={busy}\n                  onChange={(value) => {\n                    setDrafts((current) => {\n                      const next = new Map(current);\n                      if (value === undefined) next.delete(field.name);\n                      else next.set(field.name, value);\n                      return next;\n                    });\n                    setFormErrors((current) => {\n                      const next = new Map(current.fields);\n                      next.delete(field.name);\n                      return { ...current, fields: next };\n                    });\n                  }}\n                />\n              ))}\n              {formErrors.formError ? (\n                <p role=\"alert\" className=\"text-sm text-destructive-text\">\n                  {formErrors.formError}\n                </p>\n              ) : null}\n            </fieldset>\n          ) : elicitation.kind === \"url\" ? (\n            <div className=\"space-y-2\">\n              <div className=\"flex min-w-0 items-start gap-2 rounded-md border border-border bg-surface-raised px-2.5 py-2\">\n                <Icon\n                  name=\"Globe\"\n                  className=\"mt-0.5 size-3.5 shrink-0 text-muted-foreground\"\n                  aria-hidden\n                />\n                <div className=\"min-w-0 text-xs\">\n                  <p className=\"break-all font-medium text-foreground\">\n                    {new URL(elicitation.url).host}\n                  </p>\n                  <p className=\"break-all text-muted-foreground\">\n                    {elicitation.url}\n                  </p>\n                </div>\n              </div>\n              {urlOpened && !busy ? (\n                <UrlLink\n                  href={elicitation.url}\n                  className=\"text-sm text-primary underline\"\n                >\n                  Open link again\n                </UrlLink>\n              ) : null}\n            </div>\n          ) : (\n            <p className=\"whitespace-pre-wrap break-words text-sm text-muted-foreground\">\n              {elicitation.reason}\n            </p>\n          )}\n          <footer\n            className={`flex flex-wrap items-center justify-between gap-2 ${elicitation.kind === \"form\" ? \"sticky -bottom-3 z-10 -mx-3 -mb-3 border-t border-border-hairline bg-surface-recessed-solid px-3 pb-3 pt-2.5\" : \"mt-1\"}`}\n          >\n            <div className=\"ml-auto flex flex-wrap items-center justify-end gap-2\">\n              <Button\n                type=\"button\"\n                size=\"sm\"\n                variant=\"outline\"\n                disabled={busy}\n                onClick={() => respond({ action: \"decline\" })}\n              >\n                Decline\n              </Button>\n              {elicitation.kind === \"form\" ? (\n                <Button\n                  type=\"submit\"\n                  size=\"sm\"\n                  className={\n                    elicitation.fields.length === 0\n                      ? undefined\n                      : SEND_SHAPE_CLASS\n                  }\n                  disabled={busy}\n                >\n                  {elicitation.fields.length === 0\n                    ? \"Accept\"\n                    : \"Submit response\"}\n                </Button>\n              ) : elicitation.kind === \"url\" ? (\n                <Button\n                  type=\"button\"\n                  size=\"sm\"\n                  disabled={busy}\n                  onClick={openRequestedUrl}\n                >\n                  {urlOpened\n                    ? \"Retry response\"\n                    : `Open ${new URL(elicitation.url).host}`}\n                  <Icon name=\"ArrowUpRight\" className=\"size-3\" aria-hidden />\n                </Button>\n              ) : null}\n            </div>\n          </footer>\n        </>\n      ) : (\n        <p className=\"text-sm text-muted-foreground\" role=\"alert\">\n          This request could not be displayed.\n        </p>\n      )}\n      <McpElicitationStatus\n        submission={submission}\n        stoppable={elicitation === null}\n      />\n    </form>\n  );\n}\n",
+       "type": "registry:ui",
+       "target": "components/ui/mcp-elicitation-form.tsx"
+     }
+diff --git a/packages/plugin-registry/r/question-form.json b/packages/plugin-registry/r/question-form.json
+index b8ff20d..a14c17a 100644
+--- a/packages/plugin-registry/r/question-form.json
++++ b/packages/plugin-registry/r/question-form.json
+@@ -12,6 +12,7 @@
+     "@bb/question-form-draft",
+     "@bb/question-form-host",
+     "@bb/question-form-state",
++    "@bb/send-shape",
+     "@bb/shared-resize-observer",
+     "@bb/textarea",
+     "@bb/use-pointer-coarse",
+@@ -21,7 +22,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/question-form.tsx",
+-      "content": "import type {\n  Question,\n  QuestionOption,\n  QuestionAnswer,\n} from \"./question-form-state\";\nimport {\n  useQuestionFormHost,\n  type QuestionFormAction,\n  type QuestionFormHost,\n  type QuestionShortcut,\n} from \"./question-form-host\";\nimport {\n  useCallback,\n  useEffect,\n  useLayoutEffect,\n  useMemo,\n  useRef,\n  useState,\n  type KeyboardEvent,\n  type RefObject,\n} from \"react\";\nimport { Button } from \"./button\";\nimport { Icon } from \"./icon\";\nimport { OverflowFade } from \"./overflow-fade\";\nimport { TEXTAREA_CLASS } from \"./textarea\";\nimport { VoiceInputTextarea } from \"./voice-input-textarea\";\nimport { usePointerCoarse } from \"./hooks/use-pointer-coarse\";\nimport { observeSharedResize } from \"../../lib/shared-resize-observer\";\nimport { cn } from \"../../lib/utils\";\nimport {\n  answerStateFor,\n  areRequiredQuestionsAnswered,\n  buildQuestionAnswers,\n  isQuestionAnswered,\n  resolveQuestionShortcutChoice,\n  type QuestionAnswerState,\n  type QuestionFormState,\n} from \"./question-form-state\";\nimport { useQuestionFormDraft } from \"./question-form-draft\";\nimport { isNonImeKey } from \"../../lib/ime-keyboard\";\nimport { Markdown } from \"@get-bb/plugin-sdk/app\";\n\nconst OTHER_OPTION_LABEL = \"Other…\";\nconst FREE_TEXT_MIN_HEIGHT = 84;\nconst FREE_TEXT_MAX_HEIGHT = 158;\nconst PREVIEW_MAX_HEIGHT = 220;\nconst TAB_EDGE_EPSILON_PX = 1;\nconst TAB_FADE_WIDTH_PX = 24;\n\ninterface QuestionOptionRowProps {\n  checked: boolean;\n  density: QuestionFormHost[\"density\"];\n  label: string;\n  description?: string;\n  multiSelect: boolean;\n  onSelect: () => void;\n  shortcut?: QuestionShortcut;\n}\n\nfunction autoGrowTextarea(\n  element: HTMLTextAreaElement,\n  minHeight: number,\n  maxHeight: number,\n): void {\n  element.style.height = \"auto\";\n  element.style.height = `${Math.min(\n    Math.max(element.scrollHeight, minHeight),\n    maxHeight,\n  )}px`;\n}\n\nfunction useAutoGrow(\n  ref: RefObject<HTMLTextAreaElement | null>,\n  { minHeight, maxHeight }: { minHeight: number; maxHeight: number },\n) {\n  return useCallback(\n    (textarea?: HTMLTextAreaElement | null) => {\n      const element = textarea ?? ref.current;\n      if (!element) return;\n      autoGrowTextarea(element, minHeight, maxHeight);\n    },\n    [maxHeight, minHeight, ref],\n  );\n}\n\nfunction QuestionOptionRow({\n  checked,\n  density,\n  label,\n  description,\n  multiSelect,\n  onSelect,\n  shortcut,\n}: QuestionOptionRowProps) {\n  return (\n    <button\n      type=\"button\"\n      aria-pressed={checked}\n      aria-keyshortcuts={shortcut?.ariaKeyshortcuts}\n      onClick={onSelect}\n      className={cn(\n        \"flex w-full items-start gap-2.5 rounded-compact px-2.5 py-1.5 text-left transition-colors\",\n        checked ? \"bg-surface-selected\" : \"hover:bg-state-hover\",\n      )}\n    >\n      <span\n        className={cn(\n          \"flex size-4 shrink-0 items-center justify-center border\",\n          multiSelect ? \"rounded-sm\" : \"rounded-full\",\n          checked\n            ? \"border-primary bg-primary text-primary-foreground\"\n            : \"border-input\",\n        )}\n      >\n        {checked ? <Icon name=\"Check\" className=\"size-3\" aria-hidden /> : null}\n      </span>\n      {density === \"compact\" ? (\n        <span className=\"flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2\">\n          <span className=\"min-w-0 break-words text-xs text-foreground\">\n            {label}\n          </span>\n          {description ? (\n            <span\n              title={description}\n              className=\"min-w-0 grow basis-24 truncate text-xs text-muted-foreground\"\n            >\n              {description}\n            </span>\n          ) : null}\n        </span>\n      ) : (\n        <span className=\"min-w-0 flex-1\">\n          <span className=\"block text-xs text-foreground\">{label}</span>\n          {description ? (\n            <span className=\"mt-0.5 block text-xs leading-snug text-muted-foreground\">\n              {description}\n            </span>\n          ) : null}\n        </span>\n      )}\n      {shortcut ? (\n        <kbd\n          aria-hidden=\"true\"\n          className=\"shrink-0 text-xs font-normal text-subtle-foreground\"\n        >\n          {shortcut.label}\n        </kbd>\n      ) : null}\n    </button>\n  );\n}\n\nfunction QuestionOptionPreview({ preview }: { preview: string }) {\n  return (\n    <pre\n      className=\"mx-2.5 mb-1 mt-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground\"\n      style={{ maxHeight: `${PREVIEW_MAX_HEIGHT}px` }}\n    >\n      {preview}\n    </pre>\n  );\n}\n\ninterface QuestionTabsProps {\n  disabled: boolean;\n  currentIndex: number;\n  formState: QuestionFormState;\n  onSelect: (index: number) => void;\n  questions: readonly Question[];\n}\n\ninterface TabOverflow {\n  start: boolean;\n  end: boolean;\n}\n\nfunction readTabOverflow(viewport: HTMLElement): TabOverflow {\n  const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth;\n  return {\n    start: viewport.scrollLeft > TAB_EDGE_EPSILON_PX,\n    end: viewport.scrollLeft < maxScrollLeft - TAB_EDGE_EPSILON_PX,\n  };\n}\n\nfunction QuestionTabs({\n  disabled,\n  currentIndex,\n  formState,\n  onSelect,\n  questions,\n}: QuestionTabsProps) {\n  const viewportRef = useRef<HTMLDivElement>(null);\n  const tabRefs = useRef<(HTMLDivElement | null)[]>([]);\n  const [overflow, setOverflow] = useState<TabOverflow>({\n    start: false,\n    end: false,\n  });\n\n  const applyOverflow = useCallback((next: TabOverflow) => {\n    setOverflow((previous) =>\n      previous.start === next.start && previous.end === next.end\n        ? previous\n        : next,\n    );\n  }, []);\n\n  const measure = useCallback(() => {\n    const viewport = viewportRef.current;\n    if (!viewport) return;\n    applyOverflow(readTabOverflow(viewport));\n  }, [applyOverflow]);\n\n  useEffect(() => {\n    const viewport = viewportRef.current;\n    if (!viewport || typeof ResizeObserver === \"undefined\") return;\n    return observeSharedResize(viewport, {\n      read: () => readTabOverflow(viewport),\n      write: applyOverflow,\n    });\n  }, [applyOverflow]);\n\n  useLayoutEffect(() => {\n    const viewport = viewportRef.current;\n    const tab = tabRefs.current[currentIndex];\n    if (viewport && tab) {\n      const tabStart = tab.offsetLeft - TAB_FADE_WIDTH_PX;\n      const tabEnd = tab.offsetLeft + tab.offsetWidth + TAB_FADE_WIDTH_PX;\n      if (tabStart < viewport.scrollLeft) {\n        viewport.scrollLeft = Math.max(0, tabStart);\n      } else if (tabEnd > viewport.scrollLeft + viewport.clientWidth) {\n        viewport.scrollLeft = tabEnd - viewport.clientWidth;\n      }\n    }\n    measure();\n  }, [currentIndex, measure, questions.length]);\n\n  return (\n    <div className=\"mb-2 flex shrink-0 items-center gap-2\">\n      <div className=\"relative min-w-0 flex-1\">\n        <OverflowFade\n          placement=\"left\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.start ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <OverflowFade\n          placement=\"right\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.end ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <div\n          ref={viewportRef}\n          onScroll={measure}\n          data-question-tabs\n          className=\"relative flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden\"\n        >\n          {questions.map((question, index) => {\n            const answered = isQuestionAnswered(\n              question,\n              answerStateFor(formState, question),\n            );\n            const isActive = index === currentIndex;\n            return (\n              <div\n                key={question.id}\n                ref={(element) => {\n                  tabRefs.current[index] = element;\n                }}\n                className={cn(\n                  \"relative inline-flex h-7 shrink-0 items-center rounded-md\",\n                  isActive\n                    ? \"bg-muted text-foreground\"\n                    : \"text-muted-foreground hover:bg-state-hover\",\n                )}\n              >\n                <button\n                  type=\"button\"\n                  disabled={disabled}\n                  onClick={() => onSelect(index)}\n                  aria-pressed={isActive}\n                  title={question.prompt}\n                  className=\"flex h-full min-w-0 items-center rounded-md px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n                >\n                  <span\n                    className={cn(\n                      \"truncate text-xs\",\n                      answered ? \"line-through\" : undefined,\n                    )}\n                    style={{ maxWidth: \"180px\" }}\n                  >\n                    {question.shortLabel}\n                  </span>\n                </button>\n              </div>\n            );\n          })}\n        </div>\n      </div>\n      <span className=\"shrink-0 text-xs text-muted-foreground\">\n        {currentIndex + 1} of {questions.length}\n      </span>\n    </div>\n  );\n}\n\ninterface QuestionInputBlockProps {\n  density: QuestionFormHost[\"density\"];\n  showPrompt: boolean;\n  disabled: boolean;\n  question: Question;\n  state: QuestionAnswerState;\n  onToggleOption: (optionValue: string) => void;\n  onSelectOther: () => void;\n  onFreeTextChange: (value: string) => void;\n  onFreeTextSubmit: () => void;\n  onVoiceInputActiveChange: (active: boolean) => void;\n  shortcuts: ReadonlyMap<string, QuestionShortcut>;\n}\n\nfunction QuestionInputBlock({\n  density,\n  showPrompt,\n  disabled,\n  question,\n  state,\n  onToggleOption,\n  onSelectOther,\n  onFreeTextChange,\n  onFreeTextSubmit,\n  onVoiceInputActiveChange,\n  shortcuts,\n}: QuestionInputBlockProps) {\n  const freeTextRef = useRef<HTMLTextAreaElement>(null);\n  const isPointerCoarse = usePointerCoarse();\n  const resizeFreeTextArea = useAutoGrow(freeTextRef, {\n    minHeight: FREE_TEXT_MIN_HEIGHT,\n    maxHeight: FREE_TEXT_MAX_HEIGHT,\n  });\n  const options = question.options;\n  const freeTextLabel = `${question.shortLabel} answer`;\n\n  useLayoutEffect(() => {\n    if (!state.otherSelected) return;\n    resizeFreeTextArea();\n  }, [question.id, resizeFreeTextArea, state.otherSelected, state.otherText]);\n\n  const handleFreeTextKeyDown = (\n    event: KeyboardEvent<HTMLTextAreaElement>,\n  ): void => {\n    if (\n      isPointerCoarse ||\n      !isNonImeKey(event, \"Enter\") ||\n      event.shiftKey ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.altKey\n    ) {\n      return;\n    }\n    event.preventDefault();\n    onFreeTextSubmit();\n  };\n\n  return (\n    <fieldset disabled={disabled} className=\"min-w-0\">\n      <legend className=\"sr-only\">{question.prompt}</legend>\n      {showPrompt && question.prompt ? (\n        <Markdown\n          content={question.prompt}\n          className=\"text-xs font-medium text-foreground\"\n        />\n      ) : null}\n      {question.required ? null : (\n        <div className=\"text-xs text-muted-foreground\">Optional</div>\n      )}\n      <div\n        className={cn(\n          \"space-y-0.5\",\n          showPrompt || !question.required ? \"mt-1\" : undefined,\n        )}\n      >\n        {options.map((option: QuestionOption, index) => {\n          const checked = state.selected.includes(option.value);\n          return (\n            <div key={option.value}>\n              <QuestionOptionRow\n                checked={checked}\n                density={density}\n                label={option.label}\n                description={option.description}\n                multiSelect={question.multiSelect}\n                onSelect={() => onToggleOption(option.value)}\n                shortcut={shortcuts.get(String(index))}\n              />\n              {checked && option.preview ? (\n                <QuestionOptionPreview preview={option.preview} />\n              ) : null}\n            </div>\n          );\n        })}\n        {question.allowFreeText && options.length > 0 ? (\n          <QuestionOptionRow\n            checked={state.otherSelected}\n            density={density}\n            label={OTHER_OPTION_LABEL}\n            multiSelect={question.multiSelect}\n            onSelect={onSelectOther}\n            shortcut={shortcuts.get(String(options.length))}\n          />\n        ) : null}\n      </div>\n      {state.otherSelected ? (\n        <VoiceInputTextarea\n          ref={freeTextRef}\n          aria-label={freeTextLabel}\n          value={state.otherText}\n          rows={1}\n          autoFocus={!isPointerCoarse}\n          autoComplete=\"off\"\n          onValueChange={onFreeTextChange}\n          onVoiceInputActiveChange={onVoiceInputActiveChange}\n          onKeyDown={handleFreeTextKeyDown}\n          placeholder=\"Type your own answer…\"\n          className={cn(\n            TEXTAREA_CLASS,\n            \"mt-2 block resize-none overflow-y-auto text-xs leading-relaxed text-foreground\",\n          )}\n          style={{\n            minHeight: `${FREE_TEXT_MIN_HEIGHT}px`,\n            maxHeight: `${FREE_TEXT_MAX_HEIGHT}px`,\n          }}\n        />\n      ) : null}\n    </fieldset>\n  );\n}\n\nexport interface QuestionFormProps {\n  draftKey?: string;\n  questions: readonly Question[];\n  disabled: boolean;\n  cancelDisabled: boolean;\n  onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;\n  onCancel: () => void | Promise<void>;\n}\n\nexport function QuestionForm({\n  draftKey,\n  questions,\n  disabled: inputDisabled,\n  cancelDisabled,\n  onSubmit,\n  onCancel,\n}: QuestionFormProps) {\n  const { formState, setFormState, currentIndex, setCurrentIndex, clearDraft } =\n    useQuestionFormDraft(draftKey, questions);\n  const [settledAction, setSettledAction] = useState<\n    \"submit\" | \"cancel\" | null\n  >(null);\n  const disabled = inputDisabled || settledAction !== null;\n  const [voiceBusy, setVoiceBusy] = useState(false);\n  const formRef = useRef<HTMLDivElement>(null);\n  const {\n    density,\n    promptShownAbove,\n    shortcuts,\n    actionShortcuts,\n    registerChoiceHandler,\n    registerActionHandler,\n  } = useQuestionFormHost();\n\n  const totalQuestions = questions.length;\n  const currentQuestion = questions[currentIndex] ?? null;\n  const isFirst = currentIndex === 0;\n  const isLast = currentIndex === totalQuestions - 1;\n  const canSubmit = useMemo(\n    () => areRequiredQuestionsAnswered(questions, formState),\n    [formState, questions],\n  );\n  const navigationDisabled = disabled || voiceBusy;\n  const cancelBlocked = cancelDisabled || settledAction !== null;\n\n  const updateQuestionState = useCallback(\n    (\n      question: Question,\n      update: (state: QuestionAnswerState) => QuestionAnswerState,\n    ): void => {\n      setFormState((current) => ({\n        ...current,\n        [question.id]: update(answerStateFor(current, question)),\n      }));\n    },\n    [setFormState],\n  );\n\n  const handleToggleOption = useCallback(\n    (question: Question, optionValue: string): void => {\n      updateQuestionState(question, (state) => {\n        if (question.multiSelect) {\n          const selected = state.selected.includes(optionValue)\n            ? state.selected.filter((value) => value !== optionValue)\n            : [...state.selected, optionValue];\n          return { ...state, selected };\n        }\n        return { ...state, selected: [optionValue], otherSelected: false };\n      });\n    },\n    [updateQuestionState],\n  );\n\n  const handleSelectOther = useCallback(\n    (question: Question): void => {\n      updateQuestionState(question, (state) =>\n        question.multiSelect\n          ? { ...state, otherSelected: !state.otherSelected }\n          : { ...state, selected: [], otherSelected: true },\n      );\n    },\n    [updateQuestionState],\n  );\n\n  const handleFreeTextChange = (question: Question, value: string): void => {\n    updateQuestionState(question, (state) => ({ ...state, otherText: value }));\n  };\n\n  const submitAnswer = async (): Promise<void> => {\n    if (disabled || voiceBusy || !canSubmit) return;\n    try {\n      await onSubmit(buildQuestionAnswers(questions, formState));\n      setSettledAction(\"submit\");\n      clearDraft();\n    } catch {}\n  };\n\n  const handleAdvance = (): void => {\n    if (navigationDisabled) return;\n    if (isLast) {\n      void submitAnswer();\n      return;\n    }\n    setCurrentIndex((index) => Math.min(index + 1, totalQuestions - 1));\n  };\n\n  const handleBack = (): void => {\n    setCurrentIndex((index) => Math.max(index - 1, 0));\n  };\n\n  const handleCancel = async (): Promise<void> => {\n    try {\n      await onCancel();\n      setSettledAction(\"cancel\");\n      clearDraft();\n    } catch {}\n  };\n\n  const runAction = (action: QuestionFormAction): boolean => {\n    if (action === \"cancel\") {\n      if (cancelBlocked) return false;\n      void handleCancel();\n      return true;\n    }\n    if (navigationDisabled) return false;\n    if (action === \"submit\") {\n      if (isLast && !canSubmit) return false;\n      handleAdvance();\n    } else if (action === \"previous\") {\n      if (isFirst) return false;\n      handleBack();\n    } else {\n      if (isLast) return false;\n      setCurrentIndex(currentIndex + 1);\n    }\n    formRef.current?.focus();\n    return true;\n  };\n  const runActionRef = useRef(runAction);\n  useLayoutEffect(() => {\n    runActionRef.current = runAction;\n  });\n\n  useEffect(\n    () => registerActionHandler((action) => runActionRef.current(action)),\n    [registerActionHandler],\n  );\n\n  useEffect(() => {\n    if (disabled || voiceBusy || currentQuestion === null) return;\n    return registerChoiceHandler((index) => {\n      const choice = resolveQuestionShortcutChoice(currentQuestion, index);\n      if (!choice) return false;\n      if (choice.kind === \"option\") {\n        handleToggleOption(currentQuestion, choice.value);\n        formRef.current?.focus();\n      } else handleSelectOther(currentQuestion);\n      return true;\n    });\n  }, [\n    disabled,\n    voiceBusy,\n    currentQuestion,\n    registerChoiceHandler,\n    handleToggleOption,\n    handleSelectOther,\n  ]);\n\n  if (!currentQuestion) return null;\n\n  const currentState = answerStateFor(formState, currentQuestion);\n  const compactButtonClass = density === \"compact\" ? \"font-normal\" : undefined;\n\n  return (\n    <div\n      ref={formRef}\n      tabIndex={-1}\n      data-question-form\n      onKeyDown={(event) => {\n        if (\n          event.target !== event.currentTarget ||\n          event.defaultPrevented ||\n          !isNonImeKey(event, \"Enter\") ||\n          event.shiftKey ||\n          event.metaKey ||\n          event.ctrlKey ||\n          event.altKey ||\n          disabled\n        )\n          return;\n        event.preventDefault();\n        handleAdvance();\n      }}\n      className=\"-m-1 flex min-h-0 flex-col rounded-md p-1 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n    >\n      {totalQuestions > 1 ? (\n        <QuestionTabs\n          disabled={navigationDisabled}\n          currentIndex={currentIndex}\n          formState={formState}\n          onSelect={setCurrentIndex}\n          questions={questions}\n        />\n      ) : null}\n      <div>\n        <QuestionInputBlock\n          key={currentQuestion.id}\n          density={density}\n          showPrompt={\n            density !== \"compact\" ||\n            totalQuestions > 1 ||\n            currentQuestion.prompt !== promptShownAbove\n          }\n          disabled={disabled}\n          question={currentQuestion}\n          state={currentState}\n          onToggleOption={(optionValue) =>\n            handleToggleOption(currentQuestion, optionValue)\n          }\n          onSelectOther={() => handleSelectOther(currentQuestion)}\n          onFreeTextChange={(value) =>\n            handleFreeTextChange(currentQuestion, value)\n          }\n          onVoiceInputActiveChange={setVoiceBusy}\n          onFreeTextSubmit={() => runAction(\"submit\")}\n          shortcuts={shortcuts}\n        />\n      </div>\n      <div\n        className={cn(\n          \"flex shrink-0 items-center justify-between gap-2\",\n          density === \"compact\" ? \"mt-1.5\" : \"mt-3\",\n        )}\n      >\n        <Button\n          type=\"button\"\n          size=\"sm\"\n          variant=\"ghost\"\n          className={compactButtonClass}\n          aria-keyshortcuts={actionShortcuts.get(\"cancel\")?.ariaKeyshortcuts}\n          disabled={cancelBlocked}\n          onClick={() => void handleCancel()}\n        >\n          Cancel\n        </Button>\n        <div className=\"flex items-center gap-2\">\n          {!isFirst ? (\n            <Button\n              type=\"button\"\n              size=\"sm\"\n              variant=\"outline\"\n              className={compactButtonClass}\n              aria-keyshortcuts={\n                actionShortcuts.get(\"previous\")?.ariaKeyshortcuts\n              }\n              disabled={navigationDisabled}\n              onClick={handleBack}\n            >\n              Back\n            </Button>\n          ) : null}\n          <Button\n            type=\"button\"\n            size=\"sm\"\n            className={compactButtonClass}\n            aria-keyshortcuts={actionShortcuts.get(\"submit\")?.ariaKeyshortcuts}\n            disabled={navigationDisabled || (isLast && !canSubmit)}\n            onClick={handleAdvance}\n          >\n            {inputDisabled || settledAction === \"submit\" ? (\n              <Icon name=\"Spinner\" className=\"size-3 animate-spin\" />\n            ) : null}\n            {isLast\n              ? density === \"compact\"\n                ? \"Submit\"\n                : \"Submit answer\"\n              : \"Next\"}\n          </Button>\n        </div>\n      </div>\n    </div>\n  );\n}\n",
++      "content": "import type {\n  Question,\n  QuestionOption,\n  QuestionAnswer,\n} from \"./question-form-state\";\nimport {\n  useQuestionFormHost,\n  type QuestionFormAction,\n  type QuestionFormHost,\n  type QuestionShortcut,\n} from \"./question-form-host\";\nimport {\n  useCallback,\n  useEffect,\n  useLayoutEffect,\n  useMemo,\n  useRef,\n  useState,\n  type KeyboardEvent,\n  type RefObject,\n} from \"react\";\nimport { Button } from \"./button\";\nimport { Icon } from \"./icon\";\nimport { SEND_SHAPE_CLASS } from \"./send-shape\";\nimport { OverflowFade } from \"./overflow-fade\";\nimport { TEXTAREA_CLASS } from \"./textarea\";\nimport { VoiceInputTextarea } from \"./voice-input-textarea\";\nimport { usePointerCoarse } from \"./hooks/use-pointer-coarse\";\nimport { observeSharedResize } from \"../../lib/shared-resize-observer\";\nimport { cn } from \"../../lib/utils\";\nimport {\n  answerStateFor,\n  areRequiredQuestionsAnswered,\n  buildQuestionAnswers,\n  isQuestionAnswered,\n  resolveQuestionShortcutChoice,\n  type QuestionAnswerState,\n  type QuestionFormState,\n} from \"./question-form-state\";\nimport { useQuestionFormDraft } from \"./question-form-draft\";\nimport { isNonImeKey } from \"../../lib/ime-keyboard\";\nimport { Markdown } from \"@get-bb/plugin-sdk/app\";\n\nconst OTHER_OPTION_LABEL = \"Other…\";\nconst FREE_TEXT_MIN_HEIGHT = 84;\nconst FREE_TEXT_MAX_HEIGHT = 158;\nconst PREVIEW_MAX_HEIGHT = 220;\nconst TAB_EDGE_EPSILON_PX = 1;\nconst TAB_FADE_WIDTH_PX = 24;\n\ninterface QuestionOptionRowProps {\n  checked: boolean;\n  density: QuestionFormHost[\"density\"];\n  label: string;\n  description?: string;\n  multiSelect: boolean;\n  onSelect: () => void;\n  shortcut?: QuestionShortcut;\n}\n\nfunction autoGrowTextarea(\n  element: HTMLTextAreaElement,\n  minHeight: number,\n  maxHeight: number,\n): void {\n  element.style.height = \"auto\";\n  element.style.height = `${Math.min(\n    Math.max(element.scrollHeight, minHeight),\n    maxHeight,\n  )}px`;\n}\n\nfunction useAutoGrow(\n  ref: RefObject<HTMLTextAreaElement | null>,\n  { minHeight, maxHeight }: { minHeight: number; maxHeight: number },\n) {\n  return useCallback(\n    (textarea?: HTMLTextAreaElement | null) => {\n      const element = textarea ?? ref.current;\n      if (!element) return;\n      autoGrowTextarea(element, minHeight, maxHeight);\n    },\n    [maxHeight, minHeight, ref],\n  );\n}\n\nfunction QuestionOptionRow({\n  checked,\n  density,\n  label,\n  description,\n  multiSelect,\n  onSelect,\n  shortcut,\n}: QuestionOptionRowProps) {\n  return (\n    <button\n      type=\"button\"\n      aria-pressed={checked}\n      aria-keyshortcuts={shortcut?.ariaKeyshortcuts}\n      onClick={onSelect}\n      className={cn(\n        \"flex w-full items-start gap-2.5 rounded-compact px-2.5 py-1.5 text-left transition-colors\",\n        checked ? \"bg-surface-selected\" : \"hover:bg-state-hover\",\n      )}\n    >\n      <span\n        className={cn(\n          \"flex size-4 shrink-0 items-center justify-center border\",\n          multiSelect ? \"rounded-sm\" : \"rounded-full\",\n          checked\n            ? \"border-primary bg-primary text-primary-foreground\"\n            : \"border-input\",\n        )}\n      >\n        {checked ? <Icon name=\"Check\" className=\"size-3\" aria-hidden /> : null}\n      </span>\n      {density === \"compact\" ? (\n        <span className=\"flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2\">\n          <span className=\"min-w-0 break-words text-xs text-foreground\">\n            {label}\n          </span>\n          {description ? (\n            <span\n              title={description}\n              className=\"min-w-0 grow basis-24 truncate text-xs text-muted-foreground\"\n            >\n              {description}\n            </span>\n          ) : null}\n        </span>\n      ) : (\n        <span className=\"min-w-0 flex-1\">\n          <span className=\"block text-xs text-foreground\">{label}</span>\n          {description ? (\n            <span className=\"mt-0.5 block text-xs leading-snug text-muted-foreground\">\n              {description}\n            </span>\n          ) : null}\n        </span>\n      )}\n      {shortcut ? (\n        <kbd\n          aria-hidden=\"true\"\n          className=\"shrink-0 text-xs font-normal text-subtle-foreground\"\n        >\n          {shortcut.label}\n        </kbd>\n      ) : null}\n    </button>\n  );\n}\n\nfunction QuestionOptionPreview({ preview }: { preview: string }) {\n  return (\n    <pre\n      className=\"mx-2.5 mb-1 mt-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground\"\n      style={{ maxHeight: `${PREVIEW_MAX_HEIGHT}px` }}\n    >\n      {preview}\n    </pre>\n  );\n}\n\ninterface QuestionTabsProps {\n  disabled: boolean;\n  currentIndex: number;\n  formState: QuestionFormState;\n  onSelect: (index: number) => void;\n  questions: readonly Question[];\n}\n\ninterface TabOverflow {\n  start: boolean;\n  end: boolean;\n}\n\nfunction readTabOverflow(viewport: HTMLElement): TabOverflow {\n  const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth;\n  return {\n    start: viewport.scrollLeft > TAB_EDGE_EPSILON_PX,\n    end: viewport.scrollLeft < maxScrollLeft - TAB_EDGE_EPSILON_PX,\n  };\n}\n\nfunction QuestionTabs({\n  disabled,\n  currentIndex,\n  formState,\n  onSelect,\n  questions,\n}: QuestionTabsProps) {\n  const viewportRef = useRef<HTMLDivElement>(null);\n  const tabRefs = useRef<(HTMLDivElement | null)[]>([]);\n  const [overflow, setOverflow] = useState<TabOverflow>({\n    start: false,\n    end: false,\n  });\n\n  const applyOverflow = useCallback((next: TabOverflow) => {\n    setOverflow((previous) =>\n      previous.start === next.start && previous.end === next.end\n        ? previous\n        : next,\n    );\n  }, []);\n\n  const measure = useCallback(() => {\n    const viewport = viewportRef.current;\n    if (!viewport) return;\n    applyOverflow(readTabOverflow(viewport));\n  }, [applyOverflow]);\n\n  useEffect(() => {\n    const viewport = viewportRef.current;\n    if (!viewport || typeof ResizeObserver === \"undefined\") return;\n    return observeSharedResize(viewport, {\n      read: () => readTabOverflow(viewport),\n      write: applyOverflow,\n    });\n  }, [applyOverflow]);\n\n  useLayoutEffect(() => {\n    const viewport = viewportRef.current;\n    const tab = tabRefs.current[currentIndex];\n    if (viewport && tab) {\n      const tabStart = tab.offsetLeft - TAB_FADE_WIDTH_PX;\n      const tabEnd = tab.offsetLeft + tab.offsetWidth + TAB_FADE_WIDTH_PX;\n      if (tabStart < viewport.scrollLeft) {\n        viewport.scrollLeft = Math.max(0, tabStart);\n      } else if (tabEnd > viewport.scrollLeft + viewport.clientWidth) {\n        viewport.scrollLeft = tabEnd - viewport.clientWidth;\n      }\n    }\n    measure();\n  }, [currentIndex, measure, questions.length]);\n\n  return (\n    <div className=\"mb-2 flex shrink-0 items-center gap-2\">\n      <div className=\"relative min-w-0 flex-1\">\n        <OverflowFade\n          placement=\"left\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.start ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <OverflowFade\n          placement=\"right\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.end ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <div\n          ref={viewportRef}\n          onScroll={measure}\n          data-question-tabs\n          className=\"relative flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden\"\n        >\n          {questions.map((question, index) => {\n            const answered = isQuestionAnswered(\n              question,\n              answerStateFor(formState, question),\n            );\n            const isActive = index === currentIndex;\n            return (\n              <div\n                key={question.id}\n                ref={(element) => {\n                  tabRefs.current[index] = element;\n                }}\n                className={cn(\n                  \"relative inline-flex h-7 shrink-0 items-center rounded-compact\",\n                  isActive\n                    ? \"bg-muted text-foreground\"\n                    : \"text-muted-foreground hover:bg-state-hover\",\n                )}\n              >\n                <button\n                  type=\"button\"\n                  disabled={disabled}\n                  onClick={() => onSelect(index)}\n                  aria-pressed={isActive}\n                  title={question.prompt}\n                  className=\"flex h-full min-w-0 items-center rounded-compact px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n                >\n                  <span\n                    className={cn(\n                      \"truncate text-xs\",\n                      answered ? \"line-through\" : undefined,\n                    )}\n                    style={{ maxWidth: \"180px\" }}\n                  >\n                    {question.shortLabel}\n                  </span>\n                </button>\n              </div>\n            );\n          })}\n        </div>\n      </div>\n      <span className=\"shrink-0 text-xs text-muted-foreground\">\n        {currentIndex + 1} of {questions.length}\n      </span>\n    </div>\n  );\n}\n\ninterface QuestionInputBlockProps {\n  density: QuestionFormHost[\"density\"];\n  showPrompt: boolean;\n  disabled: boolean;\n  question: Question;\n  state: QuestionAnswerState;\n  onToggleOption: (optionValue: string) => void;\n  onSelectOther: () => void;\n  onFreeTextChange: (value: string) => void;\n  onFreeTextSubmit: () => void;\n  onVoiceInputActiveChange: (active: boolean) => void;\n  shortcuts: ReadonlyMap<string, QuestionShortcut>;\n}\n\nfunction QuestionInputBlock({\n  density,\n  showPrompt,\n  disabled,\n  question,\n  state,\n  onToggleOption,\n  onSelectOther,\n  onFreeTextChange,\n  onFreeTextSubmit,\n  onVoiceInputActiveChange,\n  shortcuts,\n}: QuestionInputBlockProps) {\n  const freeTextRef = useRef<HTMLTextAreaElement>(null);\n  const isPointerCoarse = usePointerCoarse();\n  const resizeFreeTextArea = useAutoGrow(freeTextRef, {\n    minHeight: FREE_TEXT_MIN_HEIGHT,\n    maxHeight: FREE_TEXT_MAX_HEIGHT,\n  });\n  const options = question.options;\n  const freeTextLabel = `${question.shortLabel} answer`;\n\n  useLayoutEffect(() => {\n    if (!state.otherSelected) return;\n    resizeFreeTextArea();\n  }, [question.id, resizeFreeTextArea, state.otherSelected, state.otherText]);\n\n  const handleFreeTextKeyDown = (\n    event: KeyboardEvent<HTMLTextAreaElement>,\n  ): void => {\n    if (\n      isPointerCoarse ||\n      !isNonImeKey(event, \"Enter\") ||\n      event.shiftKey ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.altKey\n    ) {\n      return;\n    }\n    event.preventDefault();\n    onFreeTextSubmit();\n  };\n\n  return (\n    <fieldset disabled={disabled} className=\"min-w-0\">\n      <legend className=\"sr-only\">{question.prompt}</legend>\n      {showPrompt && question.prompt ? (\n        <Markdown\n          content={question.prompt}\n          className=\"text-xs font-medium text-foreground\"\n        />\n      ) : null}\n      {question.required ? null : (\n        <div className=\"text-xs text-muted-foreground\">Optional</div>\n      )}\n      <div\n        className={cn(\n          \"space-y-0.5\",\n          showPrompt || !question.required ? \"mt-1\" : undefined,\n        )}\n      >\n        {options.map((option: QuestionOption, index) => {\n          const checked = state.selected.includes(option.value);\n          return (\n            <div key={option.value}>\n              <QuestionOptionRow\n                checked={checked}\n                density={density}\n                label={option.label}\n                description={option.description}\n                multiSelect={question.multiSelect}\n                onSelect={() => onToggleOption(option.value)}\n                shortcut={shortcuts.get(String(index))}\n              />\n              {checked && option.preview ? (\n                <QuestionOptionPreview preview={option.preview} />\n              ) : null}\n            </div>\n          );\n        })}\n        {question.allowFreeText && options.length > 0 ? (\n          <QuestionOptionRow\n            checked={state.otherSelected}\n            density={density}\n            label={OTHER_OPTION_LABEL}\n            multiSelect={question.multiSelect}\n            onSelect={onSelectOther}\n            shortcut={shortcuts.get(String(options.length))}\n          />\n        ) : null}\n      </div>\n      {state.otherSelected ? (\n        <VoiceInputTextarea\n          ref={freeTextRef}\n          aria-label={freeTextLabel}\n          value={state.otherText}\n          rows={1}\n          autoFocus={!isPointerCoarse}\n          autoComplete=\"off\"\n          onValueChange={onFreeTextChange}\n          onVoiceInputActiveChange={onVoiceInputActiveChange}\n          onKeyDown={handleFreeTextKeyDown}\n          placeholder=\"Type your own answer…\"\n          className={cn(\n            TEXTAREA_CLASS,\n            \"mt-2 block resize-none overflow-y-auto text-xs leading-relaxed text-foreground\",\n          )}\n          style={{\n            minHeight: `${FREE_TEXT_MIN_HEIGHT}px`,\n            maxHeight: `${FREE_TEXT_MAX_HEIGHT}px`,\n          }}\n        />\n      ) : null}\n    </fieldset>\n  );\n}\n\nexport interface QuestionFormProps {\n  draftKey?: string;\n  questions: readonly Question[];\n  disabled: boolean;\n  cancelDisabled: boolean;\n  onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;\n  onCancel: () => void | Promise<void>;\n}\n\nexport function QuestionForm({\n  draftKey,\n  questions,\n  disabled: inputDisabled,\n  cancelDisabled,\n  onSubmit,\n  onCancel,\n}: QuestionFormProps) {\n  const { formState, setFormState, currentIndex, setCurrentIndex, clearDraft } =\n    useQuestionFormDraft(draftKey, questions);\n  const [settledAction, setSettledAction] = useState<\n    \"submit\" | \"cancel\" | null\n  >(null);\n  const disabled = inputDisabled || settledAction !== null;\n  const [voiceBusy, setVoiceBusy] = useState(false);\n  const formRef = useRef<HTMLDivElement>(null);\n  const {\n    density,\n    promptShownAbove,\n    shortcuts,\n    actionShortcuts,\n    registerChoiceHandler,\n    registerActionHandler,\n  } = useQuestionFormHost();\n\n  const totalQuestions = questions.length;\n  const currentQuestion = questions[currentIndex] ?? null;\n  const isFirst = currentIndex === 0;\n  const isLast = currentIndex === totalQuestions - 1;\n  const canSubmit = useMemo(\n    () => areRequiredQuestionsAnswered(questions, formState),\n    [formState, questions],\n  );\n  const navigationDisabled = disabled || voiceBusy;\n  const cancelBlocked = cancelDisabled || settledAction !== null;\n\n  const updateQuestionState = useCallback(\n    (\n      question: Question,\n      update: (state: QuestionAnswerState) => QuestionAnswerState,\n    ): void => {\n      setFormState((current) => ({\n        ...current,\n        [question.id]: update(answerStateFor(current, question)),\n      }));\n    },\n    [setFormState],\n  );\n\n  const handleToggleOption = useCallback(\n    (question: Question, optionValue: string): void => {\n      updateQuestionState(question, (state) => {\n        if (question.multiSelect) {\n          const selected = state.selected.includes(optionValue)\n            ? state.selected.filter((value) => value !== optionValue)\n            : [...state.selected, optionValue];\n          return { ...state, selected };\n        }\n        return { ...state, selected: [optionValue], otherSelected: false };\n      });\n    },\n    [updateQuestionState],\n  );\n\n  const handleSelectOther = useCallback(\n    (question: Question): void => {\n      updateQuestionState(question, (state) =>\n        question.multiSelect\n          ? { ...state, otherSelected: !state.otherSelected }\n          : { ...state, selected: [], otherSelected: true },\n      );\n    },\n    [updateQuestionState],\n  );\n\n  const handleFreeTextChange = (question: Question, value: string): void => {\n    updateQuestionState(question, (state) => ({ ...state, otherText: value }));\n  };\n\n  const submitAnswer = async (): Promise<void> => {\n    if (disabled || voiceBusy || !canSubmit) return;\n    try {\n      await onSubmit(buildQuestionAnswers(questions, formState));\n      setSettledAction(\"submit\");\n      clearDraft();\n    } catch {}\n  };\n\n  const handleAdvance = (): void => {\n    if (navigationDisabled) return;\n    if (isLast) {\n      void submitAnswer();\n      return;\n    }\n    setCurrentIndex((index) => Math.min(index + 1, totalQuestions - 1));\n  };\n\n  const handleBack = (): void => {\n    setCurrentIndex((index) => Math.max(index - 1, 0));\n  };\n\n  const handleCancel = async (): Promise<void> => {\n    try {\n      await onCancel();\n      setSettledAction(\"cancel\");\n      clearDraft();\n    } catch {}\n  };\n\n  const runAction = (action: QuestionFormAction): boolean => {\n    if (action === \"cancel\") {\n      if (cancelBlocked) return false;\n      void handleCancel();\n      return true;\n    }\n    if (navigationDisabled) return false;\n    if (action === \"submit\") {\n      if (isLast && !canSubmit) return false;\n      handleAdvance();\n    } else if (action === \"previous\") {\n      if (isFirst) return false;\n      handleBack();\n    } else {\n      if (isLast) return false;\n      setCurrentIndex(currentIndex + 1);\n    }\n    formRef.current?.focus();\n    return true;\n  };\n  const runActionRef = useRef(runAction);\n  useLayoutEffect(() => {\n    runActionRef.current = runAction;\n  });\n\n  useEffect(\n    () => registerActionHandler((action) => runActionRef.current(action)),\n    [registerActionHandler],\n  );\n\n  useEffect(() => {\n    if (disabled || voiceBusy || currentQuestion === null) return;\n    return registerChoiceHandler((index) => {\n      const choice = resolveQuestionShortcutChoice(currentQuestion, index);\n      if (!choice) return false;\n      if (choice.kind === \"option\") {\n        handleToggleOption(currentQuestion, choice.value);\n        formRef.current?.focus();\n      } else handleSelectOther(currentQuestion);\n      return true;\n    });\n  }, [\n    disabled,\n    voiceBusy,\n    currentQuestion,\n    registerChoiceHandler,\n    handleToggleOption,\n    handleSelectOther,\n  ]);\n\n  if (!currentQuestion) return null;\n\n  const currentState = answerStateFor(formState, currentQuestion);\n  const compactButtonClass = density === \"compact\" ? \"font-normal\" : undefined;\n\n  return (\n    <div\n      ref={formRef}\n      tabIndex={-1}\n      data-question-form\n      onKeyDown={(event) => {\n        if (\n          event.target !== event.currentTarget ||\n          event.defaultPrevented ||\n          !isNonImeKey(event, \"Enter\") ||\n          event.shiftKey ||\n          event.metaKey ||\n          event.ctrlKey ||\n          event.altKey ||\n          disabled\n        )\n          return;\n        event.preventDefault();\n        handleAdvance();\n      }}\n      className=\"-m-1 flex min-h-0 flex-col rounded-md p-1 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n    >\n      {totalQuestions > 1 ? (\n        <QuestionTabs\n          disabled={navigationDisabled}\n          currentIndex={currentIndex}\n          formState={formState}\n          onSelect={setCurrentIndex}\n          questions={questions}\n        />\n      ) : null}\n      <div>\n        <QuestionInputBlock\n          key={currentQuestion.id}\n          density={density}\n          showPrompt={\n            density !== \"compact\" ||\n            totalQuestions > 1 ||\n            currentQuestion.prompt !== promptShownAbove\n          }\n          disabled={disabled}\n          question={currentQuestion}\n          state={currentState}\n          onToggleOption={(optionValue) =>\n            handleToggleOption(currentQuestion, optionValue)\n          }\n          onSelectOther={() => handleSelectOther(currentQuestion)}\n          onFreeTextChange={(value) =>\n            handleFreeTextChange(currentQuestion, value)\n          }\n          onVoiceInputActiveChange={setVoiceBusy}\n          onFreeTextSubmit={() => runAction(\"submit\")}\n          shortcuts={shortcuts}\n        />\n      </div>\n      <div\n        className={cn(\n          \"flex shrink-0 items-center justify-between gap-2\",\n          density === \"compact\" ? \"mt-1.5\" : \"mt-3\",\n        )}\n      >\n        <Button\n          type=\"button\"\n          size=\"sm\"\n          variant=\"ghost\"\n          className={compactButtonClass}\n          aria-keyshortcuts={actionShortcuts.get(\"cancel\")?.ariaKeyshortcuts}\n          disabled={cancelBlocked}\n          onClick={() => void handleCancel()}\n        >\n          Cancel\n        </Button>\n        <div className=\"flex items-center gap-2\">\n          {!isFirst ? (\n            <Button\n              type=\"button\"\n              size=\"sm\"\n              variant=\"outline\"\n              className={compactButtonClass}\n              aria-keyshortcuts={\n                actionShortcuts.get(\"previous\")?.ariaKeyshortcuts\n              }\n              disabled={navigationDisabled}\n              onClick={handleBack}\n            >\n              Back\n            </Button>\n          ) : null}\n          <Button\n            type=\"button\"\n            size=\"sm\"\n            className={cn(compactButtonClass, SEND_SHAPE_CLASS)}\n            aria-keyshortcuts={actionShortcuts.get(\"submit\")?.ariaKeyshortcuts}\n            disabled={navigationDisabled || (isLast && !canSubmit)}\n            onClick={handleAdvance}\n          >\n            {inputDisabled || settledAction === \"submit\" ? (\n              <Icon name=\"Spinner\" className=\"size-3 animate-spin\" />\n            ) : null}\n            {isLast\n              ? density === \"compact\"\n                ? \"Submit\"\n                : \"Submit answer\"\n              : \"Next\"}\n          </Button>\n        </div>\n      </div>\n    </div>\n  );\n}\n",
+       "type": "registry:ui",
+       "target": "components/ui/question-form.tsx"
+     }
+diff --git a/packages/plugin-registry/r/send-shape.json b/packages/plugin-registry/r/send-shape.json
+new file mode 100644
+index 0000000..cc3f9db
+--- /dev/null
++++ b/packages/plugin-registry/r/send-shape.json
+@@ -0,0 +1,15 @@
++{
++  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
++  "name": "send-shape",
++  "type": "registry:ui",
++  "title": "send-shape",
++  "description": "BB ui \"send-shape\" — vendored from the BB app's own source (version-matched to this BB release).",
++  "files": [
++    {
++      "path": "registry/components/ui/send-shape.ts",
++      "content": "export const SEND_SHAPE_CLASS = \"rounded-full\";\n",
++      "type": "registry:ui",
++      "target": "components/ui/send-shape.ts"
++    }
++  ]
++}
+diff --git a/packages/shared-ui/package.json b/packages/shared-ui/package.json
+index 4bc45bb..66a77eb 100644
+--- a/packages/shared-ui/package.json
++++ b/packages/shared-ui/package.json
+@@ -219,6 +219,11 @@
+       "types": "./src/components/ui/select.tsx",
+       "default": "./src/components/ui/select.tsx"
+     },
++    "./send-shape": {
++      "source": "./src/components/ui/send-shape.ts",
++      "types": "./src/components/ui/send-shape.ts",
++      "default": "./src/components/ui/send-shape.ts"
++    },
+     "./skeleton": {
+       "source": "./src/components/ui/skeleton.tsx",
+       "types": "./src/components/ui/skeleton.tsx",
+diff --git a/packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx b/packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx
+index c1a8804..efb733a 100644
+--- a/packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx
++++ b/packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx
+@@ -15,6 +15,7 @@ import {
+   McpElicitationField,
+   type McpFormDraftValue,
+ } from "./mcp-elicitation-field";
++import { SEND_SHAPE_CLASS } from "./send-shape";
+ 
+ type McpElicitationSubmissionState =
+   | { status: "ready" }
+@@ -322,7 +323,16 @@ export function McpElicitationForm({
+                 Decline
+               </Button>
+               {elicitation.kind === "form" ? (
+-                <Button type="submit" size="sm" disabled={busy}>
++                <Button
++                  type="submit"
++                  size="sm"
++                  className={
++                    elicitation.fields.length === 0
++                      ? undefined
++                      : SEND_SHAPE_CLASS
++                  }
++                  disabled={busy}
++                >
+                   {elicitation.fields.length === 0
+                     ? "Accept"
+                     : "Submit response"}
+diff --git a/packages/shared-ui/src/components/ui/question-form.tsx b/packages/shared-ui/src/components/ui/question-form.tsx
+index b7e61ed..ba6a87a 100644
+--- a/packages/shared-ui/src/components/ui/question-form.tsx
++++ b/packages/shared-ui/src/components/ui/question-form.tsx
+@@ -21,6 +21,7 @@ import {
+ } from "react";
+ import { Button } from "./button";
+ import { Icon } from "./icon";
++import { SEND_SHAPE_CLASS } from "./send-shape";
+ import { OverflowFade } from "./overflow-fade";
+ import { TEXTAREA_CLASS } from "./textarea";
+ import { VoiceInputTextarea } from "./voice-input-textarea";
+@@ -266,7 +267,7 @@ function QuestionTabs({
+                   tabRefs.current[index] = element;
+                 }}
+                 className={cn(
+-                  "relative inline-flex h-7 shrink-0 items-center rounded-md",
++                  "relative inline-flex h-7 shrink-0 items-center rounded-compact",
+                   isActive
+                     ? "bg-muted text-foreground"
+                     : "text-muted-foreground hover:bg-state-hover",
+@@ -278,7 +279,7 @@ function QuestionTabs({
+                   onClick={() => onSelect(index)}
+                   aria-pressed={isActive}
+                   title={question.prompt}
+-                  className="flex h-full min-w-0 items-center rounded-md px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
++                  className="flex h-full min-w-0 items-center rounded-compact px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                 >
+                   <span
+                     className={cn(
+@@ -698,7 +699,7 @@ export function QuestionForm({
+           <Button
+             type="button"
+             size="sm"
+-            className={compactButtonClass}
++            className={cn(compactButtonClass, SEND_SHAPE_CLASS)}
+             aria-keyshortcuts={actionShortcuts.get("submit")?.ariaKeyshortcuts}
+             disabled={navigationDisabled || (isLast && !canSubmit)}
+             onClick={handleAdvance}
+diff --git a/plugins/composer/src/send-shape.ts b/packages/shared-ui/src/components/ui/send-shape.ts
+similarity index 100%
+rename from plugins/composer/src/send-shape.ts
+rename to packages/shared-ui/src/components/ui/send-shape.ts
+diff --git a/plugins/composer/src/ComposerSendMenu.tsx b/plugins/composer/src/ComposerSendMenu.tsx
+index 70f995c..41b3e21 100644
+--- a/plugins/composer/src/ComposerSendMenu.tsx
++++ b/plugins/composer/src/ComposerSendMenu.tsx
+@@ -11,7 +11,7 @@ import { Icon } from "@/components/ui/icon";
+ import { cn } from "@/lib/utils";
+ import { CONTROL_HOVER_TRANSITION } from "@/components/ui/motion";
+ import { CompactLongPressMenu } from "@/components/ui/compact-long-press-menu";
+-import { SEND_SHAPE_CLASS } from "./send-shape";
++import { SEND_SHAPE_CLASS } from "@/components/ui/send-shape";
+ import {
+   experimental_useComposerContributions as useComposerContributions,
+   type ExperimentalComposerAction,
+diff --git a/plugins/composer/src/PromptBoxInternal.tsx b/plugins/composer/src/PromptBoxInternal.tsx
+index e21647b..c8d6e98 100644
+--- a/plugins/composer/src/PromptBoxInternal.tsx
++++ b/plugins/composer/src/PromptBoxInternal.tsx
+@@ -71,7 +71,7 @@ import {
+   TooltipTrigger,
+ } from "@/components/ui/tooltip";
+ import { ComposerPopupHost } from "./ComposerPopupHost";
+-import { SEND_SHAPE_CLASS } from "./send-shape";
++import { SEND_SHAPE_CLASS } from "@/components/ui/send-shape";
+ import {
+   COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS,
+   COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
+diff --git a/plugins/provider-codex/src/mcp-elicitation-view.test.tsx b/plugins/provider-codex/src/mcp-elicitation-view.test.tsx
+index 4c72a46..a92e730 100644
+--- a/plugins/provider-codex/src/mcp-elicitation-view.test.tsx
++++ b/plugins/provider-codex/src/mcp-elicitation-view.test.tsx
+@@ -841,3 +841,19 @@ it("labels an empty confirmation form as an acceptance", () => {
+   expect(slot.getByRole("button", { name: "Accept" })).toBeTruthy();
+   expect(slot.queryByRole("button", { name: "Submit response" })).toBeNull();
+ });
++
++it("rounds Submit response like the composer's send and keeps Accept and Decline on the button step", () => {
++  const form = renderPayload(primitiveForm());
++  expect(
++    form.getByRole("button", { name: "Submit response" }).classList,
++  ).toContain("rounded-full");
++  const decline = form.getByRole("button", { name: "Decline" });
++  expect(decline.classList).toContain("rounded-md");
++  expect(decline.classList).not.toContain("rounded-full");
++  form.unmount();
++
++  const confirmation = renderPayload(formPayload({}));
++  const accept = confirmation.getByRole("button", { name: "Accept" });
++  expect(accept.classList).toContain("rounded-md");
++  expect(accept.classList).not.toContain("rounded-full");
++});
+diff --git a/plugins/provider-pi/app.test.tsx b/plugins/provider-pi/app.test.tsx
+index 66ede1e..32c89a6 100644
+--- a/plugins/provider-pi/app.test.tsx
++++ b/plugins/provider-pi/app.test.tsx
+@@ -137,6 +137,31 @@ describe("pi extension ui interaction", () => {
+     );
+   });
+ 
++  it.each([
++    { requestId: "ui-5", method: "input" },
++    { requestId: "ui-6", method: "editor" },
++  ])(
++    "rounds Submit of an $method dialog like the composer's send and keeps Cancel on the button step",
++    (data) => {
++      const view = render(data);
++      expect(view.getByRole("button", { name: "Submit" }).classList).toContain(
++        "rounded-full",
++      );
++      const cancel = view.getByRole("button", { name: "Cancel" });
++      expect(cancel.classList).toContain("rounded-md");
++      expect(cancel.classList).not.toContain("rounded-full");
++    },
++  );
++
++  it("keeps a confirm dialog's Yes and No on the button step", () => {
++    const view = render({ requestId: "ui-7", method: "confirm" });
++    for (const name of ["Yes", "No"]) {
++      const button = view.getByRole("button", { name });
++      expect(button.classList).toContain("rounded-md");
++      expect(button.classList).not.toContain("rounded-full");
++    }
++  });
++
+   it("still renders the wrapped stored-payload shape for robustness", async () => {
+     const submit = vi.fn(async () => undefined);
+     const view = render(
+diff --git a/plugins/provider-pi/app.tsx b/plugins/provider-pi/app.tsx
+index 3c7c8bc..61ac8a5 100644
+--- a/plugins/provider-pi/app.tsx
++++ b/plugins/provider-pi/app.tsx
+@@ -5,6 +5,7 @@ import {
+ } from "@get-bb/plugin-sdk/app";
+ import { Button } from "@/components/ui/button";
+ import { QuestionForm } from "@/components/ui/question-form";
++import { SEND_SHAPE_CLASS } from "@/components/ui/send-shape";
+ import {
+   PI_EXTENSION_UI_RENDERER_ID,
+   piExtensionUiPayloadDataSchema,
+@@ -176,7 +177,12 @@ function ExtensionUiInteraction({
+           >
+             Cancel
+           </Button>
+-          <Button type="submit" size="sm" disabled={busy}>
++          <Button
++            type="submit"
++            size="sm"
++            className={SEND_SHAPE_CLASS}
++            disabled={busy}
++          >
+             Submit
+           </Button>
+         </div>
+diff --git a/plugins/scheduled-send/app.test.tsx b/plugins/scheduled-send/app.test.tsx
+index d9dd6e1..3197d5e 100644
+--- a/plugins/scheduled-send/app.test.tsx
++++ b/plugins/scheduled-send/app.test.tsx
+@@ -123,6 +123,16 @@ describe("picker visibility", () => {
+ });
+ 
+ describe("scheduling", () => {
++  it("rounds Schedule send like the composer's send and keeps Cancel on the button step", () => {
++    const slot = openPicker();
++    expect(
++      slot.getByRole("button", { name: "Schedule send" }).classList,
++    ).toContain("rounded-full");
++    const cancel = slot.getByRole("button", { name: "Cancel" });
++    expect(cancel.classList).toContain("rounded-md");
++    expect(cancel.classList).not.toContain("rounded-full");
++  });
++
+   it("previews a preset, then submits only after confirmation", async () => {
+     const before = Date.now();
+     const slot = openPicker();
+diff --git a/plugins/scheduled-send/app.tsx b/plugins/scheduled-send/app.tsx
+index 7b3ba12..6ca31a8 100644
+--- a/plugins/scheduled-send/app.tsx
++++ b/plugins/scheduled-send/app.tsx
+@@ -14,6 +14,7 @@ import {
+   DialogTitle,
+ } from "@/components/ui/dialog";
+ import { ScheduleTimeFields } from "@/components/ui/schedule-time-fields";
++import { SEND_SHAPE_CLASS } from "@/components/ui/send-shape";
+ import {
+   definePluginApp,
+   useComposer,
+@@ -229,7 +230,11 @@ function SendLaterPicker() {
+             >
+               Cancel
+             </Button>
+-            <Button disabled={busy || !preview.ok} type="submit">
++            <Button
++              className={SEND_SHAPE_CLASS}
++              disabled={busy || !preview.ok}
++              type="submit"
++            >
+               {busy ? "Scheduling…" : "Schedule send"}
+             </Button>
+           </div>
+diff --git a/plugins/tasks/views/activity/task-activity.test.tsx b/plugins/tasks/views/activity/task-activity.test.tsx
+index 58c69ae..bb0fd1c 100644
+--- a/plugins/tasks/views/activity/task-activity.test.tsx
++++ b/plugins/tasks/views/activity/task-activity.test.tsx
+@@ -341,6 +341,18 @@ async function renderComposerWithTask(options?: {
+ }
+ 
+ describe("CommentComposer", () => {
++  it("rounds the comment arrow like the composer's send", async () => {
++    const { harness, releaseSend } = await renderComposerWithTask();
++    try {
++      const submit = screen.getByRole("button", { name: "Comment" });
++      expect(submit.classList).toContain("rounded-full");
++      expect(submit.classList).not.toContain("rounded-md");
++    } finally {
++      releaseSend();
++      await harness.dispose();
++    }
++  });
++
+   it("single-flights rapid submit activation into one comment and send", async () => {
+     const { store, task, harness, releaseSend } = await renderComposerWithTask({
+       body: "Only once",
+diff --git a/plugins/tasks/views/activity/task-activity.tsx b/plugins/tasks/views/activity/task-activity.tsx
+index 422f0da..be6be5f 100644
+--- a/plugins/tasks/views/activity/task-activity.tsx
++++ b/plugins/tasks/views/activity/task-activity.tsx
+@@ -6,6 +6,7 @@ import File01Icon from "@hugeicons/core-free-icons/File01Icon";
+ import Notification02Icon from "@hugeicons/core-free-icons/Notification02Icon";
+ import NotificationOff02Icon from "@hugeicons/core-free-icons/NotificationOff02Icon";
+ import { Button } from "@/components/ui/button";
++import { SEND_SHAPE_CLASS } from "@/components/ui/send-shape";
+ import {
+   Tooltip,
+   TooltipContent,
+@@ -431,7 +432,10 @@ export function CommentComposer({ taskId, notificationTarget }: ComposerProps) {
+           size="icon"
+           aria-label="Comment"
+           disabled={!canSend}
+-          className="size-6.5 shrink-0 rounded-md bg-foreground text-background hover:bg-foreground/90"
++          className={cn(
++            "size-6.5 shrink-0 bg-foreground text-background hover:bg-foreground/90",
++            SEND_SHAPE_CLASS,
++          )}
+           onClick={() => void send()}
+         >
+           <HugeiconsIcon icon={ArrowUp02Icon} className="size-3.5" />

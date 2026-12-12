@@ -224,8 +224,21 @@ async function measureQuestion(page, { name, questionThread }) {
   await tabs.nth(1).getByRole("button").click();
   const submit = card.getByRole("button", { name: /^Submit/ });
   await submit.and(page.locator(":disabled")).waitFor({ timeout: 10_000 });
-  return { ...shapes, freeText, disabledButton: (await ownShape(submit)).shadow };
+  return {
+    ...shapes,
+    freeText,
+    disabledButton: (await ownShape(submit)).shadow,
+    submit: await roundness(submit),
+    back: await roundness(card.getByRole("button", { name: "Back", exact: true })),
+  };
 }
+
+// A corner that reaches half the control's height reads "round".
+const roundness = (locator) =>
+  locator.evaluate((node) => {
+    const radius = getComputedStyle(node).borderTopLeftRadius;
+    return parseFloat(radius) >= node.getBoundingClientRect().height / 2 ? "round" : radius;
+  });
 
 // The composer's own popups on the sample thread: the suggestions typed "@"
 // opens and, on desktops, the model picker's popover and the pane

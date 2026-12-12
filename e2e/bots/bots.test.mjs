@@ -2004,10 +2004,10 @@ describe("1ma theme typography", () => {
     settingsLabel: chrome.settingsLabel,
   });
   // Corners and shadows by role, t3's: menu items 4; task rows, tooltips
-  // and a question's options 6; controls, menus, popovers and code blocks 8;
-  // settings groups 12; dialogs, the composer, the user's bubble and the cards
-  // stacked on the composer 16 (a dialog on a phone is a drawer, rounded at
-  // the top).
+  // and a question's tabs and options 6; controls, menus, popovers and code
+  // blocks 8; settings groups 12; dialogs, the composer, the user's bubble and
+  // the cards stacked on the composer 16 (a dialog on a phone is a drawer,
+  // rounded at the top); buttons that send to the agent round.
   const SHAPE = {
     button: "8px",
     control: "8px",
@@ -2017,6 +2017,7 @@ describe("1ma theme typography", () => {
     row: "6px",
     tooltip: "6px",
     option: "6px",
+    tab: "6px",
     codeFrame: "8px",
     settingsGroup: "12px",
     dialog: "16px",
@@ -2302,6 +2303,8 @@ describe("1ma theme typography", () => {
                 queuedList: surface(banners.queuedList),
                 questionCard: surface(banners.question.card),
                 questionTab: banners.question.tab,
+                questionSubmit: banners.question.submit,
+                questionBack: banners.question.back,
                 questionOption: banners.question.option,
                 questionFreeText: surface(banners.question.freeText),
                 suggestions: surface(composer.suggestions),
@@ -2360,7 +2363,9 @@ describe("1ma theme typography", () => {
                 approvalCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
                 queuedList: { radius: SHAPE.banner, shadow: wantShadow.banner },
                 questionCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
-                questionTab: SHAPE.control,
+                questionTab: SHAPE.tab,
+                questionSubmit: "round",
+                questionBack: SHAPE.button,
                 questionOption: SHAPE.option,
                 questionFreeText: { radius: SHAPE.control, shadow: wantShadow.field },
                 suggestions: { radius: SHAPE.menu, shadow: wantShadow.menu },
