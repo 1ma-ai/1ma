@@ -50,12 +50,12 @@ The steps are `calc(var(--radius) ± n)` with `--radius` 8px, in
 
 | Role                                                                                                                                                                                | Step      |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| Menu and select items, badges, inline code, inline text buttons, buttons of 20px and less                                                                                           | `sm`      |
+| Menu and select items, badges, inline code, inline text buttons, buttons of 20px and less, text-line placeholders                                                                   | `sm`      |
 | Sidebar rows (projects, tasks, sections), list rows of 24–32px, tab pills, tooltips, compact 28px fields (see "Controls"), question options, timeline work rows, tool result frames | `compact` |
-| Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, code, diff and terminal blocks, list containers                                                 | `md`      |
-| Cards, settings groups, empty states, the tab list                                                                                                                                  | `lg`      |
-| Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble, cards on and above the composer, the queue, the question card                            | `xl`      |
-| Avatars, status dots, buttons that send to the agent (see below)                                                                                                                    | `full`    |
+| Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, code, diff and terminal blocks, diagrams, list containers                                       | `md`      |
+| Cards (in the chat too: browser previews, document cards and notices, workflow cards), settings groups, empty states, the tab list                                                  | `lg`      |
+| Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble and its placeholder, cards on and above the composer, the queue, the question card        | `xl`      |
+| Avatars, status dots and icon placeholders, buttons that send to the agent (see below)                                                                                              | `full`    |
 
 Buttons that send the person's message or typed answer to the agent are
 round, as in t3: the composer's send and stop (and its voice controls), the
@@ -68,6 +68,11 @@ them keeps its control's step: Back, Cancel and a form's Stop turn (the same
 dismissal as Cancel), Edit, Delete, and approvals (Allow, Deny, Decline,
 Accept, Yes and No). Icon actions without a background, such as a message's
 actions, have no shape to round.
+
+Placeholders take the shape of what they stand in for, through bb's one
+shared `Skeleton`: a line of text is `sm` (its default, as in t3), the
+message bubble's placeholder `xl`, an icon's or an avatar's `full`. Give a
+placeholder its role's step, never a radius of its own.
 
 ## Shadows by role
 
