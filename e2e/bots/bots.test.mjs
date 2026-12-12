@@ -53,6 +53,7 @@ import {
   waitDrawn,
 } from "./sidebar.mjs";
 import {
+  ANSWER,
   ANSWER_COLOR,
   BB_PALETTE,
   DEVICES,
@@ -2472,6 +2473,141 @@ describe("1ma theme typography", () => {
         });
       }
     }
+  }
+
+  // Files dragged over a pane outline the whole pane, as in t3 but in 1ma's
+  // colors and with no label, and attach to its composer wherever they are
+  // dropped; the composer lights up while they are over it. A drop is one
+  // undo step. A key typed outside any field types into the composer.
+  const dragFiles = async (page, target, type) => {
+    const files = await page.evaluateHandle(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["hello"], "notes.txt", { type: "text/plain" }));
+      return transfer;
+    });
+    await target.dispatchEvent(type, { dataTransfer: files });
+  };
+  const checkFileDrop = async (page, { pane, outside, name }) => {
+    const overlay = pane.locator("[data-composer-file-drop-overlay]");
+    const form = pane.locator("[data-promptbox]").first();
+    const editor = form.locator('[contenteditable="true"]').first();
+    const resting = await form.evaluate((node) => getComputedStyle(node).boxShadow);
+    await dragFiles(page, outside, "dragenter");
+    await dragFiles(page, outside, "dragover");
+    await overlay.waitFor({ timeout: 10 * SECOND });
+    const drawn = await page.evaluate(
+      ([paneNode, overlayNode, formNode]) => {
+        const probe = document.createElement("span");
+        probe.style.borderColor = "color-mix(in oklab, var(--primary) 60%, transparent)";
+        document.body.append(probe);
+        const wanted = getComputedStyle(probe).borderTopColor;
+        probe.remove();
+        const style = getComputedStyle(overlayNode);
+        const box = overlayNode.getBoundingClientRect();
+        const paneBox = paneNode.getBoundingClientRect();
+        const formBox = formNode.getBoundingClientRect();
+        return {
+          border: `${style.borderTopWidth} ${style.borderTopStyle}`,
+          color: style.borderTopColor === wanted,
+          radius: style.borderTopLeftRadius,
+          text: overlayNode.textContent,
+          inset: [Math.round(box.left - paneBox.left), Math.round(paneBox.right - box.right)],
+          coversComposer:
+            box.left <= formBox.left &&
+            box.right >= formBox.right &&
+            box.bottom >= formBox.bottom - 1,
+        };
+      },
+      [await pane.elementHandle(), await overlay.elementHandle(), await form.elementHandle()],
+    );
+    await shoot(page, `file-drop-${name}`);
+    assert.deepEqual(
+      drawn,
+      {
+        border: "2px dashed",
+        color: true,
+        radius: "16px",
+        text: "",
+        inset: [8, 8],
+        coversComposer: true,
+      },
+      "files over the pane outline all of it, composer included, with a dashed primary line and no label",
+    );
+    await dragFiles(page, form, "dragenter");
+    const lit = await form.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        gradient: style.backgroundImage.startsWith("linear-gradient"),
+        shadow: style.boxShadow,
+      };
+    });
+    assert.deepEqual(
+      { gradient: lit.gradient, ring: lit.shadow !== resting && lit.shadow.includes("inset") },
+      { gradient: true, ring: true },
+      "the composer lights up while files are over it",
+    );
+    await dragFiles(page, outside, "drop");
+    await overlay.waitFor({ state: "detached", timeout: 10 * SECOND });
+    const chip = form.getByRole("button", { name: "Remove notes.txt" });
+    await chip.waitFor({ timeout: 30 * SECOND });
+    assert.equal(
+      await form.evaluate((node) => getComputedStyle(node).boxShadow),
+      resting,
+      "the composer stops glowing after the drop",
+    );
+    await editor.click();
+    await page.keyboard.press("Control+z");
+    await chip.waitFor({ state: "detached", timeout: 10 * SECOND });
+
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await page.keyboard.type("hi");
+    assert.deepEqual(
+      await editor.evaluate((node) => ({
+        text: node.textContent,
+        focused: node.contains(document.activeElement),
+      })),
+      { text: "hi", focused: true },
+      "keys typed outside any field go into the composer",
+    );
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Backspace");
+  };
+
+  for (const theme of ["light", "dark"]) {
+    it(`attaches files dropped anywhere in a thread or the New thread home, and types into the composer from anywhere, in the ${theme} theme`, async () => {
+      usePalette(PALETTE);
+      const { context, page, problems } = await openThread(browser, {
+        device: "desktop",
+        theme,
+        threadId: sample,
+      });
+      try {
+        await waitPalette(page, PALETTE);
+        await checkFileDrop(page, {
+          pane: page.locator("[data-thread-window]").first(),
+          outside: page.locator(ANSWER).first(),
+          name: `thread-${theme}`,
+        });
+        await page.goto(server.url);
+        const home = page.locator('[data-testid="root-compose-compact-home"]');
+        await home
+          .locator("[data-promptbox]")
+          .first()
+          .waitFor({ timeout: 30 * SECOND });
+        await checkFileDrop(page, {
+          pane: page.locator(
+            '[data-composer-file-drop-zone]:has([data-testid="root-compose-compact-home"])',
+          ),
+          outside: home,
+          name: `home-${theme}`,
+        });
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
   }
 });
 

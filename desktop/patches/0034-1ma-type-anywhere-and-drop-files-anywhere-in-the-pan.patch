@@ -1,0 +1,1542 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 06:28:16 +0100
+Subject: [PATCH] 1ma: type anywhere and drop files anywhere in the pane
+
+A printable key pressed while no field, terminal, browser, question,
+dialog or plugin page has focus focuses the composer nearest to where it
+was pressed, during the keypress itself, so the key types there;
+shortcuts are unchanged. Of two drafts in one pane, the one the caret was
+in last takes it.
+
+Files dragged over a thread, the New thread home or a plugin page outline
+the whole pane and attach to the composer nearest to where they are
+dropped, through the composer editor's new fileDrop, so the drop keeps
+undo history. A composer hidden behind a question takes no files. The
+composer box itself lights up while files are over it.
+---
+ .../commands/AppCommandProvider.tsx           |  43 ++-
+ .../AppCommandProvider.typeAnywhere.test.tsx  | 307 ++++++++++++++++++
+ .../plugin/PluginPanelRightPanelHost.test.tsx |  20 ++
+ .../plugin/PluginPanelRightPanelHost.tsx      |   7 +-
+ .../promptbox/ComposerFileDropZone.test.tsx   | 254 +++++++++++++++
+ .../promptbox/ComposerFileDropZone.tsx        |  86 +++++
+ .../promptbox/PromptBoxInternal.test.tsx      |  54 +++
+ .../promptbox/composer-contract.test.tsx      |  35 ++
+ .../components/promptbox/composer-root.tsx    |   6 +
+ apps/app/src/lib/composer-file-drop.ts        |  39 +++
+ apps/app/src/lib/pane-composer-focus.ts       |  62 +++-
+ .../src/test/fixtures/minimal-composer.tsx    |   6 +
+ apps/app/src/views/RootComposeHome.tsx        | 134 ++++----
+ .../src/views/thread-detail/ThreadScreen.tsx  |  13 +-
+ docs/api_to_audit.md                          |   5 +-
+ packages/plugin-sdk/src/app-contract.ts       |  14 +-
+ plugins/composer/src/PromptBoxInternal.tsx    |  36 ++
+ plugins/plugin-api-docs/src/surfaces.ts       |   1 +
+ 18 files changed, 1040 insertions(+), 82 deletions(-)
+ create mode 100644 apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
+ create mode 100644 apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+ create mode 100644 apps/app/src/components/promptbox/ComposerFileDropZone.tsx
+ create mode 100644 apps/app/src/lib/composer-file-drop.ts
+
+diff --git a/apps/app/src/components/commands/AppCommandProvider.tsx b/apps/app/src/components/commands/AppCommandProvider.tsx
+index 4f89a09..4de88cb 100644
+--- a/apps/app/src/components/commands/AppCommandProvider.tsx
++++ b/apps/app/src/components/commands/AppCommandProvider.tsx
+@@ -25,7 +25,9 @@ import {
+ } from "@bb/domain";
+ import { usePluginCommandBindings } from "@/hooks/usePluginCommandBindings";
+ import { useSystemConfig } from "@/hooks/queries/system-queries";
++import { getActiveComposer } from "@/lib/active-composer";
+ import { getBbDesktopInfo } from "@/lib/bb-desktop";
++import { focusComposerNear } from "@/lib/pane-composer-focus";
+ import {
+   browserPlatform,
+   isAppCommandWhenSatisfied,
+@@ -109,6 +111,11 @@ function hasOpenModal(): boolean {
+   return document.querySelector(OPEN_MODAL_SELECTOR) !== null;
+ }
+ 
++function isTypingKey(event: KeyboardEvent): boolean {
++  if (event.ctrlKey || event.metaKey || event.altKey) return false;
++  return [...event.key].length === 1 && event.key.trim() !== "";
++}
++
+ export function AppCommandProvider({ children }: { children: ReactNode }) {
+   const systemConfig = useSystemConfig();
+   const { keybindings, defaults: defaultKeybindings } =
+@@ -438,9 +445,41 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
+     [currentContext, dispatch, focusedPluginPageId, isDesktop],
+   );
+ 
++  const focusComposerForTyping = useCallback(
++    (event: KeyboardEvent): void => {
++      if (event.defaultPrevented || isImeComposing(event) || event.repeat) {
++        return;
++      }
++      if (!isTypingKey(event)) return;
++      const context = currentContext(event.target);
++      if (
++        context.modalOpen ||
++        context.editableFocus ||
++        context.terminalFocus ||
++        context.browserFocus ||
++        context.questionFocus ||
++        context.questionOpen ||
++        context.modelPickerOpen ||
++        focusedPluginPageId() !== null
++      ) {
++        return;
++      }
++      const target = event.target;
++      const start =
++        target instanceof Element &&
++        target !== document.body &&
++        target !== document.documentElement
++          ? target
++          : getActiveComposer()?.shell();
++      if (start) focusComposerNear(start);
++    },
++    [currentContext, focusedPluginPageId],
++  );
++
+   useEffect(() => {
+     const handleKeyDown = (event: KeyboardEvent) => {
+-      handleKeyboardEvent(event);
++      if (handleKeyboardEvent(event)) return;
++      focusComposerForTyping(event);
+     };
+     const handlePaneNavigation = (event: KeyboardEvent) => {
+       if (
+@@ -463,7 +502,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
+       window.removeEventListener("keydown", handlePaneNavigation, true);
+       window.removeEventListener("keydown", handleKeyDown);
+     };
+-  }, [getShortcutCommand, handleKeyboardEvent]);
++  }, [focusComposerForTyping, getShortcutCommand, handleKeyboardEvent]);
+ 
+   useEffect(() => {
+     const desktop = getBbDesktopInfo();
+diff --git a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
+new file mode 100644
+index 0000000..1a80954
+--- /dev/null
++++ b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
+@@ -0,0 +1,307 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { MemoryRouter } from "react-router-dom";
++import { useEffect, useRef, type ReactNode } from "react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { defaultAppSettings } from "@bb/domain";
++import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
++import { AppCommandProvider, useAppCommandHandler } from "./AppCommandProvider";
++
++const focused = vi.hoisted(() => ({ names: [] as string[] }));
++const active = vi.hoisted(() => ({ shell: null as Element | null }));
++
++vi.mock("@/hooks/queries/system-queries", () => ({
++  useSystemConfig: () => ({
++    data: { generalSettings: { ...defaultAppSettings }, keybindings: [] },
++  }),
++}));
++
++vi.mock("@/lib/bb-desktop", () => ({
++  getBbDesktopInfo: () => null,
++}));
++
++vi.mock("@/lib/active-composer", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/lib/active-composer")>()),
++  getActiveComposer: () =>
++    active.shell === null ? null : { shell: () => active.shell },
++}));
++
++function Composer({
++  name,
++  hidden = false,
++  children,
++}: {
++  name: string;
++  hidden?: boolean;
++  children?: ReactNode;
++}) {
++  const rootRef = useRef<HTMLDivElement>(null);
++  useEffect(
++    () =>
++      registerPaneComposerFocus(rootRef.current!, () => {
++        focused.names.push(name);
++        return true;
++      }),
++    [name],
++  );
++  return (
++    <div data-testid={`${name} shell`} hidden={hidden}>
++      <div ref={rootRef} data-testid={name}>
++        {children}
++      </div>
++    </div>
++  );
++}
++
++function renderProvider(children: ReactNode) {
++  return render(
++    <MemoryRouter>
++      <AppCommandProvider>{children}</AppCommandProvider>
++    </MemoryRouter>,
++  );
++}
++
++function press(
++  target: EventTarget,
++  init: KeyboardEventInit & { key: string },
++): KeyboardEvent {
++  const event = new KeyboardEvent("keydown", {
++    bubbles: true,
++    cancelable: true,
++    ...init,
++  });
++  target.dispatchEvent(event);
++  return event;
++}
++
++afterEach(() => {
++  cleanup();
++  focused.names.length = 0;
++  active.shell = null;
++});
++
++describe("typing anywhere", () => {
++  it("focuses the active composer during the keypress itself, so the key types there", () => {
++    renderProvider(<Composer name="thread" />);
++    active.shell = screen.getByTestId("thread shell");
++    for (const key of ["a", "Ж", "7", "?"]) {
++      const before = focused.names.length;
++      const event = press(document.body, { key });
++      expect(focused.names.length).toBe(before + 1);
++      expect(event.defaultPrevented).toBe(false);
++    }
++    expect(focused.names).toEqual(["thread", "thread", "thread", "thread"]);
++  });
++
++  it("starts typing from a focused button", () => {
++    renderProvider(
++      <>
++        <Composer name="thread" />
++        <button type="button">Sidebar row</button>
++      </>,
++    );
++    press(screen.getByRole("button", { name: "Sidebar row" }), { key: "h" });
++    expect(focused.names).toEqual(["thread"]);
++  });
++
++  it("types into the composer of the pane the key was pressed in", () => {
++    renderProvider(
++      <>
++        <section>
++          <button type="button">Main timeline</button>
++          <Composer name="main" />
++        </section>
++        <aside>
++          <button type="button">Side chat timeline</button>
++          <Composer name="side chat" />
++        </aside>
++      </>,
++    );
++    active.shell = screen.getByTestId("main shell");
++    press(screen.getByRole("button", { name: "Side chat timeline" }), {
++      key: "s",
++    });
++    press(screen.getByRole("button", { name: "Main timeline" }), { key: "m" });
++    expect(focused.names).toEqual(["side chat", "main"]);
++  });
++
++  it("never types into the next split pane when the pane the key was pressed in has no composer", () => {
++    renderProvider(
++      <div>
++        <div data-split-pane-id="left">
++          <Composer name="left" />
++        </div>
++        <div data-split-pane-id="right" data-testid="right pane" tabIndex={-1}>
++          <button type="button">Unarchive</button>
++        </div>
++      </div>,
++    );
++    active.shell = screen.getByTestId("left shell");
++    press(screen.getByRole("button", { name: "Unarchive" }), { key: "u" });
++    press(screen.getByTestId("right pane"), { key: "r" });
++    expect(focused.names).toEqual([]);
++  });
++
++  it("never types into another thread window when the window the key was pressed in has no composer", () => {
++    renderProvider(
++      <div>
++        <div data-composer-file-drop-zone="" data-thread-window="">
++          <Composer name="main" />
++        </div>
++        <div data-composer-file-drop-zone="" data-thread-window="">
++          <button type="button">Unarchive</button>
++        </div>
++      </div>,
++    );
++    press(screen.getByRole("button", { name: "Unarchive" }), { key: "u" });
++    expect(focused.names).toEqual([]);
++  });
++
++  it("types once into the split pane the key was pressed in", () => {
++    renderProvider(
++      <div>
++        <div data-split-pane-id="left">
++          <Composer name="left" />
++        </div>
++        <div data-split-pane-id="right">
++          <button type="button">Right timeline</button>
++          <Composer name="right" />
++        </div>
++      </div>,
++    );
++    active.shell = screen.getByTestId("left shell");
++    press(screen.getByRole("button", { name: "Right timeline" }), { key: "r" });
++    expect(focused.names).toEqual(["right"]);
++  });
++
++  it("returns to the draft the caret was in last when a pane holds two", () => {
++    renderProvider(
++      <section>
++        <button type="button">Timeline</button>
++        <Composer name="queued edit">
++          <input aria-label="Queued edit field" />
++        </Composer>
++        <Composer name="reply">
++          <input aria-label="Reply field" />
++        </Composer>
++      </section>,
++    );
++    const timeline = screen.getByRole("button", { name: "Timeline" });
++    press(timeline, { key: "a" });
++    screen.getByLabelText("Reply field").focus();
++    screen.getByLabelText("Queued edit field").focus();
++    press(timeline, { key: "b" });
++    screen.getByLabelText("Reply field").focus();
++    press(timeline, { key: "c" });
++    expect(focused.names).toEqual(["queued edit", "queued edit", "reply"]);
++  });
++
++  it("types from a button inside the composer without running its focus toggle", () => {
++    const toggled = vi.fn(() => true);
++    function FocusToggle() {
++      useAppCommandHandler("composer.focus", toggled);
++      return null;
++    }
++    renderProvider(
++      <>
++        <FocusToggle />
++        <Composer name="thread">
++          <button type="button">Remove notes.txt</button>
++        </Composer>
++      </>,
++    );
++    press(screen.getByRole("button", { name: "Remove notes.txt" }), {
++      key: "x",
++    });
++    expect(toggled).not.toHaveBeenCalled();
++    expect(focused.names).toEqual(["thread"]);
++  });
++
++  it("never types into a composer that is hidden", () => {
++    renderProvider(
++      <section>
++        <button type="button">Timeline</button>
++        <Composer name="thread" hidden />
++      </section>,
++    );
++    press(screen.getByRole("button", { name: "Timeline" }), { key: "a" });
++    expect(focused.names).toEqual([]);
++  });
++
++  it("leaves keys alone in fields, menus, terminals, browsers and questions", () => {
++    renderProvider(
++      <>
++        <Composer name="thread" />
++        <input aria-label="Search" />
++        <textarea aria-label="Notes" />
++        <div contentEditable aria-label="Editor" />
++        <div role="menu">
++          <button type="button" role="menuitem">
++            Rename
++          </button>
++        </div>
++        <div data-app-terminal="">
++          <button type="button">Terminal</button>
++        </div>
++        <div data-app-browser="">
++          <button type="button">Browser</button>
++        </div>
++        <div data-question-form="">
++          <button type="button">Option</button>
++        </div>
++      </>,
++    );
++    for (const target of [
++      screen.getByLabelText("Search"),
++      screen.getByLabelText("Notes"),
++      screen.getByLabelText("Editor"),
++      screen.getByRole("menuitem", { name: "Rename" }),
++      screen.getByRole("button", { name: "Terminal" }),
++      screen.getByRole("button", { name: "Browser" }),
++      screen.getByRole("button", { name: "Option" }),
++    ]) {
++      press(target, { key: "a" });
++    }
++    expect(focused.names).toEqual([]);
++  });
++
++  it("leaves shortcuts, controls, repeats and IME composition alone", () => {
++    renderProvider(<Composer name="thread" />);
++    active.shell = screen.getByTestId("thread shell");
++    for (const init of [
++      { key: "a", ctrlKey: true },
++      { key: "a", metaKey: true },
++      { key: " " },
++      { key: "Enter" },
++      { key: "Tab" },
++      { key: "Escape" },
++      { key: "ArrowDown" },
++      { key: "F5" },
++      { key: "a", repeat: true },
++      { key: "a", isComposing: true },
++    ]) {
++      press(document.body, init);
++    }
++    expect(focused.names).toEqual([]);
++  });
++
++  it("leaves keys an inner handler already took, and keys pressed while a dialog is open", () => {
++    renderProvider(
++      <>
++        <Composer name="thread" />
++        <button type="button" onKeyDown={(event) => event.preventDefault()}>
++          Handles its own keys
++        </button>
++        <div role="dialog" aria-modal="true" data-state="open">
++          <button type="button">Dialog button</button>
++        </div>
++      </>,
++    );
++    press(screen.getByRole("button", { name: "Handles its own keys" }), {
++      key: "a",
++    });
++    press(screen.getByRole("button", { name: "Dialog button" }), { key: "a" });
++    expect(focused.names).toEqual([]);
++  });
++});
+diff --git a/apps/app/src/components/plugin/PluginPanelRightPanelHost.test.tsx b/apps/app/src/components/plugin/PluginPanelRightPanelHost.test.tsx
+index 641af88..e2bbf31 100644
+--- a/apps/app/src/components/plugin/PluginPanelRightPanelHost.test.tsx
++++ b/apps/app/src/components/plugin/PluginPanelRightPanelHost.test.tsx
+@@ -28,6 +28,7 @@ import {
+   vi,
+ } from "vitest";
+ import { resetFixedPanelTabsStateForTest } from "@/lib/fixed-panel-tabs";
++import { registerComposerFileDrop } from "@/lib/composer-file-drop";
+ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+ import { MemoryRouter, useLocation } from "react-router-dom";
+ import { TooltipProvider } from "@bb/shared-ui/tooltip";
+@@ -1243,6 +1244,25 @@ describe("PluginPanelRightPanelHost", () => {
+     ).toBeTruthy();
+   });
+ 
++  it("lets a composer on a plugin page take files dropped anywhere on the page", () => {
++    renderHost();
++    const page = screen.getByText("Plugin page");
++    const composer = document.createElement("div");
++    page.after(composer);
++    const attach = vi.fn();
++    const unregister = registerComposerFileDrop(composer, {
++      accepts: () => true,
++      attach,
++    });
++    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
++    const dropped = fireEvent.drop(page, {
++      dataTransfer: { types: ["Files"], files: [file], dropEffect: "none" },
++    });
++    unregister();
++    expect(dropped).toBe(false);
++    expect(attach).toHaveBeenCalledWith([file]);
++  });
++
+   it("gives plugin-page file openers the full content region", async () => {
+     fixedTabState.fileOpeners = [
+       {
+diff --git a/apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx b/apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx
+index dc8b091..9f40637 100644
+--- a/apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx
++++ b/apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx
+@@ -30,6 +30,7 @@ import {
+   RIGHT_PANEL_TOGGLE_BUTTON_CLASS,
+   RIGHT_PANEL_TOGGLE_ICON_NAME,
+ } from "@/components/secondary-panel/panelToggleControlState";
++import { ComposerFileDropZone } from "@/components/promptbox/ComposerFileDropZone";
+ import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
+ import { getPluginPageSecondaryPanelWidthPercentAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
+ import {
+@@ -930,7 +931,11 @@ export function PluginPanelRightPanelHost({
+           active: isPanelFullPage,
+           onToggle: () => setIsPanelFullPage((current) => !current),
+         }}
+-        main={children}
++        main={
++          <ComposerFileDropZone className="flex min-h-0 min-w-0 flex-1 flex-col">
++            {children}
++          </ComposerFileDropZone>
++        }
+         composerHost={null}
+         renderPanel={renderPanel}
+         widthPercentAtom={getPluginPageSecondaryPanelWidthPercentAtom({
+diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+new file mode 100644
+index 0000000..d620811
+--- /dev/null
++++ b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+@@ -0,0 +1,254 @@
++// @vitest-environment jsdom
++
++import {
++  act,
++  cleanup,
++  createEvent,
++  fireEvent,
++  render,
++  screen,
++} from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { registerComposerFileDrop } from "@/lib/composer-file-drop";
++import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
++import { ComposerFileDropZone } from "./ComposerFileDropZone";
++
++afterEach(cleanup);
++
++function transfer(types: readonly string[], files: readonly File[] = []) {
++  return { types, files, dropEffect: "none" };
++}
++
++const file = new File(["hello"], "notes.txt", { type: "text/plain" });
++
++function dragLeave(element: Element, relatedTarget: Element) {
++  const event = createEvent.dragLeave(element, {
++    dataTransfer: transfer(["Files"]),
++  });
++  Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
++  fireEvent(element, event);
++}
++
++function renderZone(accepts = true) {
++  const attach = vi.fn();
++  render(
++    <ComposerFileDropZone data-testid="zone" data-thread-window="">
++      <p>Timeline</p>
++      <div data-testid="composer" />
++    </ComposerFileDropZone>,
++  );
++  const unregister = registerComposerFileDrop(screen.getByTestId("composer"), {
++    accepts: () => accepts,
++    attach,
++  });
++  const overlay = () =>
++    screen
++      .getByTestId("zone")
++      .querySelector<HTMLElement>("[data-composer-file-drop-overlay]");
++  return { attach, unregister, overlay, zone: screen.getByTestId("zone") };
++}
++
++describe("ComposerFileDropZone", () => {
++  it("keeps the props it is given and positions its overlay", () => {
++    const { zone } = renderZone();
++    expect(zone.hasAttribute("data-thread-window")).toBe(true);
++    expect(zone.classList).toContain("relative");
++  });
++
++  it("outlines the whole pane while files are dragged over it, without a label", () => {
++    const { overlay } = renderZone();
++    expect(overlay()).toBeNull();
++    fireEvent.dragEnter(screen.getByText("Timeline"), {
++      dataTransfer: transfer(["Files"]),
++    });
++    const shown = overlay();
++    expect(shown).not.toBeNull();
++    expect(shown?.getAttribute("aria-hidden")).toBe("true");
++    expect([...(shown?.classList ?? [])]).toEqual(
++      expect.arrayContaining([
++        "pointer-events-none",
++        "absolute",
++        "inset-2",
++        "rounded-xl",
++        "border-2",
++        "border-dashed",
++        "border-primary/60",
++        "bg-primary/[0.035]",
++      ]),
++    );
++    expect(shown?.textContent).toBe("");
++    expect(shown?.childElementCount).toBe(0);
++  });
++
++  it("ignores drags that carry no files", () => {
++    const { overlay } = renderZone();
++    fireEvent.dragEnter(screen.getByText("Timeline"), {
++      dataTransfer: transfer(["text/plain"]),
++    });
++    expect(overlay()).toBeNull();
++  });
++
++  it("shows nothing when no composer in it takes files", () => {
++    const { overlay } = renderZone(false);
++    fireEvent.dragEnter(screen.getByText("Timeline"), {
++      dataTransfer: transfer(["Files"]),
++    });
++    expect(overlay()).toBeNull();
++  });
++
++  it("stays while the drag moves inside and clears when it leaves or ends", () => {
++    const { overlay, zone } = renderZone();
++    const timeline = screen.getByText("Timeline");
++    fireEvent.dragEnter(timeline, { dataTransfer: transfer(["Files"]) });
++    dragLeave(timeline, screen.getByTestId("composer"));
++    expect(overlay()).not.toBeNull();
++    dragLeave(zone, document.body);
++    expect(overlay()).toBeNull();
++    fireEvent.dragEnter(timeline, { dataTransfer: transfer(["Files"]) });
++    act(() => {
++      window.dispatchEvent(new Event("dragend"));
++    });
++    expect(overlay()).toBeNull();
++  });
++
++  it("accepts the drop anywhere in the pane and gives the files to its composer", () => {
++    const { attach, overlay } = renderZone();
++    const timeline = screen.getByText("Timeline");
++    fireEvent.dragEnter(timeline, { dataTransfer: transfer(["Files"]) });
++    const over = transfer(["Files"]);
++    const dragOver = fireEvent.dragOver(timeline, { dataTransfer: over });
++    expect(dragOver).toBe(false);
++    expect(over.dropEffect).toBe("copy");
++    const dropped = fireEvent.drop(timeline, {
++      dataTransfer: transfer(["Files"], [file]),
++    });
++    expect(dropped).toBe(false);
++    expect(attach).toHaveBeenCalledWith([file]);
++    expect(overlay()).toBeNull();
++  });
++
++  it("leaves a drop the composer already took to the composer", () => {
++    const { attach } = renderZone();
++    const composer = screen.getByTestId("composer");
++    composer.addEventListener("drop", (event) => event.preventDefault());
++    fireEvent.drop(composer, { dataTransfer: transfer(["Files"], [file]) });
++    expect(attach).not.toHaveBeenCalled();
++  });
++
++  it("does not take files once its composer is gone", () => {
++    const { attach, unregister } = renderZone();
++    unregister();
++    const dropped = fireEvent.drop(screen.getByText("Timeline"), {
++      dataTransfer: transfer(["Files"], [file]),
++    });
++    expect(dropped).toBe(true);
++    expect(attach).not.toHaveBeenCalled();
++  });
++  it("neither outlines nor takes a drop for a composer hidden behind a question", () => {
++    const attach = vi.fn();
++    render(
++      <ComposerFileDropZone data-testid="zone">
++        <p>Timeline</p>
++        <div data-testid="input" hidden>
++          <div data-testid="composer" />
++        </div>
++      </ComposerFileDropZone>,
++    );
++    registerComposerFileDrop(screen.getByTestId("composer"), {
++      accepts: () => true,
++      attach,
++    });
++    const timeline = screen.getByText("Timeline");
++    fireEvent.dragEnter(timeline, { dataTransfer: transfer(["Files"]) });
++    expect(
++      screen
++        .getByTestId("zone")
++        .querySelector("[data-composer-file-drop-overlay]"),
++    ).toBeNull();
++    expect(
++      fireEvent.drop(timeline, { dataTransfer: transfer(["Files"], [file]) }),
++    ).toBe(true);
++    expect(attach).not.toHaveBeenCalled();
++  });
++
++  it("drops the outline when a question hides the composer mid-drag", () => {
++    const { attach, overlay } = renderZone();
++    const timeline = screen.getByText("Timeline");
++    fireEvent.dragEnter(timeline, { dataTransfer: transfer(["Files"]) });
++    expect(overlay()).not.toBeNull();
++    screen.getByTestId("composer").hidden = true;
++    const over = fireEvent.dragOver(timeline, {
++      dataTransfer: transfer(["Files"]),
++    });
++    expect(over).toBe(true);
++    expect(overlay()).toBeNull();
++    fireEvent.drop(timeline, { dataTransfer: transfer(["Files"], [file]) });
++    expect(attach).not.toHaveBeenCalled();
++  });
++
++  it("gives a pane drop to the draft the caret was in last", () => {
++    const queued = vi.fn();
++    const reply = vi.fn();
++    render(
++      <ComposerFileDropZone>
++        <p>Timeline</p>
++        <div data-testid="queued edit">
++          <input aria-label="Queued edit field" />
++        </div>
++        <div data-testid="reply">
++          <input aria-label="Reply field" />
++        </div>
++      </ComposerFileDropZone>,
++    );
++    for (const [name, attach] of [
++      ["queued edit", queued],
++      ["reply", reply],
++    ] as const) {
++      const root = screen.getByTestId(name);
++      registerComposerFileDrop(root, { accepts: () => true, attach });
++      registerPaneComposerFocus(root, () => true);
++    }
++    const timeline = screen.getByText("Timeline");
++    const drop = () =>
++      fireEvent.drop(timeline, { dataTransfer: transfer(["Files"], [file]) });
++    screen.getByLabelText("Queued edit field").focus();
++    screen.getByLabelText("Reply field").focus();
++    drop();
++    expect(reply).toHaveBeenCalledTimes(1);
++    expect(queued).not.toHaveBeenCalled();
++    screen.getByLabelText("Queued edit field").focus();
++    drop();
++    expect(queued).toHaveBeenCalledTimes(1);
++    expect(reply).toHaveBeenCalledTimes(1);
++  });
++
++  it("gives a drop on one pane's timeline to that pane's composer", () => {
++    const main = vi.fn();
++    const side = vi.fn();
++    render(
++      <ComposerFileDropZone>
++        <section>
++          <p>Main timeline</p>
++          <div data-testid="main" />
++        </section>
++        <aside>
++          <p>Side timeline</p>
++          <div data-testid="side" />
++        </aside>
++      </ComposerFileDropZone>,
++    );
++    registerComposerFileDrop(screen.getByTestId("main"), {
++      accepts: () => true,
++      attach: main,
++    });
++    registerComposerFileDrop(screen.getByTestId("side"), {
++      accepts: () => true,
++      attach: side,
++    });
++    fireEvent.drop(screen.getByText("Side timeline"), {
++      dataTransfer: transfer(["Files"], [file]),
++    });
++    expect(side).toHaveBeenCalledWith([file]);
++    expect(main).not.toHaveBeenCalled();
++  });
++});
+diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
+new file mode 100644
+index 0000000..8aabca4
+--- /dev/null
++++ b/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
+@@ -0,0 +1,86 @@
++import {
++  useEffect,
++  useRef,
++  useState,
++  type ComponentPropsWithoutRef,
++  type DragEvent,
++} from "react";
++import { cn } from "@bb/shared-ui/lib/utils";
++import { composerFileDropAt } from "@/lib/composer-file-drop";
++
++function carriesFiles(event: DragEvent): boolean {
++  return Array.from(event.dataTransfer?.types ?? []).includes("Files");
++}
++
++export function ComposerFileDropZone({
++  className,
++  children,
++  ...props
++}: ComponentPropsWithoutRef<"div">) {
++  const zoneRef = useRef<HTMLDivElement>(null);
++  const [active, setActive] = useState(false);
++
++  useEffect(() => {
++    if (!active) return;
++    const clear = () => setActive(false);
++    window.addEventListener("dragend", clear);
++    window.addEventListener("drop", clear);
++    return () => {
++      window.removeEventListener("dragend", clear);
++      window.removeEventListener("drop", clear);
++    };
++  }, [active]);
++
++  const composerAt = (event: DragEvent) => {
++    const zone = zoneRef.current;
++    if (zone === null) return null;
++    const target = event.target instanceof Node ? event.target : zone;
++    return composerFileDropAt(zone, target);
++  };
++
++  return (
++    <div
++      {...props}
++      ref={zoneRef}
++      data-composer-file-drop-zone=""
++      className={cn("relative", className)}
++      onDragEnter={(event) => {
++        if (!carriesFiles(event) || composerAt(event) === null) return;
++        setActive(true);
++      }}
++      onDragOver={(event) => {
++        if (!carriesFiles(event)) return;
++        if (composerAt(event) === null) {
++          setActive(false);
++          return;
++        }
++        setActive(true);
++        event.preventDefault();
++        event.dataTransfer.dropEffect = "copy";
++      }}
++      onDragLeave={(event) => {
++        const next = event.relatedTarget;
++        if (next instanceof Node && zoneRef.current?.contains(next)) return;
++        setActive(false);
++      }}
++      onDrop={(event) => {
++        if (!carriesFiles(event)) return;
++        setActive(false);
++        if (event.isDefaultPrevented()) return;
++        const composer = composerAt(event);
++        if (composer === null) return;
++        event.preventDefault();
++        composer.attach(Array.from(event.dataTransfer.files));
++      }}
++    >
++      {children}
++      {active ? (
++        <div
++          aria-hidden="true"
++          data-composer-file-drop-overlay=""
++          className="pointer-events-none absolute inset-2 z-40 rounded-xl border-2 border-dashed border-primary/60 bg-primary/[0.035]"
++        />
++      ) : null}
++    </div>
++  );
++}
+diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+index 86135cf..354b6f6 100644
+--- a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
++++ b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+@@ -33,6 +33,7 @@ import {
+ import {
+   act,
+   cleanup,
++  createEvent,
+   fireEvent,
+   render as renderWithoutProviders,
+   screen,
+@@ -5533,6 +5534,59 @@ describe("ComposerBox prompt actions", () => {
+     expect(onAttachFiles).toHaveBeenCalledWith([image]);
+   });
+ 
++  it("lights up while files are dragged over it and stays opaque", () => {
++    renderPromptBox("", { onAttachFiles: vi.fn().mockResolvedValue([]) });
++    const form = document.querySelector<HTMLElement>("[data-promptbox]");
++    if (form === null) throw new Error("Prompt box was not rendered");
++    const lit = [
++      "from-accent/45",
++      "to-accent/45",
++      "ring-1",
++      "ring-inset",
++      "ring-primary/70",
++    ];
++    const files = { types: ["Files"], files: [], dropEffect: "none" };
++
++    fireEvent.dragEnter(form, {
++      dataTransfer: { ...files, types: ["text/plain"] },
++    });
++    expect(form.classList).not.toContain("ring-primary/70");
++
++    fireEvent.dragEnter(form, { dataTransfer: files });
++    expect([...form.classList]).toEqual(expect.arrayContaining(lit));
++    expect(form.classList).toContain("bg-background");
++
++    const dragLeave = (element: Element, relatedTarget: Element) => {
++      const event = createEvent.dragLeave(element, { dataTransfer: files });
++      Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
++      fireEvent(element, event);
++    };
++    dragLeave(getPromptEditorElement(), form);
++    expect(form.classList).toContain("ring-primary/70");
++    dragLeave(form, document.body);
++    expect(form.classList).not.toContain("ring-primary/70");
++
++    fireEvent.dragEnter(form, { dataTransfer: files });
++    fireEvent.drop(form, { dataTransfer: files });
++    expect(form.classList).not.toContain("ring-primary/70");
++
++    fireEvent.dragEnter(form, { dataTransfer: files });
++    act(() => {
++      window.dispatchEvent(new Event("dragend"));
++    });
++    expect(form.classList).not.toContain("ring-primary/70");
++  });
++
++  it("does not light up for dragged files when it cannot attach them", () => {
++    renderPromptBox("");
++    const form = document.querySelector<HTMLElement>("[data-promptbox]");
++    if (form === null) throw new Error("Prompt box was not rendered");
++    fireEvent.dragEnter(form, {
++      dataTransfer: { types: ["Files"], files: [], dropEffect: "none" },
++    });
++    expect(form.classList).not.toContain("ring-primary/70");
++  });
++
+   it("attaches pasted text of 5,000 characters as a file and keeps the draft", async () => {
+     const onAttachFiles = vi.fn().mockResolvedValue([]);
+     const { changes, promptBoxRef } = renderPromptBox("Before ", {
+diff --git a/apps/app/src/components/promptbox/composer-contract.test.tsx b/apps/app/src/components/promptbox/composer-contract.test.tsx
+index a3eda04..9c01b88 100644
+--- a/apps/app/src/components/promptbox/composer-contract.test.tsx
++++ b/apps/app/src/components/promptbox/composer-contract.test.tsx
+@@ -47,6 +47,7 @@ import {
+   setPluginSlotRegistrations,
+ } from "@/lib/plugin-slots";
+ import { resolveThreadMentionDropTarget } from "@/lib/thread-mention-drop";
++import { composerFileDropAt } from "@/lib/composer-file-drop";
+ import { registerComposerPlugin } from "@/test/fixtures/composer-plugin";
+ import {
+   minimalComposerLastRender,
+@@ -641,6 +642,40 @@ describe.each(COMPOSERS)("$name", (composer) => {
+       );
+     });
+ 
++    it("attaches files dropped anywhere in its pane", async () => {
++      const onAttachFiles = vi.fn(async (_files: File[]) => []);
++      renderSurface(surface, { ...CONTRACT_ATTACHMENTS, onAttachFiles });
++      await composerBox();
++      const target = await waitFor(() => {
++        const found = composerFileDropAt(
++          screen.getByTestId("pane"),
++          screen.getByTestId("pane"),
++        );
++        if (found === null) throw new Error("No composer takes files");
++        return found;
++      });
++      act(() =>
++        target.attach([
++          new File(["hello"], "notes.txt", { type: "text/plain" }),
++        ]),
++      );
++      await waitFor(() => expect(onAttachFiles).toHaveBeenCalledTimes(1));
++      expect(onAttachFiles.mock.calls[0]?.[0].map((file) => file.name)).toEqual(
++        ["notes.txt"],
++      );
++    });
++
++    it("takes no dropped files when the surface cannot attach", async () => {
++      renderSurface(surface);
++      await composerBox();
++      expect(
++        composerFileDropAt(
++          screen.getByTestId("pane"),
++          screen.getByTestId("pane"),
++        ),
++      ).toBeNull();
++    });
++
+     it("runs the surface's Enter action when Enter is pressed in the editor", async () => {
+       const { onSubmit, onModifierSubmit } = renderSurface(surface);
+       const box = await composerBox();
+diff --git a/apps/app/src/components/promptbox/composer-root.tsx b/apps/app/src/components/promptbox/composer-root.tsx
+index b1d2873..ede2648 100644
+--- a/apps/app/src/components/promptbox/composer-root.tsx
++++ b/apps/app/src/components/promptbox/composer-root.tsx
+@@ -26,6 +26,7 @@ import { useAppNavigationSurfaceId } from "@/lib/app-navigation-host";
+ import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
+ import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
+ import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
++import { registerComposerFileDrop } from "@/lib/composer-file-drop";
+ import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
+ import {
+   ComposerCommand,
+@@ -178,9 +179,14 @@ export function ComposerRoot({
+       insert: (threads, x, y) =>
+         editorRef.current.insertDroppedThreads(threads, x, y),
+     });
++    const unregisterFileDrop = registerComposerFileDrop(element, {
++      accepts: () => editorRef.current.fileDrop?.accepts() ?? false,
++      attach: (files) => editorRef.current.fileDrop?.attach(files),
++    });
+     return () => {
+       unregisterFocus();
+       unregisterDrop();
++      unregisterFileDrop();
+     };
+   }, [rootRef]);
+ 
+diff --git a/apps/app/src/lib/composer-file-drop.ts b/apps/app/src/lib/composer-file-drop.ts
+new file mode 100644
+index 0000000..55f5b07
+--- /dev/null
++++ b/apps/app/src/lib/composer-file-drop.ts
+@@ -0,0 +1,39 @@
++import {
++  composerRootsNear,
++  isComposerRootHidden,
++} from "@/lib/pane-composer-focus";
++
++export interface ComposerFileDropTarget {
++  accepts(): boolean;
++  attach(files: readonly File[]): void;
++}
++
++const composerFileDropTargets = new Map<HTMLElement, ComposerFileDropTarget>();
++
++export function registerComposerFileDrop(
++  root: HTMLElement,
++  target: ComposerFileDropTarget,
++): () => void {
++  composerFileDropTargets.set(root, target);
++  return () => {
++    if (composerFileDropTargets.get(root) === target) {
++      composerFileDropTargets.delete(root);
++    }
++  };
++}
++
++export function composerFileDropAt(
++  zone: HTMLElement,
++  start: Node,
++): ComposerFileDropTarget | null {
++  const roots = [...composerFileDropTargets.keys()].filter((root) =>
++    zone.contains(root),
++  );
++  const from = zone.contains(start) ? start : zone;
++  for (const root of composerRootsNear(roots, from)) {
++    if (isComposerRootHidden(root)) continue;
++    const target = composerFileDropTargets.get(root);
++    if (target?.accepts() === true) return target;
++  }
++  return null;
++}
+diff --git a/apps/app/src/lib/pane-composer-focus.ts b/apps/app/src/lib/pane-composer-focus.ts
+index c6e44dc..05e0748 100644
+--- a/apps/app/src/lib/pane-composer-focus.ts
++++ b/apps/app/src/lib/pane-composer-focus.ts
+@@ -1,23 +1,75 @@
+ const composerFocusTargets = new Map<HTMLElement, () => boolean>();
++const lastFocusedAt = new Map<HTMLElement, number>();
++let focusClock = 0;
+ 
+ export function registerPaneComposerFocus(
+   root: HTMLElement,
+   focus: () => boolean,
+ ): () => void {
+   composerFocusTargets.set(root, focus);
++  const noteFocus = () => {
++    focusClock += 1;
++    lastFocusedAt.set(root, focusClock);
++  };
++  root.addEventListener("focusin", noteFocus);
++  if (root.contains(document.activeElement)) noteFocus();
+   return () => {
++    root.removeEventListener("focusin", noteFocus);
+     if (composerFocusTargets.get(root) === focus) {
+       composerFocusTargets.delete(root);
++      lastFocusedAt.delete(root);
+     }
+   };
+ }
+ 
++function inDocumentOrder(roots: HTMLElement[]): HTMLElement[] {
++  return roots.sort((a, b) =>
++    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
++  );
++}
++
++export function composerRootsNear(
++  roots: Iterable<HTMLElement>,
++  start: Node,
++): HTMLElement[] {
++  const shown = [...roots].filter((root) => root.isConnected);
++  let ancestor: Node | null = start;
++  while (ancestor !== null) {
++    const container: Node = ancestor;
++    const near = shown.filter((root) => container.contains(root));
++    if (near.length > 0) {
++      return inDocumentOrder(near).sort(
++        (a, b) => (lastFocusedAt.get(b) ?? 0) - (lastFocusedAt.get(a) ?? 0),
++      );
++    }
++    ancestor = container.parentNode;
++  }
++  return [];
++}
++
++export function isComposerRootHidden(root: HTMLElement): boolean {
++  return root.closest("[hidden]") !== null;
++}
++
++const COMPOSER_SCOPE = "[data-composer-file-drop-zone], [data-split-pane-id]";
++
++export function focusComposerNear(start: Node): boolean {
++  const element = start instanceof Element ? start : start.parentElement;
++  const scope = element?.closest(COMPOSER_SCOPE) ?? null;
++  const roots = [...composerFocusTargets.keys()].filter(
++    (root) => scope === null || scope.contains(root),
++  );
++  return composerRootsNear(roots, start).some(
++    (root) =>
++      !isComposerRootHidden(root) &&
++      composerFocusTargets.get(root)?.() === true,
++  );
++}
++
+ export function focusPaneComposer(container: HTMLElement): boolean {
+-  const roots = [...composerFocusTargets.keys()]
+-    .filter((root) => container.contains(root))
+-    .sort((a, b) =>
+-      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+-    );
++  const roots = inDocumentOrder(
++    [...composerFocusTargets.keys()].filter((root) => container.contains(root)),
++  );
+   return roots.some((root) => composerFocusTargets.get(root)?.() === true);
+ }
+ 
+diff --git a/apps/app/src/test/fixtures/minimal-composer.tsx b/apps/app/src/test/fixtures/minimal-composer.tsx
+index 2d9ad38..e018cdc 100644
+--- a/apps/app/src/test/fixtures/minimal-composer.tsx
++++ b/apps/app/src/test/fixtures/minimal-composer.tsx
+@@ -126,6 +126,12 @@ function MinimalComposer() {
+       },
+       playCompletionTransition: () => Promise.resolve(),
+     },
++    fileDrop: {
++      accepts: () => renderer.input.attachments?.onAttachFiles !== undefined,
++      attach(files) {
++        void renderer.input.attachments?.onAttachFiles?.([...files]);
++      },
++    },
+   };
+ 
+   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+diff --git a/apps/app/src/views/RootComposeHome.tsx b/apps/app/src/views/RootComposeHome.tsx
+index 52fa84b..3caa8e8 100644
+--- a/apps/app/src/views/RootComposeHome.tsx
++++ b/apps/app/src/views/RootComposeHome.tsx
+@@ -4,6 +4,7 @@ import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
+ import { cn } from "@bb/shared-ui/lib/utils";
+ import { PAGE_SHELL_CONTENT_STYLE } from "@/components/ui/page-shell-content-style.js";
+ import { ComposerMaxHeightContext } from "@/components/promptbox/composer-max-height";
++import { ComposerFileDropZone } from "@/components/promptbox/ComposerFileDropZone";
+ import { composerRootWithin } from "@/lib/pane-composer-focus";
+ import {
+   MOBILE_RECENT_LABEL_HEIGHT_PX,
+@@ -131,92 +132,97 @@ export function RootComposeHome({
+   } = useCompactHomeMetrics(isCompact);
+ 
+   return (
+-    <div
+-      className={
+-        isCompact
+-          ? "flex min-h-0 flex-1 flex-col"
+-          : "min-h-0 flex-1 overflow-y-auto"
+-      }
+-      style={isCompact ? PAGE_SHELL_CONTENT_STYLE : undefined}
+-    >
++    <ComposerFileDropZone className="flex min-h-0 flex-1 flex-col">
+       <div
+         className={
+           isCompact
+-            ? "@container/page flex min-h-0 flex-1 flex-col"
+-            : "@container/page"
++            ? "flex min-h-0 flex-1 flex-col"
++            : "min-h-0 flex-1 overflow-y-auto"
+         }
++        style={isCompact ? PAGE_SHELL_CONTENT_STYLE : undefined}
+       >
+         <div
+-          ref={regionRef}
+-          data-testid="root-compose-compact-home"
+           className={
+             isCompact
+-              ? "relative min-h-0 flex-1"
+-              : cn(
+-                  "mx-auto flex w-full flex-col px-4 pb-4 pt-2",
+-                  ROOT_COMPOSE_MAX_WIDTH_CLASS,
+-                  wideContentClassName,
+-                )
++              ? "@container/page flex min-h-0 flex-1 flex-col"
++              : "@container/page"
+           }
+-          style={isCompact ? undefined : PAGE_SHELL_CONTENT_STYLE}
+         >
+-          {isCompact ? (
+-            <div
+-              ref={scrollViewportRef}
+-              data-testid="root-compose-compact-scroll-viewport"
+-              data-page-scroll-viewport=""
+-              className="absolute inset-x-0 bottom-0 overflow-y-auto overscroll-contain"
+-              style={{ top: COMPACT_HOME_CHROME_OFFSET_PX }}
+-            >
++          <div
++            ref={regionRef}
++            data-testid="root-compose-compact-home"
++            className={
++              isCompact
++                ? "relative min-h-0 flex-1"
++                : cn(
++                    "mx-auto flex w-full flex-col px-4 pb-4 pt-2",
++                    ROOT_COMPOSE_MAX_WIDTH_CLASS,
++                    wideContentClassName,
++                  )
++            }
++            style={isCompact ? undefined : PAGE_SHELL_CONTENT_STYLE}
++          >
++            {isCompact ? (
+               <div
+-                ref={scrollContentRef}
+-                data-testid="root-compose-compact-scroll-content"
+-                className="flex min-h-full flex-col justify-end"
++                ref={scrollViewportRef}
++                data-testid="root-compose-compact-scroll-viewport"
++                data-page-scroll-viewport=""
++                className="absolute inset-x-0 bottom-0 overflow-y-auto overscroll-contain"
++                style={{ top: COMPACT_HOME_CHROME_OFFSET_PX }}
+               >
+                 <div
+-                  ref={leadingSpacerRef}
+-                  aria-hidden
+-                  data-testid="root-compose-compact-leading-spacer"
+-                />
+-                <div className={COMPACT_HOME_COLUMN_CLASS}>
+-                  {compactScrollContent}
+-                  {homepageSections}
++                  ref={scrollContentRef}
++                  data-testid="root-compose-compact-scroll-content"
++                  className="flex min-h-full flex-col justify-end"
++                >
++                  <div
++                    ref={leadingSpacerRef}
++                    aria-hidden
++                    data-testid="root-compose-compact-leading-spacer"
++                  />
++                  <div className={COMPACT_HOME_COLUMN_CLASS}>
++                    {compactScrollContent}
++                    {homepageSections}
++                  </div>
++                  <div
++                    ref={bottomSpacerRef}
++                    aria-hidden
++                    data-testid="root-compose-compact-bottom-spacer"
++                  />
+                 </div>
+-                <div
+-                  ref={bottomSpacerRef}
+-                  aria-hidden
+-                  data-testid="root-compose-compact-bottom-spacer"
+-                />
+               </div>
+-            </div>
+-          ) : null}
+-          <div
+-            ref={composerRef}
+-            data-testid="root-compose-compact-composer"
+-            className={
+-              isCompact ? "absolute inset-x-0 bottom-0 z-10" : undefined
+-            }
+-          >
+-            <div ref={composerFadeRef} data-testid="root-compose-compact-fade">
+-              {isCompact ? (
+-                <OverflowFade placement="above" tone="background" size="lg" />
+-              ) : null}
+-            </div>
+-            <div className={isCompact ? "bg-background pb-4" : undefined}>
++            ) : null}
++            <div
++              ref={composerRef}
++              data-testid="root-compose-compact-composer"
++              className={
++                isCompact ? "absolute inset-x-0 bottom-0 z-10" : undefined
++              }
++            >
+               <div
+-                className={isCompact ? COMPACT_HOME_COLUMN_CLASS : undefined}
++                ref={composerFadeRef}
++                data-testid="root-compose-compact-fade"
+               >
+-                <ComposerMaxHeightContext.Provider
+-                  value={isCompact ? composerMaxHeight : undefined}
++                {isCompact ? (
++                  <OverflowFade placement="above" tone="background" size="lg" />
++                ) : null}
++              </div>
++              <div className={isCompact ? "bg-background pb-4" : undefined}>
++                <div
++                  className={isCompact ? COMPACT_HOME_COLUMN_CLASS : undefined}
+                 >
+-                  {composer}
+-                </ComposerMaxHeightContext.Provider>
++                  <ComposerMaxHeightContext.Provider
++                    value={isCompact ? composerMaxHeight : undefined}
++                  >
++                    {composer}
++                  </ComposerMaxHeightContext.Provider>
++                </div>
+               </div>
+             </div>
++            {isCompact ? null : homepageSections}
+           </div>
+-          {isCompact ? null : homepageSections}
+         </div>
+       </div>
+-    </div>
++    </ComposerFileDropZone>
+   );
+ }
+diff --git a/apps/app/src/views/thread-detail/ThreadScreen.tsx b/apps/app/src/views/thread-detail/ThreadScreen.tsx
+index 13085c2..1039217 100644
+--- a/apps/app/src/views/thread-detail/ThreadScreen.tsx
++++ b/apps/app/src/views/thread-detail/ThreadScreen.tsx
+@@ -22,6 +22,7 @@ import {
+   type PromptMentionLinkResolver,
+ } from "@bb/client-core";
+ import { cn } from "@bb/shared-ui/lib/utils";
++import { ComposerFileDropZone } from "@/components/promptbox/ComposerFileDropZone";
+ import { OverflowFade } from "@bb/shared-ui/overflow-fade";
+ import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
+ import {
+@@ -681,7 +682,7 @@ export function ThreadScreen({
+   switch (presentation.kind) {
+     case "page":
+       return (
+-        <div
++        <ComposerFileDropZone
+           data-thread-window=""
+           className="flex h-full min-h-0 min-w-0 flex-col overflow-clip"
+         >
+@@ -714,7 +715,7 @@ export function ThreadScreen({
+               {surface}
+             </PageShell>
+           </TimelineViewportProvider>
+-        </div>
++        </ComposerFileDropZone>
+       );
+     case "panel":
+       return (
+@@ -764,7 +765,7 @@ function ThreadScreenPanelShell({
+   );
+   if (layout === "document") {
+     return (
+-      <div
++      <ComposerFileDropZone
+         key={threadId}
+         data-thread-window=""
+         data-surface-tone={tone}
+@@ -780,11 +781,11 @@ function ThreadScreenPanelShell({
+           {surface}
+         </div>
+         <div className="sticky bottom-0 z-20">{footer}</div>
+-      </div>
++      </ComposerFileDropZone>
+     );
+   }
+   return (
+-    <div
++    <ComposerFileDropZone
+       data-thread-window=""
+       data-surface-tone={tone}
+       className="flex min-h-0 flex-1 flex-col"
+@@ -801,6 +802,6 @@ function ThreadScreenPanelShell({
+       >
+         {surface}
+       </BottomAnchoredScrollBody>
+-    </div>
++    </ComposerFileDropZone>
+   );
+ }
+diff --git a/docs/api_to_audit.md b/docs/api_to_audit.md
+index d6fcdbf..bf3e90a 100644
+--- a/docs/api_to_audit.md
++++ b/docs/api_to_audit.md
+@@ -198,7 +198,8 @@ opener. `input.maxHeight` caps the box where the host has limited room (the
+ compact New thread home), so the host no longer measures the composer's DOM. `experimental_ComposerRoot` takes the composer's
+ root element and its editor and does the wiring core used to ask each
+ composer for: it publishes the editor to `useComposer()`, routes bb's and
+-other plugins' composer commands, and registers pane focus and thread drops.
++other plugins' composer commands, and registers pane focus, thread drops and,
++through the editor's `fileDrop`, files dropped anywhere in the composer's pane.
+ `experimental_useComposerContributions()` returns other plugins' popups, `+`
+ and send menu items and inline actions with their host renderers, applying
+ the surface's suppression. The host components are the voice button
+@@ -273,7 +274,7 @@ contract table: bb's composer and a minimal textarea composer
+ on the thread composer, a running thread that steers on Enter, embedded
+ thread chat, the queued and sent message editors and the New thread
+ composer, mounted through the real surface components. It covers drafts,
+-Enter, pane focus, thread drops, voice transcripts, other plugins' insert,
++Enter, pane focus, thread drops, files dropped in the pane, voice transcripts, other plugins' insert,
+ submit and popups, and which surfaces stay out of `useComposers()`. With bb's
+ composer it also checks other plugins' `+` rows (each opening its popup in
+ that composer), send rows, banners and actions on every surface, filtered by
+diff --git a/packages/plugin-sdk/src/app-contract.ts b/packages/plugin-sdk/src/app-contract.ts
+index 39b3a34..ba5b026 100644
+--- a/packages/plugin-sdk/src/app-contract.ts
++++ b/packages/plugin-sdk/src/app-contract.ts
+@@ -3654,8 +3654,8 @@ export interface ExperimentalComposerEditorState {
+ /**
+  * What only the composer's editor can do, handed to
+  * `experimental_ComposerRoot`: report its state, insert at its caret, take
+- * focus, accept a dropped thread, run other plugins' popups and take voice
+- * input. bb reaches the composer only through this.
++ * focus, accept a dropped thread or files, run other plugins' popups and take
++ * voice input. bb reaches the composer only through this.
+  */
+ export interface ExperimentalComposerEditor {
+   state: ExperimentalComposerEditorState;
+@@ -3681,6 +3681,16 @@ export interface ExperimentalComposerEditor {
+   isPopupOpen(): boolean;
+   /** How the composer takes bb's voice input; omit when it has none. */
+   voice?: ExperimentalComposerEditorVoice;
++  /** How the composer takes files dropped anywhere in its pane; omit when it takes none. */
++  fileDrop?: ExperimentalComposerEditorFileDrop;
++}
++
++/** What a composer does with files dropped anywhere in its pane. */
++export interface ExperimentalComposerEditorFileDrop {
++  /** Whether the composer can attach files now. */
++  accepts(): boolean;
++  /** Attach the dropped files, as a drop on the composer itself does. */
++  attach(files: readonly File[]): void;
+ }
+ 
+ /** What a composer does with bb's voice input; recording and transcription stay bb's. */
+diff --git a/plugins/composer/src/PromptBoxInternal.tsx b/plugins/composer/src/PromptBoxInternal.tsx
+index 1a61a2c..e21647b 100644
+--- a/plugins/composer/src/PromptBoxInternal.tsx
++++ b/plugins/composer/src/PromptBoxInternal.tsx
+@@ -19,6 +19,7 @@ import {
+   type ExperimentalComposerCommandSuggestion,
+   type ExperimentalComposerEditor,
+   type ExperimentalComposerEditorState,
++  type ExperimentalComposerEditorFileDrop,
+   type ExperimentalComposerAction,
+   type ExperimentalComposerInput,
+   type ExperimentalDroppedThreadMention,
+@@ -2856,6 +2857,13 @@ export function PromptBoxInternal({
+     },
+     [isPointerCoarse, scheduleRevealEditorSelection],
+   );
++  const composerFileDrop = useMemo<ExperimentalComposerEditorFileDrop>(
++    () => ({
++      accepts: () => Boolean(onAttachFilesRef.current),
++      attach: (files) => attachFilesWithHistory([...files]),
++    }),
++    [attachFilesWithHistory],
++  );
+   const composerEditor = useMemo<ExperimentalComposerEditor>(
+     () => ({
+       state: composerEditorState,
+@@ -2878,6 +2886,7 @@ export function PromptBoxInternal({
+       insertDroppedThreads,
+       focusEnd,
+       voice: composerVoice,
++      fileDrop: composerFileDrop,
+       openPopup: openPopupForPlugin,
+       closePopup: closePopupForPlugin,
+       isPopupOpen: () => {
+@@ -2895,6 +2904,7 @@ export function PromptBoxInternal({
+       insertDroppedThreads,
+       focusEnd,
+       composerVoice,
++      composerFileDrop,
+       openPopupForPlugin,
+       closePopupForPlugin,
+       popups,
+@@ -3294,6 +3304,18 @@ export function PromptBoxInternal({
+     handleEditorKeyDownRef.current = handleEditorKeyDown;
+   }, [handleEditorKeyDown]);
+ 
++  const [filesDraggedOver, setFilesDraggedOver] = useState(false);
++  useEffect(() => {
++    if (!filesDraggedOver) return;
++    const clear = () => setFilesDraggedOver(false);
++    window.addEventListener("dragend", clear);
++    window.addEventListener("drop", clear);
++    return () => {
++      window.removeEventListener("dragend", clear);
++      window.removeEventListener("drop", clear);
++    };
++  }, [filesDraggedOver]);
++
+   useEffect(() => {
+     if (!showVoiceActionGroup || !voice) return;
+     const handleKeyDown = (event: KeyboardEvent) => {
+@@ -3316,11 +3338,23 @@ export function PromptBoxInternal({
+       onSubmit={handleSubmit}
+       onKeyDown={(event) => handleComposerMenuKeyDown(event.nativeEvent)}
+       onMouseDown={handlePromptBoxMouseDown}
++      onDragEnter={(event) => {
++        if (!onAttachFiles) return;
++        if (!Array.from(event.dataTransfer?.types ?? []).includes("Files"))
++          return;
++        setFilesDraggedOver(true);
++      }}
++      onDragLeave={(event) => {
++        const next = event.relatedTarget;
++        if (next instanceof Node && event.currentTarget.contains(next)) return;
++        setFilesDraggedOver(false);
++      }}
+       onDragOver={(event) => {
+         if (!onAttachFiles) return;
+         event.preventDefault();
+       }}
+       onDrop={(event) => {
++        setFilesDraggedOver(false);
+         if (!onAttachFiles) return;
+         event.preventDefault();
+         if (!event.dataTransfer?.files || event.dataTransfer.files.length === 0)
+@@ -3330,6 +3364,8 @@ export function PromptBoxInternal({
+       className={cn(
+         "group/promptbox relative w-full rounded-xl border border-border bg-background shadow-lift",
+         showCompactLayout && "overflow-hidden",
++        filesDraggedOver &&
++          "bg-linear-to-b from-accent/45 to-accent/45 ring-1 ring-inset ring-primary/70",
+       )}
+     >
+       <input
+diff --git a/plugins/plugin-api-docs/src/surfaces.ts b/plugins/plugin-api-docs/src/surfaces.ts
+index 31df3b7..c622a87 100644
+--- a/plugins/plugin-api-docs/src/surfaces.ts
++++ b/plugins/plugin-api-docs/src/surfaces.ts
+@@ -779,6 +779,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
+           "ExperimentalComposerEditor",
+           "ExperimentalComposerEditorState",
+           "ExperimentalComposerEditorVoice",
++          "ExperimentalComposerEditorFileDrop",
+           "experimental_useComposerContributions",
+           "ExperimentalComposerContributions",
+           "experimental_useComposerMentionSearch",

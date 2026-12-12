@@ -158,6 +158,7 @@
 ["apps/app/src/components/project/ProjectActionsMenu.tsx","\"rounded-md p-0 text-muted-foreground\","],
 ["apps/app/src/components/promptbox/CompactBeforeSendChip.tsx","<div className=\"mx-1 mb-1.5 flex items-start gap-2 rounded-md border border-warning/20 bg-warning/5 px-2.5 py-2 text-xs leading-snug text-warning-text\">"],
 ["apps/app/src/components/promptbox/CompactBeforeSendChip.tsx","const PILL_CLASS = \"rounded-md border text-xs tabular-nums\";"],
+["apps/app/src/components/promptbox/ComposerFileDropZone.tsx","className=\"pointer-events-none absolute inset-2 z-40 rounded-xl border-2 border-dashed border-primary/60 bg-primary/[0.035]\""],
 ["apps/app/src/components/promptbox/ComposerPlaceholder.tsx","\"w-full shrink-0 rounded-xl\","],
 ["apps/app/src/components/promptbox/ComposerPlaceholder.tsx","className=\"flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-sm text-muted-foreground\""],
 ["apps/app/src/components/promptbox/FailedVoiceRecordings.tsx","\"size-7 shrink-0 rounded-md p-0 text-muted-foreground max-md:pointer-coarse:size-8\";"],
