@@ -473,6 +473,24 @@ it("lets an agent act only on the target of the repository it was called for", a
   expect(f.releases.agentStatus("a/b")).toMatchObject({ id: "app", holds: [] });
 });
 
+it("hides from agents a target whose id has release history with another repository", () => {
+  const f = fixture();
+  const refused = (refusal: "repo_changed" | "landing_changed") =>
+    new Releases(
+      f.db,
+      () => [f.target],
+      f.io,
+      f.reviews,
+      f.now,
+      () => "run",
+      () => refusal,
+    );
+  expect(refused("repo_changed").agentStatus("a/b")).toBeNull();
+  expect(refused("repo_changed").agentOutcomes("a/b", 7)).toBeNull();
+  expect(refused("landing_changed").agentStatus("a/b")).toMatchObject({ id: "app" });
+  expect(refused("landing_changed").agentOutcomes("a/b", 7)).toMatchObject({ target: "app" });
+});
+
 it("shows an agent the first queue rows and how many more there are", async () => {
   const f = fixture();
   for (let pr = 1; pr <= 12; pr++) {

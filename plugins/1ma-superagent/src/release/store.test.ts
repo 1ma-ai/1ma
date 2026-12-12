@@ -555,6 +555,45 @@ describe("prune", () => {
   });
 });
 
+describe("used repositories", () => {
+  it("come from every table that stores a repository, legacy runs without one left out", () => {
+    const { db, store, releases } = setup(0);
+    releases.insertRun(
+      { targetId: "app", attemptId: "r1", baseSha: M, heads: [], mode: "live", repo: "o/app" },
+      1,
+    );
+    releases.insertRun(
+      { targetId: "legacy", attemptId: "r2", baseSha: M, heads: [], mode: "live" },
+      1,
+    );
+    db.prepare(
+      `INSERT INTO release_landings (target_id, attempt_id, kind, state, repo, pr, head, base, deadline, created_at)
+       VALUES ('gh', 'm1', 'merge', 'sending', 'o/gh', 1, 'h', 'b', 0, 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO release_reviews (attempt_id, target_id, repo, pr, head_sha, attempt, model_index,
+         repo_path, state, created_at, updated_at)
+       VALUES ('v1', 'gh', 'o/old', 1, 'h', 1, 0, '/repo', 'done', 1, 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO release_incident_tasks (target_id, repo, stop_key, cause, detail, state, created_at, updated_at)
+       VALUES ('inc', 'o/inc', 'k', 'hold', 'd', 'queued', 1, 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO release_owed (target_id, fact_key, repo, pr, kind, text, created_at)
+       VALUES ('owed', 'f', 'o/owed', 1, 'k', 't', 1)`,
+    ).run();
+    expect(store.usedRepos()).toEqual(
+      new Map([
+        ["app", new Set(["o/app"])],
+        ["gh", new Set(["o/gh", "o/old"])],
+        ["inc", new Set(["o/inc"])],
+        ["owed", new Set(["o/owed"])],
+      ]),
+    );
+  });
+});
+
 describe("used landings", () => {
   it("come from push runs, landings and decisions", () => {
     const { store, lease, releases } = setup(0);

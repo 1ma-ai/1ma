@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { type Landing, RELEASE_MODES, type UsedLandings } from "./contract.js";
+import { type Landing, RELEASE_MODES, type UsedLandings, type UsedRepos } from "./contract.js";
 import {
   type Action,
   type Line,
@@ -1625,6 +1625,22 @@ export class LandingStore {
       const retries = held === null ? 0 : this.deleteUnheldRetries(targetId, held);
       return { landings, decisions, reported, incidents, retries };
     });
+  }
+
+  usedRepos(): UsedRepos {
+    const rows = this.db
+      .prepare<[], { target_id: string; repo: string }>(
+        `SELECT DISTINCT target_id, repo FROM release_runs WHERE repo IS NOT NULL
+         UNION SELECT DISTINCT target_id, repo FROM release_landings WHERE repo IS NOT NULL
+         UNION SELECT DISTINCT target_id, repo FROM release_reviews
+         UNION SELECT DISTINCT target_id, repo FROM release_incident_tasks
+         UNION SELECT DISTINCT target_id, repo FROM release_owed`,
+      )
+      .all();
+    const used = new Map<string, Set<string>>();
+    for (const row of rows)
+      used.set(row.target_id, (used.get(row.target_id) ?? new Set()).add(row.repo));
+    return used;
   }
 
   usedLandings(): UsedLandings {

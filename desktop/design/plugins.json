@@ -168,6 +168,7 @@
 ["plugins/1ma-superagent/src/release/landing.ts","return shadow ? text.shadow(plain) : plain;"],
 ["plugins/1ma-superagent/src/release/landing.ts","return shadow ? text.shadowDeploy(line.sha) : text.deploying(line.sha, null);"],
 ["plugins/1ma-superagent/src/release/landing.ts","return shadow ? text.shadowMerge(line.pr, line.sha) : text.merging(line.pr, line.sha);"],
+["plugins/1ma-superagent/src/release/outcomes.ts","AND (step = 'failed' OR COALESCE(outcome, '') NOT IN ('released', 'nothing', 'shadow'))"],
 ["plugins/1ma-superagent/src/release/panel-contract.ts","mode: z.enum([\"shadow\", \"live\"]),"],
 ["plugins/1ma-superagent/src/release/panel.tsx","<section className=\"space-y-2 rounded-lg border p-3\">"],
 ["plugins/1ma-superagent/src/release/panel.tsx","{target.id} · {target.mode === \"live\" ? text.live : text.shadow}"],

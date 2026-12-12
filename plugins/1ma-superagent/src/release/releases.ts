@@ -88,6 +88,7 @@ const latestReviews = `
 
 export function targetProblem(target: Target, refusal: TargetRefusal | null = null): string | null {
   if (!TARGET_ID.test(target.id)) return strings.targetIdProblem;
+  if (refusal === "repo_changed") return landingStrings.repoChanged;
   if (refusal === "landing_changed") return landingStrings.landingChanged;
   if (refusal === "install_record") return landingStrings.installRecord;
   if (target.landing === "github") return null;
@@ -601,10 +602,13 @@ export class Releases {
     }
   }
 
-  // The one release target of a coworker's repository, or null when there is none or several.
+  // The one release target of a coworker's repository, or null when there is none or several, or
+  // when its id still holds another repository's history.
   private agentTarget(repo: string) {
     const [target, ...more] = this.targets().filter((t) => t.repo === repo);
-    return target === undefined || more.length > 0 ? null : target;
+    return target === undefined || more.length > 0 || this.refusal(target.id) === "repo_changed"
+      ? null
+      : target;
   }
 
   // What happened to releases of `repo` in the last `days` days.

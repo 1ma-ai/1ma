@@ -7,9 +7,11 @@ import { isServerName } from "./server-name.js";
 
 import {
   landingChanged,
+  repoChanged,
   parseTargets,
   type Target,
   type UsedLandings,
+  type UsedRepos,
 } from "./release/contract.js";
 
 export const ROLES = ["control", "executor"] as const;
@@ -181,7 +183,7 @@ export function reposProblem(raw: string): string | null {
   return typeof parsed === "string" ? parsed : null;
 }
 
-export type TargetRefusal = "landing_changed" | "install_record";
+export type TargetRefusal = "repo_changed" | "landing_changed" | "install_record";
 
 const validToken = (token: unknown): token is string =>
   typeof token === "string" && token.length >= RELAY_TOKEN_MIN && token.length <= RELAY_TOKEN_MAX;
@@ -260,7 +262,7 @@ export function toConfig(
     mainCheckEnabled: boolean;
     passEnabled: boolean;
   },
-  local: { usedLandings: UsedLandings; recordPath: string | null } = {
+  local: { usedLandings: UsedLandings; usedRepos?: UsedRepos; recordPath: string | null } = {
     usedLandings: new Map(),
     recordPath: null,
   },
@@ -310,6 +312,7 @@ export function toConfig(
     releaseTargets,
     refusedTargets: new Map(
       releaseTargets.flatMap((target): [string, TargetRefusal][] => {
+        if (repoChanged(target, local.usedRepos ?? new Map())) return [[target.id, "repo_changed"]];
         if (landingChanged(target, local.usedLandings)) return [[target.id, "landing_changed"]];
         if (target.landing === "github" && target.installRecord !== local.recordPath)
           return [[target.id, "install_record"]];

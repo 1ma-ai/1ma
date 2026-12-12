@@ -105,6 +105,12 @@ export function landingChanged(target: Target, used: UsedLandings): boolean {
   const landings = used.get(target.id);
   return landings !== undefined && [...landings].some((landing) => landing !== target.landing);
 }
+// The repositories each target id has release history with.
+export type UsedRepos = ReadonlyMap<string, ReadonlySet<string>>;
+export function repoChanged(target: Target, used: UsedRepos): boolean {
+  const repos = used.get(target.id);
+  return repos !== undefined && [...repos].some((repo) => repo !== target.repo);
+}
 export function parseTargets(raw: string) {
   try {
     return targets.parse(JSON.parse(raw));

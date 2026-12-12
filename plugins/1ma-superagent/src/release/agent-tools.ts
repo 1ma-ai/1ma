@@ -60,7 +60,7 @@ export async function releaseOutcomes(
   input: z.infer<typeof outcomesInput>,
 ) {
   const actor = await deps.actor(call);
-  if (actor === null) return refuse(strings.notCoworker);
+  if (actor?.kind !== "coworker") return refuse(strings.notCoworker);
   const outcomes = deps.releases.agentOutcomes(actor.repo, input.days ?? OUTCOME_DAYS.default);
   return outcomes === null
     ? refuse(strings.coworkerNoTarget(actor.repo))
@@ -107,7 +107,7 @@ export function registerReleaseAgentTools(bb: BbPluginApi, deps: ReleaseAgentDep
   });
   bb.agents.registerTool({
     name: OUTCOMES_TOOL,
-    description: strings.releaseOutcomesDescription,
+    description: strings.releaseOutcomesDescription(OUTCOME_DAYS.max),
     presentation: {
       label: {
         pending: strings.releaseOutcomesPending,

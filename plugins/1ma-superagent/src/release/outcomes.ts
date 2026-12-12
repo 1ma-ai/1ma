@@ -1,8 +1,10 @@
 import type Database from "better-sqlite3";
 import type { Target } from "./contract.js";
-import { ReleaseStore } from "./store.js";
+import { KEEP_MS, ReleaseStore } from "./store.js";
 
-export const OUTCOME_DAYS = { default: 7, max: 31 } as const;
+const DAY = 86_400_000;
+// Finished landings are pruned after KEEP_MS, so a window ends a day short of it.
+export const OUTCOME_DAYS = { default: 7, max: Math.floor(KEEP_MS / DAY) - 1 } as const;
 const ROWS = 10;
 const TEXT = 200;
 
@@ -13,18 +15,23 @@ const cut = (text: string | null) => (text === null ? null : text.slice(0, TEXT)
 const hours = (ms: number) => Math.round(ms / 360_000) / 10;
 const counts = (rows: readonly Counted[]) =>
   Object.fromEntries(rows.map((row) => [row.key ?? "none", row.n]));
+const some = (prs: readonly number[]) => ({ prs: prs.slice(0, ROWS), prCount: prs.length });
 
 // What happened to one release target's merges, deploys, stops and reviews in [from, to): counts and
 // the newest few cases, so a weekly review can name what failed and what the review let through.
+// Rows that store a repository count only when it is the target's; the others belong to the id,
+// which the settings refuse to reuse for another repository while its history lasts.
 export function releaseOutcomes(db: Database.Database, target: Target, from: number, to: number) {
   const id = target.id;
   const window = [id, from, to] as const;
+  const owned = [id, target.repo, from, to] as const;
   const all = <T>(sql: string, ...params: unknown[]) => db.prepare(sql).all(...params) as T[];
   const mergedInto = (commit: string) =>
     all<{ pr: number }>(
-      `SELECT pr FROM release_landings WHERE target_id = ? AND kind = 'merge' AND state = 'merged'
-         AND merge_sha = ? ORDER BY pr`,
+      `SELECT pr FROM release_landings WHERE target_id = ? AND repo = ? AND kind = 'merge'
+         AND state = 'merged' AND merge_sha = ? ORDER BY pr`,
       id,
+      target.repo,
       commit,
     ).map((row) => row.pr);
 
@@ -34,8 +41,9 @@ export function releaseOutcomes(db: Database.Database, target: Target, from: num
           merges: counts(
             all<Counted>(
               `SELECT state AS key, COUNT(*) AS n FROM release_landings
-               WHERE target_id = ? AND kind = 'merge' AND ended_at >= ? AND ended_at < ? GROUP BY state`,
-              ...window,
+               WHERE target_id = ? AND repo = ? AND kind = 'merge' AND ended_at >= ? AND ended_at < ?
+               GROUP BY state`,
+              ...owned,
             ),
           ),
           deploys: counts(
@@ -71,7 +79,7 @@ export function releaseOutcomes(db: Database.Database, target: Target, from: num
               commit: row.commit_sha,
               outcome: row.state,
               detail: cut(row.detail),
-              prs: mergedInto(row.commit_sha),
+              ...some(mergedInto(row.commit_sha)),
               nextDone:
                 after === undefined
                   ? null
@@ -84,32 +92,38 @@ export function releaseOutcomes(db: Database.Database, target: Target, from: num
           }),
         }
       : {
+          // A run counts in the window it finished in.
           runs: counts(
             all<Counted>(
               `SELECT outcome AS key, COUNT(*) AS n FROM release_runs
-               WHERE target_id = ? AND step IN ('done', 'failed') AND created_at >= ? AND created_at < ?
+               WHERE target_id = ? AND repo = ? AND step IN ('done', 'failed')
+                 AND updated_at >= ? AND updated_at < ?
                GROUP BY outcome`,
-              ...window,
+              ...owned,
             ),
           ),
+          // A failed step, or an outcome other than a release, nothing to release or a shadow pass.
           failedRuns: all<{
-            created_at: number;
+            updated_at: number;
+            step: string;
             outcome: string | null;
             detail: string | null;
             prs: string;
           }>(
-            `SELECT created_at, outcome, detail,
+            `SELECT updated_at, step, outcome, detail,
                (SELECT json_group_array(json_extract(j.value, '$.pr')) FROM json_each(heads_json) j) AS prs
              FROM release_runs
-             WHERE target_id = ? AND step IN ('done', 'failed') AND created_at >= ? AND created_at < ?
-               AND COALESCE(outcome, '') NOT IN ('released', 'nothing', 'shadow')
-             ORDER BY created_at DESC LIMIT ${ROWS}`,
-            ...window,
+             WHERE target_id = ? AND repo = ? AND step IN ('done', 'failed')
+               AND updated_at >= ? AND updated_at < ?
+               AND (step = 'failed' OR COALESCE(outcome, '') NOT IN ('released', 'nothing', 'shadow'))
+             ORDER BY updated_at DESC LIMIT ${ROWS}`,
+            ...owned,
           ).map((row) => ({
-            at: iso(row.created_at),
+            at: iso(row.updated_at),
+            step: row.step,
             outcome: row.outcome,
             detail: cut(row.detail),
-            prs: JSON.parse(row.prs) as number[],
+            ...some(JSON.parse(row.prs) as number[]),
           })),
         };
 
@@ -121,11 +135,12 @@ export function releaseOutcomes(db: Database.Database, target: Target, from: num
     updated_at: number;
   }>(
     `SELECT cause, outcome, summary, created_at, updated_at FROM release_incident_tasks
-     WHERE target_id = ? AND state = 'closed' AND updated_at >= ? AND updated_at < ?
+     WHERE target_id = ? AND repo = ? AND state = 'closed' AND updated_at >= ? AND updated_at < ?
      ORDER BY updated_at DESC LIMIT ${ROWS}`,
-    ...window,
+    ...owned,
   );
-  const reviewHeads = `FROM release_reviews WHERE target_id = ? AND created_at >= ? AND created_at < ?`;
+  // Attempts count in the window they started in; verdicts in the window they came back in.
+  const started = `FROM release_reviews WHERE target_id = ? AND repo = ? AND created_at >= ? AND created_at < ?`;
 
   return {
     target: id,
@@ -162,9 +177,9 @@ export function releaseOutcomes(db: Database.Database, target: Target, from: num
       outcomes: counts(
         all<Counted>(
           `SELECT outcome AS key, COUNT(*) AS n FROM release_incident_tasks
-           WHERE target_id = ? AND state = 'closed' AND updated_at >= ? AND updated_at < ?
+           WHERE target_id = ? AND repo = ? AND state = 'closed' AND updated_at >= ? AND updated_at < ?
            GROUP BY outcome`,
-          ...window,
+          ...owned,
         ),
       ),
       newest: incidentTasks.map((task) => ({
@@ -176,25 +191,26 @@ export function releaseOutcomes(db: Database.Database, target: Target, from: num
     },
     reviews: {
       attempts: counts(
-        all<Counted>(`SELECT state AS key, COUNT(*) AS n ${reviewHeads} GROUP BY state`, ...window),
+        all<Counted>(`SELECT state AS key, COUNT(*) AS n ${started} GROUP BY state`, ...owned),
       ),
       heads: (
         db
-          .prepare(`SELECT COUNT(DISTINCT pr || ' ' || head_sha) AS n ${reviewHeads}`)
-          .get(...window) as { n: number }
+          .prepare(`SELECT COUNT(DISTINCT pr || ' ' || head_sha) AS n ${started}`)
+          .get(...owned) as {
+          n: number;
+        }
       ).n,
       reviewedAgain: (
         db
-          .prepare(
-            `SELECT COUNT(DISTINCT pr || ' ' || head_sha) AS n ${reviewHeads} AND attempt > 1`,
-          )
-          .get(...window) as { n: number }
+          .prepare(`SELECT COUNT(DISTINCT pr || ' ' || head_sha) AS n ${started} AND attempt > 1`)
+          .get(...owned) as { n: number }
       ).n,
       withBlockers: all<{ pr: number; head_sha: string; blockers: number }>(
-        `SELECT pr, head_sha, MAX(json_array_length(blockers_json)) AS blockers ${reviewHeads}
+        `SELECT pr, head_sha, MAX(json_array_length(blockers_json)) AS blockers FROM release_reviews
+         WHERE target_id = ? AND repo = ? AND state = 'done' AND updated_at >= ? AND updated_at < ?
            AND json_array_length(blockers_json) > 0
-         GROUP BY pr, head_sha ORDER BY MAX(created_at) DESC LIMIT ${ROWS}`,
-        ...window,
+         GROUP BY pr, head_sha ORDER BY MAX(updated_at) DESC LIMIT ${ROWS}`,
+        ...owned,
       ).map((row) => ({ pr: row.pr, head: row.head_sha, blockers: row.blockers })),
     },
   };
