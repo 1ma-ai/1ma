@@ -1,0 +1,20 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "textarea",
+  "type": "registry:ui",
+  "title": "textarea",
+  "description": "1ma ui \"textarea\" — vendored from the 1ma app's own source (version-matched to this 1ma release).",
+  "registryDependencies": [
+    "@bb/coarse-pointer-sizing",
+    "@bb/motion",
+    "@bb/utils"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/textarea.tsx",
+      "content": "import * as React from \"react\";\n\nimport { COARSE_POINTER_TEXT_BASE_CLASS } from \"./coarse-pointer-sizing.js\";\nimport { cn } from \"../../lib/utils\";\nimport { CONTROL_HOVER_TRANSITION } from \"./motion.js\";\n\nconst TEXTAREA_CLASS = `flex min-h-[60px] w-full rounded-md border border-input bg-transparent px-3 py-2 shadow-xs inset-shadow-[0_-1px_rgb(0_0_0/4%)] dark:inset-shadow-[0_1px_rgb(255_255_255/6%)] [:disabled,:focus-visible,[aria-invalid=true]]:shadow-none [:disabled,:focus-visible,[aria-invalid=true]]:inset-shadow-none ${CONTROL_HOVER_TRANSITION} placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50`;\n\nconst Textarea = React.forwardRef<\n  HTMLTextAreaElement,\n  React.ComponentProps<\"textarea\">\n>(({ className, ...props }, ref) => {\n  return (\n    <textarea\n      className={cn(TEXTAREA_CLASS, COARSE_POINTER_TEXT_BASE_CLASS, className)}\n      ref={ref}\n      {...props}\n    />\n  );\n});\nTextarea.displayName = \"Textarea\";\n\nexport { Textarea, TEXTAREA_CLASS };\n",
+      "type": "registry:ui",
+      "target": "components/ui/textarea.tsx"
+    }
+  ]
+}
