@@ -22,9 +22,16 @@ ungoogled-chromium и сборки Linux-дистрибутивов: видно 
   результат с описью, пишет `1ma-provenance.json`. `--no-rebrand` готовит
   дерево без переименования, `--update-rebrand-lock` перезаписывает опись.
   После правок, до переименования, сверяет углы и тени bb с описью
-  `design/inventory.json`; `--update-design-lock` перезаписывает её.
+  `design/inventory.json`; `--update-design-lock` перезаписывает её. При
+  переименовании направляет реестр компонентов новых плагинов
+  (`plugin-scaffold.ts` bb и его тест) на `registry/r/` коммита 1ma, из
+  которого готовится дерево, и сверяет `registry/r/` с реестром, собранным из
+  исправленных исходников; `--update-registry-lock` перезаписывает его.
 - `rebrand/` — правила переименования и опись строк, см. `rebrand/README.md`.
-- `design/` — опись углов и теней и их шаги по ролям, см. `design/README.md`.
+- `design/` — опись углов и теней, см. `design/README.md`; сами шаги по
+  ролям — в `docs/design-system.md`.
+- `registry/r/` — реестр компонентов для плагинов, сделанных в 1ma: копия
+  `packages/plugin-registry/r` подготовленного дерева, руками не правится.
 - `package.json` — инструменты подготовки (TypeScript для разбора исходников
   bb) и тесты правил: `pnpm --filter 1ma-desktop-tooling run test`.
 
