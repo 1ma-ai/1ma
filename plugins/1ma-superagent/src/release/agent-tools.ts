@@ -4,9 +4,11 @@ import { incidentStrings, strings } from "../../strings.js";
 import type { BotCall } from "../bot.js";
 import type { Actor } from "./contract.js";
 import { INCIDENT_OUTCOMES, type Incidents } from "./incidents.js";
+import { OUTCOME_DAYS } from "./outcomes.js";
 import type { Releases } from "./releases.js";
 
 export const STATUS_TOOL = "sa_release_status";
+export const OUTCOMES_TOOL = "sa_release_outcomes";
 export const COMMAND_TOOLS = {
   sa_release_stop: "stop",
   sa_release_continue: "continue",
@@ -14,12 +16,16 @@ export const COMMAND_TOOLS = {
 } as const;
 export const RELEASE_AGENT_TOOLS = [
   STATUS_TOOL,
+  OUTCOMES_TOOL,
   ...(Object.keys(COMMAND_TOOLS) as (keyof typeof COMMAND_TOOLS)[]),
 ];
 
 export const FINISH_TOOL = "sa_incident_finish";
 // An incident task stops nothing: its own hold already stops releases.
 export const INCIDENT_TOOLS = [STATUS_TOOL, "sa_release_continue", "sa_release_retry", FINISH_TOOL];
+const outcomesInput = z
+  .object({ days: z.number().int().min(1).max(OUTCOME_DAYS.max).optional() })
+  .strict();
 const finishInput = z
   .object({
     outcome: z.enum(INCIDENT_OUTCOMES),
@@ -33,7 +39,7 @@ export interface ReleaseAgentDeps {
   readonly control: () => boolean;
   // Who calls, or null when the task may not use these tools.
   readonly actor: (call: BotCall) => Promise<AgentActor | null>;
-  readonly releases: Pick<Releases, "act" | "agentStatus">;
+  readonly releases: Pick<Releases, "act" | "agentStatus" | "agentOutcomes">;
   readonly incidents: Pick<Incidents, "finish">;
 }
 
@@ -46,6 +52,19 @@ export async function releaseStatus(deps: ReleaseAgentDeps, call: BotCall) {
   if (actor === null) return refuse(strings.notCoworker);
   const status = deps.releases.agentStatus(actor.repo);
   return status === null ? refuse(strings.coworkerNoTarget(actor.repo)) : JSON.stringify(status);
+}
+
+export async function releaseOutcomes(
+  deps: ReleaseAgentDeps,
+  call: BotCall,
+  input: z.infer<typeof outcomesInput>,
+) {
+  const actor = await deps.actor(call);
+  if (actor === null) return refuse(strings.notCoworker);
+  const outcomes = deps.releases.agentOutcomes(actor.repo, input.days ?? OUTCOME_DAYS.default);
+  return outcomes === null
+    ? refuse(strings.coworkerNoTarget(actor.repo))
+    : JSON.stringify(outcomes);
 }
 
 export async function releaseCommand(
@@ -85,6 +104,19 @@ export function registerReleaseAgentTools(bb: BbPluginApi, deps: ReleaseAgentDep
     },
     parameters: z.object({}).strict(),
     execute: (_input, ctx) => releaseStatus(deps, ctx),
+  });
+  bb.agents.registerTool({
+    name: OUTCOMES_TOOL,
+    description: strings.releaseOutcomesDescription,
+    presentation: {
+      label: {
+        pending: strings.releaseOutcomesPending,
+        completed: strings.releaseOutcomesCompleted,
+      },
+      icon: { glyph: "Workflow" },
+    },
+    parameters: outcomesInput,
+    execute: (input, ctx) => releaseOutcomes(deps, ctx, outcomesInput.parse(input)),
   });
   for (const [name, action] of Object.entries(COMMAND_TOOLS))
     bb.agents.registerTool({

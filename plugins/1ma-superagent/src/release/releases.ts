@@ -5,6 +5,7 @@ import type { PullRequest } from "../github/reader.js";
 import type { TargetRefusal } from "../settings.js";
 import { type Actor, actorName, type Target } from "./contract.js";
 import { GithubLandings, type LandingIO } from "./landing.js";
+import { releaseOutcomes } from "./outcomes.js";
 import type {
   ActionRefusal,
   ReleaseAction,
@@ -600,11 +601,24 @@ export class Releases {
     }
   }
 
+  // The one release target of a coworker's repository, or null when there is none or several.
+  private agentTarget(repo: string) {
+    const [target, ...more] = this.targets().filter((t) => t.repo === repo);
+    return target === undefined || more.length > 0 ? null : target;
+  }
+
+  // What happened to releases of `repo` in the last `days` days.
+  agentOutcomes(repo: string, days: number) {
+    const target = this.agentTarget(repo);
+    const to = this.now();
+    return target === null ? null : releaseOutcomes(this.db, target, to - days * 86_400_000, to);
+  }
+
   // The one target of `repo` as an agent sees it: the panel's view with the first queue rows and
   // the agent's own Retry, the holds by cause, the agent retries used and the last commands.
   agentStatus(repo: string) {
-    const [target, ...more] = this.targets().filter((t) => t.repo === repo);
-    if (!target || more.length > 0) return null;
+    const target = this.agentTarget(repo);
+    if (target === null) return null;
     const iso = (at: number) => new Date(at).toISOString();
     const view = this.targetView(target);
     const retry =

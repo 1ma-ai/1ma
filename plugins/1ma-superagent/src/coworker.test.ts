@@ -240,6 +240,14 @@ describe("the coworker's release tools", () => {
     expect(
       text(await harness.behavior.callAgentTool("sa_release_retry", {}, at(MEMBER))),
     ).toContain("not_allowed");
+    const outcomes = JSON.parse(
+      String(await harness.behavior.callAgentTool("sa_release_outcomes", { days: 1 }, at(MEMBER))),
+    );
+    expect(outcomes).toMatchObject({
+      target: "app",
+      repo: "example/app",
+      stops: { commands: { "coworker stop": 1 }, openHolds: [{ cause: "person" }] },
+    });
     await harness.lifecycle.dispose();
   });
 });
