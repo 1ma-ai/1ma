@@ -10,14 +10,17 @@ import {
   type SpawnRequest,
   type TaskView,
 } from "./incidents.js";
-import { ReleaseStore } from "./store.js";
+import { workingTargets } from "../settings.js";
+import { repoChanged } from "./contract.js";
+import { LandingStore, ReleaseStore } from "./store.js";
 import { incidentStrings } from "../../strings.js";
 
 const OPUS = JSON.stringify(["claude-code", "claude-opus-5-5"]);
 const ASTRA = JSON.stringify(["codex", "gpt-6.2-astra"]);
 const COMMIT = "c".repeat(40);
 
-function fixture() {
+// `wired`: targets reach incident tasks through the plugin's settings refusal, not directly.
+function fixture(wired = false) {
   const db = new Database(":memory:");
   MIGRATIONS.forEach((sql) => db.exec(sql));
   let now = 1_000_000;
@@ -77,9 +80,17 @@ function fixture() {
     status: () => statusText,
     warn: () => {},
   };
+  const landings = new LandingStore(db);
+  const working = () =>
+    workingTargets({
+      releaseTargets: [target],
+      refusedTargets: new Map(
+        repoChanged(target, landings.usedRepos()) ? [[target.id, "repo_changed" as const]] : [],
+      ),
+    });
   const incidents = new Incidents(
     db,
-    () => [target],
+    () => (wired ? working() : [target]),
     () => repo,
     io,
     () => now,
@@ -177,6 +188,7 @@ function fixture() {
       spawnError = error;
     },
     actor: (thread: string) => incidents.actor(thread),
+    used: () => landings.usedRepos(),
   };
 }
 
@@ -222,6 +234,22 @@ describe("incident tasks", () => {
     await f.pass();
     expect(f.spawned).toEqual([]);
     expect(f.rows()).toEqual([]);
+  });
+
+  it("does no work for an id moved to another repository and keeps the id for its old one", async () => {
+    const f = fixture(true);
+    f.db.prepare("INSERT INTO release_deploy_repos (target_id, repo) VALUES ('gh', 'a/b')").run();
+    f.hold();
+    f.setTarget({ repo: "n/new" });
+    f.setRepo("n/new");
+    await f.pass();
+    expect(f.spawned).toEqual([]);
+    expect(f.rows()).toEqual([]);
+    expect(f.used()).toEqual(new Map([["gh", new Set(["a/b"])]]));
+    f.setTarget({ repo: "a/b" });
+    f.setRepo("a/b");
+    await f.pass();
+    expect(f.spawned).toHaveLength(1);
   });
 
   it("waits while a person's or a kept hold stands and keeps the queued stop", async () => {

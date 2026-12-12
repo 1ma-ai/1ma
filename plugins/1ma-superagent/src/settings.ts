@@ -185,6 +185,14 @@ export function reposProblem(raw: string): string | null {
 
 export type TargetRefusal = "repo_changed" | "landing_changed" | "install_record";
 
+// The targets that may do release work. An id that still holds another repository's history does
+// none, so that history neither reaches the new repository's tasks nor gains the new repository.
+export function workingTargets(config: Pick<Config, "releaseTargets" | "refusedTargets">) {
+  return config.releaseTargets.filter(
+    (target) => config.refusedTargets.get(target.id) !== "repo_changed",
+  );
+}
+
 const validToken = (token: unknown): token is string =>
   typeof token === "string" && token.length >= RELAY_TOKEN_MIN && token.length <= RELAY_TOKEN_MAX;
 

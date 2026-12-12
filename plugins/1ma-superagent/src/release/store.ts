@@ -1096,21 +1096,30 @@ export class LandingStore {
 
   insertDeploy(
     lease: Lease,
-    deploy: { attemptId: string; commit: string; retryOf: string | null },
+    deploy: { attemptId: string; commit: string; retryOf: string | null; repo: string },
     now: number,
   ): boolean {
-    return this.admit(lease, now, {
-      attemptId: deploy.attemptId,
-      kind: "deploy",
-      state: "running",
-      repo: null,
-      pr: null,
-      head: null,
-      base: null,
-      commit: deploy.commit,
-      startedAt: now,
-      retryOf: deploy.retryOf,
-    });
+    return this.db.transaction(() => {
+      if (
+        !this.admit(lease, now, {
+          attemptId: deploy.attemptId,
+          kind: "deploy",
+          state: "running",
+          repo: null,
+          pr: null,
+          head: null,
+          base: null,
+          commit: deploy.commit,
+          startedAt: now,
+          retryOf: deploy.retryOf,
+        })
+      )
+        return false;
+      this.db
+        .prepare("INSERT OR IGNORE INTO release_deploy_repos (target_id, repo) VALUES (?, ?)")
+        .run(lease.targetId, deploy.repo);
+      return true;
+    })();
   }
 
   private admit(
@@ -1623,6 +1632,12 @@ export class LandingStore {
         targetId,
       );
       const retries = held === null ? 0 : this.deleteUnheldRetries(targetId, held);
+      run(
+        `DELETE FROM release_deploy_repos WHERE target_id = ? AND NOT EXISTS
+           (SELECT 1 FROM release_landings WHERE target_id = ? AND kind = 'deploy')`,
+        targetId,
+        targetId,
+      );
       return { landings, decisions, reported, incidents, retries };
     });
   }
@@ -1634,7 +1649,8 @@ export class LandingStore {
          UNION SELECT DISTINCT target_id, repo FROM release_landings WHERE repo IS NOT NULL
          UNION SELECT DISTINCT target_id, repo FROM release_reviews
          UNION SELECT DISTINCT target_id, repo FROM release_incident_tasks
-         UNION SELECT DISTINCT target_id, repo FROM release_owed`,
+         UNION SELECT DISTINCT target_id, repo FROM release_owed
+         UNION SELECT target_id, repo FROM release_deploy_repos`,
       )
       .all();
     const used = new Map<string, Set<string>>();

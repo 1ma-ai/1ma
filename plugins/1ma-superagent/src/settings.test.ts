@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { strings } from "../strings.js";
 import type { Landing } from "./release/contract.js";
-import { toConfig } from "./settings.js";
+import { toConfig, workingTargets } from "./settings.js";
 
 const RECORD = "/data/1ma/releases/record.json";
 
@@ -88,6 +88,21 @@ describe("toConfig", () => {
     );
     expect(result.releaseTargets.map((row) => row.id)).toEqual(["moved", "same", "fresh"]);
     expect(result.refusedTargets).toEqual(new Map([["moved", "repo_changed"]]));
+  });
+
+  it("only a target moved to another repository stops release work", () => {
+    const result = config(
+      [
+        target("moved", "o/new", "github"),
+        target("landing", "o/b", "github"),
+        target("ok", "o/c", "push"),
+      ],
+      new Map([["landing", new Set<Landing>(["push"])]]),
+      RECORD,
+      new Map([["moved", new Set(["o/old"])]]),
+    );
+    expect(result.refusedTargets.size).toBe(2);
+    expect(workingTargets(result).map((row) => row.id)).toEqual(["landing", "ok"]);
   });
 
   it("a GitHub target whose record is not the script's record path is refused", () => {

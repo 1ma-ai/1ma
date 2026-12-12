@@ -16,6 +16,7 @@ import {
 } from "./store.js";
 
 const TARGET = "gh";
+const REPO = "o/gh";
 const M = "a".repeat(40);
 const G = "b".repeat(40);
 const H = "c".repeat(40);
@@ -74,9 +75,9 @@ describe("target lease", () => {
     const late = LEASE_MS + 1;
     must(store.takeLease(TARGET, "next", late));
     expect(store.insertMerge(lease, merge("m1"), late)).toBe(false);
-    expect(store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null }, late)).toBe(
-      false,
-    );
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, late),
+    ).toBe(false);
     expect(store.putCondition(lease, { kind: "build_missing", sha: M, since: 1 }, late)).toBe(
       false,
     );
@@ -103,6 +104,7 @@ describe("target lease", () => {
       "release_decisions",
       "release_reported",
       "release_incidents",
+      "release_deploy_repos",
     ])
       expect(count(db, table)).toBe(0);
   });
@@ -123,7 +125,9 @@ describe("landing admission", () => {
     const { store, lease, releases } = setup(0);
     expect(store.insertMerge(lease, merge("m1"), 1)).toBe(true);
     expect(store.insertMerge(lease, merge("m2"), 2)).toBe(false);
-    expect(store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null }, 2)).toBe(false);
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, 2),
+    ).toBe(false);
     expect(store.endMerge(lease, "m1", { state: "not_merged" }, 3)).toBe(true);
 
     releases.addHold(TARGET, "plugin", "restore failed", "plugin", 4);
@@ -148,9 +152,9 @@ describe("landing admission", () => {
 
   it("stores the deadline as lease expiry minus 60 s, unmoved by a renewal", () => {
     const { store, lease } = setup(1_000);
-    expect(store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: "f1" }, 2_000)).toBe(
-      true,
-    );
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: "f1", repo: REPO }, 2_000),
+    ).toBe(true);
     expect(store.renewLease(lease, 3_000)).toBe(true);
     expect(store.liveLanding(TARGET)).toEqual({
       kind: "deploy",
@@ -200,7 +204,7 @@ describe("landing states", () => {
 
   it("moves a deploy only from running to an end", () => {
     const { store, lease } = setup(0);
-    store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null }, 1);
+    store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, 1);
     expect(store.endMerge(lease, "d1", { state: "stopped", detail: "x" }, 2)).toBe(false);
     expect(store.recordMergeAnswer(lease, "d1", 200, 2)).toBe(false);
     expect(store.endDeploy(lease, "d1", "stopped", "ended without a result", 3)).toBe(true);
@@ -594,6 +598,21 @@ describe("used repositories", () => {
   });
 });
 
+describe("deploy repositories", () => {
+  it("keep the repository a target deployed for while its deploys are kept", () => {
+    const { store, lease } = setup(0);
+    expect(
+      store.insertDeploy(lease, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, 1),
+    ).toBe(true);
+    expect(store.endDeploy(lease, "d1", "failed", "install failed", 2)).toBe(true);
+    expect(store.usedRepos()).toEqual(new Map([[TARGET, new Set([REPO])]]));
+    const late = 2 + KEEP_MS + 1;
+    const next = must(store.takeLease(TARGET, "next", late));
+    expect(store.prune(next, null, late)).toMatchObject({ landings: 1 });
+    expect(store.usedRepos()).toEqual(new Map());
+  });
+});
+
 describe("used landings", () => {
   it("come from push runs, landings and decisions", () => {
     const { store, lease, releases } = setup(0);
@@ -603,7 +622,7 @@ describe("used landings", () => {
     );
     store.writeDecision(lease, "shadow", wait({ kind: "record_unknown" }), 1);
     const other = must(store.takeLease("gh2", "t2", 0));
-    store.insertDeploy(other, { attemptId: "d1", commit: G, retryOf: null }, 1);
+    store.insertDeploy(other, { attemptId: "d1", commit: G, retryOf: null, repo: REPO }, 1);
     expect(store.usedLandings()).toEqual(
       new Map([
         ["push-id", new Set(["push"])],

@@ -11,7 +11,7 @@ import { GitHubError, type GitHubReader, type LandingReads } from "../github/rea
 import type { Executor, ServerId, ThreadMetadataRow } from "../observation.js";
 import { ownerLanguage } from "../owner-language.js";
 import { repoPolicy } from "../repos.js";
-import type { Config } from "../settings.js";
+import { type Config, workingTargets } from "../settings.js";
 import { type GhMergeInput, type GhMergeResult, hostContract } from "../host-contract.js";
 import { reviewContract } from "./review-contract.js";
 import { INCIDENT_TOOLS } from "./agent-tools.js";
@@ -77,10 +77,12 @@ export function registerRelease(
   marked: MarkedWrite = unmarked,
 ) {
   const control = () => config().role === "control" && config().passEnabled;
-  const targets = () =>
-    config().releaseTargets.filter((target) =>
-      repoPolicy(config().repos, config().excludedRepos).connected.has(target.repo),
-    );
+  const connected = <T extends { repo: string }>(list: readonly T[]) => {
+    const repos = repoPolicy(config().repos, config().excludedRepos).connected;
+    return list.filter((target) => repos.has(target.repo));
+  };
+  const targets = () => connected(config().releaseTargets);
+  const working = () => connected(workingTargets(config()));
   const host = bb.hosts.experimental_client({ contract: reviewContract });
   const machine = async () => {
     const hostId = (await bb.sdk.system.config({ signal })).primaryHostId;
@@ -153,7 +155,7 @@ export function registerRelease(
     );
   };
   const language = () => ownerLanguage(bb.sdk.threads.events, config().mainBotThreadId, signal)();
-  const reviews = new Reviews(db, targets, {
+  const reviews = new Reviews(db, working, {
     warn: (message) => bb.log.warn(message),
     prepare: async (row) =>
       host.call(
@@ -334,7 +336,7 @@ export function registerRelease(
       signal,
     },
   );
-  const incidents: Incidents = new Incidents(db, targets, () => config().coworkerRepo, {
+  const incidents: Incidents = new Incidents(db, working, () => config().coworkerRepo, {
     spawn: async ({ target, stopKey, token, model, title, prompt }) => {
       if (!control()) throw Error("release_disabled");
       const { hostId } = await machine();
