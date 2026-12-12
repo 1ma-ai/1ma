@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
@@ -2471,6 +2473,36 @@ describe("1ma theme typography", () => {
       }
     }
   }
+});
+
+// Owner, 11.12.2026 (D9): a plugin made in 1ma takes its components from
+// 1ma's registry, the one this build was prepared with, so they carry 1ma's
+// corners, shadows and type instead of bb's.
+describe("components for a plugin made in 1ma", () => {
+  it("come from the registry committed with this build", async () => {
+    const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+    const commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" });
+    assert.equal(commit.status, 0, commit.stderr);
+    const url = `https://raw.githubusercontent.com/1ma-ai/1ma/${commit.stdout.trim()}/desktop/registry/r/{name}.json`;
+    const dir = mkdtempSync(path.join(tmpdir(), "1ma-plugin-new-"));
+    try {
+      server.bb(["plugin", "new", "registry-probe"], { cwd: dir });
+      const components = JSON.parse(
+        readFileSync(path.join(dir, "bb-plugin-registry-probe", "components.json"), "utf8"),
+      );
+      assert.deepEqual(components.registries, { "@bb": url });
+      for (const name of ["button", "dialog", "card"]) {
+        const response = await fetch(url.replace("{name}", name));
+        assert.equal(response.status, 200, `${name}: ${response.status}`);
+        assert.deepEqual(
+          await response.json(),
+          JSON.parse(readFileSync(path.join(repo, `desktop/registry/r/${name}.json`), "utf8")),
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("the webhook gateway in front of the server", () => {
