@@ -2491,6 +2491,7 @@ describe("1ma theme typography", () => {
     const overlay = pane.locator("[data-composer-file-drop-overlay]");
     const form = pane.locator("[data-promptbox]").first();
     const editor = form.locator('[contenteditable="true"]').first();
+    const resting = await form.evaluate((node) => getComputedStyle(node).boxShadow);
     await dragFiles(page, outside, "dragenter");
     await dragFiles(page, outside, "dragover");
     await overlay.waitFor({ timeout: 10 * SECOND });
@@ -2537,11 +2538,11 @@ describe("1ma theme typography", () => {
       const style = getComputedStyle(node);
       return {
         gradient: style.backgroundImage.startsWith("linear-gradient"),
-        ring: style.boxShadow.includes("inset"),
+        shadow: style.boxShadow,
       };
     });
     assert.deepEqual(
-      lit,
+      { gradient: lit.gradient, ring: lit.shadow !== resting && lit.shadow.includes("inset") },
       { gradient: true, ring: true },
       "the composer lights up while files are over it",
     );
@@ -2550,8 +2551,8 @@ describe("1ma theme typography", () => {
     const chip = form.getByRole("button", { name: "Remove notes.txt" });
     await chip.waitFor({ timeout: 30 * SECOND });
     assert.equal(
-      await form.evaluate((node) => getComputedStyle(node).boxShadow.includes("inset")),
-      false,
+      await form.evaluate((node) => getComputedStyle(node).boxShadow),
+      resting,
       "the composer stops glowing after the drop",
     );
     await editor.click();
