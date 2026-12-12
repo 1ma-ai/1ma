@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "send-shape",
+  "type": "registry:ui",
+  "title": "send-shape",
+  "description": "1ma ui \"send-shape\" — vendored from the 1ma app's own source (version-matched to this 1ma release).",
+  "files": [
+    {
+      "path": "registry/components/ui/send-shape.ts",
+      "content": "export const SEND_SHAPE_CLASS = \"rounded-full\";\n",
+      "type": "registry:ui",
+      "target": "components/ui/send-shape.ts"
+    }
+  ]
+}

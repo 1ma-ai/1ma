@@ -354,6 +354,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "send-shape",
+      "type": "registry:ui"
+    },
+    {
       "name": "separator",
       "type": "registry:ui"
     },

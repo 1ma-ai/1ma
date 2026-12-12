@@ -1,12 +1,20 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <noreply@1ma.invalid>
-Date: Sat, 12 Dec 2026 15:25:09 +0100
+Date: Sat, 12 Dec 2026 15:26:37 +0100
 Subject: [PATCH] 1ma: actions that send to the agent are round everywhere
 
 ---
  .../banner/QueuedMessagesList.test.tsx        | 16 +++++++++++++
+ .../promptbox/banner/QueuedMessagesList.tsx   |  2 ++
+ .../src/components/promptbox/voice-control.ts |  5 ++--
  .../user-questions/QuestionForm.test.tsx      | 24 +++++++++++++++++++
- 2 files changed, 40 insertions(+)
+ packages/shared-ui/package.json               |  5 ++++
+ .../src/components/ui/question-form.tsx       |  7 +++---
+ .../src/components/ui}/send-shape.ts          |  0
+ plugins/composer/src/ComposerSendMenu.tsx     |  2 +-
+ plugins/composer/src/PromptBoxInternal.tsx    |  2 +-
+ 9 files changed, 56 insertions(+), 7 deletions(-)
+ rename {plugins/composer/src => packages/shared-ui/src/components/ui}/send-shape.ts (100%)
 
 diff --git a/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx b/apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx
 index 6ac2691..11d1485 100644
@@ -35,6 +43,36 @@ index 6ac2691..11d1485 100644
    it("changes, removes, or reports a failed change to a scheduled row's send time", async () => {
      const sendAtDate = new Date(Date.now() + 2 * 24 * 3_600_000);
      sendAtDate.setHours(14, 30, 0, 0);
+diff --git a/apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx b/apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx
+index c439c5a..12f26f8 100644
+--- a/apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx
++++ b/apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx
+@@ -90,6 +90,7 @@ import {
+ import { PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS } from "@bb/shared-ui/prompt-banner-actions";
+ import { useScrollOverflowState } from "@bb/shared-ui/use-scroll-overflow-state";
+ import { OverflowFade } from "@bb/shared-ui/overflow-fade";
++import { SEND_SHAPE_CLASS } from "@bb/shared-ui/send-shape";
+ import { InlineMessageEditorFrame } from "@/components/promptbox/InlineMessageEditorFrame";
+ import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+ import {
+@@ -1016,6 +1017,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
+                         variant="ghost"
+                         className={cn(
+                           "shrink-0 text-muted-foreground",
++                          SEND_SHAPE_CLASS,
+                           compact ? "size-7" : "size-8",
+                         )}
+                         disabled={actionDisabled || sendDisabled}
+diff --git a/apps/app/src/components/promptbox/voice-control.ts b/apps/app/src/components/promptbox/voice-control.ts
+index 69076cd..dfb18ba 100644
+--- a/apps/app/src/components/promptbox/voice-control.ts
++++ b/apps/app/src/components/promptbox/voice-control.ts
+@@ -1,2 +1,3 @@
+-export const VOICE_CONTROL_CLASS =
+-  "size-8 rounded-full p-0 max-md:pointer-coarse:size-10";
++import { SEND_SHAPE_CLASS } from "@bb/shared-ui/send-shape";
++
++export const VOICE_CONTROL_CLASS = `size-8 ${SEND_SHAPE_CLASS} p-0 max-md:pointer-coarse:size-10`;
 diff --git a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
 index 31b8ce4..77e16b6 100644
 --- a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
@@ -70,3 +108,88 @@ index 31b8ce4..77e16b6 100644
    it("keeps several options selected and walks both questions before submitting", () => {
      const submit = vi.fn<(value: InteractionResponse) => Promise<void>>(
        async () => undefined,
+diff --git a/packages/shared-ui/package.json b/packages/shared-ui/package.json
+index 4bc45bb..66a77eb 100644
+--- a/packages/shared-ui/package.json
++++ b/packages/shared-ui/package.json
+@@ -219,6 +219,11 @@
+       "types": "./src/components/ui/select.tsx",
+       "default": "./src/components/ui/select.tsx"
+     },
++    "./send-shape": {
++      "source": "./src/components/ui/send-shape.ts",
++      "types": "./src/components/ui/send-shape.ts",
++      "default": "./src/components/ui/send-shape.ts"
++    },
+     "./skeleton": {
+       "source": "./src/components/ui/skeleton.tsx",
+       "types": "./src/components/ui/skeleton.tsx",
+diff --git a/packages/shared-ui/src/components/ui/question-form.tsx b/packages/shared-ui/src/components/ui/question-form.tsx
+index b7e61ed..ba6a87a 100644
+--- a/packages/shared-ui/src/components/ui/question-form.tsx
++++ b/packages/shared-ui/src/components/ui/question-form.tsx
+@@ -21,6 +21,7 @@ import {
+ } from "react";
+ import { Button } from "./button";
+ import { Icon } from "./icon";
++import { SEND_SHAPE_CLASS } from "./send-shape";
+ import { OverflowFade } from "./overflow-fade";
+ import { TEXTAREA_CLASS } from "./textarea";
+ import { VoiceInputTextarea } from "./voice-input-textarea";
+@@ -266,7 +267,7 @@ function QuestionTabs({
+                   tabRefs.current[index] = element;
+                 }}
+                 className={cn(
+-                  "relative inline-flex h-7 shrink-0 items-center rounded-md",
++                  "relative inline-flex h-7 shrink-0 items-center rounded-compact",
+                   isActive
+                     ? "bg-muted text-foreground"
+                     : "text-muted-foreground hover:bg-state-hover",
+@@ -278,7 +279,7 @@ function QuestionTabs({
+                   onClick={() => onSelect(index)}
+                   aria-pressed={isActive}
+                   title={question.prompt}
+-                  className="flex h-full min-w-0 items-center rounded-md px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
++                  className="flex h-full min-w-0 items-center rounded-compact px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                 >
+                   <span
+                     className={cn(
+@@ -698,7 +699,7 @@ export function QuestionForm({
+           <Button
+             type="button"
+             size="sm"
+-            className={compactButtonClass}
++            className={cn(compactButtonClass, SEND_SHAPE_CLASS)}
+             aria-keyshortcuts={actionShortcuts.get("submit")?.ariaKeyshortcuts}
+             disabled={navigationDisabled || (isLast && !canSubmit)}
+             onClick={handleAdvance}
+diff --git a/plugins/composer/src/send-shape.ts b/packages/shared-ui/src/components/ui/send-shape.ts
+similarity index 100%
+rename from plugins/composer/src/send-shape.ts
+rename to packages/shared-ui/src/components/ui/send-shape.ts
+diff --git a/plugins/composer/src/ComposerSendMenu.tsx b/plugins/composer/src/ComposerSendMenu.tsx
+index 70f995c..41b3e21 100644
+--- a/plugins/composer/src/ComposerSendMenu.tsx
++++ b/plugins/composer/src/ComposerSendMenu.tsx
+@@ -11,7 +11,7 @@ import { Icon } from "@/components/ui/icon";
+ import { cn } from "@/lib/utils";
+ import { CONTROL_HOVER_TRANSITION } from "@/components/ui/motion";
+ import { CompactLongPressMenu } from "@/components/ui/compact-long-press-menu";
+-import { SEND_SHAPE_CLASS } from "./send-shape";
++import { SEND_SHAPE_CLASS } from "@/components/ui/send-shape";
+ import {
+   experimental_useComposerContributions as useComposerContributions,
+   type ExperimentalComposerAction,
+diff --git a/plugins/composer/src/PromptBoxInternal.tsx b/plugins/composer/src/PromptBoxInternal.tsx
+index e21647b..c8d6e98 100644
+--- a/plugins/composer/src/PromptBoxInternal.tsx
++++ b/plugins/composer/src/PromptBoxInternal.tsx
+@@ -71,7 +71,7 @@ import {
+   TooltipTrigger,
+ } from "@/components/ui/tooltip";
+ import { ComposerPopupHost } from "./ComposerPopupHost";
+-import { SEND_SHAPE_CLASS } from "./send-shape";
++import { SEND_SHAPE_CLASS } from "@/components/ui/send-shape";
+ import {
+   COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS,
+   COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
