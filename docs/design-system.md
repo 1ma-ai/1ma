@@ -57,12 +57,17 @@ The steps are `calc(var(--radius) ± n)` with `--radius` 8px, in
 | Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble, cards on and above the composer, the queue, the question card                            | `xl`      |
 | Avatars, status dots, buttons that send to the agent (see below)                                                                                                                    | `full`    |
 
-Buttons that send to the agent are round, as in t3: the composer's send and
-stop (and its voice controls), the question card's Next and Submit, and the
-queue's Send now. They all take one shared class, `SEND_SHAPE_CLASS` from
-`@bb/shared-ui/send-shape`, so a new sending action takes it too instead of
-its own `rounded-full`. Every other action next to them (Back, Cancel, Edit,
-Delete, Allow and Deny) keeps its control's step.
+Buttons that send the person's message or typed answer to the agent are
+round, as in t3: the composer's send and stop (and its voice controls), the
+queue's Send now, Schedule send in the send-later dialog, the tasks comment
+arrow, and Next and Submit of an answer form (the question card, Pi's typed
+replies, an MCP form's Submit response). They all take one shared class,
+`SEND_SHAPE_CLASS` from `@bb/shared-ui/send-shape`, so a new sending action
+takes it too instead of its own `rounded-full`. Every other action next to
+them keeps its control's step: Back, Cancel and a form's Stop turn (the same
+dismissal as Cancel), Edit, Delete, and approvals (Allow, Deny, Decline,
+Accept, Yes and No). Icon actions without a background, such as a message's
+actions, have no shape to round.
 
 ## Shadows by role
 
