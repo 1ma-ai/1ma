@@ -1,0 +1,296 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 21:35:44 +0100
+Subject: [PATCH] 1ma: every button in a composer card takes the full round
+ step
+
+---
+ .../promptbox/banner/PromptStackCard.test.tsx | 21 +++++++++++
+ .../ThreadBackgroundCommandsCard.test.tsx     |  9 +++++
+ .../banner/ThreadModelFallbackCard.test.tsx   | 10 +++++
+ ...omptContextBanner.child-questions.test.tsx | 17 +++++++++
+ .../ThreadPendingInteractionBanner.test.tsx   | 37 +++++++++++++++++++
+ .../src/components/ui/button.test.tsx         | 33 +++++++++++++++++
+ .../ui/prompt-banner-actions.test.ts          | 21 +++++++++++
+ .../ui/PullRequestContextSegment.test.tsx     | 17 +++++++++
+ plugins/workflows/src/app.test.tsx            | 13 +++++--
+ 9 files changed, 174 insertions(+), 4 deletions(-)
+ create mode 100644 apps/app/src/components/promptbox/banner/PromptStackCard.test.tsx
+ create mode 100644 packages/shared-ui/src/components/ui/button.test.tsx
+ create mode 100644 packages/shared-ui/src/components/ui/prompt-banner-actions.test.ts
+
+diff --git a/apps/app/src/components/promptbox/banner/PromptStackCard.test.tsx b/apps/app/src/components/promptbox/banner/PromptStackCard.test.tsx
+new file mode 100644
+index 0000000..a47848c
+--- /dev/null
++++ b/apps/app/src/components/promptbox/banner/PromptStackCard.test.tsx
+@@ -0,0 +1,21 @@
++// @vitest-environment jsdom
++
++import { cleanup, render } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { PromptStackCard } from "./PromptStackCard";
++
++afterEach(cleanup);
++
++describe("PromptStackCard", () => {
++  it("marks itself as a composer card with or without a label", () => {
++    for (const ariaLabel of ["Queue", undefined]) {
++      const { container, unmount } = render(
++        <PromptStackCard ariaLabel={ariaLabel}>Body</PromptStackCard>,
++      );
++      expect(
++        container.firstElementChild!.hasAttribute("data-composer-card"),
++      ).toBe(true);
++      unmount();
++    }
++  });
++});
+diff --git a/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.test.tsx b/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.test.tsx
+index 1f48a18..7e386dc 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.test.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.test.tsx
+@@ -147,6 +147,15 @@ describe("ThreadBackgroundCommandsCard", () => {
+       "Stop background command: Run the dev server",
+       "Stop background command: Tail the log",
+     ]);
++    for (const stop of screen.getAllByRole("button", {
++      name: /^Stop background command/,
++    })) {
++      expect(
++        stop.className
++          .split(" ")
++          .filter((token) => token.startsWith("rounded")),
++      ).toEqual(["rounded-full"]);
++    }
+ 
+     fireEvent.click(
+       screen.getByRole("button", {
+diff --git a/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.test.tsx b/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.test.tsx
+index 823cdc7..b9a604f 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.test.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.test.tsx
+@@ -37,6 +37,16 @@ describe("ThreadModelFallbackCard", () => {
+     expect(screen.queryByText("Model fallback")).toBeNull();
+   });
+ 
++  it("rounds its dismiss button as a composer card's button", () => {
++    render(<ThreadModelFallbackCard fallback={fallback} threadId="thread-1" />);
++    expect(
++      [
++        ...screen.getByRole("button", { name: "Dismiss model fallback" })
++          .classList,
++      ].filter((token) => token.startsWith("rounded")),
++    ).toEqual(["rounded-full"]);
++  });
++
+   it("shows a later fallback occurrence after an earlier one was dismissed", () => {
+     window.localStorage.setItem(
+       "bb.thread.model-fallback-dismissed.thread-1",
+diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx
+index dc358e2..28c92de 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx
+@@ -239,6 +239,23 @@ describe("ThreadPromptContextBanner child questions", () => {
+     );
+   });
+ 
++  it("rounds every button of an open question as a composer card's button", () => {
++    render(bannerElement(section([newest, middle, oldest])));
++    fireEvent.click(screen.getByRole("button", { name: /Child thr_b/ }));
++
++    for (const name of ["Previous question", "Next question"]) {
++      const step = screen.getByRole("button", { name });
++      expect(
++        [...step.classList].filter((token) => token.startsWith("rounded")),
++      ).toEqual(["rounded-full"]);
++    }
++    const cancel = screen.getByRole("button", { name: "Cancel" });
++    expect(cancel.closest("[data-composer-card]")).not.toBe(null);
++    expect(
++      cancel.classList.contains("in-data-composer-card:rounded-full"),
++    ).toBe(true);
++  });
++
+   it("goes back to the row list from a single child's question and leaves it waiting", () => {
+     const only = section([newest]);
+     render(
+diff --git a/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.test.tsx b/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.test.tsx
+index 66250cf..b84b480 100644
+--- a/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.test.tsx
++++ b/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.test.tsx
+@@ -321,6 +321,24 @@ describe("ThreadPendingInteractionBanner request family", () => {
+     );
+   });
+ 
++  it("rounds every button of a request card fully, its disclosure included", () => {
++    renderBanner(planReview);
++    for (const name of ["Approve plan", "Keep planning"]) {
++      const action = screen.getByRole("button", { name });
++      expect(action.closest("[data-composer-card]")).toBe(
++        screen.getByTestId("plan-review-banner"),
++      );
++      expect(
++        action.classList.contains("in-data-composer-card:rounded-full"),
++      ).toBe(true);
++    }
++    expect(
++      [
++        ...screen.getByRole("button", { name: "Hide details" }).classList,
++      ].filter((token) => token.startsWith("rounded")),
++    ).toEqual(["rounded-full"]);
++  });
++
+   it("allows collapsing a plan review and opens the next plan request independently", () => {
+     const client = new QueryClient();
+     const view = render(
+@@ -684,6 +702,25 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
+     ).toBeTruthy();
+   });
+ 
++  it("marks an inline approval as a composer card", () => {
++    render(
++      <QueryClientProvider client={new QueryClient()}>
++        <MemoryRouter>
++          <InlinePendingInteractionContext.Provider
++            value={{ promptShownAbove: "Run the test suite?" }}
++          >
++            {bannerElement(commandApproval)}
++          </InlinePendingInteractionContext.Provider>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++    expect(
++      screen
++        .getByRole("button", { name: "Allow once" })
++        .closest("[data-composer-card]"),
++    ).not.toBe(null);
++  });
++
+   it("renders a user question open by default and keeps draft answers across collapse", () => {
+     const question: PendingInteraction = {
+       ...planReview,
+diff --git a/packages/shared-ui/src/components/ui/button.test.tsx b/packages/shared-ui/src/components/ui/button.test.tsx
+new file mode 100644
+index 0000000..f83996d
+--- /dev/null
++++ b/packages/shared-ui/src/components/ui/button.test.tsx
+@@ -0,0 +1,33 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { Button, buttonVariants } from "./button";
++
++afterEach(cleanup);
++
++function corners(tokens: Iterable<string>): string[] {
++  return [...new Set(tokens)].filter((token) => /(^|:)rounded/u.test(token));
++}
++
++describe("Button corners", () => {
++  it("takes the control step, and the full round step inside a composer card", () => {
++    for (const size of ["default", "sm", "lg", "icon"] as const) {
++      expect(corners(buttonVariants({ size }).split(" "))).toEqual([
++        "rounded-md",
++        "in-data-composer-card:rounded-full",
++      ]);
++    }
++  });
++
++  it("stays round inside a composer card when a caller sets its own corners", () => {
++    render(
++      <div data-composer-card="">
++        <Button className="rounded-lg">Back</Button>
++      </div>,
++    );
++    expect(
++      corners(screen.getByRole("button", { name: "Back" }).classList),
++    ).toEqual(["in-data-composer-card:rounded-full", "rounded-lg"]);
++  });
++});
+diff --git a/packages/shared-ui/src/components/ui/prompt-banner-actions.test.ts b/packages/shared-ui/src/components/ui/prompt-banner-actions.test.ts
+new file mode 100644
+index 0000000..f2bcfcd
+--- /dev/null
++++ b/packages/shared-ui/src/components/ui/prompt-banner-actions.test.ts
+@@ -0,0 +1,21 @@
++import { describe, expect, it } from "vitest";
++import { PROMPT_BANNER_ACTION_BUTTON_CLASS } from "./prompt-banner-actions";
++import { THREAD_CONTEXT_CARD_MENU_TRIGGER_CLASS } from "./chrome-style-tokens";
++
++function corners(className: string): string[] {
++  return className.split(" ").filter((token) => token.startsWith("rounded"));
++}
++
++describe("composer card buttons", () => {
++  it("rounds banner actions fully", () => {
++    expect(corners(PROMPT_BANNER_ACTION_BUTTON_CLASS)).toEqual([
++      "rounded-full",
++    ]);
++  });
++
++  it("keeps the thread context card's menu on the small button step outside the composer", () => {
++    expect(corners(THREAD_CONTEXT_CARD_MENU_TRIGGER_CLASS)).toEqual([
++      "rounded-sm",
++    ]);
++  });
++});
+diff --git a/plugins/github-pr-status/ui/PullRequestContextSegment.test.tsx b/plugins/github-pr-status/ui/PullRequestContextSegment.test.tsx
+index f44e6e5..4b246f9 100644
+--- a/plugins/github-pr-status/ui/PullRequestContextSegment.test.tsx
++++ b/plugins/github-pr-status/ui/PullRequestContextSegment.test.tsx
+@@ -320,6 +320,23 @@ describe("pull request context segment", () => {
+     });
+   });
+ 
++  it("rounds its actions as a composer card's buttons", () => {
++    const corners = (element: Element) =>
++      [...element.classList].filter((token) => token.startsWith("rounded"));
++    show({ ...PULL_REQUEST, state: "draft", attention: "draft" });
++    const draft = renderPart("action");
++    expect(corners(screen.getByRole("button", { name: "Mark ready" }))).toEqual(
++      ["rounded-full"],
++    );
++    draft.unmount();
++    show(PULL_REQUEST);
++    renderPart("action", [SELF, CHANGED_FILES]);
++    const merge = screen.getByRole("button", {
++      name: "Choose pull request merge method",
++    });
++    expect(corners(merge.parentElement!)).toEqual(["rounded-full"]);
++  });
++
+   it("disables the actions while one runs", () => {
+     sdk.isPending = true;
+     show({ ...PULL_REQUEST, state: "draft", attention: "draft" });
+diff --git a/plugins/workflows/src/app.test.tsx b/plugins/workflows/src/app.test.tsx
+index ff0a249..a17fbac 100644
+--- a/plugins/workflows/src/app.test.tsx
++++ b/plugins/workflows/src/app.test.tsx
+@@ -116,16 +116,21 @@ describe("workflow composer banner", () => {
+       },
+     );
+ 
+-    fireEvent.click(
+-      await slot.findByRole("button", {
+-        name: "2 workflows running. Show all",
+-      }),
++    const showAll = await slot.findByRole("button", {
++      name: "2 workflows running. Show all",
++    });
++    expect(showAll.closest("section")?.hasAttribute("data-composer-card")).toBe(
++      true,
+     );
++    fireEvent.click(showAll);
+     expect(slot.getByText("Review the release")).toBeTruthy();
+     expect(slot.getByText("Queue release notes")).toBeTruthy();
+     expect(slot.getByText("Review")).toBeTruthy();
+     expect(slot.getByText("1/2 agents")).toBeTruthy();
+     expect(slot.getAllByRole("region", { name: "Workflow" })).toHaveLength(2);
++    for (const card of slot.getAllByRole("region", { name: "Workflow" })) {
++      expect(card.hasAttribute("data-composer-card")).toBe(true);
++    }
+     expect(
+       slot.getByRole("button", {
+         name: /open workflow review.*in side panel/i,

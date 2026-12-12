@@ -2365,7 +2365,7 @@ describe("1ma theme typography", () => {
                 questionCard: { radius: SHAPE.banner, shadow: wantShadow.banner },
                 questionTab: SHAPE.tab,
                 questionSubmit: "round",
-                questionBack: SHAPE.button,
+                questionBack: "round",
                 questionOption: SHAPE.option,
                 questionFreeText: { radius: SHAPE.control, shadow: wantShadow.field },
                 suggestions: { radius: SHAPE.menu, shadow: wantShadow.menu },
