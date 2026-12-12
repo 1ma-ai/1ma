@@ -76,7 +76,7 @@ swatches, has its own test.
 | Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, toasts (as in t3), code, diff and terminal blocks (and the empty frame that stands in for one), pictures and embeds in a document, diagrams, list containers, a tab inside the tab list (rule 4: 12 − 4) | `md`      |
 | Cards (in the chat too: browser previews, document and task cards, workflow cards), notices everywhere (errors, warnings and hints in cards, dialogs, settings and plugins), settings groups, panels inside dialogs, resource detail panels, empty states, the tab list                      | `lg`      |
 | Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble and its placeholder, cards on and above the composer, the queue, the question card                                                                                                                 | `xl`      |
-| Avatars, status dots and icon placeholders, buttons that send to the agent, every button in a card on or above the composer (see below)                                                                                                                                                      | `full`    |
+| Avatars, status dots and icon placeholders, the file drop pill, buttons that send to the agent, every button in a card on or above the composer (see below)                                                                                                                                  | `full`    |
 
 Buttons that send the person's message or typed answer to the agent are
 round, as in t3: the composer's send and stop (and its voice controls), the
@@ -84,7 +84,8 @@ queue's Send now, Schedule send in the send-later dialog, the tasks comment
 arrow, and Next and Submit of an answer form (the question card, Pi's typed
 replies, an MCP form's Submit response). They all take one shared class,
 `SEND_SHAPE_CLASS` from `@bb/shared-ui/send-shape`, so a new sending action
-takes it too instead of its own `rounded-full`.
+takes it too instead of its own `rounded-full`. The send button shows an up
+arrow (`ArrowUp`), as in t3.
 
 Every button in a card on or above the composer is round too, so one row
 never mixes two shapes; the main action is marked by its fill, not its shape
@@ -119,7 +120,7 @@ placeholder names an icon or control step, and only `Skeleton` pulses.
 | -------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------- |
 | `xs`     | Controls: outline buttons, inputs, triggers, toggles, checkboxes, filled badges (`2xs` and `shadow` equal it) | `0 1px 2px rgb(0 0 0/5%)`          | the same                                                            |
 | `sm`     | Small raised cards                                                                                            | Tailwind's `sm`                    | Tailwind's `sm`                                                     |
-| `md`     | Menus, popovers, select lists, hover cards, floating toolbars, dragged items                                  | `0 16px 40px -18px rgb(0 0 0/55%)` | `0 18px 44px -18px rgb(0 0 0/80%)`                                  |
+| `md`     | Menus, popovers, select lists, hover cards, floating toolbars, dragged items, the file drop pill              | `0 16px 40px -18px rgb(0 0 0/55%)` | `0 18px 44px -18px rgb(0 0 0/80%)`                                  |
 | `lg`     | Dialogs, sheets, the command palette                                                                          | `0 24px 64px -24px rgb(0 0 0/65%)` | `inset 0 1px rgb(255 255 255/4%), 0 24px 72px -20px rgb(0 0 0/90%)` |
 | `xl`     | Toasts                                                                                                        | Tailwind's `xl` at 25%             | the same                                                            |
 | `lift`   | The composer                                                                                                  | `0 1px 2px rgb(0 0 0/5%)`          | `inset 0 1px rgb(255 255 255/3%)` (no drop shadow)                  |
