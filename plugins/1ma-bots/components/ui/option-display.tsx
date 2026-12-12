@@ -10,8 +10,9 @@ export const OPTION_CONTENT_CLASS_NAME = "flex min-w-0 items-center gap-1.5";
 export const OPTION_TRIGGER_CONTENT_CLASS_NAME = "contents";
 export const OPTION_MENU_CONTENT_CLASS_NAME =
   "max-h-[min(var(--radix-dropdown-menu-content-available-height),calc(100dvh-0.5rem))] w-max min-w-0 max-w-96 overflow-auto overflow-x-hidden overscroll-contain";
+export const OPTION_MUTED_TEXT_CLASS_NAME = "text-muted-foreground";
 export const OPTION_MUTED_CLASS_NAME =
-  "text-muted-foreground hover:text-muted-foreground";
+  "text-muted-foreground hover:text-foreground data-[state=open]:text-foreground";
 
 export interface OptionDisplayProps {
   label: string;
@@ -43,7 +44,7 @@ export function OptionDisplay({
         OPTION_BASE_CLASS_NAME,
         tooltip &&
           "rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-        OPTION_MUTED_CLASS_NAME,
+        OPTION_MUTED_TEXT_CLASS_NAME,
         className,
       )}
     >
