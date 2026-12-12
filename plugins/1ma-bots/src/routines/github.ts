@@ -215,12 +215,17 @@ export interface Connected {
 export const isConnected = (signature: GitHubSignature | null): boolean =>
   signature !== null && signature.hook !== null && signature.hook.keyId === signature.keyId;
 
-// Repositories that may hold the routine's webhooks: the installed one, and
-// the one a connection was started for once the server's login was let in.
+// Repositories that may hold the routine's webhooks: the installed one, the
+// one a connection was started for once the server's login was let in, and
+// those it moved away from that were not cleared yet.
 const reposOf = (signature: GitHubSignature): string[] => [
   ...(signature.hook === null ? [] : [signature.hook.repo]),
   ...(signature.keyId === undefined ? [] : [signature.repo]),
+  ...(signature.leaving ?? []),
 ];
+
+const unique = (repos: readonly string[]) =>
+  repos.filter((repo, at) => repos.findIndex((each) => sameRepo(each, repo)) === at);
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -289,15 +294,31 @@ export function gitHubHooks(host: GitHubHost) {
         left.push(leftOf(repo, error));
         continue;
       }
+      const kept = (id: number) => keep !== null && sameRepo(keep.repo, repo) && keep.id === id;
+      // GitHub answers 404 both for a hook already gone and for a repository
+      // the login lost: only a new list without the hook tells them apart.
+      let missing: unknown = null;
+      let refusedHere = false;
       for (const id of ids) {
-        if (keep !== null && sameRepo(keep.repo, repo) && keep.id === id) continue;
+        if (kept(id)) continue;
         try {
           await api("DELETE", `/repos/${repo}/hooks/${id}`);
         } catch (error) {
-          if (error instanceof GitHubError && error.status === 404) continue;
+          if (error instanceof GitHubError && error.status === 404) {
+            missing = error;
+            continue;
+          }
           left.push(leftOf(repo, error));
+          refusedHere = true;
           break;
         }
+      }
+      if (missing === null || refusedHere) continue;
+      try {
+        if ((await oursIn(routineId, repo)).some((id) => !kept(id)))
+          left.push(leftOf(repo, missing));
+      } catch (error) {
+        left.push(leftOf(repo, error));
       }
     }
     return left;
@@ -338,6 +359,10 @@ export function gitHubHooks(host: GitHubHost) {
             repo,
             events,
             hook: previous.scheme === "github" ? previous.hook : null,
+            leaving:
+              previous.scheme === "github"
+                ? unique(reposOf(previous).filter((each) => !sameRepo(each, repo)))
+                : [],
           };
           return { token: issueAddress(store, routine, signature, started), before: previous };
         }));
@@ -402,6 +427,26 @@ export function gitHubHooks(host: GitHubHost) {
       // Copies of the hook in this repository and those in the repositories
       // the routine leaves.
       const left = await clear(routineId, [repo, ...earlier], hook);
+      const stillLeaving = unique(
+        left.map((each) => each.repo).filter((each) => !sameRepo(each, repo)),
+      );
+      const settled =
+        store.transaction(() => {
+          const routine = getRoutine(store, routineId);
+          const signature = gitHubSignatureOf(routine);
+          if (routine === null || signature?.keyId !== keyId) return null;
+          return updateRoutine(
+            store,
+            routineId,
+            {
+              trigger: {
+                ...(routine.trigger as EventTrigger),
+                signature: { ...signature, leaving: stillLeaving },
+              },
+            },
+            host.now(),
+          );
+        }) ?? kept;
 
       let pinged = false;
       for (let waited = 0; ; waited += PING_POLL_MS) {
@@ -409,7 +454,7 @@ export function gitHubHooks(host: GitHubHost) {
         if (pinged || waited >= PING_WAIT_MS) break;
         await sleep(PING_POLL_MS);
       }
-      return { routine: kept, repo, events, pinged, left };
+      return { routine: settled, repo, events, pinged, left };
     });
 
   // After a routine was deleted or stopped taking GitHub's events: removes

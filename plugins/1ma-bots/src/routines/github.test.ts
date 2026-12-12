@@ -445,6 +445,96 @@ describe("a GitHub routine connected to a repository", () => {
     expect(left.left).toEqual([{ repo: REPO, reason: "Not Found" }]);
   });
 
+  it("a removal GitHub answers with 404 counts only once the repository's list lacks the hook", async () => {
+    const t = setup();
+    const id = t.routine();
+    await t.github.connect(id, {});
+    const refuseDelete = t.gh.intercept((call) =>
+      call.method === "DELETE" ? ghRefusal(404, "Not Found") : undefined,
+    );
+    expect(await t.github.release(id, t.signatureOf(id))).toEqual([
+      { repo: REPO, reason: "Not Found" },
+    ]);
+    expect(t.gh.hooks(REPO)).toHaveLength(1);
+
+    let lists = 0;
+    const refuseSecondList = t.gh.intercept((call) =>
+      call.method === "GET" && call.path.startsWith(`/repos/${REPO}/hooks`) && ++lists > 1
+        ? ghRefusal(404, "Not Found")
+        : undefined,
+    );
+    expect(await t.github.release(id, t.signatureOf(id))).toEqual([
+      { repo: REPO, reason: "Not Found" },
+    ]);
+    refuseSecondList();
+    refuseDelete();
+
+    t.gh.intercept((call) => {
+      if (call.method !== "DELETE") return undefined;
+      for (const hook of t.gh.hooks(REPO)) t.gh.removeHook(REPO, hook.id);
+      return ghRefusal(404, "Not Found");
+    });
+    expect(await t.github.release(id, t.signatureOf(id))).toEqual([]);
+    expect(t.gh.hooks(REPO)).toHaveLength(0);
+  });
+
+  it("a second failed move keeps the repository the first one left, and deletion clears both", async () => {
+    const t = setup();
+    t.gh.repo("acme/app");
+    const id = t.routine();
+    await t.github.connect(id, {});
+    const lose = t.gh.intercept((call) => {
+      if (call.method !== "POST") return undefined;
+      t.gh.addHook("acme/app", JSON.parse(call.input!) as Omit<FakeHook, "id">);
+      return { code: null, stdout: "", stderr: "", timedOut: true };
+    });
+    await expect(t.github.connect(id, { repo: "acme/app" })).rejects.toThrow(
+      agentText.github.refused(agentText.github.noAnswer),
+    );
+    lose();
+    const refusePatch = t.gh.intercept((call) =>
+      call.method === "PATCH" ? ghRefusal(422, "Validation Failed") : undefined,
+    );
+    await expect(t.github.connect(id, { repo: REPO })).rejects.toThrow("Validation Failed");
+    refusePatch();
+    expect(t.gh.hooks("acme/app")).toHaveLength(1);
+    expect(t.gh.hooks(REPO)).toHaveLength(1);
+    const left = await t.github.leave(id, () => deleteRoutine(t.store, id));
+    expect(left.left).toEqual([]);
+    expect(t.gh.hooks("acme/app")).toHaveLength(0);
+    expect(t.gh.hooks(REPO)).toHaveLength(0);
+  });
+
+  it("an old hook a move could not remove is tried again when the routine is deleted", async () => {
+    const t = setup();
+    t.gh.repo("acme/app");
+    const id = t.routine();
+    await t.github.connect(id, {});
+    const refuse = t.gh.intercept((call) =>
+      call.method === "DELETE" && call.path.startsWith(`/repos/${REPO}/`)
+        ? ghRefusal(403, "Must have admin rights")
+        : undefined,
+    );
+    const moved = await t.github.connect(id, { repo: "acme/app" });
+    expect(moved.left).toEqual([{ repo: REPO, reason: "Must have admin rights" }]);
+    expect(t.signatureOf(id)).toMatchObject({ repo: "acme/app", leaving: [REPO] });
+    refuse();
+    const left = await t.github.leave(id, () => deleteRoutine(t.store, id));
+    expect(left.left).toEqual([]);
+    expect(t.gh.hooks(REPO)).toHaveLength(0);
+    expect(t.gh.hooks("acme/app")).toHaveLength(0);
+  });
+
+  it("a move that cleared the old repository forgets it", async () => {
+    const t = setup();
+    t.gh.repo("acme/app");
+    const id = t.routine();
+    await t.github.connect(id, {});
+    await t.github.connect(id, { repo: "acme/app" });
+    expect(t.signatureOf(id)).toMatchObject({ repo: "acme/app", leaving: [] });
+    expect(t.gh.hooks(REPO)).toHaveLength(0);
+  });
+
   it("deleted after a call whose answer was lost removes the hook GitHub made, also when moving", async () => {
     const t = setup();
     t.gh.repo("acme/app");

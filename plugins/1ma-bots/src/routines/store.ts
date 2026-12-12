@@ -188,6 +188,7 @@ const triggerSchema = z.discriminatedUnion("type", [
         repo: z.string(),
         events: z.array(z.string()),
         hook: z.object({ repo: z.string(), id: z.number(), keyId: z.string() }).nullable(),
+        leaving: z.array(z.string()).optional(),
       }),
     ]),
     filter: eventFilterSchema.nullable(),

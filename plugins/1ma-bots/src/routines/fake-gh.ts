@@ -119,6 +119,9 @@ export function fakeGh() {
       repoOf(name)!.hooks.set(made.id, made);
       return made;
     },
+    removeHook(name: string, id: number) {
+      repoOf(name)!.hooks.delete(id);
+    },
     deliveries(hookId: number, pages: FakeDelivery[][]) {
       deliveries.set(hookId, pages);
     },

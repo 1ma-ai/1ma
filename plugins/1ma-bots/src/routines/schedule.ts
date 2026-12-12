@@ -35,7 +35,16 @@ export type EventSignature =
   | { scheme: "standard-webhooks"; keyOrigin: "made" | "imported"; keyId?: string }
   // repo and events are what the routine should receive; hook is what is
   // installed in GitHub, kept until GitHub confirms it is gone.
-  | { scheme: "github"; keyId?: string; repo: string; events: string[]; hook: GitHubHook | null };
+  | {
+      scheme: "github";
+      keyId?: string;
+      repo: string;
+      events: string[];
+      hook: GitHubHook | null;
+      // Repositories the routine moved away from whose webhooks are not
+      // known to be gone yet.
+      leaving?: string[];
+    };
 
 export interface EventTrigger {
   type: "event";
