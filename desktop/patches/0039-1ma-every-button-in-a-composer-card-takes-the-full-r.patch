@@ -1,20 +1,30 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <noreply@1ma.invalid>
-Date: Sat, 12 Dec 2026 21:35:44 +0100
+Date: Sat, 12 Dec 2026 21:36:58 +0100
 Subject: [PATCH] 1ma: every button in a composer card takes the full round
  step
 
 ---
  .../promptbox/banner/PromptStackCard.test.tsx | 21 +++++++++++
+ .../promptbox/banner/PromptStackCard.tsx      |  2 +
  .../ThreadBackgroundCommandsCard.test.tsx     |  9 +++++
+ .../banner/ThreadBackgroundCommandsCard.tsx   |  2 +-
  .../banner/ThreadModelFallbackCard.test.tsx   | 10 +++++
+ .../banner/ThreadModelFallbackCard.tsx        |  2 +-
  ...omptContextBanner.child-questions.test.tsx | 17 +++++++++
+ .../banner/ThreadPromptContextBanner.tsx      |  2 +-
+ .../PendingInteractionShell.tsx               |  4 +-
  .../ThreadPendingInteractionBanner.test.tsx   | 37 +++++++++++++++++++
+ packages/plugin-registry/r/button.json        |  2 +-
  .../src/components/ui/button.test.tsx         | 33 +++++++++++++++++
+ .../shared-ui/src/components/ui/button.tsx    |  6 +--
  .../ui/prompt-banner-actions.test.ts          | 21 +++++++++++
+ .../components/ui/prompt-banner-actions.tsx   |  2 +-
  .../ui/PullRequestContextSegment.test.tsx     | 17 +++++++++
+ .../ui/PullRequestContextSegment.tsx          |  2 +-
  plugins/workflows/src/app.test.tsx            | 13 +++++--
- 9 files changed, 174 insertions(+), 4 deletions(-)
+ plugins/workflows/src/app.tsx                 |  2 +
+ 19 files changed, 190 insertions(+), 14 deletions(-)
  create mode 100644 apps/app/src/components/promptbox/banner/PromptStackCard.test.tsx
  create mode 100644 packages/shared-ui/src/components/ui/button.test.tsx
  create mode 100644 packages/shared-ui/src/components/ui/prompt-banner-actions.test.ts
@@ -46,6 +56,26 @@ index 0000000..a47848c
 +    }
 +  });
 +});
+diff --git a/apps/app/src/components/promptbox/banner/PromptStackCard.tsx b/apps/app/src/components/promptbox/banner/PromptStackCard.tsx
+index cccf8c2..3c68b8d 100644
+--- a/apps/app/src/components/promptbox/banner/PromptStackCard.tsx
++++ b/apps/app/src/components/promptbox/banner/PromptStackCard.tsx
+@@ -45,6 +45,7 @@ export function PromptStackCard({
+       <section
+         ref={rootRef}
+         aria-label={ariaLabel}
++        data-composer-card=""
+         className={cn(BASE_CHROME, className)}
+         style={style}
+         onKeyDown={onKeyDown}
+@@ -56,6 +57,7 @@ export function PromptStackCard({
+   return (
+     <div
+       ref={rootRef as Ref<HTMLDivElement>}
++      data-composer-card=""
+       className={cn(BASE_CHROME, className)}
+       style={style}
+       onKeyDown={onKeyDown}
 diff --git a/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.test.tsx b/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.test.tsx
 index 1f48a18..7e386dc 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.test.tsx
@@ -66,6 +96,19 @@ index 1f48a18..7e386dc 100644
  
      fireEvent.click(
        screen.getByRole("button", {
+diff --git a/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx b/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx
+index 36ebc00..4c69ba9 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx
+@@ -153,7 +153,7 @@ function StopBackgroundActivityButton({
+   return (
+     <button
+       type="button"
+-      className="relative cursor-pointer rounded-sm text-muted-foreground underline decoration-transparent underline-offset-2 transition-colors after:absolute after:-inset-x-1.5 after:-inset-y-2 after:content-[''] hover:text-destructive-text hover:decoration-current focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
++      className="relative cursor-pointer rounded-full text-muted-foreground underline decoration-transparent underline-offset-2 transition-colors after:absolute after:-inset-x-1.5 after:-inset-y-2 after:content-[''] hover:text-destructive-text hover:decoration-current focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+       aria-label={`Stop ${label}: ${row.description}`}
+       onClick={() => onStop(row)}
+     >
 diff --git a/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.test.tsx b/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.test.tsx
 index 823cdc7..b9a604f 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.test.tsx
@@ -87,6 +130,19 @@ index 823cdc7..b9a604f 100644
    it("shows a later fallback occurrence after an earlier one was dismissed", () => {
      window.localStorage.setItem(
        "bb.thread.model-fallback-dismissed.thread-1",
+diff --git a/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.tsx b/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.tsx
+index a1d6ff1..bd66831 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadModelFallbackCard.tsx
+@@ -70,7 +70,7 @@ export function ThreadModelFallbackCard({
+         <button
+           type="button"
+           aria-label="Dismiss model fallback"
+-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
++          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+           onClick={() => {
+             rawStringLocalStorage.setItem(storageKey, occurrence);
+             setDismissedOccurrence(occurrence);
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx
 index dc358e2..28c92de 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx
@@ -115,6 +171,48 @@ index dc358e2..28c92de 100644
    it("goes back to the row list from a single child's question and leaves it waiting", () => {
      const only = section([newest]);
      render(
+diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
+index d4587b0..215c0f9 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
+@@ -158,7 +158,7 @@ const CHILD_THREAD_ROW_CLASS =
+   "flex w-full min-w-0 items-center gap-2 py-0.5 text-left text-foreground/90 underline-offset-2 hover:underline";
+ 
+ const CHILD_QUESTION_STEP_BUTTON_CLASS =
+-  "flex size-6 shrink-0 items-center justify-center rounded-md text-subtle-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
++  "flex size-6 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+ 
+ function ChildThreadsBody({
+   items,
+diff --git a/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx b/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
+index de99de7..9462d62 100644
+--- a/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
++++ b/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
+@@ -76,7 +76,7 @@ export function PendingInteractionShell({
+       aria-expanded={isExpanded}
+       aria-label={isExpanded ? "Hide details" : "Show details"}
+       onClick={handleToggle}
+-      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
++      className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+     >
+       <Icon
+         name="ChevronDown"
+@@ -111,6 +111,7 @@ export function PendingInteractionShell({
+         aria-label={label}
+         data-testid={testId}
+         data-presentation="inline"
++        data-composer-card=""
+         style={fittedHeightStyle}
+         className="flex min-h-0 min-w-0 flex-col text-xs text-muted-foreground"
+       >
+@@ -149,6 +150,7 @@ export function PendingInteractionShell({
+       aria-label={label}
+       data-testid={testId}
+       data-expanded={isExpanded ? "" : undefined}
++      data-composer-card=""
+       onKeyDown={handleKeyDown}
+       style={fittedHeightStyle}
+       className="@container mb-2 flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-xl shadow-banner border border-border bg-surface-recessed text-xs text-muted-foreground"
 diff --git a/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.test.tsx b/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.test.tsx
 index 66250cf..b84b480 100644
 --- a/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.test.tsx
@@ -170,6 +268,19 @@ index 66250cf..b84b480 100644
    it("renders a user question open by default and keeps draft answers across collapse", () => {
      const question: PendingInteraction = {
        ...planReview,
+diff --git a/packages/plugin-registry/r/button.json b/packages/plugin-registry/r/button.json
+index 440157e..bdcda11 100644
+--- a/packages/plugin-registry/r/button.json
++++ b/packages/plugin-registry/r/button.json
+@@ -15,7 +15,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/button.tsx",
+-      "content": "import * as React from \"react\";\nimport { Slot } from \"@radix-ui/react-slot\";\nimport { cva, type VariantProps } from \"class-variance-authority\";\n\nimport { cn } from \"../../lib/utils\";\nimport { CONTROL_HOVER_TRANSITION } from \"./motion.js\";\n\nconst buttonVariants = cva(\n  `inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ${CONTROL_HOVER_TRANSITION} focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,\n  {\n    variants: {\n      variant: {\n        default:\n          \"bg-foreground text-background shadow-[0_1px_2px_0_rgb(0_0_0/5%)] shadow-foreground/24 not-disabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:bg-foreground/90 [:active,[aria-pressed=true],[data-state=open]]:inset-shadow-[0_1px_rgb(0_0_0/8%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none\",\n        destructive:\n          \"bg-destructive text-destructive-foreground shadow-[0_1px_2px_0_rgb(0_0_0/5%)] shadow-destructive/24 not-disabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:bg-destructive/90 [:active,[aria-pressed=true],[data-state=open]]:inset-shadow-[0_1px_rgb(0_0_0/8%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none\",\n        outline:\n          \"relative border border-input bg-transparent shadow-xs before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] not-disabled:not-active:not-aria-pressed:not-data-[state=open]:before:shadow-[0_1px_rgb(0_0_0/4%)] hover:bg-state-hover hover:text-foreground dark:not-disabled:before:shadow-[0_-1px_rgb(255_255_255/2%)] dark:not-disabled:not-active:not-aria-pressed:not-data-[state=open]:before:shadow-[0_-1px_rgb(255_255_255/6%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none\",\n        secondary:\n          \"bg-secondary text-secondary-foreground hover:bg-secondary/80\",\n        ghost:\n          \"hover:bg-state-hover hover:text-foreground aria-pressed:bg-state-active aria-pressed:text-foreground aria-pressed:hover:bg-state-active data-[state=open]:bg-state-active data-[state=open]:text-foreground data-[state=open]:hover:bg-state-active\",\n        link: \"text-primary underline-offset-4 hover:underline\",\n      },\n      size: {\n        default: \"h-9 px-4 py-2\",\n        sm: \"h-8 rounded-md px-3 text-xs\",\n        lg: \"h-10 rounded-md px-8\",\n        icon: \"h-9 w-9\",\n      },\n    },\n    defaultVariants: {\n      variant: \"default\",\n      size: \"default\",\n    },\n  },\n);\n\nexport interface ButtonProps\n  extends\n    Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, \"title\">,\n    VariantProps<typeof buttonVariants> {\n  asChild?: boolean;\n}\n\nconst Button = React.forwardRef<HTMLButtonElement, ButtonProps>(\n  ({ className, variant, size, asChild = false, ...props }, ref) => {\n    const Comp = asChild ? Slot : \"button\";\n    return (\n      <Comp\n        className={cn(buttonVariants({ variant, size, className }))}\n        ref={ref}\n        {...props}\n      />\n    );\n  },\n);\nButton.displayName = \"Button\";\n\nexport { Button, buttonVariants };\n",
++      "content": "import * as React from \"react\";\nimport { Slot } from \"@radix-ui/react-slot\";\nimport { cva, type VariantProps } from \"class-variance-authority\";\n\nimport { cn } from \"../../lib/utils\";\nimport { CONTROL_HOVER_TRANSITION } from \"./motion.js\";\n\nconst buttonVariants = cva(\n  `inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md in-data-composer-card:rounded-full text-sm font-medium ${CONTROL_HOVER_TRANSITION} focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,\n  {\n    variants: {\n      variant: {\n        default:\n          \"bg-foreground text-background shadow-[0_1px_2px_0_rgb(0_0_0/5%)] shadow-foreground/24 not-disabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:bg-foreground/90 [:active,[aria-pressed=true],[data-state=open]]:inset-shadow-[0_1px_rgb(0_0_0/8%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none\",\n        destructive:\n          \"bg-destructive text-destructive-foreground shadow-[0_1px_2px_0_rgb(0_0_0/5%)] shadow-destructive/24 not-disabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:bg-destructive/90 [:active,[aria-pressed=true],[data-state=open]]:inset-shadow-[0_1px_rgb(0_0_0/8%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none\",\n        outline:\n          \"relative border border-input bg-transparent shadow-xs before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] not-disabled:not-active:not-aria-pressed:not-data-[state=open]:before:shadow-[0_1px_rgb(0_0_0/4%)] hover:bg-state-hover hover:text-foreground dark:not-disabled:before:shadow-[0_-1px_rgb(255_255_255/2%)] dark:not-disabled:not-active:not-aria-pressed:not-data-[state=open]:before:shadow-[0_-1px_rgb(255_255_255/6%)] [:disabled,:active,[aria-pressed=true],[data-state=open]]:shadow-none\",\n        secondary:\n          \"bg-secondary text-secondary-foreground hover:bg-secondary/80\",\n        ghost:\n          \"hover:bg-state-hover hover:text-foreground aria-pressed:bg-state-active aria-pressed:text-foreground aria-pressed:hover:bg-state-active data-[state=open]:bg-state-active data-[state=open]:text-foreground data-[state=open]:hover:bg-state-active\",\n        link: \"text-primary underline-offset-4 hover:underline\",\n      },\n      size: {\n        default: \"h-9 px-4 py-2\",\n        sm: \"h-8 px-3 text-xs\",\n        lg: \"h-10 px-8\",\n        icon: \"h-9 w-9\",\n      },\n    },\n    defaultVariants: {\n      variant: \"default\",\n      size: \"default\",\n    },\n  },\n);\n\nexport interface ButtonProps\n  extends\n    Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, \"title\">,\n    VariantProps<typeof buttonVariants> {\n  asChild?: boolean;\n}\n\nconst Button = React.forwardRef<HTMLButtonElement, ButtonProps>(\n  ({ className, variant, size, asChild = false, ...props }, ref) => {\n    const Comp = asChild ? Slot : \"button\";\n    return (\n      <Comp\n        className={cn(buttonVariants({ variant, size, className }))}\n        ref={ref}\n        {...props}\n      />\n    );\n  },\n);\nButton.displayName = \"Button\";\n\nexport { Button, buttonVariants };\n",
+       "type": "registry:ui",
+       "target": "components/ui/button.tsx"
+     }
 diff --git a/packages/shared-ui/src/components/ui/button.test.tsx b/packages/shared-ui/src/components/ui/button.test.tsx
 new file mode 100644
 index 0000000..f83996d
@@ -209,6 +320,30 @@ index 0000000..f83996d
 +    ).toEqual(["in-data-composer-card:rounded-full", "rounded-lg"]);
 +  });
 +});
+diff --git a/packages/shared-ui/src/components/ui/button.tsx b/packages/shared-ui/src/components/ui/button.tsx
+index c3d02aa..9656f71 100644
+--- a/packages/shared-ui/src/components/ui/button.tsx
++++ b/packages/shared-ui/src/components/ui/button.tsx
+@@ -6,7 +6,7 @@ import { cn } from "../../lib/utils";
+ import { CONTROL_HOVER_TRANSITION } from "./motion.js";
+ 
+ const buttonVariants = cva(
+-  `inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ${CONTROL_HOVER_TRANSITION} focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,
++  `inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md in-data-composer-card:rounded-full text-sm font-medium ${CONTROL_HOVER_TRANSITION} focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,
+   {
+     variants: {
+       variant: {
+@@ -24,8 +24,8 @@ const buttonVariants = cva(
+       },
+       size: {
+         default: "h-9 px-4 py-2",
+-        sm: "h-8 rounded-md px-3 text-xs",
+-        lg: "h-10 rounded-md px-8",
++        sm: "h-8 px-3 text-xs",
++        lg: "h-10 px-8",
+         icon: "h-9 w-9",
+       },
+     },
 diff --git a/packages/shared-ui/src/components/ui/prompt-banner-actions.test.ts b/packages/shared-ui/src/components/ui/prompt-banner-actions.test.ts
 new file mode 100644
 index 0000000..f2bcfcd
@@ -236,6 +371,19 @@ index 0000000..f2bcfcd
 +    ]);
 +  });
 +});
+diff --git a/packages/shared-ui/src/components/ui/prompt-banner-actions.tsx b/packages/shared-ui/src/components/ui/prompt-banner-actions.tsx
+index 164ee1c..84b33ee 100644
+--- a/packages/shared-ui/src/components/ui/prompt-banner-actions.tsx
++++ b/packages/shared-ui/src/components/ui/prompt-banner-actions.tsx
+@@ -5,7 +5,7 @@ export const PROMPT_BANNER_ACTION_FILL_CLASS = "bg-background shadow-xs";
+ export const PROMPT_BANNER_ACTION_INTERACTIVE_CLASS =
+   "cursor-pointer text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
+ export const PROMPT_BANNER_ACTION_BUTTON_CLASS = cn(
+-  "inline-flex items-center whitespace-nowrap rounded-sm border border-border px-1.5 py-0.5 text-xs",
++  "inline-flex items-center whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs",
+   PROMPT_BANNER_ACTION_FILL_CLASS,
+   PROMPT_BANNER_ACTION_INTERACTIVE_CLASS,
+ );
 diff --git a/plugins/github-pr-status/ui/PullRequestContextSegment.test.tsx b/plugins/github-pr-status/ui/PullRequestContextSegment.test.tsx
 index f44e6e5..4b246f9 100644
 --- a/plugins/github-pr-status/ui/PullRequestContextSegment.test.tsx
@@ -264,6 +412,19 @@ index f44e6e5..4b246f9 100644
    it("disables the actions while one runs", () => {
      sdk.isPending = true;
      show({ ...PULL_REQUEST, state: "draft", attention: "draft" });
+diff --git a/plugins/github-pr-status/ui/PullRequestContextSegment.tsx b/plugins/github-pr-status/ui/PullRequestContextSegment.tsx
+index 9986eac..e8c5ab9 100644
+--- a/plugins/github-pr-status/ui/PullRequestContextSegment.tsx
++++ b/plugins/github-pr-status/ui/PullRequestContextSegment.tsx
+@@ -181,7 +181,7 @@ function ActionGroup({ children }: { children: ReactNode }) {
+   return (
+     <div
+       className={cn(
+-        "inline-flex overflow-hidden rounded-md border border-border",
++        "inline-flex overflow-hidden rounded-full border border-border",
+         PROMPT_BANNER_ACTION_FILL_CLASS,
+       )}
+     >
 diff --git a/plugins/workflows/src/app.test.tsx b/plugins/workflows/src/app.test.tsx
 index ff0a249..a17fbac 100644
 --- a/plugins/workflows/src/app.test.tsx
@@ -294,3 +455,23 @@ index ff0a249..a17fbac 100644
      expect(
        slot.getByRole("button", {
          name: /open workflow review.*in side panel/i,
+diff --git a/plugins/workflows/src/app.tsx b/plugins/workflows/src/app.tsx
+index 4071268..36d28da 100644
+--- a/plugins/workflows/src/app.tsx
++++ b/plugins/workflows/src/app.tsx
+@@ -499,6 +499,7 @@ function WorkflowComposerCard({ run }: { run: WorkflowRunView }) {
+   return (
+     <section
+       aria-label="Workflow"
++      data-composer-card=""
+       className="overflow-hidden rounded-xl shadow-banner border border-border bg-surface-raised-solid"
+       style={{ minHeight: WORKFLOW_CARD_ROW_HEIGHT }}
+     >
+@@ -588,6 +589,7 @@ function WorkflowStackFront({
+     <PromptStackPeekLayers hiddenCount={runs.length - 1}>
+       <section
+         aria-label="Workflows"
++        data-composer-card=""
+         className="overflow-hidden rounded-xl shadow-banner border border-border bg-surface-raised-solid"
+         style={{ minHeight: WORKFLOW_CARD_ROW_HEIGHT }}
+       >

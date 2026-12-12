@@ -76,7 +76,7 @@ swatches, has its own test.
 | Buttons (icon buttons of 24–28px too), inputs, select triggers, menus and popovers, toasts (as in t3), code, diff and terminal blocks (and the empty frame that stands in for one), pictures and embeds in a document, diagrams, list containers, a tab inside the tab list (rule 4: 12 − 4) | `md`      |
 | Cards (in the chat too: browser previews, document and task cards, workflow cards), notices everywhere (errors, warnings and hints in cards, dialogs, settings and plugins), settings groups, panels inside dialogs, resource detail panels, empty states, the tab list                      | `lg`      |
 | Dialogs (on a phone, a bottom sheet rounded at the top), the composer, the message bubble and its placeholder, cards on and above the composer, the queue, the question card                                                                                                                 | `xl`      |
-| Avatars, status dots and icon placeholders, buttons that send to the agent (see below)                                                                                                                                                                                                       | `full`    |
+| Avatars, status dots and icon placeholders, buttons that send to the agent, every button in a card on or above the composer (see below)                                                                                                                                                      | `full`    |
 
 Buttons that send the person's message or typed answer to the agent are
 round, as in t3: the composer's send and stop (and its voice controls), the
@@ -84,11 +84,26 @@ queue's Send now, Schedule send in the send-later dialog, the tasks comment
 arrow, and Next and Submit of an answer form (the question card, Pi's typed
 replies, an MCP form's Submit response). They all take one shared class,
 `SEND_SHAPE_CLASS` from `@bb/shared-ui/send-shape`, so a new sending action
-takes it too instead of its own `rounded-full`. Every other action next to
-them keeps its control's step: Back, Cancel and a form's Stop turn (the same
-dismissal as Cancel), Edit, Delete, and approvals (Allow, Deny, Decline,
-Accept, Yes and No). Icon actions without a background, such as a message's
-actions, have no shape to round.
+takes it too instead of its own `rounded-full`.
+
+Every button in a card on or above the composer is round too, so one row
+never mixes two shapes; the main action is marked by its fill, not its shape
+(owner's decision, 12.12.2026). That covers Back, Cancel and a form's Stop
+turn, approvals (Allow, Deny, Decline, Accept, Yes and No), the queue's Edit
+and Delete, a card's details chevron, banner actions, a background
+command's Stop and the pull request merge group. The card shells
+`PendingInteractionShell` and `PromptStackCard` mark themselves with
+`data-composer-card`, and the shared `Button` takes
+`in-data-composer-card:rounded-full`, so a new button in such a card, a
+plugin's included, is round without a class of its own. A card built without
+these shells carries the attribute itself, as the Workflows plugin's cards
+do; a hand-drawn button in it takes `rounded-full`. The context card's menu
+keeps its control's step, because the same trigger sits in the thread
+header.
+Rows and segments in these cards keep their row step: disclosure rows, list
+rows, question options and full-height edge segments. Everywhere else a
+button keeps its control's step. Icon actions without a background, such as
+a message's actions, have no shape to round.
 
 Placeholders take the shape of what they stand in for, through bb's one
 shared `Skeleton`: a line of text is `sm` (its default, as in t3), the
