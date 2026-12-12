@@ -1,0 +1,446 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 01:48:54 +0100
+Subject: [PATCH] 1ma: muted pickers are grey and take the text colour on hover
+ and while open
+
+---
+ .../pickers/ModelReasoningPicker.test.tsx     | 15 +++++
+ .../ThreadEnvironmentSummary.test.tsx         |  2 +
+ .../plugin-registry/r/option-display.json     |  2 +-
+ .../pickers/BranchPicker.trigger.test.tsx     | 64 +++++++++++++++++++
+ .../src/components/pickers/BranchPicker.tsx   | 25 ++++++--
+ .../src/components/ui/option-display.tsx      |  5 +-
+ plugins/environment-git-worktree/app.test.tsx | 29 +++++++++
+ plugins/environment-git-worktree/app.tsx      |  7 +-
+ .../environment-project-checkout/app.test.tsx | 37 +++++++++++
+ plugins/environment-project-checkout/app.tsx  | 17 +++--
+ 10 files changed, 182 insertions(+), 21 deletions(-)
+ create mode 100644 packages/shared-ui/src/components/pickers/BranchPicker.trigger.test.tsx
+
+diff --git a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
+index b58c38a..749f25a 100644
+--- a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
++++ b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
+@@ -357,6 +357,21 @@ describe("ModelReasoningPicker", () => {
+     expect(onReasoningChange).not.toHaveBeenCalled();
+   });
+ 
++  it("draws a muted trigger grey, and in the text colour on hover and while open", async () => {
++    renderPicker({ muted: true });
++    const trigger = screen.getByRole("button", {
++      name: "Provider, model and reasoning",
++    });
++    expect(trigger.classList).toContain("text-muted-foreground");
++    expect(trigger.classList).toContain("hover:text-foreground");
++    expect(trigger.classList).toContain("data-[state=open]:text-foreground");
++    expect(trigger.classList).not.toContain("hover:text-muted-foreground");
++    fireEvent.click(trigger);
++    await waitFor(() =>
++      expect(trigger.getAttribute("data-state")).toBe("open"),
++    );
++  });
++
+   it("keeps the page interactive and closes when focus leaves", async () => {
+     renderPicker();
+     const trigger = screen.getByRole("button", {
+diff --git a/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx b/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
+index 50af156..bf51003 100644
+--- a/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
++++ b/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
+@@ -89,6 +89,8 @@ describe("ThreadEnvironmentSummary", () => {
+       "Environment: Bersabel's MacBook Pro",
+     );
+     expect(environmentDisplay!.hasAttribute("tabindex")).toBe(false);
++    expect(environmentDisplay!.classList).toContain("text-muted-foreground");
++    expect(environmentDisplay!.className).not.toContain("hover:");
+   });
+ 
+   it("keeps matching environment and branch labels visibly separate", () => {
+diff --git a/packages/plugin-registry/r/option-display.json b/packages/plugin-registry/r/option-display.json
+index 40a636c..278e4da 100644
+--- a/packages/plugin-registry/r/option-display.json
++++ b/packages/plugin-registry/r/option-display.json
+@@ -11,7 +11,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/option-display.tsx",
+-      "content": "import type { ReactNode } from \"react\";\nimport { cn } from \"../../lib/utils\";\nimport { Tooltip, TooltipContent, TooltipTrigger } from \"./tooltip\";\n\nexport const OPTION_BASE_CLASS_NAME =\n  \"h-8 w-fit max-w-full min-w-0 items-center justify-start gap-1 px-1 text-xs leading-tight\";\nexport const OPTION_INTERACTIVE_CLASS_NAME =\n  \"border-none bg-transparent shadow-none\";\nexport const OPTION_CONTENT_CLASS_NAME = \"flex min-w-0 items-center gap-1.5\";\nexport const OPTION_TRIGGER_CONTENT_CLASS_NAME = \"contents\";\nexport const OPTION_MENU_CONTENT_CLASS_NAME =\n  \"max-h-[min(var(--radix-dropdown-menu-content-available-height),calc(100dvh-0.5rem))] w-max min-w-0 max-w-96 overflow-auto overflow-x-hidden overscroll-contain\";\nexport const OPTION_MUTED_CLASS_NAME =\n  \"text-muted-foreground hover:text-muted-foreground\";\n\nexport interface OptionDisplayProps {\n  label: string;\n  value: ReactNode;\n  leading?: ReactNode;\n  compactValue?: ReactNode;\n  className?: string;\n  tooltip?: ReactNode;\n}\n\nexport function OptionDisplay({\n  label,\n  value,\n  leading,\n  compactValue,\n  className,\n  tooltip,\n}: OptionDisplayProps) {\n  const defaultTitle =\n    typeof value === \"string\" ? `${label}: ${value}` : undefined;\n\n  const display = (\n    <div\n      data-option-display=\"\"\n      title={tooltip ? undefined : defaultTitle}\n      tabIndex={tooltip ? 0 : undefined}\n      className={cn(\n        \"inline-flex\",\n        OPTION_BASE_CLASS_NAME,\n        tooltip &&\n          \"rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background\",\n        OPTION_MUTED_CLASS_NAME,\n        className,\n      )}\n    >\n      <span className={OPTION_CONTENT_CLASS_NAME}>\n        {leading}\n        <span className=\"sr-only\">{label}: </span>\n        <span className=\"min-w-0 truncate\" data-promptbox-full-label=\"\">\n          {value}\n        </span>\n        {compactValue ? (\n          <span className=\"min-w-0 truncate\" data-promptbox-compact-label=\"\">\n            {compactValue}\n          </span>\n        ) : null}\n      </span>\n    </div>\n  );\n\n  if (!tooltip) {\n    return display;\n  }\n\n  return (\n    <Tooltip>\n      <TooltipTrigger asChild>{display}</TooltipTrigger>\n      <TooltipContent>{tooltip}</TooltipContent>\n    </Tooltip>\n  );\n}\n",
++      "content": "import type { ReactNode } from \"react\";\nimport { cn } from \"../../lib/utils\";\nimport { Tooltip, TooltipContent, TooltipTrigger } from \"./tooltip\";\n\nexport const OPTION_BASE_CLASS_NAME =\n  \"h-8 w-fit max-w-full min-w-0 items-center justify-start gap-1 px-1 text-xs leading-tight\";\nexport const OPTION_INTERACTIVE_CLASS_NAME =\n  \"border-none bg-transparent shadow-none\";\nexport const OPTION_CONTENT_CLASS_NAME = \"flex min-w-0 items-center gap-1.5\";\nexport const OPTION_TRIGGER_CONTENT_CLASS_NAME = \"contents\";\nexport const OPTION_MENU_CONTENT_CLASS_NAME =\n  \"max-h-[min(var(--radix-dropdown-menu-content-available-height),calc(100dvh-0.5rem))] w-max min-w-0 max-w-96 overflow-auto overflow-x-hidden overscroll-contain\";\nexport const OPTION_MUTED_TEXT_CLASS_NAME = \"text-muted-foreground\";\nexport const OPTION_MUTED_CLASS_NAME =\n  \"text-muted-foreground hover:text-foreground data-[state=open]:text-foreground\";\n\nexport interface OptionDisplayProps {\n  label: string;\n  value: ReactNode;\n  leading?: ReactNode;\n  compactValue?: ReactNode;\n  className?: string;\n  tooltip?: ReactNode;\n}\n\nexport function OptionDisplay({\n  label,\n  value,\n  leading,\n  compactValue,\n  className,\n  tooltip,\n}: OptionDisplayProps) {\n  const defaultTitle =\n    typeof value === \"string\" ? `${label}: ${value}` : undefined;\n\n  const display = (\n    <div\n      data-option-display=\"\"\n      title={tooltip ? undefined : defaultTitle}\n      tabIndex={tooltip ? 0 : undefined}\n      className={cn(\n        \"inline-flex\",\n        OPTION_BASE_CLASS_NAME,\n        tooltip &&\n          \"rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background\",\n        OPTION_MUTED_TEXT_CLASS_NAME,\n        className,\n      )}\n    >\n      <span className={OPTION_CONTENT_CLASS_NAME}>\n        {leading}\n        <span className=\"sr-only\">{label}: </span>\n        <span className=\"min-w-0 truncate\" data-promptbox-full-label=\"\">\n          {value}\n        </span>\n        {compactValue ? (\n          <span className=\"min-w-0 truncate\" data-promptbox-compact-label=\"\">\n            {compactValue}\n          </span>\n        ) : null}\n      </span>\n    </div>\n  );\n\n  if (!tooltip) {\n    return display;\n  }\n\n  return (\n    <Tooltip>\n      <TooltipTrigger asChild>{display}</TooltipTrigger>\n      <TooltipContent>{tooltip}</TooltipContent>\n    </Tooltip>\n  );\n}\n",
+       "type": "registry:ui",
+       "target": "components/ui/option-display.tsx"
+     }
+diff --git a/packages/shared-ui/src/components/pickers/BranchPicker.trigger.test.tsx b/packages/shared-ui/src/components/pickers/BranchPicker.trigger.test.tsx
+new file mode 100644
+index 0000000..4ca7f37
+--- /dev/null
++++ b/packages/shared-ui/src/components/pickers/BranchPicker.trigger.test.tsx
+@@ -0,0 +1,64 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { BranchPicker } from "./BranchPicker";
++
++afterEach(cleanup);
++
++function labelTextColours(trigger: HTMLElement): string[] {
++  return [...trigger.querySelectorAll("span")]
++    .filter((element) =>
++      [...element.childNodes].some(
++        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
++      ),
++    )
++    .flatMap((element) =>
++      [...element.classList].filter((name) =>
++        /^text-(foreground|muted-foreground|subtle-foreground)/u.test(name),
++      ),
++    );
++}
++
++describe("muted BranchPicker trigger", () => {
++  for (const variant of ["option", "minimal"] as const) {
++    it(`is grey at rest and takes the text colour on hover and while open (${variant})`, () => {
++      for (const triggerLabel of [undefined, "Branch from: main"]) {
++        render(
++          <BranchPicker
++            value="main"
++            options={["main"]}
++            onChange={vi.fn()}
++            variant={variant}
++            triggerLabel={triggerLabel}
++            muted
++          />,
++        );
++        const trigger = screen.getByRole("combobox", { name: "Branch" });
++        expect(trigger.classList).toContain("text-muted-foreground");
++        expect(trigger.classList).toContain("hover:text-foreground");
++        expect(trigger.classList).toContain(
++          "data-[state=open]:text-foreground",
++        );
++        expect(labelTextColours(trigger)).toEqual([]);
++        cleanup();
++      }
++    });
++  }
++
++  it("keeps the emphasized value of an unmuted trigger", () => {
++    render(
++      <BranchPicker
++        value="main"
++        options={["main"]}
++        onChange={vi.fn()}
++        triggerLabel="Branch from: main"
++      />,
++    );
++    const trigger = screen.getByRole("combobox", { name: "Branch" });
++    expect(labelTextColours(trigger)).toEqual([
++      "text-muted-foreground",
++      "text-foreground",
++    ]);
++  });
++});
+diff --git a/packages/shared-ui/src/components/pickers/BranchPicker.tsx b/packages/shared-ui/src/components/pickers/BranchPicker.tsx
+index 35598ba..af4d57e 100644
+--- a/packages/shared-ui/src/components/pickers/BranchPicker.tsx
++++ b/packages/shared-ui/src/components/pickers/BranchPicker.tsx
+@@ -46,6 +46,7 @@ type BranchLabelParts = BranchPlainLabelParts | BranchPrefixedLabelParts;
+ interface BranchPickerTextProps {
+   label: string;
+   emphasizePlainLabel?: boolean;
++  muted?: boolean;
+   className?: string;
+   compactAffixesInPromptbox?: boolean;
+   wrap?: boolean;
+@@ -77,6 +78,7 @@ function splitBranchLabel(label: string): BranchLabelParts {
+ function BranchPickerText({
+   label,
+   emphasizePlainLabel = false,
++  muted = false,
+   className,
+   compactAffixesInPromptbox = false,
+   wrap = false,
+@@ -93,7 +95,8 @@ function BranchPickerText({
+       <span
+         className={cn(
+           valueClassName,
+-          emphasizePlainLabel && "font-medium text-foreground",
++          emphasizePlainLabel && "font-medium",
++          emphasizePlainLabel && !muted && "text-foreground",
+           className,
+         )}
+       >
+@@ -110,10 +113,19 @@ function BranchPickerText({
+         className,
+       )}
+     >
+-      <span {...compactAffixProps} className="shrink-0 text-muted-foreground">
++      <span
++        {...compactAffixProps}
++        className={cn("shrink-0", !muted && "text-muted-foreground")}
++      >
+         {parts.prefix}
+       </span>
+-      <span className={cn(valueClassName, "font-medium text-foreground")}>
++      <span
++        className={cn(
++          valueClassName,
++          "font-medium",
++          !muted && "text-foreground",
++        )}
++      >
+         {parts.value}
+       </span>
+     </span>
+@@ -291,12 +303,9 @@ export function BranchPicker({
+               "h-8 w-full min-w-0 justify-between rounded-md border-border bg-background px-2.5 text-sm font-normal shadow-none hover:bg-state-hover",
+             variant === "minimal" &&
+               "-mx-1 h-5 w-auto min-w-0 justify-between gap-1 rounded-sm px-1 text-xs font-normal shadow-none hover:bg-state-hover data-[state=open]:bg-state-hover [&_[data-icon-root]]:size-3",
+-            variant === "minimal" &&
+-              muted &&
+-              "text-muted-foreground hover:text-foreground",
+             variant === "option" &&
+               cn(OPTION_BASE_CLASS_NAME, OPTION_INTERACTIVE_CLASS_NAME),
+-            variant === "option" && muted && OPTION_MUTED_CLASS_NAME,
++            muted && OPTION_MUTED_CLASS_NAME,
+             className,
+           )}
+           role="combobox"
+@@ -314,6 +323,7 @@ export function BranchPicker({
+               <BranchPickerText
+                 label={triggerLabel}
+                 emphasizePlainLabel={triggerHasPlainBranchValue}
++                muted={muted}
+                 className="truncate"
+                 compactAffixesInPromptbox
+               />
+@@ -326,6 +336,7 @@ export function BranchPicker({
+               <BranchPickerText
+                 label={triggerLabel}
+                 emphasizePlainLabel={triggerHasPlainBranchValue}
++                muted={muted}
+                 className="truncate text-left"
+                 compactAffixesInPromptbox
+               />
+diff --git a/packages/shared-ui/src/components/ui/option-display.tsx b/packages/shared-ui/src/components/ui/option-display.tsx
+index 23fd7d4..79ed082 100644
+--- a/packages/shared-ui/src/components/ui/option-display.tsx
++++ b/packages/shared-ui/src/components/ui/option-display.tsx
+@@ -10,8 +10,9 @@ export const OPTION_CONTENT_CLASS_NAME = "flex min-w-0 items-center gap-1.5";
+ export const OPTION_TRIGGER_CONTENT_CLASS_NAME = "contents";
+ export const OPTION_MENU_CONTENT_CLASS_NAME =
+   "max-h-[min(var(--radix-dropdown-menu-content-available-height),calc(100dvh-0.5rem))] w-max min-w-0 max-w-96 overflow-auto overflow-x-hidden overscroll-contain";
++export const OPTION_MUTED_TEXT_CLASS_NAME = "text-muted-foreground";
+ export const OPTION_MUTED_CLASS_NAME =
+-  "text-muted-foreground hover:text-muted-foreground";
++  "text-muted-foreground hover:text-foreground data-[state=open]:text-foreground";
+ 
+ export interface OptionDisplayProps {
+   label: string;
+@@ -43,7 +44,7 @@ export function OptionDisplay({
+         OPTION_BASE_CLASS_NAME,
+         tooltip &&
+           "rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+-        OPTION_MUTED_CLASS_NAME,
++        OPTION_MUTED_TEXT_CLASS_NAME,
+         className,
+       )}
+     >
+diff --git a/plugins/environment-git-worktree/app.test.tsx b/plugins/environment-git-worktree/app.test.tsx
+index e3e449e..7dda9da 100644
+--- a/plugins/environment-git-worktree/app.test.tsx
++++ b/plugins/environment-git-worktree/app.test.tsx
+@@ -118,6 +118,20 @@ async function openPicker(slot: ReturnType<typeof render>["slot"]) {
+   });
+ }
+ 
++function labelTextColours(trigger: HTMLElement): string[] {
++  return [...trigger.querySelectorAll("span")]
++    .filter((element) =>
++      [...element.childNodes].some(
++        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
++      ),
++    )
++    .flatMap((element) =>
++      [...element.classList].filter((name) =>
++        /^text-(foreground|muted-foreground|subtle-foreground)/u.test(name),
++      ),
++    );
++}
++
+ describe("worktree inputs control", () => {
+   it("submits the default branch as soon as it mounts", async () => {
+     const { onChange } = render(null);
+@@ -412,6 +426,21 @@ describe("worktree inputs control", () => {
+     ).toContain("Reuse:code/app-feature");
+   });
+ 
++  it("lets the trigger label take the muted trigger's colour", async () => {
++    const fresh = render({ branch: { kind: "named", name: "release" } });
++    const trigger = fresh.slot.getByRole("combobox", { name: "Worktree" });
++    expect(trigger.classList).toContain("text-muted-foreground");
++    expect(trigger.classList).toContain("hover:text-foreground");
++    expect(trigger.classList).toContain("data-[state=open]:text-foreground");
++    expect(labelTextColours(trigger)).toEqual([]);
++    cleanup();
++
++    const reused = render({ kind: "existing", path: "/code/app-feature" });
++    expect(
++      labelTextColours(reused.slot.getByRole("combobox", { name: "Worktree" })),
++    ).toEqual([]);
++  });
++
+   it("drops the trigger prefix in a compact promptbox", async () => {
+     const { slot } = render({ branch: { kind: "named", name: "release" } });
+     const trigger = slot.getByRole("combobox", { name: "Worktree" });
+diff --git a/plugins/environment-git-worktree/app.tsx b/plugins/environment-git-worktree/app.tsx
+index e4f4ddf..95a1034 100644
+--- a/plugins/environment-git-worktree/app.tsx
++++ b/plugins/environment-git-worktree/app.tsx
+@@ -506,13 +506,10 @@ function WorktreeInputsControl({
+               className={COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS}
+             />
+             <span className="flex min-w-0 items-baseline gap-1 truncate">
+-              <span
+-                data-promptbox-hide-compact=""
+-                className="shrink-0 text-muted-foreground"
+-              >
++              <span data-promptbox-hide-compact="" className="shrink-0">
+                 {triggerPrefix}
+               </span>
+-              <span className="min-w-0 truncate font-medium text-foreground">
++              <span className="min-w-0 truncate font-medium">
+                 {triggerValue}
+               </span>
+             </span>
+diff --git a/plugins/environment-project-checkout/app.test.tsx b/plugins/environment-project-checkout/app.test.tsx
+index 55a2009..8c97865 100644
+--- a/plugins/environment-project-checkout/app.test.tsx
++++ b/plugins/environment-project-checkout/app.test.tsx
+@@ -1,6 +1,7 @@
+ // @vitest-environment jsdom
+ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
++import type { JsonValue } from "@get-bb/plugin-sdk/app";
+ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+ import { PROJECT_CHECKOUT_ENVIRONMENT_PROVIDER_ID } from "./provider-id.js";
+ 
+@@ -23,6 +24,20 @@ function inputsSlot() {
+   return registration;
+ }
+ 
++function labelTextColours(trigger: HTMLElement): string[] {
++  return [...trigger.querySelectorAll("span")]
++    .filter((element) =>
++      [...element.childNodes].some(
++        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
++      ),
++    )
++    .flatMap((element) =>
++      [...element.classList].filter((name) =>
++        /^text-(foreground|muted-foreground|subtle-foreground)/u.test(name),
++      ),
++    );
++}
++
+ describe("checkout inputs control", () => {
+   it("selects a remote branch before the new machine exists", async () => {
+     const onChange = vi.fn();
+@@ -102,6 +117,28 @@ describe("checkout inputs control", () => {
+     expect(chipText).toContain("origin/main");
+   });
+ 
++  it("lets every chip label take the muted trigger's colour", () => {
++    const values: JsonValue[] = [
++      null,
++      { branch: { kind: "existing", name: "release" } },
++      { branch: { kind: "new", baseBranch: "origin/main" } },
++    ];
++    for (const value of values) {
++      const slot = renderSlot(inputsSlot(), {
++        projectId: "project-1",
++        target: { kind: "existing-host", hostId: "host-a" },
++        value,
++        onChange: vi.fn(),
++      });
++      const trigger = slot.getByRole("combobox", { name: "Branch" });
++      expect(trigger.classList).toContain("text-muted-foreground");
++      expect(trigger.classList).toContain("hover:text-foreground");
++      expect(trigger.classList).toContain("data-[state=open]:text-foreground");
++      expect(labelTextColours(trigger)).toEqual([]);
++      cleanup();
++    }
++  });
++
+   it("keeps a seeded path while the branch changes", async () => {
+     const onChange = vi.fn();
+     const slot = renderSlot(
+diff --git a/plugins/environment-project-checkout/app.tsx b/plugins/environment-project-checkout/app.tsx
+index 7578efd..93c1064 100644
+--- a/plugins/environment-project-checkout/app.tsx
++++ b/plugins/environment-project-checkout/app.tsx
+@@ -223,13 +223,17 @@ function BranchPickerText({
+   label,
+   className,
+   compactAffixesInPromptbox = false,
++  muted = false,
+   wrap = false,
+ }: {
+   label: string;
+   className?: string;
+   compactAffixesInPromptbox?: boolean;
++  muted?: boolean;
+   wrap?: boolean;
+ }) {
++  const affixClassName = cn("shrink-0", !muted && "text-muted-foreground");
++  const emphasisClassName = cn("font-medium", !muted && "text-foreground");
+   const valueClassName = wrap
+     ? "min-w-0 whitespace-normal break-words"
+     : "min-w-0 truncate";
+@@ -240,7 +244,7 @@ function BranchPickerText({
+     return (
+       <span className={cn("flex min-w-0 items-baseline gap-1", className)}>
+         <span className={valueClassName}>New</span>
+-        <span {...compactAffixProps} className="shrink-0 text-muted-foreground">
++        <span {...compactAffixProps} className={affixClassName}>
+           branch
+         </span>
+       </span>
+@@ -259,13 +263,13 @@ function BranchPickerText({
+           className,
+         )}
+       >
+-        <span {...compactAffixProps} className="shrink-0 text-muted-foreground">
++        <span {...compactAffixProps} className={affixClassName}>
+           {parts.prefix} (
+         </span>
+-        <span className={cn(valueClassName, "font-medium text-foreground")}>
++        <span className={cn(valueClassName, emphasisClassName)}>
+           {parts.value}
+         </span>
+-        <span {...compactAffixProps} className="shrink-0 text-muted-foreground">
++        <span {...compactAffixProps} className={affixClassName}>
+           )
+         </span>
+       </span>
+@@ -279,10 +283,10 @@ function BranchPickerText({
+         className,
+       )}
+     >
+-      <span {...compactAffixProps} className="shrink-0 text-muted-foreground">
++      <span {...compactAffixProps} className={affixClassName}>
+         {parts.prefix}
+       </span>
+-      <span className={cn(valueClassName, "font-medium text-foreground")}>
++      <span className={cn(valueClassName, emphasisClassName)}>
+         {parts.value}
+       </span>
+     </span>
+@@ -471,6 +475,7 @@ function CheckoutInputsControl({
+               label={triggerLabel}
+               className="truncate"
+               compactAffixesInPromptbox
++              muted
+             />
+           </span>
+           <Icon

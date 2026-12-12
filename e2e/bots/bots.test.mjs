@@ -2073,6 +2073,7 @@ describe("1ma theme typography", () => {
                 popover: surface(composer.popover),
                 paneMenu: surface(composer.paneMenu),
                 moveTile: composer.moveTile,
+                modelTone: composer.modelTone,
                 pluginDialog: surface(pluginDialog.dialog),
                 botSelect: surface(pluginDialog.select),
                 compactChip,
@@ -2131,6 +2132,9 @@ describe("1ma theme typography", () => {
                 popover: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
                 paneMenu: desktop ? { radius: SHAPE.menu, shadow: wantShadow.menu } : null,
                 moveTile: desktop ? SHAPE.menuItem : null,
+                modelTone: desktop
+                  ? { rest: "muted", hover: "foreground", open: "foreground" }
+                  : null,
                 pluginDialog: { radius: SHAPE.dialog, shadow: wantShadow.dialog },
                 botSelect: { radius: SHAPE.control, shadow: wantShadow.field },
                 compactChip: SHAPE.button,
