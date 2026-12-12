@@ -6143,7 +6143,7 @@
 ["first with `useSdk().terminals.create`, whose scope chooses the thread,","first with `useSdk().terminals.create`, whose scope chooses the task,"],
 ["first, across the whole thread, including messages bb has not loaded or drawn.","first, across the whole task, including messages 1ma has not loaded or drawn."],
 ["first, or bb shuts down, BB ignores the tool's result and tells the agent,","first, or 1ma shuts down, 1ma ignores the tool's result and tells the agent,"],
-["focus, accept a dropped thread, run other plugins' popups and take voice","focus, accept a dropped task, run other plugins' popups and take voice"],
+["focus, accept a dropped thread or files, run other plugins' popups and take","focus, accept a dropped task or files, run other plugins' popups and take"],
 ["fold in state a sidebar thread's `indicator` leaves out, such as collapsed","fold in state a sidebar task's `indicator` leaves out, such as collapsed"],
 ["for 1–200 threads in one request, archived and deleted threads included, and","for 1–200 tasks in one request, archived and deleted tasks included, and"],
 ["for a thread shown inside a panel. A crash","for a task shown inside a panel. A crash"],
