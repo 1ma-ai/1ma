@@ -1917,18 +1917,17 @@ describe("1ma-sidebar with the bots block", () => {
       await waitDrawn(page, threadLink(page, fixture.plain), "plain-thread");
       // A project lists its first five threads; the ones the block hands back
       // can sit under "Show N more", which the sidebar may fold again while it
-      // settles, so it is opened until they show. The sidebar draws rows only
-      // near the screen and keeps them once drawn, and Alpha's open list
-      // reaches past it, so the list is scrolled on until Beta's row is drawn.
+      // settles, so it is opened until they show. The sidebar draws only the
+      // rows near the screen, and the rows compared here span Alpha's open list
+      // and Beta, so the window is made tall enough to hold the whole list.
+      await page.setViewportSize({ width: VIEWPORT.width, height: 2400 });
       const handedBack = [fixture.v1, fixture.v2, fixture.h1];
       await waitFor("the conversations the block hands back", 30 * SECOND, async () => {
         for (const label of await page.locator("[data-sidebar-show-more-label]").all()) {
           if (/^Show \d+ more$/.test((await label.textContent()) ?? "")) await label.click();
         }
         const shown = await Promise.all(handedBack.map((id) => threadLink(page, id).isVisible()));
-        if (shown.every(Boolean)) return true;
-        await page.locator("[data-sidebar-thread-id]").last().scrollIntoViewIfNeeded();
-        return false;
+        return shown.every(Boolean);
       }).catch(async (error) => {
         await screenshot(page, "failed-sidebar-bots-disabled");
         const rows = await Promise.all(
