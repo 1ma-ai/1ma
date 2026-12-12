@@ -1290,6 +1290,7 @@
 ["plugins/thread-list/app/list/TopLevelSidebarSection.tsx","\"relative z-20 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none ring-sidebar-ring focus-visible:ring-2\","],
 ["plugins/thread-list/app/list/TopLevelSidebarSection.tsx","\"rounded-compact pr-0 transition-colors\","],
 ["plugins/thread-list/app/rows/SidebarChildToggleChevron.tsx","\"z-10 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none ring-sidebar-ring focus-visible:ring-2\","],
+["plugins/thread-list/app/rows/SidebarTreeBranch.tsx","<span className=\"absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-compact border-s border-b border-current\" />"],
 ["plugins/thread-list/app/rows/ThreadRow.tsx","\"after:pointer-events-none after:absolute after:inset-x-1 after:-bottom-px after:h-0.5 after:rounded-full after:bg-sidebar-ring after:content-['']\","],
 ["plugins/thread-list/app/rows/ThreadRow.tsx","\"before:pointer-events-none before:absolute before:inset-x-1 before:-top-px before:h-0.5 before:rounded-full before:bg-sidebar-ring before:content-['']\","],
 ["plugins/thread-list/app/rows/ThreadRow.tsx","\"rounded-md p-0\","],

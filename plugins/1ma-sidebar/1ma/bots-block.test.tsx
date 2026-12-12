@@ -203,6 +203,22 @@ function threadIdsIn(element: HTMLElement): string[] {
   ).filter((id): id is string => id !== null);
 }
 
+function rowOf(threadId: string): HTMLElement | null {
+  return (
+    botElement("bot_m")
+      .querySelector(`[data-sidebar-thread-id="${threadId}"]`)
+      ?.closest<HTMLElement>(".bb-sidebar-hover-actions-row") ?? null
+  );
+}
+
+function branchOf(row: Element | null | undefined): string | null {
+  return (
+    row
+      ?.querySelector(":scope > [data-sidebar-tree-branch]")
+      ?.getAttribute("data-sidebar-tree-branch") ?? null
+  );
+}
+
 afterEach(() => {
   cleanup();
   resetPreferencesSyncForTest();
@@ -780,6 +796,16 @@ describe("nested conversations of a bot", () => {
       "thr_first",
       "thr_spawned",
     ]);
+  });
+
+  it("hang from the bot's line, which ends at the last open one without a Done row", async () => {
+    await rows([]);
+    expect(rowOf("thr_main")?.style.marginLeft).toBe("24px");
+    expect(branchOf(rowOf("thr_main"))).toBe("through");
+    expect(branchOf(rowOf("thr_parent"))).toBe("last");
+    expect(rowOf("thr_second")?.style.marginLeft).toBe("48px");
+    expect(branchOf(rowOf("thr_second"))).toBe("through");
+    expect(branchOf(rowOf("thr_spawned"))).toBe("last");
   });
 
   it("a done sub-chat leaves its open parent and is counted on its own", async () => {
@@ -1985,6 +2011,28 @@ describe("a coworker's open conversations", () => {
     fireEvent.click(more);
     await within(botElement("bot_m")).findByRole("button", { name: "Show less" });
     expect(threadIdsIn(botElement("bot_m"))).toEqual(ids);
+  });
+
+  it("hang from the coworker's line down to Done, which ends it", async () => {
+    render({ bots: () => ({ bots: [bot] }), threads });
+    await screen.findByText("Marketer");
+    const more = await within(botElement("bot_m")).findByRole("button", {
+      name: "Show 2 more",
+    });
+    for (const id of ids.slice(0, 5)) {
+      expect(rowOf(id)?.style.marginLeft).toBe("24px");
+      expect(branchOf(rowOf(id))).toBe("through");
+    }
+    expect(more.style.marginLeft).toBe("24px");
+    expect(branchOf(more)).toBe("through");
+    const done = screen.getByText(/^Done: /u).closest("button");
+    expect(done?.style.marginLeft).toBe("24px");
+    expect(done?.style.paddingLeft).toBe("8px");
+    expect(branchOf(done)).toBe("last");
+    fireEvent.click(done!);
+    expect(branchOf(done)).toBe("through");
+    expect(branchOf(rowOf("thr_c_done"))).toBe("last");
+    expect(botElement("bot_m").querySelector("[data-sidebar-tree-line]")).toBeNull();
   });
 
   it("show them all at 0", async () => {

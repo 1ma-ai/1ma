@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { LIST_HOVER_TRANSITION } from "./motion";
 import {
   COARSE_POINTER_ROW_HEIGHT_CLASS,
@@ -65,6 +66,15 @@ export function getSidebarThreadGroupLineLeft(depth: number): number {
     getSidebarThreadRowPaddingLeft(depth) +
     SIDEBAR_THREAD_ROW_GLYPH_CENTER_OFFSET_PX
   );
+}
+
+export function getSidebarTreeRowStyle(depth: number): CSSProperties {
+  const inset = depth * SIDEBAR_THREAD_ROW_DEPTH_STEP_PX;
+  return {
+    marginLeft: inset,
+    paddingLeft: SIDEBAR_THREAD_ROW_BASE_PADDING_PX,
+    width: `calc(100% - ${inset}px)`,
+  };
 }
 
 export const SIDEBAR_ROW_INTERACTIVE_STATE_CLASS = `cursor-pointer ${SIDEBAR_ROW_TEXT_CLASS} hover:bg-sidebar-accent hover:text-sidebar-accent-foreground`;

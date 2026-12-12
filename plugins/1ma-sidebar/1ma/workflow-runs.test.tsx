@@ -50,11 +50,11 @@ const threads = [working, quiet];
 
 const selected = vi.fn();
 
-function Tree() {
+function Tree({ list = threads }: { list?: typeof threads }) {
   return (
     <ProjectThreadTree
       onProjectSelect={selected}
-      threadListState={{ status: "ready", threads }}
+      threadListState={{ status: "ready", threads: list }}
       compareThreads={(a, b) => b.id.localeCompare(a.id)}
       collapsedThreadIds={new Set()}
       collapsedEnvironmentIds={new Set()}
@@ -65,11 +65,11 @@ function Tree() {
 }
 
 // Runs answer for thr_working only, as Workflows does for a thread.
-function show(runs: () => unknown, enabled = true) {
+function show(runs: () => unknown, enabled = true, list = threads) {
   const asked: string[] = [];
   const view = renderSlot(
     { component: Slot },
-    { children: <Tree /> },
+    { children: <Tree list={list} /> },
     {
       rpc: {
         "1ma.workflowsEnabled": () => ({ enabled }),
@@ -180,4 +180,74 @@ it("draws nothing when the Workflows plugin does not answer", async () => {
   await waitFor(() => expect(view.asked).toContain("thr_working"));
   expect(rowOf("thr_working")).not.toBeNull();
   expect(screen.queryAllByRole("button", { name: /running|queued/ })).toEqual([]);
+});
+
+it("hangs runs and their agents from their parent's line like the thread's children", async () => {
+  const under = (id: string, extra: Parameters<typeof makeSidebarThread>[0] = {}) =>
+    makeSidebarThread({ id, title: id, parentThreadId: "thr_top", ...extra });
+  const top = makeSidebarThread({ id: "thr_top", title: "Top" });
+  const runs = () => ({
+    runs: [
+      run("wfr_1", "review-changes", "running", [agent("a", "running"), agent("b", "running")]),
+      run("wfr_2", "nightly", "running", [agent("c", "running")]),
+    ],
+  });
+  const branchOf = (element: Element | null | undefined) =>
+    element
+      ?.querySelector(":scope > [data-sidebar-tree-branch]")
+      ?.getAttribute("data-sidebar-tree-branch") ?? null;
+  const ownLine = (element: Element | null | undefined) =>
+    element?.querySelector<HTMLElement>(":scope > [data-sidebar-tree-line]") ?? null;
+  const rowOfThread = (id: string) => rowOf(id).closest(".bb-sidebar-hover-actions-row");
+
+  show(runs, true, [top, under("thr_working"), under("thr_quiet")]);
+  const review = await screen.findByRole("button", { name: "review-changes, 2 running" });
+  const nightly = screen.getByRole("button", { name: "nightly, 1 running" });
+  expect(review.style.marginLeft).toBe("48px");
+  expect(review.style.paddingLeft).toBe("8px");
+  expect([branchOf(review), branchOf(nightly)]).toEqual(["through", "last"]);
+  const box = review.closest("[data-workflow-runs]");
+  expect(ownLine(box)?.style.left).toBe("16px");
+  expect(ownLine(box)?.classList).toContain("-top-px");
+  expect(ownLine(box)?.classList).toContain("m-0");
+  fireEvent.click(review);
+  const a = screen.getByRole("button", { name: "agent a" });
+  const b = screen.getByRole("button", { name: "agent b" });
+  expect(a.style.marginLeft).toBe("72px");
+  expect([branchOf(a), branchOf(b)]).toEqual(["through", "last"]);
+  const agents = a.parentElement;
+  expect(ownLine(agents)?.style.left).toBe("40px");
+  expect(ownLine(agents)?.classList).toContain("-top-px");
+  expect(ownLine(agents)?.classList).toContain("m-0");
+  fireEvent.click(nightly);
+  const c = screen.getByRole("button", { name: "agent c" });
+  expect(branchOf(c)).toBe("last");
+  expect(ownLine(c.parentElement)).toBeNull();
+  cleanup();
+
+  show(runs, true, [
+    top,
+    under("thr_working"),
+    makeSidebarThread({ id: "thr_inner", title: "Inner", parentThreadId: "thr_working" }),
+    under("thr_quiet"),
+  ]);
+  const grouped = await screen.findByRole("button", { name: "review-changes, 2 running" });
+  const later = screen.getByRole("button", { name: "nightly, 1 running" });
+  expect([branchOf(grouped), branchOf(later)]).toEqual(["through", "through"]);
+  expect(branchOf(rowOfThread("thr_inner"))).toBe("last");
+  const runsBox = grouped.closest("[data-workflow-runs]");
+  const children = rowOfThread("thr_inner")?.closest("[data-sidebar-sticky-group] > div");
+  expect(children?.contains(runsBox!)).toBe(true);
+  expect(after(runsBox!, rowOf("thr_inner"))).toBe(true);
+  expect(ownLine(runsBox)).toBeNull();
+  fireEvent.click(later);
+  expect(ownLine(screen.getByRole("button", { name: "agent c" }).parentElement)?.style.left).toBe(
+    "40px",
+  );
+  cleanup();
+
+  show(runs, true, [top, under("thr_working")]);
+  const last = await screen.findByRole("button", { name: "review-changes, 2 running" });
+  expect(branchOf(screen.getByRole("button", { name: "nightly, 1 running" }))).toBe("last");
+  expect(ownLine(last.closest("[data-workflow-runs]"))).toBeNull();
 });

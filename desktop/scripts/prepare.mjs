@@ -11,6 +11,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkDesignInventory } from "./design-inventory.mjs";
+import { SCAFFOLD, checkRegistry, pinRegistry } from "./registry.mjs";
 import { applySeries, checkoutUpstream, describeFailures, git } from "./series.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -41,7 +42,7 @@ function parseArgs(argv) {
   const index = argv.indexOf("--out");
   if (index === -1 || !argv[index + 1]) {
     throw new Error(
-      "usage: node desktop/scripts/prepare.mjs --out <empty directory> [--no-rebrand | --update-rebrand-lock] [--update-design-lock]",
+      "usage: node desktop/scripts/prepare.mjs --out <empty directory> [--no-rebrand | [--update-rebrand-lock] [--update-registry-lock]] [--update-design-lock]",
     );
   }
   return {
@@ -49,10 +50,18 @@ function parseArgs(argv) {
     rebrand: !argv.includes("--no-rebrand"),
     updateLock: argv.includes("--update-rebrand-lock"),
     updateDesignLock: argv.includes("--update-design-lock"),
+    updateRegistryLock: argv.includes("--update-registry-lock"),
   };
 }
 
-const { out, rebrand, updateLock, updateDesignLock } = parseArgs(process.argv.slice(2));
+const { out, rebrand, updateLock, updateDesignLock, updateRegistryLock } = parseArgs(
+  process.argv.slice(2),
+);
+const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" });
+const oneMaCommit = head.status === 0 ? head.stdout.trim() : "";
+if (!/^[0-9a-f]{40}$/.test(oneMaCommit)) {
+  throw new Error(`cannot read the 1ma commit to record in the provenance: ${head.stderr}`);
+}
 if (existsSync(out) && readdirSync(out).length > 0) {
   throw new Error(`${out} is not empty; prepare writes a fresh tree`);
 }
@@ -95,8 +104,9 @@ if (rebrand) {
     loadRules,
     rebrandTree,
     requireEveryRuleMatches,
+    withOneMaCommit,
   } = await import("./rebrand.mjs");
-  const rules = loadRules();
+  const rules = withOneMaCommit(loadRules(), oneMaCommit);
   const result = rebrandTree(out, rules, { write: true });
   requireEveryRuleMatches(result.unmatched);
   for (const { run, writes } of rules.derived) {
@@ -107,7 +117,14 @@ if (rebrand) {
     if (generated.status !== 0) throw new Error(`${run} failed:\n${generated.stderr}`);
     console.log(`regenerated ${writes} from the renamed sources`);
   }
-  const staged = [...result.changed, ...rules.derived.map(({ writes }) => writes)];
+  pinRegistry(out, oneMaCommit);
+  checkRegistry(out, { update: updateRegistryLock });
+  console.log(
+    updateRegistryLock
+      ? "wrote desktop/registry/r; review its diff before committing"
+      : `the plugin component registry matches desktop/registry/r; new plugins take it from 1ma ${oneMaCommit.slice(0, 7)}`,
+  );
+  const staged = [...result.changed, ...rules.derived.map(({ writes }) => writes), SCAFFOLD];
   const inventory = formatInventory(result.inventory);
   const lockPath = path.join(REBRAND_DIR, "inventory.json");
   if (updateLock) {
@@ -142,11 +159,6 @@ if (rebrand) {
   );
 }
 
-const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" });
-const oneMaCommit = head.status === 0 ? head.stdout.trim() : "";
-if (!/^[0-9a-f]{40}$/.test(oneMaCommit)) {
-  throw new Error(`cannot read the 1ma commit to record in the provenance: ${head.stderr}`);
-}
 const provenance = {
   upstream,
   patches,

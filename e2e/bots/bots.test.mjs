@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
@@ -717,6 +719,21 @@ describe("1ma-sidebar with the bots block", () => {
       "--parent-thread",
       fixture.parent,
     ]);
+    // Two open children with a child each: whichever the list shows first is
+    // an open child with a sibling below it.
+    fixture.treeRoot = regularThread(projects.alpha, "Tree root");
+    fixture.treeMids = ["Tree mid one", "Tree mid two"].map((title) =>
+      regularThread(projects.alpha, title, "[stub:reply mid]", [
+        "--parent-thread",
+        fixture.treeRoot,
+      ]),
+    );
+    fixture.treeLeaves = fixture.treeMids.map((mid, index) =>
+      regularThread(projects.alpha, `Tree leaf ${index + 1}`, "[stub:reply leaf]", [
+        "--parent-thread",
+        mid,
+      ]),
+    );
     fixture.v1 = await startConversation(fixture.visible, "[stub:reply v1]", projects.alpha);
     fixture.v2 = await startConversation(fixture.visible, "[stub:reply v2]", projects.alpha);
     fixture.h1 = await startConversation(fixture.hidden, "[stub:reply h1]", projects.beta);
@@ -724,9 +741,17 @@ describe("1ma-sidebar with the bots block", () => {
     await rename(fixture.v2, "Bot conversation two");
     await rename(fixture.h1, "Hidden bot conversation");
     await Promise.all(
-      [fixture.plain, fixture.parent, fixture.parentChild, fixture.v1, fixture.v2, fixture.h1].map(
-        (id) => waitTurns(id, 1),
-      ),
+      [
+        fixture.plain,
+        fixture.parent,
+        fixture.parentChild,
+        fixture.treeRoot,
+        ...fixture.treeMids,
+        ...fixture.treeLeaves,
+        fixture.v1,
+        fixture.v2,
+        fixture.h1,
+      ].map((id) => waitTurns(id, 1)),
     );
     const detail = await rpc("bots.v1.get", { botId: fixture.hidden.id });
     await rpc("bots.v1.update", {
@@ -984,6 +1009,184 @@ describe("1ma-sidebar with the bots block", () => {
         await context.close();
       }
     });
+  }
+
+  // Owner, 11.12.2026: tree rows hang from their parent's line as in t3. A
+  // child row starts right of the line, each child joins it with a rounded
+  // branch at its middle, and the line stops at the last child. The selected
+  // stock child is the last one; a bot's first conversation is not.
+  for (const device of Object.keys(DEVICES)) {
+    for (const theme of ["light", "dark"]) {
+      it(`hangs tree rows from their parent's line on a ${device} in the ${theme} theme`, async () => {
+        const context = await browser.newContext({ ...DEVICES[device], colorScheme: theme });
+        const page = await context.newPage();
+        const problems = [];
+        page.on("pageerror", (error) => problems.push(error.message));
+        try {
+          await page.goto(
+            `${server.url}/projects/${projects.alpha}/threads/${fixture.parentChild}`,
+          );
+          await page
+            .getByRole("button", { name: "Skip setup" })
+            .click({ timeout: 20 * SECOND })
+            .catch(() => {});
+          if (device === "phone") {
+            await page
+              .getByRole("button", { name: /^toggle sidebar/i })
+              .first()
+              .click();
+          }
+          await waitDrawn(page, threadLink(page, fixture.parentChild), `tree-${device}-${theme}`);
+          await expandBot(page, "Visual Bot");
+          await threadLink(page, fixture.v2).waitFor({ timeout: 30 * SECOND });
+          await page.mouse.move(0, 0);
+          const tree = await page.evaluate(
+            ({ parent, child, v1, v2, botId }) => {
+              const rect = (element) => {
+                const { left, right, top, bottom } = element.getBoundingClientRect();
+                return { left, right, top, bottom };
+              };
+              const rowOf = (id) =>
+                document
+                  .querySelector(`a[data-sidebar-thread-id="${id}"]`)
+                  .closest(".bb-sidebar-hover-actions-row");
+              const of = (row) => {
+                const branch = row.querySelector(":scope > [data-sidebar-tree-branch]");
+                return {
+                  row: rect(row),
+                  kind: branch?.getAttribute("data-sidebar-tree-branch") ?? null,
+                  branch: branch ? rect(branch) : null,
+                  fill: getComputedStyle(row).backgroundColor,
+                };
+              };
+              return {
+                parent: rect(rowOf(parent)),
+                bot: rect(document.querySelector(`[data-bot-id="${botId}"] [data-1ma-bot-row]`)),
+                child: of(rowOf(child)),
+                conversations: [v1, v2].map((id) => of(rowOf(id))),
+              };
+            },
+            {
+              parent: fixture.parent,
+              child: fixture.parentChild,
+              v1: fixture.v1,
+              v2: fixture.v2,
+              botId: fixture.visible.id,
+            },
+          );
+          await page.screenshot({
+            path: `${screenshotDir}/tree-${device}-${theme}.png`,
+            clip: {
+              x: tree.parent.left,
+              y: Math.min(tree.parent.top, tree.bot.top) - 8,
+              width: tree.parent.right - tree.parent.left,
+              height:
+                Math.max(tree.child.row.bottom, ...tree.conversations.map((c) => c.row.bottom)) -
+                Math.min(tree.parent.top, tree.bot.top) +
+                16,
+            },
+          });
+          const { child } = tree;
+          const [first, last] = [...tree.conversations].sort((a, b) => a.row.top - b.row.top);
+          const step = (row, parent) => Math.round(row.left - parent.left);
+          assert.notEqual(child.fill, first.fill, "the stock child is the open task, filled");
+          assert.deepEqual(
+            {
+              child: [step(child.row, tree.parent), child.kind],
+              first: [step(first.row, tree.bot), first.kind],
+              last: [step(last.row, tree.bot), last.kind],
+            },
+            { child: [24, "last"], first: [24, "through"], last: [24, "last"] },
+            "children start one step right of their parent and only the last one ends the line",
+          );
+          for (const { row, branch } of [child, first, last]) {
+            assert.equal(
+              Math.round(branch.right),
+              Math.round(row.left),
+              "the branch meets the row's left edge",
+            );
+          }
+
+          // The line is the branch's left edge. It runs from the top of a
+          // last child down to its middle and no further; past a child that
+          // is not the last, it goes on.
+          const lineX = (entry) => Math.round(entry.branch.left);
+          const empty = async (entry, y) => pixelAt(page, lineX(entry) - 4, y);
+          const childTop = Math.round(child.row.top) + 2;
+          const childBelow = Math.round(child.row.bottom) - 3;
+          assert.notDeepEqual(
+            await pixelAt(page, lineX(child), childTop),
+            await empty(child, childTop),
+            "the line reaches the last child",
+          );
+          assert.deepEqual(
+            await pixelAt(page, lineX(child), childBelow),
+            await empty(child, childBelow),
+            "the line stops at the last child's middle",
+          );
+          const firstBelow = Math.round(first.row.bottom) - 3;
+          assert.notDeepEqual(
+            await pixelAt(page, lineX(first), firstBelow),
+            await empty(first, firstBelow),
+            "the line goes on past a child that is not the last",
+          );
+          const middle = Math.round((child.row.top + child.row.bottom) / 2);
+          assert.deepEqual(
+            await pixelAt(page, Math.round(child.row.left) + 2, middle),
+            await pixelAt(page, Math.round(child.row.left) + 6, middle),
+            "the selected child's fill starts at its left edge: no line runs inside it",
+          );
+
+          // Past an open child that is not the last, the line runs down to
+          // the bottom pixel of that child's last row and on into the next
+          // child's branch, with no pixel missing.
+          const tops = await Promise.all(
+            fixture.treeMids.map((id) =>
+              threadLink(page, id).evaluate(
+                (link) => link.closest(".bb-sidebar-hover-actions-row").getBoundingClientRect().top,
+              ),
+            ),
+          );
+          const open = tops[0] < tops[1] ? 0 : 1;
+          await threadLink(page, fixture.treeLeaves[open]).scrollIntoViewIfNeeded();
+          const subtree = await page.evaluate(
+            ({ mid, leaf, next }) => {
+              const rowOf = (id) =>
+                document
+                  .querySelector(`a[data-sidebar-thread-id="${id}"]`)
+                  .closest(".bb-sidebar-hover-actions-row");
+              const branch = rowOf(mid).querySelector(":scope > [data-sidebar-tree-branch]");
+              return {
+                kind: branch?.getAttribute("data-sidebar-tree-branch") ?? null,
+                lineX: branch ? branch.getBoundingClientRect().left : null,
+                leafBottom: rowOf(leaf).getBoundingClientRect().bottom,
+                nextTop: rowOf(next).getBoundingClientRect().top,
+              };
+            },
+            {
+              mid: fixture.treeMids[open],
+              leaf: fixture.treeLeaves[open],
+              next: fixture.treeMids[1 - open],
+            },
+          );
+          assert.equal(subtree.kind, "through", "the open child shown first is not the last");
+          const subtreeX = Math.round(subtree.lineX);
+          for (const [y, where] of [
+            [Math.ceil(subtree.leafBottom) - 1, "at the bottom pixel of the open child's last row"],
+            [Math.round(subtree.nextTop) - 1, "in the gap above the next child"],
+          ]) {
+            assert.notDeepEqual(
+              await pixelAt(page, subtreeX, y),
+              await pixelAt(page, subtreeX - 4, y),
+              `the line has no hole ${where}`,
+            );
+          }
+          assert.deepEqual(problems, []);
+        } finally {
+          await context.close();
+        }
+      });
+    }
   }
 
   it("starts from the compact sidebar and the standard mention menu with first-turn tools", async () => {
@@ -1716,11 +1919,40 @@ describe("1ma-sidebar with the bots block", () => {
     const { context, page } = await openApp(browser, "light");
     try {
       await waitDrawn(page, threadLink(page, fixture.plain), "plain-thread");
-      await Promise.all(
-        [fixture.v1, fixture.v2, fixture.h1].map((id) =>
-          threadLink(page, id).waitFor({ timeout: 30 * SECOND }),
-        ),
-      );
+      // A project lists its first five threads; the ones the block hands back
+      // can sit under "Show N more", which the sidebar may fold again while it
+      // settles, so it is opened until they show. The sidebar draws only the
+      // rows near the screen, and the rows compared here span Alpha's open list
+      // and Beta, so the window is made tall enough to hold the whole list.
+      await page.setViewportSize({ width: VIEWPORT.width, height: 2400 });
+      const handedBack = [fixture.v1, fixture.v2, fixture.h1];
+      await waitFor("the conversations the block hands back", 30 * SECOND, async () => {
+        for (const label of await page.locator("[data-sidebar-show-more-label]").all()) {
+          if (/^Show \d+ more$/.test((await label.textContent()) ?? "")) await label.click();
+        }
+        const shown = await Promise.all(handedBack.map((id) => threadLink(page, id).isVisible()));
+        return shown.every(Boolean);
+      }).catch(async (error) => {
+        await screenshot(page, "failed-sidebar-bots-disabled");
+        const rows = await Promise.all(
+          handedBack.map(async (id) => {
+            const link = threadLink(page, id);
+            const count = await link.count();
+            const box = count > 0 ? await link.first().boundingBox() : null;
+            return { id, count, visible: await link.isVisible(), box };
+          }),
+        );
+        const sidebar = await page
+          .locator("[data-sidebar-thread-id]")
+          .evaluateAll((links) =>
+            links.map(
+              (link) => `${link.getAttribute("data-sidebar-thread-id")} ${link.textContent}`,
+            ),
+          );
+        throw new Error(`${error.message}\n${JSON.stringify(rows)}\n${sidebar.join("\n")}`, {
+          cause: error,
+        });
+      });
       const layout = await groupsOf(
         page,
         ["Alpha", "Beta"],
@@ -2243,6 +2475,36 @@ describe("1ma theme typography", () => {
       }
     }
   }
+});
+
+// Owner, 11.12.2026 (D9): a plugin made in 1ma takes its components from
+// 1ma's registry, the one this build was prepared with, so they carry 1ma's
+// corners, shadows and type instead of bb's.
+describe("components for a plugin made in 1ma", () => {
+  it("come from the registry committed with this build", async () => {
+    const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+    const commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" });
+    assert.equal(commit.status, 0, commit.stderr);
+    const url = `https://raw.githubusercontent.com/1ma-ai/1ma/${commit.stdout.trim()}/desktop/registry/r/{name}.json`;
+    const dir = mkdtempSync(path.join(tmpdir(), "1ma-plugin-new-"));
+    try {
+      server.bb(["plugin", "new", "registry-probe"], { cwd: dir });
+      const components = JSON.parse(
+        readFileSync(path.join(dir, "bb-plugin-registry-probe", "components.json"), "utf8"),
+      );
+      assert.deepEqual(components.registries, { "@bb": url });
+      for (const name of ["button", "dialog", "card"]) {
+        const response = await fetch(url.replace("{name}", name));
+        assert.equal(response.status, 200, `${name}: ${response.status}`);
+        assert.deepEqual(
+          await response.json(),
+          JSON.parse(readFileSync(path.join(repo, `desktop/registry/r/${name}.json`), "utf8")),
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("the webhook gateway in front of the server", () => {

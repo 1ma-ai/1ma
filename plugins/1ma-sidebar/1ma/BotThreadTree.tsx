@@ -55,6 +55,7 @@ export function BotThreadTree({
     limit,
     selectedThreadId: tree.selectedThreadId,
     depth: tree.depthOffset ?? 0,
+    treeEnd: tree.treeEnd,
   });
   const move = useRpcMutation({
     contract: botsRpc,

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "question-form-host",
+  "type": "registry:ui",
+  "title": "question-form-host",
+  "description": "1ma ui \"question-form-host\" — vendored from the 1ma app's own source (version-matched to this 1ma release).",
+  "files": [
+    {
+      "path": "registry/components/ui/question-form-host.tsx",
+      "content": "import {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormAction,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@get-bb/plugin-sdk/app\";\n\nexport type QuestionFormHost = ExperimentalQuestionFormHost;\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\nexport type QuestionFormAction = ExperimentalQuestionFormAction;\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n",
+      "type": "registry:ui",
+      "target": "components/ui/question-form-host.tsx"
+    }
+  ]
+}

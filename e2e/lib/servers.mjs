@@ -89,8 +89,9 @@ export class Server {
     await exited;
   }
 
-  bb(args, { input } = {}) {
+  bb(args, { input, cwd } = {}) {
     const result = spawnSync(process.execPath, [this.bbCli, ...args], {
+      cwd,
       env: cleanEnv({ HOME: this.home, BB_SERVER_URL: this.url, BB_DATA_DIR: this.dataDir }),
       encoding: "utf8",
       input,

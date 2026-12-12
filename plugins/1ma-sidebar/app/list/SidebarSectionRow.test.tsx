@@ -52,7 +52,7 @@ afterEach(() => {
 
 describe("SidebarSectionRow", () => {
   it("renders the section name before the disclosure without a sidebar icon", () => {
-    const result = renderSectionRow({});
+    const result = renderSectionRow({ treeBranch: "last" });
 
     const disclosure = screen.getByRole("button", {
       name: "Collapse Nested work section",
@@ -66,7 +66,13 @@ describe("SidebarSectionRow", () => {
       label.compareDocumentPosition(disclosure) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).not.toBe(0);
-    expect(row?.style.paddingLeft).toBe("32px");
+    expect(row?.style.marginLeft).toBe("24px");
+    expect(row?.style.paddingLeft).toBe("8px");
+    expect(
+      row
+        ?.querySelector(":scope > [data-sidebar-tree-branch]")
+        ?.getAttribute("data-sidebar-tree-branch"),
+    ).toBe("last");
     expect(row?.classList.contains(SIDEBAR_GROUP_TEXT_CLASS)).toBe(true);
     for (const token of SIDEBAR_CONTROL_STATE_CLASS.split(" ")) {
       expect(disclosure.classList.contains(token)).toBe(true);
