@@ -1927,7 +1927,24 @@ describe("1ma-sidebar with the bots block", () => {
         return shown.every(Boolean);
       }).catch(async (error) => {
         await screenshot(page, "failed-sidebar-bots-disabled");
-        throw error;
+        const rows = await Promise.all(
+          handedBack.map(async (id) => {
+            const link = threadLink(page, id);
+            const count = await link.count();
+            const box = count > 0 ? await link.first().boundingBox() : null;
+            return { id, count, visible: await link.isVisible(), box };
+          }),
+        );
+        const sidebar = await page
+          .locator("[data-sidebar-thread-id]")
+          .evaluateAll((links) =>
+            links.map(
+              (link) => `${link.getAttribute("data-sidebar-thread-id")} ${link.textContent}`,
+            ),
+          );
+        throw new Error(`${error.message}\n${JSON.stringify(rows)}\n${sidebar.join("\n")}`, {
+          cause: error,
+        });
       });
       const layout = await groupsOf(
         page,
