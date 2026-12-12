@@ -251,6 +251,8 @@ const botId = z.object({ botId: z.string() });
 const threadId = z.object({ threadId: z.string() });
 const keys = z.object({ keys: z.array(z.string()).max(THREAD_IDS_MAX) });
 const ok = z.object({ ok: z.literal(true) });
+// GitHub webhooks 1ma could not remove, by repository, with GitHub's reason.
+const gitHubLeft = z.array(z.object({ repo: z.string(), reason: z.string() }));
 
 // What a read shows; the store marks the same names stale where it writes.
 export const tags = {
@@ -536,7 +538,7 @@ export const botsReads = {
 export const botsWrites = {
   "bots.v1.create": { input: createBotInput, output: releasedDetailSchema },
   "bots.v1.update": { input: updateBotInput, output: releasedDetailSchema },
-  "bots.v1.remove": { input: botId, output: ok },
+  "bots.v1.remove": { input: botId, output: ok.extend({ left: gitHubLeft }) },
   "bots.v1.setHidden": {
     input: z.object({ botId: z.string(), hidden: z.boolean() }),
     output: ok,
@@ -596,12 +598,16 @@ export const routineWrites = {
     input: routineId,
     output: z.object({ threadId: z.string().nullable() }),
   },
-  "bots.v2.removeRoutine": { input: routineId, output: ok },
+  "bots.v2.removeRoutine": { input: routineId, output: ok.extend({ left: gitHubLeft }) },
   // A new address for an event routine, shown this once; the old one stops.
   "bots.v2.newRoutineAddress": {
     input: routineId,
     // A GitHub routine's address goes into GitHub: none is shown.
-    output: z.object({ address: z.string().nullable(), key: z.string().nullable() }),
+    output: z.object({
+      address: z.string().nullable(),
+      key: z.string().nullable(),
+      left: gitHubLeft,
+    }),
   },
   // The sender's own signing key; it is never shown again.
   "bots.v2.setRoutineSenderKey": {

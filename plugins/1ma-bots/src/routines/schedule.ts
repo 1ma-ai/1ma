@@ -16,10 +16,18 @@ export interface EventFilter {
   pick: string[];
 }
 
-// The webhook 1ma installed in a GitHub repository.
+// The webhook 1ma installed in a GitHub repository, and the key it was
+// installed with: the routine is connected while that key is its own.
 export interface GitHubHook {
   repo: string;
   id: number;
+  keyId: string;
+}
+
+// A webhook 1ma could not remove from a repository, and why.
+export interface GitHubLeft {
+  repo: string;
+  reason: string;
 }
 
 export type EventSignature =

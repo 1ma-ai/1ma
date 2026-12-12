@@ -87,6 +87,7 @@ import {
   spawnGh,
   type GhRunner,
 } from "./src/routines/github.js";
+import type { GitHubLeft } from "./src/routines/schedule.js";
 import { createHookIntake, HOOKS_PATH } from "./src/routines/hooks.js";
 import { routineKeys } from "./src/routines/keys.js";
 import { eventMessage } from "./src/routines/payload.js";
@@ -105,6 +106,7 @@ import {
 import {
   coworkerRoutinesTool,
   eventsReport,
+  leftLines,
   ROUTINE_TOOLS,
   routineActions,
   routineTools,
@@ -1955,6 +1957,7 @@ export default function botsPlugin(
     keys: routineKeyFiles,
     pausedAll,
     warn: (message) => bb.log.warn(message),
+    pinged: (routineId) => gitHub.pinged(routineId),
   });
   bb.http.route("POST", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
   bb.http.route("GET", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
@@ -2198,14 +2201,19 @@ export default function botsPlugin(
     "bots.v1.update": (input, ctx) => store.releasedDetail(update(input, actorOf(ctx)).id),
     "bots.v2.create": (input, ctx) => create(input, actorOf(ctx)),
     "bots.v2.update": (input, ctx) => update(input, actorOf(ctx)),
-    "bots.v1.remove": async ({ botId }) => {
-      const hooks = routinesOf(store, botId).flatMap((routine) => {
-        const hook = gitHubSignatureOf(routine)?.hook;
-        return hook ? [{ routineId: routine.id, hook }] : [];
+    "bots.v1.remove": async ({ botId }, ctx) => {
+      const gitHubOnes = routinesOf(store, botId).flatMap((routine) => {
+        const signature = gitHubSignatureOf(routine);
+        return signature === null ? [] : [{ routineId: routine.id, signature }];
       });
+      // Their webhooks go through the server's GitHub login: only the owner
+      // removes such a coworker.
+      if (gitHubOnes.length > 0) asOwner(ctx);
       store.remove(botId);
-      for (const { routineId, hook } of hooks) await gitHub.release(routineId, hook);
-      return { ok: true as const };
+      const left: GitHubLeft[] = [];
+      for (const { routineId, signature } of gitHubOnes)
+        left.push(...(await gitHub.release(routineId, signature)));
+      return { ok: true as const, left };
     },
     "bots.v1.setHidden": ({ botId, hidden }, ctx) => {
       store.setHidden(botId, hidden, actorOf(ctx));
@@ -2304,15 +2312,16 @@ export default function botsPlugin(
     },
     "bots.v2.removeRoutine": async ({ routineId }, ctx) => {
       asOwner(ctx);
-      await ownerRoutines.remove(routineId, "owner");
-      return { ok: true as const };
+      const { left } = await ownerRoutines.remove(routineId, "owner");
+      return { ok: true as const, left };
     },
     // A GitHub routine's new address goes into GitHub, not on the screen.
     "bots.v2.newRoutineAddress": async ({ routineId }, ctx) => {
       asOwner(ctx);
       if (gitHubSignatureOf(ownerRoutines.eventOf(routineId, "owner")) !== null) {
+        let left: GitHubLeft[];
         try {
-          await gitHub.connect(routineId, {});
+          ({ left } = await gitHub.connect(routineId, {}));
         } catch (error) {
           throw new BotsError(
             "conflict",
@@ -2325,10 +2334,10 @@ export default function botsPlugin(
             ),
           );
         }
-        return { address: null, key: null };
+        return { address: null, key: null, left };
       }
       const { address, key } = ownerRoutines.newAddress(routineId, undefined, "owner");
-      return { address, key };
+      return { address, key, left: [] };
     },
     "bots.v2.setRoutineSenderKey": ({ routineId, key }, ctx) => {
       asOwner(ctx);
@@ -2455,10 +2464,9 @@ export default function botsPlugin(
       {},
       async (id) => {
         const { routine, left } = await ownerRoutines.remove(id, "owner");
-        return [
-          agentText.routines.deleted(routine.name, routine.id),
-          ...(left === null ? [] : [agentText.github.left(left.repo, left.reason)]),
-        ].join("\n");
+        return [agentText.routines.deleted(routine.name, routine.id), ...leftLines(left)].join(
+          "\n",
+        );
       },
     ),
     "routine events": routineVerb(agentText.terminal.routineEvents, "routine_events", {}, (id) =>

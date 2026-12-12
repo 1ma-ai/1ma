@@ -260,8 +260,9 @@ function useRoutineActions() {
   const confirmDelete = (onDeleted?: () => void) => {
     if (deleteTarget === null) return;
     remove.mutate({ routineId: deleteTarget.id }).then(
-      () => {
-        toast.success(text.removed);
+      ({ left }) => {
+        if (left.length > 0) toast.warning(text.events.githubLeft(left));
+        else toast.success(text.removed);
         setDeleteTarget(null);
         onDeleted?.();
       },
@@ -778,7 +779,8 @@ function EventSections({
   const [keyOpen, setKeyOpen] = useState(false);
   const makeAddress = () =>
     renew.mutate({ routineId }).then(
-      ({ address, key }) => {
+      ({ address, key, left }) => {
+        if (left.length > 0) toast.warning(ev.githubLeft(left));
         setIssued(address === null ? null : { address, key });
         setConfirming(false);
       },

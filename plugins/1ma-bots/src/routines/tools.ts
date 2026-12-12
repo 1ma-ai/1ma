@@ -24,7 +24,14 @@ import {
   SETUP_MS,
   type Sample,
 } from "./events.js";
-import { gitHubSignatureOf, validEvents, validRepo, type GitHubHooks } from "./github.js";
+import {
+  gitHubSignatureOf,
+  isConnected,
+  validEvents,
+  validRepo,
+  type GitHubHooks,
+  type GitHubSignature,
+} from "./github.js";
 import { addressOf } from "./hooks.js";
 import type { RoutineKeys } from "./keys.js";
 import {
@@ -40,7 +47,7 @@ import {
   type EventFilter,
   type EventSignature,
   type EventTrigger,
-  type GitHubHook,
+  type GitHubLeft,
   type RoutineTrigger,
 } from "./schedule.js";
 import { languageOf, type RoutineScheduler } from "./scheduler.js";
@@ -233,6 +240,9 @@ function filterOf(
   return filter;
 }
 
+export const leftLines = (left: readonly GitHubLeft[]) =>
+  left.map(({ repo, reason }) => agentText.github.left(repo, reason));
+
 // A trigger as tools show it: never the address's hash.
 function publicTrigger(trigger: RoutineTrigger) {
   if (trigger.type !== "event") return trigger;
@@ -244,7 +254,7 @@ function publicTrigger(trigger: RoutineTrigger) {
       github: {
         repo: signature.repo,
         events: signature.events,
-        connected: signature.hook !== null,
+        connected: isConnected(signature),
       },
     }),
     addressIssuedAt: iso(trigger.issuedAt),
@@ -470,12 +480,8 @@ export function routineActions(host: RoutineToolHost) {
         data.deleteRoutine(store, id);
         return found;
       });
-      const hook = gitHubSignatureOf(routine)?.hook ?? null;
-      const reason = await host.github.release(routine.id, hook);
-      return {
-        routine,
-        left: reason === null || hook === null ? null : { repo: hook.repo, reason },
-      };
+      const left = await host.github.release(routine.id, gitHubSignatureOf(routine));
+      return { routine, left };
     },
     async runNow(id: string, asker: Asker) {
       const routine = routineOf(id, asker);
@@ -909,7 +915,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       execute: async ({ routine: id }, ctx, via) => {
         const before = routineOf(id);
         if (!(await host.mayConfirm(ctx.threadId))) throw ownerOnly("delete");
-        const deleted: { hook: GitHubHook | null } = { hook: null };
+        const deleted: { signature: GitHubSignature | null } = { signature: null };
         return confirmed(
           via,
           ctx,
@@ -919,19 +925,19 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
               before,
               before,
               () => {
-                deleted.hook = gitHubSignatureOf(data.getRoutine(store, before.id))?.hook ?? null;
+                deleted.signature = gitHubSignatureOf(data.getRoutine(store, before.id));
                 data.deleteRoutine(store, before.id);
                 return agentText.routines.deleted(before.name, before.id);
               },
               ctx,
               signal,
             );
-            const installed = deleted.hook;
-            if (installed === null || data.getRoutine(store, before.id) !== null) return result;
-            const reason = await host.github.release(before.id, installed);
-            return reason === null || typeof result !== "string"
+            const { signature } = deleted;
+            if (signature === null || data.getRoutine(store, before.id) !== null) return result;
+            const left = await host.github.release(before.id, signature);
+            return left.length === 0 || typeof result !== "string"
               ? result
-              : `${result}\n${agentText.github.left(installed.repo, reason)}`;
+              : [result, ...leftLines(left)].join("\n");
           },
           before,
         );
@@ -958,11 +964,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         const routine = eventRoutineOf(id);
         if (routine.trigger.signature.scheme === "github" && scheme !== undefined) {
           const { result, left } = await host.github.leave(id, () => issue(routine, scheme));
-          return [
-            agentText.routines.addressStopped,
-            result,
-            ...(left === null ? [] : [agentText.github.left(left.repo, left.reason)]),
-          ].join("\n");
+          return [agentText.routines.addressStopped, result, ...leftLines(left)].join("\n");
         }
         const text = issue(routine, scheme);
         return routine.trigger.tokenHash === null
@@ -1039,9 +1041,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         });
         return [
           agentText.github.connected(connected.repo, connected.events, connected.pinged),
-          ...(connected.left === null
-            ? []
-            : [agentText.github.left(connected.left.repo, connected.left.reason)]),
+          ...leftLines(connected.left),
         ].join("\n");
       },
     }),

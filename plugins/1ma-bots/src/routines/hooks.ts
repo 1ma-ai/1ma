@@ -37,6 +37,8 @@ export interface HookHost {
   keys: RoutineKeys;
   pausedAll(): Promise<boolean>;
   warn(message: string): void;
+  // GitHub's signed test event reached a routine.
+  pinged(routineId: string): void;
 }
 
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -196,6 +198,8 @@ export function createHookIntake(host: HookHost) {
     const parsed = viewOf(headers, text, contentType);
     if (!webhookBodyFits(parsed.body)) return bare(413);
     const call = { headers, body: scrubDecoded(parsed.body, token) };
+    const ping = trigger.signature.scheme === "github" && headers["x-github-event"] === "ping";
+    if (ping) host.pinged(routine.id);
     if (trigger.filter === null) {
       if (trigger.setupUntil === null || now >= trigger.setupUntil) {
         count(store, routine.id, "paused", now);
@@ -209,7 +213,7 @@ export function createHookIntake(host: HookHost) {
       return json(202, { status: "sample" });
     }
     // GitHub's test event shows a connection works; it never starts a run.
-    if (trigger.signature.scheme === "github" && headers["x-github-event"] === "ping") {
+    if (ping) {
       count(store, routine.id, "filtered", now);
       return json(202, { status: "filtered" });
     }

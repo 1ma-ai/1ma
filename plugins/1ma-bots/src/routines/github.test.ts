@@ -6,9 +6,9 @@ import { describe, expect, it } from "vitest";
 import { agentText } from "../../strings.js";
 import { DAY_MS } from "../limits.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
-import { issueAddress, samplesOf, signingKeyFiles } from "./events.js";
+import { countsOn, issueAddress, samplesOf, signingKeyFiles } from "./events.js";
 import { fakeGh, ghRefusal, type FakeHook } from "./fake-gh.js";
-import { gitHubApi, gitHubHooks, gitHubMessage, gitHubSignatureOf } from "./github.js";
+import { gitHubApi, gitHubHooks, gitHubMessage, gitHubSignatureOf, isConnected } from "./github.js";
 import { createHookIntake, HOOKS_ADDRESS } from "./hooks.js";
 import { routineKeys } from "./keys.js";
 import type { EventFilter, EventTrigger } from "./schedule.js";
@@ -50,6 +50,7 @@ function setup() {
     keys,
     pausedAll: async () => false,
     warn: (message) => warnings.push(message),
+    pinged: (routineId) => github.pinged(routineId),
   });
   const gh = fakeGh();
   gh.repo(REPO);
@@ -164,7 +165,7 @@ describe("a GitHub routine connected to a repository", () => {
     const [hook] = t.gh.hooks(REPO);
     expect(t.gh.hooks(REPO)).toHaveLength(1);
     expect(hook).toMatchObject({ active: true, events: ["issues"] });
-    expect(connected).toMatchObject({ repo: REPO, events: ["issues"], pinged: true, left: null });
+    expect(connected).toMatchObject({ repo: REPO, events: ["issues"], pinged: true, left: [] });
     expect(t.signatureOf(id)).toMatchObject({ hook: { repo: REPO, id: hook!.id } });
     const { token } = t.addressOfHook(hook!);
     for (const call of t.gh.calls) {
@@ -284,7 +285,7 @@ describe("a GitHub routine connected to a repository", () => {
     const moved = await t.github.connect(id, { repo: "acme/app" });
     expect(t.gh.hooks(REPO)).toHaveLength(0);
     expect(t.gh.hooks("acme/app")).toHaveLength(1);
-    expect(moved.left).toBeNull();
+    expect(moved.left).toEqual([]);
     expect(t.signatureOf(id)).toMatchObject({
       repo: "acme/app",
       hook: { repo: "acme/app", id: t.gh.hooks("acme/app")[0]!.id },
@@ -300,7 +301,7 @@ describe("a GitHub routine connected to a repository", () => {
       call.method === "DELETE" ? ghRefusal(403, "Resource not accessible") : undefined,
     );
     const moved = await t.github.connect(id, { repo: "acme/app" });
-    expect(moved.left).toEqual({ repo: REPO, reason: "Resource not accessible" });
+    expect(moved.left).toEqual([{ repo: REPO, reason: "Resource not accessible" }]);
   });
 
   it("keeps the hook it had when GitHub refuses the change, and changes that hook on the next try", async () => {
@@ -308,17 +309,18 @@ describe("a GitHub routine connected to a repository", () => {
     const id = t.routine();
     await t.github.connect(id, {});
     const [hook] = t.gh.hooks(REPO);
+    const { keyId } = t.signatureOf(id);
     const stop = t.gh.intercept((call) =>
       call.method === "PATCH" ? ghRefusal(500, "Server Error") : undefined,
     );
     await expect(t.github.connect(id, {})).rejects.toThrow(
       agentText.github.refused("Server Error"),
     );
-    expect(t.signatureOf(id).hook).toEqual({ repo: REPO, id: hook!.id });
+    expect(t.signatureOf(id).hook).toEqual({ repo: REPO, id: hook!.id, keyId });
     stop();
     await t.github.connect(id, {});
     expect(t.gh.hooks(REPO).map((each) => each.id)).toEqual([hook!.id]);
-    expect(await t.github.release(id, t.signatureOf(id).hook)).toBeNull();
+    expect(await t.github.release(id, t.signatureOf(id))).toEqual([]);
     expect(t.gh.hooks(REPO)).toHaveLength(0);
   });
 
@@ -339,7 +341,11 @@ describe("a GitHub routine connected to a repository", () => {
     await t.github.connect(id, {});
     const hooks = t.gh.hooks(REPO);
     expect(hooks).toHaveLength(1);
-    expect(t.signatureOf(id).hook).toEqual({ repo: REPO, id: hooks[0]!.id });
+    expect(t.signatureOf(id).hook).toEqual({
+      repo: REPO,
+      id: hooks[0]!.id,
+      keyId: t.signatureOf(id).keyId,
+    });
     expect(await t.status(t.send(hooks[0]!, "issues", ISSUE))).toBe("sample");
   });
 
@@ -388,7 +394,8 @@ describe("a GitHub routine connected to a repository", () => {
     stop();
     const hooks = t.gh.hooks(REPO);
     expect(hooks).toHaveLength(1);
-    expect(t.signatureOf(id).hook).toEqual({ repo: REPO, id: hooks[0]!.id });
+    expect(t.signatureOf(id).hook).toMatchObject({ repo: REPO, id: hooks[0]!.id });
+    expect(isConnected(t.signatureOf(id))).toBe(true);
     expect(t.keys.read(id, t.signatureOf(id).keyId)).toBe(hooks[0]!.config.secret);
     expect(await t.status(t.send(hooks[0]!, "issues", ISSUE))).toBe("sample");
   });
@@ -408,11 +415,11 @@ describe("a GitHub routine connected to a repository", () => {
     const t = setup();
     const id = t.routine();
     await t.github.connect(id, {});
-    const hook = t.signatureOf(id).hook!;
+    const signature = t.signatureOf(id);
     const left = await t.github.leave(id, () => deleteRoutine(t.store, id));
-    expect(left.left).toBeNull();
+    expect(left.left).toEqual([]);
     expect(t.gh.hooks(REPO)).toHaveLength(0);
-    expect(await t.github.release(id, hook)).toBeNull();
+    expect(await t.github.release(id, signature)).toEqual([]);
   });
 
   it("removal GitHub refuses is reported with the repository", async () => {
@@ -423,8 +430,85 @@ describe("a GitHub routine connected to a repository", () => {
       call.method === "DELETE" ? ghRefusal(403, "Must have admin rights") : undefined,
     );
     const left = await t.github.leave(id, () => deleteRoutine(t.store, id));
-    expect(left.left).toEqual({ repo: REPO, reason: "Must have admin rights" });
+    expect(left.left).toEqual([{ repo: REPO, reason: "Must have admin rights" }]);
     expect(t.warnings.join("\n")).toContain(REPO);
+  });
+
+  it("removal from a repository the login can no longer see is reported, not taken for done", async () => {
+    const t = setup();
+    const id = t.routine();
+    await t.github.connect(id, {});
+    t.gh.intercept((call) =>
+      call.path.startsWith(`/repos/${REPO}/hooks`) ? ghRefusal(404, "Not Found") : undefined,
+    );
+    const left = await t.github.leave(id, () => deleteRoutine(t.store, id));
+    expect(left.left).toEqual([{ repo: REPO, reason: "Not Found" }]);
+  });
+
+  it("deleted after a call whose answer was lost removes the hook GitHub made, also when moving", async () => {
+    const t = setup();
+    t.gh.repo("acme/app");
+    const id = t.routine();
+    await t.github.connect(id, {});
+    const lose = t.gh.intercept((call) => {
+      if (call.method !== "POST") return undefined;
+      t.gh.addHook("acme/app", JSON.parse(call.input!) as Omit<FakeHook, "id">);
+      return { code: null, stdout: "", stderr: "", timedOut: true };
+    });
+    await expect(t.github.connect(id, { repo: "acme/app" })).rejects.toThrow(
+      agentText.github.refused(agentText.github.noAnswer),
+    );
+    lose();
+    expect(t.gh.hooks("acme/app")).toHaveLength(1);
+    expect(t.gh.hooks(REPO)).toHaveLength(1);
+    const left = await t.github.leave(id, () => deleteRoutine(t.store, id));
+    expect(left.left).toEqual([]);
+    expect(t.gh.hooks("acme/app")).toHaveLength(0);
+    expect(t.gh.hooks(REPO)).toHaveLength(0);
+  });
+
+  it("is not connected while GitHub holds an older key, and redelivers only once connected again", async () => {
+    const t = setup();
+    t.gh.repo("acme/app");
+    const id = t.routine(LIVE);
+    await t.github.connect(id, {});
+    expect(isConnected(t.signatureOf(id))).toBe(true);
+    const stop = t.gh.intercept((call) =>
+      call.method === "POST" ? ghRefusal(422, "Hook limit reached") : undefined,
+    );
+    await expect(t.github.connect(id, { repo: "acme/app" })).rejects.toThrow("Hook limit reached");
+    expect(t.signatureOf(id)).toMatchObject({ repo: "acme/app", hook: { repo: REPO } });
+    expect(isConnected(t.signatureOf(id))).toBe(false);
+    await expect(t.github.redeliver(id)).rejects.toThrow(agentText.github.notConnected);
+    expect(t.gh.calls.some((call) => call.path.includes("/deliveries"))).toBe(false);
+    stop();
+    await t.github.connect(id, {});
+    expect(isConnected(t.signatureOf(id))).toBe(true);
+    expect(await t.github.redeliver(id)).toEqual({ asked: 0, notAccepted: 0, left: 0 });
+    expect(t.gh.calls.find((call) => call.path.includes("/deliveries"))!.path).toContain(
+      "/repos/acme/app/",
+    );
+  });
+
+  it("knows GitHub's test event arrived when the routine is live, without a sample or a run", async () => {
+    const t = setup();
+    t.pinging();
+    const id = t.routine(LIVE);
+    const connected = await t.github.connect(id, {});
+    expect(connected.pinged).toBe(true);
+    expect(countsOn(t.store, id, t.clock.now)).toMatchObject({ filtered: 1 });
+    expect(samplesOf(t.store, id, t.clock.now)).toEqual([]);
+    expect(runsOf(t.store, id)).toEqual([]);
+  });
+
+  it("does not take an earlier connection's test event for this one", async () => {
+    const t = setup();
+    const id = t.routine(LIVE);
+    await t.github.connect(id, {});
+    const [hook] = t.gh.hooks(REPO);
+    expect(await t.status(t.send(hook!, "ping", '{"zen":"Hi"}'))).toBe("filtered");
+    t.clock.now += 1000;
+    expect((await t.github.connect(id, {})).pinged).toBe(false);
   });
 });
 
@@ -459,6 +543,33 @@ describe("deliveries sent again", () => {
     const posted = t.gh.calls.findIndex((call) => call.path.endsWith("/attempts"));
     expect(t.gh.calls[read]!.args).toContain("--paginate");
     expect(read).toBeLessThan(posted);
+  });
+
+  it("waits for a connection or deletion of the routine running meanwhile, and the other way round", async () => {
+    const t = setup();
+    t.gh.repo("acme/app");
+    const id = t.routine(LIVE);
+    await t.github.connect(id, {});
+    const old = t.signatureOf(id).hook!;
+    t.gh.deliveries(old.id, [[{ id: 9, guid: "x", delivered_at: at(1), status_code: 502 }]]);
+    let resume!: () => void;
+    const held = new Promise<void>((done) => (resume = done));
+    const stop = t.gh.intercept(async (call) => {
+      if (call.path.includes("/deliveries?")) await held;
+      return undefined;
+    });
+    const redelivery = t.github.redeliver(id);
+    const move = t.github.connect(id, { repo: "acme/app" });
+    await new Promise((done) => setTimeout(done, 0));
+    expect(t.gh.calls.some((call) => call.path.startsWith("/repos/acme/app"))).toBe(false);
+    resume();
+    expect(await redelivery).toEqual({ asked: 1, notAccepted: 0, left: 0 });
+    await move;
+    stop();
+    const posted = t.gh.calls.findIndex((call) => call.path.endsWith("/attempts"));
+    const moved = t.gh.calls.findIndex((call) => call.path.startsWith("/repos/acme/app"));
+    expect(t.gh.calls[posted]!.path).toBe(`/repos/${REPO}/hooks/${old.id}/deliveries/9/attempts`);
+    expect(posted).toBeLessThan(moved);
   });
 
   it("is refused for a routine with no hook", async () => {

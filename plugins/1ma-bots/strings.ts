@@ -269,6 +269,8 @@ export const strings = {
         `GitHub: ${repo} · ${events[0] === "*" ? "all events" : events.join(", ")}`,
       newAddressConfirmGitHub: "The current address stops at once. 1ma updates it in GitHub.",
       githubRefused: (reason: string) => `GitHub refused the new address: ${reason}`,
+      githubLeft: (left: readonly { repo: string }[]) =>
+        `1ma could not remove the webhook in ${[...new Set(left.map(({ repo }) => repo))].join(", ")}. Remove it in the repository's settings.`,
       signatureOf: {
         none: "None: the address is the key",
         made: "Standard Webhooks: 1ma's key",
@@ -363,7 +365,7 @@ export const agentText = {
     routineEventAddress:
       "Make a new address for a routine that runs on events, shown once; the old address stops at once. signature: none (the address alone is the key; for forms, CRMs and ERPs that cannot sign) or standard-webhooks (1ma makes a signing key, shown once with the address, for senders that sign the Standard Webhooks or Svix way). Only in a turn the owner wrote themselves.",
     routineGithubConnect:
-      "Connect a routine that runs on events to a GitHub repository: 1ma makes a new address and secret and installs them in a webhook of the repository through the server's GitHub login, so nothing is pasted anywhere and the address is never shown. repo is owner/name; events are GitHub event names (issues, pull_request, push, issue_comment, release, workflow_run…) or [\"*\"]; left out, the routine's own are used. Call it again to fix a failed connection. GitHub sends a test event (ping) at once; it becomes the first sample and never starts a task. Build conditions on headers.x-github-event and body.action. Only in a turn the owner wrote themselves.",
+      "Connect a routine that runs on events to a GitHub repository: 1ma makes a new address and secret and installs them in a webhook of the repository through the server's GitHub login, so nothing is pasted anywhere and the address is never shown. repo is owner/name; events are GitHub event names (issues, pull_request, push, issue_comment, release, workflow_run…) or [\"*\"]; left out, the routine's own are used. Call it again to fix a failed connection. GitHub sends a test event (ping) at once; it becomes the first sample and never starts a task. Build conditions on headers.x-github-event and body.action, and pick only the fields the task needs. Only in a turn the owner wrote themselves.",
     routineGithubRedeliver:
       "Ask GitHub to send again the events of a routine's GitHub webhook from the last 3 days that never got through (the server or the connection was down): GitHub does not retry by itself. Events already taken are not run twice.",
     routineEvents:

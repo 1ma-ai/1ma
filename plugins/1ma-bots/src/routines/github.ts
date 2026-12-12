@@ -4,10 +4,10 @@ import { agentText } from "../../strings.js";
 import { BotsError } from "../errors.js";
 import { DAY_MS } from "../limits.js";
 import type { BotStore } from "../store.js";
-import { issueAddress, samplesOf } from "./events.js";
+import { issueAddress } from "./events.js";
 import { addressOf, HOOKS_ADDRESS } from "./hooks.js";
 import type { RoutineKeys } from "./keys.js";
-import type { EventSignature, EventTrigger, GitHubHook } from "./schedule.js";
+import type { EventSignature, EventTrigger, GitHubHook, GitHubLeft } from "./schedule.js";
 import { getRoutine, updateRoutine, type Routine } from "./store.js";
 
 export const GITHUB_HOST = "github.com";
@@ -148,7 +148,7 @@ export interface GitHubHost {
   sleep?(ms: number): Promise<void>;
 }
 
-type GitHubSignature = Extract<EventSignature, { scheme: "github" }>;
+export type GitHubSignature = Extract<EventSignature, { scheme: "github" }>;
 type EventRoutine = Routine & { trigger: EventTrigger };
 
 export const gitHubSignatureOf = (routine: Routine | null): GitHubSignature | null =>
@@ -205,11 +205,24 @@ export interface Connected {
   routine: Routine;
   repo: string;
   events: string[];
-  // GitHub's test event reached the routine while it waits for samples.
+  // GitHub's test event reached the routine.
   pinged: boolean;
-  // The hook in another repository that could not be removed, and why.
-  left: { repo: string; reason: string } | null;
+  // The routine's webhooks 1ma could not remove.
+  left: GitHubLeft[];
 }
+
+// Connected: the webhook in GitHub carries the routine's current key.
+export const isConnected = (signature: GitHubSignature | null): boolean =>
+  signature !== null && signature.hook !== null && signature.hook.keyId === signature.keyId;
+
+// Repositories that may hold the routine's webhooks: the installed one, and
+// the one a connection was started for once the server's login was let in.
+const reposOf = (signature: GitHubSignature): string[] => [
+  ...(signature.hook === null ? [] : [signature.hook.repo]),
+  ...(signature.keyId === undefined ? [] : [signature.repo]),
+];
+
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 // Repository webhooks 1ma installs for event routines, through the GitHub
 // login of the server. A routine's operations run one at a time.
@@ -217,6 +230,7 @@ export function gitHubHooks(host: GitHubHost) {
   const { store, api } = host;
   const sleep = host.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
   const queues = new Map<string, Promise<unknown>>();
+  const heard = new Map<string, number>();
 
   const locked = <T>(routineId: string, work: () => Promise<T>): Promise<T> => {
     const before = queues.get(routineId) ?? Promise.resolve();
@@ -236,23 +250,58 @@ export function gitHubHooks(host: GitHubHost) {
     return routine as EventRoutine;
   };
 
-  // Removes a hook; one GitHub no longer has counts as removed.
-  const removeHook = async (hook: GitHubHook): Promise<string | null> => {
-    try {
-      await api("DELETE", `/repos/${hook.repo}/hooks/${hook.id}`);
-      return null;
-    } catch (error) {
-      if (error instanceof GitHubError && error.status === 404) return null;
-      const reason = error instanceof Error ? error.message : String(error);
-      host.warn(`GitHub webhook ${hook.id} in ${hook.repo} not removed: ${reason}`);
-      return reason;
-    }
+  const leftOf = (repo: string, error: unknown): GitHubLeft => {
+    const reason = reasonOf(error);
+    host.warn(`GitHub webhook in ${repo} not removed: ${reason}`);
+    return { repo, reason };
   };
 
-  const pingSince = (routineId: string, since: number) =>
-    samplesOf(store, routineId, host.now()).some(
-      (sample) => sample.receivedAt >= since && sample.headers["x-github-event"] === "ping",
-    );
+  // The routine's webhooks in a repository, known by their address.
+  const oursIn = async (routineId: string, repo: string): Promise<number[]> => {
+    const prefix = `${HOOKS_ADDRESS}/${routineId}/`;
+    return listed(await api("GET", `/repos/${repo}/hooks?per_page=100`, undefined, true))
+      .filter((hook) => {
+        const url = record(hook.config)?.url;
+        return typeof url === "string" && url.startsWith(prefix);
+      })
+      .map(idOf)
+      .filter((id): id is number => id !== null);
+  };
+
+  // Removes the routine's webhooks from these repositories, all but keep.
+  // The repository's own list decides: a hook whose creation answer was lost
+  // goes too, and one the login can no longer see is reported, not taken
+  // for removed.
+  const clear = async (
+    routineId: string,
+    repos: readonly string[],
+    keep: GitHubHook | null = null,
+  ): Promise<GitHubLeft[]> => {
+    const left: GitHubLeft[] = [];
+    const seen: string[] = [];
+    for (const repo of repos) {
+      if (seen.some((each) => sameRepo(each, repo))) continue;
+      seen.push(repo);
+      let ids: number[];
+      try {
+        ids = await oursIn(routineId, repo);
+      } catch (error) {
+        left.push(leftOf(repo, error));
+        continue;
+      }
+      for (const id of ids) {
+        if (keep !== null && sameRepo(keep.repo, repo) && keep.id === id) continue;
+        try {
+          await api("DELETE", `/repos/${repo}/hooks/${id}`);
+        } catch (error) {
+          if (error instanceof GitHubError && error.status === 404) continue;
+          left.push(leftOf(repo, error));
+          break;
+        }
+      }
+    }
+    return left;
+  };
 
   // Makes a new address and secret and puts them into a webhook of the
   // repository: the routine's own hook there, or one GitHub created for an
@@ -298,6 +347,7 @@ export function gitHubHooks(host: GitHubHost) {
       }
       if (before.scheme !== "none" && before.keyId !== undefined)
         host.keys.remove(routineId, before.keyId);
+      const earlier = before.scheme === "github" ? reposOf(before) : [];
       const installed = before.scheme === "github" ? before.hook : null;
 
       const config = {
@@ -306,16 +356,9 @@ export function gitHubHooks(host: GitHubHost) {
         insecure_ssl: "0",
         secret,
       };
-      const prefix = `${HOOKS_ADDRESS}/${routineId}/`;
       let hookId: number;
       try {
-        const ours = listed(await api("GET", `/repos/${repo}/hooks?per_page=100`, undefined, true))
-          .filter((hook) => {
-            const url = record(hook.config)?.url;
-            return typeof url === "string" && url.startsWith(prefix);
-          })
-          .map(idOf)
-          .filter((id): id is number => id !== null);
+        const ours = await oursIn(routineId, repo);
         const target =
           installed !== null && sameRepo(installed.repo, repo) && ours.includes(installed.id)
             ? installed.id
@@ -335,12 +378,11 @@ export function gitHubHooks(host: GitHubHost) {
           if (made === null) throw new GitHubError(agentText.github.noAnswer, null);
           hookId = made;
         }
-        for (const extra of ours) if (extra !== hookId) await removeHook({ repo, id: extra });
       } catch (error) {
         throw refused(error);
       }
 
-      const hook = { repo, id: hookId };
+      const hook: GitHubHook = { repo, id: hookId, keyId };
       const kept = store.transaction(() => {
         const routine = getRoutine(store, routineId);
         const signature = gitHubSignatureOf(routine);
@@ -353,90 +395,94 @@ export function gitHubHooks(host: GitHubHost) {
         );
       });
       if (kept === null) {
-        if (getRoutine(store, routineId) === null) await removeHook(hook);
+        if (getRoutine(store, routineId) === null) await clear(routineId, [repo]);
         throw new BotsError("conflict", agentText.github.changedMeanwhile);
       }
 
-      let left: Connected["left"] = null;
-      if (installed !== null && !sameRepo(installed.repo, repo)) {
-        const reason = await removeHook(installed);
-        if (reason !== null) left = { repo: installed.repo, reason };
-      }
+      // Copies of the hook in this repository and those in the repositories
+      // the routine leaves.
+      const left = await clear(routineId, [repo, ...earlier], hook);
 
       let pinged = false;
-      if ((kept.trigger as EventTrigger).filter === null)
-        for (let waited = 0; !pinged && waited <= PING_WAIT_MS; waited += PING_POLL_MS) {
-          pinged = pingSince(routineId, started);
-          if (!pinged) await sleep(PING_POLL_MS);
-        }
+      for (let waited = 0; ; waited += PING_POLL_MS) {
+        pinged = (heard.get(routineId) ?? -1) >= started;
+        if (pinged || waited >= PING_WAIT_MS) break;
+        await sleep(PING_POLL_MS);
+      }
       return { routine: kept, repo, events, pinged, left };
     });
 
   // After a routine was deleted or stopped taking GitHub's events: removes
-  // the hook it had. Returns why it could not, or null.
-  const release = (routineId: string, hook: GitHubHook | null) =>
-    hook === null ? Promise.resolve(null) : locked(routineId, () => removeHook(hook));
+  // the webhooks it had.
+  const release = (routineId: string, signature: GitHubSignature | null) =>
+    signature === null
+      ? Promise.resolve<GitHubLeft[]>([])
+      : locked(routineId, () => clear(routineId, reposOf(signature)));
 
   // Leaves GitHub: commits the change that ends the routine's GitHub
-  // signature, then removes its hook.
+  // signature, then removes its webhooks.
   const leave = <T>(routineId: string, commit: () => T) =>
     locked(routineId, async () => {
-      const hook = gitHubSignatureOf(getRoutine(store, routineId))?.hook ?? null;
+      const signature = gitHubSignatureOf(getRoutine(store, routineId));
       const result = commit();
-      const reason = hook === null ? null : await removeHook(hook);
-      return {
-        result,
-        left: reason === null || hook === null ? null : { repo: hook.repo, reason },
-      };
+      return { result, left: signature === null ? [] : await clear(routineId, reposOf(signature)) };
     });
 
   // Asks GitHub to send again each delivery of the last 3 days that never
   // got through and could: no answer, 429 or 5xx.
-  const redeliver = async (routineId: string) => {
-    const hook = gitHubSignatureOf(eventOf(routineId))?.hook ?? null;
-    if (hook === null) throw new BotsError("conflict", agentText.github.notConnected);
-    const path = `/repos/${hook.repo}/hooks/${hook.id}/deliveries`;
-    let deliveries: Record<string, unknown>[];
-    try {
-      deliveries = listed(await api("GET", `${path}?per_page=100`, undefined, true));
-    } catch (error) {
-      throw refused(error);
-    }
-    const since = host.now() - REDELIVERY_WINDOW_MS;
-    const byGuid = new Map<string, Record<string, unknown>[]>();
-    for (const delivery of deliveries) {
-      const at = Date.parse(String(delivery.delivered_at));
-      if (typeof delivery.guid !== "string" || !Number.isFinite(at) || at < since) continue;
-      byGuid.set(delivery.guid, [...(byGuid.get(delivery.guid) ?? []), delivery]);
-    }
-    const codeOf = (delivery: Record<string, unknown>) =>
-      typeof delivery.status_code === "number" ? delivery.status_code : 0;
-    let asked = 0;
-    let notAccepted = 0;
-    let left = 0;
-    for (const attempts of byGuid.values()) {
-      if (attempts.some((attempt) => codeOf(attempt) >= 200 && codeOf(attempt) < 300)) continue;
-      const latest = attempts.reduce((a, b) =>
-        Date.parse(String(b.delivered_at)) > Date.parse(String(a.delivered_at)) ? b : a,
-      );
-      const code = codeOf(latest);
-      const passing = code < 200 || code === 429 || code >= 500;
-      const id = idOf(latest);
-      if (!passing || id === null) {
-        left += 1;
-        continue;
-      }
+  const redeliver = (routineId: string) =>
+    locked(routineId, async () => {
+      const signature = gitHubSignatureOf(eventOf(routineId));
+      if (signature === null || signature.hook === null || !isConnected(signature))
+        throw new BotsError("conflict", agentText.github.notConnected);
+      const { hook } = signature;
+      const path = `/repos/${hook.repo}/hooks/${hook.id}/deliveries`;
+      let deliveries: Record<string, unknown>[];
       try {
-        await api("POST", `${path}/${id}/attempts`);
-        asked += 1;
-      } catch {
-        notAccepted += 1;
+        deliveries = listed(await api("GET", `${path}?per_page=100`, undefined, true));
+      } catch (error) {
+        throw refused(error);
       }
-    }
-    return { asked, notAccepted, left };
+      const since = host.now() - REDELIVERY_WINDOW_MS;
+      const byGuid = new Map<string, Record<string, unknown>[]>();
+      for (const delivery of deliveries) {
+        const at = Date.parse(String(delivery.delivered_at));
+        if (typeof delivery.guid !== "string" || !Number.isFinite(at) || at < since) continue;
+        byGuid.set(delivery.guid, [...(byGuid.get(delivery.guid) ?? []), delivery]);
+      }
+      const codeOf = (delivery: Record<string, unknown>) =>
+        typeof delivery.status_code === "number" ? delivery.status_code : 0;
+      let asked = 0;
+      let notAccepted = 0;
+      let left = 0;
+      for (const attempts of byGuid.values()) {
+        if (attempts.some((attempt) => codeOf(attempt) >= 200 && codeOf(attempt) < 300)) continue;
+        const latest = attempts.reduce((a, b) =>
+          Date.parse(String(b.delivered_at)) > Date.parse(String(a.delivered_at)) ? b : a,
+        );
+        const code = codeOf(latest);
+        const passing = code < 200 || code === 429 || code >= 500;
+        const id = idOf(latest);
+        if (!passing || id === null) {
+          left += 1;
+          continue;
+        }
+        try {
+          await api("POST", `${path}/${id}/attempts`);
+          asked += 1;
+        } catch {
+          notAccepted += 1;
+        }
+      }
+      return { asked, notAccepted, left };
+    });
+
+  // A signed ping reached the routine: GitHub reaches it with its current key.
+  const pinged = (routineId: string) => {
+    heard.set(routineId, host.now());
   };
 
-  return { connect, release, leave, redeliver };
+  return { connect, release, leave, redeliver, pinged };
 }
 
 export type GitHubHooks = ReturnType<typeof gitHubHooks>;

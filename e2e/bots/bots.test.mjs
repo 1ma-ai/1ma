@@ -2748,7 +2748,9 @@ describe("the webhook gateway in front of the server", () => {
     );
     const delivery = randomUUID();
     const first = await fromGitHub("issues", opened, delivery);
-    assert.deepEqual(JSON.parse(first.body), { status: "queued" });
+    const taken = JSON.parse(first.body);
+    assert.equal(taken.status, "queued", first.body);
+    assert.match(taken.eventId, /\S/u, first.body);
     const again = await fromGitHub("issues", opened, delivery);
     assert.deepEqual(JSON.parse(again.body), { status: "duplicate" });
     const ran = await waitFor("one run of the routine", 120 * SECOND, async () => {

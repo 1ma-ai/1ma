@@ -412,7 +412,10 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
             pending={remove.isPending}
             onCancel={() => setConfirmRemove(false)}
             onConfirm={() =>
-              void remove.mutate({ botId: bot.id }).then(() => navigate.toPluginPanel(PANEL_PATH))
+              void remove.mutate({ botId: bot.id }).then(({ left }) => {
+                if (left.length > 0) toast.warning(strings.routines.events.githubLeft(left));
+                navigate.toPluginPanel(PANEL_PATH);
+              })
             }
           />
         </ConfirmDeleteDialog>

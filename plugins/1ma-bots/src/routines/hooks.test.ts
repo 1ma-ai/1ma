@@ -65,6 +65,7 @@ function setup() {
       keys,
       pausedAll: async () => state.pausedAll,
       warn: (message) => state.warnings.push(message),
+      pinged: () => {},
     });
   const intake = intakeOf();
   const bot = store.create({ name: "Ops" });
