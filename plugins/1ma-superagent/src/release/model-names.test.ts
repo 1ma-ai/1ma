@@ -65,10 +65,20 @@ describe("model names", () => {
     };
     now += 10 * 60_000;
     await catalog.refresh([astra]);
-    now += 60_000;
+    expect(reads).toHaveLength(3);
+    // A failed read waits the same ten minutes as a good one, and the last list stays meanwhile.
+    now += 10 * 60_000 - 1;
+    await catalog.refresh([astra]);
+    expect(reads).toHaveLength(3);
+    expect(catalog.resolve(astra)).toBe("gpt-6.3-astra");
+    now += 1;
     await catalog.refresh([astra]);
     expect(reads).toHaveLength(4);
     expect(warnings).toHaveLength(1);
     expect(catalog.resolve(astra)).toBe("gpt-6.3-astra");
+    answer = () => ["gpt-6.4-astra"];
+    now += 10 * 60_000;
+    await catalog.refresh([astra]);
+    expect(catalog.resolve(astra)).toBe("gpt-6.4-astra");
   });
 });

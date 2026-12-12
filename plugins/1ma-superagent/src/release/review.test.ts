@@ -480,13 +480,28 @@ it("starts a helper on the first configured model that is listed and not limited
 it("waits for a family reviewer its provider has not listed yet, as for a limited one", async () => {
   const f = family([{ providerId: "codex", model: "astra" }]);
   await f.pass();
-  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: "waiting_models" }]);
+  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: null }]);
   expect(f.io.prepare).not.toHaveBeenCalled();
   expect(f.view().queue[0]?.families).toMatchObject({ configured: 1, limitedUntil: null });
   f.lists.set("codex", ["gpt-6.3-astra"]);
   await f.pass();
   expect(f.spawned()).toEqual([
     { providerId: "codex", model: "gpt-6.3-astra", reasoningLevel: "high" },
+  ]);
+});
+
+it("waits without owner attention when a trailer leaves only reviewers not listed yet", async () => {
+  const f = family([opus, { providerId: "acp-opencode", model: "glm" }]);
+  f.claimant("codex");
+  f.io.prepare.mockResolvedValue({ path: "/tree", families: ["claude"] });
+  await f.pass();
+  expect(f.io.prepare).toHaveBeenCalledOnce();
+  expect(f.spawned()).toEqual([]);
+  expect(f.rows()).toMatchObject([{ state: "waiting_models", owner_attention: null }]);
+  f.lists.set("acp-opencode", ["opencode-go/glm-5.4"]);
+  await f.pass();
+  expect(f.spawned()).toEqual([
+    { providerId: "acp-opencode", model: "opencode-go/glm-5.4", reasoningLevel: "high" },
   ]);
 });
 
@@ -509,7 +524,7 @@ it("counts a family reviewer not listed yet among the configured families", asyn
   await f.pass();
   expect(f.rows().map((r) => [r.state, r.owner_attention])).toEqual([
     ["done", null],
-    ["waiting_models", "waiting_models"],
+    ["waiting_models", null],
   ]);
   f.lists.set("acp-opencode", ["opencode-go/glm-5.3", "opencode-go/glm-5.4"]);
   await f.pass();
@@ -529,7 +544,7 @@ it("keeps both families of a pull written with two models out of the review", as
   g.observe("codex", "gpt-6.2-astra", "earlier");
   g.cool(glm);
   await g.pass();
-  expect(g.rows()[0]?.state).toBe("waiting_models");
+  expect(g.rows()[0]).toMatchObject({ state: "waiting_models", owner_attention: "waiting_models" });
   expect(g.io.prepare).not.toHaveBeenCalled();
   expect(g.view().queue[0]?.families).toEqual({
     required: 1,

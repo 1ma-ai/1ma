@@ -534,12 +534,13 @@ export class Reviews {
     };
   }
   // `no_family`: no configured reviewer is of a family still allowed, so only a settings change
-  // helps; `waiting_models`: such reviewers exist and are all limited or not listed yet.
+  // helps; `waiting_models`: such reviewers exist and are all limited; none when none of them is
+  // listed yet, since the review starts by itself once its provider lists one.
   private shortage(target: Target, excluded: ReadonlySet<Family>) {
     const allowed = new Set(reviewerFamilies(excluded));
-    return target.reviewModels.some((m) => allowed.has(familyOf(m.providerId, m.model)))
-      ? "waiting_models"
-      : "no_family";
+    const kept = target.reviewModels.filter((m) => allowed.has(familyOf(m.providerId, m.model)));
+    if (kept.length === 0) return "no_family";
+    return kept.some((m) => this.models.resolve(m) !== null) ? "waiting_models" : null;
   }
   private qualifies(row: Review) {
     const { families, unknown, ambiguous } = this.authors(row);

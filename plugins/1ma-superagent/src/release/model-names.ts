@@ -12,7 +12,6 @@ const NAMES = {
 } as const satisfies Record<string, readonly [string, RegExp]>;
 export type ModelName = keyof typeof NAMES;
 const CATALOG_MS = 10 * 60_000;
-const RETRY_MS = 60_000;
 
 export interface ModelChoice {
   readonly providerId: string;
@@ -87,12 +86,11 @@ export class ModelCatalog implements ModelResolver {
     );
     for (const providerId of providers) {
       if ((this.next.get(providerId) ?? 0) > this.now()) continue;
+      this.next.set(providerId, this.now() + CATALOG_MS);
       try {
         this.lists.set(providerId, await this.load(providerId));
-        this.next.set(providerId, this.now() + CATALOG_MS);
         this.failing.delete(providerId);
       } catch (error) {
-        this.next.set(providerId, this.now() + RETRY_MS);
         if (!this.failing.has(providerId))
           this.warn(`model list of ${providerId}: ${String(error).slice(0, 300)}`);
         this.failing.add(providerId);
