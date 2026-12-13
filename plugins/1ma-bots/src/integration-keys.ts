@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type Database from "better-sqlite3";
 import { z } from "zod";
 import { agentText } from "../strings.js";
 import { BotsError } from "./errors.js";
@@ -18,6 +19,18 @@ const KEY_NAME = /^KEY_[A-Z0-9_]+$/u;
 const KEY_NAME_MAX = 128;
 const KEYS_PER_REQUEST_MAX = 10;
 export const HANDOFF_FOLDER = "integration-keys";
+
+// The open handoff of each task: where the form writes, never a value. It
+// survives a restart, so the next prepare or store still finds and removes
+// exactly that file and nothing else in the task's storage.
+export const KEY_HANDOFF_TABLE = `CREATE TABLE key_handoffs (
+  thread_id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  names TEXT NOT NULL,
+  host_id TEXT NOT NULL,
+  path TEXT NOT NULL
+)`;
 
 const keyName = z
   .string()
@@ -43,17 +56,83 @@ export interface KeyHost {
   mayStore(threadId: string): Promise<boolean>;
   // null when the file is not there.
   readFile(file: HostFile): Promise<string | null>;
-  removeFile(file: HostFile & { recursive?: boolean }): Promise<void>;
+  removeFile(file: HostFile): Promise<void>;
   listVariables(projectId: string): Promise<{ name: string; note: string | null }[]>;
   setVariable(projectId: string, name: string, note: string, value: string): Promise<void>;
   removeVariable(projectId: string, name: string): Promise<void>;
 }
 
-interface Handoff {
+export interface Handoff {
   botId: string;
   projectId: string;
   names: readonly string[];
   file: HostFile;
+}
+
+// Synchronous, so taking a handoff is atomic between overlapping calls.
+export interface HandoffStore {
+  // Records the task's new handoff and returns the one it replaces.
+  replace(threadId: string, handoff: Handoff): Handoff | null;
+  take(threadId: string): Handoff | null;
+  // Puts a taken handoff back unless a newer one was recorded meanwhile.
+  putBack(threadId: string, handoff: Handoff): void;
+  peek(threadId: string): Handoff | null;
+}
+
+interface HandoffRow {
+  bot_id: string;
+  project_id: string;
+  names: string;
+  host_id: string;
+  path: string;
+}
+
+const handoffOf = (row: HandoffRow | undefined): Handoff | null =>
+  row === undefined
+    ? null
+    : {
+        botId: row.bot_id,
+        projectId: row.project_id,
+        names: JSON.parse(row.names) as string[],
+        file: { hostId: row.host_id, path: row.path },
+      };
+
+export function handoffStore(db: Database.Database): HandoffStore {
+  const select = db.prepare<[string], HandoffRow>(
+    "SELECT bot_id, project_id, names, host_id, path FROM key_handoffs WHERE thread_id = ?",
+  );
+  const remove = db.prepare<[string]>("DELETE FROM key_handoffs WHERE thread_id = ?");
+  const insert = (verb: string) =>
+    db.prepare<[string, string, string, string, string, string]>(
+      `${verb} INTO key_handoffs (thread_id, bot_id, project_id, names, host_id, path) VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+  const upsert = insert("INSERT OR REPLACE");
+  const putBack = insert("INSERT OR IGNORE");
+  const row = (threadId: string, handoff: Handoff) =>
+    [
+      threadId,
+      handoff.botId,
+      handoff.projectId,
+      JSON.stringify(handoff.names),
+      handoff.file.hostId,
+      handoff.file.path,
+    ] as const;
+  return {
+    replace: db.transaction((threadId: string, handoff: Handoff) => {
+      const previous = handoffOf(select.get(threadId));
+      upsert.run(...row(threadId, handoff));
+      return previous;
+    }),
+    take: db.transaction((threadId: string) => {
+      const handoff = handoffOf(select.get(threadId));
+      remove.run(threadId);
+      return handoff;
+    }),
+    putBack: (threadId, handoff) => {
+      putBack.run(...row(threadId, handoff));
+    },
+    peek: (threadId) => handoffOf(select.get(threadId)),
+  };
 }
 
 export interface KeyTool<Schema extends z.ZodType = z.ZodType> {
@@ -100,9 +179,7 @@ export function parseHandoff(
   return values.size === names.length ? { ok: true, values } : { ok: false };
 }
 
-export function keyTools(host: KeyHost): KeyTool[] {
-  const handoffs = new Map<string, Handoff>();
-
+export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
   // The task's actual project, which must be the coworker's own: a task
   // assigned from another project would share a key with the wrong one.
   const projectOf = async (threadId: string, botId: string) => {
@@ -112,6 +189,15 @@ export function keyTools(host: KeyHost): KeyTool[] {
     const actual = await host.threadProject(threadId);
     if (actual !== own) throw new BotsError("conflict", agentText.keys.otherProject);
     return own;
+  };
+
+  // List and remove act only where an open handoff of this task points.
+  const settledProjectOf = async (threadId: string, botId: string) => {
+    const projectId = await projectOf(threadId, botId);
+    const open = handoffs.peek(threadId);
+    if (open !== null && open.projectId !== projectId)
+      throw new BotsError("conflict", agentText.keys.handoffElsewhere);
+    return projectId;
   };
 
   const ownerTurn = async (threadId: string, action: string) => {
@@ -135,19 +221,12 @@ export function keyTools(host: KeyHost): KeyTool[] {
         await ownerTurn(ctx.threadId, agentText.keys.actions.prepare);
         const projectId = await projectOf(ctx.threadId, botId);
         const { hostId, root } = await host.storage(ctx.threadId);
-        handoffs.delete(ctx.threadId);
-        // The folder holds only handoff files of this task: an earlier one the
-        // form wrote but no store took, also from before a restart, goes too.
-        await host.removeFile({
-          hostId,
-          path: host.joinPath(root, HANDOFF_FOLDER),
-          recursive: true,
-        });
         const file = {
           hostId,
           path: host.joinPath(root, `${HANDOFF_FOLDER}/${randomBytes(12).toString("hex")}.env`),
         };
-        handoffs.set(ctx.threadId, { botId, projectId, names, file });
+        const previous = handoffs.replace(ctx.threadId, { botId, projectId, names, file });
+        if (previous !== null) await host.removeFile(previous.file);
         return JSON.stringify({ file: file.path, next: agentText.keys.prepared(names, file.path) });
       },
     }),
@@ -156,16 +235,24 @@ export function keyTools(host: KeyHost): KeyTool[] {
       description: agentText.tools.keyStore,
       parameters: z.object({}),
       execute: async (_input, ctx) => {
-        const botId = host.botOfThread(ctx.threadId);
-        await ownerTurn(ctx.threadId, agentText.keys.actions.store);
-        const handoff = handoffs.get(ctx.threadId);
-        if (handoff === undefined) throw new BotsError("conflict", agentText.keys.noHandoff);
-        const content = await host.readFile(handoff.file);
-        if (content === null) throw new BotsError("conflict", agentText.keys.notWritten);
-        handoffs.delete(ctx.threadId);
+        const handoff = handoffs.take(ctx.threadId);
+        if (handoff === null) {
+          host.botOfThread(ctx.threadId);
+          await ownerTurn(ctx.threadId, agentText.keys.actions.store);
+          throw new BotsError("conflict", agentText.keys.noHandoff);
+        }
         const added: string[] = [];
         const replaced: string[] = [];
+        let unwritten = false;
         try {
+          const botId = host.botOfThread(ctx.threadId);
+          await ownerTurn(ctx.threadId, agentText.keys.actions.store);
+          const content = await host.readFile(handoff.file);
+          if (content === null) {
+            unwritten = true;
+            handoffs.putBack(ctx.threadId, handoff);
+            throw new BotsError("conflict", agentText.keys.notWritten);
+          }
           if (handoff.botId !== botId) throw new BotsError("conflict", agentText.keys.reassigned);
           const projectId = await projectOf(ctx.threadId, botId);
           if (projectId !== handoff.projectId)
@@ -179,20 +266,17 @@ export function keyTools(host: KeyHost): KeyTool[] {
           for (const name of handoff.names) {
             try {
               await host.setVariable(projectId, name, note, parsed.values.get(name)!);
-            } catch (error) {
+            } catch {
+              // The setter's own text may echo what it was given.
               throw new BotsError(
                 "conflict",
-                agentText.keys.partlyStored(
-                  [...added, ...replaced],
-                  name,
-                  error instanceof Error ? error.message : String(error),
-                ),
+                agentText.keys.partlyStored([...added, ...replaced], name),
               );
             }
             (existing.has(name) ? replaced : added).push(name);
           }
         } finally {
-          await host.removeFile(handoff.file);
+          if (!unwritten) await host.removeFile(handoff.file);
         }
         return JSON.stringify({ added, replaced, next: agentText.keys.stored });
       },
@@ -203,7 +287,7 @@ export function keyTools(host: KeyHost): KeyTool[] {
       parameters: z.object({}),
       execute: async (_input, ctx) => {
         const botId = host.botOfThread(ctx.threadId);
-        const projectId = await projectOf(ctx.threadId, botId);
+        const projectId = await settledProjectOf(ctx.threadId, botId);
         const keys = (await host.listVariables(projectId))
           .filter((variable) => KEY_NAME.test(variable.name))
           .map(({ name, note }) => ({ name, note }));
@@ -217,7 +301,7 @@ export function keyTools(host: KeyHost): KeyTool[] {
       execute: async ({ name }, ctx) => {
         const botId = host.botOfThread(ctx.threadId);
         await ownerTurn(ctx.threadId, agentText.keys.actions.remove);
-        const projectId = await projectOf(ctx.threadId, botId);
+        const projectId = await settledProjectOf(ctx.threadId, botId);
         const names = new Set((await host.listVariables(projectId)).map((each) => each.name));
         if (!names.has(name)) throw new BotsError("not_found", agentText.keys.noKey(name));
         await host.removeVariable(projectId, name);

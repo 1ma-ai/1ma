@@ -44,7 +44,7 @@ import { branchOf, keepsOpen } from "./src/branch.js";
 import { BotsError } from "./src/errors.js";
 import { coworkerProvider, isNewAppThread, mentionedCoworkers } from "./src/coworker-mention.js";
 import { botInstructions } from "./src/instructions.js";
-import { KEY_TOOLS, keyTools, type KeyHost } from "./src/integration-keys.js";
+import { KEY_TOOLS, handoffStore, keyTools, type KeyHost } from "./src/integration-keys.js";
 import {
   acceptDelivery,
   cancelLetters,
@@ -2183,7 +2183,7 @@ export default function botsPlugin(
       await bb.sdk.projects.deleteMachineEnvironmentVariable({ projectId, name });
     },
   };
-  for (const tool of keyTools(keyHost)) registerTool(tool);
+  for (const tool of keyTools(keyHost, handoffStore(db))) registerTool(tool);
   const ownerRoutines = routineActions(routineHost);
   const views = async () =>
     routineViews(

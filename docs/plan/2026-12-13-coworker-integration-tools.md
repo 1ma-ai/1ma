@@ -60,9 +60,10 @@ ready pieces and two small tools, with no new screen:
 1. The agent calls `coworker_key_prepare({ names })` (in a terminal `1ma coworker call coworker_key_prepare`). 1ma-bots
    checks the names, resolves the task's project, and answers with a fresh single-use path in the
    task's storage (`integration-keys/<random>.env`, from `threads.storageLocation`). It records the
-   handoff in memory: task, project, exact names, path. A new prepare in the same task removes the
-   previous handoff's file and replaces it; a server restart forgets the handoff (the file is then
-   removed by the next prepare in that task, and the agent starts again).
+   handoff in the plugin's database (task, coworker, project, exact names, host and path; never a
+   value), so it survives a restart. A new prepare in the same task removes exactly the previous
+   handoff's file and replaces the record; nothing else in the task's storage is touched. Store
+   takes the record at once, so two overlapping calls cannot both use it.
 2. The agent runs `1ma secret request NAME… --write-env <path>`: the person types the values into
    bb's own secure form, which writes the 0600 file outside any project and git.
 3. The agent calls `coworker_key_store({})` (in a terminal `1ma coworker call coworker_key_store`). 1ma-bots takes the
@@ -180,6 +181,32 @@ Six findings, all fixed above; author's scores (how often × how bad) with the b
 5. bb keeps no dates for project variables: 10 × 2. Dates dropped.
 6. Senders with their own signature (Telegram among them) cannot use the generic signed routine:
    4 × 5. The recipe reads them on a schedule or stops; never `none`.
+
+## Code review (GPT Astra, high, 13.12, at 9a4a802)
+
+Seven findings; author's scores (how often × how bad) with the basis. This is a risk path
+(secrets), so severity 8 or more is fixed whatever its frequency.
+
+1. Prepare removed the whole `integration-keys` folder: 1 × 9. Only the agent writes there and the
+   skill never names that folder, but a file lost is data lost. Fixed: the handoff path is kept in
+   the database and only that exact file is removed, also after a restart.
+2. A refused store (not the owner's turn, failed read, task no longer a coworker's) left the
+   plaintext file and the handoff: 3 × 8. Breaks "removes that file in the same call, also when a
+   check fails". Fixed: store takes the handoff first and removes the file on every refusal except
+   "form not written yet", where no file exists and the handoff is put back.
+3. Two overlapping stores could both use one handoff, and an old one could drop a newer prepare's
+   record: 2 × 6, below the line. Fixed anyway because the change for 2 already takes the record
+   atomically; a test covers both cases.
+4. A setter's error text reached the answer and the log: 1 × 10. Fixed: only names and a fixed
+   reason.
+5. Ambiguous form encodings (a value that starts and ends with an apostrophe and holds a double
+   quote; an apostrophe with a literal backslash-n): 1 × 5. Such a value is stored differently and
+   the recipe's test step fails, so the owner enters it again. Deferred.
+6. List and remove acted while a handoff from another project was open: breaks the written
+   contract "list and remove refuse when the project changed since prepare". Fixed.
+7. Missing tests for the gates and for failure outputs: breaks the plan's test list. Added: a task
+   that is not a coworker's, a non-owner store with a valid file, a valid `KEY_` name in a non-owner
+   remove, project-scoped writes in the fake, failure answers without the value.
 
 ## Not in this plan
 

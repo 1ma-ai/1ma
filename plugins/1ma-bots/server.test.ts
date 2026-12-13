@@ -6600,6 +6600,17 @@ describe("routines set up from chat", () => {
     expect(result.stderr).toContain("Only the owner can save keys");
   });
 
+  it("key tools refuse a task that is not a coworker's, also in the owner's turn", async () => {
+    const t = await chat();
+    t.recordTurn("thr_loose", "user", null);
+    await expect(
+      t.call("coworker_key_prepare", { names: ["KEY_TELEGRAM_BOT_TOKEN"] }, "thr_loose"),
+    ).rejects.toThrow(/does not belong to a coworker/);
+    await expect(t.call("coworker_key_store", {}, "thr_loose")).rejects.toThrow(
+      /does not belong to a coworker/,
+    );
+  });
+
   it("are listed to the coworker's own task with their last runs", async () => {
     const t = await chat();
     const routine = createRoutine(

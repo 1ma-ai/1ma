@@ -434,12 +434,14 @@ export const agentText = {
       "No keys are being saved in this task: call coworker_key_prepare first, then `1ma secret request`.",
     notWritten:
       "The secure form has not written the file yet: run `1ma secret request` with the file from coworker_key_prepare first.",
+    handoffElsewhere:
+      "Keys started saving in this task while it was in another project. Nothing was done; start again with coworker_key_prepare.",
     reassigned:
       "This task belongs to another coworker since coworker_key_prepare. Nothing was saved and the file was removed; start again.",
     notFresh:
       "The file does not hold exactly the keys named in coworker_key_prepare, one NAME=value line each. Nothing was saved and the file was removed; start again with coworker_key_prepare.",
-    partlyStored: (stored: readonly string[], failed: string, reason: string) =>
-      `${stored.length === 0 ? "No key was saved" : `Saved ${stored.join(", ")}`}; ${failed} failed (${reason}) and the rest was not tried. The file was removed; ask the owner to enter the missing keys again.`,
+    partlyStored: (stored: readonly string[], failed: string) =>
+      `${stored.length === 0 ? "No key was saved" : `Saved ${stored.join(", ")}`}; 1ma refused to save ${failed} and the rest was not tried. The file was removed; ask the owner to enter the missing keys again.`,
     note: (name: string, botId: string) => `Integration key saved by coworker ${name} (${botId})`,
     stored:
       "Saved. Tasks of this project get the keys as environment variables from their next turn: test them from a new terminal or the next turn, and never print them.",
