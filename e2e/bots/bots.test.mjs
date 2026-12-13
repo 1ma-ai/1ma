@@ -2599,8 +2599,63 @@ describe("1ma theme typography", () => {
     await page.keyboard.press("Backspace");
   };
 
+  // A composer outside any such pane, as on the New plugin page, names the
+  // drop with the same pill over itself (review of #135, 13.12.2026).
+  const checkComposerDrop = async (page, { name }) => {
+    const form = page.locator("[data-promptbox]").first();
+    await form.waitFor({ timeout: 30 * SECOND });
+    const restingOf = () =>
+      form.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return {
+          shadow: style.boxShadow,
+          background: style.backgroundImage,
+          border: style.borderTopColor,
+        };
+      });
+    const resting = await restingOf();
+    const overlay = form.locator("[data-composer-file-drop-overlay]");
+    await dragFiles(page, form, "dragenter");
+    await dragFiles(page, form, "dragover");
+    await overlay.waitFor({ timeout: 10 * SECOND });
+    const drawn = await form.evaluate((formNode) => {
+      const overlayNode = formNode.querySelector("[data-composer-file-drop-overlay]");
+      const pills = document.querySelectorAll("[data-composer-file-drop-pill]");
+      const box = overlayNode.getBoundingClientRect();
+      const formBox = formNode.getBoundingClientRect();
+      const pillBox = pills[0].getBoundingClientRect();
+      return {
+        pills: pills.length,
+        text: overlayNode.textContent,
+        insideComposer:
+          box.left >= formBox.left &&
+          box.right <= formBox.right &&
+          box.top >= formBox.top &&
+          box.bottom <= formBox.bottom,
+        centred:
+          Math.abs(pillBox.left + pillBox.width / 2 - (box.left + box.width / 2)) <= 1 &&
+          Math.abs(pillBox.top + pillBox.height / 2 - (box.top + box.height / 2)) <= 1,
+      };
+    });
+    await shoot(page, `file-drop-${name}`);
+    assert.deepEqual(
+      { drawn, composer: await restingOf() },
+      {
+        drawn: { pills: 1, text: "Drop files to attach", insideComposer: true, centred: true },
+        composer: resting,
+      },
+      "files over a composer outside a pane show one pill in its middle and leave the composer as it was",
+    );
+    await dragFiles(page, form, "drop");
+    await overlay.waitFor({ state: "detached", timeout: 10 * SECOND });
+    const chip = form.getByRole("button", { name: "Remove notes.txt" });
+    await chip.waitFor({ timeout: 30 * SECOND });
+    assert.equal(await chip.count(), 1, "one drop attaches the file once");
+    assert.deepEqual(await restingOf(), resting, "the composer is unchanged after the drop");
+  };
+
   for (const theme of ["light", "dark"]) {
-    it(`attaches files dropped anywhere in a thread or the New thread home, and types into the composer from anywhere, in the ${theme} theme`, async () => {
+    it(`attaches files dropped anywhere in a thread or the New thread home, names a drop on the New plugin composer, and types into the composer from anywhere, in the ${theme} theme`, async () => {
       usePalette(PALETTE);
       const { context, page, problems } = await openThread(browser, {
         device: "desktop",
@@ -2629,6 +2684,8 @@ describe("1ma theme typography", () => {
           name: `home-${theme}`,
           theme,
         });
+        await page.goto(`${server.url}/plugins?view=create`);
+        await checkComposerDrop(page, { name: `new-plugin-${theme}` });
         assert.deepEqual(problems, []);
       } finally {
         await context.close();

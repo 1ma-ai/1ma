@@ -5,22 +5,38 @@ Subject: [PATCH] 1ma: dropped files show a pill in the pane and send takes an
  up arrow
 
 ---
- .../promptbox/ComposerFileDropZone.test.tsx   | 28 +++++++-
- .../promptbox/ComposerFileDropZone.tsx        | 13 +++-
- .../promptbox/PromptBoxInternal.test.tsx      | 67 ++++++-------------
- .../promptbox/VoiceRecordingBar.test.tsx      |  6 +-
- apps/app/src/components/ui/icon.stories.tsx   |  2 +-
- plugins/composer/src/PromptBoxInternal.tsx    | 30 +--------
- plugins/plugin-api-docs/src/wireframes.tsx    | 16 ++---
- .../plugin-api-docs/test/wireframes.test.ts   |  4 +-
- plugins/theme-preview/app.tsx                 |  2 +-
- 9 files changed, 73 insertions(+), 95 deletions(-)
+ .../promptbox/ComposerFileDropZone.test.tsx   | 107 +++++++++++++++++-
+ .../promptbox/ComposerFileDropZone.tsx        |  13 ++-
+ .../promptbox/PromptBoxInternal.test.tsx      |  67 ++++-------
+ .../promptbox/VoiceRecordingBar.test.tsx      |   6 +-
+ apps/app/src/components/ui/icon.stories.tsx   |   2 +-
+ plugins/composer/src/PromptBoxInternal.tsx    |  30 +----
+ plugins/plugin-api-docs/src/wireframes.tsx    |  16 +--
+ .../plugin-api-docs/test/wireframes.test.ts   |   4 +-
+ plugins/theme-preview/app.tsx                 |   2 +-
+ 9 files changed, 151 insertions(+), 96 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
-index d620811..f4afeea 100644
+index d620811..b8d3b9b 100644
 --- a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
 +++ b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
-@@ -55,7 +55,7 @@ describe("ComposerFileDropZone", () => {
+@@ -8,10 +8,14 @@ import {
+   render,
+   screen,
+ } from "@testing-library/react";
++import { useRef } from "react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { registerComposerFileDrop } from "@/lib/composer-file-drop";
+ import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
+-import { ComposerFileDropZone } from "./ComposerFileDropZone";
++import {
++  ComposerFileDropZone,
++  ComposerOwnFileDropHint,
++} from "./ComposerFileDropZone";
+ 
+ afterEach(cleanup);
+ 
+@@ -55,7 +59,7 @@ describe("ComposerFileDropZone", () => {
      expect(zone.classList).toContain("relative");
    });
  
@@ -29,7 +45,7 @@ index d620811..f4afeea 100644
      const { overlay } = renderZone();
      expect(overlay()).toBeNull();
      fireEvent.dragEnter(screen.getByText("Timeline"), {
-@@ -69,6 +69,9 @@ describe("ComposerFileDropZone", () => {
+@@ -69,6 +73,9 @@ describe("ComposerFileDropZone", () => {
          "pointer-events-none",
          "absolute",
          "inset-2",
@@ -39,7 +55,7 @@ index d620811..f4afeea 100644
          "rounded-xl",
          "border-2",
          "border-dashed",
-@@ -76,8 +79,27 @@ describe("ComposerFileDropZone", () => {
+@@ -76,8 +83,27 @@ describe("ComposerFileDropZone", () => {
          "bg-primary/[0.035]",
        ]),
      );
@@ -69,6 +85,83 @@ index d620811..f4afeea 100644
    });
  
    it("ignores drags that carry no files", () => {
+@@ -252,3 +278,76 @@ describe("ComposerFileDropZone", () => {
+     expect(main).not.toHaveBeenCalled();
+   });
+ });
++
++function Composer({ accepts = true }: { accepts?: boolean }) {
++  const composerRef = useRef<HTMLFormElement>(null);
++  return (
++    <form ref={composerRef} data-testid="composer" className="relative">
++      <textarea aria-label="Prompt" />
++      <ComposerOwnFileDropHint
++        composerRef={composerRef}
++        accepts={() => accepts}
++      />
++    </form>
++  );
++}
++
++describe("ComposerOwnFileDropHint", () => {
++  const pills = () =>
++    document.querySelectorAll("[data-composer-file-drop-pill]");
++
++  it("names the drop over a composer that no pane outlines", () => {
++    render(<Composer />);
++    const composer = screen.getByTestId("composer");
++    const prompt = screen.getByLabelText("Prompt");
++    expect(pills()).toHaveLength(0);
++    fireEvent.dragEnter(prompt, { dataTransfer: transfer(["Files"]) });
++    expect(pills()).toHaveLength(1);
++    const overlay = composer.querySelector("[data-composer-file-drop-overlay]");
++    expect(overlay?.parentElement).toBe(composer);
++    expect(pills()[0]?.textContent).toBe("Drop files to attach");
++    dragLeave(prompt, composer);
++    expect(pills()).toHaveLength(1);
++    dragLeave(composer, document.body);
++    expect(pills()).toHaveLength(0);
++    fireEvent.dragOver(prompt, { dataTransfer: transfer(["Files"]) });
++    expect(pills()).toHaveLength(1);
++    act(() => {
++      window.dispatchEvent(new Event("drop"));
++    });
++    expect(pills()).toHaveLength(0);
++  });
++
++  it("stays hidden for drags without files and for a composer that takes none", () => {
++    render(
++      <>
++        <Composer />
++        <Composer accepts={false} />
++      </>,
++    );
++    const [open, closed] = screen.getAllByLabelText("Prompt");
++    fireEvent.dragEnter(open!, { dataTransfer: transfer(["text/plain"]) });
++    fireEvent.dragEnter(closed!, { dataTransfer: transfer(["Files"]) });
++    expect(pills()).toHaveLength(0);
++  });
++
++  it("leaves the pill to the pane when the composer sits in one", () => {
++    render(
++      <ComposerFileDropZone data-testid="zone">
++        <p>Timeline</p>
++        <Composer />
++      </ComposerFileDropZone>,
++    );
++    registerComposerFileDrop(screen.getByTestId("composer"), {
++      accepts: () => true,
++      attach: vi.fn(),
++    });
++    fireEvent.dragEnter(screen.getByLabelText("Prompt"), {
++      dataTransfer: transfer(["Files"]),
++    });
++    expect(pills()).toHaveLength(1);
++    expect(
++      pills()[0]?.closest("[data-composer-file-drop-overlay]")?.parentElement,
++    ).toBe(screen.getByTestId("zone"));
++  });
++});
 diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
 index 8aabca4..37356cd 100644
 --- a/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
