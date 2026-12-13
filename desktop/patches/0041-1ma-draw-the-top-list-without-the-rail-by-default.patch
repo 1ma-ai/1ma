@@ -19,7 +19,7 @@ visible list stays authoritative, and a pinned Rail stays the Rail.
  .../sidebar/SidebarNavigationRail.test.tsx    | 41 +++++++--
  .../sidebar/sidebarNavigationProvider.test.ts |  8 +-
  .../sidebar/sidebarNavigationProvider.ts      |  4 +-
- .../useSidebarNavigationArrangement.ts        |  8 +-
+ .../useSidebarNavigationArrangement.ts        | 25 +----
  docs/api_to_audit.md                          |  6 +-
  docs/configuration.md                         | 38 ++++----
  packages/domain/src/ui-preferences.ts         |  4 +-
@@ -29,7 +29,7 @@ visible list stays authoritative, and a pinned Rail stays the Rail.
  .../references/frontend-sidebar-navigation.md |  6 +-
  plugins/navigation/PLUGIN_OVERVIEW.md         |  6 +-
  plugins/navigation/app.tsx                    | 14 +--
- 19 files changed, 315 insertions(+), 162 deletions(-)
+ 19 files changed, 315 insertions(+), 179 deletions(-)
 
 diff --git a/apps/app/src/components/layout/AppLayoutSidebar.test.tsx b/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
 index 6dbf000..c1696b8 100644
@@ -831,7 +831,7 @@ index 1755b89..47ba77a 100644
        }
        return loadFailed ? { kind: "failed" } : { kind: "missing" };
 diff --git a/apps/app/src/components/sidebar/useSidebarNavigationArrangement.ts b/apps/app/src/components/sidebar/useSidebarNavigationArrangement.ts
-index 5d8ed2c..1d75171 100644
+index 5d8ed2c..27a1d54 100644
 --- a/apps/app/src/components/sidebar/useSidebarNavigationArrangement.ts
 +++ b/apps/app/src/components/sidebar/useSidebarNavigationArrangement.ts
 @@ -6,7 +6,7 @@ import {
@@ -843,26 +843,44 @@ index 5d8ed2c..1d75171 100644
    getPluginNavPanelKey,
    seedSkillsNavigationPreference,
    togglePluginNavPanelVisibility,
-@@ -50,8 +50,8 @@ export function useSidebarNavigationArrangement<Row extends ArrangeableRow>(
-         .filter(
-           (key) =>
-             !seededPreferences.order.includes(key) &&
+@@ -43,19 +43,6 @@ export function useSidebarNavigationArrangement<Row extends ArrangeableRow>(
+       leadingOrderKeys.filter((key) => !seededPreferences.order.includes(key)),
+     [leadingOrderKeys, seededPreferences.order],
+   );
+-  const newVisibleKeys = useMemo(
+-    () =>
+-      rows
+-        .map(getPluginNavPanelKey)
+-        .filter(
+-          (key) =>
+-            !seededPreferences.order.includes(key) &&
 -            !DEFAULT_HIDDEN_SIDEBAR_NAVIGATION_KEYS.some(
 -              (hiddenKey) => hiddenKey === key,
-+            DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS.some(
-+              (visibleKey) => visibleKey === key,
-             ),
-         ),
-     [rows, seededPreferences.order],
-@@ -70,7 +70,7 @@ export function useSidebarNavigationArrangement<Row extends ArrangeableRow>(
-             newVisibleKeys.length === 0
-               ? seededPreferences.visibleKeys
-               : [...newVisibleKeys, ...seededPreferences.visibleKeys],
+-            ),
+-        ),
+-    [rows, seededPreferences.order],
+-  );
+   const { ordered, normalizedOrder, normalizedVisibleKeys, visibleKeys } =
+     useMemo(
+       () =>
+@@ -65,14 +52,10 @@ export function useSidebarNavigationArrangement<Row extends ArrangeableRow>(
+             newLeadingKeys.length === 0
+               ? seededPreferences.order
+               : [...newLeadingKeys, ...seededPreferences.order],
+-          storedVisibleKeys:
+-            seededPreferences.visibleKeys === null ||
+-            newVisibleKeys.length === 0
+-              ? seededPreferences.visibleKeys
+-              : [...newVisibleKeys, ...seededPreferences.visibleKeys],
 -          defaultHiddenKeys: DEFAULT_HIDDEN_SIDEBAR_NAVIGATION_KEYS,
++          storedVisibleKeys: seededPreferences.visibleKeys,
 +          defaultVisibleKeys: DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS,
          }),
-       [newLeadingKeys, newVisibleKeys, rows, seededPreferences],
+-      [newLeadingKeys, newVisibleKeys, rows, seededPreferences],
++      [newLeadingKeys, rows, seededPreferences],
      );
+   const orderedKeys = useMemo(
+     () => ordered.map(getPluginNavPanelKey),
 diff --git a/docs/api_to_audit.md b/docs/api_to_audit.md
 index bf3e90a..5f65ccc 100644
 --- a/docs/api_to_audit.md

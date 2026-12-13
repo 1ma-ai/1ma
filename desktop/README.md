@@ -453,8 +453,9 @@ ungoogled-chromium и сборки Linux-дистрибутивов: видно 
     Skills, Automations и панели плагинов, например Bots и Releases)
     открывается из More, пока его не закрепят в Customize navigation;
     панель плагина, появившаяся позже, тоже попадает в More. Settings
-    стоит внизу боковой панели. Сохранённый список строк и выбранная
-    раньше «Rail» остаются как были; вернуть полосу можно в Settings →
+    стоит внизу боковой панели. Сохранённый список строк остаётся как
+    был, новые строки сами в него не добавляются; выбранная раньше «Rail»
+    тоже остаётся. Вернуть полосу можно в Settings →
     Appearance → Navigation или командой
     `1ma settings ui set sidebar.navigationProvider navigation/rail`.
 

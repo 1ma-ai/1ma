@@ -865,9 +865,11 @@ describe("1ma-sidebar with the bots block", () => {
         assert.ok(more.includes(name), `${name} is under More (${more.join(", ")})`);
       }
       await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "detached", timeout: 10 * SECOND });
       const settings = page
         .locator('[data-footer-item="builtin:settings"]')
         .getByRole("link", { name: /^Settings\b/ });
+      await settings.waitFor({ state: "visible", timeout: 10 * SECOND });
       assert.equal(await settings.count(), 1, "Settings is a link in the sidebar footer");
       assert.ok(await settings.isVisible(), "Settings stays one click away");
       await screenshot(page, "navigation-top-list");
