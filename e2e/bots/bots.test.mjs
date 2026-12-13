@@ -836,6 +836,47 @@ describe("1ma-sidebar with the bots block", () => {
     });
   }
 
+  it("draws the short top list without the icon rail on a fresh server", async () => {
+    const { context, page, problems } = await openApp(browser, "light");
+    try {
+      const list = page.getByTestId("sidebar-navigation-list");
+      await waitDrawn(page, list, "top-list");
+      assert.equal(await page.getByTestId("app-nav-rail").count(), 0, "no icon rail");
+      assert.equal(
+        await page
+          .locator("[data-sidebar-navigation-placement]")
+          .first()
+          .getAttribute("data-sidebar-navigation-placement"),
+        "list",
+      );
+      assert.deepEqual(
+        await list
+          .getByTestId("sidebar-navigation-destinations")
+          .locator("[data-sidebar-navigation-item]")
+          .evaluateAll((rows) =>
+            rows.map((row) => row.getAttribute("data-sidebar-navigation-item")),
+          ),
+        ["__bb__/new-thread", "__bb__/search-threads"],
+        "only New task and Search tasks are rows",
+      );
+      await list.getByRole("button", { name: "More", exact: true }).click();
+      const more = await page.getByRole("menuitem").allTextContents();
+      for (const name of ["Plugins", "Skills", "Customize navigation"]) {
+        assert.ok(more.includes(name), `${name} is under More (${more.join(", ")})`);
+      }
+      await page.keyboard.press("Escape");
+      assert.equal(
+        await page.getByRole("button", { name: "Settings", exact: true }).count(),
+        1,
+        "Settings stays one click away",
+      );
+      await screenshot(page, "navigation-top-list");
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("draws a bot like bb's parent thread and the block header like a project header", async () => {
     const { context, page, problems } = await openApp(browser, "dark");
     try {

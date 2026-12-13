@@ -1,0 +1,716 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sun, 13 Dec 2026 10:57:30 +0100
+Subject: [PATCH] 1ma: draw the top list without the rail by default
+
+---
+ .../layout/AppLayoutSidebar.test.tsx          | 85 ++++++++++++-------
+ .../plugin/PluginSidebarFooterItems.test.tsx  | 13 ++-
+ .../plugin/pluginNavSidebarOrder.test.ts      | 51 +++++------
+ .../sidebar/SidebarNavigationHost.test.tsx    | 21 ++++-
+ .../sidebar/SidebarNavigationList.test.tsx    | 62 +++++++++++++-
+ .../sidebar/SidebarNavigationRail.test.tsx    | 41 +++++++--
+ .../sidebar/sidebarNavigationProvider.test.ts |  8 +-
+ 7 files changed, 199 insertions(+), 82 deletions(-)
+
+diff --git a/apps/app/src/components/layout/AppLayoutSidebar.test.tsx b/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
+index 6dbf000..c1696b8 100644
+--- a/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
++++ b/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
+@@ -188,19 +188,29 @@ afterEach(() => {
+   resetAppRouteHistoryForTest();
+ });
+ 
++async function railLayoutStore() {
++  await registerNavigationPlugin();
++  const store = createStore();
++  store.set(sidebarNavigationProviderAtom, "navigation/rail");
++  return store;
++}
++
+ function getRail(): HTMLElement {
+   return screen.getByTestId("app-nav-rail");
+ }
+ 
+ describe("AppLayoutSidebar", () => {
+-  it("holds the body of a closing compact drawer until it has settled, keeping one panel, the rail, and the app sidebar mounted", () => {
++  it("holds the body of a closing compact drawer until it has settled, keeping one panel, the rail, and the app sidebar mounted", async () => {
++    const store = await railLayoutStore();
+     vi.useFakeTimers();
+     render(
+-      <CompactViewportOverrideProvider isCompactViewport>
+-        <SidebarProvider>
+-          <SidebarModeHarness />
+-        </SidebarProvider>
+-      </CompactViewportOverrideProvider>,
++      <Provider store={store}>
++        <CompactViewportOverrideProvider isCompactViewport>
++          <SidebarProvider>
++            <SidebarModeHarness />
++          </SidebarProvider>
++        </CompactViewportOverrideProvider>
++      </Provider>,
+     );
+ 
+     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+@@ -271,14 +281,17 @@ describe("AppLayoutSidebar", () => {
+     expect(mountCounts.appSidebar).toBe(1);
+   });
+ 
+-  it("swaps the body beside the rail immediately when navigation leaves the compact drawer open", () => {
++  it("swaps the body beside the rail immediately when navigation leaves the compact drawer open", async () => {
++    const store = await railLayoutStore();
+     vi.useFakeTimers();
+     render(
+-      <CompactViewportOverrideProvider isCompactViewport>
+-        <SidebarProvider>
+-          <SidebarModeHarness />
+-        </SidebarProvider>
+-      </CompactViewportOverrideProvider>,
++      <Provider store={store}>
++        <CompactViewportOverrideProvider isCompactViewport>
++          <SidebarProvider>
++            <SidebarModeHarness />
++          </SidebarProvider>
++        </CompactViewportOverrideProvider>
++      </Provider>,
+     );
+ 
+     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+@@ -303,13 +316,16 @@ describe("AppLayoutSidebar", () => {
+     expect(screen.getByTestId("settings-sidebar-body")).toBeTruthy();
+   });
+ 
+-  it("keeps the rail and the app sidebar mounted while the body swaps on wide viewports", () => {
++  it("keeps the rail and the app sidebar mounted while the body swaps on wide viewports", async () => {
++    const store = await railLayoutStore();
+     render(
+-      <CompactViewportOverrideProvider isCompactViewport={false}>
+-        <SidebarProvider>
+-          <SidebarModeHarness />
+-        </SidebarProvider>
+-      </CompactViewportOverrideProvider>,
++      <Provider store={store}>
++        <CompactViewportOverrideProvider isCompactViewport={false}>
++          <SidebarProvider>
++            <SidebarModeHarness />
++          </SidebarProvider>
++        </CompactViewportOverrideProvider>
++      </Provider>,
+     );
+ 
+     const rail = getRail();
+@@ -438,11 +454,13 @@ function panelSidebarTree({
+   pathname = "/plugins/home/home/inbox",
+   compact = false,
+   onResizeMouseDown = vi.fn(),
++  store,
+ }: {
+   target?: ReturnType<typeof panelSidebar>;
+   pathname?: string;
+   compact?: boolean;
+   onResizeMouseDown?: () => void;
++  store?: ReturnType<typeof createStore>;
+ } = {}) {
+   const client = new QueryClient();
+   client.setQueryData(
+@@ -450,7 +468,7 @@ function panelSidebarTree({
+     makeThreadWithRuntime({ id: "thr_sidebar", projectId: "proj_sidebar" }),
+   );
+   const routeSidebar = resolveRouteSidebar(pathname, target ?? null);
+-  return (
++  const tree = (
+     <QueryClientProvider client={client}>
+       <MemoryRouter initialEntries={["/plugins/home/home/inbox"]}>
+         <RouteNavigationProvider>
+@@ -474,6 +492,7 @@ function panelSidebarTree({
+       </MemoryRouter>
+     </QueryClientProvider>
+   );
++  return store ? <Provider store={store}>{tree}</Provider> : tree;
+ }
+ describe("navigation panel sidebar composition", () => {
+   it.each(["Open dashboard", "Dashboard link"])(
+@@ -581,10 +600,11 @@ describe("navigation panel sidebar composition", () => {
+       screen.getByRole("navigation", { name: "Home navigation" }).textContent,
+     ).toBe("home:inbox");
+   });
+-  it("keeps the scoped body during compact drawer closing and restores native navigation after settling", () => {
++  it("keeps the scoped body during compact drawer closing and restores native navigation after settling", async () => {
++    const store = await railLayoutStore();
+     vi.useFakeTimers();
+     const { rerender } = render(
+-      panelSidebarTree({ target: panelSidebar("inbox"), compact: true }),
++      panelSidebarTree({ store, target: panelSidebar("inbox"), compact: true }),
+     );
+     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+     settleMobileToggle();
+@@ -592,7 +612,7 @@ describe("navigation panel sidebar composition", () => {
+     const rail = getRail();
+     expect(panel.dataset.state).toBe("open");
+     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+-    rerender(panelSidebarTree({ compact: true }));
++    rerender(panelSidebarTree({ store, compact: true }));
+     expect(
+       screen.getByRole("navigation", { name: "Home navigation" }),
+     ).toBeTruthy();
+@@ -607,9 +627,10 @@ describe("navigation panel sidebar composition", () => {
+     expect(getRail()).toBe(rail);
+     expect(mountCounts.appSidebar).toBe(1);
+   });
+-  it("uses the exact plugin scope/subpath and restores the same native rail/body on leaving or disabling the panel", () => {
++  it("uses the exact plugin scope/subpath and restores the same native rail/body on leaving or disabling the panel", async () => {
++    const store = await railLayoutStore();
+     const { rerender } = render(
+-      panelSidebarTree({ target: panelSidebar("inbox") }),
++      panelSidebarTree({ store, target: panelSidebar("inbox") }),
+     );
+     const rail = getRail();
+     const native = getAppSidebarBody();
+@@ -617,12 +638,12 @@ describe("navigation panel sidebar composition", () => {
+     expect(
+       screen.getByRole("navigation", { name: "Home navigation" }).textContent,
+     ).toBe("home:inbox");
+-    rerender(panelSidebarTree({ target: panelSidebar("dashboard") }));
++    rerender(panelSidebarTree({ store, target: panelSidebar("dashboard") }));
+     expect(
+       screen.getByRole("navigation", { name: "Home navigation" }).textContent,
+     ).toBe("home:dashboard");
+     expect(getRail()).toBe(rail);
+-    rerender(panelSidebarTree());
++    rerender(panelSidebarTree({ store }));
+     expect(
+       screen.queryByRole("navigation", { name: "Home navigation" }),
+     ).toBeNull();
+@@ -650,7 +671,8 @@ describe("navigation panel sidebar composition", () => {
+       screen.queryByRole("navigation", { name: "Home navigation" }),
+     ).toBeNull();
+   });
+-  it("contains a crash inside the panel sidebar and retries on new input or generation", () => {
++  it("contains a crash inside the panel sidebar and retries on new input or generation", async () => {
++    const store = await railLayoutStore();
+     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+     const error = vi.spyOn(console, "error").mockImplementation(() => {});
+     const Broken = () => {
+@@ -658,19 +680,22 @@ describe("navigation panel sidebar composition", () => {
+     };
+     try {
+       const { rerender } = render(
+-        panelSidebarTree({ target: panelSidebar("inbox", Broken) }),
++        panelSidebarTree({ store, target: panelSidebar("inbox", Broken) }),
+       );
+       const rail = getRail();
+       expect(getAppSidebarBody().hidden).toBe(true);
+       expect(screen.getByText("plugin home crashed")).toBeTruthy();
+-      rerender(panelSidebarTree({ target: panelSidebar("dashboard") }));
++      rerender(panelSidebarTree({ store, target: panelSidebar("dashboard") }));
+       expect(
+         screen.getByRole("navigation", { name: "Home navigation" }),
+       ).toBeTruthy();
+-      rerender(panelSidebarTree({ target: panelSidebar("inbox", Broken) }));
++      rerender(
++        panelSidebarTree({ store, target: panelSidebar("inbox", Broken) }),
++      );
+       expect(screen.getByText("plugin home crashed")).toBeTruthy();
+       rerender(
+         panelSidebarTree({
++          store,
+           target: panelSidebar("inbox", ScopedHomeNavigation, 2),
+         }),
+       );
+diff --git a/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx b/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
+index 569ce46..dcfe768 100644
+--- a/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
++++ b/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
+@@ -142,7 +142,10 @@ describe("PluginSidebarFooterItems", () => {
+       ),
+     );
+     const store = createStore();
+-    store.set(sidebarFooterHiddenAtom, ["plugin:unloaded/action"]);
++    store.set(sidebarFooterHiddenAtom, [
++      "plugin:unloaded/action",
++      "builtin:settings",
++    ]);
+     store.set(sidebarFooterCapacityAtom, 4);
+     renderWithProviders(<SidebarFooterCustomize onDone={() => {}} />, store);
+     const footerIcons = () =>
+@@ -169,6 +172,7 @@ describe("PluginSidebarFooterItems", () => {
+     );
+     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
+       "plugin:unloaded/action",
++      "builtin:settings",
+       "builtin:report-bug",
+       "plugin:example/two",
+     ]);
+@@ -205,6 +209,7 @@ describe("PluginSidebarFooterItems", () => {
+     ]);
+     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
+       "plugin:unloaded/action",
++      "builtin:settings",
+     ]);
+   });
+ 
+@@ -224,7 +229,10 @@ describe("PluginSidebarFooterItems", () => {
+       ),
+     );
+     const store = createStore();
+-    store.set(sidebarFooterHiddenAtom, ["plugin:unloaded/action"]);
++    store.set(sidebarFooterHiddenAtom, [
++      "plugin:unloaded/action",
++      "builtin:settings",
++    ]);
+     renderWithProviders(<FooterHarness />, store);
+     const openMore = () =>
+       fireEvent.pointerDown(
+@@ -240,6 +248,7 @@ describe("PluginSidebarFooterItems", () => {
+     );
+     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
+       "plugin:unloaded/action",
++      "builtin:settings",
+       "plugin:example/action",
+       "builtin:report-bug",
+     ]);
+diff --git a/apps/app/src/components/plugin/pluginNavSidebarOrder.test.ts b/apps/app/src/components/plugin/pluginNavSidebarOrder.test.ts
+index da2a206..c8edfae 100644
+--- a/apps/app/src/components/plugin/pluginNavSidebarOrder.test.ts
++++ b/apps/app/src/components/plugin/pluginNavSidebarOrder.test.ts
+@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
+ import {
+   arrangePluginNavPanelPreferences,
+   BUILT_IN_SIDEBAR_NAVIGATION_KEYS,
++  DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS,
+   getPluginNavPanelKey,
+   seedSkillsNavigationPreference,
+   togglePluginNavPanelVisibility,
+@@ -63,19 +64,17 @@ describe("seedSkillsNavigationPreference", () => {
+ });
+ 
+ describe("arrangePluginNavPanelPreferences", () => {
+-  it("shows every ordered panel by default", () => {
++  it("shows only the default-visible panels, in the stored order, before the user customizes", () => {
+     const extra = panel("calendar", "agenda");
+     const result = arrangePluginNavPanelPreferences({
+       panels: [github, docs, tasks, extra],
+       storedOrder: ["tasks/board", "github/pulls"],
+       storedVisibleKeys: null,
+-      defaultHiddenKeys: [],
++      defaultVisibleKeys: ["calendar/agenda", "github/pulls"],
+     });
+ 
+     expect(result.visible.map(getPluginNavPanelKey)).toEqual([
+-      "tasks/board",
+       "github/pulls",
+-      "docs/vault",
+       "calendar/agenda",
+     ]);
+     expect(result.ordered.map(getPluginNavPanelKey)).toEqual([
+@@ -84,12 +83,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+       "docs/vault",
+       "calendar/agenda",
+     ]);
+-    expect(result.visibleKeys).toEqual([
+-      "tasks/board",
+-      "github/pulls",
+-      "docs/vault",
+-      "calendar/agenda",
+-    ]);
++    expect(result.visibleKeys).toEqual(["github/pulls", "calendar/agenda"]);
+     expect(result.normalizedVisibleKeys).toBeNull();
+   });
+ 
+@@ -98,7 +92,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+       panels: [github, docs, tasks],
+       storedOrder: [],
+       storedVisibleKeys: [],
+-      defaultHiddenKeys: [],
++      defaultVisibleKeys: [],
+     });
+ 
+     expect(result.visible).toEqual([]);
+@@ -115,7 +109,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+       panels: [github, docs, tasks],
+       storedOrder: ["future/main", "docs/vault", "github/pulls"],
+       storedVisibleKeys: ["future/main", "github/pulls", "future/main"],
+-      defaultHiddenKeys: [],
++      defaultVisibleKeys: [],
+     });
+ 
+     expect(result.visible.map(getPluginNavPanelKey)).toEqual(["github/pulls"]);
+@@ -135,7 +129,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+       panels: [github, docs, tasks],
+       storedOrder: ["github/pulls", "docs/vault"],
+       storedVisibleKeys: ["github/pulls", "docs/vault"],
+-      defaultHiddenKeys: [],
++      defaultVisibleKeys: [],
+     });
+ 
+     expect(result.visible.map(getPluginNavPanelKey)).toEqual([
+@@ -154,7 +148,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+       panels: [github, docs, tasks],
+       storedOrder: ["tasks/board", "github/pulls", "docs/vault"],
+       storedVisibleKeys: ["docs/vault", "tasks/board"],
+-      defaultHiddenKeys: [],
++      defaultVisibleKeys: [],
+     });
+ 
+     expect(result.visible.map(getPluginNavPanelKey)).toEqual([
+@@ -168,43 +162,40 @@ describe("arrangePluginNavPanelPreferences", () => {
+     ]);
+   });
+ 
+-  it("hides only the default-hidden keys before the user customizes", () => {
++  it("shows only New thread and Search threads before the user customizes", () => {
+     const newThread = panel("__bb__", "new-thread");
+     const searchThreads = panel("__bb__", "search-threads");
+-    const extra = panel("calendar", "agenda");
++    const plugins = panel("__bb__", "extensions");
+     const result = arrangePluginNavPanelPreferences({
+-      panels: [newThread, searchThreads, github, docs, tasks, extra],
++      panels: [plugins, github, newThread, docs, searchThreads, tasks],
+       storedOrder: [
+         "github/pulls",
+         "__bb__/new-thread",
++        "__bb__/extensions",
+         "docs/vault",
+         "__bb__/search-threads",
+         "tasks/board",
+-        "calendar/agenda",
+       ],
+       storedVisibleKeys: null,
+-      defaultHiddenKeys: ["__bb__/search-threads"],
++      defaultVisibleKeys: DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS,
+     });
+ 
+     expect(result.visibleKeys).toEqual([
+-      "github/pulls",
+       "__bb__/new-thread",
+-      "docs/vault",
+-      "tasks/board",
+-      "calendar/agenda",
++      "__bb__/search-threads",
+     ]);
+   });
+ 
+-  it("keeps a stored visible list authoritative over the default-hidden keys", () => {
+-    const searchThreads = panel("__bb__", "search-threads");
++  it("keeps a stored visible list authoritative over the defaults", () => {
++    const newThread = panel("__bb__", "new-thread");
+     const result = arrangePluginNavPanelPreferences({
+-      panels: [searchThreads, github],
+-      storedOrder: ["__bb__/search-threads", "github/pulls"],
+-      storedVisibleKeys: ["__bb__/search-threads"],
+-      defaultHiddenKeys: ["__bb__/search-threads"],
++      panels: [newThread, github],
++      storedOrder: ["__bb__/new-thread", "github/pulls"],
++      storedVisibleKeys: ["github/pulls"],
++      defaultVisibleKeys: DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS,
+     });
+ 
+-    expect(result.visibleKeys).toEqual(["__bb__/search-threads"]);
++    expect(result.visibleKeys).toEqual(["github/pulls"]);
+   });
+ });
+ 
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
+index 91490c7..b33d387 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
+@@ -16,6 +16,7 @@ import type {
+ import { collectPluginAppRegistrations } from "@get-bb/plugin-sdk/internal/plugin-app-collector";
+ import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
+ import { TooltipProvider } from "@bb/shared-ui/tooltip";
++import { pluginNavVisiblePanelKeysAtom } from "@/components/plugin/pluginNavSidebarAtoms";
+ import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
+ import { SidebarProvider } from "@/components/ui/sidebar";
+ import {
+@@ -106,6 +107,13 @@ function registerPlugin(setup: (app: PluginAppBuilder) => void) {
+   );
+ }
+ 
++const PINNED_KEYS = [
++  "__bb__/new-thread",
++  "__bb__/extensions",
++  "__bb__/skills",
++  "garden/docs",
++];
++
+ function registerDocsPanel() {
+   setPluginSlotRegistrations(
+     "garden",
+@@ -151,10 +159,14 @@ function renderHost(
+     splitEnabled?: boolean;
+     compact?: boolean;
+     store?: ReturnType<typeof createStore>;
++    visibleKeys?: "defaults";
+   } = {},
+ ) {
+   const store = options.store ?? createStore();
+   store.set(sidebarNavigationProviderAtom, preference);
++  if (options.visibleKeys !== "defaults") {
++    store.set(pluginNavVisiblePanelKeysAtom, PINNED_KEYS);
++  }
+   return render(
+     <Provider store={store}>
+       <MemoryRouter initialEntries={[THREAD_PATH]}>
+@@ -460,11 +472,12 @@ describe("sidebar navigation providers", () => {
+     });
+   });
+ 
+-  it("draws the bundled Rail when no other plugin provides navigation", () => {
+-    renderHost();
++  it("draws the bundled Top list when no other plugin provides navigation", () => {
++    renderHost("__automatic__", { visibleKeys: "defaults" });
+ 
+-    expect(region().dataset.sidebarNavigationPlacement).toBe("rail");
+-    expect(screen.getByTestId("app-nav-rail")).toBeDefined();
++    expect(region().dataset.sidebarNavigationPlacement).toBe("list");
++    expect(screen.getByTestId("sidebar-navigation-list")).toBeDefined();
++    expect(screen.queryByTestId("app-nav-rail")).toBeNull();
+   });
+ 
+   it("lets an installed plugin draw the navigation above the thread list from the shared model", () => {
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
+index a575189..0c47360 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
+@@ -1,5 +1,6 @@
+ // @vitest-environment jsdom
+ import {
++  act,
+   cleanup,
+   fireEvent,
+   render,
+@@ -72,6 +73,7 @@ const ALL_KEYS = [
+   "__bb__/skills",
+   "garden/docs",
+ ];
++const PINNED_KEYS = ALL_KEYS.filter((key) => key !== "__bb__/search-threads");
+ 
+ function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
+   const location = useLocation();
+@@ -100,16 +102,19 @@ function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
+ function renderList(
+   initialPath: string,
+   options: {
+-    visibleKeys?: string[];
++    visibleKeys?: string[] | "defaults";
+     isCompactViewport?: boolean;
+     store?: ReturnType<typeof createStore>;
+     splitEnabled?: boolean;
+   } = {},
+ ) {
+   const store = options.store ?? createStore();
+-  if (options.visibleKeys) {
++  if (options.visibleKeys !== "defaults") {
+     store.set(pluginNavPanelOrderAtom, ALL_KEYS);
+-    store.set(pluginNavVisiblePanelKeysAtom, options.visibleKeys);
++    store.set(
++      pluginNavVisiblePanelKeysAtom,
++      options.visibleKeys ?? PINNED_KEYS,
++    );
+   }
+   return render(
+     <Provider store={store}>
+@@ -215,6 +220,57 @@ describe("SidebarNavigationList", () => {
+     ]);
+   });
+ 
++  it("shows only New thread and Search threads before the user customizes, with every other destination under More", async () => {
++    renderList(THREAD_PATH, { visibleKeys: "defaults" });
++
++    expect(rowLabels()).toEqual(["New thread", "Search threads", "More"]);
++
++    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
++      key: "Enter",
++    });
++    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
++    expect(
++      within(menu)
++        .getAllByRole("menuitem")
++        .map((item) => item.textContent),
++    ).toEqual(["Plugins", "Skills", "Docs", "Customize navigation"]);
++  });
++
++  it("puts a plugin panel that registers after the user customized under More", async () => {
++    const store = createStore();
++    renderList(THREAD_PATH, {
++      store,
++      visibleKeys: ["__bb__/new-thread", "garden/docs"],
++    });
++
++    act(() =>
++      setPluginSlotRegistrations(
++        "demo",
++        registrationSet({
++          navPanels: [
++            {
++              id: "board",
++              title: "Board",
++              icon: "columns",
++              path: "board",
++              component: () => null,
++            },
++          ],
++        }),
++      ),
++    );
++
++    expect(rowLabels()).toEqual(["New thread", "Docs", "More"]);
++    expect(store.get(pluginNavVisiblePanelKeysAtom)).not.toContain(
++      "demo/board",
++    );
++    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
++      key: "Enter",
++    });
++    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
++    expect(within(menu).getByRole("menuitem", { name: "Board" })).toBeDefined();
++  });
++
+   it("scrolls the destinations, New thread among them, keeping More in view", () => {
+     renderList(THREAD_PATH);
+ 
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
+index 98f24c2..c385ae0 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
+@@ -54,7 +54,10 @@ import {
+   SidebarNavigationRegion,
+   useSidebarNavigationCustomize,
+ } from "./SidebarNavigationHost";
+-import type { ResolvedSidebarNavigation } from "./sidebarNavigationProvider";
++import {
++  sidebarNavigationProviderAtom,
++  type ResolvedSidebarNavigation,
++} from "./sidebarNavigationProvider";
+ import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
+ import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
+ import { NavRailSettingsButton } from "./NavRailSettingsButton";
+@@ -168,6 +171,7 @@ const ALL_KEYS = [
+   "garden/docs",
+   "garden/alerts",
+ ];
++const PINNED_KEYS = ALL_KEYS.filter((key) => key !== "__bb__/search-threads");
+ const DOCS_PATH = getPluginPanelRoutePath({ pluginId: "garden", path: "docs" });
+ const AUTOMATIONS_PLUGIN_PANEL_PATH = "automations";
+ 
+@@ -230,7 +234,7 @@ function RailHarness({
+ function renderRail(
+   initialPath: string,
+   options: {
+-    visibleKeys?: string[];
++    visibleKeys?: string[] | "defaults";
+     isCompactViewport?: boolean;
+     isFramed?: boolean;
+     useLayout?: boolean;
+@@ -238,9 +242,13 @@ function renderRail(
+   } = {},
+ ) {
+   const store = createStore();
+-  if (options.visibleKeys) {
++  store.set(sidebarNavigationProviderAtom, "navigation/rail");
++  if (options.visibleKeys !== "defaults") {
+     store.set(pluginNavPanelOrderAtom, ALL_KEYS);
+-    store.set(pluginNavVisiblePanelKeysAtom, options.visibleKeys);
++    store.set(
++      pluginNavVisiblePanelKeysAtom,
++      options.visibleKeys ?? PINNED_KEYS,
++    );
+   }
+   return render(
+     <Provider store={store}>
+@@ -436,7 +444,9 @@ describe("Rail", () => {
+       }),
+     );
+ 
+-    renderRail(THREAD_PATH);
++    renderRail(THREAD_PATH, {
++      visibleKeys: [...PINNED_KEYS, "__bb__/automations"],
++    });
+ 
+     expect(railButton("Automations")).toBeDefined();
+   });
+@@ -455,7 +465,7 @@ describe("Rail", () => {
+         hideFromNavigation: false,
+       },
+     ]);
+-    renderRail(THREAD_PATH);
++    renderRail(THREAD_PATH, { visibleKeys: [...PINNED_KEYS, "demo/board"] });
+     const remembered = railButton("Demo board");
+ 
+     act(() => {
+@@ -493,7 +503,7 @@ describe("Rail", () => {
+         hideFromNavigation: false,
+       },
+     ]);
+-    renderRail(THREAD_PATH);
++    renderRail(THREAD_PATH, { visibleKeys: [...PINNED_KEYS, "demo/board"] });
+ 
+     fireEvent.click(railButton("Demo board"));
+ 
+@@ -516,7 +526,7 @@ describe("Rail", () => {
+         hideFromNavigation: false,
+       },
+     ]);
+-    renderRail(THREAD_PATH);
++    renderRail(THREAD_PATH, { visibleKeys: [...PINNED_KEYS, "ghost/board"] });
+     expect(railButton("Ghost board")).toBeDefined();
+ 
+     act(() => markPluginFrontendsSettled());
+@@ -541,7 +551,9 @@ describe("Rail", () => {
+       pluginId: AUTOMATIONS_PLUGIN_ID,
+       path: AUTOMATIONS_PLUGIN_PANEL_PATH,
+     });
+-    renderRail(automationsPath);
++    renderRail(automationsPath, {
++      visibleKeys: [...PINNED_KEYS, "__bb__/automations"],
++    });
+     expect(currentRailLabels()).toEqual([]);
+ 
+     act(() => {
+@@ -788,6 +800,17 @@ describe("Rail", () => {
+     ).toBe("warning");
+   });
+ 
++  it("shows Home, Search threads, More, and Settings in the rail before the user customizes", () => {
++    renderRail(THREAD_PATH, { visibleKeys: "defaults" });
++
++    expect(railLabels()).toEqual([
++      "Home",
++      "Search threads",
++      "More",
++      "Settings",
++    ]);
++  });
++
+   it("keeps hidden destinations out of the rail", () => {
+     renderRail(THREAD_PATH, {
+       visibleKeys: ["__bb__/new-thread", "__bb__/extensions"],
+diff --git a/apps/app/src/components/sidebar/sidebarNavigationProvider.test.ts b/apps/app/src/components/sidebar/sidebarNavigationProvider.test.ts
+index 0a18991..3987966 100644
+--- a/apps/app/src/components/sidebar/sidebarNavigationProvider.test.ts
++++ b/apps/app/src/components/sidebar/sidebarNavigationProvider.test.ts
+@@ -91,20 +91,20 @@ describe("resolveSidebarNavigation", () => {
+       expected: "loading:list",
+     },
+     {
+-      name: "waits in the rail for a pinned provider it has never drawn",
++      name: "waits in the list for a pinned provider it has never drawn",
+       preference: "compact/nav",
+       slots: [RAIL],
+       settled: false,
+       lastResolved: null,
+-      expected: "loading:rail",
++      expected: "loading:list",
+     },
+     {
+-      name: "waits in the rail for Automatic before any provider registers",
++      name: "waits in the list for Automatic before any provider registers",
+       preference: "__automatic__",
+       slots: [],
+       settled: false,
+       lastResolved: null,
+-      expected: "loading:rail",
++      expected: "loading:list",
+     },
+     {
+       name: "falls back like Automatic for a missing pinned provider while plugins reload after boot",
