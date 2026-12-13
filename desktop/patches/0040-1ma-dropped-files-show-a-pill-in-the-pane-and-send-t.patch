@@ -5,16 +5,17 @@ Subject: [PATCH] 1ma: dropped files show a pill in the pane and send takes an
  up arrow
 
 ---
- .../promptbox/ComposerFileDropZone.test.tsx   | 107 +++++++++++++++++-
- .../promptbox/ComposerFileDropZone.tsx        |  13 ++-
- .../promptbox/PromptBoxInternal.test.tsx      |  67 ++++-------
+ .../promptbox/ComposerFileDropZone.test.tsx   | 107 +++++++++++-
+ .../promptbox/ComposerFileDropZone.tsx        | 158 +++++++++++++-----
+ .../promptbox/PromptBoxInternal.test.tsx      |  67 +++-----
  .../promptbox/VoiceRecordingBar.test.tsx      |   6 +-
+ .../components/promptbox/composer-root.tsx    |   8 +
  apps/app/src/components/ui/icon.stories.tsx   |   2 +-
- plugins/composer/src/PromptBoxInternal.tsx    |  30 +----
- plugins/plugin-api-docs/src/wireframes.tsx    |  16 +--
+ plugins/composer/src/PromptBoxInternal.tsx    |  30 +---
+ plugins/plugin-api-docs/src/wireframes.tsx    |  16 +-
  .../plugin-api-docs/test/wireframes.test.ts   |   4 +-
  plugins/theme-preview/app.tsx                 |   2 +-
- 9 files changed, 151 insertions(+), 96 deletions(-)
+ 10 files changed, 263 insertions(+), 137 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
 index d620811..b8d3b9b 100644
@@ -163,36 +164,191 @@ index d620811..b8d3b9b 100644
 +  });
 +});
 diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
-index 8aabca4..37356cd 100644
+index 8aabca4..933dc28 100644
 --- a/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
 +++ b/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
-@@ -5,6 +5,7 @@ import {
+@@ -1,17 +1,93 @@
+ import {
++  createContext,
++  useContext,
+   useEffect,
+   useRef,
+   useState,
    type ComponentPropsWithoutRef,
    type DragEvent,
++  type RefObject,
  } from "react";
++import { createPortal } from "react-dom";
 +import { Icon } from "@bb/shared-ui/icon";
  import { cn } from "@bb/shared-ui/lib/utils";
  import { composerFileDropAt } from "@/lib/composer-file-drop";
  
-@@ -78,8 +79,16 @@ export function ComposerFileDropZone({
-         <div
-           aria-hidden="true"
-           data-composer-file-drop-overlay=""
+-function carriesFiles(event: DragEvent): boolean {
++function carriesFiles(event: DragEvent | globalThis.DragEvent): boolean {
+   return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+ }
+ 
++const InsideComposerFileDropZone = createContext(false);
++
++function ComposerFileDropOverlay() {
++  return (
++    <div
++      aria-hidden="true"
++      data-composer-file-drop-overlay=""
++      className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-primary/[0.035]"
++    >
++      <span
++        data-composer-file-drop-pill=""
++        className="flex items-center gap-2 rounded-full border border-border bg-background px-3.5 py-2 text-sm font-medium text-foreground shadow-md"
++      >
++        <Icon name="Paperclip" className="size-4 text-muted-foreground" />
++        Drop files to attach
++      </span>
++    </div>
++  );
++}
++
++function useFilesDraggedOver(
++  element: HTMLElement | null,
++  accepts: () => boolean,
++): boolean {
++  const [active, setActive] = useState(false);
++
++  useEffect(() => {
++    if (element === null) return;
++    const over = (event: globalThis.DragEvent) => {
++      setActive(carriesFiles(event) && accepts());
++    };
++    const leave = (event: globalThis.DragEvent) => {
++      const next = event.relatedTarget;
++      if (next instanceof Node && element.contains(next)) return;
++      setActive(false);
++    };
++    const clear = () => setActive(false);
++    element.addEventListener("dragenter", over);
++    element.addEventListener("dragover", over);
++    element.addEventListener("dragleave", leave);
++    window.addEventListener("dragend", clear);
++    window.addEventListener("drop", clear);
++    return () => {
++      element.removeEventListener("dragenter", over);
++      element.removeEventListener("dragover", over);
++      element.removeEventListener("dragleave", leave);
++      window.removeEventListener("dragend", clear);
++      window.removeEventListener("drop", clear);
++    };
++  }, [accepts, element]);
++
++  return active;
++}
++
++export function ComposerOwnFileDropHint({
++  composerRef,
++  accepts,
++}: {
++  composerRef: RefObject<HTMLElement | null>;
++  accepts: () => boolean;
++}) {
++  const insideZone = useContext(InsideComposerFileDropZone);
++  const [composer, setComposer] = useState<HTMLElement | null>(null);
++  useEffect(() => {
++    setComposer(insideZone ? null : composerRef.current);
++  }, [composerRef, insideZone]);
++  const active = useFilesDraggedOver(composer, accepts);
++  if (composer === null || !active) return null;
++  return createPortal(<ComposerFileDropOverlay />, composer);
++}
++
+ export function ComposerFileDropZone({
+   className,
+   children,
+@@ -39,48 +115,44 @@ export function ComposerFileDropZone({
+   };
+ 
+   return (
+-    <div
+-      {...props}
+-      ref={zoneRef}
+-      data-composer-file-drop-zone=""
+-      className={cn("relative", className)}
+-      onDragEnter={(event) => {
+-        if (!carriesFiles(event) || composerAt(event) === null) return;
+-        setActive(true);
+-      }}
+-      onDragOver={(event) => {
+-        if (!carriesFiles(event)) return;
+-        if (composerAt(event) === null) {
++    <InsideComposerFileDropZone.Provider value={true}>
++      <div
++        {...props}
++        ref={zoneRef}
++        data-composer-file-drop-zone=""
++        className={cn("relative", className)}
++        onDragEnter={(event) => {
++          if (!carriesFiles(event) || composerAt(event) === null) return;
++          setActive(true);
++        }}
++        onDragOver={(event) => {
++          if (!carriesFiles(event)) return;
++          if (composerAt(event) === null) {
++            setActive(false);
++            return;
++          }
++          setActive(true);
++          event.preventDefault();
++          event.dataTransfer.dropEffect = "copy";
++        }}
++        onDragLeave={(event) => {
++          const next = event.relatedTarget;
++          if (next instanceof Node && zoneRef.current?.contains(next)) return;
+           setActive(false);
+-          return;
+-        }
+-        setActive(true);
+-        event.preventDefault();
+-        event.dataTransfer.dropEffect = "copy";
+-      }}
+-      onDragLeave={(event) => {
+-        const next = event.relatedTarget;
+-        if (next instanceof Node && zoneRef.current?.contains(next)) return;
+-        setActive(false);
+-      }}
+-      onDrop={(event) => {
+-        if (!carriesFiles(event)) return;
+-        setActive(false);
+-        if (event.isDefaultPrevented()) return;
+-        const composer = composerAt(event);
+-        if (composer === null) return;
+-        event.preventDefault();
+-        composer.attach(Array.from(event.dataTransfer.files));
+-      }}
+-    >
+-      {children}
+-      {active ? (
+-        <div
+-          aria-hidden="true"
+-          data-composer-file-drop-overlay=""
 -          className="pointer-events-none absolute inset-2 z-40 rounded-xl border-2 border-dashed border-primary/60 bg-primary/[0.035]"
 -        />
-+          className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-primary/[0.035]"
-+        >
-+          <span
-+            data-composer-file-drop-pill=""
-+            className="flex items-center gap-2 rounded-full border border-border bg-background px-3.5 py-2 text-sm font-medium text-foreground shadow-md"
-+          >
-+            <Icon name="Paperclip" className="size-4 text-muted-foreground" />
-+            Drop files to attach
-+          </span>
-+        </div>
-       ) : null}
-     </div>
+-      ) : null}
+-    </div>
++        }}
++        onDrop={(event) => {
++          if (!carriesFiles(event)) return;
++          setActive(false);
++          if (event.isDefaultPrevented()) return;
++          const composer = composerAt(event);
++          if (composer === null) return;
++          event.preventDefault();
++          composer.attach(Array.from(event.dataTransfer.files));
++        }}
++      >
++        {children}
++        {active ? <ComposerFileDropOverlay /> : null}
++      </div>
++    </InsideComposerFileDropZone.Provider>
    );
+ }
 diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
 index 354b6f6..c45b802 100644
 --- a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
@@ -323,6 +479,40 @@ index b9b5e8c..01c1f9e 100644
          onConfirm={onConfirm}
          onSend={onSend}
          onCancel={onCancel}
+diff --git a/apps/app/src/components/promptbox/composer-root.tsx b/apps/app/src/components/promptbox/composer-root.tsx
+index ede2648..dd1d7bf 100644
+--- a/apps/app/src/components/promptbox/composer-root.tsx
++++ b/apps/app/src/components/promptbox/composer-root.tsx
+@@ -1,5 +1,6 @@
+ import {
+   createContext,
++  useCallback,
+   useContext,
+   useEffect,
+   useLayoutEffect,
+@@ -27,6 +28,7 @@ import type { PluginComposerHost } from "@/components/plugin/plugin-composer-hos
+ import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
+ import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
+ import { registerComposerFileDrop } from "@/lib/composer-file-drop";
++import { ComposerOwnFileDropHint } from "./ComposerFileDropZone";
+ import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
+ import {
+   ComposerCommand,
+@@ -206,8 +208,14 @@ export function ComposerRoot({
+       target,
+     );
+ 
++  const acceptsFiles = useCallback(
++    () => editorRef.current.fileDrop?.accepts() ?? false,
++    [],
++  );
++
+   return (
+     <ComposerCommandOwnerProvider value={ownsCommand}>
++      <ComposerOwnFileDropHint composerRef={rootRef} accepts={acceptsFiles} />
+       {onFocusCommand !== undefined ? (
+         <ComposerCommand command="composer.focus" run={onFocusCommand} />
+       ) : null}
 diff --git a/apps/app/src/components/ui/icon.stories.tsx b/apps/app/src/components/ui/icon.stories.tsx
 index da65085..e535a00 100644
 --- a/apps/app/src/components/ui/icon.stories.tsx
