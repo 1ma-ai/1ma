@@ -462,7 +462,7 @@ export const MIGRATIONS: string[] = [
   `INSERT INTO release_hold_generations (target_id, generation)
    SELECT target_id, 1 FROM release_hold WHERE held = 1`,
   `DROP TABLE release_hold`,
-  // One agent retry per target and commit, shared by the coworker and incident tasks; a person's
+  // One agent retry per target and commit, shared by the bot and incident tasks; a person's
   // Retry in the panel is not counted.
   `CREATE TABLE release_agent_retries (
     target_id TEXT NOT NULL,

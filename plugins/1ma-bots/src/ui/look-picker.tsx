@@ -12,7 +12,7 @@ export function LookImage({ look, size }: { look: Look; size: number }) {
   return <img src={avatarDataUrl(look)} width={size} height={size} alt="" className="shrink-0" />;
 }
 
-// The coworker's look, one part at a time, as Bots Sidebar shows it.
+// The bot's look, one part at a time, as Bots Sidebar shows it.
 export function LookPicker({ look, onChange }: { look: Look; onChange: (look: Look) => void }) {
   const [tab, setTab] = useState<Tab>("color");
   const choice = (

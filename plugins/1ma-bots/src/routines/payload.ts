@@ -142,7 +142,7 @@ export function pickedData(filter: EventFilter, call: WebhookCallView): EventDat
   return data;
 }
 
-// Outside text cannot name a coworker, a variable or a command (t3 Code):
+// Outside text cannot name a bot, a variable or a command (t3 Code):
 // a word joiner after @ and $, and after a / that starts a word.
 export function neutralise(text: string): string {
   return text.replace(/[@$]/gu, "$&\u2060").replace(/(^|\s)\//gu, "$1/\u2060");

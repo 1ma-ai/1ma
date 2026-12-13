@@ -40,7 +40,7 @@ function setup() {
     });
   const host = createFakePluginHost({
     pluginId: "1ma-bots",
-    agentSkillIds: ["1ma-coworkers", "coworker-integrations"],
+    agentSkillIds: ["1ma-bots", "bot-integrations"],
     settings: { autoCompleteHours: 72 },
     sdk: {
       threads: {
@@ -182,11 +182,7 @@ describe("1000 bots and 50 000 conversations", () => {
     expect(result.instructions).toContain(`${BOTS - 1 - 20} more`);
     const found = JSON.parse(
       String(
-        await t.harness.behavior.callAgentTool(
-          "coworker_find",
-          { query: '"""' },
-          { threadId: thread },
-        ),
+        await t.harness.behavior.callAgentTool("bot_find", { query: '"""' }, { threadId: thread }),
       ),
     ) as { bots: unknown[]; total: number };
     expect(found.bots).toHaveLength(20);
@@ -217,7 +213,7 @@ describe("1000 bots and 50 000 conversations", () => {
       },
       20,
     );
-    // Two of them read the new coworker's setup for the note to the thread.
+    // Two of them read the new bot's setup for the note to the thread.
     await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 17);
     await write("bots.v1.setCompleted", { threadId: thread, completed: true }, 8);
     await write("bots.v1.setCompleted", { threadId: thread, completed: false }, 8);

@@ -68,7 +68,7 @@ export interface SpawnRequest {
 }
 
 // What the task looks like now. `turns` are the turns bb stored for it; `bot` is true while 1ma
-// Coworkers lists it under a coworker.
+// Bots lists it under a bot.
 export interface TaskView {
   readonly gone: "deleted" | "archived" | null;
   readonly failed: boolean;
@@ -117,7 +117,7 @@ export class Incidents {
   constructor(
     private readonly db: Database.Database,
     private readonly targets: () => Target[],
-    // The repository of the superagent coworker: incident tasks act only on its target.
+    // The repository of the superagent bot: incident tasks act only on its target.
     private readonly repo: () => string | null,
     private readonly io: IncidentIO,
     private readonly now: () => number = Date.now,
@@ -132,7 +132,7 @@ export class Incidents {
     return target.mode === "live" && target.repo === this.repo();
   }
 
-  // The target a task acts on: still the coworker's live target, in the repository it was started for.
+  // The target a task acts on: still the bot's live target, in the repository it was started for.
   private targetOf(row: IncidentTaskRow) {
     const target = this.targets().find((t) => t.id === row.target_id);
     return target !== undefined && this.bound(target) && target.repo === row.repo
@@ -343,7 +343,7 @@ export class Incidents {
   }
 
   // Before its first turn the task is read back: started on the asked model, top level, nobody's
-  // coworker task. Then its first turn is let go.
+  // bot task. Then its first turn is let go.
   private async check(target: Target, row: IncidentTaskRow) {
     const thread = row.thread_id;
     if (thread === null) return;
@@ -581,7 +581,7 @@ export class Incidents {
   }
 
   // The actor of a tool call, or null when the calling task is no running incident task of the
-  // coworker's target. The task is read anew: on another model, under a coworker or below the top
+  // bot's target. The task is read anew: on another model, under a bot or below the top
   // level it loses its run.
   async actor(thread: string): Promise<Extract<Actor, { kind: "incident" }> | null> {
     const row = this.running(thread);

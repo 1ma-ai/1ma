@@ -229,7 +229,7 @@ describe("relay settings", () => {
   });
 });
 
-describe("the superagent coworker", () => {
+describe("the superagent bot", () => {
   const coworkerConfig = (
     coworkerId: string,
     coworkerRepo: string,

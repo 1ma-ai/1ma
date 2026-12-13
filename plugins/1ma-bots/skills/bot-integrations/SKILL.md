@@ -1,9 +1,9 @@
 ---
-name: coworker-integrations
-description: "Connect a 1ma coworker to another system (Telegram, Google Sheets, a CRM, a shop, any API): ready connections first, keys through the secure form, a small tested script, events or a schedule, the owner's one-click confirmation. Use when the owner asks a coworker to send to, read from or react to another service."
+name: bot-integrations
+description: "Connect a 1ma bot to another system (Telegram, Google Sheets, a CRM, a shop, any API): ready connections first, keys through the secure form, a small tested script, events or a schedule, the owner's one-click confirmation. Use when the owner asks a bot to send to, read from or react to another service."
 ---
 
-# Connecting a coworker to another system
+# Connecting a bot to another system
 
 The person you work for is usually not a developer. They describe what they
 want; you set it up and explain only the steps that need them, in their
@@ -34,19 +34,19 @@ Never ask for a key in chat, and never print, echo, copy or commit one.
 
 1. Explain in one line where the owner finds the key (for Telegram: create a
    bot with @BotFather and copy its token).
-2. Call `coworker_key_prepare` with names such as `KEY_TELEGRAM_BOT_TOKEN`
+2. Call `bot_key_prepare` with names such as `KEY_TELEGRAM_BOT_TOKEN`
    (always `KEY_` and uppercase). It answers with a file path.
 3. Run `1ma secret request KEY_… --write-env '<that path>' --purpose '<one line why>'`.
    The owner types the value into a secure form; you never see it.
-4. Call `coworker_key_store`. The key becomes an encrypted variable of this
-   project: every coworker and task of the project gets `$KEY_…` from its
+4. Call `bot_key_store`. The key becomes an encrypted variable of this
+   project: every bot and task of the project gets `$KEY_…` from its
    next turn, so test it from a new terminal (`1ma terminal run`) or in the
    next turn, not in the current shell.
 
-All of this works only in a turn the owner wrote themselves. `coworker_keys`
-lists the names; `coworker_key_remove` removes one when the owner asks. When
-a `coworker_*` tool is missing from your session, run it with
-`1ma coworker call <tool> --input '<JSON>'`.
+All of this works only in a turn the owner wrote themselves. `bot_keys`
+lists the names; `bot_key_remove` removes one when the owner asks. When
+a `bot_*` tool is missing from your session, run it with
+`1ma bot call <tool> --input '<JSON>'`.
 
 ## 4. The script
 

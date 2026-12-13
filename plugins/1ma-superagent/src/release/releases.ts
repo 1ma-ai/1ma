@@ -602,7 +602,7 @@ export class Releases {
     }
   }
 
-  // The one release target of a coworker's repository, or null when there is none or several, or
+  // The one release target of a bot's repository, or null when there is none or several, or
   // when its id still holds another repository's history.
   private agentTarget(repo: string) {
     const [target, ...more] = this.targets().filter((t) => t.repo === repo);

@@ -2,9 +2,9 @@ import type { CollisionDetection, UniqueIdentifier } from "@dnd-kit/core";
 import { reorderCollisionDetection } from "@/components/ui/use-reorder-dnd";
 import type { Arrangement, BotSection, BotSummary } from "./bots/contract.js";
 
-// The coworkers as the block draws them: the main list without a header
+// The bots as the block draws them: the main list without a header
 // first, then each section in its order. A section that no longer exists
-// leaves its coworkers in the main list.
+// leaves its bots in the main list.
 export interface CoworkerGroup {
   section: BotSection | null;
   bots: BotSummary[];
@@ -44,9 +44,9 @@ export function sameArrangement(left: Arrangement, right: Arrangement): boolean 
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-// Where a dragged coworker or section goes: next to another one, or at the
-// end. A section shows its coworkers in their order in the whole list, so a
-// coworker put last in the list is last in its section (null is the main list).
+// Where a dragged bot or section goes: next to another one, or at the
+// end. A section shows its bots in their order in the whole list, so a
+// bot put last in the list is last in its section (null is the main list).
 export interface Anchor {
   id: string;
   side: "before" | "after";
@@ -108,8 +108,8 @@ export function parseDragId(id: UniqueIdentifier | undefined): DragItem | null {
 
 // What a drop of one item on another means. Within its own list an item
 // takes the place of the one it is dropped on, as the list showed while
-// dragging; dropped on a coworker of another section it goes to the side of
-// that coworker the pointer is on (below).
+// dragging; dropped on a bot of another section it goes to the side of
+// that bot the pointer is on (below).
 export function dropMove(
   shown: Arrangement,
   active: UniqueIdentifier,
@@ -170,7 +170,7 @@ const keyboardHits: CollisionDetection = ({ collisionRect, droppableRects, dropp
           KIND_ORDER.indexOf(parseDragId(b.id)?.kind ?? ""),
     );
 
-// A section is dropped among sections. A coworker lands next to the coworker
+// A section is dropped among sections. A bot lands next to the bot
 // under the pointer, else at the end of the section or main list it is over.
 export const coworkerCollisions: CollisionDetection = (args) => {
   const dragged = parseDragId(args.active.id)?.kind;

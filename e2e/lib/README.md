@@ -50,7 +50,7 @@ install them: `bots-e2e.yml` builds the server package from the commit under
 test with the steps of `desktop.yml`'s `linux-server` job (its `server` job;
 `scripts/lib/workflows.test.mjs` holds the steps equal) and passes it to the
 tests as `E2E_BUILT_SERVER_DIR`. The tests start the pinned release on an
-empty data folder, leave a coworker, its conversations and the sidebar choice
+empty data folder, leave a bot, its conversations and the sidebar choice
 there, and update the same server to the built package, as a user's server is
 updated; every test then runs on the built package. Plugins that are not built
 in (the suite's `mention-observer`) are still installed from their folder.

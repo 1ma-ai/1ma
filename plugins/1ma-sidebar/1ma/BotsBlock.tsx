@@ -516,7 +516,7 @@ function BotAvatar({
       hasUnsubmittedDraft: drafts.has(thread.id),
       rowStatus: rowStatuses.get(thread.id) ?? null,
     });
-  // Owner, 10.12.2026: a folded coworker shows the glyph its most urgent
+  // Owner, 10.12.2026: a folded bot shows the glyph its most urgent
   // task's row would show; an unfolded one leaves the glyphs to the rows. An
   // archived task's row shows no glyph.
   const shown = main && !open.some((thread) => thread.id === main.id) ? [...open, main] : open;
@@ -530,7 +530,7 @@ function BotAvatar({
             (best, state) => (urgency(state) < urgency(best) ? state : best),
             null,
           );
-  // The face counts every thread of the coworker: one marked done can still
+  // The face counts every thread of the bot: one marked done can still
   // run a command, and bb reports an unread error by its indicator only for
   // top-level threads.
   const all = [...open, ...done];
@@ -632,7 +632,7 @@ function BotRow({
   tree,
 }: {
   bot: BotSummary;
-  // Set where the coworker can be dragged into place.
+  // Set where the bot can be dragged into place.
   sortable?: CoworkerSortable;
   awaitingMembers: boolean;
   members: Members;
@@ -673,8 +673,8 @@ function BotRow({
   const twoLines = dropPlace !== null || bot.role !== "";
   const dropCount = useBotDropCount();
 
-  // As in Bots Sidebar, the coworker whose thread is open stays marked, so a
-  // long list shows whose work it is even with the coworker folded.
+  // As in Bots Sidebar, the bot whose thread is open stays marked, so a
+  // long list shows whose work it is even with the bot folded.
   const current =
     !bot.hidden && [...open, ...done].some((thread) => thread.id === selectedThreadId);
 

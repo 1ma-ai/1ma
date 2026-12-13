@@ -74,7 +74,7 @@ import { BOTS_PLUGIN_ID } from "./use-bots.js";
 
 export type CoworkerSortable = ReturnType<typeof useSidebarSortable>;
 
-// Whether a coworker is dropped below the middle of the coworker's own row,
+// Whether a bot is dropped below the middle of the bot's own row,
 // not of its whole block: either one may show its threads.
 function droppedBelow({ activatorEvent, delta }: DragEndEvent, botId: string): boolean {
   const start = activatorEvent === null ? null : getEventCoordinates(activatorEvent);
@@ -97,8 +97,8 @@ interface CoworkerListProps {
   renderBot: (bot: BotSummary, sortable: CoworkerSortable) => ReactNode;
 }
 
-// The coworkers shown in the sidebar: the main list without a header, then
-// the sections. Coworkers and sections are dragged into place, and every
+// The bots shown in the sidebar: the main list without a header, then
+// the sections. Bots and sections are dragged into place, and every
 // drop sends the whole arrangement with the one it was made on.
 export function CoworkerList({
   bots,
@@ -392,7 +392,7 @@ function CoworkerSection({
   );
 }
 
-// The "+" of the Coworkers header: a new coworker is made on the Coworkers
+// The "+" of the Bots header: a new bot is made on the Bots
 // page, a new section here.
 export function CoworkersAddMenu({ icon, onNewBot }: { icon: IconName; onNewBot: () => void }) {
   const [creating, setCreating] = useState(false);

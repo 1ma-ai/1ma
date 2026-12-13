@@ -2,7 +2,7 @@
 
 ## bloub
 
-The coworker body shapes, the eyes drawn on a sphere, the sixteen expressions
+The bot body shapes, the eyes drawn on a sphere, the sixteen expressions
 and nine of the colours (`src/avatar.ts, src/contract.ts`) are ported from
 [bloub](https://github.com/jeremy-prt/bloub) by Jérémy Perret, commit
 b4bb3c1b5f93c7b87a2e8d620f667c4093d97749. The particle engine is not included.
@@ -31,7 +31,7 @@ SOFTWARE.
 
 ## bb
 
-The schedule arithmetic and the provider-retry handoff of coworker routines
+The schedule arithmetic and the provider-retry handoff of bot routines
 (`src/routines/schedule-helpers.ts`, `src/routines/retry-handoff.ts`) are
 copied from the Automations plugin of [bb](https://github.com/get-bb/bb),
 commit 2f766f523f448b2e2167a5cf8370448e1ab93406 (desktop-v0.51.0).
