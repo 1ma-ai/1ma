@@ -57,7 +57,7 @@ the secrets plugin's form itself; the SDK gives plugins `projects.setMachineEnvi
 `threads.storageLocation` and `files.read` / `files.remove` on a task's host. So the key path is two
 ready pieces and two small tools, with no new screen:
 
-1. The agent calls `coworker_key_prepare({ names })` (also `1ma coworker key prepare NAME…`). 1ma-bots
+1. The agent calls `coworker_key_prepare({ names })` (in a terminal `1ma coworker call coworker_key_prepare`). 1ma-bots
    checks the names, resolves the task's project, and answers with a fresh single-use path in the
    task's storage (`integration-keys/<random>.env`, from `threads.storageLocation`). It records the
    handoff in memory: task, project, exact names, path. A new prepare in the same task removes the
@@ -65,7 +65,7 @@ ready pieces and two small tools, with no new screen:
    removed by the next prepare in that task, and the agent starts again).
 2. The agent runs `1ma secret request NAME… --write-env <path>`: the person types the values into
    bb's own secure form, which writes the 0600 file outside any project and git.
-3. The agent calls `coworker_key_store({})` (also `1ma coworker key store`). 1ma-bots takes the
+3. The agent calls `coworker_key_store({})` (in a terminal `1ma coworker call coworker_key_store`). 1ma-bots takes the
    task's open handoff, reads only that file on the task's host, and refuses unless it holds exactly
    the recorded names as `NAME=value` lines (the form keeps old lines in an existing file, so
    anything else means the file is not the fresh one). It then stores each value as a machine
