@@ -187,3 +187,29 @@ describe("bb's registry after the 1ma patches", () => {
     assert.throws(() => checkPatchedRegistry(root), /build-registry\.mjs/);
   });
 });
+
+describe("1ma's plugin copies of the registry", () => {
+  test("equal the committed registry, so a patch that changes a component reaches them", () => {
+    const repo = path.resolve(REGISTRY_DIR, "../../..");
+    const plugins = path.join(repo, "plugins");
+    const stale = [];
+    let compared = 0;
+    for (const plugin of readdirSync(plugins).toSorted()) {
+      if (!existsSync(path.join(plugins, plugin, "components/ui/REGISTRY.md"))) continue;
+      for (const name of readdirSync(REGISTRY_DIR).toSorted()) {
+        const item = JSON.parse(readFileSync(path.join(REGISTRY_DIR, name), "utf8"));
+        for (const file of item.files ?? []) {
+          if (typeof file.target !== "string") continue;
+          const copy = path.join(plugins, plugin, file.target);
+          if (!existsSync(copy)) continue;
+          compared += 1;
+          if (readFileSync(copy, "utf8") !== file.content) {
+            stale.push(`plugins/${plugin}/${file.target} (${name})`);
+          }
+        }
+      }
+    }
+    assert.ok(compared > 0);
+    assert.deepEqual(stale, []);
+  });
+});

@@ -6,11 +6,14 @@ import { installTestPluginRuntime } from "@get-bb/plugin-sdk/testing/app";
 import type { QuestionFormHost } from "@/components/ui/question-form-host";
 import { RoutineCard } from "./routine-card.js";
 
-const host = vi.hoisted(() => ({ density: "default" as "compact" | "default" }));
+const host = vi.hoisted(() => ({
+  density: "default" as "compact" | "default",
+  promptShownAbove: null as string | null,
+}));
 vi.mock("@/components/ui/question-form-host", () => ({
   useQuestionFormHost: (): QuestionFormHost => ({
     density: host.density,
-    promptShownAbove: null,
+    promptShownAbove: host.promptShownAbove,
     shortcuts: new Map(),
     actionShortcuts: new Map() as never,
     registerChoiceHandler: () => () => {},
@@ -18,7 +21,10 @@ vi.mock("@/components/ui/question-form-host", () => ({
   }),
 }));
 installTestPluginRuntime();
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  host.promptShownAbove = null;
+});
 
 const DETAILS =
   "Marketer · Site · gpt · full\nTasks with full access: they run commands without asking.\nAt most 10 times an hour.";
@@ -55,4 +61,17 @@ describe("a routine's card", () => {
       expect(screen.getAllByText(/Tasks with full access/u)).toHaveLength(1);
     },
   );
+
+  it("asks its question once when the card's header already shows it", () => {
+    host.density = "default";
+    host.promptShownAbove = "Turn on «New leads»?";
+    card();
+    expect(screen.getAllByText("Turn on «New leads»?")).toHaveLength(1);
+    expect(screen.getByText(/Tasks with full access/u)).toBeTruthy();
+    cleanup();
+
+    host.promptShownAbove = "Routine";
+    card();
+    expect(screen.getAllByText("Turn on «New leads»?")).toHaveLength(2);
+  });
 });

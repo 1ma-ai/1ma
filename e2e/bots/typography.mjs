@@ -202,6 +202,35 @@ async function measureQuestion(page, { name, questionThread }) {
   const card = page.locator('section[data-testid="user-question-banner"]').first();
   const tabs = card.locator("[data-question-tabs] > div");
   await waitDrawn(page, tabs.nth(1), `${name}-question`);
+  // The header keeps the same space above and below its text however many
+  // lines the text takes; a copy of the header, appended beside it, wraps.
+  const header = await card.evaluate((section) => {
+    const row = section.querySelector(":scope > div");
+    const gaps = (box) => {
+      const label = box.querySelector("span[title]");
+      const outer = box.getBoundingClientRect();
+      const text = label.getBoundingClientRect();
+      const style = getComputedStyle(box);
+      return {
+        gaps: [
+          Math.round(text.top - outer.top - parseFloat(style.borderTopWidth)),
+          Math.round(outer.bottom - parseFloat(style.borderBottomWidth) - text.bottom),
+        ],
+        lines: Math.round(text.height / parseFloat(getComputedStyle(label).lineHeight)),
+      };
+    };
+    const oneLine = gaps(row);
+    const copy = row.cloneNode(true);
+    copy.setAttribute("aria-hidden", "true");
+    for (const node of copy.querySelectorAll("[id]")) node.removeAttribute("id");
+    copy.querySelector("span[title]").textContent = Array(12)
+      .fill("Which schedule should the bot keep")
+      .join(" ");
+    row.after(copy);
+    const wrapped = gaps(copy);
+    copy.remove();
+    return { oneLine, wrapped };
+  });
   // The tab's own button is the hit area; the tab paints on its wrapper.
   await tabs.nth(0).getByRole("button").click();
   const option = card.locator("fieldset button[aria-pressed]").first();
@@ -226,6 +255,7 @@ async function measureQuestion(page, { name, questionThread }) {
   await submit.and(page.locator(":disabled")).waitFor({ timeout: 10_000 });
   return {
     ...shapes,
+    header,
     freeText,
     disabledButton: (await ownShape(submit)).shadow,
     submit: await roundness(submit),
