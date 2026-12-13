@@ -180,12 +180,13 @@ describe("integration keys", () => {
   });
 
   it("remove the file when it cannot be read, and refuse it again", async () => {
-    const { files, state, call, prepare, fillForm } = setup();
+    const { files, state, call, prepare, fillForm, said } = setup();
     const file = await prepare(["KEY_A"]);
     fillForm(file, `KEY_A='${TOKEN}'\n`);
     state.readFails = true;
-    await expect(call("coworker_key_store")).rejects.toThrow();
+    await expect(call("coworker_key_store")).rejects.toThrow(/could not read the file/u);
     expect(files.has(file)).toBe(false);
+    expect(said.join("\n")).not.toContain(TOKEN);
     state.readFails = false;
     await expect(call("coworker_key_store")).rejects.toThrow(/coworker_key_prepare first/u);
     expect(state.writes).toBe(0);

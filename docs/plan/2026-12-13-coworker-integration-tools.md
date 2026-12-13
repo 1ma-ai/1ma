@@ -208,6 +208,29 @@ Seven findings; author's scores (how often × how bad) with the basis. This is a
    that is not a coworker's, a non-owner store with a valid file, a valid `KEY_` name in a non-owner
    remove, project-scoped writes in the fake, failure answers without the value.
 
+### Round 2 (at 12745fd)
+
+Findings 1, 2, 3, 4 and 6 confirmed fixed. Author's scores for the rest:
+
+- 5 again, 2 × 8 by the reviewer: kept deferred at 1 × 5 (issue #139). The fix asked for, refusing
+  every line two inputs could produce, would also refuse every value with a double quote and no
+  apostrophe (`'{"type":…}'`, a one-line Google service account key), which is far more common than
+  a value bounded by apostrophes. The decoder prefers the quoted reading.
+- 7, outputs: the key tools write no log lines of their own; what bb logs is the thrown message,
+  which the tests check through the answers (`said`), now also for a failed read (D).
+- A. Plaintext left when the exact-file removal itself fails or the server stops between take and
+  removal: 1 × 6. Needs a failed host removal or a restart inside one call; the file stays 0600 in
+  the task's own storage, read only by the user who already holds the key in the project. Deferred,
+  reported to the owner rather than in a public issue.
+- B. A corrupted handoff row pointing at another file: 1 × 2. Rows are written only by prepare,
+  with a path built from the task's storage and a generated name and names already checked; anyone
+  able to write the plugin's database can already change every coworker's instructions. Refuted.
+- C. An obsolete form submitted after a newer handoff was stored: 1 × 3. Needs a store waiting on a
+  read while a whole newer prepare and store finish; the values are still ones the owner typed into
+  1ma's own form. Deferred.
+- D. A host read error that quotes the file reached the answer: 1 × 10, risk path. Fixed: a fixed
+  message, tested with a read error that carries the value.
+
 ## Not in this plan
 
 Keys hidden from the agent (relay); per-coworker keys; OAuth sign-ins run by 1ma itself; a

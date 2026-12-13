@@ -436,6 +436,8 @@ export const agentText = {
       "The secure form has not written the file yet: run `1ma secret request` with the file from coworker_key_prepare first.",
     handoffElsewhere:
       "Keys started saving in this task while it was in another project. Nothing was done; start again with coworker_key_prepare.",
+    unreadable:
+      "1ma could not read the file from the secure form. Nothing was saved and the file was removed; start again with coworker_key_prepare.",
     reassigned:
       "This task belongs to another coworker since coworker_key_prepare. Nothing was saved and the file was removed; start again.",
     notFresh:

@@ -247,7 +247,11 @@ export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
         try {
           const botId = host.botOfThread(ctx.threadId);
           await ownerTurn(ctx.threadId, agentText.keys.actions.store);
-          const content = await host.readFile(handoff.file);
+          const content = await host.readFile(handoff.file).catch((error: unknown) => {
+            // A host error may quote what the file holds.
+            if (error instanceof BotsError) throw error;
+            throw new BotsError("conflict", agentText.keys.unreadable);
+          });
           if (content === null) {
             unwritten = true;
             handoffs.putBack(ctx.threadId, handoff);
