@@ -1,4 +1,4 @@
-// How a coworker's look is drawn. The body shapes, the eyes painted on a
+// How a bot's look is drawn. The body shapes, the eyes painted on a
 // sphere and the sixteen expressions are ported from bloub by Jérémy Perret
 // (MIT, commit b4bb3c1; see THIRD_PARTY_NOTICES.md). Coordinates: the body
 // has radius RADIUS around 0,0 in a 100 by 100 view, y pointing down.

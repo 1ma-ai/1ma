@@ -34,12 +34,12 @@ const names = (arrangement: Arrangement) =>
     (group) => `${group.section?.name ?? "main"}: ${group.bots.map(({ id }) => id).join(" ")}`,
   );
 
-describe("coworker arrangement", () => {
+describe("bot arrangement", () => {
   it("draws the main list first, then the sections in their order", () => {
     expect(names(START)).toEqual(["main: a b", "Ads: c d", "Dev: e"]);
   });
 
-  it("keeps a coworker of a section that is gone in the main list", () => {
+  it("keeps a bot of a section that is gone in the main list", () => {
     const groups = coworkerGroups(START, BOTS, [SECTIONS[1]!]);
     expect(groups.map((group) => group.bots.map(({ id }) => id))).toEqual([
       ["a", "c", "b", "d"],
@@ -47,7 +47,7 @@ describe("coworker arrangement", () => {
     ]);
   });
 
-  it("puts a coworker before or after another, in that one's section", () => {
+  it("puts a bot before or after another, in that one's section", () => {
     expect(
       names(
         moved(START, {
@@ -80,7 +80,7 @@ describe("coworker arrangement", () => {
     ).toEqual(["main: b a", "Ads: c d", "Dev: e"]);
   });
 
-  it("puts a coworker dropped on a section at its end, also in an empty one", () => {
+  it("puts a bot dropped on a section at its end, also in an empty one", () => {
     expect(
       names(moved(START, { kind: "bot", botId: "a", sectionId: "sec_ads", anchor: null })),
     ).toEqual(["main: b", "Ads: c d a", "Dev: e"]);
@@ -108,7 +108,7 @@ describe("coworker arrangement", () => {
     ).toEqual(["sec_dev", "sec_ads"]);
   });
 
-  it("keeps every coworker exactly once", () => {
+  it("keeps every bot exactly once", () => {
     const next = moved(START, {
       kind: "bot",
       botId: "c",
@@ -125,7 +125,7 @@ describe("coworker arrangement", () => {
       return move === null ? null : names(moved(START, move));
     };
 
-    it("in its own list takes the place of the coworker it is dropped on", () => {
+    it("in its own list takes the place of the bot it is dropped on", () => {
       expect(dropped(botDragId("a"), botDragId("b"))).toEqual(["main: b a", "Ads: c d", "Dev: e"]);
       expect(dropped(botDragId("d"), botDragId("c"), true)).toEqual([
         "main: a b",
@@ -134,7 +134,7 @@ describe("coworker arrangement", () => {
       ]);
     });
 
-    it("on a coworker of another section goes to the side the pointer is on", () => {
+    it("on a bot of another section goes to the side the pointer is on", () => {
       expect(dropped(botDragId("a"), botDragId("c"), false)).toEqual([
         "main: b",
         "Ads: a c d",
@@ -169,8 +169,8 @@ describe("coworker arrangement", () => {
   });
 });
 
-describe("where a dragged coworker lands", () => {
-  // The main list holds coworker A; below it an empty section.
+describe("where a dragged bot lands", () => {
+  // The main list holds bot A; below it an empty section.
   const rect = (top: number, height: number) => ({
     top,
     bottom: top + height,
@@ -196,7 +196,7 @@ describe("where a dragged coworker lands", () => {
       pointerCoordinates: pointer,
     })[0]?.id;
 
-  it("lands on the coworker under the pointer rather than the list around it", () => {
+  it("lands on the bot under the pointer rather than the list around it", () => {
     expect(land({ x: 10, y: 20 }, rect(0, 40))).toBe(botDragId("A"));
   });
 
@@ -241,9 +241,9 @@ describe("where a dragged coworker lands", () => {
       pointerCoordinates: null,
     })[0]?.id;
 
-  it("moved down its own list with its threads open, lands on the coworker its bottom reached", () => {
+  it("moved down its own list with its threads open, lands on the bot its bottom reached", () => {
     // In one list bb's arrows put the bottom of the open block on the next
-    // coworker's bottom.
+    // bot's bottom.
     const list = [
       { id: MAIN_DROP_ID, rect: rect(0, 280) },
       { id: botDragId("A"), rect: rect(0, 190) },
@@ -253,7 +253,7 @@ describe("where a dragged coworker lands", () => {
     expect(keyboard(rect(44, 190), list)).toBe(botDragId("B"));
   });
 
-  it("moved up onto the first coworker of the main list, lands by that coworker", () => {
+  it("moved up onto the first bot of the main list, lands by that bot", () => {
     const list = [
       { id: MAIN_DROP_ID, rect: rect(0, 82) },
       { id: botDragId("X"), rect: rect(0, 40) },

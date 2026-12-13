@@ -1,9 +1,9 @@
 ---
-name: coworker-integrations
-description: "Connect a 1ma coworker to another system (Telegram, Google Sheets, a CRM, a shop, any API): ready connections first, keys through the secure form, a small tested script, events or a schedule, the owner's one-click confirmation. Use when the owner asks a coworker to send to, read from or react to another service."
+name: bot-integrations
+description: "Connect a 1ma bot to another system (Telegram, Google Sheets, a CRM, a shop, any API): ready connections first, keys through the secure form, a small tested script, events or a schedule, the owner's one-click confirmation. Use when the owner asks a bot to send to, read from or react to another service."
 ---
 
-# Connecting a coworker to another system
+# Connecting a bot to another system
 
 The person you work for is usually not a developer. They describe what they
 want; you set it up and explain only the steps that need them, in their
@@ -30,22 +30,22 @@ Only when there is none, use the system's API with a key (below).
 
 ## 2a. Talking with the owner in Telegram
 
-When the owner wants to write to this coworker from Telegram, or get its
-reports there, give the coworker its own bot instead of a key and a script:
+When the owner wants to write to this bot from Telegram, or get its
+reports there, give the bot its own bot instead of a key and a script:
 
 1. Tell the owner in two lines how to make a bot: open @BotFather, send
    `/newbot`, choose a name and a username ending in `bot`, copy the token.
-2. Call `coworker_telegram_connect`. It answers with a file path.
+2. Call `bot_telegram_connect`. It answers with a file path.
 3. Run `1ma secret request TELEGRAM_BOT_TOKEN --write-env '<that path>' --purpose 'Telegram bot token from @BotFather'`.
-4. Call `coworker_telegram_finish`. 1ma checks the token, keeps it for itself
+4. Call `bot_telegram_finish`. 1ma checks the token, keeps it for itself
    and returns a pair code: tell the owner to open the bot and send it that
    code. The first person who does becomes the bot's owner.
 
 From then on each Telegram conversation with the bot is a task of this
-coworker, and the answer to a message from Telegram goes back there by
-itself; write nothing extra for it. `coworker_telegram_send` writes to the
-owner first (a routine's report, a reminder). `coworker_telegram_status`
-shows the bot, `coworker_telegram_disconnect` stops it. Connect, finish and
+bot, and the answer to a message from Telegram goes back there by
+itself; write nothing extra for it. `bot_telegram_send` writes to the
+owner first (a routine's report, a reminder). `bot_telegram_status`
+shows the bot, `bot_telegram_disconnect` stops it. Connect, finish and
 disconnect work only in a turn the owner wrote themselves in 1ma.
 
 ## 3. Keys
@@ -54,19 +54,19 @@ Never ask for a key in chat, and never print, echo, copy or commit one.
 
 1. Explain in one line where the owner finds the key (for example: the service's
    settings page, API keys).
-2. Call `coworker_key_prepare` with names such as `KEY_SHOP_API_TOKEN`
+2. Call `bot_key_prepare` with names such as `KEY_SHOP_API_TOKEN`
    (always `KEY_` and uppercase). It answers with a file path.
 3. Run `1ma secret request KEY_… --write-env '<that path>' --purpose '<one line why>'`.
    The owner types the value into a secure form; you never see it.
-4. Call `coworker_key_store`. The key becomes an encrypted variable of this
-   project: every coworker and task of the project gets `$KEY_…` from its
+4. Call `bot_key_store`. The key becomes an encrypted variable of this
+   project: every bot and task of the project gets `$KEY_…` from its
    next turn, so test it from a new terminal (`1ma terminal run`) or in the
    next turn, not in the current shell.
 
-All of this works only in a turn the owner wrote themselves. `coworker_keys`
-lists the names; `coworker_key_remove` removes one when the owner asks. When
-a `coworker_*` tool is missing from your session, run it with
-`1ma coworker call <tool> --input '<JSON>'`.
+All of this works only in a turn the owner wrote themselves. `bot_keys`
+lists the names; `bot_key_remove` removes one when the owner asks. When
+a `bot_*` tool is missing from your session, run it with
+`1ma bot call <tool> --input '<JSON>'`.
 
 ## 4. The script
 

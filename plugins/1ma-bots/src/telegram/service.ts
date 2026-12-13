@@ -28,11 +28,11 @@ import { dmKey, POLLED_STATES, TelegramStore, type TelegramBot } from "./store.j
 import { inputHash, telegramConversationOf, type TurnRequest } from "./turns.js";
 
 export const TELEGRAM_TOOLS = [
-  "coworker_telegram_connect",
-  "coworker_telegram_finish",
-  "coworker_telegram_status",
-  "coworker_telegram_disconnect",
-  "coworker_telegram_send",
+  "bot_telegram_connect",
+  "bot_telegram_finish",
+  "bot_telegram_status",
+  "bot_telegram_disconnect",
+  "bot_telegram_send",
 ] as const;
 
 export const TOKEN_NAME = "TELEGRAM_BOT_TOKEN";
@@ -48,7 +48,7 @@ const NOTICE_EVERY_MS = 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const BACKOFF_MIN_MS = 1_000;
 const BACKOFF_MAX_MS = 60_000;
-// What retrying cannot change: the coworker's own setup (no project, gone) or
+// What retrying cannot change: the bot's own setup (no project, gone) or
 // Telegram refusing the message itself. Anything else is retried.
 const lasting = (error: unknown) =>
   (error instanceof BotsError && error.code !== "conflict") ||
@@ -66,9 +66,9 @@ export interface TelegramHost {
   fetch: Fetch;
   apiBase: string;
   warn(message: string): void;
-  // The coworker a task belongs to now, or null.
+  // The bot a task belongs to now, or null.
   botOfThread(threadId: string): string | null;
-  // Throws when the task is not a coworker's.
+  // Throws when the task is not a bot's.
   requireBot(threadId: string): string;
   botName(botId: string): string;
   botRole(botId: string): string;
@@ -82,10 +82,10 @@ export interface TelegramHost {
   // The task exists and is not archived.
   threadOpen(threadId: string): Promise<boolean>;
   sendToThread(threadId: string, message: string): Promise<void>;
-  // What the coworker's New tasks settings still lack for a task nobody
+  // What the bot's New tasks settings still lack for a task nobody
   // watches start (project, model, permission mode).
   missingStart(botId: string): string[];
-  // Starts a task of the coworker with its New tasks settings alone; returns its id.
+  // Starts a task of the bot with its New tasks settings alone; returns its id.
   startThread(botId: string, message: string, title: string): Promise<string>;
   lastTurnRequests(threadId: string, ended: boolean): Promise<TurnRequest[] | null>;
 }
@@ -169,7 +169,7 @@ export function createTelegram(host: TelegramHost) {
   };
 
   // A message for the task: into the conversation's task while it is still
-  // this coworker's and open, otherwise into a new one.
+  // this bot's and open, otherwise into a new one.
   const forward = async (bot: TelegramBot, message: TelegramMessage, body: string) => {
     const key = dmKey(bot.botId, message.chat.id);
     const cut = body.length > TEXT_MAX;
@@ -285,7 +285,7 @@ export function createTelegram(host: TelegramHost) {
 
   const stopped = (botId: string, token: string, state: "token_revoked" | "token_in_use") => {
     if (store.setState(botId, token, state))
-      host.warn(`The Telegram bot of coworker ${botId} stopped: ${state}`);
+      host.warn(`The Telegram bot of bot ${botId} stopped: ${state}`);
   };
 
   // Long polling for one bot until it is disconnected, its token stops
@@ -344,16 +344,14 @@ export function createTelegram(host: TelegramHost) {
             // goes no further until it is handled.
             if (!failing.has(update.update_id))
               host.warn(
-                `Telegram update ${update.update_id} of coworker ${botId} failed and is retried: ${reason}`,
+                `Telegram update ${update.update_id} of bot ${botId} failed and is retried: ${reason}`,
               );
             failing.add(update.update_id);
             failed = true;
             await wait(error);
             break;
           }
-          host.warn(
-            `Telegram update ${update.update_id} of coworker ${botId} is skipped: ${reason}`,
-          );
+          host.warn(`Telegram update ${update.update_id} of bot ${botId} is skipped: ${reason}`);
           const message = update.message;
           if (
             error instanceof BotsError &&
@@ -380,7 +378,7 @@ export function createTelegram(host: TelegramHost) {
     const done = poll(botId, signal)
       .catch((error: unknown) =>
         host.warn(
-          `Telegram polling of coworker ${botId} stopped: ${error instanceof Error ? error.message : String(error)}`,
+          `Telegram polling of bot ${botId} stopped: ${error instanceof Error ? error.message : String(error)}`,
         ),
       )
       .finally(() => {
@@ -516,7 +514,7 @@ export function createTelegram(host: TelegramHost) {
         throw new BotsError("conflict", text.unreachable);
       }
       await stopLoop(botId);
-      // The coworker may have been deleted or the task moved while Telegram answered.
+      // The bot may have been deleted or the task moved while Telegram answered.
       if (host.botOfThread(threadId) !== botId) throw new BotsError("conflict", text.reassigned);
       const username = me.username ?? String(me.id);
       store.connect({ botId, tgBotId: me.id, username, token, offset: 0, at: host.now() });
@@ -535,7 +533,7 @@ export function createTelegram(host: TelegramHost) {
 
   const tools: TelegramTool[] = [
     tool({
-      name: "coworker_telegram_connect",
+      name: "bot_telegram_connect",
       description: text.tools.connect,
       parameters: z.object({}),
       execute: async (_input, ctx) => {
@@ -562,13 +560,13 @@ export function createTelegram(host: TelegramHost) {
       },
     }),
     tool({
-      name: "coworker_telegram_finish",
+      name: "bot_telegram_finish",
       description: text.tools.finish,
       parameters: z.object({}),
       execute: (_input, ctx) => finish(ctx.threadId),
     }),
     tool({
-      name: "coworker_telegram_status",
+      name: "bot_telegram_status",
       description: text.tools.status,
       parameters: z.object({}),
       execute: async (_input, ctx) => {
@@ -590,7 +588,7 @@ export function createTelegram(host: TelegramHost) {
       },
     }),
     tool({
-      name: "coworker_telegram_disconnect",
+      name: "bot_telegram_disconnect",
       description: text.tools.disconnect,
       parameters: z.object({}),
       execute: async (_input, ctx) => {
@@ -607,7 +605,7 @@ export function createTelegram(host: TelegramHost) {
       },
     }),
     tool({
-      name: "coworker_telegram_send",
+      name: "bot_telegram_send",
       description: text.tools.send,
       parameters: z.object({ text: z.string().trim().min(1).max(TEXT_MAX) }),
       execute: async ({ text: message }, ctx) => {
@@ -635,7 +633,7 @@ export function createTelegram(host: TelegramHost) {
     serve,
     onIdle,
     onFailed,
-    // The coworker was deleted: its rows went with it.
+    // The bot was deleted: its rows went with it.
     forgetBot: async (botId: string) => {
       await stopLoop(botId);
       codes.clear(botId);
@@ -644,11 +642,11 @@ export function createTelegram(host: TelegramHost) {
           .removeFile(handoff.file)
           .catch((error: unknown) =>
             host.warn(
-              `The secure form file of deleted coworker ${botId} was not removed: ${error instanceof Error ? error.message : String(error)}`,
+              `The secure form file of deleted bot ${botId} was not removed: ${error instanceof Error ? error.message : String(error)}`,
             ),
           );
     },
-    // What the coworker's next task is told: a bot that stopped by itself.
+    // What the bot's next task is told: a bot that stopped by itself.
     notice: (botId: string) => {
       const bot = store.bot(botId);
       return bot === null || POLLED_STATES.includes(bot.state)

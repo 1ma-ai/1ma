@@ -53,7 +53,7 @@ function setup(
   };
   const host: KeyHost = {
     botOfThread: () => {
-      if (state.bot === null) throw new Error("This task does not belong to a coworker.");
+      if (state.bot === null) throw new Error("This task does not belong to a bot.");
       return state.bot;
     },
     botName: () => "Notifier",
@@ -102,7 +102,7 @@ function setup(
     }
   };
   const prepare = async (names: string[]) =>
-    ((await call("coworker_key_prepare", { names })) as { file: string }).file;
+    ((await call("bot_key_prepare", { names })) as { file: string }).file;
   const fillForm = (file: string, content: string) => files.set(file, content);
   return { db, files, variables, state, call, prepare, fillForm, said };
 }
@@ -124,21 +124,21 @@ function gate() {
 }
 
 describe("integration keys", () => {
-  it("store a key from the form in the coworker's project and remove the file", async () => {
+  it("store a key from the form in the bot's project and remove the file", async () => {
     const { files, variables, call, prepare, fillForm, said } = setup();
     const file = await prepare(["KEY_TELEGRAM_BOT_TOKEN"]);
     expect(file.startsWith(`${ROOT}/${HANDOFF_FOLDER}/`)).toBe(true);
     fillForm(file, `KEY_TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
-    const stored = await call("coworker_key_store");
+    const stored = await call("bot_key_store");
     expect(stored).toMatchObject({ added: ["KEY_TELEGRAM_BOT_TOKEN"], replaced: [] });
     expect(variables.get("KEY_TELEGRAM_BOT_TOKEN")).toEqual({
-      note: "Integration key saved by coworker Notifier (bot_a)",
+      note: "Integration key saved by bot Notifier (bot_a)",
       value: TOKEN,
       projectId: "proj_a",
     });
     expect(files.has(file)).toBe(false);
     expect(said.join("\n")).not.toContain(TOKEN);
-    expect(await call("coworker_keys")).toEqual({
+    expect(await call("bot_keys")).toEqual({
       keys: [{ name: "KEY_TELEGRAM_BOT_TOKEN", note: expect.any(String) }],
     });
   });
@@ -149,33 +149,29 @@ describe("integration keys", () => {
     const file = await prepare(["KEY_A"]);
     fillForm(file, "KEY_A='x'\n");
     state.owner = false;
-    await expect(call("coworker_key_store")).rejects.toThrow(/Only the owner/u);
+    await expect(call("bot_key_store")).rejects.toThrow(/Only the owner/u);
     expect(files.has(file)).toBe(false);
-    await expect(call("coworker_key_prepare", { names: ["KEY_A"] })).rejects.toThrow(
-      /Only the owner/u,
-    );
-    await expect(call("coworker_key_remove", { name: "KEY_KEEP" })).rejects.toThrow(
-      /Only the owner/u,
-    );
+    await expect(call("bot_key_prepare", { names: ["KEY_A"] })).rejects.toThrow(/Only the owner/u);
+    await expect(call("bot_key_remove", { name: "KEY_KEEP" })).rejects.toThrow(/Only the owner/u);
     state.owner = true;
     fillForm(file, "KEY_A='x'\n");
-    await expect(call("coworker_key_store")).rejects.toThrow(/coworker_key_prepare first/u);
+    await expect(call("bot_key_store")).rejects.toThrow(/bot_key_prepare first/u);
     expect(state.writes).toBe(0);
     expect(variables.has("KEY_A")).toBe(false);
     expect(variables.has("KEY_KEEP")).toBe(true);
   });
 
-  it("refuse outside a coworker's task and remove a handoff left there", async () => {
+  it("refuse outside a bot's task and remove a handoff left there", async () => {
     const { files, state, call, prepare, fillForm } = setup();
     const file = await prepare(["KEY_A"]);
     fillForm(file, "KEY_A='x'\n");
     state.bot = null;
-    await expect(call("coworker_key_prepare", { names: ["KEY_A"] })).rejects.toThrow(
-      /does not belong to a coworker/u,
+    await expect(call("bot_key_prepare", { names: ["KEY_A"] })).rejects.toThrow(
+      /does not belong to a bot/u,
     );
-    await expect(call("coworker_key_store")).rejects.toThrow(/does not belong to a coworker/u);
+    await expect(call("bot_key_store")).rejects.toThrow(/does not belong to a bot/u);
     expect(files.has(file)).toBe(false);
-    await expect(call("coworker_key_store")).rejects.toThrow(/does not belong to a coworker/u);
+    await expect(call("bot_key_store")).rejects.toThrow(/does not belong to a bot/u);
     expect(state.writes).toBe(0);
   });
 
@@ -184,11 +180,11 @@ describe("integration keys", () => {
     const file = await prepare(["KEY_A"]);
     fillForm(file, `KEY_A='${TOKEN}'\n`);
     state.readFails = true;
-    await expect(call("coworker_key_store")).rejects.toThrow(/could not read the file/u);
+    await expect(call("bot_key_store")).rejects.toThrow(/could not read the file/u);
     expect(files.has(file)).toBe(false);
     expect(said.join("\n")).not.toContain(TOKEN);
     state.readFails = false;
-    await expect(call("coworker_key_store")).rejects.toThrow(/coworker_key_prepare first/u);
+    await expect(call("bot_key_store")).rejects.toThrow(/bot_key_prepare first/u);
     expect(state.writes).toBe(0);
   });
 
@@ -198,8 +194,8 @@ describe("integration keys", () => {
     fillForm(file, "KEY_A='x'\n");
     const held = gate();
     state.readGate = held.promise;
-    const first = call("coworker_key_store");
-    await expect(call("coworker_key_store")).rejects.toThrow(/coworker_key_prepare first/u);
+    const first = call("bot_key_store");
+    await expect(call("bot_key_store")).rejects.toThrow(/bot_key_prepare first/u);
     held.open();
     await expect(first).resolves.toMatchObject({ added: ["KEY_A"] });
     expect(state.writes).toBe(1);
@@ -216,8 +212,8 @@ describe("integration keys", () => {
       names: ["TELEGRAM_BOT_TOKEN"],
       file,
     });
-    await expect(call("coworker_key_store")).rejects.toThrow(/coworker_key_prepare first/u);
-    await expect(call("coworker_keys")).resolves.toMatchObject({});
+    await expect(call("bot_key_store")).rejects.toThrow(/bot_key_prepare first/u);
+    await expect(call("bot_keys")).resolves.toMatchObject({});
     expect(state.writes).toBe(0);
     expect([...variables.keys()]).toEqual(["UNRELATED"]);
     expect(files.has(file.path)).toBe(true);
@@ -229,28 +225,28 @@ describe("integration keys", () => {
     await prepare(["KEY_A"]);
     const held = gate();
     state.readGate = held.promise;
-    const older = call("coworker_key_store");
+    const older = call("bot_key_store");
     await Promise.resolve();
     const newer = await prepare(["KEY_B"]);
     held.open();
     await expect(older).rejects.toThrow(/not written the file/u);
     fillForm(newer, "KEY_B='y'\n");
-    await expect(call("coworker_key_store")).resolves.toMatchObject({ added: ["KEY_B"] });
+    await expect(call("bot_key_store")).resolves.toMatchObject({ added: ["KEY_B"] });
     expect(handoffFiles(files)).toEqual([]);
   });
 
-  it("refuse a task outside the coworker's project, before and after prepare", async () => {
+  it("refuse a task outside the bot's project, before and after prepare", async () => {
     const elsewhere = setup({ threadProject: "proj_b" });
-    await expect(elsewhere.call("coworker_key_prepare", { names: ["KEY_A"] })).rejects.toThrow(
+    await expect(elsewhere.call("bot_key_prepare", { names: ["KEY_A"] })).rejects.toThrow(
       /another project/u,
     );
-    await expect(elsewhere.call("coworker_keys")).rejects.toThrow(/another project/u);
+    await expect(elsewhere.call("bot_keys")).rejects.toThrow(/another project/u);
 
     const moved = setup();
     const file = await moved.prepare(["KEY_A"]);
     moved.fillForm(file, "KEY_A='x'\n");
     moved.state.threadProject = "proj_b";
-    await expect(moved.call("coworker_key_store")).rejects.toThrow(/another project/u);
+    await expect(moved.call("bot_key_store")).rejects.toThrow(/another project/u);
     expect(moved.variables.has("KEY_A")).toBe(false);
     expect(moved.files.has(file)).toBe(false);
     for (const [path, content] of Object.entries(UNRELATED_FILES))
@@ -258,7 +254,7 @@ describe("integration keys", () => {
     expect(moved.variables.get("UNRELATED")?.value).toBe("keep");
 
     const unset = setup({ botProject: null });
-    await expect(unset.call("coworker_key_prepare", { names: ["KEY_A"] })).rejects.toThrow(
+    await expect(unset.call("bot_key_prepare", { names: ["KEY_A"] })).rejects.toThrow(
       /no project/u,
     );
   });
@@ -269,8 +265,8 @@ describe("integration keys", () => {
     await prepare(["KEY_A"]);
     state.threadProject = "proj_b";
     state.botProject = "proj_b";
-    await expect(call("coworker_keys")).rejects.toThrow(/another project/u);
-    await expect(call("coworker_key_remove", { name: "KEY_B_SIDE" })).rejects.toThrow(
+    await expect(call("bot_keys")).rejects.toThrow(/another project/u);
+    await expect(call("bot_key_remove", { name: "KEY_B_SIDE" })).rejects.toThrow(
       /another project/u,
     );
     expect(variables.has("KEY_B_SIDE")).toBe(true);
@@ -287,7 +283,7 @@ describe("integration keys", () => {
       ["KEY_OK", "KEY_OK"],
       ["KEY_"],
     ])
-      await expect(call("coworker_key_prepare", { names })).rejects.toThrow();
+      await expect(call("bot_key_prepare", { names })).rejects.toThrow();
     expect(variables.size).toBe(1);
   });
 
@@ -302,7 +298,7 @@ describe("integration keys", () => {
       const { files, variables, call, prepare, fillForm } = setup();
       const file = await prepare(["KEY_A", "KEY_B"]);
       fillForm(file, content);
-      await expect(call("coworker_key_store")).rejects.toThrow(/exactly the keys/u);
+      await expect(call("bot_key_store")).rejects.toThrow(/exactly the keys/u);
       expect([...variables.keys()]).toEqual(["UNRELATED"]);
       expect(files.has(file)).toBe(false);
       for (const [path, written] of Object.entries(UNRELATED_FILES))
@@ -312,7 +308,7 @@ describe("integration keys", () => {
 
   it("clean an interrupted handoff on the next prepare, also after a restart, and nothing else", async () => {
     const first = setup();
-    await expect(first.call("coworker_key_store")).rejects.toThrow(/coworker_key_prepare first/u);
+    await expect(first.call("bot_key_store")).rejects.toThrow(/bot_key_prepare first/u);
     const left = await first.prepare(["KEY_A"]);
     first.fillForm(left, "KEY_A='left over'\n");
 
@@ -322,9 +318,9 @@ describe("integration keys", () => {
     expect(handoffFiles(first.files)).toEqual([]);
     for (const [path, content] of Object.entries(UNRELATED_FILES))
       expect(first.files.get(path)).toBe(content);
-    await expect(restarted.call("coworker_key_store")).rejects.toThrow(/not written the file/u);
+    await expect(restarted.call("bot_key_store")).rejects.toThrow(/not written the file/u);
     restarted.fillForm(next, "KEY_B='y'\n");
-    await expect(restarted.call("coworker_key_store")).resolves.toMatchObject({ added: ["KEY_B"] });
+    await expect(restarted.call("bot_key_store")).resolves.toMatchObject({ added: ["KEY_B"] });
   });
 
   it("report a half-done store by name only and remove the file", async () => {
@@ -333,9 +329,7 @@ describe("integration keys", () => {
     const file = await prepare(["KEY_A", "KEY_B"]);
     fillForm(file, "KEY_A='new'\nKEY_B='y'\n");
     state.failOn = "KEY_B";
-    await expect(call("coworker_key_store")).rejects.toThrow(
-      /Saved KEY_A; 1ma refused to save KEY_B/u,
-    );
+    await expect(call("bot_key_store")).rejects.toThrow(/Saved KEY_A; 1ma refused to save KEY_B/u);
     expect(files.has(file)).toBe(false);
     expect(said.join("\n")).not.toContain(MARKER);
   });
@@ -343,10 +337,10 @@ describe("integration keys", () => {
   it("list and remove only KEY_ variables", async () => {
     const { variables, call } = setup();
     variables.set("KEY_A", { note: "n", value: "v", projectId: "proj_a" });
-    expect(await call("coworker_keys")).toEqual({ keys: [{ name: "KEY_A", note: "n" }] });
-    await expect(call("coworker_key_remove", { name: "UNRELATED" })).rejects.toThrow();
-    await expect(call("coworker_key_remove", { name: "KEY_MISSING" })).rejects.toThrow(/no key/u);
-    expect(await call("coworker_key_remove", { name: "KEY_A" })).toEqual({ removed: "KEY_A" });
+    expect(await call("bot_keys")).toEqual({ keys: [{ name: "KEY_A", note: "n" }] });
+    await expect(call("bot_key_remove", { name: "UNRELATED" })).rejects.toThrow();
+    await expect(call("bot_key_remove", { name: "KEY_MISSING" })).rejects.toThrow(/no key/u);
+    expect(await call("bot_key_remove", { name: "KEY_A" })).toEqual({ removed: "KEY_A" });
     expect([...variables.keys()]).toEqual(["UNRELATED"]);
   });
 });
@@ -366,14 +360,14 @@ describe("parseHandoff", () => {
   });
 });
 
-describe("the coworker-integrations skill", () => {
+describe("the bot-integrations skill", () => {
   const skill = readFileSync(
-    new URL("../skills/coworker-integrations/SKILL.md", import.meta.url),
+    new URL("../skills/bot-integrations/SKILL.md", import.meta.url),
     "utf8",
   );
 
   it("sends keys through the tools and the secure form, never through chat", () => {
-    for (const named of ["coworker_key_prepare", "1ma secret request", "coworker_key_store"])
+    for (const named of ["bot_key_prepare", "1ma secret request", "bot_key_store"])
       expect(skill).toContain(named);
     expect(skill).toContain("Never ask for a key in chat");
   });

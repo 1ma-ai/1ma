@@ -157,7 +157,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     botOfThread: (threadId) => owners.get(threadId) ?? null,
     requireBot: (threadId) => {
       const botId = owners.get(threadId);
-      if (botId === undefined) throw new Error("This task does not belong to a coworker.");
+      if (botId === undefined) throw new Error("This task does not belong to a bot.");
       return botId;
     },
     botName: (botId) => (botId === "bot_a" ? "Notifier" : "Writer"),
@@ -248,9 +248,9 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     await handled(updates.at(-1)!);
   };
   const connect = async (token = TOKEN, threadId = "thr_a") => {
-    const { file } = await call("coworker_telegram_connect", {}, threadId);
+    const { file } = await call("bot_telegram_connect", {}, threadId);
     files.set(file!, `TELEGRAM_BOT_TOKEN='${token}'\n`);
-    return call("coworker_telegram_finish", {}, threadId);
+    return call("bot_telegram_finish", {}, threadId);
   };
   const pair = async (threadId = "thr_a") => {
     const { pairCode } = await connect(TOKEN, threadId);
@@ -308,10 +308,10 @@ const formFiles = (files: Map<string, string>) =>
 describe("connecting a Telegram bot", () => {
   it("checks the token, keeps it from the task, removes the form and returns a pair code", async () => {
     const t = setup();
-    const { file } = await t.call("coworker_telegram_connect");
+    const { file } = await t.call("bot_telegram_connect");
     expect(file!.startsWith(`${ROOT}/${TELEGRAM_HANDOFF_FOLDER}/`)).toBe(true);
     t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
-    const result = await t.call("coworker_telegram_finish");
+    const result = await t.call("bot_telegram_finish");
     expect(result).toMatchObject({ username: "notifier_bot" });
     expect(result.pairCode).toMatch(/^pair \d{6}$/u);
     expect(botRow(t.db)).toMatchObject({ token: TOKEN, state: "waiting_for_pair" });
@@ -348,26 +348,26 @@ describe("connecting a Telegram bot", () => {
 
   it("works only in a turn the owner wrote in 1ma", async () => {
     const t = setup();
-    const { file } = await t.call("coworker_telegram_connect");
+    const { file } = await t.call("bot_telegram_connect");
     t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
     t.state.owner = false;
-    await expect(t.call("coworker_telegram_finish")).rejects.toThrow(/Only the owner/u);
-    await expect(t.call("coworker_telegram_connect")).rejects.toThrow(/Only the owner/u);
+    await expect(t.call("bot_telegram_finish")).rejects.toThrow(/Only the owner/u);
+    await expect(t.call("bot_telegram_connect")).rejects.toThrow(/Only the owner/u);
     expect(botRow(t.db)).toBeUndefined();
     expect(formFiles(t.files)).toEqual([]);
   });
 
-  it("is not set up while the coworker's New tasks miss a setting", async () => {
+  it("is not set up while the bot's New tasks miss a setting", async () => {
     const t = setup();
     t.state.missing = ["project"];
-    await expect(t.call("coworker_telegram_connect")).rejects.toThrow(
+    await expect(t.call("bot_telegram_connect")).rejects.toThrow(
       telegramAgentText.notConfigured(["project"]),
     );
     t.state.missing = [];
-    const { file } = await t.call("coworker_telegram_connect");
+    const { file } = await t.call("bot_telegram_connect");
     t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
     t.state.missing = ["model"];
-    await expect(t.call("coworker_telegram_finish")).rejects.toThrow(
+    await expect(t.call("bot_telegram_finish")).rejects.toThrow(
       telegramAgentText.notConfigured(["model"]),
     );
     expect(botRow(t.db)).toBeUndefined();
@@ -376,27 +376,27 @@ describe("connecting a Telegram bot", () => {
 
   it("removes the form as soon as it is read, before Telegram answers", async () => {
     const t = setup();
-    const { file } = await t.call("coworker_telegram_connect");
+    const { file } = await t.call("bot_telegram_connect");
     t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
     t.api.results.set("getMe", () => {
       expect(formFiles(t.files)).toEqual([]);
       return BOT_USER;
     });
-    await t.call("coworker_telegram_finish");
+    await t.call("bot_telegram_finish");
     expect(t.api.sent("getMe").length).toBe(1);
   });
 
   it("keeps the form until the secure form wrote it", async () => {
     const t = setup();
-    const { file } = await t.call("coworker_telegram_connect");
-    await expect(t.call("coworker_telegram_finish")).rejects.toThrow(telegramAgentText.notWritten);
+    const { file } = await t.call("bot_telegram_connect");
+    await expect(t.call("bot_telegram_finish")).rejects.toThrow(telegramAgentText.notWritten);
     t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
-    await expect(t.call("coworker_telegram_finish")).resolves.toMatchObject({
+    await expect(t.call("bot_telegram_finish")).resolves.toMatchObject({
       username: "notifier_bot",
     });
   });
 
-  it("does not take a key form, and leaves it for coworker_key_store", async () => {
+  it("does not take a key form, and leaves it for bot_key_store", async () => {
     const t = setup();
     t.handoffs.replace("thr_a", {
       purpose: "key",
@@ -405,12 +405,12 @@ describe("connecting a Telegram bot", () => {
       names: ["KEY_X"],
       file: { hostId: "host_1", path: `${ROOT}/keys/form.env` },
     });
-    await expect(t.call("coworker_telegram_finish")).rejects.toThrow(telegramAgentText.noHandoff);
+    await expect(t.call("bot_telegram_finish")).rejects.toThrow(telegramAgentText.noHandoff);
     expect(botRow(t.db)).toBeUndefined();
     expect(t.handoffs.take("thr_a", "key")?.names).toEqual(["KEY_X"]);
   });
 
-  it("refuses a bot that serves another coworker", async () => {
+  it("refuses a bot that serves another bot", async () => {
     const t = setup();
     t.owners.set("thr_b", "bot_b");
     await t.connect(TOKEN, "thr_b");
@@ -421,19 +421,19 @@ describe("connecting a Telegram bot", () => {
   it("shows the pair code only to a turn the owner wrote", async () => {
     const t = setup();
     const { pairCode } = await t.connect();
-    expect(await t.call("coworker_telegram_status")).toMatchObject({
+    expect(await t.call("bot_telegram_status")).toMatchObject({
       state: "waiting_for_pair",
       pairCode,
     });
     t.state.owner = false;
-    expect(await t.call("coworker_telegram_status")).not.toHaveProperty("pairCode");
+    expect(await t.call("bot_telegram_status")).not.toHaveProperty("pairCode");
   });
 
   it("disconnects: stops polling and forgets the token", async () => {
     const t = setup();
     await t.connect();
     await vi.waitFor(() => expect(t.api.waiting).toBe(1));
-    await t.call("coworker_telegram_disconnect");
+    await t.call("bot_telegram_disconnect");
     expect(botRow(t.db)).toBeUndefined();
     expect(t.api.waiting).toBe(0);
   });
@@ -495,7 +495,7 @@ describe("pairing", () => {
 });
 
 describe("messages from Telegram", () => {
-  it("turns the owner's messages into one task of the coworker", async () => {
+  it("turns the owner's messages into one task of the bot", async () => {
     const t = setup();
     await t.pair();
     const first = t.message(OWNER, "Draft the weekly report");
@@ -588,7 +588,7 @@ describe("messages from Telegram", () => {
     expect(t.sentToThreads).toEqual([]);
   });
 
-  it("does not write into a task that moved to another coworker while it was checked", async () => {
+  it("does not write into a task that moved to another bot while it was checked", async () => {
     const t = setup();
     await t.pair();
     await t.deliver(t.message(OWNER, "first"));
@@ -619,7 +619,7 @@ describe("messages from Telegram", () => {
     expect(t.sentToThreads.at(-1)?.message).toContain("/help@someone_else_bot");
   });
 
-  it("does not reuse a task that moved to another coworker or was archived", async () => {
+  it("does not reuse a task that moved to another bot or was archived", async () => {
     const t = setup();
     await t.pair();
     await t.deliver(t.message(OWNER, "first"));
@@ -670,17 +670,17 @@ describe("polling", () => {
       await t.connect();
       await vi.waitFor(() => expect(botRow(t.db)?.state).toBe(state));
       expect(t.api.sent("getUpdates").length).toBe(1);
-      expect(t.warnings).toEqual([`The Telegram bot of coworker bot_a stopped: ${state}`]);
+      expect(t.warnings).toEqual([`The Telegram bot of bot bot_a stopped: ${state}`]);
       expect(t.telegram.notice("bot_a")).toBe(
         telegramAgentText.stoppedNotice("notifier_bot", state),
       );
-      await expect(t.call("coworker_telegram_send", { text: "hi" })).rejects.toThrow(
+      await expect(t.call("bot_telegram_send", { text: "hi" })).rejects.toThrow(
         telegramAgentText.noOwner,
       );
     }
   });
 
-  it("tells the coworker's next task nothing while the bot works", async () => {
+  it("tells the bot's next task nothing while the bot works", async () => {
     const t = setup();
     expect(t.telegram.notice("bot_a")).toBeNull();
     await t.connect();
@@ -707,7 +707,7 @@ describe("polling", () => {
     expect(t.api.waiting).toBe(0);
   });
 
-  it("forgets everything of a deleted coworker", async () => {
+  it("forgets everything of a deleted bot", async () => {
     const t = setup();
     const bots = new BotStore(
       t.db,
@@ -732,15 +732,15 @@ describe("polling", () => {
       expect(t.db.prepare(`SELECT count(*) AS n FROM ${table}`).get(), table).toEqual({ n: 0 });
   });
 
-  it("saves no token when the coworker is deleted while Telegram checks it", async () => {
+  it("saves no token when the bot is deleted while Telegram checks it", async () => {
     const t = setup();
-    const { file } = await t.call("coworker_telegram_connect");
+    const { file } = await t.call("bot_telegram_connect");
     t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
     t.api.results.set("getMe", () => {
       t.owners.delete("thr_a");
       return BOT_USER;
     });
-    await expect(t.call("coworker_telegram_finish")).rejects.toThrow(telegramAgentText.reassigned);
+    await expect(t.call("bot_telegram_finish")).rejects.toThrow(telegramAgentText.reassigned);
     expect(botRow(t.db)).toBeUndefined();
     expect(t.api.sent("getUpdates")).toEqual([]);
   });
@@ -759,9 +759,9 @@ describe("polling", () => {
     expect(t.db.prepare("SELECT count(*) AS n FROM telegram_seen").get()).toEqual({ n: 0 });
   });
 
-  it("removes the coworker's unfinished forms when it is deleted", async () => {
+  it("removes the bot's unfinished forms when it is deleted", async () => {
     const t = setup();
-    const { file } = await t.call("coworker_telegram_connect");
+    const { file } = await t.call("bot_telegram_connect");
     t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
     await t.telegram.forgetBot("bot_a");
     expect(formFiles(t.files)).toEqual([]);
@@ -882,17 +882,17 @@ describe("answers going back to Telegram", () => {
   });
 });
 
-describe("coworker_telegram_send", () => {
+describe("bot_telegram_send", () => {
   it("writes to the owner at most twenty times an hour", async () => {
     const t = setup();
     await t.pair();
     for (let index = 0; index < SENDS_PER_HOUR; index += 1)
-      await t.call("coworker_telegram_send", { text: `report ${index}` });
-    await expect(t.call("coworker_telegram_send", { text: "one more" })).rejects.toThrow(
+      await t.call("bot_telegram_send", { text: `report ${index}` });
+    await expect(t.call("bot_telegram_send", { text: "one more" })).rejects.toThrow(
       telegramAgentText.overLimit,
     );
     t.state.now += 60 * 60 * 1000;
-    await expect(t.call("coworker_telegram_send", { text: "next hour" })).resolves.toEqual({
+    await expect(t.call("bot_telegram_send", { text: "next hour" })).resolves.toEqual({
       sent: true,
     });
     expect(t.api.sent().filter((each) => each.params.chat_id === OWNER.id).length).toBe(
@@ -902,11 +902,11 @@ describe("coworker_telegram_send", () => {
 
   it("needs a paired bot", async () => {
     const t = setup();
-    await expect(t.call("coworker_telegram_send", { text: "hi" })).rejects.toThrow(
+    await expect(t.call("bot_telegram_send", { text: "hi" })).rejects.toThrow(
       telegramAgentText.notConnected,
     );
     await t.connect();
-    await expect(t.call("coworker_telegram_send", { text: "hi" })).rejects.toThrow(
+    await expect(t.call("bot_telegram_send", { text: "hi" })).rejects.toThrow(
       telegramAgentText.noOwner,
     );
   });

@@ -579,7 +579,7 @@ describe("what a write tells", () => {
   });
 });
 
-describe("a coworker's eyes", () => {
+describe("a bot's eyes", () => {
   it("take whichever of dark and light stands out more on the body", () => {
     expect(eyeColor("#f0b429")).toBe("#1b1b1b");
     expect(eyeColor("#3ecf8e")).toBe("#1b1b1b");
@@ -589,7 +589,7 @@ describe("a coworker's eyes", () => {
   });
 });
 
-describe("a coworker's look", () => {
+describe("a bot's look", () => {
   const look: Look = { shape: "hexagon", expression: "proud", color: "#3b93f0", motion: "lively" };
   const column = ({ db }: Opened, botId: string): unknown =>
     JSON.parse(
@@ -605,7 +605,7 @@ describe("a coworker's look", () => {
     expect(t.store.released()[0]!.avatar).toBe(avatarDataUrl(look));
   });
 
-  it("of a coworker saved before looks is the nearest new one", () => {
+  it("of a bot saved before looks is the nearest new one", () => {
     const t = open();
     const bot = t.store.create({ name: "Old" });
     t.db

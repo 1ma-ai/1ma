@@ -8,7 +8,7 @@ import { computeNextScheduledTime, validateScheduleDefinition } from "./schedule
 export const EVENTS_PER_HOUR_DEFAULT = 10;
 export const EVENTS_PER_HOUR_MAX = 60;
 
-// Which deliveries wake the coworker and the fields it sees; null while the
+// Which deliveries wake the bot and the fields it sees; null while the
 // routine is in setup and collects samples.
 export interface EventFilter {
   where?: WebhookWhere[];

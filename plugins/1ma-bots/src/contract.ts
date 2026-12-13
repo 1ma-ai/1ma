@@ -16,7 +16,7 @@ import {
   THREAD_IDS_MAX,
 } from "./limits.js";
 
-// The look of a coworker, after bloub (MIT, see THIRD_PARTY_NOTICES.md): a
+// The look of a bot, after bloub (MIT, see THIRD_PARTY_NOTICES.md): a
 // body shape, the eyes' expression, a colour and how much it moves at rest.
 export const SHAPES = [
   "circle",
@@ -199,7 +199,7 @@ export type Arrangement = z.infer<typeof arrangementSchema>;
 export const botDetailSchema = botSummarySchema.extend({
   reach: z.array(z.string()).nullable(),
   conversations: z.number().int(),
-  // The owner's goal for the coworker; empty when none. A 1ma-bots released
+  // The owner's goal for the bot; empty when none. A 1ma-bots released
   // before goals leaves it out.
   goal: z.string().optional(),
   instructions: z.string(),

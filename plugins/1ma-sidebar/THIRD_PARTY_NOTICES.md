@@ -2,7 +2,7 @@
 
 ## bloub
 
-The coworker body shapes, the eyes drawn on a sphere, the sixteen expressions
+The bot body shapes, the eyes drawn on a sphere, the sixteen expressions
 and nine of the colours (`1ma/bots/avatar.ts, 1ma/bots/contract.ts`) are ported from
 [bloub](https://github.com/jeremy-prt/bloub) by Jérémy Perret, commit
 b4bb3c1b5f93c7b87a2e8d620f667c4093d97749. The particle engine is not included.

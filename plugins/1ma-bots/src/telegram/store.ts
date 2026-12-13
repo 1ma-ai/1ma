@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 
-// One bot per coworker. The token is kept here for the plugin alone: tasks and
+// One bot per bot. The token is kept here for the plugin alone: tasks and
 // agents never get it.
 export const TELEGRAM_TABLES = `
   CREATE TABLE telegram_bots (
@@ -135,7 +135,7 @@ export class TelegramStore {
       .map((row) => botOf(row)!);
   }
 
-  // A new token for the coworker: whatever its earlier bot knew goes.
+  // A new token for the bot: whatever its earlier bot knew goes.
   connect(args: {
     botId: string;
     tgBotId: number;
