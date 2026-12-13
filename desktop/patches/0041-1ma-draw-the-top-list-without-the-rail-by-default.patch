@@ -10,25 +10,26 @@ Automations and every plugin panel, including one that appears later,
 open from More until they are pinned in Customize navigation. A stored
 visible list stays authoritative, and a pinned Rail stays the Rail.
 ---
- .../layout/AppLayoutSidebar.test.tsx          | 85 ++++++++++++-------
+ .../layout/AppLayoutSidebar.test.tsx          | 85 +++++++++++------
  .../plugin/PluginSidebarFooterItems.test.tsx  | 13 ++-
  .../plugin/pluginNavSidebarOrder.test.ts      | 51 +++++------
- .../plugin/pluginNavSidebarOrder.ts           | 11 +--
+ .../plugin/pluginNavSidebarOrder.ts           | 11 ++-
  .../sidebar/SidebarNavigationHost.test.tsx    | 21 ++++-
- .../sidebar/SidebarNavigationList.test.tsx    | 62 +++++++++++++-
+ .../sidebar/SidebarNavigationList.test.tsx    | 91 ++++++++++++++++++-
  .../sidebar/SidebarNavigationRail.test.tsx    | 41 +++++++--
  .../sidebar/sidebarNavigationProvider.test.ts |  8 +-
  .../sidebar/sidebarNavigationProvider.ts      |  4 +-
  .../useSidebarNavigationArrangement.ts        |  8 +-
  docs/api_to_audit.md                          |  6 +-
- docs/configuration.md                         | 38 +++++----
+ docs/configuration.md                         | 38 ++++----
  packages/domain/src/ui-preferences.ts         |  4 +-
  packages/plugin-sdk/src/app-contract.ts       |  4 +-
- .../src/templates/bb-guide-customization.md   | 55 ++++++------
+ .../src/templates/bb-guide-customization.md   | 55 +++++------
+ .../references/frontend-core-slots.md         | 11 ++-
  .../references/frontend-sidebar-navigation.md |  6 +-
  plugins/navigation/PLUGIN_OVERVIEW.md         |  6 +-
  plugins/navigation/app.tsx                    | 14 +--
- 18 files changed, 280 insertions(+), 157 deletions(-)
+ 19 files changed, 315 insertions(+), 162 deletions(-)
 
 diff --git a/apps/app/src/components/layout/AppLayoutSidebar.test.tsx b/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
 index 6dbf000..c1696b8 100644
@@ -534,7 +535,7 @@ index 91490c7..b33d387 100644
  
    it("lets an installed plugin draw the navigation above the thread list from the shared model", () => {
 diff --git a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
-index a575189..0c47360 100644
+index a575189..5b74b51 100644
 --- a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
 +++ b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
 @@ -1,5 +1,6 @@
@@ -575,7 +576,7 @@ index a575189..0c47360 100644
    }
    return render(
      <Provider store={store}>
-@@ -215,6 +220,57 @@ describe("SidebarNavigationList", () => {
+@@ -215,6 +220,86 @@ describe("SidebarNavigationList", () => {
      ]);
    });
  
@@ -628,6 +629,35 @@ index a575189..0c47360 100644
 +    });
 +    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
 +    expect(within(menu).getByRole("menuitem", { name: "Board" })).toBeDefined();
++  });
++
++  it("keeps a stored list whose order predates Search threads without adding Search", async () => {
++    const store = createStore();
++    store.set(pluginNavPanelOrderAtom, [
++      "__bb__/new-thread",
++      "__bb__/extensions",
++      "__bb__/skills",
++    ]);
++    store.set(pluginNavVisiblePanelKeysAtom, ["__bb__/new-thread"]);
++    renderList(THREAD_PATH, { store, visibleKeys: "defaults" });
++
++    expect(rowLabels()).toEqual(["New thread", "More"]);
++    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
++      key: "Enter",
++    });
++    fireEvent.click(
++      await screen.findByRole("menuitem", { name: "Customize navigation" }),
++    );
++    const editor = await screen.findByTestId("sidebar-navigation-customize");
++    fireEvent.click(within(editor).getByRole("checkbox", { name: /Plugins/u }));
++
++    await waitFor(() =>
++      expect(store.get(pluginNavVisiblePanelKeysAtom)).toEqual([
++        "__bb__/new-thread",
++        "__bb__/extensions",
++      ]),
++    );
++    expect(rowLabels()).toEqual(["New thread", "Plugins", "More"]);
 +  });
 +
    it("scrolls the destinations, New thread among them, keeping More in view", () => {
@@ -1039,6 +1069,35 @@ index 7ea1bdb..9d99743 100644
  
  Footer actions: `sidebar.footerOrder` and `sidebar.hiddenFooterItems` are
  string lists of `builtin:settings` (top list only), `builtin:mobile`,
+diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
+index 9556575..459ee3c 100644
+--- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
++++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
+@@ -98,8 +98,9 @@ Slot props contracts (versioned, additive-only):
+   only that overlay. Use a content script instead for DOM enhancement that does
+   not need React context. Experimental: see `docs/api_to_audit.md`.
+ - `navPanel` → `{ subPath: string }` — owns the whole route at
+-  `/plugins/<pluginId>/<path>/*` and gets its own navigation rail destination. `subPath`
+-  is the route remainder after the panel root (`""` at the root) as it appears
++  `/plugins/<pluginId>/<path>/*` and gets its own sidebar navigation
++  destination, under More until the user pins it. `subPath` is the route
++  remainder after the panel root (`""` at the root) as it appears
+   in the URL, with each segment still percent-encoded, so deep links like
+   `/plugins/notes/notes/work/my%20ideas.md` land with
+   `subPath: "work/my%20ideas.md"`; decode each segment with
+@@ -168,9 +169,9 @@ Slot props contracts (versioned, additive-only):
+   `experimental_sidebar` is a component that receives the same `{ subPath }`
+   as the page and replaces the thread list while the panel's route is active,
+   for example a list of the panel's items. BB renders it in the same section
+-  sidebar as Settings, Plugins and Skills: it keeps the navigation rail, top
+-  chrome and resize handle, and in the Top list layout adds a "Back to app"
+-  row. Back to app (Escape) returns to the last app page,
++  sidebar as Settings, Plugins and Skills: it keeps the top chrome, the resize
++  handle and, in the Rail layout, the rail; in the Top list layout it adds a
++  "Back to app" row. Back to app (Escape) returns to the last app page,
+   so call `preventDefault()` on Escape your own UI handles. Navigate with
+   `useBbNavigate()`; on compact screens BB closes the drawer when the sidebar
+   navigates. Other routes keep their usual sidebar. A throw shows a crash
 diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md
 index 79340df..20b6dfe 100644
 --- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md
