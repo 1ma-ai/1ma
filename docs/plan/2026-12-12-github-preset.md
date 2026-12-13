@@ -187,7 +187,8 @@ see the hook gone from GitHub.
 
 ## Not in this part
 
-Organisation hooks; GitHub Apps; a login of its own per user (Connections step); the Meta preset (4b).
+Organisation hooks; GitHub Apps; a login of its own per user (Connections step). The Meta preset (4b)
+is dropped (owner, 13.12).
 
 ## Review (GPT Astra, high, 12.12, on f866781)
 

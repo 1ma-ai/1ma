@@ -347,10 +347,11 @@ Desktop release.
   e2e first in GitHub Actions with frps, frpc, Caddy and a test certificate authority; install on
   the server with `release-linux.mjs --add=1ma-gateway`; DNS and CAA through deSEC's API; then a
   test event from outside reaches a coworker (owner check).
-- **4. Presets, one small PR each, in the owner's order:** GitHub (its signature, `X-GitHub-Event`
-  in conditions, redelivery note); Meta (app secret through the secure field, the `GET`
-  subscription challenge, lead-form events); others as the Connections step brings them. Email
-  waits for Connections (persistent connections).
+- **4. Presets:** GitHub (its signature, `X-GitHub-Event` in conditions, redelivery note), shipped
+  in PR #125. No more presets (owner, 13.12): the Meta lead-form preset is dropped, since the
+  Таргет coworker already reaches Meta Ads, and other systems are connected by the agent itself
+  with the tools of the next step (`2026-12-08-coworker-routines-and-events.md`, "Next step").
+  Email waits for that step too (persistent connections).
 
 ### Tests that must exist (each seen red)
 
@@ -403,7 +404,7 @@ Part 4 (GitHub): a redelivery after an outage makes one run.
 
 - 0: the mockup of the card and the page.
 - 3: the VPS order (money) and the DNS records; a test event from outside reaches the coworker.
-- 4: one real GitHub event and one Meta test lead reach the right coworker.
+- 4: one real GitHub event reaches the right coworker (done 13.12); the Meta check is dropped with its preset.
 
 ## Review of the 11.12 revision (GPT Astra, high, on 5d730a9)
 

@@ -305,6 +305,23 @@ LibreChat and others. The owner's rule for this step: «давай сделае�
 - The connection-token refresh is guarded so two writers cannot burn a single-use refresh token
   (Hermes `tools/mcp/auth/storage.py`).
 
+### Revision of 13.12.2026: tools, not ready connectors
+
+The owner, after the GitHub preset: «Давай не усложнять. Клиент и сам вместе с агентом может себе
+создать интеграции, мы должны дать ему инструменты для этого, а не готовое решение, по крайней мере
+на данном этапе развития.» So this step gives the agent tools to build an integration with the
+person in chat, instead of a hand-curated catalog and per-system presets:
+
+- keys the person enters through a secure form, kept on the server for the coworker they are meant
+  for, usable by its tasks and routines and never shown in chat or logs;
+- adding a ready MCP server to a coworker, with the service's own login where it has one;
+- a recipe the agent follows: study the system, ask for a key through the form, write and test a
+  small script, wire it to an event or a schedule, show the owner the confirmation card;
+- an owner check: the owner asks in chat to connect a system and the agent does it alone.
+
+The bullets above (relay, catalog) are superseded where they conflict. The step gets its own plan
+after research of bb and of how other agents do it, with a cross-family review before code.
+
 ## Owner checks
 
 - The mockup in chat before any code.
