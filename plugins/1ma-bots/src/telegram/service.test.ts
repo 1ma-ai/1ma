@@ -732,6 +732,33 @@ describe("polling", () => {
       expect(t.db.prepare(`SELECT count(*) AS n FROM ${table}`).get(), table).toEqual({ n: 0 });
   });
 
+  it("saves no token when the coworker is deleted while Telegram checks it", async () => {
+    const t = setup();
+    const { file } = await t.call("coworker_telegram_connect");
+    t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
+    t.api.results.set("getMe", () => {
+      t.owners.delete("thr_a");
+      return BOT_USER;
+    });
+    await expect(t.call("coworker_telegram_finish")).rejects.toThrow(telegramAgentText.reassigned);
+    expect(botRow(t.db)).toBeUndefined();
+    expect(t.api.sent("getUpdates")).toEqual([]);
+  });
+
+  it("writes nothing for a bot deleted while it handled a message", async () => {
+    const t = setup();
+    await t.pair();
+    t.api.results.set("sendChatAction", () => {
+      t.db.prepare("DELETE FROM telegram_bots WHERE bot_id = 'bot_a'").run();
+      t.db.prepare("DELETE FROM telegram_seen WHERE bot_id = 'bot_a'").run();
+      return true;
+    });
+    await t.api.push(TOKEN, t.message(OWNER, "task"));
+    await vi.waitFor(() => expect(t.api.sent("sendChatAction").length).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(t.db.prepare("SELECT count(*) AS n FROM telegram_seen").get()).toEqual({ n: 0 });
+  });
+
   it("removes the coworker's unfinished forms when it is deleted", async () => {
     const t = setup();
     const { file } = await t.call("coworker_telegram_connect");

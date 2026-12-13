@@ -366,6 +366,7 @@ export function createTelegram(host: TelegramHost) {
           }
         }
         failing.delete(update.update_id);
+        if (store.bot(botId)?.token !== bot.token) return;
         store.handled(botId, update.update_id);
       }
       if (!failed) backoff = BACKOFF_MIN_MS;
@@ -515,6 +516,8 @@ export function createTelegram(host: TelegramHost) {
         throw new BotsError("conflict", text.unreachable);
       }
       await stopLoop(botId);
+      // The coworker may have been deleted or the task moved while Telegram answered.
+      if (host.botOfThread(threadId) !== botId) throw new BotsError("conflict", text.reassigned);
       const username = me.username ?? String(me.id);
       store.connect({ botId, tgBotId: me.id, username, token, offset: 0, at: host.now() });
       codes.clear(botId);
