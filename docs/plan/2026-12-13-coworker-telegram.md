@@ -103,12 +103,17 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
 - Task title: `Telegram: <first 60 chars>`. The task shows in the coworker's list in 1ma; the owner can open it and
   write there too.
 - **Which turns answer in Telegram.** Only a turn whose dispatch consisted solely of Telegram input from this
-  conversation. The plugin sends each Telegram message as its own queued row with a group boundary, records the turn
-  id of that dispatch (`message.dispatched`), and on `thread.idle` / `interaction.pending` (which carries
-  `interaction.turnId`) delivers only for a recorded turn. A turn started from 1ma, or a mixed group whatever its lead
-  row, gets nothing in Telegram; its questions and approvals stay in 1ma. If the ended turn cannot be identified,
-  nothing is sent (fail closed). The exact SDK fields are checked at the start of step 1; tests cover both orders of
-  a mixed group.
+  conversation. bb gives a plugin no turn id when it sends (`message.dispatched` carries the queued row only), so
+  step 1 settled on this: the plugin keeps the sha256 of every text it forwards with its conversation
+  (`telegram_inputs`; the header line holds the Telegram message id, so each text is unique). On `thread.idle` and
+  `thread.failed` it reads the task's turn events (`turn/started`, `turn/input/accepted`, `client/turn/requested`,
+  `turn/completed`; `src/telegram/turns.ts`), takes the last turn of the task's own that completed (a tool call's
+  sub-turn and a turn started after it do not count) and every request that turn accepted. Each request must carry
+  `originPluginId` = 1ma-bots and each of its queued messages must be exactly one text whose hash maps to this
+  conversation; anything else (a message typed in 1ma, a letter, a note, another conversation's text, a group of
+  several messages) keeps the answer in 1ma. Separate group boundaries are therefore not needed: a mixed group fails
+  whatever its order. If the turn or one of its requests is not found within 500 events, nothing is sent (fail
+  closed). Approvals and questions (step 2) use the same rule with `interaction.turnId`.
 - **Reassignment.** A linked task moved to another coworker or taken back loses its link and its open callbacks in
   the same step (`thread.created`/assignment paths in `server.ts`). Before every send into a task, delivery out of it
   and callback resolution, the plugin rechecks that the task still belongs to the bot's coworker.
@@ -181,8 +186,8 @@ this block.
 offset, connected_at)`.
 - `telegram_people (bot_id, tg_user_id, name, username, role member|blocked, first_seen, PK(bot_id, tg_user_id))`.
 - `telegram_groups (bot_id, chat_id, added_by, added_at, PK(bot_id, chat_id))`, `telegram_messages (bot_id, chat_id,
-message_id, conversation_key, PK(bot_id, chat_id, message_id))` trimmed by age, `telegram_turns (thread_id, turn_id,
-conversation_key)`.
+message_id, conversation_key, PK(bot_id, chat_id, message_id))` trimmed by age, `telegram_inputs (hash PK, bot_id,
+conversation_key, created_at)` trimmed after 30 days.
 - `telegram_conversations (key PK, bot_id, chat_id, thread_id, last_message_at)`, `telegram_seen (bot_id, update_id)`
   trimmed to the last 1,000, `telegram_callbacks (id PK, thread_id, interaction_id, chat_id, message_id, kind,
 created_at)`.
@@ -217,8 +222,10 @@ later step with its own mockup.
 5. Media in.
 
 Each PR: `pnpm run check` and `pnpm run build` under heavy, unit tests with a fake Bot API server in-process (Orca's
-`fake-telegram-server.ts` as the model), a bots-e2e case in GitHub Actions with the fake server (the plugin reads the
-API base from a test-only setting that is refused in production builds — exact mechanism to settle in step 1), GPT
+`fake-telegram-server.ts` as the model), a bots-e2e case in GitHub Actions with the fake server (settled in step 1:
+the server reads `E2E_TELEGRAM_API_BASE` and takes it only when it is `http://127.0.0.1:<port>`, otherwise it warns
+and uses api.telegram.org; the token cannot be sent to another host, and whoever sets the server's environment
+already controls the server; `e2e/bots/telegram.mjs`), GPT
 Astra code review (high), merge, release, and a live check with the owner's real bot after steps 1, 2 and 4.
 
 ### Tests that must exist (each seen red)

@@ -11,6 +11,7 @@ Give recurring work a named AI coworker with its own instructions, memory, work 
 - Letters between coworkers, queued in the recipient's task. The owner chooses whom each coworker may write to, and an exchange stops after a fixed number of letters.
 - A **Coworker** row in a task's Info tab to assign it to a coworker, and an activity log on each coworker's page.
 - Manual **done** for coworker tasks; idle tasks can be marked done automatically if you turn it on.
+- A coworker can have its own Telegram bot: ask it to connect one, paste the token from @BotFather into the secure form and send the bot the pair code. Your messages to the bot become the coworker's tasks and its answers come back in Telegram. The token stays with 1ma.
 - Coworkers archive their finished tasks themselves and can bring them back. A coworker's task is deleted for good a month after its last change in the archive; until then you restore it in Settings → Archived tasks.
 
 Type `@` and the first letters of a coworker’s name in New task to start with that coworker’s memory, instructions and tools. The sidebar **+** and the coworker page’s **New task** also select its project and seed an empty draft. Use the normal model and workplace pickers. In an existing task a mention supplies the coworker’s name and role for that turn. Use **Assign** to transfer the task.

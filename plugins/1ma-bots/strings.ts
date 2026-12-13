@@ -353,7 +353,7 @@ export const agentText = {
   othersUnlisted: (count: number) => `- ${count} more; look them up with coworker_find`,
   tools: {
     keyPrepare:
-      "Start saving keys (API tokens, passwords) the owner gives for an integration: names are KEY_ and uppercase letters, digits and underscores, for example KEY_TELEGRAM_BOT_TOKEN. Only in a turn the owner wrote themselves. Returns a fresh file path; then run `1ma secret request <names> --write-env <file>` so the owner types the values into the secure form, and call coworker_key_store. Never ask for a key in chat.",
+      "Start saving keys (API tokens, passwords) the owner gives for an integration: names are KEY_ and uppercase letters, digits and underscores, for example KEY_SHOP_API_TOKEN. Only in a turn the owner wrote themselves. Returns a fresh file path; then run `1ma secret request <names> --write-env <file>` so the owner types the values into the secure form, and call coworker_key_store. Never ask for a key in chat.",
     keyStore:
       "Save the keys the owner just typed into the secure form (after coworker_key_prepare and `1ma secret request`) as encrypted variables of this project: every coworker and task of the project gets them as environment variables from its next turn. Only in a turn the owner wrote themselves. The form's file is removed in any case; the answer names the keys, never their values.",
     keys: "List the integration keys of this project: names and notes, never values.",
@@ -415,7 +415,7 @@ export const agentText = {
   keys: {
     nameField: "A key name: KEY_ and uppercase letters, digits and underscores.",
     badName:
-      "A key name is KEY_ followed by uppercase letters, digits and underscores, at most 128 characters, for example KEY_TELEGRAM_BOT_TOKEN.",
+      "A key name is KEY_ followed by uppercase letters, digits and underscores, at most 128 characters, for example KEY_SHOP_API_TOKEN.",
     duplicate: "Each key name once.",
     noProject: (name: string) =>
       `${name} has no project in its New tasks settings, so there is no project to keep keys in. Ask the owner to choose one on the coworker's page, then try again.`,
@@ -823,4 +823,92 @@ export const routinePush = {
     fullAccess:
       "Её задачи теперь начинаются с полным доступом: включите её снова в чате, на карточке, где это сказано.",
   },
+} as const;
+
+// What a coworker's Telegram bot writes to people, in the language Telegram
+// reports for the sender (approved by the owner 13.12.2026).
+export const telegramText = {
+  en: {
+    notSetUp: "This bot is not set up yet.",
+    paired: (coworker: string) => `Done: you own the bot "${coworker}". Write your tasks here.`,
+    wrongCode: "That code is wrong.",
+    taskFailed: "Something went wrong: the task stopped with an error. Check it in 1ma.",
+    help: (coworker: string, role: string) =>
+      `I'm "${coworker}"${role === "" ? "" : `, ${role}`}. Write a task as a normal message. /new starts a new conversation.`,
+    commands: [
+      { command: "new", description: "Start a new conversation" },
+      { command: "help", description: "What this bot does" },
+    ],
+  },
+  ru: {
+    notSetUp: "Этот бот ещё не настроен.",
+    paired: (coworker: string) => `Готово: вы владелец бота «${coworker}». Пишите сюда задачи.`,
+    wrongCode: "Код не подошёл.",
+    taskFailed: "Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.",
+    help: (coworker: string, role: string) =>
+      `Я «${coworker}»${role === "" ? "" : `, ${role}`}. Пишите задачу обычным сообщением. /new — начать новый разговор.`,
+    commands: [
+      { command: "new", description: "Начать новый разговор" },
+      { command: "help", description: "Что умеет этот бот" },
+    ],
+  },
+} as const;
+
+export const telegramLanguage = (code: string | null | undefined): keyof typeof telegramText =>
+  code?.toLowerCase().startsWith("ru") ? "ru" : "en";
+
+export const telegramAgentText = {
+  tools: {
+    connect:
+      "Start connecting this coworker to its own Telegram bot, when the owner asks. First tell the owner in two lines how to make the bot: open @BotFather in Telegram, send /newbot, choose a name and a username ending in bot, and copy the token it gives. Only in a turn the owner wrote themselves in 1ma. Returns a fresh file path; then run `1ma secret request TELEGRAM_BOT_TOKEN --write-env <file>` so the owner pastes the token into the secure form, and call coworker_telegram_finish. Never ask for the token in chat.",
+    finish:
+      "Finish connecting the Telegram bot after coworker_telegram_connect and `1ma secret request`: 1ma checks the token with Telegram, keeps it for itself (no task or agent gets it), starts the bot and returns a pair code. Tell the owner to open the bot and send it that code; the first person who does becomes the bot's owner. Only in a turn the owner wrote themselves in 1ma. The form's file is removed in any case.",
+    status:
+      "Show this coworker's Telegram bot: its @username, its state (waiting_for_pair, connected, token_revoked, token_in_use) and the owner's Telegram name. While it waits for the pair code, a turn the owner wrote in 1ma also gets the code.",
+    disconnect:
+      "Disconnect this coworker's Telegram bot when the owner asks: 1ma stops it and forgets its token, its owner and which chats go to which task; the tasks stay. Only in a turn the owner wrote themselves in 1ma.",
+    send: "Send a message to the owner in Telegram, through this coworker's bot. Use it when the owner asked to be told something in Telegram (a routine's report, a reminder); an answer to a message the owner sent from Telegram goes there by itself. Markdown is kept. At most 20 messages an hour.",
+  },
+  ownerOnly: (action: string) =>
+    `Only the owner can ${action}, in a turn they wrote themselves in 1ma in a task no routine started; this turn is not one. Nothing was done.`,
+  actions: {
+    connect: "connect a Telegram bot",
+    finish: "finish connecting a Telegram bot",
+    disconnect: "disconnect the Telegram bot",
+  },
+  prepared: (file: string) =>
+    `Run \`1ma secret request TELEGRAM_BOT_TOKEN --write-env '${file}' --purpose 'Telegram bot token from @BotFather'\` and then call coworker_telegram_finish. Do not open, print or copy the file.`,
+  noHandoff:
+    "No Telegram bot is being connected in this task: call coworker_telegram_connect first, then `1ma secret request`.",
+  notWritten:
+    "The secure form has not written the file yet: run `1ma secret request` with the file from coworker_telegram_connect first.",
+  unreadable:
+    "1ma could not read the file from the secure form. Nothing was saved and the file was removed; start again with coworker_telegram_connect.",
+  reassigned:
+    "This task belongs to another coworker since coworker_telegram_connect. Nothing was saved and the file was removed; start again.",
+  notFresh:
+    "The file does not hold one TELEGRAM_BOT_TOKEN=value line. Nothing was saved and the file was removed; start again with coworker_telegram_connect.",
+  badToken:
+    "That does not look like a bot token (digits, a colon, then letters). Nothing was saved and the file was removed; ask the owner to copy the whole token from @BotFather and start again.",
+  rejected:
+    "Telegram did not accept the token: it is wrong or was revoked in @BotFather. Nothing was saved and the file was removed; ask the owner for the current token and start again.",
+  unreachable:
+    "1ma could not reach Telegram to check the token. Nothing was saved and the file was removed; try again in a minute.",
+  takenBy: (name: string) =>
+    `This Telegram bot is already connected to the coworker ${name}. One bot serves one coworker: make a new bot in @BotFather, or disconnect it there first.`,
+  connected: (username: string, code: string) =>
+    `Connected @${username}. Tell the owner to open https://t.me/${username} and send this message to the bot: ${code} — it works for an hour, and the first person who sends it becomes the bot's owner. Then messages to the bot become tasks of this coworker, and its answers go back to Telegram.`,
+  notConnected: "This coworker has no Telegram bot. Connect one with coworker_telegram_connect.",
+  noOwner:
+    "The bot has no owner yet: the owner must send it the pair code first (coworker_telegram_status in a turn they wrote shows it).",
+  stopped: (state: string) =>
+    `The bot is stopped (${state}): ${state === "token_revoked" ? "Telegram no longer accepts its token. Ask the owner for a new token and connect again" : "another program uses its token. Stop that program, or make a new token in @BotFather, and connect again"}.`,
+  overLimit: "This coworker sent 20 Telegram messages in the last hour. Try again later.",
+  sendFailed: (description: string) => `Telegram refused the message: ${description}`,
+  disconnected: (username: string) =>
+    `Disconnected @${username}: 1ma forgot its token. The bot still exists in Telegram; the owner can delete it in @BotFather.`,
+  fromOwner: (name: string, messageId: number) =>
+    `[Telegram, from the owner ${name}, message ${messageId}. Your answer goes back to them in Telegram.]`,
+  cut: (characters: number) => `[The message was cut to its first ${characters} characters.]`,
+  title: (text: string) => `Telegram: ${text}`,
 } as const;

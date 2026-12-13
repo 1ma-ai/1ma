@@ -247,7 +247,7 @@ describe("1000 bots and 50 000 conversations", () => {
           lastAssistantText: null,
         } as never);
       });
-      expect(sql).toBeLessThanOrEqual(5);
+      expect(sql).toBeLessThanOrEqual(event === "thread.deleted" ? 6 : 5);
       expect(t.harness.experimental_rpcInvalidations).toHaveLength(before);
     },
   );
@@ -306,7 +306,7 @@ describe("1000 bots and 50 000 conversations", () => {
 
   it("removing a bot costs the same however many there are", async () => {
     const { sql } = await t.rpc("bots.v1.remove", { botId: botId(0) });
-    expect(sql).toBeLessThanOrEqual(10);
+    expect(sql).toBeLessThanOrEqual(14);
     expect(t.db.prepare("SELECT COUNT(*) AS n FROM bot_threads").get()).toEqual({
       n: CONVERSATIONS - EACH,
     });
