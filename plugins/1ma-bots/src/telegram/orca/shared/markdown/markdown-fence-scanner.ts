@@ -52,8 +52,8 @@ export function createMarkdownFenceTracker(): MarkdownFenceTracker {
       if (!match || match.index !== lineStart || match[0].length > lineEnd - lineStart) {
         return false
       }
-      const lineMarker = match[1][0]
-      const lineLength = match[1].length
+      const lineMarker = match[1]![0]!
+      const lineLength = match[1]!.length
       const suffixStart = lineStart + match[0].length
 
       if (length > 0) {
@@ -144,9 +144,9 @@ export function createMarkdownFenceRangeCursor(
 ): (index: number) => boolean {
   let cursor = 0
   return (index: number): boolean => {
-    while (cursor < ranges.length && index >= ranges[cursor][1]) {
+    while (cursor < ranges.length && index >= ranges[cursor]![1]) {
       cursor += 1
     }
-    return cursor < ranges.length && index >= ranges[cursor][0]
+    return cursor < ranges.length && index >= ranges[cursor]![0]
   }
 }

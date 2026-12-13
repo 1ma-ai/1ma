@@ -34,14 +34,14 @@ export function createMarkdownBacktickRunLookup(
     let atOrBefore = -1
     while (low <= high) {
       const mid = (low + high) >> 1
-      if (starts[mid] <= index) {
+      if (starts[mid]! <= index) {
         atOrBefore = mid
         low = mid + 1
       } else {
         high = mid - 1
       }
     }
-    if (atOrBefore === -1 || index >= starts[atOrBefore] + lengths[atOrBefore]) {
+    if (atOrBefore === -1 || index >= starts[atOrBefore]! + lengths[atOrBefore]!) {
       return -1
     }
     return atOrBefore
@@ -53,8 +53,8 @@ export function createMarkdownBacktickRunLookup(
     let match = -1
     while (low <= high) {
       const mid = (low + high) >> 1
-      if (starts[candidates[mid]] >= offset) {
-        match = candidates[mid]
+      if (starts[candidates[mid]!]! >= offset) {
+        match = candidates[mid]!
         high = mid - 1
       } else {
         low = mid + 1
@@ -70,8 +70,8 @@ export function createMarkdownBacktickRunLookup(
         return null
       }
       // Resume within rejected runs; escaped backticks cannot open but marked permits them to close a span.
-      const openStart = escaped?.[opener] ? Math.max(index, starts[opener] + 1) : index
-      const openerEnd = starts[opener] + lengths[opener]
+      const openStart = escaped?.[opener] ? Math.max(index, starts[opener]! + 1) : index
+      const openerEnd = starts[opener]! + lengths[opener]!
       if (openStart >= openerEnd) {
         return null
       }
@@ -83,7 +83,7 @@ export function createMarkdownBacktickRunLookup(
       if (closer === -1 || (blocks && blocks[closer] !== blocks[opener])) {
         return null
       }
-      return starts[closer] + lengths[closer]
+      return starts[closer]! + lengths[closer]!
     }
   }
 }
