@@ -5,7 +5,7 @@
   "type": "module",
   "bb": {
     "name": "Mention observer fixture",
-    "description": "Records the mention identities in first messages during the coworker browser test.",
+    "description": "Records the mention identities in first messages during the bot browser test.",
     "branding": {
       "icon": "Bot"
     },

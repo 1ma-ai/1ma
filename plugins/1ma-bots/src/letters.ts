@@ -24,7 +24,7 @@ export function resolveBot(store: BotStore, reference: string): string {
   const named = store.idsNamed(reference);
   if (named.length === 1) return named[0]!;
   if (named.length > 1) {
-    throw new BotsError("invalid", `Several coworkers are named ${reference}; use the coworker id`);
+    throw new BotsError("invalid", `Several bots are named ${reference}; use the bot id`);
   }
   throw new BotsError("not_found", agentText.unknownCoworker(reference));
 }
@@ -53,12 +53,11 @@ export function routeLetter(
     const { toBotId, toThreadId } = args;
     if (resolveBot(store, args.to) !== toBotId)
       throw new BotsError("conflict", agentText.addresseeChanged(args.to));
-    if (toBotId === fromBotId)
-      throw new BotsError("invalid", "A coworker does not write to itself");
+    if (toBotId === fromBotId) throw new BotsError("invalid", "A bot does not write to itself");
     if (!store.canReach(fromBotId, toBotId)) {
       throw new BotsError(
         "forbidden",
-        "This coworker may not write to that coworker. The owner chooses whom a coworker may write to on its page.",
+        "This bot may not write to that bot. The owner chooses whom a bot may write to on its page.",
       );
     }
     if (toThreadId === null) {
@@ -77,7 +76,7 @@ export function routeLetter(
     if (sentLastHour >= limits.hourlyLetters) {
       throw new BotsError(
         "forbidden",
-        `This coworker already sent ${sentLastHour} letters in the last hour. Ask the owner before writing again.`,
+        `This bot already sent ${sentLastHour} letters in the last hour. Ask the owner before writing again.`,
       );
     }
 
@@ -90,7 +89,7 @@ export function routeLetter(
     if (current && current.letters >= limits.chainLetters) {
       throw new BotsError(
         "forbidden",
-        `This exchange between coworkers reached its limit of ${limits.chainLetters} letters. Stop and ask the owner how to continue.`,
+        `This exchange between bots reached its limit of ${limits.chainLetters} letters. Stop and ask the owner how to continue.`,
       );
     }
     const chainId = current?.id ?? `chain_${randomUUID()}`;

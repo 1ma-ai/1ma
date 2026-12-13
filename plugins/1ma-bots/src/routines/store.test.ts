@@ -60,8 +60,8 @@ const hourly = (store: BotStore, botId: string, name = "Check") =>
 
 const NEXT = Date.parse("2026-12-08T11:00:00Z");
 
-describe("routines kept for a coworker", () => {
-  it("go with the coworker; a started run stays while the limits count it, its tasks while they exist", () => {
+describe("routines kept for a bot", () => {
+  it("go with the bot; a started run stays while the limits count it, its tasks while they exist", () => {
     const { store, count } = open();
     const bot = store.create({ name: "Ops" });
     const kept = store.create({ name: "Kept" });
@@ -90,7 +90,7 @@ describe("routines kept for a coworker", () => {
     expect(runOfLineage(store, "thr_run")).toBe(run.id);
   });
 
-  it("pause while the coworker is hidden and go on from their next time when shown", () => {
+  it("pause while the bot is hidden and go on from their next time when shown", () => {
     const { store } = open();
     const bot = store.create({ name: "Ops" });
     const routine = hourly(store, bot.id);
@@ -113,7 +113,7 @@ describe("routines kept for a coworker", () => {
     ]);
   });
 
-  it(`are at most ${ROUTINES_PER_BOT_MAX} per coworker`, () => {
+  it(`are at most ${ROUTINES_PER_BOT_MAX} per bot`, () => {
     const { store } = open();
     const bot = store.create({ name: "Ops" });
     for (let index = 0; index < ROUTINES_PER_BOT_MAX; index += 1) hourly(store, bot.id);

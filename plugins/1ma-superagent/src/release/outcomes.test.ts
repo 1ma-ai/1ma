@@ -268,7 +268,7 @@ describe("release outcomes", () => {
     expect(OUTCOME_DAYS.max * 24 * HOUR).toBeLessThan(KEEP_MS);
   });
 
-  it("gives the outcomes only to a coworker task", async () => {
+  it("gives the outcomes only to a bot task", async () => {
     const agentOutcomes = vi.fn(() => null);
     const deps = {
       control: () => true,

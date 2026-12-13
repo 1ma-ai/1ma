@@ -2,7 +2,7 @@
   "name": "bb-plugin-1ma-sidebar",
   "version": "0.1.0",
   "private": true,
-  "description": "1ma's sidebar: the task list and the coworkers block above the projects.",
+  "description": "1ma's sidebar: the task list and the bots block above the projects.",
   "license": "MIT",
   "type": "module",
   "files": [
@@ -16,7 +16,7 @@
   },
   "bb": {
     "name": "1ma Sidebar",
-    "description": "1ma's sidebar: tasks and coworkers above the projects.",
+    "description": "1ma's sidebar: tasks and bots above the projects.",
     "branding": {
       "icon": "ListView"
     },

@@ -12,7 +12,7 @@ description: "Inspect or change the sidebar task list's layout preferences: orga
 built-in `threads` group), `rowActions`,
 `collapsedSections`, `collapsedProjects`, `collapsedThreads`,
 `collapsedEnvironments`, `collapsedThreadSections`, `collapsedMachines`, and
-`collapsedBots` (coworker ids, and `bots` for the whole Coworkers block).
+`collapsedBots` (bot ids, and `bots` for the whole Bots block).
 
 ```sh
 1ma 1ma-sidebar prefs list [--json]
@@ -107,7 +107,7 @@ Organize → Tasks per project (By project only) picks 5, 10 or All:
 shows that many top-level tasks and a Show N more row that opens the rest;
 the open task and tasks that are working or need an answer stay visible
 past the limit; a dot on the Show N more row marks an unread reply among the
-hidden tasks. Folding the project folds the list back. A coworker's open
+hidden tasks. Folding the project folds the list back. A bot's open
 tasks follow the same limit.
 
 Organize → Rows → Metadata adds a line under each task's title where plugins

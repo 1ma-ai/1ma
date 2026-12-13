@@ -495,7 +495,7 @@ describe("starting a run", () => {
     expect(t.runs()[0]).toMatchObject({ status: "failed", error: "server busy" });
   });
 
-  it("is not tried again once the owner paused the routine or hid its coworker", async () => {
+  it("is not tried again once the owner paused the routine or hid its bot", async () => {
     for (const stopIt of [
       (t: Setup) => setRoutineEnabled(t.store, t.routineId(), false, t.clock.now),
       (t: Setup) => t.store.setHidden(t.bot.id, true, { kind: "owner", id: null }),

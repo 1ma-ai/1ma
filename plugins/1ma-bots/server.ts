@@ -157,17 +157,17 @@ const OWNERSHIP_NOTICES: ReadonlySet<string | undefined> = new Set([
   "ownership-removed",
   "ownership-batch",
 ]);
-const legacyToolNames = {
-  coworker_read: "bot_read",
-  coworker_memory_update: "bot_memory_update",
-  coworker_update_identity: "bot_update_identity",
-  coworker_find: "bot_find",
-  coworker_message: "bot_message",
-  coworker_tasks: "bot_threads",
-  coworker_archive_task: "bot_archive_thread",
-  coworker_restore_task: "bot_restore_thread",
-} as const;
-const TOOLS = [...Object.keys(legacyToolNames), "coworker_routines"];
+const TOOLS = [
+  "bot_read",
+  "bot_memory_update",
+  "bot_update_identity",
+  "bot_find",
+  "bot_message",
+  "bot_tasks",
+  "bot_archive_task",
+  "bot_restore_task",
+  "bot_routines",
+];
 // How far up a task's links are followed to find a routine above it.
 const LINEAGE_WALK_MAX = 50;
 
@@ -798,7 +798,7 @@ export default function botsPlugin(
   });
 
   // Every tool also runs from the terminal with `call`: a session started
-  // before its thread joined a coworker has none of the tools, and any agent
+  // before its thread joined a bot has none of the tools, and any agent
   // of any provider can run a command.
   const terminalTools = new Map<
     string,
@@ -816,9 +816,6 @@ export default function botsPlugin(
   ) => {
     const execute = (params: z.output<Schema>, ctx: PluginAgentToolContext) =>
       tool.execute(params, ctx, "tool");
-    const names = [tool.name];
-    const legacyName = (legacyToolNames as Record<string, string>)[tool.name];
-    if (legacyName !== undefined) names.push(legacyName);
     const call = async (input: unknown, ctx: PluginAgentToolContext) => {
       const parsed = tool.parameters.safeParse(input);
       if (!parsed.success) throw new BotsError("invalid", z.prettifyError(parsed.error));
@@ -828,14 +825,12 @@ export default function botsPlugin(
       if (result.isError === true) throw new BotsError("invalid", text.join("\n"));
       return text.join("\n");
     };
-    for (const name of names) {
-      bb.agents.registerTool({ ...tool, name, execute });
-      terminalTools.set(name, call);
-    }
+    bb.agents.registerTool({ ...tool, execute });
+    terminalTools.set(tool.name, call);
   };
 
   registerTool({
-    name: "coworker_read",
+    name: "bot_read",
     description: agentText.tools.memoryRead,
     parameters: z.object({}),
     execute: (_input, ctx) => {
@@ -856,7 +851,7 @@ export default function botsPlugin(
   });
 
   registerTool({
-    name: "coworker_memory_update",
+    name: "bot_memory_update",
     description: agentText.tools.memoryUpdate,
     parameters: memoryChangeSchema,
     execute: (input, ctx) => {
@@ -888,7 +883,7 @@ export default function botsPlugin(
   });
 
   registerTool({
-    name: "coworker_update_identity",
+    name: "bot_update_identity",
     description: agentText.tools.identityUpdate,
     parameters: z.object({
       expectedRevision: z.number().int(),
@@ -913,7 +908,7 @@ export default function botsPlugin(
   });
 
   registerTool({
-    name: "coworker_find",
+    name: "bot_find",
     description: agentText.tools.find,
     parameters: z.object({ query: z.string() }),
     execute: ({ query }, ctx) => {
@@ -932,7 +927,7 @@ export default function botsPlugin(
   });
 
   registerTool({
-    name: "coworker_message",
+    name: "bot_message",
     description: agentText.tools.message,
     parameters: z.object({
       to: z.string().min(1),
@@ -1039,9 +1034,9 @@ export default function botsPlugin(
     },
   });
 
-  // A coworker archives and restores only its own conversations: those bound
-  // to it, with everything bb keeps under them. Another coworker's thread
-  // under one starts that coworker's branch (bot-threads.ts), and bb would
+  // A bot archives and restores only its own conversations: those bound
+  // to it, with everything bb keeps under them. Another bot's thread
+  // under one starts that bot's branch (bot-threads.ts), and bb would
   // take it along.
   const notOwnTree = (botId: string, threadId: string, below: readonly string[]) =>
     store.botOfThread(threadId) !== botId
@@ -1093,7 +1088,7 @@ export default function botsPlugin(
   };
 
   registerTool({
-    name: "coworker_tasks",
+    name: "bot_tasks",
     description: agentText.tools.threads,
     parameters: z.object({ archived: z.boolean().optional() }),
     execute: async ({ archived = false }, ctx) => {
@@ -1118,7 +1113,7 @@ export default function botsPlugin(
   });
 
   registerTool({
-    name: "coworker_archive_task",
+    name: "bot_archive_task",
     description: agentText.tools.archive,
     parameters: z.object({ threadId: z.string().min(1).optional() }),
     execute: async (input, ctx) => {
@@ -1169,7 +1164,7 @@ export default function botsPlugin(
   });
 
   registerTool({
-    name: "coworker_restore_task",
+    name: "bot_restore_task",
     description: agentText.tools.restore,
     parameters: z.object({ threadId: z.string().min(1) }),
     execute: async ({ threadId }, ctx) => {
@@ -1272,7 +1267,7 @@ export default function botsPlugin(
         firstAcceptedIn.set(JSON.stringify(row.scope), row.data.clientRequestId);
       } else if (row.type === "client/turn/requested") {
         if (row.data.requestId === opened?.requestId) {
-          // This plugin's own note about a new coworker is not the owner writing.
+          // This plugin's own note about a new bot is not the owner writing.
           return row.data.initiator === "user" &&
             row.data.senderThreadId === null &&
             row.data.originPluginId !== bb.pluginId &&
@@ -1422,9 +1417,7 @@ export default function botsPlugin(
     try {
       if (thread.status === "pending") await inheritBot(thread);
     } catch (error) {
-      bb.log.warn(
-        `Could not assign a coworker before dispatch for ${thread.id}: ${messageOf(error)}`,
-      );
+      bb.log.warn(`Could not assign a bot before dispatch for ${thread.id}: ${messageOf(error)}`);
     }
     return { action: "proceed" };
   });
@@ -1503,9 +1496,9 @@ export default function botsPlugin(
     }
   });
 
-  // A coworker's thread that stayed in the archive a month after its last
+  // A bot's thread that stayed in the archive a month after its last
   // change is deleted for good with everything bb deletes with it, once all of
-  // that is archived, past its own month and no other coworker's: one brought
+  // that is archived, past its own month and no other bot's: one brought
   // back and archived again keeps its month.
   bb.background.schedule(ARCHIVE_SCHEDULE, "37 * * * *", async () => {
     const expired = (row: ThreadRow | undefined) =>
@@ -1800,7 +1793,7 @@ export default function botsPlugin(
         input: [{ type: "text", mentions: [], text }],
       });
     } catch (error) {
-      bb.log.warn(`Could not tell ${threadId} about its coworker: ${messageOf(error)}`);
+      bb.log.warn(`Could not tell ${threadId} about its bot: ${messageOf(error)}`);
     }
   };
 
@@ -1920,7 +1913,7 @@ export default function botsPlugin(
     archivedAt: row.archivedAt,
   });
 
-  // A routine starts with the coworker's New tasks settings alone: what the
+  // A routine starts with the bot's New tasks settings alone: what the
   // owner picked last time is no setting for a task nobody watches start.
   const routineStart = (botId: string): { start: ChatStart; settings: StartSettings } => {
     const bot = store.get(botId);
@@ -2256,7 +2249,7 @@ export default function botsPlugin(
         return signature === null ? [] : [{ routineId: routine.id, signature }];
       });
       // Their webhooks go through the server's GitHub login: only the owner
-      // removes such a coworker.
+      // removes such a bot.
       if (gitHubOnes.length > 0) asOwner(ctx);
       store.remove(botId);
       const left: GitHubLeft[] = [];
@@ -2415,7 +2408,7 @@ export default function botsPlugin(
       conversations: counts.get(id) ?? 0,
     }));
   };
-  // Coworkers are managed from outside them: a coworker changes only itself.
+  // Bots are managed from outside them: a bot changes only itself.
   const managerOf = async (threadId: string | undefined) => {
     if (threadId === undefined) throw new BotsError("invalid", agentText.terminal.outsideThread);
     if ((await membersAbove(threadId, new Set())).length > 0)
@@ -2525,12 +2518,12 @@ export default function botsPlugin(
 
   bb.cli.register(
     defineCli({
-      name: "coworker",
+      name: "bot",
       summary: agentText.terminal.summary,
       description: agentText.terminal.description,
       commands: {
         list: cliCommand({
-          summary: "List all coworkers",
+          summary: "List all bots",
           options: { json: { type: "boolean", description: "Emit machine-readable JSON" } },
           run(input) {
             const bots = facts(store.list());
@@ -2541,7 +2534,7 @@ export default function botsPlugin(
           },
         }),
         find: cliCommand({
-          summary: `Find coworkers by name, role or work area; at most ${CLI_ROWS_MAX}`,
+          summary: `Find bots by name, role or work area; at most ${CLI_ROWS_MAX}`,
           positionals: [
             {
               name: "text",
@@ -2575,15 +2568,15 @@ export default function botsPlugin(
         }),
         routines: cliCommand({
           summary: agentText.terminal.routines(CLI_ROWS_MAX),
-          positionals: [{ name: "coworker", description: agentText.terminal.routinesOf }],
+          positionals: [{ name: "bot", description: agentText.terminal.routinesOf }],
           options: { json: { type: "boolean", description: "Emit machine-readable JSON" } },
           async run(input) {
-            const { coworker } = input.positionals;
+            const reference = input.positionals.bot;
             const found =
-              coworker === undefined
+              reference === undefined
                 ? allRoutines(store, CLI_ROWS_MAX)
                 : (() => {
-                    const own = routinesOf(store, resolveBot(store, coworker));
+                    const own = routinesOf(store, resolveBot(store, reference));
                     return { routines: own, total: own.length };
                   })();
             const { summary } = await views();
@@ -2607,7 +2600,9 @@ export default function botsPlugin(
                         ? "proposed"
                         : !routine.enabled
                           ? "off"
-                          : (routine.pausedReason ?? "on")),
+                          : routine.pausedReason === null
+                            ? "on"
+                            : agentText.terminal.paused[routine.pausedReason]),
                     routine.schedule,
                     routine.nextRunAt === null ? "" : new Date(routine.nextRunAt).toISOString(),
                   ].join("\t"),
@@ -2713,9 +2708,7 @@ export default function botsPlugin(
         }),
         update: cliCommand({
           summary: agentText.terminal.update,
-          positionals: [
-            { name: "coworker", description: agentText.terminal.coworker, required: true },
-          ],
+          positionals: [{ name: "bot", description: agentText.terminal.bot, required: true }],
           options: {
             name: { type: "string", placeholder: "text", description: agentText.terminal.name },
             role: { type: "string", placeholder: "text", description: agentText.terminal.role },
@@ -2746,7 +2739,7 @@ export default function botsPlugin(
             const { section, "no-section": noSection } = input.options;
             if (section !== undefined && noSection)
               throw new BotsError("invalid", agentText.terminal.sectionAndNoSection);
-            const botId = resolveBot(store, input.positionals.coworker);
+            const botId = resolveBot(store, input.positionals.bot);
             const changes = {
               name: input.options.name,
               role: input.options.role,
@@ -2773,9 +2766,7 @@ export default function botsPlugin(
         }),
         assign: cliCommand({
           summary: agentText.terminal.assign,
-          positionals: [
-            { name: "coworker", description: agentText.terminal.assignee, required: true },
-          ],
+          positionals: [{ name: "bot", description: agentText.terminal.assignee, required: true }],
           options: {
             thread: { type: "string", placeholder: "id", description: agentText.terminal.thread },
             json: { type: "boolean", description: "Emit machine-readable JSON" },
@@ -2783,7 +2774,7 @@ export default function botsPlugin(
           async run(input, ctx) {
             const actor = await managerOf(ctx.threadId);
             const threadId = input.options.thread ?? actor.id;
-            const reference = input.positionals.coworker;
+            const reference = input.positionals.bot;
             const botId = reference === "none" ? null : resolveBot(store, reference);
             const assigned = await assign({ threadId, botId }, store.assignmentOf(threadId), actor);
             return {
@@ -2823,8 +2814,8 @@ export default function botsPlugin(
           description: agentText.launch.help,
           positionals: [
             {
-              name: "coworker",
-              description: "Coworker id, or its name when only one has it",
+              name: "bot",
+              description: "Bot id, or its name when only one has it",
               required: true,
             },
           ],
@@ -2833,7 +2824,7 @@ export default function botsPlugin(
               type: "string",
               placeholder: "text",
               stdin: true,
-              description: "First message; without it, the one in the coworker's settings",
+              description: "First message; without it, the one in the bot's settings",
             },
             json: { type: "boolean", description: "Emit machine-readable JSON" },
           },
@@ -2845,7 +2836,7 @@ export default function botsPlugin(
               throw new BotsError("forbidden", agentText.launch.notFromBot);
             }
             const started = await launch(
-              resolveBot(store, input.positionals.coworker),
+              resolveBot(store, input.positionals.bot),
               input.options.message?.trim() || undefined,
               ctx.threadId === undefined
                 ? { kind: "system", id: "bb 1ma-bots start" }

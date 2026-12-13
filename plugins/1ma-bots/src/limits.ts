@@ -19,7 +19,7 @@ export const DAY_MS = 24 * HOUR_MS;
 // Nothing is deleted until the owner chooses a period: bb gives a setting it
 // cannot read its default.
 export const RETENTION_DAYS_DEFAULT = 0;
-// A coworker's thread is deleted for good this long after its last change
+// A bot's thread is deleted for good this long after its last change
 // once it is archived (the owner's decision, 30.11.2026).
 export const ARCHIVE_KEPT_DAYS = 30;
 export const RETENTION_BATCH = 500;

@@ -111,7 +111,7 @@ interface Draft {
   look: Look;
   hidden: boolean;
   reach: string[] | null;
-  // Undefined until chosen here: the sidebar moves coworkers between
+  // Undefined until chosen here: the sidebar moves bots between
   // sections without a new revision, so the page shows the latest one.
   sectionId?: string | null;
   newChat: NewChat;
@@ -176,7 +176,7 @@ export function BotEditor({ bot }: { bot: BotDetail | null }) {
   const sections = useRpcQuery({ contract: botsRpc, method: "bots.v2.list", input: {} }).data
     ?.sections;
   // A section chosen here and deleted before saving is no choice any more:
-  // the coworker stays where it is.
+  // the bot stays where it is.
   const sectionId =
     typeof draft.sectionId === "string" &&
     sections !== undefined &&

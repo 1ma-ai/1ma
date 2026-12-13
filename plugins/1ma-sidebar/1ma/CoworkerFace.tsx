@@ -2,7 +2,7 @@ import { AVATAR_VIEW_BOX, bodyPath, eyeColor, eyesOf } from "./bots/avatar.js";
 import type { Expression, Look } from "./bots/contract.js";
 import "./coworker-face.css";
 
-// A coworker drawn in the page rather than as an image, so its face can
+// A bot drawn in the page rather than as an image, so its face can
 // change and move: it scans while it works and, unless its look is still,
 // shifts and blinks now and then while it waits. The system setting to
 // reduce motion stops all of it (coworker-face.css).

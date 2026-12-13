@@ -258,7 +258,7 @@ export class GithubLandings {
     return runCommand(this.commandState(target), "retry").effect.kind === "grant";
   }
 
-  // The deploy a coworker's Retry would grant now, and whether its commit's one agent retry is
+  // The deploy a bot's Retry would grant now, and whether its commit's one agent retry is
   // spent; null when there is none.
   agentRetryable(target: Target): { attempt: HeldAttempt; used: boolean } | null {
     const state = this.commandState(target);
