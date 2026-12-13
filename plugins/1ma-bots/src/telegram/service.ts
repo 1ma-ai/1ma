@@ -360,7 +360,7 @@ export function createTelegram(host: TelegramHost) {
             message.from?.id === current.owner.tgId
           ) {
             const language = telegramText[telegramLanguage(current.owner.language)];
-            await bestEffort(say(apiOf(current), message.chat.id, language.taskFailed));
+            await bestEffort(say(apiOf(current), message.chat.id, language.startFailed));
           }
         }
         failing.delete(update.update_id);

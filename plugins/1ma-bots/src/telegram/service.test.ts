@@ -572,7 +572,7 @@ describe("messages from Telegram", () => {
     expect(t.warnings.filter((line) => line.includes(`update ${refused.update_id}`)).length).toBe(
       1,
     );
-    expect(t.api.sent().map((each) => each.params.text)).toEqual([telegramText.ru.taskFailed]);
+    expect(t.api.sent().map((each) => each.params.text)).toEqual([telegramText.ru.startFailed]);
     t.state.startRefusal = null;
     await t.deliver(t.message(OWNER, "next"));
     expect(t.started.map((each) => each.title)).toEqual(["Telegram: next"]);

@@ -833,6 +833,7 @@ export const telegramText = {
     paired: (bot: string) => `Done: you own the bot "${bot}". Write your tasks here.`,
     wrongCode: "That code is wrong.",
     taskFailed: "Something went wrong: the task stopped with an error. Check it in 1ma.",
+    startFailed: "I couldn't start a task. Check this bot in 1ma.",
     help: (bot: string, role: string) =>
       `I'm "${bot}"${role === "" ? "" : `, ${role}`}. Write a task as a normal message. /new starts a new conversation.`,
     commands: [
@@ -845,6 +846,7 @@ export const telegramText = {
     paired: (bot: string) => `Готово: вы владелец бота «${bot}». Пишите сюда задачи.`,
     wrongCode: "Код не подошёл.",
     taskFailed: "Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.",
+    startFailed: "Не получилось начать задачу. Проверьте этого бота в 1ma.",
     help: (bot: string, role: string) =>
       `Я «${bot}»${role === "" ? "" : `, ${role}`}. Пишите задачу обычным сообщением. /new — начать новый разговор.`,
     commands: [
