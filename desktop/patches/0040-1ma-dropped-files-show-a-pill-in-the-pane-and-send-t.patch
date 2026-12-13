@@ -1,0 +1,665 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 12 Dec 2026 22:48:57 +0100
+Subject: [PATCH] 1ma: dropped files show a pill in the pane and send takes an
+ up arrow
+
+---
+ .../promptbox/ComposerFileDropZone.test.tsx   | 107 +++++++++++-
+ .../promptbox/ComposerFileDropZone.tsx        | 158 +++++++++++++-----
+ .../promptbox/PromptBoxInternal.test.tsx      |  67 +++-----
+ .../promptbox/VoiceRecordingBar.test.tsx      |   6 +-
+ .../components/promptbox/composer-root.tsx    |   8 +
+ apps/app/src/components/ui/icon.stories.tsx   |   2 +-
+ plugins/composer/src/PromptBoxInternal.tsx    |  30 +---
+ plugins/plugin-api-docs/src/wireframes.tsx    |  16 +-
+ .../plugin-api-docs/test/wireframes.test.ts   |   4 +-
+ plugins/theme-preview/app.tsx                 |   2 +-
+ 10 files changed, 263 insertions(+), 137 deletions(-)
+
+diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+index d620811..b8d3b9b 100644
+--- a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
++++ b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+@@ -8,10 +8,14 @@ import {
+   render,
+   screen,
+ } from "@testing-library/react";
++import { useRef } from "react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { registerComposerFileDrop } from "@/lib/composer-file-drop";
+ import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
+-import { ComposerFileDropZone } from "./ComposerFileDropZone";
++import {
++  ComposerFileDropZone,
++  ComposerOwnFileDropHint,
++} from "./ComposerFileDropZone";
+ 
+ afterEach(cleanup);
+ 
+@@ -55,7 +59,7 @@ describe("ComposerFileDropZone", () => {
+     expect(zone.classList).toContain("relative");
+   });
+ 
+-  it("outlines the whole pane while files are dragged over it, without a label", () => {
++  it("outlines the whole pane while files are dragged over it and names the drop in a pill", () => {
+     const { overlay } = renderZone();
+     expect(overlay()).toBeNull();
+     fireEvent.dragEnter(screen.getByText("Timeline"), {
+@@ -69,6 +73,9 @@ describe("ComposerFileDropZone", () => {
+         "pointer-events-none",
+         "absolute",
+         "inset-2",
++        "flex",
++        "items-center",
++        "justify-center",
+         "rounded-xl",
+         "border-2",
+         "border-dashed",
+@@ -76,8 +83,27 @@ describe("ComposerFileDropZone", () => {
+         "bg-primary/[0.035]",
+       ]),
+     );
+-    expect(shown?.textContent).toBe("");
+-    expect(shown?.childElementCount).toBe(0);
++    const pill = shown?.querySelector<HTMLElement>(
++      "[data-composer-file-drop-pill]",
++    );
++    expect(pill?.textContent).toBe("Drop files to attach");
++    expect([...(pill?.classList ?? [])]).toEqual(
++      expect.arrayContaining([
++        "rounded-full",
++        "border",
++        "border-border",
++        "bg-background",
++        "shadow-md",
++        "px-3.5",
++        "py-2",
++        "text-sm",
++        "font-medium",
++      ]),
++    );
++    const icon = pill?.querySelector<HTMLElement>('[data-icon="Paperclip"]');
++    expect([...(icon?.classList ?? [])]).toEqual(
++      expect.arrayContaining(["size-4", "text-muted-foreground"]),
++    );
+   });
+ 
+   it("ignores drags that carry no files", () => {
+@@ -252,3 +278,76 @@ describe("ComposerFileDropZone", () => {
+     expect(main).not.toHaveBeenCalled();
+   });
+ });
++
++function Composer({ accepts = true }: { accepts?: boolean }) {
++  const composerRef = useRef<HTMLFormElement>(null);
++  return (
++    <form ref={composerRef} data-testid="composer" className="relative">
++      <textarea aria-label="Prompt" />
++      <ComposerOwnFileDropHint
++        composerRef={composerRef}
++        accepts={() => accepts}
++      />
++    </form>
++  );
++}
++
++describe("ComposerOwnFileDropHint", () => {
++  const pills = () =>
++    document.querySelectorAll("[data-composer-file-drop-pill]");
++
++  it("names the drop over a composer that no pane outlines", () => {
++    render(<Composer />);
++    const composer = screen.getByTestId("composer");
++    const prompt = screen.getByLabelText("Prompt");
++    expect(pills()).toHaveLength(0);
++    fireEvent.dragEnter(prompt, { dataTransfer: transfer(["Files"]) });
++    expect(pills()).toHaveLength(1);
++    const overlay = composer.querySelector("[data-composer-file-drop-overlay]");
++    expect(overlay?.parentElement).toBe(composer);
++    expect(pills()[0]?.textContent).toBe("Drop files to attach");
++    dragLeave(prompt, composer);
++    expect(pills()).toHaveLength(1);
++    dragLeave(composer, document.body);
++    expect(pills()).toHaveLength(0);
++    fireEvent.dragOver(prompt, { dataTransfer: transfer(["Files"]) });
++    expect(pills()).toHaveLength(1);
++    act(() => {
++      window.dispatchEvent(new Event("drop"));
++    });
++    expect(pills()).toHaveLength(0);
++  });
++
++  it("stays hidden for drags without files and for a composer that takes none", () => {
++    render(
++      <>
++        <Composer />
++        <Composer accepts={false} />
++      </>,
++    );
++    const [open, closed] = screen.getAllByLabelText("Prompt");
++    fireEvent.dragEnter(open!, { dataTransfer: transfer(["text/plain"]) });
++    fireEvent.dragEnter(closed!, { dataTransfer: transfer(["Files"]) });
++    expect(pills()).toHaveLength(0);
++  });
++
++  it("leaves the pill to the pane when the composer sits in one", () => {
++    render(
++      <ComposerFileDropZone data-testid="zone">
++        <p>Timeline</p>
++        <Composer />
++      </ComposerFileDropZone>,
++    );
++    registerComposerFileDrop(screen.getByTestId("composer"), {
++      accepts: () => true,
++      attach: vi.fn(),
++    });
++    fireEvent.dragEnter(screen.getByLabelText("Prompt"), {
++      dataTransfer: transfer(["Files"]),
++    });
++    expect(pills()).toHaveLength(1);
++    expect(
++      pills()[0]?.closest("[data-composer-file-drop-overlay]")?.parentElement,
++    ).toBe(screen.getByTestId("zone"));
++  });
++});
+diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
+index 8aabca4..933dc28 100644
+--- a/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
++++ b/apps/app/src/components/promptbox/ComposerFileDropZone.tsx
+@@ -1,17 +1,93 @@
+ import {
++  createContext,
++  useContext,
+   useEffect,
+   useRef,
+   useState,
+   type ComponentPropsWithoutRef,
+   type DragEvent,
++  type RefObject,
+ } from "react";
++import { createPortal } from "react-dom";
++import { Icon } from "@bb/shared-ui/icon";
+ import { cn } from "@bb/shared-ui/lib/utils";
+ import { composerFileDropAt } from "@/lib/composer-file-drop";
+ 
+-function carriesFiles(event: DragEvent): boolean {
++function carriesFiles(event: DragEvent | globalThis.DragEvent): boolean {
+   return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+ }
+ 
++const InsideComposerFileDropZone = createContext(false);
++
++function ComposerFileDropOverlay() {
++  return (
++    <div
++      aria-hidden="true"
++      data-composer-file-drop-overlay=""
++      className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-primary/[0.035]"
++    >
++      <span
++        data-composer-file-drop-pill=""
++        className="flex items-center gap-2 rounded-full border border-border bg-background px-3.5 py-2 text-sm font-medium text-foreground shadow-md"
++      >
++        <Icon name="Paperclip" className="size-4 text-muted-foreground" />
++        Drop files to attach
++      </span>
++    </div>
++  );
++}
++
++function useFilesDraggedOver(
++  element: HTMLElement | null,
++  accepts: () => boolean,
++): boolean {
++  const [active, setActive] = useState(false);
++
++  useEffect(() => {
++    if (element === null) return;
++    const over = (event: globalThis.DragEvent) => {
++      setActive(carriesFiles(event) && accepts());
++    };
++    const leave = (event: globalThis.DragEvent) => {
++      const next = event.relatedTarget;
++      if (next instanceof Node && element.contains(next)) return;
++      setActive(false);
++    };
++    const clear = () => setActive(false);
++    element.addEventListener("dragenter", over);
++    element.addEventListener("dragover", over);
++    element.addEventListener("dragleave", leave);
++    window.addEventListener("dragend", clear);
++    window.addEventListener("drop", clear);
++    return () => {
++      element.removeEventListener("dragenter", over);
++      element.removeEventListener("dragover", over);
++      element.removeEventListener("dragleave", leave);
++      window.removeEventListener("dragend", clear);
++      window.removeEventListener("drop", clear);
++    };
++  }, [accepts, element]);
++
++  return active;
++}
++
++export function ComposerOwnFileDropHint({
++  composerRef,
++  accepts,
++}: {
++  composerRef: RefObject<HTMLElement | null>;
++  accepts: () => boolean;
++}) {
++  const insideZone = useContext(InsideComposerFileDropZone);
++  const [composer, setComposer] = useState<HTMLElement | null>(null);
++  useEffect(() => {
++    setComposer(insideZone ? null : composerRef.current);
++  }, [composerRef, insideZone]);
++  const active = useFilesDraggedOver(composer, accepts);
++  if (composer === null || !active) return null;
++  return createPortal(<ComposerFileDropOverlay />, composer);
++}
++
+ export function ComposerFileDropZone({
+   className,
+   children,
+@@ -39,48 +115,44 @@ export function ComposerFileDropZone({
+   };
+ 
+   return (
+-    <div
+-      {...props}
+-      ref={zoneRef}
+-      data-composer-file-drop-zone=""
+-      className={cn("relative", className)}
+-      onDragEnter={(event) => {
+-        if (!carriesFiles(event) || composerAt(event) === null) return;
+-        setActive(true);
+-      }}
+-      onDragOver={(event) => {
+-        if (!carriesFiles(event)) return;
+-        if (composerAt(event) === null) {
++    <InsideComposerFileDropZone.Provider value={true}>
++      <div
++        {...props}
++        ref={zoneRef}
++        data-composer-file-drop-zone=""
++        className={cn("relative", className)}
++        onDragEnter={(event) => {
++          if (!carriesFiles(event) || composerAt(event) === null) return;
++          setActive(true);
++        }}
++        onDragOver={(event) => {
++          if (!carriesFiles(event)) return;
++          if (composerAt(event) === null) {
++            setActive(false);
++            return;
++          }
++          setActive(true);
++          event.preventDefault();
++          event.dataTransfer.dropEffect = "copy";
++        }}
++        onDragLeave={(event) => {
++          const next = event.relatedTarget;
++          if (next instanceof Node && zoneRef.current?.contains(next)) return;
+           setActive(false);
+-          return;
+-        }
+-        setActive(true);
+-        event.preventDefault();
+-        event.dataTransfer.dropEffect = "copy";
+-      }}
+-      onDragLeave={(event) => {
+-        const next = event.relatedTarget;
+-        if (next instanceof Node && zoneRef.current?.contains(next)) return;
+-        setActive(false);
+-      }}
+-      onDrop={(event) => {
+-        if (!carriesFiles(event)) return;
+-        setActive(false);
+-        if (event.isDefaultPrevented()) return;
+-        const composer = composerAt(event);
+-        if (composer === null) return;
+-        event.preventDefault();
+-        composer.attach(Array.from(event.dataTransfer.files));
+-      }}
+-    >
+-      {children}
+-      {active ? (
+-        <div
+-          aria-hidden="true"
+-          data-composer-file-drop-overlay=""
+-          className="pointer-events-none absolute inset-2 z-40 rounded-xl border-2 border-dashed border-primary/60 bg-primary/[0.035]"
+-        />
+-      ) : null}
+-    </div>
++        }}
++        onDrop={(event) => {
++          if (!carriesFiles(event)) return;
++          setActive(false);
++          if (event.isDefaultPrevented()) return;
++          const composer = composerAt(event);
++          if (composer === null) return;
++          event.preventDefault();
++          composer.attach(Array.from(event.dataTransfer.files));
++        }}
++      >
++        {children}
++        {active ? <ComposerFileDropOverlay /> : null}
++      </div>
++    </InsideComposerFileDropZone.Provider>
+   );
+ }
+diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+index 354b6f6..c45b802 100644
+--- a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
++++ b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+@@ -33,7 +33,6 @@ import {
+ import {
+   act,
+   cleanup,
+-  createEvent,
+   fireEvent,
+   render as renderWithoutProviders,
+   screen,
+@@ -2767,6 +2766,17 @@ describe("ComposerBox send and stop shape", () => {
+   const primaryAction = () =>
+     document.querySelector<HTMLElement>("[data-promptbox-submit-action]");
+ 
++  it("sends with an arrow pointing up", () => {
++    render(
++      <ControlledComposerBox
++        {...createPromptBoxProps({ value: "Follow up" })}
++      />,
++    );
++
++    const icon = primaryAction()?.querySelector("[data-icon]");
++    expect(icon?.getAttribute("data-icon")).toBe("ArrowUp");
++  });
++
+   it("joins a round send and its menu arrow into one pill once there is text", () => {
+     render(
+       <ControlledComposerBox
+@@ -5534,57 +5544,24 @@ describe("ComposerBox prompt actions", () => {
+     expect(onAttachFiles).toHaveBeenCalledWith([image]);
+   });
+ 
+-  it("lights up while files are dragged over it and stays opaque", () => {
+-    renderPromptBox("", { onAttachFiles: vi.fn().mockResolvedValue([]) });
++  it("leaves dragged files to the pane's overlay and still attaches a drop", async () => {
++    const onAttachFiles = vi.fn().mockResolvedValue([]);
++    renderPromptBox("", { onAttachFiles });
+     const form = document.querySelector<HTMLElement>("[data-promptbox]");
+     if (form === null) throw new Error("Prompt box was not rendered");
+-    const lit = [
+-      "from-accent/45",
+-      "to-accent/45",
+-      "ring-1",
+-      "ring-inset",
+-      "ring-primary/70",
+-    ];
+-    const files = { types: ["Files"], files: [], dropEffect: "none" };
++    const idle = form.className;
++    const image = new File(["image"], "photo.png", { type: "image/png" });
+ 
+     fireEvent.dragEnter(form, {
+-      dataTransfer: { ...files, types: ["text/plain"] },
+-    });
+-    expect(form.classList).not.toContain("ring-primary/70");
+-
+-    fireEvent.dragEnter(form, { dataTransfer: files });
+-    expect([...form.classList]).toEqual(expect.arrayContaining(lit));
+-    expect(form.classList).toContain("bg-background");
+-
+-    const dragLeave = (element: Element, relatedTarget: Element) => {
+-      const event = createEvent.dragLeave(element, { dataTransfer: files });
+-      Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
+-      fireEvent(element, event);
+-    };
+-    dragLeave(getPromptEditorElement(), form);
+-    expect(form.classList).toContain("ring-primary/70");
+-    dragLeave(form, document.body);
+-    expect(form.classList).not.toContain("ring-primary/70");
+-
+-    fireEvent.dragEnter(form, { dataTransfer: files });
+-    fireEvent.drop(form, { dataTransfer: files });
+-    expect(form.classList).not.toContain("ring-primary/70");
+-
+-    fireEvent.dragEnter(form, { dataTransfer: files });
+-    act(() => {
+-      window.dispatchEvent(new Event("dragend"));
++      dataTransfer: { types: ["Files"], files: [], dropEffect: "none" },
+     });
+-    expect(form.classList).not.toContain("ring-primary/70");
+-  });
++    expect(form.className).toBe(idle);
+ 
+-  it("does not light up for dragged files when it cannot attach them", () => {
+-    renderPromptBox("");
+-    const form = document.querySelector<HTMLElement>("[data-promptbox]");
+-    if (form === null) throw new Error("Prompt box was not rendered");
+-    fireEvent.dragEnter(form, {
+-      dataTransfer: { types: ["Files"], files: [], dropEffect: "none" },
++    fireEvent.drop(form, {
++      dataTransfer: { types: ["Files"], files: [image], dropEffect: "copy" },
+     });
+-    expect(form.classList).not.toContain("ring-primary/70");
++    await waitFor(() => expect(onAttachFiles).toHaveBeenCalledWith([image]));
++    expect(form.className).toBe(idle);
+   });
+ 
+   it("attaches pasted text of 5,000 characters as a file and keeps the draft", async () => {
+diff --git a/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx b/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
+index b9b5e8c..01c1f9e 100644
+--- a/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
++++ b/apps/app/src/components/promptbox/VoiceRecordingBar.test.tsx
+@@ -24,7 +24,7 @@ describe("VoiceRecordingBar", () => {
+         delivery="insert"
+         microphoneWarning={null}
+         stream={null}
+-        submitIcon="CornerDownLeft"
++        submitIcon="ArrowUp"
+         onConfirm={onConfirm}
+         onSend={onSend}
+         onCancel={vi.fn()}
+@@ -44,7 +44,7 @@ describe("VoiceRecordingBar", () => {
+     expect(stop.className).toContain("bg-secondary");
+     expect(stop.className).toContain("rounded-full");
+     expect(
+-      send.querySelector('[data-icon-name="CornerDownLeft"]'),
++      send.querySelector('[data-icon-name="ArrowUp"]'),
+     ).toBeTruthy();
+     expect(send.className).toContain("bg-foreground");
+     expect(send.className).toContain("rounded-full");
+@@ -65,7 +65,7 @@ describe("VoiceRecordingBar", () => {
+         delivery="insert"
+         microphoneWarning={null}
+         stream={null}
+-        submitIcon="CornerDownLeft"
++        submitIcon="ArrowUp"
+         onConfirm={onConfirm}
+         onSend={onSend}
+         onCancel={onCancel}
+diff --git a/apps/app/src/components/promptbox/composer-root.tsx b/apps/app/src/components/promptbox/composer-root.tsx
+index ede2648..dd1d7bf 100644
+--- a/apps/app/src/components/promptbox/composer-root.tsx
++++ b/apps/app/src/components/promptbox/composer-root.tsx
+@@ -1,5 +1,6 @@
+ import {
+   createContext,
++  useCallback,
+   useContext,
+   useEffect,
+   useLayoutEffect,
+@@ -27,6 +28,7 @@ import type { PluginComposerHost } from "@/components/plugin/plugin-composer-hos
+ import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
+ import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
+ import { registerComposerFileDrop } from "@/lib/composer-file-drop";
++import { ComposerOwnFileDropHint } from "./ComposerFileDropZone";
+ import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
+ import {
+   ComposerCommand,
+@@ -206,8 +208,14 @@ export function ComposerRoot({
+       target,
+     );
+ 
++  const acceptsFiles = useCallback(
++    () => editorRef.current.fileDrop?.accepts() ?? false,
++    [],
++  );
++
+   return (
+     <ComposerCommandOwnerProvider value={ownsCommand}>
++      <ComposerOwnFileDropHint composerRef={rootRef} accepts={acceptsFiles} />
+       {onFocusCommand !== undefined ? (
+         <ComposerCommand command="composer.focus" run={onFocusCommand} />
+       ) : null}
+diff --git a/apps/app/src/components/ui/icon.stories.tsx b/apps/app/src/components/ui/icon.stories.tsx
+index da65085..e535a00 100644
+--- a/apps/app/src/components/ui/icon.stories.tsx
++++ b/apps/app/src/components/ui/icon.stories.tsx
+@@ -45,7 +45,7 @@ const USAGE: Partial<Record<IconName, string>> = {
+   Code: "Right-panel source file visual, Mermaid source toggle",
+   Columns2: "Git diff toolbar “split view”",
+   Copy: "CopyButton, metadata-value copy buttons",
+-  CornerDownLeft: "Mod+Enter submit hint in prompt footer",
++  CornerDownLeft: "Enter key in the mobile terminal controls",
+   CornerDownRight:
+     "Queued message indicator, steer/edit request label marker in conversation",
+   DiscordLogo: "Join Discord link in Settings → Community",
+diff --git a/plugins/composer/src/PromptBoxInternal.tsx b/plugins/composer/src/PromptBoxInternal.tsx
+index c8d6e98..2935dda 100644
+--- a/plugins/composer/src/PromptBoxInternal.tsx
++++ b/plugins/composer/src/PromptBoxInternal.tsx
+@@ -376,7 +376,7 @@ function PromptSubmitButton({
+         />
+       ) : (
+         <>
+-          <SdkIcon name={icon ?? "CornerDownLeft"} className="size-4" />
++          <SdkIcon name={icon ?? "ArrowUp"} className="size-4" />
+           {label !== undefined && !isCompact ? (
+             <span data-promptbox-submit-label="">{label}</span>
+           ) : null}
+@@ -3304,18 +3304,6 @@ export function PromptBoxInternal({
+     handleEditorKeyDownRef.current = handleEditorKeyDown;
+   }, [handleEditorKeyDown]);
+ 
+-  const [filesDraggedOver, setFilesDraggedOver] = useState(false);
+-  useEffect(() => {
+-    if (!filesDraggedOver) return;
+-    const clear = () => setFilesDraggedOver(false);
+-    window.addEventListener("dragend", clear);
+-    window.addEventListener("drop", clear);
+-    return () => {
+-      window.removeEventListener("dragend", clear);
+-      window.removeEventListener("drop", clear);
+-    };
+-  }, [filesDraggedOver]);
+-
+   useEffect(() => {
+     if (!showVoiceActionGroup || !voice) return;
+     const handleKeyDown = (event: KeyboardEvent) => {
+@@ -3338,23 +3326,11 @@ export function PromptBoxInternal({
+       onSubmit={handleSubmit}
+       onKeyDown={(event) => handleComposerMenuKeyDown(event.nativeEvent)}
+       onMouseDown={handlePromptBoxMouseDown}
+-      onDragEnter={(event) => {
+-        if (!onAttachFiles) return;
+-        if (!Array.from(event.dataTransfer?.types ?? []).includes("Files"))
+-          return;
+-        setFilesDraggedOver(true);
+-      }}
+-      onDragLeave={(event) => {
+-        const next = event.relatedTarget;
+-        if (next instanceof Node && event.currentTarget.contains(next)) return;
+-        setFilesDraggedOver(false);
+-      }}
+       onDragOver={(event) => {
+         if (!onAttachFiles) return;
+         event.preventDefault();
+       }}
+       onDrop={(event) => {
+-        setFilesDraggedOver(false);
+         if (!onAttachFiles) return;
+         event.preventDefault();
+         if (!event.dataTransfer?.files || event.dataTransfer.files.length === 0)
+@@ -3364,8 +3340,6 @@ export function PromptBoxInternal({
+       className={cn(
+         "group/promptbox relative w-full rounded-xl border border-border bg-background shadow-lift",
+         showCompactLayout && "overflow-hidden",
+-        filesDraggedOver &&
+-          "bg-linear-to-b from-accent/45 to-accent/45 ring-1 ring-inset ring-primary/70",
+       )}
+     >
+       <input
+@@ -3568,7 +3542,7 @@ export function PromptBoxInternal({
+                     delivery={voice.delivery}
+                     stream={voice.stream}
+                     microphoneWarning={voice.microphoneWarning}
+-                    submitIcon={submitIcon ?? "CornerDownLeft"}
++                    submitIcon={submitIcon ?? "ArrowUp"}
+                     onConfirm={voice.stop}
+                     onSend={voice.send}
+                     onCancel={cancelVoiceInput}
+diff --git a/plugins/plugin-api-docs/src/wireframes.tsx b/plugins/plugin-api-docs/src/wireframes.tsx
+index 9e3af11..4907235 100644
+--- a/plugins/plugin-api-docs/src/wireframes.tsx
++++ b/plugins/plugin-api-docs/src/wireframes.tsx
+@@ -2140,13 +2140,10 @@ function StaticEmbeddedComposer({ mobile = false }: { mobile?: boolean }) {
+               <MiniIcon icon="Mic" className="size-4" />
+             </span>
+             <span
+-              data-guide-icon="CornerDownLeft"
+-              className="flex size-9 items-center justify-center rounded-md bg-foreground"
++              data-guide-icon="ArrowUp"
++              className="flex size-9 items-center justify-center rounded-full bg-foreground"
+             >
+-              <MiniIcon
+-                icon="CornerDownLeft"
+-                className="size-3.5 text-background"
+-              />
++              <MiniIcon icon="ArrowUp" className="size-3.5 text-background" />
+             </span>
+           </div>
+         </div>
+@@ -2594,11 +2591,8 @@ function MockHomeComposer() {
+           </span>
+           <span className="flex-1" />
+           <MiniIcon icon="Mic" className="size-3.5" />
+-          <span className="flex size-6 items-center justify-center rounded-md bg-foreground">
+-            <MiniIcon
+-              icon="CornerDownLeft"
+-              className="size-3.5 text-background"
+-            />
++          <span className="flex size-6 items-center justify-center rounded-full bg-foreground">
++            <MiniIcon icon="ArrowUp" className="size-3.5 text-background" />
+           </span>
+         </div>
+       </div>
+diff --git a/plugins/plugin-api-docs/test/wireframes.test.ts b/plugins/plugin-api-docs/test/wireframes.test.ts
+index 924338f..c096970 100644
+--- a/plugins/plugin-api-docs/test/wireframes.test.ts
++++ b/plugins/plugin-api-docs/test/wireframes.test.ts
+@@ -429,7 +429,9 @@ describe("guide fixture boundaries", () => {
+     ).toHaveLength(1);
+     expect(markup).toContain('data-guide-target="composer-actions"');
+     expect(markup).toContain('data-guide-badge="composer-actions"');
+-    expect(markup).toContain('data-guide-icon="CornerDownLeft"');
++    expect(markup).toMatch(
++      /data-guide-icon="ArrowUp" class="[^"]*\brounded-full\b/,
++    );
+   });
+ 
+   it("keeps composer badges in a Guide-owned layer separate from host controls", () => {
+diff --git a/plugins/theme-preview/app.tsx b/plugins/theme-preview/app.tsx
+index 8595a69..1d36882 100644
+--- a/plugins/theme-preview/app.tsx
++++ b/plugins/theme-preview/app.tsx
+@@ -528,7 +528,7 @@ function Composer({
+             placeItems: "center",
+           }}
+         >
+-          <Icon name="CornerDownLeft" className="size-4" />
++          <Icon name="ArrowUp" className="size-4" />
+         </div>
+       </div>
+     </div>
