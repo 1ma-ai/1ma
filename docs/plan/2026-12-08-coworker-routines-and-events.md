@@ -312,9 +312,12 @@ The owner, after the GitHub preset: «Давай не усложнять. Кли
 на данном этапе развития.» So this step gives the agent tools to build an integration with the
 person in chat, instead of a hand-curated catalog and per-system presets:
 
-- keys the person enters through a secure form, kept on the server for the coworker they are meant
-  for, usable by its tasks and routines and never shown in chat or logs;
-- adding a ready MCP server to a coworker, with the service's own login where it has one;
+- keys the person enters through a secure form, kept on the server as encrypted variables of the
+  project, usable by every coworker and task of that project (owner, 13.12) and never shown in chat
+  or logs;
+- ready MCP servers, which belong to the host's user (Claude Code user scope or the owner's
+  claude.ai connectors), not to one coworker or project, with the service's own login where it has
+  one;
 - a recipe the agent follows: study the system, ask for a key through the form, write and test a
   small script, wire it to an event or a schedule, show the owner the confirmation card;
 - an owner check: the owner asks in chat to connect a system and the agent does it alone.

@@ -36,10 +36,12 @@ Hermes, Claude, ChatGPT, Grok, Perplexity; MCP authorization spec).
     host (user, project, local scope) and the owner's claude.ai connectors (this server's Claude
     Code tasks already list Google Sheets tools from a claude.ai connector); Codex uses its own
     config. `agents.configure` cannot add an MCP server.
-  - Automations in script mode run a stored script on the server on a schedule and record an empty
-    output as a silent run: cheap polling for systems without webhooks.
+  - Automations in script mode run a stored script on the server with the server's own environment:
+    they get no project variables and their output never wakes a coworker, so they do not fit
+    authenticated polling (Astra plan review, 13.12).
   - 1ma-bots already has event routines with an address on `hooks.1ma.ai` (`none` or
-    `standard-webhooks`), scheduled routines and the one-click confirmation card.
+    `standard-webhooks`; GitHub through its own preset), scheduled routines and the one-click
+    confirmation card.
 - **What is missing.** A way to put a key from the form into the project's encrypted variables
   without the agent handling the value, and a written way of working that ties the pieces together.
   The agent can still print a variable it can read; isolating keys from the agent (a relay that adds
@@ -51,30 +53,42 @@ Hermes, Claude, ChatGPT, Grok, Perplexity; MCP authorization spec).
 
 Spike A (13.12, bb-app 0.51): bb resolves a form renderer by the requesting plugin's id and the
 renderer id (`Lb(e,t,n)` in the app bundle: `pluginId === t && id === n`), so 1ma-bots cannot open
-the secrets plugin's form itself; the SDK gives plugins `projects.setMachineEnvironmentVariable`
-and `files.read` / `files.remove` on a task's host. So the key path is two ready pieces and one
-small tool, with no new screen:
+the secrets plugin's form itself; the SDK gives plugins `projects.setMachineEnvironmentVariable`,
+`threads.storageLocation` and `files.read` / `files.remove` on a task's host. So the key path is two
+ready pieces and two small tools, with no new screen:
 
-1. The agent runs `1ma secret request NAME… --write-env "$BB_THREAD_STORAGE/keys.env"`: the person
-   types the values into bb's own secure form; the file is 0600 in the task's storage, outside any
-   project and git.
-2. The agent calls `coworker_key_store({ file })` (also `1ma coworker key store <file>`). 1ma-bots
-   reads the file on the task's host, stores each value as a machine environment variable of the
-   coworker's project with a note naming the coworker, and removes the file in the same call, also
-   when storing fails half way. The answer lists only names with added or replaced; values never
-   reach the agent, a log or a message.
+1. The agent calls `coworker_key_prepare({ names })` (also `1ma coworker key prepare NAME…`). 1ma-bots
+   checks the names, resolves the task's project, and answers with a fresh single-use path in the
+   task's storage (`integration-keys/<random>.env`, from `threads.storageLocation`). It records the
+   handoff in memory: task, project, exact names, path. A new prepare in the same task removes the
+   previous handoff's file and replaces it; a server restart forgets the handoff (the file is then
+   removed by the next prepare in that task, and the agent starts again).
+2. The agent runs `1ma secret request NAME… --write-env <path>`: the person types the values into
+   bb's own secure form, which writes the 0600 file outside any project and git.
+3. The agent calls `coworker_key_store({})` (also `1ma coworker key store`). 1ma-bots takes the
+   task's open handoff, reads only that file on the task's host, and refuses unless it holds exactly
+   the recorded names as `NAME=value` lines (the form keeps old lines in an existing file, so
+   anything else means the file is not the fresh one). It then stores each value as a machine
+   environment variable of the recorded project, with a note naming the coworker, and removes that
+   file in the same call, also when a check or a write fails. The answer lists only names with
+   added or replaced; values never reach the agent, a log or a message.
 
-- Only from a coworker's task (the project is the coworker's), and only in a turn the owner wrote
-  themselves (as `routine_create` and `routine_github_connect`), so an agent cannot plant variables
-  other coworkers' scripts read.
-- The file must be inside that task's `BB_THREAD_STORAGE`; a dotenv with anything but
-  `NAME=value` lines is refused whole.
-- Names: letters, digits and underscores, not starting with a digit; names bb or providers use
-  (`PATH`, `HOME`, `SHELL`, `BB_*`, `ANTHROPIC_*`, `OPENAI_*`, `CLAUDE_*`, `CODEX_*`, `GH_*`,
-  `GITHUB_*`, `NODE_*`, `npm_*`, `LD_*`, `DYLD_*`) are refused before anything is stored, so a key
-  cannot change how tasks start.
-- `coworker_keys()` lists the names, notes and dates of the project's variables, never values.
-- Removing a key: `coworker_key_remove({ name })`, owner-written turn only.
+- Only from a coworker's task, and only in a turn the owner wrote themselves (as `routine_create` and
+  `routine_github_connect`), so an agent cannot plant variables other coworkers' scripts read.
+- Project: the task's actual project, read on the server (`threads.get`). Prepare, store, list and
+  remove refuse when it differs from the coworker's own project (a task assigned from another
+  project) or when it changed since prepare; nothing is stored and no file other than the handoff's
+  is touched.
+- Names: only `KEY_` followed by uppercase letters, digits and underscores, at most 128 characters
+  (bb's own limit), for example `KEY_TELEGRAM_BOT_TOKEN`. The prefix keeps keys away from names that
+  change how programs start or connect (`PATH`, `BASH_ENV`, `PYTHONPATH`, `HTTPS_PROXY`, provider
+  and `BB_*` names); all names are checked before the form opens and again before the first write.
+- `coworker_keys()` lists the project's `KEY_` variables with their notes, never values (bb keeps no
+  dates for them).
+- Removing a key: `coworker_key_remove({ name })`, owner-written turn only, `KEY_` names only.
+- As everywhere until login and approvals exist, the task identity behind a CLI call is advisory
+  (2026-12-08 plan, "turning a routine on"): the owner-turn check guards against mistakes, not
+  against an agent that sets out to get around it.
 
 ### 2. Ready services (MCP)
 
@@ -92,15 +106,17 @@ coworker skill. In order:
 
 1. Ask what the person wants in one message only where the request leaves it open.
 2. Ready connection first (claude.ai connector, vendor MCP); else the system's API with a key.
-3. Keys only through the secure form and `coworker_key_store`; never ask for a key in chat; never print, echo or
+3. Keys only through `coworker_key_prepare`, the secure form and `coworker_key_store`; never ask for a key in chat; never print, echo or
    write a key; scripts read `$NAME`.
 4. Scripts live in the coworker's project under `integrations/<system>/`, read keys from the
    environment, print no keys and carry no keys in git.
 5. Test on real data before going live: one read, one harmless write the person expects (a test row,
    a test message), and show the result.
-6. Inbound: an event routine (`routine_create` with `onEvent`), with a signature when the system
-   signs, and conditions after a test event. No inbound webhooks: a script automation that prints
-   nothing when there is nothing new, or a scheduled routine when the check needs reasoning.
+6. Inbound: an event routine (`routine_create` with `onEvent`) when the system signs with
+   `standard-webhooks` or sends no signature but accepts a secret address, with conditions after a
+   test event. A system that signs its own way is never connected as `none`: read it on a schedule
+   instead (a scheduled routine, whose task has the project's keys), or stop and explain the limit.
+   No webhooks at all: a scheduled routine too.
 7. The person turns it on with the routine's confirmation card; say in two lines what was set up.
 
 ### 4. Owner checks (13.12 choice)
@@ -118,8 +134,9 @@ coworker skill. In order:
 ## Order of work
 
 1. Spikes, in my own task. A: done, above. A2 (13.12): a project variable set through
-   `1ma machine env set --project` reached a new terminal of a task of that project at once, and is
-   not in the running turn's shell (bb applies it from the next turn). B: this server's Claude Code
+   `1ma machine env set --project` reached a new terminal of a task of that project at once, is not
+   in the running turn's shell, and is there in the next turn's shell; so the recipe tests a new key
+   from a new project terminal or the next turn. B: this server's Claude Code
    tasks list the owner's claude.ai connectors (Google Sheets among them); whether a remote MCP
    sign-in can finish from a 1ma task is checked at the Google Sheets owner check, with the
    claude.ai Connectors step as the fallback.
@@ -130,13 +147,39 @@ coworker skill. In order:
 
 ### Tests that must exist (each seen red)
 
-- `coworker_key_store` refuses outside an owner-written turn, outside a coworker's task and for a
-  file outside the task's storage, and stores nothing;
-- reserved, malformed or duplicate names and non-dotenv lines refuse the whole file, nothing stored;
-- stored values land in the coworker's project variables and in no answer, log line or message, and
-  the file is gone afterwards, also when storing fails half way;
-- `coworker_keys` returns names, notes and dates only; `coworker_key_remove` is owner-turn only;
-- the skill is injected into coworker tasks and names the key tool.
+- prepare and store refuse outside an owner-written turn and outside a coworker's task, and store
+  nothing;
+- a task whose project differs from the coworker's, or changed after prepare: nothing stored, no
+  file other than the handoff's removed;
+- names without `KEY_`, lowercase, longer than 128 or duplicated are refused before any write, also
+  when the first name of the batch is valid;
+- a handoff file with an extra or stale line, a missing name or a non-dotenv line refuses the whole
+  file, nothing stored, the file removed; an unrelated file in the task's storage and an unrelated
+  project variable stay unchanged;
+- an interrupted handoff (prepare, no store) is cleaned by the next prepare; store without an open
+  handoff refuses;
+- stored values land in the project's variables and in no answer, log line or message;
+- `coworker_keys` returns `KEY_` names and notes in the real SDK response shape; `coworker_key_remove`
+  is owner-turn only and refuses other names;
+- the skill is injected into coworker tasks, names the key tools and never offers `none` for a
+  sender with its own signature.
+
+## Plan review (GPT Astra, high, 13.12, at 9dd0cf8)
+
+Six findings, all fixed above; author's scores (how often × how bad) with the basis:
+
+1. Stale or unrelated dotenv imported whole: 3 × 10. The form keeps old lines of an existing file
+   (`reconcileDotenv` in the secrets plugin), so a cancelled request leaks into the next one. Fixed
+   with the single-use handoff.
+2. Task project differs from the coworker's: 2 × 10. Assigning a task from another project is rare
+   but shares a key with the wrong project. Fixed with the server-side project check.
+3. Names like `BASH_ENV`, `PYTHONPATH`, `HTTPS_PROXY` passed the deny list; mixed batches half
+   written: 3 × 9. Fixed with the `KEY_` prefix and checks before any write.
+4. Script automations get no project variables and wake no one: 5 × 6. The recipe uses scheduled
+   routines.
+5. bb keeps no dates for project variables: 10 × 2. Dates dropped.
+6. Senders with their own signature (Telegram among them) cannot use the generic signed routine:
+   4 × 5. The recipe reads them on a schedule or stops; never `none`.
 
 ## Not in this plan
 
