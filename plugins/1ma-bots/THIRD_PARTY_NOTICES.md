@@ -64,6 +64,9 @@ The webhook filter, the quoted-text fence and the text slicing helpers in
 `src/routines/orca/` are copied unchanged from
 [Orca](https://github.com/stablyai/orca), commit
 cadff971545dcc4d1d8e523c44f4d3d173b15453.
+The Telegram formatting, its Markdown helpers and the pair codes in
+`src/telegram/orca/` are copied unchanged from the same repository, commit
+bd2acd9024a37b54623b134eb1a31a331964da86.
 
 MIT License
 
