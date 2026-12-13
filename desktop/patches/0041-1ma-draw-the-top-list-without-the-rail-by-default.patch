@@ -3,15 +3,32 @@ From: 1ma <noreply@1ma.invalid>
 Date: Sun, 13 Dec 2026 10:57:30 +0100
 Subject: [PATCH] 1ma: draw the top list without the rail by default
 
+Automatic now resolves to the bundled Top list: it registers before the
+Rail, and a loading sidebar waits in the list placement. Before the user
+customizes, only New thread and Search threads are rows; Plugins, Skills,
+Automations and every plugin panel, including one that appears later,
+open from More until they are pinned in Customize navigation. A stored
+visible list stays authoritative, and a pinned Rail stays the Rail.
 ---
  .../layout/AppLayoutSidebar.test.tsx          | 85 ++++++++++++-------
  .../plugin/PluginSidebarFooterItems.test.tsx  | 13 ++-
  .../plugin/pluginNavSidebarOrder.test.ts      | 51 +++++------
+ .../plugin/pluginNavSidebarOrder.ts           | 11 +--
  .../sidebar/SidebarNavigationHost.test.tsx    | 21 ++++-
  .../sidebar/SidebarNavigationList.test.tsx    | 62 +++++++++++++-
  .../sidebar/SidebarNavigationRail.test.tsx    | 41 +++++++--
  .../sidebar/sidebarNavigationProvider.test.ts |  8 +-
- 7 files changed, 199 insertions(+), 82 deletions(-)
+ .../sidebar/sidebarNavigationProvider.ts      |  4 +-
+ .../useSidebarNavigationArrangement.ts        |  8 +-
+ docs/api_to_audit.md                          |  6 +-
+ docs/configuration.md                         | 38 +++++----
+ packages/domain/src/ui-preferences.ts         |  4 +-
+ packages/plugin-sdk/src/app-contract.ts       |  4 +-
+ .../src/templates/bb-guide-customization.md   | 55 ++++++------
+ .../references/frontend-sidebar-navigation.md |  6 +-
+ plugins/navigation/PLUGIN_OVERVIEW.md         |  6 +-
+ plugins/navigation/app.tsx                    | 14 +--
+ 18 files changed, 280 insertions(+), 157 deletions(-)
 
 diff --git a/apps/app/src/components/layout/AppLayoutSidebar.test.tsx b/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
 index 6dbf000..c1696b8 100644
@@ -411,6 +428,53 @@ index da2a206..c8edfae 100644
    });
  });
  
+diff --git a/apps/app/src/components/plugin/pluginNavSidebarOrder.ts b/apps/app/src/components/plugin/pluginNavSidebarOrder.ts
+index 98e8f80..7b479fa 100644
+--- a/apps/app/src/components/plugin/pluginNavSidebarOrder.ts
++++ b/apps/app/src/components/plugin/pluginNavSidebarOrder.ts
+@@ -13,7 +13,8 @@ export const BUILT_IN_SIDEBAR_NAVIGATION_KEYS = {
+   automations: "__bb__/automations",
+ } as const;
+ 
+-export const DEFAULT_HIDDEN_SIDEBAR_NAVIGATION_KEYS = [
++export const DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS = [
++  BUILT_IN_SIDEBAR_NAVIGATION_KEYS.newThread,
+   BUILT_IN_SIDEBAR_NAVIGATION_KEYS.searchThreads,
+ ] as const;
+ 
+@@ -59,7 +60,7 @@ interface ArrangePluginNavPanelPreferencesArgs<
+   panels: readonly TPanel[];
+   storedOrder: readonly string[];
+   storedVisibleKeys: readonly string[] | null;
+-  defaultHiddenKeys: readonly string[];
++  defaultVisibleKeys: readonly string[];
+ }
+ 
+ interface ArrangedPluginNavPanelPreferences<
+@@ -78,7 +79,7 @@ export function arrangePluginNavPanelPreferences<
+   panels,
+   storedOrder,
+   storedVisibleKeys,
+-  defaultHiddenKeys,
++  defaultVisibleKeys,
+ }: ArrangePluginNavPanelPreferencesArgs<TPanel>): ArrangedPluginNavPanelPreferences<TPanel> {
+   const { ordered, normalizedOrder } = arrangeByStoredOrder({
+     items: panels,
+@@ -89,12 +90,12 @@ export function arrangePluginNavPanelPreferences<
+     storedVisibleKeys === null
+       ? null
+       : [...new Set(storedVisibleKeys.filter((key) => key.length > 0))];
+-  const defaultHiddenKeySet = new Set(defaultHiddenKeys);
++  const defaultVisibleKeySet = new Set(defaultVisibleKeys);
+   const visibleKeys =
+     normalizedVisibleKeys ??
+     ordered
+       .map(getPluginNavPanelKey)
+-      .filter((key) => !defaultHiddenKeySet.has(key));
++      .filter((key) => defaultVisibleKeySet.has(key));
+   const visibleSet = new Set(visibleKeys);
+ 
+   return {
 diff --git a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
 index 91490c7..b33d387 100644
 --- a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
@@ -714,3 +778,334 @@ index 0a18991..3987966 100644
      },
      {
        name: "falls back like Automatic for a missing pinned provider while plugins reload after boot",
+diff --git a/apps/app/src/components/sidebar/sidebarNavigationProvider.ts b/apps/app/src/components/sidebar/sidebarNavigationProvider.ts
+index 1755b89..47ba77a 100644
+--- a/apps/app/src/components/sidebar/sidebarNavigationProvider.ts
++++ b/apps/app/src/components/sidebar/sidebarNavigationProvider.ts
+@@ -91,7 +91,7 @@ export function resolveSidebarNavigation({
+         placement:
+           lastResolved !== null && lastResolved.key === awaitedKey
+             ? lastResolved.placement
+-            : "rail",
++            : "list",
+       };
+     }
+     case "builtin":
+@@ -99,7 +99,7 @@ export function resolveSidebarNavigation({
+       if (!settled) {
+         return {
+           kind: "loading",
+-          placement: lastResolved?.placement ?? "rail",
++          placement: lastResolved?.placement ?? "list",
+         };
+       }
+       return loadFailed ? { kind: "failed" } : { kind: "missing" };
+diff --git a/apps/app/src/components/sidebar/useSidebarNavigationArrangement.ts b/apps/app/src/components/sidebar/useSidebarNavigationArrangement.ts
+index 5d8ed2c..1d75171 100644
+--- a/apps/app/src/components/sidebar/useSidebarNavigationArrangement.ts
++++ b/apps/app/src/components/sidebar/useSidebarNavigationArrangement.ts
+@@ -6,7 +6,7 @@ import {
+ } from "@/components/plugin/pluginNavSidebarAtoms";
+ import {
+   arrangePluginNavPanelPreferences,
+-  DEFAULT_HIDDEN_SIDEBAR_NAVIGATION_KEYS,
++  DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS,
+   getPluginNavPanelKey,
+   seedSkillsNavigationPreference,
+   togglePluginNavPanelVisibility,
+@@ -50,8 +50,8 @@ export function useSidebarNavigationArrangement<Row extends ArrangeableRow>(
+         .filter(
+           (key) =>
+             !seededPreferences.order.includes(key) &&
+-            !DEFAULT_HIDDEN_SIDEBAR_NAVIGATION_KEYS.some(
+-              (hiddenKey) => hiddenKey === key,
++            DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS.some(
++              (visibleKey) => visibleKey === key,
+             ),
+         ),
+     [rows, seededPreferences.order],
+@@ -70,7 +70,7 @@ export function useSidebarNavigationArrangement<Row extends ArrangeableRow>(
+             newVisibleKeys.length === 0
+               ? seededPreferences.visibleKeys
+               : [...newVisibleKeys, ...seededPreferences.visibleKeys],
+-          defaultHiddenKeys: DEFAULT_HIDDEN_SIDEBAR_NAVIGATION_KEYS,
++          defaultVisibleKeys: DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS,
+         }),
+       [newLeadingKeys, newVisibleKeys, rows, seededPreferences],
+     );
+diff --git a/docs/api_to_audit.md b/docs/api_to_audit.md
+index bf3e90a..5f65ccc 100644
+--- a/docs/api_to_audit.md
++++ b/docs/api_to_audit.md
+@@ -2742,7 +2742,7 @@ in the sidebar header. Exclusive.
+ `sidebar.navigationProvider` picks the provider by plugin key: the bundled
+ Navigation plugin's `navigation/rail` or `navigation/top-list`, another
+ plugin's key, or `__automatic__` (the default: the first registered provider
+-from another plugin, else `navigation/rail`). Legacy `__builtin__` and
++from another plugin, else `navigation/top-list`). Legacy `__builtin__` and
+ `navigation/navigation` read as `__automatic__`.
+ 
+ The registration declares `placement`, `rail` or `list` (the default). bb lays
+@@ -2774,7 +2774,7 @@ navigations that has no `headerComponent`.
+ 
+ Before plugin frontends settle, a pinned provider, or the provider Automatic
+ last chose, reserves the placement it last had and draws nothing until it
+-registers; Automatic with nothing remembered reserves the rail. Once
++registers; Automatic with nothing remembered reserves the list. Once
+ frontends settle, a missing pinned provider falls back like Automatic, and
+ with no provider at all the sidebar uses the list placement and says no
+ navigation plugin is enabled. A crashing provider is replaced by the
+@@ -2794,7 +2794,7 @@ the navigation model. Rail's header is its New thread button, registered as
+ 2. **Boundary.** Verify providers can express useful navigation without the
+    drawer, thread list, footer, resize handle, Settings, or shortcuts.
+ 3. **Arbitration.** Confirm Automatic preferring the first installed
+-   provider from another plugin over the bundled Rail is right, including
++   provider from another plugin over the bundled Top list is right, including
+    when several are installed.
+ 4. **Loading.** Confirm an empty region in the remembered placement, now
+    also for the bundled Navigation plugin at every boot, is acceptable.
+diff --git a/docs/configuration.md b/docs/configuration.md
+index 0995d0b..33340c6 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -1023,7 +1023,7 @@ list|get|set|reset` or `sdk.system.uiPreferences` (see
+ | Key                                   | Value                                                                                                                                                                                                         |
+ | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+ | `sidebar.threadListProvider`          | Plugin key or `__automatic__` (default): the first installed thread list plugin other than the bundled `thread-list/thread-list`, else the bundled one                                                        |
+-| `sidebar.navigationProvider`          | Plugin key or `__automatic__` (default): the first navigation from a plugin other than the bundled Navigation plugin, else its `navigation/rail`                                                              |
++| `sidebar.navigationProvider`          | Plugin key or `__automatic__` (default): the first navigation from a plugin other than the bundled Navigation plugin, else its `navigation/top-list`                                                          |
+ | `composer.provider`                   | Plugin key or `__automatic__` (default): the composer that draws the input box                                                                                                                                |
+ | `diff.provider`                       | Plugin key, `__builtin__` (bb's diff), or `__automatic__` (default)                                                                                                                                           |
+ | `sourceCode.provider`                 | Plugin key, `__builtin__` (bb's source viewer), or `__automatic__` (default)                                                                                                                                  |
+@@ -1033,7 +1033,7 @@ list|get|set|reset` or `sdk.system.uiPreferences` (see
+ | `codeFence.byLanguage`                | JSON map of code fence language to plugin key or `__builtin__` (bb's code block); a missing language is Automatic                                                                                             |
+ | `messageDirective.byName`             | JSON map of directive name to plugin key or `__builtin__` (show as text); a name several plugins claim shows a plugin picker in the message until it is listed                                                |
+ | `sidebar.pluginPanelOrder`            | Navigation destination order                                                                                                                                                                                  |
+-| `sidebar.visiblePluginPanels`         | Navigation destinations shown, or `null` for every destination                                                                                                                                                |
++| `sidebar.visiblePluginPanels`         | Navigation destinations shown, or `null` for the defaults (New thread and Search threads)                                                                                                                     |
+ | `sidebar.footerOrder`                 | Footer action order                                                                                                                                                                                           |
+ | `sidebar.hiddenFooterItems`           | Footer actions moved into More                                                                                                                                                                                |
+ | `sidebar.updates.providerCli`         | `true` (default) counts provider CLI updates in the sidebar update button; `false` leaves them out of its count, card, and the card's update button (Settings → Updates and `bb updates` still list them)     |
+@@ -1065,24 +1065,28 @@ footer can also be edited from its More menu or Settings → Appearance → Side
+ footer.
+ 
+ The bundled Navigation plugin draws the navigation. Its default layout,
+-`navigation/rail`, is a vertical rail on the left edge of the sidebar that holds Home (the last thread),
+-the visible destinations (Plugins, Skills, plugin panels), More (hidden
+-destinations and Customize navigation), and Settings at the bottom. New thread sits
+-in the sidebar header and cannot be hidden from the rail. The list beside the rail swaps
+-between the thread list, Plugins, Skills, and Settings; collapsing the sidebar
+-leaves only the rail. On narrow windows and phones the rail sits inside the
+-drawer. In the macOS desktop app, wide windows add a title bar with the window
+-controls, Back and Forward, and the sidebar toggle.
+-
+-With `sidebar.navigationProvider` set to `navigation/top-list` (Settings →
+-Appearance → Navigation), there is no rail. The visible destinations, New
+-thread among them, and More (hidden destinations and Customize navigation) are
+-labeled rows above the thread list, with plugin panel badges at the end of
+-their row. New thread can be reordered and hidden like any other row.
++`navigation/top-list`, has no rail. The visible destinations and More (hidden
++destinations and Customize navigation) are labeled rows above the thread list,
++with plugin panel badges at the end of their row. By default only New thread
++and Search threads are visible; Plugins, Skills, Automations and plugin
++panels, including ones added later, start in More until Customize navigation
++shows them. New thread can be reordered and hidden like any other row.
+ Settings is a footer action, and the Settings, Plugins, and Skills lists start
+ with a Back to app row. Collapsing hides the whole sidebar, and the macOS
+ desktop app keeps the window controls over the sidebar instead of a separate
+-title bar. A navigation plugin gets the rail or list layout its registration
++title bar.
++
++With `sidebar.navigationProvider` set to `navigation/rail` (Settings →
++Appearance → Navigation), a vertical rail on the left edge of the sidebar holds
++Home (the last thread), the visible destinations, More, and Settings at the
++bottom. New thread sits in the sidebar header and cannot be hidden from the
++rail. The list beside the rail swaps between the thread list, Plugins, Skills,
++and Settings; collapsing the sidebar leaves only the rail. On narrow windows
++and phones the rail sits inside the drawer. In the macOS desktop app, wide
++windows add a title bar with the window controls, Back and Forward, and the
++sidebar toggle.
++
++A navigation plugin gets the rail or list layout its registration
+ declares, and a list navigation can bring its own controls beside the sidebar
+ toggle; legacy `__builtin__` and `navigation/navigation` read as
+ `__automatic__`. Disabling the Navigation plugin with no other navigation
+diff --git a/packages/domain/src/ui-preferences.ts b/packages/domain/src/ui-preferences.ts
+index 29498d3..b0a1c08 100644
+--- a/packages/domain/src/ui-preferences.ts
++++ b/packages/domain/src/ui-preferences.ts
+@@ -160,7 +160,7 @@ export const uiPreferenceDefinitions = {
+   "sidebar.visiblePluginPanels": defineUiPreference(
+     uiPreferenceStringListSchema.nullable(),
+     null,
+-    "Sidebar navigation destinations shown; null shows every destination.",
++    "Sidebar navigation destinations shown; null shows the defaults, New thread and Search threads, with every other destination under More.",
+   ),
+   "sidebar.navigationProvider": defineUiPreference(
+     uiPreferenceStringSchema.transform((value) =>
+@@ -169,7 +169,7 @@ export const uiPreferenceDefinitions = {
+         : value,
+     ),
+     "__automatic__",
+-    "Plugin that draws the sidebar navigation: navigation/rail (the bundled Navigation plugin's icon rail on the sidebar's left edge), navigation/top-list (its labeled rows above the thread list), another plugin key, or __automatic__ for the first navigation from a plugin other than the bundled one, falling back to navigation/rail. Legacy __builtin__ and navigation/navigation resolve to __automatic__, and so does a plugin key whose plugin is disabled or uninstalled.",
++    "Plugin that draws the sidebar navigation: navigation/top-list (the bundled Navigation plugin's labeled rows above the thread list), navigation/rail (its icon rail on the sidebar's left edge), another plugin key, or __automatic__ for the first navigation from a plugin other than the bundled one, falling back to navigation/top-list. Legacy __builtin__ and navigation/navigation resolve to __automatic__, and so does a plugin key whose plugin is disabled or uninstalled.",
+   ),
+   "sidebar.threadListProvider": defineUiPreference(
+     uiPreferenceStringSchema.transform((value) =>
+diff --git a/packages/plugin-sdk/src/app-contract.ts b/packages/plugin-sdk/src/app-contract.ts
+index ba5b026..76ad96c 100644
+--- a/packages/plugin-sdk/src/app-contract.ts
++++ b/packages/plugin-sdk/src/app-contract.ts
+@@ -3174,8 +3174,8 @@ export interface PluginThreadListRegistration {
+  * Draw the sidebar's navigation: New thread, Plugins, Skills, Automations,
+  * plugin panels, and More, plus optional controls in the sidebar header.
+  * Exclusive (see "Exclusive slots" in the Plugin Guide): bb's bundled
+- * Navigation plugin registers Rail (`navigation/rail`, the default) and Top
+- * list (`navigation/top-list`) through this slot as ordinary claimants. The
++ * Navigation plugin registers Top list (`navigation/top-list`, the default)
++ * and Rail (`navigation/rail`) through this slot as ordinary claimants. The
+  * user's pick is `sidebar.navigationProvider`. A crashing provider is replaced
+  * by the Navigation plugin's provider for the same placement.
+  *
+diff --git a/packages/templates/src/templates/bb-guide-customization.md b/packages/templates/src/templates/bb-guide-customization.md
+index 7ea1bdb..9d99743 100644
+--- a/packages/templates/src/templates/bb-guide-customization.md
++++ b/packages/templates/src/templates/bb-guide-customization.md
+@@ -374,39 +374,40 @@ choice sits with what it changes: Settings → Appearance for the composer,
+ thread list, navigation, renderers and header title, Appearance → Markdown
+ for code blocks and directives, and Settings → Files → File openers.
+ 
+-A vertical rail of destinations sits on the left edge of the sidebar on every
+-screen size. Home is at the top and returns to the last thread; the visible
+-destinations (Plugins, Skills, and plugin panels) follow; More holds hidden
+-destinations and Customize navigation; Settings is at the bottom. New thread sits in
+-the sidebar header and cannot be hidden from the rail. The list beside the rail swaps between
+-the thread list, Plugins, Skills, and Settings, and collapsing the sidebar
+-hides that list and leaves the rail. Rail order and visibility are
+-`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`. In the macOS
+-desktop app, wide windows add a title bar holding the window controls, Back
+-and Forward, and the sidebar toggle; the sidebar and page sit in a card below
+-it. On narrow windows and phones the rail sits inside the drawer: Home,
+-Plugins, Skills, and Settings swap the list beside it and leave the drawer
+-open, and a plugin page closes it.
+-
+-The rail and the top list below are the two layouts of the bundled Navigation
++Labeled rows above the thread list hold the visible destinations and More,
++which holds hidden destinations and Customize navigation. By default only New
++thread and Search threads are visible; Plugins, Skills, Automations and plugin
++panels, including ones added later, start in More until Customize navigation
++shows them. New thread can be reordered and hidden like any other row.
++Settings is a footer action, and the Settings, Plugins, and Skills lists start
++with a Back to app row. Collapsing hides the whole sidebar, and in the macOS
++desktop app the window controls sit over the sidebar. Order and visibility
++are `sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels` (`null`
++means the defaults).
++
++The top list and the rail are the two layouts of the bundled Navigation
+ plugin, a built-in you can fork like the thread list.
+ `sidebar.navigationProvider` picks what draws the navigation:
+-`navigation/rail` (the rail above), `navigation/top-list` (labeled rows above
+-the thread list), another navigation plugin as `<plugin-id>/<slot-id>`, or
++`navigation/top-list` (the rows above), `navigation/rail` (a vertical rail
++of icons), another navigation plugin as `<plugin-id>/<slot-id>`, or
+ `__automatic__` (the default: the first navigation from another plugin, else
+-`navigation/rail`). Pick one in Settings → Appearance → Navigation, or:
++`navigation/top-list`). Pick one in Settings → Appearance → Navigation, or:
+ 
+-bb settings ui set sidebar.navigationProvider navigation/top-list
++bb settings ui set sidebar.navigationProvider navigation/rail
+ bb settings ui reset sidebar.navigationProvider
+ 
+-The top list puts the visible destinations, New thread among them, and More
+-above the thread list, moves Settings into the footer, and adds a Back to app
+-row to the Settings, Plugins, and Skills lists. New thread can be reordered
+-and hidden like any other row there. Collapsing hides the whole sidebar, and
+-the macOS desktop app drops the separate title bar. A navigation plugin
+-declares whether it draws a rail or a list, and gets the matching layout; a
+-list navigation can also bring its own controls beside the sidebar toggle.
+-The same order and visibility keys apply to every provider.
++The rail sits on the left edge of the sidebar on every screen size. Home is
++at the top and returns to the last thread; the visible destinations follow;
++More is next; Settings is at the bottom. New thread sits in the sidebar header
++and cannot be hidden from the rail. The list beside the rail swaps between the
++thread list, Plugins, Skills, and Settings, and collapsing the sidebar hides
++that list and leaves the rail. In the macOS desktop app, wide windows add a
++title bar holding the window controls, Back and Forward, and the sidebar
++toggle. On narrow windows and phones the rail sits inside the drawer: Home,
++Plugins, Skills, and Settings swap the list beside it and leave the drawer
++open, and a plugin page closes it. A navigation plugin declares whether it draws a rail or a list, and gets the
++matching layout; a list navigation can also bring its own controls beside the
++sidebar toggle. The same order and visibility keys apply to every provider.
+ 
+ Footer actions: `sidebar.footerOrder` and `sidebar.hiddenFooterItems` are
+ string lists of `builtin:settings` (top list only), `builtin:mobile`,
+diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md
+index 79340df..20b6dfe 100644
+--- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md
++++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md
+@@ -3,13 +3,13 @@
+ ## Drawing the sidebar navigation
+ 
+ `app.slots.experimental_sidebarNavigation` draws the sidebar's navigation.
+-It is exclusive. bb's own Rail (`navigation/rail`, the default) and Top list
+-(`navigation/top-list`) come from the bundled Navigation plugin
++It is exclusive. bb's own Top list (`navigation/top-list`, the default) and Rail
++(`navigation/rail`) come from the bundled Navigation plugin
+ (`plugins/navigation` in the bb repository), which uses only this slot and the
+ hooks below, so it is a working example and a forkable starting point. Users
+ pick a provider under Settings → Appearance → Navigation
+ (`sidebar.navigationProvider`); Automatic uses the first provider from another
+-plugin, or Rail when there is none (see frontend-registration.md, Exclusive
++plugin, or Top list when there is none (see frontend-registration.md, Exclusive
+ slots).
+ 
+ Declare where you draw with `placement`, because bb lays out the sidebar
+diff --git a/plugins/navigation/PLUGIN_OVERVIEW.md b/plugins/navigation/PLUGIN_OVERVIEW.md
+index 647b5a1..8914d8b 100644
+--- a/plugins/navigation/PLUGIN_OVERVIEW.md
++++ b/plugins/navigation/PLUGIN_OVERVIEW.md
+@@ -2,11 +2,11 @@ bb's sidebar navigation, as a plugin.
+ 
+ ## What you get
+ 
+-- **Rail**: icons on the sidebar's left edge for Home, Plugins, Skills, Automations, and every plugin panel, with New thread in the sidebar header. The rail stays when the sidebar collapses.
+-- **Top list**: the same destinations as labeled rows above the thread list, with New thread as a row and a mini-map when a panel is open in a split.
++- **Top list** (the default): labeled rows above the thread list for New thread, Search threads, Plugins, Skills, Automations, and every plugin panel, with a mini-map when a panel is open in a split. Until you customize it, only New thread and Search threads are rows and the rest open from **More**.
++- **Rail**: the same destinations as icons on the sidebar's left edge, with Home at the top and New thread in the sidebar header. The rail stays when the sidebar collapses.
+ - Hidden destinations live under **More**. Right-click any destination, or use its options button in Top list, to open it in a split, view its plugin's details, hide it, or disable its plugin.
+ - Panel badges: counts, short text, and dots in neutral, warning, or critical tones.
+ 
+ ## How it works
+ 
+-Both layouts draw bb's navigation model through the plugin SDK. Order and visibility are bb settings (`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`), so they carry over when you switch layouts or install another navigation plugin. **Customize navigation** opens bb's own editor. Pick a layout under Settings → Appearance → Navigation, or with `bb settings ui set sidebar.navigationProvider navigation/top-list`.
++Both layouts draw bb's navigation model through the plugin SDK. Order and visibility are bb settings (`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`), so they carry over when you switch layouts or install another navigation plugin. **Customize navigation** opens bb's own editor. Pick a layout under Settings → Appearance → Navigation, or with `bb settings ui set sidebar.navigationProvider navigation/rail`.
+diff --git a/plugins/navigation/app.tsx b/plugins/navigation/app.tsx
+index d4e1e6b..d3da712 100644
+--- a/plugins/navigation/app.tsx
++++ b/plugins/navigation/app.tsx
+@@ -3,6 +3,13 @@ import { Rail, RailNewThreadButton } from "./app/Rail.js";
+ import { TopList } from "./app/TopList.js";
+ 
+ export default definePluginApp((app) => {
++  app.slots.experimental_sidebarNavigation({
++    id: "top-list",
++    title: "Top list",
++    description: "Labeled rows above the thread list",
++    placement: "list",
++    component: TopList,
++  });
+   app.slots.experimental_sidebarNavigation({
+     id: "rail",
+     title: "Rail",
+@@ -11,11 +18,4 @@ export default definePluginApp((app) => {
+     component: Rail,
+     headerComponent: RailNewThreadButton,
+   });
+-  app.slots.experimental_sidebarNavigation({
+-    id: "top-list",
+-    title: "Top list",
+-    description: "Labeled rows above the thread list",
+-    placement: "list",
+-    component: TopList,
+-  });
+ });
