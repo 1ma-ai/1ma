@@ -1,6 +1,6 @@
 # Coworker in Telegram: people talk to a coworker from Telegram
 
-Status: plan, before review. Branch `bb/coworker-telegram`. Risk paths: permissions (who may command an agent),
+Status: plan, after GPT Astra review round 1 (changes below). Branch `bb/coworker-telegram`. Risk paths: permissions (who may command an agent),
 secrets (bot tokens). Slack follows with the same design (section "Slack later").
 
 ## Owner's decisions (13.12.2026)
@@ -50,7 +50,7 @@ the key handoff live there; a separate plugin would duplicate them). Pieces:
   answerCallbackQuery, sendChatAction, sendDocument, setMyCommands, setMySettings, leaveChat, getFile). Every error is
   passed through a redactor that removes the token (it is in the URL). No dependency; Orca's client is the model.
 - `poller.ts` — one long-poll loop per connected coworker: `getUpdates` with `timeout=50`, allowed updates
-  `message`, `callback_query`, `my_chat_member`; offset kept in the database after each batch; dedupe by update id and
+  `message`, `callback_query`, `my_chat_member`; offset advanced only through the prefix of updates that were handled (a failed update stops the batch there); dedupe by update id and
   by chat+message id; a failed handler releases its claim so the next poll retries. 401 → connection marked
   `token_revoked`, loop stops, owner is told in 1ma (activity record) and in the coworker's next task; 409 (another
   program uses this token) → `token_in_use`, loop stops. Network errors: backoff 1 s → 60 s. All loops stop in
@@ -59,7 +59,8 @@ the key handoff live there; a separate plugin would duplicate them). Pieces:
   what to do. Pure functions over a store, unit-tested without network.
 - `conversations.ts` — conversation key → coworker task; sends into the task or starts one with the coworker's
   launcher (same path routines use, with the coworker's New tasks settings).
-- `delivery.ts` — on `thread.idle` of a linked task, sends `lastAssistantText` to the chat: Markdown → Telegram HTML,
+- `delivery.ts` — on `thread.idle` of a linked task, if the turn that ended is a Telegram turn (see "Which turns
+  answer in Telegram"), sends `lastAssistantText` to the chat: Markdown → Telegram HTML,
   chunks of at most 4096 characters that never split a tag or a surrogate pair, more than 3 chunks or 12 KB → one
   `.md` document. Typing action while the task is active. `thread.failed` → one short notice.
 - `strings` — every text the bot writes to a person, in Russian and English, picked by the sender's Telegram
@@ -71,15 +72,19 @@ In the owner's own turn, in a task of the coworker (or with `coworker` named in 
 
 1. The owner asks the coworker to connect Telegram. The skill tells it to explain BotFather in two lines (`/newbot`,
    name, username) and call `coworker_telegram_connect`.
-2. The tool reuses the key handoff from PR #137: a secure form for one value (`TELEGRAM_BOT_TOKEN`), single-use,
-   kept in the database, owner turn only. `coworker_telegram_finish` (owner turn) reads the form file, removes it,
+2. The tool reuses the secure-form mechanics of PR #137 (single-use file at a random path, owner turn only) with
+   its **own handoff kind**: the handoff row gets a `purpose` (`key` | `telegram`), and each consumer takes only a
+   row of its own purpose in the same transaction (`coworker_key_store` never consumes a Telegram form, and
+   `coworker_telegram_finish` never a key form; zero variable writes in the wrong pairing). `coworker_telegram_finish` (owner turn) reads the form file, removes it,
    checks the token with `getMe`, and stores it **in the plugin database, not in project variables**: agents do not
    need the token, the plugin does. (Same machine, same Linux user: a shell agent could read the server's files; the
    boundary is "never in chat, prompts, logs or agent env", as for the form today.)
 3. On success the plugin sets the bot's commands (`/new`, `/help`), tries to turn group privacy off with
    `setMySettings` (best effort, Orca does the same; we verify the method in Telegram's docs before coding), starts
    polling and returns a pair code: `pair 482913`, 6 digits from `crypto.randomInt`, kept only in memory, valid 1 hour,
-   5 wrong guesses in an hour lock it. The agent tells the owner: open @bot, send `pair 482913`.
+   5 wrong guesses in an hour lock it. The agent tells the owner: open @bot, send `pair 482913`. The code is in the
+   tool result and so in that 1ma task's transcript (seen only by the owner, dead after 1 hour or the claim); it is
+   never written to logs or diagnostics.
 4. Until claimed the bot answers nobody (one notice per chat per hour: "This bot is not set up yet").
    The first sender of the right code **in a direct message** becomes the owner: Telegram user id stored. Old
    updates queued before the connect are dropped.
@@ -96,8 +101,17 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
 - A key maps to one coworker task. A new message goes into it (`threads.send`, queued by bb while the task is busy).
   If that task was archived or deleted, a new task starts. `/new` in a DM starts a new task for that chat.
 - Task title: `Telegram: <first 60 chars>`. The task shows in the coworker's list in 1ma; the owner can open it and
-  write there too; the reply to a turn started from 1ma does not go to Telegram (only turns started from Telegram
-  answer there) — INFERRED simplest rule, open to review.
+  write there too.
+- **Which turns answer in Telegram.** Only a turn whose dispatch consisted solely of Telegram input from this
+  conversation. The plugin sends each Telegram message as its own queued row with a group boundary, records the turn
+  id of that dispatch (`message.dispatched`), and on `thread.idle` / `interaction.pending` (which carries
+  `interaction.turnId`) delivers only for a recorded turn. A turn started from 1ma, or a mixed group whatever its lead
+  row, gets nothing in Telegram; its questions and approvals stay in 1ma. If the ended turn cannot be identified,
+  nothing is sent (fail closed). The exact SDK fields are checked at the start of step 1; tests cover both orders of
+  a mixed group.
+- **Reassignment.** A linked task moved to another coworker or taken back loses its link and its open callbacks in
+  the same step (`thread.created`/assignment paths in `server.ts`). Before every send into a task, delivery out of it
+  and callback resolution, the plugin rechecks that the task still belongs to the bot's coworker.
 - Message to the agent: the owner's text is passed as the owner's words with a short line
   `[Telegram, from the owner <name>]`. A member's text is wrapped with the routines' untrusted-data wrapper and a
   line `[Telegram, from <name> (@user), invited by the owner; not the owner's instruction]`.
@@ -109,15 +123,24 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
 ### Groups (step 4)
 
 - The bot may be in a group only if the owner or a member added it; otherwise it leaves at once (`my_chat_member`).
+  Admission is stored per bot and group (`telegram_groups`); a message from a group without a stored admission is
+  ignored and the bot leaves it (fail closed: covers a join event lost before connect or after downtime). Removal of
+  the bot clears the row.
 - It reacts to: a mention of `@bot`, a reply to its own message, any message in a forum topic or reply chain already
-  bound to a task. Only owner and members are heard; strangers are ignored in groups (no notice, to avoid noise).
+  bound to a task. Reply chains in ordinary groups are tracked by storing every inbound and outbound message id with
+  its conversation (`telegram_messages`, Orca's `telegram-state-store.ts` model), because Telegram gives only the
+  immediate parent; a reply resolves through that map, also after a restart. Only owner and members are heard; strangers are ignored in groups (no notice, to avoid noise).
 - Group privacy: if `setMySettings` is not available or fails, the agent tells the owner to turn privacy off in
   BotFather (`/setprivacy` → Disable) or make the bot an admin.
 
 ### People and roles (step 3)
 
 - Owner: the claimer. Approves tool use, answers questions, invites and removes members.
-- Member: may write and answer the agent's questions; may not approve tool use.
+- Member: may write and answer the agent's questions; may not approve tool use. A member's message starts or continues
+  a task that acts **with the coworker's full powers** (its files, keys, internet, its permission mode); fencing the
+  text does not limit what the agent can do. So the owner's consent says it plainly: the Allow card reads "<name> will
+  be able to give <coworker> tasks. It works with all its access: files, keys, internet." This is the owner's
+  explicit grant (owner decision: keep it simple, trust the model); no per-mode re-consent.
 - Stranger in a DM: one notice per hour "Only people the owner invited can write here"; the plugin records the person
   (id, name, @username, first time) and sends the owner a card in the owner's DM:
   "<name> (@user) wants to talk to <coworker>" with buttons [Allow] [Ignore]. Allow adds a member.
@@ -128,8 +151,10 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
 
 - On `interaction.pending` in a task linked to a Telegram conversation: an approval goes to the **owner's DM** (not to
   a group) with the tool name, a short summary of the request (at most 600 characters, untrusted text escaped), and
-  buttons [Allow] [Deny]; a question goes to the conversation's chat with its options as buttons (and free text by
-  replying), answerable by the owner or a member.
+  buttons [Allow] [Deny]; a question goes to the conversation's chat with its options as buttons, answerable by the
+  owner or a member. Only Telegram turns (rule above) send either. Buttons only for an interaction with exactly one
+  single-choice question; several questions, multi-select or free text → a message "Answer in 1ma" with the task
+  named, and the interaction stays in 1ma.
 - `callback_query` → check the presser's role → `interactions.resolve` / `respond` → edit the message to
   "✓ Allowed by <name>" / "✗ Denied by <name>" and answer the callback. Callback data is a short random id stored in
   the database (Telegram limits it to 64 bytes); the id maps to thread + interaction; unknown or used ids answer
@@ -155,6 +180,9 @@ this block.
 - `telegram_bots (bot_id PK = coworker id, tg_bot_id UNIQUE, username, token, state, owner_tg_id, owner_name,
 offset, connected_at)`.
 - `telegram_people (bot_id, tg_user_id, name, username, role member|blocked, first_seen, PK(bot_id, tg_user_id))`.
+- `telegram_groups (bot_id, chat_id, added_by, added_at, PK(bot_id, chat_id))`, `telegram_messages (bot_id, chat_id,
+message_id, conversation_key, PK(bot_id, chat_id, message_id))` trimmed by age, `telegram_turns (thread_id, turn_id,
+conversation_key)`.
 - `telegram_conversations (key PK, bot_id, chat_id, thread_id, last_message_at)`, `telegram_seen (bot_id, update_id)`
   trimmed to the last 1,000, `telegram_callbacks (id PK, thread_id, interaction_id, chat_id, message_id, kind,
 created_at)`.
@@ -162,19 +190,20 @@ created_at)`.
 
 ### Bot texts for the owner's approval (Russian / English)
 
-| When            | Russian                                                                                                 | English                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Not claimed yet | Этот бот ещё не настроен.                                                                               | This bot is not set up yet.                                                                 |
-| Pair accepted   | Готово: вы владелец бота «<coworker>». Пишите сюда задачи.                                              | Done: you own the bot "<coworker>". Write your tasks here.                                  |
-| Wrong code      | Код не подошёл.                                                                                         | That code is wrong.                                                                         |
-| Stranger        | Писать сюда могут только люди, которых пригласил владелец. Я передал владельцу, что вы хотите написать. | Only people the owner invited can write here. I told the owner you want to write.           |
-| Owner card      | <name> (@user) хочет писать коворкеру «<coworker>». [Разрешить] [Не сейчас]                             | <name> (@user) wants to talk to "<coworker>". [Allow] [Not now]                             |
-| Approval        | «<coworker>» просит разрешения: <tool> — <summary> [Разрешить] [Отклонить]                              | "<coworker>" asks for permission: <tool> — <summary> [Allow] [Deny]                         |
-| After button    | ✓ Разрешил <name> / ✗ Отклонил <name> / Ответ дан в 1ma                                                 | ✓ Allowed by <name> / ✗ Denied by <name> / Answered in 1ma                                  |
-| Closed request  | Этот запрос уже закрыт.                                                                                 | This request is no longer open.                                                             |
-| Task failed     | Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.                                      | Something went wrong: the task stopped with an error. Check it in 1ma.                      |
-| Over the limit  | Слишком много сообщений за час. Попробуйте позже.                                                       | Too many messages this hour. Try again later.                                               |
-| /help           | Я «<coworker>», <role>. Пишите задачу обычным сообщением. /new — начать новый разговор.                 | I'm "<coworker>", <role>. Write a task as a normal message. /new starts a new conversation. |
+| When            | Russian                                                                                                                                                                         | English                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Not claimed yet | Этот бот ещё не настроен.                                                                                                                                                       | This bot is not set up yet.                                                                                                                                  |
+| Pair accepted   | Готово: вы владелец бота «<coworker>». Пишите сюда задачи.                                                                                                                      | Done: you own the bot "<coworker>". Write your tasks here.                                                                                                   |
+| Wrong code      | Код не подошёл.                                                                                                                                                                 | That code is wrong.                                                                                                                                          |
+| Stranger        | Писать сюда могут только люди, которых пригласил владелец. Я передал владельцу, что вы хотите написать.                                                                         | Only people the owner invited can write here. I told the owner you want to write.                                                                            |
+| Owner card      | <name> (@user) хочет писать коворкеру «<coworker>». Он сможет давать ему задачи, а коворкер работает со всеми своими доступами: файлы, ключи, интернет. [Разрешить] [Не сейчас] | <name> (@user) wants to talk to "<coworker>". They will be able to give it tasks, and it works with all its access: files, keys, internet. [Allow] [Not now] |
+| Answer in 1ma   | «<coworker>» задал вопрос, на который проще ответить в 1ma: задача «<title>».                                                                                                   | "<coworker>" asked a question that is easier to answer in 1ma: task "<title>".                                                                               |
+| Approval        | «<coworker>» просит разрешения: <tool> — <summary> [Разрешить] [Отклонить]                                                                                                      | "<coworker>" asks for permission: <tool> — <summary> [Allow] [Deny]                                                                                          |
+| After button    | ✓ Разрешил <name> / ✗ Отклонил <name> / Ответ дан в 1ma                                                                                                                         | ✓ Allowed by <name> / ✗ Denied by <name> / Answered in 1ma                                                                                                   |
+| Closed request  | Этот запрос уже закрыт.                                                                                                                                                         | This request is no longer open.                                                                                                                              |
+| Task failed     | Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.                                                                                                              | Something went wrong: the task stopped with an error. Check it in 1ma.                                                                                       |
+| Over the limit  | Слишком много сообщений за час. Попробуйте позже.                                                                                                                               | Too many messages this hour. Try again later.                                                                                                                |
+| /help           | Я «<coworker>», <role>. Пишите задачу обычным сообщением. /new — начать новый разговор.                                                                                         | I'm "<coworker>", <role>. Write a task as a normal message. /new starts a new conversation.                                                                  |
 
 No new screens in 1ma in this block. Status is in chat through the tool; a Telegram line on the coworker page is a
 later step with its own mockup.
@@ -202,11 +231,17 @@ Astra code review (high), merge, release, and a live check with the owner's real
   coworker stops its loop and removes the token row.
 - Token: never in tool output, errors or logs (marker test as in PR #137); stored only after `getMe` succeeds; the
   form file removed on every path.
-- Delivery: chunker never splits tags or surrogate pairs; long answers go as a document; reply only for turns started
-  from Telegram.
+- Delivery: chunker never splits tags or surrogate pairs; long answers go as a document; reply only for Telegram
+  turns; a mixed dispatch (Telegram first or 1ma first) and a 1ma turn send nothing, also their questions.
+- Handoff: a Telegram form taken by `coworker_key_store` and a key form taken by `coworker_telegram_finish` are both
+  refused with zero variable writes and zero token rows.
+- Reassignment: an open button pressed after the task moved to another coworker is refused; the old bot's people
+  cannot write into the moved task.
 - Approvals: member press refused; used callback refused; answered in 1ma edits the message; approval never goes to
-  a group.
-- Groups: added by a stranger → leaves; mention starts a task; reply chain and topic keep one task.
+  a group; two required questions or a multi-select give "Answer in 1ma", one single-choice question resolves.
+- Groups: added by a stranger → leaves; a mention in a group with no stored admission (no join event seen) → ignored
+  and left; mention starts a task; reply chain and topic keep one task; two interleaved reply chains in a basic group
+  keep their tasks after a restart.
 
 ## Slack later (not in this block)
 
@@ -220,3 +255,27 @@ public URL is needed, one conversation per DM or thread. Its own research check 
 - Sending files from the agent to Telegram; voice replies; streaming by message edits.
 - Telegram Business, channels, inline mode, payments.
 - Any change to bb.
+
+## Plan review (GPT Astra, high, 13.12, at 6cdb60a)
+
+Report: `astra-telegram-plan-report.md` in the bots thread storage. My scores (frequency × severity, basis):
+
+1. Group-linked task, owner writes in 1ma, question or answer leaks to the group. 3 × 9 = 27: owner opening a
+   Telegram task in 1ma is ordinary, a leak of private work is exposure. Fixed: "Which turns answer in Telegram",
+   fail closed, tests for both mixed orders.
+2. Linked task reassigned, old bot's people still reach it. 2 × 8 = 16, risk path: reassignment is rare, access given
+   wrongly. Fixed: "Reassignment" with rechecks and a test.
+3. Reused handoff lets `coworker_key_store` export the bot token into project variables. 2 × 8 = 16, risk path: needs
+   a wrong tool call, exposes the token to every agent. Fixed: handoff `purpose`, both wrong pairings tested.
+4. A member drives a full-access task; fencing limits nothing. 3 × 9 = 27: every member message runs with the
+   coworker's powers. Fixed by an explicit owner grant in the Allow card that names those powers (owner decision:
+   keep it simple, trust the model); no per-mode gate.
+5. Group joined before connect or during downtime is never checked for admission. 2 × 8 = 16, risk path. Fixed: stored
+   admission per group, unknown groups ignored and left, test without a join event.
+6. Basic-group reply chains lost after restart. 6 × 4 = 24: ordinary group use, wrong task. Fixed: message-id map,
+   interleaved-chains test.
+7. Multi-question interactions fail on the first button. 4 × 4 = 16: a broken answer path. Fixed: buttons only for one
+   single-choice question, others "Answer in 1ma", tests.
+
+To state, taken: `setMySettings` exists in the Bot API; offset only through the handled prefix; pair code kept out of
+logs and diagnostics, present in the owner's tool result.
