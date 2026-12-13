@@ -307,7 +307,7 @@ describe("the bots block", () => {
     expect(document.querySelector("[data-1ma-bots-block]")).toBeNull();
   });
 
-  it("draws the coworker before membership arrives and keeps project tasks visible", async () => {
+  it("draws the bot before membership arrives and keeps project tasks visible", async () => {
     const bots = () => ({ bots: [marketer()] });
     let answer = () => {};
     const membership = new Promise<void>((resolve) => (answer = resolve));
@@ -398,7 +398,7 @@ describe("the bots block", () => {
     await screen.findByText("Creatives");
   });
 
-  it("draws a coworker from an older 1ma-bots by the nearest look", async () => {
+  it("draws a bot from an older 1ma-bots by the nearest look", async () => {
     const appearance = { shape: "pill", face: "happy", color: "#e07a2c" } as const;
     render({ bots: () => ({ bots: [{ ...marketer(), appearance, threads: [] }] }) });
     await screen.findByText("Marketer");
@@ -408,7 +408,7 @@ describe("the bots block", () => {
     expect(face.querySelector("path")?.getAttribute("fill")).toBe("#e07a2c");
   });
 
-  describe("a coworker's face", () => {
+  describe("a bot's face", () => {
     const look = {
       shape: "hexagon",
       expression: "proud",
@@ -614,7 +614,7 @@ describe("a click on a bot", () => {
     );
   });
 
-  // Owner, 02.12: opening the coworker's thread by its row must not unfold
+  // Owner, 02.12: opening the bot's thread by its row must not unfold
   // the list, as opening a parent thread does not unfold its sub-threads.
   it("leaves a folded bot folded when it opens its thread, but shows another one opened elsewhere", async () => {
     const props = (activeThreadId: string | null) => ({
@@ -975,20 +975,17 @@ describe("the owner's review of the bots block: a bot is drawn like a parent thr
     expect(role?.textContent).toBe("Landing pages");
   });
 
-  it.each([false, true])(
-    "links the coworker plus to its chat route (compact %s)",
-    async (compact) => {
-      const view = render({ compact, bots: () => ({ bots: [marketer()] }) });
-      const link = await screen.findByRole("link", { name: strings.newConversation("Marketer") });
-      expect(link.getAttribute("href")).toBe("/plugins/1ma-bots/bots/bot_m/chat");
-      fireEvent.click(link);
-      expect(view.inspection.navigateCalls).toContainEqual({
-        method: "openUrl",
-        url: link.getAttribute("href"),
-      });
-      expect(screen.queryByRole("dialog")).toBeNull();
-    },
-  );
+  it.each([false, true])("links the bot plus to its chat route (compact %s)", async (compact) => {
+    const view = render({ compact, bots: () => ({ bots: [marketer()] }) });
+    const link = await screen.findByRole("link", { name: strings.newConversation("Marketer") });
+    expect(link.getAttribute("href")).toBe("/plugins/1ma-bots/bots/bot_m/chat");
+    fireEvent.click(link);
+    expect(view.inspection.navigateCalls).toContainEqual({
+      method: "openUrl",
+      url: link.getAttribute("href"),
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });
 
 async function openBotMenu(name: string) {
@@ -1084,8 +1081,8 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     ["one of its threads", "thr_bot", true],
     ["a sub-thread under its thread", "thr_bot_child", true],
     ["a thread it marked done", "thr_done", true],
-    ["a thread of no coworker", "thr_plain", false],
-  ])("marks the coworker's row while %s is open", async (_name, activeThreadId, marked) => {
+    ["a thread of no bot", "thr_plain", false],
+  ])("marks the bot's row while %s is open", async (_name, activeThreadId, marked) => {
     show({
       items: [item("thr_done", read)],
       chats: [chat("thr_bot"), chat("thr_done", true)],
@@ -1097,7 +1094,7 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     expect(row().classList.contains("bg-sidebar-accent")).toBe(marked);
   });
 
-  it("keeps a hidden coworker quiet, whose threads show in their projects", async () => {
+  it("keeps a hidden bot quiet, whose threads show in their projects", async () => {
     show({ items: [], chats: [chat("thr_bot")], activeThreadId: "thr_bot", hidden: true });
     fireEvent.click(await screen.findByText(strings.hiddenBots(1)));
     await screen.findByText("Marketer");
@@ -1235,7 +1232,7 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
 
   // Owner, 10.12.2026: the face repeated what the rows below it say. Unfolded,
   // the rows alone show the states.
-  it("leaves the states to the rows while the coworker is unfolded", async () => {
+  it("leaves the states to the rows while the bot is unfolded", async () => {
     show({
       items: [item("thr_main", { status: "active", runtimeStatus: "active" }), item("thr_new")],
       chats: [chat("thr_main"), chat("thr_new")],
@@ -1718,7 +1715,7 @@ describe("Codex review of 7c540b3: a partial refusal says what moved, not where 
   });
 });
 
-describe("coworker sections", () => {
+describe("bot sections", () => {
   const DEV: BotSection = { id: "sec_dev", name: "Dev" };
   const coder = (): Bot => ({
     ...marketer(),
@@ -1758,7 +1755,7 @@ describe("coworker sections", () => {
     );
   });
 
-  it("shows a section that has no coworkers yet", async () => {
+  it("shows a section that has no bots yet", async () => {
     render({ bots: () => ({ bots: [marketer()], sections: [DEV] }) });
     await screen.findByText("Marketer");
     expect(sectionElement()?.textContent).toContain("Dev");
@@ -1856,7 +1853,7 @@ describe("coworker sections", () => {
 
 // Real keyboard drags (KeyboardSensor) with the row geometry set by hand.
 it.each([false, true])(
-  "moves a coworker from the keyboard to the first empty section below, threads open: %s",
+  "moves a bot from the keyboard to the first empty section below, threads open: %s",
   async (expanded) => {
     const arrange = vi.fn((_input: unknown) => ({ ok: true }));
     const extra = Array.from({ length: 3 }, (_, i) =>
@@ -1915,75 +1912,72 @@ it.each([false, true])(
   },
 );
 
-it.each(["empty main", "another coworker"])(
-  "drops a coworker from the keyboard on %s",
-  async (target) => {
-    const arrange = vi.fn((_input: unknown) => ({ ok: true }));
-    const inSection = target === "empty main";
-    const entry = (id: string, name: string) => ({
-      ...marketer(),
-      id,
-      name,
-      sectionId: "dest",
-      threads: [],
+it.each(["empty main", "another bot"])("drops a bot from the keyboard on %s", async (target) => {
+  const arrange = vi.fn((_input: unknown) => ({ ok: true }));
+  const inSection = target === "empty main";
+  const entry = (id: string, name: string) => ({
+    ...marketer(),
+    id,
+    name,
+    sectionId: "dest",
+    threads: [],
+  });
+  render({
+    bots: () => ({
+      bots: [
+        { ...marketer(), threads: [], sectionId: inSection ? "dest" : null },
+        ...(inSection ? [] : [entry("bot_b", "Builder"), entry("bot_c", "Cook")]),
+      ],
+      sections: [{ id: "dest", name: "Destination" }],
+    }),
+    writes: { "bots.v2.arrange": arrange },
+  });
+  await screen.findByText("Destination");
+  const bot = botElement("bot_m");
+  const row = bot.querySelector<HTMLElement>("[data-1ma-bot-row]")!;
+  const main = document.querySelector<HTMLElement>("[data-1ma-coworker-main]")!;
+  const section = document.querySelector<HTMLElement>('[data-1ma-coworker-section="dest"]')!;
+  const rect = (y: number, height: number) => () => new DOMRect(0, y, 240, height);
+  bot.getBoundingClientRect = row.getBoundingClientRect = rect(inSection ? 62 : 0, 40);
+  main.getBoundingClientRect = inSection
+    ? () => new DOMRect(0, 0, 240, main.firstElementChild ? 28 : 0)
+    : rect(0, 40);
+  section.getBoundingClientRect = inSection ? rect(32, 70) : rect(42, 112);
+  if (!inSection) {
+    botElement("bot_b").getBoundingClientRect = rect(72, 40);
+    botElement("bot_c").getBoundingClientRect = rect(114, 40);
+  }
+  row.focus();
+  const press = async (code: string) => {
+    await act(async () => {
+      fireEvent.keyDown(row, { code });
     });
-    render({
-      bots: () => ({
-        bots: [
-          { ...marketer(), threads: [], sectionId: inSection ? "dest" : null },
-          ...(inSection ? [] : [entry("bot_b", "Builder"), entry("bot_c", "Cook")]),
-        ],
-        sections: [{ id: "dest", name: "Destination" }],
-      }),
-      writes: { "bots.v2.arrange": arrange },
-    });
-    await screen.findByText("Destination");
-    const bot = botElement("bot_m");
-    const row = bot.querySelector<HTMLElement>("[data-1ma-bot-row]")!;
-    const main = document.querySelector<HTMLElement>("[data-1ma-coworker-main]")!;
-    const section = document.querySelector<HTMLElement>('[data-1ma-coworker-section="dest"]')!;
-    const rect = (y: number, height: number) => () => new DOMRect(0, y, 240, height);
-    bot.getBoundingClientRect = row.getBoundingClientRect = rect(inSection ? 62 : 0, 40);
-    main.getBoundingClientRect = inSection
-      ? () => new DOMRect(0, 0, 240, main.firstElementChild ? 28 : 0)
-      : rect(0, 40);
-    section.getBoundingClientRect = inSection ? rect(32, 70) : rect(42, 112);
-    if (!inSection) {
-      botElement("bot_b").getBoundingClientRect = rect(72, 40);
-      botElement("bot_c").getBoundingClientRect = rect(114, 40);
-    }
-    row.focus();
-    const press = async (code: string) => {
-      await act(async () => {
-        fireEvent.keyDown(row, { code });
-      });
-    };
-    await press("Space");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    if (inSection) {
-      expect(screen.getByText(strings.outOfSections)).toBeTruthy();
-      await press("ArrowUp");
-      await press("ArrowUp");
-    } else {
-      await press("ArrowDown");
-    }
-    await press("Space");
-    await waitFor(() => expect(arrange).toHaveBeenCalledTimes(1));
-    expect(arrange.mock.calls[0]?.[0]).toMatchObject({
-      arrangement: {
-        bots: inSection
-          ? [{ botId: "bot_m", sectionId: null }]
-          : [
-              { botId: "bot_m", sectionId: "dest" },
-              { botId: "bot_b", sectionId: "dest" },
-              { botId: "bot_c", sectionId: "dest" },
-            ],
-      },
-    });
-  },
-);
+  };
+  await press("Space");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  if (inSection) {
+    expect(screen.getByText(strings.outOfSections)).toBeTruthy();
+    await press("ArrowUp");
+    await press("ArrowUp");
+  } else {
+    await press("ArrowDown");
+  }
+  await press("Space");
+  await waitFor(() => expect(arrange).toHaveBeenCalledTimes(1));
+  expect(arrange.mock.calls[0]?.[0]).toMatchObject({
+    arrangement: {
+      bots: inSection
+        ? [{ botId: "bot_m", sectionId: null }]
+        : [
+            { botId: "bot_m", sectionId: "dest" },
+            { botId: "bot_b", sectionId: "dest" },
+            { botId: "bot_c", sectionId: "dest" },
+          ],
+    },
+  });
+});
 
-describe("a coworker's open conversations", () => {
+describe("a bot's open conversations", () => {
   const ids = Array.from({ length: 7 }, (_, index) => `thr_c${index}`);
   const threads = [...ids, "thr_c_done"].map((id, index) =>
     makeSidebarThread({
@@ -2013,7 +2007,7 @@ describe("a coworker's open conversations", () => {
     expect(threadIdsIn(botElement("bot_m"))).toEqual(ids);
   });
 
-  it("hang from the coworker's line down to Done, which ends it", async () => {
+  it("hang from the bot's line down to Done, which ends it", async () => {
     render({ bots: () => ({ bots: [bot] }), threads });
     await screen.findByText("Marketer");
     const more = await within(botElement("bot_m")).findByRole("button", {

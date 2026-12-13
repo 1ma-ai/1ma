@@ -470,7 +470,7 @@ describe("an event delivery", () => {
     expect(countsOn(t.store, target.id, t.clock.now)).toMatchObject({ paused: 1 });
   });
 
-  it("shows the coworker no body field without a pick, and never a field next to a picked one", async () => {
+  it("shows the bot no body field without a pick, and never a field next to a picked one", async () => {
     const t = setup();
     const lead = '{"name":"Ann","card":"4111 1111 1111 1111"}';
     const none = t.routine({ pick: [] });

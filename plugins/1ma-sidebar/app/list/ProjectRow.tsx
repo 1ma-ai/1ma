@@ -1949,7 +1949,7 @@ function ShowMoreThreadsRow({
 /**
  * The first `limit` top-level items and a Show more row for the rest; the
  * open thread and threads that are working or need attention stay visible.
- * The list folds back when the tree unmounts, as its project or coworker
+ * The list folds back when the tree unmounts, as its project or bot
  * folds.
  */
 export function useLimitedThreadItems({

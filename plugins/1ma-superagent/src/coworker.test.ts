@@ -48,25 +48,25 @@ const call = (threadId = MEMBER) => ({
   signal: new AbortController().signal,
 });
 
-describe("a coworker's task", () => {
-  it("is a top-level task the bots plugin names as the coworker's", async () => {
+describe("a bot's task", () => {
+  it("is a top-level task the bots plugin names as the bot's", async () => {
     expect(await isCoworkerTask(source(), call())).toBe(true);
   });
 
   it.each<[string, Partial<CoworkerSource>, string?]>([
     ["an ordinary task", {}, "thr_other"],
-    ["another coworker's task", { botOf: async () => "bot_other" }],
+    ["another bot's task", { botOf: async () => "bot_other" }],
     ["a child task", { thread: async () => ({ ...TOP, parentThreadId: "thr_p" }) }],
     [
       "a continuation another task owns",
       { thread: async () => ({ ...TOP, lifecycleOwnerThreadId: "thr_o" }) },
     ],
     [
-      "a task this plugin started and someone handed to the coworker",
+      "a task this plugin started and someone handed to the bot",
       { thread: async () => ({ ...TOP, originPluginId: "1ma-superagent" }) },
     ],
     ["an executor server", { control: () => false }],
-    ["no coworker set", { coworkerId: () => null }],
+    ["no bot set", { coworkerId: () => null }],
     ["the bots plugin failing", { botOf: async () => Promise.reject(new Error("no bots")) }],
     ["an unreadable task", { thread: async () => Promise.reject(new Error("gone")) }],
     ["an excluded project", { projectRemote: async () => "https://github.com/example/private" }],
@@ -102,7 +102,7 @@ describe("a coworker's task", () => {
     expect(await isCoworkerTask(changing, call())).toBe(false);
   });
 
-  it("is not one when the coworker setting changes during the check", async () => {
+  it("is not one when the bot setting changes during the check", async () => {
     let id = COWORKER;
     const changing = source({
       coworkerId: () => id,
@@ -167,8 +167,8 @@ const offered = async (
 
 const text = (result: unknown) => JSON.stringify(result);
 
-describe("the coworker's release tools", () => {
-  it("are offered to every top-level task that could be the coworker's", async () => {
+describe("the bot's release tools", () => {
+  it("are offered to every top-level task that could be the bot's", async () => {
     const harness = await setup();
     const tools = [OVERVIEW_TOOL, DETAIL_TOOL, ...RELEASE_AGENT_TOOLS].sort();
     expect(await offered(harness)).toEqual(tools);
@@ -185,7 +185,7 @@ describe("the coworker's release tools", () => {
     await harness.lifecycle.dispose();
   });
 
-  it("are offered to nobody without a complete coworker setting", async () => {
+  it("are offered to nobody without a complete bot setting", async () => {
     for (const settings of <Record<string, string>[]>[
       { coworkerId: "" },
       { coworkerRepo: "" },
@@ -197,7 +197,7 @@ describe("the coworker's release tools", () => {
     }
   });
 
-  it("let the coworker's own task read the work but not start chats on servers", async () => {
+  it("let the bot's own task read the work but not start chats on servers", async () => {
     const harness = await setup();
     const at = { threadId: MEMBER, projectId: "proj_app" };
     const refused = { isError: true, content: [{ type: "text", text: strings.notMainBot }] };
@@ -286,7 +286,7 @@ describe("the coworker's release tools", () => {
     await harness.lifecycle.dispose();
   });
 
-  it("refuse other tasks and act for the coworker's own on its repository's target", async () => {
+  it("refuse other tasks and act for the bot's own on its repository's target", async () => {
     const harness = await setup();
     const at = (threadId: string) => ({ threadId, projectId: "proj_app" });
     for (const tool of RELEASE_AGENT_TOOLS)

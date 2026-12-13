@@ -83,7 +83,7 @@ export interface RoutineToolHost {
   scheduler: RoutineScheduler;
   // A turn the owner opened by writing in a task no routine started.
   mayConfirm(threadId: string): Promise<boolean>;
-  // The New tasks settings a routine of this coworker starts with; refuses
+  // The New tasks settings a routine of this bot starts with; refuses
   // when one is missing.
   startSettings(botId: string): StartSettings;
   projectName(projectId: string): Promise<string>;
@@ -174,7 +174,7 @@ const filterFields = {
   pick: z
     .array(z.string())
     .optional()
-    .describe("The fields the coworker sees of each event, in this order; nothing else of it."),
+    .describe("The fields the bot sees of each event, in this order; nothing else of it."),
 };
 
 export type EventRoutine = Routine & { trigger: EventTrigger };
@@ -311,7 +311,7 @@ export function conditionsInWords(filter: EventFilter, language: Language): stri
 }
 
 // The card's lines about an event routine: what it waits for, what the
-// coworker sees of it, how often, and full access when its tasks have it.
+// bot sees of it, how often, and full access when its tasks have it.
 function eventLines(
   trigger: EventTrigger,
   coworker: string,
@@ -557,7 +557,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
 
   const listed = (routine: Routine, full: boolean) => ({
     id: routine.id,
-    coworker: { id: routine.botId, name: store.find(routine.botId)?.name ?? null },
+    bot: { id: routine.botId, name: store.find(routine.botId)?.name ?? null },
     name: routine.name,
     enabled: routine.enabled,
     pausedReason: routine.pausedReason,
@@ -720,11 +720,11 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       name: "routine_list",
       description: agentText.tools.routineList,
       parameters: z.object({
-        coworker: z.string().trim().min(1).optional().describe("A coworker's id or name."),
+        bot: z.string().trim().min(1).optional().describe("A bot's id or name."),
       }),
-      execute: ({ coworker }) => {
-        if (coworker !== undefined) {
-          const botId = resolveBot(store, coworker);
+      execute: ({ bot }) => {
+        if (bot !== undefined) {
+          const botId = resolveBot(store, bot);
           return JSON.stringify({
             routines: data.routinesOf(store, botId).map((routine) => listed(routine, true)),
           });
@@ -741,7 +741,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       name: "routine_create",
       description: agentText.tools.routineCreate,
       parameters: z.object({
-        coworker: z.string().trim().min(1).describe("The coworker's id or name."),
+        bot: z.string().trim().min(1).describe("The bot's id or name."),
         name: botNameSchema.describe("A short name the owner recognises."),
         message: message.describe("Everything the routine's task is told."),
         ...triggerFields,
@@ -757,7 +757,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         maxPerHour,
       }),
       execute: async (input, ctx, via) => {
-        const botId = resolveBot(store, input.coworker);
+        const botId = resolveBot(store, input.bot);
         if (input.onEvent === true && (input.cron !== undefined || input.runAt !== undefined))
           throw new BotsError("invalid", agentText.routines.oneEventTrigger);
         if (
@@ -1058,11 +1058,11 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
   ];
 }
 
-// A coworker's own routines, for its own tasks.
+// A bot's own routines, for its own tasks.
 export function coworkerRoutinesTool(host: RoutineToolHost): RoutineTool {
   const { store } = host;
   return tool({
-    name: "coworker_routines",
+    name: "bot_routines",
     description: agentText.tools.coworkerRoutines,
     parameters: z.object({}),
     execute: (_input, ctx) => {

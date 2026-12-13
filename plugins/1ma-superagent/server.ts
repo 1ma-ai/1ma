@@ -625,7 +625,7 @@ export function createPlugin(options: SuperagentOptions = {}) {
       control: release.control,
       releases: release.releases,
       incidents: release.incidents,
-      // An incident task is never the coworker's: this plugin started it.
+      // An incident task is never the bot's: this plugin started it.
       actor: async (call) => {
         if (release.incidents.running(call.threadId) !== undefined)
           return release.control() ? release.incidents.actor(call.threadId) : null;

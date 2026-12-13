@@ -321,7 +321,7 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   return { suggestions, popover: popoverShape, paneMenu, moveTile, modelTone };
 }
 
-// A dialog of the 1ma-bots plugin: removing a coworker asks first; Escape
+// A dialog of the 1ma-bots plugin: removing a bot asks first; Escape
 // closes the question.
 // The offer to compact before sending. The server makes it only for a
 // provider that reports a prompt-cache lifetime, which the e2e stub does
@@ -461,12 +461,12 @@ export async function measureSend(page, { device, name, threadId, workingThreadI
 
 export async function measurePluginDialog(page, { name, botId }) {
   await page.goto(`${server.url}/plugins/${BOTS}/bots/${botId}`);
-  const remove = page.getByRole("button", { name: "Remove coworker", exact: true });
+  const remove = page.getByRole("button", { name: "Remove bot", exact: true });
   await waitDrawn(page, remove, `${name}-bot-page`);
   // The project for a new chat: a native select, which takes a field's shape.
   const select = await ownShape(page.locator("#bot-new-chat-project"));
   await remove.click();
-  const dialog = page.getByRole("dialog", { name: "Remove coworker", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Remove bot", exact: true });
   await dialog.waitFor({ timeout: 10_000 });
   await shoot(page, `${name}-bot-dialog`);
   const shape = await ownShape(dialog);
