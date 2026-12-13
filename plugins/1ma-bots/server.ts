@@ -2600,7 +2600,9 @@ export default function botsPlugin(
                         ? "proposed"
                         : !routine.enabled
                           ? "off"
-                          : (routine.pausedReason ?? "on")),
+                          : routine.pausedReason === null
+                            ? "on"
+                            : agentText.terminal.paused[routine.pausedReason]),
                     routine.schedule,
                     routine.nextRunAt === null ? "" : new Date(routine.nextRunAt).toISOString(),
                   ].join("\t"),

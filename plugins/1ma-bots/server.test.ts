@@ -7808,6 +7808,19 @@ describe("routines on the owner's pages and in the terminal", () => {
     expect(await t.cli(["routines", other.id])).toMatchObject({ exitCode: 0, stdout: "" });
     expect(await t.cli(["routines", "Nobody"])).toMatchObject({ exitCode: 1 });
   });
+  it("say a routine of a hidden bot waits for the bot, in the terminal's words", async () => {
+    const t = await owner();
+    const routine = t.make("Weekly ads report");
+    await t.rpc("bots.v1.setHidden", { botId: t.bot.id, hidden: true });
+    const listed = await t.cli(["routines"]);
+    expect(listed).toMatchObject({ exitCode: 0 });
+    expect(listed.stdout).toMatch(
+      new RegExp(`^${routine.id}\tWeekly ads report\tMarketer\tbot-hidden\t`, "u"),
+    );
+    expect(listed.stdout).not.toMatch(/coworker/iu);
+    const json = JSON.parse((await t.cli(["routines", "--json"])).stdout);
+    expect(json.routines).toMatchObject([{ id: routine.id, pausedReason: "coworker-hidden" }]);
+  });
 
   it("are run, paused, resumed and deleted by the owner in the terminal without a card", async () => {
     const t = await owner();

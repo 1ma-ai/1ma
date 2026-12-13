@@ -625,6 +625,11 @@ export const agentText = {
     routines: (max: number) => `List routines, a bot's or all; at most ${max}`,
     routinesOf: "A bot's id or name; all bots when left out",
     moreRoutines: (count: number) => `${count} more; name a bot to see its own`,
+    paused: {
+      configuration: "configuration",
+      failures: "failures",
+      "coworker-hidden": "bot-hidden",
+    },
     routineId: "The routine's id, from bot routines",
     routineRun: "Run a routine now",
     routinePause: "Pause a routine: it starts no tasks until it is resumed",
