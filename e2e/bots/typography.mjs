@@ -529,10 +529,13 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
       .first();
   const working = glyph(statusThreads.working, "Task working");
   await working.waitFor({ timeout: 30_000 });
+  const waiting = glyph(statusThreads.input, "Task needs user input");
+  await waiting.waitFor({ timeout: 30_000 });
   const done = glyph(statusThreads.done, "Unread task succeeded");
   await done.waitFor({ timeout: 30_000 });
   const status = {
     working: await working.evaluate((n) => getComputedStyle(n).color),
+    input: await waiting.evaluate((n) => getComputedStyle(n).color),
     done: await done.evaluate((n) => {
       const style = getComputedStyle(n);
       return { color: style.backgroundColor, width: style.width, height: style.height };

@@ -2076,10 +2076,19 @@ describe("1ma theme typography", () => {
   const TEXT = { light: "oklch(0.21 0.006 285.885)", dark: "oklch(0.97 0 0)" };
   const INK = { light: "oklch(0.3211 0 0)", dark: "oklch(0.81 0 0)" };
   const THREAD_TITLE = "Typography sample";
-  // Status glyph colors: working blue, finished and unread a green dot.
+  // Status glyph colors, quiet beside the text: working blue, waiting for
+  // an answer amber, finished and unread a green dot.
   const STATUS = {
-    light: { working: "oklch(0.55 0.2 260)", done: "oklch(0.62 0.15 155)" },
-    dark: { working: "oklch(0.72 0.14 255)", done: "oklch(0.75 0.15 155)" },
+    light: {
+      working: "oklch(0.56 0.16 258)",
+      input: "oklch(0.64 0.12 62)",
+      done: "oklch(0.63 0.12 155)",
+    },
+    dark: {
+      working: "oklch(0.72 0.11 252)",
+      input: "oklch(0.78 0.11 70)",
+      done: "oklch(0.75 0.12 155)",
+    },
   };
   const assertOneMaPalette = (appearance) => {
     assert.equal(appearance.themeId, PALETTE, "a server where nobody chose a palette uses 1ma's");
@@ -2124,6 +2133,7 @@ describe("1ma theme typography", () => {
       const cards = await server.api("GET", `/threads/${questionThread}/interactions`);
       return cards.some((card) => card.status === "pending");
     });
+    statusThreads.input = questionThread;
     pluginBot = await createBot("Typography Bot", { role: "Sample" });
     await server.api("POST", `/threads/${statusThreads.working}/queued-messages`, {
       input: [{ type: "text", text: QUEUED, mentions: [] }],
@@ -2404,13 +2414,14 @@ describe("1ma theme typography", () => {
             };
 
             const assertStatus = async (status) => {
-              const [working, done] = await colorsOf(page, [
+              const [working, input, done] = await colorsOf(page, [
                 STATUS[theme].working,
+                STATUS[theme].input,
                 STATUS[theme].done,
               ]);
               assert.deepEqual(
                 status,
-                { working, done: { color: done, width: "6px", height: "6px" } },
+                { working, input, done: { color: done, width: "6px", height: "6px" } },
                 "task states take bb's status tokens under every palette",
               );
             };

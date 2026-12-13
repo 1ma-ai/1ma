@@ -21,12 +21,12 @@ regenerated; the component registry is rebuilt.
  .../thread/ThreadStatusGlyph.test.tsx         | 32 ++++++++
  .../components/thread/ThreadStatusGlyph.tsx   |  8 +-
  apps/app/src/components/ui/theme.css          |  9 +++
- apps/app/src/components/ui/theme.test.ts      | 15 ++++
+ apps/app/src/components/ui/theme.test.ts      | 31 ++++++++
  apps/mobile/global.css                        |  3 +
  apps/mobile/src/theme/theme.native.ts         | 75 +++++++++++++++++++
  .../r/sidebar-row-classes.json                |  2 +-
  .../src/components/ui/sidebar-row-classes.ts  |  6 +-
- 10 files changed, 204 insertions(+), 29 deletions(-)
+ 10 files changed, 220 insertions(+), 29 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 index 2a55a41..b7a0390 100644
@@ -261,7 +261,7 @@ index a741dde..13c4148 100644
    --diff-removed: oklch(0.72 0.19 22);
    --pr-merged: oklch(0.68 0.18 295);
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index 1055ce6..16d8e9a 100644
+index 1055ce6..1133cf0 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
 @@ -40,6 +40,8 @@ const REQUIRED_RAMP_TOKENS = [
@@ -273,7 +273,7 @@ index 1055ce6..16d8e9a 100644
  interface OklchColor {
    lightness: number;
    chroma: number;
-@@ -498,3 +500,16 @@ describe("theme.css shimmer paint scope", () => {
+@@ -498,3 +500,32 @@ describe("theme.css shimmer paint scope", () => {
      expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
    });
  });
@@ -286,6 +286,22 @@ index 1055ce6..16d8e9a 100644
 +        expect(variableValue(modeBlock(mode), `status-${state}`)).toMatch(
 +          /^oklch\(/,
 +        );
++      }
++    }
++  });
++
++  it("stay quiet beside the text, at most 0.16 chroma in light and 0.12 in dark", () => {
++    const most = { light: 0.16, dark: 0.12 } as const;
++    for (const mode of MODES) {
++      for (const state of STATUS_TOKENS) {
++        const color = parseOklch(
++          variableValue(modeBlock(mode), `status-${state}`),
++        );
++        expect({ mode, state, quiet: color.chroma <= most[mode] }).toEqual({
++          mode,
++          state,
++          quiet: true,
++        });
 +      }
 +    }
 +  });
