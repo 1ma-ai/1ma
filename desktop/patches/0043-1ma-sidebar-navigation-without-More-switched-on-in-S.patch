@@ -1,0 +1,945 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sun, 13 Dec 2026 16:15:45 +0100
+Subject: [PATCH] 1ma: sidebar navigation without More, switched on in Settings
+
+---
+ .../settings/settings-search.test.ts          |   9 +
+ .../sidebar/SidebarNavigationHost.test.tsx    |  26 +-
+ .../sidebar/SidebarNavigationList.test.tsx    | 179 +++++------
+ .../sidebar/SidebarNavigationRail.test.tsx    | 285 +++---------------
+ plugins/navigation/app.test.tsx               |  48 +--
+ 5 files changed, 161 insertions(+), 386 deletions(-)
+
+diff --git a/apps/app/src/components/settings/settings-search.test.ts b/apps/app/src/components/settings/settings-search.test.ts
+index 1f7c351..57c7d81 100644
+--- a/apps/app/src/components/settings/settings-search.test.ts
++++ b/apps/app/src/components/settings/settings-search.test.ts
+@@ -59,6 +59,15 @@ describe("searchSettings", () => {
+     ]);
+   });
+ 
++  it("finds the sidebar navigation block without a navigation provider choice", () => {
++    expect(searchTitles("sidebar navigation")[0]).toBe(
++      "Appearance › Sidebar navigation",
++    );
++    expect(searchTitles("hide panels")).toEqual([
++      "Appearance › Sidebar navigation",
++    ]);
++  });
++
+   it("matches words in any order and ignores case and extra spaces", () => {
+     expect(searchTitles("  PREFIX   branch ")).toEqual([
+       "General › New branch prefix",
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
+index b33d387..16e2b7f 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
+@@ -5,6 +5,7 @@ import {
+   fireEvent,
+   render,
+   screen,
++  waitFor,
+ } from "@testing-library/react";
+ import { createStore, Provider } from "jotai";
+ import { MemoryRouter, useLocation } from "react-router-dom";
+@@ -44,7 +45,6 @@ import { registerNavigationPlugin } from "@/test/fixtures/navigation-plugin";
+ import {
+   SidebarNavigationProviderMount,
+   SidebarNavigationRegion,
+-  useSidebarNavigationCustomize,
+ } from "./SidebarNavigationHost";
+ import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
+ import {
+@@ -52,7 +52,6 @@ import {
+   sidebarNavigationProviderAtom,
+   useResolvedSidebarNavigation,
+ } from "./sidebarNavigationProvider";
+-import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
+ 
+ const mocks = vi.hoisted(() => ({ toastError: vi.fn() }));
+ 
+@@ -136,19 +135,13 @@ function registerDocsPanel() {
+ function Harness({ splitEnabled = false }: { splitEnabled?: boolean }) {
+   const location = useLocation();
+   const resolved = useResolvedSidebarNavigation();
+-  const customize = useSidebarNavigationCustomize();
+   return (
+-    <SidebarNavigationModelProvider
+-      onOpenCustomize={customize.open}
+-      splitEnabled={splitEnabled}
+-    >
+-      <SidebarNavigationRegion
+-        placement={sidebarNavigationPlacement(resolved)}
+-        customize={customize}
+-      >
++    <SidebarNavigationModelProvider splitEnabled={splitEnabled}>
++      <SidebarNavigationRegion placement={sidebarNavigationPlacement(resolved)}>
+         <SidebarNavigationProviderMount resolved={resolved} />
+       </SidebarNavigationRegion>
+       <output data-testid="pathname">{location.pathname}</output>
++      <output data-testid="hash">{location.hash}</output>
+     </SidebarNavigationModelProvider>
+   );
+ }
+@@ -192,8 +185,6 @@ function region(): HTMLElement {
+   return element;
+ }
+ 
+-await SidebarVisibilityCustomize.preload();
+-
+ beforeEach(async () => {
+   vi.clearAllMocks();
+   window.localStorage.clear();
+@@ -516,7 +507,7 @@ describe("sidebar navigation providers", () => {
+     expect(screen.getByTestId("sidebar-navigation-list")).toBeDefined();
+   });
+ 
+-  it("opens bb's customize editor beside a plugin's navigation", async () => {
++  it("opens Sidebar navigation settings from a plugin's navigation", async () => {
+     registerPlugin((app) =>
+       app.slots.experimental_sidebarNavigation({
+         id: "nav",
+@@ -529,7 +520,12 @@ describe("sidebar navigation providers", () => {
+ 
+     fireEvent.click(screen.getByRole("button", { name: "Arrange" }));
+ 
+-    expect(await screen.findByTestId("nav-rail-customize")).toBeDefined();
++    await waitFor(() =>
++      expect(screen.getByTestId("pathname").textContent).toBe(
++        "/settings/appearance",
++      ),
++    );
++    expect(screen.getByTestId("hash").textContent).toBe("#sidebar-navigation");
+   });
+ 
+   it("replaces a crashing plugin provider with the bundled provider for the same placement", () => {
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
+index 5b74b51..a55b385 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
+@@ -41,10 +41,9 @@ import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/pl
+ import {
+   SidebarNavigationProviderMount,
+   SidebarNavigationRegion,
+-  useSidebarNavigationCustomize,
+ } from "./SidebarNavigationHost";
+ import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
+-import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
++import { SidebarNavigationSettings } from "@/components/settings/SidebarNavigationSettings";
+ 
+ const mocks = vi.hoisted(() => ({
+   dispatch: vi.fn(),
+@@ -77,15 +76,13 @@ const PINNED_KEYS = ALL_KEYS.filter((key) => key !== "__bb__/search-threads");
+ 
+ function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
+   const location = useLocation();
+-  const customize = useSidebarNavigationCustomize();
+   return (
+     <SidebarNavigationModelProvider
+       onNavigate={mocks.onNavigate}
+       onNewChat={mocks.onNewChat}
+-      onOpenCustomize={customize.open}
+       splitEnabled={splitEnabled}
+     >
+-      <SidebarNavigationRegion placement="list" customize={customize}>
++      <SidebarNavigationRegion placement="list">
+         <SidebarNavigationProviderMount
+           resolved={{
+             kind: "plugin",
+@@ -95,6 +92,10 @@ function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
+         />
+       </SidebarNavigationRegion>
+       <output data-testid="pathname">{location.pathname}</output>
++      <output data-testid="hash">{location.hash}</output>
++      <section data-testid="settings">
++        <SidebarNavigationSettings />
++      </section>
+     </SidebarNavigationModelProvider>
+   );
+ }
+@@ -149,6 +150,21 @@ function rowLabels(): string[] {
+   return rowButtons(list()).map((button) => button.textContent ?? "");
+ }
+ 
++function settingSwitch(label: string): HTMLElement {
++  return within(screen.getByTestId("settings")).getByRole("switch", {
++    name: `Show ${label} in sidebar`,
++  });
++}
++
++function settingRows(): string[] {
++  return within(screen.getByTestId("settings"))
++    .getAllByRole("switch")
++    .map(
++      (control) =>
++        `${control.getAttribute("aria-label")?.replace(/^Show (.*) in sidebar$/u, "$1")}:${control.getAttribute("aria-checked")}`,
++    );
++}
++
+ function rowBadge(itemId: string): Element | null {
+   return list().querySelector(
+     `[data-sidebar-navigation-item="${itemId}"] [data-nav-rail-badge]`,
+@@ -178,8 +194,6 @@ function registerDocsBadge(badge: ExperimentalBadge) {
+   registerDocs(() => useSyncExternalStore(subscribe, () => badge));
+ }
+ 
+-await SidebarVisibilityCustomize.preload();
+-
+ beforeEach(async () => {
+   vi.clearAllMocks();
+   resetPluginFrontendBootStateForTest();
+@@ -197,46 +211,31 @@ afterEach(() => {
+ });
+ 
+ describe("SidebarNavigationList", () => {
+-  it("labels each visible destination in a row and puts hidden ones, New thread included, behind More", async () => {
++  it("labels each visible destination in a row and draws no More row for hidden ones", () => {
+     renderList(THREAD_PATH, {
+       visibleKeys: ["__bb__/extensions", "garden/docs"],
+     });
+ 
+-    expect(rowLabels()).toEqual(["Plugins", "Docs", "More"]);
+-
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
++    expect(rowLabels()).toEqual(["Plugins", "Docs"]);
+     expect(
+-      within(menu)
+-        .getAllByRole("menuitem")
+-        .map((item) => item.textContent),
+-    ).toEqual([
+-      "New thread",
+-      "Search threads",
+-      "Skills",
+-      "Customize navigation",
+-    ]);
++      within(list()).queryByRole("button", { name: /^More\b/u }),
++    ).toBeNull();
+   });
+ 
+-  it("shows only New thread and Search threads before the user customizes, with every other destination under More", async () => {
++  it("shows only New thread and Search threads by default and lists the rest switched off in Settings", () => {
+     renderList(THREAD_PATH, { visibleKeys: "defaults" });
+ 
+-    expect(rowLabels()).toEqual(["New thread", "Search threads", "More"]);
+-
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
+-    expect(
+-      within(menu)
+-        .getAllByRole("menuitem")
+-        .map((item) => item.textContent),
+-    ).toEqual(["Plugins", "Skills", "Docs", "Customize navigation"]);
++    expect(rowLabels()).toEqual(["New thread", "Search threads"]);
++    expect(settingRows()).toEqual([
++      "New thread:true",
++      "Search threads:true",
++      "Plugins:false",
++      "Skills:false",
++      "Docs:false",
++    ]);
+   });
+ 
+-  it("puts a plugin panel that registers after the user customized under More", async () => {
++  it("lists a plugin panel that registers after the user customized in Settings, switched off", () => {
+     const store = createStore();
+     renderList(THREAD_PATH, {
+       store,
+@@ -260,15 +259,15 @@ describe("SidebarNavigationList", () => {
+       ),
+     );
+ 
+-    expect(rowLabels()).toEqual(["New thread", "Docs", "More"]);
++    expect(rowLabels()).toEqual(["New thread", "Docs"]);
+     expect(store.get(pluginNavVisiblePanelKeysAtom)).not.toContain(
+       "demo/board",
+     );
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
+-    expect(within(menu).getByRole("menuitem", { name: "Board" })).toBeDefined();
++    expect(settingSwitch("Board").getAttribute("aria-checked")).toBe("false");
++
++    fireEvent.click(settingSwitch("Board"));
++
++    expect(rowLabels()).toEqual(["New thread", "Docs", "Board"]);
+   });
+ 
+   it("keeps a stored list whose order predates Search threads without adding Search", async () => {
+@@ -281,15 +280,8 @@ describe("SidebarNavigationList", () => {
+     store.set(pluginNavVisiblePanelKeysAtom, ["__bb__/new-thread"]);
+     renderList(THREAD_PATH, { store, visibleKeys: "defaults" });
+ 
+-    expect(rowLabels()).toEqual(["New thread", "More"]);
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-    const editor = await screen.findByTestId("sidebar-navigation-customize");
+-    fireEvent.click(within(editor).getByRole("checkbox", { name: /Plugins/u }));
++    expect(rowLabels()).toEqual(["New thread"]);
++    fireEvent.click(settingSwitch("Plugins"));
+ 
+     await waitFor(() =>
+       expect(store.get(pluginNavVisiblePanelKeysAtom)).toEqual([
+@@ -297,10 +289,10 @@ describe("SidebarNavigationList", () => {
+         "__bb__/extensions",
+       ]),
+     );
+-    expect(rowLabels()).toEqual(["New thread", "Plugins", "More"]);
++    expect(rowLabels()).toEqual(["New thread", "Plugins"]);
+   });
+ 
+-  it("scrolls the destinations, New thread among them, keeping More in view", () => {
++  it("scrolls the destinations, New thread among them", () => {
+     renderList(THREAD_PATH);
+ 
+     const destinations = screen.getByTestId("sidebar-navigation-destinations");
+@@ -308,31 +300,27 @@ describe("SidebarNavigationList", () => {
+     expect(
+       rowButtons(destinations).map((button) => button.textContent),
+     ).toEqual(["New thread", "Plugins", "Skills", "Docs"]);
+-    const more = within(list()).getByRole("button", { name: "More" });
+-    expect(destinations.contains(more)).toBe(false);
+   });
+ 
+-  it("hides New thread from Customize like any other row", async () => {
++  it("hides New thread from Settings like any other row", () => {
+     const store = createStore();
+     renderList(THREAD_PATH, { store });
+ 
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-    const editor = await screen.findByTestId("sidebar-navigation-customize");
+-    fireEvent.click(
+-      within(editor).getByRole("checkbox", { name: /New thread/u }),
+-    );
++    fireEvent.click(settingSwitch("New thread"));
+ 
+-    expect(rowLabels()).toEqual(["Plugins", "Skills", "Docs", "More"]);
++    expect(rowLabels()).toEqual(["Plugins", "Skills", "Docs"]);
+     expect(store.get(pluginNavVisiblePanelKeysAtom)).not.toContain(
+       "__bb__/new-thread",
+     );
+   });
+ 
++  it("draws nothing when every destination is switched off", () => {
++    renderList(THREAD_PATH, { visibleKeys: [] });
++
++    expect(screen.queryByTestId("sidebar-navigation-list")).toBeNull();
++    expect(settingRows()).toContain("Plugins:false");
++  });
++
+   it("marks the open plugin panel as the current page", () => {
+     renderList(DOCS_PATH);
+ 
+@@ -367,50 +355,15 @@ describe("SidebarNavigationList", () => {
+     expect(mark?.textContent).toBe("Hot 85%");
+   });
+ 
+-  it("marks More when a badged destination is hidden under it", () => {
++  it("draws no badge for a hidden destination", () => {
+     registerDocsBadge({ label: "Needs review" });
+     renderList(THREAD_PATH, { visibleKeys: ["__bb__/extensions"] });
+ 
+-    const more = within(list()).getByRole("button", {
+-      name: "More, Docs: Needs review",
+-    });
+-    expect(more.querySelector('[data-nav-rail-badge="dot"]')).not.toBeNull();
++    expect(rowLabels()).toEqual(["Plugins"]);
++    expect(list().querySelector("[data-nav-rail-badge]")).toBeNull();
+   });
+ 
+-  it("customizes the list from More and returns focus to More", async () => {
+-    renderList(THREAD_PATH);
+-    const more = within(list()).getByRole("button", { name: "More" });
+-
+-    fireEvent.keyDown(more, { key: "Enter" });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-
+-    const editor = await screen.findByTestId("sidebar-navigation-customize");
+-    const checklist = within(editor).getByRole("list", {
+-      name: "Sidebar navigation",
+-    });
+-    fireEvent.click(
+-      within(checklist).getByRole("checkbox", { name: /Skills/u }),
+-    );
+-    expect(rowLabels()).not.toContain("Skills");
+-
+-    fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
+-    await waitFor(() =>
+-      expect(screen.queryByTestId("sidebar-navigation-customize")).toBeNull(),
+-    );
+-    expect(document.activeElement).toBe(more);
+-  });
+-
+-  it("hides More when nothing is hidden", () => {
+-    renderList(THREAD_PATH, {
+-      visibleKeys: ALL_KEYS,
+-    });
+-
+-    expect(rowLabels()).not.toContain("More");
+-  });
+-
+-  it("opens a row's options from its menu button and customizes from there", async () => {
++  it("opens Sidebar navigation settings from a row's menu", async () => {
+     renderList(THREAD_PATH);
+ 
+     fireEvent.keyDown(
+@@ -427,16 +380,20 @@ describe("SidebarNavigationList", () => {
+     ).toEqual([
+       "View details",
+       "Hide from sidebar",
+-      "Customize navigation",
++      "Sidebar settings…",
+       "Disable",
+     ]);
+     fireEvent.click(
+-      within(menu).getByRole("menuitem", { name: "Customize navigation" }),
++      within(menu).getByRole("menuitem", { name: "Sidebar settings…" }),
+     );
+ 
+-    expect(
+-      await screen.findByTestId("sidebar-navigation-customize"),
+-    ).toBeDefined();
++    await waitFor(() =>
++      expect(screen.getByTestId("pathname").textContent).toBe(
++        "/settings/appearance",
++      ),
++    );
++    expect(screen.getByTestId("hash").textContent).toBe("#sidebar-navigation");
++    expect(mocks.onNavigate).toHaveBeenCalled();
+   });
+ 
+   it("shows where a plugin panel sits when it is open in a split", () => {
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
+index c385ae0..1a2a0ce 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
+@@ -52,7 +52,6 @@ import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/pl
+ import {
+   SidebarNavigationProviderMount,
+   SidebarNavigationRegion,
+-  useSidebarNavigationCustomize,
+ } from "./SidebarNavigationHost";
+ import {
+   sidebarNavigationProviderAtom,
+@@ -61,7 +60,7 @@ import {
+ import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
+ import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
+ import { NavRailSettingsButton } from "./NavRailSettingsButton";
+-import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
++import { SidebarNavigationSettings } from "@/components/settings/SidebarNavigationSettings";
+ import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
+ 
+ const mocks = vi.hoisted(() => ({
+@@ -191,12 +190,10 @@ function RailHarness({
+   const closeMobileSidebar = useCloseMobileSidebar();
+   const location = useLocation();
+   const isSettings = location.pathname.startsWith(SETTINGS_ROUTE_PATH);
+-  const customize = useSidebarNavigationCustomize();
+   return (
+     <SidebarNavigationModelProvider
+       onNavigate={mocks.onNavigate}
+       onNewChat={mocks.onNewChat}
+-      onOpenCustomize={customize.open}
+       splitEnabled={false}
+     >
+       {useLayout ? (
+@@ -214,7 +211,7 @@ function RailHarness({
+         </>
+       ) : (
+         <>
+-          <SidebarNavigationRegion placement="rail" customize={customize}>
++          <SidebarNavigationRegion placement="rail">
+             <SidebarNavigationProviderMount
+               resolved={{ kind: "plugin", slot, fallback: null }}
+             />
+@@ -227,6 +224,10 @@ function RailHarness({
+       )}
+       <RailNewThreadButton />
+       <output data-testid="pathname">{location.pathname}</output>
++      <output data-testid="hash">{location.hash}</output>
++      <section data-testid="settings">
++        <SidebarNavigationSettings />
++      </section>
+     </SidebarNavigationModelProvider>
+   );
+ }
+@@ -337,12 +338,16 @@ function registerDocsBadge(initial: ExperimentalBadge | null) {
+   };
+ }
+ 
++function settingSwitch(label: string): HTMLElement {
++  return within(screen.getByTestId("settings")).getByRole("switch", {
++    name: `Show ${label} in sidebar`,
++  });
++}
++
+ function pathname(): string | null {
+   return screen.getByTestId("pathname").textContent;
+ }
+ 
+-await SidebarVisibilityCustomize.preload();
+-
+ beforeEach(async () => {
+   vi.clearAllMocks();
+   resetPluginFrontendBootStateForTest();
+@@ -393,7 +398,7 @@ describe("Rail", () => {
+     },
+   );
+ 
+-  it("lists Home, the visible destinations, More, and Settings, with New thread left to the header", () => {
++  it("lists Home, the visible destinations, and Settings, with New thread left to the header", () => {
+     renderRail(THREAD_PATH);
+ 
+     expect(railLabels()).toEqual([
+@@ -401,7 +406,6 @@ describe("Rail", () => {
+       "Plugins",
+       "Skills",
+       "Docs",
+-      "More",
+       "Settings",
+     ]);
+     expect(currentRailLabels()).toEqual(["Home"]);
+@@ -699,22 +703,15 @@ describe("Rail", () => {
+     ).toBeNull();
+   });
+ 
+-  it("marks More and the More menu item for a badged destination hidden under More", async () => {
++  it("draws no badge for a destination hidden from the rail", () => {
+     registerDocsBadge({ count: 2, label: "2 open pages" });
+ 
+     renderRail(THREAD_PATH, {
+       visibleKeys: ["__bb__/new-thread", "__bb__/extensions"],
+     });
+ 
+-    const more = railButton("More, Docs: 2 open pages");
+-    expect(more.querySelector('[data-nav-rail-badge="dot"]')).not.toBeNull();
+-    fireEvent.keyDown(more, { key: "Enter" });
+-    const item = await screen.findByRole("menuitem", {
+-      name: "Docs, 2 open pages",
+-    });
+-    expect(
+-      item.querySelector('[data-nav-rail-badge="count"]')?.textContent,
+-    ).toBe("2");
++    expect(railLabels()).toEqual(["Home", "Plugins", "Settings"]);
++    expect(rail().querySelector("[data-nav-rail-badge]")).toBeNull();
+   });
+ 
+   it.each([
+@@ -762,53 +759,10 @@ describe("Rail", () => {
+     expect(mark?.textContent).toBe("");
+   });
+ 
+-  it("colors the More dot with the strongest tone hidden under it", () => {
+-    setPluginSlotRegistrations(
+-      "garden",
+-      registrationSet({
+-        navPanels: [
+-          {
+-            id: "docs",
+-            title: "Docs",
+-            icon: "BookOpen",
+-            path: "docs",
+-            component: () => null,
+-            experimental_useBadge: () => ({ count: 2, label: "2 drafts" }),
+-          },
+-          {
+-            id: "alerts",
+-            title: "Alerts",
+-            icon: "Bell",
+-            path: "alerts",
+-            component: () => null,
+-            experimental_useBadge: () => ({
+-              tone: "warning",
+-              label: "1 due today",
+-            }),
+-          },
+-        ],
+-      }),
+-    );
+-
+-    renderRail(THREAD_PATH, { visibleKeys: ["__bb__/extensions"] });
+-
+-    const more = railButton("More, Docs: 2 drafts, Alerts: 1 due today");
+-    expect(
+-      more
+-        .querySelector("[data-nav-rail-badge]")
+-        ?.getAttribute("data-nav-badge-tone"),
+-    ).toBe("warning");
+-  });
+-
+-  it("shows Home, Search threads, More, and Settings in the rail before the user customizes", () => {
++  it("shows Home, Search threads, and Settings in the rail by default", () => {
+     renderRail(THREAD_PATH, { visibleKeys: "defaults" });
+ 
+-    expect(railLabels()).toEqual([
+-      "Home",
+-      "Search threads",
+-      "More",
+-      "Settings",
+-    ]);
++    expect(railLabels()).toEqual(["Home", "Search threads", "Settings"]);
+   });
+ 
+   it("keeps hidden destinations out of the rail", () => {
+@@ -816,10 +770,10 @@ describe("Rail", () => {
+       visibleKeys: ["__bb__/new-thread", "__bb__/extensions"],
+     });
+ 
+-    expect(railLabels()).toEqual(["Home", "Plugins", "More", "Settings"]);
++    expect(railLabels()).toEqual(["Home", "Plugins", "Settings"]);
+   });
+ 
+-  it("leaves a panel hidden from navigation out of the rail, More, and the remembered chrome", async () => {
++  it("leaves a panel hidden from navigation out of the rail, Settings, and the remembered chrome", async () => {
+     resetPluginSlotStoreForTest();
+     resetPluginFrontendBootStateForTest();
+     await registerNavigationPlugin();
+@@ -856,191 +810,47 @@ describe("Rail", () => {
+     });
+ 
+     expect(railLabels()).not.toContain("New chat here");
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-    await screen.findByRole("menuitem", { name: "Search threads" });
++    expect(settingSwitch("Search threads")).toBeDefined();
+     expect(
+-      screen.queryByRole("menuitem", { name: "New chat here" }),
++      within(screen.getByTestId("settings")).queryByRole("switch", {
++        name: "Show New chat here in sidebar",
++      }),
+     ).toBeNull();
+   });
+ 
+-  it("keeps hidden destinations reachable from More", async () => {
+-    renderRail(THREAD_PATH);
+-
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Search threads" }),
+-    );
+-
+-    expect(mocks.dispatch).toHaveBeenCalledWith("thread.search", null);
+-  });
+-
+-  it("opens the customize sheet from More on a compact viewport", async () => {
+-    renderRail(THREAD_PATH, { isCompactViewport: true });
+-
+-    fireEvent.click(railButton("More"));
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-
+-    const editor = await screen.findByTestId("nav-rail-customize");
+-    const list = within(editor).getByRole("list", {
+-      name: "Sidebar navigation",
+-    });
+-    fireEvent.click(within(list).getByRole("checkbox", { name: /Skills/u }));
+-    expect(railLabels()).toEqual([
+-      "Home",
+-      "Plugins",
+-      "Docs",
+-      "More",
+-      "Settings",
+-    ]);
+-  });
+-
+-  it.each([
+-    { name: "Docs", isCompactViewport: false },
+-    { name: "Search threads", isCompactViewport: false },
+-    { name: "Docs", isCompactViewport: true },
+-    { name: "Search threads", isCompactViewport: true },
+-  ])(
+-    "toggles $name visibility from its customization row (compact: $isCompactViewport) without activating it",
+-    async ({ name, isCompactViewport }) => {
+-      renderRail(THREAD_PATH, {
+-        visibleKeys: ["__bb__/skills"],
+-        isCompactViewport,
+-      });
+-      if (isCompactViewport) fireEvent.click(railButton("More"));
+-      else fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-      fireEvent.click(
+-        await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-      );
+-
+-      const editor = await screen.findByTestId("nav-rail-customize");
+-      const checkbox = within(editor).getByRole("checkbox", {
+-        name: `Show ${name} in sidebar`,
+-      });
+-      expect(checkbox.getAttribute("aria-checked")).toBe("false");
+-
+-      for (const checked of [true, false]) {
+-        fireEvent.click(within(editor).getByRole("button", { name }), {
+-          ctrlKey: !checked,
+-        });
+-        expect(checkbox.getAttribute("aria-checked")).toBe(String(checked));
+-        expect(railLabels().includes(name)).toBe(checked);
+-        expect(screen.getByTestId("nav-rail-customize")).toBe(editor);
+-        expect(pathname()).toBe(THREAD_PATH);
+-        expect(mocks.onNavigate).not.toHaveBeenCalled();
+-        expect(mocks.dispatch).not.toHaveBeenCalled();
+-      }
+-    },
+-  );
+-
+-  it("customizes the rail from a popover beside it without leaving Settings", async () => {
++  it("keeps hidden destinations reachable by switching them on in Settings", () => {
+     renderRail(THREAD_PATH);
+-    fireEvent.click(railButton("Settings"));
+-
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-
+-    const editor = await screen.findByTestId("nav-rail-customize");
+-    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+-    expect(currentRailLabels()).toEqual(["Settings"]);
+-    expect(rail().contains(editor)).toBe(false);
+ 
+-    const list = within(editor).getByRole("list", {
+-      name: "Sidebar navigation",
+-    });
+-    fireEvent.click(within(list).getByRole("checkbox", { name: /Skills/u }));
+-    expect(railLabels()).toEqual([
+-      "Home",
+-      "Plugins",
+-      "Docs",
+-      "More",
+-      "Settings",
+-    ]);
+-    fireEvent.click(
+-      within(list).getByRole("checkbox", { name: /Search threads/u }),
++    expect(settingSwitch("Search threads").getAttribute("aria-checked")).toBe(
++      "false",
+     );
++    fireEvent.click(settingSwitch("Search threads"));
+     expect(railLabels()).toEqual([
+       "Home",
+       "Search threads",
+       "Plugins",
++      "Skills",
+       "Docs",
+-      "More",
+       "Settings",
+     ]);
++    expect(pathname()).toBe(THREAD_PATH);
++    expect(mocks.dispatch).not.toHaveBeenCalled();
+ 
+-    fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
+-    await waitFor(() =>
+-      expect(screen.queryByTestId("nav-rail-customize")).toBeNull(),
+-    );
+-    expect(document.activeElement).toBe(railButton("More"));
+-    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
++    fireEvent.click(railButton("Search threads"));
++    expect(mocks.dispatch).toHaveBeenCalledWith("thread.search", null);
+   });
+ 
+-  it("opens the customize popover at the top of the navigation and keeps it there while More moves", async () => {
++  it("opens Sidebar navigation settings from a destination's menu", async () => {
+     renderRail(THREAD_PATH);
+-    let moreTop = 200;
+-    vi.spyOn(
+-      screen.getByTestId("sidebar-navigation-rail"),
+-      "getBoundingClientRect",
+-    ).mockImplementation(() => new DOMRect(12, 40, 52, 600));
+-    vi.spyOn(railButton("More"), "getBoundingClientRect").mockImplementation(
+-      () => new DOMRect(12, moreTop, 28, 28),
+-    );
+ 
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
++    fireEvent.contextMenu(railButton("Plugins"));
+     fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-    const editor = await screen.findByTestId("nav-rail-customize");
+-    const wrapper = editor.closest<HTMLElement>(
+-      "[data-radix-popper-content-wrapper]",
+-    );
+-    if (!wrapper) throw new Error("Expected the popover position wrapper");
+-    await waitFor(() => expect(wrapper.style.transform).toContain("40px"));
+-    const openedAt = wrapper.style.transform;
+-
+-    moreTop = 120;
+-    fireEvent(window, new Event("resize"));
+-    await new Promise((resolve) => setTimeout(resolve, 50));
+-
+-    expect(wrapper.style.transform).toBe(openedAt);
+-  });
+-
+-  it("opens the More menu beside the More button instead of at the top of the rail", async () => {
+-    renderRail(THREAD_PATH);
+-    vi.spyOn(railButton("Home"), "getBoundingClientRect").mockImplementation(
+-      () => new DOMRect(12, 40, 28, 28),
+-    );
+-    vi.spyOn(railButton("More"), "getBoundingClientRect").mockImplementation(
+-      () => new DOMRect(12, 200, 28, 28),
++      await screen.findByRole("menuitem", { name: "Sidebar settings…" }),
+     );
+ 
+-    const viewport = [
+-      vi
+-        .spyOn(document.documentElement, "clientWidth", "get")
+-        .mockReturnValue(1280),
+-      vi
+-        .spyOn(document.documentElement, "clientHeight", "get")
+-        .mockReturnValue(800),
+-    ];
+-
+-    try {
+-      fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-      const menu = await screen.findByTestId("nav-rail-more-menu");
+-      const wrapper = menu.closest<HTMLElement>(
+-        "[data-radix-popper-content-wrapper]",
+-      );
+-      if (!wrapper) throw new Error("Expected the menu position wrapper");
+-
+-      await waitFor(() =>
+-        expect(wrapper.style.transform).toBe("translate(52px, 200px)"),
+-      );
+-    } finally {
+-      for (const spy of viewport) spy.mockRestore();
+-    }
++    await waitFor(() => expect(pathname()).toBe("/settings/appearance"));
++    expect(screen.getByTestId("hash").textContent).toBe("#sidebar-navigation");
++    expect(currentRailLabels()).toEqual(["Settings"]);
+   });
+ 
+   it("keeps the header New thread button when stored preferences leave New thread out", () => {
+@@ -1050,22 +860,13 @@ describe("Rail", () => {
+     expect(mocks.onNewChat).toHaveBeenCalledTimes(1);
+   });
+ 
+-  it("offers no New thread row in Customize navigation", async () => {
++  it("offers no New thread row in Sidebar navigation settings", () => {
+     renderRail(THREAD_PATH);
+ 
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-
+-    const editor = await screen.findByTestId("nav-rail-customize");
+-    const list = within(editor).getByRole("list", {
+-      name: "Sidebar navigation",
+-    });
+     expect(
+-      within(list)
+-        .getAllByRole("checkbox")
+-        .map((checkbox) => checkbox.getAttribute("aria-label")),
++      within(screen.getByTestId("settings"))
++        .getAllByRole("switch")
++        .map((control) => control.getAttribute("aria-label")),
+     ).toEqual([
+       "Show Search threads in sidebar",
+       "Show Plugins in sidebar",
+diff --git a/plugins/navigation/app.test.tsx b/plugins/navigation/app.test.tsx
+index f666cdc..3f977da 100644
+--- a/plugins/navigation/app.test.tsx
++++ b/plugins/navigation/app.test.tsx
+@@ -133,10 +133,10 @@ function withBadge(
+ afterEach(cleanup);
+ 
+ describe("Rail", () => {
+-  it("draws Home and the visible destinations, leaving New thread to the header and hidden ones to More", () => {
++  it("draws Home and the visible destinations, leaving New thread to the header and drawing no More", () => {
+     renderRail([NEW_THREAD, SEARCH, PLUGINS, DOCS]);
+ 
+-    expect(railLabels()).toEqual(["Home", "Plugins", "Docs", "More"]);
++    expect(railLabels()).toEqual(["Home", "Plugins", "Docs"]);
+     expect(
+       screen.getByRole("button", { name: "Home" }).getAttribute("aria-current"),
+     ).toBe("page");
+@@ -204,7 +204,7 @@ describe("Rail", () => {
+     expect(mark?.textContent).toBe("");
+   });
+ 
+-  it("marks More with the strongest tone hidden under it and lists the hidden badges in its name", () => {
++  it("draws nothing for hidden destinations, badged or not", () => {
+     renderRail([
+       PLUGINS,
+       withBadge(DOCS, { count: 2, label: "2 drafts" }, { isVisible: false }),
+@@ -215,10 +215,8 @@ describe("Rail", () => {
+       ),
+     ]);
+ 
+-    const more = screen.getByRole("button", {
+-      name: "More, Docs: 2 drafts, Alerts: 1 due today",
+-    });
+-    expect(badgeOf(more)?.dataset.navBadgeTone).toBe("warning");
++    expect(railLabels()).toEqual(["Home", "Plugins"]);
++    expect(document.querySelectorAll("[data-nav-rail-badge]")).toHaveLength(0);
+   });
+ 
+   it("offers plugin actions only on plugin destinations", async () => {
+@@ -232,7 +230,7 @@ describe("Rail", () => {
+       within(hostMenu)
+         .getAllByRole("menuitem")
+         .map((item) => item.textContent),
+-    ).toEqual(["Hide from rail", "Customize navigation"]);
++    ).toEqual(["Hide from rail", "Sidebar settings…"]);
+     fireEvent.click(
+       within(hostMenu).getByRole("menuitem", { name: "Hide from rail" }),
+     );
+@@ -309,21 +307,35 @@ describe("Top list", () => {
+     ).toBeNull();
+   });
+ 
+-  it("shows More only when something is hidden, and activates hidden items from it", async () => {
+-    renderTopList([NEW_THREAD, PLUGINS]);
+-    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+-    cleanup();
++  it("draws only the visible rows, with no More row for hidden ones", () => {
++    renderTopList([NEW_THREAD, SEARCH, PLUGINS]);
+ 
+-    const view = renderTopList([NEW_THREAD, SEARCH, PLUGINS]);
+-    fireEvent.keyDown(screen.getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
++    expect(screen.queryByRole("button", { name: /^More\b/ })).toBeNull();
++    expect(
++      screen.queryByRole("button", { name: /^Search threads/ }),
++    ).toBeNull();
++    expect(
++      screen.getByRole("button", { name: "New thread (⌘N)" }),
++    ).toBeDefined();
++    expect(screen.getByRole("button", { name: "Plugins" })).toBeDefined();
++  });
++
++  it("draws nothing when every row is hidden", () => {
++    renderTopList([SEARCH, { ...PLUGINS, isVisible: false }]);
++
++    expect(screen.queryByTestId("sidebar-navigation-list")).toBeNull();
++  });
++
++  it("opens Sidebar settings from a row's menu", async () => {
++    const view = renderTopList([NEW_THREAD, PLUGINS]);
++
++    fireEvent.contextMenu(screen.getByRole("button", { name: "Plugins" }));
+     fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Search threads" }),
++      await screen.findByRole("menuitem", { name: "Sidebar settings…" }),
+     );
+ 
+     expect(view.inspection.sidebarNavigationCalls).toEqual([
+-      { method: "activate", itemId: SEARCH.id, target: "current" },
++      { method: "openCustomize" },
+     ]);
+   });
+ 
