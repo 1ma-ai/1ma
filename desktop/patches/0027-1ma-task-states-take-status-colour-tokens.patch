@@ -21,12 +21,12 @@ regenerated; the component registry is rebuilt.
  .../thread/ThreadStatusGlyph.test.tsx         | 32 ++++++++
  .../components/thread/ThreadStatusGlyph.tsx   |  8 +-
  apps/app/src/components/ui/theme.css          |  9 +++
- apps/app/src/components/ui/theme.test.ts      | 15 ++++
+ apps/app/src/components/ui/theme.test.ts      | 31 ++++++++
  apps/mobile/global.css                        |  3 +
  apps/mobile/src/theme/theme.native.ts         | 75 +++++++++++++++++++
  .../r/sidebar-row-classes.json                |  2 +-
  .../src/components/ui/sidebar-row-classes.ts  |  6 +-
- 10 files changed, 204 insertions(+), 29 deletions(-)
+ 10 files changed, 220 insertions(+), 29 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 index 2a55a41..b7a0390 100644
@@ -227,7 +227,7 @@ index 0ccdb50..441642b 100644
          />
        );
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index a741dde..13c4148 100644
+index a741dde..de90394 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
 @@ -56,6 +56,9 @@
@@ -244,9 +244,9 @@ index a741dde..13c4148 100644
    --warning-text: oklch(0.55 0.14 50);
    --success: oklch(0.7 0.15 155);
    --success-foreground: oklch(0.53 0.14 155);
-+  --status-working: oklch(0.55 0.2 260);
-+  --status-input: oklch(0.62 0.15 60);
-+  --status-unread: oklch(0.62 0.15 155);
++  --status-working: oklch(0.56 0.16 258);
++  --status-input: oklch(0.64 0.12 62);
++  --status-unread: oklch(0.63 0.12 155);
    --diff-added: oklch(0.4 0.13 163);
    --pr-merged: oklch(0.53 0.2 295);
    --brand-discord: oklch(0.5774 0.2091 273.85);
@@ -254,14 +254,14 @@ index a741dde..13c4148 100644
    --warning-text: oklch(0.75 0.16 50);
    --success: oklch(0.74 0.15 155);
    --success-foreground: var(--success);
-+  --status-working: oklch(0.72 0.14 255);
-+  --status-input: oklch(0.78 0.14 70);
-+  --status-unread: oklch(0.75 0.15 155);
++  --status-working: oklch(0.72 0.11 252);
++  --status-input: oklch(0.78 0.11 70);
++  --status-unread: oklch(0.75 0.12 155);
    --diff-added: oklch(0.77 0.17 163);
    --diff-removed: oklch(0.72 0.19 22);
    --pr-merged: oklch(0.68 0.18 295);
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index 1055ce6..16d8e9a 100644
+index 1055ce6..1133cf0 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
 @@ -40,6 +40,8 @@ const REQUIRED_RAMP_TOKENS = [
@@ -273,7 +273,7 @@ index 1055ce6..16d8e9a 100644
  interface OklchColor {
    lightness: number;
    chroma: number;
-@@ -498,3 +500,16 @@ describe("theme.css shimmer paint scope", () => {
+@@ -498,3 +500,32 @@ describe("theme.css shimmer paint scope", () => {
      expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
    });
  });
@@ -286,6 +286,22 @@ index 1055ce6..16d8e9a 100644
 +        expect(variableValue(modeBlock(mode), `status-${state}`)).toMatch(
 +          /^oklch\(/,
 +        );
++      }
++    }
++  });
++
++  it("stay quiet beside the text, at most 0.16 chroma in light and 0.12 in dark", () => {
++    const most = { light: 0.16, dark: 0.12 } as const;
++    for (const mode of MODES) {
++      for (const state of STATUS_TOKENS) {
++        const color = parseOklch(
++          variableValue(modeBlock(mode), `status-${state}`),
++        );
++        expect({ mode, state, quiet: color.chroma <= most[mode] }).toEqual({
++          mode,
++          state,
++          quiet: true,
++        });
 +      }
 +    }
 +  });
@@ -305,7 +321,7 @@ index 1bd554c..6f4a37b 100644
    --color-pr-merged: var(--pr-merged);
    --color-brand-discord: var(--brand-discord);
 diff --git a/apps/mobile/src/theme/theme.native.ts b/apps/mobile/src/theme/theme.native.ts
-index 045e2d5..b59af06 100644
+index 045e2d5..38ef962 100644
 --- a/apps/mobile/src/theme/theme.native.ts
 +++ b/apps/mobile/src/theme/theme.native.ts
 @@ -80,6 +80,9 @@ export interface NativeThemeTokens {
@@ -322,9 +338,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#ece4d1",
        stateActive: "rgba(76, 79, 105, 0.118)",
        stateHover: "rgba(76, 79, 105, 0.059)",
-+      statusInput: "#c66c00",
-+      statusUnread: "#0fa05c",
-+      statusWorking: "#1c69e3",
++      statusInput: "#bf7a35",
++      statusUnread: "#429e68",
++      statusWorking: "#3072d0",
        subtleForeground: "#8c8fa1",
        success: "#40a02b",
        successForeground: "#157e00",
@@ -332,9 +348,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#3f3a3a",
        stateActive: "rgba(205, 214, 244, 0.225)",
        stateHover: "rgba(205, 214, 244, 0.138)",
-+      statusInput: "#f0a646",
-+      statusUnread: "#4ec983",
-+      statusWorking: "#65a7fa",
++      statusInput: "#e5ab66",
++      statusUnread: "#6ac48c",
++      statusWorking: "#70a9e8",
        subtleForeground: "#7f849c",
        success: "#a6e3a1",
        successForeground: "#a6e3a1",
@@ -342,9 +358,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#f8eed8",
        stateActive: "rgba(0, 0, 0, 0.118)",
        stateHover: "rgba(0, 0, 0, 0.059)",
-+      statusInput: "#c66c00",
-+      statusUnread: "#0fa05c",
-+      statusWorking: "#1c69e3",
++      statusInput: "#bf7a35",
++      statusUnread: "#429e68",
++      statusWorking: "#3072d0",
        subtleForeground: "#8c8c8c",
        success: "#34c759",
        successForeground: "#008246",
@@ -352,9 +368,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#120d02",
        stateActive: "rgba(255, 255, 255, 0.225)",
        stateHover: "rgba(255, 255, 255, 0.138)",
-+      statusInput: "#f0a646",
-+      statusUnread: "#4ec983",
-+      statusWorking: "#65a7fa",
++      statusInput: "#e5ab66",
++      statusUnread: "#6ac48c",
++      statusWorking: "#70a9e8",
        subtleForeground: "#777777",
        success: "#30d158",
        successForeground: "#30d158",
@@ -362,9 +378,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#f3e9ce",
        stateActive: "rgba(40, 42, 54, 0.118)",
        stateHover: "rgba(40, 42, 54, 0.059)",
-+      statusInput: "#c66c00",
-+      statusUnread: "#0fa05c",
-+      statusWorking: "#1c69e3",
++      statusInput: "#bf7a35",
++      statusUnread: "#429e68",
++      statusWorking: "#3072d0",
        subtleForeground: "#777983",
        success: "#2c7a4b",
        successForeground: "#2c7a4b",
@@ -372,9 +388,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#484440",
        stateActive: "rgba(248, 248, 242, 0.225)",
        stateHover: "rgba(248, 248, 242, 0.138)",
-+      statusInput: "#f0a646",
-+      statusUnread: "#4ec983",
-+      statusWorking: "#65a7fa",
++      statusInput: "#e5ab66",
++      statusUnread: "#6ac48c",
++      statusWorking: "#70a9e8",
        subtleForeground: "#989aa4",
        success: "#50fa7b",
        successForeground: "#50fa7b",
@@ -382,9 +398,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#f5e4ad",
        stateActive: "rgba(60, 56, 54, 0.118)",
        stateHover: "rgba(60, 56, 54, 0.059)",
-+      statusInput: "#c66c00",
-+      statusUnread: "#0fa05c",
-+      statusWorking: "#1c69e3",
++      statusInput: "#bf7a35",
++      statusUnread: "#429e68",
++      statusWorking: "#3072d0",
        subtleForeground: "#85816f",
        success: "#79740e",
        successForeground: "#736e00",
@@ -392,9 +408,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#494233",
        stateActive: "rgba(235, 219, 178, 0.225)",
        stateHover: "rgba(235, 219, 178, 0.138)",
-+      statusInput: "#f0a646",
-+      statusUnread: "#4ec983",
-+      statusWorking: "#65a7fa",
++      statusInput: "#e5ab66",
++      statusUnread: "#6ac48c",
++      statusWorking: "#70a9e8",
        subtleForeground: "#928a74",
        success: "#b8bb26",
        successForeground: "#b8bb26",
@@ -402,9 +418,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#eae3d0",
        stateActive: "rgba(46, 52, 64, 0.118)",
        stateHover: "rgba(46, 52, 64, 0.059)",
-+      statusInput: "#c66c00",
-+      statusUnread: "#0fa05c",
-+      statusWorking: "#1c69e3",
++      statusInput: "#bf7a35",
++      statusUnread: "#429e68",
++      statusWorking: "#3072d0",
        subtleForeground: "#787d87",
        success: "#6f9655",
        successForeground: "#507535",
@@ -412,9 +428,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#4e4d48",
        stateActive: "rgba(216, 222, 233, 0.225)",
        stateHover: "rgba(216, 222, 233, 0.138)",
-+      statusInput: "#f0a646",
-+      statusUnread: "#4ec983",
-+      statusWorking: "#65a7fa",
++      statusInput: "#e5ab66",
++      statusUnread: "#6ac48c",
++      statusWorking: "#70a9e8",
        subtleForeground: "#8c929e",
        success: "#a3be8c",
        successForeground: "#a3be8c",
@@ -422,9 +438,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#f6e7c2",
        stateActive: "rgba(7, 54, 66, 0.118)",
        stateHover: "rgba(7, 54, 66, 0.059)",
-+      statusInput: "#c66c00",
-+      statusUnread: "#0fa05c",
-+      statusWorking: "#1c69e3",
++      statusInput: "#bf7a35",
++      statusUnread: "#429e68",
++      statusWorking: "#3072d0",
        subtleForeground: "#668577",
        success: "#718c00",
        successForeground: "#5f7800",
@@ -432,9 +448,9 @@ index 045e2d5..b59af06 100644
        sidebarSearchMatch: "#304641",
        stateActive: "rgba(147, 161, 161, 0.225)",
        stateHover: "rgba(147, 161, 161, 0.138)",
-+      statusInput: "#f0a646",
-+      statusUnread: "#4ec983",
-+      statusWorking: "#65a7fa",
++      statusInput: "#e5ab66",
++      statusUnread: "#6ac48c",
++      statusWorking: "#70a9e8",
        subtleForeground: "#556c74",
        success: "#859900",
        successForeground: "#859900",
@@ -442,9 +458,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#f8eed8",
    stateActive: "rgba(51, 51, 51, 0.118)",
    stateHover: "rgba(51, 51, 51, 0.059)",
-+  statusInput: "#c66c00",
-+  statusUnread: "#0fa05c",
-+  statusWorking: "#1c69e3",
++  statusInput: "#bf7a35",
++  statusUnread: "#429e68",
++  statusWorking: "#3072d0",
    subtleForeground: "#636363",
    success: "#3bb974",
    successForeground: "#008246",
@@ -452,9 +468,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#373123",
    stateActive: "rgba(193, 193, 193, 0.225)",
    stateHover: "rgba(193, 193, 193, 0.138)",
-+  statusInput: "#f0a646",
-+  statusUnread: "#4ec983",
-+  statusWorking: "#65a7fa",
++  statusInput: "#e5ab66",
++  statusUnread: "#6ac48c",
++  statusWorking: "#70a9e8",
    subtleForeground: "#989898",
    success: "#4bc680",
    successForeground: "#4bc680",
@@ -462,9 +478,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#eae3d0",
    stateActive: "rgba(46, 52, 64, 0.118)",
    stateHover: "rgba(46, 52, 64, 0.059)",
-+  statusInput: "#c66c00",
-+  statusUnread: "#0fa05c",
-+  statusWorking: "#1c69e3",
++  statusInput: "#bf7a35",
++  statusUnread: "#429e68",
++  statusWorking: "#3072d0",
    subtleForeground: "#787d87",
    success: "#6f9655",
    successForeground: "#507535",
@@ -472,9 +488,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#4e4d48",
    stateActive: "rgba(216, 222, 233, 0.225)",
    stateHover: "rgba(216, 222, 233, 0.138)",
-+  statusInput: "#f0a646",
-+  statusUnread: "#4ec983",
-+  statusWorking: "#65a7fa",
++  statusInput: "#e5ab66",
++  statusUnread: "#6ac48c",
++  statusWorking: "#70a9e8",
    subtleForeground: "#8c929e",
    success: "#a3be8c",
    successForeground: "#a3be8c",
@@ -482,9 +498,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#f3e9ce",
    stateActive: "rgba(40, 42, 54, 0.118)",
    stateHover: "rgba(40, 42, 54, 0.059)",
-+  statusInput: "#c66c00",
-+  statusUnread: "#0fa05c",
-+  statusWorking: "#1c69e3",
++  statusInput: "#bf7a35",
++  statusUnread: "#429e68",
++  statusWorking: "#3072d0",
    subtleForeground: "#777983",
    success: "#2c7a4b",
    successForeground: "#2c7a4b",
@@ -492,9 +508,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#484440",
    stateActive: "rgba(248, 248, 242, 0.225)",
    stateHover: "rgba(248, 248, 242, 0.138)",
-+  statusInput: "#f0a646",
-+  statusUnread: "#4ec983",
-+  statusWorking: "#65a7fa",
++  statusInput: "#e5ab66",
++  statusUnread: "#6ac48c",
++  statusWorking: "#70a9e8",
    subtleForeground: "#989aa4",
    success: "#50fa7b",
    successForeground: "#50fa7b",
@@ -502,9 +518,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#f6e7c2",
    stateActive: "rgba(7, 54, 66, 0.118)",
    stateHover: "rgba(7, 54, 66, 0.059)",
-+  statusInput: "#c66c00",
-+  statusUnread: "#0fa05c",
-+  statusWorking: "#1c69e3",
++  statusInput: "#bf7a35",
++  statusUnread: "#429e68",
++  statusWorking: "#3072d0",
    subtleForeground: "#668577",
    success: "#718c00",
    successForeground: "#5f7800",
@@ -512,9 +528,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#304641",
    stateActive: "rgba(147, 161, 161, 0.225)",
    stateHover: "rgba(147, 161, 161, 0.138)",
-+  statusInput: "#f0a646",
-+  statusUnread: "#4ec983",
-+  statusWorking: "#65a7fa",
++  statusInput: "#e5ab66",
++  statusUnread: "#6ac48c",
++  statusWorking: "#70a9e8",
    subtleForeground: "#556c74",
    success: "#859900",
    successForeground: "#859900",
@@ -522,9 +538,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#f5e4ad",
    stateActive: "rgba(60, 56, 54, 0.118)",
    stateHover: "rgba(60, 56, 54, 0.059)",
-+  statusInput: "#c66c00",
-+  statusUnread: "#0fa05c",
-+  statusWorking: "#1c69e3",
++  statusInput: "#bf7a35",
++  statusUnread: "#429e68",
++  statusWorking: "#3072d0",
    subtleForeground: "#85816f",
    success: "#79740e",
    successForeground: "#736e00",
@@ -532,9 +548,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#494233",
    stateActive: "rgba(235, 219, 178, 0.225)",
    stateHover: "rgba(235, 219, 178, 0.138)",
-+  statusInput: "#f0a646",
-+  statusUnread: "#4ec983",
-+  statusWorking: "#65a7fa",
++  statusInput: "#e5ab66",
++  statusUnread: "#6ac48c",
++  statusWorking: "#70a9e8",
    subtleForeground: "#928a74",
    success: "#b8bb26",
    successForeground: "#b8bb26",
@@ -542,9 +558,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#ece4d1",
    stateActive: "rgba(76, 79, 105, 0.118)",
    stateHover: "rgba(76, 79, 105, 0.059)",
-+  statusInput: "#c66c00",
-+  statusUnread: "#0fa05c",
-+  statusWorking: "#1c69e3",
++  statusInput: "#bf7a35",
++  statusUnread: "#429e68",
++  statusWorking: "#3072d0",
    subtleForeground: "#8c8fa1",
    success: "#40a02b",
    successForeground: "#157e00",
@@ -552,9 +568,9 @@ index 045e2d5..b59af06 100644
    sidebarSearchMatch: "#3f3a3a",
    stateActive: "rgba(205, 214, 244, 0.225)",
    stateHover: "rgba(205, 214, 244, 0.138)",
-+  statusInput: "#f0a646",
-+  statusUnread: "#4ec983",
-+  statusWorking: "#65a7fa",
++  statusInput: "#e5ab66",
++  statusUnread: "#6ac48c",
++  statusWorking: "#70a9e8",
    subtleForeground: "#7f849c",
    success: "#a6e3a1",
    successForeground: "#a6e3a1",

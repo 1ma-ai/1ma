@@ -36,7 +36,7 @@ to keep their tests green.
  create mode 100644 plugins/theme-preview/taxonomy.test.ts
 
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index 13c4148..ce7ba36 100644
+index de90394..efe9b95 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
 @@ -94,9 +94,10 @@
@@ -126,7 +126,7 @@ index 13c4148..ce7ba36 100644
    --ansi-0: #858585;
    --ansi-1: #d85e5e;
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index 16d8e9a..012f9e8 100644
+index 1133cf0..e6975e0 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
 @@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
@@ -137,7 +137,7 @@ index 16d8e9a..012f9e8 100644
  
  const css = readFileSync(
    join(dirname(fileURLToPath(import.meta.url)), "theme.css"),
-@@ -513,3 +514,34 @@ describe("theme.css status colours", () => {
+@@ -529,3 +530,34 @@ describe("theme.css status colours", () => {
      }
    });
  });
@@ -222,7 +222,7 @@ index 9454f4d..dc4bf0d 100644
        full: 9999,
      });
 diff --git a/apps/mobile/src/theme/theme.native.ts b/apps/mobile/src/theme/theme.native.ts
-index b59af06..aa63aec 100644
+index 38ef962..cabc59b 100644
 --- a/apps/mobile/src/theme/theme.native.ts
 +++ b/apps/mobile/src/theme/theme.native.ts
 @@ -1376,9 +1376,9 @@ export const nativeThemes: Record<BuiltInThemeId, NativeThemeModes> = {
