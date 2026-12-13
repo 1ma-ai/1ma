@@ -161,3 +161,13 @@ export function cardView(
       return { options: "hidden", notice: null, problem: null, closeLabel: null, waiting: null };
   }
 }
+
+// The card's title, or null when the pending card's header already shows it.
+// Hosts before plugin SDK 0.6.216 do not name the header text: the title stays.
+export function cardHeading(title: string, host: object): string | null {
+  const shownAbove =
+    "promptShownAbove" in host && typeof host.promptShownAbove === "string"
+      ? host.promptShownAbove
+      : null;
+  return title === shownAbove ? null : title;
+}

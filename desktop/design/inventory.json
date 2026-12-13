@@ -309,7 +309,7 @@
 ["apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx","\"rounded-lg border border-surface-destructive-border bg-surface-destructive px-2 py-1 text-xs text-destructive-text\","],
 ["apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx","\"size-2 shrink-0 rounded-full ring-[3px]\","],
 ["apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx","className=\"@container mb-2 flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-xl shadow-banner border border-border bg-surface-recessed text-xs text-muted-foreground\""],
-["apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx","className=\"flex min-h-7 min-w-0 flex-1 items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\""],
+["apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx","className=\"flex min-h-7 min-w-0 flex-1 items-center rounded-md py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\""],
 ["apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx","className=\"flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\""],
 ["apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx","className=\"min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card px-3 py-2\""],
 ["apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx","className=\"min-w-0 max-w-full overflow-hidden rounded-md border border-border bg-card\""],

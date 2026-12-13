@@ -4,6 +4,7 @@ import {
   type CardEvent,
   type CardModel,
   type CardView,
+  cardHeading,
   cardView,
   closeRequest,
   initialCard,
@@ -151,5 +152,15 @@ describe("question card", () => {
       strings.moreWaiting(3),
       strings.moreWaiting(1),
     ]);
+  });
+});
+
+describe("question card heading", () => {
+  it("leaves the title to the card's header when the header already shows it", () => {
+    const title = "Merge the release PR?";
+    expect(cardHeading(title, { promptShownAbove: title })).toBeNull();
+    expect(cardHeading(title, { promptShownAbove: "Superagent" })).toBe(title);
+    expect(cardHeading(title, { promptShownAbove: null })).toBe(title);
+    expect(cardHeading(title, {})).toBe(title);
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useReducer } from "react";
 import {
   definePluginApp,
+  experimental_useQuestionFormHost,
   experimental_useRpcQuery,
   type PluginPendingInteractionProps,
   useRpc,
@@ -8,12 +9,20 @@ import {
 import { Button } from "./components/ui/button.js";
 import { ANSWER_OPTION_CLASS } from "./src/answer-option.js";
 import { questionPayloadSchema, questionRpcContract } from "./src/card.js";
-import { cardView, closeRequest, initialCard, reduceCard, shouldClose } from "./src/card-model.js";
+import {
+  cardHeading,
+  cardView,
+  closeRequest,
+  initialCard,
+  reduceCard,
+  shouldClose,
+} from "./src/card-model.js";
 import { RELEASES_PANEL_PATH, ReleasesPanel } from "./src/release/panel.js";
 import { cardStrings, releasePanelStrings } from "./strings.js";
 
 function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionProps) {
   const rpc = useRpc<typeof questionRpcContract>();
+  const host = experimental_useQuestionFormHost();
   const parsed = questionPayloadSchema.safeParse(interaction.payload);
   const questionId = parsed.success ? parsed.data.questionId : null;
   const token = parsed.success ? parsed.data.token : null;
@@ -74,9 +83,10 @@ function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionP
       );
   };
   const view = cardView(model, card);
+  const heading = cardHeading(card.title, host);
   return (
     <div className="space-y-3 text-sm">
-      <p className="font-medium">{card.title}</p>
+      {heading === null ? null : <p className="font-medium">{heading}</p>}
       {card.unrecorded ? (
         <p className="text-xs text-destructive">{strings.cardAnswerNotTaken}</p>
       ) : null}
