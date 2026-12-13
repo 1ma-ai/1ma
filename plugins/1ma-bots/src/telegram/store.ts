@@ -25,12 +25,13 @@ export const TELEGRAM_TABLES = `
   CREATE INDEX telegram_conversations_thread ON telegram_conversations (thread_id);
   CREATE INDEX telegram_conversations_bot ON telegram_conversations (bot_id);
   CREATE TABLE telegram_inputs (
-    hash TEXT PRIMARY KEY,
     bot_id TEXT NOT NULL,
+    hash TEXT NOT NULL,
     conversation_key TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (bot_id, hash)
   );
-  CREATE INDEX telegram_inputs_bot ON telegram_inputs (bot_id);
   CREATE INDEX telegram_inputs_created ON telegram_inputs (created_at);
   CREATE TABLE telegram_seen (
     bot_id TEXT NOT NULL,
@@ -244,6 +245,15 @@ export class TelegramStore {
       .run(conversation.key, conversation.botId, conversation.chatId, conversation.threadId, at);
   }
 
+  // Only while the conversation still goes to that task: an unlink meanwhile stays.
+  touch(key: string, threadId: string, at: number): void {
+    this.db
+      .prepare(
+        "UPDATE telegram_conversations SET last_message_at = ? WHERE key = ? AND thread_id = ?",
+      )
+      .run(at, key, threadId);
+  }
+
   unlink(key: string): void {
     this.db.prepare("DELETE FROM telegram_conversations WHERE key = ?").run(key);
   }
@@ -252,13 +262,30 @@ export class TelegramStore {
     this.db.prepare("DELETE FROM telegram_conversations WHERE thread_id = ?").run(threadId);
   }
 
+  // Kept before the text goes to the task, so its answer is known even when the
+  // turn ends at once; marked delivered once the task has it.
   noteInput(hash: string, botId: string, key: string, at: number): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO telegram_inputs (hash, bot_id, conversation_key, created_at) VALUES (?, ?, ?, ?)",
+        `INSERT INTO telegram_inputs (bot_id, hash, conversation_key, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (bot_id, hash) DO UPDATE SET conversation_key = excluded.conversation_key`,
       )
-      .run(hash, botId, key, at);
+      .run(botId, hash, key, at);
     this.db.prepare("DELETE FROM telegram_inputs WHERE created_at < ?").run(at - INPUTS_KEPT_MS);
+  }
+
+  delivered(hash: string, botId: string): void {
+    this.db
+      .prepare("UPDATE telegram_inputs SET delivered = 1 WHERE bot_id = ? AND hash = ?")
+      .run(botId, hash);
+  }
+
+  wasDelivered(hash: string, botId: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM telegram_inputs WHERE bot_id = ? AND hash = ? AND delivered = 1")
+        .get(botId, hash) !== undefined
+    );
   }
 
   conversationOfInput(hash: string, botId: string): string | null {

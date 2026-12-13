@@ -2,16 +2,12 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { telegramAgentText, telegramText } from "../../strings.js";
+import { BotsError } from "../errors.js";
 import { handoffStore } from "../integration-keys.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import type { Fetch, TelegramMessage, TelegramUpdate, TelegramUser } from "./api.js";
-import {
-  createTelegram,
-  SENDS_PER_HOUR,
-  STALE_DM_MS,
-  TELEGRAM_HANDOFF_FOLDER,
-  UPDATE_ATTEMPTS_MAX,
-} from "./service.js";
+import { createTelegram, SENDS_PER_HOUR, STALE_DM_MS, TELEGRAM_HANDOFF_FOLDER } from "./service.js";
+import { TelegramStore } from "./store.js";
 import { inputHash, type TurnRequest } from "./turns.js";
 
 const PLUGIN = "1ma-bots";
@@ -142,6 +138,9 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     owner: true,
     startFails: 0,
     sendFails: 0,
+    startRefusal: null as BotsError | null,
+    missing: [] as string[],
+    duringOpen: null as (() => void) | null,
   };
   const handoffs = handoffStore(db);
   const telegram = createTelegram({
@@ -171,7 +170,10 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
       files.delete(path);
     },
     handoffs,
-    threadOpen: async (threadId) => open.has(threadId),
+    threadOpen: async (threadId) => {
+      state.duringOpen?.();
+      return open.has(threadId);
+    },
     sendToThread: async (threadId, message) => {
       if (state.sendFails > 0) {
         state.sendFails -= 1;
@@ -179,7 +181,9 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
       }
       sentToThreads.push({ threadId, message });
     },
+    missingStart: () => state.missing,
     startThread: async (botId, message, title) => {
+      if (state.startRefusal !== null) throw state.startRefusal;
       if (state.startFails > 0) {
         state.startFails -= 1;
         throw new Error("bb is busy");
@@ -353,6 +357,35 @@ describe("connecting a Telegram bot", () => {
     expect(formFiles(t.files)).toEqual([]);
   });
 
+  it("is not set up while the coworker's New tasks miss a setting", async () => {
+    const t = setup();
+    t.state.missing = ["project"];
+    await expect(t.call("coworker_telegram_connect")).rejects.toThrow(
+      telegramAgentText.notConfigured(["project"]),
+    );
+    t.state.missing = [];
+    const { file } = await t.call("coworker_telegram_connect");
+    t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
+    t.state.missing = ["model"];
+    await expect(t.call("coworker_telegram_finish")).rejects.toThrow(
+      telegramAgentText.notConfigured(["model"]),
+    );
+    expect(botRow(t.db)).toBeUndefined();
+    expect(formFiles(t.files)).toEqual([]);
+  });
+
+  it("removes the form as soon as it is read, before Telegram answers", async () => {
+    const t = setup();
+    const { file } = await t.call("coworker_telegram_connect");
+    t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
+    t.api.results.set("getMe", () => {
+      expect(formFiles(t.files)).toEqual([]);
+      return BOT_USER;
+    });
+    await t.call("coworker_telegram_finish");
+    expect(t.api.sent("getMe").length).toBe(1);
+  });
+
   it("keeps the form until the secure form wrote it", async () => {
     const t = setup();
     const { file } = await t.call("coworker_telegram_connect");
@@ -502,23 +535,67 @@ describe("messages from Telegram", () => {
     await t.deliver(update, update);
     expect(t.started.length).toBe(1);
     expect(t.sentToThreads).toEqual([]);
+    const help = t.message(OWNER, "/help");
+    await t.deliver(help, help);
+    expect(
+      t.api
+        .sent()
+        .filter((each) => each.params.text === telegramText.ru.help("Notifier", "sends reports"))
+        .length,
+    ).toBe(1);
   });
 
-  it("tries a failing update again and skips it after three tries", async () => {
+  it("keeps a message through any number of failures and delivers it once", async () => {
     const t = setup();
     await t.pair();
     t.state.startFails = 1;
     await t.deliver(t.message(OWNER, "retried"));
     expect(t.started.map((each) => each.title)).toEqual(["Telegram: retried"]);
-    t.state.sendFails = UPDATE_ATTEMPTS_MAX;
-    const skipped = t.message(OWNER, "skipped");
-    await t.deliver(skipped);
-    expect(t.warnings.filter((line) => line.includes(`update ${skipped.update_id}`)).length).toBe(
-      UPDATE_ATTEMPTS_MAX,
-    );
-    expect(t.sentToThreads.length).toBe(0);
+    t.state.sendFails = 6;
+    const held = t.message(OWNER, "held");
+    await t.deliver(held);
+    expect(t.warnings.filter((line) => line.includes(`update ${held.update_id}`)).length).toBe(1);
     await t.deliver(t.message(OWNER, "next"));
-    expect(t.sentToThreads.length).toBe(1);
+    expect(t.sentToThreads.map((each) => each.message.split("\n").at(-1))).toEqual([
+      "held",
+      "next",
+    ]);
+  });
+
+  it("skips a message no retry can start, and tells the owner", async () => {
+    const t = setup();
+    await t.pair();
+    t.api.calls.splice(0);
+    t.state.startRefusal = new BotsError("invalid", "no project");
+    const refused = t.message(OWNER, "refused");
+    await t.deliver(refused);
+    expect(t.warnings.filter((line) => line.includes(`update ${refused.update_id}`)).length).toBe(
+      1,
+    );
+    expect(t.api.sent().map((each) => each.params.text)).toEqual([telegramText.ru.taskFailed]);
+    t.state.startRefusal = null;
+    await t.deliver(t.message(OWNER, "next"));
+    expect(t.started.map((each) => each.title)).toEqual(["Telegram: next"]);
+  });
+
+  it("does not hand a message to a task twice when Telegram gives it again after a restart", async () => {
+    const t = setup();
+    await t.pair();
+    const first = t.message(OWNER, "once");
+    await t.deliver(first);
+    await t.deliver({ ...first, update_id: first.update_id + 50 });
+    expect(t.started.length).toBe(1);
+    expect(t.sentToThreads).toEqual([]);
+  });
+
+  it("does not write into a task that moved to another coworker while it was checked", async () => {
+    const t = setup();
+    await t.pair();
+    await t.deliver(t.message(OWNER, "first"));
+    t.state.duringOpen = () => t.owners.set("thr_t1", "bot_b");
+    await t.deliver(t.message(OWNER, "second"));
+    expect(t.sentToThreads).toEqual([]);
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1", "thr_t2"]);
   });
 
   it("starts a new conversation on /new and explains itself on /help", async () => {
@@ -594,10 +671,22 @@ describe("polling", () => {
       await vi.waitFor(() => expect(botRow(t.db)?.state).toBe(state));
       expect(t.api.sent("getUpdates").length).toBe(1);
       expect(t.warnings).toEqual([`The Telegram bot of coworker bot_a stopped: ${state}`]);
+      expect(t.telegram.notice("bot_a")).toBe(
+        telegramAgentText.stoppedNotice("notifier_bot", state),
+      );
       await expect(t.call("coworker_telegram_send", { text: "hi" })).rejects.toThrow(
         telegramAgentText.noOwner,
       );
     }
+  });
+
+  it("tells the coworker's next task nothing while the bot works", async () => {
+    const t = setup();
+    expect(t.telegram.notice("bot_a")).toBeNull();
+    await t.connect();
+    expect(t.telegram.notice("bot_a")).toBeNull();
+    await t.pair();
+    expect(t.telegram.notice("bot_a")).toBeNull();
   });
 
   it("waits as long as Telegram asks", async () => {
@@ -643,12 +732,36 @@ describe("polling", () => {
       expect(t.db.prepare(`SELECT count(*) AS n FROM ${table}`).get(), table).toEqual({ n: 0 });
   });
 
+  it("removes the coworker's unfinished forms when it is deleted", async () => {
+    const t = setup();
+    const { file } = await t.call("coworker_telegram_connect");
+    t.files.set(file!, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
+    await t.telegram.forgetBot("bot_a");
+    expect(formFiles(t.files)).toEqual([]);
+    expect(t.handoffs.take("thr_a", "telegram")).toBeNull();
+  });
+
+  it("keeps the same message to two bots apart", () => {
+    const t = setup();
+    const store = new TelegramStore(t.db);
+    const hash = inputHash("the same words");
+    store.noteInput(hash, "bot_a", "bot_a:1001:dm", t.state.now);
+    store.noteInput(hash, "bot_b", "bot_b:1001:dm", t.state.now);
+    expect(
+      t.db.prepare("SELECT bot_id, conversation_key FROM telegram_inputs ORDER BY bot_id").all(),
+    ).toEqual([
+      { bot_id: "bot_a", conversation_key: "bot_a:1001:dm" },
+      { bot_id: "bot_b", conversation_key: "bot_b:1001:dm" },
+    ]);
+  });
+
   it.each([
     "DELETE FROM telegram_conversations WHERE bot_id = 'bot_a'",
     "DELETE FROM telegram_conversations WHERE thread_id = 'thr_a'",
     "DELETE FROM telegram_inputs WHERE bot_id = 'bot_a'",
     "DELETE FROM telegram_inputs WHERE created_at < 5",
     "DELETE FROM telegram_seen WHERE bot_id = 'bot_a'",
+    "DELETE FROM key_handoffs WHERE bot_id = 'bot_a'",
   ])("never scans a whole table: %s", (sql) => {
     const t = setup();
     const plan = t.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
@@ -713,7 +826,9 @@ describe("answers going back to Telegram", () => {
     const t = await paired();
     const elsewhere = "a text that went to another chat";
     t.db
-      .prepare("INSERT INTO telegram_inputs VALUES (?, 'bot_a', 'bot_a:999:dm', ?)")
+      .prepare(
+        "INSERT INTO telegram_inputs (hash, bot_id, conversation_key, created_at) VALUES (?, 'bot_a', 'bot_a:999:dm', ?)",
+      )
       .run(inputHash(elsewhere), t.state.now);
     t.db
       .prepare(

@@ -51,14 +51,18 @@ the key handoff live there; a separate plugin would duplicate them). Pieces:
   passed through a redactor that removes the token (it is in the URL). No dependency; Orca's client is the model.
 - `poller.ts` — one long-poll loop per connected coworker: `getUpdates` with `timeout=50`, allowed updates
   `message`, `callback_query`, `my_chat_member`; offset advanced only through the prefix of updates that were handled (a failed update stops the batch there); dedupe by update id and
-  by chat+message id; a failed handler releases its claim so the next poll retries. 401 → connection marked
-  `token_revoked`, loop stops, owner is told in 1ma (activity record) and in the coworker's next task; 409 (another
+  by chat+message id; a failed handler releases its claim so the next poll retries. A failure retrying can fix
+  (network, bb busy, Telegram 429 or 5xx) is retried with the backoff and never skipped; a lasting one (the
+  coworker's setup, Telegram refusing the message with another 4xx) skips the update and, for the owner's message,
+  says once in Telegram that the task could not start. 401 → connection marked
+  `token_revoked`, loop stops, owner is told through the coworker's next task (a note in its instructions); 409 (another
   program uses this token) → `token_in_use`, loop stops. Network errors: backoff 1 s → 60 s. All loops stop in
   dispose and when the coworker is deleted.
 - `router.ts` — decides for each update: who sent it (owner / member / stranger), which conversation it belongs to,
   what to do. Pure functions over a store, unit-tested without network.
 - `conversations.ts` — conversation key → coworker task; sends into the task or starts one with the coworker's
-  launcher (same path routines use, with the coworker's New tasks settings).
+  launcher (same path routines use, with the coworker's New tasks settings alone; connecting is refused while
+  project, model or permission mode is not chosen there).
 - `delivery.ts` — on `thread.idle` of a linked task, if the turn that ended is a Telegram turn (see "Which turns
   answer in Telegram"), sends `lastAssistantText` to the chat: Markdown → Telegram HTML,
   chunks of at most 4096 characters that never split a tag or a surrogate pair, more than 3 chunks or 12 KB → one
@@ -68,7 +72,7 @@ the key handoff live there; a separate plugin would duplicate them). Pieces:
 
 ### Connecting a bot (step 1)
 
-In the owner's own turn, in a task of the coworker (or with `coworker` named in another task):
+In the owner's own turn, in a task of the coworker:
 
 1. The owner asks the coworker to connect Telegram. The skill tells it to explain BotFather in two lines (`/newbot`,
    name, username) and call `coworker_telegram_connect`.

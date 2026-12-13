@@ -35,6 +35,8 @@ export const KEY_HANDOFF_TABLE = `CREATE TABLE key_handoffs (
 // the plugin. Each takes only its own, so a token never becomes a variable.
 export const HANDOFF_PURPOSE_COLUMN =
   "ALTER TABLE key_handoffs ADD COLUMN purpose TEXT NOT NULL DEFAULT 'key'";
+// Deleting a coworker takes its unfinished forms with it.
+export const KEY_HANDOFF_BOT_INDEX = "CREATE INDEX key_handoffs_bot ON key_handoffs (bot_id)";
 export type HandoffPurpose = "key" | "telegram";
 
 const keyName = z
@@ -84,6 +86,8 @@ export interface HandoffStore {
   // Puts a taken handoff back unless a newer one was recorded meanwhile.
   putBack(threadId: string, handoff: Handoff): void;
   peek(threadId: string): Handoff | null;
+  // Every open handoff of a deleted coworker, removed from the table.
+  takeAllOf(botId: string): Handoff[];
 }
 
 interface HandoffRow {
@@ -143,6 +147,13 @@ export function handoffStore(db: Database.Database): HandoffStore {
       putBack.run(...row(threadId, handoff));
     },
     peek: (threadId) => handoffOf(select.get(threadId)),
+    takeAllOf: (botId) =>
+      db
+        .prepare<[string], HandoffRow>(
+          "DELETE FROM key_handoffs WHERE bot_id = ? RETURNING purpose, bot_id, project_id, names, host_id, path",
+        )
+        .all(botId)
+        .map((row) => handoffOf(row)!),
   };
 }
 

@@ -857,6 +857,9 @@ export const telegramText = {
 export const telegramLanguage = (code: string | null | undefined): keyof typeof telegramText =>
   code?.toLowerCase().startsWith("ru") ? "ru" : "en";
 
+const telegramStopped = (state: string) =>
+  `The bot is stopped (${state}): ${state === "token_revoked" ? "Telegram no longer accepts its token. Ask the owner for a new token and connect again" : "another program uses its token. Stop that program, or make a new token in @BotFather, and connect again"}.`;
+
 export const telegramAgentText = {
   tools: {
     connect:
@@ -901,8 +904,11 @@ export const telegramAgentText = {
   notConnected: "This coworker has no Telegram bot. Connect one with coworker_telegram_connect.",
   noOwner:
     "The bot has no owner yet: the owner must send it the pair code first (coworker_telegram_status in a turn they wrote shows it).",
-  stopped: (state: string) =>
-    `The bot is stopped (${state}): ${state === "token_revoked" ? "Telegram no longer accepts its token. Ask the owner for a new token and connect again" : "another program uses its token. Stop that program, or make a new token in @BotFather, and connect again"}.`,
+  stopped: (state: string) => telegramStopped(state),
+  stoppedNotice: (username: string, state: string) =>
+    `## Telegram\n\nYour Telegram bot @${username} has stopped and receives nothing. ${telegramStopped(state)} Tell the owner about it at the start of your answer, once.`,
+  notConfigured: (missing: readonly string[]) =>
+    `Telegram messages start tasks with this coworker's New tasks settings, and these are not chosen yet: ${missing.join(", ")}. Ask the owner to choose them on the coworker's page under New tasks, then start again with coworker_telegram_connect.`,
   overLimit: "This coworker sent 20 Telegram messages in the last hour. Try again later.",
   sendFailed: (description: string) => `Telegram refused the message: ${description}`,
   disconnected: (username: string) =>

@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -736,7 +744,9 @@ describe("a coworker's Telegram bot", () => {
     await waitStatus(owner, "idle");
     const file = /"file":"([^"]+)"/.exec(lastOutput("coworker_telegram_connect"))?.[1];
     assert.ok(file, diagnose());
-    // What `1ma secret request --write-env` writes once the owner pastes the token.
+    // What `1ma secret request --write-env` writes once the owner pastes the
+    // token; like it, the fixture creates the folder.
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, `TELEGRAM_BOT_TOKEN='${BOT_TOKEN}'\n`, { mode: 0o600 });
     await say(owner, stubCall("coworker_telegram_finish", {}));
     await waitTurns(owner, 3);

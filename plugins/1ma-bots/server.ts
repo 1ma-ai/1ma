@@ -14,7 +14,7 @@ import {
   type PluginAgentToolResult,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { agentText, strings } from "./strings.js";
+import { agentText, strings, telegramAgentText } from "./strings.js";
 import {
   botNameSchema,
   botRoleSchema,
@@ -414,8 +414,11 @@ export default function botsPlugin(
   for (const event of ["message.queued", "message.dispatched", "message.cancelled"] as const)
     bb.events.on(event, ({ entry }) => store.noteChange(tags.thread(entry.threadId)));
 
-  const instructionsOf = (bot: BotDetail) =>
-    botInstructions(bot, store.peers(bot, PEERS_LISTED_MAX));
+  const instructionsOf = (bot: BotDetail) => {
+    const instructions = botInstructions(bot, store.peers(bot, PEERS_LISTED_MAX));
+    const notice = telegram.notice(bot.id);
+    return notice === null ? instructions : `${instructions}\n\n${notice}`;
+  };
 
   type ThreadRow = Awaited<ReturnType<typeof bb.sdk.threads.list>>[number];
 
@@ -1278,8 +1281,11 @@ export default function botsPlugin(
       } else if (row.type === "client/turn/requested") {
         if (row.data.requestId === opened?.requestId) {
           // This plugin's own note about a new coworker is not the owner writing.
+          // Several queued messages sent together carry the first one's
+          // origin, so a mixed dispatch never counts as the owner's.
           return row.data.initiator === "user" &&
             row.data.senderThreadId === null &&
+            (row.data.inputGroups?.length ?? 1) <= 1 &&
             row.data.originPluginId !== bb.pluginId &&
             (!ownerOnly || row.data.originPluginId == null)
             ? opened.seq
@@ -1765,6 +1771,9 @@ export default function botsPlugin(
         }
         const startedFromBot = store.transaction(() => {
           store.recordAssignmentDecision(threadId);
+          // A Telegram conversation belongs to the coworker whose bot carries
+          // it; a task moved to another coworker stops answering there.
+          if (botId !== (seen?.botId ?? null)) telegram.forgetThread(threadId);
           if (botId === null) {
             store.unbind(threadId);
             if (seen !== null) {
@@ -1880,7 +1889,7 @@ export default function botsPlugin(
     botId: string,
     message: string | undefined,
     actor: Actor,
-    routine?: { start: ChatStart; title: string; runId: string },
+    routine?: { start: ChatStart; title: string; runId?: string },
     title = routine?.title,
   ) => {
     const bot = store.get(botId);
@@ -1910,7 +1919,7 @@ export default function botsPlugin(
         ...(title !== undefined && { title }),
         pluginMetadata: {
           [START_TOKEN]: startToken,
-          ...(routine && { [ROUTINE_RUN]: routine.runId }),
+          ...(routine?.runId !== undefined && { [ROUTINE_RUN]: routine.runId }),
         },
       }),
     );
@@ -1928,17 +1937,22 @@ export default function botsPlugin(
 
   // A routine starts with the coworker's New tasks settings alone: what the
   // owner picked last time is no setting for a task nobody watches start.
+  const unattendedStart = (botId: string) => {
+    const start = chatStart(store.get(botId).newChat, null);
+    const missing = Object.entries({
+      project: start.projectId,
+      model: start.model,
+      "permission mode": start.permissionMode,
+    }).flatMap(([name, value]) => (value === undefined ? [name] : []));
+    return { start, missing };
+  };
   const routineStart = (botId: string): { start: ChatStart; settings: StartSettings } => {
-    const bot = store.get(botId);
-    const start = chatStart(bot.newChat, null);
+    const { start, missing } = unattendedStart(botId);
     const { projectId, model, permissionMode } = start;
     if (projectId === undefined || model === undefined || permissionMode === undefined) {
-      const missing = Object.entries({
-        project: projectId,
-        model,
-        "permission mode": permissionMode,
-      }).flatMap(([name, value]) => (value === undefined ? [name] : []));
-      throw new RoutineConfigurationError(agentText.routines.notConfigured(bot.name, missing));
+      throw new RoutineConfigurationError(
+        agentText.routines.notConfigured(store.get(botId).name, missing),
+      );
     }
     return {
       start,
@@ -2224,8 +2238,14 @@ export default function botsPlugin(
         mode: "queue-if-active",
       });
     },
-    startThread: async (botId, message, title) =>
-      (await launch(botId, message, { kind: "owner", id: null }, undefined, title)).threadId,
+    missingStart: (botId) => unattendedStart(botId).missing,
+    // Nobody watches a Telegram task start, so it starts like a routine's.
+    startThread: async (botId, message, title) => {
+      const { start, missing } = unattendedStart(botId);
+      if (missing.length > 0)
+        throw new BotsError("invalid", telegramAgentText.notConfigured(missing));
+      return (await launch(botId, message, { kind: "owner", id: null }, { start, title })).threadId;
+    },
     lastTurnRequests: (threadId, ended) =>
       lastTurnRequests(eventsOf(threadId, TURN_EVENT_TYPES), ended),
   });

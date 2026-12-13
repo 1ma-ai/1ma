@@ -29,7 +29,11 @@ import { randomLook } from "./appearance.js";
 import { avatarDataUrl, legacyOf, lookOf, lookOfBot } from "./avatar.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
-import { HANDOFF_PURPOSE_COLUMN, KEY_HANDOFF_TABLE } from "./integration-keys.js";
+import {
+  HANDOFF_PURPOSE_COLUMN,
+  KEY_HANDOFF_BOT_INDEX,
+  KEY_HANDOFF_TABLE,
+} from "./integration-keys.js";
 import { TELEGRAM_BOT_TABLES, TELEGRAM_TABLES } from "./telegram/store.js";
 import { chatStart } from "./new-chat.js";
 import {
@@ -212,6 +216,7 @@ export const MIGRATIONS = [
   KEY_HANDOFF_TABLE,
   HANDOFF_PURPOSE_COLUMN,
   TELEGRAM_TABLES,
+  KEY_HANDOFF_BOT_INDEX,
 ];
 
 interface SummaryRow {

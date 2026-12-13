@@ -48,9 +48,15 @@ const NOTICE_EVERY_MS = 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const BACKOFF_MIN_MS = 1_000;
 const BACKOFF_MAX_MS = 60_000;
-// An update that fails this often is skipped, so one bad message does not
-// stop the bot.
-export const UPDATE_ATTEMPTS_MAX = 3;
+// What retrying cannot change: the coworker's own setup (no project, gone) or
+// Telegram refusing the message itself. Anything else is retried.
+const lasting = (error: unknown) =>
+  (error instanceof BotsError && error.code !== "conflict") ||
+  (error instanceof TelegramApiError &&
+    error.status !== null &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 429);
 
 export interface TelegramHost {
   db: Database.Database;
@@ -76,7 +82,10 @@ export interface TelegramHost {
   // The task exists and is not archived.
   threadOpen(threadId: string): Promise<boolean>;
   sendToThread(threadId: string, message: string): Promise<void>;
-  // Starts a task of the coworker with its New tasks settings; returns its id.
+  // What the coworker's New tasks settings still lack for a task nobody
+  // watches start (project, model, permission mode).
+  missingStart(botId: string): string[];
+  // Starts a task of the coworker with its New tasks settings alone; returns its id.
   startThread(botId: string, message: string, title: string): Promise<string>;
   lastTurnRequests(threadId: string, ended: boolean): Promise<TurnRequest[] | null>;
 }
@@ -111,7 +120,6 @@ export function createTelegram(host: TelegramHost) {
   const loops = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const noticed = new Map<string, number>();
   const sends = new Map<string, number[]>();
-  const failures = new Map<string, number>();
   let serving: AbortSignal | null = null;
 
   const apiOf = (bot: TelegramBot): TelegramApi => telegramApi(bot.token, host.fetch, host.apiBase);
@@ -171,21 +179,31 @@ export function createTelegram(host: TelegramHost) {
       kept,
       ...(cut ? [text.cut(TEXT_MAX)] : []),
     ].join("\n");
-    store.noteInput(inputHash(full), bot.botId, key, host.now());
+    const hash = inputHash(full);
+    // The same message again (under a new update id, or after a restart that
+    // came before the update was marked handled) is not handed over twice.
+    if (store.wasDelivered(hash, bot.botId)) return;
+    store.noteInput(hash, bot.botId, key, host.now());
     const linked = store.conversation(key);
-    if (
+    const stillLinked = () =>
       linked !== null &&
       host.botOfThread(linked.threadId) === bot.botId &&
-      (await host.threadOpen(linked.threadId))
+      store.conversation(key)?.threadId === linked.threadId;
+    if (
+      linked !== null &&
+      stillLinked() &&
+      (await host.threadOpen(linked.threadId)) &&
+      stillLinked()
     ) {
       await host.sendToThread(linked.threadId, full);
-      store.link(linked, host.now());
+      store.touch(key, linked.threadId, host.now());
     } else {
       if (linked !== null) store.unlink(key);
       const title = text.title(kept.replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
       const threadId = await host.startThread(bot.botId, full, title);
       store.link({ key, botId: bot.botId, chatId: message.chat.id, threadId }, host.now());
     }
+    store.delivered(hash, bot.botId);
     await bestEffort(
       apiOf(bot).call("sendChatAction", { chat_id: message.chat.id, action: "typing" }),
     );
@@ -276,6 +294,7 @@ export function createTelegram(host: TelegramHost) {
   // it was handled.
   const poll = async (botId: string, signal: AbortSignal) => {
     let backoff = BACKOFF_MIN_MS;
+    const failing = new Set<number>();
     const wait = async (error: unknown) => {
       const after = error instanceof TelegramApiError ? error.retryAfterSeconds : null;
       await host.sleep(after !== null ? after * 1000 : backoff, signal);
@@ -308,7 +327,7 @@ export function createTelegram(host: TelegramHost) {
         await wait(error);
         continue;
       }
-      backoff = BACKOFF_MIN_MS;
+      let failed = false;
       for (const update of updates) {
         const current = store.bot(botId);
         if (signal.aborted || current === null || current.token !== bot.token) return;
@@ -316,23 +335,40 @@ export function createTelegram(host: TelegramHost) {
           store.handled(botId, update.update_id);
           continue;
         }
-        const attempt = `${botId}:${update.update_id}`;
         try {
           await onUpdate(current, update);
         } catch (error) {
-          const attempts = (failures.get(attempt) ?? 0) + 1;
-          host.warn(
-            `Telegram update ${update.update_id} of coworker ${botId} failed (${attempts}/${UPDATE_ATTEMPTS_MAX}): ${error instanceof Error ? error.message : String(error)}`,
-          );
-          if (attempts < UPDATE_ATTEMPTS_MAX) {
-            failures.set(attempt, attempts);
+          const reason = error instanceof Error ? error.message : String(error);
+          if (!lasting(error)) {
+            // A passing outage: the same update is tried again, and polling
+            // goes no further until it is handled.
+            if (!failing.has(update.update_id))
+              host.warn(
+                `Telegram update ${update.update_id} of coworker ${botId} failed and is retried: ${reason}`,
+              );
+            failing.add(update.update_id);
+            failed = true;
             await wait(error);
             break;
           }
+          host.warn(
+            `Telegram update ${update.update_id} of coworker ${botId} is skipped: ${reason}`,
+          );
+          const message = update.message;
+          if (
+            error instanceof BotsError &&
+            message?.chat.type === "private" &&
+            current.owner !== null &&
+            message.from?.id === current.owner.tgId
+          ) {
+            const language = telegramText[telegramLanguage(current.owner.language)];
+            await bestEffort(say(apiOf(current), message.chat.id, language.taskFailed));
+          }
         }
-        failures.delete(attempt);
+        failing.delete(update.update_id);
         store.handled(botId, update.update_id);
       }
+      if (!failed) backoff = BACKOFF_MIN_MS;
     }
   };
 
@@ -425,6 +461,11 @@ export function createTelegram(host: TelegramHost) {
     return bot;
   };
 
+  const requireStart = (botId: string) => {
+    const missing = host.missingStart(botId);
+    if (missing.length > 0) throw new BotsError("invalid", text.notConfigured(missing));
+  };
+
   const finish = async (threadId: string) => {
     const handoff = host.handoffs.take(threadId, "telegram");
     if (handoff === null) {
@@ -433,9 +474,11 @@ export function createTelegram(host: TelegramHost) {
       throw new BotsError("conflict", text.noHandoff);
     }
     let unwritten = false;
+    let removed = false;
     try {
       const botId = host.requireBot(threadId);
       await ownerTurn(threadId, text.actions.finish);
+      requireStart(botId);
       const content = await host.readFile(handoff.file).catch((error: unknown) => {
         if (error instanceof BotsError) throw error;
         throw new BotsError("conflict", text.unreadable);
@@ -445,6 +488,9 @@ export function createTelegram(host: TelegramHost) {
         host.handoffs.putBack(threadId, handoff);
         throw new BotsError("conflict", text.notWritten);
       }
+      // The token is in memory now: the file goes before any wait on Telegram.
+      removed = true;
+      await host.removeFile(handoff.file);
       if (handoff.botId !== botId) throw new BotsError("conflict", text.reassigned);
       const parsed = parseHandoff(content, [TOKEN_NAME]);
       if (!parsed.ok) throw new BotsError("invalid", text.notFresh);
@@ -480,7 +526,7 @@ export function createTelegram(host: TelegramHost) {
       startLoop(botId);
       return JSON.stringify({ username, pairCode: code, next: text.connected(username, code) });
     } finally {
-      if (!unwritten) await host.removeFile(handoff.file);
+      if (!unwritten && !removed) await host.removeFile(handoff.file);
     }
   };
 
@@ -492,6 +538,7 @@ export function createTelegram(host: TelegramHost) {
       execute: async (_input, ctx) => {
         const botId = host.requireBot(ctx.threadId);
         await ownerTurn(ctx.threadId, text.actions.connect);
+        requireStart(botId);
         const { hostId, root } = await host.storage(ctx.threadId);
         const file = {
           hostId,
@@ -589,6 +636,21 @@ export function createTelegram(host: TelegramHost) {
     forgetBot: async (botId: string) => {
       await stopLoop(botId);
       codes.clear(botId);
+      for (const handoff of host.handoffs.takeAllOf(botId))
+        await host
+          .removeFile(handoff.file)
+          .catch((error: unknown) =>
+            host.warn(
+              `The secure form file of deleted coworker ${botId} was not removed: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          );
+    },
+    // What the coworker's next task is told: a bot that stopped by itself.
+    notice: (botId: string) => {
+      const bot = store.bot(botId);
+      return bot === null || POLLED_STATES.includes(bot.state)
+        ? null
+        : text.stoppedNotice(bot.username, bot.state);
     },
     forgetThread: (threadId: string) => store.unlinkThread(threadId),
   };

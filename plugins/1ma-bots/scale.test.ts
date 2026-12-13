@@ -158,7 +158,8 @@ describe("1000 bots and 50 000 conversations", () => {
     ],
     ["bots.v2.threads", { botId: bot }, 7_000, 4, 0],
     ["bots.v2.get", { botId: bot }, 21_000, 2, 0],
-    ["bots.v2.instructions", { botId: bot }, HOST_INSTRUCTIONS_MAX * 1.5, 4, 0],
+    // One more reads whether the coworker's Telegram bot stopped.
+    ["bots.v2.instructions", { botId: bot }, HOST_INSTRUCTIONS_MAX * 1.5, 5, 0],
     ["bots.v2.mains", { keys: Array.from({ length: 200 }, (_, i) => botId(i)) }, 12_000, 405, 4],
   ])("%s costs what its answer does", async (method, input, characters, statements, calls) => {
     const cost = await t.rpc(method, input);
@@ -217,8 +218,9 @@ describe("1000 bots and 50 000 conversations", () => {
       },
       20,
     );
-    // Two of them read the new coworker's setup for the note to the thread.
-    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 17);
+    // Three of them read the new coworker's setup for the note to the thread; one
+    // ends the thread's Telegram conversation.
+    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 19);
     await write("bots.v1.setCompleted", { threadId: thread, completed: true }, 8);
     await write("bots.v1.setCompleted", { threadId: thread, completed: false }, 8);
     expect(
@@ -306,7 +308,7 @@ describe("1000 bots and 50 000 conversations", () => {
 
   it("removing a bot costs the same however many there are", async () => {
     const { sql } = await t.rpc("bots.v1.remove", { botId: botId(0) });
-    expect(sql).toBeLessThanOrEqual(14);
+    expect(sql).toBeLessThanOrEqual(15);
     expect(t.db.prepare("SELECT COUNT(*) AS n FROM bot_threads").get()).toEqual({
       n: CONVERSATIONS - EACH,
     });
