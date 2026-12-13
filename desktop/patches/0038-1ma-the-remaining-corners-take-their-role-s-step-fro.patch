@@ -1008,7 +1008,7 @@ index f5919b4..10bf604 100644
            <Icon name="Loading" className="size-5 animate-spin" />
            <span>Loading image…</span>
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index c6025fc..8a1c2c5 100644
+index b87314f..5be21a0 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
 @@ -93,12 +93,6 @@

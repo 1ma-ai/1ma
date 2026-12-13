@@ -19,7 +19,7 @@ shields used to cover.
  4 files changed, 37 insertions(+), 16 deletions(-)
 
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index ce7ba36..c6025fc 100644
+index efe9b95..b87314f 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
 @@ -233,25 +233,23 @@
