@@ -1,0 +1,2506 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sun, 13 Dec 2026 14:20:07 +0100
+Subject: [PATCH] 1ma: sidebar navigation without More, switched on in Settings
+
+Only New thread and Search threads show by default. Every other
+destination, including plugin panels added later, is switched on and
+reordered in Settings > Appearance > Sidebar navigation. Right-click
+offers Hide from sidebar and Sidebar settings..., which opens that list.
+The More row, its menu and the in-sidebar customize popover are gone.
+---
+ .bb/skills/verify-bb/features/settings.md     |   4 +-
+ apps/app/bundle-budget.json                   |   5 -
+ .../settings/SidebarFooterSettings.tsx        | 120 ++------
+ .../settings/SidebarNavigationSettings.tsx    |  54 ++++
+ .../settings/SidebarSettingsList.tsx          |  95 ++++++
+ .../settings/settings-search.test.ts          |   9 +
+ .../components/settings/settings-search.ts    |   4 +
+ .../components/settings/settings-sections.ts  |   6 +
+ .../app/src/components/sidebar/AppSidebar.tsx |  14 +-
+ .../sidebar/SidebarNavigationCustomize.tsx    |  91 ------
+ .../sidebar/SidebarNavigationHost.test.tsx    |  26 +-
+ .../sidebar/SidebarNavigationHost.tsx         | 122 +-------
+ .../sidebar/SidebarNavigationList.test.tsx    | 179 +++++------
+ .../sidebar/SidebarNavigationModel.tsx        |  21 +-
+ .../sidebar/SidebarNavigationRail.test.tsx    | 285 +++---------------
+ ...debarVisibilityControls.cold-load.test.tsx |  71 -----
+ .../sidebar/SidebarVisibilityControls.tsx     |  64 ----
+ .../sidebar/SidebarVisibilityCustomize.tsx    |  17 --
+ apps/app/src/views/SettingsView.tsx           |   2 +
+ docs/api_to_audit.md                          |  25 +-
+ docs/configuration.md                         |  15 +-
+ packages/domain/src/ui-preferences.ts         |   2 +-
+ packages/plugin-sdk/src/app-contract.ts       |  24 +-
+ .../src/templates/bb-guide-customization.md   |  13 +-
+ .../references/frontend-core-slots.md         |  12 +-
+ .../references/frontend-sidebar-navigation.md |   5 +-
+ plugins/navigation/PLUGIN_OVERVIEW.md         |   6 +-
+ plugins/navigation/app.test.tsx               |  48 +--
+ plugins/navigation/app/ItemMenus.tsx          |  59 +---
+ plugins/navigation/app/Rail.tsx               |  37 +--
+ plugins/navigation/app/TopList.tsx            |  80 ++---
+ plugins/navigation/app/badges.tsx             |  28 --
+ 32 files changed, 450 insertions(+), 1093 deletions(-)
+ create mode 100644 apps/app/src/components/settings/SidebarNavigationSettings.tsx
+ create mode 100644 apps/app/src/components/settings/SidebarSettingsList.tsx
+ delete mode 100644 apps/app/src/components/sidebar/SidebarNavigationCustomize.tsx
+ delete mode 100644 apps/app/src/components/sidebar/SidebarVisibilityControls.cold-load.test.tsx
+ delete mode 100644 apps/app/src/components/sidebar/SidebarVisibilityControls.tsx
+ delete mode 100644 apps/app/src/components/sidebar/SidebarVisibilityCustomize.tsx
+
+diff --git a/.bb/skills/verify-bb/features/settings.md b/.bb/skills/verify-bb/features/settings.md
+index 07facd5..e1f07eb 100644
+--- a/.bb/skills/verify-bb/features/settings.md
++++ b/.bb/skills/verify-bb/features/settings.md
+@@ -40,8 +40,8 @@ command’s `--help` before mutation. Use fresh browser snapshots for controls.
+ | Usage | Inspect Usage limits and settings usage; compare provider-reported windows. | Unavailable data remains unavailable rather than zero. |
+ | AI services picker | Open Settings → AI services. For Thread titles and Commit messages pick Automatic, a registered service, and Off; press Test; mirror with `settings ai-services`, `settings ai-services set <task> <choice>`, and `settings ai-services test <task>`. Create a thread and use the Commit action under each choice. | Each row lists only services that handle the task, with their status line; Automatic names the first ready builtin service; a picked service is used alone and a failure falls back to prompt-text titles and `bb: automated commit`; Off never calls a service; a failed Test shows the reason in the row; choices persist across reload and match the CLI. |
+ | Experiments | Exercise serverMove on/off in isolated data. | Only the named feature gate changes; disabled routes/actions fail or disappear as designed; state restores. |
+-| Navigation rail | Open Settings, Plugins, Skills, and a plugin panel from the rail on a wide window and in the compact drawer; confirm the rail stays, the matching destination is current, and Home returns to the last thread. Hide and reorder a destination through More → Customize navigation. | Rail order and visibility persist in `sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`; in the drawer, Home, Plugins, Skills, and Settings leave it open and a plugin page closes it. |
+-| Top list navigation | Pick Settings → Appearance → Navigation → Top list (or `settings ui set sidebar.navigationProvider navigation/top-list`) on a wide window and in the compact drawer; open Plugins, Settings from the footer, and a plugin panel; collapse the sidebar; hide a destination and New thread through More → Customize navigation, then move New thread below Plugins; reload. | No rail; on macOS desktop, the title bar keeps the same controls and Settings search stays at the same height as Rail; labeled rows sit above the thread list with the current destination marked; Settings, Plugins, and Skills lists start with Back to app; collapsing hides the whole sidebar; a nav panel badge shows at the end of its row; the layout survives reload without a rail flash and matches the CLI. |
++| Navigation rail | Open Settings, Plugins, Skills, and a plugin panel from the rail on a wide window and in the compact drawer; confirm the rail stays, the matching destination is current, and Home returns to the last thread. Hide a destination with right-click → Hide from rail, then show and reorder it in Settings → Appearance → Sidebar navigation (right-click → Sidebar settings… opens it). | Rail order and visibility persist in `sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`; in the drawer, Home, Plugins, Skills, and Settings leave it open and a plugin page closes it. |
++| Top list navigation | Pick Settings → Appearance → Navigation → Top list (or `settings ui set sidebar.navigationProvider navigation/top-list`) on a wide window and in the compact drawer; open Plugins, Settings from the footer, and a plugin panel; collapse the sidebar; switch Plugins on and New thread off in Settings → Appearance → Sidebar navigation, move New thread below Plugins, and hide a row with right-click → Hide from sidebar; reload. | No rail; on macOS desktop, the title bar keeps the same controls and Settings search stays at the same height as Rail; labeled rows sit above the thread list with the current destination marked; Settings, Plugins, and Skills lists start with Back to app; collapsing hides the whole sidebar; a nav panel badge shows at the end of its row; the layout survives reload without a rail flash and matches the CLI. |
+ | Navigation plugins | Install a plugin registering `experimental_sidebarNavigation` (once with `placement: "list"` and a `headerComponent`, once `"rail"`); leave Navigation on Automatic, then pin Rail; make the provider and its header throw; disable the plugin; reload with the plugin pinned; finally disable the bundled Navigation plugin too. Repeat with a plugin built for SDK 0.45 that calls `experimental_sidebarHeader` separately. | Automatic switches to the plugin with the layout of its placement; the header shows beside the sidebar toggle only while its list navigation is active; pinning Rail restores the Navigation plugin's rail and New thread in the header; a crash draws the Navigation plugin's provider for that placement (or its header) with one toast; disabling falls back to Rail; the reload reserves the plugin's placement without a rail flash; the legacy header joins its plugin's list navigation; with both disabled the sidebar uses the list layout, says no navigation plugin is enabled, and keeps Settings in the footer. |
+ | Storage & retention plugin | Enable bb--storage-retention in a fresh instance. Verify Never/off defaults, immediate saves without success toasts, failed-save rollback, reload persistence, CLI parity, scans, background cleanup progress, and inline deletion confirmations. Using disposable fixtures, verify archive storage cleanup after the undo grace, cancellation on unarchive/pin, and development cleanup after checkout removal, including offline/reload recovery. | Automatic cleanup requires the corresponding opt-in. Clearing files preserves conversations and attachment originals; large-file cleanup preserves small files. Pins exempt affected groups; automation protection is deferred. Removal-feed cursors and pending work survive reload; expired cursors trigger reconciliation. Disabling stops plugin schedules and actions; re-enabling preserves policy. Verify compact Safari without app-root inert/aria-hidden. |
+ | Debug events | Toggle Show unhandled provider events and render a trusted unsupported-event fixture. | The diagnostic row visibility follows the toggle without changing persisted event data. |
+diff --git a/apps/app/bundle-budget.json b/apps/app/bundle-budget.json
+index 843fbff..f4406ed 100644
+--- a/apps/app/bundle-budget.json
++++ b/apps/app/bundle-budget.json
+@@ -292,11 +292,6 @@
+       "ThreadPage",
+       "NewThreadPage"
+     ],
+-    "src/components/sidebar/SidebarVisibilityCustomize.tsx": [
+-      "boot",
+-      "ThreadPage",
+-      "NewThreadPage"
+-    ],
+     "src/components/thread/timeline/TimelineFileDiffBlock.tsx": [
+       "boot",
+       "ThreadPage",
+diff --git a/apps/app/src/components/settings/SidebarFooterSettings.tsx b/apps/app/src/components/settings/SidebarFooterSettings.tsx
+index 332b2e7..0fca016 100644
+--- a/apps/app/src/components/settings/SidebarFooterSettings.tsx
++++ b/apps/app/src/components/settings/SidebarFooterSettings.tsx
+@@ -1,110 +1,40 @@
+-import { DndContext } from "@dnd-kit/core";
+-import {
+-  SortableContext,
+-  verticalListSortingStrategy,
+-} from "@dnd-kit/sortable";
+-import { Icon } from "@bb/shared-ui/icon";
+-import { Button } from "@bb/shared-ui/button";
+-import { Switch } from "@bb/shared-ui/switch";
+ import { SettingsWithControl } from "@bb/shared-ui/settings-section";
+-import { useReorderDnd } from "@bb/shared-ui/use-reorder-dnd";
+-import { useSidebarSortable } from "@bb/shared-ui/sortable-motion";
+-import {
+-  useSidebarFooterPreferences,
+-  type FooterItem,
+-} from "@/components/sidebar/sidebarFooterPreferences";
++import { useSidebarFooterPreferences } from "@/components/sidebar/sidebarFooterPreferences";
+ import { FooterItemIcon } from "@/components/plugin/PluginSidebarFooterItems";
++import { SidebarSettingsList, SidebarSettingsRow } from "./SidebarSettingsList";
+ 
+ export function SidebarFooterSettings() {
+   const preferences = useSidebarFooterPreferences();
+-  const { dndContextProps, onClickCapture } = useReorderDnd({
+-    onDragEnd(event) {
+-      if (
+-        typeof event.active.id === "string" &&
+-        typeof event.over?.id === "string"
+-      )
+-        preferences.move(event.active.id, event.over.id);
+-    },
+-  });
+   return (
+     <SettingsWithControl
+       label="Sidebar footer"
+       description="Drag to reorder."
+       controlPlacement="below"
+     >
+-      <div
+-        className="rounded-lg border border-border"
+-        onClickCapture={onClickCapture}
++      <SidebarSettingsList
++        ids={preferences.items.map((item) => item.key)}
++        onMove={preferences.move}
+       >
+-        <DndContext {...dndContextProps}>
+-          <SortableContext
+-            items={preferences.items.map((item) => item.key)}
+-            strategy={verticalListSortingStrategy}
+-          >
+-            {preferences.items.map((item) => (
+-              <FooterSettingsRow
+-                key={item.key}
+-                item={item}
+-                visible={preferences.footer.includes(item)}
+-                disabled={
+-                  preferences.isFull && !preferences.footer.includes(item)
+-                }
+-                onVisibleChange={(visible) =>
+-                  visible
+-                    ? preferences.addToFooter(item.key)
+-                    : preferences.hideFromFooter(item.key)
+-                }
+-              />
+-            ))}
+-          </SortableContext>
+-        </DndContext>
+-      </div>
++        {preferences.items.map((item) => {
++          const visible = preferences.footer.includes(item);
++          return (
++            <SidebarSettingsRow
++              key={item.key}
++              id={item.key}
++              icon={<FooterItemIcon item={item} />}
++              label={item.label}
++              checked={visible}
++              disabled={preferences.isFull && !visible}
++              switchLabel={`Show ${item.label} in footer`}
++              onCheckedChange={(next) =>
++                next
++                  ? preferences.addToFooter(item.key)
++                  : preferences.hideFromFooter(item.key)
++              }
++            />
++          );
++        })}
++      </SidebarSettingsList>
+     </SettingsWithControl>
+   );
+ }
+-
+-function FooterSettingsRow({
+-  item,
+-  visible,
+-  disabled,
+-  onVisibleChange,
+-}: {
+-  item: FooterItem;
+-  visible: boolean;
+-  disabled: boolean;
+-  onVisibleChange(visible: boolean): void;
+-}) {
+-  const { dragBindings, setNodeRef, style } = useSidebarSortable({
+-    id: item.key,
+-    disabled: false,
+-  });
+-  const { setActivatorNodeRef, attributes, listeners } = dragBindings;
+-  return (
+-    <div
+-      ref={setNodeRef}
+-      style={style}
+-      className="flex items-center gap-2 border-b border-border px-2 py-2 last:border-b-0"
+-      data-footer-setting={item.key}
+-    >
+-      <Button
+-        variant="ghost"
+-        size="icon"
+-        className="size-7 touch-none text-muted-foreground"
+-        ref={setActivatorNodeRef}
+-        {...attributes}
+-        {...listeners}
+-        aria-label={`Reorder ${item.label}`}
+-      >
+-        <Icon name="DragDropVertical" className="size-4" />
+-      </Button>
+-      <FooterItemIcon item={item} />
+-      <span className="min-w-0 flex-1 truncate text-sm">{item.label}</span>
+-      <Switch
+-        checked={visible}
+-        disabled={disabled}
+-        onCheckedChange={onVisibleChange}
+-        aria-label={`Show ${item.label} in footer`}
+-      />
+-    </div>
+-  );
+-}
+diff --git a/apps/app/src/components/settings/SidebarNavigationSettings.tsx b/apps/app/src/components/settings/SidebarNavigationSettings.tsx
+new file mode 100644
+index 0000000..7370d0e
+--- /dev/null
++++ b/apps/app/src/components/settings/SidebarNavigationSettings.tsx
+@@ -0,0 +1,54 @@
++import { SettingsWithControl } from "@bb/shared-ui/settings-section";
++import { getPluginNavPanelKey } from "@/components/plugin/pluginNavSidebarOrder";
++import {
++  SidebarNavigationIcon,
++  useSidebarNavigationRows,
++} from "@/components/sidebar/SidebarNavigationModel";
++import { useSidebarNavigationPlacement } from "@/components/sidebar/sidebarNavigationProvider";
++import { SIDEBAR_NAVIGATION_SETTINGS_ID } from "./settings-sections";
++import { SidebarSettingsList, SidebarSettingsRow } from "./SidebarSettingsList";
++
++export function SidebarNavigationSettings() {
++  const placement = useSidebarNavigationPlacement();
++  const { arrangement } = useSidebarNavigationRows();
++  const visibleKeys = new Set(arrangement.visibleKeys);
++  const rows = arrangement.ordered.filter(
++    (row) => placement === "list" || row.action.kind !== "new-thread",
++  );
++  return (
++    <div id={SIDEBAR_NAVIGATION_SETTINGS_ID} className="scroll-mt-4">
++      <SettingsWithControl
++        label="Sidebar navigation"
++        description="Choose what the sidebar shows. Drag to reorder."
++        controlPlacement="below"
++      >
++        <SidebarSettingsList
++          ids={rows.map(getPluginNavPanelKey)}
++          onMove={arrangement.moveAny}
++        >
++          {rows.map((row) => {
++            const key = getPluginNavPanelKey(row);
++            return (
++              <SidebarSettingsRow
++                key={key}
++                id={key}
++                icon={
++                  <SidebarNavigationIcon
++                    icon={row.icon}
++                    className="size-4 shrink-0"
++                  />
++                }
++                label={row.label}
++                checked={visibleKeys.has(key)}
++                switchLabel={`Show ${row.label} in sidebar`}
++                onCheckedChange={(visible) =>
++                  arrangement.setVisible(key, visible)
++                }
++              />
++            );
++          })}
++        </SidebarSettingsList>
++      </SettingsWithControl>
++    </div>
++  );
++}
+diff --git a/apps/app/src/components/settings/SidebarSettingsList.tsx b/apps/app/src/components/settings/SidebarSettingsList.tsx
+new file mode 100644
+index 0000000..3bb9ab8
+--- /dev/null
++++ b/apps/app/src/components/settings/SidebarSettingsList.tsx
+@@ -0,0 +1,95 @@
++import type { ReactNode } from "react";
++import { DndContext } from "@dnd-kit/core";
++import {
++  SortableContext,
++  verticalListSortingStrategy,
++} from "@dnd-kit/sortable";
++import { Icon } from "@bb/shared-ui/icon";
++import { Button } from "@bb/shared-ui/button";
++import { Switch } from "@bb/shared-ui/switch";
++import { useReorderDnd } from "@bb/shared-ui/use-reorder-dnd";
++import { useSidebarSortable } from "@bb/shared-ui/sortable-motion";
++
++export function SidebarSettingsList({
++  ids,
++  onMove,
++  children,
++}: {
++  ids: string[];
++  onMove(activeId: string, overId: string): void;
++  children: ReactNode;
++}) {
++  const { dndContextProps, onClickCapture } = useReorderDnd({
++    onDragEnd(event) {
++      if (
++        typeof event.active.id === "string" &&
++        typeof event.over?.id === "string"
++      )
++        onMove(event.active.id, event.over.id);
++    },
++  });
++  return (
++    <div
++      className="rounded-lg border border-border"
++      onClickCapture={onClickCapture}
++    >
++      <DndContext {...dndContextProps}>
++        <SortableContext items={ids} strategy={verticalListSortingStrategy}>
++          {children}
++        </SortableContext>
++      </DndContext>
++    </div>
++  );
++}
++
++export function SidebarSettingsRow({
++  id,
++  icon,
++  label,
++  checked,
++  disabled = false,
++  switchLabel,
++  onCheckedChange,
++}: {
++  id: string;
++  icon: ReactNode;
++  label: string;
++  checked: boolean;
++  disabled?: boolean;
++  switchLabel: string;
++  onCheckedChange(checked: boolean): void;
++}) {
++  const { dragBindings, setNodeRef, style } = useSidebarSortable({
++    id,
++    disabled: false,
++  });
++  const { setActivatorNodeRef, attributes, listeners } = dragBindings;
++  return (
++    <div
++      ref={setNodeRef}
++      style={style}
++      className="flex items-center gap-2 border-b border-border px-2 py-2 last:border-b-0"
++      data-sidebar-setting={id}
++    >
++      <Button
++        variant="ghost"
++        size="icon"
++        className="size-7 touch-none text-muted-foreground"
++        ref={setActivatorNodeRef}
++        {...attributes}
++        {...listeners}
++        aria-label={`Reorder ${label}`}
++      >
++        <Icon name="DragDropVertical" className="size-4" />
++      </Button>
++      {icon}
++      <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
++      <Switch
++        checked={checked}
++        disabled={disabled}
++        onCheckedChange={onCheckedChange}
++        aria-label={switchLabel}
++      />
++    </div>
++  );
++}
+diff --git a/apps/app/src/components/settings/settings-search.test.ts b/apps/app/src/components/settings/settings-search.test.ts
+index 1f7c351..57c7d81 100644
+--- a/apps/app/src/components/settings/settings-search.test.ts
++++ b/apps/app/src/components/settings/settings-search.test.ts
+@@ -59,6 +59,15 @@ describe("searchSettings", () => {
+     ]);
+   });
+ 
++  it("finds the sidebar navigation block without a navigation provider choice", () => {
++    expect(searchTitles("sidebar navigation")[0]).toBe(
++      "Appearance › Sidebar navigation",
++    );
++    expect(searchTitles("hide panels")).toEqual([
++      "Appearance › Sidebar navigation",
++    ]);
++  });
++
+   it("matches words in any order and ignores case and extra spaces", () => {
+     expect(searchTitles("  PREFIX   branch ")).toEqual([
+       "General › New branch prefix",
+diff --git a/apps/app/src/components/settings/settings-search.ts b/apps/app/src/components/settings/settings-search.ts
+index a14ac03..65ed632 100644
+--- a/apps/app/src/components/settings/settings-search.ts
++++ b/apps/app/src/components/settings/settings-search.ts
+@@ -196,6 +196,10 @@ export const SETTINGS_SEARCH_INDEX: Record<
+         keywords: ["table of contents", "outline", "rail", "plugin"],
+         when: "threadRailOutlines",
+       },
++      {
++        title: "Sidebar navigation",
++        keywords: ["reorder", "hide", "show", "panels", "sections", "plugin"],
++      },
+       {
+         title: "Sidebar footer",
+         keywords: ["reorder", "buttons", "navigation"],
+diff --git a/apps/app/src/components/settings/settings-sections.ts b/apps/app/src/components/settings/settings-sections.ts
+index ae09c29..b12a7e0 100644
+--- a/apps/app/src/components/settings/settings-sections.ts
++++ b/apps/app/src/components/settings/settings-sections.ts
+@@ -69,3 +69,9 @@ export function getSettingsTargetPath(target: SettingsTarget): string {
+   }
+   return `${SETTINGS_ROUTE_PATH}/projects/${encodeURIComponent(target.projectId)}`;
+ }
++
++export const SIDEBAR_NAVIGATION_SETTINGS_ID = "sidebar-navigation";
++
++export function getSidebarNavigationSettingsPath(): string {
++  return `${getSettingsTargetPath({ section: "appearance" })}#${SIDEBAR_NAVIGATION_SETTINGS_ID}`;
++}
+diff --git a/apps/app/src/components/sidebar/AppSidebar.tsx b/apps/app/src/components/sidebar/AppSidebar.tsx
+index 231e3bd..76c78d0 100644
+--- a/apps/app/src/components/sidebar/AppSidebar.tsx
++++ b/apps/app/src/components/sidebar/AppSidebar.tsx
+@@ -66,7 +66,6 @@ import { SidebarNavigationHeader } from "./SidebarNavigationHeader";
+ import {
+   SidebarNavigationProviderMount,
+   SidebarNavigationRegion,
+-  useSidebarNavigationCustomize,
+ } from "./SidebarNavigationHost";
+ import {
+   sidebarNavigationPlacement,
+@@ -120,10 +119,6 @@ export function AppSidebar({
+   const isThreadListVisible =
+     !isBodyHidden && (isCompactViewport ? openMobile : open);
+   const [isFooterCustomizing, setFooterCustomizing] = useState(false);
+-  const navigationCustomize = useSidebarNavigationCustomize(() =>
+-    setFooterCustomizing(false),
+-  );
+-  const setNavigationCustomizing = navigationCustomize.setCustomizing;
+   const [threadShortcuts, setThreadShortcuts] = useState<ThreadShortcuts>(
+     EMPTY_THREAD_SHORTCUTS,
+   );
+@@ -221,7 +216,6 @@ export function AppSidebar({
+     setCustomizeVisibility({ isBodyHidden, isCompactViewport, openMobile });
+     if (isCompactViewport) {
+       if (!openMobile || isBodyHidden) setFooterCustomizing(false);
+-      if (!openMobile) setNavigationCustomizing(false);
+     }
+   }
+   const activateVisibleThreadShortcut = useCallback(
+@@ -244,11 +238,7 @@ export function AppSidebar({
+   }, [isAppCommandModifierHeld, showThreadShortcuts]);
+ 
+   const navigationRegion = (className: string) => (
+-    <SidebarNavigationRegion
+-      placement={placement}
+-      customize={navigationCustomize}
+-      className={className}
+-    >
++    <SidebarNavigationRegion placement={placement} className={className}>
+       {placement === "rail" && !isFramed ? (
+         <div
+           aria-hidden="true"
+@@ -295,7 +285,6 @@ export function AppSidebar({
+         <PluginSidebarFooterItems
+           onCustomize={() => {
+             pluginSidebarFooter.dismiss();
+-            setNavigationCustomizing(false);
+             setFooterCustomizing(true);
+           }}
+           activeDisclosureKey={pluginSidebarFooter.activeKey}
+@@ -393,7 +382,6 @@ export function AppSidebar({
+         onNavigate={closeOnMobile}
+         onNewChat={handleNewChat}
+         onSearchThreads={closeOnMobile}
+-        onOpenCustomize={navigationCustomize.open}
+         splitEnabled
+       >
+         <Sidebar ref={sidebarRef}>
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationCustomize.tsx b/apps/app/src/components/sidebar/SidebarNavigationCustomize.tsx
+deleted file mode 100644
+index 7234e42..0000000
+--- a/apps/app/src/components/sidebar/SidebarNavigationCustomize.tsx
++++ /dev/null
+@@ -1,91 +0,0 @@
+-import { useMemo, type RefObject } from "react";
+-import type { ExperimentalSidebarNavigationPlacement } from "@get-bb/plugin-sdk";
+-import { PopoverContent } from "@bb/shared-ui/popover";
+-import type { SidebarVisibilityItem } from "@bb/shared-ui/sidebar-visibility-customize";
+-import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
+-import {
+-  SidebarNavigationIcon,
+-  useSidebarNavigationModel,
+-} from "./SidebarNavigationModel";
+-
+-const CUSTOMIZE_SIDE_OFFSET = 12;
+-
+-export function SidebarNavigationCustomize({
+-  title,
+-  placement,
+-  onClose,
+-}: {
+-  title: string;
+-  placement: ExperimentalSidebarNavigationPlacement;
+-  onClose: (restoreFocus: boolean) => void;
+-}) {
+-  const model = useSidebarNavigationModel();
+-  const items = useMemo<SidebarVisibilityItem[]>(
+-    () =>
+-      model.state.items
+-        .filter(
+-          (item) => placement === "list" || item.action.kind !== "new-thread",
+-        )
+-        .map((item) => ({
+-          id: item.id,
+-          title: item.label,
+-          icon: <SidebarNavigationIcon icon={item.icon} />,
+-          ...(item.isDisabled ? { disabled: true } : {}),
+-        })),
+-    [model.state.items, placement],
+-  );
+-  const { arrangement } = model;
+-  return (
+-    <div
+-      className="flex min-h-0 flex-1 flex-col"
+-      data-testid="plugin-nav-sidebar-items"
+-      data-sidebar-navigation-customize-mode="true"
+-    >
+-      <SidebarVisibilityCustomize
+-        title={title}
+-        listLabel="Sidebar navigation"
+-        variant="compact"
+-        items={items}
+-        visibleIds={arrangement.visibleKeys}
+-        onDone={() => onClose(true)}
+-        onReorder={arrangement.moveAny}
+-        onVisibleChange={arrangement.setVisible}
+-      />
+-    </div>
+-  );
+-}
+-
+-export function SidebarNavigationCustomizePopoverContent({
+-  testId,
+-  placement,
+-  focusReturnRef,
+-  onClose,
+-}: {
+-  testId: string;
+-  placement: ExperimentalSidebarNavigationPlacement;
+-  focusReturnRef: RefObject<HTMLElement | null>;
+-  onClose: () => void;
+-}) {
+-  const title = "Customize navigation";
+-  return (
+-    <PopoverContent
+-      side="right"
+-      align="start"
+-      sideOffset={CUSTOMIZE_SIDE_OFFSET}
+-      aria-label={title}
+-      mobileTitle={title}
+-      data-testid={testId}
+-      className="flex max-h-(--radix-popover-content-available-height) flex-col p-2 md:w-64"
+-      onCloseAutoFocus={(event) => {
+-        event.preventDefault();
+-        focusReturnRef.current?.focus();
+-      }}
+-    >
+-      <SidebarNavigationCustomize
+-        title={title}
+-        placement={placement}
+-        onClose={onClose}
+-      />
+-    </PopoverContent>
+-  );
+-}
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
+index b33d387..16e2b7f 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
+@@ -5,6 +5,7 @@ import {
+   fireEvent,
+   render,
+   screen,
++  waitFor,
+ } from "@testing-library/react";
+ import { createStore, Provider } from "jotai";
+ import { MemoryRouter, useLocation } from "react-router-dom";
+@@ -44,7 +45,6 @@ import { registerNavigationPlugin } from "@/test/fixtures/navigation-plugin";
+ import {
+   SidebarNavigationProviderMount,
+   SidebarNavigationRegion,
+-  useSidebarNavigationCustomize,
+ } from "./SidebarNavigationHost";
+ import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
+ import {
+@@ -52,7 +52,6 @@ import {
+   sidebarNavigationProviderAtom,
+   useResolvedSidebarNavigation,
+ } from "./sidebarNavigationProvider";
+-import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
+ 
+ const mocks = vi.hoisted(() => ({ toastError: vi.fn() }));
+ 
+@@ -136,19 +135,13 @@ function registerDocsPanel() {
+ function Harness({ splitEnabled = false }: { splitEnabled?: boolean }) {
+   const location = useLocation();
+   const resolved = useResolvedSidebarNavigation();
+-  const customize = useSidebarNavigationCustomize();
+   return (
+-    <SidebarNavigationModelProvider
+-      onOpenCustomize={customize.open}
+-      splitEnabled={splitEnabled}
+-    >
+-      <SidebarNavigationRegion
+-        placement={sidebarNavigationPlacement(resolved)}
+-        customize={customize}
+-      >
++    <SidebarNavigationModelProvider splitEnabled={splitEnabled}>
++      <SidebarNavigationRegion placement={sidebarNavigationPlacement(resolved)}>
+         <SidebarNavigationProviderMount resolved={resolved} />
+       </SidebarNavigationRegion>
+       <output data-testid="pathname">{location.pathname}</output>
++      <output data-testid="hash">{location.hash}</output>
+     </SidebarNavigationModelProvider>
+   );
+ }
+@@ -192,8 +185,6 @@ function region(): HTMLElement {
+   return element;
+ }
+ 
+-await SidebarVisibilityCustomize.preload();
+-
+ beforeEach(async () => {
+   vi.clearAllMocks();
+   window.localStorage.clear();
+@@ -516,7 +507,7 @@ describe("sidebar navigation providers", () => {
+     expect(screen.getByTestId("sidebar-navigation-list")).toBeDefined();
+   });
+ 
+-  it("opens bb's customize editor beside a plugin's navigation", async () => {
++  it("opens Sidebar navigation settings from a plugin's navigation", async () => {
+     registerPlugin((app) =>
+       app.slots.experimental_sidebarNavigation({
+         id: "nav",
+@@ -529,7 +520,12 @@ describe("sidebar navigation providers", () => {
+ 
+     fireEvent.click(screen.getByRole("button", { name: "Arrange" }));
+ 
+-    expect(await screen.findByTestId("nav-rail-customize")).toBeDefined();
++    await waitFor(() =>
++      expect(screen.getByTestId("pathname").textContent).toBe(
++        "/settings/appearance",
++      ),
++    );
++    expect(screen.getByTestId("hash").textContent).toBe("#sidebar-navigation");
+   });
+ 
+   it("replaces a crashing plugin provider with the bundled provider for the same placement", () => {
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationHost.tsx b/apps/app/src/components/sidebar/SidebarNavigationHost.tsx
+index bddfa54..040c302 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationHost.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationHost.tsx
+@@ -1,96 +1,14 @@
+-import {
+-  useCallback,
+-  useEffect,
+-  useRef,
+-  useState,
+-  type ReactNode,
+-  type RefObject,
+-} from "react";
++import type { ReactNode } from "react";
+ import type { ExperimentalSidebarNavigationPlacement } from "@get-bb/plugin-sdk";
+ import { Button } from "@bb/shared-ui/button";
+-import { Popover, PopoverAnchor } from "@bb/shared-ui/popover";
+ import { PluginReplacementSlot } from "@/components/plugin/PluginReplacementSlot";
+ import { appToast } from "@/components/ui/app-toast";
+ import { schedulePluginFrontendReconcile } from "@/lib/plugin-frontend-lazy";
+ import { useSidebar } from "@/components/ui/sidebar.js";
+ import type { ExperimentalSidebarNavigationSlot } from "@/lib/plugin-slots";
+-import { SidebarNavigationCustomizePopoverContent } from "./SidebarNavigationCustomize";
+ import type { ResolvedSidebarNavigation } from "./sidebarNavigationProvider";
+ 
+ const SIDEBAR_NAVIGATION_SLOT_KIND = "sidebarNavigation";
+-const OPEN_MENU_SELECTOR = '[role="menu"]';
+-const OPEN_MENU_WAIT_MS = 1000;
+-const FOCUSABLE_SELECTOR =
+-  'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+-
+-export function afterOpenMenusClose(run: () => void): () => void {
+-  const start = performance.now();
+-  let frame = 0;
+-  let timer = 0;
+-  const check = () => {
+-    if (
+-      document.querySelector(OPEN_MENU_SELECTOR) !== null &&
+-      performance.now() - start < OPEN_MENU_WAIT_MS
+-    ) {
+-      frame = requestAnimationFrame(check);
+-      return;
+-    }
+-    timer = window.setTimeout(run, 0);
+-  };
+-  check();
+-  return () => {
+-    cancelAnimationFrame(frame);
+-    window.clearTimeout(timer);
+-  };
+-}
+-
+-export function resolveCustomizeFocusReturnTarget(
+-  container: HTMLElement | null,
+-): HTMLElement | null {
+-  if (container === null) return null;
+-  const active = document.activeElement;
+-  if (active instanceof HTMLElement && container.contains(active)) {
+-    return active;
+-  }
+-  const openTrigger = container.querySelector<HTMLElement>(
+-    '[aria-expanded="true"], [data-state="open"]',
+-  );
+-  if (openTrigger === null) return null;
+-  return openTrigger.matches(FOCUSABLE_SELECTOR)
+-    ? openTrigger
+-    : openTrigger.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+-}
+-
+-export interface SidebarNavigationCustomize {
+-  isCustomizing: boolean;
+-  setCustomizing: (isCustomizing: boolean) => void;
+-  open: () => void;
+-  containerRef: RefObject<HTMLElement | null>;
+-  focusReturnRef: RefObject<HTMLElement | null>;
+-}
+-
+-export function useSidebarNavigationCustomize(
+-  onOpen?: () => void,
+-): SidebarNavigationCustomize {
+-  const [isCustomizing, setCustomizing] = useState(false);
+-  const containerRef = useRef<HTMLElement | null>(null);
+-  const focusReturnRef = useRef<HTMLElement | null>(null);
+-  const cancelPendingRef = useRef<(() => void) | null>(null);
+-  const onOpenRef = useRef(onOpen);
+-  useEffect(() => {
+-    onOpenRef.current = onOpen;
+-  });
+-  const open = useCallback(() => {
+-    focusReturnRef.current = resolveCustomizeFocusReturnTarget(
+-      containerRef.current,
+-    );
+-    onOpenRef.current?.();
+-    cancelPendingRef.current?.();
+-    cancelPendingRef.current = afterOpenMenusClose(() => setCustomizing(true));
+-  }, []);
+-  useEffect(() => () => cancelPendingRef.current?.(), []);
+-  return { isCustomizing, setCustomizing, open, containerRef, focusReturnRef };
+-}
+ 
+ function NavigationProviderSlot({
+   slot,
+@@ -187,39 +105,25 @@ export function SidebarNavigationProviderMount({
+ 
+ export function SidebarNavigationRegion({
+   placement,
+-  customize,
+   className,
+   children,
+ }: {
+   placement: ExperimentalSidebarNavigationPlacement;
+-  customize: SidebarNavigationCustomize;
+   className?: string;
+   children: ReactNode;
+ }) {
+-  const isRail = placement === "rail";
+-  const { isCustomizing, setCustomizing, containerRef, focusReturnRef } =
+-    customize;
+   return (
+-    <Popover open={isCustomizing} onOpenChange={setCustomizing}>
+-      <PopoverAnchor asChild>
+-        <nav
+-          ref={containerRef}
+-          aria-label="Sidebar navigation"
+-          data-testid={
+-            isRail ? "sidebar-navigation-rail" : "sidebar-navigation-region"
+-          }
+-          data-sidebar-navigation-placement={placement}
+-          className={className}
+-        >
+-          {children}
+-        </nav>
+-      </PopoverAnchor>
+-      <SidebarNavigationCustomizePopoverContent
+-        testId={isRail ? "nav-rail-customize" : "sidebar-navigation-customize"}
+-        placement={placement}
+-        focusReturnRef={focusReturnRef}
+-        onClose={() => setCustomizing(false)}
+-      />
+-    </Popover>
++    <nav
++      aria-label="Sidebar navigation"
++      data-testid={
++        placement === "rail"
++          ? "sidebar-navigation-rail"
++          : "sidebar-navigation-region"
++      }
++      data-sidebar-navigation-placement={placement}
++      className={className}
++    >
++      {children}
++    </nav>
+   );
+ }
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
+index 5b74b51..a55b385 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
+@@ -41,10 +41,9 @@ import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/pl
+ import {
+   SidebarNavigationProviderMount,
+   SidebarNavigationRegion,
+-  useSidebarNavigationCustomize,
+ } from "./SidebarNavigationHost";
+ import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
+-import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
++import { SidebarNavigationSettings } from "@/components/settings/SidebarNavigationSettings";
+ 
+ const mocks = vi.hoisted(() => ({
+   dispatch: vi.fn(),
+@@ -77,15 +76,13 @@ const PINNED_KEYS = ALL_KEYS.filter((key) => key !== "__bb__/search-threads");
+ 
+ function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
+   const location = useLocation();
+-  const customize = useSidebarNavigationCustomize();
+   return (
+     <SidebarNavigationModelProvider
+       onNavigate={mocks.onNavigate}
+       onNewChat={mocks.onNewChat}
+-      onOpenCustomize={customize.open}
+       splitEnabled={splitEnabled}
+     >
+-      <SidebarNavigationRegion placement="list" customize={customize}>
++      <SidebarNavigationRegion placement="list">
+         <SidebarNavigationProviderMount
+           resolved={{
+             kind: "plugin",
+@@ -95,6 +92,10 @@ function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
+         />
+       </SidebarNavigationRegion>
+       <output data-testid="pathname">{location.pathname}</output>
++      <output data-testid="hash">{location.hash}</output>
++      <section data-testid="settings">
++        <SidebarNavigationSettings />
++      </section>
+     </SidebarNavigationModelProvider>
+   );
+ }
+@@ -149,6 +150,21 @@ function rowLabels(): string[] {
+   return rowButtons(list()).map((button) => button.textContent ?? "");
+ }
+ 
++function settingSwitch(label: string): HTMLElement {
++  return within(screen.getByTestId("settings")).getByRole("switch", {
++    name: `Show ${label} in sidebar`,
++  });
++}
++
++function settingRows(): string[] {
++  return within(screen.getByTestId("settings"))
++    .getAllByRole("switch")
++    .map(
++      (control) =>
++        `${control.getAttribute("aria-label")?.replace(/^Show (.*) in sidebar$/u, "$1")}:${control.getAttribute("aria-checked")}`,
++    );
++}
++
+ function rowBadge(itemId: string): Element | null {
+   return list().querySelector(
+     `[data-sidebar-navigation-item="${itemId}"] [data-nav-rail-badge]`,
+@@ -178,8 +194,6 @@ function registerDocsBadge(badge: ExperimentalBadge) {
+   registerDocs(() => useSyncExternalStore(subscribe, () => badge));
+ }
+ 
+-await SidebarVisibilityCustomize.preload();
+-
+ beforeEach(async () => {
+   vi.clearAllMocks();
+   resetPluginFrontendBootStateForTest();
+@@ -197,46 +211,31 @@ afterEach(() => {
+ });
+ 
+ describe("SidebarNavigationList", () => {
+-  it("labels each visible destination in a row and puts hidden ones, New thread included, behind More", async () => {
++  it("labels each visible destination in a row and draws no More row for hidden ones", () => {
+     renderList(THREAD_PATH, {
+       visibleKeys: ["__bb__/extensions", "garden/docs"],
+     });
+ 
+-    expect(rowLabels()).toEqual(["Plugins", "Docs", "More"]);
+-
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
++    expect(rowLabels()).toEqual(["Plugins", "Docs"]);
+     expect(
+-      within(menu)
+-        .getAllByRole("menuitem")
+-        .map((item) => item.textContent),
+-    ).toEqual([
+-      "New thread",
+-      "Search threads",
+-      "Skills",
+-      "Customize navigation",
+-    ]);
++      within(list()).queryByRole("button", { name: /^More\b/u }),
++    ).toBeNull();
+   });
+ 
+-  it("shows only New thread and Search threads before the user customizes, with every other destination under More", async () => {
++  it("shows only New thread and Search threads by default and lists the rest switched off in Settings", () => {
+     renderList(THREAD_PATH, { visibleKeys: "defaults" });
+ 
+-    expect(rowLabels()).toEqual(["New thread", "Search threads", "More"]);
+-
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
+-    expect(
+-      within(menu)
+-        .getAllByRole("menuitem")
+-        .map((item) => item.textContent),
+-    ).toEqual(["Plugins", "Skills", "Docs", "Customize navigation"]);
++    expect(rowLabels()).toEqual(["New thread", "Search threads"]);
++    expect(settingRows()).toEqual([
++      "New thread:true",
++      "Search threads:true",
++      "Plugins:false",
++      "Skills:false",
++      "Docs:false",
++    ]);
+   });
+ 
+-  it("puts a plugin panel that registers after the user customized under More", async () => {
++  it("lists a plugin panel that registers after the user customized in Settings, switched off", () => {
+     const store = createStore();
+     renderList(THREAD_PATH, {
+       store,
+@@ -260,15 +259,15 @@ describe("SidebarNavigationList", () => {
+       ),
+     );
+ 
+-    expect(rowLabels()).toEqual(["New thread", "Docs", "More"]);
++    expect(rowLabels()).toEqual(["New thread", "Docs"]);
+     expect(store.get(pluginNavVisiblePanelKeysAtom)).not.toContain(
+       "demo/board",
+     );
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
+-    expect(within(menu).getByRole("menuitem", { name: "Board" })).toBeDefined();
++    expect(settingSwitch("Board").getAttribute("aria-checked")).toBe("false");
++
++    fireEvent.click(settingSwitch("Board"));
++
++    expect(rowLabels()).toEqual(["New thread", "Docs", "Board"]);
+   });
+ 
+   it("keeps a stored list whose order predates Search threads without adding Search", async () => {
+@@ -281,15 +280,8 @@ describe("SidebarNavigationList", () => {
+     store.set(pluginNavVisiblePanelKeysAtom, ["__bb__/new-thread"]);
+     renderList(THREAD_PATH, { store, visibleKeys: "defaults" });
+ 
+-    expect(rowLabels()).toEqual(["New thread", "More"]);
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-    const editor = await screen.findByTestId("sidebar-navigation-customize");
+-    fireEvent.click(within(editor).getByRole("checkbox", { name: /Plugins/u }));
++    expect(rowLabels()).toEqual(["New thread"]);
++    fireEvent.click(settingSwitch("Plugins"));
+ 
+     await waitFor(() =>
+       expect(store.get(pluginNavVisiblePanelKeysAtom)).toEqual([
+@@ -297,10 +289,10 @@ describe("SidebarNavigationList", () => {
+         "__bb__/extensions",
+       ]),
+     );
+-    expect(rowLabels()).toEqual(["New thread", "Plugins", "More"]);
++    expect(rowLabels()).toEqual(["New thread", "Plugins"]);
+   });
+ 
+-  it("scrolls the destinations, New thread among them, keeping More in view", () => {
++  it("scrolls the destinations, New thread among them", () => {
+     renderList(THREAD_PATH);
+ 
+     const destinations = screen.getByTestId("sidebar-navigation-destinations");
+@@ -308,31 +300,27 @@ describe("SidebarNavigationList", () => {
+     expect(
+       rowButtons(destinations).map((button) => button.textContent),
+     ).toEqual(["New thread", "Plugins", "Skills", "Docs"]);
+-    const more = within(list()).getByRole("button", { name: "More" });
+-    expect(destinations.contains(more)).toBe(false);
+   });
+ 
+-  it("hides New thread from Customize like any other row", async () => {
++  it("hides New thread from Settings like any other row", () => {
+     const store = createStore();
+     renderList(THREAD_PATH, { store });
+ 
+-    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-    const editor = await screen.findByTestId("sidebar-navigation-customize");
+-    fireEvent.click(
+-      within(editor).getByRole("checkbox", { name: /New thread/u }),
+-    );
++    fireEvent.click(settingSwitch("New thread"));
+ 
+-    expect(rowLabels()).toEqual(["Plugins", "Skills", "Docs", "More"]);
++    expect(rowLabels()).toEqual(["Plugins", "Skills", "Docs"]);
+     expect(store.get(pluginNavVisiblePanelKeysAtom)).not.toContain(
+       "__bb__/new-thread",
+     );
+   });
+ 
++  it("draws nothing when every destination is switched off", () => {
++    renderList(THREAD_PATH, { visibleKeys: [] });
++
++    expect(screen.queryByTestId("sidebar-navigation-list")).toBeNull();
++    expect(settingRows()).toContain("Plugins:false");
++  });
++
+   it("marks the open plugin panel as the current page", () => {
+     renderList(DOCS_PATH);
+ 
+@@ -367,50 +355,15 @@ describe("SidebarNavigationList", () => {
+     expect(mark?.textContent).toBe("Hot 85%");
+   });
+ 
+-  it("marks More when a badged destination is hidden under it", () => {
++  it("draws no badge for a hidden destination", () => {
+     registerDocsBadge({ label: "Needs review" });
+     renderList(THREAD_PATH, { visibleKeys: ["__bb__/extensions"] });
+ 
+-    const more = within(list()).getByRole("button", {
+-      name: "More, Docs: Needs review",
+-    });
+-    expect(more.querySelector('[data-nav-rail-badge="dot"]')).not.toBeNull();
++    expect(rowLabels()).toEqual(["Plugins"]);
++    expect(list().querySelector("[data-nav-rail-badge]")).toBeNull();
+   });
+ 
+-  it("customizes the list from More and returns focus to More", async () => {
+-    renderList(THREAD_PATH);
+-    const more = within(list()).getByRole("button", { name: "More" });
+-
+-    fireEvent.keyDown(more, { key: "Enter" });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-
+-    const editor = await screen.findByTestId("sidebar-navigation-customize");
+-    const checklist = within(editor).getByRole("list", {
+-      name: "Sidebar navigation",
+-    });
+-    fireEvent.click(
+-      within(checklist).getByRole("checkbox", { name: /Skills/u }),
+-    );
+-    expect(rowLabels()).not.toContain("Skills");
+-
+-    fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
+-    await waitFor(() =>
+-      expect(screen.queryByTestId("sidebar-navigation-customize")).toBeNull(),
+-    );
+-    expect(document.activeElement).toBe(more);
+-  });
+-
+-  it("hides More when nothing is hidden", () => {
+-    renderList(THREAD_PATH, {
+-      visibleKeys: ALL_KEYS,
+-    });
+-
+-    expect(rowLabels()).not.toContain("More");
+-  });
+-
+-  it("opens a row's options from its menu button and customizes from there", async () => {
++  it("opens Sidebar navigation settings from a row's menu", async () => {
+     renderList(THREAD_PATH);
+ 
+     fireEvent.keyDown(
+@@ -427,16 +380,20 @@ describe("SidebarNavigationList", () => {
+     ).toEqual([
+       "View details",
+       "Hide from sidebar",
+-      "Customize navigation",
++      "Sidebar settings…",
+       "Disable",
+     ]);
+     fireEvent.click(
+-      within(menu).getByRole("menuitem", { name: "Customize navigation" }),
++      within(menu).getByRole("menuitem", { name: "Sidebar settings…" }),
+     );
+ 
+-    expect(
+-      await screen.findByTestId("sidebar-navigation-customize"),
+-    ).toBeDefined();
++    await waitFor(() =>
++      expect(screen.getByTestId("pathname").textContent).toBe(
++        "/settings/appearance",
++      ),
++    );
++    expect(screen.getByTestId("hash").textContent).toBe("#sidebar-navigation");
++    expect(mocks.onNavigate).toHaveBeenCalled();
+   });
+ 
+   it("shows where a plugin panel sits when it is open in a split", () => {
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationModel.tsx b/apps/app/src/components/sidebar/SidebarNavigationModel.tsx
+index a748b7c..f179a6f 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationModel.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationModel.tsx
+@@ -29,6 +29,7 @@ import { PluginItemIcon } from "@/components/plugin/PluginIcon";
+ import { openPluginDetailsInWorkspace } from "@/components/plugin/plugin-detail-opener";
+ import { useSetPluginEnabled } from "@/components/plugin/useSetPluginEnabled";
+ import { getPluginNavPanelKey } from "@/components/plugin/pluginNavSidebarOrder";
++import { getSidebarNavigationSettingsPath } from "@/components/settings/settings-sections";
+ import { appToast } from "@/components/ui/app-toast";
+ import { invalidatePluginList } from "@/hooks/cache-owners/plugin-cache-owner";
+ import { appQueryClient } from "@/lib/app-query-client";
+@@ -66,7 +67,6 @@ export interface SidebarNavigationHostOptions {
+   onNavigate?: () => void;
+   onNewChat?: () => void;
+   onSearchThreads?: () => void;
+-  onOpenCustomize?: () => void;
+   splitEnabled: boolean;
+ }
+ 
+@@ -167,11 +167,7 @@ function isSettingsPathname(pathname: string): boolean {
+   return matchPath(`${SETTINGS_ROUTE_PATH}/*`, pathname) !== null;
+ }
+ 
+-export function SidebarNavigationModelProvider({
+-  children,
+-  ...host
+-}: SidebarNavigationHostOptions & { children: ReactNode }) {
+-  const store = useStore();
++export function useSidebarNavigationRows() {
+   const panelEntries = usePluginNavPanelChrome();
+   const rows = useMemo(
+     () => createSidebarNavigationRows(panelEntries),
+@@ -181,6 +177,15 @@ export function SidebarNavigationModelProvider({
+     rows,
+     SIDEBAR_NAVIGATION_LEADING_KEYS,
+   );
++  return { rows, arrangement };
++}
++
++export function SidebarNavigationModelProvider({
++  children,
++  ...host
++}: SidebarNavigationHostOptions & { children: ReactNode }) {
++  const store = useStore();
++  const { rows, arrangement } = useSidebarNavigationRows();
+   const rowsById = useMemo(
+     () => new Map(rows.map((row) => [getPluginNavPanelKey(row), row])),
+     [rows],
+@@ -388,7 +393,9 @@ export function SidebarNavigationModelProvider({
+         latest.current.arrangement.setOrder(itemIds);
+       },
+       openCustomize() {
+-        latest.current.host.onOpenCustomize?.();
++        const current = latest.current;
++        current.host.onNavigate?.();
++        void current.navigate(getSidebarNavigationSettingsPath());
+       },
+       openDetails(itemId) {
+         const found = lookup(itemId);
+diff --git a/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
+index c385ae0..1a2a0ce 100644
+--- a/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
++++ b/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
+@@ -52,7 +52,6 @@ import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/pl
+ import {
+   SidebarNavigationProviderMount,
+   SidebarNavigationRegion,
+-  useSidebarNavigationCustomize,
+ } from "./SidebarNavigationHost";
+ import {
+   sidebarNavigationProviderAtom,
+@@ -61,7 +60,7 @@ import {
+ import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
+ import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
+ import { NavRailSettingsButton } from "./NavRailSettingsButton";
+-import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
++import { SidebarNavigationSettings } from "@/components/settings/SidebarNavigationSettings";
+ import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
+ 
+ const mocks = vi.hoisted(() => ({
+@@ -191,12 +190,10 @@ function RailHarness({
+   const closeMobileSidebar = useCloseMobileSidebar();
+   const location = useLocation();
+   const isSettings = location.pathname.startsWith(SETTINGS_ROUTE_PATH);
+-  const customize = useSidebarNavigationCustomize();
+   return (
+     <SidebarNavigationModelProvider
+       onNavigate={mocks.onNavigate}
+       onNewChat={mocks.onNewChat}
+-      onOpenCustomize={customize.open}
+       splitEnabled={false}
+     >
+       {useLayout ? (
+@@ -214,7 +211,7 @@ function RailHarness({
+         </>
+       ) : (
+         <>
+-          <SidebarNavigationRegion placement="rail" customize={customize}>
++          <SidebarNavigationRegion placement="rail">
+             <SidebarNavigationProviderMount
+               resolved={{ kind: "plugin", slot, fallback: null }}
+             />
+@@ -227,6 +224,10 @@ function RailHarness({
+       )}
+       <RailNewThreadButton />
+       <output data-testid="pathname">{location.pathname}</output>
++      <output data-testid="hash">{location.hash}</output>
++      <section data-testid="settings">
++        <SidebarNavigationSettings />
++      </section>
+     </SidebarNavigationModelProvider>
+   );
+ }
+@@ -337,12 +338,16 @@ function registerDocsBadge(initial: ExperimentalBadge | null) {
+   };
+ }
+ 
++function settingSwitch(label: string): HTMLElement {
++  return within(screen.getByTestId("settings")).getByRole("switch", {
++    name: `Show ${label} in sidebar`,
++  });
++}
++
+ function pathname(): string | null {
+   return screen.getByTestId("pathname").textContent;
+ }
+ 
+-await SidebarVisibilityCustomize.preload();
+-
+ beforeEach(async () => {
+   vi.clearAllMocks();
+   resetPluginFrontendBootStateForTest();
+@@ -393,7 +398,7 @@ describe("Rail", () => {
+     },
+   );
+ 
+-  it("lists Home, the visible destinations, More, and Settings, with New thread left to the header", () => {
++  it("lists Home, the visible destinations, and Settings, with New thread left to the header", () => {
+     renderRail(THREAD_PATH);
+ 
+     expect(railLabels()).toEqual([
+@@ -401,7 +406,6 @@ describe("Rail", () => {
+       "Plugins",
+       "Skills",
+       "Docs",
+-      "More",
+       "Settings",
+     ]);
+     expect(currentRailLabels()).toEqual(["Home"]);
+@@ -699,22 +703,15 @@ describe("Rail", () => {
+     ).toBeNull();
+   });
+ 
+-  it("marks More and the More menu item for a badged destination hidden under More", async () => {
++  it("draws no badge for a destination hidden from the rail", () => {
+     registerDocsBadge({ count: 2, label: "2 open pages" });
+ 
+     renderRail(THREAD_PATH, {
+       visibleKeys: ["__bb__/new-thread", "__bb__/extensions"],
+     });
+ 
+-    const more = railButton("More, Docs: 2 open pages");
+-    expect(more.querySelector('[data-nav-rail-badge="dot"]')).not.toBeNull();
+-    fireEvent.keyDown(more, { key: "Enter" });
+-    const item = await screen.findByRole("menuitem", {
+-      name: "Docs, 2 open pages",
+-    });
+-    expect(
+-      item.querySelector('[data-nav-rail-badge="count"]')?.textContent,
+-    ).toBe("2");
++    expect(railLabels()).toEqual(["Home", "Plugins", "Settings"]);
++    expect(rail().querySelector("[data-nav-rail-badge]")).toBeNull();
+   });
+ 
+   it.each([
+@@ -762,53 +759,10 @@ describe("Rail", () => {
+     expect(mark?.textContent).toBe("");
+   });
+ 
+-  it("colors the More dot with the strongest tone hidden under it", () => {
+-    setPluginSlotRegistrations(
+-      "garden",
+-      registrationSet({
+-        navPanels: [
+-          {
+-            id: "docs",
+-            title: "Docs",
+-            icon: "BookOpen",
+-            path: "docs",
+-            component: () => null,
+-            experimental_useBadge: () => ({ count: 2, label: "2 drafts" }),
+-          },
+-          {
+-            id: "alerts",
+-            title: "Alerts",
+-            icon: "Bell",
+-            path: "alerts",
+-            component: () => null,
+-            experimental_useBadge: () => ({
+-              tone: "warning",
+-              label: "1 due today",
+-            }),
+-          },
+-        ],
+-      }),
+-    );
+-
+-    renderRail(THREAD_PATH, { visibleKeys: ["__bb__/extensions"] });
+-
+-    const more = railButton("More, Docs: 2 drafts, Alerts: 1 due today");
+-    expect(
+-      more
+-        .querySelector("[data-nav-rail-badge]")
+-        ?.getAttribute("data-nav-badge-tone"),
+-    ).toBe("warning");
+-  });
+-
+-  it("shows Home, Search threads, More, and Settings in the rail before the user customizes", () => {
++  it("shows Home, Search threads, and Settings in the rail by default", () => {
+     renderRail(THREAD_PATH, { visibleKeys: "defaults" });
+ 
+-    expect(railLabels()).toEqual([
+-      "Home",
+-      "Search threads",
+-      "More",
+-      "Settings",
+-    ]);
++    expect(railLabels()).toEqual(["Home", "Search threads", "Settings"]);
+   });
+ 
+   it("keeps hidden destinations out of the rail", () => {
+@@ -816,10 +770,10 @@ describe("Rail", () => {
+       visibleKeys: ["__bb__/new-thread", "__bb__/extensions"],
+     });
+ 
+-    expect(railLabels()).toEqual(["Home", "Plugins", "More", "Settings"]);
++    expect(railLabels()).toEqual(["Home", "Plugins", "Settings"]);
+   });
+ 
+-  it("leaves a panel hidden from navigation out of the rail, More, and the remembered chrome", async () => {
++  it("leaves a panel hidden from navigation out of the rail, Settings, and the remembered chrome", async () => {
+     resetPluginSlotStoreForTest();
+     resetPluginFrontendBootStateForTest();
+     await registerNavigationPlugin();
+@@ -856,191 +810,47 @@ describe("Rail", () => {
+     });
+ 
+     expect(railLabels()).not.toContain("New chat here");
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-    await screen.findByRole("menuitem", { name: "Search threads" });
++    expect(settingSwitch("Search threads")).toBeDefined();
+     expect(
+-      screen.queryByRole("menuitem", { name: "New chat here" }),
++      within(screen.getByTestId("settings")).queryByRole("switch", {
++        name: "Show New chat here in sidebar",
++      }),
+     ).toBeNull();
+   });
+ 
+-  it("keeps hidden destinations reachable from More", async () => {
+-    renderRail(THREAD_PATH);
+-
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Search threads" }),
+-    );
+-
+-    expect(mocks.dispatch).toHaveBeenCalledWith("thread.search", null);
+-  });
+-
+-  it("opens the customize sheet from More on a compact viewport", async () => {
+-    renderRail(THREAD_PATH, { isCompactViewport: true });
+-
+-    fireEvent.click(railButton("More"));
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-
+-    const editor = await screen.findByTestId("nav-rail-customize");
+-    const list = within(editor).getByRole("list", {
+-      name: "Sidebar navigation",
+-    });
+-    fireEvent.click(within(list).getByRole("checkbox", { name: /Skills/u }));
+-    expect(railLabels()).toEqual([
+-      "Home",
+-      "Plugins",
+-      "Docs",
+-      "More",
+-      "Settings",
+-    ]);
+-  });
+-
+-  it.each([
+-    { name: "Docs", isCompactViewport: false },
+-    { name: "Search threads", isCompactViewport: false },
+-    { name: "Docs", isCompactViewport: true },
+-    { name: "Search threads", isCompactViewport: true },
+-  ])(
+-    "toggles $name visibility from its customization row (compact: $isCompactViewport) without activating it",
+-    async ({ name, isCompactViewport }) => {
+-      renderRail(THREAD_PATH, {
+-        visibleKeys: ["__bb__/skills"],
+-        isCompactViewport,
+-      });
+-      if (isCompactViewport) fireEvent.click(railButton("More"));
+-      else fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-      fireEvent.click(
+-        await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-      );
+-
+-      const editor = await screen.findByTestId("nav-rail-customize");
+-      const checkbox = within(editor).getByRole("checkbox", {
+-        name: `Show ${name} in sidebar`,
+-      });
+-      expect(checkbox.getAttribute("aria-checked")).toBe("false");
+-
+-      for (const checked of [true, false]) {
+-        fireEvent.click(within(editor).getByRole("button", { name }), {
+-          ctrlKey: !checked,
+-        });
+-        expect(checkbox.getAttribute("aria-checked")).toBe(String(checked));
+-        expect(railLabels().includes(name)).toBe(checked);
+-        expect(screen.getByTestId("nav-rail-customize")).toBe(editor);
+-        expect(pathname()).toBe(THREAD_PATH);
+-        expect(mocks.onNavigate).not.toHaveBeenCalled();
+-        expect(mocks.dispatch).not.toHaveBeenCalled();
+-      }
+-    },
+-  );
+-
+-  it("customizes the rail from a popover beside it without leaving Settings", async () => {
++  it("keeps hidden destinations reachable by switching them on in Settings", () => {
+     renderRail(THREAD_PATH);
+-    fireEvent.click(railButton("Settings"));
+-
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-
+-    const editor = await screen.findByTestId("nav-rail-customize");
+-    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+-    expect(currentRailLabels()).toEqual(["Settings"]);
+-    expect(rail().contains(editor)).toBe(false);
+ 
+-    const list = within(editor).getByRole("list", {
+-      name: "Sidebar navigation",
+-    });
+-    fireEvent.click(within(list).getByRole("checkbox", { name: /Skills/u }));
+-    expect(railLabels()).toEqual([
+-      "Home",
+-      "Plugins",
+-      "Docs",
+-      "More",
+-      "Settings",
+-    ]);
+-    fireEvent.click(
+-      within(list).getByRole("checkbox", { name: /Search threads/u }),
++    expect(settingSwitch("Search threads").getAttribute("aria-checked")).toBe(
++      "false",
+     );
++    fireEvent.click(settingSwitch("Search threads"));
+     expect(railLabels()).toEqual([
+       "Home",
+       "Search threads",
+       "Plugins",
++      "Skills",
+       "Docs",
+-      "More",
+       "Settings",
+     ]);
++    expect(pathname()).toBe(THREAD_PATH);
++    expect(mocks.dispatch).not.toHaveBeenCalled();
+ 
+-    fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
+-    await waitFor(() =>
+-      expect(screen.queryByTestId("nav-rail-customize")).toBeNull(),
+-    );
+-    expect(document.activeElement).toBe(railButton("More"));
+-    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
++    fireEvent.click(railButton("Search threads"));
++    expect(mocks.dispatch).toHaveBeenCalledWith("thread.search", null);
+   });
+ 
+-  it("opens the customize popover at the top of the navigation and keeps it there while More moves", async () => {
++  it("opens Sidebar navigation settings from a destination's menu", async () => {
+     renderRail(THREAD_PATH);
+-    let moreTop = 200;
+-    vi.spyOn(
+-      screen.getByTestId("sidebar-navigation-rail"),
+-      "getBoundingClientRect",
+-    ).mockImplementation(() => new DOMRect(12, 40, 52, 600));
+-    vi.spyOn(railButton("More"), "getBoundingClientRect").mockImplementation(
+-      () => new DOMRect(12, moreTop, 28, 28),
+-    );
+ 
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
++    fireEvent.contextMenu(railButton("Plugins"));
+     fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-    const editor = await screen.findByTestId("nav-rail-customize");
+-    const wrapper = editor.closest<HTMLElement>(
+-      "[data-radix-popper-content-wrapper]",
+-    );
+-    if (!wrapper) throw new Error("Expected the popover position wrapper");
+-    await waitFor(() => expect(wrapper.style.transform).toContain("40px"));
+-    const openedAt = wrapper.style.transform;
+-
+-    moreTop = 120;
+-    fireEvent(window, new Event("resize"));
+-    await new Promise((resolve) => setTimeout(resolve, 50));
+-
+-    expect(wrapper.style.transform).toBe(openedAt);
+-  });
+-
+-  it("opens the More menu beside the More button instead of at the top of the rail", async () => {
+-    renderRail(THREAD_PATH);
+-    vi.spyOn(railButton("Home"), "getBoundingClientRect").mockImplementation(
+-      () => new DOMRect(12, 40, 28, 28),
+-    );
+-    vi.spyOn(railButton("More"), "getBoundingClientRect").mockImplementation(
+-      () => new DOMRect(12, 200, 28, 28),
++      await screen.findByRole("menuitem", { name: "Sidebar settings…" }),
+     );
+ 
+-    const viewport = [
+-      vi
+-        .spyOn(document.documentElement, "clientWidth", "get")
+-        .mockReturnValue(1280),
+-      vi
+-        .spyOn(document.documentElement, "clientHeight", "get")
+-        .mockReturnValue(800),
+-    ];
+-
+-    try {
+-      fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-      const menu = await screen.findByTestId("nav-rail-more-menu");
+-      const wrapper = menu.closest<HTMLElement>(
+-        "[data-radix-popper-content-wrapper]",
+-      );
+-      if (!wrapper) throw new Error("Expected the menu position wrapper");
+-
+-      await waitFor(() =>
+-        expect(wrapper.style.transform).toBe("translate(52px, 200px)"),
+-      );
+-    } finally {
+-      for (const spy of viewport) spy.mockRestore();
+-    }
++    await waitFor(() => expect(pathname()).toBe("/settings/appearance"));
++    expect(screen.getByTestId("hash").textContent).toBe("#sidebar-navigation");
++    expect(currentRailLabels()).toEqual(["Settings"]);
+   });
+ 
+   it("keeps the header New thread button when stored preferences leave New thread out", () => {
+@@ -1050,22 +860,13 @@ describe("Rail", () => {
+     expect(mocks.onNewChat).toHaveBeenCalledTimes(1);
+   });
+ 
+-  it("offers no New thread row in Customize navigation", async () => {
++  it("offers no New thread row in Sidebar navigation settings", () => {
+     renderRail(THREAD_PATH);
+ 
+-    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+-    fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Customize navigation" }),
+-    );
+-
+-    const editor = await screen.findByTestId("nav-rail-customize");
+-    const list = within(editor).getByRole("list", {
+-      name: "Sidebar navigation",
+-    });
+     expect(
+-      within(list)
+-        .getAllByRole("checkbox")
+-        .map((checkbox) => checkbox.getAttribute("aria-label")),
++      within(screen.getByTestId("settings"))
++        .getAllByRole("switch")
++        .map((control) => control.getAttribute("aria-label")),
+     ).toEqual([
+       "Show Search threads in sidebar",
+       "Show Plugins in sidebar",
+diff --git a/apps/app/src/components/sidebar/SidebarVisibilityControls.cold-load.test.tsx b/apps/app/src/components/sidebar/SidebarVisibilityControls.cold-load.test.tsx
+deleted file mode 100644
+index 7b266ab..0000000
+--- a/apps/app/src/components/sidebar/SidebarVisibilityControls.cold-load.test.tsx
++++ /dev/null
+@@ -1,71 +0,0 @@
+-// @vitest-environment jsdom
+-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+-import { afterEach, expect, it, vi } from "vitest";
+-import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
+-import { settleLazyModules } from "@/test/lazy-modules";
+-import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
+-
+-const download = await vi.hoisted(async () => {
+-  const { createDeferredPromise } = await import("@bb/test-helpers");
+-  return createDeferredPromise<void>();
+-});
+-
+-vi.mock("./SidebarVisibilityCustomize", async (importOriginal) => {
+-  await download.promise;
+-  return importOriginal();
+-});
+-
+-afterEach(() => {
+-  cleanup();
+-  vi.restoreAllMocks();
+-});
+-
+-it("keeps Done, Escape and compact Back usable through a held import, failure and retry", async () => {
+-  vi.spyOn(console, "error").mockImplementation(() => {});
+-  const onDone = vi.fn();
+-  const props = {
+-    items: [{ id: "section:review", title: "Review" }],
+-    visibleIds: [],
+-    title: "Customize list",
+-    listLabel: "Sections",
+-    onVisibleChange: vi.fn(),
+-    onReorder: vi.fn(),
+-    onActivate: vi.fn(),
+-    onExit: vi.fn(),
+-    onDone,
+-  };
+-  const view = render(<SidebarVisibilityCustomize {...props} variant="card" />);
+-  const done = screen.getByRole("button", { name: "Done" });
+-  expect(document.activeElement).toBe(done);
+-  expect(
+-    screen.getByRole("status", { name: "Loading sidebar customization" }),
+-  ).toBeDefined();
+-  fireEvent.keyDown(done, { key: "Escape" });
+-  fireEvent.click(done);
+-  expect(onDone).toHaveBeenCalledTimes(2);
+-
+-  view.unmount();
+-  render(
+-    <CompactViewportOverrideProvider isCompactViewport={true}>
+-      <SidebarVisibilityCustomize {...props} variant="compact" />
+-    </CompactViewportOverrideProvider>,
+-  );
+-  download.reject(new Error("module initialization failed"));
+-  await settleLazyModules();
+-  expect(screen.getByRole("alert")).toBeDefined();
+-  const back = screen.getByRole("button", { name: "Done" });
+-  expect(document.activeElement).toBe(back);
+-  fireEvent.click(back);
+-  expect(onDone).toHaveBeenCalledTimes(3);
+-
+-  vi.doMock("./SidebarVisibilityCustomize", (importOriginal) =>
+-    importOriginal(),
+-  );
+-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+-  await settleLazyModules();
+-  fireEvent.click(
+-    screen.getByRole("checkbox", { name: "Show Review in sidebar" }),
+-  );
+-  expect(props.onVisibleChange).toHaveBeenCalledWith("section:review", true);
+-  expect(screen.queryByRole("alert")).toBeNull();
+-});
+diff --git a/apps/app/src/components/sidebar/SidebarVisibilityControls.tsx b/apps/app/src/components/sidebar/SidebarVisibilityControls.tsx
+deleted file mode 100644
+index cd23108..0000000
+--- a/apps/app/src/components/sidebar/SidebarVisibilityControls.tsx
++++ /dev/null
+@@ -1,64 +0,0 @@
+-import type { ComponentProps } from "react";
+-import { Skeleton } from "@bb/shared-ui/skeleton";
+-import { COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
+-import { defineSplit, SplitLoadFailure } from "@/lib/define-split";
+-import type { SidebarVisibilityCustomize as SidebarVisibilityCustomizeView } from "./SidebarVisibilityCustomize";
+-import { SidebarCustomizePanel } from "@bb/shared-ui/sidebar-customize-panel";
+-
+-type SidebarVisibilityCustomizeProps = ComponentProps<
+-  typeof SidebarVisibilityCustomizeView
+->;
+-
+-function SidebarVisibilityCustomizePlaceholder({
+-  items,
+-  onDone,
+-  retry,
+-  title,
+-  variant,
+-}: SidebarVisibilityCustomizeProps & { retry?: () => void }) {
+-  return (
+-    <SidebarCustomizePanel
+-      autoFocusDone
+-      onDone={onDone}
+-      title={title}
+-      variant={variant}
+-    >
+-      {retry ? (
+-        <SplitLoadFailure retry={retry} />
+-      ) : (
+-        <div
+-          role="status"
+-          aria-label="Loading sidebar customization"
+-          className="relative min-h-7 space-y-0.5 pb-0.5"
+-        >
+-          <div
+-            aria-hidden="true"
+-            className="absolute inset-x-2 top-2 space-y-3"
+-          >
+-            <Skeleton className="h-3 w-3/4 rounded-sm" />
+-            <Skeleton className="h-3 w-1/2 rounded-sm" />
+-            <Skeleton className="h-3 w-2/3 rounded-sm" />
+-          </div>
+-          {items.map((item) => (
+-            <div
+-              key={item.id}
+-              aria-hidden="true"
+-              className={COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS}
+-            />
+-          ))}
+-        </div>
+-      )}
+-    </SidebarCustomizePanel>
+-  );
+-}
+-
+-export const SidebarVisibilityCustomize = defineSplit({
+-  id: "sidebar-visibility-customize",
+-  load: () =>
+-    import("./SidebarVisibilityCustomize").then(
+-      (module) => module.SidebarVisibilityCustomize,
+-    ),
+-  loading: SidebarVisibilityCustomizePlaceholder,
+-  error: SidebarVisibilityCustomizePlaceholder,
+-  tier: "intent",
+-});
+diff --git a/apps/app/src/components/sidebar/SidebarVisibilityCustomize.tsx b/apps/app/src/components/sidebar/SidebarVisibilityCustomize.tsx
+deleted file mode 100644
+index aa6f658..0000000
+--- a/apps/app/src/components/sidebar/SidebarVisibilityCustomize.tsx
++++ /dev/null
+@@ -1,17 +0,0 @@
+-import type { ComponentProps } from "react";
+-import { SidebarVisibilityCustomize as SharedSidebarVisibilityCustomize } from "@bb/shared-ui/sidebar-visibility-customize";
+-import { SidebarTouchSensor } from "./sidebarTouchSensor";
+-
+-export function SidebarVisibilityCustomize(
+-  props: Omit<
+-    ComponentProps<typeof SharedSidebarVisibilityCustomize>,
+-    "touchSensor"
+-  >,
+-) {
+-  return (
+-    <SharedSidebarVisibilityCustomize
+-      {...props}
+-      touchSensor={SidebarTouchSensor}
+-    />
+-  );
+-}
+diff --git a/apps/app/src/views/SettingsView.tsx b/apps/app/src/views/SettingsView.tsx
+index 66ad05b..463d5e8 100644
+--- a/apps/app/src/views/SettingsView.tsx
++++ b/apps/app/src/views/SettingsView.tsx
+@@ -51,6 +51,7 @@ import { useHostDaemon, useLocalHostDaemonAccess } from "@/hooks/useHostDaemon";
+ import { useAppThemePreview } from "@/hooks/useAppThemePreview";
+ import { ProvidersSettingsSection } from "@/components/settings/ProvidersSettingsSection";
+ import { SidebarFooterSettings } from "@/components/settings/SidebarFooterSettings";
++import { SidebarNavigationSettings } from "@/components/settings/SidebarNavigationSettings";
+ import {
+   MarkdownRendererChoicesSection,
+   FileOpenerChoicesSection,
+@@ -862,6 +863,7 @@ export function AppearanceSettingsSection({
+       <SettingsSection title="Interface">
+         <div className="space-y-5">
+           <PluginSlotChoiceRows />
++          <SidebarNavigationSettings />
+           <SidebarFooterSettings />
+         </div>
+       </SettingsSection>
+diff --git a/docs/api_to_audit.md b/docs/api_to_audit.md
+index ad4f35f..1195c2a 100644
+--- a/docs/api_to_audit.md
++++ b/docs/api_to_audit.md
+@@ -2640,10 +2640,9 @@ exclusive; `text` is at most 8 characters; `tone` is `neutral` (the default),
+ runs the hook once per registered panel in the plugin's slot scope and crash
+ boundary and hands the value to every navigation provider as `item.badge`.
+ The bundled Navigation plugin's Rail draws a count (capped at `9+`) or a dot
+-on the icon, and does not draw `text`; its Top list and More menu draw the count
+-(capped at `99+`), the text, or a dot. Both add `label` to the accessible name
+-and put a dot on More, in the strongest hidden tone, while a badged panel is
+-hidden there.
++on the icon, and does not draw `text`; its Top list draws the count (capped at
++`99+`), the text, or a dot. Both add `label` to the accessible name. A hidden
++panel's badge is not drawn.
+ 
+ The fields follow the 30 bb-community plugins that drew
+ `experimental_sidebarAccessory` (October 2026): 12 drew one count, 8 several
+@@ -2665,8 +2664,8 @@ Docs: `frontend-core-slots.md`.
+ 3. **Hook lifetime.** The hook runs for every registered panel while the
+    sidebar is mounted, including hidden ones. Confirm that cost is acceptable for
+    plugins with expensive queries, or add visibility to the hook's inputs.
+-4. **More summary.** The More button's accessible name lists every hidden
+-   badge. Check that this stays usable with many badged hidden panels.
++4. **Hidden panels.** A hidden panel's badge is drawn nowhere. Decide
++   whether attention on a hidden panel needs another surface.
+ 
+ ## `PluginNavPanelRegistration.experimental_headerTitle`
+ 
+@@ -2701,7 +2700,7 @@ Docs: `frontend-core-slots.md`.
+ 
+ An optional boolean. When true, `createSidebarNavigationRows`
+ (`apps/app/src/components/sidebar/sidebarNavigationItems.ts`) leaves the panel
+-out, so it has no rail or list entry, no More entry, no place in the user's
++out, so it has no rail or list entry, no Sidebar navigation setting, no place in the user's
+ navigation arrangement and no badge; `buildPluginPagePaletteActions` leaves out
+ its "Plugin pages" palette entry. The plugin's capability list describes it
+ as a page the plugin opens itself. Its route `/plugins/<pluginId>/<path>/*`
+@@ -2716,7 +2715,7 @@ than showing a hidden one.
+ 
+ **Core callers.** None. The motivating caller is the Conductor layout plugin's
+ "new chat in this workspace" page, reached from its tab strip. Tests:
+-`SidebarNavigationRail.test.tsx` (rail and More, remembered and live),
++`SidebarNavigationRail.test.tsx` (rail, remembered and live),
+ `palette-plugin-page-actions.test.ts`, `plugin-nav-panel-chrome.test.ts`
+ (cache), `plugin-slot-mounts.test.tsx` (route renders) and
+ `plugin-app-nav-sidebar.test.ts` (registration).
+@@ -2737,7 +2736,7 @@ Docs: `frontend-core-slots.md`.
+ Compact Nav 0.1.x and Sidebar Sections, load again.
+ 
+ **What it does.** Draws the sidebar navigation: New thread, Search threads,
+-Plugins, Skills, Automations, plugin panels, and More, plus optional controls
++Plugins, Skills, Automations, and plugin panels, plus optional controls
+ in the sidebar header. Exclusive.
+ `sidebar.navigationProvider` picks the provider by plugin key: the bundled
+ Navigation plugin's `navigation/rail` or `navigation/top-list`, another
+@@ -2783,8 +2782,8 @@ Navigation plugin's provider for its placement, with one toast.
+ **Core callers on the same path.** bb's Rail and Top list are the bundled,
+ default-enabled Navigation plugin (`plugins/navigation`), which is on the
+ forkable list. It registers both through this slot with no host-only API:
+-the host owns only the placement layout, Settings, the customize editor, and
+-the navigation model. Rail's header is its New thread button, registered as
++the host owns only the placement layout, Settings (including Sidebar
++navigation), and the navigation model. Rail's header is its New thread button, registered as
+ `headerComponent`; it does not read the size props.
+ 
+ **Audit before stabilizing.**
+@@ -2819,8 +2818,8 @@ their identity while unchanged. `actions` covers
+ `activate(id, { target })`, `goHome({ target })`, `setVisible`,
+ `setOrder` (unknown
+ ids are dropped and omitted ids keep their relative order at the end),
+-`openCustomize()` (bb's editor in a popover beside the navigation, after open
+-menus close, returning focus to the opener), `openDetails`, and
++`openCustomize()` (opens Settings → Appearance → Sidebar navigation),
++`openDetails`, and
+ `disablePlugin`. `target` is `current`, `split`, or `tab` and the host handles
+ the navigation: `split` opens or focuses a pane, replacing the focused pane
+ at the pane limit. It opens a browser tab instead when the destination cannot
+diff --git a/docs/configuration.md b/docs/configuration.md
+index 33340c6..e5fb512 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -1065,12 +1065,13 @@ footer can also be edited from its More menu or Settings → Appearance → Side
+ footer.
+ 
+ The bundled Navigation plugin draws the navigation. Its default layout,
+-`navigation/top-list`, has no rail. The visible destinations and More (hidden
+-destinations and Customize navigation) are labeled rows above the thread list,
+-with plugin panel badges at the end of their row. By default only New thread
+-and Search threads are visible; Plugins, Skills, Automations and plugin
+-panels, including ones added later, start in More until Customize navigation
+-shows them. New thread can be reordered and hidden like any other row.
++`navigation/top-list`, has no rail. The visible destinations are labeled rows
++above the thread list, with plugin panel badges at the end of their row. By
++default only New thread and Search threads are visible; Plugins, Skills,
++Automations and plugin panels, including ones added later, stay hidden until
++Settings → Appearance → Sidebar navigation switches them on. That list also
++reorders them, and right-clicking a row offers Hide from sidebar and Sidebar
++settings…. New thread can be reordered and hidden like any other row.
+ Settings is a footer action, and the Settings, Plugins, and Skills lists start
+ with a Back to app row. Collapsing hides the whole sidebar, and the macOS
+ desktop app keeps the window controls over the sidebar instead of a separate
+@@ -1078,7 +1079,7 @@ title bar.
+ 
+ With `sidebar.navigationProvider` set to `navigation/rail` (Settings →
+ Appearance → Navigation), a vertical rail on the left edge of the sidebar holds
+-Home (the last thread), the visible destinations, More, and Settings at the
++Home (the last thread), the visible destinations, and Settings at the
+ bottom. New thread sits in the sidebar header and cannot be hidden from the
+ rail. The list beside the rail swaps between the thread list, Plugins, Skills,
+ and Settings; collapsing the sidebar leaves only the rail. On narrow windows
+diff --git a/packages/domain/src/ui-preferences.ts b/packages/domain/src/ui-preferences.ts
+index b0a1c08..5a97952 100644
+--- a/packages/domain/src/ui-preferences.ts
++++ b/packages/domain/src/ui-preferences.ts
+@@ -160,7 +160,7 @@ export const uiPreferenceDefinitions = {
+   "sidebar.visiblePluginPanels": defineUiPreference(
+     uiPreferenceStringListSchema.nullable(),
+     null,
+-    "Sidebar navigation destinations shown; null shows the defaults, New thread and Search threads, with every other destination under More.",
++    "Sidebar navigation destinations shown; null shows the defaults, New thread and Search threads. Settings → Appearance → Sidebar navigation switches the others on.",
+   ),
+   "sidebar.navigationProvider": defineUiPreference(
+     uiPreferenceStringSchema.transform((value) =>
+diff --git a/packages/plugin-sdk/src/app-contract.ts b/packages/plugin-sdk/src/app-contract.ts
+index afb79d0..dc3aa45 100644
+--- a/packages/plugin-sdk/src/app-contract.ts
++++ b/packages/plugin-sdk/src/app-contract.ts
+@@ -469,9 +469,8 @@ export interface ExperimentalSidebarNavigationActions {
+    */
+   setOrder(itemIds: readonly string[]): void;
+   /**
+-   * Open bb's customize editor, which reorders and hides items, beside the
+-   * navigation. It waits for an open menu to close and returns focus to the
+-   * control that opened it.
++   * Open Settings → Appearance → Sidebar navigation, where the user shows,
++   * hides and reorders items.
+    */
+   openCustomize(): void;
+   /** Open the owning plugin's details. Does nothing when `pluginId` is null. */
+@@ -1126,13 +1125,12 @@ export interface PluginNavPanelRegistration {
+   /**
+    * Optional React hook that returns this panel's navigation badge, or `null`
+    * for none. The host calls it once in your plugin's scope for every
+-   * registered panel, including ones hidden under More, so it can own an RPC
+-   * query and realtime subscription through the ordinary SDK hooks. The value
+-   * reaches every navigation provider as the item's `badge`; bb's draw a
+-   * count or a dot on the entry, a dot on More while the panel is hidden
+-   * there, and `label` in the tooltip and accessible name. A hook that throws
+-   * or returns an invalid badge is treated as a crashed slot and shows no
+-   * badge.
++   * registered panel, including hidden ones, so it can own an RPC query and
++   * realtime subscription through the ordinary SDK hooks. The value reaches
++   * every navigation provider as the item's `badge`; bb's draw a count or a
++   * dot on a shown entry, and `label` in the tooltip and accessible name. A
++   * hook that throws or returns an invalid badge is treated as a crashed slot
++   * and shows no badge.
+    *
+    * Experimental: see docs/api_to_audit.md.
+    */
+@@ -1152,8 +1150,8 @@ export interface PluginNavPanelRegistration {
+    */
+   experimental_headerTitle?: ComponentType<PluginNavPanelProps>;
+   /**
+-   * When true, the panel gets no navigation entry (sidebar, rail, More and
+-   * the navigation arrangement) and no command palette entry. Its route
++   * When true, the panel gets no navigation entry (sidebar, rail and the
++   * navigation arrangement) and no command palette entry. Its route
+    * `/plugins/<pluginId>/<path>/*` still renders with its title bar, right
+    * panel and splits; open it with `useBbNavigate().toPluginPanel(path)`.
+    * Experimental: see docs/api_to_audit.md.
+@@ -3174,7 +3172,7 @@ export interface PluginThreadListRegistration {
+ 
+ /**
+  * Draw the sidebar's navigation: New thread, Plugins, Skills, Automations,
+- * plugin panels, and More, plus optional controls in the sidebar header.
++ * and plugin panels, plus optional controls in the sidebar header.
+  * Exclusive (see "Exclusive slots" in the Plugin Guide): bb's bundled
+  * Navigation plugin registers Top list (`navigation/top-list`, the default)
+  * and Rail (`navigation/rail`) through this slot as ordinary claimants. The
+diff --git a/packages/templates/src/templates/bb-guide-customization.md b/packages/templates/src/templates/bb-guide-customization.md
+index 9d99743..61eb1e3 100644
+--- a/packages/templates/src/templates/bb-guide-customization.md
++++ b/packages/templates/src/templates/bb-guide-customization.md
+@@ -374,11 +374,12 @@ choice sits with what it changes: Settings → Appearance for the composer,
+ thread list, navigation, renderers and header title, Appearance → Markdown
+ for code blocks and directives, and Settings → Files → File openers.
+ 
+-Labeled rows above the thread list hold the visible destinations and More,
+-which holds hidden destinations and Customize navigation. By default only New
+-thread and Search threads are visible; Plugins, Skills, Automations and plugin
+-panels, including ones added later, start in More until Customize navigation
+-shows them. New thread can be reordered and hidden like any other row.
++Labeled rows above the thread list hold the visible destinations. By default
++only New thread and Search threads are visible; Plugins, Skills, Automations
++and plugin panels, including ones added later, stay hidden until Settings →
++Appearance → Sidebar navigation switches them on. That list also reorders
++them; right-click a row for Hide from sidebar or Sidebar settings…. New
++thread can be reordered and hidden like any other row.
+ Settings is a footer action, and the Settings, Plugins, and Skills lists start
+ with a Back to app row. Collapsing hides the whole sidebar, and in the macOS
+ desktop app the window controls sit over the sidebar. Order and visibility
+@@ -398,7 +399,7 @@ bb settings ui reset sidebar.navigationProvider
+ 
+ The rail sits on the left edge of the sidebar on every screen size. Home is
+ at the top and returns to the last thread; the visible destinations follow;
+-More is next; Settings is at the bottom. New thread sits in the sidebar header
++Settings is at the bottom. New thread sits in the sidebar header
+ and cannot be hidden from the rail. The list beside the rail swaps between the
+ thread list, Plugins, Skills, and Settings, and collapsing the sidebar hides
+ that list and leaves the rail. In the macOS desktop app, wide windows add a
+diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
+index 459ee3c..5d4e88c 100644
+--- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
++++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
+@@ -99,7 +99,7 @@ Slot props contracts (versioned, additive-only):
+   not need React context. Experimental: see `docs/api_to_audit.md`.
+ - `navPanel` → `{ subPath: string }` — owns the whole route at
+   `/plugins/<pluginId>/<path>/*` and gets its own sidebar navigation
+-  destination, under More until the user pins it. `subPath` is the route
++  destination, hidden until the user switches it on. `subPath` is the route
+   remainder after the panel root (`""` at the root) as it appears
+   in the URL, with each segment still percent-encoded, so deep links like
+   `/plugins/notes/notes/work/my%20ideas.md` land with
+@@ -124,7 +124,7 @@ Slot props contracts (versioned, additive-only):
+   `project › workspace` breadcrumb; the window title still comes from
+   `experimental_usePageTitle` or `title`, and a throw restores the default
+   title. `experimental_hideFromNavigation: true` keeps the panel out of
+-  navigation (rail, list, More and the arrangement) and the command palette;
++  navigation (rail, list, Settings and the arrangement) and the command palette;
+   its route still renders with the title bar, App panel and splits, so open
+   it with `useBbNavigate().toPluginPanel(path, { subPath })`, as for a "new
+   chat in this workspace" page that should look like a thread.
+@@ -151,13 +151,13 @@ Slot props contracts (versioned, additive-only):
+   Set at most one of `count` and `text` (at most 8 characters, such as "NEW"
+   or "73%"); `tone` is `neutral` (the default), `warning`, or `critical`, and
+   bb picks the colors. BB calls it once
+-  in the plugin's scope for every registered panel, including ones hidden
+-  under More, so it can own an RPC query and realtime subscription. Every
++  in the plugin's scope for every registered panel, including hidden ones,
++  so it can own an RPC query and realtime subscription. Every
+   navigation provider receives the value as the item's `badge`. bb's Rail
+   draws a count (shown as `9+` above 9) or otherwise a dot on the icon and
+   does not draw `text`; its Top list draws the count (`99+`
+-  above 99), the text, or a dot at the end of the row; both put a dot on
+-  More, in the strongest hidden tone, while the panel is hidden there. `label` is short text such as
++  above 99), the text, or a dot at the end of the row; a hidden panel's badge
++  is not drawn. `label` is short text such as
+   "3 open tasks" that BB adds to the destination's tooltip and accessible
+   name; the drawn badge is hidden from assistive technology. `count` must be a
+   positive integer, `text` and `label` non-empty; a hook that throws or returns
+diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md
+index 20b6dfe..6a0dbc9 100644
+--- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md
++++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-sidebar-navigation.md
+@@ -83,9 +83,8 @@ function NavButton({ item }: { item: ExperimentalSidebarNavigationItem }) {
+ `openCustomize()`, `openDetails(id)`, and `disablePlugin(id)`. Visibility
+ and order persist to `sidebar.visiblePluginPanels` and
+ `sidebar.pluginPanelOrder`, so they carry over when the user switches
+-providers. `openCustomize()` opens bb's editor in a popover beside your
+-navigation once any open menu closes, and returns focus to the control that
+-opened it. `target` is `current`, `split`, or `tab`. `split` opens or focuses a pane, replacing the focused
++providers. `openCustomize()` opens Settings → Appearance → Sidebar
++navigation, where the user shows, hides and reorders items. `target` is `current`, `split`, or `tab`. `split` opens or focuses a pane, replacing the focused
+ pane at the pane limit. It opens a browser tab instead when the destination
+ cannot be a pane, splitting is disabled, the viewport is compact, or no split
+ layout exists. `tab` always opens a browser tab. Call `split` and `tab`
+diff --git a/plugins/navigation/PLUGIN_OVERVIEW.md b/plugins/navigation/PLUGIN_OVERVIEW.md
+index 8914d8b..d32a29d 100644
+--- a/plugins/navigation/PLUGIN_OVERVIEW.md
++++ b/plugins/navigation/PLUGIN_OVERVIEW.md
+@@ -2,11 +2,11 @@ bb's sidebar navigation, as a plugin.
+ 
+ ## What you get
+ 
+-- **Top list** (the default): labeled rows above the thread list for New thread, Search threads, Plugins, Skills, Automations, and every plugin panel, with a mini-map when a panel is open in a split. Until you customize it, only New thread and Search threads are rows and the rest open from **More**.
++- **Top list** (the default): labeled rows above the thread list for New thread, Search threads, Plugins, Skills, Automations, and every plugin panel, with a mini-map when a panel is open in a split. By default only New thread and Search threads are rows; switch the rest on in Settings → Appearance → Sidebar navigation.
+ - **Rail**: the same destinations as icons on the sidebar's left edge, with Home at the top and New thread in the sidebar header. The rail stays when the sidebar collapses.
+-- Hidden destinations live under **More**. Right-click any destination, or use its options button in Top list, to open it in a split, view its plugin's details, hide it, or disable its plugin.
++- Right-click any destination, or use its options button in Top list, to open it in a split, view its plugin's details, hide it, open Sidebar settings, or disable its plugin.
+ - Panel badges: counts, short text, and dots in neutral, warning, or critical tones.
+ 
+ ## How it works
+ 
+-Both layouts draw bb's navigation model through the plugin SDK. Order and visibility are bb settings (`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`), so they carry over when you switch layouts or install another navigation plugin. **Customize navigation** opens bb's own editor. Pick a layout under Settings → Appearance → Navigation, or with `bb settings ui set sidebar.navigationProvider navigation/rail`.
++Both layouts draw bb's navigation model through the plugin SDK. Order and visibility are bb settings (`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`), so they carry over when you switch layouts or install another navigation plugin. Settings → Appearance → Sidebar navigation shows, hides and reorders them; right-click a destination for **Hide from sidebar** or **Sidebar settings…**. Pick a layout under Settings → Appearance → Navigation, or with `bb settings ui set sidebar.navigationProvider navigation/rail`.
+diff --git a/plugins/navigation/app.test.tsx b/plugins/navigation/app.test.tsx
+index f666cdc..3f977da 100644
+--- a/plugins/navigation/app.test.tsx
++++ b/plugins/navigation/app.test.tsx
+@@ -133,10 +133,10 @@ function withBadge(
+ afterEach(cleanup);
+ 
+ describe("Rail", () => {
+-  it("draws Home and the visible destinations, leaving New thread to the header and hidden ones to More", () => {
++  it("draws Home and the visible destinations, leaving New thread to the header and drawing no More", () => {
+     renderRail([NEW_THREAD, SEARCH, PLUGINS, DOCS]);
+ 
+-    expect(railLabels()).toEqual(["Home", "Plugins", "Docs", "More"]);
++    expect(railLabels()).toEqual(["Home", "Plugins", "Docs"]);
+     expect(
+       screen.getByRole("button", { name: "Home" }).getAttribute("aria-current"),
+     ).toBe("page");
+@@ -204,7 +204,7 @@ describe("Rail", () => {
+     expect(mark?.textContent).toBe("");
+   });
+ 
+-  it("marks More with the strongest tone hidden under it and lists the hidden badges in its name", () => {
++  it("draws nothing for hidden destinations, badged or not", () => {
+     renderRail([
+       PLUGINS,
+       withBadge(DOCS, { count: 2, label: "2 drafts" }, { isVisible: false }),
+@@ -215,10 +215,8 @@ describe("Rail", () => {
+       ),
+     ]);
+ 
+-    const more = screen.getByRole("button", {
+-      name: "More, Docs: 2 drafts, Alerts: 1 due today",
+-    });
+-    expect(badgeOf(more)?.dataset.navBadgeTone).toBe("warning");
++    expect(railLabels()).toEqual(["Home", "Plugins"]);
++    expect(document.querySelectorAll("[data-nav-rail-badge]")).toHaveLength(0);
+   });
+ 
+   it("offers plugin actions only on plugin destinations", async () => {
+@@ -232,7 +230,7 @@ describe("Rail", () => {
+       within(hostMenu)
+         .getAllByRole("menuitem")
+         .map((item) => item.textContent),
+-    ).toEqual(["Hide from rail", "Customize navigation"]);
++    ).toEqual(["Hide from rail", "Sidebar settings…"]);
+     fireEvent.click(
+       within(hostMenu).getByRole("menuitem", { name: "Hide from rail" }),
+     );
+@@ -309,21 +307,35 @@ describe("Top list", () => {
+     ).toBeNull();
+   });
+ 
+-  it("shows More only when something is hidden, and activates hidden items from it", async () => {
+-    renderTopList([NEW_THREAD, PLUGINS]);
+-    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+-    cleanup();
++  it("draws only the visible rows, with no More row for hidden ones", () => {
++    renderTopList([NEW_THREAD, SEARCH, PLUGINS]);
+ 
+-    const view = renderTopList([NEW_THREAD, SEARCH, PLUGINS]);
+-    fireEvent.keyDown(screen.getByRole("button", { name: "More" }), {
+-      key: "Enter",
+-    });
++    expect(screen.queryByRole("button", { name: /^More\b/ })).toBeNull();
++    expect(
++      screen.queryByRole("button", { name: /^Search threads/ }),
++    ).toBeNull();
++    expect(
++      screen.getByRole("button", { name: "New thread (⌘N)" }),
++    ).toBeDefined();
++    expect(screen.getByRole("button", { name: "Plugins" })).toBeDefined();
++  });
++
++  it("draws nothing when every row is hidden", () => {
++    renderTopList([SEARCH, { ...PLUGINS, isVisible: false }]);
++
++    expect(screen.queryByTestId("sidebar-navigation-list")).toBeNull();
++  });
++
++  it("opens Sidebar settings from a row's menu", async () => {
++    const view = renderTopList([NEW_THREAD, PLUGINS]);
++
++    fireEvent.contextMenu(screen.getByRole("button", { name: "Plugins" }));
+     fireEvent.click(
+-      await screen.findByRole("menuitem", { name: "Search threads" }),
++      await screen.findByRole("menuitem", { name: "Sidebar settings…" }),
+     );
+ 
+     expect(view.inspection.sidebarNavigationCalls).toEqual([
+-      { method: "activate", itemId: SEARCH.id, target: "current" },
++      { method: "openCustomize" },
+     ]);
+   });
+ 
+diff --git a/plugins/navigation/app/ItemMenus.tsx b/plugins/navigation/app/ItemMenus.tsx
+index 1fd90a4..58863bf 100644
+--- a/plugins/navigation/app/ItemMenus.tsx
++++ b/plugins/navigation/app/ItemMenus.tsx
+@@ -1,6 +1,5 @@
+ import { useState, type ReactNode } from "react";
+ import {
+-  experimental_SidebarNavigationIcon as SidebarNavigationIcon,
+   experimental_useSidebarNavigation,
+   type ExperimentalSidebarNavigationItem,
+ } from "@get-bb/plugin-sdk/app";
+@@ -19,7 +18,6 @@ import {
+   DropdownMenuTrigger,
+ } from "@/components/ui/dropdown-menu";
+ import { Icon } from "@/components/ui/icon";
+-import { NavigationBadgeMark } from "./badges.js";
+ 
+ export type SidebarNavigationSurface = "rail" | "sidebar";
+ 
+@@ -82,7 +80,7 @@ function SidebarNavigationItemMenuItems({
+       </Item>
+       <Item onSelect={() => actions.openCustomize()}>
+         <Icon name="SlidersHorizontal" aria-hidden="true" />
+-        Customize navigation
++        Sidebar settings…
+       </Item>
+       {isPluginItem ? (
+         <>
+@@ -165,58 +163,3 @@ export function SidebarNavigationItemDropdownMenu({
+     </DropdownMenu>
+   );
+ }
+-
+-export function SidebarNavigationMoreMenu({
+-  trigger,
+-  hidden,
+-  surface,
+-  side,
+-  sideOffset,
+-  testId,
+-}: {
+-  trigger: ReactNode;
+-  hidden: readonly ExperimentalSidebarNavigationItem[];
+-  surface: SidebarNavigationSurface;
+-  side: "right" | "bottom";
+-  sideOffset: number;
+-  testId: string;
+-}) {
+-  const { actions } = experimental_useSidebarNavigation();
+-  return (
+-    <DropdownMenu>
+-      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+-      <DropdownMenuContent
+-        side={side}
+-        align="start"
+-        sideOffset={sideOffset}
+-        data-testid={testId}
+-      >
+-        {hidden.map((item) => (
+-          <DropdownMenuItem
+-            key={item.id}
+-            disabled={item.isDisabled}
+-            onSelect={() => actions.activate(item.id, { target: "current" })}
+-          >
+-            <SidebarNavigationIcon icon={item.icon} />
+-            {item.label}
+-            {item.badge ? (
+-              <>
+-                <span className="sr-only">, {item.badge.label}</span>
+-                <NavigationBadgeMark
+-                  badge={item.badge}
+-                  size="list"
+-                  className="ml-auto"
+-                />
+-              </>
+-            ) : null}
+-          </DropdownMenuItem>
+-        ))}
+-        {hidden.length > 0 ? <DropdownMenuSeparator /> : null}
+-        <DropdownMenuItem onSelect={() => actions.openCustomize()}>
+-          <Icon name="SlidersHorizontal" aria-hidden="true" />
+-          Customize navigation
+-        </DropdownMenuItem>
+-      </DropdownMenuContent>
+-    </DropdownMenu>
+-  );
+-}
+diff --git a/plugins/navigation/app/Rail.tsx b/plugins/navigation/app/Rail.tsx
+index 3de6448..8f62d41 100644
+--- a/plugins/navigation/app/Rail.tsx
++++ b/plugins/navigation/app/Rail.tsx
+@@ -20,21 +20,15 @@ import {
+ } from "@/components/ui/tooltip";
+ import { cn } from "@/lib/utils";
+ import {
+-  hiddenNavigationBadgeLabels,
+   NavigationBadgeMark,
+   navigationBadgeAccessibleLabel,
+-  strongestNavigationBadgeTone,
+ } from "./badges.js";
+-import {
+-  SidebarNavigationItemContextMenu,
+-  SidebarNavigationMoreMenu,
+-} from "./ItemMenus.js";
++import { SidebarNavigationItemContextMenu } from "./ItemMenus.js";
+ import { clickTarget, isNewViewClick } from "./target.js";
+ 
+ export const NEW_THREAD_ITEM_ID = "__bb__/new-thread";
+ 
+ const RAIL_ICON_CLASS = "size-(--bb-sidebar-control-icon-size)";
+-const RAIL_MENU_SIDE_OFFSET = 12;
+ 
+ interface RailButtonProps extends Omit<
+   ComponentProps<typeof Button>,
+@@ -119,11 +113,6 @@ export function Rail() {
+     (item) => item.action.kind !== "new-thread",
+   );
+   const visible = destinations.filter((item) => item.isVisible);
+-  const hidden = destinations.filter((item) => !item.isVisible);
+-  const hiddenBadgeLabels = hiddenNavigationBadgeLabels(hidden);
+-  const hiddenBadgeTone = strongestNavigationBadgeTone(
+-    hidden.map((item) => item.badge),
+-  );
+ 
+   return (
+     <TooltipProvider>
+@@ -146,30 +135,6 @@ export function Rail() {
+           {visible.map((item) => (
+             <RailItem key={item.id} item={item} />
+           ))}
+-          <SidebarNavigationMoreMenu
+-            trigger={
+-              <RailButton
+-                label={
+-                  hiddenBadgeLabels.length > 0
+-                    ? `More, ${hiddenBadgeLabels.join(", ")}`
+-                    : "More"
+-                }
+-              >
+-                <Icon name="MoreHorizontal" aria-hidden="true" />
+-                {hiddenBadgeTone !== null ? (
+-                  <NavigationBadgeMark
+-                    badge={{ tone: hiddenBadgeTone }}
+-                    className="pointer-events-none absolute top-0.5 right-0.5"
+-                  />
+-                ) : null}
+-              </RailButton>
+-            }
+-            hidden={hidden}
+-            surface="rail"
+-            side="right"
+-            sideOffset={RAIL_MENU_SIDE_OFFSET}
+-            testId="nav-rail-more-menu"
+-          />
+         </div>
+       </div>
+     </TooltipProvider>
+diff --git a/plugins/navigation/app/TopList.tsx b/plugins/navigation/app/TopList.tsx
+index fa63c71..73fe788 100644
+--- a/plugins/navigation/app/TopList.tsx
++++ b/plugins/navigation/app/TopList.tsx
+@@ -31,21 +31,16 @@ import {
+ import { SplitPaneMiniMap } from "@/components/ui/split-pane-mini-map";
+ import { cn } from "@/lib/utils";
+ import {
+-  hiddenNavigationBadgeLabels,
+   NavigationBadgeMark,
+   navigationBadgeAccessibleLabel,
+-  strongestNavigationBadgeTone,
+ } from "./badges.js";
+ import {
+   SidebarNavigationItemContextMenu,
+   SidebarNavigationItemDropdownMenu,
+   sidebarNavigationItemMenuLabel,
+-  SidebarNavigationMoreMenu,
+ } from "./ItemMenus.js";
+ import { clickTarget } from "./target.js";
+ 
+-const MORE_MENU_SIDE_OFFSET = 4;
+-
+ const ListRowButton = forwardRef<
+   HTMLButtonElement,
+   ComponentProps<typeof Button> & { active?: boolean }
+@@ -236,71 +231,38 @@ export function TopList({
+ }: ExperimentalSidebarNavigationProps) {
+   const { items } = experimental_useSidebarNavigation();
+   const visible = items.filter((item) => item.isVisible);
+-  const hidden = items.filter((item) => !item.isVisible);
+-  const hiddenBadgeLabels = hiddenNavigationBadgeLabels(hidden);
+-  const hiddenBadgeTone = strongestNavigationBadgeTone(
+-    hidden.map((item) => item.badge),
+-  );
+   const [destinationsRef, destinationsOverflow] = useScrollOverflow(
+     visible.length,
+   );
+ 
++  if (visible.length === 0) return null;
+   return (
+     <>
+       <div
+         data-testid="sidebar-navigation-list"
+         className="relative shrink-0 space-y-0.5 px-2 py-2"
+       >
+-        {visible.length > 0 ? (
+-          <div className="relative">
+-            <div
+-              ref={destinationsRef}
+-              data-testid="sidebar-navigation-destinations"
+-              className="max-h-[max(4rem,calc(70svh_-_4.5rem))] space-y-0.5 overflow-y-auto [scrollbar-width:thin]"
+-            >
+-              {visible.map((item) => (
+-                <NavigationListRow
+-                  key={item.id}
+-                  item={item}
+-                  isCompactViewport={isCompactViewport}
+-                />
+-              ))}
+-            </div>
+-            {destinationsOverflow.above ? (
+-              <OverflowFade placement="above" inset tone="sidebar" />
+-            ) : null}
+-            {destinationsOverflow.below ? (
+-              <OverflowFade placement="below" inset tone="sidebar" />
+-            ) : null}
++        <div className="relative">
++          <div
++            ref={destinationsRef}
++            data-testid="sidebar-navigation-destinations"
++            className="max-h-[max(4rem,calc(70svh_-_4.5rem))] space-y-0.5 overflow-y-auto [scrollbar-width:thin]"
++          >
++            {visible.map((item) => (
++              <NavigationListRow
++                key={item.id}
++                item={item}
++                isCompactViewport={isCompactViewport}
++              />
++            ))}
+           </div>
+-        ) : null}
+-        {hidden.length > 0 ? (
+-          <SidebarNavigationMoreMenu
+-            trigger={
+-              <ListRowButton
+-                aria-label={
+-                  hiddenBadgeLabels.length > 0
+-                    ? `More, ${hiddenBadgeLabels.join(", ")}`
+-                    : undefined
+-                }
+-              >
+-                <Icon name="MoreHorizontal" aria-hidden="true" />
+-                <span className="min-w-0 flex-1 truncate text-left">More</span>
+-                {hiddenBadgeTone !== null ? (
+-                  <NavigationBadgeMark
+-                    badge={{ tone: hiddenBadgeTone }}
+-                    className="mr-1.5"
+-                  />
+-                ) : null}
+-              </ListRowButton>
+-            }
+-            hidden={hidden}
+-            surface="sidebar"
+-            side="right"
+-            sideOffset={MORE_MENU_SIDE_OFFSET}
+-            testId="sidebar-navigation-more-menu"
+-          />
+-        ) : null}
++          {destinationsOverflow.above ? (
++            <OverflowFade placement="above" inset tone="sidebar" />
++          ) : null}
++          {destinationsOverflow.below ? (
++            <OverflowFade placement="below" inset tone="sidebar" />
++          ) : null}
++        </div>
+       </div>
+       <div
+         aria-hidden="true"
+diff --git a/plugins/navigation/app/badges.tsx b/plugins/navigation/app/badges.tsx
+index 9496139..a56b1ad 100644
+--- a/plugins/navigation/app/badges.tsx
++++ b/plugins/navigation/app/badges.tsx
+@@ -14,34 +14,6 @@ export function navigationBadgeAccessibleLabel(
+   return badge === null ? label : `${label}, ${badge.label}`;
+ }
+ 
+-export function hiddenNavigationBadgeLabels(
+-  hidden: readonly { label: string; badge: ExperimentalBadge | null }[],
+-): string[] {
+-  return hidden.flatMap((item) =>
+-    item.badge ? [`${item.label}: ${item.badge.label}`] : [],
+-  );
+-}
+-
+-const TONE_RANK: Record<ExperimentalBadgeTone, number> = {
+-  neutral: 0,
+-  warning: 1,
+-  critical: 2,
+-};
+-
+-export function strongestNavigationBadgeTone(
+-  badges: readonly (ExperimentalBadge | null)[],
+-): ExperimentalBadgeTone | null {
+-  let strongest: ExperimentalBadgeTone | null = null;
+-  for (const badge of badges) {
+-    if (badge === null) continue;
+-    const tone = badge.tone ?? "neutral";
+-    if (strongest === null || TONE_RANK[tone] > TONE_RANK[strongest]) {
+-      strongest = tone;
+-    }
+-  }
+-  return strongest;
+-}
+-
+ const TONE_CLASS: Record<ExperimentalBadgeTone, string> = {
+   neutral: "bg-muted-foreground text-background",
+   warning: "bg-attention text-attention-foreground",

@@ -836,7 +836,7 @@ describe("1ma-sidebar with the bots block", () => {
     });
   }
 
-  it("draws the short top list without the icon rail on a fresh server", async () => {
+  it("draws the short top list without the icon rail or More, the rest switched on in Settings", async () => {
     const { context, page, problems } = await openApp(browser, "light");
     try {
       const list = page.getByTestId("sidebar-navigation-list");
@@ -859,13 +859,11 @@ describe("1ma-sidebar with the bots block", () => {
         ["__bb__/new-thread", "__bb__/search-threads"],
         "only New task and Search tasks are rows",
       );
-      await list.getByRole("button", { name: "More", exact: true }).click();
-      const more = await page.getByRole("menuitem").allTextContents();
-      for (const name of ["Plugins", "Skills", "Customize navigation"]) {
-        assert.ok(more.includes(name), `${name} is under More (${more.join(", ")})`);
-      }
-      await page.keyboard.press("Escape");
-      await page.getByRole("menu").waitFor({ state: "detached", timeout: 10 * SECOND });
+      assert.equal(
+        await list.getByRole("button", { name: /^More\b/ }).count(),
+        0,
+        "no More row in the sidebar navigation",
+      );
       const settings = page
         .locator('[data-footer-item="builtin:settings"]')
         .getByRole("link", { name: /^Settings\b/ });
@@ -873,6 +871,24 @@ describe("1ma-sidebar with the bots block", () => {
       assert.equal(await settings.count(), 1, "Settings is a link in the sidebar footer");
       assert.ok(await settings.isVisible(), "Settings stays one click away");
       await screenshot(page, "navigation-top-list");
+
+      await list
+        .locator('[data-sidebar-navigation-item="__bb__/search-threads"]')
+        .getByRole("button")
+        .first()
+        .click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Sidebar settings…" }).click();
+      await page.waitForURL(/\/settings\/appearance#sidebar-navigation$/, {
+        timeout: 10 * SECOND,
+      });
+      const navigationSettings = page.locator("#sidebar-navigation");
+      await navigationSettings.waitFor({ state: "visible", timeout: 10 * SECOND });
+      const shown = async (name) =>
+        navigationSettings.getByRole("switch", { name }).getAttribute("aria-checked");
+      assert.equal(await shown(/^Show Search \w+ in sidebar$/), "true", "Search is on");
+      assert.equal(await shown("Show Plugins in sidebar"), "false", "Plugins starts off");
+      assert.equal(await shown("Show Skills in sidebar"), "false", "Skills starts off");
+      await screenshot(page, "navigation-settings");
       assert.deepEqual(problems, []);
     } finally {
       await context.close();
