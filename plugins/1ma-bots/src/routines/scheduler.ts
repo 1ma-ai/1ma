@@ -22,13 +22,13 @@ export interface TaskRow {
   archivedAt: number | null;
 }
 
-// A run's task, and what is shown below it in its coworker's tree.
+// A run's task, and what is shown below it in its bot's tree.
 export interface RoutineTask {
   row: TaskRow | null;
   below: readonly TaskRow[];
 }
 
-// The coworker's settings cannot start a routine; trying again will not help.
+// The bot's settings cannot start a routine; trying again will not help.
 // `full-access`: an event routine whose runs got full access after the owner
 // turned it on.
 export class RoutineConfigurationError extends Error {

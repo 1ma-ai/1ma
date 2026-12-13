@@ -445,7 +445,7 @@ export function openProposalsOf(store: BotStore, botId: string): number {
     .get(store.owner, botId)!.n;
 }
 
-// A routine task would show a hidden coworker again, so its routines wait
+// A routine task would show a hidden bot again, so its routines wait
 // until it is shown.
 export function holdRoutinesOf(store: BotStore, botId: string, hidden: boolean, now: number): void {
   if (hidden) {

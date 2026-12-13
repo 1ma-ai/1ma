@@ -69,12 +69,12 @@ const usePageVisible = () =>
     () => true,
   );
 
-// The face the sidebar shows for a coworker. Awake, it is the chosen one;
+// The face the sidebar shows for a bot. Awake, it is the chosen one;
 // idle, it gets bored, then sleepy, and between those it now and then
 // glances with another face, unless its look is still or the system asks
-// for reduced motion. One timer per idle coworker, none while the page is
+// for reduced motion. One timer per idle bot, none while the page is
 // hidden. The idle clock moves only forward: archiving the latest thread or
-// a stale reading does not make the coworker sleepy at once, a time in the
+// a stale reading does not make the bot sleepy at once, a time in the
 // future is read as now, and the end of work or of a question starts it
 // again.
 export function useCoworkerExpression({

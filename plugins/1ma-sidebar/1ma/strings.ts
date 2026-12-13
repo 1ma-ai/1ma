@@ -1,7 +1,7 @@
 // Every text 1ma adds to the sidebar, in one place so a translation can be
 // added without searching the code.
 export const strings = {
-  title: "Coworkers",
+  title: "Bots",
   cliSummary: "Inspect and change the sidebar task list's layout preferences",
   cliDescription:
     "Organization mode, sort, section order, hidden groups, and collapsed groups for the sidebar task list. Values are JSON; a bare word is read as a string.",
@@ -30,15 +30,15 @@ export const strings = {
   taskActions: "Task actions",
   taskName: "Task name",
 
-  newBot: "New coworker",
-  unavailable: "Coworkers are unavailable right now. Tasks are in their projects.",
+  newBot: "New bot",
+  unavailable: "Bots are unavailable right now. Tasks are in their projects.",
   newConversation: (name: string) => `New task with ${name}`,
   openBot: (name: string) => `Open ${name}`,
   openFailed: (name: string) => `Could not open ${name}`,
   expand: (name: string) => `Expand ${name} tasks`,
   collapse: (name: string) => `Collapse ${name} tasks`,
   botActions: (name: string) => `${name} actions`,
-  botSettings: "Coworker settings",
+  botSettings: "Bot settings",
   newConversationItem: "New task",
   hideBot: "Hide until next activity",
   showBot: "Show in sidebar",
@@ -59,9 +59,9 @@ export const strings = {
   workflowAgent: "Workflow agent",
   open: "Open",
   done: (count: number) => `Done: ${count}`,
-  add: "New coworker or section",
+  add: "New bot or section",
   newSection: "New section",
-  newSectionDescription: "A named group of coworkers in the sidebar.",
+  newSectionDescription: "A named group of bots in the sidebar.",
   createSection: "Create section",
   renameSectionTitle: "Rename section",
   renameSectionDescription: "The section name shown in the sidebar.",
@@ -75,7 +75,7 @@ export const strings = {
   renameSection: "Rename",
   removeSection: "Remove",
   removeSectionTitle: "Remove section?",
-  removeSectionDescription: (name: string) => `The coworkers in ${name} move out of sections.`,
+  removeSectionDescription: (name: string) => `The bots in ${name} move out of sections.`,
   removeSectionConfirm: "Remove section",
   sectionFailed: "Could not change the section",
   outOfSections: "Move out of sections",
@@ -100,13 +100,13 @@ export const strings = {
     collapsedSections: "Built-in sections (pinned, threads) that are collapsed.",
     collapsedThreads: "Task ids whose child tasks are collapsed.",
     collapsedBots:
-      '1ma: coworker ids with collapsed task lists, "section:<id>" for collapsed coworker sections; "bots" collapses the whole Coworkers block.',
+      '1ma: bot ids with collapsed task lists, "section:<id>" for collapsed bot sections; "bots" collapses the whole Bots block.',
     actionKeyHint: "Row actions are task action keys: <owner>/<id>",
   },
   settings: {
-    showBots: "Show coworkers",
+    showBots: "Show bots",
     showBotsDescription:
-      "Show the coworkers block above the projects when the 1ma Coworkers plugin is installed. Off, the standard list is shown.",
+      "Show the bots block above the projects when the 1ma Bots plugin is installed. Off, the standard list is shown.",
   },
   migratedPreferences: (keys: readonly string[]) =>
     `copied the built-in task list's preferences: ${keys.join(", ")}`,

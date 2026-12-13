@@ -274,7 +274,7 @@ async function openPage(
   return { view, updates, select };
 }
 
-describe("removing a coworker", () => {
+describe("removing a bot", () => {
   it("warns about GitHub webhooks that stayed, then leaves the page", async () => {
     vi.mocked(toast.warning).mockClear();
     const left = [
@@ -308,8 +308,8 @@ describe("removing a coworker", () => {
   });
 });
 
-describe("the coworker page's section", () => {
-  it("moves the coworker to the section chosen here", async () => {
+describe("the bot page's section", () => {
+  it("moves the bot to the section chosen here", async () => {
     const { updates, select } = await openPage(() => detailOf("sec_ads"));
     expect(select.value).toBe("sec_ads");
     fireEvent.change(select, { target: { value: "" } });
@@ -318,7 +318,7 @@ describe("the coworker page's section", () => {
     expect(updates[0]).toMatchObject({ sectionId: null });
   });
 
-  it("does not put back a coworker the sidebar moved meanwhile", async () => {
+  it("does not put back a bot the sidebar moved meanwhile", async () => {
     let detail = detailOf("sec_ads");
     const { view, updates, select } = await openPage(() => detail);
     fireEvent.change(screen.getByLabelText(strings.fields.instructions), {
@@ -332,7 +332,7 @@ describe("the coworker page's section", () => {
     expect(updates[0]).not.toHaveProperty("sectionId");
   });
 
-  it("keeps the coworker where it is when the section chosen here is deleted before saving", async () => {
+  it("keeps the bot where it is when the section chosen here is deleted before saving", async () => {
     let sections = SECTIONS;
     const { view, updates, select } = await openPage(
       () => detailOf(null),
@@ -352,7 +352,7 @@ describe("the coworker page's section", () => {
   });
 });
 
-describe("the coworker page's controls", () => {
+describe("the bot page's controls", () => {
   const classesOf = (element: HTMLElement) => element.className.split(" ");
 
   it("draws its checkboxes with the shared checkbox, and a click on a label still changes its value", async () => {
@@ -402,7 +402,7 @@ describe("the coworker page's controls", () => {
   });
 });
 
-describe("the coworker page's goal", () => {
+describe("the bot page's goal", () => {
   it("shows the goal and saves it trimmed, or empty when cleared", async () => {
     const { updates } = await openPage(() => ({ ...detailOf(null), goal: "100 leads" }));
     const field = screen.getByLabelText<HTMLTextAreaElement>(strings.fields.goal);
@@ -666,7 +666,7 @@ describe("bot conversation menu", () => {
   });
 });
 
-describe("the coworker page's look", () => {
+describe("the bot page's look", () => {
   const look: Look = { shape: "circle", expression: "proud", color: "#3b93f0", motion: "calm" };
   const pick = (tab: string, name: string) => {
     fireEvent.click(screen.getByRole("button", { name: tab }));
@@ -702,7 +702,7 @@ describe("the coworker page's look", () => {
     expect(updates[0]).not.toHaveProperty("appearance");
   });
 
-  it("starts from the nearest look for a coworker saved before looks", async () => {
+  it("starts from the nearest look for a bot saved before looks", async () => {
     const { updates } = await openPage(() => detailOf(null));
     fireEvent.click(screen.getByRole("button", { name: strings.save }));
     await waitFor(() => expect(updates).toHaveLength(1));
@@ -718,8 +718,8 @@ function StrictPanel({ subPath }: { subPath: string }) {
   );
 }
 
-describe("opening a coworker draft", () => {
-  it("opens the normal screen directly from the coworker editor", async () => {
+describe("opening a bot draft", () => {
+  it("opens the normal screen directly from the bot editor", async () => {
     const { view } = await openPage(() => detailOf(null));
     fireEvent.click(screen.getByRole("button", { name: strings.newConversation }));
     expect(view.inspection.navigateCalls).toEqual([
@@ -730,7 +730,7 @@ describe("opening a coworker draft", () => {
     ]);
     expect(view.inspection.composer.submits).toEqual([]);
   });
-  it("seeds the new coworker returned by Create", async () => {
+  it("seeds the new bot returned by Create", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;
     const view = renderSlot(
@@ -771,7 +771,7 @@ describe("opening a coworker draft", () => {
     await waitFor(() => expect(view.inspection.navigateCalls.at(-1)?.method).toBe("toCompose"));
     expect(view.inspection.composer.draft.text).toContain(strings.firstPrompt("Marketer"));
   });
-  it("abandons a chat route left before the coworker detail arrives", async () => {
+  it("abandons a chat route left before the bot detail arrives", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;
     let finish!: (bot: BotDetail) => void;
@@ -877,7 +877,7 @@ describe("opening a coworker draft", () => {
       mentions: [existing, { id: "bot_1", from: 13, to: 22 }],
     });
   });
-  it.each(["bot_1", "bot_other"])("preserves the draft with coworker %s", async (id) => {
+  it.each(["bot_1", "bot_other"])("preserves the draft with bot %s", async (id) => {
     const mention = {
       kind: "plugin" as const,
       pluginId: "1ma-bots",
@@ -1026,7 +1026,7 @@ describe("routines", () => {
   const calls = (view: Awaited<ReturnType<typeof routinesTab>>, method: string) =>
     view.inspection.rpcCalls.filter((call) => call.method === method).map((call) => call.input);
 
-  it("are listed next to the coworkers with what each one is doing", async () => {
+  it("are listed next to the bots with what each one is doing", async () => {
     await routinesTab([
       routine("rtn_on", "Weekly report"),
       routine("rtn_wait", "Inbox check", { now: "waiting" }),
@@ -1058,7 +1058,7 @@ describe("routines", () => {
     expect(await switchOf("Digest")).toBe("false");
   });
 
-  it("show only the coworker the coworker page linked to", async () => {
+  it("show only the bot the bot page linked to", async () => {
     await routinesTab(
       [routine("rtn_1", "Weekly report"), routine("rtn_2", "Edits", { botId: "bot_2" })],
       {},
@@ -1071,7 +1071,7 @@ describe("routines", () => {
   it("say what to set when the server refuses to turn one on", async () => {
     vi.mocked(toast.error).mockClear();
     const refusal =
-      "The coworker's New tasks have no permission mode. " + strings.routines.chooseSettings;
+      "The bot's New tasks have no permission mode. " + strings.routines.chooseSettings;
     const view = await routinesTab(
       [routine("rtn_off", "Old", { enabled: false, nextRunAt: null })],
       {
@@ -1092,7 +1092,7 @@ describe("routines", () => {
     ]);
   });
 
-  it("turn a coworker's proposal on by the same switch", async () => {
+  it("turn a bot's proposal on by the same switch", async () => {
     let shown = [
       routine("rtn_prop", "Digest", { enabled: false, proposed: true, nextRunAt: null }),
     ];
@@ -1184,7 +1184,7 @@ describe("routines", () => {
     expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
   });
 
-  it("open a new task with the chosen coworker, asking what to do and when", async () => {
+  it("open a new task with the chosen bot, asking what to do and when", async () => {
     const view = await routinesTab([], { "bots.v2.launch": () => ({ threadId: "thr_new" }) });
     fireEvent.keyDown(
       await screen.findByRole("button", { name: `${strings.routines.newRoutine} options` }),
@@ -1473,7 +1473,7 @@ describe("routines", () => {
     });
   });
 
-  it("are counted on the coworker's page with the way to them", async () => {
+  it("are counted on the bot's page with the way to them", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const panel = app.navPanels.find((item) => item.id === "bots")!;
     const view = renderSlot(panel, { subPath: "bot_1" } as never, {

@@ -237,7 +237,7 @@ describe("incident tasks", () => {
     expect(f.spawned).toHaveLength(1);
   });
 
-  it("starts nothing for a shadow target, another repository or no coworker", async () => {
+  it("starts nothing for a shadow target, another repository or no bot", async () => {
     const f = fixture();
     f.hold();
     f.target.mode = "shadow";
@@ -550,7 +550,7 @@ describe("incident tasks", () => {
       expect(f.rows()[0]?.last_failure).toContain("3 hours");
     });
 
-    it("ends a task that was archived, deleted, handed to a coworker or nested", async () => {
+    it("ends a task that was archived, deleted, handed to a bot or nested", async () => {
       for (const view of [
         { gone: "archived" as const },
         { gone: "deleted" as const },

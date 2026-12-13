@@ -72,7 +72,7 @@ export function registerRelease(
   github: GitHubReader & LandingReads,
   gate: GitHubGate,
   signal: AbortSignal,
-  // The coworker a task belongs to, from 1ma Coworkers.
+  // The bot a task belongs to, from 1ma Bots.
   botOf: (threadId: string, signal: AbortSignal) => Promise<string | null>,
   marked: MarkedWrite = unmarked,
 ) {

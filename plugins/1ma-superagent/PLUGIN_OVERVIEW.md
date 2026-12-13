@@ -25,7 +25,7 @@ In projects without a remote, tasks get the claim tool once the machine finds a 
   owner sees the state in the **Releases** panel.
 - The **Releases** panel shows each target's queue, the running step, the last
   published commit and why it waits, with stop, continue and retry buttons.
-- Gives the superagent coworker's own tasks the same stop, continue and retry
+- Gives the superagent bot's own tasks the same stop, continue and retry
   commands for its repository's target, with one agent retry per commit.
 - When that target stops, starts one incident task at a time on Claude Opus,
   then GPT Astra, at high reasoning, each on the newest model its provider
@@ -39,8 +39,8 @@ In projects without a remote, tasks get the claim tool once the machine finds a 
 - **Server role**: `executor` by default, which only lets its chats claim
   pull requests; choose `control` on the one server that keeps the record.
 - **Executor server URL**: the other 1ma server, empty while there is none.
-- **Main coworker task**: the pinned chat that starts chats on servers and gets the question cards.
-- **Superagent coworker** and **Superagent coworker's repository**: the 1ma
-  Coworkers bot whose own tasks get the release commands, and the
-  repository of the one release target they act on.
+- **Main bot task**: the pinned chat that starts chats on servers and gets the question cards.
+- **Superagent bot** and **Superagent bot's repository**: the 1ma
+  bot whose own tasks get the release commands, and the repository of
+  the one release target they act on.
 - **Watch servers every minute**: on by default.

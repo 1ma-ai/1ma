@@ -117,8 +117,8 @@
     },
     {
       "id": "1ma-bots",
-      "displayName": "1ma Coworkers",
-      "description": "1ma coworkers with instructions, memory, work areas and their own tasks.",
+      "displayName": "1ma Bots",
+      "description": "1ma bots with instructions, memory, work areas and their own tasks.",
       "icon": {
         "url": "./icons/1ma.svg"
       },
@@ -140,7 +140,7 @@
     {
       "id": "1ma-sidebar",
       "displayName": "1ma Sidebar",
-      "description": "1ma's sidebar: the task list and the coworkers block above the projects.",
+      "description": "1ma's sidebar: the task list and the bots block above the projects.",
       "icon": {
         "url": "./icons/1ma.svg"
       },

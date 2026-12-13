@@ -241,7 +241,7 @@ export interface Config {
   controlToken: string | null;
   settingsProblems: readonly string[];
   mainBotThreadId: string | null;
-  // The superagent coworker (a 1ma Coworkers bot id) whose own tasks get the release commands, for
+  // The superagent bot (a 1ma Bots bot id) whose own tasks get the release commands, for
   // the one release target of `coworkerRepo`; both null unless both are set and valid.
   coworkerId: string | null;
   coworkerRepo: string | null;

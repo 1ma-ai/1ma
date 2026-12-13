@@ -521,8 +521,8 @@ export function RoutinesToolbarAndList({
   );
 }
 
-// New routine: a new task with the chosen coworker that asks the owner what
-// to do and when; the main button leaves the coworker to the task.
+// New routine: a new task with the chosen bot that asks the owner what
+// to do and when; the main button leaves the bot to the task.
 export function NewRoutineButton({ bots }: { bots: readonly BotSummary[] }) {
   const navigate = useBbNavigate();
   const launch = useRpcMutation({ contract: botsRpc, method: "bots.v2.launch" });
@@ -1090,7 +1090,7 @@ export function RoutinePage({ routineId }: { routineId: string }) {
   );
 }
 
-// The line on a coworker's page: how many routines it has, and the way to them.
+// The line on a bot's page: how many routines it has, and the way to them.
 export function CoworkerRoutinesLine({ botId }: { botId: string }) {
   const navigate = useBbNavigate();
   const routines = useRpcQuery({ contract: botsRpc, method: "bots.v2.routines", input: {} }).data

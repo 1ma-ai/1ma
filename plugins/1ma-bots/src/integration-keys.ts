@@ -5,10 +5,10 @@ import { agentText } from "../strings.js";
 import { BotsError } from "./errors.js";
 
 export const KEY_TOOLS = [
-  "coworker_key_prepare",
-  "coworker_key_store",
-  "coworker_keys",
-  "coworker_key_remove",
+  "bot_key_prepare",
+  "bot_key_store",
+  "bot_keys",
+  "bot_key_remove",
 ] as const;
 
 // Keys live as the project's machine environment variables, which every task
@@ -44,10 +44,10 @@ export interface HostFile {
 }
 
 export interface KeyHost {
-  // Throws when the task is not a coworker's.
+  // Throws when the task is not a bot's.
   botOfThread(threadId: string): string;
   botName(botId: string): string;
-  // The project the coworker's New tasks start in, or null when none is chosen.
+  // The project the bot's New tasks start in, or null when none is chosen.
   botProject(botId: string): string | null;
   threadProject(threadId: string): Promise<string | null>;
   storage(threadId: string): Promise<{ hostId: string; root: string }>;
@@ -180,7 +180,7 @@ export function parseHandoff(
 }
 
 export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
-  // The task's actual project, which must be the coworker's own: a task
+  // The task's actual project, which must be the bot's own: a task
   // assigned from another project would share a key with the wrong one.
   const projectOf = async (threadId: string, botId: string) => {
     const own = host.botProject(botId);
@@ -207,7 +207,7 @@ export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
 
   return [
     tool({
-      name: "coworker_key_prepare",
+      name: "bot_key_prepare",
       description: agentText.tools.keyPrepare,
       parameters: z.object({
         names: z
@@ -231,7 +231,7 @@ export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
       },
     }),
     tool({
-      name: "coworker_key_store",
+      name: "bot_key_store",
       description: agentText.tools.keyStore,
       parameters: z.object({}),
       execute: async (_input, ctx) => {
@@ -286,7 +286,7 @@ export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
       },
     }),
     tool({
-      name: "coworker_keys",
+      name: "bot_keys",
       description: agentText.tools.keys,
       parameters: z.object({}),
       execute: async (_input, ctx) => {
@@ -299,7 +299,7 @@ export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
       },
     }),
     tool({
-      name: "coworker_key_remove",
+      name: "bot_key_remove",
       description: agentText.tools.keyRemove,
       parameters: z.object({ name: keyName }),
       execute: async ({ name }, ctx) => {
