@@ -29,7 +29,12 @@ import { randomLook } from "./appearance.js";
 import { avatarDataUrl, legacyOf, lookOf, lookOfBot } from "./avatar.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
-import { KEY_HANDOFF_TABLE } from "./integration-keys.js";
+import {
+  HANDOFF_PURPOSE_COLUMN,
+  KEY_HANDOFF_BOT_INDEX,
+  KEY_HANDOFF_TABLE,
+} from "./integration-keys.js";
+import { TELEGRAM_BOT_TABLES, TELEGRAM_TABLES } from "./telegram/store.js";
 import { chatStart } from "./new-chat.js";
 import {
   holdRoutinesOf,
@@ -209,6 +214,9 @@ export const MIGRATIONS = [
   `ALTER TABLE bots ADD COLUMN goal TEXT NOT NULL DEFAULT ''`,
   ROUTINE_EVENT_TABLES,
   KEY_HANDOFF_TABLE,
+  HANDOFF_PURPOSE_COLUMN,
+  TELEGRAM_TABLES,
+  KEY_HANDOFF_BOT_INDEX,
 ];
 
 interface SummaryRow {
@@ -700,6 +708,12 @@ export class BotStore {
           )
           .all(this.owner, botId, botId),
       ];
+      for (const table of TELEGRAM_BOT_TABLES)
+        this.db
+          .prepare(
+            `DELETE FROM ${table} WHERE bot_id IN (SELECT id FROM bots WHERE owner_id = ? AND id = ?)`,
+          )
+          .run(this.owner, botId);
       for (const sql of [
         "DELETE FROM bot_events WHERE owner_id = ? AND bot_id = ?",
         "DELETE FROM pending_starts WHERE owner_id = ? AND bot_id = ?",

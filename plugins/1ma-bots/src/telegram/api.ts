@@ -1,0 +1,140 @@
+export const TELEGRAM_API_BASE = "https://api.telegram.org";
+const TEST_API_BASE = /^http:\/\/127\.0\.0\.1:\d{2,5}$/u;
+
+// Telegram itself, unless the end-to-end tests point the server at their fake
+// Bot API on loopback; any other value is refused, so the token never leaves
+// for another host.
+export function telegramApiBase(testBase: string | undefined, warn: (message: string) => void) {
+  if (testBase === undefined || testBase === "") return TELEGRAM_API_BASE;
+  if (TEST_API_BASE.test(testBase)) return testBase;
+  warn("E2E_TELEGRAM_API_BASE is not a loopback address and is ignored.");
+  return TELEGRAM_API_BASE;
+}
+// getUpdates waits this long for news; the request itself may take a little longer.
+export const LONG_POLL_SECONDS = 50;
+const REQUEST_TIMEOUT_MS = 20_000;
+const LONG_POLL_TIMEOUT_MS = (LONG_POLL_SECONDS + 15) * 1000;
+
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+// What Telegram or the network said, never the token: it is part of the
+// request's address, so nothing from the request is quoted.
+export class TelegramApiError extends Error {
+  constructor(
+    readonly method: string,
+    readonly status: number | null,
+    description: string,
+    readonly retryAfterSeconds: number | null = null,
+  ) {
+    super(`Telegram ${method}: ${description}`);
+    this.name = "TelegramApiError";
+  }
+}
+
+export interface TelegramApi {
+  call<T>(method: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
+  // A file as multipart form data (sendDocument).
+  upload<T>(
+    method: string,
+    params: Record<string, string>,
+    file: { field: string; name: string; content: string },
+  ): Promise<T>;
+}
+
+interface Envelope {
+  ok?: unknown;
+  result?: unknown;
+  description?: unknown;
+  error_code?: unknown;
+  parameters?: { retry_after?: unknown };
+}
+
+export function telegramApi(token: string, fetch: Fetch, base = TELEGRAM_API_BASE): TelegramApi {
+  const redact = (text: string) => (token === "" ? text : text.replaceAll(token, "[token]"));
+  const send = async <T>(method: string, init: RequestInit, timeoutMs: number) => {
+    let response: Response;
+    try {
+      response = await fetch(`${base}/bot${token}/${method}`, {
+        ...init,
+        signal: AbortSignal.any([
+          AbortSignal.timeout(timeoutMs),
+          ...(init.signal ? [init.signal] : []),
+        ]),
+      });
+    } catch (error) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      throw new TelegramApiError(method, null, aborted ? "aborted" : "network error");
+    }
+    let body: Envelope;
+    try {
+      body = (await response.json()) as Envelope;
+    } catch {
+      throw new TelegramApiError(method, response.status, `HTTP ${response.status}`);
+    }
+    if (body.ok === true) return body.result as T;
+    const description =
+      typeof body.description === "string" ? redact(body.description).slice(0, 300) : "failed";
+    const retryAfter = body.parameters?.retry_after;
+    throw new TelegramApiError(
+      method,
+      typeof body.error_code === "number" ? body.error_code : response.status,
+      description,
+      typeof retryAfter === "number" ? retryAfter : null,
+    );
+  };
+  return {
+    call: (method, params = {}, signal) =>
+      send(
+        method,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(params),
+          ...(signal && { signal }),
+        },
+        method === "getUpdates" ? LONG_POLL_TIMEOUT_MS : REQUEST_TIMEOUT_MS,
+      ),
+    upload: (method, params, file) => {
+      const form = new FormData();
+      for (const [name, value] of Object.entries(params)) form.append(name, value);
+      form.append(file.field, new Blob([file.content], { type: "text/markdown" }), file.name);
+      return send(method, { method: "POST", body: form }, REQUEST_TIMEOUT_MS);
+    },
+  };
+}
+
+export interface TelegramUser {
+  id: number;
+  is_bot: boolean;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+  language_code?: string;
+}
+
+export interface TelegramChat {
+  id: number;
+  type: "private" | "group" | "supergroup" | "channel";
+}
+
+export interface TelegramMessage {
+  message_id: number;
+  date: number;
+  chat: TelegramChat;
+  from?: TelegramUser;
+  text?: string;
+  caption?: string;
+}
+
+export interface TelegramUpdate {
+  update_id: number;
+  message?: TelegramMessage;
+  my_chat_member?: {
+    chat: TelegramChat;
+    from: TelegramUser;
+    new_chat_member: { status: string };
+  };
+}
+
+export const displayName = (user: TelegramUser) =>
+  [user.first_name, user.last_name].filter(Boolean).join(" ").slice(0, 64);

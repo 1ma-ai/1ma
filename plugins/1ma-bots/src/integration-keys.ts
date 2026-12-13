@@ -31,6 +31,13 @@ export const KEY_HANDOFF_TABLE = `CREATE TABLE key_handoffs (
   host_id TEXT NOT NULL,
   path TEXT NOT NULL
 )`;
+// A form is for one consumer: keys for the project, or a Telegram bot token for
+// the plugin. Each takes only its own, so a token never becomes a variable.
+export const HANDOFF_PURPOSE_COLUMN =
+  "ALTER TABLE key_handoffs ADD COLUMN purpose TEXT NOT NULL DEFAULT 'key'";
+// Deleting a bot takes its unfinished forms with it.
+export const KEY_HANDOFF_BOT_INDEX = "CREATE INDEX key_handoffs_bot ON key_handoffs (bot_id)";
+export type HandoffPurpose = "key" | "telegram";
 
 const keyName = z
   .string()
@@ -63,6 +70,7 @@ export interface KeyHost {
 }
 
 export interface Handoff {
+  purpose: HandoffPurpose;
   botId: string;
   projectId: string;
   names: readonly string[];
@@ -73,13 +81,17 @@ export interface Handoff {
 export interface HandoffStore {
   // Records the task's new handoff and returns the one it replaces.
   replace(threadId: string, handoff: Handoff): Handoff | null;
-  take(threadId: string): Handoff | null;
+  // Only a handoff of this purpose; another one stays where it is.
+  take(threadId: string, purpose: HandoffPurpose): Handoff | null;
   // Puts a taken handoff back unless a newer one was recorded meanwhile.
   putBack(threadId: string, handoff: Handoff): void;
   peek(threadId: string): Handoff | null;
+  // Every open handoff of a deleted bot, removed from the table.
+  takeAllOf(botId: string): Handoff[];
 }
 
 interface HandoffRow {
+  purpose: HandoffPurpose;
   bot_id: string;
   project_id: string;
   names: string;
@@ -91,6 +103,7 @@ const handoffOf = (row: HandoffRow | undefined): Handoff | null =>
   row === undefined
     ? null
     : {
+        purpose: row.purpose,
         botId: row.bot_id,
         projectId: row.project_id,
         names: JSON.parse(row.names) as string[],
@@ -99,18 +112,19 @@ const handoffOf = (row: HandoffRow | undefined): Handoff | null =>
 
 export function handoffStore(db: Database.Database): HandoffStore {
   const select = db.prepare<[string], HandoffRow>(
-    "SELECT bot_id, project_id, names, host_id, path FROM key_handoffs WHERE thread_id = ?",
+    "SELECT purpose, bot_id, project_id, names, host_id, path FROM key_handoffs WHERE thread_id = ?",
   );
   const remove = db.prepare<[string]>("DELETE FROM key_handoffs WHERE thread_id = ?");
   const insert = (verb: string) =>
-    db.prepare<[string, string, string, string, string, string]>(
-      `${verb} INTO key_handoffs (thread_id, bot_id, project_id, names, host_id, path) VALUES (?, ?, ?, ?, ?, ?)`,
+    db.prepare<[string, string, string, string, string, string, string]>(
+      `${verb} INTO key_handoffs (thread_id, purpose, bot_id, project_id, names, host_id, path) VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
   const upsert = insert("INSERT OR REPLACE");
   const putBack = insert("INSERT OR IGNORE");
   const row = (threadId: string, handoff: Handoff) =>
     [
       threadId,
+      handoff.purpose,
       handoff.botId,
       handoff.projectId,
       JSON.stringify(handoff.names),
@@ -123,8 +137,9 @@ export function handoffStore(db: Database.Database): HandoffStore {
       upsert.run(...row(threadId, handoff));
       return previous;
     }),
-    take: db.transaction((threadId: string) => {
+    take: db.transaction((threadId: string, purpose: HandoffPurpose) => {
       const handoff = handoffOf(select.get(threadId));
+      if (handoff?.purpose !== purpose) return null;
       remove.run(threadId);
       return handoff;
     }),
@@ -132,6 +147,13 @@ export function handoffStore(db: Database.Database): HandoffStore {
       putBack.run(...row(threadId, handoff));
     },
     peek: (threadId) => handoffOf(select.get(threadId)),
+    takeAllOf: (botId) =>
+      db
+        .prepare<[string], HandoffRow>(
+          "DELETE FROM key_handoffs WHERE bot_id = ? RETURNING purpose, bot_id, project_id, names, host_id, path",
+        )
+        .all(botId)
+        .map((row) => handoffOf(row)!),
   };
 }
 
@@ -195,7 +217,7 @@ export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
   const settledProjectOf = async (threadId: string, botId: string) => {
     const projectId = await projectOf(threadId, botId);
     const open = handoffs.peek(threadId);
-    if (open !== null && open.projectId !== projectId)
+    if (open?.purpose === "key" && open.projectId !== projectId)
       throw new BotsError("conflict", agentText.keys.handoffElsewhere);
     return projectId;
   };
@@ -225,7 +247,13 @@ export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
           hostId,
           path: host.joinPath(root, `${HANDOFF_FOLDER}/${randomBytes(12).toString("hex")}.env`),
         };
-        const previous = handoffs.replace(ctx.threadId, { botId, projectId, names, file });
+        const previous = handoffs.replace(ctx.threadId, {
+          purpose: "key",
+          botId,
+          projectId,
+          names,
+          file,
+        });
         if (previous !== null) await host.removeFile(previous.file);
         return JSON.stringify({ file: file.path, next: agentText.keys.prepared(names, file.path) });
       },
@@ -235,7 +263,7 @@ export function keyTools(host: KeyHost, handoffs: HandoffStore): KeyTool[] {
       description: agentText.tools.keyStore,
       parameters: z.object({}),
       execute: async (_input, ctx) => {
-        const handoff = handoffs.take(ctx.threadId);
+        const handoff = handoffs.take(ctx.threadId, "key");
         if (handoff === null) {
           host.botOfThread(ctx.threadId);
           await ownerTurn(ctx.threadId, agentText.keys.actions.store);

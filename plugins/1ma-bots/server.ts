@@ -14,7 +14,7 @@ import {
   type PluginAgentToolResult,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { agentText, strings } from "./strings.js";
+import { agentText, strings, telegramAgentText } from "./strings.js";
 import {
   botNameSchema,
   botRoleSchema,
@@ -45,6 +45,9 @@ import { BotsError } from "./src/errors.js";
 import { coworkerProvider, isNewAppThread, mentionedCoworkers } from "./src/coworker-mention.js";
 import { botInstructions } from "./src/instructions.js";
 import { KEY_TOOLS, handoffStore, keyTools, type KeyHost } from "./src/integration-keys.js";
+import { telegramApiBase, type Fetch } from "./src/telegram/api.js";
+import { createTelegram, TELEGRAM_TOOLS } from "./src/telegram/service.js";
+import { lastTurnRequests, TURN_EVENT_TYPES } from "./src/telegram/turns.js";
 import {
   acceptDelivery,
   cancelLetters,
@@ -132,6 +135,7 @@ export const UPKEEP_SCHEDULE = "upkeep";
 export const ARCHIVE_SCHEDULE = "archive-cleanup";
 export const RECONCILE_SERVICE = "reconcile";
 export const ROUTINES_SERVICE = "routines";
+export const TELEGRAM_SERVICE = "telegram";
 const START_TOKEN = "startToken";
 export const ROUTINE_RUN = "routineRunId";
 const SPAWN_FIELDS = [
@@ -278,6 +282,7 @@ export default function botsPlugin(
   now: () => number = Date.now,
   sleep: (ms: number, signal?: AbortSignal) => Promise<void> = sleepUnlessAborted,
   gh: GhRunner = spawnGh(),
+  telegramFetch: Fetch = (url, init) => fetch(url, init),
 ): void {
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
@@ -409,8 +414,11 @@ export default function botsPlugin(
   for (const event of ["message.queued", "message.dispatched", "message.cancelled"] as const)
     bb.events.on(event, ({ entry }) => store.noteChange(tags.thread(entry.threadId)));
 
-  const instructionsOf = (bot: BotDetail) =>
-    botInstructions(bot, store.peers(bot, PEERS_LISTED_MAX));
+  const instructionsOf = (bot: BotDetail) => {
+    const instructions = botInstructions(bot, store.peers(bot, PEERS_LISTED_MAX));
+    const notice = telegram.notice(bot.id);
+    return notice === null ? instructions : `${instructions}\n\n${notice}`;
+  };
 
   type ThreadRow = Awaited<ReturnType<typeof bb.sdk.threads.list>>[number];
 
@@ -791,7 +799,7 @@ export default function botsPlugin(
     // keeps the skills it started with, and follows the handover note to it.
     if (bot === null) return { tools: [...ROUTINE_TOOLS], skills: [agentText.skill] };
     return {
-      tools: [...TOOLS, ...ROUTINE_TOOLS, ...KEY_TOOLS],
+      tools: [...TOOLS, ...ROUTINE_TOOLS, ...KEY_TOOLS, ...TELEGRAM_TOOLS],
       skills: [agentText.skill, agentText.integrationsSkill],
       instructions: instructionsOf(bot),
     };
@@ -1268,8 +1276,11 @@ export default function botsPlugin(
       } else if (row.type === "client/turn/requested") {
         if (row.data.requestId === opened?.requestId) {
           // This plugin's own note about a new bot is not the owner writing.
+          // Several queued messages sent together carry the first one's
+          // origin, so a mixed dispatch never counts as the owner's.
           return row.data.initiator === "user" &&
             row.data.senderThreadId === null &&
+            (row.data.inputGroups?.length ?? 1) <= 1 &&
             row.data.originPluginId !== bb.pluginId &&
             (!ownerOnly || row.data.originPluginId == null)
             ? opened.seq
@@ -1753,6 +1764,9 @@ export default function botsPlugin(
         }
         const startedFromBot = store.transaction(() => {
           store.recordAssignmentDecision(threadId);
+          // A Telegram conversation belongs to the bot whose bot carries
+          // it; a task moved to another bot stops answering there.
+          if (botId !== (seen?.botId ?? null)) telegram.forgetThread(threadId);
           if (botId === null) {
             store.unbind(threadId);
             if (seen !== null) {
@@ -1868,7 +1882,8 @@ export default function botsPlugin(
     botId: string,
     message: string | undefined,
     actor: Actor,
-    routine?: { start: ChatStart; title: string; runId: string },
+    routine?: { start: ChatStart; title: string; runId?: string },
+    title = routine?.title,
   ) => {
     const bot = store.get(botId);
     const { projectId, environment, firstMessage, ...execution } = routine?.start ?? bot.start;
@@ -1894,10 +1909,10 @@ export default function botsPlugin(
     const started = await startWith(token, (startToken) =>
       bb.sdk.threads.spawn({
         ...spawnArgs,
-        ...(routine && { title: routine.title }),
+        ...(title !== undefined && { title }),
         pluginMetadata: {
           [START_TOKEN]: startToken,
-          ...(routine && { [ROUTINE_RUN]: routine.runId }),
+          ...(routine?.runId !== undefined && { [ROUTINE_RUN]: routine.runId }),
         },
       }),
     );
@@ -1915,17 +1930,22 @@ export default function botsPlugin(
 
   // A routine starts with the bot's New tasks settings alone: what the
   // owner picked last time is no setting for a task nobody watches start.
+  const unattendedStart = (botId: string) => {
+    const start = chatStart(store.get(botId).newChat, null);
+    const missing = Object.entries({
+      project: start.projectId,
+      model: start.model,
+      "permission mode": start.permissionMode,
+    }).flatMap(([name, value]) => (value === undefined ? [name] : []));
+    return { start, missing };
+  };
   const routineStart = (botId: string): { start: ChatStart; settings: StartSettings } => {
-    const bot = store.get(botId);
-    const start = chatStart(bot.newChat, null);
+    const { start, missing } = unattendedStart(botId);
     const { projectId, model, permissionMode } = start;
     if (projectId === undefined || model === undefined || permissionMode === undefined) {
-      const missing = Object.entries({
-        project: projectId,
-        model,
-        "permission mode": permissionMode,
-      }).flatMap(([name, value]) => (value === undefined ? [name] : []));
-      throw new RoutineConfigurationError(agentText.routines.notConfigured(bot.name, missing));
+      throw new RoutineConfigurationError(
+        agentText.routines.notConfigured(store.get(botId).name, missing),
+      );
     }
     return {
       start,
@@ -2176,7 +2196,59 @@ export default function botsPlugin(
       await bb.sdk.projects.deleteMachineEnvironmentVariable({ projectId, name });
     },
   };
-  for (const tool of keyTools(keyHost, handoffStore(db))) registerTool(tool);
+  const handoffs = handoffStore(db);
+  for (const tool of keyTools(keyHost, handoffs)) registerTool(tool);
+
+  const telegram = createTelegram({
+    db,
+    pluginId: bb.pluginId,
+    now,
+    sleep,
+    fetch: telegramFetch,
+    apiBase: telegramApiBase(process.env.E2E_TELEGRAM_API_BASE, (message) => bb.log.warn(message)),
+    warn: (message) => bb.log.warn(message),
+    botOfThread: (threadId) => store.botOfThread(threadId),
+    requireBot,
+    botName: (botId) => store.get(botId).name,
+    botRole: (botId) => store.get(botId).role,
+    mayConfirm: routineHost.mayConfirm,
+    storage: keyHost.storage,
+    joinPath: keyHost.joinPath,
+    readFile: keyHost.readFile,
+    removeFile: keyHost.removeFile,
+    handoffs,
+    threadOpen: async (threadId) => {
+      const thread = await bb.sdk.threads.get({ threadId }).catch((error: unknown) => {
+        if (missing(error)) return null;
+        throw error;
+      });
+      return thread !== null && thread.deletedAt === null && thread.archivedAt === null;
+    },
+    sendToThread: async (threadId, message) => {
+      await bb.sdk.threads.send({
+        threadId,
+        input: [{ type: "text", text: message, mentions: [] }],
+        mode: "queue-if-active",
+      });
+    },
+    missingStart: (botId) => unattendedStart(botId).missing,
+    // Nobody watches a Telegram task start, so it starts like a routine's.
+    startThread: async (botId, message, title) => {
+      const { start, missing } = unattendedStart(botId);
+      if (missing.length > 0)
+        throw new BotsError("invalid", telegramAgentText.notConfigured(missing));
+      return (await launch(botId, message, { kind: "owner", id: null }, { start, title })).threadId;
+    },
+    lastTurnRequests: (threadId, ended) =>
+      lastTurnRequests(eventsOf(threadId, TURN_EVENT_TYPES), ended),
+  });
+  for (const tool of telegram.tools) registerTool(tool);
+  bb.events.on("thread.idle", ({ thread, lastAssistantText }) =>
+    telegram.onIdle(thread.id, lastAssistantText),
+  );
+  bb.events.on("thread.failed", ({ thread }) => telegram.onFailed(thread.id));
+  bb.events.on("thread.deleted", ({ thread }) => telegram.forgetThread(thread.id));
+  bb.background.service(TELEGRAM_SERVICE, { start: (signal) => telegram.serve(signal) });
   const ownerRoutines = routineActions(routineHost);
   const views = async () =>
     routineViews(
@@ -2252,6 +2324,7 @@ export default function botsPlugin(
       // removes such a bot.
       if (gitHubOnes.length > 0) asOwner(ctx);
       store.remove(botId);
+      await telegram.forgetBot(botId);
       const left: GitHubLeft[] = [];
       for (const { routineId, signature } of gitHubOnes)
         left.push(...(await gitHub.release(routineId, signature)));

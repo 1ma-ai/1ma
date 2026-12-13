@@ -24,6 +24,7 @@
     "plugins/1ma-bots/lib/**",
     "plugins/1ma-bots/hooks/**",
     "plugins/1ma-bots/src/routines/orca/**",
+    "plugins/1ma-bots/src/telegram/orca/**",
     "plugins/1ma-sidebar/*",
     "!plugins/1ma-sidebar/1ma/"
   ]

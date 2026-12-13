@@ -28,13 +28,33 @@ Look for a connection that already exists before writing code:
 
 Only when there is none, use the system's API with a key (below).
 
+## 2a. Talking with the owner in Telegram
+
+When the owner wants to write to this bot from Telegram, or get its
+reports there, give the bot its own bot instead of a key and a script:
+
+1. Tell the owner in two lines how to make a bot: open @BotFather, send
+   `/newbot`, choose a name and a username ending in `bot`, copy the token.
+2. Call `bot_telegram_connect`. It answers with a file path.
+3. Run `1ma secret request TELEGRAM_BOT_TOKEN --write-env '<that path>' --purpose 'Telegram bot token from @BotFather'`.
+4. Call `bot_telegram_finish`. 1ma checks the token, keeps it for itself
+   and returns a pair code: tell the owner to open the bot and send it that
+   code. The first person who does becomes the bot's owner.
+
+From then on each Telegram conversation with the bot is a task of this
+bot, and the answer to a message from Telegram goes back there by
+itself; write nothing extra for it. `bot_telegram_send` writes to the
+owner first (a routine's report, a reminder). `bot_telegram_status`
+shows the bot, `bot_telegram_disconnect` stops it. Connect, finish and
+disconnect work only in a turn the owner wrote themselves in 1ma.
+
 ## 3. Keys
 
 Never ask for a key in chat, and never print, echo, copy or commit one.
 
-1. Explain in one line where the owner finds the key (for Telegram: create a
-   bot with @BotFather and copy its token).
-2. Call `bot_key_prepare` with names such as `KEY_TELEGRAM_BOT_TOKEN`
+1. Explain in one line where the owner finds the key (for example: the service's
+   settings page, API keys).
+2. Call `bot_key_prepare` with names such as `KEY_SHOP_API_TOKEN`
    (always `KEY_` and uppercase). It answers with a file path.
 3. Run `1ma secret request KEY_… --write-env '<that path>' --purpose '<one line why>'`.
    The owner types the value into a secure form; you never see it.

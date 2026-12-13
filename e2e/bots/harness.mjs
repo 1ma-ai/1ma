@@ -9,6 +9,7 @@ import {
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { Fleet, STUB_MODEL, STUB_PROVIDER, requireEnv, waitFor } from "../lib/servers.mjs";
+import { TELEGRAM_API_BASE } from "./telegram.mjs";
 
 export const BOTS = "1ma-bots";
 export const SIDEBAR = "1ma-sidebar";
@@ -40,6 +41,7 @@ export const server = fleet.add("bots", {
     BB_SKIP_ONBOARDING: "1",
     PATH: `${path.join(import.meta.dirname, "bin")}${path.delimiter}${process.env.PATH}`,
     E2E_STUB_LOG: stubLog,
+    E2E_TELEGRAM_API_BASE: TELEGRAM_API_BASE,
   },
 });
 export const projects = {};

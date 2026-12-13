@@ -201,6 +201,25 @@ describe("integration keys", () => {
     expect(state.writes).toBe(1);
   });
 
+  it("leave a Telegram form alone: no variable, and the form stays for Telegram", async () => {
+    const { db, files, variables, state, call } = setup();
+    const file = { hostId: "host_1", path: `${ROOT}/telegram/form.env` };
+    files.set(file.path, `TELEGRAM_BOT_TOKEN='${TOKEN}'\n`);
+    handoffStore(db).replace("thr_a", {
+      purpose: "telegram",
+      botId: "bot_a",
+      projectId: "",
+      names: ["TELEGRAM_BOT_TOKEN"],
+      file,
+    });
+    await expect(call("bot_key_store")).rejects.toThrow(/bot_key_prepare first/u);
+    await expect(call("bot_keys")).resolves.toMatchObject({});
+    expect(state.writes).toBe(0);
+    expect([...variables.keys()]).toEqual(["UNRELATED"]);
+    expect(files.has(file.path)).toBe(true);
+    expect(handoffStore(db).take("thr_a", "telegram")?.file).toEqual(file);
+  });
+
   it("keep a newer handoff when an older store finds its file unwritten", async () => {
     const { files, state, call, prepare, fillForm } = setup();
     await prepare(["KEY_A"]);

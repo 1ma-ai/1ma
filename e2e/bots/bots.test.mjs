@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +41,7 @@ import {
   stubLog,
   stubRecords,
   thread,
+  turnsDone,
   waitNotice,
   waitStatus,
   waitTurns,
@@ -93,6 +102,7 @@ import {
   stopServers,
   writeConfig,
 } from "./gateway.mjs";
+import { BOT_TOKEN, BOT_USER, fakeTelegram } from "./telegram.mjs";
 
 const SECOND = 1000;
 async function activeThreadIds() {
@@ -696,6 +706,98 @@ describe("routines on a real server", () => {
     } finally {
       await browser.close();
     }
+  });
+});
+
+describe("a bot's Telegram bot", () => {
+  const telegram = fakeTelegram();
+  const OWNER = { id: 5005, is_bot: false, first_name: "Owner", language_code: "en" };
+  const fixture = {};
+  const lastOutput = (name) =>
+    stubRecords()
+      .filter((entry) => entry.kind === "tool" && entry.name === name)
+      .at(-1)?.output ?? "";
+  const answered = (text) =>
+    telegram.sent().some((call) => call.params.chat_id === OWNER.id && call.params.text === text);
+
+  before(async () => {
+    await telegram.start();
+    fixture.bot = await rpc("bots.v2.create", {
+      name: "Courier",
+      newChat: {
+        projectId: projects.alpha,
+        execution: { providerId: STUB_PROVIDER, model: STUB_MODEL, reasoningLevel: "medium" },
+        permissionMode: "accept-edits",
+        workplace: "folder",
+      },
+    });
+    fixture.owner = await startConversation(fixture.bot, "[stub:reply courier-ready]");
+    await waitTurns(fixture.owner, 1);
+    await waitStatus(fixture.owner, "idle");
+  });
+  after(() => telegram.stop());
+
+  it("connects through the secure form, pairs the owner and answers Telegram messages in Telegram only", async () => {
+    const { bot, owner } = fixture;
+    await say(owner, stubCall("bot_telegram_connect", {}));
+    await waitTurns(owner, 2);
+    await waitStatus(owner, "idle");
+    const file = /"file":"([^"]+)"/.exec(lastOutput("bot_telegram_connect"))?.[1];
+    assert.ok(file, diagnose());
+    // What `1ma secret request --write-env` writes once the owner pastes the
+    // token; like it, the fixture creates the folder.
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `TELEGRAM_BOT_TOKEN='${BOT_TOKEN}'\n`, { mode: 0o600 });
+    await say(owner, stubCall("bot_telegram_finish", {}));
+    await waitTurns(owner, 3);
+    await waitStatus(owner, "idle");
+    const finished = lastOutput("bot_telegram_finish");
+    assert.match(finished, new RegExp(`"username":"${BOT_USER.username}"`), diagnose());
+    assert.equal(existsSync(file), false, "the form's file is removed");
+    const pairCode = /pair \d{6}/.exec(finished)?.[0];
+    assert.ok(pairCode, finished);
+    assert.deepEqual(
+      telegram.sent("deleteWebhook").map((call) => call.params),
+      [{ drop_pending_updates: true }],
+    );
+
+    telegram.send(OWNER, pairCode);
+    await waitFor("the bot to accept the pair code", 60 * SECOND, async () =>
+      answered('Done: you own the bot "Courier". Write your tasks here.'),
+    );
+
+    const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
+    telegram.send(OWNER, "[stub:reply Report is ready]");
+    const task = await waitFor("a task of the bot from Telegram", 60 * SECOND, async () => {
+      const started = (await conversations(bot.id)).find((row) => !before.has(row.threadId));
+      return started?.threadId ?? null;
+    });
+    assert.equal((await thread(task)).title, "Telegram: [stub:reply Report is ready]");
+    await waitFor("the answer in Telegram", 60 * SECOND, async () => answered("Report is ready"));
+
+    await waitStatus(task, "idle");
+    const sentBefore = telegram.sent().length;
+    await say(task, "[stub:reply typed in 1ma]");
+    await waitTurns(task, 2);
+    await waitStatus(task, "idle");
+    telegram.send(OWNER, "[stub:reply Second answer]");
+    await waitFor("the second answer in Telegram", 60 * SECOND, async () =>
+      answered("Second answer"),
+    );
+    assert.equal(await turnsDone(task), 3, "the second message went into the same task");
+    assert.deepEqual(
+      telegram
+        .sent()
+        .slice(sentBefore)
+        .map((call) => call.params.text),
+      ["Second answer"],
+      "the turn the owner wrote in 1ma answered only in 1ma",
+    );
+    assert.equal(
+      readFileSync(stubLog, "utf8").includes(BOT_TOKEN),
+      false,
+      "the agent never saw the token",
+    );
   });
 });
 

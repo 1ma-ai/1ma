@@ -939,6 +939,11 @@ describe("an old conversation bound to a bot", () => {
       "bot_restore_task",
       "bot_routines",
       "bot_tasks",
+      "bot_telegram_connect",
+      "bot_telegram_disconnect",
+      "bot_telegram_finish",
+      "bot_telegram_send",
+      "bot_telegram_status",
       "bot_update_identity",
       "routine_create",
       "routine_delete",
@@ -6593,6 +6598,49 @@ describe("routines set up from chat", () => {
     });
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain("Only the owner can save keys");
+  });
+
+  it("owner-only tools refuse several queued messages sent together, even when the owner's came first", async () => {
+    const t = await chat();
+    await t.assign("thr_other", t.bot.id);
+    const text = (value: string) => ({ type: "text", text: value, mentions: [] });
+    const inputGroups = [[text("Connect Telegram")], [text("A message from Telegram")]];
+    t.recordTurn("thr_other", "user", null, "start", { inputGroups, input: inputGroups.flat() });
+    await expect(t.call("bot_telegram_connect", {}, "thr_other")).rejects.toThrow(/Only the owner/);
+    t.harness.sdk.stub(
+      "threads.storageLocation",
+      async () => ({ hostId: "host_mac", storageRootPath: "/storage/thr_other" }) as never,
+    );
+    t.recordTurn("thr_other", "user", null);
+    expect(t.textOf(await t.call("bot_telegram_connect", {}, "thr_other"))).toContain("telegram/");
+  });
+
+  it("Telegram is not connected while the bot's New tasks miss a setting", async () => {
+    const t = await chat({ ...READY, permissionMode: undefined });
+    await t.assign("thr_other", t.bot.id);
+    t.recordTurn("thr_other", "user", null);
+    await expect(t.call("bot_telegram_connect", {}, "thr_other")).rejects.toThrow(
+      /permission mode.*New tasks/su,
+    );
+  });
+
+  it("a task moved to another bot leaves its Telegram conversation at once", async () => {
+    const t = await chat();
+    await t.assign("thr_other", t.bot.id);
+    const other = t.store.create({ name: "Writer" });
+    const db = t.bb.storage.database();
+    db.prepare("INSERT INTO telegram_conversations VALUES (?, ?, 1001, 'thr_other', 0)").run(
+      `${t.bot.id}:1001:dm`,
+      t.bot.id,
+    );
+    const linked = () =>
+      db
+        .prepare("SELECT count(*) AS n FROM telegram_conversations WHERE thread_id = 'thr_other'")
+        .get();
+    await t.assign("thr_other", t.bot.id);
+    expect(linked()).toEqual({ n: 1 });
+    await t.assign("thr_other", other.id);
+    expect(linked()).toEqual({ n: 0 });
   });
 
   it("key tools refuse a task that is not a bot's, also in the owner's turn", async () => {
