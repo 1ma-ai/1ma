@@ -29,6 +29,7 @@ import { randomLook } from "./appearance.js";
 import { avatarDataUrl, legacyOf, lookOf, lookOfBot } from "./avatar.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
+import { KEY_HANDOFF_TABLE } from "./integration-keys.js";
 import { chatStart } from "./new-chat.js";
 import {
   holdRoutinesOf,
@@ -207,6 +208,7 @@ export const MIGRATIONS = [
   ROUTINE_TABLES,
   `ALTER TABLE bots ADD COLUMN goal TEXT NOT NULL DEFAULT ''`,
   ROUTINE_EVENT_TABLES,
+  KEY_HANDOFF_TABLE,
 ];
 
 interface SummaryRow {

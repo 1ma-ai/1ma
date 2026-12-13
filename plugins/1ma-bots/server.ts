@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import {
   cliCommand,
   defineCli,
+  experimental_BbHttpError,
+  experimental_joinHostPath,
   type BbPluginApi,
   type ExperimentalPluginRpcHandlerContext,
   type MessageDispatchHookContext,
@@ -42,6 +44,7 @@ import { branchOf, keepsOpen } from "./src/branch.js";
 import { BotsError } from "./src/errors.js";
 import { coworkerProvider, isNewAppThread, mentionedCoworkers } from "./src/coworker-mention.js";
 import { botInstructions } from "./src/instructions.js";
+import { KEY_TOOLS, handoffStore, keyTools, type KeyHost } from "./src/integration-keys.js";
 import {
   acceptDelivery,
   cancelLetters,
@@ -788,8 +791,8 @@ export default function botsPlugin(
     // keeps the skills it started with, and follows the handover note to it.
     if (bot === null) return { tools: [...ROUTINE_TOOLS], skills: [agentText.skill] };
     return {
-      tools: [...TOOLS, ...ROUTINE_TOOLS],
-      skills: [agentText.skill],
+      tools: [...TOOLS, ...ROUTINE_TOOLS, ...KEY_TOOLS],
+      skills: [agentText.skill, agentText.integrationsSkill],
       instructions: instructionsOf(bot),
     };
   });
@@ -2135,6 +2138,52 @@ export default function botsPlugin(
   };
   for (const tool of [...routineTools(routineHost), coworkerRoutinesTool(routineHost)])
     registerTool(tool);
+
+  const missing = (error: unknown) =>
+    error instanceof experimental_BbHttpError && error.status === 404;
+  const keyHost: KeyHost = {
+    botOfThread: requireBot,
+    botName: (botId) => store.get(botId).name,
+    botProject: (botId) => chatStart(store.get(botId).newChat, null).projectId ?? null,
+    threadProject: async (threadId) => (await bb.sdk.threads.get({ threadId })).projectId,
+    storage: async (threadId) => {
+      const { hostId, storageRootPath } = await bb.sdk.threads.storageLocation({ threadId });
+      return { hostId, root: storageRootPath };
+    },
+    joinPath: (rootPath, relativePath) => {
+      const path = experimental_joinHostPath({ rootPath, relativePath });
+      if (path === null) throw new Error(`cannot join ${relativePath} to the task's storage`);
+      return path;
+    },
+    mayStore: routineHost.mayConfirm,
+    readFile: async (file) => {
+      try {
+        const read = await bb.sdk.files.read(file);
+        if (read.contentEncoding !== "utf8")
+          throw new BotsError("invalid", agentText.keys.notFresh);
+        return read.content;
+      } catch (error) {
+        if (missing(error)) return null;
+        throw error;
+      }
+    },
+    removeFile: async (file) => {
+      try {
+        await bb.sdk.files.remove(file);
+      } catch (error) {
+        if (!missing(error)) throw error;
+      }
+    },
+    listVariables: async (projectId) =>
+      (await bb.sdk.projects.machineEnvironment({ projectId })).variables,
+    setVariable: async (projectId, name, note, value) => {
+      await bb.sdk.projects.setMachineEnvironmentVariable({ projectId, name, note, value });
+    },
+    removeVariable: async (projectId, name) => {
+      await bb.sdk.projects.deleteMachineEnvironmentVariable({ projectId, name });
+    },
+  };
+  for (const tool of keyTools(keyHost, handoffStore(db))) registerTool(tool);
   const ownerRoutines = routineActions(routineHost);
   const views = async () =>
     routineViews(

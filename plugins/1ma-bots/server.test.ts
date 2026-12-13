@@ -247,7 +247,7 @@ function setup(settings: Record<string, number> = {}) {
   const notes: Array<{ threadId: string; text: string }> = [];
   const host = createFakePluginHost({
     pluginId: "1ma-bots",
-    agentSkillIds: ["1ma-coworkers"],
+    agentSkillIds: ["1ma-coworkers", "coworker-integrations"],
     settings,
     sdk: {
       threads: {
@@ -923,6 +923,10 @@ describe("an old conversation bound to a bot", () => {
     expect(config.tools.map(nameOf).sort()).toEqual([
       "coworker_archive_task",
       "coworker_find",
+      "coworker_key_prepare",
+      "coworker_key_remove",
+      "coworker_key_store",
+      "coworker_keys",
       "coworker_memory_update",
       "coworker_message",
       "coworker_read",
@@ -943,6 +947,7 @@ describe("an old conversation bound to a bot", () => {
       "routine_update",
     ]);
     expect(config.instructions).toContain("Write landing copy.");
+    expect(config.skills).toEqual(["1ma-coworkers", "coworker-integrations"]);
   });
 
   it.each(["native fork", "native handoff"] as const)(
@@ -6578,6 +6583,32 @@ describe("routines set up from chat", () => {
       { enabled: false, trigger: WEEKLY_TRIGGER, nextRunAt: null },
     ]);
     expect(runsOf(t.store, routine!.id)).toEqual([]);
+  });
+
+  it("key tools refuse outside the owner's turn, through the tool and the terminal", async () => {
+    const t = await chat();
+    await t.assign("thr_other", t.bot.id);
+    t.recordTurn("thr_other", "agent", "thr_sender");
+    await expect(
+      t.call("coworker_key_prepare", { names: ["KEY_TELEGRAM_BOT_TOKEN"] }, "thr_other"),
+    ).rejects.toThrow(/Only the owner can start saving keys/);
+    const result = await t.harness.behavior.runCli(
+      ["call", "coworker_key_store", "--input", "{}"],
+      { threadId: "thr_other" },
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("Only the owner can save keys");
+  });
+
+  it("key tools refuse a task that is not a coworker's, also in the owner's turn", async () => {
+    const t = await chat();
+    t.recordTurn("thr_loose", "user", null);
+    await expect(
+      t.call("coworker_key_prepare", { names: ["KEY_TELEGRAM_BOT_TOKEN"] }, "thr_loose"),
+    ).rejects.toThrow(/does not belong to a coworker/);
+    await expect(t.call("coworker_key_store", {}, "thr_loose")).rejects.toThrow(
+      /does not belong to a coworker/,
+    );
   });
 
   it("are listed to the coworker's own task with their last runs", async () => {

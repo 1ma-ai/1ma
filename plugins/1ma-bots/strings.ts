@@ -324,6 +324,7 @@ export const strings = {
 
 export const agentText = {
   skill: "1ma-coworkers",
+  integrationsSkill: "coworker-integrations",
   wrongRecipientTask: "That task does not belong to the recipient coworker",
   unknownCoworker: (reference: string) => `No coworker ${reference}; find it with coworker_find`,
   noRecipientTask: "The recipient coworker has no task yet",
@@ -351,6 +352,13 @@ export const agentText = {
       : `- ${JSON.stringify(name)} (${id}), role ${JSON.stringify(role)}`,
   othersUnlisted: (count: number) => `- ${count} more; look them up with coworker_find`,
   tools: {
+    keyPrepare:
+      "Start saving keys (API tokens, passwords) the owner gives for an integration: names are KEY_ and uppercase letters, digits and underscores, for example KEY_TELEGRAM_BOT_TOKEN. Only in a turn the owner wrote themselves. Returns a fresh file path; then run `1ma secret request <names> --write-env <file>` so the owner types the values into the secure form, and call coworker_key_store. Never ask for a key in chat.",
+    keyStore:
+      "Save the keys the owner just typed into the secure form (after coworker_key_prepare and `1ma secret request`) as encrypted variables of this project: every coworker and task of the project gets them as environment variables from its next turn. Only in a turn the owner wrote themselves. The form's file is removed in any case; the answer names the keys, never their values.",
+    keys: "List the integration keys of this project: names and notes, never values.",
+    keyRemove:
+      "Remove an integration key from this project, when the owner asks. Only in a turn the owner wrote themselves.",
     routineList:
       "List routines: tasks 1ma starts for a coworker on a schedule or when an event comes. For each: id, coworker, name, whether it is on, why it is paused, whether an agent proposed it, the schedule or event settings (never the address), the message and the next and last runs. Give coworker (id or name) to list only its routines.",
     routineCreate: `Set up a routine: 1ma starts a task of a coworker on a schedule and sends it the message. Use it when the owner asks for something to happen regularly or at a later time. The coworker is its id or name (coworker_find, or \`1ma coworker list\` in the terminal); the task starts with the project, model and permission mode of the coworker's New tasks settings, which must all be chosen. Give the schedule as cron (5 fields: minute hour day-of-month month day-of-week) with timezone, the owner's IANA zone such as Europe/Warsaw (ask the owner when you do not know it), or one time as runAt (ISO 8601 with offset) with timezone. Runs are at least 15 minutes apart; a day of the month is 1 to 28, or L for the last day; H is not taken. Or give onEvent: true for a routine that runs when another system sends it an event (a CRM lead, a form, a payment): it is saved off and in setup, and in a turn the owner wrote themselves you get its address once (with signature: standard-webhooks also a signing key) to paste into the sender; its conditions and fields come later with routine_update, after a test event. For GitHub give onEvent: true with github: { repo, events } instead of signature: no address is made; then call routine_github_connect. maxPerHour (1 to 60, default 10) caps its tasks an hour. The message is everything the coworker's task gets: write it so the task can do the work alone; for events, what to do with the event's fields. When the owner wrote this turn themselves, they get a card in this task showing exactly what will run and turn it on with one click; your call ends when they answer. Otherwise the routine is saved off, as a proposal for the owner (at most 5 per coworker). A coworker has at most 20 routines.`,
@@ -404,6 +412,43 @@ export const agentText = {
     ].join("\n"),
   sent: (name: string, threadId: string, number: number, limit: number) =>
     `Letter ${number}/${limit} queued for ${name} in task ${threadId}. Delivery means it was accepted, not answered.`,
+  keys: {
+    nameField: "A key name: KEY_ and uppercase letters, digits and underscores.",
+    badName:
+      "A key name is KEY_ followed by uppercase letters, digits and underscores, at most 128 characters, for example KEY_TELEGRAM_BOT_TOKEN.",
+    duplicate: "Each key name once.",
+    noProject: (name: string) =>
+      `${name} has no project in its New tasks settings, so there is no project to keep keys in. Ask the owner to choose one on the coworker's page, then try again.`,
+    otherProject:
+      "This task runs in another project than the coworker's own (its New tasks project), or the project changed meanwhile. Nothing was saved. Keys go to the coworker's project from a task there.",
+    ownerOnly: (action: string) =>
+      `Only the owner can ${action}, in a turn they opened themselves in a task no routine started; this turn is not one. Nothing was done.`,
+    actions: {
+      prepare: "start saving keys",
+      store: "save keys",
+      remove: "remove a key",
+    },
+    prepared: (names: readonly string[], file: string) =>
+      `Run \`1ma secret request ${names.join(" ")} --write-env '${file}' --purpose '<one line why>'\` and then call coworker_key_store. Do not open, print or copy the file.`,
+    noHandoff:
+      "No keys are being saved in this task: call coworker_key_prepare first, then `1ma secret request`.",
+    notWritten:
+      "The secure form has not written the file yet: run `1ma secret request` with the file from coworker_key_prepare first.",
+    handoffElsewhere:
+      "Keys started saving in this task while it was in another project. Nothing was done; start again with coworker_key_prepare.",
+    unreadable:
+      "1ma could not read the file from the secure form. Nothing was saved and the file was removed; start again with coworker_key_prepare.",
+    reassigned:
+      "This task belongs to another coworker since coworker_key_prepare. Nothing was saved and the file was removed; start again.",
+    notFresh:
+      "The file does not hold exactly the keys named in coworker_key_prepare, one NAME=value line each. Nothing was saved and the file was removed; start again with coworker_key_prepare.",
+    partlyStored: (stored: readonly string[], failed: string) =>
+      `${stored.length === 0 ? "No key was saved" : `Saved ${stored.join(", ")}`}; 1ma refused to save ${failed} and the rest was not tried. The file was removed; ask the owner to enter the missing keys again.`,
+    note: (name: string, botId: string) => `Integration key saved by coworker ${name} (${botId})`,
+    stored:
+      "Saved. Tasks of this project get the keys as environment variables from their next turn: test them from a new terminal or the next turn, and never print them.",
+    noKey: (name: string) => `This project has no key ${name}; list them with coworker_keys.`,
+  },
   routines: {
     noRoutine: (id: string) => `There is no routine ${id}; list them with routine_list.`,
     settingsChanged: (name: string, id: string) =>

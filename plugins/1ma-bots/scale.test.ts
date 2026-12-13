@@ -40,7 +40,7 @@ function setup() {
     });
   const host = createFakePluginHost({
     pluginId: "1ma-bots",
-    agentSkillIds: ["1ma-coworkers"],
+    agentSkillIds: ["1ma-coworkers", "coworker-integrations"],
     settings: { autoCompleteHours: 72 },
     sdk: {
       threads: {
