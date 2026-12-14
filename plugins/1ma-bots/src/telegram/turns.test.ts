@@ -158,6 +158,33 @@ describe("telegramConversationOf", () => {
     ).toBe("bot_a:1:dm");
   });
 
+  it("takes the files a Telegram message brought as part of it", () => {
+    const withFiles = (...extra: Record<string, unknown>[]): TurnRequest => ({
+      originPluginId: PLUGIN,
+      groups: [[{ type: "text", text: "one" }, ...extra] as TurnRequest["groups"][number]],
+    });
+    expect(
+      telegramConversationOf(
+        [withFiles({ type: "localImage", path: "a.jpg" }, { type: "localFile", path: "b.pdf" })],
+        PLUGIN,
+        lookup,
+      ),
+    ).toBe("bot_a:1:dm");
+    for (const extra of [
+      { type: "text", text: "one again" },
+      { type: "image", url: "https://example.com/a.png" },
+      { type: "skill", name: "x" },
+    ])
+      expect(telegramConversationOf([withFiles(extra)], PLUGIN, lookup), extra.type).toBeNull();
+    expect(
+      telegramConversationOf(
+        [{ originPluginId: PLUGIN, groups: [[{ type: "localImage" }]] }],
+        PLUGIN,
+        lookup,
+      ),
+    ).toBeNull();
+  });
+
   it("answers nowhere when anything else is in the turn", () => {
     const cases: TurnRequest[][] = [
       [request(null, ["one"])],

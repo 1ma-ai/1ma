@@ -90,9 +90,13 @@ export async function turnRequests(
 
 export const inputHash = (text: string) => createHash("sha256").update(text).digest("hex");
 
+// The files this plugin attaches after a Telegram message's text.
+const ATTACHED = new Set(["localImage", "localFile"]);
+
 // The one Telegram conversation every message of the turn came from, or null:
 // a turn with anything else in it (a message from 1ma, a letter, a note, a
-// message of another conversation) answers nowhere but in 1ma.
+// message of another conversation) answers nowhere but in 1ma. A message is
+// its text and the files that came with it.
 export function telegramConversationOf(
   requests: readonly TurnRequest[] | null,
   pluginId: string,
@@ -103,9 +107,9 @@ export function telegramConversationOf(
   for (const request of requests) {
     if (request.originPluginId !== pluginId) return null;
     for (const group of request.groups) {
-      const [only, ...rest] = group;
-      if (only === undefined || rest.length > 0 || only.type !== "text") return null;
-      const found = conversationOfInput(inputHash(only.text ?? ""));
+      const [words, ...files] = group;
+      if (words?.type !== "text" || files.some((file) => !ATTACHED.has(file.type))) return null;
+      const found = conversationOfInput(inputHash(words.text ?? ""));
       if (found === null || (key !== null && found !== key)) return null;
       key = found;
     }

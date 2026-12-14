@@ -14,6 +14,8 @@ export function telegramApiBase(testBase: string | undefined, warn: (message: st
 export const LONG_POLL_SECONDS = 50;
 const REQUEST_TIMEOUT_MS = 20_000;
 const LONG_POLL_TIMEOUT_MS = (LONG_POLL_SECONDS + 15) * 1000;
+// 20 MB at a slow link still fits.
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -39,6 +41,8 @@ export interface TelegramApi {
     params: Record<string, string>,
     file: { field: string; name: string; content: string },
   ): Promise<T>;
+  // A file a message carries, by the path getFile gave; at most `maxBytes`.
+  download(path: string, maxBytes: number): Promise<Uint8Array<ArrayBuffer>>;
 }
 
 interface Envelope {
@@ -100,6 +104,50 @@ export function telegramApi(token: string, fetch: Fetch, base = TELEGRAM_API_BAS
       form.append(file.field, new Blob([file.content], { type: "text/markdown" }), file.name);
       return send(method, { method: "POST", body: form }, REQUEST_TIMEOUT_MS);
     },
+    // The address holds the token too, so errors name only the status.
+    download: async (path, maxBytes) => {
+      let response: Response;
+      try {
+        response = await fetch(`${base}/file/bot${token}/${path}`, {
+          method: "GET",
+          signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+        });
+      } catch (error) {
+        const aborted = error instanceof Error && error.name === "AbortError";
+        throw new TelegramApiError("download", null, aborted ? "aborted" : "network error");
+      }
+      if (!response.ok)
+        throw new TelegramApiError("download", response.status, `HTTP ${response.status}`);
+      // Stopping a body that is too big must not decide the error either.
+      const tooBig = async (stop: Promise<void> | undefined) => {
+        await stop?.catch(() => undefined);
+        return new TelegramApiError("download", 400, "file is too big");
+      };
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      try {
+        if (Number(response.headers.get("content-length") ?? 0) > maxBytes)
+          throw await tooBig(response.body?.cancel());
+        const reader = response.body?.getReader();
+        for (;;) {
+          const read = await reader?.read();
+          if (read === undefined || read.done) break;
+          size += read.value.byteLength;
+          if (size > maxBytes) throw await tooBig(reader?.cancel());
+          parts.push(read.value);
+        }
+      } catch (error) {
+        if (error instanceof TelegramApiError) throw error;
+        throw new TelegramApiError("download", null, "network error");
+      }
+      const bytes = new Uint8Array(size);
+      let at = 0;
+      for (const part of parts) {
+        bytes.set(part, at);
+        at += part.byteLength;
+      }
+      return bytes;
+    },
   };
 }
 
@@ -136,6 +184,30 @@ export interface TelegramMessage {
   is_topic_message?: boolean;
   migrate_to_chat_id?: number;
   migrate_from_chat_id?: number;
+  // Files (step 5). An album comes as one message per file with the same
+  // media_group_id.
+  media_group_id?: string;
+  photo?: TelegramPhotoSize[];
+  document?: TelegramFileRef & { file_name?: string; mime_type?: string };
+  voice?: TelegramFileRef & { mime_type?: string };
+  audio?: TelegramFileRef & { file_name?: string; mime_type?: string };
+  video?: TelegramFileRef & { file_name?: string; mime_type?: string };
+  video_note?: TelegramFileRef;
+}
+
+export interface TelegramFileRef {
+  file_id: string;
+  file_size?: number;
+}
+
+export interface TelegramPhotoSize extends TelegramFileRef {
+  width: number;
+  height: number;
+}
+
+// What getFile returns; `file_path` is missing when Telegram cannot give the file.
+export interface TelegramFile extends TelegramFileRef {
+  file_path?: string;
 }
 
 export interface TelegramSharedUser {

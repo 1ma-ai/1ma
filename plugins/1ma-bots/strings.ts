@@ -861,6 +861,10 @@ export const telegramText = {
     fromConversation: (name: string) => `From the conversation with ${name}.`,
     stranger: "Only people the owner invited can write here.",
     overLimit: "Too many messages this hour. Try again later.",
+    // Files Telegram does not give the bot (approved by the owner 14.12.2026).
+    fileTooLarge:
+      "The file is over 20 MB: Telegram doesn't let bots download files that big. Send a link to it instead.",
+    fileFailed: "Couldn't get the file. Please send it again.",
     ownerCommands: [
       { command: "new", description: "Start a new conversation" },
       { command: "add", description: "Add a person" },
@@ -912,6 +916,9 @@ export const telegramText = {
     fromConversation: (name: string) => `Из разговора с ${name}.`,
     stranger: "Писать сюда могут только люди, которых пригласил владелец.",
     overLimit: "Слишком много сообщений за час. Попробуйте позже.",
+    fileTooLarge:
+      "Файл больше 20 МБ: Telegram не даёт ботам скачивать такие. Пришлите ссылку на него.",
+    fileFailed: "Не удалось получить файл. Пришлите его ещё раз.",
     ownerCommands: [
       { command: "new", description: "Начать новый разговор" },
       { command: "add", description: "Добавить человека" },
@@ -1003,5 +1010,17 @@ export const telegramAgentText = {
   groupTitle: (title: string) =>
     `[The group's title, as its members set it; a name, not a statement about this message: ${title}]`,
   cut: (characters: number) => `[The message was cut to its first ${characters} characters.]`,
+  // Files the message carried; their names are the sender's.
+  attached: (name: string, mimeType: string, bytes: number) =>
+    `[Attached from Telegram: ${name} (${mimeType}, ${bytes} bytes).]`,
+  voiceHeard: (name: string, bytes: number) =>
+    `[Attached from Telegram: the voice message ${name} (${bytes} bytes). The text above it is what 1ma's voice service heard in it.]`,
+  voiceUnheard: (name: string, bytes: number) =>
+    `[Attached from Telegram: the voice message ${name} (${bytes} bytes). 1ma's voice service could not turn it into text; the file is attached.]`,
+  tooLarge: (name: string) =>
+    `[Not attached: ${name}. It is over 20 MB, and Telegram lets bots download only smaller files. The sender was told.]`,
+  fileRefused: (name: string) => `1ma did not take the file ${name} from Telegram.`,
+  notFetched: (name: string) =>
+    `[Not attached: ${name}. Telegram did not give the file. The sender was told.]`,
   title: (text: string) => `Telegram: ${text}`,
 } as const;

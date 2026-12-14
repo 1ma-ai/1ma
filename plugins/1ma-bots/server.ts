@@ -46,6 +46,8 @@ import { coworkerProvider, isNewAppThread, mentionedCoworkers } from "./src/cowo
 import { botInstructions } from "./src/instructions.js";
 import { KEY_TOOLS, handoffStore, keyTools, type KeyHost } from "./src/integration-keys.js";
 import { telegramApiBase, type Fetch } from "./src/telegram/api.js";
+import { attachFiles, reusedUploads } from "./src/telegram/attach.js";
+import type { InboundFile } from "./src/telegram/media.js";
 import { createTelegram, TELEGRAM_TOOLS } from "./src/telegram/service.js";
 import { turnRequests, TURN_EVENT_TYPES } from "./src/telegram/turns.js";
 import {
@@ -1882,6 +1884,20 @@ export default function botsPlugin(
     return { type: "host", hostId: source.hostId, workspace };
   };
 
+  const uploads = reusedUploads(() => Date.now());
+  const attach = (projectId: string, files: readonly InboundFile[]) =>
+    attachFiles(
+      uploads(projectId, async (file) =>
+        bb.sdk.projects.attachments.upload({
+          projectId,
+          clientFile: file.bytes,
+          filename: file.name,
+          mimeType: file.mimeType,
+        }),
+      ),
+      files,
+    );
+
   // Starts a conversation without a person: the bot's own fields, nothing
   // remembered as the owner's last choice. A routine brings its own start.
   const launch = async (
@@ -1890,6 +1906,7 @@ export default function botsPlugin(
     actor: Actor,
     routine?: { start: ChatStart; title: string; runId?: string },
     title = routine?.title,
+    files: readonly InboundFile[] = [],
   ) => {
     const bot = store.get(botId);
     const { projectId, environment, firstMessage, ...execution } = routine?.start ?? bot.start;
@@ -1902,11 +1919,14 @@ export default function botsPlugin(
     if (project === undefined) {
       throw new BotsError("not_found", agentText.launch.noProject(bot.name));
     }
+    const attached = files.length === 0 ? [] : await attach(project.id, files);
     const spawnArgs = {
       ...execution,
       projectId: project.id,
       environment: await launchEnvironment(project, environment),
-      prompt,
+      ...(attached.length === 0
+        ? { prompt }
+        : { input: [{ type: "text" as const, text: prompt, mentions: [] }, ...attached] }),
     };
     const token = await decide(
       (reads) => mainThread(botId, reads),
@@ -2230,20 +2250,38 @@ export default function botsPlugin(
       });
       return thread !== null && thread.deletedAt === null && thread.archivedAt === null;
     },
-    sendToThread: async (threadId, message) => {
+    attachTo: async (threadId, files) =>
+      attach((await bb.sdk.threads.get({ threadId })).projectId, files),
+    sendToThread: async (threadId, message, attached) => {
       await bb.sdk.threads.send({
         threadId,
-        input: [{ type: "text", text: message, mentions: [] }],
+        input: [{ type: "text", text: message, mentions: [] }, ...attached],
         mode: "queue-if-active",
       });
     },
     missingStart: (botId) => unattendedStart(botId).missing,
     // Nobody watches a Telegram task start, so it starts like a routine's.
-    startThread: async (botId, message, title) => {
+    startThread: async (botId, message, title, files) => {
       const { start, missing } = unattendedStart(botId);
       if (missing.length > 0)
         throw new BotsError("invalid", telegramAgentText.notConfigured(missing));
-      return (await launch(botId, message, { kind: "owner", id: null }, { start, title })).threadId;
+      return (
+        await launch(botId, message, { kind: "owner", id: null }, { start, title }, title, files)
+      ).threadId;
+    },
+    // Through the voice service set up in 1ma; without one, the task gets the file alone.
+    transcribe: async (file) => {
+      try {
+        const { text } = await bb.sdk.system.transcribeVoice({
+          file: new Blob([file.bytes], { type: file.mimeType }),
+        });
+        return text.trim() === "" ? null : text.trim();
+      } catch (error) {
+        bb.log.warn(
+          `A Telegram voice message was not turned into text: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return null;
+      }
     },
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
     threadTitle: async (threadId) => (await bb.sdk.threads.get({ threadId })).title ?? "",

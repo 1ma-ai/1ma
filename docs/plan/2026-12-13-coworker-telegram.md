@@ -220,6 +220,23 @@ task's storage, the path given to the agent. Voice → saved as `.ogg`; transcri
 plugin can reach it (to check), otherwise the agent gets the file. Outgoing: files the agent names are not sent in
 this block.
 
+As built (step 5): each file goes through `getFile` and the file address (the token stays out of every error) and is
+uploaded with `projects.attachments.upload` into the task's project; the task's message carries it as a
+`localImage` (JPEG, PNG, GIF, WebP) or `localFile` item after the text, the same items 1ma's composer sends, and the
+text names each file with its type and size. A photo is its largest size up to 5 MB, checked by the size the message gives, the size `getFile`
+gives and the bytes that come, falling back to the next size; documents, audio, video and video notes are files.
+A sender's file name and type keep to letters, digits and a few marks, since 1ma's providers quote them in their own
+attachment line. The files are uploaded first and the task's link and owner are checked again right before the
+send; an update tried again reuses the first upload of the same file into the same project for a day. A voice message goes through `system.transcribeVoice`; what it heard joins the text (fenced
+for a person, like their words), and the file is attached either way. A file Telegram marks as over 20 MB is not
+asked for; the sender hears once (a notice Telegram held back goes again with the retry), in their language, that it is too big or could not be fetched (texts approved
+14.12.2026), and the task reads which file is missing. A refusal from Telegram skips the file; a passing failure
+retries the whole update. An album (one message per file, moments apart) is waited for briefly after the poll and
+goes to the task as one message, under the caption's message. A file alone, or with a bare `/new`, starts or
+continues a task as text does; in a group a file is heard only when the message mentions or replies to the bot. A
+turn whose message holds files still answers in Telegram: the turn check takes a Telegram text followed only by its
+attachments.
+
 ### Storage (plugin database, append-only migrations)
 
 - `telegram_bots (bot_id PK = coworker id, tg_bot_id UNIQUE, username, token, state, owner_tg_id, owner_name,
