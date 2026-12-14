@@ -214,9 +214,9 @@ describe("1000 bots and 50 000 conversations", () => {
       },
       20,
     );
-    // Three of them read the new bot's setup for the note to the thread; one
-    // ends the thread's Telegram conversation.
-    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 19);
+    // Three of them read the new bot's setup for the note to the thread; two
+    // end the thread's Telegram conversation and its requests there.
+    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 20);
     await write("bots.v1.setCompleted", { threadId: thread, completed: true }, 8);
     await write("bots.v1.setCompleted", { threadId: thread, completed: false }, 8);
     expect(
@@ -245,7 +245,7 @@ describe("1000 bots and 50 000 conversations", () => {
           lastAssistantText: null,
         } as never);
       });
-      expect(sql).toBeLessThanOrEqual(event === "thread.deleted" ? 6 : 5);
+      expect(sql).toBeLessThanOrEqual(event === "thread.deleted" ? 7 : 5);
       expect(t.harness.experimental_rpcInvalidations).toHaveLength(before);
     },
   );
@@ -304,7 +304,7 @@ describe("1000 bots and 50 000 conversations", () => {
 
   it("removing a bot costs the same however many there are", async () => {
     const { sql } = await t.rpc("bots.v1.remove", { botId: botId(0) });
-    expect(sql).toBeLessThanOrEqual(15);
+    expect(sql).toBeLessThanOrEqual(16);
     expect(t.db.prepare("SELECT COUNT(*) AS n FROM bot_threads").get()).toEqual({
       n: CONVERSATIONS - EACH,
     });

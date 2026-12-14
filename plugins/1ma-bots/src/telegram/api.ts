@@ -134,6 +134,14 @@ export interface TelegramUpdate {
     from: TelegramUser;
     new_chat_member: { status: string };
   };
+  callback_query?: TelegramCallbackQuery;
+}
+
+export interface TelegramCallbackQuery {
+  id: string;
+  from: TelegramUser;
+  message?: { message_id: number; chat: TelegramChat };
+  data?: string;
 }
 
 export const displayName = (user: TelegramUser) =>
