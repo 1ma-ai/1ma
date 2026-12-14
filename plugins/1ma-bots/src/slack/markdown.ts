@@ -26,11 +26,22 @@ export function chunkMarkdown(markdown: string, max = MARKDOWN_MAX): string[] {
   const add = (line: string) => {
     current = current === "" ? line : `${current}\n${line}`;
   };
+  const closes = (line: string) => {
+    const marker = FENCE.exec(line)?.[1];
+    return (
+      fence !== null &&
+      marker !== undefined &&
+      marker[0] === fence.marker[0] &&
+      marker.length >= fence.marker.length
+    );
+  };
   for (const whole of text.split("\n")) {
     let line = whole;
-    // A line too long for any part is cut where it must be.
+    // A line too long for any part is cut where it must be. The line that
+    // closes the open block takes the place of the closing this part keeps.
     for (;;) {
-      const room = max - closing().length - (current === "" ? 0 : current.length + 1);
+      const reserve = closes(line) ? 0 : closing().length;
+      const room = max - reserve - (current === "" ? 0 : current.length + 1);
       if (line.length <= room) break;
       const empty = current === "" || current === fence?.line;
       if (!empty) {
@@ -42,12 +53,11 @@ export function chunkMarkdown(markdown: string, max = MARKDOWN_MAX): string[] {
       line = line.slice(at);
       flush();
     }
+    const closed = closes(line);
     add(line);
     const marker = FENCE.exec(line)?.[1];
-    if (marker !== undefined) {
-      if (fence === null) fence = { marker, line };
-      else if (marker[0] === fence.marker[0] && marker.length >= fence.marker.length) fence = null;
-    }
+    if (closed) fence = null;
+    else if (fence === null && marker !== undefined) fence = { marker, line };
   }
   if (current.trim() !== "" && current !== fence?.line) parts.push(`${current}${closing()}`);
   return parts;

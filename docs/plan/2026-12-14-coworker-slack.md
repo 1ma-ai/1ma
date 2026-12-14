@@ -171,7 +171,7 @@ Manifest (revision 1, written from Slack's docs since Orca's is private):
 
 - Key: `<botId>:<team>:<channel>:dm` for a DM (Orca: a DM is one chat); `<botId>:<team>:<channel>:thread:<rootTs>`
   for a channel thread (Orca: one chat per thread). Built from Slack ids only, never from text.
-- **Message identity** is `<app>:<channel>:<ts>` (Slack's message `ts`). It is claimed once in the database across
+- **Message identity** is `<app>:<channel>:<ts>` (Slack's message `ts`). It is claimed once in the database (the bot's delivered-input hash holds the channel and `ts`) across
   event types and retries, so the `app_mention` and `message.channels` events of one mention (different `event_id`s)
   start one turn whichever arrives first, also after a restart; and it is part of the hashed input, so two identical
   texts at different `ts` are two turns (Telegram does the same with its message id).

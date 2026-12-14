@@ -17,7 +17,7 @@ import {
 import { chunkMarkdown, PARTS_MAX } from "./markdown.js";
 import { slackConfigTokenKind } from "./orca/shared/connector-bot-slack-contract.js";
 import { redactLocalPaths } from "./orca/shared/connectors/slack-local-paths.js";
-import { slackMarkupPlainText } from "./orca/shared/connectors/slack-message-markup.js";
+import { slackMarkupShownText } from "./orca/shared/connectors/slack-message-markup.js";
 import {
   allowPage,
   createdApp,
@@ -246,11 +246,12 @@ export function createSlack(host: SlackHost) {
     if (user === null || channel === null || ts === null || app.owner === null) return;
     if (user === app.botUserId || user !== app.owner.userId) return;
     if (Number(ts) * 1000 < host.now() - STALE_DM_MS) return;
-    const message = `${app.appId}:${channel}:${ts}`;
-    if (store.claimed(app.botId, message)) return;
-    const words = slackMarkupPlainText(textOf(field(event, "text")) ?? "").trim();
+    // As Slack shows it: links as `text (url)`, mentions as names. The
+    // channel and ts in the hashed input make a message one handed over once,
+    // whichever event or delivery brings it.
+    const raw = textOf(field(event, "text")) ?? "";
+    const words = (slackMarkupShownText(raw)?.text ?? raw).trim();
     if (words !== "") await forward(app, channel, ts, words);
-    store.claim(app.botId, message, host.now());
   };
 
   const onEvent = async (botId: string, payload: string) => {

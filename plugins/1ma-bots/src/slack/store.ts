@@ -65,13 +65,6 @@ export const SLACK_TABLES = `
     PRIMARY KEY (bot_id, event_key)
   );
   CREATE INDEX slack_events_received ON slack_events (bot_id, received_at);
-  CREATE TABLE slack_claims (
-    bot_id TEXT NOT NULL,
-    message TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    PRIMARY KEY (bot_id, message)
-  );
-  CREATE INDEX slack_claims_at ON slack_claims (at);
   CREATE TABLE slack_working (
     bot_id TEXT NOT NULL,
     conversation_key TEXT NOT NULL,
@@ -93,15 +86,11 @@ export const SLACK_BOT_TABLES = [
   "slack_conversations",
   "slack_inputs",
   "slack_events",
-  "slack_claims",
   "slack_working",
   "slack_marks",
 ] as const;
 
 export const INPUTS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
-// A message is not handed over twice within this time (Slack resends for
-// hours at most); after it, a message that old is stale anyway.
-export const CLAIMS_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 // Handled deliveries are kept a day without their payload, so a resend is known.
 export const EVENTS_KEPT_MS = 24 * 60 * 60 * 1000;
 export const MANIFEST_REVISION = 1;
@@ -448,23 +437,6 @@ export class SlackStore {
       this.db
         .prepare("DELETE FROM slack_events WHERE payload IS NULL AND received_at < ?")
         .run(at - EVENTS_KEPT_MS);
-    })();
-  }
-
-  claimed(botId: string, message: string): boolean {
-    return (
-      this.db
-        .prepare("SELECT 1 FROM slack_claims WHERE bot_id = ? AND message = ?")
-        .get(botId, message) !== undefined
-    );
-  }
-
-  claim(botId: string, message: string, at: number): void {
-    this.db.transaction(() => {
-      this.db
-        .prepare("INSERT OR IGNORE INTO slack_claims (bot_id, message, at) VALUES (?, ?, ?)")
-        .run(botId, message, at);
-      this.db.prepare("DELETE FROM slack_claims WHERE at < ?").run(at - CLAIMS_KEPT_MS);
     })();
   }
 

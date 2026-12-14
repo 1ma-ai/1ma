@@ -91,12 +91,7 @@ export type Fetch = FetchFunction;
 export interface SlackApi {
   call<T = Record<string, unknown>>(method: string, args?: Record<string, unknown>): Promise<T>;
   // A file in a conversation, with a comment above it.
-  upload(file: {
-    channel: string;
-    name: string;
-    content: string;
-    comment: string;
-  }): Promise<void>;
+  upload(file: { channel: string; name: string; content: string; comment: string }): Promise<void>;
 }
 
 // One delivery from Slack over Socket Mode. It is acknowledged once kept:

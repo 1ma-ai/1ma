@@ -1,0 +1,789 @@
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import type Database from "better-sqlite3";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { slackAgentText, slackText } from "../../strings.js";
+import { handoffStore } from "../integration-keys.js";
+import { MIGRATIONS } from "../store.js";
+import type { TurnRequest } from "../chat/turns.js";
+import { SlackApiError, type SlackClient, type SlackEnvelope } from "./client.js";
+import { MARKDOWN_MAX } from "./markdown.js";
+import {
+  ALLOW_BASE,
+  createSlack,
+  INSTALL_LINK_MS,
+  SENDS_PER_HOUR,
+  SLACK_HANDOFF_FOLDER,
+  slackAllowBase,
+  STALE_DM_MS,
+} from "./service.js";
+import { SlackStore } from "./store.js";
+
+const PLUGIN = "1ma-bots";
+const ROOT = "/storage/thr_a";
+const ALLOW = "https://hooks.1ma.ai/s";
+const TEAM = "T0AAA";
+const OWNER = "U0OWNER";
+const OTHER = "U0OTHER";
+const BOT_USER = "U0BOT";
+const DM = "D0OWNER";
+const APP = "A0APP";
+// Every secret carries "MARKER", so a leak shows anywhere.
+const REFRESH = "xoxe-1-MARKERrefresh0";
+const CLIENT_SECRET = "MARKERsecret";
+const APP_TOKEN = "xapp-1-A0APP-MARKERapp";
+const BOT_TOKEN = "xoxb-MARKERbot";
+
+interface Call {
+  token: string | null;
+  method: string;
+  args: Record<string, unknown>;
+}
+
+interface Socket {
+  appToken: string;
+  open: boolean;
+  // Slack ends the connection.
+  end(): void;
+  // True when acknowledged; `atAck` runs as Slack hears the acknowledgement.
+  deliver(envelope: Omit<SlackEnvelope, "ack">, atAck?: () => void): Promise<boolean>;
+}
+
+function fakeSlack() {
+  const calls: Call[] = [];
+  const uploads: { token: string | null; channel: string; name: string; content: string }[] = [];
+  const failures = new Map<string, Error[]>();
+  const socketFailures: Error[] = [];
+  const sockets: Socket[] = [];
+  let rotations = 0;
+  let apps = 0;
+  let posted = 0;
+  const people = new Map<string, Record<string, unknown>>([
+    [OWNER, { id: OWNER, profile: { display_name: "Kira" }, locale: "ru-RU" }],
+    [OTHER, { id: OTHER, profile: { display_name: "Eve" }, locale: "en-US" }],
+  ]);
+  const grant = { user: OWNER, team: TEAM };
+  const answers = new Map<string, (args: Record<string, unknown>) => unknown>([
+    [
+      "tooling.tokens.rotate",
+      (args) => {
+        // Slack takes the refresh token as a form field and nothing else.
+        if (typeof args.refresh_token !== "string" || !args.refresh_token.startsWith("xoxe-1-"))
+          throw new SlackApiError(
+            "tooling.tokens.rotate",
+            "invalid_refresh_token",
+            "invalid_refresh_token",
+          );
+        rotations += 1;
+        return {
+          ok: true,
+          token: `xoxe.xoxp-1-MARKERconfig${rotations}`,
+          refresh_token: `xoxe-1-MARKERrefresh${rotations}`,
+          team_id: TEAM,
+          user_id: OWNER,
+          exp: 2_000_000_000,
+        };
+      },
+    ],
+    [
+      "apps.manifest.create",
+      () => ({
+        ok: true,
+        app_id: (apps += 1) === 1 ? APP : `${APP}${apps}`,
+        credentials: { client_id: "111.222", client_secret: CLIENT_SECRET },
+        oauth_authorize_url:
+          "https://slack.com/oauth/v2/authorize?client_id=111.222&scope=chat:write",
+        app_token: APP_TOKEN,
+      }),
+    ],
+    [
+      "oauth.v2.access",
+      () => ({
+        ok: true,
+        access_token: BOT_TOKEN,
+        bot_user_id: BOT_USER,
+        team: { id: grant.team, name: "Acme" },
+        authed_user: { id: grant.user },
+      }),
+    ],
+    ["users.info", (args) => ({ ok: true, user: people.get(String(args.user)) })],
+    ["conversations.open", () => ({ ok: true, channel: { id: DM } })],
+    ["chat.postMessage", () => ({ ok: true, ts: `1800000000.00${(posted += 1)}` })],
+  ]);
+  const client: SlackClient = {
+    api: (token) => ({
+      call: async <T>(method: string, args: Record<string, unknown> = {}) => {
+        calls.push({ token, method, args });
+        const failure = failures.get(method)?.shift();
+        if (failure !== undefined) throw failure;
+        return ((answers.get(method) ?? (() => ({ ok: true })))(args) ?? { ok: true }) as T;
+      },
+      upload: async (file) => {
+        uploads.push({ token, ...file });
+      },
+    }),
+    socket: async (appToken, onEnvelope) => {
+      const failure = socketFailures.shift();
+      if (failure !== undefined) throw failure;
+      let end = () => {};
+      const closed = new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      const socket: Socket = {
+        appToken,
+        open: true,
+        end: () => {
+          socket.open = false;
+          end();
+        },
+        deliver: async (envelope, atAck) => {
+          let acked = false;
+          await onEnvelope({
+            ...envelope,
+            ack: async () => {
+              atAck?.();
+              acked = true;
+            },
+          });
+          return acked;
+        },
+      };
+      sockets.push(socket);
+      return {
+        closed,
+        close: async () => {
+          socket.open = false;
+          end();
+        },
+      };
+    },
+  };
+  return { client, calls, uploads, failures, socketFailures, sockets, people, grant };
+}
+
+function database() {
+  const { bb } = createFakePluginHost({ pluginId: PLUGIN });
+  const db = bb.storage.database();
+  bb.storage.migrate(db, [...MIGRATIONS]);
+  return db;
+}
+
+const controllers: AbortController[] = [];
+afterEach(() => {
+  for (const controller of controllers.splice(0)) controller.abort();
+});
+
+function setup(options: { db?: Database.Database } = {}) {
+  const db = options.db ?? database();
+  const slack = fakeSlack();
+  const files = new Map<string, string>();
+  const warnings: string[] = [];
+  const owners = new Map<string, string>([["thr_a", "bot_a"]]);
+  const open = new Set<string>();
+  const sentToThreads: { threadId: string; message: string }[] = [];
+  const started: { botId: string; message: string; title: string; threadId: string }[] = [];
+  const turns = new Map<string, TurnRequest[] | null>();
+  const pages: string[] = [];
+  const state = {
+    now: Date.UTC(2026, 11, 14, 12),
+    owner: true,
+    gateway: true,
+    missing: [] as string[],
+  };
+  const handoffs = handoffStore(db);
+  const service = createSlack({
+    db,
+    pluginId: PLUGIN,
+    now: () => state.now,
+    sleep: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    },
+    client: slack.client,
+    allowBase: ALLOW,
+    // The gateway: the path's app goes in the header, the query stays.
+    probe: async (url) => {
+      if (!state.gateway) return null;
+      const response = await request(url);
+      return response.ok ? await response.text() : null;
+    },
+    warn: (message) => warnings.push(message),
+    botOfThread: (threadId) => owners.get(threadId) ?? null,
+    requireBot: (threadId) => {
+      const botId = owners.get(threadId);
+      if (botId === undefined) throw new Error("This task does not belong to a bot.");
+      return botId;
+    },
+    botName: () => "Notifier",
+    botRole: () => "Sends reports",
+    mayConfirm: async () => state.owner,
+    storage: async () => ({ hostId: "host_1", root: ROOT }),
+    joinPath: (root, relative) => `${root}/${relative}`,
+    readFile: async ({ path }) => files.get(path) ?? null,
+    removeFile: async ({ path }) => {
+      files.delete(path);
+    },
+    handoffs,
+    threadOpen: async (threadId) => open.has(threadId),
+    sendToThread: async (threadId, message) => {
+      sentToThreads.push({ threadId, message });
+    },
+    missingStart: () => state.missing,
+    startThread: async (botId, message, title) => {
+      const threadId = `thr_s${started.length + 1}`;
+      started.push({ botId, message, title, threadId });
+      owners.set(threadId, botId);
+      open.add(threadId);
+      return threadId;
+    },
+    turnRequests: async (threadId) => turns.get(threadId) ?? null,
+  });
+  const tool = (name: string) => service.tools.find((each) => each.name === name)!;
+  const run = async (name: string, input: Record<string, unknown> = {}, threadId = "thr_a") =>
+    JSON.parse(
+      await tool(name).execute(tool(name).parameters.parse(input), { threadId }),
+    ) as Record<string, unknown>;
+  async function request(url: string, language = "ru-RU,ru;q=0.9") {
+    const parsed = new URL(url);
+    const app = /^\/s\/(slk_[0-9a-f]{16})$/u.exec(parsed.pathname)?.[1] ?? "";
+    const response = await service.allow(
+      new Request(`http://bb.test/api/v1/plugins/1ma-bots/http/slack${parsed.search}`, {
+        headers: { "x-1ma-slack": app, "accept-language": language },
+      }),
+    );
+    pages.push(await response.clone().text());
+    return response;
+  }
+  // The owner pastes a token into the secure form.
+  const paste = async (token: string) => {
+    const { file } = await run("bot_slack_connect", { newWorkspace: true });
+    files.set(String(file), `SLACK_CONFIG_TOKEN='${token}'\n`);
+    return String(file);
+  };
+  // Slack sends the browser back after Allow.
+  const allow = async (link: string, code = "code-1", language?: string) => {
+    const parsed = new URL(link);
+    const back = new URL(parsed.searchParams.get("redirect_uri")!);
+    back.searchParams.set("code", code);
+    back.searchParams.set("state", parsed.searchParams.get("state")!);
+    return request(back.toString(), language);
+  };
+  const serve = () => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    const served = service.serve(controller.signal);
+    return { stop: () => controller.abort(), served };
+  };
+  const installed = async () => {
+    serve();
+    await paste(REFRESH);
+    const { link } = await run("bot_slack_finish");
+    const response = await allow(String(link));
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(slack.sockets.filter((each) => each.open)).toHaveLength(1));
+    slack.calls.splice(0);
+    return slack.sockets.at(-1)!;
+  };
+  let envelopes = 0;
+  const message = (fields: Record<string, unknown> = {}) => {
+    envelopes += 1;
+    return {
+      id: `env-${envelopes}`,
+      type: "events_api",
+      body: {
+        api_app_id: APP,
+        team_id: TEAM,
+        event_id: `Ev${envelopes}`,
+        event: {
+          type: "message",
+          channel_type: "im",
+          channel: DM,
+          user: OWNER,
+          text: "status?",
+          ts: `${state.now / 1000}.000${envelopes}`,
+          ...fields,
+        },
+      },
+    };
+  };
+  const slackTurn = (...messages: string[]): TurnRequest[] =>
+    messages.map((text) => ({ originPluginId: PLUGIN, groups: [[{ type: "text", text }]] }));
+  const leaks = () =>
+    [
+      ...warnings,
+      ...pages,
+      ...sentToThreads.map((each) => each.message),
+      ...started.map((each) => each.message),
+      ...slack.calls
+        .filter((call) => call.method === "chat.postMessage")
+        .map((call) => JSON.stringify(call.args)),
+    ].filter((line) => line.includes("MARKER"));
+  return {
+    db,
+    slack,
+    service,
+    state,
+    files,
+    warnings,
+    owners,
+    open,
+    sentToThreads,
+    started,
+    turns,
+    pages,
+    run,
+    paste,
+    allow,
+    request,
+    serve,
+    installed,
+    message,
+    slackTurn,
+    leaks,
+    store: new SlackStore(db),
+  };
+}
+
+const refusal = (run: Promise<unknown>) =>
+  run.then(
+    () => {
+      throw new Error("the tool did not refuse");
+    },
+    (error: unknown) => (error as Error).message,
+  );
+
+describe("connecting a bot to Slack", () => {
+  it("asks for the token through the secure form when no workspace is kept", async () => {
+    const t = setup();
+    const answer = await t.run("bot_slack_connect");
+    expect(String(answer.file)).toMatch(
+      new RegExp(`^${ROOT}/${SLACK_HANDOFF_FOLDER}/[0-9a-f]{24}\\.env$`, "u"),
+    );
+    expect(answer.next).toBe(slackAgentText.prepared(String(answer.file)));
+    expect(t.slack.calls).toEqual([]);
+  });
+
+  it("refuses the access token and a token of another kind before Slack hears of them", async () => {
+    const t = setup();
+    const file = await t.paste("xoxe.xoxp-1-MARKERaccess");
+    expect(await refusal(t.run("bot_slack_finish"))).toBe(slackAgentText.accessPasted);
+    expect(t.files.has(file)).toBe(false);
+    const other = await t.paste("xoxb-MARKERbot");
+    expect(await refusal(t.run("bot_slack_finish"))).toBe(slackAgentText.notAToken);
+    expect(t.files.has(other)).toBe(false);
+    expect(t.slack.calls).toEqual([]);
+  });
+
+  it("rotates the token, keeps the new pair first, makes a Socket Mode app and gives a link", async () => {
+    const t = setup();
+    const file = await t.paste(REFRESH);
+    const answer = await t.run("bot_slack_finish");
+    expect(t.files.has(file)).toBe(false);
+    const [rotate, create] = t.slack.calls;
+    expect(rotate).toEqual({
+      token: null,
+      method: "tooling.tokens.rotate",
+      args: { refresh_token: REFRESH },
+    });
+    expect(create!.method).toBe("apps.manifest.create");
+    expect(create!.token).toBe("xoxe.xoxp-1-MARKERconfig1");
+    expect(create!.args.generate_app_token).toBe(true);
+    const manifest = JSON.parse(String(create!.args.manifest)) as Record<string, any>;
+    const app = t.store.app("bot_a")!;
+    expect(manifest.settings.socket_mode_enabled).toBe(true);
+    expect(manifest.settings.event_subscriptions.request_url).toBeUndefined();
+    expect(manifest.settings.interactivity.request_url).toBeUndefined();
+    expect(manifest.features.app_home.agent_tasks_enabled).toBe(false);
+    expect(manifest.oauth_config.redirect_urls).toEqual([`${ALLOW}/${app.slkId}`]);
+    expect(manifest.display_information).toEqual({
+      name: "Notifier",
+      description: "Sends reports",
+    });
+    expect(t.store.workspace(TEAM)!.refreshToken).toBe("xoxe-1-MARKERrefresh1");
+    const link = new URL(String(answer.link));
+    expect(link.origin + link.pathname).toBe("https://slack.com/oauth/v2/authorize");
+    expect(link.searchParams.get("redirect_uri")).toBe(`${ALLOW}/${app.slkId}`);
+    expect(link.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{32}$/u);
+    expect(answer.next).toBe(slackAgentText.installLink(link.toString()));
+    expect(app.state).toBe("created");
+    expect(JSON.stringify(answer)).not.toContain("MARKER");
+  });
+
+  it("refuses without the gateway and spends no token", async () => {
+    const t = setup();
+    t.state.gateway = false;
+    await t.paste(REFRESH);
+    expect(await refusal(t.run("bot_slack_finish"))).toBe(slackAgentText.noGateway);
+    expect(t.slack.calls).toEqual([]);
+    expect(t.store.app("bot_a")).toBeNull();
+  });
+
+  it("keeps an app Slack may have made without answering as uncertain", async () => {
+    const t = setup();
+    t.slack.failures.set("apps.manifest.create", [
+      new SlackApiError("apps.manifest.create", null, "socket hang up"),
+    ]);
+    await t.paste(REFRESH);
+    expect(await refusal(t.run("bot_slack_finish"))).toBe(slackAgentText.uncertain("Notifier"));
+    expect(t.store.app("bot_a")!.state).toBe("uncertain");
+    expect((await t.run("bot_slack_status")).state).toBe("uncertain");
+    expect(await refusal(t.run("bot_slack_connect"))).toBe(slackAgentText.uncertain("Notifier"));
+  });
+
+  it("shows Slack's refusal without the tokens it quotes and keeps no app", async () => {
+    const t = setup();
+    t.slack.failures.set("apps.manifest.create", [
+      new SlackApiError(
+        "apps.manifest.create",
+        "invalid_manifest",
+        "invalid_manifest xoxe.xoxp-1-MARKERconfig1",
+      ),
+    ]);
+    await t.paste(REFRESH);
+    const said = await refusal(t.run("bot_slack_finish"));
+    expect(said).toBe(slackAgentText.refused("invalid_manifest [token]"));
+    expect(t.store.app("bot_a")).toBeNull();
+  });
+
+  it("refuses a used token and forgets a kept pair Slack no longer takes", async () => {
+    const t = setup();
+    await t.paste("xoxe-2-MARKERused");
+    expect(await refusal(t.run("bot_slack_finish"))).toBe(
+      slackAgentText.tokenRefused("invalid_refresh_token"),
+    );
+    expect(t.store.workspaces()).toEqual([]);
+    t.store.keepWorkspace(
+      {
+        teamId: TEAM,
+        configToken: "x",
+        refreshToken: "xoxe-2-MARKERgone",
+        grantUser: OWNER,
+        expiresAt: 0,
+      },
+      t.state.now,
+    );
+    expect(await refusal(t.run("bot_slack_connect"))).toBe(
+      slackAgentText.storedRefused("invalid_refresh_token"),
+    );
+    expect(t.store.workspaces()).toEqual([]);
+  });
+
+  it("makes the next bot's app from the kept pair without a new paste", async () => {
+    const t = setup();
+    await t.paste(REFRESH);
+    await t.run("bot_slack_finish");
+    t.owners.set("thr_b", "bot_b");
+    t.slack.calls.splice(0);
+    const answer = await t.run("bot_slack_connect", {}, "thr_b");
+    expect(t.slack.calls.map((call) => call.method)).toEqual([
+      "tooling.tokens.rotate",
+      "apps.manifest.create",
+    ]);
+    expect(t.slack.calls[0]!.args.refresh_token).toBe("xoxe-1-MARKERrefresh1");
+    expect(t.store.workspace(TEAM)!.refreshToken).toBe("xoxe-1-MARKERrefresh2");
+    expect(String(answer.link)).toContain("slack.com/oauth/v2/authorize");
+  });
+
+  it("acts only in the owner's own turn", async () => {
+    const t = setup();
+    t.state.owner = false;
+    expect(await refusal(t.run("bot_slack_connect"))).toBe(
+      slackAgentText.ownerOnly(slackAgentText.actions.connect),
+    );
+  });
+});
+
+describe("the page after Allow", () => {
+  const created = async () => {
+    const t = setup();
+    t.serve();
+    await t.paste(REFRESH);
+    const { link } = await t.run("bot_slack_finish");
+    return { t, link: String(link) };
+  };
+
+  it("makes the approving owner the bot's owner in Slack, greets them and connects", async () => {
+    const { t, link } = await created();
+    const response = await t.allow(link);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(slackText.ru.installed("Notifier"));
+    const exchange = t.slack.calls.find((call) => call.method === "oauth.v2.access")!;
+    const app = t.store.app("bot_a")!;
+    expect(exchange.args).toEqual({
+      client_id: "111.222",
+      client_secret: CLIENT_SECRET,
+      code: "code-1",
+      redirect_uri: `${ALLOW}/${app.slkId}`,
+    });
+    expect(app.state).toBe("installed");
+    expect(app.owner).toEqual({ userId: OWNER, name: "Kira", language: "ru-RU" });
+    expect(t.slack.calls.find((call) => call.method === "chat.postMessage")).toEqual({
+      token: BOT_TOKEN,
+      method: "chat.postMessage",
+      args: { channel: OWNER, text: slackText.ru.greeting("Notifier") },
+    });
+    await vi.waitFor(() =>
+      expect(t.slack.sockets.map((each) => each.appToken)).toEqual([APP_TOKEN]),
+    );
+    expect((await t.run("bot_slack_status")).connectionUp).toBe(true);
+    expect(t.leaks()).toEqual([]);
+  });
+
+  it("refuses a wrong, used or expired state", async () => {
+    const { t, link } = await created();
+    const wrong = new URL(link);
+    wrong.searchParams.set("state", "x".repeat(32));
+    expect((await t.allow(wrong.toString(), "code-1", "en")).status).toBe(400);
+    expect(t.pages.at(-1)).toContain(slackText.en.expired("Notifier"));
+    t.state.now += INSTALL_LINK_MS;
+    expect((await t.allow(link)).status).toBe(400);
+    expect(t.slack.calls.some((call) => call.method === "oauth.v2.access")).toBe(false);
+    expect((await t.run("bot_slack_status")).state).toBe("grant_expired");
+  });
+
+  it("refuses another account, keeps nothing, and a fresh link then works for the owner", async () => {
+    const { t, link } = await created();
+    t.slack.grant.user = OTHER;
+    const response = await t.allow(link, "code-1", "en-GB");
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain(slackText.en.otherUser("Notifier"));
+    expect(t.slack.calls.at(-1)).toEqual({ token: BOT_TOKEN, method: "auth.revoke", args: {} });
+    const app = t.store.app("bot_a")!;
+    expect(app.botToken).toBeNull();
+    expect(app.owner).toBeNull();
+    expect(t.slack.calls.some((call) => call.method === "chat.postMessage")).toBe(false);
+    expect(t.slack.sockets).toEqual([]);
+    expect(await t.run("bot_slack_status")).toMatchObject({
+      state: "grant_expired",
+      oauthFailure: "other_user",
+    });
+    // The link was used once: the same one does not work again.
+    t.slack.grant.user = OWNER;
+    expect((await t.allow(link)).status).toBe(400);
+    const fresh = await t.run("bot_slack_connect");
+    expect((await t.allow(String(fresh.link))).status).toBe(200);
+    expect(t.store.app("bot_a")!.owner?.userId).toBe(OWNER);
+  });
+
+  it("refuses an install into another workspace", async () => {
+    const { t, link } = await created();
+    t.slack.grant.team = "T0BBB";
+    expect((await t.allow(link)).status).toBe(403);
+    expect(t.store.app("bot_a")!.state).toBe("created");
+  });
+
+  it("refuses a guest", async () => {
+    const { t, link } = await created();
+    t.slack.people.set(OWNER, { id: OWNER, is_restricted: true, profile: {} });
+    const response = await t.allow(link);
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain(slackText.ru.notMember);
+    expect(t.store.app("bot_a")!.owner).toBeNull();
+    expect(t.slack.calls.at(-1)!.method).toBe("auth.revoke");
+  });
+
+  it("does not let a second Allow change the owner", async () => {
+    const { t, link } = await created();
+    expect((await t.allow(link)).status).toBe(200);
+    t.slack.grant.user = OTHER;
+    expect((await t.allow(link, "code-2")).status).toBe(400);
+    expect(t.store.app("bot_a")!.owner?.userId).toBe(OWNER);
+  });
+
+  it("answers the gateway check only for a check in flight", async () => {
+    const t = setup();
+    const response = await t.request(`${ALLOW}/slk_0123456789abcdef?probe=abc`);
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("Slack messages to the bot", () => {
+  it("keeps a delivery before acknowledging it and hands the owner's message to a task", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const envelope = t.message({ text: "status of <https://example.com|the site>?" });
+    let kept: unknown = null;
+    expect(await socket.deliver(envelope, () => (kept = t.store.nextEvent("bot_a")))).toBe(true);
+    expect(kept).toMatchObject({ eventKey: envelope.body.event_id });
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    const ts = envelope.body.event.ts;
+    expect(t.started[0]).toMatchObject({
+      botId: "bot_a",
+      title: "Slack: status of the site (https://example.com)?",
+      message: `${slackAgentText.fromOwner("Kira", DM, ts)}\nstatus of the site (https://example.com)?`,
+    });
+    await vi.waitFor(() =>
+      expect(t.slack.calls.at(-1)).toEqual({
+        token: BOT_TOKEN,
+        method: "reactions.add",
+        args: { channel: DM, timestamp: ts, name: "eyes" },
+      }),
+    );
+  });
+
+  it("hands a message Slack sent again over once, and the same text sent later twice", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const first = t.message({ text: "again" });
+    await socket.deliver(first);
+    await socket.deliver({ ...first, id: "env-resent" });
+    await socket.deliver({
+      ...first,
+      id: "env-other",
+      body: { ...first.body, event_id: "EvOther" },
+    });
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    await socket.deliver(t.message({ text: "again" }));
+    // Deliveries are handled in order, so the last one closes the count.
+    await socket.deliver(t.message({ text: "last" }));
+    await vi.waitFor(() => expect(t.sentToThreads.at(-1)?.message).toContain("last"));
+    expect(t.sentToThreads.map((each) => each.threadId)).toEqual(["thr_s1", "thr_s1"]);
+    expect(t.sentToThreads[0]!.message).toContain("again");
+    expect(t.started).toHaveLength(1);
+  });
+
+  it("ignores people, bots, its own posts, edits and old messages", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    await socket.deliver(t.message({ user: OTHER }));
+    await socket.deliver(t.message({ bot_id: "B1" }));
+    await socket.deliver(t.message({ user: BOT_USER }));
+    await socket.deliver(t.message({ subtype: "message_changed" }));
+    await socket.deliver(t.message({ ts: `${(t.state.now - STALE_DM_MS - 1000) / 1000}.0001` }));
+    await socket.deliver(t.message({ channel_type: "channel" }));
+    const foreign = t.message({ text: "another app's" });
+    expect(
+      await socket.deliver({ ...foreign, body: { ...foreign.body, api_app_id: "A_OTHER" } }),
+    ).toBe(true);
+    await socket.deliver(t.message({ text: "real" }));
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    expect(t.started[0]!.message).toContain("real");
+  });
+
+  it("handles after a restart what was kept but not handled", async () => {
+    const t = setup();
+    await t.installed();
+    const envelope = t.message({ text: "kept" });
+    t.store.keepEvent(
+      "bot_a",
+      envelope.body.event_id,
+      "message",
+      JSON.stringify(envelope.body),
+      t.state.now,
+    );
+    const again = setup({ db: t.db });
+    again.serve();
+    await vi.waitFor(() => expect(again.started).toHaveLength(1));
+    expect(again.started[0]!.message).toContain("kept");
+  });
+
+  it("stops when the app is removed from the workspace", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    await socket.deliver({
+      id: "env-gone",
+      type: "events_api",
+      body: { api_app_id: APP, event_id: "EvGone", event: { type: "app_uninstalled" } },
+    });
+    await vi.waitFor(() => expect(socket.open).toBe(false));
+    expect(t.store.app("bot_a")!.state).toBe("token_revoked");
+    expect(t.service.notice("bot_a")).toBe(slackAgentText.stoppedNotice);
+    expect(await refusal(t.run("bot_slack_send", { text: "hi" }))).toBe(slackAgentText.stopped);
+  });
+
+  it("opens the connection again when Slack ends it", async () => {
+    const t = setup();
+    await t.installed();
+    t.slack.socketFailures.push(new SlackApiError("apps.connections.open", null, "offline"));
+    t.slack.sockets[0]!.end();
+    await vi.waitFor(() => expect(t.slack.sockets).toHaveLength(2));
+    expect(t.slack.sockets[1]!.open).toBe(true);
+    expect(t.warnings.some((line) => line.includes("offline"))).toBe(true);
+  });
+});
+
+describe("answers going back to Slack", () => {
+  const asked = async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const envelope = t.message();
+    await socket.deliver(envelope);
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    return { t, ts: envelope.body.event.ts };
+  };
+
+  it("posts the answer as a markdown block and marks the message done", async () => {
+    const { t, ts } = await asked();
+    await t.service.onIdle("thr_s1", "All **green** in /home/kira/project/notes.md");
+    const [post, ...marks] = t.slack.calls;
+    expect(post!.method).toBe("chat.postMessage");
+    expect(post!.args.channel).toBe(DM);
+    expect(post!.args.text).not.toContain("/home/kira");
+    expect(post!.args.blocks).toEqual([{ type: "markdown", text: post!.args.text }]);
+    expect(marks.map((call) => [call.method, call.args.name, call.args.timestamp])).toEqual([
+      ["reactions.remove", "eyes", ts],
+      ["reactions.add", "white_check_mark", ts],
+    ]);
+  });
+
+  it("sends a long answer as one file", async () => {
+    const { t } = await asked();
+    const long = `${"word ".repeat(MARKDOWN_MAX / 5)}\n`.repeat(4);
+    await t.service.onIdle("thr_s1", long);
+    expect(t.slack.uploads).toHaveLength(1);
+    expect(t.slack.uploads[0]).toMatchObject({ token: BOT_TOKEN, channel: DM, name: "reply.md" });
+    expect(t.slack.calls.some((call) => call.method === "chat.postMessage")).toBe(false);
+  });
+
+  it("does not answer a turn that also holds a message from 1ma", async () => {
+    const { t } = await asked();
+    t.turns.set("thr_s1", [
+      ...t.slackTurn(t.started[0]!.message),
+      { originPluginId: null, groups: [[{ type: "text", text: "from 1ma" }]] },
+    ]);
+    await t.service.onIdle("thr_s1", "answer");
+    expect(t.slack.calls).toEqual([]);
+  });
+
+  it("tells the owner when the task failed", async () => {
+    const { t } = await asked();
+    await t.service.onFailed("thr_s1");
+    expect(t.slack.calls[0]!.args).toEqual({ channel: DM, text: slackText.ru.taskFailed });
+  });
+
+  it("sends to the owner with bot_slack_send, at most 20 an hour", async () => {
+    const t = setup();
+    await t.installed();
+    for (let index = 0; index < SENDS_PER_HOUR; index += 1)
+      await t.run("bot_slack_send", { text: `report ${index}` });
+    expect(
+      t.slack.calls.slice(0, 2).map((call) => [call.method, call.args.channel ?? call.args.users]),
+    ).toEqual([
+      ["conversations.open", OWNER],
+      ["chat.postMessage", DM],
+    ]);
+    expect(await refusal(t.run("bot_slack_send", { text: "one more" }))).toBe(
+      slackAgentText.overLimit,
+    );
+  });
+
+  it("disconnects: the connection closes and the app's tokens are forgotten", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    await t.run("bot_slack_disconnect");
+    expect(socket.open).toBe(false);
+    expect(t.store.app("bot_a")).toBeNull();
+    expect((await t.run("bot_slack_status")).state).toBe("not_created");
+  });
+});
+
+describe("slackAllowBase", () => {
+  it("takes only a loopback address for the tests' gateway", () => {
+    const warnings: string[] = [];
+    const warn = (line: string) => warnings.push(line);
+    expect(slackAllowBase(undefined, warn)).toBe(ALLOW_BASE);
+    expect(slackAllowBase("http://127.0.0.1:4568/s", warn)).toBe("http://127.0.0.1:4568/s");
+    expect(slackAllowBase("https://evil.example/s", warn)).toBe(ALLOW_BASE);
+    expect(warnings).toHaveLength(1);
+  });
+});
