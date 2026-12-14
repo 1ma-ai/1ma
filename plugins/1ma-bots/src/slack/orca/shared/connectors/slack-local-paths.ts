@@ -20,7 +20,7 @@ function stripMarkdownTitle(target: string): string {
   for (let index = target.length - 2; index >= 1; index--) {
     const char = target[index]
     if ((char === open || char === close) && !escapedAt(target, index)) {
-      return char === open && MARKDOWN_URL_STOP.test(target[index - 1])
+      return char === open && MARKDOWN_URL_STOP.test(target[index - 1]!)
         ? target.slice(0, index).trimEnd()
         : target
     }
@@ -69,14 +69,14 @@ function indexMarkdownDelimiters(text: string): MarkdownDelimiters {
   let singleQuote = -1
   let doubleQuote = -1
   for (let index = 0; index < text.length; index++) {
-    const char = text[index]
+    const char = text[index]!
     if (char === '\\' && isMarkdownEscape(text, index)) {
       index++
       continue
     }
     if (MARKDOWN_URL_STOP.test(char)) {
       const start = index
-      while (index < text.length && MARKDOWN_URL_STOP.test(text[index])) {
+      while (index < text.length && MARKDOWN_URL_STOP.test(text[index]!)) {
         uriStops[index++] = 1
       }
       for (let space = start; space < index; space++) {
@@ -97,7 +97,7 @@ function indexMarkdownDelimiters(text: string): MarkdownDelimiters {
       count++
     } else if (char === ')' && count > 0) {
       count--
-      const opening = openings[(first + count) % openings.length]
+      const opening = openings[(first + count) % openings.length]!
       if (index - opening < MAX_MARKDOWN_TARGET_CHARS) {
         ends[opening] = index + 1
       }
@@ -124,7 +124,7 @@ function indexMarkdownDelimiters(text: string): MarkdownDelimiters {
 }
 
 function afterMarkdownSpace(text: string, index: number, delimiters: MarkdownDelimiters): number {
-  return MARKDOWN_URL_STOP.test(text[index] ?? '') ? delimiters.ends[index] - 1 : index
+  return MARKDOWN_URL_STOP.test(text[index] ?? '') ? delimiters.ends[index]! - 1 : index
 }
 
 function markdownTitleEnd(
@@ -144,7 +144,7 @@ function markdownTitleEnd(
   if (opening !== '"' && opening !== "'" && opening !== '(') {
     return undefined
   }
-  const closing = delimiters.ends[index] - 1
+  const closing = delimiters.ends[index]! - 1
   if (closing <= index || closing >= limit) {
     return undefined
   }
@@ -160,7 +160,7 @@ function markdownReferenceEnd(
 ): MarkdownReference | undefined {
   const limit = Math.min(text.length, targetStart + MAX_MARKDOWN_TARGET_CHARS)
   for (let index = start; index < limit; index++) {
-    const char = text[index]
+    const char = text[index]!
     if (char === '\\' && isMarkdownEscape(text, index)) {
       index++
       continue
@@ -176,7 +176,7 @@ function markdownReferenceEnd(
     if (char === '(') {
       const delimiters = (validation.delimiters ??= indexMarkdownDelimiters(text))
       const stop = delimiters.uriStops[index] ?? text.length
-      const closing = delimiters.ends[index] - 1
+      const closing = delimiters.ends[index]! - 1
       if (closing <= index || closing >= limit || closing >= stop) {
         return undefined
       }
@@ -190,7 +190,7 @@ function markdownReferenceEnd(
 
 function remoteUrlEnd(text: string, start: number): number {
   for (let index = start; index < text.length; index++) {
-    if (URL_STOP.test(text[index])) {
+    if (URL_STOP.test(text[index]!)) {
       return index
     }
   }
@@ -215,7 +215,7 @@ function bareTargetEnd(path: string): number {
   for (; end > 0; end--) {
     if (path[end - 1] === ')' && unopened > 0) {
       unopened--
-    } else if (!TRAILING_PUNCTUATION.test(path[end - 1])) {
+    } else if (!TRAILING_PUNCTUATION.test(path[end - 1]!)) {
       break
     }
   }
