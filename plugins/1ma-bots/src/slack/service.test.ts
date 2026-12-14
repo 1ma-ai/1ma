@@ -214,6 +214,7 @@ function setup(options: { db?: Database.Database } = {}) {
     // What task storage and file reads wait on.
     storageWait: (): Promise<void> => Promise.resolve(),
     readWait: (): Promise<void> => Promise.resolve(),
+    removeWait: (): Promise<void> => Promise.resolve(),
   };
   const handoffs = handoffStore(db);
   const service = createSlack({
@@ -254,6 +255,7 @@ function setup(options: { db?: Database.Database } = {}) {
       return files.get(path) ?? null;
     },
     removeFile: async ({ path }) => {
+      await state.removeWait();
       files.delete(path);
     },
     handoffs,
@@ -635,6 +637,34 @@ describe("connecting a bot to Slack", () => {
     const finishing = refusal(t.run("bot_slack_finish"));
     await pause.at;
     await t.remove();
+    pause.release();
+    expect(await finishing).toBe(slackAgentText.reassigned);
+    expect(t.handoffs.peek("thr_a")).toBeNull();
+  });
+
+  it("offers no form of a bot removed while the form it replaces is removed", async () => {
+    const t = setup();
+    await t.run("bot_slack_connect", { newWorkspace: true });
+    const pause = paused();
+    t.state.removeWait = pause.wait;
+    const opening = refusal(t.run("bot_slack_connect", { newWorkspace: true }));
+    await pause.at;
+    t.state.removeWait = () => Promise.resolve();
+    await t.remove();
+    pause.release();
+    expect(await opening).toBe(slackAgentText.reassigned);
+    expect(t.handoffs.peek("thr_a")).toBeNull();
+  });
+
+  it("does not put back a form of a bot removed after its task moved", async () => {
+    const t = setup();
+    await t.run("bot_slack_connect", { newWorkspace: true });
+    t.owners.set("thr_a", "bot_b");
+    const pause = paused();
+    t.state.readWait = pause.wait;
+    const finishing = refusal(t.run("bot_slack_finish"));
+    await pause.at;
+    await t.service.forgetBot("bot_a");
     pause.release();
     expect(await finishing).toBe(slackAgentText.reassigned);
     expect(t.handoffs.peek("thr_a")).toBeNull();

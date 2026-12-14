@@ -622,6 +622,9 @@ export function createSlack(host: SlackHost) {
       file,
     });
     if (previous !== null) await host.removeFile(previous.file);
+    const kept = host.handoffs.peek(threadId)?.file;
+    if (kept?.hostId !== file.hostId || kept.path !== file.path)
+      throw new BotsError("conflict", text.reassigned);
     return JSON.stringify({ file: file.path, next: text.prepared(file.path) });
   };
 
@@ -680,7 +683,7 @@ export function createSlack(host: SlackHost) {
       });
       if (content === null) {
         unwritten = true;
-        stillOf(threadId, botId);
+        stillOf(threadId, handoff.botId);
         host.handoffs.putBack(threadId, handoff);
         throw new BotsError("conflict", text.notWritten);
       }
