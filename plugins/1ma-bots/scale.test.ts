@@ -158,8 +158,8 @@ describe("1000 bots and 50 000 conversations", () => {
     ],
     ["bots.v2.threads", { botId: bot }, 7_000, 4, 0],
     ["bots.v2.get", { botId: bot }, 21_000, 2, 0],
-    // One more reads whether the bot's Telegram bot stopped.
-    ["bots.v2.instructions", { botId: bot }, HOST_INSTRUCTIONS_MAX * 1.5, 5, 0],
+    // Two more read whether the bot's Telegram bot or Slack app stopped.
+    ["bots.v2.instructions", { botId: bot }, HOST_INSTRUCTIONS_MAX * 1.5, 6, 0],
     ["bots.v2.mains", { keys: Array.from({ length: 200 }, (_, i) => botId(i)) }, 12_000, 405, 4],
   ])("%s costs what its answer does", async (method, input, characters, statements, calls) => {
     const cost = await t.rpc(method, input);
@@ -174,7 +174,7 @@ describe("1000 bots and 50 000 conversations", () => {
         makePluginAgentConfigurationContext({ thread: { id: thread } }),
       ),
     );
-    expect(sql).toBeLessThanOrEqual(6);
+    expect(sql).toBeLessThanOrEqual(7);
     expect(result.instructions!.length).toBeLessThanOrEqual(HOST_INSTRUCTIONS_MAX);
     expect(result.instructions).toContain("i".repeat(INSTRUCTIONS_MAX));
     expect(result.instructions).toContain("m".repeat(MEMORY_MAX));
@@ -214,9 +214,10 @@ describe("1000 bots and 50 000 conversations", () => {
       },
       20,
     );
-    // Three of them read the new bot's setup for the note to the thread; two
-    // end the thread's Telegram conversation and its requests there.
-    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 20);
+    // Four of them read the new bot's setup for the note to the thread; two
+    // end the thread's Telegram conversation and its requests there, one its
+    // Slack conversation.
+    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 22);
     await write("bots.v1.setCompleted", { threadId: thread, completed: true }, 8);
     await write("bots.v1.setCompleted", { threadId: thread, completed: false }, 8);
     expect(
@@ -245,7 +246,7 @@ describe("1000 bots and 50 000 conversations", () => {
           lastAssistantText: null,
         } as never);
       });
-      expect(sql).toBeLessThanOrEqual(event === "thread.deleted" ? 7 : 5);
+      expect(sql).toBeLessThanOrEqual(event === "thread.deleted" ? 8 : 5);
       expect(t.harness.experimental_rpcInvalidations).toHaveLength(before);
     },
   );
@@ -303,8 +304,10 @@ describe("1000 bots and 50 000 conversations", () => {
   });
 
   it("removing a bot costs the same however many there are", async () => {
+    // Seven of them are Slack's: the bot's rows, one table each, and its
+    // secure forms in flight.
     const { sql } = await t.rpc("bots.v1.remove", { botId: botId(0) });
-    expect(sql).toBeLessThanOrEqual(20);
+    expect(sql).toBeLessThanOrEqual(27);
     expect(t.db.prepare("SELECT COUNT(*) AS n FROM bot_threads").get()).toEqual({
       n: CONVERSATIONS - EACH,
     });

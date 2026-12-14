@@ -1024,3 +1024,119 @@ export const telegramAgentText = {
     `[Not attached: ${name}. Telegram did not give the file. The sender was told.]`,
   title: (text: string) => `Telegram: ${text}`,
 } as const;
+
+// What a bot's Slack app writes to people, in the language of the person's
+// Slack locale; the browser pages after Allow follow the browser's language
+// (approved by the owner 14.12.2026).
+export const slackText = {
+  en: {
+    pageTitle: "1ma and Slack",
+    installed: (bot: string) =>
+      `Done: ${bot} is connected to Slack. You can close this page and go back to 1ma.`,
+    expired: (bot: string) => `This link has expired. Ask ${bot} in 1ma for a new one.`,
+    otherUser: (bot: string) =>
+      `Another Slack account approved this link. Ask ${bot} in 1ma for a new link and approve it from your own account.`,
+    notMember: "Only a full member of the workspace can connect it, not a guest.",
+    greeting: (bot: string) => `Hi! I'm ${bot}. Write to me here or mention me in a channel.`,
+    taskFailed: "Something went wrong: the task stopped with an error. Check it in 1ma.",
+    startFailed: "I couldn't start a task. Check this bot in 1ma.",
+  },
+  ru: {
+    pageTitle: "1ma и Slack",
+    installed: (bot: string) =>
+      `Готово: ${bot} подключён к Slack. Можно закрыть страницу и вернуться в 1ma.`,
+    expired: (bot: string) => `Ссылка устарела. Попросите ${bot} в 1ma дать новую.`,
+    otherUser: (bot: string) =>
+      `Ссылку одобрил другой аккаунт Slack. Попросите ${bot} в 1ma дать новую ссылку и одобрите её из своего аккаунта.`,
+    notMember: "Подключить может только участник рабочего пространства, не гость.",
+    greeting: (bot: string) => `Привет! Я ${bot}. Пишите мне здесь или упомяните меня в канале.`,
+    taskFailed: "Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.",
+    startFailed: "Не получилось начать задачу. Проверьте этого бота в 1ma.",
+  },
+} as const;
+
+export const slackLanguage = (code: string | null | undefined): keyof typeof slackText =>
+  code?.toLowerCase().startsWith("ru") ? "ru" : "en";
+
+const slackStopped =
+  "Slack no longer accepts its token: the app was removed from the workspace or its token was revoked. Disconnect it with bot_slack_disconnect and connect again with bot_slack_connect.";
+
+export const slackAgentText = {
+  tools: {
+    connect:
+      'Connect this bot to Slack, when the owner asks: 1ma makes the bot its own Slack app and gives an install link. Only in a turn the owner wrote themselves in 1ma. When 1ma has no configuration token for the workspace yet, it returns a file path: first tell the owner, in a few lines, to open https://api.slack.com/apps, find "Your App Configuration Tokens" and choose Generate Token, pick the workspace and copy the Refresh Token (the one starting with xoxe-), and that the same Slack account must then click Allow. Then run `1ma secret request` as the answer says and call bot_slack_finish. Never ask for the token in chat. When the workspace\'s token is kept, or the app waits for Allow, it returns the install link at once. workspace: a workspace id from bot_slack_status, when 1ma keeps tokens of several; newWorkspace: true to paste a token for another workspace.',
+    finish:
+      "Finish connecting to Slack after bot_slack_connect and `1ma secret request`: 1ma checks the configuration token, makes the Slack app and returns the install link. Tell the owner to open it while signed in to the same Slack account that made the token and click Allow; the link works for 30 minutes. Only in a turn the owner wrote themselves in 1ma. The form's file is removed in any case.",
+    status:
+      "Show this bot's Slack app: the workspace, its state (not_created, created = waits for Allow, uncertain, grant_expired = the install link expired, installed, token_revoked), why the last Allow was refused, the owner's Slack name and whether the connection to Slack is up; and the workspaces whose configuration token 1ma keeps.",
+    disconnect:
+      "Disconnect this bot from Slack when the owner asks: 1ma closes the connection and forgets the app's tokens, its secret, its owner and which conversations go to which task; the tasks stay. The app stays in Slack: tell the owner to delete it at https://api.slack.com/apps if they no longer need it. Also clears a connection that stopped halfway (uncertain). Only in a turn the owner wrote themselves in 1ma.",
+    forgetWorkspace:
+      "Forget the Slack configuration token 1ma keeps for a workspace (all of them when no workspace is given), when the owner asks. Connected apps keep working; connecting another bot there then needs a new token. Only in a turn the owner wrote themselves in 1ma.",
+    send: "Send a message to the owner in Slack, in their direct messages with this bot's app. Use it when the owner asked to be told something in Slack (a routine's report, a reminder); an answer to a message the owner sent from Slack goes there by itself. Markdown is kept. At most 20 messages an hour.",
+  },
+  ownerOnly: (action: string) =>
+    `Only the owner can ${action}, in a turn they wrote themselves in 1ma in a task no routine started; this turn is not one. Nothing was done.`,
+  actions: {
+    connect: "connect Slack",
+    finish: "finish connecting Slack",
+    disconnect: "disconnect Slack",
+    forget: "forget a Slack workspace token",
+  },
+  prepared: (file: string) =>
+    `Run \`1ma secret request SLACK_CONFIG_TOKEN --write-env '${file}' --purpose 'Slack app configuration Refresh Token (xoxe-…)'\` and then call bot_slack_finish. Do not open, print or copy the file.`,
+  noHandoff:
+    "No Slack connection is being made in this task: call bot_slack_connect first, then `1ma secret request`.",
+  notWritten:
+    "The secure form has not written the file yet: run `1ma secret request` with the file from bot_slack_connect first.",
+  unreadable:
+    "1ma could not read the file from the secure form. Nothing was saved and the file was removed; start again with bot_slack_connect.",
+  reassigned:
+    "This task belongs to another bot since bot_slack_connect. Nothing was saved and the file was removed; start again.",
+  replaced:
+    "Another secure form was opened in this task meanwhile and took this one's place. Nothing was saved; call bot_slack_connect again when Slack is still wanted.",
+  notFresh:
+    "The file does not hold one SLACK_CONFIG_TOKEN=value line. Nothing was saved and the file was removed; start again with bot_slack_connect.",
+  accessPasted:
+    "That is the Access Token. Copy the Refresh Token, the one next to it. Nothing was saved and the file was removed; start again with bot_slack_connect.",
+  notAToken:
+    "That is not a configuration refresh token. It starts with xoxe-. Nothing was saved and the file was removed; start again with bot_slack_connect.",
+  tokenRefused: (reason: string) =>
+    `Slack did not accept the configuration token (${reason}): it was used already or has expired. Nothing was saved; ask the owner to generate a new one and start again with bot_slack_connect.`,
+  storedRefused: (reason: string) =>
+    `Slack no longer accepts the configuration token 1ma kept for this workspace (${reason}), so 1ma forgot it. Start again with bot_slack_connect and newWorkspace: true, and ask the owner for a new token.`,
+  unreachable: "1ma could not reach Slack. Nothing was changed; try again in a minute.",
+  refused: (reason: string) => `Slack refused to set up the app: ${reason}`,
+  uncertain: (bot: string) =>
+    `Slack did not answer whether it made the app. Ask the owner to look at https://api.slack.com/apps for an app named ${bot} and delete it if it is there; then call bot_slack_disconnect and start again with bot_slack_connect.`,
+  noGateway:
+    "Slack needs the 1ma gateway on this server, and it does not reach this server: the page Slack opens after Allow would not load. Nothing was changed.",
+  pickWorkspace: (teams: readonly string[]) =>
+    `1ma keeps configuration tokens of several Slack workspaces: ${teams.join(", ")}. Call bot_slack_connect again with workspace set to one of them, or newWorkspace: true for another.`,
+  unknownWorkspace: "1ma keeps no configuration token for that workspace.",
+  otherWorkspace: (team: string) =>
+    `That token is for another Slack workspace; this bot's app is in ${team}. Ask the owner for a token of that workspace, or call bot_slack_disconnect and start again.`,
+  alreadyInstalled:
+    "This bot is already connected to Slack. To connect it again, call bot_slack_disconnect first.",
+  installLink: (link: string) =>
+    `Tell the owner to open this link while signed in to the same Slack account that made the configuration token, and click Allow: ${link} — it works for 30 minutes, once. After Allow the bot writes to them in Slack.`,
+  notConnected: "This bot has no Slack app. Connect one with bot_slack_connect.",
+  notInstalled: (state: string) =>
+    `The bot's Slack app is not installed (${state}): bot_slack_status shows what is missing.`,
+  notConfigured: (missing: readonly string[]) =>
+    `Slack messages start tasks with this bot's New tasks settings, and these are not chosen yet: ${missing.join(", ")}. Ask the owner to choose them on the bot's page under New tasks, then start again with bot_slack_connect.`,
+  overLimit: "This bot sent 20 Slack messages in the last hour. Try again later.",
+  sendFailed: (reason: string) => `Slack refused the message: ${reason}`,
+  disconnected:
+    "Disconnected: 1ma forgot the app's tokens and its owner. The app still exists in Slack; the owner can delete it at https://api.slack.com/apps.",
+  forgotten: (teams: readonly string[]) =>
+    teams.length === 0
+      ? "1ma kept no Slack configuration token."
+      : `1ma forgot the configuration token of ${teams.join(", ")}.`,
+  stopped: slackStopped,
+  stoppedNotice: `## Slack\n\nYour Slack app has stopped and receives nothing. ${slackStopped} Tell the owner about it at the start of your answer, once.`,
+  fromOwner: (name: string, channel: string, ts: string) =>
+    `[Slack direct message ${channel}, from the owner${name === "" ? "" : ` ${name}`}, message ${ts}. Your answer goes back to them in Slack.]`,
+  cut: (characters: number) => `[The message was cut to its first ${characters} characters.]`,
+  title: (text: string) => `Slack: ${text}`,
+} as const;

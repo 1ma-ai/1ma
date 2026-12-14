@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   inputHash,
   turnRequests,
-  telegramConversationOf,
+  chatConversationOf,
   type TurnEventRow,
   type TurnRequest,
 } from "./turns.js";
@@ -136,7 +136,7 @@ describe("turnRequests", () => {
   });
 });
 
-describe("telegramConversationOf", () => {
+describe("chatConversationOf", () => {
   const conversations = new Map([
     [inputHash("one"), "bot_a:1:dm"],
     [inputHash("one again"), "bot_a:1:dm"],
@@ -150,7 +150,7 @@ describe("telegramConversationOf", () => {
 
   it("finds the conversation of a turn made only of its messages", () => {
     expect(
-      telegramConversationOf(
+      chatConversationOf(
         [request(PLUGIN, ["one"]), request(PLUGIN, ["one again"])],
         PLUGIN,
         lookup,
@@ -158,13 +158,13 @@ describe("telegramConversationOf", () => {
     ).toBe("bot_a:1:dm");
   });
 
-  it("takes the files a Telegram message brought as part of it", () => {
+  it("takes the files a chat message brought as part of it", () => {
     const withFiles = (...extra: Record<string, unknown>[]): TurnRequest => ({
       originPluginId: PLUGIN,
       groups: [[{ type: "text", text: "one" }, ...extra] as TurnRequest["groups"][number]],
     });
     expect(
-      telegramConversationOf(
+      chatConversationOf(
         [withFiles({ type: "localImage", path: "a.jpg" }, { type: "localFile", path: "b.pdf" })],
         PLUGIN,
         lookup,
@@ -175,9 +175,9 @@ describe("telegramConversationOf", () => {
       { type: "image", url: "https://example.com/a.png" },
       { type: "skill", name: "x" },
     ])
-      expect(telegramConversationOf([withFiles(extra)], PLUGIN, lookup), extra.type).toBeNull();
+      expect(chatConversationOf([withFiles(extra)], PLUGIN, lookup), extra.type).toBeNull();
     expect(
-      telegramConversationOf(
+      chatConversationOf(
         [{ originPluginId: PLUGIN, groups: [[{ type: "localImage" }]] }],
         PLUGIN,
         lookup,
@@ -198,10 +198,10 @@ describe("telegramConversationOf", () => {
       [],
     ];
     for (const requests of cases)
-      expect(telegramConversationOf(requests, PLUGIN, lookup), JSON.stringify(requests)).toBeNull();
-    expect(telegramConversationOf(null, PLUGIN, lookup)).toBeNull();
+      expect(chatConversationOf(requests, PLUGIN, lookup), JSON.stringify(requests)).toBeNull();
+    expect(chatConversationOf(null, PLUGIN, lookup)).toBeNull();
     expect(
-      telegramConversationOf(
+      chatConversationOf(
         [{ originPluginId: PLUGIN, groups: [[{ type: "image", text: "one" }]] }],
         PLUGIN,
         lookup,

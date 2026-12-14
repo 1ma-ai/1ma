@@ -43,7 +43,7 @@ import {
 } from "./store.js";
 import { carriesFiles, fetchFiles, type FileNote, type InboundFile } from "./media.js";
 import { promptOf, type PromptResolution } from "./prompts.js";
-import { inputHash, telegramConversationOf, type TurnPick, type TurnRequest } from "./turns.js";
+import { inputHash, chatConversationOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
 
 export const TELEGRAM_TOOLS = [
   "bot_telegram_connect",
@@ -1148,7 +1148,7 @@ export function createTelegram(host: TelegramHost) {
     if (bot?.owner == null || bot.state !== "connected") return null;
     if (store.conversationOfThread(threadId, botId) === null) return null;
     const requests = await host.turnRequests(threadId, pick);
-    const key = telegramConversationOf(requests, host.pluginId, (hash) =>
+    const key = chatConversationOf(requests, host.pluginId, (hash) =>
       store.conversationOfInput(hash, botId),
     );
     if (key === null) return null;

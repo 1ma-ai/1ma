@@ -34,6 +34,7 @@ import {
   KEY_HANDOFF_BOT_INDEX,
   KEY_HANDOFF_TABLE,
 } from "./integration-keys.js";
+import { SLACK_BOT_TABLES, SLACK_TABLES } from "./slack/store.js";
 import {
   TELEGRAM_BOT_TABLES,
   TELEGRAM_GROUP_TABLES,
@@ -228,6 +229,7 @@ export const MIGRATIONS = [
   TELEGRAM_PEOPLE_TABLE,
   TELEGRAM_MARKS_TABLE,
   TELEGRAM_GROUP_TABLES,
+  SLACK_TABLES,
 ];
 
 interface SummaryRow {
@@ -719,7 +721,7 @@ export class BotStore {
           )
           .all(this.owner, botId, botId),
       ];
-      for (const table of TELEGRAM_BOT_TABLES)
+      for (const table of [...TELEGRAM_BOT_TABLES, ...SLACK_BOT_TABLES])
         this.db
           .prepare(
             `DELETE FROM ${table} WHERE bot_id IN (SELECT id FROM bots WHERE owner_id = ? AND id = ?)`,

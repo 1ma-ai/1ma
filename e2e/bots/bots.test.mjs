@@ -102,6 +102,14 @@ import {
   stopServers,
   writeConfig,
 } from "./gateway.mjs";
+import {
+  DM as SLACK_DM,
+  OWNER as SLACK_OWNER,
+  SECRET_MARKER as SLACK_SECRET,
+  REFRESH_TOKEN as SLACK_REFRESH,
+  SLACK_ALLOW_BASE,
+  fakeSlack,
+} from "./slack.mjs";
 import { BOT_TOKEN, BOT_USER, fakeTelegram } from "./telegram.mjs";
 
 const SECOND = 1000;
@@ -981,6 +989,126 @@ describe("a bot's Telegram bot", () => {
       readFileSync(stubLog, "utf8").includes(BOT_TOKEN),
       false,
       "the agent never saw the token",
+    );
+  });
+});
+
+describe("a bot's Slack app", () => {
+  const slack = fakeSlack();
+  const fixture = {};
+  const lastOutput = (name) =>
+    stubRecords()
+      .filter((entry) => entry.kind === "tool" && entry.name === name)
+      .at(-1)?.output ?? "";
+  const posted = (text) =>
+    slack.calls("chat.postMessage").some((call) => call.params.text === text);
+
+  before(async () => {
+    await slack.start(server.url);
+    fixture.bot = await rpc("bots.v2.create", {
+      name: "Relay",
+      newChat: {
+        projectId: projects.alpha,
+        execution: { providerId: STUB_PROVIDER, model: STUB_MODEL, reasoningLevel: "medium" },
+        permissionMode: "accept-edits",
+        workplace: "folder",
+      },
+    });
+    fixture.owner = await startConversation(fixture.bot, "[stub:reply relay-ready]");
+    await waitTurns(fixture.owner, 1);
+    await waitStatus(fixture.owner, "idle");
+  });
+  after(() => slack.stop());
+
+  it("makes the app from the secure form, installs it on Allow and answers the owner's direct messages in Slack", async () => {
+    const { bot, owner } = fixture;
+    await say(owner, stubCall("bot_slack_connect", {}));
+    await waitTurns(owner, 2);
+    await waitStatus(owner, "idle");
+    const file = /"file":"([^"]+)"/.exec(lastOutput("bot_slack_connect"))?.[1];
+    assert.ok(file, diagnose());
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `SLACK_CONFIG_TOKEN='${SLACK_REFRESH}'\n`, { mode: 0o600 });
+    await say(owner, stubCall("bot_slack_finish", {}));
+    await waitTurns(owner, 3);
+    await waitStatus(owner, "idle");
+    const finished = lastOutput("bot_slack_finish");
+    assert.equal(existsSync(file), false, "the form's file is removed");
+    const link = new URL(
+      JSON.parse(/\{.*"link".*\}/su.exec(finished)?.[0] ?? "{}").link ?? "about:",
+    );
+    const redirect = link.searchParams.get("redirect_uri") ?? "";
+    const state = link.searchParams.get("state") ?? "";
+    assert.ok(redirect.startsWith(`${SLACK_ALLOW_BASE}/slk_`) && state !== "", finished);
+    const manifest = JSON.parse(slack.calls("apps.manifest.create")[0].params.manifest);
+    assert.equal(manifest.settings.socket_mode_enabled, true);
+    assert.deepEqual(manifest.oauth_config.redirect_urls, [redirect]);
+
+    const page = await slack.allow(redirect, state);
+    assert.equal(page.status, 200, page.body);
+    assert.match(page.body, /Done: Relay is connected to Slack/u);
+    await waitFor("the greeting in Slack", 60 * SECOND, async () =>
+      posted("Hi! I'm Relay. Write to me here or mention me in a channel."),
+    );
+    await waitFor("the Socket Mode connection", 60 * SECOND, async () => slack.connected());
+    assert.equal((await slack.allow(redirect, state)).status, 400, "the link works once");
+
+    const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
+    const ts = `${Math.floor(Date.now() / 1000)}.000100`;
+    await slack.deliver({
+      type: "message",
+      channel_type: "im",
+      channel: SLACK_DM,
+      user: SLACK_OWNER,
+      text: "[stub:reply Report is ready]",
+      ts,
+    });
+    const task = await waitFor("a task of the bot from Slack", 60 * SECOND, async () => {
+      const started = (await conversations(bot.id)).find((row) => !before.has(row.threadId));
+      return started?.threadId ?? null;
+    });
+    assert.equal((await thread(task)).title, "Slack: [stub:reply Report is ready]");
+    await waitFor("the answer in Slack", 60 * SECOND, async () => posted("Report is ready"));
+    const answer = slack
+      .calls("chat.postMessage")
+      .find((call) => call.params.text === "Report is ready");
+    assert.equal(answer.params.channel, SLACK_DM);
+    assert.deepEqual(JSON.parse(answer.params.blocks), [
+      { type: "markdown", text: "Report is ready" },
+    ]);
+    await waitFor("the done mark on the message", 60 * SECOND, async () =>
+      slack
+        .calls("reactions.add")
+        .some((call) => call.params.timestamp === ts && call.params.name === "white_check_mark"),
+    );
+
+    await waitStatus(task, "idle");
+    const sentBefore = slack.calls("chat.postMessage").length;
+    await say(task, "[stub:reply typed in 1ma]");
+    await waitTurns(task, 2);
+    await waitStatus(task, "idle");
+    await slack.deliver({
+      type: "message",
+      channel_type: "im",
+      channel: SLACK_DM,
+      user: SLACK_OWNER,
+      text: "[stub:reply Second answer]",
+      ts: `${Math.floor(Date.now() / 1000)}.000200`,
+    });
+    await waitFor("the second answer in Slack", 60 * SECOND, async () => posted("Second answer"));
+    assert.equal(await turnsDone(task), 3, "the second message went into the same task");
+    assert.deepEqual(
+      slack
+        .calls("chat.postMessage")
+        .slice(sentBefore)
+        .map((call) => call.params.text),
+      ["Second answer"],
+      "the turn the owner wrote in 1ma answered only in 1ma",
+    );
+    assert.equal(
+      readFileSync(stubLog, "utf8").includes(SLACK_SECRET),
+      false,
+      "the agent never saw a token or secret",
     );
   });
 });

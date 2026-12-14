@@ -37,7 +37,7 @@ export const HANDOFF_PURPOSE_COLUMN =
   "ALTER TABLE key_handoffs ADD COLUMN purpose TEXT NOT NULL DEFAULT 'key'";
 // Deleting a bot takes its unfinished forms with it.
 export const KEY_HANDOFF_BOT_INDEX = "CREATE INDEX key_handoffs_bot ON key_handoffs (bot_id)";
-export type HandoffPurpose = "key" | "telegram";
+export type HandoffPurpose = "key" | "telegram" | "slack";
 
 const keyName = z
   .string()
