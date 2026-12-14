@@ -126,6 +126,8 @@ export interface TelegramMessage {
   from?: TelegramUser;
   text?: string;
   caption?: string;
+  entities?: TelegramEntity[];
+  caption_entities?: TelegramEntity[];
   // The owner picked people in Telegram's contact picker (KeyboardButtonRequestUsers).
   users_shared?: { request_id: number; users: TelegramSharedUser[] };
   // In groups (step 4).
@@ -153,6 +155,13 @@ export interface TelegramUpdate {
     old_chat_member: TelegramChatMember;
   };
   callback_query?: TelegramCallbackQuery;
+}
+
+// Offsets and lengths count UTF-16 code units, as JavaScript strings do.
+export interface TelegramEntity {
+  type: string;
+  offset: number;
+  length: number;
 }
 
 // A restricted member may also have left: then `is_member` is false.

@@ -3,6 +3,16 @@
 // a loopback address.
 import { createServer } from "node:http";
 
+// The mentions and the leading command Telegram marks in a text.
+function entitiesOf(text) {
+  const marks = [];
+  const command = /^\/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?/u.exec(text);
+  if (command !== null) marks.push({ type: "bot_command", offset: 0, length: command[0].length });
+  for (const mention of text.matchAll(/(?<![A-Za-z0-9_/])@[A-Za-z0-9_]{5,32}/gu))
+    marks.push({ type: "mention", offset: mention.index, length: mention[0].length });
+  return marks;
+}
+
 export const TELEGRAM_PORT = 18_431;
 export const TELEGRAM_API_BASE = `http://127.0.0.1:${TELEGRAM_PORT}`;
 export const BOT_TOKEN = "424242424:E2EfakeTokenMarker_abcdefghijklmnopqr";
@@ -131,6 +141,7 @@ export function fakeTelegram() {
           chat,
           from,
           text,
+          entities: entitiesOf(text),
           ...extra,
         },
       };

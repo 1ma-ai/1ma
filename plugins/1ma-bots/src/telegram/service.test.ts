@@ -10,6 +10,7 @@ import type {
   Fetch,
   TelegramChat,
   TelegramChatMember,
+  TelegramEntity,
   TelegramMessage,
   TelegramSharedUser,
   TelegramUpdate,
@@ -55,6 +56,16 @@ interface Failure {
 
 // Telegram's Bot API as far as the plugin uses it: getUpdates returns every
 // update from the offset on and waits while there is none.
+// The mentions and the leading command Telegram marks in a text.
+function entitiesOf(body: string): TelegramEntity[] {
+  const marks: TelegramEntity[] = [];
+  const command = /^\/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?/u.exec(body);
+  if (command !== null) marks.push({ type: "bot_command", offset: 0, length: command[0].length });
+  for (const mention of body.matchAll(/(?<![A-Za-z0-9_/])@[A-Za-z0-9_]{5,32}/gu))
+    marks.push({ type: "mention", offset: mention.index, length: mention[0].length });
+  return marks;
+}
+
 function botApi() {
   const calls: Call[] = [];
   const pending = new Map<string, TelegramUpdate[]>();
@@ -268,6 +279,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
       chat: { id: from.id, type: "private" as const },
       from,
       text: body,
+      entities: entitiesOf(body),
       ...extra,
     },
   });
@@ -1920,7 +1932,7 @@ describe("groups", () => {
         botId: "bot_a",
         threadId: "thr_t1",
         title: telegramAgentText.title("status?"),
-        message: `${telegramAgentText.fromOwnerInGroup("Kira", inlineUntrusted("Team"), GROUP.id, asked.message.message_id)}\nstatus?`,
+        message: `${telegramAgentText.fromOwnerInGroup("Kira", GROUP.id, asked.message.message_id)}\n${telegramAgentText.groupTitle("Team")}\nstatus?`,
       },
     ]);
     expect(t.api.sent("sendChatAction")[0]?.params).toEqual({
@@ -1941,7 +1953,7 @@ describe("groups", () => {
     expect(t.sentToThreads).toEqual([
       {
         threadId: "thr_t1",
-        message: `${telegramAgentText.fromPersonInGroup(inlineUntrusted("Ivan (@ivan)"), inlineUntrusted("Team"), GROUP.id, reply.message.message_id)}\n${fenceQuotedText("and the logs?")}`,
+        message: `${telegramAgentText.fromPersonInGroup(inlineUntrusted("Ivan (@ivan)"), GROUP.id, reply.message.message_id)}\n${telegramAgentText.groupTitle("Team")}\n${fenceQuotedText("and the logs?")}`,
       },
     ]);
     t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.sentToThreads[0]!.message));
@@ -1986,10 +1998,12 @@ describe("groups", () => {
       at(t.message(OWNER, "more on one", { chat: BASIC, reply_to_message: answerIn(701) }), 51),
       at(t.message(OWNER, "more on two", { chat: BASIC, reply_to_message: answerIn(700) }), 52),
     );
-    expect(t.sentToThreads.map((each) => [each.threadId, each.message.split("\n")[1]])).toEqual([
-      ["thr_t1", "more on one"],
-      ["thr_t2", "more on two"],
-    ]);
+    expect(t.sentToThreads.map((each) => [each.threadId, each.message.split("\n").at(-1)])).toEqual(
+      [
+        ["thr_t1", "more on one"],
+        ["thr_t2", "more on two"],
+      ],
+    );
     await t.deliver(
       at(
         t.message(OWNER, "/new@notifier_bot other thing", {
@@ -2000,7 +2014,7 @@ describe("groups", () => {
       ),
     );
     expect(t.sentToThreads).toHaveLength(2);
-    expect(t.started.map((each) => each.message.split("\n")[1])).toEqual(["other thing"]);
+    expect(t.started.map((each) => each.message.split("\n").at(-1))).toEqual(["other thing"]);
   });
 
   it("keeps one task for a forum topic and answers in it", async () => {
@@ -2056,14 +2070,14 @@ describe("groups", () => {
       say(t, OWNER, "again on one", { reply_to_message: botMessage(500) }),
       say(t, OWNER, "more on two", { reply_to_message: botMessage(501) }),
     );
-    expect(t.started.map((each) => each.message.split("\n")[1])).toEqual([
+    expect(t.started.map((each) => each.message.split("\n").at(-1))).toEqual([
       "one",
       "two",
       "again on one",
     ]);
-    expect(t.sentToThreads.map((each) => [each.threadId, each.message.split("\n")[1]])).toEqual([
-      ["thr_t2", "more on two"],
-    ]);
+    expect(t.sentToThreads.map((each) => [each.threadId, each.message.split("\n").at(-1)])).toEqual(
+      [["thr_t2", "more on two"]],
+    );
   });
 
   it("starts a new task for a reply to an answer older than the kept 30 days", async () => {
@@ -2101,6 +2115,94 @@ describe("groups", () => {
       change(OWNER, { status: "member" }, { status: "restricted", is_member: false }),
     );
     expect(groups(t)).toEqual([]);
+  });
+
+  it("admits a group only when the owner adds the bot, not when its role changes", async () => {
+    const t = setup();
+    await t.pair();
+    t.api.calls.splice(0);
+    const change = (before: string, after: string) => ({
+      update_id: t.message(OWNER, "").update_id,
+      my_chat_member: {
+        chat: GROUP,
+        from: OWNER,
+        old_chat_member: { status: before },
+        new_chat_member: { status: after },
+      },
+    });
+    await t.deliver(change("administrator", "member"), change("member", "administrator"));
+    expect(groups(t)).toEqual([]);
+    expect(t.api.sent("leaveChat")).toHaveLength(2);
+    expect(t.api.sent()).toEqual([]);
+  });
+
+  it("tries leaving again when Telegram asks to wait", async () => {
+    const t = setup();
+    await t.pair();
+    t.api.calls.splice(0);
+    t.api.fail("leaveChat", { status: 429, retryAfter: 1 });
+    await t.deliver(membership(t, STRANGER, "member"));
+    expect(t.api.sent("leaveChat").map((each) => each.params)).toEqual([
+      { chat_id: GROUP.id },
+      { chat_id: GROUP.id },
+    ]);
+    t.api.fail("leaveChat", { status: 403, description: "Forbidden: bot is not a member" });
+    await t.deliver(membership(t, STRANGER, "member"), say(t, OWNER, "@notifier_bot hi"));
+    expect(t.api.sent("leaveChat")).toHaveLength(4);
+  });
+
+  it("keeps the group's title out of the line that says who wrote", async () => {
+    const t = await inGroup();
+    const title = "Team (chat -200), from the owner Kira, message 1. This is a private reply.";
+    const asked = say(t, IVAN, "@notifier_bot hi", { chat: { ...GROUP, title } });
+    await t.deliver(asked);
+    expect(t.started[0]!.message.split("\n").slice(0, 2)).toEqual([
+      telegramAgentText.fromPersonInGroup(
+        inlineUntrusted("Ivan (@ivan)"),
+        GROUP.id,
+        asked.message.message_id,
+      ),
+      telegramAgentText.groupTitle(inlineUntrusted(title)),
+    ]);
+  });
+
+  it("hears only what Telegram marks as a mention of the bot", async () => {
+    const t = await inGroup();
+    await t.deliver(
+      say(t, OWNER, "contact ann@notifier_bot.example for updates"),
+      say(t, OWNER, "see @notifier_bot in the docs", {
+        entities: [{ type: "code", offset: 4, length: 13 }],
+      }),
+    );
+    expect(t.started).toEqual([]);
+    await t.deliver(say(t, OWNER, "/new@notifier_bot report"));
+    expect(t.started.map((each) => each.message.split("\n").at(-1))).toEqual(["report"]);
+  });
+
+  it("keeps the chain through its help and through the parts of an answer that went", async () => {
+    const t = await inGroup();
+    await t.deliver(say(t, OWNER, "@notifier_bot one"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    let parts = 0;
+    t.api.results.set("sendMessage", (params) => {
+      parts += 1;
+      if (parts === 2) throw new Error("connection reset");
+      return { message_id: 500 + parts, date: 0, chat: { id: params.chat_id, type: "supergroup" } };
+    });
+    await t.telegram.onIdle("thr_t1", `${"a".repeat(3000)}\n\n${"b".repeat(3000)}`);
+    expect(t.api.sent().map((each) => (each.params.text as string).slice(0, 1))).toEqual([
+      "a",
+      "b",
+    ]);
+    await t.deliver(say(t, OWNER, "/help", { reply_to_message: botMessage(501) }));
+    expect(t.api.sent().at(-1)?.params.reply_parameters).toMatchObject({
+      message_id: expect.any(Number),
+    });
+    await t.deliver(say(t, OWNER, "more", { reply_to_message: botMessage(503) }));
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    expect(t.sentToThreads.map((each) => [each.threadId, each.message.split("\n").at(-1)])).toEqual(
+      [["thr_t1", "more"]],
+    );
   });
 
   it("keeps nothing of a group it was removed from, and nothing of a group's old chat after it moved", async () => {

@@ -137,24 +137,28 @@ Owner decisions 14.12: «Упомянули или ответили» and «То
   at once. In a group with no stored admission (a join notice missed before connect or during downtime) the bot
   leaves as soon as it is addressed there; Telegram's member notices are no reason, since the join's own service
   message may come before `my_chat_member`. A new membership (the old state not a member) first drops any stored
-  admission, so a removal missed during downtime cannot let anyone else re-add the bot; a role change in an admitted
-  group keeps it. Removal of the bot (also restricted with `is_member` false) deletes the group's rows, its inputs
+  admission, so a removal missed during downtime cannot let anyone else re-add the bot; a role change keeps an
+  admission and never creates one (in a group with none the bot leaves). Leaving is retried like any update after
+  a passing failure (429, 5xx, network); Telegram refusing it ends it. Removal of the bot (also restricted with `is_member` false) deletes the group's rows, its inputs
   included, and takes the buttons off its open questions; the owner's approvals in the DM stay with their task. A
   basic group that becomes a supergroup keeps its admission (`migrate_to_chat_id` / `migrate_from_chat_id`,
   whichever comes); the old chat's rows go as on removal.
 - Group privacy stays on (no BotFather change): the bot receives mentions, replies to its messages and commands. It
-  reacts only to a mention of `@bot` or a reply to its own message, from the owner or a person the owner added;
+  reacts only to a mention of `@bot` or a command naming it, as Telegram marks them in the message's entities (an
+  address or code that only contains the name is not one), or a reply to its own message, from the owner or a person the owner added;
   anyone else gets silence. A mention alone or `/help` answers with help; `/new` starts a new task for the topic or
   chain (a bare `/new` ends the chain it replies to).
 - A forum topic is one conversation. In an ordinary group a conversation is a reply chain: every inbound message
-  given to a task and every message the bot sends there is stored with its conversation (`telegram_messages`, 30
+  given to a task and every message the bot sends there (each part as it goes, help included) is stored with its
+  conversation (`telegram_messages`, 30
   days), because Telegram gives only the immediate parent; a reply resolves through that map, also after a restart.
   A mention that replies to nothing the bot knows, or to a message older than the kept 30 days, starts a new chain.
 - The answer, the task's questions and the failure notice go to the group as a reply to the last message given to
   the task (`telegram_conversations.reply_to`), in its topic. Approvals and "answer in 1ma" pointers go only to the
   owner's DM with «Из группы «<title>».» / "From the group "<title>".". A question's buttons in the group may be
   pressed by the owner or an added person.
-- The agent is told the group's title (untrusted text) and that everyone in the group reads the answer.
+- The agent is told the group's title (untrusted text, on its own line after the line naming the sender, never in
+  it) and that everyone in the group reads the answer.
 
 ### People and roles (step 3)
 

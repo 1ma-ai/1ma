@@ -14,6 +14,7 @@ import {
   type TelegramApi,
   type TelegramCallbackQuery,
   type TelegramChatMember,
+  type TelegramEntity,
   type TelegramMessage,
   type TelegramSharedUser,
   type TelegramUpdate,
@@ -207,18 +208,19 @@ export function createTelegram(host: TelegramHost) {
   // Markdown as Telegram HTML in parts Telegram takes, or one file when that
   // would be many parts; plain text when Telegram refuses the HTML.
   // In a group an answer replies to the message it answers, in its topic;
-  // the ids of what was sent come back.
+  // each part's id is reported once it went, also when a later part fails.
   const deliver = async (
     api: TelegramApi,
     chatId: number,
     markdown: string,
     place: Place | null = null,
-  ): Promise<number[]> => {
+    sent: (messageId: number) => void = () => {},
+  ): Promise<void> => {
     const chunks = chunkTelegramHtml(markdownToTelegramHtml(markdown));
-    if (chunks.length === 0) return [];
+    if (chunks.length === 0) return;
     const where = placed(place);
     if (shouldAttachReplyDocument(markdown, chunks)) {
-      const sent = await api.upload<TelegramMessage>(
+      const document = await api.upload<TelegramMessage>(
         "sendDocument",
         {
           chat_id: String(chatId),
@@ -233,14 +235,14 @@ export function createTelegram(host: TelegramHost) {
         },
         { field: "document", name: "reply.md", content: markdown },
       );
-      return [sent.message_id];
+      sent(document.message_id);
+      return;
     }
-    const ids: number[] = [];
     for (const chunk of chunks) {
       const params = { chat_id: chatId, ...where };
-      let sent: TelegramMessage;
+      let part: TelegramMessage;
       try {
-        sent = await api.call<TelegramMessage>("sendMessage", {
+        part = await api.call<TelegramMessage>("sendMessage", {
           ...params,
           text: chunk,
           parse_mode: "HTML",
@@ -248,14 +250,13 @@ export function createTelegram(host: TelegramHost) {
         });
       } catch (error) {
         if (!(error instanceof TelegramApiError) || error.status !== 400) throw error;
-        sent = await api.call<TelegramMessage>("sendMessage", {
+        part = await api.call<TelegramMessage>("sendMessage", {
           ...params,
           text: stripTelegramHtml(chunk),
         });
       }
-      ids.push(sent.message_id);
+      sent(part.message_id);
     }
-    return ids;
   };
 
   const bestEffort = async (work: Promise<unknown>) => {
@@ -263,6 +264,16 @@ export function createTelegram(host: TelegramHost) {
       await work;
     } catch {
       // Telegram may refuse a nicety (a typing sign, a reaction); the message itself went.
+    }
+  };
+
+  // Leaving is not a nicety: a passing failure fails the update, which is
+  // retried; Telegram refusing (the bot is no longer there) ends it.
+  const leave = async (api: TelegramApi, chatId: number) => {
+    try {
+      await api.call("leaveChat", { chat_id: chatId });
+    } catch (error) {
+      if (!lasting(error)) throw error;
     }
   };
 
@@ -281,27 +292,30 @@ export function createTelegram(host: TelegramHost) {
     const key = group?.key ?? dmKey(bot.botId, message.chat.id);
     const cut = body.length > TEXT_MAX;
     const kept = cut ? body.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : body;
-    const where = group === null ? null : inlineUntrusted(group.title);
+    // The title is the members' text: on a line of its own, never in the
+    // line that says who wrote.
+    const where = group === null ? [] : [text.groupTitle(inlineUntrusted(group.title))];
     const full = [
       ...(person === null
         ? [
-            where === null
+            group === null
               ? text.fromOwner(bot.owner!.name, message.message_id)
-              : text.fromOwnerInGroup(bot.owner!.name, where, message.chat.id, message.message_id),
+              : text.fromOwnerInGroup(bot.owner!.name, message.chat.id, message.message_id),
+            ...where,
             kept,
           ]
         : [
-            where === null
+            group === null
               ? text.fromPerson(
                   inlineUntrusted(who(person.name, person.username)),
                   message.message_id,
                 )
               : text.fromPersonInGroup(
                   inlineUntrusted(who(person.name, person.username)),
-                  where,
                   message.chat.id,
                   message.message_id,
                 ),
+            ...where,
             fenceQuotedText(kept),
           ]),
       ...(cut ? [text.cut(TEXT_MAX)] : []),
@@ -526,15 +540,15 @@ export function createTelegram(host: TelegramHost) {
     notice: string,
   ) => {
     if (counted(bot.botId, `turn:${person.tgId}`) < PERSON_MESSAGES_PER_HOUR) return false;
-    await once(bot.botId, `limit:${person.tgId}:${message.chat.id}`, () =>
-      sayIn(apiOf(bot), message, notice),
-    );
+    await once(bot.botId, `limit:${person.tgId}:${message.chat.id}`, async () => {
+      await sayIn(apiOf(bot), message, notice);
+    });
     return true;
   };
 
   // A line in the chat the message came from; in a group, as a reply to it.
   const sayIn = async (api: TelegramApi, message: TelegramMessage, line: string) => {
-    await api.call("sendMessage", {
+    const sent = await api.call<TelegramMessage>("sendMessage", {
       chat_id: message.chat.id,
       text: line,
       ...(message.chat.type !== "private" &&
@@ -543,6 +557,7 @@ export function createTelegram(host: TelegramHost) {
           topic: message.is_topic_message === true ? (message.message_thread_id ?? null) : null,
         })),
     });
+    return sent.message_id;
   };
 
   const groupTypes = new Set(["group", "supergroup"]);
@@ -563,19 +578,37 @@ export function createTelegram(host: TelegramHost) {
       await move(chatId, message.migrate_to_chat_id);
       return;
     }
-    const body = message.text ?? message.caption;
-    const mention = new RegExp(`@${bot.username}(?![A-Za-z0-9_])`, "giu");
-    const said = body?.replace(mention, " ").trim() ?? "";
+    // Telegram marks a mention and a command naming the bot itself; text that
+    // only looks like one (an address, code) is not.
+    const body = message.text ?? message.caption ?? "";
+    const marks = (message.text !== undefined ? message.entities : message.caption_entities) ?? [];
+    const handle = `@${bot.username}`.toLowerCase();
+    const marked = (mark: TelegramEntity) =>
+      body.slice(mark.offset, mark.offset + mark.length).toLowerCase();
+    const mentions = marks
+      .filter((mark) => mark.type === "mention" && marked(mark) === handle)
+      .sort((a, b) => b.offset - a.offset);
+    const said = mentions
+      .reduce(
+        (rest, mark) => `${rest.slice(0, mark.offset)} ${rest.slice(mark.offset + mark.length)}`,
+        body,
+      )
+      .trim();
     const addressed =
-      body !== undefined &&
-      (said !== body.trim() || message.reply_to_message?.from?.id === bot.tgBotId);
+      body !== "" &&
+      (mentions.length > 0 ||
+        marks.some(
+          (mark) =>
+            mark.type === "bot_command" && mark.offset === 0 && marked(mark).endsWith(handle),
+        ) ||
+        message.reply_to_message?.from?.id === bot.tgBotId);
     // A group the owner did not add is left as it joins. Should that notice
     // have been missed, the bot leaves once it is addressed there; Telegram's
     // own notes about members (also the one of the bot's joining, which may
     // come first) are not a reason.
     const group = bot.owner === null ? null : store.group(bot.botId, chatId);
     if (bot.owner === null || group === null) {
-      if (addressed) await bestEffort(api.call("leaveChat", { chat_id: chatId }));
+      if (addressed) await leave(api, chatId);
       return;
     }
     if (!addressed || host.now() - message.date * 1000 > STALE_GROUP_MS) return;
@@ -595,11 +628,6 @@ export function createTelegram(host: TelegramHost) {
     if (title !== group.title) store.noteGroup(bot.botId, chatId, title);
     const language = languageOfChat(bot, from.id);
     const command = commandOf(said, bot.username);
-    if (said === "" || command?.name === "help" || command?.name === "start") {
-      await sayIn(api, message, language.help(host.botName(bot.botId), host.botRole(bot.botId)));
-      return;
-    }
-    if (person !== null && (await overLimit(bot, person, message, language.overLimit))) return;
     const topic =
       message.is_topic_message === true && message.message_thread_id !== undefined
         ? topicKey(bot.botId, chatId, message.message_thread_id)
@@ -616,6 +644,16 @@ export function createTelegram(host: TelegramHost) {
         ? null
         : store.conversationOfMessage(bot.botId, chatId, replied, host.now())) ??
       chainKey(bot.botId, chatId, message.message_id);
+    if (said === "" || command?.name === "help" || command?.name === "start") {
+      const help = await sayIn(
+        api,
+        message,
+        language.help(host.botName(bot.botId), host.botRole(bot.botId)),
+      );
+      store.noteMessage(bot.botId, chatId, help, key, host.now());
+      return;
+    }
+    if (person !== null && (await overLimit(bot, person, message, language.overLimit))) return;
     if (fresh !== null) {
       store.unlink(key);
       if (fresh === "") {
@@ -642,8 +680,7 @@ export function createTelegram(host: TelegramHost) {
     member: NonNullable<TelegramUpdate["my_chat_member"]>,
   ) => {
     if (!groupTypes.has(member.chat.type)) {
-      if (member.chat.type !== "private")
-        await bestEffort(apiOf(bot).call("leaveChat", { chat_id: member.chat.id }));
+      if (member.chat.type !== "private") await leave(apiOf(bot), member.chat.id);
       return;
     }
     const chatId = member.chat.id;
@@ -663,11 +700,12 @@ export function createTelegram(host: TelegramHost) {
     if (store.group(bot.botId, chatId) !== null) return;
     const owner = bot.owner;
     if (
+      !joined ||
       owner === null ||
       member.from.id !== owner.tgId ||
       !store.admitGroup(bot.botId, owner.tgId, chatId, member.chat.title ?? "", host.now())
     ) {
-      await bestEffort(apiOf(bot).call("leaveChat", { chat_id: chatId }));
+      await leave(apiOf(bot), chatId);
       return;
     }
     await say(
@@ -686,7 +724,7 @@ export function createTelegram(host: TelegramHost) {
     const api = apiOf(bot);
     if (groupTypes.has(message.chat.type)) return onGroup(bot, message, from);
     if (message.chat.type !== "private") {
-      await bestEffort(api.call("leaveChat", { chat_id: message.chat.id }));
+      await leave(api, message.chat.id);
       return;
     }
     if (host.now() - message.date * 1000 > STALE_DM_MS) return;
@@ -1112,13 +1150,9 @@ export function createTelegram(host: TelegramHost) {
       const found = await answering(threadId, { ended: true });
       if (found === null) return;
       const { bot, conversation } = found;
-      const sent = await deliver(
-        apiOf(bot),
-        conversation.chatId,
-        lastText,
-        placeOf(bot, conversation),
+      await deliver(apiOf(bot), conversation.chatId, lastText, placeOf(bot, conversation), (id) =>
+        noteSent(bot, conversation, [id]),
       );
-      noteSent(bot, conversation, sent);
     });
 
   const onFailed = (threadId: string) =>
