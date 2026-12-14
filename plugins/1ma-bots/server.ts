@@ -49,7 +49,7 @@ import { telegramApiBase, type Fetch } from "./src/telegram/api.js";
 import { attachFiles, reusedUploads } from "./src/telegram/attach.js";
 import type { InboundFile } from "./src/telegram/media.js";
 import { createTelegram, TELEGRAM_TOOLS } from "./src/telegram/service.js";
-import { turnRequests, TURN_EVENT_TYPES } from "./src/telegram/turns.js";
+import { turnRequests, TURN_EVENT_TYPES } from "./src/chat/turns.js";
 import {
   acceptDelivery,
   cancelLetters,

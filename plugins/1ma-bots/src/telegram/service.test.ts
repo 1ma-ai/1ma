@@ -29,7 +29,7 @@ import {
 import type { InboundFile } from "./media.js";
 import { DETAIL_MAX } from "./prompts.js";
 import { MESSAGES_KEPT_MS, TelegramStore } from "./store.js";
-import { inputHash, type TurnPick, type TurnRequest } from "./turns.js";
+import { inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
 
 const PLUGIN = "1ma-bots";
 const ROOT = "/storage/thr_a";

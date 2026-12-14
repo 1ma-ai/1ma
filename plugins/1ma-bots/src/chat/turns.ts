@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 // How many of a task's turn events are read to find what opened its last turn;
-// past that the turn counts as unknown and nothing goes to Telegram.
+// past that the turn counts as unknown and nothing goes to the chat app.
 export const TURN_ROWS_MAX = 500;
 
 export const TURN_EVENT_TYPES = [
@@ -90,14 +90,14 @@ export async function turnRequests(
 
 export const inputHash = (text: string) => createHash("sha256").update(text).digest("hex");
 
-// The files this plugin attaches after a Telegram message's text.
+// The files this plugin attaches after a chat message's text (Telegram, Slack).
 const ATTACHED = new Set(["localImage", "localFile"]);
 
-// The one Telegram conversation every message of the turn came from, or null:
+// The one chat conversation every message of the turn came from, or null:
 // a turn with anything else in it (a message from 1ma, a letter, a note, a
 // message of another conversation) answers nowhere but in 1ma. A message is
 // its text and the files that came with it.
-export function telegramConversationOf(
+export function chatConversationOf(
   requests: readonly TurnRequest[] | null,
   pluginId: string,
   conversationOfInput: (hash: string) => string | null,

@@ -72,10 +72,10 @@ Slack code, file by file, with a copy list), earlier `research7-orca.md` section
 
 ### Shape
 
-A new module group `plugins/1ma-bots/src/slack/` beside `src/telegram/`. Pieces that are not tied to Telegram
-(`turns.ts`, `prompts.ts`, `attach.ts`, the inputs-hash store) are moved to `src/chat/` in step 1 with no change of
-behaviour (Telegram's tests must stay green unchanged), and both transports use them. No other refactor of the
-released Telegram code.
+A new module group `plugins/1ma-bots/src/slack/` beside `src/telegram/`. Pieces that are not tied to Telegram move to
+`src/chat/` with no change of behaviour (Telegram's tests stay green unchanged) in the step that first uses them for
+Slack: `turns.ts` in step 1; `prompts.ts` (it builds Telegram HTML today) in step 2, split into the shared model and
+Telegram's rendering; `attach.ts` (Telegram's file types) in step 5. No other refactor of the released Telegram code.
 
 - `client.ts` — `@slack/web-api` and `@slack/socket-mode` behind a small interface (so tests use a fake). Bearer
   tokens go only in the `Authorization` header, never in a URL; the one exception is `tooling.tokens.rotate`, whose
@@ -257,8 +257,8 @@ the text, notice to the sender once for a file that is too big or could not be f
 client id, client secret, app-level token, bot token, bot user, expected installer, owner user, state, oauth failure,
 manifest revision, install state hash + expiry), `slack_people`, `slack_conversations` (key → task, last message ts),
 `slack_events` (event id, message identity, received at, payload until handled, handled mark), `slack_buttons`
-(id → task + interaction or access request), `slack_access_requests`, `slack_muted_threads`, and the shared
-inputs/marks tables moved to `src/chat/`. Secrets are never returned by a tool, written to logs, prompts or task text
+(id → task + interaction or access request), `slack_access_requests`, `slack_muted_threads`, `slack_inputs`
+and `slack_marks` (Slack's own copies of Telegram's input-hash and hourly-limit tables; Telegram's stay as they are). Secrets are never returned by a tool, written to logs, prompts or task text
 (same marker test as Telegram).
 
 ### Bot texts for the owner's approval (Russian / English)
@@ -284,7 +284,7 @@ The app's description in Slack is the coworker's role as the owner wrote it.
 
 ## Order of work (one PR each, review and release per PR)
 
-1. Gateway path for the Allow page; `src/chat/` move; connect (config token, manifest with Socket Mode, install link,
+1. Gateway path for the Allow page; `turns.ts` to `src/chat/`; connect (config token, manifest with Socket Mode, install link,
    OAuth callback with the installer check, states, status, disconnect, forget); the Socket Mode connection and event
    store; DM conversations with the owner; replies (markdown block, chunks, file for long answers, path redaction);
    👀/✅; send tool; skill text.
