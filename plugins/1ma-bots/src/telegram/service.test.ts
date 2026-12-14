@@ -7,6 +7,7 @@ import { handoffStore } from "../integration-keys.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import type { Fetch, TelegramMessage, TelegramUpdate, TelegramUser } from "./api.js";
 import { createTelegram, SENDS_PER_HOUR, STALE_DM_MS, TELEGRAM_HANDOFF_FOLDER } from "./service.js";
+import { DETAIL_MAX } from "./prompts.js";
 import { TelegramStore } from "./store.js";
 import { inputHash, type TurnPick, type TurnRequest } from "./turns.js";
 
@@ -144,6 +145,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     startRefusal: null as BotsError | null,
     missing: [] as string[],
     duringOpen: null as (() => void) | null,
+    duringTitle: null as (() => void) | null,
     resolveFails: 0,
     resolveCalls: 0,
   };
@@ -203,7 +205,10 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
       picks.push(pick);
       return turns.get(threadId) ?? null;
     },
-    threadTitle: async () => "Status check",
+    threadTitle: async () => {
+      state.duringTitle?.();
+      return "Status check";
+    },
     resolveInteraction: async (threadId, interactionId, resolution) => {
       state.resolveCalls += 1;
       if (state.resolveFails > 0) {
@@ -936,6 +941,7 @@ describe("approvals and questions in Telegram", () => {
       },
     ],
   });
+  const typed: TurnRequest = { originPluginId: null, groups: [[{ type: "text", text: "typed" }]] };
   let nextPress = 1;
 
   const paired = async () => {
@@ -1021,32 +1027,60 @@ describe("approvals and questions in Telegram", () => {
     expect(t.state.resolveCalls).toBe(1);
   });
 
-  it("grants exactly the access asked for", async () => {
+  const pointer = {
+    chat_id: OWNER.id,
+    parse_mode: "HTML",
+    text: "«Notifier» задал вопрос, на который проще ответить в 1ma: задача «Status check».",
+  };
+
+  it.each([
+    [
+      "a grant of access",
+      {
+        kind: "approval",
+        availableDecisions: ["allow_once", "deny"],
+        reason: null,
+        subject: {
+          kind: "permission_grant",
+          itemId: "item_1",
+          toolName: null,
+          permissions: {
+            network: { enabled: true },
+            fileSystem: { read: ["/work"], write: ["/work"] },
+          },
+        },
+      },
+    ],
+    ["a command too long to show whole", command(`echo ${"x".repeat(DETAIL_MAX)}`)],
+  ])("sends %s to 1ma, never Allow for what the owner was not shown", async (_name, payload) => {
+    const t = await paired();
+    const sent = await t.ask(payload);
+    expect(sent.params).toEqual(pointer);
+  });
+
+  it("shows what the agent wrote as text, whole", async () => {
+    const t = await paired();
+    const line = `echo "<b>${"x".repeat(DETAIL_MAX - 10)}`;
+    const sent = await t.ask(command(line));
+    expect(sent.params.text).toBe(
+      `«Notifier» просит разрешения:\n<b>запустить команду</b>\n<code>${line.replace("<b>", "&lt;b&gt;")}</code>`,
+    );
+  });
+
+  it("names the tool a tool call asks to use", async () => {
     const t = await paired();
     const sent = await t.ask({
       kind: "approval",
       availableDecisions: ["allow_once", "deny"],
       reason: null,
       subject: {
-        kind: "permission_grant",
-        toolName: "fetch",
-        permissions: { network: { enabled: true }, fileSystem: null },
+        kind: "tool_use",
+        itemId: "item_1",
+        tool: "report_export",
+        presentation: { icon: { glyph: "x" }, label: { pending: "Working", completed: "Done" } },
       },
     });
-    await t.press(sent, 0);
-    expect(t.resolutions[0]?.resolution).toEqual({
-      decision: "allow_once",
-      grantedPermissions: { network: { enabled: true }, fileSystem: null },
-    });
-  });
-
-  it("shows what the agent wrote as text, cut to a length Telegram takes", async () => {
-    const t = await paired();
-    const sent = await t.ask(command(`echo "<b>${"x".repeat(2000)}`));
-    const text = sent.params.text as string;
-    expect(text).toContain(`<code>echo "&lt;b&gt;x`);
-    expect(text).not.toContain("<b>x");
-    expect(text.length).toBeLessThan(800);
+    expect(sent.params.text).toMatch(/<code>report_export\nWorking<\/code>$/u);
   });
 
   it("asks a question with one button per option and answers with the option's value", async () => {
@@ -1063,16 +1097,78 @@ describe("approvals and questions in Telegram", () => {
 
   it.each([
     ["several answers", choose(["A", "B"], { multiSelect: true })],
+    [
+      "two questions",
+      {
+        kind: "user_question",
+        questions: ["q1", "q2"].map((id) => ({
+          id,
+          prompt: "Which?",
+          multiSelect: false,
+          allowFreeText: false,
+          required: true,
+          options: [{ label: "A", value: "a" }],
+        })),
+      },
+    ],
     ["no options", choose([])],
+    [
+      "options that read the same on a button",
+      choose([`${"v".repeat(70)} one`, `${"v".repeat(70)} two`]),
+    ],
     ["a request of another kind", { kind: "request_answer", schema: {} }],
   ])("points to the task in 1ma for %s", async (_name, payload) => {
     const t = await paired();
     const sent = await t.ask(payload);
-    expect(sent.params).toEqual({
-      chat_id: OWNER.id,
-      parse_mode: "HTML",
-      text: "«Notifier» задал вопрос, на который проще ответить в 1ma: задача «Status check».",
-    });
+    expect(sent.params).toEqual(pointer);
+  });
+
+  it("sends an approval to the owner alone and a question to its conversation", async () => {
+    const t = await paired();
+    t.db
+      .prepare("UPDATE telegram_conversations SET chat_id = 777 WHERE thread_id = 'thr_t1'")
+      .run();
+    await t.ask(command("ls"));
+    await t.ask(choose(["A", "B"]), "int_2");
+    expect(t.api.sent().map((each) => each.params.chat_id)).toEqual([OWNER.id, 777]);
+  });
+
+  it("marks a pointer answered in 1ma once the task goes on", async () => {
+    const t = await paired();
+    const sent = await t.ask({ kind: "request_answer", schema: {} });
+    t.interactions.set("int_1", "resolved");
+    await t.telegram.onIdle("thr_t1", null);
+    expect(t.edits()).toEqual([
+      expect.objectContaining({ text: `${sent.params.text as string}\n\nОтвет дан в 1ma` }),
+    ]);
+  });
+
+  it.each([
+    ["Telegram first", (telegram: TurnRequest[]) => [...telegram, typed]],
+    ["1ma first", (telegram: TurnRequest[]) => [typed, ...telegram]],
+  ])("sends no request of a turn mixed with 1ma input (%s)", async (_name, mix) => {
+    const t = await paired();
+    t.turns.set("thr_t1", mix(t.telegramTurn("thr_t1", t.started[0]!.message)));
+    await t.ask(command("ls"));
+    await t.ask(choose(["A", "B"]), "int_2");
+    expect(t.api.sent()).toEqual([]);
+  });
+
+  it("sends nothing for a request tied to no turn", async () => {
+    const t = await paired();
+    const picked = t.picks.length;
+    await t.ask({ kind: "plugin", pluginId: "x" }, "int_1", null);
+    await t.ask(command("ls"), "int_2", null);
+    expect(t.api.sent()).toEqual([]);
+    expect(t.picks).toHaveLength(picked);
+  });
+
+  it("sends nothing when the task leaves the bot while its title is read", async () => {
+    const t = await paired();
+    t.state.duringTitle = () => void t.telegram.forgetThread("thr_t1");
+    await t.ask({ kind: "request_answer", schema: {} });
+    expect(t.api.sent()).toEqual([]);
+    expect(t.db.prepare("SELECT count(*) AS n FROM telegram_prompts").get()).toEqual({ n: 0 });
   });
 
   it("sends a request once, and only in a turn that came from Telegram", async () => {

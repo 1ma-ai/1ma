@@ -10,14 +10,9 @@ const CHOICES_MAX = 10;
 
 type Language = keyof typeof telegramText;
 
-interface Granted {
-  fileSystem: { read: string[]; write: string[] } | null;
-  network: { enabled: boolean | null } | null;
-}
-
 // What a button press answers, in the shape bb takes for an interaction.
 export type PromptResolution =
-  | { decision: "allow_once"; grantedPermissions: Granted | null }
+  | { decision: "allow_once"; grantedPermissions: null }
   | { decision: "deny" }
   | { kind: "user_answer"; answers: Record<string, { selected: string[] }> };
 
@@ -37,22 +32,15 @@ export type Prompt = { forOwner: boolean } &
     | { kind: "in1ma" }
   );
 
-const permissions = z.object({
-  fileSystem: z.object({ read: z.array(z.string()), write: z.array(z.string()) }).nullable(),
-  network: z.object({ enabled: z.boolean().nullable() }).nullable(),
-});
-
+// A grant of access (bb's permission_grant) is not here: what it grants does not
+// fit a short message, so it is answered in 1ma.
 const subject = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("command"), command: z.string() }),
   z.object({ kind: z.literal("file_change"), writeScope: z.string().nullable() }),
-  z.object({
-    kind: z.literal("permission_grant"),
-    permissions,
-    toolName: z.string().nullable(),
-  }),
   z.object({ kind: z.literal("plan"), plan: z.string() }),
   z.object({
     kind: z.literal("tool_use"),
+    tool: z.string(),
     presentation: z.object({
       label: z.object({ pending: z.string() }),
       detail: z.string().optional(),
@@ -88,20 +76,15 @@ const detailOf = (value: z.infer<typeof subject>): string => {
       return value.command;
     case "file_change":
       return value.writeScope ?? "";
-    case "permission_grant":
-      return [
-        value.toolName ?? "",
-        ...(value.permissions.fileSystem?.write ?? []),
-        ...(value.permissions.fileSystem?.read ?? []),
-      ]
-        .filter((part) => part !== "")
-        .join("\n");
     case "plan":
       return value.plan;
     case "tool_use":
-      return [value.presentation.label.pending, value.presentation.detail ?? ""]
-        .filter((part) => part !== "")
-        .join(": ");
+      return [
+        value.tool,
+        [value.presentation.label.pending, value.presentation.detail ?? ""]
+          .filter((part) => part !== "")
+          .join(": "),
+      ].join("\n");
   }
 };
 
@@ -116,21 +99,14 @@ export function promptOf(payload: unknown, bot: string, language: Language): Pro
       choices.push({
         label: words.allow,
         outcome: "allowed",
-        resolution: {
-          decision: "allow_once",
-          grantedPermissions:
-            what.kind === "permission_grant"
-              ? {
-                  network: what.permissions.network?.enabled === true ? { enabled: true } : null,
-                  fileSystem: what.permissions.fileSystem,
-                }
-              : null,
-        },
+        resolution: { decision: "allow_once", grantedPermissions: null },
       });
     if (availableDecisions.includes("deny"))
       choices.push({ label: words.deny, outcome: "denied", resolution: { decision: "deny" } });
-    if (choices.length === 0) return { kind: "in1ma", forOwner: true };
-    const detail = cut(detailOf(what).trim(), DETAIL_MAX);
+    // Allow grants the whole request, so the owner sees all of it or answers in 1ma.
+    const detail = detailOf(what).trim();
+    if (choices.length === 0 || detail.length > DETAIL_MAX)
+      return { kind: "in1ma", forOwner: true };
     const html = [
       escapeTelegramHtml(words.asksPermission(bot)),
       `<b>${escapeTelegramHtml(words.actions[what.kind])}</b>`,
@@ -142,20 +118,23 @@ export function promptOf(payload: unknown, bot: string, language: Language): Pro
   if (asQuestion.success) {
     const [only, ...rest] = asQuestion.data.questions;
     const options = only?.options ?? [];
+    const labels = options.map((option) => cut(option.label, LABEL_MAX));
     if (
       only === undefined ||
       rest.length > 0 ||
       only.multiSelect ||
       options.length === 0 ||
-      options.length > CHOICES_MAX
+      options.length > CHOICES_MAX ||
+      // Two buttons that read the same would hide which answer is which.
+      new Set(labels).size < labels.length
     )
       return { kind: "in1ma", forOwner: false };
     return {
       kind: "buttons",
       forOwner: false,
       html: escapeTelegramHtml(cut(only.prompt.trim(), DETAIL_MAX)),
-      choices: options.map((option) => ({
-        label: cut(option.label, LABEL_MAX),
+      choices: options.map((option, index) => ({
+        label: labels[index]!,
         outcome: "chosen",
         resolution: { kind: "user_answer", answers: { [only.id]: { selected: [option.value] } } },
       })),

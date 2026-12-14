@@ -551,11 +551,9 @@ export function createTelegram(host: TelegramHost) {
   // buttons when they can answer it, otherwise a pointer to the task in 1ma.
   const onPending = (threadId: string, request: WaitingRequest) =>
     reported(threadId, async () => {
-      if (request.status !== "pending") return;
-      const found = await answering(
-        threadId,
-        request.turnId === null ? { ended: false } : { turnId: request.turnId },
-      );
+      // A request of no turn (a plugin's card) cannot be tied to Telegram.
+      if (request.status !== "pending" || request.turnId === null) return;
+      const found = await answering(threadId, { turnId: request.turnId });
       if (found?.bot.owner == null) return;
       const { bot, conversation } = found;
       const owner = found.bot.owner;
@@ -578,6 +576,13 @@ export function createTelegram(host: TelegramHost) {
               telegramText[language].answerIn1ma(botName, await host.threadTitle(threadId)),
             );
       const chatId = prompt.forOwner ? owner.tgId : conversation.chatId;
+      // The title was awaited: the task may have left the bot meanwhile.
+      if (
+        host.botOfThread(threadId) !== bot.botId ||
+        store.conversation(conversation.key)?.threadId !== threadId ||
+        store.bot(bot.botId)?.token !== bot.token
+      )
+        return;
       const added = store.addPrompt(
         {
           id,
@@ -587,7 +592,6 @@ export function createTelegram(host: TelegramHost) {
           chatId,
           html,
           choices: prompt.kind === "buttons" ? prompt.choices : [],
-          closed: prompt.kind !== "buttons",
         },
         host.now(),
       );

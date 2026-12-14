@@ -1587,6 +1587,12 @@ export default function botsPlugin(
 
   // bb tells of a letter its queue gave to a turn and of one the owner removed
   // from the queue, but not while the plugin is not running, and of nothing else.
+  // A task deleted while the plugin did not hear it: as on thread.deleted.
+  const forgetGone = async (threadId: string) => {
+    store.forgetThread(threadId);
+    await telegram.forgetThread(threadId);
+  };
+
   // The queue leaves out what it is handing over right now, so a letter is gone
   // when it is neither there nor taken for an hour.
   let missingSince = new Map<string, number>();
@@ -1602,7 +1608,7 @@ export default function botsPlugin(
         const { token, threadId } = letter;
         if (queued.has(token)) continue;
         if (await isDeleted(threadId)) {
-          store.forgetThread(threadId);
+          await forgetGone(threadId);
           continue;
         }
         let at: number | null;
@@ -1630,7 +1636,7 @@ export default function botsPlugin(
     rows: ReadonlyMap<string, ThreadRow>,
   ) => {
     for (const threadId of threadIds)
-      if (!rows.has(threadId) && (await isDeleted(threadId))) store.forgetThread(threadId);
+      if (!rows.has(threadId) && (await isDeleted(threadId))) await forgetGone(threadId);
   };
 
   // Continuations, each after the one it continues: bb lists them in no order a

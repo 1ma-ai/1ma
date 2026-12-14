@@ -803,7 +803,7 @@ describe("a bot's Telegram bot", () => {
   it("asks the owner in Telegram before a command and goes on after Allow", async () => {
     const { bot } = fixture;
     const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
-    telegram.send(OWNER, "/new [stub:ask Run the build]");
+    telegram.send(OWNER, "/new [stub:ask Build from Telegram]");
     const asked = await waitFor(
       "the approval in Telegram",
       60 * SECOND,
@@ -819,9 +819,15 @@ describe("a bot's Telegram bot", () => {
     const task = (await conversations(bot.id)).find((row) => !before.has(row.threadId))?.threadId;
     assert.ok(task, "the message started a task");
     telegram.press(OWNER, asked.messageId, buttons[0].callback_data);
-    await waitFor("the task to go on", 60 * SECOND, async () =>
-      stubRecords().some((entry) => entry.kind === "asked" && entry.title === "Run the build"),
+    const decided = await waitFor(
+      "the task to go on",
+      60 * SECOND,
+      async () =>
+        stubRecords().find(
+          (entry) => entry.kind === "asked" && entry.title === "Build from Telegram",
+        ) ?? null,
     );
+    assert.equal(decided.outcome?.optionId, "allow", "Allow in Telegram allowed the command");
     await waitStatus(task, "idle");
     const edited = telegram.sent("editMessageText").at(-1)?.params;
     assert.equal(edited?.message_id, asked.messageId);

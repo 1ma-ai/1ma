@@ -845,7 +845,6 @@ export const telegramText = {
     actions: {
       command: "run a command",
       file_change: "change files",
-      permission_grant: "grant access",
       plan: "approve a plan",
       tool_use: "use a tool",
     },
@@ -875,7 +874,6 @@ export const telegramText = {
     actions: {
       command: "запустить команду",
       file_change: "изменить файлы",
-      permission_grant: "дать доступ",
       plan: "утвердить план",
       tool_use: "использовать инструмент",
     },

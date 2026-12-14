@@ -41,8 +41,8 @@ export const TELEGRAM_TABLES = `
   );
 `;
 
-// A request a task waits on, sent to Telegram: buttons answer it until it
-// is closed.
+// A request a task waits on, sent to Telegram: its buttons answer it, or it
+// points to 1ma, until it is closed.
 export const TELEGRAM_PROMPT_TABLE = `
   CREATE TABLE telegram_prompts (
     id TEXT PRIMARY KEY,
@@ -326,13 +326,13 @@ export class TelegramStore {
   }
 
   // Only the first time a request is seen: false when it already went.
-  addPrompt(prompt: Omit<SentPrompt, "messageId">, at: number): boolean {
+  addPrompt(prompt: Omit<SentPrompt, "messageId" | "closed">, at: number): boolean {
     return (
       this.db
         .prepare(
           `INSERT OR IGNORE INTO telegram_prompts
-             (id, bot_id, thread_id, interaction_id, chat_id, html, choices, closed, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, bot_id, thread_id, interaction_id, chat_id, html, choices, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           prompt.id,
@@ -342,7 +342,6 @@ export class TelegramStore {
           prompt.chatId,
           prompt.html,
           JSON.stringify(prompt.choices),
-          prompt.closed ? 1 : 0,
           at,
         ).changes === 1
     );
