@@ -14,11 +14,13 @@
 | `orca/shared/connectors/slack-message-markup.ts`      | `src/shared/connectors/slack-message-markup.ts`                     |
 | `orca/shared/connectors/slack-message-markup.test.ts` | `src/shared/connectors/slack-message-markup.test.ts`                |
 | `orca/shared/connector-bot-slack-contract.ts`         | `src/shared/connector-bot-slack-contract.ts`, строки 7–25 и 158–175 |
+| `orca/shared/connector-asker-prompt.ts`               | `src/shared/connector-asker-prompt.ts`, строки 33 и 43–52           |
 
 Из `connector-bot-slack-contract.ts` взяты только два куска без изменений: проверка вида
 вставленного ключа (`slackConfigTokenKind`) и очистка причины отказа Slack
 (`sanitizeSlackRefusalDetail`); остальная часть файла — контракт облака Orca, его
-в 1ma нет. Внешних зависимостей нет. Оформление Orca сохранено, поэтому каталог исключён
+в 1ma нет. Из `connector-asker-prompt.ts` взяты только имя человека в строке
+для агента (`shownName`) и его предел длины. Внешних зависимостей нет. Оформление Orca сохранено, поэтому каталог исключён
 из `oxfmt` и `oxlint`. Свой код 1ma — в остальных файлах `src/slack/`.
 
 ## Правки 1ma
