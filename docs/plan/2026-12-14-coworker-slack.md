@@ -118,11 +118,11 @@ In the owner's own turn, in a task of the coworker (as Telegram):
      coworker: app id, client id, client secret, signing secret, route, state `created`, manifest revision.
    - The install link: `oauth_authorize_url` with our `redirect_uri` and a one-time `state` (random, 30 minutes,
      single use). The tool returns it; the agent tells the owner to open it and click Allow.
-   Slack's refusal reasons are shown through Orca's sanitiser (`sanitizeSlackRefusalDetail`: control and bidi
-   characters collapsed, `xox*`/`xapp`/`xwfp` tokens replaced, 500 characters) — commit 1383bddc1 shows why.
-   Timeouts or an answer we could not read after `apps.manifest.create` was sent → state `uncertain` (Orca): the
-   agent tells the owner to check api.slack.com/apps for an app with the coworker's name and delete it before trying
-   again.
+     Slack's refusal reasons are shown through Orca's sanitiser (`sanitizeSlackRefusalDetail`: control and bidi
+     characters collapsed, `xox*`/`xapp`/`xwfp` tokens replaced, 500 characters) — commit 1383bddc1 shows why.
+     Timeouts or an answer we could not read after `apps.manifest.create` was sent → state `uncertain` (Orca): the
+     agent tells the owner to check api.slack.com/apps for an app with the coworker's name and delete it before trying
+     again.
 3. The owner clicks Allow. Slack sends the browser to `https://hooks.1ma.ai/s/<route>/<token>?code=…&state=…`. The
    intake checks `state`, calls `oauth.v2.access`, stores the bot token, `bot_user_id`, `team.id`, and the installing
    user (`authed_user.id`) as the **owner in Slack** — the counterpart of Telegram's pair code: the link exists only
@@ -246,17 +246,17 @@ Shown to the owner as a mockup with a question card before the step that uses th
 Telegram already has (approvals, questions, limits, failures, file notices except their platform word) keep their
 approved wording. New for Slack:
 
-| Where | Russian | English |
-| --- | --- | --- |
-| Browser after Allow | «Готово: <имя> подключён к Slack. Можно закрыть страницу и вернуться в 1ma.» | "Done: <name> is connected to Slack. You can close this page and go back to 1ma." |
-| Browser, link expired or used | «Ссылка устарела. Попросите <имя> в 1ma дать новую.» | "This link has expired. Ask <name> in 1ma for a new one." |
-| Browser, a guest or bot clicked | «Подключить может только участник рабочего пространства, не гость.» | "Only a full member of the workspace can connect it, not a guest." |
-| Greeting to the owner's DM | «Привет! Я <имя>. Пишите мне здесь или упомяните меня в канале.» | "Hi! I'm <name>. Write to me here or mention me in a channel." |
-| Note to a person without access | «Мне могут писать только люди, которых добавил <владелец>.» [Запросить доступ] | "Only people <owner> added can ask me." [Request access] |
-| After the press | «Запрос отправлен <владелец>.» | "Request sent to <owner>." |
-| Owner's DM | «<имя> (@ник) просит доступ к <коворкер>.» [Разрешить] [Отклонить] | "<name> (@handle) asks to talk to <coworker>." [Allow] [Decline] |
-| To the person when allowed | «<владелец> дал вам доступ. Пишите.» | "<owner> gave you access. Go ahead." |
-| File over the limit | «Файл больше 30 МБ: 1ma принимает файлы до 30 МБ. Пришлите ссылку на него.» | "The file is over 30 MB: 1ma takes files up to 30 MB. Send a link to it instead." |
+| Where                           | Russian                                                                        | English                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Browser after Allow             | «Готово: <имя> подключён к Slack. Можно закрыть страницу и вернуться в 1ma.»   | "Done: <name> is connected to Slack. You can close this page and go back to 1ma." |
+| Browser, link expired or used   | «Ссылка устарела. Попросите <имя> в 1ma дать новую.»                           | "This link has expired. Ask <name> in 1ma for a new one."                         |
+| Browser, a guest or bot clicked | «Подключить может только участник рабочего пространства, не гость.»            | "Only a full member of the workspace can connect it, not a guest."                |
+| Greeting to the owner's DM      | «Привет! Я <имя>. Пишите мне здесь или упомяните меня в канале.»               | "Hi! I'm <name>. Write to me here or mention me in a channel."                    |
+| Note to a person without access | «Мне могут писать только люди, которых добавил <владелец>.» [Запросить доступ] | "Only people <owner> added can ask me." [Request access]                          |
+| After the press                 | «Запрос отправлен <владелец>.»                                                 | "Request sent to <owner>."                                                        |
+| Owner's DM                      | «<имя> (@ник) просит доступ к <коворкер>.» [Разрешить] [Отклонить]             | "<name> (@handle) asks to talk to <coworker>." [Allow] [Decline]                  |
+| To the person when allowed      | «<владелец> дал вам доступ. Пишите.»                                           | "<owner> gave you access. Go ahead."                                              |
+| File over the limit             | «Файл больше 30 МБ: 1ma принимает файлы до 30 МБ. Пришлите ссылку на него.»    | "The file is over 30 MB: 1ma takes files up to 30 MB. Send a link to it instead." |
 
 The app's description in Slack is the coworker's role as the owner wrote it.
 
