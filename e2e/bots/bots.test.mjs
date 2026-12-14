@@ -712,6 +712,14 @@ describe("routines on a real server", () => {
 describe("a bot's Telegram bot", () => {
   const telegram = fakeTelegram();
   const OWNER = { id: 5005, is_bot: false, first_name: "Owner", language_code: "en" };
+  const PERSON = {
+    id: 6006,
+    is_bot: false,
+    first_name: "Ivan",
+    username: "ivan_e2e",
+    language_code: "en",
+  };
+  const STRANGER = { id: 7007, is_bot: false, first_name: "Eve", language_code: "en" };
   const fixture = {};
   const lastOutput = (name) =>
     stubRecords()
@@ -837,14 +845,6 @@ describe("a bot's Telegram bot", () => {
 
   it("lets a person the owner added write, and keeps strangers out", async () => {
     const { bot } = fixture;
-    const PERSON = {
-      id: 6006,
-      is_bot: false,
-      first_name: "Ivan",
-      username: "ivan_e2e",
-      language_code: "en",
-    };
-    const STRANGER = { id: 7007, is_bot: false, first_name: "Eve", language_code: "en" };
     const to = (chatId, text) =>
       telegram.sent().some((call) => call.params.chat_id === chatId && call.params.text === text);
     telegram.send(OWNER, "/add");
@@ -885,6 +885,58 @@ describe("a bot's Telegram bot", () => {
       false,
       "the stranger's text reached no task",
     );
+  });
+
+  it("joins only a group the owner adds and answers a mention or a reply there, in the group", async () => {
+    const bot = fixture.bot;
+    const GROUP = { id: -1_000_000_500, type: "supergroup", title: "E2E team" };
+    const OTHER = { id: -1_000_000_600, type: "supergroup", title: "Not ours" };
+    const mention = `@${BOT_USER.username}`;
+    const inGroup = (text) =>
+      telegram.sent().find((call) => call.params.chat_id === GROUP.id && call.params.text === text);
+
+    telegram.join(STRANGER, OTHER);
+    await waitFor("the bot leaving a stranger's group", 60 * SECOND, async () =>
+      telegram.sent("leaveChat").some((call) => call.params.chat_id === OTHER.id),
+    );
+    telegram.join(OWNER, GROUP);
+    await waitFor("the greeting in the owner's group", 60 * SECOND, async () =>
+      telegram
+        .sent()
+        .some(
+          (call) =>
+            call.params.chat_id === GROUP.id && /mention @courier_e2e_bot/u.test(call.params.text),
+        ),
+    );
+
+    const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
+    telegram.sendIn(GROUP, STRANGER, `${mention} [stub:reply stranger in the group]`);
+    telegram.sendIn(GROUP, PERSON, "[stub:reply not addressed]");
+    const asked = telegram.sendIn(GROUP, PERSON, `${mention} [stub:reply Hello group]`);
+    const answer = await waitFor("the answer in the group", 60 * SECOND, async () =>
+      inGroup("Hello group"),
+    );
+    assert.equal(answer.params.reply_parameters?.message_id, asked.message.message_id);
+    telegram.sendIn(GROUP, OWNER, "[stub:reply Still the same task]", {
+      reply_to_message: {
+        message_id: answer.messageId,
+        date: Math.floor(Date.now() / 1000),
+        chat: GROUP,
+        from: BOT_USER,
+        text: "Hello group",
+      },
+    });
+    await waitFor("the answer to the reply", 60 * SECOND, async () =>
+      inGroup("Still the same task"),
+    );
+    const started = (await conversations(bot.id)).filter((row) => !before.has(row.threadId));
+    assert.equal(started.length, 1, "the mention and the reply went to one task");
+    for (const text of ["stranger in the group", "not addressed"])
+      assert.equal(
+        stubRecords().some((entry) => entry.kind === "prompt" && entry.text.includes(text)),
+        false,
+        `"${text}" reached no task`,
+      );
   });
 });
 

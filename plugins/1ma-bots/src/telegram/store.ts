@@ -85,6 +85,28 @@ export const TELEGRAM_MARKS_TABLE = `
   CREATE INDEX telegram_marks_key ON telegram_marks (bot_id, key, at);
 `;
 
+// Groups the owner added the bot to (step 4), and which conversation each
+// message there belongs to, so a reply finds its task also after a restart.
+export const TELEGRAM_GROUP_TABLES = `
+  CREATE TABLE telegram_groups (
+    bot_id TEXT NOT NULL,
+    chat_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (bot_id, chat_id)
+  );
+  CREATE TABLE telegram_messages (
+    bot_id TEXT NOT NULL,
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    conversation_key TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (bot_id, chat_id, message_id)
+  );
+  CREATE INDEX telegram_messages_at ON telegram_messages (bot_id, at);
+  ALTER TABLE telegram_conversations ADD COLUMN reply_to INTEGER;
+`;
+
 export const TELEGRAM_BOT_TABLES = [
   "telegram_bots",
   "telegram_conversations",
@@ -93,6 +115,8 @@ export const TELEGRAM_BOT_TABLES = [
   "telegram_prompts",
   "telegram_people",
   "telegram_marks",
+  "telegram_groups",
+  "telegram_messages",
 ] as const;
 
 // What reached Telegram's queue before a bot was connected, or while it was
@@ -153,6 +177,8 @@ export interface Conversation {
   botId: string;
   chatId: number;
   threadId: string;
+  // In a group: the last message the task was given, which its answer replies to.
+  replyTo?: number | null;
 }
 
 export interface SentPrompt {
@@ -213,6 +239,12 @@ const personOf = (row: PersonRow): Person => ({
 });
 
 export const dmKey = (botId: string, chatId: number) => `${botId}:${chatId}:dm`;
+export const topicKey = (botId: string, chatId: number, topicId: number) =>
+  `${botId}:${chatId}:topic:${topicId}`;
+export const chainKey = (botId: string, chatId: number, rootId: number) =>
+  `${botId}:${chatId}:chain:${rootId}`;
+// A group's messages are kept this long to find a reply's conversation.
+export const MESSAGES_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 export class TelegramStore {
   constructor(private readonly db: Database.Database) {}
@@ -412,13 +444,108 @@ export class TelegramStore {
 
   conversation(key: string): Conversation | null {
     const row = this.db
-      .prepare<[string], { key: string; bot_id: string; chat_id: number; thread_id: string }>(
-        "SELECT key, bot_id, chat_id, thread_id FROM telegram_conversations WHERE key = ?",
+      .prepare<
+        [string],
+        { key: string; bot_id: string; chat_id: number; thread_id: string; reply_to: number | null }
+      >(
+        "SELECT key, bot_id, chat_id, thread_id, reply_to FROM telegram_conversations WHERE key = ?",
       )
       .get(key);
     return row === undefined
       ? null
-      : { key: row.key, botId: row.bot_id, chatId: row.chat_id, threadId: row.thread_id };
+      : {
+          key: row.key,
+          botId: row.bot_id,
+          chatId: row.chat_id,
+          threadId: row.thread_id,
+          replyTo: row.reply_to,
+        };
+  }
+
+  // The message a group conversation's next answer replies to.
+  replyTo(key: string, messageId: number): void {
+    this.db
+      .prepare("UPDATE telegram_conversations SET reply_to = ? WHERE key = ?")
+      .run(messageId, key);
+  }
+
+  // Only while the bot is still paired with the owner who added it.
+  admitGroup(botId: string, ownerTgId: number, chatId: number, title: string, at: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT INTO telegram_groups (bot_id, chat_id, title, added_at)
+           SELECT ?, ?, ?, ? WHERE EXISTS (
+             SELECT 1 FROM telegram_bots WHERE bot_id = ? AND owner_tg_id = ?
+           )
+           ON CONFLICT (bot_id, chat_id) DO UPDATE SET title = excluded.title`,
+        )
+        .run(botId, chatId, title, at, botId, ownerTgId).changes === 1
+    );
+  }
+
+  group(botId: string, chatId: number): { title: string } | null {
+    return (
+      this.db
+        .prepare<[string, number], { title: string }>(
+          "SELECT title FROM telegram_groups WHERE bot_id = ? AND chat_id = ?",
+        )
+        .get(botId, chatId) ?? null
+    );
+  }
+
+  noteGroup(botId: string, chatId: number, title: string): void {
+    this.db
+      .prepare("UPDATE telegram_groups SET title = ? WHERE bot_id = ? AND chat_id = ?")
+      .run(title, botId, chatId);
+  }
+
+  // A basic group that became a supergroup has a new id; the owner's
+  // admission goes with it.
+  moveGroup(botId: string, from: number, to: number): void {
+    this.db
+      .prepare("UPDATE OR IGNORE telegram_groups SET chat_id = ? WHERE bot_id = ? AND chat_id = ?")
+      .run(to, botId, from);
+  }
+
+  // The bot left the group or was removed: nothing of it stays, and the
+  // questions still open there come back to take their buttons off.
+  leaveGroup(botId: string, chatId: number): SentPrompt[] {
+    return this.db.transaction(() => {
+      for (const table of ["telegram_groups", "telegram_messages", "telegram_conversations"])
+        this.db.prepare(`DELETE FROM ${table} WHERE bot_id = ? AND chat_id = ?`).run(botId, chatId);
+      return this.db
+        .prepare<[string, number], PromptRow>(
+          "DELETE FROM telegram_prompts WHERE bot_id = ? AND chat_id = ? RETURNING *",
+        )
+        .all(botId, chatId)
+        .filter((prompt) => prompt.closed === 0)
+        .map(promptOfRow);
+    })();
+  }
+
+  noteMessage(botId: string, chatId: number, messageId: number, key: string, at: number): void {
+    this.db.transaction(() => {
+      this.db
+        .prepare("DELETE FROM telegram_messages WHERE bot_id = ? AND at <= ?")
+        .run(botId, at - MESSAGES_KEPT_MS);
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO telegram_messages (bot_id, chat_id, message_id, conversation_key, at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(botId, chatId, messageId, key, at);
+    })();
+  }
+
+  conversationOfMessage(botId: string, chatId: number, messageId: number): string | null {
+    return (
+      this.db
+        .prepare<[string, number, number], { conversation_key: string }>(
+          "SELECT conversation_key FROM telegram_messages WHERE bot_id = ? AND chat_id = ? AND message_id = ?",
+        )
+        .get(botId, chatId, messageId)?.conversation_key ?? null
+    );
   }
 
   conversationOfThread(threadId: string, botId: string): Conversation | null {

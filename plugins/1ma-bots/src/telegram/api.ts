@@ -115,6 +115,7 @@ export interface TelegramUser {
 export interface TelegramChat {
   id: number;
   type: "private" | "group" | "supergroup" | "channel";
+  title?: string;
 }
 
 export interface TelegramMessage {
@@ -126,6 +127,12 @@ export interface TelegramMessage {
   caption?: string;
   // The owner picked people in Telegram's contact picker (KeyboardButtonRequestUsers).
   users_shared?: { request_id: number; users: TelegramSharedUser[] };
+  // In groups (step 4).
+  reply_to_message?: TelegramMessage;
+  message_thread_id?: number;
+  is_topic_message?: boolean;
+  migrate_to_chat_id?: number;
+  migrate_from_chat_id?: number;
 }
 
 export interface TelegramSharedUser {
@@ -142,6 +149,7 @@ export interface TelegramUpdate {
     chat: TelegramChat;
     from: TelegramUser;
     new_chat_member: { status: string };
+    old_chat_member?: { status: string };
   };
   callback_query?: TelegramCallbackQuery;
 }

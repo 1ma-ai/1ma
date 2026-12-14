@@ -106,6 +106,33 @@ export function fakeTelegram() {
       wake();
       return update;
     },
+    // Telegram's notice that `from` added the bot to `chat` (or changed its status there).
+    join(from, chat, status = "member") {
+      const update = {
+        update_id: nextUpdate++,
+        my_chat_member: { chat, from, new_chat_member: { status } },
+      };
+      updates.push(update);
+      wake();
+      return update;
+    },
+    // A message from `from` in the group `chat`; `extra` adds a reply or a topic.
+    sendIn(chat, from, text, extra = {}) {
+      const update = {
+        update_id: nextUpdate++,
+        message: {
+          message_id: nextMessage++,
+          date: Math.floor(Date.now() / 1000),
+          chat,
+          from,
+          text,
+          ...extra,
+        },
+      };
+      updates.push(update);
+      wake();
+      return update;
+    },
     // A press on an inline button of a message the bot sent to `from`.
     press(from, messageId, data) {
       const update = {
