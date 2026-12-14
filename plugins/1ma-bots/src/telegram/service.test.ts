@@ -974,6 +974,18 @@ describe("files from Telegram", () => {
     expect(t.warnings.join("\n")).not.toContain("/file/bot");
   });
 
+  it("sends the notice about a missing file again when Telegram held the first one back", async () => {
+    const t = await paired();
+    t.api.fail("sendMessage", { status: 429, retryAfter: 1 });
+    const big = sent(t, OWNER, { video: { file_id: "film", file_size: 25 * MB } });
+    await t.deliver(big);
+    expect(t.api.sent().map((each) => each.params.text)).toEqual([
+      telegramText.ru.fileTooLarge,
+      telegramText.ru.fileTooLarge,
+    ]);
+    expect(t.started).toEqual([]);
+  });
+
   it("gives the task an album as one message, also when its parts come a moment apart", async () => {
     const t = await paired();
     const part = (file_id: string, extra: Partial<TelegramMessage> = {}) =>

@@ -46,7 +46,7 @@ import { coworkerProvider, isNewAppThread, mentionedCoworkers } from "./src/cowo
 import { botInstructions } from "./src/instructions.js";
 import { KEY_TOOLS, handoffStore, keyTools, type KeyHost } from "./src/integration-keys.js";
 import { telegramApiBase, type Fetch } from "./src/telegram/api.js";
-import { attachFiles } from "./src/telegram/attach.js";
+import { attachFiles, reusedUploads } from "./src/telegram/attach.js";
 import type { InboundFile } from "./src/telegram/media.js";
 import { createTelegram, TELEGRAM_TOOLS } from "./src/telegram/service.js";
 import { turnRequests, TURN_EVENT_TYPES } from "./src/telegram/turns.js";
@@ -1884,15 +1884,17 @@ export default function botsPlugin(
     return { type: "host", hostId: source.hostId, workspace };
   };
 
+  const uploads = reusedUploads(() => Date.now());
   const attach = (projectId: string, files: readonly InboundFile[]) =>
     attachFiles(
-      async (file) =>
+      uploads(projectId, async (file) =>
         bb.sdk.projects.attachments.upload({
           projectId,
           clientFile: file.bytes,
           filename: file.name,
           mimeType: file.mimeType,
         }),
+      ),
       files,
     );
 

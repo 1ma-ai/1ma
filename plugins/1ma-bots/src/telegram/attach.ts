@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
 import { telegramAgentText } from "../../strings.js";
 import { BotsError } from "../errors.js";
@@ -25,6 +26,34 @@ export type Upload = (file: {
   name: string;
   mimeType: string;
 }) => Promise<Uploaded>;
+
+// As long as an update can be tried again (a direct message stays a day).
+export const UPLOAD_REUSE_MS = 24 * 60 * 60 * 1000;
+
+// An update tried again (the task would not start, 1ma was away) uploads
+// nothing twice: the same file into the same project reuses its first upload,
+// so a retry never fills the disk with copies.
+export function reusedUploads(now: () => number) {
+  const kept = new Map<string, { at: number; uploaded: Promise<Uploaded> }>();
+  return (projectId: string, upload: Upload): Upload =>
+    async (file) => {
+      const at = now();
+      for (const [key, entry] of kept) {
+        if (at - entry.at < UPLOAD_REUSE_MS) break;
+        kept.delete(key);
+      }
+      const digest = createHash("sha256").update(file.bytes).digest("hex");
+      const key = JSON.stringify([projectId, file.name, file.mimeType, digest]);
+      const found = kept.get(key);
+      if (found !== undefined) return found.uploaded;
+      const uploaded = upload(file);
+      kept.set(key, { at, uploaded });
+      uploaded.catch(() => {
+        if (kept.get(key)?.uploaded === uploaded) kept.delete(key);
+      });
+      return uploaded;
+    };
+}
 
 // Files a message brought from outside become attachments of the task's
 // message, as files added in 1ma do. An image type a turn cannot show goes

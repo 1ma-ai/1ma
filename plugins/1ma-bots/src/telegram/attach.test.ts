@@ -1,7 +1,7 @@
 import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
 import { describe, expect, it } from "vitest";
 import { BotsError } from "../errors.js";
-import { attachFiles, type Upload } from "./attach.js";
+import { attachFiles, reusedUploads, UPLOAD_REUSE_MS, type Upload } from "./attach.js";
 import type { InboundFile } from "./media.js";
 
 const file = (name: string, mimeType: string): InboundFile => ({
@@ -64,5 +64,43 @@ describe("attachFiles", () => {
       expect(error).not.toBeInstanceOf(BotsError);
       expect(error).toMatchObject({ status });
     }
+  });
+
+  it("uploads a file once while its update is tried again, and again once a try failed", async () => {
+    let clock = 0;
+    const uploads = reusedUploads(() => clock);
+    const made: string[] = [];
+    let outage = 1;
+    const upload =
+      (projectId: string): Upload =>
+      async ({ name, mimeType }) => {
+        if (outage-- > 0)
+          throw new experimental_BbHttpError({
+            status: 503,
+            code: null,
+            message: "HTTP 503",
+            body: null,
+          });
+        made.push(`${projectId}/${name}`);
+        return { type: "localFile", path: `up/${made.length}`, name, mimeType, sizeBytes: 2 };
+      };
+    // Each try fetches the file anew from Telegram.
+    const fresh = () => [file("a.pdf", "application/pdf")];
+    const attempt = (projectId: string) =>
+      attachFiles(uploads(projectId, upload(projectId)), fresh());
+    await expect(attempt("p1")).rejects.toMatchObject({ status: 503 });
+    // The task would not start, try after try (a provider switched off).
+    const tries = await Promise.all([attempt("p1"), attempt("p1")]);
+    for (let n = 0; n < 50; n++) tries.push(await attempt("p1"));
+    expect(made).toEqual(["p1/a.pdf"]);
+    expect(new Set(tries.map((items) => JSON.stringify(items))).size).toBe(1);
+    await attempt("p2");
+    await attachFiles(uploads("p1", upload("p1")), [
+      { ...file("a.pdf", "application/pdf"), bytes: new Uint8Array([9]) },
+    ]);
+    expect(made).toEqual(["p1/a.pdf", "p2/a.pdf", "p1/a.pdf"]);
+    clock = UPLOAD_REUSE_MS;
+    await attempt("p1");
+    expect(made).toHaveLength(4);
   });
 });

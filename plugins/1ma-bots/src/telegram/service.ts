@@ -349,11 +349,14 @@ export function createTelegram(host: TelegramHost) {
       const line = notes.some((note) => note.kind === "too_large")
         ? language.fileTooLarge
         : language.fileFailed;
-      await once(bot.botId, `files:${message.chat.id}:${message.message_id}`, async () => {
+      // Marked once sent: a notice Telegram held back goes again with the retry.
+      const told = `files:${message.chat.id}:${message.message_id}`;
+      if (store.marks(bot.botId, told, host.now() - NOTICE_EVERY_MS) === 0) {
         const sent = await sayIn(apiOf(bot), message, line);
+        count(bot.botId, told);
         // A reply to the notice stays in the conversation.
         if (group !== null) store.noteMessage(bot.botId, message.chat.id, sent, key, host.now());
-      });
+      }
     }
     const heard = new Map<InboundFile, string | null>();
     for (const file of files) if (file.voice) heard.set(file, await host.transcribe(file));
