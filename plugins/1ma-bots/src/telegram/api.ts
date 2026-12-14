@@ -118,23 +118,22 @@ export function telegramApi(token: string, fetch: Fetch, base = TELEGRAM_API_BAS
       }
       if (!response.ok)
         throw new TelegramApiError("download", response.status, `HTTP ${response.status}`);
-      const tooBig = () => new TelegramApiError("download", 400, "file is too big");
-      if (Number(response.headers.get("content-length") ?? 0) > maxBytes) {
-        await response.body?.cancel();
-        throw tooBig();
-      }
+      // Stopping a body that is too big must not decide the error either.
+      const tooBig = async (stop: Promise<void> | undefined) => {
+        await stop?.catch(() => undefined);
+        return new TelegramApiError("download", 400, "file is too big");
+      };
       const parts: Uint8Array[] = [];
       let size = 0;
-      const reader = response.body?.getReader();
       try {
+        if (Number(response.headers.get("content-length") ?? 0) > maxBytes)
+          throw await tooBig(response.body?.cancel());
+        const reader = response.body?.getReader();
         for (;;) {
           const read = await reader?.read();
           if (read === undefined || read.done) break;
           size += read.value.byteLength;
-          if (size > maxBytes) {
-            await reader?.cancel();
-            throw tooBig();
-          }
+          if (size > maxBytes) throw await tooBig(reader?.cancel());
           parts.push(read.value);
         }
       } catch (error) {

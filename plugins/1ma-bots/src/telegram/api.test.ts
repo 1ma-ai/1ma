@@ -81,6 +81,34 @@ describe("telegramApi", () => {
       expect(JSON.stringify(error) + String(error)).not.toContain("AAHmarker");
   });
 
+  it("keeps the address out of an error that stopping a body too big raises", async () => {
+    const refusing = (headers: HeadersInit) =>
+      telegramApi(
+        TOKEN,
+        async (url) =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                controller.enqueue(new Uint8Array(4));
+              },
+              cancel() {
+                throw new Error(`cancel failed for ${url}`);
+              },
+            }),
+            { headers },
+          ),
+        "http://telegram.test",
+      );
+    const sized: HeadersInit[] = [{ "content-length": "8" }, {}];
+    for (const headers of sized) {
+      const error = await refusing(headers)
+        .download("a", 7)
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ status: 400, message: expect.stringContaining("too big") });
+      expect(JSON.stringify(error) + String(error)).not.toContain("AAHmarker");
+    }
+  });
+
   it("returns the result of an accepted call", async () => {
     const api = telegramApi(
       TOKEN,

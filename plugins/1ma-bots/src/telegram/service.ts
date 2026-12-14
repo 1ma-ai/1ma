@@ -72,6 +72,8 @@ const PICK_REQUEST = 1;
 export const PEOPLE_PER_MESSAGE = 20;
 const NOTICE_EVERY_MS = 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+// getUpdates gives at most this many updates at once.
+const UPDATES_PAGE = 100;
 const BACKOFF_MIN_MS = 1_000;
 // How long and how often polling waits for the rest of an album.
 const ALBUM_WAIT_MS = 1_000;
@@ -86,6 +88,11 @@ const lasting = (error: unknown) =>
     error.status >= 400 &&
     error.status < 500 &&
     error.status !== 429);
+
+// A file uploaded into a task's project, as the task's message carries it.
+export type TaskAttachment =
+  | { type: "localImage"; path: string }
+  | { type: "localFile"; path: string; name: string; mimeType?: string; sizeBytes: number };
 
 export interface TelegramHost {
   db: Database.Database;
@@ -110,8 +117,14 @@ export interface TelegramHost {
   handoffs: HandoffStore;
   // The task exists and is not archived.
   threadOpen(threadId: string): Promise<boolean>;
-  // The message and the files it carried, attached to it.
-  sendToThread(threadId: string, message: string, files: readonly InboundFile[]): Promise<void>;
+  // Files a message brought, uploaded into the task's project.
+  attachTo(threadId: string, files: readonly InboundFile[]): Promise<TaskAttachment[]>;
+  // The message and the files uploaded for it.
+  sendToThread(
+    threadId: string,
+    message: string,
+    attached: readonly TaskAttachment[],
+  ): Promise<void>;
   // What the bot's New tasks settings still lack for a task nobody
   // watches start (project, model, permission mode).
   missingStart(botId: string): string[];
@@ -337,7 +350,9 @@ export function createTelegram(host: TelegramHost) {
         ? language.fileTooLarge
         : language.fileFailed;
       await once(bot.botId, `files:${message.chat.id}:${message.message_id}`, async () => {
-        await sayIn(apiOf(bot), message, line);
+        const sent = await sayIn(apiOf(bot), message, line);
+        // A reply to the notice stays in the conversation.
+        if (group !== null) store.noteMessage(bot.botId, message.chat.id, sent, key, host.now());
       });
     }
     const heard = new Map<InboundFile, string | null>();
@@ -387,15 +402,18 @@ export function createTelegram(host: TelegramHost) {
       linked !== null &&
       host.botOfThread(linked.threadId) === bot.botId &&
       store.conversation(key)?.threadId === linked.threadId;
-    if (
-      linked !== null &&
-      stillLinked() &&
-      (await host.threadOpen(linked.threadId)) &&
-      stillLinked()
-    ) {
-      await host.sendToThread(linked.threadId, full, files);
+    // The task is checked again after the files went up: it may have moved meanwhile.
+    const intoLinked = async () => {
+      if (linked === null || !stillLinked() || !(await host.threadOpen(linked.threadId)))
+        return false;
+      if (!stillLinked()) return false;
+      const attached = files.length === 0 ? [] : await host.attachTo(linked.threadId, files);
+      if (!stillLinked()) return false;
+      await host.sendToThread(linked.threadId, full, attached);
       store.touch(key, linked.threadId, host.now());
-    } else {
+      return true;
+    };
+    if (!(await intoLinked())) {
       if (linked !== null) store.unlink(key);
       const named = kept === "" ? (files[0]?.name ?? "") : kept;
       const title = text.title(named.replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
@@ -1004,6 +1022,14 @@ export function createTelegram(host: TelegramHost) {
           const again = await fetchUpdates(0);
           if (again.length <= updates.length) break;
           updates = again;
+        }
+        // A full page holds no more: an album it ends in waits for the next
+        // poll, which starts at its first part.
+        const tail = updates.length >= UPDATES_PAGE ? albumOfUpdate(updates.at(-1)!) : null;
+        if (tail !== null) {
+          let start = updates.length;
+          while (start > 0 && albumOfUpdate(updates[start - 1]!) === tail) start -= 1;
+          if (start > 0) updates = updates.slice(0, start);
         }
       } catch (error) {
         if (signal.aborted) return;

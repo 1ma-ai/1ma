@@ -223,8 +223,11 @@ this block.
 As built (step 5): each file goes through `getFile` and the file address (the token stays out of every error) and is
 uploaded with `projects.attachments.upload` into the task's project; the task's message carries it as a
 `localImage` (JPEG, PNG, GIF, WebP) or `localFile` item after the text, the same items 1ma's composer sends, and the
-text names each file with its type and size. A photo is its largest size up to 5 MB; documents, audio, video and
-video notes are files. A voice message goes through `system.transcribeVoice`; what it heard joins the text (fenced
+text names each file with its type and size. A photo is its largest size up to 5 MB, checked by the size the message gives, the size `getFile`
+gives and the bytes that come, falling back to the next size; documents, audio, video and video notes are files.
+A sender's file name and type keep to letters, digits and a few marks, since 1ma's providers quote them in their own
+attachment line. The files are uploaded first and the task's link and owner are checked again right before the
+send. A voice message goes through `system.transcribeVoice`; what it heard joins the text (fenced
 for a person, like their words), and the file is attached either way. A file Telegram marks as over 20 MB is not
 asked for; the sender hears once, in their language, that it is too big or could not be fetched (texts approved
 14.12.2026), and the task reads which file is missing. A refusal from Telegram skips the file; a passing failure
