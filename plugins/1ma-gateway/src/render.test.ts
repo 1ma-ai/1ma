@@ -7,7 +7,6 @@ import {
   HOOK_PATH,
   LOCAL_PORT,
   ROUTE,
-  SLACK_BODY_MAX,
   SLACK_PATH,
   SLACK_ROUTE,
 } from "./render.js";
@@ -78,13 +77,13 @@ it("routes a Slack Allow page, query and all, to the bots plugin with the app as
   const block = file.slice(file.indexOf("@slack {"), file.indexOf("\thandle {\n\t\trespond 404"));
   expect(block).toContain(`path_regexp slack ${SLACK_PATH}`);
   expect(block).toContain("method GET\n");
-  expect(block).toContain("not header Content-Length *\n");
   expect(block).not.toContain("POST");
-  // Slack's code and state come in the query; it goes on as it came.
-  expect(block).toContain(`rewrite * ${SLACK_ROUTE}?{query}\n`);
+  // Slack's code and state come in the query; it goes on as it came, as a GET
+  // without a body: Caddy drops the body of a GET it rewrites in the proxy.
+  expect(block).toContain(
+    `reverse_proxy 127.0.0.1:38886 {\n\t\t\tmethod GET\n\t\t\trewrite ${SLACK_ROUTE}?{query}\n`,
+  );
   expect(block).toContain("header_up X-1ma-Slack {re.slack.1}");
-  expect(block).toContain(`max_size ${SLACK_BODY_MAX}\n`);
-  expect(block).toContain("reverse_proxy 127.0.0.1:38886");
   // The hook route still drops the query.
   expect(file).toContain(`rewrite * ${ROUTE}?\n`);
 });

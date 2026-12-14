@@ -98,9 +98,7 @@ Telegram's rendering; `attach.ts` (Telegram's file types) in step 5. No other re
 ### Gateway path for the Allow page (step 1)
 
 `1ma-gateway` gets a second public path: `GET /s/<slk_[0-9a-f]{16}>` → `/api/v1/plugins/1ma-bots/http/slack` with
-header `X-1ma-Slack`; it keeps the query string (`code`, `state`, `error`), carries no body (a request that declares one is not
-passed on; Go hides a chunked one from Caddy's matchers, so that is cut to 1 KiB, and the route reads none), and logs
-without address
+header `X-1ma-Slack`; it keeps the query string (`code`, `state`, `error`), carries no body, and logs without address
 or query. The path holds no secret: the app id is public, the one-time `state` is the secret (like Telegram's pair
 code), and `oauth.v2.access` needs the app's client secret, which never leaves the server. So the install link that
 the agent shows the owner contains nothing that stays valid after the 30 minutes. The gateway is released with
