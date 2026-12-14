@@ -162,7 +162,10 @@ async function handlePrompt(message) {
   const { sessionId, prompt } = message.params;
   const parts = (prompt ?? []).filter((part) => part.type === "text").map((part) => part.text);
   const text = parts.join("\n");
-  record({ kind: "prompt", sessionId, text, parts });
+  const links = (prompt ?? [])
+    .filter((part) => part.type === "resource_link")
+    .map((part) => ({ uri: part.uri, name: part.name }));
+  record({ kind: "prompt", sessionId, text, parts, ...(links.length > 0 && { links }) });
   const session = sessions.get(sessionId);
   const call = /\[stub:call (\S+) (\{.*\})\]/s.exec(text);
   const reply = /\[stub:reply ([^\]]*)\]/s.exec(text);

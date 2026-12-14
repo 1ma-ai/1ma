@@ -26,6 +26,8 @@ export const BOT_USER = {
 export function fakeTelegram() {
   const calls = [];
   const updates = [];
+  // The bytes of each file a message carries, by its file_id.
+  const files = new Map();
   const waiting = new Set();
   let nextUpdate = 1;
   let nextMessage = 1;
@@ -41,6 +43,14 @@ export function fakeTelegram() {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString("utf8");
+    const download = /^\/file\/bot([^/]+)\/files\/([\w-]+)$/u.exec(request.url ?? "");
+    if (download !== null) {
+      calls.push({ method: "download", params: { fileId: download[2] }, at: Date.now() });
+      const bytes = download[1] === BOT_TOKEN ? files.get(download[2]) : undefined;
+      response.writeHead(bytes === undefined ? 404 : 200);
+      response.end(bytes);
+      return;
+    }
     const match = /^\/bot([^/]+)\/(\w+)$/u.exec(request.url ?? "");
     if (match === null || match[1] !== BOT_TOKEN) {
       response.writeHead(401, { "content-type": "application/json" });
@@ -52,6 +62,19 @@ export function fakeTelegram() {
     const params = json && body !== "" ? JSON.parse(body) : { multipart: body };
     calls.push({ method, params, at: Date.now() });
     if (method === "getMe") return reply(response, BOT_USER);
+    if (method === "getFile") {
+      const bytes = files.get(params.file_id);
+      if (bytes === undefined) {
+        response.writeHead(400, { "content-type": "application/json" });
+        response.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request" }));
+        return;
+      }
+      return reply(response, {
+        file_id: params.file_id,
+        file_size: bytes.length,
+        file_path: `files/${params.file_id}`,
+      });
+    }
     if (method === "getUpdates") {
       const offset = params.offset ?? 0;
       const deadline = Date.now() + Math.min(params.timeout ?? 0, 5) * 1000;
@@ -94,6 +117,24 @@ export function fakeTelegram() {
           chat: { id: from.id, type: "private" },
           from,
           text,
+        },
+      };
+      updates.push(update);
+      wake();
+      return update;
+    },
+    // A direct message from `from` carrying files: `extra` holds the photo,
+    // document or voice fields and a caption; `content` the bytes by file_id.
+    sendFiles(from, extra, content) {
+      for (const [fileId, bytes] of Object.entries(content)) files.set(fileId, Buffer.from(bytes));
+      const update = {
+        update_id: nextUpdate++,
+        message: {
+          message_id: nextMessage++,
+          date: Math.floor(Date.now() / 1000),
+          chat: { id: from.id, type: "private" },
+          from,
+          ...extra,
         },
       };
       updates.push(update);

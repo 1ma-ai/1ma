@@ -41,6 +41,7 @@ import {
   type SentPrompt,
   type TelegramBot,
 } from "./store.js";
+import { carriesFiles, fetchFiles, type FileNote, type InboundFile } from "./media.js";
 import { promptOf, type PromptResolution } from "./prompts.js";
 import { inputHash, telegramConversationOf, type TurnPick, type TurnRequest } from "./turns.js";
 
@@ -72,6 +73,9 @@ export const PEOPLE_PER_MESSAGE = 20;
 const NOTICE_EVERY_MS = 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const BACKOFF_MIN_MS = 1_000;
+// How long and how often polling waits for the rest of an album.
+const ALBUM_WAIT_MS = 1_000;
+const ALBUM_WAITS = 3;
 const BACKOFF_MAX_MS = 60_000;
 // What retrying cannot change: the bot's own setup (no project, gone) or
 // Telegram refusing the message itself. Anything else is retried.
@@ -106,12 +110,20 @@ export interface TelegramHost {
   handoffs: HandoffStore;
   // The task exists and is not archived.
   threadOpen(threadId: string): Promise<boolean>;
-  sendToThread(threadId: string, message: string): Promise<void>;
+  // The message and the files it carried, attached to it.
+  sendToThread(threadId: string, message: string, files: readonly InboundFile[]): Promise<void>;
   // What the bot's New tasks settings still lack for a task nobody
   // watches start (project, model, permission mode).
   missingStart(botId: string): string[];
   // Starts a task of the bot with its New tasks settings alone; returns its id.
-  startThread(botId: string, message: string, title: string): Promise<string>;
+  startThread(
+    botId: string,
+    message: string,
+    title: string,
+    files: readonly InboundFile[],
+  ): Promise<string>;
+  // What 1ma's voice service hears in a voice message; null when it cannot.
+  transcribe(file: InboundFile): Promise<string | null>;
   turnRequests(threadId: string, pick: TurnPick): Promise<TurnRequest[] | null>;
   threadTitle(threadId: string): Promise<string>;
   resolveInteraction(
@@ -193,6 +205,25 @@ const commandOf = (message: string, username: string) => {
   return { name: name!, rest: rest?.trim() ?? "" };
 };
 
+// The album a message update belongs to, or null.
+const albumOfUpdate = (update: TelegramUpdate) => {
+  const message = update.message;
+  return message?.media_group_id === undefined
+    ? null
+    : `${message.chat.id}:${message.media_group_id}`;
+};
+
+// The task's line about one file the message carried; names and types are the sender's.
+const fileLine = (note: FileNote, heard: ReadonlyMap<InboundFile, string | null>) => {
+  if (note.kind === "too_large") return text.tooLarge(inlineUntrusted(note.name));
+  if (note.kind === "failed") return text.notFetched(inlineUntrusted(note.name));
+  const { file } = note;
+  const name = inlineUntrusted(file.name);
+  const size = file.bytes.byteLength;
+  if (!file.voice) return text.attached(name, inlineUntrusted(file.mimeType), size);
+  return heard.get(file) == null ? text.voiceUnheard(name, size) : text.voiceHeard(name, size);
+};
+
 export function createTelegram(host: TelegramHost) {
   const store = new TelegramStore(host.db);
   const codes = new TelegramClaimCodes(host.now);
@@ -200,6 +231,11 @@ export function createTelegram(host: TelegramHost) {
   let serving: AbortSignal | null = null;
 
   const apiOf = (bot: TelegramBot): TelegramApi => telegramApi(bot.token, host.fetch, host.apiBase);
+  // An album's messages, kept with the one that stands for it (the one with
+  // the caption) while it is handled.
+  const albums = new WeakMap<TelegramMessage, readonly TelegramMessage[]>();
+  const albumOf = (message: TelegramMessage) => albums.get(message) ?? [message];
+  const bringsFiles = (message: TelegramMessage) => albumOf(message).some(carriesFiles);
 
   const say = async (api: TelegramApi, chatId: number, message: string) => {
     await api.call("sendMessage", { chat_id: chatId, text: message });
@@ -282,6 +318,8 @@ export function createTelegram(host: TelegramHost) {
   // A person's text is theirs, not the owner's: named as such and fenced.
   // In a group the conversation is a forum topic or a reply chain, and its
   // answers reply to the last message given to the task.
+  // Its files (an album's too) go with it; what Telegram did not give, the
+  // sender hears about once and the task reads about.
   const forward = async (
     bot: TelegramBot,
     message: TelegramMessage,
@@ -290,8 +328,26 @@ export function createTelegram(host: TelegramHost) {
     group: { key: string; title: string } | null = null,
   ) => {
     const key = group?.key ?? dmKey(bot.botId, message.chat.id);
-    const cut = body.length > TEXT_MAX;
-    const kept = cut ? body.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : body;
+    const parts = albumOf(message);
+    const notes = parts.some(carriesFiles) ? await fetchFiles(apiOf(bot), parts) : [];
+    const files = notes.flatMap((note) => (note.kind === "attached" ? [note.file] : []));
+    if (notes.length > files.length) {
+      const language = telegramText[telegramLanguage(person?.language ?? bot.owner!.language)];
+      const line = notes.some((note) => note.kind === "too_large")
+        ? language.fileTooLarge
+        : language.fileFailed;
+      await once(bot.botId, `files:${message.chat.id}:${message.message_id}`, async () => {
+        await sayIn(apiOf(bot), message, line);
+      });
+    }
+    const heard = new Map<InboundFile, string | null>();
+    for (const file of files) if (file.voice) heard.set(file, await host.transcribe(file));
+    const words = [body, ...[...heard.values()].filter((said) => said !== null)]
+      .filter((said) => said !== "")
+      .join("\n");
+    if (words === "" && files.length === 0) return;
+    const cut = words.length > TEXT_MAX;
+    const kept = cut ? words.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : words;
     // The title is the members' text: on a line of its own, never in the
     // line that says who wrote.
     const where = group === null ? [] : [text.groupTitle(inlineUntrusted(group.title))];
@@ -302,7 +358,7 @@ export function createTelegram(host: TelegramHost) {
               ? text.fromOwner(bot.owner!.name, message.message_id)
               : text.fromOwnerInGroup(bot.owner!.name, message.chat.id, message.message_id),
             ...where,
-            kept,
+            ...(kept === "" ? [] : [kept]),
           ]
         : [
             group === null
@@ -316,9 +372,10 @@ export function createTelegram(host: TelegramHost) {
                   message.message_id,
                 ),
             ...where,
-            fenceQuotedText(kept),
+            ...(kept === "" ? [] : [fenceQuotedText(kept)]),
           ]),
       ...(cut ? [text.cut(TEXT_MAX)] : []),
+      ...notes.map((note) => fileLine(note, heard)),
     ].join("\n");
     const hash = inputHash(full);
     // The same message again (under a new update id, or after a restart that
@@ -336,17 +393,19 @@ export function createTelegram(host: TelegramHost) {
       (await host.threadOpen(linked.threadId)) &&
       stillLinked()
     ) {
-      await host.sendToThread(linked.threadId, full);
+      await host.sendToThread(linked.threadId, full, files);
       store.touch(key, linked.threadId, host.now());
     } else {
       if (linked !== null) store.unlink(key);
-      const title = text.title(kept.replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
-      const threadId = await host.startThread(bot.botId, full, title);
+      const named = kept === "" ? (files[0]?.name ?? "") : kept;
+      const title = text.title(named.replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
+      const threadId = await host.startThread(bot.botId, full, title, files);
       store.link({ key, botId: bot.botId, chatId: message.chat.id, threadId }, host.now());
     }
     store.delivered(hash, bot.botId);
     if (group !== null) {
-      store.noteMessage(bot.botId, message.chat.id, message.message_id, key, host.now());
+      for (const part of parts)
+        store.noteMessage(bot.botId, message.chat.id, part.message_id, key, host.now());
       store.replyTo(key, message.message_id);
     }
     await bestEffort(
@@ -380,7 +439,7 @@ export function createTelegram(host: TelegramHost) {
 
   const startNew = async (bot: TelegramBot, message: TelegramMessage, rest: string) => {
     store.unlink(dmKey(bot.botId, message.chat.id));
-    if (rest !== "") return true;
+    if (rest !== "" || bringsFiles(message)) return true;
     await bestEffort(
       apiOf(bot).call("setMessageReaction", {
         chat_id: message.chat.id,
@@ -430,8 +489,8 @@ export function createTelegram(host: TelegramHost) {
       if (shared.request_id === PICK_REQUEST) await addPeople(bot, owner, shared.users);
       return;
     }
-    const body = message.text ?? message.caption;
-    if (body === undefined) return;
+    const body = message.text ?? message.caption ?? "";
+    if (body === "" && !bringsFiles(message)) return;
     const command = commandOf(body, bot.username);
     if (command?.name === "start" || command?.name === "help") {
       await say(
@@ -513,8 +572,8 @@ export function createTelegram(host: TelegramHost) {
     )
       store.notePerson(bot.botId, person);
     const language = telegramText[telegramLanguage(person.language)];
-    const body = message.text ?? message.caption;
-    if (body === undefined) return;
+    const body = message.text ?? message.caption ?? "";
+    if (body === "" && !bringsFiles(message)) return;
     const command = commandOf(body, bot.username);
     if (command?.name === "start" || command?.name === "help") {
       await say(
@@ -595,7 +654,7 @@ export function createTelegram(host: TelegramHost) {
       )
       .trim();
     const addressed =
-      body !== "" &&
+      (body !== "" || bringsFiles(message)) &&
       (mentions.length > 0 ||
         marks.some(
           (mark) =>
@@ -644,7 +703,11 @@ export function createTelegram(host: TelegramHost) {
         ? null
         : store.conversationOfMessage(bot.botId, chatId, replied, host.now())) ??
       chainKey(bot.botId, chatId, message.message_id);
-    if (said === "" || command?.name === "help" || command?.name === "start") {
+    if (
+      (said === "" && !bringsFiles(message)) ||
+      command?.name === "help" ||
+      command?.name === "start"
+    ) {
       const help = await sayIn(
         api,
         message,
@@ -656,7 +719,7 @@ export function createTelegram(host: TelegramHost) {
     if (person !== null && (await overLimit(bot, person, message, language.overLimit))) return;
     if (fresh !== null) {
       store.unlink(key);
-      if (fresh === "") {
+      if (fresh === "" && !bringsFiles(message)) {
         await bestEffort(
           api.call("setMessageReaction", {
             chat_id: chatId,
@@ -878,6 +941,16 @@ export function createTelegram(host: TelegramHost) {
     await answer();
   };
 
+  // An album's updates come as one: its messages go to the task together.
+  const onUpdates = async (bot: TelegramBot, unit: readonly TelegramUpdate[]) => {
+    if (unit.length === 1) return onUpdate(bot, unit[0]!);
+    const parts = unit.flatMap((update) => (update.message === undefined ? [] : [update.message]));
+    const lead = parts.find((part) => part.caption !== undefined) ?? parts[0];
+    if (lead === undefined) return;
+    albums.set(lead, parts);
+    await onMessage(bot, lead);
+  };
+
   const onUpdate = async (bot: TelegramBot, update: TelegramUpdate) => {
     if (update.message !== undefined) await onMessage(bot, update.message);
     if (update.callback_query !== undefined) await onPress(bot, update.callback_query);
@@ -906,17 +979,32 @@ export function createTelegram(host: TelegramHost) {
     while (!signal.aborted) {
       const bot = store.bot(botId);
       if (bot === null || !POLLED_STATES.includes(bot.state)) return;
-      let updates: TelegramUpdate[];
-      try {
-        updates = await apiOf(bot).call<TelegramUpdate[]>(
+      const fetchUpdates = (timeout: number) =>
+        apiOf(bot).call<TelegramUpdate[]>(
           "getUpdates",
           {
             offset: bot.offset,
-            timeout: LONG_POLL_SECONDS,
+            timeout,
             allowed_updates: ["message", "my_chat_member", "callback_query"],
           },
           signal,
         );
+      let updates: TelegramUpdate[];
+      try {
+        updates = await fetchUpdates(LONG_POLL_SECONDS);
+        // Telegram sends an album as one message per file, moments apart.
+        // When the updates end inside one, the same updates are asked for
+        // again a little later, so the album reaches the task whole.
+        for (
+          let waits = 0;
+          waits < ALBUM_WAITS && updates.length > 0 && albumOfUpdate(updates.at(-1)!) !== null;
+          waits += 1
+        ) {
+          await host.sleep(ALBUM_WAIT_MS, signal);
+          const again = await fetchUpdates(0);
+          if (again.length <= updates.length) break;
+          updates = again;
+        }
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof TelegramApiError && error.status === 401) {
@@ -930,16 +1018,26 @@ export function createTelegram(host: TelegramHost) {
         await wait(error);
         continue;
       }
-      let failed = false;
+      const units: TelegramUpdate[][] = [];
       for (const update of updates) {
+        const last = units.at(-1);
+        const album = albumOfUpdate(update);
+        if (album !== null && last !== undefined && albumOfUpdate(last[0]!) === album)
+          last.push(update);
+        else units.push([update]);
+      }
+      let failed = false;
+      for (const unit of units) {
+        const update = unit[0]!;
         const current = store.bot(botId);
         if (signal.aborted || current === null || current.token !== bot.token) return;
-        if (store.seen(botId, update.update_id)) {
-          store.handled(botId, update.update_id);
+        const fresh = unit.filter((each) => !store.seen(botId, each.update_id));
+        if (fresh.length === 0) {
+          for (const each of unit) store.handled(botId, each.update_id);
           continue;
         }
         try {
-          await onUpdate(current, update);
+          await onUpdates(current, fresh);
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           if (!lasting(error)) {
@@ -971,7 +1069,7 @@ export function createTelegram(host: TelegramHost) {
         }
         failing.delete(update.update_id);
         if (store.bot(botId)?.token !== bot.token) return;
-        store.handled(botId, update.update_id);
+        for (const each of unit) store.handled(botId, each.update_id);
       }
       if (!failed) backoff = BACKOFF_MIN_MS;
     }

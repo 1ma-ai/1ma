@@ -938,6 +938,51 @@ describe("a bot's Telegram bot", () => {
         `"${text}" reached no task`,
       );
   });
+
+  it("hands the files of a Telegram message to the task, readable on disk", async () => {
+    const bot = fixture.bot;
+    const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
+    const photo = Buffer.from("e2e photo bytes");
+    const document = Buffer.from("e2e document bytes");
+    telegram.sendFiles(
+      OWNER,
+      {
+        caption: "/new [stub:reply Got the photo]",
+        caption_entities: [{ type: "bot_command", offset: 0, length: 4 }],
+        photo: [{ file_id: "e2e-photo", width: 4, height: 4, file_size: photo.length }],
+      },
+      { "e2e-photo": photo },
+    );
+    await waitFor("the answer about the photo", 60 * SECOND, async () => answered("Got the photo"));
+    const task = (await conversations(bot.id)).find((row) => !before.has(row.threadId))?.threadId;
+    assert.ok(task, "the photo started a task");
+    await waitStatus(task, "idle");
+    telegram.sendFiles(
+      OWNER,
+      {
+        caption: "[stub:reply Got the file]",
+        document: { file_id: "e2e-doc", file_name: "notes.txt", mime_type: "text/plain" },
+      },
+      { "e2e-doc": document },
+    );
+    await waitFor("the answer about the file", 60 * SECOND, async () => answered("Got the file"));
+    assert.equal(await turnsDone(task), 2, "the file went into the same task");
+    const prompts = stubRecords().filter((entry) => entry.kind === "prompt");
+    const shown = prompts.find((entry) => entry.text.includes("Got the photo"));
+    const onDisk = /\[image attachment on disk: ([^\]]+)\]/u.exec(shown?.text ?? "")?.[1];
+    assert.ok(onDisk, `the photo reached the agent: ${shown?.text}`);
+    assert.deepEqual(readFileSync(onDisk), photo, "the agent reads the photo Telegram gave");
+    const linked = prompts.find((entry) => entry.text.includes("Got the file"));
+    const link = linked?.links?.find((each) => each.name === "notes.txt");
+    assert.ok(link, `the file reached the agent: ${JSON.stringify(linked)}`);
+    assert.deepEqual(readFileSync(fileURLToPath(link.uri)), document);
+    assert.match(linked.text, /Attached from Telegram: notes\.txt \(text\/plain, 18 bytes\)/u);
+    assert.equal(
+      readFileSync(stubLog, "utf8").includes(BOT_TOKEN),
+      false,
+      "the agent never saw the token",
+    );
+  });
 });
 
 describe("1ma-sidebar with the bots block", () => {
