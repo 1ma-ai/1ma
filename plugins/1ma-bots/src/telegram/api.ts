@@ -116,6 +116,7 @@ export interface TelegramChat {
   id: number;
   type: "private" | "group" | "supergroup" | "channel";
   title?: string;
+  is_forum?: boolean;
 }
 
 export interface TelegramMessage {
@@ -148,10 +149,16 @@ export interface TelegramUpdate {
   my_chat_member?: {
     chat: TelegramChat;
     from: TelegramUser;
-    new_chat_member: { status: string };
-    old_chat_member?: { status: string };
+    new_chat_member: TelegramChatMember;
+    old_chat_member: TelegramChatMember;
   };
   callback_query?: TelegramCallbackQuery;
+}
+
+// A restricted member may also have left: then `is_member` is false.
+export interface TelegramChatMember {
+  status: string;
+  is_member?: boolean;
 }
 
 export interface TelegramCallbackQuery {

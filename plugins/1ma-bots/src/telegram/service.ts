@@ -13,6 +13,7 @@ import {
   type Fetch,
   type TelegramApi,
   type TelegramCallbackQuery,
+  type TelegramChatMember,
   type TelegramMessage,
   type TelegramSharedUser,
   type TelegramUpdate,
@@ -30,6 +31,7 @@ import {
 import {
   chainKey,
   dmKey,
+  generalKey,
   POLLED_STATES,
   topicKey,
   type Conversation,
@@ -550,10 +552,15 @@ export function createTelegram(host: TelegramHost) {
   const onGroup = async (bot: TelegramBot, message: TelegramMessage, from: TelegramUser) => {
     const api = apiOf(bot);
     const chatId = message.chat.id;
+    const move = async (from: number, to: number) => {
+      const language = languageOfChat(bot, from);
+      for (const prompt of store.moveGroup(bot.botId, from, to))
+        await closeMessage(bot, prompt, language.closed);
+    };
     if (message.migrate_from_chat_id !== undefined)
-      store.moveGroup(bot.botId, message.migrate_from_chat_id, chatId);
+      await move(message.migrate_from_chat_id, chatId);
     if (message.migrate_to_chat_id !== undefined) {
-      store.moveGroup(bot.botId, chatId, message.migrate_to_chat_id);
+      await move(chatId, message.migrate_to_chat_id);
       return;
     }
     const body = message.text ?? message.caption;
@@ -596,15 +603,18 @@ export function createTelegram(host: TelegramHost) {
     const topic =
       message.is_topic_message === true && message.message_thread_id !== undefined
         ? topicKey(bot.botId, chatId, message.message_thread_id)
-        : null;
+        : message.chat.is_forum === true
+          ? generalKey(bot.botId, chatId)
+          : null;
     const replied = message.reply_to_message?.message_id;
-    // /new leaves the conversation the message would continue.
+    // /new alone ends the conversation it replies to; /new with a request
+    // starts a chain of its own.
     const fresh = command?.name === "new" ? command.rest : null;
     const key =
       topic ??
-      (fresh !== null || replied === undefined
+      ((fresh !== null && fresh !== "") || replied === undefined
         ? null
-        : store.conversationOfMessage(bot.botId, chatId, replied)) ??
+        : store.conversationOfMessage(bot.botId, chatId, replied, host.now())) ??
       chainKey(bot.botId, chatId, message.message_id);
     if (fresh !== null) {
       store.unlink(key);
@@ -637,13 +647,19 @@ export function createTelegram(host: TelegramHost) {
       return;
     }
     const chatId = member.chat.id;
-    if (["left", "kicked"].includes(member.new_chat_member.status)) {
+    const present = (state: TelegramChatMember) =>
+      ["member", "administrator"].includes(state.status) ||
+      (state.status === "restricted" && state.is_member !== false);
+    // A new membership, or one that ended, drops what was kept of an earlier
+    // one: a removal missed while the bot was offline must not admit a
+    // stranger's re-adding.
+    const joined = present(member.new_chat_member) && !present(member.old_chat_member);
+    if (!present(member.new_chat_member) || joined) {
       const language = languageOfChat(bot, chatId);
       for (const prompt of store.leaveGroup(bot.botId, chatId))
         await closeMessage(bot, prompt, language.closed);
-      return;
+      if (!joined) return;
     }
-    if (!["member", "administrator", "restricted"].includes(member.new_chat_member.status)) return;
     if (store.group(bot.botId, chatId) !== null) return;
     const owner = bot.owner;
     if (

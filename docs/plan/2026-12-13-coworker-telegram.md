@@ -99,8 +99,8 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
 
 ### Conversations (steps 1 and 4)
 
-- Key: `<botId>:<chatId>:dm`, `<botId>:<chatId>:topic:<threadId>` (forum topic), `<botId>:<chatId>:chain:<rootId>`
-  (reply chain in an ordinary group). Built from Telegram ids only, never from text.
+- Key: `<botId>:<chatId>:dm`, `<botId>:<chatId>:topic:<threadId>` (forum topic; `topic:general` for a forum's
+  General, whose messages carry no topic id), `<botId>:<chatId>:chain:<rootId>` (reply chain in an ordinary group). Built from Telegram ids only, never from text.
 - A key maps to one coworker task. A new message goes into it (`threads.send`, queued by bb while the task is busy).
   If that task was archived or deleted, a new task starts. `/new` in a DM starts a new task for that chat.
 - Task title: `Telegram: <first 60 chars>`. The task shows in the coworker's list in 1ma; the owner can open it and
@@ -136,17 +136,20 @@ Owner decisions 14.12: «Упомянули или ответили» and «То
   (`telegram_groups`) and greets the group once in the owner's language. A join by anyone else, or a channel, is left
   at once. In a group with no stored admission (a join notice missed before connect or during downtime) the bot
   leaves as soon as it is addressed there; Telegram's member notices are no reason, since the join's own service
-  message may come before `my_chat_member`. Removal of the bot deletes the group's rows and takes the buttons off its
-  open questions. A basic group that becomes a supergroup keeps its admission (`migrate_to_chat_id` /
-  `migrate_from_chat_id`, whichever comes).
+  message may come before `my_chat_member`. A new membership (the old state not a member) first drops any stored
+  admission, so a removal missed during downtime cannot let anyone else re-add the bot; a role change in an admitted
+  group keeps it. Removal of the bot (also restricted with `is_member` false) deletes the group's rows, its inputs
+  included, and takes the buttons off its open questions; the owner's approvals in the DM stay with their task. A
+  basic group that becomes a supergroup keeps its admission (`migrate_to_chat_id` / `migrate_from_chat_id`,
+  whichever comes); the old chat's rows go as on removal.
 - Group privacy stays on (no BotFather change): the bot receives mentions, replies to its messages and commands. It
   reacts only to a mention of `@bot` or a reply to its own message, from the owner or a person the owner added;
   anyone else gets silence. A mention alone or `/help` answers with help; `/new` starts a new task for the topic or
-  chain.
+  chain (a bare `/new` ends the chain it replies to).
 - A forum topic is one conversation. In an ordinary group a conversation is a reply chain: every inbound message
   given to a task and every message the bot sends there is stored with its conversation (`telegram_messages`, 30
   days), because Telegram gives only the immediate parent; a reply resolves through that map, also after a restart.
-  A mention that replies to nothing the bot knows starts a new chain.
+  A mention that replies to nothing the bot knows, or to a message older than the kept 30 days, starts a new chain.
 - The answer, the task's questions and the failure notice go to the group as a reply to the last message given to
   the task (`telegram_conversations.reply_to`), in its topic. Approvals and "answer in 1ma" pointers go only to the
   owner's DM with «Из группы «<title>».» / "From the group "<title>".". A question's buttons in the group may be

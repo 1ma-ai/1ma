@@ -110,7 +110,12 @@ export function fakeTelegram() {
     join(from, chat, status = "member") {
       const update = {
         update_id: nextUpdate++,
-        my_chat_member: { chat, from, new_chat_member: { status } },
+        my_chat_member: {
+          chat,
+          from,
+          new_chat_member: { status },
+          old_chat_member: { status: ["left", "kicked"].includes(status) ? "member" : "left" },
+        },
       };
       updates.push(update);
       wake();

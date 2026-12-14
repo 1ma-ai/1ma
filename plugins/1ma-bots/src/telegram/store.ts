@@ -241,6 +241,8 @@ const personOf = (row: PersonRow): Person => ({
 export const dmKey = (botId: string, chatId: number) => `${botId}:${chatId}:dm`;
 export const topicKey = (botId: string, chatId: number, topicId: number) =>
   `${botId}:${chatId}:topic:${topicId}`;
+// A forum's General topic: its messages carry no topic id.
+export const generalKey = (botId: string, chatId: number) => `${botId}:${chatId}:topic:general`;
 export const chainKey = (botId: string, chatId: number, rootId: number) =>
   `${botId}:${chatId}:chain:${rootId}`;
 // A group's messages are kept this long to find a reply's conversation.
@@ -501,11 +503,17 @@ export class TelegramStore {
   }
 
   // A basic group that became a supergroup has a new id; the owner's
-  // admission goes with it.
-  moveGroup(botId: string, from: number, to: number): void {
-    this.db
-      .prepare("UPDATE OR IGNORE telegram_groups SET chat_id = ? WHERE bot_id = ? AND chat_id = ?")
-      .run(to, botId, from);
+  // admission goes with it. Its old chat takes no more messages, so what was
+  // kept of it goes as on leaving, and its open questions come back.
+  moveGroup(botId: string, from: number, to: number): SentPrompt[] {
+    return this.db.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE OR IGNORE telegram_groups SET chat_id = ? WHERE bot_id = ? AND chat_id = ?",
+        )
+        .run(to, botId, from);
+      return this.leaveGroup(botId, from);
+    })();
   }
 
   // The bot left the group or was removed: nothing of it stays, and the
@@ -514,6 +522,12 @@ export class TelegramStore {
     return this.db.transaction(() => {
       for (const table of ["telegram_groups", "telegram_messages", "telegram_conversations"])
         this.db.prepare(`DELETE FROM ${table} WHERE bot_id = ? AND chat_id = ?`).run(botId, chatId);
+      const prefix = `${botId}:${chatId}:`;
+      this.db
+        .prepare(
+          "DELETE FROM telegram_inputs WHERE bot_id = ? AND substr(conversation_key, 1, length(?)) = ?",
+        )
+        .run(botId, prefix, prefix);
       return this.db
         .prepare<[string, number], PromptRow>(
           "DELETE FROM telegram_prompts WHERE bot_id = ? AND chat_id = ? RETURNING *",
@@ -538,13 +552,19 @@ export class TelegramStore {
     })();
   }
 
-  conversationOfMessage(botId: string, chatId: number, messageId: number): string | null {
+  conversationOfMessage(
+    botId: string,
+    chatId: number,
+    messageId: number,
+    now: number,
+  ): string | null {
     return (
       this.db
-        .prepare<[string, number, number], { conversation_key: string }>(
-          "SELECT conversation_key FROM telegram_messages WHERE bot_id = ? AND chat_id = ? AND message_id = ?",
+        .prepare<[string, number, number, number], { conversation_key: string }>(
+          `SELECT conversation_key FROM telegram_messages
+           WHERE bot_id = ? AND chat_id = ? AND message_id = ? AND at > ?`,
         )
-        .get(botId, chatId, messageId)?.conversation_key ?? null
+        .get(botId, chatId, messageId, now - MESSAGES_KEPT_MS)?.conversation_key ?? null
     );
   }
 

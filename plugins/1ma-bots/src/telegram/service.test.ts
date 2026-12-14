@@ -9,6 +9,7 @@ import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import type {
   Fetch,
   TelegramChat,
+  TelegramChatMember,
   TelegramMessage,
   TelegramSharedUser,
   TelegramUpdate,
@@ -24,7 +25,7 @@ import {
   TELEGRAM_HANDOFF_FOLDER,
 } from "./service.js";
 import { DETAIL_MAX } from "./prompts.js";
-import { TelegramStore } from "./store.js";
+import { MESSAGES_KEPT_MS, TelegramStore } from "./store.js";
 import { inputHash, type TurnPick, type TurnRequest } from "./turns.js";
 
 const PLUGIN = "1ma-bots";
@@ -688,7 +689,12 @@ describe("messages from Telegram", () => {
     t.api.calls.splice(0);
     const added = (chat: typeof group | typeof channel, from: TelegramUser) => ({
       update_id: t.message(from, "").update_id,
-      my_chat_member: { chat, from, new_chat_member: { status: "member" } },
+      my_chat_member: {
+        chat,
+        from,
+        new_chat_member: { status: "member" },
+        old_chat_member: { status: "left" },
+      },
     });
     const unknown = { id: -700, type: "group" as const };
     await t.deliver(
@@ -1837,9 +1843,15 @@ describe("groups", () => {
     from: TelegramUser,
     status: string,
     chat: TelegramChat = GROUP,
+    before = ["left", "kicked"].includes(status) ? "member" : "left",
   ) => ({
     update_id: t.message(from, "").update_id,
-    my_chat_member: { chat, from, new_chat_member: { status } },
+    my_chat_member: {
+      chat,
+      from,
+      new_chat_member: { status },
+      old_chat_member: { status: before },
+    },
   });
   const say = (t: Setup, from: TelegramUser, body: string, extra: Partial<TelegramMessage> = {}) =>
     t.message(from, body, { chat: GROUP, ...extra });
@@ -1876,7 +1888,10 @@ describe("groups", () => {
     const t = setup();
     await t.pair();
     t.api.calls.splice(0);
-    await t.deliver(membership(t, OWNER, "member"), membership(t, OWNER, "administrator"));
+    await t.deliver(
+      membership(t, OWNER, "member"),
+      membership(t, OWNER, "administrator", GROUP, "member"),
+    );
     expect(t.api.sent().map((each) => each.params)).toEqual([
       { chat_id: GROUP.id, text: telegramText.ru.greeting("Notifier", "notifier_bot") },
     ]);
@@ -2002,6 +2017,124 @@ describe("groups", () => {
     expect(t.api.sent().at(-1)?.params).toMatchObject({ chat_id: GROUP.id, message_thread_id: 42 });
     await t.deliver(say(t, OWNER, "@notifier_bot unrelated"));
     expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1", "thr_t2"]);
+  });
+
+  it("keeps one task for a forum's General topic and answers there without a topic id", async () => {
+    const t = await inGroup();
+    const forum = { ...GROUP, is_forum: true };
+    await t.deliver(
+      say(t, OWNER, "@notifier_bot first", { chat: forum }),
+      say(t, IVAN, "@notifier_bot second", { chat: forum }),
+    );
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    expect(t.sentToThreads.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.sentToThreads[0]!.message));
+    await t.telegram.onIdle("thr_t1", "done");
+    const answer = t.api.sent().at(-1)!.params;
+    expect(answer).toMatchObject({ chat_id: GROUP.id });
+    expect(answer).not.toHaveProperty("message_thread_id");
+    await t.deliver(
+      say(t, OWNER, "@notifier_bot in a topic", {
+        chat: forum,
+        is_topic_message: true,
+        message_thread_id: 42,
+      }),
+    );
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1", "thr_t2"]);
+  });
+
+  it("ends the chain a bare /new replies to, and only that one", async () => {
+    const t = await inGroup();
+    await t.deliver(say(t, OWNER, "@notifier_bot one"), say(t, OWNER, "@notifier_bot two"));
+    for (const [index, threadId] of ["thr_t1", "thr_t2"].entries()) {
+      t.turns.set(threadId, t.telegramTurn(threadId, t.started[index]!.message));
+      await t.telegram.onIdle(threadId, `answer ${index}`);
+    }
+    await t.deliver(say(t, OWNER, "/new", { reply_to_message: botMessage(500) }));
+    expect(t.api.sent("setMessageReaction")).toHaveLength(1);
+    await t.deliver(
+      say(t, OWNER, "again on one", { reply_to_message: botMessage(500) }),
+      say(t, OWNER, "more on two", { reply_to_message: botMessage(501) }),
+    );
+    expect(t.started.map((each) => each.message.split("\n")[1])).toEqual([
+      "one",
+      "two",
+      "again on one",
+    ]);
+    expect(t.sentToThreads.map((each) => [each.threadId, each.message.split("\n")[1]])).toEqual([
+      ["thr_t2", "more on two"],
+    ]);
+  });
+
+  it("starts a new task for a reply to an answer older than the kept 30 days", async () => {
+    const t = await inGroup();
+    await t.deliver(say(t, OWNER, "@notifier_bot one"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    await t.telegram.onIdle("thr_t1", "answer");
+    t.state.now += MESSAGES_KEPT_MS + 60_000;
+    await t.deliver(say(t, OWNER, "follow-up", { reply_to_message: botMessage(500) }));
+    expect(t.sentToThreads).toEqual([]);
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1", "thr_t2"]);
+  });
+
+  it("drops a stale admission when the bot joins again, and leaves unless the owner added it", async () => {
+    const t = await inGroup();
+    const change = (from: TelegramUser, before: TelegramChatMember, after: TelegramChatMember) => ({
+      update_id: t.message(from, "").update_id,
+      my_chat_member: { chat: GROUP, from, old_chat_member: before, new_chat_member: after },
+    });
+    await t.deliver(change(STRANGER, { status: "member" }, { status: "administrator" }));
+    expect(groups(t)).toEqual([{ id: GROUP.id, title: "Team" }]);
+    expect([...t.api.sent(), ...t.api.sent("leaveChat")]).toEqual([]);
+    await t.deliver(change(STRANGER, { status: "left" }, { status: "member" }));
+    expect(t.api.sent("leaveChat").map((each) => each.params)).toEqual([{ chat_id: GROUP.id }]);
+    expect(groups(t)).toEqual([]);
+    await t.deliver(say(t, IVAN, "@notifier_bot hi"));
+    expect(t.started).toEqual([]);
+    t.api.calls.splice(0);
+    await t.deliver(change(OWNER, { status: "kicked" }, { status: "member" }));
+    expect(groups(t)).toEqual([{ id: GROUP.id, title: "Team" }]);
+    expect(t.api.sent().map((each) => each.params.text)).toEqual([
+      telegramText.ru.greeting("Notifier", "notifier_bot"),
+    ]);
+    await t.deliver(
+      change(OWNER, { status: "member" }, { status: "restricted", is_member: false }),
+    );
+    expect(groups(t)).toEqual([]);
+  });
+
+  it("keeps nothing of a group it was removed from, and nothing of a group's old chat after it moved", async () => {
+    const t = await inGroup();
+    const rows = (chatId: number) => ({
+      conversations: t.db
+        .prepare("SELECT key FROM telegram_conversations WHERE chat_id = ?")
+        .all(chatId).length,
+      messages: t.db.prepare("SELECT 1 FROM telegram_messages WHERE chat_id = ?").all(chatId)
+        .length,
+      inputs: t.db
+        .prepare("SELECT 1 FROM telegram_inputs WHERE conversation_key LIKE ?")
+        .all(`bot_a:${chatId}:%`).length,
+    });
+    const none = { conversations: 0, messages: 0, inputs: 0 };
+    await t.deliver(t.message(OWNER, "in private"), say(t, OWNER, "@notifier_bot in the group"));
+    t.turns.set("thr_t2", t.telegramTurn("thr_t2", t.started[1]!.message));
+    await t.telegram.onIdle("thr_t2", "answer");
+    expect(rows(GROUP.id)).toEqual({ conversations: 1, messages: 2, inputs: 1 });
+    await t.deliver(membership(t, OWNER, "left"));
+    expect(rows(GROUP.id)).toEqual(none);
+    expect(rows(OWNER.id)).toEqual({ conversations: 1, messages: 0, inputs: 1 });
+
+    const old = { id: -300, type: "group" as const, title: "Old" };
+    await t.deliver(
+      membership(t, OWNER, "member", old),
+      say(t, OWNER, "@notifier_bot hi", { chat: old }),
+    );
+    expect(rows(old.id)).toMatchObject({ conversations: 1, inputs: 1 });
+    await t.deliver(
+      t.message(OWNER, "", { chat: old, text: undefined, migrate_to_chat_id: GROUP.id }),
+    );
+    expect(rows(old.id)).toEqual(none);
+    expect(groups(t)).toEqual([{ id: GROUP.id, title: "Old" }]);
   });
 
   it("asks the owner alone to approve, naming the group, and lets the group's people answer its questions", async () => {
