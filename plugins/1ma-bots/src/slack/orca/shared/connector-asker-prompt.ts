@@ -1,6 +1,6 @@
 const MAX_NAME_LENGTH = 64
 
-function shownName(name: string | undefined): string | null {
+export function shownName(name: string | undefined): string | null {
   const shown = name
     ?.normalize('NFKC')
     .replace(/[^\p{L}\p{M}\p{N} .'_-]/gu, ' ')
