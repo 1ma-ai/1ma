@@ -16,6 +16,7 @@ import {
   slackAllowBase,
   STALE_DM_MS,
 } from "./service.js";
+import type { slackManifest } from "./setup.js";
 import { SlackStore } from "./store.js";
 
 const PLUGIN = "1ma-bots";
@@ -386,11 +387,11 @@ describe("connecting a bot to Slack", () => {
     expect(create!.method).toBe("apps.manifest.create");
     expect(create!.token).toBe("xoxe.xoxp-1-MARKERconfig1");
     expect(create!.args.generate_app_token).toBe(true);
-    const manifest = JSON.parse(String(create!.args.manifest)) as Record<string, any>;
+    const manifest = JSON.parse(String(create!.args.manifest)) as ReturnType<typeof slackManifest>;
     const app = t.store.app("bot_a")!;
     expect(manifest.settings.socket_mode_enabled).toBe(true);
-    expect(manifest.settings.event_subscriptions.request_url).toBeUndefined();
-    expect(manifest.settings.interactivity.request_url).toBeUndefined();
+    expect(manifest.settings.event_subscriptions).not.toHaveProperty("request_url");
+    expect(manifest.settings.interactivity).not.toHaveProperty("request_url");
     expect(manifest.features.app_home.agent_tasks_enabled).toBe(false);
     expect(manifest.oauth_config.redirect_urls).toEqual([`${ALLOW}/${app.slkId}`]);
     expect(manifest.display_information).toEqual({

@@ -6,14 +6,14 @@
 сняты 14.12.2026. Каталоги внутри `orca/` повторяют пути Orca, чтобы
 относительные импорты остались прежними:
 
-| Здесь                                                   | В Orca                                                  |
-| ------------------------------------------------------- | ------------------------------------------------------- |
-| `orca/shared/connectors/slack-local-paths.ts`           | `src/shared/connectors/slack-local-paths.ts`            |
-| `orca/shared/connectors/slack-local-paths.test.ts`      | `src/shared/connectors/slack-local-paths.test.ts`       |
-| `orca/shared/connectors/slack-local-path-patterns.ts`   | `src/shared/connectors/slack-local-path-patterns.ts`    |
-| `orca/shared/connectors/slack-message-markup.ts`        | `src/shared/connectors/slack-message-markup.ts`         |
-| `orca/shared/connectors/slack-message-markup.test.ts`   | `src/shared/connectors/slack-message-markup.test.ts`    |
-| `orca/shared/connector-bot-slack-contract.ts`           | `src/shared/connector-bot-slack-contract.ts`, строки 7–25 и 158–175 |
+| Здесь                                                 | В Orca                                                              |
+| ----------------------------------------------------- | ------------------------------------------------------------------- |
+| `orca/shared/connectors/slack-local-paths.ts`         | `src/shared/connectors/slack-local-paths.ts`                        |
+| `orca/shared/connectors/slack-local-paths.test.ts`    | `src/shared/connectors/slack-local-paths.test.ts`                   |
+| `orca/shared/connectors/slack-local-path-patterns.ts` | `src/shared/connectors/slack-local-path-patterns.ts`                |
+| `orca/shared/connectors/slack-message-markup.ts`      | `src/shared/connectors/slack-message-markup.ts`                     |
+| `orca/shared/connectors/slack-message-markup.test.ts` | `src/shared/connectors/slack-message-markup.test.ts`                |
+| `orca/shared/connector-bot-slack-contract.ts`         | `src/shared/connector-bot-slack-contract.ts`, строки 7–25 и 158–175 |
 
 Из `connector-bot-slack-contract.ts` взяты только два куска без изменений: проверка вида
 вставленного ключа (`slackConfigTokenKind`) и очистка причины отказа Slack
