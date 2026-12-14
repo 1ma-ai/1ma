@@ -55,7 +55,11 @@ export function fakeTelegram() {
         });
       }
     }
-    if (method === "sendMessage") return reply(response, { message_id: 10_000 + nextMessage++ });
+    if (method === "sendMessage") {
+      const messageId = 10_000 + nextMessage++;
+      calls.at(-1).messageId = messageId;
+      return reply(response, { message_id: messageId });
+    }
     return reply(response, true);
   });
   return {
@@ -80,6 +84,21 @@ export function fakeTelegram() {
           chat: { id: from.id, type: "private" },
           from,
           text,
+        },
+      };
+      updates.push(update);
+      wake();
+      return update;
+    },
+    // A press on an inline button of a message the bot sent to `from`.
+    press(from, messageId, data) {
+      const update = {
+        update_id: nextUpdate++,
+        callback_query: {
+          id: `cb-${nextUpdate}`,
+          from,
+          message: { message_id: messageId, chat: { id: from.id, type: "private" } },
+          data,
         },
       };
       updates.push(update);

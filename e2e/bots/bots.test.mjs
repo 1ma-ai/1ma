@@ -799,6 +799,41 @@ describe("a bot's Telegram bot", () => {
       "the agent never saw the token",
     );
   });
+
+  it("asks the owner in Telegram before a command and goes on after Allow", async () => {
+    const { bot } = fixture;
+    const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
+    telegram.send(OWNER, "/new [stub:ask Build from Telegram]");
+    const asked = await waitFor(
+      "the approval in Telegram",
+      60 * SECOND,
+      async () => telegram.sent().find((call) => call.params.reply_markup !== undefined) ?? null,
+    );
+    assert.equal(asked.params.chat_id, OWNER.id);
+    assert.match(asked.params.text, /^"Courier" asks for permission:\n<b>/u);
+    const buttons = asked.params.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(
+      buttons.map((button) => button.text),
+      ["Allow", "Deny"],
+    );
+    const task = (await conversations(bot.id)).find((row) => !before.has(row.threadId))?.threadId;
+    assert.ok(task, "the message started a task");
+    telegram.press(OWNER, asked.messageId, buttons[0].callback_data);
+    const decided = await waitFor(
+      "the task to go on",
+      60 * SECOND,
+      async () =>
+        stubRecords().find(
+          (entry) => entry.kind === "asked" && entry.title === "Build from Telegram",
+        ) ?? null,
+    );
+    assert.equal(decided.outcome?.optionId, "allow", "Allow in Telegram allowed the command");
+    await waitStatus(task, "idle");
+    const edited = telegram.sent("editMessageText").at(-1)?.params;
+    assert.equal(edited?.message_id, asked.messageId);
+    assert.equal(edited?.text, `${asked.params.text}\n\n✓ Allowed by Owner`);
+    assert.equal(edited?.reply_markup, undefined, "the buttons are gone");
+  });
 });
 
 describe("1ma-sidebar with the bots block", () => {

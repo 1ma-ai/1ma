@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   inputHash,
-  lastTurnRequests,
+  turnRequests,
   telegramConversationOf,
   type TurnEventRow,
   type TurnRequest,
@@ -56,9 +56,9 @@ async function* newestFirst(rows: TurnEventRow[]) {
 }
 
 const read = (rows: TurnEventRow[], ended = true, max?: number) =>
-  lastTurnRequests(newestFirst(rows), ended, max);
+  turnRequests(newestFirst(rows), { ended }, max);
 
-describe("lastTurnRequests", () => {
+describe("turnRequests", () => {
   it("returns the requests of the last completed turn", async () => {
     const rows = history([
       { id: "t1", requests: [{ id: "r1", origin: PLUGIN, texts: ["old"] }] },
@@ -114,6 +114,25 @@ describe("lastTurnRequests", () => {
   it("gives up when the turn took no request", async () => {
     const rows = history([{ id: "t1", requests: [] }]);
     expect(await read(rows)).toBeNull();
+  });
+
+  it("returns the requests of a running turn picked by its id", async () => {
+    const rows = history([
+      { id: "t1", requests: [{ id: "r1", origin: PLUGIN, texts: ["asks"] }], completed: false },
+      { id: "t2", requests: [{ id: "r2", texts: ["typed later"] }], completed: false },
+    ]);
+    expect(await turnRequests(newestFirst(rows), { turnId: "t1" })).toEqual([
+      { originPluginId: PLUGIN, groups: [[{ type: "text", text: "asks" }]] },
+    ]);
+    expect(await turnRequests(newestFirst(rows), { turnId: "t3" })).toBeNull();
+  });
+
+  it("finds nothing for a tool call's turn picked by its id", async () => {
+    const rows = history([
+      { id: "t1", requests: [{ id: "r1", origin: PLUGIN, texts: ["a"] }], completed: false },
+      { id: "sub", requests: [], parentToolCallId: "call_1", completed: false },
+    ]);
+    expect(await turnRequests(newestFirst(rows), { turnId: "sub" })).toBeNull();
   });
 });
 

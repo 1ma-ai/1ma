@@ -5161,12 +5161,31 @@ describe("events sent while the plugin was not running", () => {
     t.put("thr_row", { deletedAt: LATER });
     t.put("thr_archived", { archivedAt: LATER });
     t.put("thr_hidden", { visibility: "hidden" });
+    const db = t.bb.storage.database();
+    db.prepare("INSERT INTO telegram_conversations VALUES (?, ?, 1001, 'thr_m', 0)").run(
+      `${t.bot.id}:1001:dm`,
+      t.bot.id,
+    );
+    for (const [id, closed] of [
+      ["p_open", 0],
+      ["p_closed", 1],
+    ] as const)
+      db.prepare(
+        `INSERT INTO telegram_prompts (id, bot_id, thread_id, interaction_id, chat_id, html, choices, closed, created_at)
+         VALUES (?, ?, 'thr_m', ?, 1001, 'rm -rf /work', '[]', ?, 0)`,
+      ).run(id, t.bot.id, `int_${id}`, closed);
+    const telegramRows = () =>
+      ["telegram_conversations", "telegram_prompts"].map((table) =>
+        db.prepare(`SELECT count(*) AS n FROM ${table} WHERE thread_id = 'thr_m'`).get(),
+      );
     t.missing.set("thr_m", "unavailable");
     await Promise.resolve(t.look()).catch(() => undefined);
     expect(await t.ids()).toContain("thr_m");
+    expect(telegramRows()).toEqual([{ n: 1 }, { n: 2 }]);
     t.missing.set("thr_m", "thread_not_found");
     await t.look();
     expect(await t.ids()).toEqual(["thr_archived", "thr_hidden"]);
+    expect(telegramRows()).toEqual([{ n: 0 }, { n: 0 }]);
   });
 
   it.each<[string, boolean, (t: Awaited<ReturnType<typeof oneBot>>) => void]>([

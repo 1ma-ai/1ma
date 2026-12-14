@@ -11,6 +11,7 @@ import {
   telegramApi,
   type Fetch,
   type TelegramApi,
+  type TelegramCallbackQuery,
   type TelegramMessage,
   type TelegramUpdate,
   type TelegramUser,
@@ -24,8 +25,9 @@ import {
   shouldAttachReplyDocument,
   stripTelegramHtml,
 } from "./orca/main/telegram/telegram-format.js";
-import { dmKey, POLLED_STATES, TelegramStore, type TelegramBot } from "./store.js";
-import { inputHash, telegramConversationOf, type TurnRequest } from "./turns.js";
+import { dmKey, POLLED_STATES, TelegramStore, type SentPrompt, type TelegramBot } from "./store.js";
+import { promptOf, type PromptResolution } from "./prompts.js";
+import { inputHash, telegramConversationOf, type TurnPick, type TurnRequest } from "./turns.js";
 
 export const TELEGRAM_TOOLS = [
   "bot_telegram_connect",
@@ -87,7 +89,23 @@ export interface TelegramHost {
   missingStart(botId: string): string[];
   // Starts a task of the bot with its New tasks settings alone; returns its id.
   startThread(botId: string, message: string, title: string): Promise<string>;
-  lastTurnRequests(threadId: string, ended: boolean): Promise<TurnRequest[] | null>;
+  turnRequests(threadId: string, pick: TurnPick): Promise<TurnRequest[] | null>;
+  threadTitle(threadId: string): Promise<string>;
+  resolveInteraction(
+    threadId: string,
+    interactionId: string,
+    resolution: PromptResolution,
+  ): Promise<void>;
+  // The request's status, or null when it is gone.
+  interactionStatus(threadId: string, interactionId: string): Promise<string | null>;
+}
+
+// What the plugin reads of a request a task waits on.
+export interface WaitingRequest {
+  id: string;
+  status: string;
+  turnId: string | null;
+  payload: unknown;
 }
 
 export interface TelegramTool<Schema extends z.ZodType = z.ZodType> {
@@ -99,6 +117,11 @@ export interface TelegramTool<Schema extends z.ZodType = z.ZodType> {
 
 const tool = <Schema extends z.ZodType>(definition: TelegramTool<Schema>) =>
   definition as unknown as TelegramTool;
+
+const answeredElsewhere = (status: string | null) =>
+  status === "resolved" || status === "resolving";
+
+const PRESS = /^p:([0-9a-f]{16}):(\d{1,2})$/u;
 
 const ownerOf = (user: TelegramUser) => ({
   tgId: user.id,
@@ -272,8 +295,82 @@ export function createTelegram(host: TelegramHost) {
     await forward(bot, message, body);
   };
 
+  const languageOf = (bot: TelegramBot) => telegramText[telegramLanguage(bot.owner?.language)];
+
+  // The request's message keeps its text and loses its buttons.
+  const closeMessage = (bot: TelegramBot, prompt: SentPrompt, line: string) =>
+    prompt.messageId === null
+      ? Promise.resolve()
+      : bestEffort(
+          apiOf(bot).call("editMessageText", {
+            chat_id: prompt.chatId,
+            message_id: prompt.messageId,
+            text: `${prompt.html}\n\n${escapeTelegramHtml(line)}`,
+            parse_mode: "HTML",
+          }),
+        );
+
+  // A button answers the request in the task, once, and only for the owner.
+  const onPress = async (bot: TelegramBot, query: TelegramCallbackQuery) => {
+    const language = languageOf(bot);
+    const answer = (line?: string) =>
+      bestEffort(
+        apiOf(bot).call("answerCallbackQuery", {
+          callback_query_id: query.id,
+          ...(line !== undefined && { text: line }),
+        }),
+      );
+    const press = PRESS.exec(query.data ?? "");
+    if (bot.owner === null || query.from.id !== bot.owner.tgId || press === null) return answer();
+    const prompt = store.prompt(press[1]!);
+    const choice = prompt?.choices[Number(press[2])];
+    if (
+      prompt === null ||
+      choice === undefined ||
+      prompt.botId !== bot.botId ||
+      query.message?.message_id !== prompt.messageId ||
+      query.message.chat.id !== prompt.chatId ||
+      host.botOfThread(prompt.threadId) !== bot.botId ||
+      !store.closePrompt(prompt.id)
+    )
+      return answer(language.closed);
+    try {
+      await host.resolveInteraction(prompt.threadId, prompt.interactionId, choice.resolution);
+    } catch (error) {
+      const status = await host
+        .interactionStatus(prompt.threadId, prompt.interactionId)
+        .catch(() => "pending");
+      if (status === "pending") {
+        // Not taken, and the task still waits: the buttons stay for another try.
+        store.reopenPrompt(prompt.id);
+        host.warn(
+          `A Telegram answer to task ${prompt.threadId} was not taken: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return answer();
+      }
+      await closeMessage(
+        bot,
+        prompt,
+        answeredElsewhere(status) ? language.answeredIn1ma : language.closed,
+      );
+      return answer(language.closed);
+    }
+    const name = displayName(query.from);
+    await closeMessage(
+      bot,
+      prompt,
+      choice.outcome === "allowed"
+        ? language.allowedBy(name)
+        : choice.outcome === "denied"
+          ? language.deniedBy(name)
+          : language.chosenBy(choice.label, name),
+    );
+    await answer();
+  };
+
   const onUpdate = async (bot: TelegramBot, update: TelegramUpdate) => {
     if (update.message !== undefined) await onMessage(bot, update.message);
+    if (update.callback_query !== undefined) await onPress(bot, update.callback_query);
     const member = update.my_chat_member;
     if (
       member !== undefined &&
@@ -310,7 +407,7 @@ export function createTelegram(host: TelegramHost) {
           {
             offset: bot.offset,
             timeout: LONG_POLL_SECONDS,
-            allowed_updates: ["message", "my_chat_member"],
+            allowed_updates: ["message", "my_chat_member", "callback_query"],
           },
           signal,
         );
@@ -408,13 +505,13 @@ export function createTelegram(host: TelegramHost) {
 
   // The conversation an ended turn answers: only a turn made of nothing but
   // this conversation's Telegram messages, in a task still the bot's.
-  const answering = async (threadId: string, ended: boolean) => {
+  const answering = async (threadId: string, pick: TurnPick) => {
     const botId = host.botOfThread(threadId);
     if (botId === null) return null;
     const bot = store.bot(botId);
     if (bot?.owner == null || bot.state !== "connected") return null;
     if (store.conversationOfThread(threadId, botId) === null) return null;
-    const requests = await host.lastTurnRequests(threadId, ended);
+    const requests = await host.turnRequests(threadId, pick);
     const key = telegramConversationOf(requests, host.pluginId, (hash) =>
       store.conversationOfInput(hash, botId),
     );
@@ -433,17 +530,103 @@ export function createTelegram(host: TelegramHost) {
       ),
     );
 
+  // Requests answered in 1ma, or no longer waited on, lose their buttons.
+  const settle = (threadId: string) =>
+    reported(threadId, async () => {
+      for (const prompt of store.openPrompts(threadId)) {
+        const status = await host.interactionStatus(threadId, prompt.interactionId);
+        if (status === "pending" || status === "resolving") continue;
+        const bot = store.bot(prompt.botId);
+        if (bot === null || !store.closePrompt(prompt.id)) continue;
+        const language = languageOf(bot);
+        await closeMessage(
+          bot,
+          prompt,
+          answeredElsewhere(status) ? language.answeredIn1ma : language.closed,
+        );
+      }
+    });
+
+  // A request the task now waits on, in a turn that came from Telegram:
+  // buttons when they can answer it, otherwise a pointer to the task in 1ma.
+  const onPending = (threadId: string, request: WaitingRequest) =>
+    reported(threadId, async () => {
+      // A request of no turn (a plugin's card) cannot be tied to Telegram.
+      if (request.status !== "pending" || request.turnId === null) return;
+      const found = await answering(threadId, { turnId: request.turnId });
+      if (found?.bot.owner == null) return;
+      const { bot, conversation } = found;
+      const owner = found.bot.owner;
+      const language = telegramLanguage(owner.language);
+      const botName = host.botName(bot.botId);
+      const prompt = promptOf(request.payload, botName, language);
+      if (prompt === null) return;
+      const id = randomBytes(8).toString("hex");
+      const buttons =
+        prompt.kind === "buttons"
+          ? prompt.choices.map((choice, index) => ({
+              text: choice.label,
+              callback_data: `p:${id}:${index}`,
+            }))
+          : [];
+      const html =
+        prompt.kind === "buttons"
+          ? prompt.html
+          : escapeTelegramHtml(
+              telegramText[language].answerIn1ma(botName, await host.threadTitle(threadId)),
+            );
+      const chatId = prompt.forOwner ? owner.tgId : conversation.chatId;
+      // The title was awaited: the task may have left the bot meanwhile.
+      if (
+        host.botOfThread(threadId) !== bot.botId ||
+        store.conversation(conversation.key)?.threadId !== threadId ||
+        store.bot(bot.botId)?.token !== bot.token
+      )
+        return;
+      const added = store.addPrompt(
+        {
+          id,
+          botId: bot.botId,
+          threadId,
+          interactionId: request.id,
+          chatId,
+          html,
+          choices: prompt.kind === "buttons" ? prompt.choices : [],
+        },
+        host.now(),
+      );
+      if (!added) return;
+      try {
+        const sent = await apiOf(bot).call<TelegramMessage>("sendMessage", {
+          chat_id: chatId,
+          text: html,
+          parse_mode: "HTML",
+          ...(buttons.length > 0 && {
+            reply_markup: {
+              inline_keyboard: prompt.forOwner ? [buttons] : buttons.map((button) => [button]),
+            },
+          }),
+        });
+        store.setPromptMessage(id, sent.message_id);
+      } catch (error) {
+        store.removePrompt(id);
+        throw error;
+      }
+    });
+
   const onIdle = (threadId: string, lastText: string | null) =>
     reported(threadId, async () => {
+      await settle(threadId);
       if (lastText === null || lastText.trim() === "") return;
-      const found = await answering(threadId, true);
+      const found = await answering(threadId, { ended: true });
       if (found === null) return;
       await deliver(apiOf(found.bot), found.conversation.chatId, lastText);
     });
 
   const onFailed = (threadId: string) =>
     reported(threadId, async () => {
-      const found = await answering(threadId, false);
+      await settle(threadId);
+      const found = await answering(threadId, { ended: false });
       if (found === null) return;
       const language = telegramText[telegramLanguage(found.bot.owner?.language)];
       await say(apiOf(found.bot), found.conversation.chatId, language.taskFailed);
@@ -633,6 +816,8 @@ export function createTelegram(host: TelegramHost) {
     serve,
     onIdle,
     onFailed,
+    onPending,
+    onActive: settle,
     // The bot was deleted: its rows went with it.
     forgetBot: async (botId: string) => {
       await stopLoop(botId);
@@ -653,6 +838,14 @@ export function createTelegram(host: TelegramHost) {
         ? null
         : text.stoppedNotice(bot.username, bot.state);
     },
-    forgetThread: (threadId: string) => store.unlinkThread(threadId),
+    // A task deleted or moved to another bot: its requests are no longer
+    // answered from Telegram.
+    forgetThread: (threadId: string) =>
+      reported(threadId, async () => {
+        for (const prompt of store.unlinkThread(threadId)) {
+          const bot = store.bot(prompt.botId);
+          if (bot !== null) await closeMessage(bot, prompt, languageOf(bot).closed);
+        }
+      }),
   };
 }

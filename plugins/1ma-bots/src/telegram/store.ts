@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import type { PromptChoice } from "./prompts.js";
 
 // One bot per bot. The token is kept here for the plugin alone: tasks and
 // agents never get it.
@@ -40,11 +41,31 @@ export const TELEGRAM_TABLES = `
   );
 `;
 
+// A request a task waits on, sent to Telegram: its buttons answer it, or it
+// points to 1ma, until it is closed.
+export const TELEGRAM_PROMPT_TABLE = `
+  CREATE TABLE telegram_prompts (
+    id TEXT PRIMARY KEY,
+    bot_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    interaction_id TEXT NOT NULL,
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER,
+    html TEXT NOT NULL,
+    choices TEXT NOT NULL,
+    closed INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE (thread_id, interaction_id)
+  );
+  CREATE INDEX telegram_prompts_bot ON telegram_prompts (bot_id);
+`;
+
 export const TELEGRAM_BOT_TABLES = [
   "telegram_bots",
   "telegram_conversations",
   "telegram_inputs",
   "telegram_seen",
+  "telegram_prompts",
 ] as const;
 
 // What reached Telegram's queue before a bot was connected, or while it was
@@ -106,6 +127,42 @@ export interface Conversation {
   chatId: number;
   threadId: string;
 }
+
+export interface SentPrompt {
+  id: string;
+  botId: string;
+  threadId: string;
+  interactionId: string;
+  chatId: number;
+  messageId: number | null;
+  html: string;
+  choices: PromptChoice[];
+  closed: boolean;
+}
+
+interface PromptRow {
+  id: string;
+  bot_id: string;
+  thread_id: string;
+  interaction_id: string;
+  chat_id: number;
+  message_id: number | null;
+  html: string;
+  choices: string;
+  closed: number;
+}
+
+const promptOfRow = (row: PromptRow): SentPrompt => ({
+  id: row.id,
+  botId: row.bot_id,
+  threadId: row.thread_id,
+  interactionId: row.interaction_id,
+  chatId: row.chat_id,
+  messageId: row.message_id,
+  html: row.html,
+  choices: JSON.parse(row.choices) as PromptChoice[],
+  closed: row.closed === 1,
+});
 
 export const dmKey = (botId: string, chatId: number) => `${botId}:${chatId}:dm`;
 
@@ -258,8 +315,72 @@ export class TelegramStore {
     this.db.prepare("DELETE FROM telegram_conversations WHERE key = ?").run(key);
   }
 
-  unlinkThread(threadId: string): void {
+  // The requests still open, whose buttons are to be taken off.
+  unlinkThread(threadId: string): SentPrompt[] {
     this.db.prepare("DELETE FROM telegram_conversations WHERE thread_id = ?").run(threadId);
+    return this.db
+      .prepare<[string], PromptRow>("DELETE FROM telegram_prompts WHERE thread_id = ? RETURNING *")
+      .all(threadId)
+      .filter((row) => row.closed === 0)
+      .map(promptOfRow);
+  }
+
+  // Only the first time a request is seen: false when it already went.
+  addPrompt(prompt: Omit<SentPrompt, "messageId" | "closed">, at: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO telegram_prompts
+             (id, bot_id, thread_id, interaction_id, chat_id, html, choices, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          prompt.id,
+          prompt.botId,
+          prompt.threadId,
+          prompt.interactionId,
+          prompt.chatId,
+          prompt.html,
+          JSON.stringify(prompt.choices),
+          at,
+        ).changes === 1
+    );
+  }
+
+  setPromptMessage(id: string, messageId: number): void {
+    this.db.prepare("UPDATE telegram_prompts SET message_id = ? WHERE id = ?").run(messageId, id);
+  }
+
+  removePrompt(id: string): void {
+    this.db.prepare("DELETE FROM telegram_prompts WHERE id = ?").run(id);
+  }
+
+  prompt(id: string): SentPrompt | null {
+    const row = this.db
+      .prepare<[string], PromptRow>("SELECT * FROM telegram_prompts WHERE id = ?")
+      .get(id);
+    return row === undefined ? null : promptOfRow(row);
+  }
+
+  openPrompts(threadId: string): SentPrompt[] {
+    return this.db
+      .prepare<[string], PromptRow>(
+        "SELECT * FROM telegram_prompts WHERE thread_id = ? AND closed = 0 ORDER BY created_at",
+      )
+      .all(threadId)
+      .map(promptOfRow);
+  }
+
+  // Only one closing counts: a button press and the task's end may race.
+  closePrompt(id: string): boolean {
+    return (
+      this.db.prepare("UPDATE telegram_prompts SET closed = 1 WHERE id = ? AND closed = 0").run(id)
+        .changes === 1
+    );
+  }
+
+  reopenPrompt(id: string): void {
+    this.db.prepare("UPDATE telegram_prompts SET closed = 0 WHERE id = ?").run(id);
   }
 
   // Kept before the text goes to the task, so its answer is known even when the

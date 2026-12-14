@@ -1,0 +1,148 @@
+import { z } from "zod";
+import { telegramText } from "../../strings.js";
+import { escapeTelegramHtml } from "./orca/main/telegram/telegram-format.js";
+
+// What an approval may show of the request, and of an option's label.
+export const DETAIL_MAX = 600;
+const LABEL_MAX = 60;
+// More options than this read better in 1ma than as a column of buttons.
+const CHOICES_MAX = 10;
+
+type Language = keyof typeof telegramText;
+
+// What a button press answers, in the shape bb takes for an interaction.
+export type PromptResolution =
+  | { decision: "allow_once"; grantedPermissions: null }
+  | { decision: "deny" }
+  | { kind: "user_answer"; answers: Record<string, { selected: string[] }> };
+
+export interface PromptChoice {
+  label: string;
+  resolution: PromptResolution;
+  // How the message reads once this choice was pressed.
+  outcome: "allowed" | "denied" | "chosen";
+}
+
+// Approvals go to the owner alone; questions to the conversation they came from.
+export type Prompt = { forOwner: boolean } &
+  // A message with buttons: the HTML text and one choice per button.
+  (
+    | { kind: "buttons"; html: string; choices: PromptChoice[] }
+    // Too much for buttons: the person is pointed to the task in 1ma.
+    | { kind: "in1ma" }
+  );
+
+// A grant of access (bb's permission_grant) is not here: what it grants does not
+// fit a short message, so it is answered in 1ma.
+const subject = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("command"), command: z.string() }),
+  z.object({ kind: z.literal("file_change"), writeScope: z.string().nullable() }),
+  z.object({ kind: z.literal("plan"), plan: z.string() }),
+  z.object({
+    kind: z.literal("tool_use"),
+    tool: z.string(),
+    presentation: z.object({
+      label: z.object({ pending: z.string() }),
+      detail: z.string().optional(),
+    }),
+  }),
+]);
+
+const approval = z.object({
+  kind: z.literal("approval"),
+  availableDecisions: z.array(z.string()),
+  reason: z.string().nullable(),
+  subject,
+});
+
+const question = z.object({
+  kind: z.literal("user_question"),
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      prompt: z.string(),
+      multiSelect: z.boolean(),
+      options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+    }),
+  ),
+});
+
+const cut = (value: string, max: number) =>
+  value.length > max ? `${value.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, "")}…` : value;
+
+const detailOf = (value: z.infer<typeof subject>): string => {
+  switch (value.kind) {
+    case "command":
+      return value.command;
+    case "file_change":
+      return value.writeScope ?? "";
+    case "plan":
+      return value.plan;
+    case "tool_use":
+      return [
+        value.tool,
+        [value.presentation.label.pending, value.presentation.detail ?? ""]
+          .filter((part) => part !== "")
+          .join(": "),
+      ].join("\n");
+  }
+};
+
+// The Telegram message for a request a task waits on.
+export function promptOf(payload: unknown, bot: string, language: Language): Prompt | null {
+  const words = telegramText[language];
+  const asApproval = approval.safeParse(payload);
+  if (asApproval.success) {
+    const { subject: what, availableDecisions } = asApproval.data;
+    const choices: PromptChoice[] = [];
+    if (availableDecisions.includes("allow_once"))
+      choices.push({
+        label: words.allow,
+        outcome: "allowed",
+        resolution: { decision: "allow_once", grantedPermissions: null },
+      });
+    if (availableDecisions.includes("deny"))
+      choices.push({ label: words.deny, outcome: "denied", resolution: { decision: "deny" } });
+    // Allow grants the whole request, so the owner sees all of it or answers in 1ma.
+    const detail = detailOf(what).trim();
+    if (choices.length === 0 || detail.length > DETAIL_MAX)
+      return { kind: "in1ma", forOwner: true };
+    const html = [
+      escapeTelegramHtml(words.asksPermission(bot)),
+      `<b>${escapeTelegramHtml(words.actions[what.kind])}</b>`,
+      ...(detail === "" ? [] : [`<code>${escapeTelegramHtml(detail)}</code>`]),
+    ].join("\n");
+    return { kind: "buttons", forOwner: true, html, choices };
+  }
+  const asQuestion = question.safeParse(payload);
+  if (asQuestion.success) {
+    const [only, ...rest] = asQuestion.data.questions;
+    const options = only?.options ?? [];
+    const labels = options.map((option) => cut(option.label, LABEL_MAX));
+    if (
+      only === undefined ||
+      rest.length > 0 ||
+      only.multiSelect ||
+      options.length === 0 ||
+      options.length > CHOICES_MAX ||
+      // Two buttons that read the same would hide which answer is which.
+      new Set(labels).size < labels.length
+    )
+      return { kind: "in1ma", forOwner: false };
+    return {
+      kind: "buttons",
+      forOwner: false,
+      html: escapeTelegramHtml(cut(only.prompt.trim(), DETAIL_MAX)),
+      choices: options.map((option, index) => ({
+        label: labels[index]!,
+        outcome: "chosen",
+        resolution: { kind: "user_answer", answers: { [only.id]: { selected: [option.value] } } },
+      })),
+    };
+  }
+  // Anything else (a plugin's confirmation, a request for a typed answer) is
+  // answered in 1ma; a confirmation is the owner's.
+  const kind = z.object({ kind: z.string() }).safeParse(payload);
+  if (!kind.success) return null;
+  return { kind: "in1ma", forOwner: ["approval", "plugin"].includes(kind.data.kind) };
+}

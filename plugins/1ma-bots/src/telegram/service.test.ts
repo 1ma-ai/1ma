@@ -7,8 +7,9 @@ import { handoffStore } from "../integration-keys.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import type { Fetch, TelegramMessage, TelegramUpdate, TelegramUser } from "./api.js";
 import { createTelegram, SENDS_PER_HOUR, STALE_DM_MS, TELEGRAM_HANDOFF_FOLDER } from "./service.js";
+import { DETAIL_MAX } from "./prompts.js";
 import { TelegramStore } from "./store.js";
-import { inputHash, type TurnRequest } from "./turns.js";
+import { inputHash, type TurnPick, type TurnRequest } from "./turns.js";
 
 const PLUGIN = "1ma-bots";
 const ROOT = "/storage/thr_a";
@@ -133,6 +134,9 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
   const sentToThreads: { threadId: string; message: string }[] = [];
   const started: { botId: string; message: string; title: string; threadId: string }[] = [];
   const turns = new Map<string, TurnRequest[] | null>();
+  const picks: TurnPick[] = [];
+  const interactions = new Map<string, string>();
+  const resolutions: { threadId: string; interactionId: string; resolution: unknown }[] = [];
   const state = {
     now: Date.UTC(2026, 11, 13, 12),
     owner: true,
@@ -141,6 +145,9 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     startRefusal: null as BotsError | null,
     missing: [] as string[],
     duringOpen: null as (() => void) | null,
+    duringTitle: null as (() => void) | null,
+    resolveFails: 0,
+    resolveCalls: 0,
   };
   const handoffs = handoffStore(db);
   const telegram = createTelegram({
@@ -194,7 +201,25 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
       open.add(threadId);
       return threadId;
     },
-    lastTurnRequests: async (threadId) => turns.get(threadId) ?? null,
+    turnRequests: async (threadId, pick) => {
+      picks.push(pick);
+      return turns.get(threadId) ?? null;
+    },
+    threadTitle: async () => {
+      state.duringTitle?.();
+      return "Status check";
+    },
+    resolveInteraction: async (threadId, interactionId, resolution) => {
+      state.resolveCalls += 1;
+      if (state.resolveFails > 0) {
+        state.resolveFails -= 1;
+        throw new Error("bb is busy");
+      }
+      if (interactions.get(interactionId) !== "pending") throw new Error("not pending");
+      interactions.set(interactionId, "resolved");
+      resolutions.push({ threadId, interactionId, resolution });
+    },
+    interactionStatus: async (_threadId, interactionId) => interactions.get(interactionId) ?? null,
   });
   const tool = (name: string) => telegram.tools.find((each) => each.name === name)!;
   const call = async (name: string, input: unknown = {}, threadId = "thr_a") => {
@@ -277,6 +302,9 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     sentToThreads,
     started,
     turns,
+    picks,
+    interactions,
+    resolutions,
     state,
     handoffs,
     telegram,
@@ -728,6 +756,7 @@ describe("polling", () => {
       "telegram_conversations",
       "telegram_inputs",
       "telegram_seen",
+      "telegram_prompts",
     ])
       expect(t.db.prepare(`SELECT count(*) AS n FROM ${table}`).get(), table).toEqual({ n: 0 });
   });
@@ -788,6 +817,8 @@ describe("polling", () => {
     "DELETE FROM telegram_inputs WHERE bot_id = 'bot_a'",
     "DELETE FROM telegram_inputs WHERE created_at < 5",
     "DELETE FROM telegram_seen WHERE bot_id = 'bot_a'",
+    "DELETE FROM telegram_prompts WHERE bot_id = 'bot_a'",
+    "DELETE FROM telegram_prompts WHERE thread_id = 'thr_a'",
     "DELETE FROM key_handoffs WHERE bot_id = 'bot_a'",
   ])("never scans a whole table: %s", (sql) => {
     const t = setup();
@@ -879,6 +910,340 @@ describe("answers going back to Telegram", () => {
       .prepare("SELECT conversation_key AS key FROM telegram_inputs WHERE hash = ?")
       .get(inputHash(t.started[0]!.message));
     expect(row).toEqual({ key: `bot_a:${OWNER.id}:dm` });
+  });
+});
+
+describe("approvals and questions in Telegram", () => {
+  const command = (line: string) => ({
+    kind: "approval",
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    reason: null,
+    subject: {
+      kind: "command",
+      command: line,
+      cwd: "/work",
+      actions: [],
+      itemId: "item_1",
+      sessionGrant: null,
+    },
+  });
+  const choose = (options: string[], extra: Record<string, unknown> = {}) => ({
+    kind: "user_question",
+    questions: [
+      {
+        id: "q1",
+        prompt: "Which <report>?",
+        multiSelect: false,
+        allowFreeText: true,
+        required: true,
+        options: options.map((label) => ({ label, value: label.toLowerCase() })),
+        ...extra,
+      },
+    ],
+  });
+  const typed: TurnRequest = { originPluginId: null, groups: [[{ type: "text", text: "typed" }]] };
+  let nextPress = 1;
+
+  const paired = async () => {
+    const t = setup();
+    await t.pair();
+    await t.deliver(t.message(OWNER, "status?"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    let nextSent = 500;
+    t.api.results.set("sendMessage", (params) => ({
+      message_id: nextSent++,
+      date: 0,
+      chat: { id: params.chat_id, type: "private" },
+    }));
+    t.api.calls.splice(0);
+    const ask = async (payload: unknown, id = "int_1", turnId: string | null = "turn_1") => {
+      t.interactions.set(id, "pending");
+      await t.telegram.onPending("thr_t1", { id, status: "pending", turnId, payload });
+      return t.api.sent().at(-1)!;
+    };
+    const press = async (sent: Call, index: number, from = OWNER) => {
+      const markup = sent.params.reply_markup as {
+        inline_keyboard: { text: string; callback_data: string }[][];
+      };
+      const update: TelegramUpdate = {
+        update_id: 1000 + nextPress++,
+        callback_query: {
+          id: `cb_${nextPress}`,
+          from,
+          message: { message_id: 500, chat: { id: OWNER.id, type: "private" } },
+          data: markup.inline_keyboard.flat()[index]!.callback_data,
+        },
+      };
+      await t.deliver(update);
+      return t.api.sent("answerCallbackQuery").at(-1)!.params;
+    };
+    const edits = () => t.api.sent("editMessageText").map((each) => each.params);
+    return { ...t, ask, press, edits };
+  };
+
+  it("asks the owner with buttons and allows once on a press", async () => {
+    const t = await paired();
+    const sent = await t.ask(command("pnpm test"));
+    expect(t.picks.at(-1)).toEqual({ turnId: "turn_1" });
+    expect(sent.params).toMatchObject({
+      chat_id: OWNER.id,
+      parse_mode: "HTML",
+      text: "«Notifier» просит разрешения:\n<b>запустить команду</b>\n<code>pnpm test</code>",
+    });
+    const markup = sent.params.reply_markup as {
+      inline_keyboard: { text: string; callback_data: string }[][];
+    };
+    expect(markup.inline_keyboard.map((row) => row.map((button) => button.text))).toEqual([
+      ["Разрешить", "Отклонить"],
+    ]);
+    expect(await t.press(sent, 0)).toEqual({ callback_query_id: expect.any(String) });
+    expect(t.resolutions).toEqual([
+      {
+        threadId: "thr_t1",
+        interactionId: "int_1",
+        resolution: { decision: "allow_once", grantedPermissions: null },
+      },
+    ]);
+    expect(t.edits()).toEqual([
+      {
+        chat_id: OWNER.id,
+        message_id: 500,
+        parse_mode: "HTML",
+        text: `${sent.params.text as string}\n\n✓ Разрешил Kira`,
+      },
+    ]);
+  });
+
+  it("denies, and answers a second press or a stranger's press with nothing done", async () => {
+    const t = await paired();
+    const sent = await t.ask(command("rm -rf build"));
+    expect(await t.press(sent, 1, STRANGER)).toEqual({ callback_query_id: expect.any(String) });
+    expect(t.resolutions).toEqual([]);
+    await t.press(sent, 1);
+    expect(t.resolutions.map((each) => each.resolution)).toEqual([{ decision: "deny" }]);
+    expect(t.edits().at(-1)?.text).toMatch(/✗ Отклонил Kira$/u);
+    expect(await t.press(sent, 0)).toMatchObject({ text: telegramText.ru.closed });
+    expect(t.resolutions).toHaveLength(1);
+    expect(t.state.resolveCalls).toBe(1);
+  });
+
+  const pointer = {
+    chat_id: OWNER.id,
+    parse_mode: "HTML",
+    text: "«Notifier» задал вопрос, на который проще ответить в 1ma: задача «Status check».",
+  };
+
+  it.each([
+    [
+      "a grant of access",
+      {
+        kind: "approval",
+        availableDecisions: ["allow_once", "deny"],
+        reason: null,
+        subject: {
+          kind: "permission_grant",
+          itemId: "item_1",
+          toolName: null,
+          permissions: {
+            network: { enabled: true },
+            fileSystem: { read: ["/work"], write: ["/work"] },
+          },
+        },
+      },
+    ],
+    ["a command too long to show whole", command(`echo ${"x".repeat(DETAIL_MAX)}`)],
+  ])("sends %s to 1ma, never Allow for what the owner was not shown", async (_name, payload) => {
+    const t = await paired();
+    const sent = await t.ask(payload);
+    expect(sent.params).toEqual(pointer);
+  });
+
+  it("shows what the agent wrote as text, whole", async () => {
+    const t = await paired();
+    const line = `echo "<b>${"x".repeat(DETAIL_MAX - 10)}`;
+    const sent = await t.ask(command(line));
+    expect(sent.params.text).toBe(
+      `«Notifier» просит разрешения:\n<b>запустить команду</b>\n<code>${line.replace("<b>", "&lt;b&gt;")}</code>`,
+    );
+  });
+
+  it("names the tool a tool call asks to use", async () => {
+    const t = await paired();
+    const sent = await t.ask({
+      kind: "approval",
+      availableDecisions: ["allow_once", "deny"],
+      reason: null,
+      subject: {
+        kind: "tool_use",
+        itemId: "item_1",
+        tool: "report_export",
+        presentation: { icon: { glyph: "x" }, label: { pending: "Working", completed: "Done" } },
+      },
+    });
+    expect(sent.params.text).toMatch(/<code>report_export\nWorking<\/code>$/u);
+  });
+
+  it("asks a question with one button per option and answers with the option's value", async () => {
+    const t = await paired();
+    const sent = await t.ask(choose(["Daily", "Weekly"]));
+    expect(sent.params.text).toBe("Which &lt;report&gt;?");
+    await t.press(sent, 1);
+    expect(t.resolutions[0]?.resolution).toEqual({
+      kind: "user_answer",
+      answers: { q1: { selected: ["weekly"] } },
+    });
+    expect(t.edits().at(-1)?.text).toBe("Which &lt;report&gt;?\n\n✓ «Weekly» — Kira");
+  });
+
+  it.each([
+    ["several answers", choose(["A", "B"], { multiSelect: true })],
+    [
+      "two questions",
+      {
+        kind: "user_question",
+        questions: ["q1", "q2"].map((id) => ({
+          id,
+          prompt: "Which?",
+          multiSelect: false,
+          allowFreeText: false,
+          required: true,
+          options: [{ label: "A", value: "a" }],
+        })),
+      },
+    ],
+    ["no options", choose([])],
+    [
+      "options that read the same on a button",
+      choose([`${"v".repeat(70)} one`, `${"v".repeat(70)} two`]),
+    ],
+    ["a request of another kind", { kind: "request_answer", schema: {} }],
+  ])("points to the task in 1ma for %s", async (_name, payload) => {
+    const t = await paired();
+    const sent = await t.ask(payload);
+    expect(sent.params).toEqual(pointer);
+  });
+
+  it("sends an approval to the owner alone and a question to its conversation", async () => {
+    const t = await paired();
+    t.db
+      .prepare("UPDATE telegram_conversations SET chat_id = 777 WHERE thread_id = 'thr_t1'")
+      .run();
+    await t.ask(command("ls"));
+    await t.ask(choose(["A", "B"]), "int_2");
+    expect(t.api.sent().map((each) => each.params.chat_id)).toEqual([OWNER.id, 777]);
+  });
+
+  it("marks a pointer answered in 1ma once the task goes on", async () => {
+    const t = await paired();
+    const sent = await t.ask({ kind: "request_answer", schema: {} });
+    t.interactions.set("int_1", "resolved");
+    await t.telegram.onIdle("thr_t1", null);
+    expect(t.edits()).toEqual([
+      expect.objectContaining({ text: `${sent.params.text as string}\n\nОтвет дан в 1ma` }),
+    ]);
+  });
+
+  it.each([
+    ["Telegram first", (telegram: TurnRequest[]) => [...telegram, typed]],
+    ["1ma first", (telegram: TurnRequest[]) => [typed, ...telegram]],
+  ])("sends no request of a turn mixed with 1ma input (%s)", async (_name, mix) => {
+    const t = await paired();
+    t.turns.set("thr_t1", mix(t.telegramTurn("thr_t1", t.started[0]!.message)));
+    await t.ask(command("ls"));
+    await t.ask(choose(["A", "B"]), "int_2");
+    expect(t.api.sent()).toEqual([]);
+  });
+
+  it("sends nothing for a request tied to no turn", async () => {
+    const t = await paired();
+    const picked = t.picks.length;
+    await t.ask({ kind: "plugin", pluginId: "x" }, "int_1", null);
+    await t.ask(command("ls"), "int_2", null);
+    expect(t.api.sent()).toEqual([]);
+    expect(t.picks).toHaveLength(picked);
+  });
+
+  it("sends nothing when the task leaves the bot while its title is read", async () => {
+    const t = await paired();
+    t.state.duringTitle = () => void t.telegram.forgetThread("thr_t1");
+    await t.ask({ kind: "request_answer", schema: {} });
+    expect(t.api.sent()).toEqual([]);
+    expect(t.db.prepare("SELECT count(*) AS n FROM telegram_prompts").get()).toEqual({ n: 0 });
+  });
+
+  it("sends a request once, and only in a turn that came from Telegram", async () => {
+    const t = await paired();
+    await t.ask(command("ls"));
+    await t.ask(command("ls"));
+    expect(t.api.sent()).toHaveLength(1);
+    t.turns.set("thr_t1", [{ originPluginId: null, groups: [[{ type: "text", text: "typed" }]] }]);
+    await t.ask(command("ls"), "int_2");
+    await t.telegram.onPending("thr_t1", {
+      id: "int_3",
+      status: "resolved",
+      turnId: "turn_1",
+      payload: command("ls"),
+    });
+    expect(t.api.sent()).toHaveLength(1);
+  });
+
+  it("marks a request answered in 1ma once the task goes on, and refuses its buttons", async () => {
+    const t = await paired();
+    const sent = await t.ask(command("ls"));
+    await t.telegram.onActive("thr_t1");
+    expect(t.edits()).toEqual([]);
+    t.interactions.set("int_1", "resolved");
+    await t.telegram.onActive("thr_t1");
+    await t.telegram.onIdle("thr_t1", null);
+    expect(t.edits().map((each) => each.text)).toEqual([
+      `${sent.params.text as string}\n\nОтвет дан в 1ma`,
+    ]);
+    expect(await t.press(sent, 0)).toMatchObject({ text: telegramText.ru.closed });
+    expect(t.resolutions).toEqual([]);
+  });
+
+  it.each([
+    ["deleted", true],
+    ["moved to another bot", false],
+  ])("closes the requests of a task %s", async (_, deleted) => {
+    const t = await paired();
+    const sent = await t.ask(command("ls"));
+    if (deleted) t.interactions.delete("int_1");
+    await t.telegram.forgetThread("thr_t1");
+    expect(t.edits()).toEqual([
+      expect.objectContaining({
+        message_id: 500,
+        text: `${sent.params.text as string}\n\nЭтот запрос уже закрыт.`,
+      }),
+    ]);
+    expect(t.db.prepare("SELECT count(*) AS n FROM telegram_prompts").get()).toEqual({ n: 0 });
+  });
+
+  it("keeps the buttons when the task did not take the answer", async () => {
+    const t = await paired();
+    const sent = await t.ask(command("ls"));
+    t.state.resolveFails = 1;
+    await t.press(sent, 0);
+    expect(t.edits()).toEqual([]);
+    expect(t.warnings.at(-1)).toContain("was not taken");
+    await t.press(sent, 0);
+    expect(t.resolutions).toHaveLength(1);
+    expect(t.edits().at(-1)?.text).toMatch(/✓ Разрешил Kira$/u);
+  });
+
+  it("refuses a press for a task that moved to another bot", async () => {
+    const t = await paired();
+    const sent = await t.ask(command("ls"));
+    t.owners.set("thr_t1", "bot_b");
+    expect(await t.press(sent, 0)).toMatchObject({ text: telegramText.ru.closed });
+    expect(t.resolutions).toEqual([]);
+  });
+
+  it("listens for button presses", async () => {
+    const t = setup();
+    await t.connect();
+    await vi.waitFor(() => expect(t.api.sent("getUpdates").length).toBeGreaterThan(0));
+    expect(t.api.sent("getUpdates").at(-1)?.params.allowed_updates).toContain("callback_query");
   });
 });
 

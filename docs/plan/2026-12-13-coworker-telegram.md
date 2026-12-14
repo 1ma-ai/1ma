@@ -163,7 +163,10 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
   buttons [Allow] [Deny]; a question goes to the conversation's chat with its options as buttons, answerable by the
   owner or a member. Only Telegram turns (rule above) send either. Buttons only for an interaction with exactly one
   single-choice question; several questions, multi-select or free text → a message "Answer in 1ma" with the task
-  named, and the interaction stays in 1ma.
+  named, and the interaction stays in 1ma. Allow grants the whole request, so an approval is shown whole or not at
+  all: a summary over 600 characters and a grant of access (its read, write and network scope) also get "Answer in
+  1ma" (review of PR #147). A request tied to no turn (a plugin's card) cannot be shown to come from Telegram and
+  goes nowhere.
 - `callback_query` → check the presser's role → `interactions.resolve` / `respond` → edit the message to
   "✓ Allowed by <name>" / "✗ Denied by <name>" and answer the callback. Callback data is a short random id stored in
   the database (Telegram limits it to 64 bytes); the id maps to thread + interaction; unknown or used ids answer

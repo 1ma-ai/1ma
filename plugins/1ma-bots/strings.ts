@@ -840,6 +840,23 @@ export const telegramText = {
       { command: "new", description: "Start a new conversation" },
       { command: "help", description: "What this bot does" },
     ],
+    // Approvals and questions as buttons (approved by the owner 14.12.2026).
+    asksPermission: (bot: string) => `"${bot}" asks for permission:`,
+    actions: {
+      command: "run a command",
+      file_change: "change files",
+      plan: "approve a plan",
+      tool_use: "use a tool",
+    },
+    allow: "Allow",
+    deny: "Deny",
+    allowedBy: (name: string) => `✓ Allowed by ${name}`,
+    deniedBy: (name: string) => `✗ Denied by ${name}`,
+    chosenBy: (option: string, name: string) => `✓ "${option}" — ${name}`,
+    answeredIn1ma: "Answered in 1ma",
+    closed: "This request is no longer open.",
+    answerIn1ma: (bot: string, task: string) =>
+      `"${bot}" asked a question that is easier to answer in 1ma: task "${task}".`,
   },
   ru: {
     notSetUp: "Этот бот ещё не настроен.",
@@ -853,6 +870,22 @@ export const telegramText = {
       { command: "new", description: "Начать новый разговор" },
       { command: "help", description: "Что умеет этот бот" },
     ],
+    asksPermission: (bot: string) => `«${bot}» просит разрешения:`,
+    actions: {
+      command: "запустить команду",
+      file_change: "изменить файлы",
+      plan: "утвердить план",
+      tool_use: "использовать инструмент",
+    },
+    allow: "Разрешить",
+    deny: "Отклонить",
+    allowedBy: (name: string) => `✓ Разрешил ${name}`,
+    deniedBy: (name: string) => `✗ Отклонил ${name}`,
+    chosenBy: (option: string, name: string) => `✓ «${option}» — ${name}`,
+    answeredIn1ma: "Ответ дан в 1ma",
+    closed: "Этот запрос уже закрыт.",
+    answerIn1ma: (bot: string, task: string) =>
+      `«${bot}» задал вопрос, на который проще ответить в 1ma: задача «${task}».`,
   },
 } as const;
 
