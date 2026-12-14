@@ -93,7 +93,7 @@ In the owner's own turn, in a task of the coworker:
    The first sender of the right code **in a direct message** becomes the owner: Telegram user id stored. Old
    updates queued before the connect are dropped.
 5. `coworker_telegram_status` (any turn) shows bot username, state (`waiting_for_pair`, `connected`,
-   `token_revoked`, `token_in_use`), owner's Telegram name, members. `coworker_telegram_disconnect` (owner turn)
+   `token_revoked`, `token_in_use`), owner's Telegram name, and in an owner-written turn the people (step 3). `coworker_telegram_disconnect` (owner turn)
    stops polling, forgets token, owner, members and links; tasks stay.
 
 One bot per coworker; one coworker per bot (the same token on two coworkers is refused by bot id).
@@ -153,13 +153,16 @@ spam the owner through the bot.
   and becomes a person. The reply gives the bot's link to send them (a bot cannot write first to someone who never
   started it). The `/add` text says plainly that a person's message starts a task with the bot's full powers
   (files, keys, internet); that is the owner's explicit grant (owner decision: keep it simple, trust the model).
-- `/people` (owner only) lists the people with one "Remove: <name>" button each; a removal ends the person's
-  conversation link at once.
+- `/people` (owner only) lists the people with one "Remove: <name>" button each, 20 to a message so a long list
+  stays under Telegram's message limit; a removal ends the person's conversation link at once and takes the
+  buttons off the questions still open in their chat, so adding them again does not revive those (review of
+  PR #148). A pick that arrives while the bot is being removed adds no one.
 - `/add` and `/people` show in the command menu of the owner's chat alone (`BotCommandScopeChat`, set on pairing,
   at every polling start and when the owner's language changes; removed on disconnect).
 - Person: may write and answer the agent's questions in their own chat; may not approve tool use. Their text reaches
   the task under a header naming them as not the owner, fenced as untrusted text. At most 30 messages an hour start
-  or continue a turn; over that, one "Too many messages this hour" notice an hour.
+  or continue a turn; over that, one "Too many messages this hour" notice an hour. Like the bot's other hourly
+  limits (the setup notice, 20 sends an hour) the counts live in the running plugin: a restart starts them anew.
 - A person's conversation: questions go to the person's chat in buttons; approvals and "answer in 1ma" pointers go
   to the owner's chat with a line "From the conversation with <name>."
 - Stranger in a DM: one notice per hour "Only people the owner invited can write here"; nothing reaches a task or the

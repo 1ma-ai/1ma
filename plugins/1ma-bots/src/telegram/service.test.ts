@@ -15,6 +15,7 @@ import type {
 } from "./api.js";
 import {
   createTelegram,
+  PEOPLE_PER_MESSAGE,
   PERSON_MESSAGES_PER_HOUR,
   SENDS_PER_HOUR,
   STALE_DM_MS,
@@ -1147,7 +1148,12 @@ describe("approvals and questions in Telegram", () => {
     t.db
       .prepare("UPDATE telegram_conversations SET chat_id = 777 WHERE thread_id = 'thr_t1'")
       .run();
-    new TelegramStore(t.db).addPerson("bot_a", { tgId: 777, name: "Ann", username: null }, 0);
+    new TelegramStore(t.db).addPerson(
+      "bot_a",
+      OWNER.id,
+      { tgId: 777, name: "Ann", username: null },
+      0,
+    );
     await t.ask(command("ls"));
     await t.ask(choose(["A", "B"]), "int_2");
     expect(t.api.sent().map((each) => each.params.chat_id)).toEqual([OWNER.id, 777]);
@@ -1429,6 +1435,103 @@ describe("people the owner lets write", () => {
     });
   });
 
+  it("lists many people over several messages, a remove button for each", async () => {
+    const t = setup();
+    await t.pair();
+    const store = new TelegramStore(t.db);
+    const ids = Array.from({ length: 2 * PEOPLE_PER_MESSAGE + 5 }, (_, index) => 5000 + index);
+    for (const id of ids)
+      store.addPerson(
+        "bot_a",
+        OWNER.id,
+        { tgId: id, name: `${"N".repeat(64)} ${"L".repeat(64)}`, username: "u".repeat(32) },
+        id,
+      );
+    t.api.calls.splice(0);
+    await t.deliver(t.message(OWNER, "/people"));
+    const lists = t.api.sent("sendMessage").map((each) => each.params);
+    expect(lists).toHaveLength(3);
+    expect(lists[0]!.text).toMatch(new RegExp(`^${telegramText.ru.people}\n`, "u"));
+    for (const list of lists) expect((list.text as string).length).toBeLessThanOrEqual(4096);
+    expect(
+      lists.flatMap((list) =>
+        (
+          list.reply_markup as { inline_keyboard: { callback_data: string }[][] }
+        ).inline_keyboard.flat(),
+      ),
+    ).toEqual(ids.map((id) => expect.objectContaining({ callback_data: `r:${id}` })));
+  });
+
+  it("takes the buttons off a removed person's questions, also once they are added again", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "status?"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    t.api.results.set("sendMessage", (params) => ({
+      message_id: 500,
+      date: 0,
+      chat: { id: params.chat_id, type: "private" },
+    }));
+    t.interactions.set("int_q", "pending");
+    await t.telegram.onPending("thr_t1", {
+      id: "int_q",
+      status: "pending",
+      turnId: "turn_1",
+      payload: {
+        kind: "user_question",
+        questions: [
+          {
+            id: "q1",
+            prompt: "Which report?",
+            multiSelect: false,
+            allowFreeText: false,
+            required: true,
+            options: [{ label: "Daily", value: "daily" }],
+          },
+        ],
+      },
+    });
+    const data = (
+      t.api.sent().at(-1)!.params.reply_markup as {
+        inline_keyboard: { callback_data: string }[][];
+      }
+    ).inline_keyboard[0]![0]!.callback_data;
+    await pressFor(t, OWNER, OWNER.id, 42, `r:${IVAN.id}`);
+    expect(t.api.sent("editMessageText").map((each) => each.params)).toContainEqual({
+      chat_id: IVAN.id,
+      message_id: 500,
+      text: `Which report?\n\n${telegramText.en.closed}`,
+      parse_mode: "HTML",
+    });
+    await t.deliver(share(t, OWNER, { user_id: IVAN.id, first_name: "Ivan", username: "ivan" }));
+    expect(people(t)).toEqual([{ id: IVAN.id }]);
+    expect(await pressFor(t, IVAN, IVAN.id, 500, data)).toMatchObject({
+      text: telegramText.en.closed,
+    });
+    expect(t.resolutions).toEqual([]);
+  });
+
+  it("keeps no one picked while the bot was being removed", async () => {
+    const t = setup();
+    await t.pair();
+    t.api.results.set("setMyCommands", () => {
+      new TelegramStore(t.db).forget("bot_a");
+      return true;
+    });
+    t.api.calls.splice(0);
+    t.api.push(
+      TOKEN,
+      share(
+        t,
+        { ...OWNER, language_code: "en" },
+        { user_id: IVAN.id, first_name: "Ivan", username: "ivan" },
+      ),
+    );
+    await vi.waitFor(() => expect(t.api.sent("setMyCommands")).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(people(t)).toEqual([]);
+    expect(t.api.sent("sendMessage")).toEqual([]);
+  });
+
   it("says only the owner writes when no one else may", async () => {
     const t = setup();
     await t.pair();
@@ -1542,7 +1645,7 @@ describe("people the owner lets write", () => {
     const t = await withIvan();
     const ANN: TelegramUser = { id: 777, is_bot: false, first_name: "Ann" };
     const store = new TelegramStore(t.db);
-    store.addPerson("bot_a", { tgId: ANN.id, name: "Ann", username: null }, 0);
+    store.addPerson("bot_a", OWNER.id, { tgId: ANN.id, name: "Ann", username: null }, 0);
     await t.deliver(t.message(IVAN, "status?"));
     const prompt = (id: string, chatId: number, messageId: number, approval: boolean) => {
       t.interactions.set(`int_${id[0]}`, "pending");

@@ -280,14 +280,26 @@ export class TelegramStore {
       .run(name, language, botId);
   }
 
-  // Added again: the name the owner picked now, the language they wrote in kept.
-  addPerson(botId: string, person: Omit<Person, "language">, at: number): void {
-    this.db
-      .prepare(
-        `INSERT INTO telegram_people (bot_id, tg_user_id, name, username, added_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (bot_id, tg_user_id) DO UPDATE SET name = excluded.name, username = excluded.username`,
-      )
-      .run(botId, person.tgId, person.name, person.username, at);
+  // Only while the bot is still paired with the owner who picked them: a bot
+  // forgotten meanwhile keeps no one. Added again: the name the owner picked
+  // now, the language they wrote in kept.
+  addPerson(
+    botId: string,
+    ownerTgId: number,
+    person: Omit<Person, "language">,
+    at: number,
+  ): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT INTO telegram_people (bot_id, tg_user_id, name, username, added_at)
+           SELECT ?, ?, ?, ?, ? WHERE EXISTS (
+             SELECT 1 FROM telegram_bots WHERE bot_id = ? AND owner_tg_id = ?
+           )
+           ON CONFLICT (bot_id, tg_user_id) DO UPDATE SET name = excluded.name, username = excluded.username`,
+        )
+        .run(botId, person.tgId, person.name, person.username, at, botId, ownerTgId).changes === 1
+    );
   }
 
   person(botId: string, tgId: number): Person | null {
@@ -316,9 +328,10 @@ export class TelegramStore {
       .run(person.name, person.username, person.language, botId, person.tgId);
   }
 
-  // The person and the task their chat went to: nothing of theirs reaches the
-  // bot's tasks any more.
-  removePerson(botId: string, tgId: number): Person | null {
+  // The person, the task their chat went to and the questions asked there:
+  // nothing of theirs reaches the bot's tasks any more, also once they are
+  // added again. The questions still open come back, to take their buttons off.
+  removePerson(botId: string, tgId: number): { person: Person; prompts: SentPrompt[] } | null {
     return this.db.transaction(() => {
       const row = this.db
         .prepare<[string, number], PersonRow>(
@@ -327,7 +340,14 @@ export class TelegramStore {
         .get(botId, tgId);
       if (row === undefined) return null;
       this.unlink(dmKey(botId, tgId));
-      return personOf(row);
+      const prompts = this.db
+        .prepare<[string, number], PromptRow>(
+          "DELETE FROM telegram_prompts WHERE bot_id = ? AND chat_id = ? RETURNING *",
+        )
+        .all(botId, tgId)
+        .filter((prompt) => prompt.closed === 0)
+        .map(promptOfRow);
+      return { person: personOf(row), prompts };
     })();
   }
 

@@ -58,6 +58,9 @@ export const SENDS_PER_HOUR = 20;
 // A person other than the owner starts at most this many turns an hour.
 export const PERSON_MESSAGES_PER_HOUR = 30;
 const PICK_REQUEST = 1;
+// A Telegram name is at most 129 characters and a username 32, so this many
+// lines stay well under a message's 4,096.
+export const PEOPLE_PER_MESSAGE = 20;
 const NOTICE_EVERY_MS = 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const BACKOFF_MIN_MS = 1_000;
@@ -323,7 +326,7 @@ export function createTelegram(host: TelegramHost) {
         name: sharedName(user),
         username: user.username ?? null,
       };
-      store.addPerson(bot.botId, person, host.now());
+      if (!store.addPerson(bot.botId, owner.tgId, person, host.now())) return;
       await apiOf(bot).call("sendMessage", {
         chat_id: owner.tgId,
         text: language.added(who(person.name, person.username), bot.username),
@@ -390,18 +393,21 @@ export function createTelegram(host: TelegramHost) {
         await say(api, message.chat.id, language.noPeople);
         return;
       }
-      await api.call("sendMessage", {
-        chat_id: message.chat.id,
-        text: [
-          language.people,
-          ...people.map((person) => `• ${who(person.name, person.username)}`),
-        ].join("\n"),
-        reply_markup: {
-          inline_keyboard: people.map((person) => [
-            { text: language.remove(person.name), callback_data: `r:${person.tgId}` },
-          ]),
-        },
-      });
+      for (let first = 0; first < people.length; first += PEOPLE_PER_MESSAGE) {
+        const some = people.slice(first, first + PEOPLE_PER_MESSAGE);
+        await api.call("sendMessage", {
+          chat_id: message.chat.id,
+          text: [
+            ...(first === 0 ? [language.people] : []),
+            ...some.map((person) => `• ${who(person.name, person.username)}`),
+          ].join("\n"),
+          reply_markup: {
+            inline_keyboard: some.map((person) => [
+              { text: language.remove(person.name), callback_data: `r:${person.tgId}` },
+            ]),
+          },
+        });
+      }
       return;
     }
     if (command?.name === "new") {
@@ -517,6 +523,10 @@ export function createTelegram(host: TelegramHost) {
   const onRemove = async (bot: TelegramBot, query: TelegramCallbackQuery, tgId: number) => {
     const language = languageOfChat(bot, query.from.id);
     const removed = store.removePerson(bot.botId, tgId);
+    if (removed !== null) {
+      const theirs = telegramText[telegramLanguage(removed.person.language || bot.owner?.language)];
+      for (const prompt of removed.prompts) await closeMessage(bot, prompt, theirs.closed);
+    }
     if (removed === null || query.message === undefined) {
       await bestEffort(
         apiOf(bot).call("answerCallbackQuery", {
@@ -530,7 +540,7 @@ export function createTelegram(host: TelegramHost) {
       apiOf(bot).call("editMessageText", {
         chat_id: query.message.chat.id,
         message_id: query.message.message_id,
-        text: language.removed(removed.name),
+        text: language.removed(removed.person.name),
       }),
     );
     await bestEffort(apiOf(bot).call("answerCallbackQuery", { callback_query_id: query.id }));
