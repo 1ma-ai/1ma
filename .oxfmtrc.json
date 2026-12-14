@@ -21,6 +21,7 @@
     "plugins/1ma-bots/src/routines/retry-handoff.ts",
     "plugins/1ma-bots/src/routines/orca/**",
     "plugins/1ma-bots/src/telegram/orca/**",
+    "plugins/1ma-bots/src/slack/orca/**",
     "plugins/1ma-sidebar/*",
     "!plugins/1ma-sidebar/1ma/"
   ]

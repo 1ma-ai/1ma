@@ -1,0 +1,26 @@
+# Orca
+
+Файлы в `orca/` скопированы из [Orca](https://github.com/stablyai/orca)
+(MIT, Copyright (c) 2026 Lovecast Inc., текст лицензии в `THIRD_PARTY_NOTICES.md`
+плагина), коммит `eba55227c6f1204a0812251e3ffd7e6bf561b271` (2026-12-14),
+сняты 14.12.2026. Каталоги внутри `orca/` повторяют пути Orca, чтобы
+относительные импорты остались прежними:
+
+| Здесь                                                   | В Orca                                                  |
+| ------------------------------------------------------- | ------------------------------------------------------- |
+| `orca/shared/connectors/slack-local-paths.ts`           | `src/shared/connectors/slack-local-paths.ts`            |
+| `orca/shared/connectors/slack-local-paths.test.ts`      | `src/shared/connectors/slack-local-paths.test.ts`       |
+| `orca/shared/connectors/slack-local-path-patterns.ts`   | `src/shared/connectors/slack-local-path-patterns.ts`    |
+| `orca/shared/connectors/slack-message-markup.ts`        | `src/shared/connectors/slack-message-markup.ts`         |
+| `orca/shared/connectors/slack-message-markup.test.ts`   | `src/shared/connectors/slack-message-markup.test.ts`    |
+
+Внешних зависимостей нет. Оформление Orca сохранено, поэтому каталог исключён
+из `oxfmt` и `oxlint`. Свой код 1ma — в остальных файлах `src/slack/`.
+
+## Правки 1ma
+
+Отдельным коммитом после копии: из `slack-message-markup.test.ts` убран один
+тест («draws a link to the URL Slack sent…»), который разбирает Markdown
+пакетами `remark-parse` и `unified`; в плагине их нет, а `slackMarkupShownText`,
+которую он проверяет, 1ma не использует. Остальные правки, если появятся,
+перечисляются здесь.

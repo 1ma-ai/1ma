@@ -67,6 +67,9 @@ cadff971545dcc4d1d8e523c44f4d3d173b15453.
 The Telegram formatting, its Markdown helpers and the pair codes in
 `src/telegram/orca/` are copied unchanged from the same repository, commit
 bd2acd9024a37b54623b134eb1a31a331964da86.
+The Slack local-path redaction and message markup reading in
+`src/slack/orca/` are copied from the same repository, commit
+eba55227c6f1204a0812251e3ffd7e6bf561b271 (see `src/slack/UPSTREAM.md`).
 
 MIT License
 
