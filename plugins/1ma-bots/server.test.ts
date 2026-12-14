@@ -5162,10 +5162,9 @@ describe("events sent while the plugin was not running", () => {
     t.put("thr_archived", { archivedAt: LATER });
     t.put("thr_hidden", { visibility: "hidden" });
     const db = t.bb.storage.database();
-    db.prepare("INSERT INTO telegram_conversations VALUES (?, ?, 1001, 'thr_m', 0)").run(
-      `${t.bot.id}:1001:dm`,
-      t.bot.id,
-    );
+    db.prepare(
+      "INSERT INTO telegram_conversations (key, bot_id, chat_id, thread_id, last_message_at) VALUES (?, ?, 1001, 'thr_m', 0)",
+    ).run(`${t.bot.id}:1001:dm`, t.bot.id);
     for (const [id, closed] of [
       ["p_open", 0],
       ["p_closed", 1],
@@ -6648,10 +6647,9 @@ describe("routines set up from chat", () => {
     await t.assign("thr_other", t.bot.id);
     const other = t.store.create({ name: "Writer" });
     const db = t.bb.storage.database();
-    db.prepare("INSERT INTO telegram_conversations VALUES (?, ?, 1001, 'thr_other', 0)").run(
-      `${t.bot.id}:1001:dm`,
-      t.bot.id,
-    );
+    db.prepare(
+      "INSERT INTO telegram_conversations (key, bot_id, chat_id, thread_id, last_message_at) VALUES (?, ?, 1001, 'thr_other', 0)",
+    ).run(`${t.bot.id}:1001:dm`, t.bot.id);
     const linked = () =>
       db
         .prepare("SELECT count(*) AS n FROM telegram_conversations WHERE thread_id = 'thr_other'")

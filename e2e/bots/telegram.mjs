@@ -3,6 +3,16 @@
 // a loopback address.
 import { createServer } from "node:http";
 
+// The mentions and the leading command Telegram marks in a text.
+function entitiesOf(text) {
+  const marks = [];
+  const command = /^\/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?/u.exec(text);
+  if (command !== null) marks.push({ type: "bot_command", offset: 0, length: command[0].length });
+  for (const mention of text.matchAll(/(?<![A-Za-z0-9_/])@[A-Za-z0-9_]{5,32}/gu))
+    marks.push({ type: "mention", offset: mention.index, length: mention[0].length });
+  return marks;
+}
+
 export const TELEGRAM_PORT = 18_431;
 export const TELEGRAM_API_BASE = `http://127.0.0.1:${TELEGRAM_PORT}`;
 export const BOT_TOKEN = "424242424:E2EfakeTokenMarker_abcdefghijklmnopqr";
@@ -100,6 +110,39 @@ export function fakeTelegram() {
           chat: { id: from.id, type: "private" },
           from,
           users_shared: { request_id: 1, users },
+        },
+      };
+      updates.push(update);
+      wake();
+      return update;
+    },
+    // Telegram's notice that `from` added the bot to `chat` (or changed its status there).
+    join(from, chat, status = "member") {
+      const update = {
+        update_id: nextUpdate++,
+        my_chat_member: {
+          chat,
+          from,
+          new_chat_member: { status },
+          old_chat_member: { status: ["left", "kicked"].includes(status) ? "member" : "left" },
+        },
+      };
+      updates.push(update);
+      wake();
+      return update;
+    },
+    // A message from `from` in the group `chat`; `extra` adds a reply or a topic.
+    sendIn(chat, from, text, extra = {}) {
+      const update = {
+        update_id: nextUpdate++,
+        message: {
+          message_id: nextMessage++,
+          date: Math.floor(Date.now() / 1000),
+          chat,
+          from,
+          text,
+          entities: entitiesOf(text),
+          ...extra,
         },
       };
       updates.push(update);

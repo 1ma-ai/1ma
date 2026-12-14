@@ -47,7 +47,7 @@ A new module group `plugins/1ma-bots/src/telegram/` inside the bots plugin (cowo
 the key handoff live there; a separate plugin would duplicate them). Pieces:
 
 - `api.ts` — a small Bot API client over `fetch` (getMe, getUpdates, sendMessage, editMessageText,
-  answerCallbackQuery, sendChatAction, sendDocument, setMyCommands, setMySettings, leaveChat, getFile). Every error is
+  answerCallbackQuery, sendChatAction, sendDocument, setMyCommands, leaveChat, getFile). Every error is
   passed through a redactor that removes the token (it is in the URL). No dependency; Orca's client is the model.
 - `poller.ts` — one long-poll loop per connected coworker: `getUpdates` with `timeout=50`, allowed updates
   `message`, `callback_query`, `my_chat_member`; offset advanced only through the prefix of updates that were handled (a failed update stops the batch there); dedupe by update id and
@@ -83,8 +83,7 @@ In the owner's own turn, in a task of the coworker:
    checks the token with `getMe`, and stores it **in the plugin database, not in project variables**: agents do not
    need the token, the plugin does. (Same machine, same Linux user: a shell agent could read the server's files; the
    boundary is "never in chat, prompts, logs or agent env", as for the form today.)
-3. On success the plugin sets the bot's commands (`/new`, `/help`), tries to turn group privacy off with
-   `setMySettings` (best effort, Orca does the same; we verify the method in Telegram's docs before coding), starts
+3. On success the plugin sets the bot's commands (`/new`, `/help`), starts
    polling and returns a pair code: `pair 482913`, 6 digits from `crypto.randomInt`, kept only in memory, valid 1 hour,
    5 wrong guesses in an hour lock it. The agent tells the owner: open @bot, send `pair 482913`. The code is in the
    tool result and so in that 1ma task's transcript (seen only by the owner, dead after 1 hour or the claim); it is
@@ -100,8 +99,8 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
 
 ### Conversations (steps 1 and 4)
 
-- Key: `<botId>:<chatId>:dm`, `<botId>:<chatId>:topic:<threadId>` (forum topic), `<botId>:<chatId>:chain:<rootId>`
-  (reply chain in an ordinary group). Built from Telegram ids only, never from text.
+- Key: `<botId>:<chatId>:dm`, `<botId>:<chatId>:topic:<threadId>` (forum topic; `topic:general` for a forum's
+  General, whose messages carry no topic id), `<botId>:<chatId>:chain:<rootId>` (reply chain in an ordinary group). Built from Telegram ids only, never from text.
 - A key maps to one coworker task. A new message goes into it (`threads.send`, queued by bb while the task is busy).
   If that task was archived or deleted, a new task starts. `/new` in a DM starts a new task for that chat.
 - Task title: `Telegram: <first 60 chars>`. The task shows in the coworker's list in 1ma; the owner can open it and
@@ -131,16 +130,35 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
 
 ### Groups (step 4)
 
-- The bot may be in a group only if the owner or a member added it; otherwise it leaves at once (`my_chat_member`).
-  Admission is stored per bot and group (`telegram_groups`); a message from a group without a stored admission is
-  ignored and the bot leaves it (fail closed: covers a join event lost before connect or after downtime). Removal of
-  the bot clears the row.
-- It reacts to: a mention of `@bot`, a reply to its own message, any message in a forum topic or reply chain already
-  bound to a task. Reply chains in ordinary groups are tracked by storing every inbound and outbound message id with
-  its conversation (`telegram_messages`, Orca's `telegram-state-store.ts` model), because Telegram gives only the
-  immediate parent; a reply resolves through that map, also after a restart. Only owner and members are heard; strangers are ignored in groups (no notice, to avoid noise).
-- Group privacy: if `setMySettings` is not available or fails, the agent tells the owner to turn privacy off in
-  BotFather (`/setprivacy` → Disable) or make the bot an admin.
+Owner decisions 14.12: «Упомянули или ответили» and «Только владелец».
+
+- Only the owner adds the bot to a group: a `my_chat_member` join from the owner stores the admission
+  (`telegram_groups`) and greets the group once in the owner's language. A join by anyone else, or a channel, is left
+  at once. In a group with no stored admission (a join notice missed before connect or during downtime) the bot
+  leaves as soon as it is addressed there; Telegram's member notices are no reason, since the join's own service
+  message may come before `my_chat_member`. A new membership (the old state not a member) first drops any stored
+  admission, so a removal missed during downtime cannot let anyone else re-add the bot; a role change keeps an
+  admission and never creates one (in a group with none the bot leaves). Leaving is retried like any update after
+  a passing failure (429, 5xx, network); Telegram refusing it ends it. Removal of the bot (also restricted with `is_member` false) deletes the group's rows, its inputs
+  included, and takes the buttons off its open questions; the owner's approvals in the DM stay with their task. A
+  basic group that becomes a supergroup keeps its admission (`migrate_to_chat_id` / `migrate_from_chat_id`,
+  whichever comes); the old chat's rows go as on removal.
+- Group privacy stays on (no BotFather change): the bot receives mentions, replies to its messages and commands. It
+  reacts only to a mention of `@bot` or a command naming it, as Telegram marks them in the message's entities (an
+  address or code that only contains the name is not one), or a reply to its own message, from the owner or a person the owner added;
+  anyone else gets silence. A mention alone or `/help` answers with help; `/new` starts a new task for the topic or
+  chain (a bare `/new` ends the chain it replies to).
+- A forum topic is one conversation. In an ordinary group a conversation is a reply chain: every inbound message
+  given to a task and every message the bot sends there (each part as it goes, help included) is stored with its
+  conversation (`telegram_messages`, 30
+  days), because Telegram gives only the immediate parent; a reply resolves through that map, also after a restart.
+  A mention that replies to nothing the bot knows, or to a message older than the kept 30 days, starts a new chain.
+- The answer, the task's questions and the failure notice go to the group as a reply to the last message given to
+  the task (`telegram_conversations.reply_to`), in its topic. Approvals and "answer in 1ma" pointers go only to the
+  owner's DM with «Из группы «<title>».» / "From the group "<title>".". A question's buttons in the group may be
+  pressed by the owner or an added person.
+- The agent is told the group's title (untrusted text, on its own line after the line naming the sender, never in
+  it) and that everyone in the group reads the answer.
 
 ### People and roles (step 3)
 
@@ -208,10 +226,10 @@ this block.
 offset, connected_at)`.
 - `telegram_people (bot_id, tg_user_id, name, username, language, added_at, PK(bot_id, tg_user_id))`,
   `telegram_marks (bot_id, key, at)` for the hourly limits, rows older than an hour removed.
-- `telegram_groups (bot_id, chat_id, added_by, added_at, PK(bot_id, chat_id))`, `telegram_messages (bot_id, chat_id,
-message_id, conversation_key, PK(bot_id, chat_id, message_id))` trimmed by age, `telegram_inputs (hash PK, bot_id,
+- `telegram_groups (bot_id, chat_id, title, added_at, PK(bot_id, chat_id))`, `telegram_messages (bot_id, chat_id,
+message_id, conversation_key, at, PK(bot_id, chat_id, message_id))` trimmed after 30 days, `telegram_inputs (hash PK, bot_id,
 conversation_key, created_at)` trimmed after 30 days.
-- `telegram_conversations (key PK, bot_id, chat_id, thread_id, last_message_at)`, `telegram_seen (bot_id, update_id)`
+- `telegram_conversations (key PK, bot_id, chat_id, thread_id, last_message_at, reply_to)`, `telegram_seen (bot_id, update_id)`
   trimmed to the last 1,000, `telegram_callbacks (id PK, thread_id, interaction_id, chat_id, message_id, kind,
 created_at)`.
 - Coworker deleted → its rows and token removed in the same transaction as the coworker (as routines do).
@@ -247,7 +265,7 @@ later step with its own mockup.
 2. Approvals and questions as buttons.
 3. People: `/add` with Telegram's contact picker, `/people` with remove buttons, stranger notice, untrusted
    wrapper for people, limits.
-4. Groups: membership check, mentions, reply chains, forum topics, privacy.
+4. Groups: owner-only membership, mentions and replies, reply chains, forum topics.
 5. Media in.
 
 Each PR: `pnpm run check` and `pnpm run build` under heavy, unit tests with a fake Bot API server in-process (Orca's
@@ -276,8 +294,10 @@ Astra code review (high), merge, release, and a live check with the owner's real
 - Approvals: a person's press on an approval refused; used callback refused; answered in 1ma edits the message; approval never goes to
   a group; two required questions or a multi-select give "Answer in 1ma", one single-choice question resolves.
 - Groups: added by a stranger → leaves; a mention in a group with no stored admission (no join event seen) → ignored
-  and left; mention starts a task; reply chain and topic keep one task; two interleaved reply chains in a basic group
-  keep their tasks after a restart.
+  and left, a member notice there → nothing; mention starts a task; a stranger's mention → silence; reply chain and
+  topic keep one task; two interleaved reply chains in a basic group keep their tasks after a restart; approval to
+  the owner's DM with the group line; a person presses a question in the group; supergroup migration either way;
+  removal clears the rows and closes questions.
 
 ## Slack later (not in this block)
 
