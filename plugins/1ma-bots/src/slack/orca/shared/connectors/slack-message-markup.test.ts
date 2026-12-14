@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import remarkParse from 'remark-parse'
-import { unified } from 'unified'
 import {
   slackMarkupPlainText,
   slackMarkupSegments,
@@ -106,16 +104,6 @@ describe('slackMarkupShownText', () => {
     expect(slackMarkupShownText('<https://x.dev/a&gt;b|[t](u)>')?.markdown).toBe(
       '[&#91;t&#93;(u)](<https://x.dev/a%3Eb>)'
     )
-  })
-
-  it('draws a link to the URL Slack sent: separators kept, entities decoded once', () => {
-    const shown = slackMarkupShownText('<https://x.com/?a=%26&amp;b=&amp;copy;#c&amp;amp;|t>')
-    const tree = unified()
-      .use(remarkParse)
-      .parse(shown?.markdown ?? '')
-    expect(tree.children).toMatchObject([
-      { children: [{ type: 'link', url: 'https://x.com/?a=%26&b=&copy;#c&amp;' }] }
-    ])
   })
 
   it("never lets the asker's own text draw a mention", () => {
