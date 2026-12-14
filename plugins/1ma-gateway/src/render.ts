@@ -7,6 +7,12 @@ export const BODY_MAX = 64 * 1024;
 export const ROUTE = "/api/v1/plugins/1ma-bots/http/hooks";
 // The public address /h/<routine>/<token>; RE2 in Caddy, the same in JavaScript.
 export const HOOK_PATH = "^/h/(rtn_[0-9a-f]{16})/([A-Za-z0-9_-]{16,128})$";
+// The page Slack opens after Allow: /s/<app>?code=…&state=…. The path holds
+// no secret (the one-time state is the secret), so the query goes on.
+export const SLACK_ROUTE = "/api/v1/plugins/1ma-bots/http/slack";
+export const SLACK_PATH = "^/s/(slk_[0-9a-f]{16})$";
+// A redirect carries no body.
+export const SLACK_BODY_MAX = 1024;
 
 export function frpcToml(config: GatewayConfig, caFile: string): string {
   return `serverAddr = "${config.server.address}"
@@ -91,6 +97,20 @@ ${acme}			disable_http_challenge
 			lb_retry_match {
 				expression \`{rp.status_code} == 503\`
 			}
+		}
+	}
+	@slack {
+		method GET
+		path_regexp slack ${SLACK_PATH}
+	}
+	handle @slack {
+		request_body {
+			max_size ${SLACK_BODY_MAX}
+		}
+		rewrite * ${SLACK_ROUTE}?{query}
+		reverse_proxy ${upstream} {
+			header_up Host ${upstream}
+			header_up X-1ma-Slack {re.slack.1}
 		}
 	}
 	handle {

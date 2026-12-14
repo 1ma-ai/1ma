@@ -10,6 +10,9 @@ sender ──HTTPS──▶ VPS :443 frps (SNI passthrough)
        1ma server: frpc ─▶ Caddy 127.0.0.1:38943 (Let's Encrypt, TLS-ALPN)
                              └─▶ 1ma Bots /api/v1/plugins/1ma-bots/http/hooks
                                  X-1ma-Routine, X-1ma-Token from the path
+                             └─▶ 1ma Bots /api/v1/plugins/1ma-bots/http/slack
+                                 GET /s/<app>?code&state (Slack's Allow page),
+                                 X-1ma-Slack from the path, query kept
 ```
 
 - **Plugin** (this folder): supervises frpc and Caddy as background

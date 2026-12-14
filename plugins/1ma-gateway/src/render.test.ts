@@ -1,6 +1,16 @@
 import { expect, it } from "vitest";
 import type { GatewayConfig } from "./config.js";
-import { BODY_MAX, caddyfile, frpcToml, HOOK_PATH, LOCAL_PORT, ROUTE } from "./render.js";
+import {
+  BODY_MAX,
+  caddyfile,
+  frpcToml,
+  HOOK_PATH,
+  LOCAL_PORT,
+  ROUTE,
+  SLACK_BODY_MAX,
+  SLACK_PATH,
+  SLACK_ROUTE,
+} from "./render.js";
 
 const CONFIG: GatewayConfig = {
   domain: "hooks.example.com",
@@ -45,6 +55,37 @@ it("routes a hook to the bots intake with the routine and token as headers, neve
   expect(file).toContain("max_size 65536\n");
   expect(file).toContain("method GET POST");
   expect(file).toMatch(/handle \{\n\t\trespond 404\n\t\}/u);
+});
+
+it("accepts only /s/<app> as a Slack Allow page address", () => {
+  const slack = new RegExp(SLACK_PATH, "u");
+  expect(slack.exec("/s/slk_0123456789abcdef")?.slice(1)).toEqual(["slk_0123456789abcdef"]);
+  for (const path of [
+    "/s/slk_0123456789abcdef/",
+    "/s/slk_0123456789abcdef/x",
+    "/s/slk_0123456789ABCDEF",
+    "/s/slk_0123",
+    "/s/rtn_0123456789abcdef",
+    `/s/slk_0123456789abcdef%2F..`,
+    "/x/s/slk_0123456789abcdef",
+    SLACK_ROUTE,
+  ])
+    expect(slack.test(path), path).toBe(false);
+});
+
+it("routes a Slack Allow page, query and all, to the bots plugin with the app as a header", () => {
+  const file = caddyfile(CONFIG, "/data", 38886);
+  const block = file.slice(file.indexOf("@slack {"), file.indexOf("\thandle {\n\t\trespond 404"));
+  expect(block).toContain(`path_regexp slack ${SLACK_PATH}`);
+  expect(block).toContain("method GET\n");
+  expect(block).not.toContain("POST");
+  // Slack's code and state come in the query; it goes on as it came.
+  expect(block).toContain(`rewrite * ${SLACK_ROUTE}?{query}\n`);
+  expect(block).toContain("header_up X-1ma-Slack {re.slack.1}");
+  expect(block).toContain(`max_size ${SLACK_BODY_MAX}\n`);
+  expect(block).toContain("reverse_proxy 127.0.0.1:38886");
+  // The hook route still drops the query.
+  expect(file).toContain(`rewrite * ${ROUTE}?\n`);
 });
 
 it("keeps Caddy on loopback, without an admin API, HTTP redirects or request details in logs", () => {

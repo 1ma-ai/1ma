@@ -10,6 +10,9 @@ Brings webhooks from the internet to this 1ma server through a small public gate
   up to 64 KB, to the 1ma Bots event intake on this server, with the routine
   and token as headers. Every other address gets 404. Logs keep no address or
   header, so a token is never written down.
+- Passes on `GET https://<domain>/s/<app>` with its query (`code`, `state`)
+  to 1ma Bots: the page Slack opens after the owner allows a bot's app. The
+  address holds no secret; the query is not logged either.
 - The gateway server only forwards encrypted connections: it never sees a
   hook's content or token.
 - After a crash of the 1ma server it stops the copies left behind before
