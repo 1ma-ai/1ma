@@ -1093,6 +1093,8 @@ export const slackAgentText = {
     "1ma could not read the file from the secure form. Nothing was saved and the file was removed; start again with bot_slack_connect.",
   reassigned:
     "This task belongs to another bot since bot_slack_connect. Nothing was saved and the file was removed; start again.",
+  replaced:
+    "Another secure form was opened in this task meanwhile and took this one's place. Nothing was saved; call bot_slack_connect again when Slack is still wanted.",
   notFresh:
     "The file does not hold one SLACK_CONFIG_TOKEN=value line. Nothing was saved and the file was removed; start again with bot_slack_connect.",
   accessPasted:

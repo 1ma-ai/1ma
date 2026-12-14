@@ -622,9 +622,10 @@ export function createSlack(host: SlackHost) {
       file,
     });
     if (previous !== null) await host.removeFile(previous.file);
+    stillOf(threadId, botId);
     const kept = host.handoffs.peek(threadId)?.file;
     if (kept?.hostId !== file.hostId || kept.path !== file.path)
-      throw new BotsError("conflict", text.reassigned);
+      throw new BotsError("conflict", text.replaced);
     return JSON.stringify({ file: file.path, next: text.prepared(file.path) });
   };
 

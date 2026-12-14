@@ -656,6 +656,42 @@ describe("connecting a bot to Slack", () => {
     expect(t.handoffs.peek("thr_a")).toBeNull();
   });
 
+  it("offers no form of a bot whose removal began while the form it replaces is removed", async () => {
+    const t = setup();
+    await t.run("bot_slack_connect", { newWorkspace: true });
+    const pause = paused();
+    t.state.removeWait = pause.wait;
+    const opening = refusal(t.run("bot_slack_connect", { newWorkspace: true }));
+    await pause.at;
+    t.state.removeWait = () => Promise.resolve();
+    t.owners.delete("thr_a");
+    pause.release();
+    expect(await opening).toBe(slackAgentText.reassigned);
+    await t.service.forgetBot("bot_a");
+    expect(t.handoffs.peek("thr_a")).toBeNull();
+  });
+
+  it("offers no form another one replaced while the form before it is removed", async () => {
+    const t = setup();
+    await t.run("bot_slack_connect", { newWorkspace: true });
+    const pause = paused();
+    t.state.removeWait = pause.wait;
+    const opening = refusal(t.run("bot_slack_connect", { newWorkspace: true }));
+    await pause.at;
+    t.state.removeWait = () => Promise.resolve();
+    const key = { hostId: "host_1", path: `${ROOT}/key.env` };
+    t.handoffs.replace("thr_a", {
+      purpose: "key",
+      botId: "bot_a",
+      projectId: "",
+      names: ["X"],
+      file: key,
+    });
+    pause.release();
+    expect(await opening).toBe(slackAgentText.replaced);
+    expect(t.handoffs.peek("thr_a")?.file).toEqual(key);
+  });
+
   it("does not put back a form of a bot removed after its task moved", async () => {
     const t = setup();
     await t.run("bot_slack_connect", { newWorkspace: true });
