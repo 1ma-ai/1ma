@@ -56,9 +56,9 @@ export class SlackApiError extends Error {
   }
 }
 
-// Slack's error codes are short snake_case words. The WebClient puts a body
-// it could not read where the code goes, and such a body may hold the app's
-// secrets: it is an answer nobody can read, not a refusal.
+// Slack's error codes are short snake_case words. Anything else where the
+// code goes is an answer nobody can read, not a refusal, and may hold the
+// app's secrets.
 const CODE = /^[a-z][a-z0-9_]{0,63}$/u;
 
 const errorOf = (method: string, error: unknown): SlackApiError => {
@@ -94,6 +94,43 @@ const loggerOf = (warn: (message: string) => void): Logger => {
 };
 
 export type Fetch = FetchFunction;
+
+const isObject = (body: string) => {
+  try {
+    const value: unknown = JSON.parse(body);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+};
+
+// The WebClient takes a body that is not JSON for a refusal whose code is
+// the whole body. An answer of Slack's API that is not a JSON object is
+// handed on as a bad gateway instead: nothing is concluded from it, and its
+// text goes nowhere. Answers from elsewhere (file uploads) are left as they are.
+const readable =
+  (fetch: Fetch, apiBase: string): Fetch =>
+  async (url, init) => {
+    const response = await fetch(url, init);
+    if (
+      !String(url).startsWith(apiBase) ||
+      response.status !== 200 ||
+      response.headers.get("content-type") === "application/gzip"
+    )
+      return response;
+    const body = await response.text();
+    const ok = isObject(body);
+    return {
+      ok,
+      status: ok ? 200 : 502,
+      statusText: ok ? response.statusText : "Bad Gateway",
+      url: response.url,
+      headers: response.headers,
+      text: async () => (ok ? body : ""),
+      json: async () => (ok ? JSON.parse(body) : null),
+      arrayBuffer: async () => new TextEncoder().encode(ok ? body : "").buffer,
+    };
+  };
 
 export interface SlackApi {
   call<T = Record<string, unknown>>(method: string, args?: Record<string, unknown>): Promise<T>;
@@ -135,6 +172,10 @@ export function slackClient(options: {
   fetch?: Fetch;
 }): SlackClient {
   const logger = loggerOf(options.warn);
+  const fetch = readable(
+    options.fetch ?? ((url, init) => globalThis.fetch(url, init)),
+    options.apiBase,
+  );
   // Retrying is the caller's: an event is tried again from the database, a
   // tool's call by the owner.
   const webOptions = {
@@ -144,7 +185,7 @@ export function slackClient(options: {
     rejectRateLimitedCalls: true,
     timeout: REQUEST_TIMEOUT_MS,
     allowAbsoluteUrls: false,
-    ...(options.fetch !== undefined && { fetch: options.fetch }),
+    fetch,
   };
   return {
     api: (token) => {
@@ -183,7 +224,7 @@ export function slackClient(options: {
           slackApiUrl: options.apiBase,
           timeout: REQUEST_TIMEOUT_MS,
           retryConfig: { retries: 0 },
-          ...(options.fetch !== undefined && { fetch: options.fetch }),
+          fetch,
         },
       });
       const closed = new Promise<void>((resolve) => socket.once("disconnected", () => resolve()));

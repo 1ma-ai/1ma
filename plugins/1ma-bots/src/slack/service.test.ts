@@ -211,6 +211,9 @@ function setup(options: { db?: Database.Database } = {}) {
     // The bot was removed from 1ma.
     removed: false,
     beforeStart: () => {},
+    // What task storage and file reads wait on.
+    storageWait: (): Promise<void> => Promise.resolve(),
+    readWait: (): Promise<void> => Promise.resolve(),
   };
   const handoffs = handoffStore(db);
   const service = createSlack({
@@ -241,9 +244,15 @@ function setup(options: { db?: Database.Database } = {}) {
     },
     botRole: () => "Sends reports",
     mayConfirm: async () => state.owner,
-    storage: async () => ({ hostId: "host_1", root: ROOT }),
+    storage: async () => {
+      await state.storageWait();
+      return { hostId: "host_1", root: ROOT };
+    },
     joinPath: (root, relative) => `${root}/${relative}`,
-    readFile: async ({ path }) => files.get(path) ?? null,
+    readFile: async ({ path }) => {
+      await state.readWait();
+      return files.get(path) ?? null;
+    },
     removeFile: async ({ path }) => {
       files.delete(path);
     },
@@ -388,9 +397,36 @@ function setup(options: { db?: Database.Database } = {}) {
     message,
     slackTurn,
     leaks,
+    handoffs,
+    // The bot is removed from 1ma, as the bots plugin does it.
+    remove: async () => {
+      owners.delete("thr_a");
+      state.removed = true;
+      await service.forgetBot("bot_a");
+    },
     store: new SlackStore(db),
   };
 }
+
+// A wait the test holds: `at` settles once it is reached.
+const paused = () => {
+  let reached = () => {};
+  let release = () => {};
+  const at = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    at,
+    release,
+    wait: () => {
+      reached();
+      return gate;
+    },
+  };
+};
 
 const refusal = (run: Promise<unknown>) =>
   run.then(
@@ -579,6 +615,31 @@ describe("connecting a bot to Slack", () => {
     expect(t.store.app("bot_a")!.owner?.userId).toBe(OWNER);
   });
 
+  it("keeps no form for a bot removed while task storage is found", async () => {
+    const t = setup();
+    const pause = paused();
+    t.state.storageWait = pause.wait;
+    const opening = refusal(t.run("bot_slack_connect", { newWorkspace: true }));
+    await pause.at;
+    await t.remove();
+    pause.release();
+    expect(await opening).toBe(slackAgentText.reassigned);
+    expect(t.handoffs.peek("thr_a")).toBeNull();
+  });
+
+  it("does not put back the form of a bot removed while the form is read", async () => {
+    const t = setup();
+    await t.run("bot_slack_connect", { newWorkspace: true });
+    const pause = paused();
+    t.state.readWait = pause.wait;
+    const finishing = refusal(t.run("bot_slack_finish"));
+    await pause.at;
+    await t.remove();
+    pause.release();
+    expect(await finishing).toBe(slackAgentText.reassigned);
+    expect(t.handoffs.peek("thr_a")).toBeNull();
+  });
+
   it("acts only in the owner's own turn", async () => {
     const t = setup();
     t.state.owner = false;
@@ -715,6 +776,38 @@ describe("the page after Allow", () => {
     t.slack.grant.user = OTHER;
     expect((await t.allow(String(newer.link))).status).toBe(200);
     expect(t.store.app("bot_a")!.owner?.userId).toBe(OTHER);
+  });
+
+  it("does not install from a link a newer one for the same account replaced meanwhile", async () => {
+    const { t, link } = await created();
+    const release = t.hold("oauth.v2.access");
+    const first = t.allow(link);
+    await vi.waitFor(() =>
+      expect(t.slack.calls.map((call) => call.method)).toContain("oauth.v2.access"),
+    );
+    await t.paste(REFRESH);
+    const newer = await t.run("bot_slack_finish");
+    release();
+    expect((await first).status).toBe(409);
+    expect(t.store.app("bot_a")!.owner).toBeNull();
+    expect(t.slack.calls.some((call) => call.method === "chat.postMessage")).toBe(false);
+    expect((await t.allow(String(newer.link))).status).toBe(200);
+    expect(t.store.app("bot_a")!.owner?.userId).toBe(OWNER);
+  });
+
+  it("does not mark a newer link for the same account refused by an older one", async () => {
+    const { t, link } = await created();
+    t.slack.people.set(OWNER, { id: OWNER, is_restricted: true, profile: {} });
+    const release = t.hold("oauth.v2.access");
+    const first = t.allow(link);
+    await vi.waitFor(() =>
+      expect(t.slack.calls.map((call) => call.method)).toContain("oauth.v2.access"),
+    );
+    await t.paste(REFRESH);
+    await t.run("bot_slack_finish");
+    release();
+    expect((await first).status).toBe(403);
+    expect(t.store.app("bot_a")!.oauthFailure).toBeNull();
   });
 
   it("does not mark a newer link refused when an older one is refused meanwhile", async () => {

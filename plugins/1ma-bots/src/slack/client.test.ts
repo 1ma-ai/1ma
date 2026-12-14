@@ -92,20 +92,47 @@ describe("slackClient", () => {
   });
 
   it("calls an answer it cannot read passing, without the secrets in it", async () => {
-    const warnings: string[] = [];
-    const { fetch } = fakeFetch(
-      () =>
-        new Response('{"ok":true,"app_id":"A1","credentials":{"client_secret":"MARKERsecret', {
-          headers: { "content-type": "application/json" },
-        }),
-    );
-    const error = await slackClient({ apiBase: BASE, warn: (line) => warnings.push(line), fetch })
+    for (const body of [
+      '{"ok":true,"app_id":"A1","credentials":{"client_secret":"MARKERsecret',
+      "markersecret_bad_gateway",
+      "abcdef0123456789abcdef0123456789",
+      '["MARKER"]',
+      '"MARKER"',
+      '{"ok":false,"error":"MARKER secret text"}',
+    ]) {
+      const warnings: string[] = [];
+      const { fetch } = fakeFetch(
+        () => new Response(body, { headers: { "content-type": "application/json" } }),
+      );
+      const error = await slackClient({ apiBase: BASE, warn: (line) => warnings.push(line), fetch })
+        .api(TOKEN)
+        .call("apps.manifest.create", { manifest: "{}" })
+        .catch((caught: unknown) => caught);
+      expect(error, body).toBeInstanceOf(SlackApiError);
+      expect((error as SlackApiError).passing, body).toBe(true);
+      for (const shown of [String(error), (error as SlackApiError).reason, warnings.join("\n")]) {
+        expect(shown).not.toMatch(/marker/iu);
+        expect(shown).not.toContain("abcdef0123456789");
+      }
+    }
+  });
+
+  it("leaves a file upload's plain answer to the library", async () => {
+    const { fetch, sent } = fakeFetch(({ url }) => {
+      if (url.endsWith("files.getUploadURLExternal"))
+        return json({ ok: true, upload_url: "https://files.slack.com/upload/v1/x", file_id: "F1" });
+      if (url.startsWith("https://files.slack.com/"))
+        return new Response("OK - 5", { headers: { "content-type": "text/plain" } });
+      return json({ ok: true, files: [{ id: "F1" }] });
+    });
+    await slackClient({ apiBase: BASE, warn: () => {}, fetch })
       .api(TOKEN)
-      .call("apps.manifest.create", { manifest: "{}" })
-      .catch((caught: unknown) => caught);
-    expect(error).toMatchObject({ code: null, passing: true });
-    expect(String(error)).not.toContain("MARKER");
-    expect(warnings.join("\n")).not.toContain("MARKER");
+      .upload({ channel: "D1", name: "reply.md", content: "hello", comment: "A reply" });
+    expect(sent.map((each) => each.url)).toEqual([
+      `${BASE}files.getUploadURLExternal`,
+      "https://files.slack.com/upload/v1/x",
+      `${BASE}files.completeUploadExternal`,
+    ]);
   });
 
   it("calls a failure to reach Slack passing, without the token", async () => {

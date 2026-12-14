@@ -153,8 +153,8 @@ export function createSlack(host: SlackHost) {
   const deliver = async (api: SlackApi, channel: string, markdown: string) => {
     const shown = redactLocalPaths(markdown);
     const parts = chunkMarkdown(shown);
-    if (parts.length === 0) return;
-    if (parts.length > PARTS_MAX) {
+    if (parts?.length === 0) return;
+    if (parts === null || parts.length > PARTS_MAX) {
       await api.upload({
         channel,
         name: "reply.md",
@@ -601,8 +601,15 @@ export function createSlack(host: SlackHost) {
     if (missing.length > 0) throw new BotsError("invalid", text.notConfigured(missing));
   };
 
+  // A form is kept only for a task that is still the bot's: a bot removed
+  // during a wait keeps none.
+  const stillOf = (threadId: string, botId: string) => {
+    if (host.botOfThread(threadId) !== botId) throw new BotsError("conflict", text.reassigned);
+  };
+
   const openForm = async (threadId: string, botId: string) => {
     const { hostId, root } = await host.storage(threadId);
+    stillOf(threadId, botId);
     const file = {
       hostId,
       path: host.joinPath(root, `${SLACK_HANDOFF_FOLDER}/${randomBytes(12).toString("hex")}.env`),
@@ -673,6 +680,7 @@ export function createSlack(host: SlackHost) {
       });
       if (content === null) {
         unwritten = true;
+        stillOf(threadId, botId);
         host.handoffs.putBack(threadId, handoff);
         throw new BotsError("conflict", text.notWritten);
       }

@@ -28,6 +28,7 @@ export const SLACK_TABLES = `
     expected_user TEXT NOT NULL,
     install_state TEXT,
     install_expires_at INTEGER,
+    install_generation INTEGER NOT NULL DEFAULT 0,
     oauth_failure TEXT,
     team_name TEXT NOT NULL DEFAULT '',
     bot_token TEXT,
@@ -115,6 +116,8 @@ export interface SlackApp {
   teamName: string;
   appName: string;
   state: AppState;
+  // Which install link this is: each new one counts up.
+  installGeneration: number;
   appId: string | null;
   clientId: string | null;
   clientSecret: string | null;
@@ -137,6 +140,7 @@ interface AppRow {
   team_name: string;
   app_name: string;
   state: AppState;
+  install_generation: number;
   app_id: string | null;
   client_id: string | null;
   client_secret: string | null;
@@ -164,6 +168,7 @@ const appOf = (row: AppRow | undefined): SlackApp | null =>
         teamName: row.team_name,
         appName: row.app_name,
         state: row.state,
+        installGeneration: row.install_generation,
         appId: row.app_id,
         clientId: row.client_id,
         clientSecret: row.client_secret,
@@ -339,7 +344,8 @@ export class SlackStore {
       this.db
         .prepare(
           `UPDATE slack_apps SET install_state = ?, install_expires_at = ?, expected_user = ?,
-             oauth_failure = NULL WHERE bot_id = ? AND state = 'created'`,
+             oauth_failure = NULL, install_generation = install_generation + 1
+           WHERE bot_id = ? AND state = 'created'`,
         )
         .run(stateHash(state), expiresAt, expectedUser, botId).changes === 1
     );
@@ -358,15 +364,15 @@ export class SlackStore {
     return appOf(row);
   }
 
-  // Both count only for the link that was taken: the same app, still waiting
-  // for the same account. A newer grant or a new app meanwhile keeps its own.
+  // Both count only for the link that was taken: the same app, with no newer
+  // link given meanwhile. A newer link keeps its own, whoever it is for.
   oauthFailed(taken: SlackApp, failure: OauthFailure): void {
     this.db
       .prepare(
         `UPDATE slack_apps SET oauth_failure = ? WHERE bot_id = ? AND state = 'created'
-           AND app_id = ? AND expected_user = ?`,
+           AND app_id = ? AND install_generation = ?`,
       )
-      .run(failure, taken.botId, taken.appId, taken.expectedUser);
+      .run(failure, taken.botId, taken.appId, taken.installGeneration);
   }
 
   // Only the app's first Allow by the expected account counts.
@@ -386,7 +392,7 @@ export class SlackStore {
           `UPDATE slack_apps SET state = 'installed', bot_token = ?, bot_user_id = ?, team_name = ?,
              owner_user = ?, owner_name = ?, owner_language = ?, installed_at = ?, oauth_failure = NULL
            WHERE bot_id = ? AND state = 'created' AND owner_user IS NULL
-             AND app_id = ? AND expected_user = ?`,
+             AND app_id = ? AND install_generation = ?`,
         )
         .run(
           args.botToken,
@@ -398,7 +404,7 @@ export class SlackStore {
           args.at,
           taken.botId,
           taken.appId,
-          taken.expectedUser,
+          taken.installGeneration,
         ).changes === 1
     );
   }
