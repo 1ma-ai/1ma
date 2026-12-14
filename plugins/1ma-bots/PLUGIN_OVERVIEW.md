@@ -11,7 +11,7 @@ Give recurring work a named AI bot with its own instructions, memory, work areas
 - Letters between bots, queued in the recipient's task. The owner chooses whom each bot may write to, and an exchange stops after a fixed number of letters.
 - A **Bot** row in a task's Info tab to assign it to a bot, and an activity log on each bot's page.
 - Manual **done** for bot tasks; idle tasks can be marked done automatically if you turn it on.
-- A bot can have its own Telegram bot: ask it to connect one, paste the token from @BotFather into the secure form and send the Telegram bot the pair code. Your messages to the Telegram bot become the bot's tasks and its answers come back in Telegram. The token stays with 1ma.
+- A bot can have its own Telegram bot: ask it to connect one, paste the token from @BotFather into the secure form and send the Telegram bot the pair code. Your messages to the Telegram bot become the bot's tasks and its answers come back in Telegram, and you approve its actions with buttons there. Send the Telegram bot /add to let another person write to it and /people to see or remove them. The token stays with 1ma.
 - Bots archive their finished tasks themselves and can bring them back. A bot's task is deleted for good a month after its last change in the archive; until then you restore it in Settings → Archived tasks.
 
 Type `@` and the first letters of a bot’s name in New task to start with that bot’s memory, instructions and tools. The sidebar **+** and the bot page’s **New task** also select its project and seed an empty draft. Use the normal model and workplace pickers. In an existing task a mention supplies the bot’s name and role for that turn. Use **Assign** to transfer the task.

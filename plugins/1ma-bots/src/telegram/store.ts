@@ -60,12 +60,39 @@ export const TELEGRAM_PROMPT_TABLE = `
   CREATE INDEX telegram_prompts_bot ON telegram_prompts (bot_id);
 `;
 
+// People the owner let write to the bot (step 3). Only the owner adds them,
+// from Telegram's own contact picker.
+export const TELEGRAM_PEOPLE_TABLE = `
+  CREATE TABLE telegram_people (
+    bot_id TEXT NOT NULL,
+    tg_user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    username TEXT,
+    language TEXT NOT NULL DEFAULT '',
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (bot_id, tg_user_id)
+  );
+`;
+
+// What the hourly limits count (a person's turns, notices, sends to the
+// owner), kept across restarts; rows older than an hour go.
+export const TELEGRAM_MARKS_TABLE = `
+  CREATE TABLE telegram_marks (
+    bot_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX telegram_marks_key ON telegram_marks (bot_id, key, at);
+`;
+
 export const TELEGRAM_BOT_TABLES = [
   "telegram_bots",
   "telegram_conversations",
   "telegram_inputs",
   "telegram_seen",
   "telegram_prompts",
+  "telegram_people",
+  "telegram_marks",
 ] as const;
 
 // What reached Telegram's queue before a bot was connected, or while it was
@@ -164,6 +191,27 @@ const promptOfRow = (row: PromptRow): SentPrompt => ({
   closed: row.closed === 1,
 });
 
+export interface Person {
+  tgId: number;
+  name: string;
+  username: string | null;
+  language: string;
+}
+
+interface PersonRow {
+  tg_user_id: number;
+  name: string;
+  username: string | null;
+  language: string;
+}
+
+const personOf = (row: PersonRow): Person => ({
+  tgId: row.tg_user_id,
+  name: row.name,
+  username: row.username,
+  language: row.language,
+});
+
 export const dmKey = (botId: string, chatId: number) => `${botId}:${chatId}:dm`;
 
 export class TelegramStore {
@@ -242,6 +290,97 @@ export class TelegramStore {
     this.db
       .prepare("UPDATE telegram_bots SET owner_name = ?, owner_language = ? WHERE bot_id = ?")
       .run(name, language, botId);
+  }
+
+  // Only while the bot is still paired with the owner who picked them: a bot
+  // forgotten meanwhile keeps no one. Added again: the name the owner picked
+  // now, the language they wrote in kept.
+  addPerson(
+    botId: string,
+    ownerTgId: number,
+    person: Omit<Person, "language">,
+    at: number,
+  ): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT INTO telegram_people (bot_id, tg_user_id, name, username, added_at)
+           SELECT ?, ?, ?, ?, ? WHERE EXISTS (
+             SELECT 1 FROM telegram_bots WHERE bot_id = ? AND owner_tg_id = ?
+           )
+           ON CONFLICT (bot_id, tg_user_id) DO UPDATE SET name = excluded.name, username = excluded.username`,
+        )
+        .run(botId, person.tgId, person.name, person.username, at, botId, ownerTgId).changes === 1
+    );
+  }
+
+  person(botId: string, tgId: number): Person | null {
+    const row = this.db
+      .prepare<[string, number], PersonRow>(
+        "SELECT tg_user_id, name, username, language FROM telegram_people WHERE bot_id = ? AND tg_user_id = ?",
+      )
+      .get(botId, tgId);
+    return row === undefined ? null : personOf(row);
+  }
+
+  people(botId: string): Person[] {
+    return this.db
+      .prepare<[string], PersonRow>(
+        "SELECT tg_user_id, name, username, language FROM telegram_people WHERE bot_id = ? ORDER BY added_at, tg_user_id",
+      )
+      .all(botId)
+      .map(personOf);
+  }
+
+  notePerson(botId: string, person: Person): void {
+    this.db
+      .prepare(
+        "UPDATE telegram_people SET name = ?, username = ?, language = ? WHERE bot_id = ? AND tg_user_id = ?",
+      )
+      .run(person.name, person.username, person.language, botId, person.tgId);
+  }
+
+  // The person, the task their chat went to and the questions asked there:
+  // nothing of theirs reaches the bot's tasks any more, also once they are
+  // added again. The questions still open come back, to take their buttons off.
+  removePerson(botId: string, tgId: number): { person: Person; prompts: SentPrompt[] } | null {
+    return this.db.transaction(() => {
+      const row = this.db
+        .prepare<[string, number], PersonRow>(
+          "DELETE FROM telegram_people WHERE bot_id = ? AND tg_user_id = ? RETURNING tg_user_id, name, username, language",
+        )
+        .get(botId, tgId);
+      if (row === undefined) return null;
+      this.unlink(dmKey(botId, tgId));
+      const prompts = this.db
+        .prepare<[string, number], PromptRow>(
+          "DELETE FROM telegram_prompts WHERE bot_id = ? AND chat_id = ? RETURNING *",
+        )
+        .all(botId, tgId)
+        .filter((prompt) => prompt.closed === 0)
+        .map(promptOfRow);
+      return { person: personOf(row), prompts };
+    })();
+  }
+
+  marks(botId: string, key: string, since: number): number {
+    return this.db
+      .prepare<[string, string, number], { n: number }>(
+        "SELECT count(*) AS n FROM telegram_marks WHERE bot_id = ? AND key = ? AND at > ?",
+      )
+      .get(botId, key, since)!.n;
+  }
+
+  // Marks at or before `forgottenBefore` are no longer counted by anyone.
+  mark(botId: string, key: string, at: number, forgottenBefore: number): void {
+    this.db.transaction(() => {
+      this.db
+        .prepare("DELETE FROM telegram_marks WHERE bot_id = ? AND at <= ?")
+        .run(botId, forgottenBefore);
+      this.db
+        .prepare("INSERT INTO telegram_marks (bot_id, key, at) VALUES (?, ?, ?)")
+        .run(botId, key, at);
+    })();
   }
 
   seen(botId: string, updateId: number): boolean {

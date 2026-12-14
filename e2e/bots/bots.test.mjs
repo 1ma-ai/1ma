@@ -834,6 +834,58 @@ describe("a bot's Telegram bot", () => {
     assert.equal(edited?.text, `${asked.params.text}\n\n✓ Allowed by Owner`);
     assert.equal(edited?.reply_markup, undefined, "the buttons are gone");
   });
+
+  it("lets a person the owner added write, and keeps strangers out", async () => {
+    const { bot } = fixture;
+    const PERSON = {
+      id: 6006,
+      is_bot: false,
+      first_name: "Ivan",
+      username: "ivan_e2e",
+      language_code: "en",
+    };
+    const STRANGER = { id: 7007, is_bot: false, first_name: "Eve", language_code: "en" };
+    const to = (chatId, text) =>
+      telegram.sent().some((call) => call.params.chat_id === chatId && call.params.text === text);
+    telegram.send(OWNER, "/add");
+    const picker = await waitFor(
+      "the contact picker",
+      60 * SECOND,
+      async () =>
+        telegram
+          .sent()
+          .find((call) => call.params.chat_id === OWNER.id && call.params.reply_markup?.keyboard) ??
+        null,
+    );
+    assert.equal(picker.params.reply_markup.keyboard[0][0].request_users.user_is_bot, false);
+    telegram.share(OWNER, [{ user_id: PERSON.id, first_name: "Ivan", username: "ivan_e2e" }]);
+    await waitFor("the person added", 60 * SECOND, async () =>
+      answered(
+        `Done: Ivan (@ivan_e2e) can write to the bot. Send them the link: t.me/${BOT_USER.username}`,
+      ),
+    );
+
+    const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
+    telegram.send(STRANGER, "[stub:reply stranger got in]");
+    await waitFor("the stranger told off", 60 * SECOND, async () =>
+      to(STRANGER.id, "Only people the owner invited can write here."),
+    );
+    telegram.send(PERSON, "[stub:reply Hello Ivan]");
+    await waitFor("the answer to the person", 60 * SECOND, async () => to(PERSON.id, "Hello Ivan"));
+    const started = (await conversations(bot.id)).filter((row) => !before.has(row.threadId));
+    assert.equal(started.length, 1, "only the person's message started a task");
+    const prompt = stubRecords().find(
+      (entry) => entry.kind === "prompt" && entry.text.includes("[stub:reply Hello Ivan]"),
+    );
+    assert.match(prompt?.text ?? "", /from Ivan \(@ivan_e2e\).*they are not the owner/su);
+    assert.equal(
+      stubRecords().some(
+        (entry) => entry.kind === "prompt" && entry.text.includes("stranger got in"),
+      ),
+      false,
+      "the stranger's text reached no task",
+    );
+  });
 });
 
 describe("1ma-sidebar with the bots block", () => {

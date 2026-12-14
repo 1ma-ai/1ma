@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import { telegramAgentText as text, telegramLanguage, telegramText } from "../../strings.js";
 import { BotsError } from "../errors.js";
+import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
 import {
   displayName,
@@ -13,6 +14,7 @@ import {
   type TelegramApi,
   type TelegramCallbackQuery,
   type TelegramMessage,
+  type TelegramSharedUser,
   type TelegramUpdate,
   type TelegramUser,
 } from "./api.js";
@@ -25,7 +27,14 @@ import {
   shouldAttachReplyDocument,
   stripTelegramHtml,
 } from "./orca/main/telegram/telegram-format.js";
-import { dmKey, POLLED_STATES, TelegramStore, type SentPrompt, type TelegramBot } from "./store.js";
+import {
+  dmKey,
+  POLLED_STATES,
+  TelegramStore,
+  type Person,
+  type SentPrompt,
+  type TelegramBot,
+} from "./store.js";
 import { promptOf, type PromptResolution } from "./prompts.js";
 import { inputHash, telegramConversationOf, type TurnPick, type TurnRequest } from "./turns.js";
 
@@ -46,6 +55,12 @@ export const STALE_DM_MS = 24 * 60 * 60 * 1000;
 export const TEXT_MAX = 8_000;
 const TITLE_MAX = 60;
 export const SENDS_PER_HOUR = 20;
+// A person other than the owner starts at most this many turns an hour.
+export const PERSON_MESSAGES_PER_HOUR = 30;
+const PICK_REQUEST = 1;
+// A Telegram name is at most 129 characters and a username 32, so this many
+// lines stay well under a message's 4,096.
+export const PEOPLE_PER_MESSAGE = 20;
 const NOTICE_EVERY_MS = 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const BACKOFF_MIN_MS = 1_000;
@@ -122,6 +137,21 @@ const answeredElsewhere = (status: string | null) =>
   status === "resolved" || status === "resolving";
 
 const PRESS = /^p:([0-9a-f]{16}):(\d{1,2})$/u;
+const REMOVE = /^r:(\d{1,16})$/u;
+
+const who = (name: string, username: string | null) =>
+  username === null ? name : `${name} (@${username})`;
+
+const personOf = (user: TelegramUser): Person => ({
+  tgId: user.id,
+  name: displayName(user),
+  username: user.username ?? null,
+  language: user.language_code ?? "",
+});
+
+const sharedName = (user: TelegramSharedUser) =>
+  [user.first_name, user.last_name].filter(Boolean).join(" ").slice(0, 64) ||
+  (user.username === undefined ? String(user.user_id) : `@${user.username}`);
 
 const ownerOf = (user: TelegramUser) => ({
   tgId: user.id,
@@ -141,8 +171,6 @@ export function createTelegram(host: TelegramHost) {
   const store = new TelegramStore(host.db);
   const codes = new TelegramClaimCodes(host.now);
   const loops = new Map<string, { controller: AbortController; done: Promise<void> }>();
-  const noticed = new Map<string, number>();
-  const sends = new Map<string, number[]>();
   let serving: AbortSignal | null = null;
 
   const apiOf = (bot: TelegramBot): TelegramApi => telegramApi(bot.token, host.fetch, host.apiBase);
@@ -193,13 +221,23 @@ export function createTelegram(host: TelegramHost) {
 
   // A message for the task: into the conversation's task while it is still
   // this bot's and open, otherwise into a new one.
-  const forward = async (bot: TelegramBot, message: TelegramMessage, body: string) => {
+  // A person's text is theirs, not the owner's: named as such and fenced.
+  const forward = async (
+    bot: TelegramBot,
+    message: TelegramMessage,
+    body: string,
+    person: Person | null,
+  ) => {
     const key = dmKey(bot.botId, message.chat.id);
     const cut = body.length > TEXT_MAX;
     const kept = cut ? body.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : body;
     const full = [
-      text.fromOwner(bot.owner!.name, message.message_id),
-      kept,
+      ...(person === null
+        ? [text.fromOwner(bot.owner!.name, message.message_id), kept]
+        : [
+            text.fromPerson(inlineUntrusted(who(person.name, person.username)), message.message_id),
+            fenceQuotedText(kept),
+          ]),
       ...(cut ? [text.cut(TEXT_MAX)] : []),
     ].join("\n");
     const hash = inputHash(full);
@@ -232,42 +270,80 @@ export function createTelegram(host: TelegramHost) {
     );
   };
 
-  const onMessage = async (bot: TelegramBot, message: TelegramMessage) => {
-    const from = message.from;
-    if (from === undefined || from.is_bot) return;
+  // The owner's own commands show in the menu of the owner's chat alone.
+  const ownerMenu = (bot: TelegramBot, owner: { tgId: number; language: string }) =>
+    bestEffort(
+      apiOf(bot).call("setMyCommands", {
+        commands: telegramText[telegramLanguage(owner.language)].ownerCommands,
+        scope: { type: "chat", chat_id: owner.tgId },
+      }),
+    );
+
+  // The hourly limits count in the database, so a restart keeps them.
+  const counted = (botId: string, key: string) => store.marks(botId, key, host.now() - HOUR_MS);
+  const count = (botId: string, key: string) =>
+    store.mark(botId, key, host.now(), host.now() - HOUR_MS);
+
+  const once = async (botId: string, key: string, work: () => Promise<void>) => {
+    if (store.marks(botId, key, host.now() - NOTICE_EVERY_MS) > 0) return;
+    count(botId, key);
+    await work();
+  };
+
+  const startNew = async (bot: TelegramBot, message: TelegramMessage, rest: string) => {
+    store.unlink(dmKey(bot.botId, message.chat.id));
+    if (rest !== "") return true;
+    await bestEffort(
+      apiOf(bot).call("setMessageReaction", {
+        chat_id: message.chat.id,
+        message_id: message.message_id,
+        reaction: [{ type: "emoji", emoji: "👌" }],
+      }),
+    );
+    return false;
+  };
+
+  // People the owner picked in Telegram's contact picker may write from now on.
+  const addPeople = async (
+    bot: TelegramBot,
+    owner: { tgId: number; language: string },
+    users: TelegramSharedUser[],
+  ) => {
+    const language = telegramText[telegramLanguage(owner.language)];
+    for (const user of users) {
+      if (user.user_id === owner.tgId) continue;
+      const person = {
+        tgId: user.user_id,
+        name: sharedName(user),
+        username: user.username ?? null,
+      };
+      if (!store.addPerson(bot.botId, owner.tgId, person, host.now())) return;
+      await apiOf(bot).call("sendMessage", {
+        chat_id: owner.tgId,
+        text: language.added(who(person.name, person.username), bot.username),
+        link_preview_options: { is_disabled: true },
+        reply_markup: { remove_keyboard: true },
+      });
+    }
+  };
+
+  const onOwner = async (bot: TelegramBot, message: TelegramMessage, from: TelegramUser) => {
     const api = apiOf(bot);
-    if (message.chat.type !== "private") {
-      await bestEffort(api.call("leaveChat", { chat_id: message.chat.id }));
-      return;
-    }
-    if (host.now() - message.date * 1000 > STALE_DM_MS) return;
-    const body = message.text ?? message.caption;
-    if (body === undefined) return;
-    const language = telegramText[telegramLanguage(from.language_code)];
-    if (bot.owner === null) {
-      const check = codes.check(bot.botId, body);
-      if (check === "match") {
-        if (store.claim(bot.botId, ownerOf(from)))
-          await say(api, message.chat.id, language.paired(host.botName(bot.botId)));
-      } else if (check === "wrong") {
-        await say(api, message.chat.id, language.wrongCode);
-      } else if (check === "not_a_guess") {
-        const key = `${bot.botId}:${message.chat.id}`;
-        const last = noticed.get(key);
-        if (last === undefined || host.now() - last >= NOTICE_EVERY_MS) {
-          noticed.set(key, host.now());
-          await say(api, message.chat.id, language.notSetUp);
-        }
-      }
-      return;
-    }
-    // People other than the owner come with members (a later step).
-    if (from.id !== bot.owner.tgId) return;
     const owner = ownerOf(from);
-    if (owner.name !== bot.owner.name || owner.language !== bot.owner.language) {
+    if (owner.name !== bot.owner?.name || owner.language !== bot.owner.language) {
+      const relabel = owner.language !== bot.owner?.language;
       store.noteOwner(bot.botId, owner.name, owner.language);
       bot = { ...bot, owner };
+      if (relabel) await ownerMenu(bot, owner);
     }
+    const language = telegramText[telegramLanguage(owner.language)];
+    const shared = message.users_shared;
+    if (shared !== undefined) {
+      if (shared.request_id === PICK_REQUEST) await addPeople(bot, owner, shared.users);
+      return;
+    }
+    const body = message.text ?? message.caption;
+    if (body === undefined) return;
     const command = commandOf(body, bot.username);
     if (command?.name === "start" || command?.name === "help") {
       await say(
@@ -277,25 +353,149 @@ export function createTelegram(host: TelegramHost) {
       );
       return;
     }
-    if (command?.name === "new") {
-      store.unlink(dmKey(bot.botId, message.chat.id));
-      if (command.rest === "") {
-        await bestEffort(
-          api.call("setMessageReaction", {
-            chat_id: message.chat.id,
-            message_id: message.message_id,
-            reaction: [{ type: "emoji", emoji: "👌" }],
-          }),
-        );
-        return;
-      }
-      await forward(bot, message, command.rest);
+    if (command?.name === "add") {
+      await api.call("sendMessage", {
+        chat_id: message.chat.id,
+        text: language.choosePerson(host.botName(bot.botId)),
+        reply_markup: {
+          keyboard: [
+            [
+              {
+                text: language.pickPerson,
+                request_users: {
+                  request_id: PICK_REQUEST,
+                  user_is_bot: false,
+                  max_quantity: 1,
+                  request_name: true,
+                  request_username: true,
+                },
+              },
+            ],
+          ],
+          one_time_keyboard: true,
+          resize_keyboard: true,
+        },
+      });
       return;
     }
-    await forward(bot, message, body);
+    if (command?.name === "people") {
+      const people = store.people(bot.botId);
+      if (people.length === 0) {
+        await say(api, message.chat.id, language.noPeople);
+        return;
+      }
+      for (let first = 0; first < people.length; first += PEOPLE_PER_MESSAGE) {
+        const some = people.slice(first, first + PEOPLE_PER_MESSAGE);
+        await api.call("sendMessage", {
+          chat_id: message.chat.id,
+          text: [
+            ...(first === 0 ? [language.people] : []),
+            ...some.map((person) => `• ${who(person.name, person.username)}`),
+          ].join("\n"),
+          reply_markup: {
+            inline_keyboard: some.map((person) => [
+              { text: language.remove(person.name), callback_data: `r:${person.tgId}` },
+            ]),
+          },
+        });
+      }
+      return;
+    }
+    if (command?.name === "new") {
+      if (await startNew(bot, message, command.rest))
+        await forward(bot, message, command.rest, null);
+      return;
+    }
+    await forward(bot, message, body, null);
   };
 
-  const languageOf = (bot: TelegramBot) => telegramText[telegramLanguage(bot.owner?.language)];
+  // Someone the owner let write: their own conversation, at most so many turns an hour.
+  const onPerson = async (
+    bot: TelegramBot,
+    message: TelegramMessage,
+    known: Person,
+    from: TelegramUser,
+  ) => {
+    const api = apiOf(bot);
+    const person = personOf(from);
+    if (
+      person.name !== known.name ||
+      person.username !== known.username ||
+      person.language !== known.language
+    )
+      store.notePerson(bot.botId, person);
+    const language = telegramText[telegramLanguage(person.language)];
+    const body = message.text ?? message.caption;
+    if (body === undefined) return;
+    const command = commandOf(body, bot.username);
+    if (command?.name === "start" || command?.name === "help") {
+      await say(
+        api,
+        message.chat.id,
+        language.help(host.botName(bot.botId), host.botRole(bot.botId)),
+      );
+      return;
+    }
+    const turns = `turn:${person.tgId}`;
+    if (counted(bot.botId, turns) >= PERSON_MESSAGES_PER_HOUR) {
+      await once(bot.botId, `limit:${person.tgId}`, () =>
+        say(api, message.chat.id, language.overLimit),
+      );
+      return;
+    }
+    if (command?.name === "new") {
+      if (!(await startNew(bot, message, command.rest))) return;
+      await forward(bot, message, command.rest, person);
+    } else await forward(bot, message, body, person);
+    count(bot.botId, turns);
+  };
+
+  const onMessage = async (bot: TelegramBot, message: TelegramMessage) => {
+    const from = message.from;
+    if (from === undefined || from.is_bot) return;
+    const api = apiOf(bot);
+    if (message.chat.type !== "private") {
+      await bestEffort(api.call("leaveChat", { chat_id: message.chat.id }));
+      return;
+    }
+    if (host.now() - message.date * 1000 > STALE_DM_MS) return;
+    const language = telegramText[telegramLanguage(from.language_code)];
+    if (bot.owner === null) {
+      const body = message.text ?? message.caption;
+      if (body === undefined) return;
+      const check = codes.check(bot.botId, body);
+      if (check === "match") {
+        const owner = ownerOf(from);
+        if (store.claim(bot.botId, owner)) {
+          await say(api, message.chat.id, language.paired(host.botName(bot.botId)));
+          await ownerMenu(bot, owner);
+        }
+      } else if (check === "wrong") {
+        await say(api, message.chat.id, language.wrongCode);
+      } else if (check === "not_a_guess") {
+        await once(bot.botId, `not_set_up:${message.chat.id}`, () =>
+          say(api, message.chat.id, language.notSetUp),
+        );
+      }
+      return;
+    }
+    if (from.id === bot.owner.tgId) return onOwner(bot, message, from);
+    const known = store.person(bot.botId, from.id);
+    if (known !== null) return onPerson(bot, message, known, from);
+    await once(bot.botId, `stranger:${message.chat.id}`, () =>
+      say(api, message.chat.id, language.stranger),
+    );
+  };
+
+  // The owner's chat reads in the owner's language, a person's in theirs.
+  const languageOfChat = (bot: TelegramBot, chatId: number) =>
+    telegramText[
+      telegramLanguage(
+        chatId === bot.owner?.tgId
+          ? bot.owner.language
+          : (store.person(bot.botId, chatId)?.language ?? bot.owner?.language),
+      )
+    ];
 
   // The request's message keeps its text and loses its buttons.
   const closeMessage = (bot: TelegramBot, prompt: SentPrompt, line: string) =>
@@ -310,9 +510,36 @@ export function createTelegram(host: TelegramHost) {
           }),
         );
 
-  // A button answers the request in the task, once, and only for the owner.
+  // The owner takes a person off the list: their conversation ends with it.
+  const onRemove = async (bot: TelegramBot, query: TelegramCallbackQuery, tgId: number) => {
+    const language = languageOfChat(bot, query.from.id);
+    const removed = store.removePerson(bot.botId, tgId);
+    if (removed !== null) {
+      const theirs = telegramText[telegramLanguage(removed.person.language || bot.owner?.language)];
+      for (const prompt of removed.prompts) await closeMessage(bot, prompt, theirs.closed);
+    }
+    if (removed === null || query.message === undefined) {
+      await bestEffort(
+        apiOf(bot).call("answerCallbackQuery", {
+          callback_query_id: query.id,
+          text: language.closed,
+        }),
+      );
+      return;
+    }
+    await bestEffort(
+      apiOf(bot).call("editMessageText", {
+        chat_id: query.message.chat.id,
+        message_id: query.message.message_id,
+        text: language.removed(removed.person.name),
+      }),
+    );
+    await bestEffort(apiOf(bot).call("answerCallbackQuery", { callback_query_id: query.id }));
+  };
+
+  // A button answers the request in the task, once: an approval only for the
+  // owner, a question for whoever it was asked in whose chat.
   const onPress = async (bot: TelegramBot, query: TelegramCallbackQuery) => {
-    const language = languageOf(bot);
     const answer = (line?: string) =>
       bestEffort(
         apiOf(bot).call("answerCallbackQuery", {
@@ -320,8 +547,17 @@ export function createTelegram(host: TelegramHost) {
           ...(line !== undefined && { text: line }),
         }),
       );
+    if (bot.owner === null) return answer();
+    const isOwner = query.from.id === bot.owner.tgId;
+    const remove = REMOVE.exec(query.data ?? "");
+    if (remove !== null) {
+      if (!isOwner || query.message?.chat.id !== bot.owner.tgId) return answer();
+      return onRemove(bot, query, Number(remove[1]));
+    }
     const press = PRESS.exec(query.data ?? "");
-    if (bot.owner === null || query.from.id !== bot.owner.tgId || press === null) return answer();
+    if (press === null || (!isOwner && store.person(bot.botId, query.from.id) === null))
+      return answer();
+    const language = languageOfChat(bot, query.from.id);
     const prompt = store.prompt(press[1]!);
     const choice = prompt?.choices[Number(press[2])];
     if (
@@ -330,6 +566,7 @@ export function createTelegram(host: TelegramHost) {
       prompt.botId !== bot.botId ||
       query.message?.message_id !== prompt.messageId ||
       query.message.chat.id !== prompt.chatId ||
+      !(isOwner || (prompt.chatId === query.from.id && choice.outcome === "chosen")) ||
       host.botOfThread(prompt.threadId) !== bot.botId ||
       !store.closePrompt(prompt.id)
     )
@@ -397,6 +634,8 @@ export function createTelegram(host: TelegramHost) {
       await host.sleep(after !== null ? after * 1000 : backoff, signal);
       backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
     };
+    const first = store.bot(botId);
+    if (first?.owner != null) await ownerMenu(first, first.owner);
     while (!signal.aborted) {
       const bot = store.bot(botId);
       if (bot === null || !POLLED_STATES.includes(bot.state)) return;
@@ -454,9 +693,10 @@ export function createTelegram(host: TelegramHost) {
             error instanceof BotsError &&
             message?.chat.type === "private" &&
             current.owner !== null &&
-            message.from?.id === current.owner.tgId
+            (message.from?.id === current.owner.tgId ||
+              (message.from !== undefined && store.person(botId, message.from.id) !== null))
           ) {
-            const language = telegramText[telegramLanguage(current.owner.language)];
+            const language = languageOfChat(current, message.chat.id);
             await bestEffort(say(apiOf(current), message.chat.id, language.startFailed));
           }
         }
@@ -538,7 +778,7 @@ export function createTelegram(host: TelegramHost) {
         if (status === "pending" || status === "resolving") continue;
         const bot = store.bot(prompt.botId);
         if (bot === null || !store.closePrompt(prompt.id)) continue;
-        const language = languageOf(bot);
+        const language = languageOfChat(bot, prompt.chatId);
         await closeMessage(
           bot,
           prompt,
@@ -557,10 +797,17 @@ export function createTelegram(host: TelegramHost) {
       if (found?.bot.owner == null) return;
       const { bot, conversation } = found;
       const owner = found.bot.owner;
-      const language = telegramLanguage(owner.language);
+      // A person's conversation: its questions are theirs, anything for the
+      // owner goes to the owner's chat saying whose conversation it is.
+      const person =
+        conversation.chatId === owner.tgId ? null : store.person(bot.botId, conversation.chatId);
+      if (conversation.chatId !== owner.tgId && person === null) return;
       const botName = host.botName(bot.botId);
+      // Only what goes to the owner has words of 1ma; a question is the agent's own text.
+      const language = telegramLanguage(owner.language);
       const prompt = promptOf(request.payload, botName, language);
       if (prompt === null) return;
+      const toOwner = prompt.forOwner || (person !== null && prompt.kind === "in1ma");
       const id = randomBytes(8).toString("hex");
       const buttons =
         prompt.kind === "buttons"
@@ -569,13 +816,17 @@ export function createTelegram(host: TelegramHost) {
               callback_data: `p:${id}:${index}`,
             }))
           : [];
-      const html =
+      const html = [
         prompt.kind === "buttons"
           ? prompt.html
           : escapeTelegramHtml(
               telegramText[language].answerIn1ma(botName, await host.threadTitle(threadId)),
-            );
-      const chatId = prompt.forOwner ? owner.tgId : conversation.chatId;
+            ),
+        ...(toOwner && person !== null
+          ? [escapeTelegramHtml(telegramText[language].fromConversation(person.name))]
+          : []),
+      ].join("\n\n");
+      const chatId = toOwner ? owner.tgId : conversation.chatId;
       // The title was awaited: the task may have left the bot meanwhile.
       if (
         host.botOfThread(threadId) !== bot.botId ||
@@ -603,7 +854,7 @@ export function createTelegram(host: TelegramHost) {
           parse_mode: "HTML",
           ...(buttons.length > 0 && {
             reply_markup: {
-              inline_keyboard: prompt.forOwner ? [buttons] : buttons.map((button) => [button]),
+              inline_keyboard: toOwner ? [buttons] : buttons.map((button) => [button]),
             },
           }),
         });
@@ -628,7 +879,7 @@ export function createTelegram(host: TelegramHost) {
       await settle(threadId);
       const found = await answering(threadId, { ended: false });
       if (found === null) return;
-      const language = telegramText[telegramLanguage(found.bot.owner?.language)];
+      const language = languageOfChat(found.bot, found.conversation.chatId);
       await say(apiOf(found.bot), found.conversation.chatId, language.taskFailed);
     });
 
@@ -699,6 +950,12 @@ export function createTelegram(host: TelegramHost) {
       await stopLoop(botId);
       // The bot may have been deleted or the task moved while Telegram answered.
       if (host.botOfThread(threadId) !== botId) throw new BotsError("conflict", text.reassigned);
+      // The same Telegram bot paired again: the former owner's menu goes.
+      const before = store.bot(botId);
+      if (before?.owner != null && before.tgBotId === me.id)
+        await bestEffort(
+          api.call("deleteMyCommands", { scope: { type: "chat", chat_id: before.owner.tgId } }),
+        );
       const username = me.username ?? String(me.id);
       store.connect({ botId, tgBotId: me.id, username, token, offset: 0, at: host.now() });
       codes.clear(botId);
@@ -756,10 +1013,9 @@ export function createTelegram(host: TelegramHost) {
         const botId = host.requireBot(ctx.threadId);
         const bot = store.bot(botId);
         if (bot === null) return JSON.stringify({ connected: false, next: text.notConnected });
+        const ownerAsks = await host.mayConfirm(ctx.threadId);
         const pairCode =
-          bot.state === "waiting_for_pair" && (await host.mayConfirm(ctx.threadId))
-            ? codes.current(botId)
-            : undefined;
+          bot.state === "waiting_for_pair" && ownerAsks ? codes.current(botId) : undefined;
         return JSON.stringify({
           connected: true,
           username: bot.username,
@@ -767,6 +1023,11 @@ export function createTelegram(host: TelegramHost) {
           owner: bot.owner?.name ?? null,
           connectedAt: new Date(bot.connectedAt).toISOString(),
           ...(pairCode !== undefined && { pairCode }),
+          ...(ownerAsks && {
+            people: store
+              .people(botId)
+              .map((person) => ({ name: person.name, username: person.username })),
+          }),
         });
       },
     }),
@@ -779,6 +1040,12 @@ export function createTelegram(host: TelegramHost) {
         await ownerTurn(ctx.threadId, text.actions.disconnect);
         const bot = connectedBot(botId);
         await stopLoop(botId);
+        if (bot.owner !== null)
+          await bestEffort(
+            apiOf(bot).call("deleteMyCommands", {
+              scope: { type: "chat", chat_id: bot.owner.tgId },
+            }),
+          );
         store.forget(botId);
         codes.clear(botId);
         return JSON.stringify({
@@ -796,9 +1063,9 @@ export function createTelegram(host: TelegramHost) {
         const bot = connectedBot(botId);
         if (bot.owner === null) throw new BotsError("conflict", text.noOwner);
         if (bot.state !== "connected") throw new BotsError("conflict", text.stopped(bot.state));
-        const recent = (sends.get(botId) ?? []).filter((at) => host.now() - at < HOUR_MS);
-        if (recent.length >= SENDS_PER_HOUR) throw new BotsError("conflict", text.overLimit);
-        sends.set(botId, [...recent, host.now()]);
+        if (counted(botId, "send") >= SENDS_PER_HOUR)
+          throw new BotsError("conflict", text.overLimit);
+        count(botId, "send");
         try {
           await deliver(apiOf(bot), bot.owner.tgId, message);
         } catch (error) {
@@ -844,7 +1111,8 @@ export function createTelegram(host: TelegramHost) {
       reported(threadId, async () => {
         for (const prompt of store.unlinkThread(threadId)) {
           const bot = store.bot(prompt.botId);
-          if (bot !== null) await closeMessage(bot, prompt, languageOf(bot).closed);
+          if (bot !== null)
+            await closeMessage(bot, prompt, languageOfChat(bot, prompt.chatId).closed);
         }
       }),
   };

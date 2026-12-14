@@ -93,7 +93,7 @@ In the owner's own turn, in a task of the coworker:
    The first sender of the right code **in a direct message** becomes the owner: Telegram user id stored. Old
    updates queued before the connect are dropped.
 5. `coworker_telegram_status` (any turn) shows bot username, state (`waiting_for_pair`, `connected`,
-   `token_revoked`, `token_in_use`), owner's Telegram name, members. `coworker_telegram_disconnect` (owner turn)
+   `token_revoked`, `token_in_use`), owner's Telegram name, and in an owner-written turn the people (step 3). `coworker_telegram_disconnect` (owner turn)
    stops polling, forgets token, owner, members and links; tasks stay.
 
 One bot per coworker; one coworker per bot (the same token on two coworkers is refused by bot id).
@@ -144,16 +144,31 @@ One bot per coworker; one coworker per bot (the same token on two coworkers is r
 
 ### People and roles (step 3)
 
-- Owner: the claimer. Approves tool use, answers questions, invites and removes members.
-- Member: may write and answer the agent's questions; may not approve tool use. A member's message starts or continues
-  a task that acts **with the coworker's full powers** (its files, keys, internet, its permission mode); fencing the
-  text does not limit what the agent can do. So the owner's consent says it plainly: the Allow card reads "<name> will
-  be able to give <coworker> tasks. It works with all its access: files, keys, internet." This is the owner's
-  explicit grant (owner decision: keep it simple, trust the model); no per-mode re-consent.
-- Stranger in a DM: one notice per hour "Only people the owner invited can write here"; the plugin records the person
-  (id, name, @username, first time) and sends the owner a card in the owner's DM:
-  "<name> (@user) wants to talk to <coworker>" with buttons [Allow] [Ignore]. Allow adds a member.
-- Tools for the agent (owner turn): `coworker_telegram_people` (list), `coworker_telegram_remove_person`.
+Owner decision 14.12: the owner adds trusted people in Telegram; strangers never reach the owner, so nobody can
+spam the owner through the bot.
+
+- Owner: the claimer. Approves tool use, answers questions, adds and removes people.
+- `/add` (owner only) answers with a one-time keyboard button that opens Telegram's own contact picker
+  (`KeyboardButtonRequestUsers`, one user, name and username requested); the picked user arrives as `users_shared`
+  and becomes a person. The reply gives the bot's link to send them (a bot cannot write first to someone who never
+  started it). The `/add` text says plainly that a person's message starts a task with the bot's full powers
+  (files, keys, internet); that is the owner's explicit grant (owner decision: keep it simple, trust the model).
+- `/people` (owner only) lists the people with one "Remove: <name>" button each, 20 to a message so a long list
+  stays under Telegram's message limit; a removal ends the person's conversation link at once and takes the
+  buttons off the questions still open in their chat, so adding them again does not revive those (review of
+  PR #148). A pick that arrives while the bot is being removed adds no one.
+- `/add` and `/people` show in the command menu of the owner's chat alone (`BotCommandScopeChat`, set on pairing,
+  at every polling start and when the owner's language changes; removed on disconnect and from the former owner's
+  chat when the same bot is paired again).
+- Person: may write and answer the agent's questions in their own chat; may not approve tool use. Their text reaches
+  the task under a header naming them as not the owner, fenced as untrusted text. At most 30 messages an hour start
+  or continue a turn; over that, one "Too many messages this hour" notice an hour. The hourly limits (these, the
+  setup notice and 20 sends an hour) are counted in the plugin database, so a restart keeps them (review of PR #148).
+- A person's conversation: questions go to the person's chat in buttons; approvals and "answer in 1ma" pointers go
+  to the owner's chat with a line "From the conversation with <name>."
+- Stranger in a DM: one notice per hour "Only people the owner invited can write here"; nothing reaches a task or the
+  owner.
+- The status tool lists the people in an owner-written turn; adding and removing is done in Telegram only.
 - Messages from other bots are ignored.
 
 ### Approvals and questions (step 2)
@@ -191,7 +206,8 @@ this block.
 
 - `telegram_bots (bot_id PK = coworker id, tg_bot_id UNIQUE, username, token, state, owner_tg_id, owner_name,
 offset, connected_at)`.
-- `telegram_people (bot_id, tg_user_id, name, username, role member|blocked, first_seen, PK(bot_id, tg_user_id))`.
+- `telegram_people (bot_id, tg_user_id, name, username, language, added_at, PK(bot_id, tg_user_id))`,
+  `telegram_marks (bot_id, key, at)` for the hourly limits, rows older than an hour removed.
 - `telegram_groups (bot_id, chat_id, added_by, added_at, PK(bot_id, chat_id))`, `telegram_messages (bot_id, chat_id,
 message_id, conversation_key, PK(bot_id, chat_id, message_id))` trimmed by age, `telegram_inputs (hash PK, bot_id,
 conversation_key, created_at)` trimmed after 30 days.
@@ -202,20 +218,25 @@ created_at)`.
 
 ### Bot texts for the owner's approval (Russian / English)
 
-| When            | Russian                                                                                                                                                                         | English                                                                                                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Not claimed yet | Этот бот ещё не настроен.                                                                                                                                                       | This bot is not set up yet.                                                                                                                                  |
-| Pair accepted   | Готово: вы владелец бота «<coworker>». Пишите сюда задачи.                                                                                                                      | Done: you own the bot "<coworker>". Write your tasks here.                                                                                                   |
-| Wrong code      | Код не подошёл.                                                                                                                                                                 | That code is wrong.                                                                                                                                          |
-| Stranger        | Писать сюда могут только люди, которых пригласил владелец. Я передал владельцу, что вы хотите написать.                                                                         | Only people the owner invited can write here. I told the owner you want to write.                                                                            |
-| Owner card      | <name> (@user) хочет писать коворкеру «<coworker>». Он сможет давать ему задачи, а коворкер работает со всеми своими доступами: файлы, ключи, интернет. [Разрешить] [Не сейчас] | <name> (@user) wants to talk to "<coworker>". They will be able to give it tasks, and it works with all its access: files, keys, internet. [Allow] [Not now] |
-| Answer in 1ma   | «<coworker>» задал вопрос, на который проще ответить в 1ma: задача «<title>».                                                                                                   | "<coworker>" asked a question that is easier to answer in 1ma: task "<title>".                                                                               |
-| Approval        | «<coworker>» просит разрешения: <tool> — <summary> [Разрешить] [Отклонить]                                                                                                      | "<coworker>" asks for permission: <tool> — <summary> [Allow] [Deny]                                                                                          |
-| After button    | ✓ Разрешил <name> / ✗ Отклонил <name> / Ответ дан в 1ma                                                                                                                         | ✓ Allowed by <name> / ✗ Denied by <name> / Answered in 1ma                                                                                                   |
-| Closed request  | Этот запрос уже закрыт.                                                                                                                                                         | This request is no longer open.                                                                                                                              |
-| Task failed     | Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.                                                                                                              | Something went wrong: the task stopped with an error. Check it in 1ma.                                                                                       |
-| Over the limit  | Слишком много сообщений за час. Попробуйте позже.                                                                                                                               | Too many messages this hour. Try again later.                                                                                                                |
-| /help           | Я «<coworker>», <role>. Пишите задачу обычным сообщением. /new — начать новый разговор.                                                                                         | I'm "<coworker>", <role>. Write a task as a normal message. /new starts a new conversation.                                                                  |
+| When            | Russian                                                                                                                                                                          | English                                                                                                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Not claimed yet | Этот бот ещё не настроен.                                                                                                                                                        | This bot is not set up yet.                                                                                                                                                  |
+| Pair accepted   | Готово: вы владелец бота «<coworker>». Пишите сюда задачи.                                                                                                                       | Done: you own the bot "<coworker>". Write your tasks here.                                                                                                                   |
+| Wrong code      | Код не подошёл.                                                                                                                                                                  | That code is wrong.                                                                                                                                                          |
+| Stranger        | Писать сюда могут только люди, которых пригласил владелец.                                                                                                                       | Only people the owner invited can write here.                                                                                                                                |
+| /add            | Выберите человека, который сможет писать боту «<coworker>». Он сможет давать ему задачи, а бот работает со всеми своими доступами: файлы, ключи, интернет. [👤 Выбрать человека] | Choose a person who will be able to write to "<coworker>". They will be able to give it tasks, and it works with all its access: files, keys, internet. [👤 Choose a person] |
+| Person added    | Готово: <name> (@user) может писать боту. Отправьте ему ссылку: t.me/<bot>                                                                                                       | Done: <name> (@user) can write to the bot. Send them the link: t.me/<bot>                                                                                                    |
+| /people         | Писать боту могут: • <name> (@user) [Убрать: <name>]                                                                                                                             | These people can write to the bot: • <name> (@user) [Remove: <name>]                                                                                                         |
+| No people       | Пока писать боту можете только вы. /add — добавить человека.                                                                                                                     | Only you can write to the bot so far. /add adds a person.                                                                                                                    |
+| Removed         | <name> больше не может писать боту.                                                                                                                                              | <name> can no longer write to the bot.                                                                                                                                       |
+| From a person   | Из разговора с <name>.                                                                                                                                                           | From the conversation with <name>.                                                                                                                                           |
+| Answer in 1ma   | «<coworker>» задал вопрос, на который проще ответить в 1ma: задача «<title>».                                                                                                    | "<coworker>" asked a question that is easier to answer in 1ma: task "<title>".                                                                                               |
+| Approval        | «<coworker>» просит разрешения: <tool> — <summary> [Разрешить] [Отклонить]                                                                                                       | "<coworker>" asks for permission: <tool> — <summary> [Allow] [Deny]                                                                                                          |
+| After button    | ✓ Разрешил <name> / ✗ Отклонил <name> / Ответ дан в 1ma                                                                                                                          | ✓ Allowed by <name> / ✗ Denied by <name> / Answered in 1ma                                                                                                                   |
+| Closed request  | Этот запрос уже закрыт.                                                                                                                                                          | This request is no longer open.                                                                                                                                              |
+| Task failed     | Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.                                                                                                               | Something went wrong: the task stopped with an error. Check it in 1ma.                                                                                                       |
+| Over the limit  | Слишком много сообщений за час. Попробуйте позже.                                                                                                                                | Too many messages this hour. Try again later.                                                                                                                                |
+| /help           | Я «<coworker>», <role>. Пишите задачу обычным сообщением. /new — начать новый разговор.                                                                                          | I'm "<coworker>", <role>. Write a task as a normal message. /new starts a new conversation.                                                                                  |
 
 No new screens in 1ma in this block. Status is in chat through the tool; a Telegram line on the coworker page is a
 later step with its own mockup.
@@ -224,7 +245,8 @@ later step with its own mockup.
 
 1. Connect, pair code, DMs with the owner, replies, `/new`, `/help`, send tool, status, disconnect, skill text.
 2. Approvals and questions as buttons.
-3. Members: stranger notice, owner card, allow / remove, untrusted wrapper for members, limits.
+3. People: `/add` with Telegram's contact picker, `/people` with remove buttons, stranger notice, untrusted
+   wrapper for people, limits.
 4. Groups: membership check, mentions, reply chains, forum topics, privacy.
 5. Media in.
 
@@ -251,7 +273,7 @@ Astra code review (high), merge, release, and a live check with the owner's real
   refused with zero variable writes and zero token rows.
 - Reassignment: an open button pressed after the task moved to another coworker is refused; the old bot's people
   cannot write into the moved task.
-- Approvals: member press refused; used callback refused; answered in 1ma edits the message; approval never goes to
+- Approvals: a person's press on an approval refused; used callback refused; answered in 1ma edits the message; approval never goes to
   a group; two required questions or a multi-select give "Answer in 1ma", one single-choice question resolves.
 - Groups: added by a stranger → leaves; a mention in a group with no stored admission (no join event seen) → ignored
   and left; mention starts a task; reply chain and topic keep one task; two interleaved reply chains in a basic group
@@ -282,7 +304,8 @@ Report: `astra-telegram-plan-report.md` in the bots thread storage. My scores (f
 3. Reused handoff lets `coworker_key_store` export the bot token into project variables. 2 × 8 = 16, risk path: needs
    a wrong tool call, exposes the token to every agent. Fixed: handoff `purpose`, both wrong pairings tested.
 4. A member drives a full-access task; fencing limits nothing. 3 × 9 = 27: every member message runs with the
-   coworker's powers. Fixed by an explicit owner grant in the Allow card that names those powers (owner decision:
+   coworker's powers. Fixed by an explicit owner grant in the `/add` text that names those powers (14.12: the owner
+   adds people; the Allow card is gone) (owner decision:
    keep it simple, trust the model); no per-mode gate.
 5. Group joined before connect or during downtime is never checked for admission. 2 × 8 = 16, risk path. Fixed: stored
    admission per group, unknown groups ignored and left, test without a join event.
