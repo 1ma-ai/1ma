@@ -1134,7 +1134,7 @@ export const slackAgentText = {
   stopped: slackStopped,
   stoppedNotice: `## Slack\n\nYour Slack app has stopped and receives nothing. ${slackStopped} Tell the owner about it at the start of your answer, once.`,
   fromOwner: (name: string, channel: string, ts: string) =>
-    `[Slack direct message ${channel}, from the owner ${name}, message ${ts}. Your answer goes back to them in Slack.]`,
+    `[Slack direct message ${channel}, from the owner${name === "" ? "" : ` ${name}`}, message ${ts}. Your answer goes back to them in Slack.]`,
   cut: (characters: number) => `[The message was cut to its first ${characters} characters.]`,
   title: (text: string) => `Slack: ${text}`,
 } as const;

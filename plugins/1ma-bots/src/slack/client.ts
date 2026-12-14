@@ -11,7 +11,7 @@ import {
 import { sanitizeSlackRefusalDetail } from "./orca/shared/connector-bot-slack-contract.js";
 
 export const SLACK_API_BASE = "https://slack.com/api/";
-const TEST_API_BASE = /^http:\/\/127\.0\.0\.1:\d{2,5}\/$/u;
+const TEST_API_BASE = /^http:\/\/127\.0\.0\.1:\d{2,5}\/api\/$/u;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 // Slack itself, unless the end-to-end tests point the server at their fake
@@ -56,10 +56,17 @@ export class SlackApiError extends Error {
   }
 }
 
+// Slack's error codes are short snake_case words. The WebClient puts a body
+// it could not read where the code goes, and such a body may hold the app's
+// secrets: it is an answer nobody can read, not a refusal.
+const CODE = /^[a-z][a-z0-9_]{0,63}$/u;
+
 const errorOf = (method: string, error: unknown): SlackApiError => {
   if (error instanceof SlackApiError) return error;
   if (error instanceof WebAPIPlatformError) {
-    const code = typeof error.data.error === "string" ? error.data.error : "unknown_error";
+    const code = error.data.error;
+    if (typeof code !== "string" || !CODE.test(code))
+      return new SlackApiError(method, null, "an answer that could not be read");
     const notes = error.data.response_metadata?.messages ?? [];
     return new SlackApiError(method, code, [code, ...notes].join(" "));
   }
@@ -113,10 +120,12 @@ export interface SlackClient {
   // Bearer tokens go in the Authorization header; null for methods that take
   // none (tooling.tokens.rotate, oauth.v2.access).
   api(token: string | null): SlackApi;
-  // Resolves once Slack said hello on the new connection.
+  // Resolves once Slack said hello on the new connection; the signal ends a
+  // connection still opening.
   socket(
     appToken: string,
     onEnvelope: (envelope: SlackEnvelope) => Promise<void>,
+    signal: AbortSignal,
   ): Promise<SlackSocket>;
 }
 
@@ -162,9 +171,10 @@ export function slackClient(options: {
         },
       };
     },
-    socket: async (appToken, onEnvelope) => {
+    socket: async (appToken, onEnvelope, signal) => {
       // The connection is opened again by the caller, so Slack's routine
-      // refreshes and a revoked token end here instead of in the library.
+      // refreshes and a revoked token end here instead of in the library;
+      // the library would otherwise retry apps.connections.open 100 times.
       const socket = new SocketModeClient({
         appToken,
         logger,
@@ -172,6 +182,7 @@ export function slackClient(options: {
         clientOptions: {
           slackApiUrl: options.apiBase,
           timeout: REQUEST_TIMEOUT_MS,
+          retryConfig: { retries: 0 },
           ...(options.fetch !== undefined && { fetch: options.fetch }),
         },
       });
@@ -197,11 +208,17 @@ export function slackClient(options: {
           );
         },
       );
+      const stop = () => void socket.disconnect().catch(() => {});
+      signal.addEventListener("abort", stop, { once: true });
       try {
+        signal.throwIfAborted();
         await socket.start();
+        signal.throwIfAborted();
       } catch (error) {
         await socket.disconnect().catch(() => {});
         throw errorOf("apps.connections.open", error);
+      } finally {
+        signal.removeEventListener("abort", stop);
       }
       return { closed, close: () => socket.disconnect() };
     },

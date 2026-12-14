@@ -1,5 +1,6 @@
 import { slackText } from "../../strings.js";
 import { SlackApiError, type SlackApi } from "./client.js";
+import { shownName } from "./orca/shared/connector-asker-prompt.js";
 import type { Workspace } from "./store.js";
 
 // Slack's limits for an app's name and description.
@@ -134,8 +135,11 @@ export function grantOf(answer: unknown) {
 }
 
 // A full member who can own the bot in Slack: not a guest, a bot or deactivated.
-export function memberOf(answer: unknown) {
+// An answer about someone else, or about nobody, says nothing.
+export function memberOf(answer: unknown, userId: string) {
   const user = field(answer, "user");
+  if (field(user, "id") !== userId)
+    throw new SlackApiError("users.info", null, "an answer about another user");
   if (
     field(user, "is_restricted") === true ||
     field(user, "is_ultra_restricted") === true ||
@@ -144,14 +148,17 @@ export function memberOf(answer: unknown) {
   )
     return null;
   const profile = field(user, "profile");
+  // Cut as Orca shows a name to the agent: it goes into a line the agent trusts.
+  const name = [
+    field(profile, "display_name"),
+    field(profile, "real_name"),
+    field(user, "real_name"),
+    field(user, "name"),
+  ]
+    .map((value) => shownName(text(value) ?? undefined))
+    .find((value) => value !== null);
   return {
-    name: (
-      text(field(profile, "display_name")) ??
-      text(field(profile, "real_name")) ??
-      text(field(user, "real_name")) ??
-      text(field(user, "name")) ??
-      ""
-    ).slice(0, 64),
+    name: name ?? "",
     language: text(field(user, "locale")) ?? "",
   };
 }

@@ -18,6 +18,7 @@ export const SLACK_TABLES = `
     bot_id TEXT PRIMARY KEY,
     slk_id TEXT NOT NULL UNIQUE,
     team_id TEXT NOT NULL,
+    app_name TEXT NOT NULL,
     state TEXT NOT NULL,
     app_id TEXT UNIQUE,
     client_id TEXT,
@@ -67,12 +68,11 @@ export const SLACK_TABLES = `
   CREATE INDEX slack_events_received ON slack_events (bot_id, received_at);
   CREATE TABLE slack_working (
     bot_id TEXT NOT NULL,
-    conversation_key TEXT NOT NULL,
+    hash TEXT NOT NULL,
     channel TEXT NOT NULL,
     ts TEXT NOT NULL,
-    PRIMARY KEY (conversation_key, ts)
+    PRIMARY KEY (bot_id, hash)
   );
-  CREATE INDEX slack_working_bot ON slack_working (bot_id);
   CREATE TABLE slack_marks (
     bot_id TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -113,6 +113,7 @@ export interface SlackApp {
   slkId: string;
   teamId: string;
   teamName: string;
+  appName: string;
   state: AppState;
   appId: string | null;
   clientId: string | null;
@@ -134,6 +135,7 @@ interface AppRow {
   slk_id: string;
   team_id: string;
   team_name: string;
+  app_name: string;
   state: AppState;
   app_id: string | null;
   client_id: string | null;
@@ -160,6 +162,7 @@ const appOf = (row: AppRow | undefined): SlackApp | null =>
         slkId: row.slk_id,
         teamId: row.team_id,
         teamName: row.team_name,
+        appName: row.app_name,
         state: row.state,
         appId: row.app_id,
         clientId: row.client_id,
@@ -283,15 +286,24 @@ export class SlackStore {
     botId: string;
     slkId: string;
     teamId: string;
+    appName: string;
     expectedUser: string;
     at: number;
   }): void {
     this.db
       .prepare(
-        `INSERT INTO slack_apps (bot_id, slk_id, team_id, state, expected_user, manifest_revision, created_at)
-         VALUES (?, ?, ?, 'uncertain', ?, ?, ?)`,
+        `INSERT INTO slack_apps (bot_id, slk_id, team_id, app_name, state, expected_user, manifest_revision, created_at)
+         VALUES (?, ?, ?, ?, 'uncertain', ?, ?, ?)`,
       )
-      .run(args.botId, args.slkId, args.teamId, args.expectedUser, MANIFEST_REVISION, args.at);
+      .run(
+        args.botId,
+        args.slkId,
+        args.teamId,
+        args.appName,
+        args.expectedUser,
+        MANIFEST_REVISION,
+        args.at,
+      );
   }
 
   // Slack said no to making the app: nothing of it exists.
@@ -308,13 +320,16 @@ export class SlackStore {
       appToken: string;
       authorizeUrl: string;
     },
-  ): void {
-    this.db
-      .prepare(
-        `UPDATE slack_apps SET state = 'created', app_id = ?, client_id = ?, client_secret = ?,
-           app_token = ?, authorize_url = ? WHERE bot_id = ? AND state = 'uncertain'`,
-      )
-      .run(app.appId, app.clientId, app.clientSecret, app.appToken, app.authorizeUrl, botId);
+  ): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE slack_apps SET state = 'created', app_id = ?, client_id = ?, client_secret = ?,
+             app_token = ?, authorize_url = ? WHERE bot_id = ? AND state = 'uncertain'`,
+        )
+        .run(app.appId, app.clientId, app.clientSecret, app.appToken, app.authorizeUrl, botId)
+        .changes === 1
+    );
   }
 
   // A new install link: the older one stops working, and a newer grant's
@@ -343,15 +358,20 @@ export class SlackStore {
     return appOf(row);
   }
 
-  oauthFailed(botId: string, failure: OauthFailure): void {
+  // Both count only for the link that was taken: the same app, still waiting
+  // for the same account. A newer grant or a new app meanwhile keeps its own.
+  oauthFailed(taken: SlackApp, failure: OauthFailure): void {
     this.db
-      .prepare("UPDATE slack_apps SET oauth_failure = ? WHERE bot_id = ? AND state = 'created'")
-      .run(failure, botId);
+      .prepare(
+        `UPDATE slack_apps SET oauth_failure = ? WHERE bot_id = ? AND state = 'created'
+           AND app_id = ? AND expected_user = ?`,
+      )
+      .run(failure, taken.botId, taken.appId, taken.expectedUser);
   }
 
   // Only the app's first Allow by the expected account counts.
   install(
-    botId: string,
+    taken: SlackApp,
     args: {
       botToken: string;
       botUserId: string;
@@ -365,7 +385,8 @@ export class SlackStore {
         .prepare(
           `UPDATE slack_apps SET state = 'installed', bot_token = ?, bot_user_id = ?, team_name = ?,
              owner_user = ?, owner_name = ?, owner_language = ?, installed_at = ?, oauth_failure = NULL
-           WHERE bot_id = ? AND state = 'created' AND owner_user IS NULL`,
+           WHERE bot_id = ? AND state = 'created' AND owner_user IS NULL
+             AND app_id = ? AND expected_user = ?`,
         )
         .run(
           args.botToken,
@@ -375,7 +396,9 @@ export class SlackStore {
           args.owner.name,
           args.owner.language,
           args.at,
-          botId,
+          taken.botId,
+          taken.appId,
+          taken.expectedUser,
         ).changes === 1
     );
   }
@@ -405,15 +428,24 @@ export class SlackStore {
   }
 
   // A delivery is kept before Slack hears it arrived; one Slack sent again is
-  // kept once.
-  keepEvent(botId: string, eventKey: string, type: string, payload: string, at: number): boolean {
+  // kept once. Only while the app that heard it is still installed: a bot
+  // removed meanwhile keeps nothing.
+  keepEvent(
+    botId: string,
+    appId: string,
+    eventKey: string,
+    type: string,
+    payload: string,
+    at: number,
+  ): boolean {
     return (
       this.db
         .prepare(
           `INSERT OR IGNORE INTO slack_events (bot_id, event_key, type, payload, received_at)
-           VALUES (?, ?, ?, ?, ?)`,
+           SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps
+             WHERE bot_id = ? AND app_id = ? AND state = 'installed')`,
         )
-        .run(botId, eventKey, type, payload, at).changes === 1
+        .run(botId, eventKey, type, payload, at, botId, appId).changes === 1
     );
   }
 
@@ -461,14 +493,22 @@ export class SlackStore {
     return row === undefined ? null : { key: row.key, botId, channel: row.channel, threadId };
   }
 
+  // Rows written after a wait on 1ma or Slack: none for a bot whose app went meanwhile.
   link(conversation: Conversation, at: number): void {
     this.db
       .prepare(
         `INSERT INTO slack_conversations (key, bot_id, channel, thread_id, last_message_at)
-         VALUES (?, ?, ?, ?, ?)
+         SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)
          ON CONFLICT (key) DO UPDATE SET thread_id = excluded.thread_id, last_message_at = excluded.last_message_at`,
       )
-      .run(conversation.key, conversation.botId, conversation.channel, conversation.threadId, at);
+      .run(
+        conversation.key,
+        conversation.botId,
+        conversation.channel,
+        conversation.threadId,
+        at,
+        conversation.botId,
+      );
   }
 
   // Only while the conversation still goes to that task: an unlink meanwhile stays.
@@ -486,21 +526,22 @@ export class SlackStore {
     this.db.prepare("DELETE FROM slack_conversations WHERE thread_id = ?").run(threadId);
   }
 
-  // A message the task works on, marked 👀 in Slack until it is answered.
-  working(botId: string, key: string, channel: string, ts: string): void {
+  // A message the task works on, by its input, marked 👀 in Slack until the
+  // turn that took it is answered.
+  working(botId: string, hash: string, channel: string, ts: string): void {
     this.db
       .prepare(
-        "INSERT OR IGNORE INTO slack_working (bot_id, conversation_key, channel, ts) VALUES (?, ?, ?, ?)",
+        `INSERT OR IGNORE INTO slack_working (bot_id, hash, channel, ts)
+         SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)`,
       )
-      .run(botId, key, channel, ts);
+      .run(botId, hash, channel, ts, botId);
   }
 
-  takeWorking(key: string): { channel: string; ts: string }[] {
-    return this.db
-      .prepare<[string], { channel: string; ts: string }>(
-        "DELETE FROM slack_working WHERE conversation_key = ? RETURNING channel, ts",
-      )
-      .all(key);
+  takeWorking(botId: string, hashes: readonly string[]): { channel: string; ts: string }[] {
+    const take = this.db.prepare<[string, string], { channel: string; ts: string }>(
+      "DELETE FROM slack_working WHERE bot_id = ? AND hash = ? RETURNING channel, ts",
+    );
+    return this.db.transaction(() => hashes.flatMap((hash) => take.all(botId, hash)))();
   }
 
   marks(botId: string, key: string, since: number): number {

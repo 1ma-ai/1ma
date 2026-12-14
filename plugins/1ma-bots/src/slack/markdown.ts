@@ -38,9 +38,11 @@ export function chunkMarkdown(markdown: string, max = MARKDOWN_MAX): string[] {
   for (const whole of text.split("\n")) {
     let line = whole;
     // A line too long for any part is cut where it must be. The line that
-    // closes the open block takes the place of the closing this part keeps.
+    // closes the open block takes the place of the closing this part keeps;
+    // a line that opens one keeps room for its own.
     for (;;) {
-      const reserve = closes(line) ? 0 : closing().length;
+      const opens = fence === null ? FENCE.exec(line)?.[1] : undefined;
+      const reserve = closes(line) ? 0 : opens !== undefined ? opens.length + 1 : closing().length;
       const room = max - reserve - (current === "" ? 0 : current.length + 1);
       if (line.length <= room) break;
       const empty = current === "" || current === fence?.line;

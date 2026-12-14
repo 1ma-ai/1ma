@@ -141,7 +141,7 @@ export function createSlack(host: SlackHost) {
 
   const apiOf = (app: SlackApp): SlackApi => host.client.api(app.botToken);
 
-  const bestEffort = async (work: Promise<unknown>) => {
+  const quietly = async (work: Promise<unknown>) => {
     try {
       await work;
     } catch {
@@ -193,6 +193,9 @@ export function createSlack(host: SlackHost) {
     }
   };
 
+  // A nicety with the bot's token: its failure is let go, a revoked token is not.
+  const bestEffort = (app: SlackApp, work: () => Promise<unknown>) => quietly(watched(app, work));
+
   // A message for the task: into the conversation's task while it is still
   // this bot's and open, otherwise into a new one.
   const forward = async (app: SlackApp, channel: string, ts: string, words: string) => {
@@ -229,8 +232,10 @@ export function createSlack(host: SlackHost) {
     }
     store.delivered(hash, app.botId);
     // Orca's working sign: 👀 until the answer, then ✅.
-    store.working(app.botId, key, channel, ts);
-    await bestEffort(apiOf(app).call("reactions.add", { channel, timestamp: ts, name: "eyes" }));
+    store.working(app.botId, hash, channel, ts);
+    await bestEffort(app, () =>
+      apiOf(app).call("reactions.add", { channel, timestamp: ts, name: "eyes" }),
+    );
   };
 
   // Step 1 hears the owner's direct messages alone; people and channels
@@ -285,6 +290,7 @@ export function createSlack(host: SlackHost) {
         const key = textOf(field(envelope.body, "event_id")) ?? envelope.id;
         store.keepEvent(
           botId,
+          appId,
           key,
           textOf(field(event, "type")) ?? "",
           JSON.stringify(envelope.body),
@@ -318,11 +324,12 @@ export function createSlack(host: SlackHost) {
         host.warn(`Slack event ${next.eventKey} of bot ${botId} is skipped: ${reasonOf(error)}`);
         const app = store.app(botId);
         if (app !== null && revokedBy(error)) await stopped(app);
-        if (error instanceof BotsError && app?.owner != null)
-          await bestEffort(
+        const owner = app?.owner;
+        if (error instanceof BotsError && app?.state === "installed" && owner != null)
+          await bestEffort(app, () =>
             apiOf(app).call("chat.postMessage", {
-              channel: app.owner.userId,
-              text: slackText[slackLanguage(app.owner.language)].startFailed,
+              channel: owner.userId,
+              text: slackText[slackLanguage(owner.language)].startFailed,
             }),
           );
       }
@@ -341,7 +348,7 @@ export function createSlack(host: SlackHost) {
       if (app?.state !== "installed" || app.appToken === null || app.appId === null) return;
       let socket: SlackSocket;
       try {
-        socket = await host.client.socket(app.appToken, keep(botId, app.appId, wake));
+        socket = await host.client.socket(app.appToken, keep(botId, app.appId, wake), signal);
       } catch (error) {
         if (signal.aborted) return;
         if (revokedBy(error)) {
@@ -427,12 +434,18 @@ export function createSlack(host: SlackHost) {
     const key = chatConversationOf(requests, host.pluginId, (hash) =>
       store.conversationOfInput(hash, botId),
     );
-    if (key === null) return null;
+    if (key === null || requests === null) return null;
     const conversation = store.conversation(key);
     if (conversation?.threadId !== threadId || host.botOfThread(threadId) !== botId) return null;
     const current = store.app(botId);
     if (current?.state !== "installed" || current.botToken !== app.botToken) return null;
-    return { app: current, conversation };
+    // The messages this turn took, by their inputs: only they are settled.
+    const inputs = requests.flatMap((request) =>
+      request.groups.flatMap(([words]) =>
+        words?.type === "text" ? [inputHash(words.text ?? "")] : [],
+      ),
+    );
+    return { app: current, conversation, inputs };
   };
 
   const reported = (threadId: string, work: () => Promise<void>) =>
@@ -440,13 +453,13 @@ export function createSlack(host: SlackHost) {
       host.warn(`Could not answer in Slack for task ${threadId}: ${reasonOf(error)}`),
     );
 
-  const answered = async (app: SlackApp, key: string, done: boolean) => {
-    for (const { channel, ts } of store.takeWorking(key)) {
-      await bestEffort(
+  const answered = async (app: SlackApp, inputs: readonly string[], done: boolean) => {
+    for (const { channel, ts } of store.takeWorking(app.botId, inputs)) {
+      await bestEffort(app, () =>
         apiOf(app).call("reactions.remove", { channel, timestamp: ts, name: "eyes" }),
       );
       if (done)
-        await bestEffort(
+        await bestEffort(app, () =>
           apiOf(app).call("reactions.add", { channel, timestamp: ts, name: "white_check_mark" }),
         );
     }
@@ -457,23 +470,23 @@ export function createSlack(host: SlackHost) {
       if (lastText === null || lastText.trim() === "") return;
       const found = await answering(threadId, { ended: true });
       if (found === null) return;
-      const { app, conversation } = found;
+      const { app, conversation, inputs } = found;
       await watched(app, () => deliver(apiOf(app), conversation.channel, lastText));
-      await answered(app, conversation.key, true);
+      await answered(app, inputs, true);
     });
 
   const onFailed = (threadId: string) =>
     reported(threadId, async () => {
       const found = await answering(threadId, { ended: false });
       if (found === null) return;
-      const { app, conversation } = found;
+      const { app, conversation, inputs } = found;
       await watched(app, () =>
         apiOf(app).call("chat.postMessage", {
           channel: conversation.channel,
           text: slackText[slackLanguage(app.owner!.language)].taskFailed,
         }),
       );
-      await answered(app, conversation.key, false);
+      await answered(app, inputs, false);
     });
 
   // A GET through the gateway to this server's own route: Slack's page after
@@ -487,6 +500,11 @@ export function createSlack(host: SlackHost) {
       probes.delete(nonce);
     }
   };
+
+  const needGateway = async (slkId: string) => {
+    if (!(await reachable(slkId))) throw new BotsError("conflict", text.noGateway);
+  };
+  const newSlkId = () => `slk_${randomBytes(8).toString("hex")}`;
 
   const installLink = (app: SlackApp, expectedUser: string) => {
     const state = randomBytes(24).toString("base64url");
@@ -521,20 +539,25 @@ export function createSlack(host: SlackHost) {
   };
 
   const createApp = async (botId: string, workspace: Workspace, slkId: string) => {
+    // Read before the row is written, with no wait between: a bot removed
+    // meanwhile fails here and leaves nothing.
+    const name = host.botName(botId);
+    const manifest = slackManifest(
+      { name, role: host.botRole(botId) },
+      `${host.allowBase}/${slkId}`,
+    );
     store.beginApp({
       botId,
       slkId,
       teamId: workspace.teamId,
+      appName: manifest.display_information.name,
       expectedUser: workspace.grantUser,
       at: host.now(),
     });
-    const name = host.botName(botId);
     let answer: unknown;
     try {
       answer = await host.client.api(workspace.configToken).call("apps.manifest.create", {
-        manifest: JSON.stringify(
-          slackManifest({ name, role: host.botRole(botId) }, `${host.allowBase}/${slkId}`),
-        ),
+        manifest: JSON.stringify(manifest),
         generate_app_token: true,
       });
     } catch (error) {
@@ -546,9 +569,8 @@ export function createSlack(host: SlackHost) {
       throw new BotsError("conflict", text.uncertain(name));
     }
     const made = createdApp(answer);
-    if (made === null || !made.authorizeUrl.startsWith("https://"))
+    if (made === null || !made.authorizeUrl.startsWith("https://") || !store.created(botId, made))
       throw new BotsError("conflict", text.uncertain(name));
-    store.created(botId, made);
     return installLink(store.app(botId)!, workspace.grantUser);
   };
 
@@ -561,10 +583,11 @@ export function createSlack(host: SlackHost) {
     return app;
   };
 
-  // A new app needs the gateway first: without it Slack's page would not load.
+  // Every link and form needs the gateway first: without it Slack's page
+  // after Allow would not load.
   const newApp = async (botId: string, workspace: () => Promise<Workspace>) => {
-    const slkId = `slk_${randomBytes(8).toString("hex")}`;
-    if (!(await reachable(slkId))) throw new BotsError("conflict", text.noGateway);
+    const slkId = newSlkId();
+    await needGateway(slkId);
     return createApp(botId, await workspace(), slkId);
   };
 
@@ -604,19 +627,23 @@ export function createSlack(host: SlackHost) {
     requireStart(botId);
     return exclusive(async () => {
       const app = checkApp(botId);
-      if (input.newWorkspace === true) return openForm(threadId, botId);
-      if (app !== null) {
-        const workspace = store.workspace(app.teamId);
-        return installLink(app, workspace?.grantUser ?? app.expectedUser);
+      // A link again for the account the app waits for; only a new paste for
+      // this bot changes that account.
+      if (app !== null && input.newWorkspace !== true) {
+        await needGateway(app.slkId);
+        return installLink(app, app.expectedUser);
       }
       const teams = store.workspaces();
+      if (input.newWorkspace === true || (input.workspace === undefined && teams.length === 0)) {
+        await needGateway(app?.slkId ?? newSlkId());
+        return openForm(threadId, botId);
+      }
       let team: string;
       if (input.workspace !== undefined) {
         if (!teams.includes(input.workspace))
           throw new BotsError("not_found", text.unknownWorkspace);
         team = input.workspace;
-      } else if (teams.length === 0) return openForm(threadId, botId);
-      else if (teams.length > 1)
+      } else if (teams.length > 1)
         return JSON.stringify({ workspaces: teams, next: text.pickWorkspace(teams) });
       else team = teams[0]!;
       return newApp(botId, async () => {
@@ -663,6 +690,7 @@ export function createSlack(host: SlackHost) {
         const app = checkApp(botId);
         if (app === null) return newApp(botId, () => rotate(token, null));
         // A new grant while the app waits for Allow: its account is the one that must approve.
+        await needGateway(app.slkId);
         const workspace = await rotate(token, null);
         if (workspace.teamId !== app.teamId)
           throw new BotsError("conflict", text.otherWorkspace(app.teamId));
@@ -716,22 +744,25 @@ export function createSlack(host: SlackHost) {
     const api = host.client.api(grant.botToken);
     // Nothing of a refused install is kept, and Slack forgets its token too.
     const refuse = async (failure: "other_user" | "not_member", line: string) => {
-      store.oauthFailed(app.botId, failure);
-      await bestEffort(api.call("auth.revoke"));
+      store.oauthFailed(taken, failure);
+      await quietly(api.call("auth.revoke"));
       return allowPage(language, line, 403);
     };
     if (grant.teamId !== taken.teamId || grant.userId !== taken.expectedUser)
       return refuse("other_user", page.otherUser(bot));
     let member: ReturnType<typeof memberOf>;
     try {
-      member = memberOf(await api.call("users.info", { user: grant.userId, include_locale: true }));
+      member = memberOf(
+        await api.call("users.info", { user: grant.userId, include_locale: true }),
+        grant.userId,
+      );
     } catch (error) {
       host.warn(`Slack did not tell who installed the app of bot ${app.botId}: ${reasonOf(error)}`);
-      await bestEffort(api.call("auth.revoke"));
+      await quietly(api.call("auth.revoke"));
       return allowPage(language, page.expired(bot), 502);
     }
     if (member === null) return refuse("not_member", page.notMember);
-    const installed = store.install(app.botId, {
+    const installed = store.install(taken, {
       botToken: grant.botToken,
       botUserId: grant.botUserId,
       teamName: grant.teamName,
@@ -739,10 +770,11 @@ export function createSlack(host: SlackHost) {
       at: host.now(),
     });
     if (!installed) {
-      await bestEffort(api.call("auth.revoke"));
+      await quietly(api.call("auth.revoke"));
       return allowPage(language, page.expired(bot), 409);
     }
-    await bestEffort(
+    const current = store.app(app.botId)!;
+    await bestEffort(current, () =>
       api.call("chat.postMessage", {
         channel: grant.userId,
         text: slackText[slackLanguage(member.language)].greeting(bot),
@@ -778,11 +810,14 @@ export function createSlack(host: SlackHost) {
         const app = store.app(botId);
         if (app === null)
           return JSON.stringify({ state: "not_created", workspaces, next: text.notConnected });
+        // A link refused at once is spent, not expired: oauthFailure says why.
         const expired =
           app.state === "created" &&
+          app.oauthFailure === null &&
           (app.installExpiresAt === null || app.installExpiresAt <= host.now());
         return JSON.stringify({
           state: expired ? "grant_expired" : app.state,
+          appName: app.appName,
           workspace: app.teamId,
           ...(app.teamName !== "" && { workspaceName: app.teamName }),
           ...(app.oauthFailure !== null && { oauthFailure: app.oauthFailure }),

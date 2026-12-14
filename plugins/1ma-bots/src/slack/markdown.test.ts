@@ -26,6 +26,13 @@ describe("chunkMarkdown", () => {
     }
   });
 
+  it("keeps room for the closing of a block that opens near the end of a part", () => {
+    const text = `${"a".repeat(11_995)}\n~~~\nx\n~~~`;
+    const parts = chunkMarkdown(text);
+    for (const part of parts) expect(part.length).toBeLessThanOrEqual(12_000);
+    expect(parts).toEqual(["a".repeat(11_995), "~~~\nx\n~~~"]);
+  });
+
   it("keeps every part within the limit inside a long code block", () => {
     const code = Array.from({ length: 50 }, (_, index) => `line ${index}`).join("\n");
     const parts = chunkMarkdown(`~~~\n${code}\n~~~`, 40);

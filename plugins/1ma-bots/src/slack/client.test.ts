@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
+import { afterEach, describe, expect, it } from "vitest";
 import { SLACK_API_BASE, SlackApiError, slackApiBase, slackClient, type Fetch } from "./client.js";
 
-const BASE = "http://127.0.0.1:4567/";
+// Shaped as Slack's own and as the end-to-end fake's (e2e/bots/slack.mjs).
+const BASE = "http://127.0.0.1:4567/api/";
+const E2E_BASE = "http://127.0.0.1:18432/api/";
 const TOKEN = "xoxb-1-MARKERtoken";
 
 interface Sent {
@@ -85,6 +91,23 @@ describe("slackClient", () => {
     expect(warnings.join("\n")).not.toContain("MARKER");
   });
 
+  it("calls an answer it cannot read passing, without the secrets in it", async () => {
+    const warnings: string[] = [];
+    const { fetch } = fakeFetch(
+      () =>
+        new Response('{"ok":true,"app_id":"A1","credentials":{"client_secret":"MARKERsecret', {
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const error = await slackClient({ apiBase: BASE, warn: (line) => warnings.push(line), fetch })
+      .api(TOKEN)
+      .call("apps.manifest.create", { manifest: "{}" })
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: null, passing: true });
+    expect(String(error)).not.toContain("MARKER");
+    expect(warnings.join("\n")).not.toContain("MARKER");
+  });
+
   it("calls a failure to reach Slack passing, without the token", async () => {
     const { fetch } = fakeFetch(() => {
       throw new TypeError(`fetch failed with ${TOKEN}`);
@@ -101,9 +124,65 @@ describe("slackClient", () => {
     const warnings: string[] = [];
     expect(slackApiBase(undefined, (line) => warnings.push(line))).toBe(SLACK_API_BASE);
     expect(slackApiBase(BASE, (line) => warnings.push(line))).toBe(BASE);
+    expect(slackApiBase(E2E_BASE, (line) => warnings.push(line))).toBe(E2E_BASE);
     expect(slackApiBase("https://evil.example/api/", (line) => warnings.push(line))).toBe(
       SLACK_API_BASE,
     );
     expect(warnings).toHaveLength(1);
+  });
+});
+
+describe("slackClient's Socket Mode connection", () => {
+  let server: Server | null = null;
+  const upgraded: Duplex[] = [];
+  afterEach(async () => {
+    for (const socket of upgraded.splice(0)) socket.destroy();
+    await new Promise((resolve) => server?.close(resolve) ?? resolve(undefined));
+    server = null;
+  });
+
+  // A WebSocket server that accepts the connection and never says hello.
+  const silent = async () => {
+    server = createServer();
+    server.on("upgrade", (request, socket) => {
+      upgraded.push(socket);
+      const accept = createHash("sha1")
+        .update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest("base64");
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+          `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      );
+    });
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    return `ws://127.0.0.1:${(server.address() as AddressInfo).port}/socket`;
+  };
+
+  it("tries to open once and leaves retrying to its caller", async () => {
+    const { fetch, sent } = fakeFetch(() => {
+      throw new TypeError("fetch failed");
+    });
+    const opening = slackClient({ apiBase: BASE, warn: () => {}, fetch }).socket(
+      "xapp-1-MARKER",
+      async () => {},
+      new AbortController().signal,
+    );
+    await expect(opening).rejects.toMatchObject({ method: "apps.connections.open", code: null });
+    expect(sent.map((each) => each.url)).toEqual([`${BASE}apps.connections.open`]);
+  });
+
+  it("stops opening when its signal ends, also before Slack said hello", async () => {
+    const url = await silent();
+    const { fetch } = fakeFetch(() => json({ ok: true, url }));
+    const controller = new AbortController();
+    const started = Date.now();
+    const opening = slackClient({ apiBase: BASE, warn: () => {}, fetch }).socket(
+      "xapp-1-MARKER",
+      async () => {},
+      controller.signal,
+    );
+    setTimeout(() => controller.abort(), 200);
+    await expect(opening).rejects.toBeInstanceOf(SlackApiError);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

@@ -78,6 +78,7 @@ it("routes a Slack Allow page, query and all, to the bots plugin with the app as
   const block = file.slice(file.indexOf("@slack {"), file.indexOf("\thandle {\n\t\trespond 404"));
   expect(block).toContain(`path_regexp slack ${SLACK_PATH}`);
   expect(block).toContain("method GET\n");
+  expect(block).toContain("not header Content-Length *\n");
   expect(block).not.toContain("POST");
   // Slack's code and state come in the query; it goes on as it came.
   expect(block).toContain(`rewrite * ${SLACK_ROUTE}?{query}\n`);

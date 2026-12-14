@@ -11,7 +11,9 @@ export const HOOK_PATH = "^/h/(rtn_[0-9a-f]{16})/([A-Za-z0-9_-]{16,128})$";
 // no secret (the one-time state is the secret), so the query goes on.
 export const SLACK_ROUTE = "/api/v1/plugins/1ma-bots/http/slack";
 export const SLACK_PATH = "^/s/(slk_[0-9a-f]{16})$";
-// A redirect carries no body.
+// A redirect carries no body: one that says it has one is not passed on.
+// Go keeps no Transfer-Encoding among the headers Caddy matches, so a chunked
+// body is cut to this instead.
 export const SLACK_BODY_MAX = 1024;
 
 export function frpcToml(config: GatewayConfig, caFile: string): string {
@@ -102,6 +104,7 @@ ${acme}			disable_http_challenge
 	@slack {
 		method GET
 		path_regexp slack ${SLACK_PATH}
+		not header Content-Length *
 	}
 	handle @slack {
 		request_body {
