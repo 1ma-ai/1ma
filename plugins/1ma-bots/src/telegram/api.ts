@@ -124,6 +124,15 @@ export interface TelegramMessage {
   from?: TelegramUser;
   text?: string;
   caption?: string;
+  // The owner picked people in Telegram's contact picker (KeyboardButtonRequestUsers).
+  users_shared?: { request_id: number; users: TelegramSharedUser[] };
+}
+
+export interface TelegramSharedUser {
+  user_id: number;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
 }
 
 export interface TelegramUpdate {

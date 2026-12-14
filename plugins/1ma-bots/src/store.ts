@@ -34,7 +34,12 @@ import {
   KEY_HANDOFF_BOT_INDEX,
   KEY_HANDOFF_TABLE,
 } from "./integration-keys.js";
-import { TELEGRAM_BOT_TABLES, TELEGRAM_PROMPT_TABLE, TELEGRAM_TABLES } from "./telegram/store.js";
+import {
+  TELEGRAM_BOT_TABLES,
+  TELEGRAM_PEOPLE_TABLE,
+  TELEGRAM_PROMPT_TABLE,
+  TELEGRAM_TABLES,
+} from "./telegram/store.js";
 import { chatStart } from "./new-chat.js";
 import {
   holdRoutinesOf,
@@ -218,6 +223,7 @@ export const MIGRATIONS = [
   TELEGRAM_TABLES,
   KEY_HANDOFF_BOT_INDEX,
   TELEGRAM_PROMPT_TABLE,
+  TELEGRAM_PEOPLE_TABLE,
 ];
 
 interface SummaryRow {

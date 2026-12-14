@@ -3,10 +3,23 @@ import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { telegramAgentText, telegramText } from "../../strings.js";
 import { BotsError } from "../errors.js";
+import { fenceQuotedText } from "../routines/orca/quoted-text-fence.js";
 import { handoffStore } from "../integration-keys.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
-import type { Fetch, TelegramMessage, TelegramUpdate, TelegramUser } from "./api.js";
-import { createTelegram, SENDS_PER_HOUR, STALE_DM_MS, TELEGRAM_HANDOFF_FOLDER } from "./service.js";
+import type {
+  Fetch,
+  TelegramMessage,
+  TelegramSharedUser,
+  TelegramUpdate,
+  TelegramUser,
+} from "./api.js";
+import {
+  createTelegram,
+  PERSON_MESSAGES_PER_HOUR,
+  SENDS_PER_HOUR,
+  STALE_DM_MS,
+  TELEGRAM_HANDOFF_FOLDER,
+} from "./service.js";
 import { DETAIL_MAX } from "./prompts.js";
 import { TelegramStore } from "./store.js";
 import { inputHash, type TurnPick, type TurnRequest } from "./turns.js";
@@ -479,7 +492,10 @@ describe("pairing", () => {
     });
     await t.deliver(t.message(STRANGER, pairCode!));
     expect(botRow(t.db)).toMatchObject({ owner_tg_id: OWNER.id });
-    expect(t.api.sent().length).toBe(1);
+    expect(t.api.sent().map((each) => each.params.text)).toEqual([
+      telegramText.ru.paired("Notifier"),
+      telegramText.en.stranger,
+    ]);
     expect(t.started).toEqual([]);
   });
 
@@ -553,7 +569,10 @@ describe("messages from Telegram", () => {
       t.message(OWNER, "", { text: undefined }),
     );
     expect(t.started).toEqual([]);
-    expect(t.api.sent().length).toBe(1);
+    expect(t.api.sent().map((each) => each.params.text)).toEqual([
+      telegramText.ru.paired("Notifier"),
+      telegramText.en.stranger,
+    ]);
   });
 
   it("handles an update Telegram gives twice once", async () => {
@@ -1128,9 +1147,20 @@ describe("approvals and questions in Telegram", () => {
     t.db
       .prepare("UPDATE telegram_conversations SET chat_id = 777 WHERE thread_id = 'thr_t1'")
       .run();
+    new TelegramStore(t.db).addPerson("bot_a", { tgId: 777, name: "Ann", username: null }, 0);
     await t.ask(command("ls"));
     await t.ask(choose(["A", "B"]), "int_2");
     expect(t.api.sent().map((each) => each.params.chat_id)).toEqual([OWNER.id, 777]);
+  });
+
+  it("sends nothing into the conversation of someone no longer let write", async () => {
+    const t = await paired();
+    t.db
+      .prepare("UPDATE telegram_conversations SET chat_id = 777 WHERE thread_id = 'thr_t1'")
+      .run();
+    await t.ask(command("ls"));
+    await t.ask(choose(["A", "B"]), "int_2");
+    expect(t.api.sent()).toEqual([]);
   });
 
   it("marks a pointer answered in 1ma once the task goes on", async () => {
@@ -1244,6 +1274,395 @@ describe("approvals and questions in Telegram", () => {
     await t.connect();
     await vi.waitFor(() => expect(t.api.sent("getUpdates").length).toBeGreaterThan(0));
     expect(t.api.sent("getUpdates").at(-1)?.params.allowed_updates).toContain("callback_query");
+  });
+});
+
+describe("people the owner lets write", () => {
+  const IVAN: TelegramUser = {
+    id: 3003,
+    is_bot: false,
+    first_name: "Ivan",
+    username: "ivan",
+    language_code: "en",
+  };
+  const HOUR = 60 * 60 * 1000;
+  type Setup = ReturnType<typeof setup>;
+  const share = (t: Setup, from: TelegramUser, ...users: TelegramSharedUser[]) =>
+    t.message(from, "", { text: undefined, users_shared: { request_id: 1, users } });
+  const people = (t: Setup) =>
+    t.db.prepare("SELECT tg_user_id AS id FROM telegram_people ORDER BY tg_user_id").all();
+  const withIvan = async () => {
+    const t = setup();
+    await t.pair();
+    await t.deliver(share(t, OWNER, { user_id: IVAN.id, first_name: "Ivan", username: "ivan" }));
+    t.api.calls.splice(0);
+    return t;
+  };
+  const pressFor = async (
+    t: Setup,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    data: string,
+  ) => {
+    const update: TelegramUpdate = {
+      update_id: t.message(from, "").update_id,
+      callback_query: {
+        id: `cb_${t.api.calls.length}`,
+        from,
+        message: { message_id: messageId, chat: { id: chatId, type: "private" } },
+        data,
+      },
+    };
+    await t.deliver(update);
+    return t.api.sent("answerCallbackQuery").at(-1)!.params;
+  };
+
+  it("offers Telegram's contact picker on /add, and the picked person can write", async () => {
+    const t = setup();
+    await t.pair();
+    await t.deliver(t.message(OWNER, "/add"));
+    expect(t.api.sent().at(-1)?.params).toEqual({
+      chat_id: OWNER.id,
+      text: telegramText.ru.choosePerson("Notifier"),
+      reply_markup: {
+        keyboard: [
+          [
+            {
+              text: telegramText.ru.pickPerson,
+              request_users: {
+                request_id: 1,
+                user_is_bot: false,
+                max_quantity: 1,
+                request_name: true,
+                request_username: true,
+              },
+            },
+          ],
+        ],
+        one_time_keyboard: true,
+        resize_keyboard: true,
+      },
+    });
+    await t.deliver(share(t, OWNER, { user_id: IVAN.id, first_name: "Ivan", username: "ivan" }));
+    expect(t.api.sent().at(-1)?.params).toMatchObject({
+      chat_id: OWNER.id,
+      text: telegramText.ru.added("Ivan (@ivan)", "notifier_bot"),
+      reply_markup: { remove_keyboard: true },
+    });
+    const asked = t.message(IVAN, "Draft the [weekly] report");
+    await t.deliver(asked);
+    expect(t.started.map((each) => each.message)).toEqual([
+      `${telegramAgentText.fromPerson("Ivan (@ivan)", asked.message.message_id)}\n${fenceQuotedText("Draft the [weekly] report")}`,
+    ]);
+    const mine = t.message(OWNER, "mine");
+    await t.deliver(mine);
+    expect(t.started.at(-1)?.message).toBe(
+      `${telegramAgentText.fromOwner("Kira", mine.message.message_id)}\nmine`,
+    );
+  });
+
+  it("takes a pick only from the owner, and never adds the owner", async () => {
+    const t = setup();
+    await t.pair();
+    await t.deliver(
+      share(t, STRANGER, { user_id: STRANGER.id, first_name: "Eve" }),
+      share(t, OWNER, { user_id: OWNER.id, first_name: "Kira" }),
+      t.message(OWNER, "", {
+        text: undefined,
+        users_shared: { request_id: 2, users: [{ user_id: 9 }] },
+      }),
+    );
+    expect(people(t)).toEqual([]);
+  });
+
+  it("tells a stranger once an hour that only invited people write here, and starts nothing", async () => {
+    const t = setup();
+    await t.pair();
+    t.api.calls.splice(0);
+    await t.deliver(t.message(STRANGER, "do this"), t.message(STRANGER, "please"));
+    expect(t.api.sent().map((each) => each.params)).toEqual([
+      { chat_id: STRANGER.id, text: telegramText.en.stranger },
+    ]);
+    t.state.now += HOUR;
+    await t.deliver(t.message(STRANGER, "still?"));
+    expect(t.api.sent()).toHaveLength(2);
+    expect(t.started).toEqual([]);
+  });
+
+  it("lists the people with a remove button, and a removed person is a stranger again", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "hello"));
+    expect(t.started).toHaveLength(1);
+    await t.deliver(t.message(OWNER, "/people"));
+    const list = t.api.sent().at(-1)!.params;
+    expect(list).toEqual({
+      chat_id: OWNER.id,
+      text: `${telegramText.ru.people}\n• Ivan (@ivan)`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: telegramText.ru.remove("Ivan"), callback_data: `r:${IVAN.id}` }],
+        ],
+      },
+    });
+    await pressFor(t, IVAN, OWNER.id, 42, `r:${IVAN.id}`);
+    expect(people(t)).toEqual([{ id: IVAN.id }]);
+    await pressFor(t, OWNER, OWNER.id, 42, `r:${IVAN.id}`);
+    expect(t.api.sent("editMessageText").map((each) => each.params)).toEqual([
+      { chat_id: OWNER.id, message_id: 42, text: telegramText.ru.removed("Ivan") },
+    ]);
+    expect(people(t)).toEqual([]);
+    expect(
+      t.db
+        .prepare("SELECT count(*) AS n FROM telegram_conversations WHERE chat_id = ?")
+        .get(IVAN.id),
+    ).toEqual({ n: 0 });
+    await t.deliver(t.message(IVAN, "again"));
+    expect(t.started).toHaveLength(1);
+    expect(t.sentToThreads).toEqual([]);
+    expect(t.api.sent().at(-1)?.params).toEqual({
+      chat_id: IVAN.id,
+      text: telegramText.en.stranger,
+    });
+    expect(await pressFor(t, OWNER, OWNER.id, 42, `r:${IVAN.id}`)).toMatchObject({
+      text: telegramText.ru.closed,
+    });
+  });
+
+  it("says only the owner writes when no one else may", async () => {
+    const t = setup();
+    await t.pair();
+    await t.deliver(t.message(OWNER, "/people"));
+    expect(t.api.sent().at(-1)?.params).toEqual({
+      chat_id: OWNER.id,
+      text: telegramText.ru.noPeople,
+    });
+  });
+
+  it("starts at most so many turns an hour for a person, and says so once", async () => {
+    const t = await withIvan();
+    const many = Array.from({ length: PERSON_MESSAGES_PER_HOUR + 2 }, (_, index) =>
+      t.message(IVAN, `note ${index}`),
+    );
+    await t.deliver(...many);
+    expect(t.started.length + t.sentToThreads.length).toBe(PERSON_MESSAGES_PER_HOUR);
+    expect(t.api.sent().map((each) => each.params.text)).toEqual([telegramText.en.overLimit]);
+    t.state.now += HOUR;
+    await t.deliver(t.message(IVAN, "later"));
+    expect(t.sentToThreads.at(-1)?.message).toContain("later");
+  });
+
+  it("asks a person their questions, and only the owner approves", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "status?"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    let nextSent = 500;
+    t.api.results.set("sendMessage", (params) => ({
+      message_id: nextSent++,
+      date: 0,
+      chat: { id: params.chat_id, type: "private" },
+    }));
+    t.api.calls.splice(0);
+    const ask = async (payload: unknown, id: string) => {
+      t.interactions.set(id, "pending");
+      await t.telegram.onPending("thr_t1", { id, status: "pending", turnId: "turn_1", payload });
+      return t.api.sent().at(-1)!.params;
+    };
+    const dataOf = (sent: Record<string, unknown>, index: number) =>
+      (
+        sent.reply_markup as { inline_keyboard: { callback_data: string }[][] }
+      ).inline_keyboard.flat()[index]!.callback_data;
+
+    const question = await ask(
+      {
+        kind: "user_question",
+        questions: [
+          {
+            id: "q1",
+            prompt: "Which report?",
+            multiSelect: false,
+            allowFreeText: false,
+            required: true,
+            options: [
+              { label: "Daily", value: "daily" },
+              { label: "Weekly", value: "weekly" },
+            ],
+          },
+        ],
+      },
+      "int_q",
+    );
+    expect(question).toMatchObject({ chat_id: IVAN.id, text: "Which report?" });
+    await pressFor(t, IVAN, IVAN.id, 500, dataOf(question, 1));
+    expect(t.resolutions.map((each) => each.resolution)).toEqual([
+      { kind: "user_answer", answers: { q1: { selected: ["weekly"] } } },
+    ]);
+    expect(t.api.sent("editMessageText").at(-1)?.params.text).toBe(
+      `Which report?\n\n${telegramText.en.chosenBy("Weekly", "Ivan")}`,
+    );
+
+    const approval = await ask(
+      {
+        kind: "approval",
+        availableDecisions: ["allow_once", "deny"],
+        reason: null,
+        subject: {
+          kind: "command",
+          command: "ls",
+          cwd: "/work",
+          actions: [],
+          itemId: "i",
+          sessionGrant: null,
+        },
+      },
+      "int_a",
+    );
+    expect(approval).toMatchObject({
+      chat_id: OWNER.id,
+      text: `«Notifier» просит разрешения:\n<b>запустить команду</b>\n<code>ls</code>\n\n${telegramText.ru.fromConversation("Ivan")}`,
+    });
+    await pressFor(t, IVAN, OWNER.id, 501, dataOf(approval, 0));
+    await pressFor(t, IVAN, IVAN.id, 501, dataOf(approval, 0));
+    expect(t.resolutions).toHaveLength(1);
+    await pressFor(t, OWNER, OWNER.id, 501, dataOf(approval, 0));
+    expect(t.resolutions.at(-1)?.resolution).toEqual({
+      decision: "allow_once",
+      grantedPermissions: null,
+    });
+
+    const pointer = await ask({ kind: "request_answer", schema: {} }, "int_p");
+    expect(pointer).toEqual({
+      chat_id: OWNER.id,
+      parse_mode: "HTML",
+      text: `${telegramText.ru.answerIn1ma("Notifier", "Status check")}\n\n${telegramText.ru.fromConversation("Ivan")}`,
+    });
+  });
+
+  it("lets a person answer only a question in their own chat", async () => {
+    const t = await withIvan();
+    const ANN: TelegramUser = { id: 777, is_bot: false, first_name: "Ann" };
+    const store = new TelegramStore(t.db);
+    store.addPerson("bot_a", { tgId: ANN.id, name: "Ann", username: null }, 0);
+    await t.deliver(t.message(IVAN, "status?"));
+    const prompt = (id: string, chatId: number, messageId: number, approval: boolean) => {
+      t.interactions.set(`int_${id[0]}`, "pending");
+      store.addPrompt(
+        {
+          id,
+          botId: "bot_a",
+          threadId: "thr_t1",
+          interactionId: `int_${id[0]}`,
+          chatId,
+          html: "x",
+          choices: [
+            approval
+              ? {
+                  label: "Allow",
+                  outcome: "allowed",
+                  resolution: { decision: "allow_once", grantedPermissions: null },
+                }
+              : {
+                  label: "A",
+                  outcome: "chosen",
+                  resolution: { kind: "user_answer", answers: { q1: { selected: ["a"] } } },
+                },
+          ],
+        },
+        0,
+      );
+      store.setPromptMessage(id, messageId);
+    };
+    prompt("aaaaaaaaaaaaaaaa", IVAN.id, 900, true);
+    prompt("bbbbbbbbbbbbbbbb", ANN.id, 901, false);
+    expect(await pressFor(t, IVAN, IVAN.id, 900, "p:aaaaaaaaaaaaaaaa:0")).toMatchObject({
+      text: telegramText.en.closed,
+    });
+    expect(await pressFor(t, IVAN, ANN.id, 901, "p:bbbbbbbbbbbbbbbb:0")).toMatchObject({
+      text: telegramText.en.closed,
+    });
+    expect(t.resolutions).toEqual([]);
+    await pressFor(t, ANN, ANN.id, 901, "p:bbbbbbbbbbbbbbbb:0");
+    expect(t.resolutions.map((each) => each.interactionId)).toEqual(["int_b"]);
+  });
+
+  it("tells a person in their language when their task failed", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "status?"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    t.api.calls.splice(0);
+    await t.telegram.onFailed("thr_t1");
+    expect(t.api.sent().map((each) => each.params)).toEqual([
+      { chat_id: IVAN.id, text: telegramText.en.taskFailed },
+    ]);
+  });
+
+  it("puts /add and /people in the owner's menu alone, and takes them away on disconnect", async () => {
+    const t = setup();
+    await t.pair();
+    expect(
+      t.api
+        .sent("setMyCommands")
+        .filter((each) => each.params.scope !== undefined)
+        .at(-1)?.params,
+    ).toEqual({
+      commands: telegramText.ru.ownerCommands,
+      scope: { type: "chat", chat_id: OWNER.id },
+    });
+    await t.deliver(share(t, OWNER, { user_id: IVAN.id, first_name: "Ivan" }));
+    await t.call("bot_telegram_disconnect");
+    expect(t.api.sent("deleteMyCommands").map((each) => each.params)).toEqual([
+      { scope: { type: "chat", chat_id: OWNER.id } },
+    ]);
+    expect(people(t)).toEqual([]);
+  });
+
+  it("puts the owner's menu back after a restart and in the owner's new language", async () => {
+    const t = setup();
+    await t.pair();
+    const scoped = () =>
+      t.api.sent("setMyCommands").filter((each) => each.params.scope !== undefined);
+    expect(scoped()).toHaveLength(1);
+    t.serving.abort();
+    await t.served;
+    const again = setup({ db: t.db, api: t.api });
+    await vi.waitFor(() => expect(scoped()).toHaveLength(2));
+    await again.deliver(t.message({ ...OWNER, language_code: "en" }, "/help"));
+    expect(scoped()).toHaveLength(3);
+    expect(scoped().at(-1)?.params.commands).toEqual(telegramText.en.ownerCommands);
+  });
+
+  it("answers a person's /help and /new, and keeps their name current", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "/help"));
+    expect(t.api.sent().at(-1)?.params).toEqual({
+      chat_id: IVAN.id,
+      text: telegramText.en.help("Notifier", "sends reports"),
+    });
+    await t.deliver(t.message(IVAN, "first"), t.message(IVAN, "/new second"));
+    expect(t.started.map((each) => each.message.split("\n").at(-2))).toEqual(["first", "second"]);
+    await t.deliver(t.message({ ...IVAN, first_name: "Ivan", last_name: "Petrov" }, "hi"));
+    await t.deliver(t.message(OWNER, "/people"));
+    expect(t.api.sent().at(-1)?.params.text).toBe(
+      `${telegramText.ru.people}\n• Ivan Petrov (@ivan)`,
+    );
+  });
+
+  it("tells a person when their message could not start a task", async () => {
+    const t = await withIvan();
+    t.state.startRefusal = new BotsError("invalid", "no project");
+    await t.deliver(t.message(IVAN, "refused"));
+    expect(t.api.sent().map((each) => each.params)).toEqual([
+      { chat_id: IVAN.id, text: telegramText.en.startFailed },
+    ]);
+  });
+
+  it("shows the people to the owner alone", async () => {
+    const t = await withIvan();
+    expect(await t.call("bot_telegram_status")).toMatchObject({
+      people: [{ name: "Ivan", username: "ivan" }],
+    });
+    t.state.owner = false;
+    expect(await t.call("bot_telegram_status")).not.toHaveProperty("people");
   });
 });
 

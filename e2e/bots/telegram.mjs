@@ -90,6 +90,22 @@ export function fakeTelegram() {
       wake();
       return update;
     },
+    // The people `from` picked in Telegram's contact picker after /add.
+    share(from, users) {
+      const update = {
+        update_id: nextUpdate++,
+        message: {
+          message_id: nextMessage++,
+          date: Math.floor(Date.now() / 1000),
+          chat: { id: from.id, type: "private" },
+          from,
+          users_shared: { request_id: 1, users },
+        },
+      };
+      updates.push(update);
+      wake();
+      return update;
+    },
     // A press on an inline button of a message the bot sent to `from`.
     press(from, messageId, data) {
       const update = {
