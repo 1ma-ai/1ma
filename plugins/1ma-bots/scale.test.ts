@@ -304,7 +304,7 @@ describe("1000 bots and 50 000 conversations", () => {
 
   it("removing a bot costs the same however many there are", async () => {
     const { sql } = await t.rpc("bots.v1.remove", { botId: botId(0) });
-    expect(sql).toBeLessThanOrEqual(17);
+    expect(sql).toBeLessThanOrEqual(18);
     expect(t.db.prepare("SELECT COUNT(*) AS n FROM bot_threads").get()).toEqual({
       n: CONVERSATIONS - EACH,
     });

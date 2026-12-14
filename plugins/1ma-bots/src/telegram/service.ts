@@ -171,9 +171,6 @@ export function createTelegram(host: TelegramHost) {
   const store = new TelegramStore(host.db);
   const codes = new TelegramClaimCodes(host.now);
   const loops = new Map<string, { controller: AbortController; done: Promise<void> }>();
-  const noticed = new Map<string, number>();
-  const sends = new Map<string, number[]>();
-  const heard = new Map<string, number[]>();
   let serving: AbortSignal | null = null;
 
   const apiOf = (bot: TelegramBot): TelegramApi => telegramApi(bot.token, host.fetch, host.apiBase);
@@ -282,20 +279,14 @@ export function createTelegram(host: TelegramHost) {
       }),
     );
 
-  // Who wrote an hour ago no longer needs remembering.
-  const prune = () => {
-    if (noticed.size > 1000)
-      for (const [key, at] of noticed) if (host.now() - at >= NOTICE_EVERY_MS) noticed.delete(key);
-    if (heard.size > 1000)
-      for (const [key, times] of heard)
-        if (times.every((at) => host.now() - at >= HOUR_MS)) heard.delete(key);
-  };
+  // The hourly limits count in the database, so a restart keeps them.
+  const counted = (botId: string, key: string) => store.marks(botId, key, host.now() - HOUR_MS);
+  const count = (botId: string, key: string) =>
+    store.mark(botId, key, host.now(), host.now() - HOUR_MS);
 
-  const once = async (key: string, work: () => Promise<void>) => {
-    prune();
-    const last = noticed.get(key);
-    if (last !== undefined && host.now() - last < NOTICE_EVERY_MS) return;
-    noticed.set(key, host.now());
+  const once = async (botId: string, key: string, work: () => Promise<void>) => {
+    if (store.marks(botId, key, host.now() - NOTICE_EVERY_MS) > 0) return;
+    count(botId, key);
     await work();
   };
 
@@ -445,18 +436,18 @@ export function createTelegram(host: TelegramHost) {
       );
       return;
     }
-    prune();
-    const counted = `${bot.botId}:${person.tgId}`;
-    const recent = (heard.get(counted) ?? []).filter((at) => host.now() - at < HOUR_MS);
-    if (recent.length >= PERSON_MESSAGES_PER_HOUR) {
-      await once(`${counted}:limit`, () => say(api, message.chat.id, language.overLimit));
+    const turns = `turn:${person.tgId}`;
+    if (counted(bot.botId, turns) >= PERSON_MESSAGES_PER_HOUR) {
+      await once(bot.botId, `limit:${person.tgId}`, () =>
+        say(api, message.chat.id, language.overLimit),
+      );
       return;
     }
     if (command?.name === "new") {
       if (!(await startNew(bot, message, command.rest))) return;
       await forward(bot, message, command.rest, person);
     } else await forward(bot, message, body, person);
-    heard.set(counted, [...recent, host.now()]);
+    count(bot.botId, turns);
   };
 
   const onMessage = async (bot: TelegramBot, message: TelegramMessage) => {
@@ -482,7 +473,7 @@ export function createTelegram(host: TelegramHost) {
       } else if (check === "wrong") {
         await say(api, message.chat.id, language.wrongCode);
       } else if (check === "not_a_guess") {
-        await once(`${bot.botId}:${message.chat.id}`, () =>
+        await once(bot.botId, `not_set_up:${message.chat.id}`, () =>
           say(api, message.chat.id, language.notSetUp),
         );
       }
@@ -491,7 +482,7 @@ export function createTelegram(host: TelegramHost) {
     if (from.id === bot.owner.tgId) return onOwner(bot, message, from);
     const known = store.person(bot.botId, from.id);
     if (known !== null) return onPerson(bot, message, known, from);
-    await once(`${bot.botId}:${message.chat.id}:stranger`, () =>
+    await once(bot.botId, `stranger:${message.chat.id}`, () =>
       say(api, message.chat.id, language.stranger),
     );
   };
@@ -959,6 +950,12 @@ export function createTelegram(host: TelegramHost) {
       await stopLoop(botId);
       // The bot may have been deleted or the task moved while Telegram answered.
       if (host.botOfThread(threadId) !== botId) throw new BotsError("conflict", text.reassigned);
+      // The same Telegram bot paired again: the former owner's menu goes.
+      const before = store.bot(botId);
+      if (before?.owner != null && before.tgBotId === me.id)
+        await bestEffort(
+          api.call("deleteMyCommands", { scope: { type: "chat", chat_id: before.owner.tgId } }),
+        );
       const username = me.username ?? String(me.id);
       store.connect({ botId, tgBotId: me.id, username, token, offset: 0, at: host.now() });
       codes.clear(botId);
@@ -1066,9 +1063,9 @@ export function createTelegram(host: TelegramHost) {
         const bot = connectedBot(botId);
         if (bot.owner === null) throw new BotsError("conflict", text.noOwner);
         if (bot.state !== "connected") throw new BotsError("conflict", text.stopped(bot.state));
-        const recent = (sends.get(botId) ?? []).filter((at) => host.now() - at < HOUR_MS);
-        if (recent.length >= SENDS_PER_HOUR) throw new BotsError("conflict", text.overLimit);
-        sends.set(botId, [...recent, host.now()]);
+        if (counted(botId, "send") >= SENDS_PER_HOUR)
+          throw new BotsError("conflict", text.overLimit);
+        count(botId, "send");
         try {
           await deliver(apiOf(bot), bot.owner.tgId, message);
         } catch (error) {

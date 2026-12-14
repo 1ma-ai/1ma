@@ -74,6 +74,17 @@ export const TELEGRAM_PEOPLE_TABLE = `
   );
 `;
 
+// What the hourly limits count (a person's turns, notices, sends to the
+// owner), kept across restarts; rows older than an hour go.
+export const TELEGRAM_MARKS_TABLE = `
+  CREATE TABLE telegram_marks (
+    bot_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX telegram_marks_key ON telegram_marks (bot_id, key, at);
+`;
+
 export const TELEGRAM_BOT_TABLES = [
   "telegram_bots",
   "telegram_conversations",
@@ -81,6 +92,7 @@ export const TELEGRAM_BOT_TABLES = [
   "telegram_seen",
   "telegram_prompts",
   "telegram_people",
+  "telegram_marks",
 ] as const;
 
 // What reached Telegram's queue before a bot was connected, or while it was
@@ -348,6 +360,26 @@ export class TelegramStore {
         .filter((prompt) => prompt.closed === 0)
         .map(promptOfRow);
       return { person: personOf(row), prompts };
+    })();
+  }
+
+  marks(botId: string, key: string, since: number): number {
+    return this.db
+      .prepare<[string, string, number], { n: number }>(
+        "SELECT count(*) AS n FROM telegram_marks WHERE bot_id = ? AND key = ? AND at > ?",
+      )
+      .get(botId, key, since)!.n;
+  }
+
+  // Marks at or before `forgottenBefore` are no longer counted by anyone.
+  mark(botId: string, key: string, at: number, forgottenBefore: number): void {
+    this.db.transaction(() => {
+      this.db
+        .prepare("DELETE FROM telegram_marks WHERE bot_id = ? AND at <= ?")
+        .run(botId, forgottenBefore);
+      this.db
+        .prepare("INSERT INTO telegram_marks (bot_id, key, at) VALUES (?, ?, ?)")
+        .run(botId, key, at);
     })();
   }
 

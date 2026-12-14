@@ -158,11 +158,12 @@ spam the owner through the bot.
   buttons off the questions still open in their chat, so adding them again does not revive those (review of
   PR #148). A pick that arrives while the bot is being removed adds no one.
 - `/add` and `/people` show in the command menu of the owner's chat alone (`BotCommandScopeChat`, set on pairing,
-  at every polling start and when the owner's language changes; removed on disconnect).
+  at every polling start and when the owner's language changes; removed on disconnect and from the former owner's
+  chat when the same bot is paired again).
 - Person: may write and answer the agent's questions in their own chat; may not approve tool use. Their text reaches
   the task under a header naming them as not the owner, fenced as untrusted text. At most 30 messages an hour start
-  or continue a turn; over that, one "Too many messages this hour" notice an hour. Like the bot's other hourly
-  limits (the setup notice, 20 sends an hour) the counts live in the running plugin: a restart starts them anew.
+  or continue a turn; over that, one "Too many messages this hour" notice an hour. The hourly limits (these, the
+  setup notice and 20 sends an hour) are counted in the plugin database, so a restart keeps them (review of PR #148).
 - A person's conversation: questions go to the person's chat in buttons; approvals and "answer in 1ma" pointers go
   to the owner's chat with a line "From the conversation with <name>."
 - Stranger in a DM: one notice per hour "Only people the owner invited can write here"; nothing reaches a task or the
@@ -205,7 +206,8 @@ this block.
 
 - `telegram_bots (bot_id PK = coworker id, tg_bot_id UNIQUE, username, token, state, owner_tg_id, owner_name,
 offset, connected_at)`.
-- `telegram_people (bot_id, tg_user_id, name, username, language, added_at, PK(bot_id, tg_user_id))`.
+- `telegram_people (bot_id, tg_user_id, name, username, language, added_at, PK(bot_id, tg_user_id))`,
+  `telegram_marks (bot_id, key, at)` for the hourly limits, rows older than an hour removed.
 - `telegram_groups (bot_id, chat_id, added_by, added_at, PK(bot_id, chat_id))`, `telegram_messages (bot_id, chat_id,
 message_id, conversation_key, PK(bot_id, chat_id, message_id))` trimmed by age, `telegram_inputs (hash PK, bot_id,
 conversation_key, created_at)` trimmed after 30 days.

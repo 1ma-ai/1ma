@@ -1734,6 +1734,45 @@ describe("people the owner lets write", () => {
     expect(scoped().at(-1)?.params.commands).toEqual(telegramText.en.ownerCommands);
   });
 
+  it("keeps the hourly limits across a restart", async () => {
+    const t = await withIvan();
+    for (let index = 0; index < SENDS_PER_HOUR; index += 1)
+      await t.call("bot_telegram_send", { text: `report ${index}` });
+    await t.deliver(
+      ...Array.from({ length: PERSON_MESSAGES_PER_HOUR + 1 }, (_, index) =>
+        t.message(IVAN, `note ${index}`),
+      ),
+      t.message(STRANGER, "hi"),
+    );
+    expect(t.started.length + t.sentToThreads.length).toBe(PERSON_MESSAGES_PER_HOUR);
+    t.serving.abort();
+    await t.served;
+    t.api.calls.splice(0);
+    const again = setup({ db: t.db, api: t.api });
+    await again.deliver(t.message(IVAN, "after"), t.message(STRANGER, "again"));
+    await expect(again.call("bot_telegram_send", { text: "one more" })).rejects.toThrow(
+      telegramAgentText.overLimit,
+    );
+    expect(again.started.length + again.sentToThreads.length).toBe(0);
+    expect(again.api.sent("sendMessage")).toEqual([]);
+  });
+
+  it("takes the menu from the former owner when the bot is paired again", async () => {
+    const t = setup();
+    await t.pair();
+    const { pairCode } = await t.connect();
+    await t.deliver(t.message(STRANGER, pairCode!));
+    expect(t.api.sent("deleteMyCommands").map((each) => each.params)).toEqual([
+      { scope: { type: "chat", chat_id: OWNER.id } },
+    ]);
+    expect(
+      t.api
+        .sent("setMyCommands")
+        .filter((each) => each.params.scope !== undefined)
+        .at(-1)?.params.scope,
+    ).toEqual({ type: "chat", chat_id: STRANGER.id });
+  });
+
   it("answers a person's /help and /new, and keeps their name current", async () => {
     const t = await withIvan();
     await t.deliver(t.message(IVAN, "/help"));
