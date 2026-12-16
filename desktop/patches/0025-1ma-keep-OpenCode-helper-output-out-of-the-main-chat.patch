@@ -31,12 +31,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../src/bridge/agent-connection.test.ts       |  46 ++++
  .../src/bridge/agent-connection.ts            |  18 +-
- .../src/bridge/bridge.test.ts                 | 234 ++++++++++++++++++
+ .../src/bridge/bridge.test.ts                 | 240 ++++++++++++++++++
  .../provider-bridge-acp/src/bridge/bridge.ts  |  35 +++
- .../src/bridge/fake-acp-agent.mjs             | 166 +++++++++++++
- .../bridge/opencode-child-permission.test.ts  |  70 ++++++
+ .../src/bridge/fake-acp-agent.mjs             | 166 ++++++++++++
+ .../bridge/opencode-child-permission.test.ts  |  70 +++++
  .../src/bridge/opencode-child-permission.ts   |  25 ++
- 7 files changed, 592 insertions(+), 2 deletions(-)
+ 7 files changed, 598 insertions(+), 2 deletions(-)
  create mode 100644 packages/provider-bridge-acp/src/bridge/opencode-child-permission.test.ts
  create mode 100644 packages/provider-bridge-acp/src/bridge/opencode-child-permission.ts
 
@@ -161,7 +161,7 @@ index 87e8d92..862f885 100644
      resultSchema: z.unknown(),
      timeoutMs: ACP_INITIALIZE_TIMEOUT_MS,
 diff --git a/packages/provider-bridge-acp/src/bridge/bridge.test.ts b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
-index 24f81b7..a50d65a 100644
+index 24f81b7..82d154e 100644
 --- a/packages/provider-bridge-acp/src/bridge/bridge.test.ts
 +++ b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
 @@ -584,6 +584,42 @@ function agentLaunches(requestLog: string): {
@@ -207,7 +207,7 @@ index 24f81b7..a50d65a 100644
  async function advanceBusyQuietTimer(): Promise<void> {
    await waitFor(
      () => (vi.getTimerCount() > 0 ? true : undefined),
-@@ -3933,6 +3969,204 @@ describe("acp bridge", () => {
+@@ -3933,6 +3969,210 @@ describe("acp bridge", () => {
      expect(agentMessageTexts()).toContain("permission:yes");
    });
  
@@ -248,6 +248,12 @@ index 24f81b7..a50d65a 100644
 +        dialectId: "opencode",
 +        ...(modelLines === undefined ? {} : { modelLines }),
 +        envVars: {
++          ...(modelLines === undefined
++            ? {
++                FAKE_ACP_MODEL_CONFIG: "1",
++                FAKE_ACP_LATE_MODEL: "fake/updated",
++              }
++            : {}),
 +          FAKE_ACP_CHILD_UPDATES: "1",
 +          FAKE_ACP_REQUEST_LOG: requestLog,
 +        },

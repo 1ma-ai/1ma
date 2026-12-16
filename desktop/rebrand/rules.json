@@ -577,6 +577,12 @@
   ],
   "testReplace": [
     {
+      "file": "plugins/bb-harness/src/steer.test.ts",
+      "find": "thread ${THREAD} had work in the agent's storage",
+      "replace": "task ${THREAD} had work in the agent's storage",
+      "reason": "the harness log names the task before describing interrupted work"
+    },
+    {
       "file": "apps/server/test/providers/bb-harness-title.test.ts",
       "find": "Settings, Plugins, bb harness",
       "replace": "Settings, Plugins, 1ma harness",

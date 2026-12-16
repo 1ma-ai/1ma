@@ -17,14 +17,14 @@ every built-in plugin the newer build had added.
 Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
 ---
  .../plugins/plugin-list-reconciler.ts         |   5 +-
- .../src/services/plugins/plugin-runtime.ts    |  14 ++
- .../src/services/plugins/plugin-service.ts    |  41 +++-
- .../services/plugins/builtin-plugins.test.ts  | 226 +++++++++++++++++-
+ .../src/services/plugins/plugin-runtime.ts    |  14 +
+ .../src/services/plugins/plugin-service.ts    |  41 ++-
+ .../services/plugins/builtin-plugins.test.ts  | 258 +++++++++++++++++-
  .../plugins/plugin-dev-build-problems.test.ts |   1 +
  .../query-costs/settings-maintenance-cases.ts |  10 +
  .../query-costs/settings-maintenance-seed.ts  |   2 +
  packages/db/src/data/app-settings.ts          |  18 ++
- 8 files changed, 313 insertions(+), 4 deletions(-)
+ 8 files changed, 345 insertions(+), 4 deletions(-)
 
 diff --git a/apps/server/src/services/plugins/plugin-list-reconciler.ts b/apps/server/src/services/plugins/plugin-list-reconciler.ts
 index 40d38df..d2fa78e 100644
@@ -172,7 +172,7 @@ index 4f65421..7f1b178 100644
  
    return {
 diff --git a/apps/server/test/services/plugins/builtin-plugins.test.ts b/apps/server/test/services/plugins/builtin-plugins.test.ts
-index 5bf3711..8740366 100644
+index 5bf3711..31498cd 100644
 --- a/apps/server/test/services/plugins/builtin-plugins.test.ts
 +++ b/apps/server/test/services/plugins/builtin-plugins.test.ts
 @@ -15,10 +15,12 @@ import { fileURLToPath } from "node:url";
@@ -188,7 +188,7 @@ index 5bf3711..8740366 100644
    setPluginKvValue,
    setPluginSettingsValues,
    upsertPluginSchedule,
-@@ -194,6 +196,7 @@ async function copyPackagedBuiltinRuntime(
+@@ -194,12 +196,14 @@ async function copyPackagedBuiltinRuntime(
  }
  
  function createService(args: {
@@ -196,16 +196,34 @@ index 5bf3711..8740366 100644
    dataDir: string;
    db: DbConnection;
    builtinName?: string;
-@@ -217,7 +220,7 @@ function createService(args: {
+   autoInstall?: boolean;
+   defaultEnabled?: boolean;
+   includeBuiltin?: boolean;
++  retireFixture?: boolean;
+   pluginId?: string;
+   rootDir?: string;
+   watchBuiltinPluginSources?: boolean;
+@@ -217,7 +221,18 @@ function createService(args: {
      },
      logger,
      dataDir: args.dataDir,
 -    appVersion: "0.9.0",
 +    appVersion: args.appVersion ?? "0.9.0",
++    ...(args.retireFixture
++      ? {
++          retiredBundledPlugins: [
++            {
++              pluginId: "builtin-fixture",
++              successorPluginId: "replacement",
++              carriedSettings: ["mode"],
++            },
++          ],
++        }
++      : {}),
      bundledPlugins:
        args.includeBuiltin === false
          ? []
-@@ -456,6 +459,227 @@ describe("builtin plugin reconciliation", () => {
+@@ -456,6 +471,247 @@ describe("builtin plugin reconciliation", () => {
      }
    });
  
@@ -286,6 +304,26 @@ index 5bf3711..8740366 100644
 +      "signed-in",
 +    );
 +    expect(await readFile(join(secretsDir, "token"), "utf8")).toBe("secret");
++  });
++
++  it("does not retire or move settings from a plugin restored by a newer build", async () => {
++    const dataDir = join(workDir, "data");
++    service = createService({ db, dataDir, appVersion: "1.0.0" });
++    await service.start();
++    await service.stop();
++    const secretsDir = await storeFixtureData(dataDir);
++    service = createService({
++      db,
++      dataDir,
++      appVersion: "0.9.0",
++      includeBuiltin: false,
++      retireFixture: true,
++    });
++    await service.start();
++
++    await expectFixtureKept(secretsDir);
++    expect(getPluginSettingsValues(db, "replacement")).toEqual({});
++    expect(loadCount()).toBe(1);
 +  });
 +
 +  it("an older build started twice still keeps the builtin a newer build added", async () => {

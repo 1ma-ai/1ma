@@ -29,7 +29,7 @@ regenerated; the component registry is rebuilt.
  10 files changed, 226 insertions(+), 32 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
-index e434d0a..1bf4682 100644
+index e434d0a..b497a33 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 +++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 @@ -1,6 +1,6 @@
@@ -80,7 +80,7 @@ index e434d0a..1bf4682 100644
 +    const waiting = rows.getByLabelText("Thread needs user input");
 +    const working = rows
 +      .getByLabelText("Thread working")
-+      .closest("[data-icon-root]")!;
++      .closest('[data-icon-root][data-motion="spin"]')!;
 +    expect(waiting.classList).toContain("text-status-input");
 +    expect(waiting.classList).toContain("size-3.5");
 +    expect(working.classList).toContain("text-status-working");
