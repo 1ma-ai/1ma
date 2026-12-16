@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { EMBEDDED, registeredNames, runtimeFiles } from "./embed-plugins.mjs";
+import {
+  EMBEDDED,
+  refreshHarnessCatalog,
+  registeredNames,
+  runtimeFiles,
+} from "./embed-plugins.mjs";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "1ma-embed-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -43,4 +48,19 @@ describe("embedding the 1ma plugins", () => {
       runtimeFiles(path.join(import.meta.dirname, "../../plugins/1ma-theme")).includes("themes"),
     );
   });
+});
+
+test("the harness catalog uses the prepared SDK text and generator errors stop packaging", () => {
+  const dir = tree("");
+  const script = path.join(dir, "plugins/bb-harness/scripts/generate-sdk-catalog.mjs");
+  mkdirSync(path.dirname(script), { recursive: true });
+  writeFileSync(path.join(dir, "description"), "Start a task");
+  writeFileSync(
+    script,
+    'import { readFileSync, writeFileSync } from "node:fs"; writeFileSync("catalog", readFileSync("description"));',
+  );
+  refreshHarnessCatalog(dir);
+  assert.equal(readFileSync(path.join(dir, "catalog"), "utf8"), "Start a task");
+  writeFileSync(script, "process.exit(1);");
+  assert.throws(() => refreshHarnessCatalog(dir), /generate-sdk-catalog/);
 });

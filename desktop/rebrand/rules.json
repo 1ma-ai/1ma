@@ -577,6 +577,84 @@
   ],
   "testReplace": [
     {
+      "file": "apps/server/test/providers/bb-harness-title.test.ts",
+      "find": "Settings, Plugins, bb harness",
+      "replace": "Settings, Plugins, 1ma harness",
+      "reason": "the settings path points to the renamed built-in provider"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-sign-in.test.ts",
+      "find": "Settings, Plugins, bb harness",
+      "replace": "Settings, Plugins, 1ma harness",
+      "reason": "the settings path points to the renamed built-in provider"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-machines.test.ts",
+      "find": "its bb daemon",
+      "replace": "its 1ma daemon",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-machines.test.ts",
+      "find": "machine's bb data",
+      "replace": "machine's 1ma data",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-plugin-tools.test.ts",
+      "find": "a restart of bb",
+      "replace": "a restart of 1ma",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-plugin-tools.test.ts",
+      "find": "bb's plugins",
+      "replace": "1ma's plugins",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-plugin-tools.test.ts",
+      "find": "not offered to bb harness",
+      "replace": "not offered to 1ma harness",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-skills.test.ts",
+      "find": "Call any bb SDK method",
+      "replace": "Call any 1ma SDK method",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-skills.test.ts",
+      "find": "# bb SDK: hosts",
+      "replace": "# 1ma SDK: hosts",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-sdk-tool.test.ts",
+      "find": "There is no bb SDK method",
+      "replace": "There is no 1ma SDK method",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-sdk-tool.test.ts",
+      "find": "[bb message from thread:",
+      "replace": "[1ma message from thread:",
+      "reason": "the assertion checks part of a composed message from the renamed harness or its generated SDK guide"
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-one-harness.test.ts",
+      "find": "thread ${doomed.id} was deleted",
+      "replace": "task ${doomed.id} was deleted",
+      "reason": "the deletion log uses the task noun while the API id remains unchanged"
+    },
+    {
+      "file": "plugins/mcp-gateway/app.test.tsx",
+      "find": "auth.notes.example does not let bb register itself",
+      "replace": "auth.notes.example does not let 1ma register itself",
+      "reason": "the test supplies the service error displayed by the sign-in flow and checks its renamed text"
+    },
+    {
       "file": "packages/templates/test/plugin-scaffold.test.ts",
       "find": "\"https://raw.githubusercontent.com/get-bb/bb/desktop-v0.9.0/packages/plugin-registry/r/{name}.json\"",
       "replace": "\"https://raw.githubusercontent.com/1ma-ai/1ma/<oneMaCommit>/desktop/registry/r/{name}.json\"",

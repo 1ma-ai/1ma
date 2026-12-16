@@ -1969,7 +1969,7 @@ index 8810f95..dd523f8 100644
                  <span className="truncate font-medium">{project.name}</span>
 diff --git a/plugins/tasks/views/board/index.test.tsx b/plugins/tasks/views/board/index.test.tsx
 new file mode 100644
-index 0000000..a3cfd51
+index 0000000..f0196fb
 --- /dev/null
 +++ b/plugins/tasks/views/board/index.test.tsx
 @@ -0,0 +1,51 @@
@@ -2016,7 +2016,7 @@ index 0000000..a3cfd51
 +      vi.advanceTimersByTime(200);
 +    });
 +    const placeholders = [
-+      ...container.querySelectorAll(".animate-pulse"),
++      ...container.querySelectorAll('[data-motion="pulse"]'),
 +    ].filter((element) => !element.classList.contains("h-5"));
 +    expect(placeholders).toHaveLength(BOARD_STATUSES.length * 3);
 +    for (const placeholder of placeholders) {

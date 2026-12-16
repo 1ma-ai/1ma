@@ -56,6 +56,7 @@ the event type, now displayable, is listed in its NOT_GENERATED table.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  apps/server/src/services/threads/timeline.ts  |  96 +-
+ .../test/providers/bb-harness-steer.test.ts   |   3 +-
  ...ad-timeline-completed-turn-display.test.ts |   8 +-
  ...ublic-thread-timeline-turn-details.test.ts |  66 +-
  .../conversation-outline-performance.test.ts  |   8 +-
@@ -74,11 +75,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  packages/thread-view/src/timeline-row-plan.ts |  16 +
  .../test/completed-turn-grouping.test.ts      |  26 +-
  .../completed-turn-main-run-answers.test.ts   | 653 +++++++++++++
- .../completed-turn-summary-rendering.test.ts  |  14 +-
+ .../completed-turn-summary-rendering.test.ts  |  31 +-
  .../completed-turn-visible-messages.test.ts   | 307 ++++++
  .../timeline-cli-rendering.snapshots.test.ts  |  18 +-
  .../test/timeline-row-plan.test.ts            |   2 +-
- 23 files changed, 2536 insertions(+), 157 deletions(-)
+ 24 files changed, 2544 insertions(+), 169 deletions(-)
  create mode 100644 apps/server/test/services/threads/timeline-main-run-answers.test.ts
  create mode 100644 apps/server/test/services/threads/timeline-visible-messages.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-main-run-answers.test.ts
@@ -240,6 +241,20 @@ index 93b7560..c5e125e 100644
      throw new ApiError(
        400,
        "invalid_request",
+diff --git a/apps/server/test/providers/bb-harness-steer.test.ts b/apps/server/test/providers/bb-harness-steer.test.ts
+index a10b143..04f2985 100644
+--- a/apps/server/test/providers/bb-harness-steer.test.ts
++++ b/apps/server/test/providers/bb-harness-steer.test.ts
+@@ -335,7 +335,8 @@ describe("bb harness: a message sent while it works", () => {
+       "GET",
+       `/threads/${threadId}/timeline?includeNestedRows=true`,
+     );
+-    const [, turn, , idleNotice] = whole.rows;
++    const turn = whole.rows.find((row) => row.kind === "turn");
++    const idleNotice = whole.rows.at(-2);
+     expect(turn?.kind).toBe("turn");
+     expect(turn?.children?.at(-1)).toMatchObject({
+       role: "user",
 diff --git a/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts b/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts
 index 0659d9a..34d2b7d 100644
 --- a/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts
@@ -2970,7 +2985,7 @@ index 0000000..fb9568b
 +  });
 +});
 diff --git a/packages/thread-view/test/completed-turn-summary-rendering.test.ts b/packages/thread-view/test/completed-turn-summary-rendering.test.ts
-index ec2ad14..73e5502 100644
+index ec2ad14..a0f62e8 100644
 --- a/packages/thread-view/test/completed-turn-summary-rendering.test.ts
 +++ b/packages/thread-view/test/completed-turn-summary-rendering.test.ts
 @@ -139,7 +139,7 @@ describe("completed turn summary rendering", () => {
@@ -3007,7 +3022,43 @@ index ec2ad14..73e5502 100644
    });
  
    it("keeps turn-scoped environment directory update operations inside the completed turn summary", () => {
-@@ -889,6 +887,6 @@ describe("flat completed turn display", () => {
+@@ -746,12 +744,13 @@ describe("completed turn summary rendering", () => {
+         ],
+       });
+ 
+-      const signatures = rowSignatures(timeline.rows);
+-      expect(signatures).toEqual([
++      expect(rowSignatures(timeline.rows)).toEqual([
+         "conversation:user",
++        "conversation:assistant",
+         expect.stringMatching(/^turn:/),
+         "conversation:assistant",
+         expect.stringMatching(/^turn:/),
++        `work:${expectedWorkKind}`,
+         "conversation:assistant",
+       ]);
+       expect(
+@@ -760,16 +759,10 @@ describe("completed turn summary rendering", () => {
+             ? [row.text]
+             : [],
+         ),
+-      ).toEqual([findings, followUp]);
++      ).toEqual([narration, findings, followUp]);
+       const turns = turnRows(timeline.rows);
+-      expect(turns[0]?.children?.map(rowSignature)).toEqual([
+-        "conversation:assistant",
+-        "work:command",
+-      ]);
+-      expect(turns[1]?.children?.map(rowSignature)).toEqual([
+-        "system:operation",
+-        `work:${expectedWorkKind}`,
+-      ]);
++      expect(turns[0]?.children?.map(rowSignature)).toEqual(["work:command"]);
++      expect(turns[1]?.children?.map(rowSignature)).toEqual(["system:operation"]);
+     },
+   );
+ });
+@@ -889,6 +882,6 @@ describe("flat completed turn display", () => {
      expect(collapsed.kind).toBe("matched");
      expect(
        collapsed.kind === "matched" ? rowSignatures(collapsed.rows) : [],

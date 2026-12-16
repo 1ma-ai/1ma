@@ -231,7 +231,7 @@ index 41c6345..9a2622a 100644
            "h-3 rounded-sm bg-sidebar-border/50",
 diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
 new file mode 100644
-index 0000000..a7d098d
+index 0000000..b4437a5
 --- /dev/null
 +++ b/apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.test.tsx
 @@ -0,0 +1,39 @@
@@ -257,7 +257,7 @@ index 0000000..a7d098d
 +    const placeholders = [
 +      ...screen
 +        .getByRole("status", { name: "Loading thread" })
-+        .querySelectorAll(".animate-pulse"),
++        .querySelectorAll('[data-motion="pulse"]'),
 +    ];
 +    const [bubble, ...rest] = placeholders;
 +    const icons = rest.filter((element) =>
@@ -698,7 +698,7 @@ index 0895f15..70a0412 100644
                  </div>
                  <Skeleton className="h-3 w-14 shrink-0 rounded-sm" />
 diff --git a/plugins/github/app.test.tsx b/plugins/github/app.test.tsx
-index 5345960..196f145 100644
+index 5345960..f0a260b 100644
 --- a/plugins/github/app.test.tsx
 +++ b/plugins/github/app.test.tsx
 @@ -1,6 +1,6 @@
@@ -739,7 +739,7 @@ index 5345960..196f145 100644
 +    );
 +    const actions = await vi.waitFor(() => {
 +      const found = Array.from(
-+        list.container.querySelectorAll<HTMLElement>(".animate-pulse.h-7"),
++        list.container.querySelectorAll<HTMLElement>('[data-motion="pulse"].h-7'),
 +      );
 +      expect(found).toHaveLength(4);
 +      return found;
@@ -764,7 +764,7 @@ index 5345960..196f145 100644
 +    );
 +    const body = await vi.waitFor(() => {
 +      const found = detail.container.querySelector<HTMLElement>(
-+        ".animate-pulse.h-32",
++        '[data-motion="pulse"].h-32',
 +      );
 +      expect(found).not.toBeNull();
 +      return found!;
@@ -1016,7 +1016,7 @@ index eb9b410..225be55 100644
          className={cn(
            "h-3 rounded-sm bg-sidebar-border/50",
 diff --git a/plugins/workflows/src/app.test.tsx b/plugins/workflows/src/app.test.tsx
-index 1013425..0d88886 100644
+index 1013425..2f89bb1 100644
 --- a/plugins/workflows/src/app.test.tsx
 +++ b/plugins/workflows/src/app.test.tsx
 @@ -279,6 +279,76 @@ describe("workflow-preview directive", () => {
@@ -1054,13 +1054,13 @@ index 1013425..0d88886 100644
 +    expect(slot.getByText("claude · opus-4-6 · high")).toBeTruthy();
 +    expect(slot.queryByText("Running")).toBeNull();
 +    expect(
-+      slot.getByText("Review the release").className.includes("animate-shine"),
++      slot.getByText("Review the release").getAttribute("data-motion") === "shine",
 +    ).toBe(true);
 +    expect(
-+      slot.getByText("Adversarial review").className.includes("animate-shine"),
++      slot.getByText("Adversarial review").getAttribute("data-motion") === "shine",
 +    ).toBe(false);
 +    expect(
-+      slot.getAllByText("Review")[0]!.className.includes("animate-shine"),
++      slot.getAllByText("Review")[0]!.getAttribute("data-motion") === "shine",
 +    ).toBe(false);
 +
 +    const workflowToggle = slot.getByRole("button", {

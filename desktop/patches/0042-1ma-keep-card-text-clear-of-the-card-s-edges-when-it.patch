@@ -13,7 +13,7 @@ the same way.
 ---
  .../PluginPendingInteractionComposer.test.tsx |   2 +-
  .../settings/UpdatesSettingsSection.test.tsx  |  33 +++++
- .../settings/UpdatesSettingsSection.tsx       |   2 +-
+ .../settings/UpdatesSettingsSection.tsx       |   4 +-
  .../PendingInteractionShell.test.tsx          |  25 ++++
  .../PendingInteractionShell.tsx               |   6 +-
  .../user-questions/QuestionForm.test.tsx      | 128 +++++++++++++++++-
@@ -21,8 +21,8 @@ the same way.
  packages/plugin-registry/r/question-form.json |   2 +-
  packages/plugin-sdk/src/app-contract.ts       |   8 +-
  .../src/components/ui/question-form.tsx       |  11 +-
- .../references/frontend-hooks-and-ui.md       |   7 +-
- 11 files changed, 218 insertions(+), 20 deletions(-)
+ .../references/frontend-hooks-and-ui.md       |   6 +-
+ 11 files changed, 218 insertions(+), 21 deletions(-)
  create mode 100644 apps/app/src/components/thread/pending-interactions/PendingInteractionShell.test.tsx
 
 diff --git a/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx b/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx
@@ -83,9 +83,18 @@ index 5bec7a1..9c9ecf1 100644
      useDesktopUpdateInfoMock.mockReturnValue({
        desktopApi: null,
 diff --git a/apps/app/src/components/settings/UpdatesSettingsSection.tsx b/apps/app/src/components/settings/UpdatesSettingsSection.tsx
-index a5394ee..18b1383 100644
+index a5394ee..8f58944 100644
 --- a/apps/app/src/components/settings/UpdatesSettingsSection.tsx
 +++ b/apps/app/src/components/settings/UpdatesSettingsSection.tsx
+@@ -1235,7 +1235,7 @@ function ProviderDetailRow({
+   return (
+     <div
+       data-provider-row={item.provider}
+-      className="grid min-h-8 min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 py-1.5 text-sm"
++      className="grid min-h-8 min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2.5 text-sm"
+     >
+       <span
+         data-provider-icon={item.provider}
 @@ -1248,7 +1248,7 @@ function ProviderDetailRow({
            className="size-3.5 text-muted-foreground"
          />
@@ -423,10 +432,10 @@ index 5b73a3f..f0a1340 100644
 +  return !MARKDOWN_SIGNIFICANT_PROMPT.test(prompt);
 +}
 diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
-index bb0ee4c..617b70a 100644
+index bb0ee4c..bc10897 100644
 --- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
 +++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
-@@ -44,9 +44,10 @@ Hooks:
+@@ -44,9 +44,9 @@ Hooks:
    `pluginId` option, `test-plugin` by default.
  - `experimental_useQuestionFormHost()` → `{ density, promptShownAbove,
    shortcuts, actionShortcuts, registerChoiceHandler, registerActionHandler }`
@@ -435,8 +444,7 @@ index bb0ee4c..617b70a 100644
 -  and null. Then answer shortcuts by
 +  in a `pendingInteraction` component. `density` is `"compact"` in a parent's
 +  Active child threads card, else `"default"`; `promptShownAbove` is the text
-+  shown above the form (card header or question), so a single-question form
-+  can skip repeating plain text. Then answer shortcuts by
++  above the form so single-question forms can avoid repetition. Answer shortcuts by
    option index, `submit`/`previous`/`next`/`cancel` action shortcuts (they also
    fire in text fields inside `data-question-form`), and handlers for both.
    bb's own and the registry's `question-form` use it.

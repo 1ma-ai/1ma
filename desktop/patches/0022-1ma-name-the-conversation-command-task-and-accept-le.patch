@@ -64,6 +64,9 @@ Subject: [PATCH] 1ma: name the conversation command task and accept legacy
  .../automations/src/server-harness.test.ts    |  10 +-
  plugins/browser-automation/cli.ts             |  33 ++--
  plugins/browser-automation/server.test.ts     |   2 +-
+ plugins/mcp-gateway/src/access.test.ts        |   3 +
+ plugins/mcp-gateway/src/cli.ts                |  30 ++--
+ plugins/mcp-gateway/src/import/cli.ts         |   5 +-
  plugins/mcp/src/cli-runner.test.ts            |   4 +-
  plugins/mcp/src/command-index.test.ts         |   8 +-
  plugins/mcp/src/mcp-handler.test.ts           |  28 ++--
@@ -78,7 +81,7 @@ Subject: [PATCH] 1ma: name the conversation command task and accept legacy
  plugins/storage-retention/src/cli.ts          |  39 +++--
  .../storage-retention/src/retention.test.ts   |   2 +-
  tests/qa/scripts/environment-recovery.py      |   4 +-
- 73 files changed, 860 insertions(+), 565 deletions(-)
+ 76 files changed, 883 insertions(+), 580 deletions(-)
  create mode 100644 apps/cli/src/__tests__/task-cli.test.ts
  create mode 100644 apps/cli/src/task-option.ts
  create mode 100644 packages/thread-view/test/tool-call-parsing-performance.test.ts
@@ -3755,6 +3758,151 @@ index 8a4b6d3..33ed804 100644
          { threadId: "other" },
        );
        expect(denied.exitCode).toBe(1);
+diff --git a/plugins/mcp-gateway/src/access.test.ts b/plugins/mcp-gateway/src/access.test.ts
+index 3b94bc5..b8c563f 100644
+--- a/plugins/mcp-gateway/src/access.test.ts
++++ b/plugins/mcp-gateway/src/access.test.ts
+@@ -270,6 +270,9 @@ describe("who can use a connection", () => {
+       rpc("access.project", { projectId: "proj_gone" }),
+     ).rejects.toMatchObject({ code: "not_found" });
+ 
++    expect(await cli("list", "--task", "thr_a1")).toEqual(
++      await cli("list", "--thread", "thr_a1"),
++    );
+     expect(await cli("list", "--thread", "thr_a1")).toMatchObject({
+       exitCode: 0,
+       stdout: [
+diff --git a/plugins/mcp-gateway/src/cli.ts b/plugins/mcp-gateway/src/cli.ts
+index 70a65a8..f8a26ef 100644
+--- a/plugins/mcp-gateway/src/cli.ts
++++ b/plugins/mcp-gateway/src/cli.ts
+@@ -64,6 +64,7 @@ const ADD_HOME_OPTION = {
+     'Where the connection exists: "global" for every project (the default), or a project id for that project only. From a thread, "project" is the thread\'s project, and the person can change it on the card',
+ } as const;
+ const THIS_THREAD_ONLY_OPTION = {
++  aliases: ["this-thread-only"],
+   type: "boolean",
+   description:
+     "Only from a thread: propose it for this thread only. The person can change it on the card",
+@@ -279,16 +280,17 @@ export function createCli(dependencies: CliDependencies) {
+             description:
+               "List the connections of this project, each on or off there",
+           },
+-          thread: {
++          task: {
++            aliases: ["thread"],
+             type: "string",
+             description:
+               "List the connections of this thread, each on or off there",
+           },
+           json: JSON_OPTION,
+         },
+-        constraints: [{ kind: "at-most-one", options: ["project", "thread"] }],
++        constraints: [{ kind: "at-most-one", options: ["project", "task"] }],
+         async run(input) {
+-          const { project, thread } = input.options;
++          const { project, task: thread } = input.options;
+           if (project !== undefined || thread !== undefined) {
+             const scope = {
+               threadId: thread ?? null,
+@@ -343,7 +345,7 @@ export function createCli(dependencies: CliDependencies) {
+           "ask-header": ASK_HEADER_OPTION,
+           era: ERA_OPTION,
+           home: ADD_HOME_OPTION,
+-          "this-thread-only": THIS_THREAD_ONLY_OPTION,
++          "this-task-only": THIS_THREAD_ONLY_OPTION,
+           off: {
+             type: "boolean",
+             description:
+@@ -379,7 +381,7 @@ export function createCli(dependencies: CliDependencies) {
+                     : { era: input.options.era }),
+                   secrets: askedHeaders(asked, name),
+                   home,
+-                  ...(input.options["this-thread-only"] === true
++                  ...(input.options["this-task-only"] === true
+                     ? { threads: "thread" as const }
+                     : {}),
+                   enabled: input.options.off !== true,
+@@ -389,7 +391,7 @@ export function createCli(dependencies: CliDependencies) {
+               );
+             }
+             needsThread(asked.length > 0);
+-            onlyThisThreadNeedsThread(input.options["this-thread-only"]);
++            onlyThisThreadNeedsThread(input.options["this-task-only"]);
+             const headers = parseHeaders(
+               input.options.header,
+               input.options.bearer,
+@@ -530,7 +532,8 @@ export function createCli(dependencies: CliDependencies) {
+             type: "string",
+             description: "The project to switch it for",
+           },
+-          thread: {
++          task: {
++            aliases: ["thread"],
+             type: "string",
+             description: "The thread to switch it for",
+           },
+@@ -542,10 +545,10 @@ export function createCli(dependencies: CliDependencies) {
+           },
+           json: JSON_OPTION,
+         },
+-        constraints: [{ kind: "at-most-one", options: ["project", "thread"] }],
++        constraints: [{ kind: "at-most-one", options: ["project", "task"] }],
+         async run(input, context) {
+           try {
+-            const { project, thread, set } = input.options;
++            const { project, task: thread, set } = input.options;
+             const caller = await inThread(context);
+             if (caller !== null && set !== undefined) {
+               const override = set === "default" ? null : set;
+@@ -848,7 +851,8 @@ export function createCli(dependencies: CliDependencies) {
+         summary:
+           "Print the address and a short-lived token for pointing an MCP client at the gateway by hand",
+         options: {
+-          thread: {
++          task: {
++            aliases: ["thread"],
+             type: "string",
+             description:
+               "The thread the client works for; defaults to the calling thread, or none",
+@@ -866,11 +870,11 @@ export function createCli(dependencies: CliDependencies) {
+         },
+         async run(input, context) {
+           const ttlMs = input.options.ttl;
+-          const threadId = input.options.thread ?? context.threadId ?? null;
++          const threadId = input.options.task ?? context.threadId ?? null;
+           const projectId =
+-            input.options.thread === undefined
++            input.options.task === undefined
+               ? (context.projectId ?? null)
+-              : await dependencies.projectOfThread(input.options.thread);
++              : await dependencies.projectOfThread(input.options.task);
+           const token = tokens.mint({
+             threadId,
+             projectId,
+diff --git a/plugins/mcp-gateway/src/import/cli.ts b/plugins/mcp-gateway/src/import/cli.ts
+index 6424351..cfde0e3 100644
+--- a/plugins/mcp-gateway/src/import/cli.ts
++++ b/plugins/mcp-gateway/src/import/cli.ts
+@@ -63,7 +63,8 @@ export function importCommand(
+         description:
+           "Connection home when copying: global (the default) or a project id; from a thread, project is the thread's project",
+       },
+-      "this-thread-only": {
++      "this-task-only": {
++        aliases: ["this-thread-only"],
+         type: "boolean",
+         description:
+           "Only from a thread: propose the copies for this thread only. The person can change it on the card",
+@@ -84,7 +85,7 @@ export function importCommand(
+       const rest = input.positionals.keys ?? [];
+       if (rest.length && !apply?.length)
+         invalid("Use --apply before the keys to copy.");
+-      const thisThreadOnly = input.options["this-thread-only"] === true;
++      const thisThreadOnly = input.options["this-task-only"] === true;
+       if (!apply?.length && !all && (home || off || thisThreadOnly))
+         invalid(
+           "--home, --off and --this-thread-only require --apply or --all.",
 diff --git a/plugins/mcp/src/cli-runner.test.ts b/plugins/mcp/src/cli-runner.test.ts
 index 8f70777..a68f945 100644
 --- a/plugins/mcp/src/cli-runner.test.ts

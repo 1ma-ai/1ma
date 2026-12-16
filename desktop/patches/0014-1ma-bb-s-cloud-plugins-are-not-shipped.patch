@@ -59,9 +59,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../services/plugins/builtin-registry.test.ts |  38 +++-
  .../services/plugins/plugin-install.test.ts   |  26 +--
  packages/bb-app/scripts/smoke-tarball.mjs     |   1 -
+ .../drizzle/0175_plugin_source_installs.sql   |  11 +-
+ packages/db/test/migrate.test.ts              |  37 ++++
  packages/domain/src/bb-cloud.ts               |  13 ++
  packages/domain/src/index.ts                  |   1 +
- 23 files changed, 710 insertions(+), 173 deletions(-)
+ 25 files changed, 756 insertions(+), 175 deletions(-)
  create mode 100644 packages/domain/src/bb-cloud.ts
 
 diff --git a/apps/app/src/components/settings/SettingsPage.tsx b/apps/app/src/components/settings/SettingsPage.tsx
@@ -1578,6 +1580,82 @@ index 03baff5..453f43d 100644
    "custom-instructions",
    "inline-vis",
    "keep-awake",
+diff --git a/packages/db/drizzle/0175_plugin_source_installs.sql b/packages/db/drizzle/0175_plugin_source_installs.sql
+index 6341be2..b9855ae 100644
+--- a/packages/db/drizzle/0175_plugin_source_installs.sql
++++ b/packages/db/drizzle/0175_plugin_source_installs.sql
+@@ -16,13 +16,20 @@ CREATE TABLE `user_plugin_choices` (
+ --> statement-breakpoint
+ INSERT INTO `plugin_source_installs` (`plugin_id`, `source_id`, `source_name`, `installed_by`, `updated_at`)
+ SELECT `id`, 'bb', 'bb', CASE WHEN `provenance` = 'builtin' OR `normalization_version` = 0 THEN 'source' ELSE 'user' END, `updated_at`
+-FROM `plugins` WHERE `source` LIKE 'builtin:%' AND `removed_at` IS NULL;--> statement-breakpoint
++FROM `plugins` WHERE `source` LIKE 'builtin:%' AND (
++  `removed_at` IS NULL OR (
++    `source_kind` = 'builtin'
++    AND `source_builtin_name` IN ('bb-account', 'bb-ai', 'connect')
++    AND `source` = 'builtin:' || `source_builtin_name`
++  )
++);--> statement-breakpoint
+ INSERT INTO `user_plugin_choices` (`plugin_id`, `removed_at`, `enabled`, `updated_at`)
+ SELECT `id`, NULL, `enabled`, `updated_at`
+ FROM `plugins` WHERE `source` LIKE 'builtin:%' AND (`provenance` = 'builtin' OR `normalization_version` = 0) AND `removed_at` IS NULL AND `enabled_follows_default` = 0;--> statement-breakpoint
+ INSERT INTO `user_plugin_choices` (`plugin_id`, `removed_at`, `enabled`, `updated_at`)
+ SELECT `id`, `removed_at`, NULL, `updated_at`
+ FROM `plugins` WHERE `removed_at` IS NOT NULL;--> statement-breakpoint
+-DELETE FROM `plugins` WHERE `removed_at` IS NOT NULL;--> statement-breakpoint
++DELETE FROM `plugins` WHERE `removed_at` IS NOT NULL
++AND NOT EXISTS (SELECT 1 FROM `plugin_source_installs` WHERE `plugin_id` = `plugins`.`id`);--> statement-breakpoint
+ ALTER TABLE `plugins` DROP COLUMN `enabled_follows_default`;--> statement-breakpoint
+ ALTER TABLE `plugins` DROP COLUMN `removed_at`;
+\ No newline at end of file
+diff --git a/packages/db/test/migrate.test.ts b/packages/db/test/migrate.test.ts
+index a9de195..a2585bf 100644
+--- a/packages/db/test/migrate.test.ts
++++ b/packages/db/test/migrate.test.ts
+@@ -4729,6 +4729,43 @@ describe("migrate", () => {
+     }
+   });
+ 
++  it("keeps the source of removed cloud plugins until their files can be cleared", () => {
++    const db = createConnection(":memory:");
++    try {
++      migrate(db);
++      rewindPluginSourceInstalls(db);
++      db.$client.exec(`
++        INSERT INTO plugins (id, source, root_dir, version, enabled, installed_at, updated_at, provenance, source_kind, source_builtin_name, removed_at)
++        VALUES
++          ('connect', 'builtin:connect', '/bundled/connect', '0.1.0', 0, 1, 1, 'builtin', 'builtin', 'connect', 7),
++          ('fixture', 'builtin:fixture', '/bundled/fixture', '0.1.0', 0, 1, 1, 'builtin', 'builtin', 'fixture', 8),
++          ('bb-ai', 'path:/custom', '/custom', '0.1.0', 0, 1, 1, 'direct', 'path', NULL, 9);
++      `);
++      runMigrationFile({
++        db,
++        migrationPath: resolve(
++          __dirname,
++          "..",
++          "drizzle",
++          "0175_plugin_source_installs.sql",
++        ),
++      });
++      expect(db.$client.prepare("SELECT id FROM plugins").all()).toEqual([
++        { id: "connect" },
++      ]);
++      expect(
++        db.$client.prepare("SELECT plugin_id FROM plugin_source_installs").all(),
++      ).toEqual([{ plugin_id: "connect" }]);
++      expect(
++        db.$client
++          .prepare("SELECT removed_at FROM user_plugin_choices ORDER BY removed_at")
++          .all(),
++      ).toEqual([{ removed_at: 7 }, { removed_at: 8 }, { removed_at: 9 }]);
++    } finally {
++      closeConnection(db);
++    }
++  });
++
+   it("moves the bundled provider usage plugin and its footer preferences to the bb-- id", () => {
+     const db = createConnection(":memory:");
+     try {
 diff --git a/packages/domain/src/bb-cloud.ts b/packages/domain/src/bb-cloud.ts
 new file mode 100644
 index 0000000..5ead882

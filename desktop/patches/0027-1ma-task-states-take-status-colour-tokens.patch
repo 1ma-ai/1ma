@@ -16,7 +16,7 @@ ThreadStatusGlyph instead of its own icons, and its needs-input badge takes
 the waiting colour. Mobile maps the new utilities and theme.native.ts is
 regenerated; the component registry is rebuilt.
 ---
- .../banner/ThreadPromptContextBanner.test.tsx | 51 ++++++++++++-
+ .../banner/ThreadPromptContextBanner.test.tsx | 53 ++++++++++++-
  .../banner/ThreadPromptContextBanner.tsx      | 35 +++------
  .../thread/ThreadStatusGlyph.test.tsx         | 36 +++++++++
  .../components/thread/ThreadStatusGlyph.tsx   |  8 +-
@@ -26,10 +26,10 @@ regenerated; the component registry is rebuilt.
  apps/mobile/src/theme/theme.native.ts         | 75 +++++++++++++++++++
  .../r/sidebar-row-classes.json                |  2 +-
  .../src/components/ui/sidebar-row-classes.ts  |  6 +-
- 10 files changed, 224 insertions(+), 32 deletions(-)
+ 10 files changed, 226 insertions(+), 32 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
-index e434d0a..202f2dd 100644
+index e434d0a..1bf4682 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 +++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 @@ -1,6 +1,6 @@
@@ -40,7 +40,7 @@ index e434d0a..202f2dd 100644
  import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
  import type { ReactElement } from "react";
  import { MemoryRouter } from "react-router-dom";
-@@ -510,11 +510,56 @@ describe("ThreadPromptContextBanner", () => {
+@@ -510,11 +510,58 @@ describe("ThreadPromptContextBanner", () => {
  
      expect(markup).toContain(">2<");
      expect(markup).not.toContain(">+");
@@ -78,7 +78,9 @@ index e434d0a..202f2dd 100644
 +    const expanded = renderBanner(CHILD_THREADS);
 +    const rows = within(screen.getByRole("list"));
 +    const waiting = rows.getByLabelText("Thread needs user input");
-+    const working = rows.getByLabelText("Thread working");
++    const working = rows
++      .getByLabelText("Thread working")
++      .closest("[data-icon-root]")!;
 +    expect(waiting.classList).toContain("text-status-input");
 +    expect(waiting.classList).toContain("size-3.5");
 +    expect(working.classList).toContain("text-status-working");

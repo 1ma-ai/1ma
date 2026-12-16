@@ -1303,7 +1303,7 @@ index dbb7eb1..4863c25 100644
  export const CLI_REEXEC_ENV_NAME = "BB_CLI_REEXEC";
  
 diff --git a/packages/db/test/migrate.test.ts b/packages/db/test/migrate.test.ts
-index a9de195..2b22dd9 100644
+index a2585bf..52a4aa9 100644
 --- a/packages/db/test/migrate.test.ts
 +++ b/packages/db/test/migrate.test.ts
 @@ -1973,7 +1973,7 @@ describe("migrate", () => {

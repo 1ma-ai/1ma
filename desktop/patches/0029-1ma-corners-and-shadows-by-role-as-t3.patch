@@ -173,6 +173,7 @@ colour under a top highlight.
  plugins/github-star/app.tsx                   |  2 +-
  plugins/github/app.tsx                        |  4 +-
  plugins/inline-vis/app.tsx                    |  2 +-
+ plugins/mcp-gateway/src/approval-cards.tsx    |  2 +-
  plugins/mcp-gateway/src/sign-in-card-view.tsx |  2 +-
  .../monaco-editor/components/ContextMenu.tsx  |  2 +-
  .../components/FileTreePanel.tsx              |  2 +-
@@ -208,7 +209,7 @@ colour under a top highlight.
  plugins/thread-list/app/rows/ThreadRow.tsx    |  2 +-
  plugins/thread-list/app/ui/sidebar.tsx        |  7 ++-
  plugins/workflows/src/app.tsx                 |  6 +-
- 197 files changed, 330 insertions(+), 317 deletions(-)
+ 198 files changed, 331 insertions(+), 318 deletions(-)
 
 diff --git a/apps/app/src/components/app-update/AppUpdateHostViews.tsx b/apps/app/src/components/app-update/AppUpdateHostViews.tsx
 index 66cda97..ff91aae 100644
@@ -2850,6 +2851,19 @@ index 8bc9f72..ea25a11 100644
      >
        <header className="flex items-center gap-2 border-b border-border py-1.5 pl-3 pr-1.5">
          <Icon
+diff --git a/plugins/mcp-gateway/src/approval-cards.tsx b/plugins/mcp-gateway/src/approval-cards.tsx
+index 103a043..66b68ae 100644
+--- a/plugins/mcp-gateway/src/approval-cards.tsx
++++ b/plugins/mcp-gateway/src/approval-cards.tsx
+@@ -216,7 +216,7 @@ export function ApprovalCard({
+           {payload.warnings.map((warning) => (
+             <li
+               key={warning}
+-              className="flex items-start gap-2 rounded-md border border-surface-destructive-border bg-surface-destructive px-2.5 py-2 text-xs text-destructive-text"
++              className="flex items-start gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-2.5 py-2 text-xs text-destructive-text"
+             >
+               <Icon
+                 name="AlertTriangle"
 diff --git a/plugins/mcp-gateway/src/sign-in-card-view.tsx b/plugins/mcp-gateway/src/sign-in-card-view.tsx
 index 68c8203..25d92e0 100644
 --- a/plugins/mcp-gateway/src/sign-in-card-view.tsx

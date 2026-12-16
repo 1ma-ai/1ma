@@ -400,7 +400,7 @@ index be55a00..337e2fb 100644
        )}
      >
 diff --git a/plugins/workflows/src/app.test.tsx b/plugins/workflows/src/app.test.tsx
-index 0d88886..de65fe4 100644
+index 2f89bb1..ade5d66 100644
 --- a/plugins/workflows/src/app.test.tsx
 +++ b/plugins/workflows/src/app.test.tsx
 @@ -85,6 +85,59 @@ const run: WorkflowRunView = {

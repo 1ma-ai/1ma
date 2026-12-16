@@ -22,7 +22,7 @@ composer box itself lights up while files are over it.
  .../promptbox/ComposerFileDropZone.test.tsx   | 254 +++++++++++++++
  .../promptbox/ComposerFileDropZone.tsx        |  86 +++++
  .../promptbox/PromptBoxInternal.test.tsx      |  54 +++
- .../promptbox/composer-contract.test.tsx      |  35 ++
+ .../promptbox/composer-contract.test.tsx      |  54 ++-
  .../components/promptbox/composer-root.tsx    |   6 +
  apps/app/src/lib/composer-file-drop.ts        |  39 +++
  apps/app/src/lib/pane-composer-focus.ts       |  62 +++-
@@ -33,7 +33,7 @@ composer box itself lights up while files are over it.
  packages/plugin-sdk/src/app-contract.ts       |  14 +-
  plugins/composer/src/PromptBoxInternal.tsx    |  36 ++
  plugins/plugin-api-docs/src/surfaces.ts       |   1 +
- 18 files changed, 1040 insertions(+), 82 deletions(-)
+ 18 files changed, 1057 insertions(+), 84 deletions(-)
  create mode 100644 apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
  create mode 100644 apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
  create mode 100644 apps/app/src/components/promptbox/ComposerFileDropZone.tsx
@@ -918,7 +918,7 @@ index b9d8342..ecfb910 100644
      const onAttachFiles = vi.fn().mockResolvedValue([]);
      const { changes, promptBoxRef } = renderPromptBox("Before ", {
 diff --git a/apps/app/src/components/promptbox/composer-contract.test.tsx b/apps/app/src/components/promptbox/composer-contract.test.tsx
-index 94243fc..dfa7495 100644
+index 94243fc..174b924 100644
 --- a/apps/app/src/components/promptbox/composer-contract.test.tsx
 +++ b/apps/app/src/components/promptbox/composer-contract.test.tsx
 @@ -49,6 +49,7 @@ import {
@@ -929,12 +929,49 @@ index 94243fc..dfa7495 100644
  import { registerComposerPlugin } from "@/test/fixtures/composer-plugin";
  import {
    minimalComposerLastRender,
-@@ -722,6 +723,40 @@ describe.each(COMPOSERS)("$name", (composer) => {
+@@ -63,6 +64,18 @@ const renderRecorder = await vi.hoisted(async () => {
+   return installRenderRecorder();
+ });
+ 
++const followUpUploads = vi.hoisted(() => ({
++  handleAttachFiles: vi.fn(async (_files: File[]) => []),
++  isAttachingFiles: false,
++  attachmentError: null,
++  pendingUploads: [],
++}));
++
++vi.mock("@/components/thread/composer", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/components/thread/composer")>()),
++  useDraftAttachmentUploads: () => followUpUploads,
++}));
++
+ const voice = vi.hoisted(() => ({
+   promptBoxRef: null as RefObject<PromptBoxHandle | null> | null,
+ }));
+@@ -309,12 +322,12 @@ function followUpComposerSurface({
+     enter: steerOnEnter ? "modifier" : "submit",
+     pluginSubmit: steerOnEnter ? "modifier" : "submit",
+     running: false,
+-    render: ({ host, store, onSubmit, onModifierSubmit }) => (
++    render: ({ host, store, onSubmit, onModifierSubmit, attachments }) => (
+       <FollowUpComposerBox
+         host={host}
+         draft={store}
+         threadIds={FOLLOW_UP_THREAD_IDS}
+-        projectId="proj_test"
++        projectId={attachments.onAttachFiles ? "proj_test" : null}
+         environmentId={null}
+         providerId={null}
+         steerable
+@@ -722,6 +735,43 @@ describe.each(COMPOSERS)("$name", (composer) => {
        );
      });
  
 +    it("attaches files dropped anywhere in its pane", async () => {
-+      const onAttachFiles = vi.fn(async (_files: File[]) => []);
++      const onAttachFiles =
++        surface.scope.kind === "threads"
++          ? followUpUploads.handleAttachFiles.mockClear()
++          : vi.fn(async (_files: File[]) => []);
 +      renderSurface(surface, { ...CONTRACT_ATTACHMENTS, onAttachFiles });
 +      await composerBox();
 +      const target = await waitFor(() => {
