@@ -40,7 +40,7 @@ let session events wake stale discovery without publishing their lists.
  .../threads/thread-execution-override.ts      |   5 +-
  .../test/helpers/provider-model-catalogs.ts   |  40 +-
  .../plugin-provider-registration.test.ts      |  17 +
- .../provider-model-catalog-store.test.ts      | 291 ++++++++---
+ .../provider-model-catalog-store.test.ts      | 292 ++++++++---
  .../providers/session-model-catalog.test.ts   | 227 ++++++---
  .../first-party-provider-plugins.test.ts      |   1 +
  packages/domain/src/provider-types.ts         |   1 +
@@ -55,7 +55,7 @@ let session events wake stale discovery without publishing their lists.
  plugins/account-pool/src/server.test.ts       |  35 ++
  plugins/account-pool/src/server.ts            |  15 +-
  plugins/provider-codex/server.ts              |   2 +-
- 40 files changed, 1744 insertions(+), 371 deletions(-)
+ 40 files changed, 1745 insertions(+), 371 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/FollowUpPromptBox.tsx b/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
 index 7aeb0ac..d6d73cc 100644
@@ -2783,7 +2783,7 @@ index 97c4675..7c2a9f3 100644
      const registration = buildPluginProviderRegistration({
        iconHash: null,
 diff --git a/apps/server/test/providers/provider-model-catalog-store.test.ts b/apps/server/test/providers/provider-model-catalog-store.test.ts
-index 52d7cfc..89ebafd 100644
+index 52d7cfc..443d875 100644
 --- a/apps/server/test/providers/provider-model-catalog-store.test.ts
 +++ b/apps/server/test/providers/provider-model-catalog-store.test.ts
 @@ -1,4 +1,8 @@
@@ -2922,7 +2922,7 @@ index 52d7cfc..89ebafd 100644
        probe.resolve(catalogAnswer(modelList("a")));
        await pending;
        expect((await host.read("codex")).models).toEqual(live);
-@@ -890,6 +834,190 @@ describe("provider model catalog store", () => {
+@@ -890,6 +834,191 @@ describe("provider model catalog store", () => {
      });
    });
  
@@ -3046,6 +3046,7 @@ index 52d7cfc..89ebafd 100644
 +                        value: "private-fixture-token",
 +                        source: { plugin: "account-pool" },
 +                        reason: "fixture pool route",
++                        recordValue: false,
 +                      },
 +                    ],
 +            };
@@ -3113,7 +3114,7 @@ index 52d7cfc..89ebafd 100644
    it("waits through recorded failures for validation and refreshes a catalog at least a minute old that lacks the override's model", async () => {
      await withTestHarness(async (harness) => {
        const host = setupCatalogHost(harness, { id: "host-catalog-validation" });
-@@ -953,6 +1081,27 @@ describe("provider model catalog store", () => {
+@@ -953,6 +1082,27 @@ describe("provider model catalog store", () => {
      });
    });
  

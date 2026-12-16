@@ -98,8 +98,8 @@ jobs:
           set -euo pipefail
           commit=$(node -p "require('./desktop/upstream.json').commit")
           planner="$RUNNER_TEMP/bb-plan"
-          mkdir -p "$planner/scripts"
-          for file in plan-ci.mjs ci-test-shards.json; do
+          mkdir -p "$planner/scripts/lib"
+          for file in plan-ci.mjs ci-test-shards.json lib/pr-query-functions.mjs; do
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/get-bb/bb/${commit}/scripts/${file}" -o "$planner/scripts/${file}"
           done
           (cd "$planner" && node scripts/plan-ci.mjs --full) > "$RUNNER_TEMP/selection.json"

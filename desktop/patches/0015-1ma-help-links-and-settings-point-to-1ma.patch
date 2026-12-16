@@ -27,7 +27,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../settings/release-notes-model.test.ts      | 110 +++++
  .../settings/release-notes-model.ts           |  37 +-
  .../src/components/settings/release-notes.ts  |  12 +-
- .../components/settings/settings-nav.test.ts  |  50 ++-
+ .../components/settings/settings-nav.test.ts  |  51 ++-
  .../src/components/settings/settings-nav.tsx  |   2 +
  .../settings/settings-search-anchors.test.tsx |   5 +-
  .../settings/settings-search.test.ts          |   9 +
@@ -37,7 +37,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../sidebar/sidebarFooterPreferences.ts       |   9 +-
  apps/desktop/src/menu.ts                      |   3 +-
  apps/desktop/test/menu.test.ts                | 218 ++++++++-
- 18 files changed, 784 insertions(+), 254 deletions(-)
+ 18 files changed, 785 insertions(+), 254 deletions(-)
 
 diff --git a/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx b/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
 index 4f3ea63..569ce46 100644
@@ -1067,7 +1067,7 @@ index 34b7e35..93b5ecd 100644
  }
  
 diff --git a/apps/app/src/components/settings/settings-nav.test.ts b/apps/app/src/components/settings/settings-nav.test.ts
-index 77ecbfa..5cc1573 100644
+index 77ecbfa..4c658d0 100644
 --- a/apps/app/src/components/settings/settings-nav.test.ts
 +++ b/apps/app/src/components/settings/settings-nav.test.ts
 @@ -1,5 +1,42 @@
@@ -1114,13 +1114,14 @@ index 77ecbfa..5cc1573 100644
  
  describe("filterSettingsNavSections", () => {
    it.each([
-@@ -27,4 +64,15 @@ describe("filterSettingsNavSections", () => {
+@@ -27,4 +64,16 @@ describe("filterSettingsNavSections", () => {
      expect(ids.includes("devices")).toBe(showsDevices);
      expect(ids).toContain("archived");
    });
 +
 +  it("leaves out the hidden mobile and community sections", () => {
 +    const ids = filterSettingsNavSections({
++      serverRoutes: false,
 +      hasDaemon: true,
 +      accessState: "unavailable",
 +      fileOpenerCount: 0,

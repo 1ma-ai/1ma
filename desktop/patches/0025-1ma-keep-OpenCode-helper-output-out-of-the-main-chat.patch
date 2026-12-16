@@ -29,19 +29,19 @@ the code as before, so outside Full Access the cut message remains.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../src/bridge/agent-connection.test.ts       |  45 ++++
+ .../src/bridge/agent-connection.test.ts       |  46 ++++
  .../src/bridge/agent-connection.ts            |  18 +-
  .../src/bridge/bridge.test.ts                 | 234 ++++++++++++++++++
  .../provider-bridge-acp/src/bridge/bridge.ts  |  35 +++
  .../src/bridge/fake-acp-agent.mjs             | 166 +++++++++++++
  .../bridge/opencode-child-permission.test.ts  |  70 ++++++
  .../src/bridge/opencode-child-permission.ts   |  25 ++
- 7 files changed, 591 insertions(+), 2 deletions(-)
+ 7 files changed, 592 insertions(+), 2 deletions(-)
  create mode 100644 packages/provider-bridge-acp/src/bridge/opencode-child-permission.test.ts
  create mode 100644 packages/provider-bridge-acp/src/bridge/opencode-child-permission.ts
 
 diff --git a/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts b/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
-index 15e351b..7a78cb9 100644
+index 15e351b..9d24838 100644
 --- a/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
 +++ b/packages/provider-bridge-acp/src/bridge/agent-connection.test.ts
 @@ -9,6 +9,7 @@ import {
@@ -52,7 +52,7 @@ index 15e351b..7a78cb9 100644
    type AcpAgentConnection,
    type AcpAgentExitInfo,
  } from "./agent-connection.js";
-@@ -460,3 +461,47 @@ describe("ACP agent stdio lifecycle", () => {
+@@ -460,3 +461,48 @@ describe("ACP agent stdio lifecycle", () => {
      });
    });
  });
@@ -69,6 +69,7 @@ index 15e351b..7a78cb9 100644
 +    async ({ childUpdates, meta }) => {
 +      const sent: unknown[] = [];
 +      const connection: AcpAgentConnection = {
++        exitedCleanlyWhileIdle: false,
 +        async request(args) {
 +          sent.push(args.params);
 +          return args.resultSchema.parse({

@@ -208,7 +208,11 @@ const WORK_STEPS = {
     "desktop-release.yml takes the version from desktop-version.json; the upload passes without it",
   ],
   "desktop-tests.yml plan Plan the shards with bb's own CI planner at the pinned commit": [
-    ["scripts/plan-ci.mjs --full", "desktop/scripts/shard-matrix.mjs"],
+    [
+      "lib/pr-query-functions.mjs",
+      "scripts/plan-ci.mjs --full",
+      "desktop/scripts/shard-matrix.mjs",
+    ],
     "every shard of bb's suite, not the ones a diff selects",
   ],
   "desktop-tests.yml static Put the 1ma plugins in as built-in plugins": [

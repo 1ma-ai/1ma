@@ -60,9 +60,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  ...ublic-thread-timeline-turn-details.test.ts |  66 +-
  .../conversation-outline-performance.test.ts  |   8 +-
  .../threads/timeline-guard-coverage.test.ts   |   1 +
- .../threads/timeline-main-run-answers.test.ts | 915 ++++++++++++++++++
+ .../threads/timeline-main-run-answers.test.ts | 917 ++++++++++++++++++
  .../threads/timeline-selection-memo.test.ts   |   6 +-
- .../threads/timeline-visible-messages.test.ts | 372 +++++++
+ .../threads/timeline-visible-messages.test.ts | 374 +++++++
  .../recordings/row-counts.json                |  32 +-
  .../src/apply-turn-message-detail.ts          |   7 +-
  .../thread-view/src/build-thread-timeline.ts  |  34 +-
@@ -78,7 +78,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../completed-turn-visible-messages.test.ts   | 307 ++++++
  .../timeline-cli-rendering.snapshots.test.ts  |  18 +-
  .../test/timeline-row-plan.test.ts            |   2 +-
- 23 files changed, 2532 insertions(+), 157 deletions(-)
+ 23 files changed, 2536 insertions(+), 157 deletions(-)
  create mode 100644 apps/server/test/services/threads/timeline-main-run-answers.test.ts
  create mode 100644 apps/server/test/services/threads/timeline-visible-messages.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-main-run-answers.test.ts
@@ -443,10 +443,10 @@ index 367749d..a7521c1 100644
    "provider/rateLimits/updated (thread scope)": NOT_GENERATED_YET,
 diff --git a/apps/server/test/services/threads/timeline-main-run-answers.test.ts b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
 new file mode 100644
-index 0000000..27a8144
+index 0000000..e2f55f2
 --- /dev/null
 +++ b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
-@@ -0,0 +1,915 @@
+@@ -0,0 +1,917 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  encodeClientTurnRequestIdNumber,
@@ -457,6 +457,7 @@ index 0000000..27a8144
 +import {
 +  createProject,
 +  createThread,
++  getOwnerUserId,
 +  insertEvents,
 +  noopNotifier,
 +  upsertHost,
@@ -496,6 +497,7 @@ index 0000000..27a8144
 +    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
 +  });
 +  const thread = createThread(db, noopNotifier, {
++    createdByUserId: getOwnerUserId(db),
 +    projectId: project.id,
 +    providerId: "claude-code",
 +  });
@@ -1381,10 +1383,10 @@ index 65e82ad..c5b1b66 100644
        ]);
 diff --git a/apps/server/test/services/threads/timeline-visible-messages.test.ts b/apps/server/test/services/threads/timeline-visible-messages.test.ts
 new file mode 100644
-index 0000000..df839b1
+index 0000000..5065966
 --- /dev/null
 +++ b/apps/server/test/services/threads/timeline-visible-messages.test.ts
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,374 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  encodeClientTurnRequestIdNumber,
@@ -1395,6 +1397,7 @@ index 0000000..df839b1
 +import {
 +  createProject,
 +  createThread,
++  getOwnerUserId,
 +  insertEvents,
 +  noopNotifier,
 +  upsertHost,
@@ -1427,6 +1430,7 @@ index 0000000..df839b1
 +    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
 +  });
 +  const thread = createThread(db, noopNotifier, {
++    createdByUserId: getOwnerUserId(db),
 +    projectId: project.id,
 +    providerId,
 +  });
