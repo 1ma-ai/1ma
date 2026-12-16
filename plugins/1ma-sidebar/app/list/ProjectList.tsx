@@ -1,4 +1,3 @@
-import { strings } from "../../1ma/strings.js";
 import {
   ThreadListVisibility,
   ThreadListMore,
@@ -84,7 +83,6 @@ import {
   SortableProjectRow,
   type ProjectListRowModel,
 } from "./ProjectListProjects.js";
-import { BotsBlock } from "../../1ma/BotsBlock.js";
 import {
   PinnedThreadTree,
   type PinnedThreadTreeProps,
@@ -100,7 +98,6 @@ import {
   sidebarManualSectionOrderAtom,
   sidebarOrganizationModeAtom,
   sidebarShowEmptyProjectsAtom,
-  sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
 import type {
   ChronologicalSort as SidebarChronologicalSort,
@@ -573,7 +570,6 @@ function ProjectModeSections({
     return grouped;
   }, [effectivePinnedThreadIds, threads]);
   const showEmptyProjects = useAtomValue(sidebarShowEmptyProjectsAtom);
-  const threadsPerProject = useAtomValue(sidebarThreadsPerProjectAtom);
   const projectRows = useMemo<ProjectListRowModel[]>(
     () =>
       projects
@@ -708,7 +704,7 @@ function ProjectModeSections({
   const visibilityGroups: ThreadListVisibilityGroup[] = [
     {
       id: "threads",
-      title: strings.tasks,
+      title: "Threads",
       threads: personalThreads,
       onNewThread:
         personalProjectId === null
@@ -748,7 +744,6 @@ function ProjectModeSections({
           <ProjectThreadTree
             projectId={row.project.id}
             rootItems={items}
-            limit={threadsPerProject}
             threadListState={row.threadListState}
             selectedThreadId={selectedThreadId}
             collapsedThreadIds={collapsedThreadIds}
@@ -1174,7 +1169,7 @@ export function MachineModeSections({
   const visibilityGroups: ThreadListVisibilityGroup[] = [
     {
       id: "threads",
-      title: strings.tasks,
+      title: "Threads",
       threads: nonPinnedThreads,
       onNewThread: onCreateThread,
       renderContent: (close: () => void) => (
@@ -1318,6 +1313,7 @@ function ProjectListComponent({
     projects,
     personalProject,
     archived,
+    page,
     projectNamesById,
   } = useSidebarData();
   const personalProjectId = personalProject?.id ?? null;
@@ -1348,7 +1344,7 @@ function ProjectListComponent({
           toast.error(
             getMutationErrorMessage({
               error,
-              fallbackMessage: strings.reorderPinnedFailed,
+              fallbackMessage: "Failed to reorder pinned thread.",
             }),
           );
         })
@@ -1676,8 +1672,8 @@ function ProjectListComponent({
     actionsOpen: isSectionDisplayOptionsOpen("pinned"),
   };
   const threadsSection = {
-    label: strings.tasks,
-    actions: renderSectionDisplayOptions("threads", strings.tasks),
+    label: "Threads",
+    actions: renderSectionDisplayOptions("threads", "Threads"),
     actionsOpen: isSectionDisplayOptionsOpen("threads"),
   } satisfies Omit<BuiltInSidebarSectionOptions, "content">;
   const sectionCreateDialog = (
@@ -1697,7 +1693,7 @@ function ProjectListComponent({
       {sectionDeleteDialog.target ? (
         <ConfirmDeleteDialogContent
           title="Remove section?"
-          description={strings.removeSectionHint}
+          description="Threads in this section will move back to Threads."
           confirmLabel="Remove section"
           pending={isDeleteThreadSectionPending}
           onConfirm={handleConfirmRemoveThreadSection}
@@ -1723,15 +1719,7 @@ function ProjectListComponent({
       }}
     >
       <ProjectListShell>
-        <SidebarDraftPresenceSync />
-        <BotsBlock
-          selectedThreadId={selectedThreadId}
-          onProjectSelect={onProjectSelect}
-          collapsedThreadIds={collapsedThreadIds}
-          collapsedEnvironmentIds={collapsedEnvironmentIds}
-          onToggleThreadCollapsed={toggleThreadCollapsed}
-          onToggleEnvironmentCollapsed={toggleEnvironmentCollapsed}
-        />
+        <SidebarDraftPresenceSync threads={threads} />
         <ActiveSidebarModeSections
           mode={organizationMode}
           renderMachine={() => (
@@ -1823,13 +1811,28 @@ function ProjectListComponent({
             />
           )}
         />
+        {page?.hasNextPage && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={page.isFetchingNextPage}
+            onClick={() => void page.fetchNextPage()}
+            aria-label="Load more threads"
+          >
+            {page.isFetchingNextPage
+              ? "Loading…"
+              : page.isFetchNextPageError
+                ? "Retry loading"
+                : "Load more threads"}
+          </Button>
+        )}
         {archived !== null && (
           <>
             {status === "ready" && archived.status !== "ready" && (
               <div role="status">
                 {archived.status === "error"
-                  ? strings.archivedUnavailable
-                  : strings.loadingArchived}
+                  ? "Archived threads unavailable"
+                  : "Loading archived threads…"}
               </div>
             )}
             {archived.hasNextPage && (
@@ -1838,7 +1841,7 @@ function ProjectListComponent({
                 size="sm"
                 disabled={archived.isFetchingNextPage}
                 onClick={() => void archived.fetchNextPage()}
-                aria-label={strings.loadMoreArchived}
+                aria-label="Load more archived threads"
               >
                 {archived.isFetchingNextPage
                   ? "Loading…"

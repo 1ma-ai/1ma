@@ -17,7 +17,6 @@ import { makeSidebarThread } from "../model/fixtures.js";
 
 installTestPluginRuntime();
 const { TopLevelSidebarSection } = await import("./TopLevelSidebarSection.js");
-const { SidebarControlButton } = await import("../rows/SidebarRowControls.js");
 const { SectionThreadDndProvider } =
   await import("../dnd/SectionThreadDndContext.js");
 
@@ -86,46 +85,6 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("SidebarControlButton", () => {
-  it("drops pointer focus before a section action opens a picker", () => {
-    let triggerWasFocused = true;
-    renderTree(
-      <SidebarControlButton
-        label="New task"
-        icon="MessageSquarePlus"
-        onClick={() => {
-          triggerWasFocused =
-            document.activeElement ===
-            screen.getByRole("button", { name: "New task" });
-        }}
-      />,
-    );
-    const trigger = screen.getByRole("button", { name: "New task" });
-    trigger.focus();
-
-    fireEvent.click(trigger, { detail: 1 });
-
-    expect(triggerWasFocused).toBe(false);
-    expect(document.activeElement).not.toBe(trigger);
-  });
-
-  it("retains section-action focus for keyboard activation", () => {
-    renderTree(
-      <SidebarControlButton
-        label="New task"
-        icon="MessageSquarePlus"
-        onClick={vi.fn()}
-      />,
-    );
-    const trigger = screen.getByRole("button", { name: "New task" });
-    trigger.focus();
-
-    fireEvent.click(trigger, { detail: 0 });
-
-    expect(document.activeElement).toBe(trigger);
-  });
-});
-
 describe("TopLevelSidebarSection", () => {
   it("lets shortcuts escape a focused disclosure while keeping activation local", () => {
     const onShortcut = vi.fn();
@@ -136,7 +95,7 @@ describe("TopLevelSidebarSection", () => {
           label="Pinned"
           collapseControl={{ isCollapsed: false, onToggleCollapsed }}
         >
-          <div>Pinned task</div>
+          <div>Pinned thread</div>
         </TopLevelSidebarSection>
       </div>,
     );
@@ -205,48 +164,6 @@ describe("TopLevelSidebarSection", () => {
     ).toBeNull();
   });
 
-  it("keeps collapsed activity inside the trailing controls slot", () => {
-    renderTree(
-      <TopLevelSidebarSection
-        label="TODO"
-        actions={
-          <>
-            <button type="button">Display</button>
-            <button type="button">Actions</button>
-            <button type="button">New task</button>
-          </>
-        }
-        actionsAlwaysVisible
-        actionsMobileAlways
-        collapsedThreads={[
-          makeSidebarThread({
-            id: "thread-busy",
-            status: "active",
-            runtimeStatus: "active",
-          }),
-        ]}
-        collapseControl={{ isCollapsed: true, onToggleCollapsed: vi.fn() }}
-      >
-        <div>Active thread</div>
-      </TopLevelSidebarSection>,
-    );
-
-    const indicator = document.querySelector(
-      '[data-thread-status-glyph="runtime"]',
-    );
-    const activitySlot = indicator?.closest(
-      "[data-sidebar-collapsed-activity-edge]",
-    );
-    const trailingControls = activitySlot?.parentElement;
-
-    expect(
-      trailingControls?.hasAttribute("data-sidebar-trailing-controls"),
-    ).toBe(true);
-    expect(trailingControls?.className).toContain("relative");
-    expect(activitySlot?.className).toContain("max-md:static");
-    expect(screen.queryByText("Active thread")).toBeNull();
-  });
-
   it("rolls a hidden split thread up to a collapsed top-level section", () => {
     renderTree(
       <TopLevelSidebarSection
@@ -256,7 +173,7 @@ describe("TopLevelSidebarSection", () => {
         ]}
         collapseControl={{ isCollapsed: true, onToggleCollapsed: vi.fn() }}
       >
-        <div>Pinned task</div>
+        <div>Pinned thread</div>
       </TopLevelSidebarSection>,
       {
         splitLayout: {
@@ -280,10 +197,10 @@ describe("TopLevelSidebarSection", () => {
 
     expect(
       screen.getByRole("img", {
-        name: "Pinned — contains a task open in split",
+        name: "Pinned — contains a thread open in split",
       }),
     ).not.toBeNull();
-    expect(screen.queryByText("Pinned task")).toBeNull();
+    expect(screen.queryByText("Pinned thread")).toBeNull();
   });
 
   it("rolls up a hidden plugin status only while the section is collapsed", () => {

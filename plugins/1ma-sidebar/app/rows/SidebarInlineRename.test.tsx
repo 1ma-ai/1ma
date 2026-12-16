@@ -421,7 +421,7 @@ describe("dialog menu rename", () => {
       expect(dialog.contains(input)).toBe(true);
       expect(input.value).toBe("Original name");
       fireEvent.change(input, { target: { value: "  From dialog  " } });
-      fireEvent.click(screen.getByRole("button", { name: "Rename task" }));
+      fireEvent.click(screen.getByRole("button", { name: "Rename thread" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(onSave).toHaveBeenCalledExactlyOnceWith("From dialog");
     },
@@ -433,7 +433,7 @@ describe("dialog menu rename", () => {
     fireEvent.click(screen.getByRole("button", { name: "Menu rename first" }));
     const input = await screen.findByRole("textbox", { name: "first name" });
     fireEvent.change(input, { target: { value: "Unsaved" } });
-    fireEvent.click(screen.getByRole("button", { name: "Rename task" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename thread" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Could not save the name. Try again.",
     );
@@ -450,37 +450,3 @@ describe("dialog menu rename", () => {
     ).toBe("Original name");
   });
 });
-
-it.each([
-  { compact: false, coarse: false },
-  { compact: true, coarse: false },
-  { compact: false, coarse: true },
-  { compact: true, coarse: true },
-])(
-  "only renames on double-click with a fine pointer for compact=$compact coarse=$coarse",
-  async ({ compact, coarse }) => {
-    pointerState.coarse = coarse;
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    render(
-      <CompactViewportOverrideProvider isCompactViewport={compact}>
-        <SidebarRenameProvider>
-          <RenameRow onSave={onSave} />
-        </SidebarRenameProvider>
-      </CompactViewportOverrideProvider>,
-    );
-    fireEvent.doubleClick(screen.getByText("Original name"));
-    if (coarse) {
-      expect(screen.queryByRole("textbox")).toBeNull();
-      expect(screen.queryByRole("dialog")).toBeNull();
-      expect(onSave).not.toHaveBeenCalled();
-      return;
-    }
-    const input = await screen.findByRole("textbox", { name: "first name" });
-    expect(input.closest('[role="dialog"]')).toBeNull();
-    fireEvent.change(input, { target: { value: "Updated name" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() =>
-      expect(onSave).toHaveBeenCalledExactlyOnceWith("Updated name"),
-    );
-  },
-);

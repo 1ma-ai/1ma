@@ -1,11 +1,9 @@
-import { strings } from "./1ma/strings.js";
 import {
   definePluginApp,
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { BotDropProvider } from "./1ma/BotDrops.js";
 import { PreferencesSync } from "./app/preferences/PreferencesSync.js";
 import { ProjectList } from "./app/list/ProjectList.js";
 import { useSidebarThreadReveal } from "./app/list/useSidebarThreadReveal.js";
@@ -19,19 +17,17 @@ function ThreadList({
   onNavigate,
   experimental_scrollElement,
 }: PluginThreadListProps) {
-  useSidebarThreadReveal();
   return (
     <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
       <SidebarScrollAreaProvider scrollElement={experimental_scrollElement}>
         <TooltipProvider>
           <PreferencesSync />
+          <ThreadListReveal />
           <ThreadSelectionProvider activeThreadId={activeThreadId}>
-            <BotDropProvider>
-              <ProjectList
-                activeThreadId={activeThreadId}
-                onProjectSelect={onNavigate}
-              />
-            </BotDropProvider>
+            <ProjectList
+              activeThreadId={activeThreadId}
+              onProjectSelect={onNavigate}
+            />
           </ThreadSelectionProvider>
         </TooltipProvider>
       </SidebarScrollAreaProvider>
@@ -39,12 +35,17 @@ function ThreadList({
   );
 }
 
+function ThreadListReveal() {
+  useSidebarThreadReveal();
+  return null;
+}
+
 export default definePluginApp((app) => {
   app.slots.experimental_threadList({
     id: "thread-list",
-    title: "1ma Sidebar",
+    title: "Thread list",
     description:
-      strings.listDescription,
+      "Pinned threads, custom sections, projects, machines, and nested threads.",
     component: ThreadList,
   });
   app.slots.experimental_threadAction(moveThreadAction);

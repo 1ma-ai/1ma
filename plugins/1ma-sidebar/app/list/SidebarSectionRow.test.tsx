@@ -11,10 +11,7 @@ import {
   installTestPluginRuntime,
   renderSlot,
 } from "@get-bb/plugin-sdk/testing/app";
-import {
-  SIDEBAR_CONTROL_STATE_CLASS,
-  SIDEBAR_GROUP_TEXT_CLASS,
-} from "@/components/ui/sidebar-row-classes";
+import { SIDEBAR_CONTROL_STATE_CLASS, SIDEBAR_GROUP_TEXT_CLASS } from "@/components/ui/sidebar-row-classes";
 
 installTestPluginRuntime();
 const { SidebarSectionRow } = await import("./SidebarSectionRow.js");
@@ -120,7 +117,7 @@ describe("SidebarSectionRow", () => {
     );
 
     const splitMaps = screen.getAllByRole("img", {
-      name: "Work / Build — contains a task open in split",
+      name: "Work / Build — contains a thread open in split",
     });
     const splitMap = splitMaps[0];
     if (!splitMap) {

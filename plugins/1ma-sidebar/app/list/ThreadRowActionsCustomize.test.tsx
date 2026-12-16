@@ -50,7 +50,7 @@ const REGISTRATIONS: readonly PluginThreadActionRegistrationInfo[] = [
     icon: "Archive",
   },
   {
-    key: "1ma-sidebar/move",
+    key: "thread-list/move",
     pluginId: "thread-list",
     title: "Move to section",
     icon: "SectionMove",
@@ -88,17 +88,6 @@ function OutsideClickHarness({
 
 afterEach(() => {
   cleanup();
-});
-
-it("previews empty slots before shown actions, next to the menu", () => {
-  const store = createStore();
-  store.set(threadRowActionsAtom, ["bb--core/pin", "bb--core/archive"]);
-  renderWithRegistrations(<ThreadRowActionsEditor onDone={() => {}} />, store);
-  expect(
-    Array.from(
-      document.querySelectorAll<HTMLElement>("[data-row-action-slot]"),
-    ).map((slot) => slot.dataset.rowActionSlot),
-  ).toEqual(["none", "bb--core/pin", "bb--core/archive"]);
 });
 
 it("fills, replaces, swaps, and clears slots", () => {

@@ -22,8 +22,13 @@ function subscribeDraftThreadIds(listener: () => void): () => void {
   };
 }
 
-export function SidebarDraftPresenceSync(): null {
-  const draftThreadIds = useSidebarThreadDraftIds();
+export function SidebarDraftPresenceSync({
+  threads,
+}: {
+  threads?: readonly { id: string; projectId: string }[];
+}): null {
+  const draftThreadIds = useSidebarThreadDraftIds(threads);
+
   useLayoutEffect(() => {
     publishDraftThreadIds(draftThreadIds);
   }, [draftThreadIds]);
@@ -50,14 +55,5 @@ export function useThreadsHaveDraft(
     subscribeDraftThreadIds,
     getSnapshot,
     () => false,
-  );
-}
-
-/** Ids of threads with an unsent composer draft. */
-export function useDraftThreadIds(): ReadonlySet<string> {
-  return useSyncExternalStore(
-    subscribeDraftThreadIds,
-    () => publishedDraftThreadIds,
-    () => NO_DRAFT_THREAD_IDS,
   );
 }

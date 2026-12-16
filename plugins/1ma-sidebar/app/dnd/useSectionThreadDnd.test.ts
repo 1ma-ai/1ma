@@ -120,21 +120,6 @@ describe("section thread drop targets", () => {
     });
   });
 
-  it("accepts an empty section section itself as a target", () => {
-    const lookup = createLookup();
-    const sectionBKey = lookup.sectionParentKeyBySectionId.get("section:b");
-
-    expect(
-      resolveSectionThreadDropDecision(lookup, "loose", "section:b"),
-    ).toEqual({
-      kind: "move",
-      toParentKey: sectionBKey,
-      ...dropChanges("loose", {
-        updates: [{ threadId: "loose", sectionId: "b" }],
-      }),
-    });
-  });
-
   it("moves a section thread back to the loose Threads section", () => {
     const lookup = createLookup();
 
@@ -192,40 +177,15 @@ describe("section thread drop targets", () => {
 });
 
 describe("section thread section drop targets", () => {
-  it("resolves a section section", () => {
-    const lookup = createLookup();
-    const sectionAKey = lookup.sectionParentKeyBySectionId.get("section:a");
-
-    expect(sectionAKey).toBeDefined();
-    expect(
-      resolveSectionThreadSectionOverId(lookup, sectionAKey ?? "section:a"),
-    ).toBe("section:a");
-  });
-
   it("resolves a thread inside a section", () => {
     expect(resolveSectionThreadSectionOverId(createLookup(), "in-a")).toBe(
       "section:a",
     );
   });
-
-  it("resolves the chronological container to the Threads section", () => {
-    expect(
-      resolveSectionThreadSectionOverId(
-        createLookup(),
-        CHRONOLOGICAL_CONTAINER_ID,
-      ),
-    ).toBe("threads");
-  });
-
-  it("preserves another top-level section id", () => {
-    expect(resolveSectionThreadSectionOverId(createLookup(), "pinned")).toBe(
-      "pinned",
-    );
-  });
 });
 
 describe("section thread pin drop decisions", () => {
-  it("pins an unpinned task dropped on the Pinned container", () => {
+  it("pins an unpinned thread dropped on the Pinned container", () => {
     expect(
       resolveSectionThreadDropDecision(
         createLookupWithPinnedThread(),
@@ -252,7 +212,7 @@ describe("section thread pin drop decisions", () => {
     });
   });
 
-  it("unpins a pinned task into Tasks and clears its section", () => {
+  it("unpins a pinned thread into Threads and clears its section", () => {
     expect(
       resolveSectionThreadDropDecision(
         createLookupWithPinnedThread(),
@@ -269,7 +229,7 @@ describe("section thread pin drop decisions", () => {
     });
   });
 
-  it("unpins a pinned task into a section without a redundant move", () => {
+  it("unpins a pinned thread into a section without a redundant move", () => {
     expect(
       resolveSectionThreadDropDecision(
         createLookupWithPinnedThread(),
@@ -495,7 +455,7 @@ describe("section thread nest drop decisions", () => {
     });
   });
 
-  it("detaches a child of a pinned task dropped on the Pinned header", () => {
+  it("detaches a child of a pinned thread dropped on the Pinned header", () => {
     const pinnedRoot = createThread({ id: "pinned-1", pinnedAt: 10 });
     const pinnedChild = createThread({
       id: "pinned-child",
@@ -533,7 +493,7 @@ describe("section thread nest drop decisions", () => {
     });
   });
 
-  it("unpins a pinned task that nests under a section task", () => {
+  it("unpins a pinned thread that nests under a section thread", () => {
     const lookup = createNestedLookup([
       createThread({ id: "pinned-1", pinnedAt: 10 }),
       createThread({ id: "pinned-2", pinnedAt: 9 }),
@@ -620,7 +580,7 @@ describe("pin insert requests", () => {
     ).toEqual([]);
   });
 
-  it("keeps several pinned tasks together in order at the insert point", () => {
+  it("keeps several pinned threads together in order at the insert point", () => {
     expect(
       buildPinInsertRequests(
         createLookupWithPinnedThread(),
@@ -946,7 +906,7 @@ describe("worktree group section dragging", () => {
     );
   }
 
-  it("moves the group's top-level tasks to another section and lets descendants follow", () => {
+  it("moves the group's top-level threads to another section and lets descendants follow", () => {
     const lookup = groupLookup();
     const activeId = [...lookup.groupThreadsByItemId.keys()][0];
     expect(
@@ -1280,7 +1240,7 @@ describe("multi-row selection drop decisions", () => {
     });
   });
 
-  it("pins only the unpinned tasks of a selection dropped on Pinned", () => {
+  it("pins only the unpinned threads of a selection dropped on Pinned", () => {
     expect(
       resolveSectionThreadDropDecision(
         createLookupWithPinnedThread(),

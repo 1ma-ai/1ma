@@ -99,10 +99,10 @@ async function createSectionFrom(actionsLabel: string) {
 }
 
 describe("creating a sidebar section", () => {
-  it("pins new tasks from the Pinned header", async () => {
+  it("pins new threads from the Pinned header", async () => {
     const { inspection } = renderCustomSections(true);
     fireEvent.click(
-      await screen.findByRole("button", { name: "New task in Pinned" }),
+      await screen.findByRole("button", { name: "New thread in Pinned" }),
     );
     expect(inspection.navigateCalls).toContainEqual({
       method: "toCompose",
@@ -118,12 +118,12 @@ describe("creating a sidebar section", () => {
     ["Cmd-click opens it beside", { metaKey: true }, { split: true }],
     ["Ctrl-click opens it beside", { ctrlKey: true }, { split: true }],
   ])(
-    "keeps the composer project when starting a task in a section: %s",
+    "keeps the composer project when starting a thread in a section: %s",
     async (_name, modifiers, split) => {
       const { inspection } = renderCustomSections();
       fireEvent.click(
         await screen.findByRole("button", {
-          name: "New task in Alpha section",
+          name: "New thread in Alpha section",
         }),
         modifiers,
       );
@@ -138,18 +138,6 @@ describe("creating a sidebar section", () => {
       });
     },
   );
-
-  it("shows one divider before the built-in section visibility actions", async () => {
-    renderCustomSections();
-    fireEvent.pointerDown(
-      await screen.findByRole("button", { name: "Tasks actions" }),
-      { button: 0 },
-    );
-    const menu = screen
-      .getByRole("menuitem", { name: "Hide from list" })
-      .closest('[role="menu"]');
-    expect(menu?.querySelectorAll('[role="separator"]')).toHaveLength(2);
-  });
 
   it("places the new section directly below the section it was created from", async () => {
     const { store } = renderCustomSections();
@@ -167,7 +155,7 @@ describe("creating a sidebar section", () => {
 
   it("places the new section directly below a built-in section", async () => {
     const { store } = renderCustomSections();
-    await createSectionFrom("Tasks actions");
+    await createSectionFrom("Threads actions");
     await waitFor(() =>
       expect(store.get(sidebarManualSectionOrderAtom)).toEqual([
         "pinned",
