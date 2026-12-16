@@ -515,6 +515,26 @@
   ],
   "product": [
     {
+      "file": "plugins/provider-codex/skills/codex-provider/SKILL.md",
+      "text": "leaves the agent's `bb` calls working",
+      "reason": "the provider runs the CLI selected by BB_CLI"
+    },
+    {
+      "file": "plugins/tasks/skills/tasks/references/attachments.md",
+      "text": "the machine running `bb`",
+      "reason": "the guide discusses the machine running the executable"
+    },
+    {
+      "file": "plugins/bb-harness/src/script-jobs.ts",
+      "text": "Only bb calls it",
+      "reason": "the product invokes the internal job tool"
+    },
+    {
+      "file": "plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-thread-list.md",
+      "text": "runs on the bb server has a null",
+      "reason": "the example describes the local product server"
+    },
+    {
       "file": "packages/templates/src/templates/bb-guide-plugins.md",
       "text": "With --range bb confirms",
       "reason": "the product confirms the release; the flag before bb makes it read as the value of --range otherwise"
