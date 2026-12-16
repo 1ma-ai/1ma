@@ -176,7 +176,7 @@ function MachineModeProbe({
         pinnedRootNodes={[]}
         pinnedThreads={[]}
         onReorderPinnedThread={vi.fn()}
-        threadsSection={{ label: "Threads" }}
+        threadsSection={{ label: "Tasks" }}
         collapsedSectionIds={collapsedSectionIdSet}
         collapsedThreadIds={new Set()}
         collapsedEnvironmentIds={new Set()}
@@ -355,7 +355,7 @@ describe("sidebar organization mode sections", () => {
     expect(store.get(sidebarCollapsedMachinesAtom)).toEqual(["host_rename"]);
   });
 
-  it("marks More and the hidden section as the breadcrumb to the selected thread", async () => {
+  it("marks More and the hidden section as the breadcrumb to the selected task", async () => {
     const store = createStore();
     store.set(sidebarMachineSectionOrderAtom, ["machine:no-machine", "pinned"]);
     store.set(sidebarHiddenGroupsAtom, ["machine:no-machine"]);

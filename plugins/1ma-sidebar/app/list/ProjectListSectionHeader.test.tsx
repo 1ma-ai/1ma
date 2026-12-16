@@ -95,7 +95,7 @@ describe("TopLevelSidebarSection", () => {
           label="Pinned"
           collapseControl={{ isCollapsed: false, onToggleCollapsed }}
         >
-          <div>Pinned thread</div>
+          <div>Pinned task</div>
         </TopLevelSidebarSection>
       </div>,
     );
@@ -173,7 +173,7 @@ describe("TopLevelSidebarSection", () => {
         ]}
         collapseControl={{ isCollapsed: true, onToggleCollapsed: vi.fn() }}
       >
-        <div>Pinned thread</div>
+        <div>Pinned task</div>
       </TopLevelSidebarSection>,
       {
         splitLayout: {
@@ -197,10 +197,10 @@ describe("TopLevelSidebarSection", () => {
 
     expect(
       screen.getByRole("img", {
-        name: "Pinned — contains a thread open in split",
+        name: "Pinned — contains a task open in split",
       }),
     ).not.toBeNull();
-    expect(screen.queryByText("Pinned thread")).toBeNull();
+    expect(screen.queryByText("Pinned task")).toBeNull();
   });
 
   it("rolls up a hidden plugin status only while the section is collapsed", () => {

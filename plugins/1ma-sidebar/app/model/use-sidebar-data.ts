@@ -9,6 +9,7 @@ import {
   sidebarSortDirectionAtom,
 } from "../preferences/atoms.js";
 import { usePreferencesReady } from "../preferences/PreferencesSync.js";
+import { useWithoutBotThreads } from "../../1ma/use-bots.js";
 import {
   experimental_useSidebarThreads,
   type PluginSidebarProject,
@@ -233,11 +234,11 @@ export function useSidebarData() {
     !groupUnread &&
     lifecycles.length === 1 &&
     lifecycles[0] === "active";
-  const state = experimental_useSidebarThreads({
+  const state = useWithoutBotThreads(experimental_useSidebarThreads({
     experimental_lifecycles: lifecycles,
     experimental_enabled: preferencesReady,
     experimental_paginateActive: paginate,
-  });
+  }));
   return useMemo(
     () => ({
       ...getSidebarData(state),

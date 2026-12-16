@@ -1,3 +1,4 @@
+import { strings } from "../../1ma/strings.js";
 import {
   ThreadCreationPlacementScope,
   useThreadCreationPlacement,
@@ -43,6 +44,7 @@ import { createPortal } from "react-dom";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import { toast } from "sonner";
 import {
+  experimental_resolveThreadStatus,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_useArchiveEnvironmentThreads,
   useBbNavigate,
@@ -89,6 +91,7 @@ import {
   COARSE_POINTER_GLYPH_BOX_CLASS,
   COARSE_POINTER_ICON_SIZE_CLASS,
   COARSE_POINTER_ROW_ACTION_SIZE_CLASS,
+  COARSE_POINTER_ROW_HEIGHT_CLASS,
 } from "@/components/ui/coarse-pointer-sizing";
 import {
   SIDEBAR_HOVER_ACTIONS_CLASS,
@@ -132,7 +135,10 @@ import { TopLevelSidebarSection } from "./TopLevelSidebarSection.js";
 import {
   sidebarCollapsedThreadSectionsAtom,
   sidebarGroupThreadsByEnvironmentAtom,
+  sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
+import { limitItems } from "../model/thread-limit.js";
+import { useDraftThreadIds } from "./sidebarDraftPresence.js";
 import {
   SIDEBAR_ROW_BASE_CLASS,
   getSidebarTreeRowStyle,
@@ -166,6 +172,8 @@ import {
 import { getSidebarItemKey } from "../rows/sidebarItemKeys.js";
 import { useNestDropPreview } from "../dnd/useNestDropPreview.js";
 import { useChronologicalSectionThreadDnd } from "../dnd/SectionThreadDndContext.js";
+import { BotDropTargets } from "../../1ma/BotDrops.js";
+import { WorkflowRuns } from "../../1ma/WorkflowRuns.js";
 import {
   renderBuiltInSidebarSection,
   type BuiltInSidebarSectionOptions,
@@ -225,6 +233,9 @@ interface ProjectThreadTreeProps {
   onProjectSelect?: () => void;
   onToggleThreadCollapsed: (threadId: string) => void;
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
+  depthOffset?: number;
+  /** Top-level items shown before a Show more row; 0 or absent shows all. */
+  limit?: number;
 }
 
 interface SectionThreadTreeProps {
@@ -273,6 +284,7 @@ const PROJECT_THREAD_TREE_EMPTY_STATE_CLASS = "py-0.5 px-2";
 
 interface ProjectThreadTreeGroupProps {
   children: ReactNode;
+  nested?: boolean;
   onClickCapture?: ProjectThreadListClickCaptureHandler;
 }
 
@@ -488,12 +500,13 @@ function getThreadNodeStickyLevel({
 
 function ProjectThreadTreeGroup({
   children,
+  nested = false,
   onClickCapture,
 }: ProjectThreadTreeGroupProps) {
   return (
     <div
       data-sidebar-sticky-section=""
-      className="relative space-y-0.5"
+      className={nested ? "relative space-y-px" : "relative space-y-0.5"}
       onClickCapture={onClickCapture}
     >
       {children}
@@ -647,7 +660,7 @@ function EnvironmentThreadGroupHeaderActions({
     <SidebarRowControls
       primaryAction={
         <SidebarControlButton
-          label="New thread in environment"
+          label={strings.newInEnvironment}
           icon="MessageSquarePlus"
           onClick={(event) => onCreateNewThread(event.metaKey || event.ctrlKey)}
         />
@@ -819,8 +832,8 @@ function EnvironmentThreadGroupHeader({
           disabled={rename.isEditing}
           className={rename.isEditing ? "hidden" : undefined}
           isCollapsed={isCollapsed}
-          expandLabel={`Expand ${displayName} threads`}
-          collapseLabel={`Collapse ${displayName} threads`}
+          expandLabel={strings.expand(displayName)}
+          collapseLabel={strings.collapse(displayName)}
           onToggle={() => onToggleCollapsed(environmentId)}
           revealOnHover={!isCollapsed}
         />
@@ -1202,15 +1215,22 @@ export function SectionThreadDragOverlayPortal({
   activeThread: SidebarThread | null;
 }) {
   const modifiers = useSidebarThreadDragOverlayModifiers();
-  return createPortal(
-    <DragOverlay
-      className="cursor-grabbing"
-      dropAnimation={null}
-      modifiers={modifiers}
-    >
-      {activeThread ? <SectionThreadDragOverlay thread={activeThread} /> : null}
-    </DragOverlay>,
-    document.body,
+  return (
+    <>
+      <BotDropTargets />
+      {createPortal(
+        <DragOverlay
+          className="cursor-grabbing"
+          dropAnimation={null}
+          modifiers={modifiers}
+        >
+          {activeThread ? (
+            <SectionThreadDragOverlay thread={activeThread} />
+          ) : null}
+        </DragOverlay>,
+        document.body,
+      )}
+    </>
   );
 }
 
@@ -1544,9 +1564,28 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       options={options}
     />
   );
+  const childrenShown = showChildren || nestPreviewThread !== null;
+  const runs = (gapAfterRow: "px" | "0.5" | null) => (
+    <WorkflowRuns
+      thread={node.thread}
+      depth={parentRowDepth + 1}
+      last={gapAfterRow !== null}
+      line={
+        gapAfterRow !== null && treeBranch === "through"
+          ? { parentRowDepth: parentRowDepth - 1, gapAbove: gapAfterRow }
+          : undefined
+      }
+      onProjectSelect={onProjectSelect}
+    />
+  );
 
   if (!hasChildren && !sortableRef && nestPreviewThread === null) {
-    return row;
+    return (
+      <>
+        {row}
+        {runs("px")}
+      </>
+    );
   }
 
   return (
@@ -1558,11 +1597,13 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       )}
     >
       {row}
-      {showChildren || nestPreviewThread !== null ? (
+      {childrenShown ? null : runs("0.5")}
+      {childrenShown ? (
         <div className="relative space-y-px">
           {treeBranch === "through" ? (
             <SidebarTreeLine parentRowDepth={parentRowDepth - 1} />
           ) : null}
+          {runs(null)}
           {showChildren ? (
             <SidebarWindowedItems
               itemKeys={itemKeys}
@@ -1651,6 +1692,10 @@ interface SectionThreadTreeItemsProps {
   onToggleEnvironmentCollapsed: (environmentId: string) => void;
   onCreateThreadInSection?: (sectionId: string, split: boolean) => void;
   onRemoveSection?: (section: SidebarSectionDefinition) => void;
+  footer?: ReactNode;
+  // The branch the list's final row (the footer, when there is one) draws
+  // into the line above the list; unset when the list hangs from no line.
+  treeEnd?: SidebarTreeBranchKind;
 }
 
 function itemContainsRename(
@@ -1735,7 +1780,7 @@ function useWindowedThreadItems({
   return { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys };
 }
 
-function SectionThreadTreeItems({
+export function SectionThreadTreeItems({
   items,
   sectionDnd,
   projectId,
@@ -1749,6 +1794,8 @@ function SectionThreadTreeItems({
   onToggleEnvironmentCollapsed,
   onCreateThreadInSection,
   onRemoveSection,
+  footer,
+  treeEnd,
 }: SectionThreadTreeItemsProps) {
   const { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys } =
     useWindowedThreadItems({
@@ -1775,6 +1822,13 @@ function SectionThreadTreeItems({
               projectId={projectId ?? getItemProjectId(item)}
               item={item}
               depthOffset={depthOffset}
+              treeBranch={
+                treeEnd === undefined
+                  ? undefined
+                  : index < items.length - 1 || footer
+                    ? "through"
+                    : treeEnd
+              }
               selectedThreadId={selectedThreadIdWithin(item, selectedThreadId)}
               collapsedThreadIds={collapsedThreadIds}
               collapsedEnvironmentIds={collapsedEnvironmentIds}
@@ -1792,7 +1846,10 @@ function SectionThreadTreeItems({
   );
 
   return (
-    <ProjectThreadTreeGroup onClickCapture={sectionDnd?.onClickCapture}>
+    <ProjectThreadTreeGroup
+      nested={depthOffset > 0}
+      onClickCapture={sectionDnd?.onClickCapture}
+    >
       {sortableParentKey !== undefined ? (
         <SectionDndSortableList
           sectionDnd={sectionDnd}
@@ -1803,8 +1860,147 @@ function SectionThreadTreeItems({
       ) : (
         rows
       )}
+      {footer}
     </ProjectThreadTreeGroup>
   );
+}
+
+// Working, holding a draft, or waiting on the owner for more than a read: an
+// unread reply alone folds away and marks the Show more row.
+function itemNeedsAttention(
+  item: ProjectThreadItem,
+  draftThreadIds: ReadonlySet<string>,
+): boolean {
+  return getProjectThreadItemDescendants([item]).some((thread) => {
+    const { indicator, isWorking } = experimental_resolveThreadStatus({
+      thread,
+      hiddenThreads: NO_HIDDEN_THREADS,
+      hasUnsubmittedDraft: draftThreadIds.has(thread.id),
+      rowStatus: null,
+    });
+    return (
+      isWorking ||
+      draftThreadIds.has(thread.id) ||
+      (indicator !== "none" && indicator !== "unread-success")
+    );
+  });
+}
+
+function ShowMoreThreadsRow({
+  hiddenThreads,
+  hiddenCount,
+  expanded,
+  depth,
+  treeBranch,
+  onToggle,
+}: {
+  hiddenThreads: readonly SidebarThread[];
+  hiddenCount: number;
+  expanded: boolean;
+  depth: number;
+  treeBranch?: SidebarTreeBranchKind;
+  onToggle: () => void;
+}) {
+  // Only the hidden threads' own status: a plugin's row badge belongs to its
+  // thread's row, not to this one.
+  const rollup = useHiddenThreadsStatus(
+    expanded ? NO_HIDDEN_THREADS : hiddenThreads,
+    null,
+  );
+  return (
+    <button
+      type="button"
+      data-sidebar-show-more-threads=""
+      aria-expanded={expanded}
+      onClick={onToggle}
+      className={cn(
+        SIDEBAR_ROW_BASE_CLASS,
+        COARSE_POINTER_ROW_HEIGHT_CLASS,
+        SIDEBAR_GROUP_TEXT_CLASS,
+        "relative cursor-pointer text-left text-xs outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
+      )}
+      style={getSidebarTreeRowStyle(depth)}
+    >
+      {treeBranch ? <SidebarTreeBranch kind={treeBranch} /> : null}
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        <Icon
+          name="ChevronRight"
+          aria-hidden
+          className={cn("size-3", expanded ? "-rotate-90" : "rotate-90")}
+        />
+      </span>
+      <span data-sidebar-show-more-label="" className="min-w-0 flex-1 truncate">
+        {expanded ? "Show less" : `Show ${hiddenCount} more`}
+      </span>
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center justify-center",
+          COARSE_POINTER_ROW_ACTION_SIZE_CLASS,
+        )}
+      >
+        <ThreadStatusGlyph
+          indicator={rollup.indicator}
+          rowStatus={rollup.rowStatus}
+        />
+      </span>
+    </button>
+  );
+}
+
+/**
+ * The first `limit` top-level items and a Show more row for the rest; the
+ * open thread and threads that are working or need attention stay visible.
+ * The list folds back when the tree unmounts, as its project or bot
+ * folds.
+ */
+export function useLimitedThreadItems({
+  items,
+  limit,
+  selectedThreadId,
+  depth,
+  treeEnd,
+}: {
+  items: readonly ProjectThreadItem[];
+  limit: number;
+  selectedThreadId?: string;
+  depth: number;
+  /** The branch the Show more row draws, when the list hangs from a line. */
+  treeEnd?: SidebarTreeBranchKind;
+}): { items: readonly ProjectThreadItem[]; footer: ReactNode } {
+  const [expanded, setExpanded] = useState(false);
+  const draftThreadIds = useDraftThreadIds();
+  const limited = useMemo(
+    () =>
+      limitItems(
+        items,
+        limit,
+        (item) =>
+          (selectedThreadId !== undefined &&
+            projectThreadItemContainsThread(item, selectedThreadId)) ||
+          itemNeedsAttention(item, draftThreadIds),
+      ),
+    [items, limit, selectedThreadId, draftThreadIds],
+  );
+  const hiddenThreads = useMemo(() => {
+    const shown = new Set(limited.items);
+    return getProjectThreadItemDescendants(
+      items.filter((item) => !shown.has(item)),
+    );
+  }, [items, limited.items]);
+  if (limited.hiddenCount === 0) return { items, footer: null };
+  return {
+    items: expanded ? items : limited.items,
+    footer: (
+      <ShowMoreThreadsRow
+        hiddenThreads={hiddenThreads}
+        hiddenCount={limited.hiddenCount}
+        expanded={expanded}
+        depth={depth}
+        treeBranch={treeEnd}
+        onToggle={() => setExpanded((value) => !value)}
+      />
+    ),
+  };
 }
 
 export const ProjectThreadTree = memo(function ProjectThreadTree({
@@ -1819,6 +2015,8 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
   onProjectSelect,
   onToggleThreadCollapsed,
   onToggleEnvironmentCollapsed,
+  depthOffset,
+  limit = 0,
 }: ProjectThreadTreeProps) {
   const projectThreads =
     threadListState.status === "ready"
@@ -1844,6 +2042,13 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
     ],
   );
 
+  const limited = useLimitedThreadItems({
+    items: rootItems,
+    limit,
+    selectedThreadId,
+    depth: depthOffset ?? 0,
+  });
+
   if (threadListState.status === "loading") {
     return <ThreadTreeLoadingSkeleton />;
   }
@@ -1853,7 +2058,7 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
       <ThreadListEmptyState
         message={
           threadListState.status === "unavailable"
-            ? "Threads unavailable"
+            ? strings.tasksUnavailable
             : undefined
         }
         className={PROJECT_THREAD_TREE_EMPTY_STATE_CLASS}
@@ -1863,10 +2068,12 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
 
   return (
     <SectionThreadTreeItems
-      items={rootItems}
+      items={limited.items}
+      footer={limited.footer}
       sectionDnd={dndParentKey !== undefined ? sectionDnd : null}
       projectId={projectId}
       sortableParentKey={projectId}
+      depthOffset={depthOffset}
       selectedThreadId={selectedThreadId}
       collapsedThreadIds={collapsedThreadIds}
       collapsedEnvironmentIds={collapsedEnvironmentIds}
@@ -1976,7 +2183,7 @@ export const ChronologicalSectionThreadSections = memo(
       <ThreadListEmptyState
         message={
           threadListState.status === "unavailable"
-            ? "Threads unavailable"
+            ? strings.tasksUnavailable
             : undefined
         }
         className={PROJECT_THREAD_TREE_EMPTY_STATE_CLASS}
@@ -2025,7 +2232,7 @@ export const ChronologicalSectionThreadSections = memo(
     const visibilityGroups: ThreadListVisibilityGroup[] = [
       {
         id: "threads",
-        title: "Threads",
+        title: strings.tasks,
         threads: looseThreads,
         onNewThread: onCreateThread,
         renderContent: (close: () => void) => (
@@ -2167,6 +2374,7 @@ function ProjectRowComponent({
   const [isRemoveDialogOpen, setIsRemoveDialogOpen] = useState(false);
   const [isRemovePending, setIsRemovePending] = useState(false);
   const isActionsOpen = isDropdownActionsOpen || isContextActionsOpen;
+  const threadsPerProject = useAtomValue(sidebarThreadsPerProjectAtom);
   const projectThreads = useMemo(
     () =>
       isCollapsed && threadListState.status === "ready"
@@ -2266,6 +2474,7 @@ function ProjectRowComponent({
               onProjectSelect={onProjectSelect}
               onToggleThreadCollapsed={onToggleThreadCollapsed}
               onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
+              limit={threadsPerProject}
             />
           </TopLevelSidebarSection>
         </div>
@@ -2276,7 +2485,7 @@ function ProjectRowComponent({
       >
         <ConfirmDeleteDialogContent
           title={`Remove ${project.name}?`}
-          description="The project and its threads are removed from bb. This cannot be undone."
+          description={strings.removeProjectHint}
           confirmLabel="Remove project"
           pending={isRemovePending}
           onConfirm={confirmRemove}

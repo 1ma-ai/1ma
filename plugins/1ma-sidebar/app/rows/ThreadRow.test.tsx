@@ -274,7 +274,7 @@ function statusGlyph(): HTMLElement {
 
 function openActionsMenu() {
   fireEvent.pointerDown(
-    screen.getByRole("button", { name: "Thread actions" }),
+    screen.getByRole("button", { name: "Task actions" }),
     {
       button: 0,
     },
@@ -334,7 +334,7 @@ function hostThreadActions({
         thread.pinnedAt === null ? "Pin" : "PinOff",
       ),
       ...(thread.parentThreadId === null && !isArchived
-        ? [entry("thread-list/move", "Move to section", "SectionMove")]
+        ? [entry("1ma-sidebar/move", "Move to section", "SectionMove")]
         : []),
       entry("bb--core/rename", "Rename", "Edit", async () => {
         requestRename(thread.id);
@@ -356,17 +356,17 @@ vi.mock("@/components/ui/hooks/use-pointer-coarse", () => ({
 
 async function expectRenamePresentation(outcome: RenamePresentationOutcome) {
   if (outcome === "none") {
-    expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Task name" })).toBeNull();
     return;
   }
-  const input = await screen.findByRole("textbox", { name: "Thread name" });
+  const input = await screen.findByRole("textbox", { name: "Task name" });
   expect(input).toHaveProperty("value", "Thread");
   expect(input.closest('[role="dialog"]') === null ? "inline" : "dialog").toBe(
     outcome,
   );
   fireEvent.keyDown(input, { key: "Escape" });
   await waitFor(() =>
-    expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull(),
+    expect(screen.queryByRole("textbox", { name: "Task name" })).toBeNull(),
   );
 }
 
@@ -383,7 +383,7 @@ describe("ThreadRow", () => {
   it.each([
     ["meta", { metaKey: true }],
     ["ctrl", { ctrlKey: true }],
-  ])("opens the thread in a split on %s-click", (_label, modifier) => {
+  ])("opens the task in a split on %s-click", (_label, modifier) => {
     const slot = renderThreadRow();
     const link = screen.getByRole("link", { name: "Open Thread" });
     const event = fireEvent.click(link, modifier);
@@ -473,7 +473,7 @@ describe("ThreadRow", () => {
         for (const keepingTarget of [
           row,
           link,
-          screen.getByRole("button", { name: "Thread actions" }),
+          screen.getByRole("button", { name: "Task actions" }),
           menu,
         ]) {
           fireEvent.pointerDown(keepingTarget);
@@ -547,7 +547,7 @@ describe("ThreadRow", () => {
       Array.from(controls?.querySelectorAll("button") ?? []).map((button) =>
         button.getAttribute("aria-label"),
       ),
-    ).toEqual(["Pin", "Copy link", "Archive", "Thread actions"]);
+    ).toEqual(["Pin", "Copy link", "Archive", "Task actions"]);
     expect(
       document
         .querySelector<HTMLElement>(".bb-sidebar-hover-actions-inset")
@@ -561,7 +561,7 @@ describe("ThreadRow", () => {
 
   it("skips row action keys that have no action for the thread", () => {
     getDefaultStore().set(preferenceValueAtom("rowActions"), [
-      "thread-list/move",
+      "1ma-sidebar/move",
       "plugin-gone/action",
       "bb--core/archive",
     ]);
@@ -587,7 +587,7 @@ describe("ThreadRow", () => {
         "bb--core/rename",
       ]);
       renderThreadRow({ isCompactViewport: compact });
-      fireEvent.click(screen.getByRole("button", { name: "Thread actions" }));
+      fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
       await expectRenamePresentation(menu);
       fireEvent.click(screen.getByRole("button", { name: "Rename" }));
@@ -625,7 +625,7 @@ describe("ThreadRow", () => {
     },
   );
 
-  it("clocks a thread with queued work, and drops the clock once it runs", () => {
+  it("clocks a task with queued work, and drops the clock once it runs", () => {
     const { rerenderThreadRow } = renderThreadRow({
       thread: createThread({
         lastReadAt: 1,
@@ -660,7 +660,7 @@ describe("ThreadRow", () => {
     expect(renderedIndicators()).toEqual(["unread-success"]);
   });
 
-  it("tells a failed queued row apart from a failed thread", () => {
+  it("tells a failed queued row apart from a failed task", () => {
     renderThreadRow({
       thread: createThread({
         lastReadAt: 1,
@@ -938,7 +938,7 @@ describe("ThreadRow", () => {
     });
 
     fireEvent.doubleClick(screen.getByText("Thread"));
-    const input = await screen.findByRole("textbox", { name: "Thread name" });
+    const input = await screen.findByRole("textbox", { name: "Task name" });
     expect(input).toHaveProperty("value", "Thread");
 
     fireEvent.change(input, { target: { value: "Renamed thread" } });
@@ -953,7 +953,7 @@ describe("ThreadRow", () => {
       ]);
     });
     await waitFor(() => {
-      expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Task name" })).toBeNull();
     });
     expect(screen.getByText("Thread")).not.toBeNull();
   });
@@ -966,7 +966,7 @@ describe("ThreadRow", () => {
     expect(fireEvent.click(link, { detail: 1 })).toBe(true);
     expect(fireEvent.click(link, { detail: 2 })).toBe(false);
     expect(
-      await screen.findByRole("textbox", { name: "Thread name" }),
+      await screen.findByRole("textbox", { name: "Task name" }),
     ).toHaveProperty("value", "Thread");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -995,7 +995,7 @@ describe("ThreadRow", () => {
 
     fireEvent.doubleClick(screen.getByText("Thread"));
     fireEvent.pointerDown(
-      await screen.findByRole("textbox", { name: "Thread name" }),
+      await screen.findByRole("textbox", { name: "Task name" }),
     );
 
     expect(onPointerDown).not.toHaveBeenCalled();
@@ -1109,7 +1109,7 @@ describe("ThreadRow", () => {
     });
 
     expect(
-      await screen.findByRole("textbox", { name: "Thread name" }),
+      await screen.findByRole("textbox", { name: "Task name" }),
     ).toHaveProperty("value", "Thread");
   });
 });

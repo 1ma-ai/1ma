@@ -23,6 +23,7 @@ import {
   sidebarSortDirectionAtom,
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
+  sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
 import type { OrganizationMode } from "../../shared/preferences.js";
 
@@ -176,6 +177,38 @@ describe("sidebar header controls", () => {
     expect(store.get(sidebarOrganizationModeAtom)).toBe("project");
     expect(store.get(sidebarEnvironmentGroupingAtom)).toBe(false);
     expect(screen.queryByRole("menuitem", { name: /^Reset/ })).toBeNull();
+  });
+
+  it("sets how many threads each project shows, in project mode only", async () => {
+    const { store } = setup();
+    act(() => store.set(sidebarThreadsPerProjectAtom, 5));
+    await openMenu();
+    await openSubmenu("Organize");
+    const group = await screen.findByRole("group", {
+      name: "Tasks per project",
+    });
+    const options = Array.from(
+      group.querySelectorAll('[role="menuitemradio"]'),
+      (item) => [item.textContent, item.getAttribute("aria-checked")],
+    );
+    expect(options).toEqual([
+      ["5", "true"],
+      ["10", "false"],
+      ["All", "false"],
+    ]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "All" }));
+    expect(store.get(sidebarThreadsPerProjectAtom)).toBe(0);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "10" }));
+    expect(store.get(sidebarThreadsPerProjectAtom)).toBe(10);
+    cleanup();
+
+    setup("Pinned", false, "chronological");
+    await openMenu();
+    await openSubmenu("Organize");
+    await screen.findByRole("menuitemcheckbox", { name: "Provider icons" });
+    expect(
+      screen.queryByRole("group", { name: "Tasks per project" }),
+    ).toBeNull();
   });
 
   it("resolves legacy sort, toggles direction, and resets it for another field", async () => {
