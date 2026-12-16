@@ -14,54 +14,55 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  apps/cli/package.json                         |  1 +
  .../__tests__/cli-entry-errors.e2e.test.ts    |  6 +-
- .../src/__tests__/command-resolution.test.ts  |  4 +-
- .../src/__tests__/commander-errors.test.ts    |  8 +--
+ .../src/__tests__/command-resolution.test.ts  | 23 +++++-
+ .../src/__tests__/commander-errors.test.ts    |  8 +-
  apps/cli/src/__tests__/startup-graph.test.ts  |  4 +-
  apps/cli/src/command-resolution.ts            |  6 +-
- apps/cli/src/index.ts                         |  2 +-
- apps/host-daemon/scripts/build-bundles.mjs    | 18 +++--
- .../host-daemon/src/runtime-shell-env.test.ts |  6 +-
+ apps/cli/src/main.ts                          |  2 +-
+ apps/host-daemon/scripts/build-bundles.mjs    | 18 +++-
+ .../host-daemon/src/runtime-shell-env.test.ts | 74 ++++++++++++++++-
  apps/host-daemon/src/runtime-shell-env.ts     |  3 +-
  .../src/services/install/bb-app-artifact.ts   | 14 ++--
  .../server/src/services/system/cli-command.ts |  3 +-
  apps/server/test/app/bb-app-artifact.test.ts  |  7 ++
- .../test/environments/create-steps.test.ts    | 16 ++---
- .../environments/environment-holds.test.ts    | 18 ++---
- apps/server/test/system/cli-command.test.ts   | 43 ++++++++----
- .../threads/thread-create-helpers.test.ts     |  6 +-
+ .../test/environments/create-steps.test.ts    | 16 ++--
+ .../environments/environment-holds.test.ts    | 18 ++--
+ apps/server/test/system/cli-command.test.ts   | 43 +++++++---
+ .../threads/thread-create-helpers.test.ts     | 82 ++++++++++++++++++-
  packages/bb-app/package.json                  |  3 +
- packages/bb-app/scripts/build-host.mjs        | 25 ++++---
+ packages/bb-app/scripts/build-host.mjs        | 25 +++---
  packages/bb-app/scripts/build.mjs             |  7 ++
- packages/bb-app/src/cli-launcher.ts           | 31 +++++++--
- packages/bb-app/src/launcher.ts               | 66 ++++++++++---------
- packages/bb-app/test/cli-launcher.test.ts     | 16 +++++
+ packages/bb-app/src/cli-launcher.ts           | 31 +++++--
+ packages/bb-app/src/launcher.ts               | 66 ++++++++-------
+ packages/bb-app/test/cli-launcher.test.ts     | 16 ++++
  .../bb-app/test/host-daemon-startup.test.mjs  |  1 +
- packages/bb-app/test/index.test.ts            |  9 ++-
+ packages/bb-app/test/index.test.ts            |  9 +-
  .../test/startup-runtime-record.test.ts       |  1 +
  .../timeline/compute-muted-prefix-length.ts   |  4 +-
- .../test/compute-muted-prefix-length.test.ts  |  6 ++
+ .../test/compute-muted-prefix-length.test.ts  | 11 +++
  packages/config/src/cli-command.ts            |  3 +
  packages/db/test/migrate.test.ts              |  2 +-
  packages/domain/src/app-settings.ts           |  2 +-
- packages/domain/test/app-settings.test.ts     |  2 +-
- packages/process-utils/src/host-toolchain.ts  | 25 +++----
- .../process-utils/test/host-toolchain.test.ts | 22 +++++++
+ packages/domain/test/app-settings.test.ts     |  9 ++
+ packages/process-utils/src/host-toolchain.ts  | 25 +++---
+ .../process-utils/test/host-toolchain.test.ts | 22 +++++
  .../src/templates/agent-thread-message.md     |  2 +-
- packages/templates/test/templates.test.ts     |  2 +-
+ packages/templates/test/templates.test.ts     | 22 +++++
  .../thread-view/src/agent-message-envelope.ts |  2 +-
  packages/thread-view/src/tool-call-parsing.ts |  4 +-
  .../test/tool-call-parsing.test.ts            |  2 +
- .../test/user-message-parsing.test.ts         | 25 +++++++
+ .../test/user-message-parsing.test.ts         | 25 ++++++
  plugins/automations/src/automations.test.ts   |  4 +-
  plugins/automations/src/cli.ts                |  2 +-
  plugins/automations/src/script-runner.ts      |  2 +-
  plugins/bb-guide/introduction.ts              |  2 +-
- plugins/mcp/src/cli-runner.test.ts            | 18 +++++
+ plugins/mcp/src/cli-runner.test.ts            | 18 ++++
  plugins/mcp/src/cli-runner.ts                 |  2 +-
- 46 files changed, 322 insertions(+), 135 deletions(-)
+ 46 files changed, 524 insertions(+), 128 deletions(-)
+ create mode 100644 packages/templates/test/templates.test.ts
 
 diff --git a/apps/cli/package.json b/apps/cli/package.json
-index 915409b..5e5fc89 100644
+index 4a7250f..33d703d 100644
 --- a/apps/cli/package.json
 +++ b/apps/cli/package.json
 @@ -3,6 +3,7 @@
@@ -104,10 +105,19 @@ index 5e614c3..1a43497 100644
  
    it("prints the JSON envelope when the server is down", async () => {
 diff --git a/apps/cli/src/__tests__/command-resolution.test.ts b/apps/cli/src/__tests__/command-resolution.test.ts
-index dfb7fef..6a20549 100644
+index bbebaa5..6a20549 100644
 --- a/apps/cli/src/__tests__/command-resolution.test.ts
 +++ b/apps/cli/src/__tests__/command-resolution.test.ts
-@@ -10,7 +10,7 @@ import {
+@@ -1,6 +1,8 @@
+ import { Command } from "commander";
+ import { describe, expect, it } from "vitest";
+ import {
++  formatOptionList,
++  formatUsageLine,
+   hasHelpFlag,
+   resolveInvocation,
+   suggestCommand,
+@@ -8,7 +10,7 @@ import {
  } from "../command-resolution.js";
  
  function buildProgram(): Command {
@@ -116,15 +126,29 @@ index dfb7fef..6a20549 100644
    const thread = program.command("thread");
    thread.command("show [id]").aliases(["get"]).option("--json");
    thread.command("tell <id> [message]").option("--mode <mode>");
-@@ -135,7 +135,7 @@ describe("usage formatting", () => {
-       new Command().createOption("--thread <id>").hideHelp(),
-     );
-     expect(formatUsageLine(invocation)).toBe(
--      "Usage: bb terminal output [options] <terminalId>",
+@@ -121,3 +123,22 @@ describe("suggestOption", () => {
+     expect(suggestOption(output, "--frobnicate")).toBeNull();
+   });
+ });
++
++describe("usage formatting", () => {
++  it("prints the full command path and hides hidden options", () => {
++    const program = buildProgram();
++    const invocation = resolveInvocation(
++      program,
++      argv("terminal", "output", "term_1"),
++    );
++    invocation.command.addOption(
++      new Command().createOption("--thread <id>").hideHelp(),
++    );
++    expect(formatUsageLine(invocation)).toBe(
 +      "Usage: 1ma terminal output [options] <terminalId>",
-     );
-     expect(formatOptionList(invocation.command)).toBe(
-       "--tail-bytes <n>, --json",
++    );
++    expect(formatOptionList(invocation.command)).toBe(
++      "--tail-bytes <n>, --json",
++    );
++  });
++});
 diff --git a/apps/cli/src/__tests__/commander-errors.test.ts b/apps/cli/src/__tests__/commander-errors.test.ts
 index fbb267f..230dc81 100644
 --- a/apps/cli/src/__tests__/commander-errors.test.ts
@@ -166,10 +190,10 @@ index fbb267f..230dc81 100644
    });
  });
 diff --git a/apps/cli/src/__tests__/startup-graph.test.ts b/apps/cli/src/__tests__/startup-graph.test.ts
-index 20bcb2c..cddcdb6 100644
+index 7e3d3be..1eb3428 100644
 --- a/apps/cli/src/__tests__/startup-graph.test.ts
 +++ b/apps/cli/src/__tests__/startup-graph.test.ts
-@@ -144,7 +144,7 @@ describe("bb startup module graph", () => {
+@@ -140,7 +140,7 @@ describe("bb startup module graph", () => {
    it("loads only the named command group for `bb thread`", async () => {
      const run = await runCli("source", ["thread", "--help"]);
  
@@ -178,7 +202,7 @@ index 20bcb2c..cddcdb6 100644
      expect(loaded(run, "/apps/cli/src/commands/thread/index.ts")).toHaveLength(
        1,
      );
-@@ -241,7 +241,7 @@ describe("bb startup module graph", () => {
+@@ -231,7 +231,7 @@ describe("bb startup module graph", () => {
      it("loads only the thread chunk for `bb thread`", async () => {
        const run = await runCli("dist", ["thread", "--help"]);
  
@@ -203,11 +227,11 @@ index 139d177..fb104a5 100644
 +  const prefix = [program.name(), ...invocation.path].join(" ");
    return `Usage: ${prefix} ${invocation.command.usage()}`.trimEnd();
  }
-diff --git a/apps/cli/src/index.ts b/apps/cli/src/index.ts
-index d0ad5c7..d2e73bb 100644
---- a/apps/cli/src/index.ts
-+++ b/apps/cli/src/index.ts
-@@ -19,7 +19,7 @@ maybeReexecViaBbCli();
+diff --git a/apps/cli/src/main.ts b/apps/cli/src/main.ts
+index ce85a31..c2ac630 100644
+--- a/apps/cli/src/main.ts
++++ b/apps/cli/src/main.ts
+@@ -14,7 +14,7 @@ maybeReexecViaBbCli();
  const program = new Command();
  
  program
@@ -253,38 +277,97 @@ index fdfff1c..06668d4 100644
  
  void main().catch((error) => {
 diff --git a/apps/host-daemon/src/runtime-shell-env.test.ts b/apps/host-daemon/src/runtime-shell-env.test.ts
-index 5bce122..6401c07 100644
+index 2cac3f2..398df02 100644
 --- a/apps/host-daemon/src/runtime-shell-env.test.ts
 +++ b/apps/host-daemon/src/runtime-shell-env.test.ts
-@@ -227,7 +227,7 @@ describe("prepareRuntimeShellEnv", () => {
+@@ -229,12 +229,84 @@ describe("prepareRuntimeShellEnv", () => {
        }),
      ).toEqual({
        PATH: `/tmp/bb-bin${delimiter}/usr/bin`,
 -      BB_CLI: path.resolve("/tmp/bb-bin", "bb"),
 +      BB_CLI: path.resolve("/tmp/bb-bin", "1ma"),
+       BB_DATA_DIR: "/tmp/bb-data",
        BB_SERVER_URL: "http://127.0.0.1:3334",
        BB_HOST_DAEMON_PORT: "3002",
-     });
-@@ -279,7 +279,7 @@ describe("prepareRuntimeShellEnv", () => {
-       }),
-     ).toEqual({
-       PATH: `/tmp/bb-bin${delimiter}/usr/local/bin:/usr/bin`,
--      BB_CLI: path.resolve("/tmp/bb-bin", "bb"),
-+      BB_CLI: path.resolve("/tmp/bb-bin", "1ma"),
-       BB_SERVER_URL: "http://127.0.0.1:3334",
-       BB_HOST_DAEMON_PORT: "3002",
-     });
-@@ -294,7 +294,7 @@ describe("prepareRuntimeShellEnv", () => {
-       }),
-     ).toEqual({
-       PATH: `/tmp/bb-bin${delimiter}/usr/bin`,
--      BB_CLI: path.resolve("/tmp/bb-bin", "bb"),
-+      BB_CLI: path.resolve("/tmp/bb-bin", "1ma"),
-       BB_SERVER_URL: "http://127.0.0.1:3334",
      });
    });
++
++  it("sets the PowerShell execution policy it is given and none otherwise", () => {
++    const options = {
++      dataDir: "/tmp/bb-data",
++      bbExecutableDirectory: "C:\\bb",
++      inheritedPath: "C:\\Windows",
++      serverUrl: "http://127.0.0.1:43123",
++    };
++
++    expect(
++      prepareRuntimeShellEnv({
++        ...options,
++        powershellExecutionPolicy: "RemoteSigned",
++      }),
++    ).toMatchObject({ PSExecutionPolicyPreference: "RemoteSigned" });
++    expect(
++      prepareRuntimeShellEnv({ ...options, powershellExecutionPolicy: null }),
++    ).not.toHaveProperty("PSExecutionPolicyPreference");
++    expect(prepareRuntimeShellEnv(options)).not.toHaveProperty(
++      "PSExecutionPolicyPreference",
++    );
++  });
++
++  it("uses an explicit bbExecutablePath for BB_CLI", () => {
++    expect(
++      prepareRuntimeShellEnv({
++        dataDir: "/tmp/bb-data",
++        bbExecutableDirectory: "/tmp/bb-bin",
++        bbExecutablePath: "/opt/custom/bb",
++        inheritedPath: "/usr/bin",
++        serverUrl: "http://127.0.0.1:3334",
++      }),
++    ).toMatchObject({
++      BB_CLI: "/opt/custom/bb",
++      PATH: `/tmp/bb-bin${delimiter}/usr/bin`,
++    });
++  });
++
++  it("falls back to process.env.PATH when inheritedPath is omitted", () => {
++    vi.stubEnv("PATH", "/usr/local/bin:/usr/bin");
++
++    expect(
++      prepareRuntimeShellEnv({
++        dataDir: "/tmp/bb-data",
++        bbExecutableDirectory: "/tmp/bb-bin",
++        hostDaemonPort: 3002,
++        serverUrl: "http://127.0.0.1:3334",
++      }),
++    ).toEqual({
++      PATH: `/tmp/bb-bin${delimiter}/usr/local/bin:/usr/bin`,
++      BB_CLI: path.resolve("/tmp/bb-bin", "1ma"),
++      BB_DATA_DIR: "/tmp/bb-data",
++      BB_SERVER_URL: "http://127.0.0.1:3334",
++      BB_HOST_DAEMON_PORT: "3002",
++    });
++  });
++
++  it("omits the host daemon port when the local API is disabled", () => {
++    expect(
++      prepareRuntimeShellEnv({
++        dataDir: "/tmp/bb-data",
++        bbExecutableDirectory: "/tmp/bb-bin",
++        inheritedPath: "/usr/bin",
++        serverUrl: "http://127.0.0.1:3334",
++      }),
++    ).toEqual({
++      PATH: `/tmp/bb-bin${delimiter}/usr/bin`,
++      BB_CLI: path.resolve("/tmp/bb-bin", "1ma"),
++      BB_DATA_DIR: "/tmp/bb-data",
++      BB_SERVER_URL: "http://127.0.0.1:3334",
++    });
++  });
+ });
+ 
+ describe("resolvePowerShellExecutionPolicyDefault", () => {
 diff --git a/apps/host-daemon/src/runtime-shell-env.ts b/apps/host-daemon/src/runtime-shell-env.ts
-index 52219d0..a905afc 100644
+index 49847d1..3b46668 100644
 --- a/apps/host-daemon/src/runtime-shell-env.ts
 +++ b/apps/host-daemon/src/runtime-shell-env.ts
 @@ -4,6 +4,7 @@ import fs from "node:fs/promises";
@@ -295,7 +378,7 @@ index 52219d0..a905afc 100644
  import { assignIfDefined } from "@bb/config/objects";
  
  interface ResolveLocalBbExecutablePathOptions {
-@@ -383,7 +384,7 @@ export async function resolveLocalBbExecutablePath(
+@@ -384,7 +385,7 @@ export async function resolveLocalBbExecutablePath(
  export function resolveBbExecutablePathInDirectory(
    bbExecutableDirectory: string,
  ): string {
@@ -305,7 +388,7 @@ index 52219d0..a905afc 100644
  
  export function prepareRuntimeShellEnv(
 diff --git a/apps/server/src/services/install/bb-app-artifact.ts b/apps/server/src/services/install/bb-app-artifact.ts
-index 86450a6..c10be91 100644
+index 3103126..ce4a854 100644
 --- a/apps/server/src/services/install/bb-app-artifact.ts
 +++ b/apps/server/src/services/install/bb-app-artifact.ts
 @@ -19,6 +19,7 @@ import {
@@ -422,10 +505,10 @@ index 596be87..9ff9270 100644
            "bb-app": "dist/bb-app.js",
            "bb-host-daemon": "dist/bb-host-daemon.js",
 diff --git a/apps/server/test/environments/create-steps.test.ts b/apps/server/test/environments/create-steps.test.ts
-index a65e064..6ca66e4 100644
+index 53d7d0d..7f9be0d 100644
 --- a/apps/server/test/environments/create-steps.test.ts
 +++ b/apps/server/test/environments/create-steps.test.ts
-@@ -270,7 +270,7 @@ describe("KT1: setup is a durable request inside create", () => {
+@@ -272,7 +272,7 @@ describe("KT1: setup is a durable request inside create", () => {
        expect(threadStarts(harness, thread.id)).toEqual([]);
  
        title.resolve("Create steps primitives");
@@ -434,7 +517,7 @@ index a65e064..6ca66e4 100644
        const inspect = await attachCommand(harness, environmentId);
        expect(attachOf(inspect).initiator).toMatchObject({
          threadId: thread.id,
-@@ -343,7 +343,7 @@ describe("KT1: setup is a durable request inside create", () => {
+@@ -345,7 +345,7 @@ describe("KT1: setup is a durable request inside create", () => {
          .toBe(false);
        expect(getEnvironment(harness.db, environmentId)).toMatchObject({
          status: "error",
@@ -443,7 +526,7 @@ index a65e064..6ca66e4 100644
        });
        expect(threadStarts(harness, thread.id)).toEqual([]);
      });
-@@ -370,7 +370,7 @@ describe("KT1: a held environment that requests setup", () => {
+@@ -372,7 +372,7 @@ describe("KT1: a held environment that requests setup", () => {
          .poll(() => getEnvironment(harness.db, id)?.createPending)
          .toBe(false);
        hooks.finish();
@@ -452,7 +535,7 @@ index a65e064..6ca66e4 100644
        await expect
          .poll(() => getEnvironment(harness.db, id)?.status)
          .toBe("ready");
-@@ -514,14 +514,14 @@ describe("KT1: restart after setup finished, before create returned", () => {
+@@ -516,14 +516,14 @@ describe("KT1: restart after setup finished, before create returned", () => {
        });
        const inspect = await attachCommand(harness, row.id);
        expect(hooks.runs).toEqual([]);
@@ -469,7 +552,7 @@ index a65e064..6ca66e4 100644
        });
        expect(pendingAttaches(harness)).toEqual([]);
        expect(setupRows(harness)).toEqual([
-@@ -685,7 +685,7 @@ describe("review fixes", () => {
+@@ -688,7 +688,7 @@ describe("review fixes", () => {
        expect(thread.environmentId).toBe(id);
        hooks.finish();
        release();
@@ -478,7 +561,7 @@ index a65e064..6ca66e4 100644
        await waitForQueuedCommand(
          harness,
          ({ command }) =>
-@@ -807,13 +807,13 @@ describe("review fixes", () => {
+@@ -869,13 +869,13 @@ describe("review fixes", () => {
        await new Promise((resolve) => setTimeout(resolve, 50));
        expect(named).toBe(false);
        title.resolve("Held title");
@@ -495,10 +578,10 @@ index a65e064..6ca66e4 100644
    });
  });
 diff --git a/apps/server/test/environments/environment-holds.test.ts b/apps/server/test/environments/environment-holds.test.ts
-index 417979f..7527817 100644
+index 4d1a637..1450a52 100644
 --- a/apps/server/test/environments/environment-holds.test.ts
 +++ b/apps/server/test/environments/environment-holds.test.ts
-@@ -252,7 +252,7 @@ async function finishSetup(
+@@ -253,7 +253,7 @@ async function finishSetup(
      path: queued.command.path,
      isGitRepo: true,
      isWorktree: true,
@@ -507,7 +590,7 @@ index 417979f..7527817 100644
      defaultBranch: "main",
      transcript: [],
    });
-@@ -315,7 +315,7 @@ describe("environments created before threads", () => {
+@@ -316,7 +316,7 @@ describe("environments created before threads", () => {
              projectId: project.id,
            },
            thread: null,
@@ -516,7 +599,7 @@ index 417979f..7527817 100644
            pathKey: created.id,
          },
        ]);
-@@ -324,7 +324,7 @@ describe("environments created before threads", () => {
+@@ -325,7 +325,7 @@ describe("environments created before threads", () => {
          ownerThreadId: null,
          claimPath: null,
          path: `/tmp/holds/${created.id}`,
@@ -525,7 +608,7 @@ index 417979f..7527817 100644
        });
        expect(setupRows(harness)).toEqual([
          expect.objectContaining({
-@@ -430,7 +430,7 @@ describe("environments created before threads", () => {
+@@ -433,7 +433,7 @@ describe("environments created before threads", () => {
          path: attach.command.path,
          isGitRepo: true,
          isWorktree: true,
@@ -534,7 +617,7 @@ index 417979f..7527817 100644
          defaultBranch: "main",
          transcript: [],
        });
-@@ -510,7 +510,7 @@ describe("plugin holds", () => {
+@@ -515,7 +515,7 @@ describe("plugin holds", () => {
        await expect
          .poll(() => getThread(harness.db, thread.id)?.environmentId)
          .toBe(pooled.id);
@@ -543,7 +626,7 @@ index 417979f..7527817 100644
        expect(getEnvironment(harness.db, pooled.id)).toMatchObject({
          heldBy: null,
          status: "ready",
-@@ -750,7 +750,7 @@ describe("plugin holds", () => {
+@@ -755,7 +755,7 @@ describe("plugin holds", () => {
          heldBy: null,
          status: "ready",
          createPending: false,
@@ -552,7 +635,7 @@ index 417979f..7527817 100644
        });
      });
    });
-@@ -1057,7 +1057,7 @@ describe("plugin holds", () => {
+@@ -1062,7 +1062,7 @@ describe("plugin holds", () => {
        });
        await expect
          .poll(() => removed)
@@ -561,7 +644,7 @@ index 417979f..7527817 100644
        expect(threadStarts(harness, thread.id)).toEqual([]);
      });
    });
-@@ -1091,7 +1091,7 @@ describe("plugin holds", () => {
+@@ -1096,7 +1096,7 @@ describe("plugin holds", () => {
          .from(environments)
          .where(eq(environments.ownerThreadId, thread.id))
          .get()!;
@@ -570,7 +653,7 @@ index 417979f..7527817 100644
        adoptHeldEnvironment(
          harness.db,
          reservation,
-@@ -1209,7 +1209,7 @@ describe("plugin holds", () => {
+@@ -1215,7 +1215,7 @@ describe("plugin holds", () => {
          .poll(() => getEnvironment(harness.db, pooled.id)?.teardownStatus)
          .toBe("removed");
        expect(getEnvironment(harness.db, pooled.id)?.heldBy).toBeNull();
@@ -706,38 +789,101 @@ index d80ac55..0a06946 100644
  
    it("is unavailable when bb runs without a launcher, such as a source checkout", async () => {
 diff --git a/apps/server/test/threads/thread-create-helpers.test.ts b/apps/server/test/threads/thread-create-helpers.test.ts
-index d2a88c9..a2818a7 100644
+index 2004827..9cc9834 100644
 --- a/apps/server/test/threads/thread-create-helpers.test.ts
 +++ b/apps/server/test/threads/thread-create-helpers.test.ts
-@@ -40,7 +40,7 @@ describe("buildSuggestedBranchName", () => {
-         title: null,
-         id: "thr_abc123def456",
-       }),
--    ).toBe("bb/thr_abc123def456");
+@@ -9,8 +9,88 @@ import {
+   getOwnerUserId,
+ } from "@bb/db";
+ import { createMigratedConnection } from "@bb/db/testing";
++import { DEFAULT_MANAGED_BRANCH_PREFIX } from "@bb/domain";
+ import { ApiError } from "../../src/errors.js";
+-import { createThreadRecord } from "../../src/services/threads/thread-create-helpers.js";
++import {
++  buildSuggestedBranchName,
++  createThreadRecord,
++} from "../../src/services/threads/thread-create-helpers.js";
++import { sanitizeGeneratedBranchSlug } from "../../src/services/threads/title-generation.js";
++
++describe("sanitizeGeneratedBranchSlug", () => {
++  it("normalizes spaces, punctuation, and repeated separators", () => {
++    expect(sanitizeGeneratedBranchSlug("  Fix: login -- flow!!  ")).toBe(
++      "fix-login-flow",
++    );
++  });
++
++  it("rejects empty slugs", () => {
++    expect(sanitizeGeneratedBranchSlug("!!!")).toBeNull();
++  });
++
++  it("caps slugs before branch construction", () => {
++    expect(sanitizeGeneratedBranchSlug("a".repeat(80))).toHaveLength(48);
++  });
++});
++
++describe("buildSuggestedBranchName", () => {
++  it("falls back to the full thread ID", () => {
++    expect(
++      buildSuggestedBranchName({
++        branchPrefix: DEFAULT_MANAGED_BRANCH_PREFIX,
++        title: null,
++        id: "thr_abc123def456",
++      }),
 +    ).toBe("1ma/thr_abc123def456");
-   });
- 
-   it("includes a sanitized slug before the full thread ID", () => {
-@@ -50,7 +50,7 @@ describe("buildSuggestedBranchName", () => {
-         title: "Fix login flow!",
-         id: "thr_abc123def456",
-       }),
--    ).toBe("bb/fix-login-flow-thr_abc123def456");
++  });
++
++  it("includes a sanitized slug before the full thread ID", () => {
++    expect(
++      buildSuggestedBranchName({
++        branchPrefix: DEFAULT_MANAGED_BRANCH_PREFIX,
++        title: "Fix login flow!",
++        id: "thr_abc123def456",
++      }),
 +    ).toBe("1ma/fix-login-flow-thr_abc123def456");
-   });
- 
-   it("falls back to the full thread ID when the slug is empty after sanitizing", () => {
-@@ -60,7 +60,7 @@ describe("buildSuggestedBranchName", () => {
-         title: "!!!",
-         id: "thr_abc123def456",
-       }),
--    ).toBe("bb/thr_abc123def456");
++  });
++
++  it("falls back to the full thread ID when the slug is empty after sanitizing", () => {
++    expect(
++      buildSuggestedBranchName({
++        branchPrefix: DEFAULT_MANAGED_BRANCH_PREFIX,
++        title: "!!!",
++        id: "thr_abc123def456",
++      }),
 +    ).toBe("1ma/thr_abc123def456");
-   });
++  });
++
++  it("applies a configured prefix to both branch name shapes", () => {
++    expect(
++      buildSuggestedBranchName({
++        branchPrefix: "sawyer/wt-",
++        title: "Fix login flow!",
++        id: "thr_abc123def456",
++      }),
++    ).toBe("sawyer/wt-fix-login-flow-thr_abc123def456");
++    expect(
++      buildSuggestedBranchName({
++        branchPrefix: "sawyer/wt-",
++        title: null,
++        id: "thr_abc123def456",
++      }),
++    ).toBe("sawyer/wt-thr_abc123def456");
++  });
++
++  it("omits the prefix when it is empty", () => {
++    expect(
++      buildSuggestedBranchName({
++        branchPrefix: "",
++        title: "Fix login flow!",
++        id: "thr_abc123def456",
++      }),
++    ).toBe("fix-login-flow-thr_abc123def456");
++  });
++});
  
-   it("applies a configured prefix to both branch name shapes", () => {
+ describe("createThreadRecord", () => {
+   it.each([{}, { sendAt: Date.now() + 60_000 }])(
 diff --git a/packages/bb-app/package.json b/packages/bb-app/package.json
-index c314760..64ef660 100644
+index bcab535..e23ad86 100644
 --- a/packages/bb-app/package.json
 +++ b/packages/bb-app/package.json
 @@ -40,6 +40,7 @@
@@ -890,10 +1036,10 @@ index 0fa16e1..1b5f14f 100644
    electron: boolean;
    env: NodeJS.ProcessEnv;
 diff --git a/packages/bb-app/src/launcher.ts b/packages/bb-app/src/launcher.ts
-index b035ba7..d9e4f49 100644
+index bda92d3..5edd587 100644
 --- a/packages/bb-app/src/launcher.ts
 +++ b/packages/bb-app/src/launcher.ts
-@@ -107,6 +107,8 @@ import {
+@@ -108,6 +108,8 @@ import {
    type AppInstall,
  } from "@bb/config/app-install";
  import {
@@ -902,7 +1048,7 @@ index b035ba7..d9e4f49 100644
    CLI_LAUNCHER_ENV_NAME,
    CLI_REEXEC_ENV_NAME,
  } from "@bb/config/cli-command";
-@@ -114,6 +116,7 @@ import { z } from "zod";
+@@ -115,6 +117,7 @@ import { z } from "zod";
  import { resolveAppInstall } from "./app-install.js";
  import {
    formatCliLauncherPath,
@@ -910,7 +1056,7 @@ index b035ba7..d9e4f49 100644
    renderCliLauncher,
    resolveCliLauncherTarget,
    writeCliLauncher,
-@@ -2044,33 +2047,36 @@ async function runEnvCommand(args: RunEnvCommandArgs): Promise<void> {
+@@ -2089,33 +2092,36 @@ async function runEnvCommand(args: RunEnvCommandArgs): Promise<void> {
  async function writeOwnCliLauncher(
    context: BbAppStartContext,
  ): Promise<string | null> {
@@ -971,7 +1117,7 @@ index b035ba7..d9e4f49 100644
  }
  
  async function runClientCommand(args: RunClientCommandArgs): Promise<void> {
-@@ -2150,11 +2156,11 @@ async function runClientCommand(args: RunClientCommandArgs): Promise<void> {
+@@ -2195,11 +2201,11 @@ async function runClientCommand(args: RunClientCommandArgs): Promise<void> {
  function requiredHostArtifactPaths(context: BbAppStartContext): ArtifactPath[] {
    return [
      { kind: "file", label: "host daemon entry", path: context.daemonEntry },
@@ -987,7 +1133,7 @@ index b035ba7..d9e4f49 100644
      {
        kind: "chunk-dir",
        label: "bundled bb CLI chunks",
-@@ -2583,7 +2589,7 @@ export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
+@@ -2630,7 +2636,7 @@ export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
        : { [CLI_LAUNCHER_ENV_NAME]: args.cliLauncherPath }),
      BB_APP_VERSION: args.context.appVersion,
      [APP_SURFACE_ENV_NAME]: resolveServerAppSurface(args.env),
@@ -996,7 +1142,7 @@ index b035ba7..d9e4f49 100644
      BB_CLI_DIR: args.context.daemonBundleDir,
      BB_DATA_DIR: args.context.dataDir,
      BB_HOST_DAEMON_PORT: String(args.context.daemonPort),
-@@ -2762,7 +2768,7 @@ export async function runBundledCliCommand(
+@@ -2813,7 +2819,7 @@ export async function runBundledCliCommand(
        : (toOptionalString(args.env.BB_CLI) ?? null);
    const launch = resolveBundledCliLaunch({
      args: args.args,
@@ -1052,10 +1198,10 @@ index d510c78..0f92a0c 100644
      "bb-chunks/fixture.js",
      "bb-provider-bridge-worker.mjs",
 diff --git a/packages/bb-app/test/index.test.ts b/packages/bb-app/test/index.test.ts
-index b2dc704..977a69c 100644
+index 171385e..5e0ee2d 100644
 --- a/packages/bb-app/test/index.test.ts
 +++ b/packages/bb-app/test/index.test.ts
-@@ -580,7 +580,9 @@ describe("bb-app launcher", () => {
+@@ -576,7 +576,9 @@ describe("bb-app launcher", () => {
      });
  
      expect(context.dataDir).toBe(join("/home/tester", ".1ma"));
@@ -1066,7 +1212,7 @@ index b2dc704..977a69c 100644
      expect(context.envFile).toBe(join("/home/tester", ".1ma", "env.json"));
      expect(context.serverPort).toBe(38886);
      expect(context.daemonPort).toBe(38887);
-@@ -946,7 +948,7 @@ describe("bb-app launcher", () => {
+@@ -848,7 +850,7 @@ describe("bb-app launcher", () => {
      const daemonBundleDir = join(dataDir, "host-daemon");
      mkdirSync(daemonBundleDir);
      writeFileSync(
@@ -1075,7 +1221,7 @@ index b2dc704..977a69c 100644
        "require('node:fs').writeFileSync(process.argv[2], 'bundled')",
      );
      const context = { ...createTestStartContext(), dataDir, daemonBundleDir };
-@@ -2192,6 +2194,8 @@ describe("bb-app launcher", () => {
+@@ -2034,6 +2036,8 @@ describe("bb-app launcher", () => {
      expect(metadata.files).toContain(
        "host-daemon/dist/bb-plugin-host-worker.mjs",
      );
@@ -1084,7 +1230,7 @@ index b2dc704..977a69c 100644
      expect(metadata.files).toContain("host-daemon/dist/bb");
      expect(metadata.files).toContain("host-daemon/dist/bb.cmd");
      expect(metadata.files).toContain("host-daemon/dist/bb-chunks");
-@@ -2209,6 +2213,7 @@ describe("bb-app launcher", () => {
+@@ -2051,6 +2055,7 @@ describe("bb-app launcher", () => {
        for (const artifact of [
          context.serverEntry,
          context.daemonEntry,
@@ -1124,13 +1270,18 @@ index 1353ccb..2e1c4c1 100644
    if (closeIdx === -1) return 0;
    let endIdx = closeIdx + 1;
 diff --git a/packages/client-core/test/compute-muted-prefix-length.test.ts b/packages/client-core/test/compute-muted-prefix-length.test.ts
-index 8643c19..0f4d25d 100644
+index 7ed7a3b..d498021 100644
 --- a/packages/client-core/test/compute-muted-prefix-length.test.ts
 +++ b/packages/client-core/test/compute-muted-prefix-length.test.ts
-@@ -32,6 +32,12 @@ describe("computeMutedPrefixLength", () => {
-     expect(computeMutedPrefixLength("system", text)).toBe(text.length);
+@@ -12,6 +12,17 @@ describe("computeMutedPrefixLength", () => {
+     expect(text.slice(12)).toBe("Thread completed.");
    });
  
++  it("returns text.length when the entire text is the prefix", () => {
++    const text = "[bb system]";
++    expect(computeMutedPrefixLength("system", text)).toBe(text.length);
++  });
++
 +  it("handles the 1ma agent prefix shape", () => {
 +    const prefix = "[1ma message from thread:thr_sender]";
 +    const text = `${prefix}\n\nHi`;
@@ -1152,10 +1303,10 @@ index dbb7eb1..4863c25 100644
  export const CLI_REEXEC_ENV_NAME = "BB_CLI_REEXEC";
  
 diff --git a/packages/db/test/migrate.test.ts b/packages/db/test/migrate.test.ts
-index 5cdbf7e..f7ca2b3 100644
+index a9de195..2b22dd9 100644
 --- a/packages/db/test/migrate.test.ts
 +++ b/packages/db/test/migrate.test.ts
-@@ -1954,7 +1954,7 @@ describe("migrate", () => {
+@@ -1973,7 +1973,7 @@ describe("migrate", () => {
          streamerMode: false,
          allowFastServiceTier: true,
          telemetryEnabled: true,
@@ -1178,23 +1329,34 @@ index 63ee6a2..9de96a5 100644
  export const LOCAL_NETWORK_SERVER_ACCESS_PROVIDER_ID = "local-network";
  export const MANUAL_SERVER_ACCESS_PROVIDER_ID = "direct";
 diff --git a/packages/domain/test/app-settings.test.ts b/packages/domain/test/app-settings.test.ts
-index edc5e66..bdc9818 100644
+index 49e0df4..d56a224 100644
 --- a/packages/domain/test/app-settings.test.ts
 +++ b/packages/domain/test/app-settings.test.ts
-@@ -33,7 +33,7 @@ describe("managedBranchPrefixSchema", () => {
+@@ -1,5 +1,7 @@
+ import { describe, expect, it } from "vitest";
+ import {
++  appSettingsSchema,
++  defaultAppSettings,
+   managedBranchPrefixSchema,
+   MANAGED_BRANCH_PREFIX_MAX_LENGTH,
+ } from "../src/app-settings.js";
+@@ -29,4 +31,11 @@ describe("managedBranchPrefixSchema", () => {
+       expect(managedBranchPrefixSchema.safeParse(prefix).success).toBe(false);
+     }
    });
- 
-   it("defaults to the bb namespace", () => {
--    expect(defaultAppSettings.managedBranchPrefix).toBe("bb/");
++
++  it("defaults to the 1ma namespace", () => {
 +    expect(defaultAppSettings.managedBranchPrefix).toBe("1ma/");
-     expect(appSettingsSchema.parse(defaultAppSettings)).toEqual(
-       defaultAppSettings,
-     );
++    expect(appSettingsSchema.parse(defaultAppSettings)).toEqual(
++      defaultAppSettings,
++    );
++  });
+ });
 diff --git a/packages/process-utils/src/host-toolchain.ts b/packages/process-utils/src/host-toolchain.ts
-index f7c223f..96af0db 100644
+index 19a470d..03ab014 100644
 --- a/packages/process-utils/src/host-toolchain.ts
 +++ b/packages/process-utils/src/host-toolchain.ts
-@@ -32,6 +32,7 @@ const NETWORK_KEYS = [
+@@ -34,6 +34,7 @@ const NETWORK_KEYS = [
    "SSL_CERT_FILE",
    "SSL_CERT_DIR",
  ];
@@ -1202,7 +1364,7 @@ index f7c223f..96af0db 100644
  const SHELL_START = "__BB_SHELL_ENV_START__";
  const SHELL_END = "__BB_SHELL_ENV_END__";
  const PROBE_TIMEOUT_MS = 3000;
-@@ -321,11 +322,12 @@ export class HostToolchain {
+@@ -385,11 +386,12 @@ export class HostToolchain {
        options.cwd instanceof URL
          ? fileURLToPath(options.cwd)
          : (options.cwd ?? process.cwd());
@@ -1217,7 +1379,7 @@ index f7c223f..96af0db 100644
        ]) {
          if (
            candidate?.trim() &&
-@@ -345,16 +347,15 @@ export class HostToolchain {
+@@ -409,16 +411,15 @@ export class HostToolchain {
          ? `${extension};${pathExt ?? ".EXE;.COM;.CMD;.BAT"}`
          : pathExt,
      };
@@ -1244,7 +1406,7 @@ index f7c223f..96af0db 100644
    }
  
 diff --git a/packages/process-utils/test/host-toolchain.test.ts b/packages/process-utils/test/host-toolchain.test.ts
-index 6b93ff9..45de8a6 100644
+index ff8eff0..146212b 100644
 --- a/packages/process-utils/test/host-toolchain.test.ts
 +++ b/packages/process-utils/test/host-toolchain.test.ts
 @@ -185,6 +185,28 @@ describe.skipIf(process.platform === "win32")("host toolchain recovery", () => {
@@ -1289,18 +1451,33 @@ index c1cbc56..cc11e31 100644
  
  {{messageText}}
 diff --git a/packages/templates/test/templates.test.ts b/packages/templates/test/templates.test.ts
-index d79acd7..aed0a82 100644
---- a/packages/templates/test/templates.test.ts
+new file mode 100644
+index 0000000..e584847
+--- /dev/null
 +++ b/packages/templates/test/templates.test.ts
-@@ -31,7 +31,7 @@ describe("@bb/templates", () => {
- 
-     expect(rendered).toBe(
-       [
--        "[bb message from thread:thr_sender]",
+@@ -0,0 +1,22 @@
++import { describe, expect, it } from "vitest";
++import {
++  renderTemplate,
++} from "../src/index.js";
++
++describe("@bb/templates", () => {
++  it("renders agent thread messages without inline reply guidance", () => {
++    const rendered = renderTemplate("agentThreadMessage", {
++      senderThreadId: "thr_sender",
++      messageText: "Please check the failing test.",
++    });
++
++    expect(rendered).toBe(
++      [
 +        "[1ma message from thread:thr_sender]",
-         "",
-         "Please check the failing test.",
-       ].join("\n"),
++        "",
++        "Please check the failing test.",
++      ].join("\n"),
++    );
++  });
++
++});
 diff --git a/packages/thread-view/src/agent-message-envelope.ts b/packages/thread-view/src/agent-message-envelope.ts
 index f70499b..aff8cf9 100644
 --- a/packages/thread-view/src/agent-message-envelope.ts
@@ -1384,10 +1561,10 @@ index 2d6b17b..efa4138 100644
      const factory = createTimelineEventFactory({ threadId: "thread-1" });
      const row = factory.clientTurnRequested({
 diff --git a/plugins/automations/src/automations.test.ts b/plugins/automations/src/automations.test.ts
-index 51d4859..81b851a 100644
+index 691b8d3..223cb40 100644
 --- a/plugins/automations/src/automations.test.ts
 +++ b/plugins/automations/src/automations.test.ts
-@@ -1821,7 +1821,7 @@ describe("automation CLI --script-file", () => {
+@@ -1907,7 +1907,7 @@ describe("automation CLI --script-file", () => {
        expect(created.stdout).toContain(`Copied ${sourcePath}`);
        expect(created.stdout).toContain(`to ${storedPath}`);
        expect(created.stdout).toContain(
@@ -1396,7 +1573,7 @@ index 51d4859..81b851a 100644
        );
        expect(created.stdout).toContain("Working dir: /server/project");
  
-@@ -2040,7 +2040,7 @@ describe("automation CLI --script-file", () => {
+@@ -2126,7 +2126,7 @@ describe("automation CLI --script-file", () => {
        expect(created.exitCode).toBe(0);
        const automationId = idFrom(created.stdout);
        expect(created.stdout).toContain(
@@ -1406,10 +1583,10 @@ index 51d4859..81b851a 100644
  
        await writeFile(sourcePath, "echo two\n");
 diff --git a/plugins/automations/src/cli.ts b/plugins/automations/src/cli.ts
-index 052a815..7fa9630 100644
+index 49f381c..f9c0ef1 100644
 --- a/plugins/automations/src/cli.ts
 +++ b/plugins/automations/src/cli.ts
-@@ -967,7 +967,7 @@ function refreshScriptFileCommand(
+@@ -1018,7 +1018,7 @@ function refreshScriptFileCommand(
    source: ScriptFileSource,
  ): string {
    const argv = [
@@ -1419,7 +1596,7 @@ index 052a815..7fa9630 100644
      "update",
      automation.id,
 diff --git a/plugins/automations/src/script-runner.ts b/plugins/automations/src/script-runner.ts
-index da26e57..676b74a 100644
+index e2623e0..95a8a2b 100644
 --- a/plugins/automations/src/script-runner.ts
 +++ b/plugins/automations/src/script-runner.ts
 @@ -51,7 +51,7 @@ async function isDirectory(candidate: string): Promise<boolean> {
@@ -1445,7 +1622,7 @@ index ff95adb..1e2dae5 100644
    "- Use Markdown links for files, artifacts, and URLs you want the user to open; bb is a visual IDE and renders them as clickable links.",
    "- To understand an attached audio file, such as a voice memo, run `bb voice transcribe <path>`; it transcribes with the voice service the user configured in bb, so do not install or look for another transcription tool.",
 diff --git a/plugins/mcp/src/cli-runner.test.ts b/plugins/mcp/src/cli-runner.test.ts
-index 1dc78df..40606f6 100644
+index 7eeecea..8f70777 100644
 --- a/plugins/mcp/src/cli-runner.test.ts
 +++ b/plugins/mcp/src/cli-runner.test.ts
 @@ -14,6 +14,7 @@ import {
@@ -1481,10 +1658,10 @@ index 1dc78df..40606f6 100644
    it("points the CLI at this server and drops inherited thread context", () => {
      const env = cliEnvironment(
 diff --git a/plugins/mcp/src/cli-runner.ts b/plugins/mcp/src/cli-runner.ts
-index 59e22a3..841b0cd 100644
+index 7f10f26..f04aadd 100644
 --- a/plugins/mcp/src/cli-runner.ts
 +++ b/plugins/mcp/src/cli-runner.ts
-@@ -48,7 +48,7 @@ export class CliUnavailableError extends Error {
+@@ -49,7 +49,7 @@ export class CliUnavailableError extends Error {
  export async function resolveBbBinary(
    env: NodeJS.ProcessEnv,
  ): Promise<string | null> {

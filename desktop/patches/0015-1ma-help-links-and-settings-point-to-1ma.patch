@@ -22,13 +22,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../plugin/PluginSidebarFooterItems.test.tsx  |  29 +-
  .../components/settings/ReleaseNotesPanel.tsx |   4 +-
  .../UpdatesSettingsSection.stories.tsx        |  29 +-
- .../settings/UpdatesSettingsSection.test.tsx  | 375 +++++++-----------
- .../settings/UpdatesSettingsSection.tsx       |  71 +---
+ .../settings/UpdatesSettingsSection.test.tsx  | 415 +++++++++++++-----
+ .../settings/UpdatesSettingsSection.tsx       |  82 +---
  .../settings/release-notes-model.test.ts      | 110 +++++
  .../settings/release-notes-model.ts           |  37 +-
  .../src/components/settings/release-notes.ts  |  12 +-
- .../components/settings/settings-nav.test.ts  |  21 +
- .../src/components/settings/settings-nav.tsx  |  10 +-
+ .../components/settings/settings-nav.test.ts  |  50 ++-
+ .../src/components/settings/settings-nav.tsx  |   2 +
  .../settings/settings-search-anchors.test.tsx |   5 +-
  .../settings/settings-search.test.ts          |   9 +
  .../components/settings/settings-search.ts    |   2 +
@@ -36,8 +36,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../app/src/components/sidebar/AppSidebar.tsx |   9 -
  .../sidebar/sidebarFooterPreferences.ts       |   9 +-
  apps/desktop/src/menu.ts                      |   3 +-
- apps/desktop/test/menu.test.ts                |  19 +-
- 18 files changed, 401 insertions(+), 366 deletions(-)
+ apps/desktop/test/menu.test.ts                | 218 ++++++++-
+ 18 files changed, 784 insertions(+), 254 deletions(-)
 
 diff --git a/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx b/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
 index 4f3ea63..569ce46 100644
@@ -155,18 +155,18 @@ index e0f8f82..d5745bb 100644
              Full changelog
              <Icon aria-hidden name="ExternalLink" className="size-3" />
 diff --git a/apps/app/src/components/settings/UpdatesSettingsSection.stories.tsx b/apps/app/src/components/settings/UpdatesSettingsSection.stories.tsx
-index df300d0..16acc2a 100644
+index 3db9b3a..f5137fb 100644
 --- a/apps/app/src/components/settings/UpdatesSettingsSection.stories.tsx
 +++ b/apps/app/src/components/settings/UpdatesSettingsSection.stories.tsx
-@@ -16,7 +16,6 @@ import {
-   makeProviderCliStatus,
+@@ -18,7 +18,6 @@ import {
  } from "../../../.ladle/story-fixtures";
+ import type { MobileAppInstall } from "@/lib/native-shell/mobile-app-update";
  import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 -import { ReleaseNotesPanel } from "./ReleaseNotesPanel";
  import {
    BbAppUpdateRows,
    BbUpdatesCard,
-@@ -32,13 +31,8 @@ export default {
+@@ -35,13 +34,8 @@ export default {
  
  const noop = () => {};
  
@@ -182,7 +182,7 @@ index df300d0..16acc2a 100644
  }
  const SOURCE_FROM_COMMIT = "916d684a1b2c3d4e5f60718293a4b5c6d7e8f901";
  const SOURCE_INCOMING_SUBJECTS = [
-@@ -393,12 +387,7 @@ export function RowVariations() {
+@@ -396,12 +390,7 @@ export function RowVariations() {
                  isDesktop={false}
                  onRelaunchDesktop={null}
                  onRetryDesktop={null}
@@ -196,7 +196,7 @@ index df300d0..16acc2a 100644
                />
              </BbUpdatesCard>
            </div>
-@@ -822,17 +811,7 @@ export function RowVariations() {
+@@ -825,17 +814,7 @@ export function RowVariations() {
                  onRelaunchDesktop={null}
                  onRetryDesktop={null}
                  onShowAppUpdateResult={noop}
@@ -216,10 +216,10 @@ index df300d0..16acc2a 100644
              </BbUpdatesCard>
            </div>
 diff --git a/apps/app/src/components/settings/UpdatesSettingsSection.test.tsx b/apps/app/src/components/settings/UpdatesSettingsSection.test.tsx
-index e488b00..e3932f5 100644
+index 33f8195..5bec7a1 100644
 --- a/apps/app/src/components/settings/UpdatesSettingsSection.test.tsx
 +++ b/apps/app/src/components/settings/UpdatesSettingsSection.test.tsx
-@@ -534,18 +534,11 @@ describe("UpdatesSettingsSection", () => {
+@@ -485,11 +485,20 @@ describe("UpdatesSettingsSection", () => {
        });
      }
  
@@ -228,19 +228,24 @@ index e488b00..e3932f5 100644
 -        name: `bb ${version} changelog`,
 -      });
 -    }
--
-     it("offers the target release's notes when an update is available", () => {
-       renderSection();
- 
--      const button = releaseNotesButton("0.47.0");
--      expect(button.getAttribute("aria-expanded")).toBe("false");
--      expect(releaseNotesPanel("0.47.0")).toBeNull();
++    it("offers the target release's notes when an update is available", () => {
++      renderSection();
++
 +      releaseNotesButton("0.47.0");
 +      expect(openUrlInExternalBrowserMock).not.toHaveBeenCalled();
-       expect(recordTelemetryEvent).not.toHaveBeenCalled();
-     });
++      expect(recordTelemetryEvent).not.toHaveBeenCalled();
++    });
++
++    it("offers the installed release's notes when no update is available", () => {
++      useUpdateInventoryMock.mockReturnValue(makeInventory({}));
++      renderSection();
++
++      expect(releaseNotesButton("0.0.5")).toBeDefined();
++    });
  
-@@ -575,197 +568,64 @@ describe("UpdatesSettingsSection", () => {
+     it("offers the newest release's notes on a nightly build", () => {
+       const nightly = "0.48.2-nightly.40981326765.1";
+@@ -510,91 +519,64 @@ describe("UpdatesSettingsSection", () => {
        renderSection();
        fireEvent.click(releaseNotesButton(nightly));
  
@@ -261,18 +266,17 @@ index e488b00..e3932f5 100644
        });
      });
  
--    it("opens the release's notes under the bb row and closes them again", () => {
--      renderSection();
+-    it("prefers the published changelog over the bundled one", async () => {
+-      vi.stubGlobal(
+-        "fetch",
+-        vi.fn().mockResolvedValue(
+-          new Response(`# Changelog
 -
--      fireEvent.click(releaseNotesButton("0.47.0"));
+-## 0.47.0
 -
--      const button = releaseNotesButton("0.47.0");
--      const panel = releaseNotesPanel("0.47.0");
--      expect(button.getAttribute("aria-expanded")).toBe("true");
--      expect(button.getAttribute("aria-controls")).toBe(panel?.id);
--      expect(
--        within(panel!).getByRole("heading", {
--          name: "Customizable navigation, new and improved ACP support, and diff review",
+-The published lede.
+-`),
+-        ),
 +    it("opens the 1ma release page of the installed 1ma build", () => {
 +      const installed = "0.49.1-1ma.44995733961.1";
 +      useUpdateInventoryMock.mockReturnValue(
@@ -287,100 +291,16 @@ index e488b00..e3932f5 100644
 +            isDevelopment: false,
 +            upgradeCommand: "npx bb-app@latest",
 +          },
-         }),
--      ).toBeDefined();
--      expect(
--        within(panel!).getByText("bb 0.47.0 · October 23, 2026"),
--      ).toBeDefined();
--      expect(
--        within(panel!).getByRole("heading", { name: "Highlights" }),
--      ).toBeDefined();
--      expect(
--        within(panel!).getByText(/Customizable sidebar navigation, new and/),
--      ).toBeDefined();
--      expect(within(panel!).queryByRole("img")).toBeNull();
--      expect(screen.getByRole("region", { name: "bb" }).contains(panel)).toBe(
--        true,
++        }),
        );
--      expect(recordTelemetryEvent).toHaveBeenCalledExactlyOnceWith({
--        name: "release_notes_opened",
--        properties: { release_version: "0.47.0", view: "inline" },
--      });
-+      renderSection();
-+      fireEvent.click(releaseNotesButton(installed));
- 
--      fireEvent.click(button);
--      expect(releaseNotesPanel("0.47.0")).toBeNull();
--      expect(recordTelemetryEvent).toHaveBeenCalledTimes(1);
-+      expect(openUrlInExternalBrowserMock).toHaveBeenCalledExactlyOnceWith(
-+        "https://github.com/1ma-ai/1ma/releases/tag/desktop%2Fv0.49.1-1ma.44995733961.1",
-+      );
-     });
- 
--    it("opens the full changelog in the external browser", () => {
-+    it("opens the 1ma release page for the app version and shows no inline preview", () => {
        renderSection();
--      fireEvent.click(releaseNotesButton("0.47.0"));
--      vi.mocked(recordTelemetryEvent).mockClear();
- 
--      const link = within(releaseNotesPanel("0.47.0")!).getByRole("link", {
--        name: /Full changelog/,
--      });
--      expect(link.getAttribute("href")).toBe(
--        "https://getbb.app/changelog#0-47-0",
--      );
--      fireEvent.click(link);
-+      fireEvent.click(releaseNotesButton("0.47.0"));
- 
-       expect(openUrlInExternalBrowserMock).toHaveBeenCalledExactlyOnceWith(
--        "https://getbb.app/changelog#0-47-0",
-+        "https://github.com/1ma-ai/1ma/releases/tag/desktop%2Fv0.47.0",
-       );
-       expect(recordTelemetryEvent).toHaveBeenCalledExactlyOnceWith({
-         name: "release_notes_opened",
-         properties: { release_version: "0.47.0", view: "web" },
-       });
--    });
--
--    it("prefers the published changelog over the bundled one", async () => {
--      vi.stubGlobal(
--        "fetch",
--        vi.fn().mockResolvedValue(
--          new Response(`# Changelog
--
--## 0.47.0
--
--The published lede.
--`),
--        ),
--      );
--      renderSection();
 -      fireEvent.click(releaseNotesButton("0.47.0"));
 -
 -      expect(await screen.findByText("The published lede.")).toBeDefined();
 -      expect(screen.queryByRole("heading", { name: "Highlights" })).toBeNull();
 -    });
--
--    it("fades the top edge once the changelog is scrolled", () => {
--      renderSection();
--      fireEvent.click(releaseNotesButton("0.47.0"));
--
--      const panel = releaseNotesPanel("0.47.0")!;
--      const scroller = panel.querySelector<HTMLElement>(
--        "[data-release-notes-scroll]",
--      )!;
--      expect(panel.querySelector('[data-overflow-fade="above"]')).toBeNull();
--
--      scroller.scrollTop = 40;
--      fireEvent.scroll(scroller);
--
-+      expect(screen.queryByRole("region", { name: / changelog$/ })).toBeNull();
-+      expect(screen.queryByRole("link", { name: /Full changelog/ })).toBeNull();
-       expect(
--        panel.querySelector('[data-overflow-fade="above"]'),
--      ).not.toBeNull();
--    });
--
++      fireEvent.click(releaseNotesButton(installed));
+ 
 -    function stubPublishedSources(changelog: string, metadata: string): void {
 -      vi.stubGlobal(
 -        "fetch",
@@ -389,56 +309,28 @@ index e488b00..e3932f5 100644
 -            new Response(
 -              url.endsWith("changelog-metadata.ts") ? metadata : changelog,
 -            ),
-+        vi
-+          .mocked(fetch)
-+          .mock.calls.some(([url]) =>
-+            String(url).includes("raw.githubusercontent.com/get-bb/bb"),
-           ),
+-          ),
 -        ),
--      );
++      expect(openUrlInExternalBrowserMock).toHaveBeenCalledExactlyOnceWith(
++        "https://github.com/1ma-ai/1ma/releases/tag/desktop%2Fv0.49.1-1ma.44995733961.1",
+       );
 -    }
--
--    it("says so when the changelog has no entry for the release", async () => {
--      stubPublishedSources("## 0.47.0\n\nAnother release.\n", "");
--      useUpdateInventoryMock.mockReturnValue(makeInventory({}));
--      renderSection();
--      fireEvent.click(releaseNotesButton("0.0.5"));
--
--      const panel = releaseNotesPanel("0.0.5")!;
--      expect(
--        await within(panel).findByText("bb 0.0.5 has no changelog in the app."),
--      ).toBeDefined();
--      expect(
--        within(panel).getByRole("heading", { name: "What's new in bb 0.0.5" }),
--      ).toBeDefined();
--    });
--
--    it("shows loading, not a missing changelog, while the notes load", () => {
--      vi.stubGlobal(
--        "fetch",
--        vi.fn(() => new Promise<Response>(() => {})),
--      );
--      useUpdateInventoryMock.mockReturnValue(makeInventory({}));
--      renderSection();
--      fireEvent.click(releaseNotesButton("0.0.5"));
--
--      const panel = releaseNotesPanel("0.0.5")!;
--      expect(within(panel).getByText("Loading the changelog…")).toBeDefined();
--      expect(within(panel).queryByText(/has no changelog/)).toBeNull();
--    });
--
++    });
+ 
 -    it("says the changelog couldn't load when the fetch fails", async () => {
 -      useUpdateInventoryMock.mockReturnValue(makeInventory({}));
--      renderSection();
++    it("opens the 1ma release page for the app version and shows no inline preview", () => {
+       renderSection();
 -      fireEvent.click(releaseNotesButton("0.0.5"));
--
+ 
 -      const panel = releaseNotesPanel("0.0.5")!;
 -      expect(
 -        await within(panel).findByText("Couldn't load the changelog."),
 -      ).toBeDefined();
 -      expect(within(panel).queryByText(/has no changelog/)).toBeNull();
 -    });
--
++      fireEvent.click(releaseNotesButton("0.47.0"));
+ 
 -    it("takes a newer release's headline from the published metadata", async () => {
 -      stubPublishedSources(
 -        "## 0.0.5\n\nA tiny lede.\n",
@@ -449,7 +341,9 @@ index e488b00..e3932f5 100644
 -  },
 -};
 -`,
--      );
++      expect(openUrlInExternalBrowserMock).toHaveBeenCalledExactlyOnceWith(
++        "https://github.com/1ma-ai/1ma/releases/tag/desktop%2Fv0.47.0",
+       );
 -      useUpdateInventoryMock.mockReturnValue(makeInventory({}));
 -      renderSection();
 -      fireEvent.click(releaseNotesButton("0.0.5"));
@@ -458,10 +352,21 @@ index e488b00..e3932f5 100644
 -      expect(
 -        await within(panel).findByRole("heading", { name: "A tiny release" }),
 -      ).toBeDefined();
--      expect(
++      expect(recordTelemetryEvent).toHaveBeenCalledExactlyOnceWith({
++        name: "release_notes_opened",
++        properties: { release_version: "0.47.0", view: "web" },
++      });
++      expect(screen.queryByRole("region", { name: / changelog$/ })).toBeNull();
++      expect(screen.queryByRole("link", { name: /Full changelog/ })).toBeNull();
+       expect(
 -        within(panel).getByText("bb 0.0.5 · January 2, 2026"),
 -      ).toBeDefined();
 -      expect(within(panel).getByText("A tiny lede.")).toBeDefined();
++        vi
++          .mocked(fetch)
++          .mock.calls.some(([url]) =>
++            String(url).includes("raw.githubusercontent.com/get-bb/bb"),
++          ),
 +      ).toBe(false);
      });
  
@@ -471,7 +376,7 @@ index e488b00..e3932f5 100644
  
        function useSourceCheckout(
          current: string,
-@@ -794,47 +654,6 @@ The published lede.
+@@ -623,45 +605,14 @@ The published lede.
          );
        }
  
@@ -484,12 +389,15 @@ index e488b00..e3932f5 100644
 -          subjects: ["Fix the sidebar (#6757)", "Add @someone to allow list"],
 -          version: "0.48.0",
 -        });
--        renderSection();
++      it("offers no changelog when nothing is incoming", async () => {
++        useSourceCheckout("0.48.0", null);
+         renderSection();
 -        expect(await screen.findByText("bbbbbbb (+41 commits)")).toBeDefined();
 -        fireEvent.click(releaseNotesButton("0.48.0"));
--
+ 
 -        const panel = releaseNotesPanel("0.48.0")!;
--        expect(
++        await waitFor(() => expect(sdk.system.appUpdate).toHaveBeenCalled());
+         expect(
 -          within(panel).getByRole("heading", {
 -            name: "41 new commits on main",
 -          }),
@@ -506,7 +414,8 @@ index e488b00..e3932f5 100644
 -        expect(within(panel).getByText("and 39 more")).toBeDefined();
 -        expect(
 -          within(panel).queryByRole("heading", { name: "Reliability" }),
--        ).toBeNull();
++          screen.queryByRole("button", { name: /^Changelog for bb/ }),
+         ).toBeNull();
 -
 -        fireEvent.click(
 -          within(panel).getByRole("link", { name: /Compare on GitHub/ }),
@@ -514,15 +423,96 @@ index e488b00..e3932f5 100644
 -        expect(openUrlInExternalBrowserMock).toHaveBeenCalledExactlyOnceWith(
 -          `https://github.com/get-bb/bb/compare/${FROM}...${TO}`,
 -        );
--      });
--
-       it("offers no changelog when nothing is incoming", async () => {
-         useSourceCheckout("0.48.0", null);
-         renderSection();
-@@ -3067,31 +2886,83 @@ The published lede.
-       return bbCard;
-     }
+       });
+     });
+   });
+@@ -2192,6 +2143,258 @@ The published lede.
+     });
+   });
  
++  it("adds a Desktop row above Server only while the desktop needs an update", async () => {
++    const desktopInfo: BbDesktopInfo = {
++      downloadState: "downloaded",
++      lastCheckedAt: null,
++      latestVersion: "0.0.6",
++      pendingVersion: "0.0.6",
++      platform: "macos",
++      updateAvailable: true,
++      updateDownloaded: true,
++      version: "0.0.5",
++    };
++    const installUpdate = vi.fn().mockResolvedValue(undefined);
++    useDesktopUpdateInfoMock.mockReturnValue({
++      desktopApi: {
++        checkForUpdates: vi.fn().mockResolvedValue(desktopInfo),
++        installUpdate,
++      } as unknown as BbDesktopApi,
++      desktopInfo,
++      isDesktop: true,
++    });
++    useUpdateInventoryMock.mockReturnValue(desktopFleet());
++    vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());
++
++    renderSection();
++
++    const bbCard = document.querySelector<HTMLElement>(
++      '[data-updates-domain="bb"]',
++    );
++    if (bbCard === null) throw new Error("expected the bb card");
++    const desktopName = await within(bbCard).findByText("Desktop");
++    const serverName = within(bbCard).getByText("Server");
++    expect(
++      serverName.compareDocumentPosition(desktopName) &
++        Node.DOCUMENT_POSITION_PRECEDING,
++    ).not.toBe(0);
++    expect(serverName.className).toBe(desktopName.className);
++    expect(serverName.className).toContain("w-16");
++    expect(
++      await screen.findByRole("switch", {
++        name: "Restart and update the server automatically",
++      }),
++    ).toBeDefined();
++    expect(document.querySelector("[data-updates-device]")).toBeNull();
++    fireEvent.click(
++      within(bbCard).getByRole("button", {
++        name: /Relaunch bb to finish updating/,
++      }),
++    );
++    expect(installUpdate).toHaveBeenCalledOnce();
++  });
++
++  describe("Desktop row release notes", () => {
++    function useSeparateDesktop(overrides: Partial<BbDesktopInfo>): void {
++      const desktopInfo: BbDesktopInfo = {
++        downloadState: "idle",
++        lastCheckedAt: null,
++        latestVersion: "0.47.0",
++        pendingVersion: null,
++        platform: "macos",
++        updateAvailable: true,
++        updateDownloaded: false,
++        version: "0.46.0",
++        ...overrides,
++      };
++      useDesktopUpdateInfoMock.mockReturnValue({
++        desktopApi: {
++          checkForUpdates: vi.fn().mockResolvedValue(desktopInfo),
++          installUpdate: vi.fn(),
++        } as unknown as BbDesktopApi,
++        desktopInfo,
++        isDesktop: true,
++      });
++      useUpdateInventoryMock.mockReturnValue(desktopFleet());
++      vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());
++    }
++
++    async function renderBbCard(): Promise<HTMLElement> {
++      renderSection();
++      const bbCard = screen.getByRole("region", { name: "bb" });
++      await within(bbCard).findByText("Desktop");
++      return bbCard;
++    }
++
 +    function updateRow(bbCard: HTMLElement, name: string): HTMLElement {
 +      let row = within(bbCard).getByText(name).parentElement;
 +      while (
@@ -535,13 +525,12 @@ index e488b00..e3932f5 100644
 +      return row;
 +    }
 +
-     function notesButton(bbCard: HTMLElement, version: string): HTMLElement {
-       return within(bbCard).getByRole("button", {
-         name: `Changelog for bb ${version}`,
-       });
-     }
- 
--    it("opens the pending desktop release's notes under the Desktop row", async () => {
++    function notesButton(bbCard: HTMLElement, version: string): HTMLElement {
++      return within(bbCard).getByRole("button", {
++        name: `Changelog for bb ${version}`,
++      });
++    }
++
 +    it("opens each row's own 1ma release when the server runs on another machine", async () => {
 +      useSeparateDesktop({
 +        latestVersion: "0.49.1-1ma.45000000000.1",
@@ -586,37 +575,61 @@ index e488b00..e3932f5 100644
 +    });
 +
 +    it("opens the pending desktop release page from the Desktop row", async () => {
-       useSeparateDesktop({ latestVersion: "0.47.1", pendingVersion: "0.47.0" });
-       const bbCard = await renderBbCard();
- 
-       expect(notesButton(bbCard, "0.0.6")).toBeDefined();
-       fireEvent.click(notesButton(bbCard, "0.47.0"));
- 
--      const panel = within(bbCard).getByRole("region", {
--        name: "bb 0.47.0 changelog",
--      });
--      expect(notesButton(bbCard, "0.47.0").getAttribute("aria-controls")).toBe(
--        panel.id,
--      );
--      expect(notesButton(bbCard, "0.0.6").getAttribute("aria-expanded")).toBe(
--        "false",
++      useSeparateDesktop({ latestVersion: "0.47.1", pendingVersion: "0.47.0" });
++      const bbCard = await renderBbCard();
++
++      expect(notesButton(bbCard, "0.0.6")).toBeDefined();
++      fireEvent.click(notesButton(bbCard, "0.47.0"));
++
 +      expect(openUrlInExternalBrowserMock).toHaveBeenCalledExactlyOnceWith(
 +        "https://github.com/1ma-ai/1ma/releases/tag/desktop%2Fv0.47.0",
-       );
++      );
 +      expect(
 +        within(bbCard).queryByRole("region", { name: / changelog$/ }),
 +      ).toBeNull();
-       expect(recordTelemetryEvent).toHaveBeenCalledExactlyOnceWith({
-         name: "release_notes_opened",
--        properties: { release_version: "0.47.0", view: "inline" },
++      expect(recordTelemetryEvent).toHaveBeenCalledExactlyOnceWith({
++        name: "release_notes_opened",
 +        properties: { release_version: "0.47.0", view: "web" },
-       });
-     });
- 
-@@ -3132,6 +3003,58 @@ The published lede.
-     ).toBeNull();
-   });
- 
++      });
++    });
++
++    it("offers the installed desktop release when no update is available", async () => {
++      useSeparateDesktop({
++        lastCheckedAt: "2026-10-20T12:00:00.000Z",
++        latestVersion: null,
++        updateAvailable: false,
++      });
++      const bbCard = await renderBbCard();
++
++      expect(notesButton(bbCard, "0.46.0")).toBeDefined();
++    });
++  });
++
++  it("uses the Server label when the desktop runs the server itself", async () => {
++    useDesktopApp();
++    hostDaemon.localDaemonHostId = "host_primary";
++    useUpdateInventoryMock.mockReturnValue(desktopFleet());
++    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
++      makeAppUpdateStatus({
++        support: { kind: "unsupported", reason: "desktop" },
++      }),
++    );
++
++    renderSection();
++
++    await waitFor(() => expect(sdk.system.appUpdate).toHaveBeenCalled());
++    expect(screen.getByText("Server")).toBeDefined();
++    expect(screen.queryByText("Desktop")).toBeNull();
++    expect(
++      document.querySelectorAll('[data-bb-update-role="app"]'),
++    ).toHaveLength(1);
++    expect(
++      screen.queryByRole("button", {
++        name: "Update available · Download the update and restart bb",
++      }),
++    ).toBeNull();
++  });
++
 +  it("opens the installed 1ma build's release when the desktop runs the server itself", async () => {
 +    const installed = "0.49.1-1ma.44995733961.1";
 +    const desktopInfo: BbDesktopInfo = {
@@ -673,11 +686,14 @@ index e488b00..e3932f5 100644
      "shows a desktop-hosted server's own version when the viewing host is %s",
      async (localHostId) => {
 diff --git a/apps/app/src/components/settings/UpdatesSettingsSection.tsx b/apps/app/src/components/settings/UpdatesSettingsSection.tsx
-index b784b79..61a221c 100644
+index e0b5023..3cc77a2 100644
 --- a/apps/app/src/components/settings/UpdatesSettingsSection.tsx
 +++ b/apps/app/src/components/settings/UpdatesSettingsSection.tsx
-@@ -112,14 +112,14 @@ import {
+@@ -119,17 +119,16 @@ import {
+   useSystemConfig,
+   useSystemProviders,
  } from "@/hooks/queries/system-queries";
+-import { useMobileAppReleases } from "@/hooks/queries/system-settings-queries";
  import { sdk } from "@/lib/sdk";
  import {
 +  isOneMaVersion,
@@ -693,7 +709,7 @@ index b784b79..61a221c 100644
  
  const BULK_RETRY_THRESHOLD = 1;
  
-@@ -475,32 +475,19 @@ interface BbAppUpdateRowsProps {
+@@ -512,32 +511,19 @@ interface BbAppUpdateRowsProps {
  
  export interface ReleaseNotesToggle {
    version: string;
@@ -716,9 +732,9 @@ index b784b79..61a221c 100644
 -      aria-expanded={expanded}
 -      aria-controls={expanded ? panelId : undefined}
        aria-label={`Changelog for bb ${version}`}
--      className="inline-flex w-fit shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-2xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground"
+-      className="inline-flex w-fit shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground"
 -      onClick={onToggle}
-+      className="inline-flex w-fit shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-2xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
++      className="inline-flex w-fit shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
 +      onClick={onOpen}
      >
        Changelog
@@ -731,7 +747,7 @@ index b784b79..61a221c 100644
      </button>
    );
  }
-@@ -2073,18 +2060,15 @@ function resolveReleaseNotesVersion(input: ReleaseVersionInput): string | null {
+@@ -2200,18 +2186,15 @@ function resolveReleaseNotesVersion(input: ReleaseVersionInput): string | null {
        input.systemVersion?.currentVersion ??
        null);
    return installed !== null &&
@@ -753,16 +769,19 @@ index b784b79..61a221c 100644
  export function UpdatesSettingsSection() {
    const queryClient = useQueryClient();
    const inventory = useUpdateInventory();
-@@ -2107,8 +2091,6 @@ export function UpdatesSettingsSection() {
+@@ -2234,11 +2217,6 @@ export function UpdatesSettingsSection() {
    );
    const cancelScheduledAppUpdate = useCancelScheduledAppUpdate();
    const appUpdate = appUpdateStatus.data;
 -  const [openReleaseNotes, setOpenReleaseNotes] =
 -    useState<ReleaseNotesRow | null>(null);
+-  const mobileAppReleases = useMobileAppReleases({
+-    enabled: inventory.mobileApp?.platform === "android",
+-  });
    const pluginUpdateCheck = usePluginUpdateCheck(null, {
      enabled: inventory.plugins !== null,
    });
-@@ -2241,28 +2223,7 @@ export function UpdatesSettingsSection() {
+@@ -2371,28 +2349,7 @@ export function UpdatesSettingsSection() {
      if (version === null) {
        return null;
      }
@@ -792,7 +811,7 @@ index b784b79..61a221c 100644
    }
    const serverAppRow = (
      <BbAppUpdateRows
-@@ -2322,14 +2283,10 @@ export function UpdatesSettingsSection() {
+@@ -2452,21 +2409,10 @@ export function UpdatesSettingsSection() {
    return (
      <div className="space-y-6">
        <BbUpdatesCard>
@@ -807,14 +826,21 @@ index b784b79..61a221c 100644
 +          : null}
          {serverAppRow}
 -        {releaseNotesPanel("server")}
+-        {inventory.mobileApp === null ? null : (
+-          <MobileAppUpdateRow
+-            install={inventory.mobileApp}
+-            androidRelease={mobileAppReleases.data?.android ?? null}
+-            checkingAndroidRelease={mobileAppReleases.isLoading}
+-          />
+-        )}
        </BbUpdatesCard>
  
        <ProviderCliUpdatesSection
 diff --git a/apps/app/src/components/settings/release-notes-model.test.ts b/apps/app/src/components/settings/release-notes-model.test.ts
-index 56a945a..338982b 100644
+index 479fbb4..82f6fd8 100644
 --- a/apps/app/src/components/settings/release-notes-model.test.ts
 +++ b/apps/app/src/components/settings/release-notes-model.test.ts
-@@ -194,6 +194,116 @@ describe("resolveReleaseUpdateVersion", () => {
+@@ -193,6 +193,116 @@ describe("resolveReleaseUpdateVersion", () => {
    });
  });
  
@@ -1041,13 +1067,39 @@ index 34b7e35..93b5ecd 100644
  }
  
 diff --git a/apps/app/src/components/settings/settings-nav.test.ts b/apps/app/src/components/settings/settings-nav.test.ts
-index 2d7dba2..ee1c9c0 100644
+index 77ecbfa..5cc1573 100644
 --- a/apps/app/src/components/settings/settings-nav.test.ts
 +++ b/apps/app/src/components/settings/settings-nav.test.ts
-@@ -26,6 +26,16 @@ describe("resolveSettingsRoute", () => {
-       expected,
-     );
-   });
+@@ -1,5 +1,42 @@
+ import { describe, expect, it } from "vitest";
+-import { filterSettingsNavSections } from "./settings-nav";
++import {
++  filterSettingsNavSections,
++  resolveSettingsRoute,
++} from "./settings-nav";
++
++describe("resolveSettingsRoute", () => {
++  it.each([
++    {
++      pathname: "/settings/providers",
++      activeSection: "providers",
++      hasUnknownSection: false,
++    },
++    {
++      pathname: "/settings/archived",
++      activeSection: "archived",
++      hasUnknownSection: false,
++    },
++    {
++      pathname: "/settings/plugins",
++      activeSection: "plugins",
++      hasUnknownSection: false,
++    },
++  ])("resolves $pathname", ({ pathname, ...expected }) => {
++    expect(resolveSettingsRoute({ pathname, search: "" })).toMatchObject(
++      expected,
++    );
++  });
 +
 +  it.each(["/settings/mobile", "/settings/community"])(
 +    "treats the hidden section %s as unknown so the view returns to General",
@@ -1058,11 +1110,12 @@ index 2d7dba2..ee1c9c0 100644
 +      });
 +    },
 +  );
- });
++});
  
  describe("filterSettingsNavSections", () => {
-@@ -49,4 +59,15 @@ describe("filterSettingsNavSections", () => {
-     expect(ids.includes("files")).toBe(showsFiles);
+   it.each([
+@@ -27,4 +64,15 @@ describe("filterSettingsNavSections", () => {
+     expect(ids.includes("devices")).toBe(showsDevices);
      expect(ids).toContain("archived");
    });
 +
@@ -1078,10 +1131,10 @@ index 2d7dba2..ee1c9c0 100644
 +  });
  });
 diff --git a/apps/app/src/components/settings/settings-nav.tsx b/apps/app/src/components/settings/settings-nav.tsx
-index 06c1995..007a0e6 100644
+index 418632c..63c777e 100644
 --- a/apps/app/src/components/settings/settings-nav.tsx
 +++ b/apps/app/src/components/settings/settings-nav.tsx
-@@ -14,6 +14,7 @@ import {
+@@ -15,6 +15,7 @@ import {
    SETTINGS_SECTION_ROUTE_PATH,
  } from "@/lib/route-paths";
  import {
@@ -1089,24 +1142,16 @@ index 06c1995..007a0e6 100644
    isSettingsSectionId,
    SETTINGS_NAV_SECTIONS,
    type SettingsNavSection,
-@@ -43,10 +44,11 @@ export function filterSettingsNavSections({
+@@ -45,6 +46,7 @@ export function filterSettingsNavSections({
+   serverRoutes: boolean;
  }): readonly SettingsNavSection[] {
-   return SETTINGS_NAV_SECTIONS.filter(
-     (section) =>
--      section.id !== "files" ||
--      hasDaemon ||
--      accessState !== "unavailable" ||
--      fileOpenerCount > 0,
-+      !isSettingsSectionHidden(section.id) &&
-+      (section.id !== "files" ||
-+        hasDaemon ||
-+        accessState !== "unavailable" ||
-+        fileOpenerCount > 0),
-   );
- }
- 
+   return SETTINGS_NAV_SECTIONS.filter((section) => {
++    if (isSettingsSectionHidden(section.id)) return false;
+     switch (section.id) {
+       case "files":
+         return (
 diff --git a/apps/app/src/components/settings/settings-search-anchors.test.tsx b/apps/app/src/components/settings/settings-search-anchors.test.tsx
-index 0213b7f..e3ba534 100644
+index 92d3a01..c2d41d8 100644
 --- a/apps/app/src/components/settings/settings-search-anchors.test.tsx
 +++ b/apps/app/src/components/settings/settings-search-anchors.test.tsx
 @@ -13,6 +13,7 @@ import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
@@ -1129,10 +1174,10 @@ index 0213b7f..e3ba534 100644
  
  function registerReplacementPlugin() {
 diff --git a/apps/app/src/components/settings/settings-search.test.ts b/apps/app/src/components/settings/settings-search.test.ts
-index 5d36af9..1f7c351 100644
+index cdfae68..3772757 100644
 --- a/apps/app/src/components/settings/settings-search.test.ts
 +++ b/apps/app/src/components/settings/settings-search.test.ts
-@@ -148,6 +148,15 @@ describe("searchSettings", () => {
+@@ -144,6 +144,15 @@ describe("searchSettings", () => {
  });
  
  describe("buildSettingsSearchItems", () => {
@@ -1149,7 +1194,7 @@ index 5d36af9..1f7c351 100644
      const titles = (conditions: ("desktopBrowser" | "diffRenderers")[]) =>
        searchTitles(
 diff --git a/apps/app/src/components/settings/settings-search.ts b/apps/app/src/components/settings/settings-search.ts
-index ff75913..a14ac03 100644
+index 35b08a0..0f9b857 100644
 --- a/apps/app/src/components/settings/settings-search.ts
 +++ b/apps/app/src/components/settings/settings-search.ts
 @@ -1,6 +1,7 @@
@@ -1160,7 +1205,7 @@ index ff75913..a14ac03 100644
    type SettingsNavSection,
    type SettingsSectionId,
    getSettingsTargetPath,
-@@ -345,6 +346,7 @@ export function buildSettingsSearchItems(
+@@ -378,6 +379,7 @@ export function buildSettingsSearchItems(
  ): SettingsSearchItem[] {
    return [
      ...args.sections.flatMap((section) => {
@@ -1169,10 +1214,10 @@ index ff75913..a14ac03 100644
        const icon = { kind: "section" as const, name: section.icon };
        const to = getSettingsTargetPath({ section: section.id });
 diff --git a/apps/app/src/components/settings/settings-sections.ts b/apps/app/src/components/settings/settings-sections.ts
-index 82d7e71..ae09c29 100644
+index 74b7ee8..2fb2272 100644
 --- a/apps/app/src/components/settings/settings-sections.ts
 +++ b/apps/app/src/components/settings/settings-sections.ts
-@@ -34,8 +34,19 @@ export type SettingsNavSection = (typeof SETTINGS_NAV_SECTIONS)[number];
+@@ -35,8 +35,19 @@ export type SettingsNavSection = (typeof SETTINGS_NAV_SECTIONS)[number];
  
  export type SettingsSectionId = SettingsNavSection["id"];
  
@@ -1192,20 +1237,20 @@ index 82d7e71..ae09c29 100644
 +  );
  }
  
- export type SettingsTarget =
+ export function getSettingsSectionLabel(id: SettingsSectionId): string {
 diff --git a/apps/app/src/components/sidebar/AppSidebar.tsx b/apps/app/src/components/sidebar/AppSidebar.tsx
-index 6f64d1b..231e3bd 100644
+index fa27053..11f8ff5 100644
 --- a/apps/app/src/components/sidebar/AppSidebar.tsx
 +++ b/apps/app/src/components/sidebar/AppSidebar.tsx
-@@ -75,7 +75,6 @@ import {
+@@ -76,7 +76,6 @@ import {
  
  import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
  import { openThread } from "@/lib/split-layout/openThread";
 -import { getSettingsTargetPath } from "@/components/settings/settings-sections";
  
- const BUG_REPORT_NEW_ISSUE_URL = "https://github.com/get-bb/bb/issues/new";
- 
-@@ -319,14 +318,6 @@ export function AppSidebar({
+ interface ThreadShortcuts {
+   targets: readonly SidebarThreadShortcutTarget[];
+@@ -318,14 +317,6 @@ export function AppSidebar({
                    },
                  ]
                : []),
@@ -1262,7 +1307,7 @@ index 9fbddb1..90b7899 100644
  const TOGGLE_DEVELOPER_TOOLS_ACCELERATOR = "Command+Option+I";
  const DESKTOP_SETTINGS_MENU_LABEL = "Desktop Settings";
 diff --git a/apps/desktop/test/menu.test.ts b/apps/desktop/test/menu.test.ts
-index c1f9fa5..334a1a0 100644
+index dc60dcc..cba9135 100644
 --- a/apps/desktop/test/menu.test.ts
 +++ b/apps/desktop/test/menu.test.ts
 @@ -4,9 +4,10 @@ import type { BaseWindow, MenuItemConstructorOptions } from "electron";
@@ -1277,10 +1322,180 @@ index c1f9fa5..334a1a0 100644
  
  import {
    buildApplicationMenuTemplate,
-@@ -435,6 +436,22 @@ describe("application menu", () => {
+@@ -169,6 +170,221 @@ describe("application menu", () => {
+       }
      },
    );
- 
++
++  it("builds a Server menu with multiple custom targets and separate add/edit actions", () => {
++    const selectServer = vi.fn();
++    const setServerUrl = vi.fn();
++    const addServer = vi.fn();
++    const template = buildApplicationMenuTemplate(
++      menuArgs(() => {}, {
++        selectServer,
++        servers: [
++          { checked: false, id: "builtin", name: BUILTIN_SERVER_NAME },
++          {
++            checked: true,
++            id: "custom:https://first.example",
++            name: "first.example",
++          },
++          {
++            checked: false,
++            id: "custom:https://second.example",
++            name: "second.example",
++          },
++        ],
++        setServerUrl,
++        addServer,
++      }),
++    );
++    const serverSubmenu = findServerSubmenu(template);
++
++    expect(serverSubmenu).toHaveLength(8);
++    expect(
++      serverSubmenu.slice(0, 3).map((item) => [item.type, item.checked]),
++    ).toEqual([
++      ["radio", false],
++      ["radio", true],
++      ["radio", false],
++    ]);
++    expect(serverSubmenu[3]?.type).toBe("separator");
++    expect(serverSubmenu[4]?.label).toBe("Add Server…");
++    expect(serverSubmenu[5]?.label).toBe(SET_SERVER_URL_MENU_LABEL);
++    serverSubmenu[1]?.click?.({} as never, undefined, {} as never);
++    serverSubmenu[2]?.click?.({} as never, undefined, {} as never);
++    expect(selectServer).toHaveBeenNthCalledWith(
++      1,
++      "custom:https://first.example",
++    );
++    expect(selectServer).toHaveBeenNthCalledWith(
++      2,
++      "custom:https://second.example",
++    );
++    serverSubmenu[4]?.click?.({} as never, undefined, {} as never);
++    expect(addServer).toHaveBeenCalledTimes(1);
++    serverSubmenu[5]?.click?.({} as never, undefined, {} as never);
++    expect(setServerUrl).toHaveBeenCalledTimes(1);
++  });
++
++  it("offers the Server menu under Desktop Settings with Window → Server as an alias", () => {
++    const selectServer = vi.fn();
++    const addServer = vi.fn();
++    const template = buildApplicationMenuTemplate(
++      menuArgs(() => {}, {
++        addServer,
++        selectServer,
++        servers: [
++          { checked: true, id: "builtin", name: "This Mac" },
++          {
++            checked: false,
++            id: "custom:https://first.example",
++            name: "first.example",
++          },
++        ],
++      }),
++    );
++    const desktopSettingsServerSubmenu =
++      findDesktopSettingsServerSubmenu(template);
++    const labels = (items: MenuItemConstructorOptions[]) =>
++      items.map((item) => item.label ?? `<${item.type}>`);
++
++    expect(labels(desktopSettingsServerSubmenu)).toEqual([
++      "This Mac",
++      "first.example",
++      "<separator>",
++      "Add Server…",
++      SET_SERVER_URL_MENU_LABEL,
++      "<separator>",
++      "Show This Mac",
++    ]);
++    expect(labels(findServerSubmenu(template))).toEqual(
++      labels(desktopSettingsServerSubmenu),
++    );
++    desktopSettingsServerSubmenu[1]?.click?.(
++      {} as never,
++      undefined,
++      {} as never,
++    );
++    desktopSettingsServerSubmenu[3]?.click?.(
++      {} as never,
++      undefined,
++      {} as never,
++    );
++    expect(selectServer).toHaveBeenCalledWith("custom:https://first.example");
++    expect(addServer).toHaveBeenCalledTimes(1);
++  });
++
++  it.each([
++    { reason: "no-credential", label: "Sign in to bb Connect…" },
++    { reason: "unauthorized", label: "Sign in to bb Connect again…" },
++  ] as const)(
++    "offers sign-in with the server actions when the sync needs it ($reason)",
++    ({ reason, label }) => {
++      const signInToConnect = vi.fn();
++      const template = buildApplicationMenuTemplate(
++        menuArgs(() => {}, {
++          connectServersSkipReason: reason,
++          servers: [
++            { checked: false, id: "builtin", name: BUILTIN_SERVER_NAME },
++            { checked: true, id: "connect:brsbl", name: "brsbl" },
++          ],
++          signInToConnect,
++        }),
++      );
++      const serverSubmenu = findServerSubmenu(template);
++
++      expect(
++        serverSubmenu.map((item) => item.label ?? `<${item.type}>`),
++      ).toEqual([
++        BUILTIN_SERVER_NAME,
++        "brsbl",
++        "<separator>",
++        label,
++        "Add Server…",
++        SET_SERVER_URL_MENU_LABEL,
++        "<separator>",
++        "Show This Mac",
++      ]);
++      const signIn = serverSubmenu[3];
++      expect(signIn?.enabled).toBeUndefined();
++      expect(signIn?.type).toBeUndefined();
++      signIn?.click?.({} as never, undefined, {} as never);
++      expect(signInToConnect).toHaveBeenCalledTimes(1);
++    },
++  );
++
++  it.each(["unavailable", "not-paired", "plugin-disabled"] as const)(
++    "adds no Connect row when sign-in cannot fix the sync ($0)",
++    (reason) => {
++      const template = buildApplicationMenuTemplate(
++        menuArgs(() => {}, {
++          connectServersSkipReason: reason,
++          servers: [
++            { checked: false, id: "builtin", name: BUILTIN_SERVER_NAME },
++            { checked: true, id: "connect:brsbl", name: "brsbl" },
++          ],
++        }),
++      );
++
++      expect(
++        findServerSubmenu(template).map(
++          (item) => item.label ?? `<${item.type}>`,
++        ),
++      ).toEqual([
++        BUILTIN_SERVER_NAME,
++        "brsbl",
++        "<separator>",
++        "Add Server…",
++        SET_SERVER_URL_MENU_LABEL,
++        "<separator>",
++        "Show This Mac",
++      ]);
++    },
++  );
++
 +  it("opens 1ma's uninstall page from the Help menu", () => {
 +    vi.mocked(shell.openExternal).mockClear();
 +    const template = buildApplicationMenuTemplate(menuArgs(() => {}));
@@ -1297,6 +1512,35 @@ index c1f9fa5..334a1a0 100644
 +    );
 +  });
 +
-   it("builds a native Linux menu with the Linux DevTools accelerator", () => {
-     vi.mocked(Menu.sendActionToFirstResponder).mockClear();
-     const template = buildApplicationMenuTemplate(
++  it("builds a native Linux menu with the Linux DevTools accelerator", () => {
++    vi.mocked(Menu.sendActionToFirstResponder).mockClear();
++    const template = buildApplicationMenuTemplate(
++      menuArgs(() => {}, { isMac: false }),
++    );
++    const appMenu = template[0]?.submenu as MenuItemConstructorOptions[];
++    const windowMenu = template.find((item) => item.label === "Window");
++    const windowSubmenu = windowMenu?.submenu as MenuItemConstructorOptions[];
++    const viewMenu = template.find((item) => item.label === "View");
++    const viewSubmenu = viewMenu?.submenu as MenuItemConstructorOptions[];
++    const fileMenu = template.find((item) => item.label === "File");
++    const fileSubmenu = fileMenu?.submenu as MenuItemConstructorOptions[];
++    const closeWindow = fileSubmenu.find(
++      (item) => item.label === "Close Window",
++    );
++
++    expect(appMenu.map((item) => item.role).filter(Boolean)).toEqual(["quit"]);
++    expect(windowSubmenu.map((item) => item.role).filter(Boolean)).toEqual([
++      "minimize",
++    ]);
++    expect(windowSubmenu.some((item) => item.label === "Server")).toBe(true);
++    expect(
++      viewSubmenu.find((item) => item.label === "Toggle Developer Tools")
++        ?.accelerator,
++    ).toBe("Control+Shift+I");
++
++    closeWindow?.click?.({} as never, null as never, {} as never);
++    expect(Menu.sendActionToFirstResponder).not.toHaveBeenCalled();
++  });
+ });
+ 
+ it.each([true, false])(

@@ -40,10 +40,10 @@ index c95ea0b..9c06140 100644
      const launch = resolveAppServerLaunch({});
      expect(launch).toEqual({ command: "codex", args: ["app-server"] });
 diff --git a/plugins/provider-codex/src/bridge/bridge.ts b/plugins/provider-codex/src/bridge/bridge.ts
-index 25a51c3..ffa3ccb 100644
+index cf3a602..997e358 100644
 --- a/plugins/provider-codex/src/bridge/bridge.ts
 +++ b/plugins/provider-codex/src/bridge/bridge.ts
-@@ -415,6 +415,8 @@ export function resolveAppServerLaunch(env: NodeJS.ProcessEnv): {
+@@ -417,6 +417,8 @@ export function resolveAppServerLaunch(env: NodeJS.ProcessEnv): {
        "-c",
        "model_providers.bb-account-pool.supports_websockets=false",
        "-c",

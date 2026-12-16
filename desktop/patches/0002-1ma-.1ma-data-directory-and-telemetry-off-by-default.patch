@@ -14,18 +14,18 @@ and leaves a bb install's files alone. Tests follow the new defaults.
  .../src/commands/machine-enrollment.test.ts   |  2 +-
  apps/cli/src/commands/machine-enrollment.ts   |  2 +-
  apps/desktop/src/main.ts                      |  2 +-
- .../src/server-move/service.test.ts           | 30 +++++++++----------
+ .../src/server-move/service.test.ts           | 30 +++++------
  apps/host-daemon/src/server-move/service.ts   |  2 +-
- packages/bb-app/test/index.test.ts            |  6 ++--
+ packages/bb-app/test/index.test.ts            |  6 +--
  packages/config/src/env-vars.ts               |  2 +-
  packages/config/src/runtime.ts                |  2 +-
- packages/config/test/config.test.ts           |  6 ++--
+ packages/config/test/config.test.ts           | 51 +++++++++++++++++++
  packages/scripts/test/reset-bb-data.test.ts   |  2 +-
- packages/scripts/test/run-dev.test.ts         | 12 ++++----
- packages/scripts/test/run-host-daemon.test.ts |  2 +-
- .../src/bridge/session-paths.test.ts          | 19 ++++++++++--
+ packages/scripts/test/run-dev.test.ts         | 24 +++++++--
+ packages/scripts/test/run-host-daemon.test.ts | 25 +++++++++
+ .../src/bridge/session-paths.test.ts          | 19 ++++++-
  .../provider-pi/src/bridge/session-paths.ts   |  2 +-
- 14 files changed, 53 insertions(+), 38 deletions(-)
+ 14 files changed, 139 insertions(+), 32 deletions(-)
 
 diff --git a/apps/cli/src/commands/machine-enrollment.test.ts b/apps/cli/src/commands/machine-enrollment.test.ts
 index 6f5ec80..469c988 100644
@@ -54,10 +54,10 @@ index 1b2d7b4..09a38f4 100644
    )
      throw new Error(
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index ab2456a..6671083 100644
+index 85c7c40..42ee8e5 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
-@@ -672,7 +672,7 @@ const desktopLogger = createDesktopLogger({ logDir: formatLogDirectory() });
+@@ -692,7 +692,7 @@ const desktopLogger = createDesktopLogger({ logDir: formatLogDirectory() });
  function resolveDataDirFromEnv(args: ResolveDataDirFromEnvArgs): string {
    const rawDataDir = args.env.BB_DATA_DIR?.trim();
    if (rawDataDir === undefined || rawDataDir.length === 0) {
@@ -201,10 +201,10 @@ index b48d403..19c06ce 100644
  const SERVER_MOVE_LOG_FILE_NAME = "server-move.log";
  const INSTALL_DAEMON_PID_FILE_NAME = "install-daemon.pid";
 diff --git a/packages/bb-app/test/index.test.ts b/packages/bb-app/test/index.test.ts
-index 0d107bf..b2dc704 100644
+index a52023f..171385e 100644
 --- a/packages/bb-app/test/index.test.ts
 +++ b/packages/bb-app/test/index.test.ts
-@@ -579,9 +579,9 @@ describe("bb-app launcher", () => {
+@@ -575,9 +575,9 @@ describe("bb-app launcher", () => {
        homeDir: "/home/tester",
      });
  
@@ -231,7 +231,7 @@ index 7cae8c7..e6d4975 100644
  export const DEFAULT_BB_MARKETPLACE_URL =
    "https://getbb.app/marketplace/v2/marketplace.json";
 diff --git a/packages/config/src/runtime.ts b/packages/config/src/runtime.ts
-index 84faefb..fdae9ce 100644
+index 45c7fac..d14590b 100644
 --- a/packages/config/src/runtime.ts
 +++ b/packages/config/src/runtime.ts
 @@ -78,7 +78,7 @@ interface ResolvePortFromEnvArgs {
@@ -244,41 +244,90 @@ index 84faefb..fdae9ce 100644
  export const BB_PROD_SERVER_PORT = 38886;
  export const BB_PROD_HOST_DAEMON_PORT = 38887;
 diff --git a/packages/config/test/config.test.ts b/packages/config/test/config.test.ts
-index 9f6aa76..0fef820 100644
+index 644ffe4..2c3dbe8 100644
 --- a/packages/config/test/config.test.ts
 +++ b/packages/config/test/config.test.ts
-@@ -78,7 +78,7 @@ describe("common config", () => {
-         },
-         homeDir: "/Users/tester",
-       }).BB_DATA_DIR,
--    ).toBe(path.normalize("/Users/tester/.bb"));
-+    ).toBe(path.normalize("/Users/tester/.1ma"));
-   });
+@@ -1,3 +1,4 @@
++import os from "node:os";
+ import path from "node:path";
+ import { describe, expect, it } from "vitest";
+ import { loadCliConfig } from "../src/cli.js";
+@@ -5,6 +6,7 @@ import { loadCommonConfig } from "../src/common.js";
+ import { loadDatabaseConfig } from "../src/database.js";
+ import { loadHostDaemonConnectionConfig } from "../src/host-daemon.js";
+ import {
++  resolveConfiguredDataDir,
+   parsePortValue,
+   resolvePortFromEnv,
+   resolveRuntimeDataDir,
+@@ -37,6 +39,17 @@ function createHostDaemonRuntimeEnv(
+ }
  
+ describe("common config", () => {
++  it("uses the production data dir default in production", () => {
++    expect(
++      loadCommonConfig({
++        env: {
++          NODE_ENV: "production",
++        },
++        homeDir: "/Users/tester",
++      }).BB_DATA_DIR,
++    ).toBe(path.normalize("/Users/tester/.1ma"));
++  });
++
    it("requires repoRoot or BB_DATA_DIR for development data dir resolution", () => {
-@@ -159,7 +159,7 @@ describe("data-dir helpers", () => {
-   it("expands a bare home-directory override", () => {
-     expect(
-       resolveConfiguredDataDir({
--        defaultDataDir: path.join(os.homedir(), ".bb"),
-+        defaultDataDir: path.join(os.homedir(), ".1ma"),
-         env: {
-           BB_DATA_DIR: "~",
-         },
-@@ -171,7 +171,7 @@ describe("data-dir helpers", () => {
-   it("rejects whitespace-only data dir overrides", () => {
      expect(() =>
-       resolveConfiguredDataDir({
--        defaultDataDir: path.join(os.homedir(), ".bb"),
+       loadCommonConfig({
+@@ -65,6 +78,44 @@ describe("common config", () => {
+ });
+ 
+ describe("data-dir helpers", () => {
++  it("expands a bare home-directory override", () => {
++    expect(
++      resolveConfiguredDataDir({
 +        defaultDataDir: path.join(os.homedir(), ".1ma"),
-         env: {
-           BB_DATA_DIR: " ",
-         },
++        env: {
++          BB_DATA_DIR: "~",
++        },
++        homeDir: os.homedir(),
++      }),
++    ).toBe(os.homedir());
++  });
++
++  it("rejects whitespace-only data dir overrides", () => {
++    expect(() =>
++      resolveConfiguredDataDir({
++        defaultDataDir: path.join(os.homedir(), ".1ma"),
++        env: {
++          BB_DATA_DIR: " ",
++        },
++        homeDir: os.homedir(),
++      }),
++    ).toThrow("BB_DATA_DIR must not be empty");
++  });
++
++  it("resolves development defaults from the current checkout instance", () => {
++    const homeDir = "/Users/tester";
++    const repoRoot = "/Users/tester/src/bb";
++
++    expect(
++      resolveRuntimeDataDir({
++        env: {},
++        homeDir,
++        mode: "dev",
++        repoRoot,
++      }),
++    ).toBe(path.normalize("/Users/tester/.bb-dev/src-bb-9039de53a76a"));
++  });
++
+   it("keeps the legacy fallback label for degenerate checkout labels", () => {
+     expect(
+       resolveRuntimeDataDir({
 diff --git a/packages/scripts/test/reset-bb-data.test.ts b/packages/scripts/test/reset-bb-data.test.ts
-index 731327f..273fb47 100644
+index 834576e..3537b6c 100644
 --- a/packages/scripts/test/reset-bb-data.test.ts
 +++ b/packages/scripts/test/reset-bb-data.test.ts
-@@ -54,7 +54,7 @@ describe("reset-bb-data", () => {
+@@ -45,7 +45,7 @@ describe("reset-bb-data", () => {
      const targets = resolveResetTargets(new Set(["--all"]));
  
      expect(targets).toEqual([
@@ -288,10 +337,10 @@ index 731327f..273fb47 100644
          homeDir: os.homedir(),
          repoRoot,
 diff --git a/packages/scripts/test/run-dev.test.ts b/packages/scripts/test/run-dev.test.ts
-index b6d1578..66c5dcd 100644
+index b9f1abb..bc6884a 100644
 --- a/packages/scripts/test/run-dev.test.ts
 +++ b/packages/scripts/test/run-dev.test.ts
-@@ -139,7 +139,7 @@ describe("run-dev", () => {
+@@ -138,7 +138,7 @@ describe("run-dev", () => {
  
      const inheritedSkillsRootPaths = [
        path.join(homeDir, ".bb-dev", "code-bb-abc123", "skills"),
@@ -300,7 +349,7 @@ index b6d1578..66c5dcd 100644
      ];
      expect(resolveInheritedDevSkillsRootPaths({ homeDir, repoRoot })).toEqual(
        inheritedSkillsRootPaths,
-@@ -151,17 +151,17 @@ describe("run-dev", () => {
+@@ -150,17 +150,33 @@ describe("run-dev", () => {
  
    it("dedupes inherited bb skills for prod-managed worktree dev apps", () => {
      const homeDir = path.resolve("/Users/tester");
@@ -318,35 +367,61 @@ index b6d1578..66c5dcd 100644
      expect(toDevProcessEnv({ baseEnv: {}, config })).toMatchObject({
 -      BB_INHERITED_SKILLS_ROOTS: path.join(homeDir, ".bb", "skills"),
 +      BB_INHERITED_SKILLS_ROOTS: path.join(homeDir, ".1ma", "skills"),
-     });
-   });
- 
-@@ -174,10 +174,10 @@ describe("run-dev", () => {
-     });
- 
-     expect(resolveInheritedDevSkillsRootPaths({ homeDir, repoRoot })).toEqual([
--      path.join(homeDir, ".bb", "skills"),
++    });
++  });
++
++  it("inherits prod bb skills for ordinary checkout dev apps", () => {
++    const homeDir = path.resolve("/Users/tester");
++    const repoRoot = path.join(homeDir, "src", "bb");
++    const config = resolveDevInstanceConfig({
++      homeDir,
++      repoRoot,
++    });
++
++    expect(resolveInheritedDevSkillsRootPaths({ homeDir, repoRoot })).toEqual([
 +      path.join(homeDir, ".1ma", "skills"),
-     ]);
-     expect(toDevProcessEnv({ baseEnv: {}, config })).toMatchObject({
--      BB_INHERITED_SKILLS_ROOTS: path.join(homeDir, ".bb", "skills"),
++    ]);
++    expect(toDevProcessEnv({ baseEnv: {}, config })).toMatchObject({
 +      BB_INHERITED_SKILLS_ROOTS: path.join(homeDir, ".1ma", "skills"),
      });
    });
  
 diff --git a/packages/scripts/test/run-host-daemon.test.ts b/packages/scripts/test/run-host-daemon.test.ts
-index 02ba6c3..9cfe702 100644
+index af24665..d0cbb71 100644
 --- a/packages/scripts/test/run-host-daemon.test.ts
 +++ b/packages/scripts/test/run-host-daemon.test.ts
-@@ -66,7 +66,7 @@ describe("run-host-daemon auto join", () => {
+@@ -62,6 +62,31 @@ afterEach(() => {
+ });
  
-     const env = runHostDaemon.resolveHostDaemonRuntimeEnvironment("prod");
- 
--    expect(env.BB_DATA_DIR).toBe(path.join(os.homedir(), ".bb"));
+ describe("run-host-daemon auto join", () => {
++  it("uses the production data dir when production overrides are absent", () => {
++    vi.stubEnv("BB_DATA_DIR", undefined);
++
++    const env = runHostDaemon.resolveHostDaemonRuntimeEnvironment("prod");
++
 +    expect(env.BB_DATA_DIR).toBe(path.join(os.homedir(), ".1ma"));
-     expect(env.NODE_ENV).toBe("production");
-   });
- 
++    expect(env.NODE_ENV).toBe("production");
++  });
++
++  it("runs the daemon from source in dev and from dist in prod", () => {
++    expect(runHostDaemon.resolveHostDaemonProcessCommand("dev")).toEqual({
++      args: [
++        "--conditions=source",
++        "--import",
++        "tsx",
++        "apps/host-daemon/src/index.ts",
++      ],
++      command: process.execPath,
++    });
++    expect(runHostDaemon.resolveHostDaemonProcessCommand("prod")).toEqual({
++      args: ["apps/host-daemon/dist/index.js"],
++      command: process.execPath,
++    });
++  });
++
+   it("requires an explicit port when dev extra-host overrides are absent", () => {
+     vi.stubEnv("BB_DATA_DIR", undefined);
+     vi.stubEnv("BB_HOST_DAEMON_PORT", undefined);
 diff --git a/plugins/provider-pi/src/bridge/session-paths.test.ts b/plugins/provider-pi/src/bridge/session-paths.test.ts
 index 1c8e6f0..cefb7bf 100644
 --- a/plugins/provider-pi/src/bridge/session-paths.test.ts

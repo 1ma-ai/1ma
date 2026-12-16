@@ -44,10 +44,10 @@ index 27d0806..dfd00d2 100644
  An unconfigured shared source remains selectable and shows setup guidance.
  Failed refreshes retain the last available measurements with a retry notice.
 diff --git a/plugins/provider-usage/app.test.tsx b/plugins/provider-usage/app.test.tsx
-index cecb6c1..df3a0cd 100644
+index 261e406..e5f4dbb 100644
 --- a/plugins/provider-usage/app.test.tsx
 +++ b/plugins/provider-usage/app.test.tsx
-@@ -307,7 +307,7 @@ describe("provider usage footer disclosure", () => {
+@@ -394,7 +394,7 @@ describe("provider usage footer disclosure", () => {
      ).toBeTruthy();
      expect(slot.getByText("97%")).toBeTruthy();
      expect(
@@ -57,10 +57,10 @@ index cecb6c1..df3a0cd 100644
  
      fireEvent.pointerDown(machinePicker, { button: 0 });
 diff --git a/plugins/provider-usage/app.tsx b/plugins/provider-usage/app.tsx
-index f8dd441..e275c2f 100644
+index 4a19f47..9363af6 100644
 --- a/plugins/provider-usage/app.tsx
 +++ b/plugins/provider-usage/app.tsx
-@@ -36,6 +36,7 @@ import {
+@@ -38,6 +38,7 @@ import {
    OPTION_INTERACTIVE_CLASS_NAME,
  } from "@/components/ui/option-display";
  import {
@@ -68,7 +68,7 @@ index f8dd441..e275c2f 100644
    providerUsageTone,
    selectUsageMachine,
    usageRpcSuccessSchema,
-@@ -498,7 +499,13 @@ function MachineSelector({
+@@ -504,7 +505,13 @@ function MachineSelector({
                className="flex items-center gap-2"
              >
                <Icon
@@ -83,7 +83,7 @@ index f8dd441..e275c2f 100644
                  className="size-3.5 shrink-0"
                />
                <span className="min-w-0 flex-1 truncate">
-@@ -946,7 +953,7 @@ function ProviderUsageStatus(props: ExperimentalSidebarFooterDisclosureProps) {
+@@ -961,7 +968,7 @@ function ProviderUsageStatus(props: ExperimentalSidebarFooterDisclosureProps) {
        pluginId={pluginId}
        snapshot={snapshot}
        threadMachineId={threadMachineId}
@@ -238,12 +238,12 @@ index 032dbe1..05ed1fe 100644
 +  }
 +});
 diff --git a/plugins/provider-usage/server.ts b/plugins/provider-usage/server.ts
-index 824ebf6..95ad73a 100644
+index 7b28404..b78dfd6 100644
 --- a/plugins/provider-usage/server.ts
 +++ b/plugins/provider-usage/server.ts
 @@ -5,6 +5,7 @@ import {
  import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
- import { z } from "zod/mini";
+ import { z } from "zod";
  import {
 +  ALL_USAGE_MACHINE_ID,
    usageSnapshotSchema,
@@ -318,10 +318,10 @@ index 824ebf6..95ad73a 100644
      const providerOrder = new Map(
        providers.map((provider, index) => [provider.id, index]),
 diff --git a/plugins/provider-usage/settings.tsx b/plugins/provider-usage/settings.tsx
-index 9d70c56..e112b8f 100644
+index 26a7fb2..4a4660d 100644
 --- a/plugins/provider-usage/settings.tsx
 +++ b/plugins/provider-usage/settings.tsx
-@@ -24,6 +24,7 @@ import {
+@@ -25,6 +25,7 @@ import {
    usageFeedbackMessages,
  } from "./usage-feedback.js";
  import {
@@ -329,7 +329,7 @@ index 9d70c56..e112b8f 100644
    selectUsageMachine,
    type UsageMachine,
    type UsageProvider,
-@@ -149,10 +150,16 @@ interface ProviderUsageBlockProps {
+@@ -150,10 +151,16 @@ interface ProviderUsageBlockProps {
  interface UsageLocation {
    id: string;
    name: string;
@@ -347,7 +347,7 @@ index 9d70c56..e112b8f 100644
  function UsageLocationPicker({
    locations,
    selectedLocationId,
-@@ -177,7 +184,7 @@ function UsageLocationPicker({
+@@ -178,7 +185,7 @@ function UsageLocationPicker({
            aria-label="Usage source"
          >
            <Icon
@@ -356,7 +356,7 @@ index 9d70c56..e112b8f 100644
              className="size-3.5 shrink-0"
            />
            <span className="min-w-0 truncate">
-@@ -197,7 +204,7 @@ function UsageLocationPicker({
+@@ -198,7 +205,7 @@ function UsageLocationPicker({
                className="flex items-center gap-2"
              >
                <Icon
@@ -365,7 +365,7 @@ index 9d70c56..e112b8f 100644
                  className="size-3.5 shrink-0"
                />
                <span className="min-w-0 flex-1 truncate">{location.name}</span>
-@@ -445,7 +452,12 @@ export function UsageSettingsContent({
+@@ -446,7 +453,12 @@ export function UsageSettingsContent({
                  locations={machines.map((machine) => ({
                    id: machine.id,
                    name: machine.displayName,
@@ -408,10 +408,10 @@ index f596eb5..38fd66e 100644
      ? "No accounts report usage yet. Configure accounts in the source plugin’s settings."
      : "No providers report usage limits on this machine.";
 diff --git a/plugins/provider-usage/usage-schema.test.ts b/plugins/provider-usage/usage-schema.test.ts
-index c543f72..7f0f5bb 100644
+index 2dfd604..3329b94 100644
 --- a/plugins/provider-usage/usage-schema.test.ts
 +++ b/plugins/provider-usage/usage-schema.test.ts
-@@ -75,3 +75,33 @@ describe("default usage source", () => {
+@@ -27,3 +27,33 @@ describe("default usage source", () => {
      ).toBe(machine);
    });
  });
@@ -446,7 +446,7 @@ index c543f72..7f0f5bb 100644
 +  });
 +});
 diff --git a/plugins/provider-usage/usage-schema.ts b/plugins/provider-usage/usage-schema.ts
-index f9a4940..fa55bbe 100644
+index c891734..0e9e6db 100644
 --- a/plugins/provider-usage/usage-schema.ts
 +++ b/plugins/provider-usage/usage-schema.ts
 @@ -83,6 +83,8 @@ export function providerUsageTone(

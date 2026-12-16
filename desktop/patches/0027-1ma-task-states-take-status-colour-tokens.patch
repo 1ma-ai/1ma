@@ -17,8 +17,8 @@ the waiting colour. Mobile maps the new utilities and theme.native.ts is
 regenerated; the component registry is rebuilt.
 ---
  .../banner/ThreadPromptContextBanner.test.tsx | 51 ++++++++++++-
- .../banner/ThreadPromptContextBanner.tsx      | 32 +++-----
- .../thread/ThreadStatusGlyph.test.tsx         | 32 ++++++++
+ .../banner/ThreadPromptContextBanner.tsx      | 35 +++------
+ .../thread/ThreadStatusGlyph.test.tsx         | 36 +++++++++
  .../components/thread/ThreadStatusGlyph.tsx   |  8 +-
  apps/app/src/components/ui/theme.css          |  9 +++
  apps/app/src/components/ui/theme.test.ts      | 31 ++++++++
@@ -26,10 +26,10 @@ regenerated; the component registry is rebuilt.
  apps/mobile/src/theme/theme.native.ts         | 75 +++++++++++++++++++
  .../r/sidebar-row-classes.json                |  2 +-
  .../src/components/ui/sidebar-row-classes.ts  |  6 +-
- 10 files changed, 220 insertions(+), 29 deletions(-)
+ 10 files changed, 224 insertions(+), 32 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
-index 2a55a41..b7a0390 100644
+index e434d0a..202f2dd 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 +++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.test.tsx
 @@ -1,6 +1,6 @@
@@ -40,7 +40,7 @@ index 2a55a41..b7a0390 100644
  import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
  import type { ReactElement } from "react";
  import { MemoryRouter } from "react-router-dom";
-@@ -505,11 +505,56 @@ describe("ThreadPromptContextBanner", () => {
+@@ -510,11 +510,56 @@ describe("ThreadPromptContextBanner", () => {
  
      expect(markup).toContain(">2<");
      expect(markup).not.toContain(">+");
@@ -100,10 +100,18 @@ index 2a55a41..b7a0390 100644
      expect(isThreadDisplayStatusBannerActive("waiting-for-host")).toBe(true);
    });
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
-index f04bbfc..d4587b0 100644
+index 024bad2..abe7001 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
 +++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
-@@ -68,7 +68,7 @@ import {
+@@ -47,7 +47,6 @@ import { InlinePendingInteractionContext } from "@/components/thread/pending-int
+ import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
+ import { cn } from "@bb/shared-ui/lib/utils";
+ import { COARSE_POINTER_INLINE_ICON_ACTION_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
+-import { ActivityMotion } from "@bb/shared-ui/activity-motion";
+ import { Icon, type IconName } from "@bb/shared-ui/icon";
+ import {
+   AnimatedBody,
+@@ -67,7 +66,7 @@ import {
    useThreadTitleDisplayText,
  } from "@/components/thread/ThreadTitleMentions";
  import { childThreadNoun } from "@/lib/child-thread-copy";
@@ -112,7 +120,7 @@ index f04bbfc..d4587b0 100644
  import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
  
  interface ThreadPromptChildThreadItem {
-@@ -179,22 +179,14 @@ function ChildThreadsBody({
+@@ -180,24 +179,14 @@ function ChildThreadsBody({
            : undefined;
          const content = (
            <>
@@ -123,10 +131,12 @@ index f04bbfc..d4587b0 100644
 -                aria-label="Needs input"
 -              />
 -            ) : (
--              <Icon
--                name="Loading"
--                className={cn(
--                  "size-3.5 shrink-0 animate-spin no-underline motion-reduce:animate-none",
+-              <ActivityMotion
+-                motion="spin"
+-                icon="Loading"
+-                className="no-underline"
+-                iconClassName={cn(
+-                  "size-3.5 shrink-0 no-underline",
 -                  SIDEBAR_WORKING_STATUS_COLOR_CLASS,
 -                )}
 -                aria-label="Working"
@@ -142,7 +152,7 @@ index f04bbfc..d4587b0 100644
              {pending ? (
                <ChildQuestionSummary
                  childTitle={<ThreadTitle title={item.title} tooltip />}
-@@ -261,12 +253,8 @@ function ChildThreadsHeaderIcon({ needsInput }: { needsInput: boolean }) {
+@@ -264,12 +253,8 @@ function ChildThreadsHeaderIcon({ needsInput }: { needsInput: boolean }) {
          className="size-3.5 text-muted-foreground"
          aria-hidden="true"
        />
@@ -158,20 +168,24 @@ index f04bbfc..d4587b0 100644
      </span>
    ) : (
 diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
-index e10501e..a900c41 100644
+index 893fef6..66818b6 100644
 --- a/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
 +++ b/apps/app/src/components/thread/ThreadStatusGlyph.test.tsx
-@@ -51,6 +51,38 @@ describe("ThreadStatusGlyph", () => {
-     );
-   });
+@@ -10,6 +10,42 @@ afterEach(() => {
+ });
  
+ describe("ThreadStatusGlyph", () => {
 +  it("colours each thread state from the status tokens", () => {
 +    const classesOf = (
 +      indicator: PluginSidebarThreadIndicator,
 +      label: string,
 +    ) => {
 +      render(<ThreadStatusGlyph indicator={indicator} />);
-+      const classes = [...screen.getByLabelText(label).classList];
++      const glyph = screen.getByLabelText(label);
++      const classes = [
++        ...glyph.classList,
++        ...(glyph.parentElement?.classList ?? []),
++      ];
 +      cleanup();
 +      return classes;
 +    };
@@ -197,14 +211,14 @@ index e10501e..a900c41 100644
 +    expect(dot).not.toContain("size-[5px]");
 +  });
 +
-   it("draws unread success as a dot and nothing for none", () => {
-     const { container, rerender } = render(
-       <ThreadStatusGlyph indicator="unread-success" />,
+   it.each([
+     ["runtime", "Thread working"],
+     ["unread-error", "Unread thread failed"],
 diff --git a/apps/app/src/components/thread/ThreadStatusGlyph.tsx b/apps/app/src/components/thread/ThreadStatusGlyph.tsx
-index 0ccdb50..441642b 100644
+index 4a9216a..786731e 100644
 --- a/apps/app/src/components/thread/ThreadStatusGlyph.tsx
 +++ b/apps/app/src/components/thread/ThreadStatusGlyph.tsx
-@@ -14,6 +14,7 @@ import {
+@@ -15,6 +15,7 @@ import {
    SIDEBAR_STATUS_ICON_CLASS,
    SIDEBAR_SUCCESS_STATUS_COLOR_CLASS,
    SIDEBAR_SUCCESS_STATUS_DOT_CLASS,
@@ -212,7 +226,7 @@ index 0ccdb50..441642b 100644
    SIDEBAR_WORKING_STATUS_COLOR_CLASS,
  } from "@bb/shared-ui/sidebar-row-classes";
  
-@@ -143,7 +144,12 @@ export function ThreadStatusGlyph({
+@@ -147,7 +148,12 @@ export function ThreadStatusGlyph({
        return (
          <Icon
            name={WAITING_ICONS[indicator]}
@@ -227,10 +241,10 @@ index 0ccdb50..441642b 100644
          />
        );
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index a741dde..de90394 100644
+index c901487..5fa782e 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
-@@ -56,6 +56,9 @@
+@@ -57,6 +57,9 @@
    --color-warning-text: var(--warning-text);
    --color-success: var(--success);
    --color-success-foreground: var(--success-foreground);
@@ -240,7 +254,7 @@ index a741dde..de90394 100644
    --color-diff-added: var(--diff-added);
    /* GitHub's merged-PR purple — the one chromatic exception in the PR state
     * dots, matching the universal merged-PR color language. */
-@@ -556,6 +559,9 @@
+@@ -557,6 +560,9 @@
    --warning-text: oklch(0.55 0.14 50);
    --success: oklch(0.7 0.15 155);
    --success-foreground: oklch(0.53 0.14 155);
@@ -250,7 +264,7 @@ index a741dde..de90394 100644
    --diff-added: oklch(0.4 0.13 163);
    --pr-merged: oklch(0.53 0.2 295);
    --brand-discord: oklch(0.5774 0.2091 273.85);
-@@ -787,6 +793,9 @@
+@@ -788,6 +794,9 @@
    --warning-text: oklch(0.75 0.16 50);
    --success: oklch(0.74 0.15 155);
    --success-foreground: var(--success);
@@ -261,7 +275,7 @@ index a741dde..de90394 100644
    --diff-removed: oklch(0.72 0.19 22);
    --pr-merged: oklch(0.68 0.18 295);
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index 1055ce6..1133cf0 100644
+index 4c32d41..79b08c9 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
 @@ -40,6 +40,8 @@ const REQUIRED_RAMP_TOKENS = [
@@ -273,8 +287,8 @@ index 1055ce6..1133cf0 100644
  interface OklchColor {
    lightness: number;
    chroma: number;
-@@ -498,3 +500,32 @@ describe("theme.css shimmer paint scope", () => {
-     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+@@ -406,3 +408,32 @@ describe("theme.css resize width registration", () => {
+     expect(rule).not.toMatch(/initial-value/);
    });
  });
 +

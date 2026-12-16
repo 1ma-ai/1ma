@@ -24,7 +24,7 @@ session's own, which bb's signature check already treats as unchanged.
  3 files changed, 140 insertions(+), 3 deletions(-)
 
 diff --git a/plugins/provider-codex/src/bridge/app-server-connection.ts b/plugins/provider-codex/src/bridge/app-server-connection.ts
-index 7601a9e..67dfef8 100644
+index a4ac813..4d7d2dd 100644
 --- a/plugins/provider-codex/src/bridge/app-server-connection.ts
 +++ b/plugins/provider-codex/src/bridge/app-server-connection.ts
 @@ -1,4 +1,6 @@
@@ -33,8 +33,8 @@ index 7601a9e..67dfef8 100644
 +import { isAbsolute } from "node:path";
  import { createInterface } from "node:readline";
  import {
-   experimental_killPortableProcess,
-@@ -57,6 +59,7 @@ interface CodexAppServerRequestArgs<TResult> {
+   BRIDGE_JSON_RPC_ERRORS,
+@@ -67,6 +69,7 @@ interface CodexAppServerRequestArgs<TResult> {
  export interface CodexAppServerConnection {
    request<TResult>(args: CodexAppServerRequestArgs<TResult>): Promise<TResult>;
    kill(): Promise<void>;
@@ -42,7 +42,7 @@ index 7601a9e..67dfef8 100644
    readonly exited: boolean;
  }
  
-@@ -120,6 +123,18 @@ function isClosedChildStdinError(error: Error): boolean {
+@@ -130,6 +133,18 @@ function isClosedChildStdinError(error: Error): boolean {
    );
  }
  
@@ -61,7 +61,7 @@ index 7601a9e..67dfef8 100644
  export function createCodexAppServerConnection(
    options: CreateCodexAppServerConnectionOptions,
  ): CodexAppServerConnection {
-@@ -133,6 +148,7 @@ export function createCodexAppServerConnection(
+@@ -143,6 +158,7 @@ export function createCodexAppServerConnection(
    experimental_recordProviderChildIo(child, {
      threadId: options.recordThreadId,
    });
@@ -69,7 +69,7 @@ index 7601a9e..67dfef8 100644
  
    const pending = new Map<number, PendingChildRequest>();
    const stderrChunks: string[] = [];
-@@ -372,6 +388,11 @@ export function createCodexAppServerConnection(
+@@ -382,6 +398,11 @@ export function createCodexAppServerConnection(
        return finalized || stdinFailure !== null;
      },
  
@@ -205,10 +205,10 @@ index 3235fd4..ac395fa 100644
    const original = {
      CODEX_SIGNATURE_TEST_SECRET: "original",
 diff --git a/plugins/provider-codex/src/bridge/bridge.ts b/plugins/provider-codex/src/bridge/bridge.ts
-index 38e6984..25a51c3 100644
+index 438e619..cf3a602 100644
 --- a/plugins/provider-codex/src/bridge/bridge.ts
 +++ b/plugins/provider-codex/src/bridge/bridge.ts
-@@ -480,6 +480,7 @@ interface CodexBridgeSession {
+@@ -491,6 +491,7 @@ interface CodexBridgeSession {
    constructionSignature: string;
    grantedWriteRoots: string[];
    environmentHash: string;
@@ -216,7 +216,7 @@ index 38e6984..25a51c3 100644
    turnPermissionSettings: ReturnType<typeof toCodexPermissionSettings>;
    openCodexTurnIds: Set<string>;
    responseOpenedTurns: Map<string, ResponseOpenedTurn>;
-@@ -1392,6 +1393,7 @@ async function constructThreadSession(
+@@ -1405,6 +1406,7 @@ async function constructThreadSession(
      ),
      grantedWriteRoots: decoded.additionalWorkspaceWriteRoots,
      environmentHash: envHash,
@@ -224,7 +224,7 @@ index 38e6984..25a51c3 100644
      turnPermissionSettings: toCodexPermissionSettings({
        additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
        gitWritableRoots: [],
-@@ -1667,6 +1669,7 @@ function registerResumableSession(session: CodexBridgeSession): void {
+@@ -1686,6 +1688,7 @@ function registerResumableSession(session: CodexBridgeSession): void {
      constructionSignature: session.constructionSignature,
      grantedWriteRoots: session.grantedWriteRoots,
      environmentHash: session.environmentHash,
@@ -232,7 +232,7 @@ index 38e6984..25a51c3 100644
      turnPermissionSettings: session.turnPermissionSettings,
      openCodexTurnIds: new Set(),
      pendingChildRequests: new Map(),
-@@ -1708,7 +1711,10 @@ async function rebuildThreadSession(
+@@ -1727,7 +1730,10 @@ async function rebuildThreadSession(
      replacement = await constructThreadSession({
        threadId: session.bbThreadId,
        cwd: session.construction.cwd,
@@ -244,7 +244,7 @@ index 38e6984..25a51c3 100644
        instructionMode: session.construction.instructionMode,
        ...(session.construction.dynamicTools !== undefined
          ? { dynamicTools: session.construction.dynamicTools }
-@@ -1908,7 +1914,11 @@ async function requireLiveSessionForTurn(
+@@ -1938,7 +1944,11 @@ async function requireLiveSessionForTurn(
        : (session.rebuildBeforeNextTurnReason ??
          (signature !== session.constructionSignature
            ? "Execution settings changed; the codex session was rebuilt to apply them."

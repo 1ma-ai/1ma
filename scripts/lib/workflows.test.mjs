@@ -219,6 +219,10 @@ const WORK_STEPS = {
     ["turbo run lint lint:type-aware typecheck"],
     "bb's static checks are what the job reports",
   ],
+  "desktop-tests.yml static Check MCP gateway conformance": [
+    ["pnpm --filter bb-plugin-bb--mcp-gateway conformance"],
+    "the gateway client and server must pass the upstream protocol suite",
+  ],
   "desktop-tests.yml tests Put the 1ma plugins in as built-in plugins": [
     ["desktop/scripts/embed-plugins.mjs"],
     "bb's tests pass without the plugins 1ma embeds",

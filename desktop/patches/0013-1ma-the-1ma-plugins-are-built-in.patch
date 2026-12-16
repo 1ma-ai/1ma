@@ -15,18 +15,18 @@ bb's list.
 ---
  .../src/services/plugins/builtin-registry.ts  | 35 +++++++++++++++++++
  .../services/plugins/plugin-registration.ts   |  4 +--
- .../src/services/plugins/plugin-runtime.ts    |  4 +--
+ .../src/services/plugins/plugin-runtime.ts    |  6 ++--
  .../src/services/plugins/plugin-service.ts    |  4 +--
  .../services/plugins/builtin-registry.test.ts | 26 ++++++++++++++
  packages/bundled-plugins/build.ts             | 12 +++++--
  turbo.json                                    |  3 +-
- 7 files changed, 78 insertions(+), 10 deletions(-)
+ 7 files changed, 79 insertions(+), 11 deletions(-)
 
 diff --git a/apps/server/src/services/plugins/builtin-registry.ts b/apps/server/src/services/plugins/builtin-registry.ts
-index eb62f1d..81929eb 100644
+index 0bc084f..31eef10 100644
 --- a/apps/server/src/services/plugins/builtin-registry.ts
 +++ b/apps/server/src/services/plugins/builtin-registry.ts
-@@ -296,6 +296,33 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
+@@ -318,6 +318,33 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
    ...OFFICIAL_PLUGINS,
  ];
  
@@ -60,7 +60,7 @@ index eb62f1d..81929eb 100644
  export interface RetiredBundledPlugin {
    pluginId: string;
    successorPluginId: string;
-@@ -369,3 +396,11 @@ export function listBundledPluginRegistrations(): BundledPluginRegistration[] {
+@@ -391,3 +418,11 @@ export function listBundledPluginRegistrations(): BundledPluginRegistration[] {
      rootDir: resolveBuiltinPluginRootPath(plugin.name),
    }));
  }
@@ -73,10 +73,10 @@ index eb62f1d..81929eb 100644
 +  }));
 +}
 diff --git a/apps/server/src/services/plugins/plugin-registration.ts b/apps/server/src/services/plugins/plugin-registration.ts
-index 06e0b6a..5e826c6 100644
+index 326e9c1..c7aa1fc 100644
 --- a/apps/server/src/services/plugins/plugin-registration.ts
 +++ b/apps/server/src/services/plugins/plugin-registration.ts
-@@ -27,7 +27,7 @@ import {
+@@ -29,7 +29,7 @@ import {
  } from "@bb/db";
  import {
    BUILTIN_PLUGIN_ID_PREFIX,
@@ -85,7 +85,7 @@ index 06e0b6a..5e826c6 100644
    builtinPluginSource,
    type BundledPluginRegistration,
  } from "./builtin-registry.js";
-@@ -155,7 +155,7 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
+@@ -162,7 +162,7 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
    const logger = deps.logger;
  
    const bundledPluginNamesById = new Map<string, string>(
@@ -95,7 +95,7 @@ index 06e0b6a..5e826c6 100644
  
    function refuseBuiltinShadow(pluginId: string): void {
 diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
-index c1128d2..fde5a18 100644
+index 1e885b0..143ff4e 100644
 --- a/apps/server/src/services/plugins/plugin-runtime.ts
 +++ b/apps/server/src/services/plugins/plugin-runtime.ts
 @@ -66,7 +66,7 @@ import { parsePluginSource } from "./install-sources.js";
@@ -107,7 +107,16 @@ index c1128d2..fde5a18 100644
  import { readPluginSettingsValuesSync } from "./plugin-settings.js";
  import {
    nextCronRunAt,
-@@ -1690,7 +1690,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+@@ -1414,7 +1414,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+     ) {
+       if (
+         initializedSourceBuiltinIds.has(row.id) ||
+-        BUNDLED_PLUGINS.some(
++        SHIPPED_PLUGINS.some(
+           (plugin) =>
+             plugin.name === row.sourceBuiltinName && plugin.buildsFromSource,
+         )
+@@ -1699,7 +1699,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
      const bundledIndex =
        name === null
          ? -1
@@ -117,10 +126,10 @@ index c1128d2..fde5a18 100644
        bundledIndex: bundledIndex === -1 ? null : bundledIndex,
        installedAt: row.installedAt,
 diff --git a/apps/server/src/services/plugins/plugin-service.ts b/apps/server/src/services/plugins/plugin-service.ts
-index e61d721..5f17d00 100644
+index 7b2173d..299ea96 100644
 --- a/apps/server/src/services/plugins/plugin-service.ts
 +++ b/apps/server/src/services/plugins/plugin-service.ts
-@@ -136,7 +136,7 @@ import {
+@@ -142,7 +142,7 @@ import {
  import { readPluginManifest, type PluginManifest } from "./manifest.js";
  import {
    RETIRED_BUNDLED_PLUGINS,
@@ -128,8 +137,8 @@ index e61d721..5f17d00 100644
 +  listShippedPluginRegistrations,
  } from "./builtin-registry.js";
  import {
-   type BbPluginApi,
-@@ -667,7 +667,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+   experimentValue,
+@@ -704,7 +704,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
      }
    }
    const bundledPlugins =
@@ -139,7 +148,7 @@ index e61d721..5f17d00 100644
      deps.retiredBundledPlugins ?? RETIRED_BUNDLED_PLUGINS;
    function isOrphanedBuiltinRow(row: InstalledPluginRow): boolean {
 diff --git a/apps/server/test/services/plugins/builtin-registry.test.ts b/apps/server/test/services/plugins/builtin-registry.test.ts
-index 8fed705..28c8078 100644
+index c528645..f58587e 100644
 --- a/apps/server/test/services/plugins/builtin-registry.test.ts
 +++ b/apps/server/test/services/plugins/builtin-registry.test.ts
 @@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -152,7 +161,7 @@ index 8fed705..28c8078 100644
    resolveBuiltinPluginRootPathForModuleDir,
  } from "../../../src/services/plugins/builtin-registry.js";
  import { resolveBundledMarketplaceDirectory } from "../../../src/services/plugin-catalog/bundled-marketplace.js";
-@@ -61,6 +64,29 @@ describe("bundled plugin ids", () => {
+@@ -62,6 +65,29 @@ describe("bundled plugin ids", () => {
    });
  });
  
@@ -213,7 +222,7 @@ index e88b6c3..bf4c359 100644
      { recursive: true },
    );
 diff --git a/turbo.json b/turbo.json
-index 8cd435e..904cf81 100644
+index 497a4f2..dc44045 100644
 --- a/turbo.json
 +++ b/turbo.json
 @@ -231,7 +231,8 @@

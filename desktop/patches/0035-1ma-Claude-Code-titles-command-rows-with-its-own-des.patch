@@ -9,14 +9,14 @@ Subject: [PATCH] 1ma: Claude Code titles command rows with its own
  docs/configuration.md                          | 18 +++++++++---------
  plugins/provider-claude-code/server.ts         |  4 ++--
  .../skills/claude-code-provider/SKILL.md       |  8 ++++----
- .../provider-claude-code/src/server.test.ts    | 16 +++++++++++++++-
- 5 files changed, 31 insertions(+), 17 deletions(-)
+ .../provider-claude-code/src/server.test.ts    | 15 +++++++++++++++
+ 5 files changed, 31 insertions(+), 16 deletions(-)
 
 diff --git a/apps/server/test/threads/thread-runtime-config.test.ts b/apps/server/test/threads/thread-runtime-config.test.ts
-index e853284..53e9e22 100644
+index 81e62e2..0d436cb 100644
 --- a/apps/server/test/threads/thread-runtime-config.test.ts
 +++ b/apps/server/test/threads/thread-runtime-config.test.ts
-@@ -610,7 +610,7 @@ describe("thread runtime config", () => {
+@@ -646,7 +646,7 @@ describe("thread runtime config", () => {
        expect(claudeCode.options.providerOptions).toEqual({
          artifactsEnabled: false,
          chromeEnabled: false,
@@ -26,10 +26,10 @@ index e853284..53e9e22 100644
          fullAccessApprovalsEnabled: false,
          memoryEnabled: true,
 diff --git a/docs/configuration.md b/docs/configuration.md
-index 16cc56c..0995d0b 100644
+index 53ed278..334607c 100644
 --- a/docs/configuration.md
 +++ b/docs/configuration.md
-@@ -1365,15 +1365,15 @@ skills.
+@@ -1433,15 +1433,15 @@ skills.
  
  ### Claude Code provider
  
@@ -77,10 +77,10 @@ index 12a77d3..2e4fad5 100644
            ? { claudeCodePermissionMode: "plan" }
            : {}),
 diff --git a/plugins/provider-claude-code/skills/claude-code-provider/SKILL.md b/plugins/provider-claude-code/skills/claude-code-provider/SKILL.md
-index 0bd6087..ec0f7e6 100644
+index 2e4dde1..1e643f4 100644
 --- a/plugins/provider-claude-code/skills/claude-code-provider/SKILL.md
 +++ b/plugins/provider-claude-code/skills/claude-code-provider/SKILL.md
-@@ -49,10 +49,10 @@ with `bb plugin config provider-claude-code set <key> <value>`.
+@@ -52,10 +52,10 @@ with `bb plugin config provider-claude-code set <key> <value>`.
    (such as `rm` on a possibly-empty variable). It applies from the thread's
    next turn without a restart. When bb runs as root, Full Access always
    approves, because Claude Code refuses `bypassPermissions` there.
@@ -96,21 +96,13 @@ index 0bd6087..ec0f7e6 100644
  - bb passes only `BB_CLAUDE_CODE_EXECUTABLE` and `CLAUDE_CODE_OAUTH_TOKEN` to
    the CLI. Mint the token with `claude setup-token` for machines with no
 diff --git a/plugins/provider-claude-code/src/server.test.ts b/plugins/provider-claude-code/src/server.test.ts
-index 4bb3dc5..644ede5 100644
+index 89a5b31..cd23d49 100644
 --- a/plugins/provider-claude-code/src/server.test.ts
 +++ b/plugins/provider-claude-code/src/server.test.ts
-@@ -38,7 +38,6 @@ describe("the Claude Code provider settings", () => {
-     "disable1MContext",
-     "artifactsEnabled",
-     "fullAccessApprovalsEnabled",
--    "commandDescriptionsEnabled",
-   ])("keeps %s off by default and derives an explicit opt-in", (key) => {
-     const { declaration, host } = loadClaudeCodePlugin();
+@@ -33,6 +33,21 @@ function providerOptions(
+ }
  
-@@ -50,6 +49,21 @@ describe("the Claude Code provider settings", () => {
-     expect(providerOptions(declaration, { [key]: true })[key]).toBe(true);
-   });
- 
+ describe("the Claude Code provider settings", () => {
 +  it("titles command rows with Claude's descriptions by default and derives an explicit opt-out", () => {
 +    const { declaration, host } = loadClaudeCodePlugin();
 +
