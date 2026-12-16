@@ -2241,7 +2241,7 @@ describe("1ma-sidebar with the bots block", () => {
         [fork.id, source],
       );
       await threadLink(group, fork.id).click();
-      const info = page.getByRole("button", { name: "Show thread info panel" });
+      const info = page.getByRole("button", { name: "Show task info panel" });
       const preview = page.getByRole("button", { name: "View bot instructions" });
       if (!(await preview.isVisible())) {
         if (!(await info.isVisible()))
