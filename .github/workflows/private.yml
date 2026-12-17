@@ -76,6 +76,14 @@ jobs:
           version="$(jq -r .version packages/bb-app/package.json)"
           mv "$RUNNER_TEMP/server/$packed" "$RUNNER_TEMP/server/1ma-server-${version}.tgz"
           cp 1ma-provenance.json "$RUNNER_TEMP/server/"
+      - name: Prepare the browser for the offline test
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser"
+          cd "$RUNNER_TEMP/browser"
+          npm init -y
+          npm install --no-audit --no-fund playwright@1.55.0
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y strace
       - name: Stage the complete installation and exercise it offline
         run: |
           set -euo pipefail
@@ -92,9 +100,11 @@ jobs:
           tar -C "$RUNNER_TEMP/probe" -xzf "$out/$archive"
           sudo unshare --net -- bash -ec '
             ip link set lo up
-            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env HOME="$3" PATH="$4" "$5" "$6" "$7" "$8"
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env HOME="$3" PATH="$4" \
+              strace -f -qq -e trace=connect,sendto,sendmsg -o "$9/network.log" "$5" "$6" "$7" "$8" "$9"
           ' private "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$(command -v node)" \
-            "$GITHUB_WORKSPACE/desktop/scripts/smoke-private.mjs" "$RUNNER_TEMP/probe" "$PWD"
+            "$GITHUB_WORKSPACE/desktop/scripts/smoke-private.mjs" "$RUNNER_TEMP/probe" "$PWD" "$RUNNER_TEMP/browser"
+          python3 "$GITHUB_WORKSPACE/desktop/scripts/private-network.py" "$RUNNER_TEMP/browser/network.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: 1ma-private-linux-x64

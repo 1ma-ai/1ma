@@ -1,3 +1,4 @@
+import { exerciseTask } from "./private-task.mjs";
 // Actions only. Run after unpacking the actual distribution into an offline namespace.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -72,6 +73,7 @@ try {
       assert.equal(r.status, 404, resource);
     }),
   );
+  await exerciseTask(server.base, data, root, process.argv[4]);
   await delay(2000);
 } finally {
   await server?.stop();

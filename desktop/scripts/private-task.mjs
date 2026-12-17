@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { Server, STUB_MODEL, STUB_PROVIDER, waitFor } from "../../e2e/lib/servers.mjs";
+
+export async function exerciseTask(base, root, packageDir, tools) {
+  const { chromium } = createRequire(path.join(tools, "package.json"))("playwright");
+  const server = new Server({
+    name: "private",
+    root,
+    packageDir,
+    port: Number(new URL(base).port),
+  });
+  mkdirSync(server.home, { recursive: true });
+  await waitFor("connected machine", 60000, () => server.hostId());
+  server.configurePlugin("bb-guide", "pluginAuthoring", "false");
+  server.configurePlugin("bb-guide", "submitPlugin", "false");
+  server.registerStubAgent(path.join(root, "agent.jsonl"));
+  const project = await server.createProject("Pilot", path.join(root, "project"));
+  const task = server.bbJson([
+    "task",
+    "spawn",
+    "--project",
+    project,
+    "--provider",
+    STUB_PROVIDER,
+    "--model",
+    STUB_MODEL,
+    "--title",
+    "Private smoke",
+    "--prompt",
+    "[stub:reply Private turn passed]",
+  ]);
+  assert.ok(task.id);
+  await waitFor(
+    "offline test agent",
+    90000,
+    async () =>
+      (await server.api("GET", `/threads/${task.id}/events?types=turn/completed&limit=10`)).length >
+      0,
+  );
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const external = new Set();
+    const note = (raw) => {
+      const url = new URL(raw);
+      if (
+        ["http:", "https:", "ws:", "wss:"].includes(url.protocol) &&
+        url.host !== new URL(base).host
+      )
+        external.add(url.origin);
+    };
+    page.on("request", (request) => note(request.url()));
+    page.on("websocket", (socket) => note(socket.url()));
+    page.on("pageerror", (error) => console.error(error.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") console.error(msg.text().slice(0, 200));
+    });
+    await page.goto(base);
+    await page
+      .getByRole("button", { name: "Skip setup" })
+      .click({ timeout: 15000 })
+      .catch(() => {});
+    await page.goto(`${base}/projects/${project}/threads/${task.id}`);
+    await page
+      .getByText("Private turn passed", { exact: true })
+      .first()
+      .waitFor({ timeout: 30000 });
+    assert.deepEqual([...external], []);
+    console.log("Chromium rendered the offline agent response without external requests");
+  } finally {
+    await browser.close();
+  }
+}
