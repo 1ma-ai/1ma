@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From bed84d90ad4543d366c61a6b0c6ce7c7176eb861 Mon Sep 17 00:00:00 2001
 From: 1ma <hello@1ma.ai>
 Date: Thu, 17 Dec 2026 12:59:22 +0100
 Subject: [PATCH] 1ma: restrict the private Linux package to local services
@@ -6,11 +6,11 @@ Subject: [PATCH] 1ma: restrict the private Linux package to local services
 ---
  apps/app/src/lib/private-destination.ts       | 12 +++++
  apps/app/src/lib/url-open-routing.tsx         | 18 +++++++
- apps/server/src/private-edition.ts            | 35 +++++++++++++
+ apps/server/src/private-edition.ts            | 36 +++++++++++++
  apps/server/src/routes/system.ts              | 16 ++----
  apps/server/src/server.ts                     | 22 +++++---
  .../src/services/ai/voice-transcription.ts    |  4 +-
- .../src/services/plugins/builtin-registry.ts  |  5 +-
+ .../src/services/plugins/builtin-registry.ts  | 11 ++--
  .../services/plugins/plugin-registration.ts   |  2 +
  .../src/services/plugins/plugin-runtime.ts    |  4 ++
  .../src/services/plugins/plugin-service.ts    |  4 ++
@@ -24,7 +24,7 @@ Subject: [PATCH] 1ma: restrict the private Linux package to local services
  packages/bb-app/scripts/smoke-tarball.mjs     |  2 +-
  packages/bb-app/src/launcher.ts               |  2 +
  packages/domain/src/app-settings.ts           |  2 +-
- 20 files changed, 145 insertions(+), 71 deletions(-)
+ 20 files changed, 151 insertions(+), 72 deletions(-)
  create mode 100644 apps/app/src/lib/private-destination.ts
  create mode 100644 apps/server/src/private-edition.ts
 
@@ -93,10 +93,10 @@ index dc2cef2..2fb7f8a 100644
        <AppNavigationUrlHost>{children}</AppNavigationUrlHost>
 diff --git a/apps/server/src/private-edition.ts b/apps/server/src/private-edition.ts
 new file mode 100644
-index 0000000..9fbab63
+index 0000000..b306e16
 --- /dev/null
 +++ b/apps/server/src/private-edition.ts
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,36 @@
 +// Compiled only into the separate Linux distribution. New plugins require review.
 +const allowed = new Set([
 +  "1ma-brand", "1ma-theme", "bb-guide", "ask-user-question",
@@ -104,7 +104,8 @@ index 0000000..9fbab63
 +  "environment-personal-workspace", "custom-instructions", "inline-vis",
 +  "monaco-editor", "pdf-preview", "provider-codex", "provider-claude-code",
 +  "provider-pi", "provider-acp", "provider-usage", "provider-retry",
-+  "keep-awake", "git", "secrets", "drafts", "thread-list", "navigation",
++  "keep-awake", "git", "secrets", "drafts", "1ma-sidebar", "1ma-bots",
++  "1ma-superagent", "mcp-gateway", "github", "browser-automation", "navigation",
 +  "prompt-library", "scheduled-send", "bulk-reply", "agent-annotations",
 +  "concurrency-limit", "side-chat", "workflows", "composer", "automations",
 +]);
@@ -266,7 +267,7 @@ index 9adad42..ddf6662 100644
      throw new ApiError(400, "invalid_request", "Audio file must not be empty");
    }
 diff --git a/apps/server/src/services/plugins/builtin-registry.ts b/apps/server/src/services/plugins/builtin-registry.ts
-index a53dacb..68dbd8d 100644
+index a53dacb..c2ea4a0 100644
 --- a/apps/server/src/services/plugins/builtin-registry.ts
 +++ b/apps/server/src/services/plugins/builtin-registry.ts
 @@ -1,3 +1,4 @@
@@ -274,16 +275,32 @@ index a53dacb..68dbd8d 100644
  import { existsSync } from "node:fs";
  import path from "node:path";
  import { fileURLToPath } from "node:url";
-@@ -324,7 +325,7 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
+@@ -324,7 +325,10 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
   * every item.
   */
  export const SHIPPED_BB_PLUGINS: readonly BundledPluginDefinition[] =
 -  BUNDLED_PLUGINS.filter((plugin) => !BB_CLOUD_PLUGIN_NAMES.includes(plugin.name));
-+  BUNDLED_PLUGINS.filter((plugin) => privatePlugin(plugin) && !BB_CLOUD_PLUGIN_NAMES.includes(plugin.name));
++  BUNDLED_PLUGINS.filter((plugin) => privatePlugin(plugin) && !BB_CLOUD_PLUGIN_NAMES.includes(plugin.name))
++    .map((plugin) => ["github", "browser-automation", "mcp-gateway"].includes(plugin.name)
++      ? { ...plugin, autoInstall: true, defaultEnabled: false }
++      : plugin);
  
  /**
   * The 1ma plugins. They live in the 1ma repository, not in this workspace:
-@@ -351,7 +352,7 @@ export const ONE_MA_PLUGINS: readonly BundledPluginDefinition[] = [
+@@ -340,10 +344,11 @@ export const ONE_MA_PLUGINS: readonly BundledPluginDefinition[] = [
+   "1ma-auto-updates",
+   "1ma-bots",
+   "1ma-sidebar",
++  "1ma-superagent",
+ ].map((name) => ({
+   name,
+   pluginId: name,
+-  defaultEnabled: true,
++  defaultEnabled: name !== "1ma-superagent",
+   autoInstall: true,
+ }));
+ 
+@@ -351,7 +356,7 @@ export const ONE_MA_PLUGINS: readonly BundledPluginDefinition[] = [
  export const SHIPPED_PLUGINS: readonly BundledPluginDefinition[] = [
    ...SHIPPED_BB_PLUGINS,
    ...ONE_MA_PLUGINS,
@@ -694,3 +711,6 @@ index 9de96a5..29efcdb 100644
    managedBranchPrefix: DEFAULT_MANAGED_BRANCH_PREFIX,
    idleProviderSessionTimeoutMinutes: 30,
    machineServerUrl: null,
+-- 
+2.47.3
+

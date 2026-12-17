@@ -59,7 +59,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --prefer-offline
       - name: Put the 1ma plugins in as built-in plugins
-        run: node "$GITHUB_WORKSPACE/desktop/scripts/embed-plugins.mjs" "$PWD"
+        run: node "$GITHUB_WORKSPACE/desktop/scripts/embed-plugins.mjs" "$PWD" --private
       - name: Typecheck the server and the plugins the 1ma patches touch, as bb's CI does
         run: pnpm exec turbo run --concurrency=2 typecheck --filter=@bb/server --filter=@bb/app --filter=./plugins/* --continue --output-logs=errors-only
       - name: Build the server package and smoke-test its tarball, as bb does before publishing

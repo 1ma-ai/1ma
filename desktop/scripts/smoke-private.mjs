@@ -46,18 +46,16 @@ try {
     "provider-codex",
     "provider-claude-code",
     "bb--composer",
-    "thread-list",
+    "1ma-sidebar",
+    "1ma-bots",
     "navigation",
   ]);
-  for (const id of [
-    "1ma-bots",
-    "1ma-auto-updates",
-    "push-notifications",
-    "connect",
-    "bb-ai",
-    "bb-account",
-  ])
+  for (const id of ["1ma-auto-updates", "push-notifications", "connect", "bb-ai", "bb-account"])
     assert.ok(!plugins.has(id), id);
+  for (const id of ["github", "browser-automation", "bb--mcp-gateway", "1ma-superagent"]) {
+    assert.ok(plugins.has(id), id);
+    assert.equal(plugins.get(id).enabled, false, id);
+  }
   const response = await server.get("/");
   assert.equal(response.headers.get("x-1ma-edition"), "private");
   assert.equal(response.headers.get("content-security-policy"), policy.privateCsp);

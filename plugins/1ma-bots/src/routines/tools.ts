@@ -61,13 +61,16 @@ const LAST_RUNS = 5;
 const MESSAGE_LISTED_MAX = 300;
 const RECENT_EVENTS = 20;
 
-export const ROUTINE_TOOLS = [
+export const SCHEDULE_TOOLS = [
   "routine_list",
   "routine_create",
   "routine_update",
   "routine_pause",
   "routine_delete",
   "routine_run_now",
+] as const;
+export const ROUTINE_TOOLS = [
+  ...SCHEDULE_TOOLS,
   "routine_event_address",
   "routine_events",
   "routine_test_filter",
@@ -547,7 +550,7 @@ export function eventsReport(store: BotStore, routine: Routine, values: boolean,
   };
 }
 
-export function routineTools(host: RoutineToolHost): RoutineTool[] {
+export function routineTools(host: RoutineToolHost, allowRelay = true): RoutineTool[] {
   const { store } = host;
   const actions = routineActions(host);
   const { routineOf, settingsOf } = actions;
@@ -715,7 +718,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
     return lines.join("\n");
   };
 
-  return [
+  const scheduleTools = [
     tool({
       name: "routine_list",
       description: agentText.tools.routineList,
@@ -758,6 +761,8 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       }),
       execute: async (input, ctx, via) => {
         const botId = resolveBot(store, input.bot);
+        if (!allowRelay && input.onEvent === true)
+          throw new BotsError("invalid", agentText.routines.oneTrigger);
         if (input.onEvent === true && (input.cron !== undefined || input.runAt !== undefined))
           throw new BotsError("invalid", agentText.routines.oneEventTrigger);
         if (
@@ -954,6 +959,10 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         return agentText.routines.started(routine.name, run.threadId);
       },
     }),
+  ];
+  if (!allowRelay) return scheduleTools;
+  return [
+    ...scheduleTools,
     tool({
       name: "routine_event_address",
       description: agentText.tools.routineEventAddress,

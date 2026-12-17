@@ -16,8 +16,13 @@ export function checkPackage(directory, policy) {
     "provider-codex",
     "provider-pi",
     "composer",
-    "thread-list",
+    "1ma-sidebar",
+    "1ma-bots",
     "navigation",
+    "github",
+    "browser-automation",
+    "mcp-gateway",
+    "1ma-superagent",
   ])
     assert.ok(names.includes(name), `Missing ${name}`);
   assert.ok(

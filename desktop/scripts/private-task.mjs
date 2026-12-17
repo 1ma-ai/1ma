@@ -18,6 +18,28 @@ export async function exerciseTask(base, root, packageDir, tools) {
   server.configurePlugin("bb-guide", "submitPlugin", "false");
   server.registerStubAgent(path.join(root, "agent.jsonl"));
   const project = await server.createProject("Pilot", path.join(root, "project"));
+  const bot = await server.rpc("1ma-bots", "bots.v1.create", { name: "Pilot bot" });
+  const conversation = await server.rpc("1ma-bots", "bots.v1.startThread", {
+    botId: bot.id,
+    request: {
+      projectId: project,
+      providerId: STUB_PROVIDER,
+      model: STUB_MODEL,
+      environment: { type: "project-default" },
+      input: [{ type: "text", text: "[stub:reply Private bot passed]", mentions: [] }],
+    },
+  });
+  await waitFor(
+    "offline bot",
+    90000,
+    async () =>
+      (
+        await server.api(
+          "GET",
+          `/threads/${conversation.threadId}/events?types=turn/completed&limit=10`,
+        )
+      ).length > 0,
+  );
   const task = server.bbJson([
     "task",
     "spawn",
@@ -83,6 +105,8 @@ export async function exerciseTask(base, root, packageDir, tools) {
         console.error(page.url(), (await page.locator("body").innerText()).slice(0, 1200));
         throw error;
       });
+    await page.goto(`${base}/projects/${project}/threads/${conversation.threadId}`);
+    await page.getByText("Private bot passed", { exact: true }).first().waitFor();
     assert.deepEqual([...external], []);
     console.log("Chromium rendered the offline agent response without external requests");
   } finally {

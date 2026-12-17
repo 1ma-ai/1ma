@@ -4,6 +4,9 @@
   "private": true,
   "description": "1ma superagent: a work record of tasks and PRs on two 1ma servers, and the main bot's actions.",
   "license": "MIT",
+  "files": [
+    "PLUGIN_OVERVIEW.md"
+  ],
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
