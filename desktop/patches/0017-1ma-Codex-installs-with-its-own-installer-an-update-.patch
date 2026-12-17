@@ -38,7 +38,7 @@ index 1aa62fb..46168f3 100644
  - Sign in with `codex login` on that machine. A ChatGPT account or an OpenAI API key both work.
  - Usage limits show only for ChatGPT accounts.
 diff --git a/plugins/provider-codex/src/bridge/provider-maintenance.test.ts b/plugins/provider-codex/src/bridge/provider-maintenance.test.ts
-index 528a269..f73993b 100644
+index 6dc6be5..db9b086 100644
 --- a/plugins/provider-codex/src/bridge/provider-maintenance.test.ts
 +++ b/plugins/provider-codex/src/bridge/provider-maintenance.test.ts
 @@ -1,11 +1,14 @@
@@ -102,7 +102,7 @@ index 528a269..f73993b 100644
  describe("Codex provider maintenance", () => {
    it("normalizes subscription windows and plan labels at the plugin boundary", () => {
      expect(
-@@ -112,22 +146,155 @@ describe("Codex provider maintenance", () => {
+@@ -105,22 +139,155 @@ describe("Codex provider maintenance", () => {
  
    it("resolves a fresh typed update plan and rejects a stale action", () => {
      expect(
@@ -262,7 +262,7 @@ index 528a269..f73993b 100644
    });
  });
  
-@@ -232,6 +399,126 @@ describe("Codex credential health and usage", () => {
+@@ -225,6 +392,126 @@ describe("Codex credential health and usage", () => {
      },
    );
  

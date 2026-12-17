@@ -98,8 +98,8 @@ jobs:
           set -euo pipefail
           commit=$(node -p "require('./desktop/upstream.json').commit")
           planner="$RUNNER_TEMP/bb-plan"
-          mkdir -p "$planner/scripts"
-          for file in plan-ci.mjs ci-test-shards.json; do
+          mkdir -p "$planner/scripts/lib"
+          for file in plan-ci.mjs ci-test-shards.json lib/pr-query-functions.mjs; do
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/get-bb/bb/${commit}/scripts/${file}" -o "$planner/scripts/${file}"
           done
           (cd "$planner" && node scripts/plan-ci.mjs --full) > "$RUNNER_TEMP/selection.json"
@@ -146,6 +146,9 @@ jobs:
       - name: Lint and typecheck, as bb's CI does
         working-directory: ${{ runner.temp }}/bb-src
         run: pnpm exec turbo run lint lint:type-aware typecheck --continue --output-logs=errors-only --concurrency=4
+      - name: Check MCP gateway conformance
+        working-directory: ${{ runner.temp }}/bb-src
+        run: pnpm --filter bb-plugin-bb--mcp-gateway conformance
 
   tests:
     name: bb tests (${{ matrix.shard }})

@@ -33,6 +33,14 @@ function run(command, args, options = {}) {
   return result.stdout;
 }
 
+// The SDK catalog is derived from the renamed JSDoc. Its generator needs
+// bb's installed TypeScript and formatter, which prepare does not have yet.
+export function refreshHarnessCatalog(tree) {
+  run(process.execPath, ["plugins/bb-harness/scripts/generate-sdk-catalog.mjs"], {
+    cwd: path.resolve(tree),
+  });
+}
+
 // The names the built-in 1ma plugins patch registers, read from the tree it
 // was applied to, so the list here and the list in bb cannot drift apart.
 export function registeredNames(tree) {
@@ -148,5 +156,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       cwd: path.resolve(tree),
     },
   );
+  refreshHarnessCatalog(tree);
   for (const name of EMBEDDED) embedPlugin({ tree: path.resolve(tree), name, log: console.log });
 }

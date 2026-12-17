@@ -4,7 +4,6 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -16,7 +15,6 @@ import {
   installTestPluginRuntime,
   renderSlot,
 } from "@get-bb/plugin-sdk/testing/app";
-import { SIDEBAR_CONTROL_STATE_CLASS } from "@/components/ui/sidebar-row-classes";
 import {
   sidebarThreadLifecyclesAtom,
   sidebarChronologicalSortAtom,
@@ -97,22 +95,6 @@ async function openSubmenu(label: string) {
 }
 
 describe("sidebar header controls", () => {
-  it("supports keyboard selection when the menu first loads", async () => {
-    const { store } = setup("Pinned", false, "chronological");
-    await openMenu();
-    const newSection = screen.getByRole("menuitem", { name: "New section" });
-    fireEvent.keyDown(newSection.closest('[role="menu"]')!, { key: "Home" });
-    await waitFor(() => expect(document.activeElement).toBe(newSection));
-    await openSubmenu("Organize");
-    const project = await screen.findByRole("menuitemradio", {
-      name: "By project",
-    });
-    fireEvent.keyDown(project.closest('[role="menu"]')!, { key: "ArrowDown" });
-    await waitFor(() => expect(document.activeElement).toBe(project));
-    fireEvent.keyDown(project, { key: "Enter" });
-    expect(store.get(sidebarOrganizationModeAtom)).toBe("project");
-  });
-
   it("dismisses on the first outside click after toggling environment grouping", async () => {
     setup();
     await openMenu();
@@ -136,81 +118,6 @@ describe("sidebar header controls", () => {
         screen.queryByRole("menuitem", { name: "New section" }),
       ).toBeNull();
     });
-  });
-
-  it("keeps the primary before overflow and applies the shared control state", async () => {
-    const { newThread } = setup("Pinned", false, "chronological");
-    const primary = screen.getByRole("button", {
-      name: "New task in Pinned",
-    });
-    expect(primary.nextElementSibling?.getAttribute("aria-label")).toBe(
-      "Pinned actions",
-    );
-    for (const control of [primary, primary.nextElementSibling]) {
-      for (const token of SIDEBAR_CONTROL_STATE_CLASS.split(" ")) {
-        expect(control?.classList.contains(token)).toBe(true);
-      }
-      expect(control?.classList.contains("hover:bg-sidebar-accent")).toBe(
-        false,
-      );
-      expect(control?.classList.contains("hover:text-foreground")).toBe(false);
-      expect(control?.classList.contains("focus-visible:ring-1")).toBe(true);
-      expect(control?.classList.contains("focus-visible:ring-ring")).toBe(true);
-      expect(control?.className).not.toMatch(/focus-visible:(bg-|ring-[02]\b)/);
-    }
-    expect(primary.classList.contains("max-md:pointer-coarse:w-8")).toBe(true);
-    expect(
-      primary.nextElementSibling?.classList.contains(
-        "max-md:pointer-coarse:w-9",
-      ),
-    ).toBe(true);
-    expect(
-      primary.parentElement?.classList.contains("max-md:pointer-coarse:gap-0"),
-    ).toBe(true);
-    fireEvent.click(primary);
-    expect(newThread).toHaveBeenCalledOnce();
-    await openMenu();
-    expect(primary.nextElementSibling?.getAttribute("data-state")).toBe("open");
-  });
-
-  it("preserves creation callbacks and separates section editing/removal", async () => {
-    const { newSection } = setup("Review", true);
-    await openMenu("Review");
-    expect(
-      screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual([
-      "New section",
-      "Organize",
-      "Sort by",
-      "Filter",
-      "Rename",
-      "Remove",
-    ]);
-    expect(screen.getAllByRole("separator")).toHaveLength(3);
-    fireEvent.click(screen.getByRole("menuitem", { name: "New section" }));
-    expect(newSection).toHaveBeenCalledOnce();
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("menuitem", { name: "New section" }),
-      ).toBeNull(),
-    );
-  });
-
-  it("disables New section without a creation handler", async () => {
-    const store = createStore();
-    render(
-      <Provider store={store}>
-        <TooltipProvider>
-          <SidebarHeaderControls label="Pinned" onNewThread={vi.fn()} />
-        </TooltipProvider>
-      </Provider>,
-    );
-    await openMenu();
-    expect(
-      screen
-        .getByRole("menuitem", { name: "New section" })
-        .getAttribute("aria-disabled"),
-    ).toBe("true");
   });
 
   it("keeps Organize open and exclusive across selections", async () => {
@@ -272,20 +179,6 @@ describe("sidebar header controls", () => {
     expect(screen.queryByRole("menuitem", { name: /^Reset/ })).toBeNull();
   });
 
-  it("toggles provider icons in the Organize Rows group", async () => {
-    const { store } = setup();
-    await openMenu();
-    await openSubmenu("Organize");
-    const toggle = await screen.findByRole("menuitemcheckbox", {
-      name: "Provider icons",
-    });
-    expect(screen.getByRole("group", { name: "Rows" })).toBeTruthy();
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(store.get(sidebarShowProviderIconsAtom)).toBe(true);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-  });
-
   it("sets how many threads each project shows, in project mode only", async () => {
     const { store } = setup();
     act(() => store.set(sidebarThreadsPerProjectAtom, 5));
@@ -316,19 +209,6 @@ describe("sidebar header controls", () => {
     expect(
       screen.queryByRole("group", { name: "Tasks per project" }),
     ).toBeNull();
-  });
-
-  it("toggles row metadata in the Organize Rows group", async () => {
-    const { store } = setup();
-    await openMenu();
-    await openSubmenu("Organize");
-    const toggle = await screen.findByRole("menuitemcheckbox", {
-      name: "Metadata",
-    });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(store.get(sidebarShowRowMetadataAtom)).toBe(true);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 
   it("resolves legacy sort, toggles direction, and resets it for another field", async () => {

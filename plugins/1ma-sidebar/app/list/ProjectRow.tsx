@@ -662,9 +662,7 @@ function EnvironmentThreadGroupHeaderActions({
         <SidebarControlButton
           label={strings.newInEnvironment}
           icon="MessageSquarePlus"
-          onClick={(event) =>
-            onCreateNewThread(event.metaKey || event.ctrlKey)
-          }
+          onClick={(event) => onCreateNewThread(event.metaKey || event.ctrlKey)}
         />
       }
     >
@@ -779,7 +777,10 @@ function EnvironmentThreadGroupHeader({
         ? () => updateEnvironment(null)
         : undefined,
   });
-  const iconName = getEnvironmentLabelIconName(providerLookup);
+  const iconName = getEnvironmentLabelIconName(
+    providerLookup,
+    representativeThread.host?.experimental_icon ?? null,
+  );
   const rollup = useHiddenThreadsStatus(
     isCollapsed ? hiddenThreads : NO_HIDDEN_THREADS,
     null,

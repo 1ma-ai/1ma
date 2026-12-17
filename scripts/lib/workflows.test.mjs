@@ -208,7 +208,11 @@ const WORK_STEPS = {
     "desktop-release.yml takes the version from desktop-version.json; the upload passes without it",
   ],
   "desktop-tests.yml plan Plan the shards with bb's own CI planner at the pinned commit": [
-    ["scripts/plan-ci.mjs --full", "desktop/scripts/shard-matrix.mjs"],
+    [
+      "lib/pr-query-functions.mjs",
+      "scripts/plan-ci.mjs --full",
+      "desktop/scripts/shard-matrix.mjs",
+    ],
     "every shard of bb's suite, not the ones a diff selects",
   ],
   "desktop-tests.yml static Put the 1ma plugins in as built-in plugins": [
@@ -218,6 +222,10 @@ const WORK_STEPS = {
   "desktop-tests.yml static Lint and typecheck, as bb's CI does": [
     ["turbo run lint lint:type-aware typecheck"],
     "bb's static checks are what the job reports",
+  ],
+  "desktop-tests.yml static Check MCP gateway conformance": [
+    ["pnpm --filter bb-plugin-bb--mcp-gateway conformance"],
+    "the gateway client and server must pass the upstream protocol suite",
   ],
   "desktop-tests.yml tests Put the 1ma plugins in as built-in plugins": [
     ["desktop/scripts/embed-plugins.mjs"],

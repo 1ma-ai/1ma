@@ -22,7 +22,7 @@ composer box itself lights up while files are over it.
  .../promptbox/ComposerFileDropZone.test.tsx   | 254 +++++++++++++++
  .../promptbox/ComposerFileDropZone.tsx        |  86 +++++
  .../promptbox/PromptBoxInternal.test.tsx      |  54 +++
- .../promptbox/composer-contract.test.tsx      |  35 ++
+ .../promptbox/composer-contract.test.tsx      |  54 ++-
  .../components/promptbox/composer-root.tsx    |   6 +
  apps/app/src/lib/composer-file-drop.ts        |  39 +++
  apps/app/src/lib/pane-composer-focus.ts       |  62 +++-
@@ -33,14 +33,14 @@ composer box itself lights up while files are over it.
  packages/plugin-sdk/src/app-contract.ts       |  14 +-
  plugins/composer/src/PromptBoxInternal.tsx    |  36 ++
  plugins/plugin-api-docs/src/surfaces.ts       |   1 +
- 18 files changed, 1040 insertions(+), 82 deletions(-)
+ 18 files changed, 1057 insertions(+), 84 deletions(-)
  create mode 100644 apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
  create mode 100644 apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
  create mode 100644 apps/app/src/components/promptbox/ComposerFileDropZone.tsx
  create mode 100644 apps/app/src/lib/composer-file-drop.ts
 
 diff --git a/apps/app/src/components/commands/AppCommandProvider.tsx b/apps/app/src/components/commands/AppCommandProvider.tsx
-index 4f89a09..4de88cb 100644
+index c0ad0b2..188381a 100644
 --- a/apps/app/src/components/commands/AppCommandProvider.tsx
 +++ b/apps/app/src/components/commands/AppCommandProvider.tsx
 @@ -25,7 +25,9 @@ import {
@@ -65,7 +65,7 @@ index 4f89a09..4de88cb 100644
  export function AppCommandProvider({ children }: { children: ReactNode }) {
    const systemConfig = useSystemConfig();
    const { keybindings, defaults: defaultKeybindings } =
-@@ -438,9 +445,41 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
+@@ -461,9 +468,41 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
      [currentContext, dispatch, focusedPluginPageId, isDesktop],
    );
  
@@ -108,7 +108,7 @@ index 4f89a09..4de88cb 100644
      };
      const handlePaneNavigation = (event: KeyboardEvent) => {
        if (
-@@ -463,7 +502,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
+@@ -486,7 +525,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
        window.removeEventListener("keydown", handlePaneNavigation, true);
        window.removeEventListener("keydown", handleKeyDown);
      };
@@ -431,7 +431,7 @@ index 0000000..1a80954
 +  });
 +});
 diff --git a/apps/app/src/components/plugin/PluginPanelRightPanelHost.test.tsx b/apps/app/src/components/plugin/PluginPanelRightPanelHost.test.tsx
-index 641af88..e2bbf31 100644
+index 7714462..4935578 100644
 --- a/apps/app/src/components/plugin/PluginPanelRightPanelHost.test.tsx
 +++ b/apps/app/src/components/plugin/PluginPanelRightPanelHost.test.tsx
 @@ -28,6 +28,7 @@ import {
@@ -442,7 +442,7 @@ index 641af88..e2bbf31 100644
  import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
  import { MemoryRouter, useLocation } from "react-router-dom";
  import { TooltipProvider } from "@bb/shared-ui/tooltip";
-@@ -1243,6 +1244,25 @@ describe("PluginPanelRightPanelHost", () => {
+@@ -1180,6 +1181,25 @@ describe("PluginPanelRightPanelHost", () => {
      ).toBeTruthy();
    });
  
@@ -465,11 +465,11 @@ index 641af88..e2bbf31 100644
 +    expect(attach).toHaveBeenCalledWith([file]);
 +  });
 +
-   it("gives plugin-page file openers the full content region", async () => {
-     fixedTabState.fileOpeners = [
+   it("does not reopen fixed tabs after navigating away and back", async () => {
+     fixedTabState.registrations = [
        {
 diff --git a/apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx b/apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx
-index dc8b091..9f40637 100644
+index 418a3ea..75a2388 100644
 --- a/apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx
 +++ b/apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx
 @@ -30,6 +30,7 @@ import {
@@ -480,7 +480,7 @@ index dc8b091..9f40637 100644
  import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
  import { getPluginPageSecondaryPanelWidthPercentAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
  import {
-@@ -930,7 +931,11 @@ export function PluginPanelRightPanelHost({
+@@ -936,7 +937,11 @@ export function PluginPanelRightPanelHost({
            active: isPanelFullPage,
            onToggle: () => setIsPanelFullPage((current) => !current),
          }}
@@ -846,7 +846,7 @@ index 0000000..8aabca4
 +  );
 +}
 diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
-index 86135cf..354b6f6 100644
+index b9d8342..ecfb910 100644
 --- a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
 +++ b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
 @@ -33,6 +33,7 @@ import {
@@ -857,7 +857,7 @@ index 86135cf..354b6f6 100644
    fireEvent,
    render as renderWithoutProviders,
    screen,
-@@ -5533,6 +5534,59 @@ describe("ComposerBox prompt actions", () => {
+@@ -4700,6 +4701,59 @@ describe("ComposerBox prompt actions", () => {
      expect(onAttachFiles).toHaveBeenCalledWith([image]);
    });
  
@@ -918,10 +918,10 @@ index 86135cf..354b6f6 100644
      const onAttachFiles = vi.fn().mockResolvedValue([]);
      const { changes, promptBoxRef } = renderPromptBox("Before ", {
 diff --git a/apps/app/src/components/promptbox/composer-contract.test.tsx b/apps/app/src/components/promptbox/composer-contract.test.tsx
-index a3eda04..9c01b88 100644
+index 94243fc..174b924 100644
 --- a/apps/app/src/components/promptbox/composer-contract.test.tsx
 +++ b/apps/app/src/components/promptbox/composer-contract.test.tsx
-@@ -47,6 +47,7 @@ import {
+@@ -49,6 +49,7 @@ import {
    setPluginSlotRegistrations,
  } from "@/lib/plugin-slots";
  import { resolveThreadMentionDropTarget } from "@/lib/thread-mention-drop";
@@ -929,12 +929,49 @@ index a3eda04..9c01b88 100644
  import { registerComposerPlugin } from "@/test/fixtures/composer-plugin";
  import {
    minimalComposerLastRender,
-@@ -641,6 +642,40 @@ describe.each(COMPOSERS)("$name", (composer) => {
+@@ -63,6 +64,18 @@ const renderRecorder = await vi.hoisted(async () => {
+   return installRenderRecorder();
+ });
+ 
++const followUpUploads = vi.hoisted(() => ({
++  handleAttachFiles: vi.fn(async (_files: File[]) => []),
++  isAttachingFiles: false,
++  attachmentError: null,
++  pendingUploads: [],
++}));
++
++vi.mock("@/components/thread/composer", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/components/thread/composer")>()),
++  useDraftAttachmentUploads: () => followUpUploads,
++}));
++
+ const voice = vi.hoisted(() => ({
+   promptBoxRef: null as RefObject<PromptBoxHandle | null> | null,
+ }));
+@@ -309,12 +322,12 @@ function followUpComposerSurface({
+     enter: steerOnEnter ? "modifier" : "submit",
+     pluginSubmit: steerOnEnter ? "modifier" : "submit",
+     running: false,
+-    render: ({ host, store, onSubmit, onModifierSubmit }) => (
++    render: ({ host, store, onSubmit, onModifierSubmit, attachments }) => (
+       <FollowUpComposerBox
+         host={host}
+         draft={store}
+         threadIds={FOLLOW_UP_THREAD_IDS}
+-        projectId="proj_test"
++        projectId={attachments.onAttachFiles ? "proj_test" : null}
+         environmentId={null}
+         providerId={null}
+         steerable
+@@ -722,6 +735,43 @@ describe.each(COMPOSERS)("$name", (composer) => {
        );
      });
  
 +    it("attaches files dropped anywhere in its pane", async () => {
-+      const onAttachFiles = vi.fn(async (_files: File[]) => []);
++      const onAttachFiles =
++        surface.scope.kind === "threads"
++          ? followUpUploads.handleAttachFiles.mockClear()
++          : vi.fn(async (_files: File[]) => []);
 +      renderSurface(surface, { ...CONTRACT_ATTACHMENTS, onAttachFiles });
 +      await composerBox();
 +      const target = await waitFor(() => {
@@ -1128,7 +1165,7 @@ index c6e44dc..05e0748 100644
  }
  
 diff --git a/apps/app/src/test/fixtures/minimal-composer.tsx b/apps/app/src/test/fixtures/minimal-composer.tsx
-index 2d9ad38..e018cdc 100644
+index 7009cf3..d1b11fb 100644
 --- a/apps/app/src/test/fixtures/minimal-composer.tsx
 +++ b/apps/app/src/test/fixtures/minimal-composer.tsx
 @@ -126,6 +126,12 @@ function MinimalComposer() {
@@ -1319,18 +1356,18 @@ index 52fa84b..3caa8e8 100644
    );
  }
 diff --git a/apps/app/src/views/thread-detail/ThreadScreen.tsx b/apps/app/src/views/thread-detail/ThreadScreen.tsx
-index 13085c2..1039217 100644
+index 4633b6d..15ae0af 100644
 --- a/apps/app/src/views/thread-detail/ThreadScreen.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadScreen.tsx
-@@ -22,6 +22,7 @@ import {
-   type PromptMentionLinkResolver,
- } from "@bb/client-core";
- import { cn } from "@bb/shared-ui/lib/utils";
+@@ -29,6 +29,7 @@ import { cn } from "@bb/shared-ui/lib/utils";
+ import { Button } from "@bb/shared-ui/button";
+ import { Icon } from "@bb/shared-ui/icon";
+ import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 +import { ComposerFileDropZone } from "@/components/promptbox/ComposerFileDropZone";
  import { OverflowFade } from "@bb/shared-ui/overflow-fade";
  import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
  import {
-@@ -681,7 +682,7 @@ export function ThreadScreen({
+@@ -756,7 +757,7 @@ export function ThreadScreen({
    switch (presentation.kind) {
      case "page":
        return (
@@ -1339,7 +1376,7 @@ index 13085c2..1039217 100644
            data-thread-window=""
            className="flex h-full min-h-0 min-w-0 flex-col overflow-clip"
          >
-@@ -714,7 +715,7 @@ export function ThreadScreen({
+@@ -789,7 +790,7 @@ export function ThreadScreen({
                {surface}
              </PageShell>
            </TimelineViewportProvider>
@@ -1348,7 +1385,7 @@ index 13085c2..1039217 100644
        );
      case "panel":
        return (
-@@ -764,7 +765,7 @@ function ThreadScreenPanelShell({
+@@ -846,7 +847,7 @@ function ThreadScreenPanelShell({
    );
    if (layout === "document") {
      return (
@@ -1357,7 +1394,7 @@ index 13085c2..1039217 100644
          key={threadId}
          data-thread-window=""
          data-surface-tone={tone}
-@@ -780,11 +781,11 @@ function ThreadScreenPanelShell({
+@@ -862,11 +863,11 @@ function ThreadScreenPanelShell({
            {surface}
          </div>
          <div className="sticky bottom-0 z-20">{footer}</div>
@@ -1371,7 +1408,7 @@ index 13085c2..1039217 100644
        data-thread-window=""
        data-surface-tone={tone}
        className="flex min-h-0 flex-1 flex-col"
-@@ -801,6 +802,6 @@ function ThreadScreenPanelShell({
+@@ -881,6 +882,6 @@ function ThreadScreenPanelShell({
        >
          {surface}
        </BottomAnchoredScrollBody>
@@ -1380,11 +1417,11 @@ index 13085c2..1039217 100644
    );
  }
 diff --git a/docs/api_to_audit.md b/docs/api_to_audit.md
-index d6fcdbf..bf3e90a 100644
+index 04c661e..af5f676 100644
 --- a/docs/api_to_audit.md
 +++ b/docs/api_to_audit.md
-@@ -198,7 +198,8 @@ opener. `input.maxHeight` caps the box where the host has limited room (the
- compact New thread home), so the host no longer measures the composer's DOM. `experimental_ComposerRoot` takes the composer's
+@@ -226,7 +226,8 @@ should fall back to rendering `destination` outside a box that reports it
+ cannot place it. `experimental_ComposerRoot` takes the composer's
  root element and its editor and does the wiring core used to ask each
  composer for: it publishes the editor to `useComposer()`, routes bb's and
 -other plugins' composer commands, and registers pane focus and thread drops.
@@ -1393,7 +1430,7 @@ index d6fcdbf..bf3e90a 100644
  `experimental_useComposerContributions()` returns other plugins' popups, `+`
  and send menu items and inline actions with their host renderers, applying
  the surface's suppression. The host components are the voice button
-@@ -273,7 +274,7 @@ contract table: bb's composer and a minimal textarea composer
+@@ -306,7 +307,7 @@ contract table: bb's composer and a minimal textarea composer
  on the thread composer, a running thread that steers on Enter, embedded
  thread chat, the queued and sent message editors and the New thread
  composer, mounted through the real surface components. It covers drafts,
@@ -1403,10 +1440,10 @@ index d6fcdbf..bf3e90a 100644
  composer it also checks other plugins' `+` rows (each opening its popup in
  that composer), send rows, banners and actions on every surface, filtered by
 diff --git a/packages/plugin-sdk/src/app-contract.ts b/packages/plugin-sdk/src/app-contract.ts
-index 39b3a34..ba5b026 100644
+index 3e7c614..91f2034 100644
 --- a/packages/plugin-sdk/src/app-contract.ts
 +++ b/packages/plugin-sdk/src/app-contract.ts
-@@ -3654,8 +3654,8 @@ export interface ExperimentalComposerEditorState {
+@@ -3738,8 +3738,8 @@ export interface ExperimentalComposerEditorState {
  /**
   * What only the composer's editor can do, handed to
   * `experimental_ComposerRoot`: report its state, insert at its caret, take
@@ -1417,7 +1454,7 @@ index 39b3a34..ba5b026 100644
   */
  export interface ExperimentalComposerEditor {
    state: ExperimentalComposerEditorState;
-@@ -3681,6 +3681,16 @@ export interface ExperimentalComposerEditor {
+@@ -3765,6 +3765,16 @@ export interface ExperimentalComposerEditor {
    isPopupOpen(): boolean;
    /** How the composer takes bb's voice input; omit when it has none. */
    voice?: ExperimentalComposerEditorVoice;
@@ -1435,7 +1472,7 @@ index 39b3a34..ba5b026 100644
  
  /** What a composer does with bb's voice input; recording and transcription stay bb's. */
 diff --git a/plugins/composer/src/PromptBoxInternal.tsx b/plugins/composer/src/PromptBoxInternal.tsx
-index 1a61a2c..e21647b 100644
+index 7bfba6a..2bca21d 100644
 --- a/plugins/composer/src/PromptBoxInternal.tsx
 +++ b/plugins/composer/src/PromptBoxInternal.tsx
 @@ -19,6 +19,7 @@ import {
@@ -1446,7 +1483,7 @@ index 1a61a2c..e21647b 100644
    type ExperimentalComposerAction,
    type ExperimentalComposerInput,
    type ExperimentalDroppedThreadMention,
-@@ -2856,6 +2857,13 @@ export function PromptBoxInternal({
+@@ -2854,6 +2855,13 @@ export function PromptBoxInternal({
      },
      [isPointerCoarse, scheduleRevealEditorSelection],
    );
@@ -1460,7 +1497,7 @@ index 1a61a2c..e21647b 100644
    const composerEditor = useMemo<ExperimentalComposerEditor>(
      () => ({
        state: composerEditorState,
-@@ -2878,6 +2886,7 @@ export function PromptBoxInternal({
+@@ -2876,6 +2884,7 @@ export function PromptBoxInternal({
        insertDroppedThreads,
        focusEnd,
        voice: composerVoice,
@@ -1468,7 +1505,7 @@ index 1a61a2c..e21647b 100644
        openPopup: openPopupForPlugin,
        closePopup: closePopupForPlugin,
        isPopupOpen: () => {
-@@ -2895,6 +2904,7 @@ export function PromptBoxInternal({
+@@ -2893,6 +2902,7 @@ export function PromptBoxInternal({
        insertDroppedThreads,
        focusEnd,
        composerVoice,
@@ -1476,7 +1513,7 @@ index 1a61a2c..e21647b 100644
        openPopupForPlugin,
        closePopupForPlugin,
        popups,
-@@ -3294,6 +3304,18 @@ export function PromptBoxInternal({
+@@ -3292,6 +3302,18 @@ export function PromptBoxInternal({
      handleEditorKeyDownRef.current = handleEditorKeyDown;
    }, [handleEditorKeyDown]);
  
@@ -1495,7 +1532,7 @@ index 1a61a2c..e21647b 100644
    useEffect(() => {
      if (!showVoiceActionGroup || !voice) return;
      const handleKeyDown = (event: KeyboardEvent) => {
-@@ -3316,11 +3338,23 @@ export function PromptBoxInternal({
+@@ -3314,11 +3336,23 @@ export function PromptBoxInternal({
        onSubmit={handleSubmit}
        onKeyDown={(event) => handleComposerMenuKeyDown(event.nativeEvent)}
        onMouseDown={handlePromptBoxMouseDown}
@@ -1519,7 +1556,7 @@ index 1a61a2c..e21647b 100644
          if (!onAttachFiles) return;
          event.preventDefault();
          if (!event.dataTransfer?.files || event.dataTransfer.files.length === 0)
-@@ -3330,6 +3364,8 @@ export function PromptBoxInternal({
+@@ -3328,6 +3362,8 @@ export function PromptBoxInternal({
        className={cn(
          "group/promptbox relative w-full rounded-xl border border-border bg-background shadow-lift",
          showCompactLayout && "overflow-hidden",
@@ -1529,10 +1566,10 @@ index 1a61a2c..e21647b 100644
      >
        <input
 diff --git a/plugins/plugin-api-docs/src/surfaces.ts b/plugins/plugin-api-docs/src/surfaces.ts
-index 31df3b7..c622a87 100644
+index 0c8152d..06e54c7 100644
 --- a/plugins/plugin-api-docs/src/surfaces.ts
 +++ b/plugins/plugin-api-docs/src/surfaces.ts
-@@ -779,6 +779,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
+@@ -792,6 +792,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
            "ExperimentalComposerEditor",
            "ExperimentalComposerEditorState",
            "ExperimentalComposerEditorVoice",

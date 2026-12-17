@@ -5,14 +5,14 @@ Subject: [PATCH] 1ma: built-in plugins load before installed ones
 
 ---
  .../src/services/plugins/plugin-runtime.ts    |  8 ++-
- .../services/plugins/plugin-service.test.ts   | 62 +++++++++++++++++++
- 2 files changed, 68 insertions(+), 2 deletions(-)
+ .../services/plugins/plugin-service.test.ts   | 61 +++++++++++++++++++
+ 2 files changed, 67 insertions(+), 2 deletions(-)
 
 diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
-index 53ac492..c1128d2 100644
+index 9aac2f5..1e885b0 100644
 --- a/apps/server/src/services/plugins/plugin-runtime.ts
 +++ b/apps/server/src/services/plugins/plugin-runtime.ts
-@@ -2482,8 +2482,12 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+@@ -2525,8 +2525,12 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
    }
  
    async function loadAll(): Promise<void> {
@@ -25,13 +25,13 @@ index 53ac492..c1128d2 100644
 +        Number(b.sourceKind === "builtin") -
 +          Number(a.sourceKind === "builtin") || a.id.localeCompare(b.id),
      );
-     for (const row of rows) {
-       if (loaded.has(row.id)) continue;
+     await withServerBridgesHeld(async () => {
+       for (const row of rows) {
 diff --git a/apps/server/test/services/plugins/plugin-service.test.ts b/apps/server/test/services/plugins/plugin-service.test.ts
-index a9c36ae..bb953ac 100644
+index dcce9ea..362c31f 100644
 --- a/apps/server/test/services/plugins/plugin-service.test.ts
 +++ b/apps/server/test/services/plugins/plugin-service.test.ts
-@@ -168,6 +168,68 @@ describe("plugin service", () => {
+@@ -168,6 +168,67 @@ describe("plugin service", () => {
      }
    });
  
@@ -64,7 +64,6 @@ index a9c36ae..bb953ac 100644
 +      rootDir: installedRoot,
 +      version: "0.1.0",
 +      enabled: true,
-+      enabledFollowsDefault: false,
 +    });
 +    service = createPluginService({
 +      aiServices: createAiServiceRegistry(),

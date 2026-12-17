@@ -36,10 +36,10 @@ to keep their tests green.
  create mode 100644 plugins/theme-preview/taxonomy.test.ts
 
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index de90394..efe9b95 100644
+index 5fa782e..0be65ef 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
-@@ -94,9 +94,10 @@
+@@ -95,9 +95,10 @@
    --font-serif: var(--font-serif);
  
    --radius-sm: calc(var(--radius) - 4px);
@@ -53,7 +53,7 @@ index de90394..efe9b95 100644
  
    --shadow-2xs: var(--shadow-2xs);
    --shadow-xs: var(--shadow-xs);
-@@ -107,6 +108,7 @@
+@@ -108,6 +109,7 @@
    --shadow-xl: var(--shadow-xl);
    --shadow-2xl: var(--shadow-2xl);
    --shadow-lift: var(--shadow-lift);
@@ -61,7 +61,7 @@ index de90394..efe9b95 100644
  }
  
  /*
-@@ -670,22 +672,16 @@
+@@ -671,22 +673,16 @@
    --shadow-spread: 0px;
    --shadow-opacity: 0.15;
    --shadow-color: hsl(0 0% 20% / 0.1);
@@ -94,7 +94,7 @@ index de90394..efe9b95 100644
    --tracking-normal: 0em;
    --spacing: 0.25rem;
    /* Resource shelves share one spacing contract so their header, cards,
-@@ -890,20 +886,17 @@
+@@ -891,20 +887,17 @@
    --shadow-spread: 0px;
    --shadow-opacity: 0.4;
    --shadow-color: hsl(0 0% 0% / 0.4);
@@ -126,7 +126,7 @@ index de90394..efe9b95 100644
    --ansi-0: #858585;
    --ansi-1: #d85e5e;
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index 1133cf0..e6975e0 100644
+index 79b08c9..c1e18a5 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
 @@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
@@ -137,7 +137,7 @@ index 1133cf0..e6975e0 100644
  
  const css = readFileSync(
    join(dirname(fileURLToPath(import.meta.url)), "theme.css"),
-@@ -529,3 +530,34 @@ describe("theme.css status colours", () => {
+@@ -437,3 +438,34 @@ describe("theme.css status colours", () => {
      }
    });
  });

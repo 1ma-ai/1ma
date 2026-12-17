@@ -98,10 +98,10 @@ Subject: [PATCH] 1ma: the remaining corners take their role's step from the
  create mode 100644 plugins/tasks/views/board/index.test.tsx
 
 diff --git a/apps/app/src/components/dialogs/AddMachineDialog.tsx b/apps/app/src/components/dialogs/AddMachineDialog.tsx
-index 3d68842..f714300 100644
+index 4adb6c4..bb3405e 100644
 --- a/apps/app/src/components/dialogs/AddMachineDialog.tsx
 +++ b/apps/app/src/components/dialogs/AddMachineDialog.tsx
-@@ -574,7 +574,7 @@ export function ManualMachineSetupView({
+@@ -575,7 +575,7 @@ export function ManualMachineSetupView({
          />
        )}
        {errorMessage === null ? (
@@ -109,12 +109,12 @@ index 3d68842..f714300 100644
 +        <div className="flex items-center gap-2.5 rounded-lg bg-muted/40 px-3 py-2.5">
            {connectedHost === null ? (
              <>
-               <Icon
+               <ActivityMotion
 diff --git a/apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx b/apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx
-index 0b0140b..2baca70 100644
+index 400860a..ae76463 100644
 --- a/apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx
 +++ b/apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx
-@@ -365,7 +365,7 @@ function SetupOptionCard({
+@@ -377,7 +377,7 @@ function SetupOptionCard({
        aria-label={title}
        tabIndex={disabled ? -1 : 0}
        className={cn(
@@ -124,7 +124,7 @@ index 0b0140b..2baca70 100644
          !disabled && "cursor-pointer",
        )}
 diff --git a/apps/app/src/components/machines/MachineReconnectDialog.tsx b/apps/app/src/components/machines/MachineReconnectDialog.tsx
-index ab9c430..a1c8c21 100644
+index f9fcfd9..c48bfda 100644
 --- a/apps/app/src/components/machines/MachineReconnectDialog.tsx
 +++ b/apps/app/src/components/machines/MachineReconnectDialog.tsx
 @@ -83,7 +83,7 @@ export function MachineReconnectDialog({
@@ -137,19 +137,19 @@ index ab9c430..a1c8c21 100644
                <>
                  <MachineStatusDot connected />
 diff --git a/apps/app/src/components/machines/MoveServerDialog.tsx b/apps/app/src/components/machines/MoveServerDialog.tsx
-index ad7c74f..914c4b7 100644
+index dec16ee..73fef53 100644
 --- a/apps/app/src/components/machines/MoveServerDialog.tsx
 +++ b/apps/app/src/components/machines/MoveServerDialog.tsx
-@@ -269,7 +269,7 @@ export function MoveServerDialogView({
+@@ -270,7 +270,7 @@ export function MoveServerDialogView({
          </DialogDescription>
        </DialogHeader>
        {result === null && checkError === null ? (
 -        <div className="flex items-center gap-2.5 rounded-md bg-muted/40 px-3 py-2.5">
 +        <div className="flex items-center gap-2.5 rounded-lg bg-muted/40 px-3 py-2.5">
-           <Icon
-             name="Spinner"
-             className="size-4 shrink-0 animate-spin text-muted-foreground"
-@@ -482,7 +482,7 @@ function ArchiveExistingDataConfirmation({
+           <ActivityMotion
+             motion="spin"
+             icon="Spinner"
+@@ -485,7 +485,7 @@ function ArchiveExistingDataConfirmation({
    onCheckedChange: (checked: boolean) => void;
  }) {
    return (
@@ -172,10 +172,10 @@ index f9dfc59..fd0bf8f 100644
      >
        <div
 diff --git a/apps/app/src/components/plugin/management/AddPluginDialog.tsx b/apps/app/src/components/plugin/management/AddPluginDialog.tsx
-index 3b3b4e9..e3188e9 100644
+index ee4af6e..8193834 100644
 --- a/apps/app/src/components/plugin/management/AddPluginDialog.tsx
 +++ b/apps/app/src/components/plugin/management/AddPluginDialog.tsx
-@@ -176,7 +176,7 @@ function MarketplaceSourceDisclosure({
+@@ -177,7 +177,7 @@ function MarketplaceSourceDisclosure({
              : "Invalid source. Check the marketplace listing.";
      return (
        <div
@@ -184,7 +184,7 @@ index 3b3b4e9..e3188e9 100644
          role="alert"
        >
          <Icon
-@@ -214,7 +214,7 @@ function MarketplaceSourceDisclosure({
+@@ -215,7 +215,7 @@ function MarketplaceSourceDisclosure({
        </a>
      );
    return (
@@ -193,7 +193,7 @@ index 3b3b4e9..e3188e9 100644
        <p className="text-2xs text-subtle-foreground">
          Listed by{" "}
          <span className="text-foreground">{plan.marketplaceDisplayName}</span>
-@@ -311,7 +311,7 @@ function AddPluginDialogContent({
+@@ -312,7 +312,7 @@ function AddPluginDialogContent({
        </DialogHeader>
        <div className="space-y-3">
          {initial !== null ? (
@@ -272,10 +272,10 @@ index 26cb483..ac45a09 100644
                <Icon
                  name="Mic"
 diff --git a/apps/app/src/components/promptbox/MicrophonePreferences.tsx b/apps/app/src/components/promptbox/MicrophonePreferences.tsx
-index 23e495b..aa8a5fb 100644
+index 4d6538c..cf14146 100644
 --- a/apps/app/src/components/promptbox/MicrophonePreferences.tsx
 +++ b/apps/app/src/components/promptbox/MicrophonePreferences.tsx
-@@ -70,7 +70,7 @@ export function MicrophonePreferences({
+@@ -72,7 +72,7 @@ export function MicrophonePreferences({
      <div className="space-y-4">
        {open ? (
          <div
@@ -284,7 +284,7 @@ index 23e495b..aa8a5fb 100644
            aria-label="Live microphone preview"
          >
            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-@@ -128,7 +128,7 @@ export function MicrophonePreferences({
+@@ -130,7 +130,7 @@ export function MicrophonePreferences({
                disabled={preferredMissing && device.deviceId === preferred}
                onClick={() => setPreferred(device.deviceId)}
                className={cn(
@@ -316,7 +316,7 @@ index 1b29b8d..2ce6f94 100644
      </DialogTitle>
    );
 diff --git a/apps/app/src/components/settings/BrowserSettingsSection.tsx b/apps/app/src/components/settings/BrowserSettingsSection.tsx
-index 5f19486..d290d42 100644
+index 52206ed..c8c00f0 100644
 --- a/apps/app/src/components/settings/BrowserSettingsSection.tsx
 +++ b/apps/app/src/components/settings/BrowserSettingsSection.tsx
 @@ -111,7 +111,7 @@ function BrowserRow({
@@ -329,10 +329,10 @@ index 5f19486..d290d42 100644
            <div className="flex min-w-0 items-center gap-1.5">
              <span className="min-w-0 truncate text-sm font-medium text-foreground">
 diff --git a/apps/app/src/components/settings/KeyboardSettingsSection.tsx b/apps/app/src/components/settings/KeyboardSettingsSection.tsx
-index 3187af1..994ea31 100644
+index 2e88a6b..64934d3 100644
 --- a/apps/app/src/components/settings/KeyboardSettingsSection.tsx
 +++ b/apps/app/src/components/settings/KeyboardSettingsSection.tsx
-@@ -768,7 +768,7 @@ export function KeyboardSettingsSection() {
+@@ -763,7 +763,7 @@ export function KeyboardSettingsSection() {
          {pendingAssignment !== null ? (
            <div
              role="alert"
@@ -342,10 +342,10 @@ index 3187af1..994ea31 100644
              <p className="text-sm">
                Shortcut already used by{" "}
 diff --git a/apps/app/src/components/settings/MarketplacesSettingsSection.tsx b/apps/app/src/components/settings/MarketplacesSettingsSection.tsx
-index 34a85f2..125845a 100644
+index ec83f27..b807506 100644
 --- a/apps/app/src/components/settings/MarketplacesSettingsSection.tsx
 +++ b/apps/app/src/components/settings/MarketplacesSettingsSection.tsx
-@@ -177,7 +177,7 @@ export function MarketplacesSettingsSection() {
+@@ -188,7 +188,7 @@ export function MarketplacesSettingsSection() {
          {marketplaces.map((marketplace) => (
            <li
              key={marketplace.name}
@@ -428,10 +428,10 @@ index c6c90c8..de99de7 100644
              )
            : "sr-only"
 diff --git a/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx b/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx
-index 4123aa1..119ad0c 100644
+index 4841b5b..54125a9 100644
 --- a/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx
 +++ b/apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx
-@@ -251,7 +251,7 @@ function PlanReviewRequestBanner({
+@@ -252,7 +252,7 @@ function PlanReviewRequestBanner({
      >
        {() => (
          <div
@@ -440,7 +440,7 @@ index 4123aa1..119ad0c 100644
            data-testid="plan-review-request"
          >
            <div
-@@ -466,7 +466,7 @@ function ToolUseAskCard({ ask }: { ask: PendingInteractionToolUseAsk }) {
+@@ -467,7 +467,7 @@ function ToolUseAskCard({ ask }: { ask: PendingInteractionToolUseAsk }) {
    const iconUrl = usePluginIconUrl(ask.icon.glyph);
    return (
      <div
@@ -449,7 +449,7 @@ index 4123aa1..119ad0c 100644
        data-testid="tool-use-ask"
      >
        <div className="flex min-w-0 items-center gap-2 text-xs text-foreground">
-@@ -601,7 +601,7 @@ function buildApprovalSubject({
+@@ -602,7 +602,7 @@ function buildApprovalSubject({
          body:
            detailLines.length > 0 ? (
              <ApprovalDetailList
@@ -995,23 +995,23 @@ index da91667..ef448af 100644
  export function DetailCard({
    children,
 diff --git a/apps/app/src/components/ui/image-lightbox.tsx b/apps/app/src/components/ui/image-lightbox.tsx
-index f5919b4..10bf604 100644
+index c3b11ba..de1cadc 100644
 --- a/apps/app/src/components/ui/image-lightbox.tsx
 +++ b/apps/app/src/components/ui/image-lightbox.tsx
-@@ -304,7 +304,7 @@ export function ImageLightbox({
+@@ -311,7 +311,7 @@ export function ImageLightbox({
          <div
            role="status"
            aria-label="Loading image"
 -          className="flex size-32 flex-col items-center justify-center gap-2 rounded-xl bg-black/35 text-sm text-white/60 sm:size-48"
 +          className="flex size-32 flex-col items-center justify-center gap-2 rounded-lg bg-black/35 text-sm text-white/60 sm:size-48"
          >
-           <Icon name="Loading" className="size-5 animate-spin" />
+           <ActivityMotion motion="spin" icon="Loading" iconClassName="size-5" />
            <span>Loading image…</span>
 diff --git a/apps/app/src/components/ui/theme.css b/apps/app/src/components/ui/theme.css
-index b87314f..5be21a0 100644
+index 6a7bb01..dd3cd64 100644
 --- a/apps/app/src/components/ui/theme.css
 +++ b/apps/app/src/components/ui/theme.css
-@@ -93,12 +93,6 @@
+@@ -94,12 +94,6 @@
    --font-mono: var(--font-mono);
    --font-serif: var(--font-serif);
  
@@ -1024,7 +1024,7 @@ index b87314f..5be21a0 100644
    --shadow-2xs: var(--shadow-2xs);
    --shadow-xs: var(--shadow-xs);
    --shadow-sm: var(--shadow-sm);
-@@ -111,6 +105,15 @@
+@@ -112,6 +106,15 @@
    --shadow-banner: var(--shadow-banner);
  }
  
@@ -1041,10 +1041,10 @@ index b87314f..5be21a0 100644
   * Typography scale overrides.
   *
 diff --git a/apps/app/src/components/ui/theme.test.ts b/apps/app/src/components/ui/theme.test.ts
-index dc5f2ed..bd76acc 100644
+index 3a34b0f..2a6f5ac 100644
 --- a/apps/app/src/components/ui/theme.test.ts
 +++ b/apps/app/src/components/ui/theme.test.ts
-@@ -560,6 +560,14 @@ describe("theme.css corner and shadow steps", () => {
+@@ -468,6 +468,14 @@ describe("theme.css corner and shadow steps", () => {
        (match) => match[1],
      );
  
@@ -1146,28 +1146,28 @@ index 7208682..d8cd65a 100644
      const raw = declared.get(name);
      if (raw === undefined)
 diff --git a/packages/plugin-registry/r/activity-row-styles.json b/packages/plugin-registry/r/activity-row-styles.json
-index c90ad12..6c2e597 100644
+index 11833ef..aa79fe2 100644
 --- a/packages/plugin-registry/r/activity-row-styles.json
 +++ b/packages/plugin-registry/r/activity-row-styles.json
 @@ -10,7 +10,7 @@
    "files": [
      {
        "path": "registry/components/ui/activity-row-styles.ts",
--      "content": "import { cn } from \"../../lib/utils\";\n\nexport type ActivityRowState =\n  | \"active\"\n  | \"pending\"\n  | \"completed\"\n  | \"failed\"\n  | \"muted\";\n\nconst ACTIVITY_ROW_CLASS: Record<ActivityRowState, string> = {\n  active:\n    \"rounded-md bg-background/70 px-2 py-1 shadow-xs ring-1 ring-border/60\",\n  pending: \"rounded-md px-2 py-0.5\",\n  completed: \"rounded-md px-2 py-0.5\",\n  failed: \"rounded-md bg-destructive/5 px-2 py-1 ring-1 ring-destructive/20\",\n  muted: \"rounded-md px-2 py-0.5 opacity-60\",\n};\n\nconst ACTIVITY_ICON_CLASS: Record<ActivityRowState, string> = {\n  active: \"animate-shine-icon text-foreground\",\n  pending: \"text-muted-foreground/45\",\n  completed: \"text-subtle-foreground\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nconst ACTIVITY_TEXT_CLASS: Record<ActivityRowState, string> = {\n  active: \"animate-shine font-medium text-foreground\",\n  pending: \"text-muted-foreground\",\n  completed:\n    \"text-subtle-foreground line-through decoration-subtle-foreground/70\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nconst ACTIVITY_META_CLASS: Record<ActivityRowState, string> = {\n  active: \"text-muted-foreground\",\n  pending: \"text-subtle-foreground\",\n  completed: \"text-subtle-foreground\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nexport function activityRowClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_ROW_CLASS[state], className);\n}\n\nexport function activityIconClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_ICON_CLASS[state], className);\n}\n\nexport function activityTextClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_TEXT_CLASS[state], className);\n}\n\nexport function activityMetaClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_META_CLASS[state], className);\n}\n",
-+      "content": "import { cn } from \"../../lib/utils\";\n\nexport type ActivityRowState =\n  | \"active\"\n  | \"pending\"\n  | \"completed\"\n  | \"failed\"\n  | \"muted\";\n\nconst ACTIVITY_ROW_CLASS: Record<ActivityRowState, string> = {\n  active:\n    \"rounded-compact bg-background/70 px-2 py-1 shadow-xs ring-1 ring-border/60\",\n  pending: \"rounded-compact px-2 py-0.5\",\n  completed: \"rounded-compact px-2 py-0.5\",\n  failed: \"rounded-compact bg-destructive/5 px-2 py-1 ring-1 ring-destructive/20\",\n  muted: \"rounded-compact px-2 py-0.5 opacity-60\",\n};\n\nconst ACTIVITY_ICON_CLASS: Record<ActivityRowState, string> = {\n  active: \"animate-shine-icon text-foreground\",\n  pending: \"text-muted-foreground/45\",\n  completed: \"text-subtle-foreground\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nconst ACTIVITY_TEXT_CLASS: Record<ActivityRowState, string> = {\n  active: \"animate-shine font-medium text-foreground\",\n  pending: \"text-muted-foreground\",\n  completed:\n    \"text-subtle-foreground line-through decoration-subtle-foreground/70\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nconst ACTIVITY_META_CLASS: Record<ActivityRowState, string> = {\n  active: \"text-muted-foreground\",\n  pending: \"text-subtle-foreground\",\n  completed: \"text-subtle-foreground\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nexport function activityRowClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_ROW_CLASS[state], className);\n}\n\nexport function activityIconClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_ICON_CLASS[state], className);\n}\n\nexport function activityTextClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_TEXT_CLASS[state], className);\n}\n\nexport function activityMetaClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_META_CLASS[state], className);\n}\n",
+-      "content": "import { cn } from \"../../lib/utils\";\n\nexport type ActivityRowState =\n  | \"active\"\n  | \"pending\"\n  | \"completed\"\n  | \"failed\"\n  | \"muted\";\n\nconst ACTIVITY_ROW_CLASS: Record<ActivityRowState, string> = {\n  active:\n    \"rounded-md bg-background/70 px-2 py-1 shadow-xs ring-1 ring-border/60\",\n  pending: \"rounded-md px-2 py-0.5\",\n  completed: \"rounded-md px-2 py-0.5\",\n  failed: \"rounded-md bg-destructive/5 px-2 py-1 ring-1 ring-destructive/20\",\n  muted: \"rounded-md px-2 py-0.5 opacity-60\",\n};\n\nconst ACTIVITY_ICON_CLASS: Record<ActivityRowState, string> = {\n  active: \"text-foreground\",\n  pending: \"text-muted-foreground/45\",\n  completed: \"text-subtle-foreground\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nconst ACTIVITY_TEXT_CLASS: Record<ActivityRowState, string> = {\n  active: \"font-medium text-foreground\",\n  pending: \"text-muted-foreground\",\n  completed:\n    \"text-subtle-foreground line-through decoration-subtle-foreground/70\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nconst ACTIVITY_META_CLASS: Record<ActivityRowState, string> = {\n  active: \"text-muted-foreground\",\n  pending: \"text-subtle-foreground\",\n  completed: \"text-subtle-foreground\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nexport function activityRowClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_ROW_CLASS[state], className);\n}\n\nexport function activityIconClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_ICON_CLASS[state], className);\n}\n\nexport function activityTextClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_TEXT_CLASS[state], className);\n}\n\nexport function activityMetaClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_META_CLASS[state], className);\n}\n",
++      "content": "import { cn } from \"../../lib/utils\";\n\nexport type ActivityRowState =\n  | \"active\"\n  | \"pending\"\n  | \"completed\"\n  | \"failed\"\n  | \"muted\";\n\nconst ACTIVITY_ROW_CLASS: Record<ActivityRowState, string> = {\n  active:\n    \"rounded-compact bg-background/70 px-2 py-1 shadow-xs ring-1 ring-border/60\",\n  pending: \"rounded-compact px-2 py-0.5\",\n  completed: \"rounded-compact px-2 py-0.5\",\n  failed: \"rounded-compact bg-destructive/5 px-2 py-1 ring-1 ring-destructive/20\",\n  muted: \"rounded-compact px-2 py-0.5 opacity-60\",\n};\n\nconst ACTIVITY_ICON_CLASS: Record<ActivityRowState, string> = {\n  active: \"text-foreground\",\n  pending: \"text-muted-foreground/45\",\n  completed: \"text-subtle-foreground\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nconst ACTIVITY_TEXT_CLASS: Record<ActivityRowState, string> = {\n  active: \"font-medium text-foreground\",\n  pending: \"text-muted-foreground\",\n  completed:\n    \"text-subtle-foreground line-through decoration-subtle-foreground/70\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nconst ACTIVITY_META_CLASS: Record<ActivityRowState, string> = {\n  active: \"text-muted-foreground\",\n  pending: \"text-subtle-foreground\",\n  completed: \"text-subtle-foreground\",\n  failed: \"text-destructive-text\",\n  muted: \"text-subtle-foreground\",\n};\n\nexport function activityRowClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_ROW_CLASS[state], className);\n}\n\nexport function activityIconClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_ICON_CLASS[state], className);\n}\n\nexport function activityTextClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_TEXT_CLASS[state], className);\n}\n\nexport function activityMetaClass(\n  state: ActivityRowState,\n  className?: string,\n): string {\n  return cn(ACTIVITY_META_CLASS[state], className);\n}\n",
        "type": "registry:ui",
        "target": "components/ui/activity-row-styles.ts"
      }
 diff --git a/packages/plugin-registry/r/chart.json b/packages/plugin-registry/r/chart.json
-index 52a73c0..424f67b 100644
+index dcd05f8..e9eb252 100644
 --- a/packages/plugin-registry/r/chart.json
 +++ b/packages/plugin-registry/r/chart.json
 @@ -13,7 +13,7 @@
    "files": [
      {
        "path": "registry/components/ui/chart.tsx",
--      "content": "import * as React from \"react\";\nimport * as RechartsPrimitive from \"recharts\";\n\nimport { cn } from \"../../lib/utils\";\n\nconst THEMES = { light: \"\", dark: \".dark\" } as const;\n\nexport type ChartConfig = {\n  [k in string]: {\n    label?: React.ReactNode;\n    icon?: React.ComponentType;\n  } & (\n    | { color?: string; theme?: never }\n    | { color?: never; theme: Record<keyof typeof THEMES, string> }\n  );\n};\n\ntype ChartContextProps = {\n  config: ChartConfig;\n};\n\nconst ChartContext = React.createContext<ChartContextProps | null>(null);\n\nfunction useChart() {\n  const context = React.useContext(ChartContext);\n\n  if (!context) {\n    throw new Error(\"useChart must be used within a <ChartContainer />\");\n  }\n\n  return context;\n}\n\nconst ChartContainer = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<\"div\"> & {\n    config: ChartConfig;\n    children: React.ComponentProps<\n      typeof RechartsPrimitive.ResponsiveContainer\n    >[\"children\"];\n  }\n>(({ id, className, children, config, ...props }, ref) => {\n  const uniqueId = React.useId();\n  const chartId = `chart-${id || uniqueId.replace(/:/g, \"\")}`;\n\n  return (\n    <ChartContext.Provider value={{ config }}>\n      <div\n        data-chart={chartId}\n        ref={ref}\n        className={cn(\n          \"flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-none [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none\",\n          className,\n        )}\n        {...props}\n      >\n        <ChartStyle id={chartId} config={config} />\n        <RechartsPrimitive.ResponsiveContainer>\n          {children}\n        </RechartsPrimitive.ResponsiveContainer>\n      </div>\n    </ChartContext.Provider>\n  );\n});\nChartContainer.displayName = \"Chart\";\n\nconst ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {\n  const colorConfig = Object.entries(config).filter(\n    ([, config]) => config.theme || config.color,\n  );\n\n  if (!colorConfig.length) {\n    return null;\n  }\n\n  return (\n    <style\n      dangerouslySetInnerHTML={{\n        __html: Object.entries(THEMES)\n          .map(\n            ([theme, prefix]) => `\n${prefix} [data-chart=${id}] {\n${colorConfig\n  .map(([key, itemConfig]) => {\n    const color =\n      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||\n      itemConfig.color;\n    return color ? `  --color-${key}: ${color};` : null;\n  })\n  .join(\"\\n\")}\n}\n`,\n          )\n          .join(\"\\n\"),\n      }}\n    />\n  );\n};\n\nconst ChartTooltip = RechartsPrimitive.Tooltip;\n\nconst ChartTooltipContent = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<typeof RechartsPrimitive.Tooltip> &\n    React.ComponentProps<\"div\"> & {\n      hideLabel?: boolean;\n      hideIndicator?: boolean;\n      indicator?: \"line\" | \"dot\" | \"dashed\";\n      nameKey?: string;\n      labelKey?: string;\n    }\n>(\n  (\n    {\n      active,\n      payload,\n      className,\n      indicator = \"dot\",\n      hideLabel = false,\n      hideIndicator = false,\n      label,\n      labelFormatter,\n      labelClassName,\n      formatter,\n      color,\n      nameKey,\n      labelKey,\n    },\n    ref,\n  ) => {\n    const { config } = useChart();\n\n    const tooltipLabel = React.useMemo(() => {\n      if (hideLabel || !payload?.length) {\n        return null;\n      }\n\n      const [item] = payload;\n      const key = `${labelKey || item?.dataKey || item?.name || \"value\"}`;\n      const itemConfig = getPayloadConfigFromPayload(config, item, key);\n      const value =\n        !labelKey && typeof label === \"string\"\n          ? config[label as keyof typeof config]?.label || label\n          : itemConfig?.label;\n\n      if (labelFormatter) {\n        return (\n          <div className={cn(\"font-medium\", labelClassName)}>\n            {labelFormatter(value, payload)}\n          </div>\n        );\n      }\n\n      if (!value) {\n        return null;\n      }\n\n      return <div className={cn(\"font-medium\", labelClassName)}>{value}</div>;\n    }, [\n      label,\n      labelFormatter,\n      payload,\n      hideLabel,\n      labelClassName,\n      config,\n      labelKey,\n    ]);\n\n    if (!active || !payload?.length) {\n      return null;\n    }\n\n    const nestLabel = payload.length === 1 && indicator !== \"dot\";\n\n    return (\n      <div\n        ref={ref}\n        className={cn(\n          \"grid min-w-[8rem] items-start gap-1.5 rounded-compact border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-md\",\n          className,\n        )}\n      >\n        {!nestLabel ? tooltipLabel : null}\n        <div className=\"grid gap-1.5\">\n          {payload\n            .filter((item) => item.type !== \"none\")\n            .map((item, index) => {\n              const key = `${nameKey || item.name || item.dataKey || \"value\"}`;\n              const itemConfig = getPayloadConfigFromPayload(config, item, key);\n              const indicatorColor = color || item.payload.fill || item.color;\n\n              return (\n                <div\n                  key={item.dataKey}\n                  className={cn(\n                    \"flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground\",\n                    indicator === \"dot\" && \"items-center\",\n                  )}\n                >\n                  {formatter && item?.value !== undefined && item.name ? (\n                    formatter(item.value, item.name, item, index, item.payload)\n                  ) : (\n                    <>\n                      {itemConfig?.icon ? (\n                        <itemConfig.icon />\n                      ) : (\n                        !hideIndicator && (\n                          <div\n                            className={cn(\n                              \"shrink-0 rounded-[2px] border-[--color-border] bg-[--color-bg]\",\n                              {\n                                \"h-2.5 w-2.5\": indicator === \"dot\",\n                                \"w-1\": indicator === \"line\",\n                                \"w-0 border-[1.5px] border-dashed bg-transparent\":\n                                  indicator === \"dashed\",\n                                \"my-0.5\": nestLabel && indicator === \"dashed\",\n                              },\n                            )}\n                            style={\n                              {\n                                \"--color-bg\": indicatorColor,\n                                \"--color-border\": indicatorColor,\n                              } as React.CSSProperties\n                            }\n                          />\n                        )\n                      )}\n                      <div\n                        className={cn(\n                          \"flex flex-1 justify-between leading-none\",\n                          nestLabel ? \"items-end\" : \"items-center\",\n                        )}\n                      >\n                        <div className=\"grid gap-1.5\">\n                          {nestLabel ? tooltipLabel : null}\n                          <span className=\"text-muted-foreground\">\n                            {itemConfig?.label || item.name}\n                          </span>\n                        </div>\n                        {item.value && (\n                          <span className=\"font-mono font-medium tabular-nums text-foreground\">\n                            {item.value.toLocaleString()}\n                          </span>\n                        )}\n                      </div>\n                    </>\n                  )}\n                </div>\n              );\n            })}\n        </div>\n      </div>\n    );\n  },\n);\nChartTooltipContent.displayName = \"ChartTooltip\";\n\nconst ChartLegend = RechartsPrimitive.Legend;\n\nconst ChartLegendContent = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<\"div\"> &\n    Pick<RechartsPrimitive.LegendProps, \"payload\" | \"verticalAlign\"> & {\n      hideIcon?: boolean;\n      nameKey?: string;\n    }\n>(\n  (\n    { className, hideIcon = false, payload, verticalAlign = \"bottom\", nameKey },\n    ref,\n  ) => {\n    const { config } = useChart();\n\n    if (!payload?.length) {\n      return null;\n    }\n\n    return (\n      <div\n        ref={ref}\n        className={cn(\n          \"flex items-center justify-center gap-4\",\n          verticalAlign === \"top\" ? \"pb-3\" : \"pt-3\",\n          className,\n        )}\n      >\n        {payload\n          .filter((item) => item.type !== \"none\")\n          .map((item) => {\n            const key = `${nameKey || item.dataKey || \"value\"}`;\n            const itemConfig = getPayloadConfigFromPayload(config, item, key);\n\n            return (\n              <div\n                key={item.value}\n                className={cn(\n                  \"flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-muted-foreground\",\n                )}\n              >\n                {itemConfig?.icon && !hideIcon ? (\n                  <itemConfig.icon />\n                ) : (\n                  <div\n                    className=\"h-2 w-2 shrink-0 rounded-[2px]\"\n                    style={{\n                      backgroundColor: item.color,\n                    }}\n                  />\n                )}\n                {itemConfig?.label}\n              </div>\n            );\n          })}\n      </div>\n    );\n  },\n);\nChartLegendContent.displayName = \"ChartLegend\";\n\nfunction getPayloadConfigFromPayload(\n  config: ChartConfig,\n  payload: unknown,\n  key: string,\n) {\n  if (typeof payload !== \"object\" || payload === null) {\n    return undefined;\n  }\n\n  const payloadPayload =\n    \"payload\" in payload &&\n    typeof payload.payload === \"object\" &&\n    payload.payload !== null\n      ? payload.payload\n      : undefined;\n\n  let configLabelKey: string = key;\n\n  if (\n    key in payload &&\n    typeof payload[key as keyof typeof payload] === \"string\"\n  ) {\n    configLabelKey = payload[key as keyof typeof payload] as string;\n  } else if (\n    payloadPayload &&\n    key in payloadPayload &&\n    typeof payloadPayload[key as keyof typeof payloadPayload] === \"string\"\n  ) {\n    configLabelKey = payloadPayload[\n      key as keyof typeof payloadPayload\n    ] as string;\n  }\n\n  return configLabelKey in config\n    ? config[configLabelKey]\n    : config[key as keyof typeof config];\n}\n\nexport {\n  ChartContainer,\n  ChartTooltip,\n  ChartTooltipContent,\n  ChartLegend,\n  ChartLegendContent,\n  ChartStyle,\n};\n",
-+      "content": "import * as React from \"react\";\nimport * as RechartsPrimitive from \"recharts\";\n\nimport { cn } from \"../../lib/utils\";\n\nconst THEMES = { light: \"\", dark: \".dark\" } as const;\n\nexport type ChartConfig = {\n  [k in string]: {\n    label?: React.ReactNode;\n    icon?: React.ComponentType;\n  } & (\n    | { color?: string; theme?: never }\n    | { color?: never; theme: Record<keyof typeof THEMES, string> }\n  );\n};\n\ntype ChartContextProps = {\n  config: ChartConfig;\n};\n\nconst ChartContext = React.createContext<ChartContextProps | null>(null);\n\nfunction useChart() {\n  const context = React.useContext(ChartContext);\n\n  if (!context) {\n    throw new Error(\"useChart must be used within a <ChartContainer />\");\n  }\n\n  return context;\n}\n\nconst ChartContainer = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<\"div\"> & {\n    config: ChartConfig;\n    children: React.ComponentProps<\n      typeof RechartsPrimitive.ResponsiveContainer\n    >[\"children\"];\n  }\n>(({ id, className, children, config, ...props }, ref) => {\n  const uniqueId = React.useId();\n  const chartId = `chart-${id || uniqueId.replace(/:/g, \"\")}`;\n\n  return (\n    <ChartContext.Provider value={{ config }}>\n      <div\n        data-chart={chartId}\n        ref={ref}\n        className={cn(\n          \"flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-none [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none\",\n          className,\n        )}\n        {...props}\n      >\n        <ChartStyle id={chartId} config={config} />\n        <RechartsPrimitive.ResponsiveContainer>\n          {children}\n        </RechartsPrimitive.ResponsiveContainer>\n      </div>\n    </ChartContext.Provider>\n  );\n});\nChartContainer.displayName = \"Chart\";\n\nconst ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {\n  const colorConfig = Object.entries(config).filter(\n    ([, config]) => config.theme || config.color,\n  );\n\n  if (!colorConfig.length) {\n    return null;\n  }\n\n  return (\n    <style\n      dangerouslySetInnerHTML={{\n        __html: Object.entries(THEMES)\n          .map(\n            ([theme, prefix]) => `\n${prefix} [data-chart=${id}] {\n${colorConfig\n  .map(([key, itemConfig]) => {\n    const color =\n      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||\n      itemConfig.color;\n    return color ? `  --color-${key}: ${color};` : null;\n  })\n  .join(\"\\n\")}\n}\n`,\n          )\n          .join(\"\\n\"),\n      }}\n    />\n  );\n};\n\nconst ChartTooltip = RechartsPrimitive.Tooltip;\n\nconst ChartTooltipContent = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<typeof RechartsPrimitive.Tooltip> &\n    React.ComponentProps<\"div\"> & {\n      hideLabel?: boolean;\n      hideIndicator?: boolean;\n      indicator?: \"line\" | \"dot\" | \"dashed\";\n      nameKey?: string;\n      labelKey?: string;\n    }\n>(\n  (\n    {\n      active,\n      payload,\n      className,\n      indicator = \"dot\",\n      hideLabel = false,\n      hideIndicator = false,\n      label,\n      labelFormatter,\n      labelClassName,\n      formatter,\n      color,\n      nameKey,\n      labelKey,\n    },\n    ref,\n  ) => {\n    const { config } = useChart();\n\n    const tooltipLabel = React.useMemo(() => {\n      if (hideLabel || !payload?.length) {\n        return null;\n      }\n\n      const [item] = payload;\n      const key = `${labelKey || item?.dataKey || item?.name || \"value\"}`;\n      const itemConfig = getPayloadConfigFromPayload(config, item, key);\n      const value =\n        !labelKey && typeof label === \"string\"\n          ? config[label as keyof typeof config]?.label || label\n          : itemConfig?.label;\n\n      if (labelFormatter) {\n        return (\n          <div className={cn(\"font-medium\", labelClassName)}>\n            {labelFormatter(value, payload)}\n          </div>\n        );\n      }\n\n      if (!value) {\n        return null;\n      }\n\n      return <div className={cn(\"font-medium\", labelClassName)}>{value}</div>;\n    }, [\n      label,\n      labelFormatter,\n      payload,\n      hideLabel,\n      labelClassName,\n      config,\n      labelKey,\n    ]);\n\n    if (!active || !payload?.length) {\n      return null;\n    }\n\n    const nestLabel = payload.length === 1 && indicator !== \"dot\";\n\n    return (\n      <div\n        ref={ref}\n        className={cn(\n          \"grid min-w-[8rem] items-start gap-1.5 rounded-compact border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-md\",\n          className,\n        )}\n      >\n        {!nestLabel ? tooltipLabel : null}\n        <div className=\"grid gap-1.5\">\n          {payload\n            .filter((item) => item.type !== \"none\")\n            .map((item, index) => {\n              const key = `${nameKey || item.name || item.dataKey || \"value\"}`;\n              const itemConfig = getPayloadConfigFromPayload(config, item, key);\n              const indicatorColor = color || item.payload.fill || item.color;\n\n              return (\n                <div\n                  key={item.dataKey}\n                  className={cn(\n                    \"flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground\",\n                    indicator === \"dot\" && \"items-center\",\n                  )}\n                >\n                  {formatter && item?.value !== undefined && item.name ? (\n                    formatter(item.value, item.name, item, index, item.payload)\n                  ) : (\n                    <>\n                      {itemConfig?.icon ? (\n                        <itemConfig.icon />\n                      ) : (\n                        !hideIndicator && (\n                          <div\n                            className={cn(\n                              \"shrink-0 rounded-xs border-[--color-border] bg-[--color-bg]\",\n                              {\n                                \"h-2.5 w-2.5\": indicator === \"dot\",\n                                \"w-1\": indicator === \"line\",\n                                \"w-0 border-[1.5px] border-dashed bg-transparent\":\n                                  indicator === \"dashed\",\n                                \"my-0.5\": nestLabel && indicator === \"dashed\",\n                              },\n                            )}\n                            style={\n                              {\n                                \"--color-bg\": indicatorColor,\n                                \"--color-border\": indicatorColor,\n                              } as React.CSSProperties\n                            }\n                          />\n                        )\n                      )}\n                      <div\n                        className={cn(\n                          \"flex flex-1 justify-between leading-none\",\n                          nestLabel ? \"items-end\" : \"items-center\",\n                        )}\n                      >\n                        <div className=\"grid gap-1.5\">\n                          {nestLabel ? tooltipLabel : null}\n                          <span className=\"text-muted-foreground\">\n                            {itemConfig?.label || item.name}\n                          </span>\n                        </div>\n                        {item.value && (\n                          <span className=\"font-mono font-medium tabular-nums text-foreground\">\n                            {item.value.toLocaleString()}\n                          </span>\n                        )}\n                      </div>\n                    </>\n                  )}\n                </div>\n              );\n            })}\n        </div>\n      </div>\n    );\n  },\n);\nChartTooltipContent.displayName = \"ChartTooltip\";\n\nconst ChartLegend = RechartsPrimitive.Legend;\n\nconst ChartLegendContent = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<\"div\"> &\n    Pick<RechartsPrimitive.LegendProps, \"payload\" | \"verticalAlign\"> & {\n      hideIcon?: boolean;\n      nameKey?: string;\n    }\n>(\n  (\n    { className, hideIcon = false, payload, verticalAlign = \"bottom\", nameKey },\n    ref,\n  ) => {\n    const { config } = useChart();\n\n    if (!payload?.length) {\n      return null;\n    }\n\n    return (\n      <div\n        ref={ref}\n        className={cn(\n          \"flex items-center justify-center gap-4\",\n          verticalAlign === \"top\" ? \"pb-3\" : \"pt-3\",\n          className,\n        )}\n      >\n        {payload\n          .filter((item) => item.type !== \"none\")\n          .map((item) => {\n            const key = `${nameKey || item.dataKey || \"value\"}`;\n            const itemConfig = getPayloadConfigFromPayload(config, item, key);\n\n            return (\n              <div\n                key={item.value}\n                className={cn(\n                  \"flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-muted-foreground\",\n                )}\n              >\n                {itemConfig?.icon && !hideIcon ? (\n                  <itemConfig.icon />\n                ) : (\n                  <div\n                    className=\"h-2 w-2 shrink-0 rounded-xs\"\n                    style={{\n                      backgroundColor: item.color,\n                    }}\n                  />\n                )}\n                {itemConfig?.label}\n              </div>\n            );\n          })}\n      </div>\n    );\n  },\n);\nChartLegendContent.displayName = \"ChartLegend\";\n\nfunction getPayloadConfigFromPayload(\n  config: ChartConfig,\n  payload: unknown,\n  key: string,\n) {\n  if (typeof payload !== \"object\" || payload === null) {\n    return undefined;\n  }\n\n  const payloadPayload =\n    \"payload\" in payload &&\n    typeof payload.payload === \"object\" &&\n    payload.payload !== null\n      ? payload.payload\n      : undefined;\n\n  let configLabelKey: string = key;\n\n  if (\n    key in payload &&\n    typeof payload[key as keyof typeof payload] === \"string\"\n  ) {\n    configLabelKey = payload[key as keyof typeof payload] as string;\n  } else if (\n    payloadPayload &&\n    key in payloadPayload &&\n    typeof payloadPayload[key as keyof typeof payloadPayload] === \"string\"\n  ) {\n    configLabelKey = payloadPayload[\n      key as keyof typeof payloadPayload\n    ] as string;\n  }\n\n  return configLabelKey in config\n    ? config[configLabelKey]\n    : config[key as keyof typeof config];\n}\n\nexport {\n  ChartContainer,\n  ChartTooltip,\n  ChartTooltipContent,\n  ChartLegend,\n  ChartLegendContent,\n  ChartStyle,\n};\n",
+-      "content": "import * as React from \"react\";\nimport * as RechartsPrimitive from \"recharts\";\n\nimport { cn } from \"../../lib/utils\";\n\nconst THEMES = { light: \"\", dark: \".dark\" } as const;\n\nexport type ChartConfig = {\n  [k in string]: {\n    label?: React.ReactNode;\n    icon?: React.ComponentType;\n  } & (\n    | { color?: string; theme?: never }\n    | { color?: never; theme: Record<keyof typeof THEMES, string> }\n  );\n};\n\ntype ChartContextProps = {\n  config: ChartConfig;\n};\n\nconst ChartContext = React.createContext<ChartContextProps | null>(null);\n\nfunction useChart() {\n  const context = React.useContext(ChartContext);\n\n  if (!context) {\n    throw new Error(\"useChart must be used within a <ChartContainer />\");\n  }\n\n  return context;\n}\n\nconst ChartContainer = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<\"div\"> & {\n    config: ChartConfig;\n    children: React.ComponentProps<\n      typeof RechartsPrimitive.ResponsiveContainer\n    >[\"children\"];\n  }\n>(({ id, className, children, config, ...props }, ref) => {\n  const uniqueId = React.useId();\n  const chartId = `chart-${id || uniqueId.replace(/:/g, \"\")}`;\n\n  return (\n    <ChartContext.Provider value={{ config }}>\n      <div\n        data-chart={chartId}\n        ref={ref}\n        className={cn(\n          \"flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-none [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none\",\n          className,\n        )}\n        {...props}\n      >\n        <ChartStyle id={chartId} config={config} />\n        <RechartsPrimitive.ResponsiveContainer>\n          {children}\n        </RechartsPrimitive.ResponsiveContainer>\n      </div>\n    </ChartContext.Provider>\n  );\n});\nChartContainer.displayName = \"Chart\";\n\nconst ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {\n  const colorConfig = Object.entries(config).filter(\n    ([, config]) => config.theme || config.color,\n  );\n\n  if (!colorConfig.length) {\n    return null;\n  }\n\n  return (\n    <style\n      dangerouslySetInnerHTML={{\n        __html: Object.entries(THEMES)\n          .map(\n            ([theme, prefix]) => `\n${prefix} [data-chart=${id}] {\n${colorConfig\n  .map(([key, itemConfig]) => {\n    const color =\n      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||\n      itemConfig.color;\n    return color ? `  --color-${key}: ${color};` : null;\n  })\n  .join(\"\\n\")}\n}\n`,\n          )\n          .join(\"\\n\"),\n      }}\n    />\n  );\n};\n\nconst ChartTooltip = RechartsPrimitive.Tooltip;\n\nconst ChartTooltipContent = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<typeof RechartsPrimitive.Tooltip> &\n    React.ComponentProps<\"div\"> &\n    Pick<RechartsPrimitive.DefaultTooltipContentProps, \"label\" | \"payload\"> & {\n      hideLabel?: boolean;\n      hideIndicator?: boolean;\n      indicator?: \"line\" | \"dot\" | \"dashed\";\n      nameKey?: string;\n      labelKey?: string;\n    }\n>(\n  (\n    {\n      active,\n      payload,\n      className,\n      indicator = \"dot\",\n      hideLabel = false,\n      hideIndicator = false,\n      label,\n      labelFormatter,\n      labelClassName,\n      formatter,\n      color,\n      nameKey,\n      labelKey,\n    },\n    ref,\n  ) => {\n    const { config } = useChart();\n\n    const tooltipLabel = React.useMemo(() => {\n      if (hideLabel || !payload?.length) {\n        return null;\n      }\n\n      const [item] = payload;\n      const key = `${labelKey || item?.dataKey || item?.name || \"value\"}`;\n      const itemConfig = getPayloadConfigFromPayload(config, item, key);\n      const value =\n        !labelKey && typeof label === \"string\"\n          ? config[label as keyof typeof config]?.label || label\n          : itemConfig?.label;\n\n      if (labelFormatter) {\n        return (\n          <div className={cn(\"font-medium\", labelClassName)}>\n            {labelFormatter(value, payload)}\n          </div>\n        );\n      }\n\n      if (!value) {\n        return null;\n      }\n\n      return <div className={cn(\"font-medium\", labelClassName)}>{value}</div>;\n    }, [\n      label,\n      labelFormatter,\n      payload,\n      hideLabel,\n      labelClassName,\n      config,\n      labelKey,\n    ]);\n\n    if (!active || !payload?.length) {\n      return null;\n    }\n\n    const nestLabel = payload.length === 1 && indicator !== \"dot\";\n\n    return (\n      <div\n        ref={ref}\n        className={cn(\n          \"grid min-w-[8rem] items-start gap-1.5 rounded-compact border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-md\",\n          className,\n        )}\n      >\n        {!nestLabel ? tooltipLabel : null}\n        <div className=\"grid gap-1.5\">\n          {payload\n            .filter((item) => item.type !== \"none\")\n            .map((item, index) => {\n              const key = `${nameKey || item.name || item.dataKey || \"value\"}`;\n              const itemConfig = getPayloadConfigFromPayload(config, item, key);\n              const indicatorColor = color || item.payload.fill || item.color;\n\n              return (\n                <div\n                  key={item.graphicalItemId}\n                  className={cn(\n                    \"flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground\",\n                    indicator === \"dot\" && \"items-center\",\n                  )}\n                >\n                  {formatter && item?.value !== undefined && item.name ? (\n                    formatter(item.value, item.name, item, index, item.payload)\n                  ) : (\n                    <>\n                      {itemConfig?.icon ? (\n                        <itemConfig.icon />\n                      ) : (\n                        !hideIndicator && (\n                          <div\n                            className={cn(\n                              \"shrink-0 rounded-[2px] border-[--color-border] bg-[--color-bg]\",\n                              {\n                                \"h-2.5 w-2.5\": indicator === \"dot\",\n                                \"w-1\": indicator === \"line\",\n                                \"w-0 border-[1.5px] border-dashed bg-transparent\":\n                                  indicator === \"dashed\",\n                                \"my-0.5\": nestLabel && indicator === \"dashed\",\n                              },\n                            )}\n                            style={\n                              {\n                                \"--color-bg\": indicatorColor,\n                                \"--color-border\": indicatorColor,\n                              } as React.CSSProperties\n                            }\n                          />\n                        )\n                      )}\n                      <div\n                        className={cn(\n                          \"flex flex-1 justify-between leading-none\",\n                          nestLabel ? \"items-end\" : \"items-center\",\n                        )}\n                      >\n                        <div className=\"grid gap-1.5\">\n                          {nestLabel ? tooltipLabel : null}\n                          <span className=\"text-muted-foreground\">\n                            {itemConfig?.label || item.name}\n                          </span>\n                        </div>\n                        {item.value && (\n                          <span className=\"font-mono font-medium tabular-nums text-foreground\">\n                            {item.value.toLocaleString()}\n                          </span>\n                        )}\n                      </div>\n                    </>\n                  )}\n                </div>\n              );\n            })}\n        </div>\n      </div>\n    );\n  },\n);\nChartTooltipContent.displayName = \"ChartTooltip\";\n\nfunction ChartLegend({\n  itemSorter = null,\n  ...props\n}: React.ComponentProps<typeof RechartsPrimitive.Legend>) {\n  return <RechartsPrimitive.Legend itemSorter={itemSorter} {...props} />;\n}\n\nconst ChartLegendContent = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<\"div\"> &\n    Pick<RechartsPrimitive.LegendProps, \"verticalAlign\"> & {\n      payload?: ReadonlyArray<RechartsPrimitive.LegendPayload>;\n      hideIcon?: boolean;\n      nameKey?: string;\n    }\n>(\n  (\n    { className, hideIcon = false, payload, verticalAlign = \"bottom\", nameKey },\n    ref,\n  ) => {\n    const { config } = useChart();\n\n    if (!payload?.length) {\n      return null;\n    }\n\n    return (\n      <div\n        ref={ref}\n        className={cn(\n          \"flex items-center justify-center gap-4\",\n          verticalAlign === \"top\" ? \"pb-3\" : \"pt-3\",\n          className,\n        )}\n      >\n        {payload\n          .filter((item) => item.type !== \"none\")\n          .map((item) => {\n            const key = `${nameKey || item.dataKey || \"value\"}`;\n            const itemConfig = getPayloadConfigFromPayload(config, item, key);\n\n            return (\n              <div\n                key={item.value}\n                className={cn(\n                  \"flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-muted-foreground\",\n                )}\n              >\n                {itemConfig?.icon && !hideIcon ? (\n                  <itemConfig.icon />\n                ) : (\n                  <div\n                    className=\"h-2 w-2 shrink-0 rounded-[2px]\"\n                    style={{\n                      backgroundColor: item.color,\n                    }}\n                  />\n                )}\n                {itemConfig?.label}\n              </div>\n            );\n          })}\n      </div>\n    );\n  },\n);\nChartLegendContent.displayName = \"ChartLegend\";\n\nfunction getPayloadConfigFromPayload(\n  config: ChartConfig,\n  payload: unknown,\n  key: string,\n) {\n  if (typeof payload !== \"object\" || payload === null) {\n    return undefined;\n  }\n\n  const payloadPayload =\n    \"payload\" in payload &&\n    typeof payload.payload === \"object\" &&\n    payload.payload !== null\n      ? payload.payload\n      : undefined;\n\n  let configLabelKey: string = key;\n\n  if (\n    key in payload &&\n    typeof payload[key as keyof typeof payload] === \"string\"\n  ) {\n    configLabelKey = payload[key as keyof typeof payload] as string;\n  } else if (\n    payloadPayload &&\n    key in payloadPayload &&\n    typeof payloadPayload[key as keyof typeof payloadPayload] === \"string\"\n  ) {\n    configLabelKey = payloadPayload[\n      key as keyof typeof payloadPayload\n    ] as string;\n  }\n\n  return configLabelKey in config\n    ? config[configLabelKey]\n    : config[key as keyof typeof config];\n}\n\nexport {\n  ChartContainer,\n  ChartTooltip,\n  ChartTooltipContent,\n  ChartLegend,\n  ChartLegendContent,\n  ChartStyle,\n};\n",
++      "content": "import * as React from \"react\";\nimport * as RechartsPrimitive from \"recharts\";\n\nimport { cn } from \"../../lib/utils\";\n\nconst THEMES = { light: \"\", dark: \".dark\" } as const;\n\nexport type ChartConfig = {\n  [k in string]: {\n    label?: React.ReactNode;\n    icon?: React.ComponentType;\n  } & (\n    | { color?: string; theme?: never }\n    | { color?: never; theme: Record<keyof typeof THEMES, string> }\n  );\n};\n\ntype ChartContextProps = {\n  config: ChartConfig;\n};\n\nconst ChartContext = React.createContext<ChartContextProps | null>(null);\n\nfunction useChart() {\n  const context = React.useContext(ChartContext);\n\n  if (!context) {\n    throw new Error(\"useChart must be used within a <ChartContainer />\");\n  }\n\n  return context;\n}\n\nconst ChartContainer = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<\"div\"> & {\n    config: ChartConfig;\n    children: React.ComponentProps<\n      typeof RechartsPrimitive.ResponsiveContainer\n    >[\"children\"];\n  }\n>(({ id, className, children, config, ...props }, ref) => {\n  const uniqueId = React.useId();\n  const chartId = `chart-${id || uniqueId.replace(/:/g, \"\")}`;\n\n  return (\n    <ChartContext.Provider value={{ config }}>\n      <div\n        data-chart={chartId}\n        ref={ref}\n        className={cn(\n          \"flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-none [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none\",\n          className,\n        )}\n        {...props}\n      >\n        <ChartStyle id={chartId} config={config} />\n        <RechartsPrimitive.ResponsiveContainer>\n          {children}\n        </RechartsPrimitive.ResponsiveContainer>\n      </div>\n    </ChartContext.Provider>\n  );\n});\nChartContainer.displayName = \"Chart\";\n\nconst ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {\n  const colorConfig = Object.entries(config).filter(\n    ([, config]) => config.theme || config.color,\n  );\n\n  if (!colorConfig.length) {\n    return null;\n  }\n\n  return (\n    <style\n      dangerouslySetInnerHTML={{\n        __html: Object.entries(THEMES)\n          .map(\n            ([theme, prefix]) => `\n${prefix} [data-chart=${id}] {\n${colorConfig\n  .map(([key, itemConfig]) => {\n    const color =\n      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||\n      itemConfig.color;\n    return color ? `  --color-${key}: ${color};` : null;\n  })\n  .join(\"\\n\")}\n}\n`,\n          )\n          .join(\"\\n\"),\n      }}\n    />\n  );\n};\n\nconst ChartTooltip = RechartsPrimitive.Tooltip;\n\nconst ChartTooltipContent = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<typeof RechartsPrimitive.Tooltip> &\n    React.ComponentProps<\"div\"> &\n    Pick<RechartsPrimitive.DefaultTooltipContentProps, \"label\" | \"payload\"> & {\n      hideLabel?: boolean;\n      hideIndicator?: boolean;\n      indicator?: \"line\" | \"dot\" | \"dashed\";\n      nameKey?: string;\n      labelKey?: string;\n    }\n>(\n  (\n    {\n      active,\n      payload,\n      className,\n      indicator = \"dot\",\n      hideLabel = false,\n      hideIndicator = false,\n      label,\n      labelFormatter,\n      labelClassName,\n      formatter,\n      color,\n      nameKey,\n      labelKey,\n    },\n    ref,\n  ) => {\n    const { config } = useChart();\n\n    const tooltipLabel = React.useMemo(() => {\n      if (hideLabel || !payload?.length) {\n        return null;\n      }\n\n      const [item] = payload;\n      const key = `${labelKey || item?.dataKey || item?.name || \"value\"}`;\n      const itemConfig = getPayloadConfigFromPayload(config, item, key);\n      const value =\n        !labelKey && typeof label === \"string\"\n          ? config[label as keyof typeof config]?.label || label\n          : itemConfig?.label;\n\n      if (labelFormatter) {\n        return (\n          <div className={cn(\"font-medium\", labelClassName)}>\n            {labelFormatter(value, payload)}\n          </div>\n        );\n      }\n\n      if (!value) {\n        return null;\n      }\n\n      return <div className={cn(\"font-medium\", labelClassName)}>{value}</div>;\n    }, [\n      label,\n      labelFormatter,\n      payload,\n      hideLabel,\n      labelClassName,\n      config,\n      labelKey,\n    ]);\n\n    if (!active || !payload?.length) {\n      return null;\n    }\n\n    const nestLabel = payload.length === 1 && indicator !== \"dot\";\n\n    return (\n      <div\n        ref={ref}\n        className={cn(\n          \"grid min-w-[8rem] items-start gap-1.5 rounded-compact border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-md\",\n          className,\n        )}\n      >\n        {!nestLabel ? tooltipLabel : null}\n        <div className=\"grid gap-1.5\">\n          {payload\n            .filter((item) => item.type !== \"none\")\n            .map((item, index) => {\n              const key = `${nameKey || item.name || item.dataKey || \"value\"}`;\n              const itemConfig = getPayloadConfigFromPayload(config, item, key);\n              const indicatorColor = color || item.payload.fill || item.color;\n\n              return (\n                <div\n                  key={item.graphicalItemId}\n                  className={cn(\n                    \"flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground\",\n                    indicator === \"dot\" && \"items-center\",\n                  )}\n                >\n                  {formatter && item?.value !== undefined && item.name ? (\n                    formatter(item.value, item.name, item, index, item.payload)\n                  ) : (\n                    <>\n                      {itemConfig?.icon ? (\n                        <itemConfig.icon />\n                      ) : (\n                        !hideIndicator && (\n                          <div\n                            className={cn(\n                              \"shrink-0 rounded-xs border-[--color-border] bg-[--color-bg]\",\n                              {\n                                \"h-2.5 w-2.5\": indicator === \"dot\",\n                                \"w-1\": indicator === \"line\",\n                                \"w-0 border-[1.5px] border-dashed bg-transparent\":\n                                  indicator === \"dashed\",\n                                \"my-0.5\": nestLabel && indicator === \"dashed\",\n                              },\n                            )}\n                            style={\n                              {\n                                \"--color-bg\": indicatorColor,\n                                \"--color-border\": indicatorColor,\n                              } as React.CSSProperties\n                            }\n                          />\n                        )\n                      )}\n                      <div\n                        className={cn(\n                          \"flex flex-1 justify-between leading-none\",\n                          nestLabel ? \"items-end\" : \"items-center\",\n                        )}\n                      >\n                        <div className=\"grid gap-1.5\">\n                          {nestLabel ? tooltipLabel : null}\n                          <span className=\"text-muted-foreground\">\n                            {itemConfig?.label || item.name}\n                          </span>\n                        </div>\n                        {item.value && (\n                          <span className=\"font-mono font-medium tabular-nums text-foreground\">\n                            {item.value.toLocaleString()}\n                          </span>\n                        )}\n                      </div>\n                    </>\n                  )}\n                </div>\n              );\n            })}\n        </div>\n      </div>\n    );\n  },\n);\nChartTooltipContent.displayName = \"ChartTooltip\";\n\nfunction ChartLegend({\n  itemSorter = null,\n  ...props\n}: React.ComponentProps<typeof RechartsPrimitive.Legend>) {\n  return <RechartsPrimitive.Legend itemSorter={itemSorter} {...props} />;\n}\n\nconst ChartLegendContent = React.forwardRef<\n  HTMLDivElement,\n  React.ComponentProps<\"div\"> &\n    Pick<RechartsPrimitive.LegendProps, \"verticalAlign\"> & {\n      payload?: ReadonlyArray<RechartsPrimitive.LegendPayload>;\n      hideIcon?: boolean;\n      nameKey?: string;\n    }\n>(\n  (\n    { className, hideIcon = false, payload, verticalAlign = \"bottom\", nameKey },\n    ref,\n  ) => {\n    const { config } = useChart();\n\n    if (!payload?.length) {\n      return null;\n    }\n\n    return (\n      <div\n        ref={ref}\n        className={cn(\n          \"flex items-center justify-center gap-4\",\n          verticalAlign === \"top\" ? \"pb-3\" : \"pt-3\",\n          className,\n        )}\n      >\n        {payload\n          .filter((item) => item.type !== \"none\")\n          .map((item) => {\n            const key = `${nameKey || item.dataKey || \"value\"}`;\n            const itemConfig = getPayloadConfigFromPayload(config, item, key);\n\n            return (\n              <div\n                key={item.value}\n                className={cn(\n                  \"flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-muted-foreground\",\n                )}\n              >\n                {itemConfig?.icon && !hideIcon ? (\n                  <itemConfig.icon />\n                ) : (\n                  <div\n                    className=\"h-2 w-2 shrink-0 rounded-xs\"\n                    style={{\n                      backgroundColor: item.color,\n                    }}\n                  />\n                )}\n                {itemConfig?.label}\n              </div>\n            );\n          })}\n      </div>\n    );\n  },\n);\nChartLegendContent.displayName = \"ChartLegend\";\n\nfunction getPayloadConfigFromPayload(\n  config: ChartConfig,\n  payload: unknown,\n  key: string,\n) {\n  if (typeof payload !== \"object\" || payload === null) {\n    return undefined;\n  }\n\n  const payloadPayload =\n    \"payload\" in payload &&\n    typeof payload.payload === \"object\" &&\n    payload.payload !== null\n      ? payload.payload\n      : undefined;\n\n  let configLabelKey: string = key;\n\n  if (\n    key in payload &&\n    typeof payload[key as keyof typeof payload] === \"string\"\n  ) {\n    configLabelKey = payload[key as keyof typeof payload] as string;\n  } else if (\n    payloadPayload &&\n    key in payloadPayload &&\n    typeof payloadPayload[key as keyof typeof payloadPayload] === \"string\"\n  ) {\n    configLabelKey = payloadPayload[\n      key as keyof typeof payloadPayload\n    ] as string;\n  }\n\n  return configLabelKey in config\n    ? config[configLabelKey]\n    : config[key as keyof typeof config];\n}\n\nexport {\n  ChartContainer,\n  ChartTooltip,\n  ChartTooltipContent,\n  ChartLegend,\n  ChartLegendContent,\n  ChartStyle,\n};\n",
        "type": "registry:ui",
        "target": "components/ui/chart.tsx"
      }
@@ -1290,7 +1290,7 @@ index 0000000..2894ca1
 +  });
 +});
 diff --git a/packages/shared-ui/src/components/ui/activity-row-styles.ts b/packages/shared-ui/src/components/ui/activity-row-styles.ts
-index ab7495f..0dea1bf 100644
+index 3cbde36..7ac5ddb 100644
 --- a/packages/shared-ui/src/components/ui/activity-row-styles.ts
 +++ b/packages/shared-ui/src/components/ui/activity-row-styles.ts
 @@ -9,11 +9,11 @@ export type ActivityRowState =
@@ -1311,10 +1311,10 @@ index ab7495f..0dea1bf 100644
  
  const ACTIVITY_ICON_CLASS: Record<ActivityRowState, string> = {
 diff --git a/packages/shared-ui/src/components/ui/chart.tsx b/packages/shared-ui/src/components/ui/chart.tsx
-index 7909883..5a16b8a 100644
+index 506e97b..f37e538 100644
 --- a/packages/shared-ui/src/components/ui/chart.tsx
 +++ b/packages/shared-ui/src/components/ui/chart.tsx
-@@ -207,7 +207,7 @@ const ChartTooltipContent = React.forwardRef<
+@@ -208,7 +208,7 @@ const ChartTooltipContent = React.forwardRef<
                          !hideIndicator && (
                            <div
                              className={cn(
@@ -1323,7 +1323,7 @@ index 7909883..5a16b8a 100644
                                {
                                  "h-2.5 w-2.5": indicator === "dot",
                                  "w-1": indicator === "line",
-@@ -301,7 +301,7 @@ const ChartLegendContent = React.forwardRef<
+@@ -308,7 +308,7 @@ const ChartLegendContent = React.forwardRef<
                    <itemConfig.icon />
                  ) : (
                    <div
@@ -1501,10 +1501,10 @@ index 248d709..2a7a446 100644
              Sends {formatScheduleTime(preview.at, now)}
            </p>
 diff --git a/plugins/account-pool/settings-section.tsx b/plugins/account-pool/settings-section.tsx
-index b5bfffe..5ba024c 100644
+index 16db66a..79de98d 100644
 --- a/plugins/account-pool/settings-section.tsx
 +++ b/plugins/account-pool/settings-section.tsx
-@@ -1251,7 +1251,7 @@ export function AccountPoolSettings() {
+@@ -1373,7 +1373,7 @@ export function AccountPoolSettings() {
          {error === null ? null : (
            <div
              role="alert"
@@ -1593,10 +1593,10 @@ index 30b68d6..10d78e0 100644
        {letter}
      </span>
 diff --git a/plugins/connect/sections.tsx b/plugins/connect/sections.tsx
-index 4b5b851..288e807 100644
+index fbfb4be..8c770cf 100644
 --- a/plugins/connect/sections.tsx
 +++ b/plugins/connect/sections.tsx
-@@ -568,7 +568,7 @@ function PairForm({
+@@ -575,7 +575,7 @@ function PairForm({
        {copy !== null ? (
          <div
            className={cn(
@@ -1605,7 +1605,7 @@ index 4b5b851..288e807 100644
              layout === "settings" && "max-w-md",
            )}
          >
-@@ -646,7 +646,7 @@ function MobilePairingCard({
+@@ -653,7 +653,7 @@ function MobilePairingCard({
    const qrText = encodeMobilePairingPayload(payload);
    return (
      <div className="@container/connect-pairing min-w-0">
@@ -1614,7 +1614,7 @@ index 4b5b851..288e807 100644
          <div
            className={cn(
              "shrink-0 self-center @min-[32rem]/connect-pairing:self-start",
-@@ -1343,7 +1343,7 @@ function AccountSignInCard({ onSignedIn }: { onSignedIn: () => void }) {
+@@ -1375,7 +1375,7 @@ function AccountSignInCard({ onSignedIn }: { onSignedIn: () => void }) {
    }
  
    return (
@@ -1623,7 +1623,7 @@ index 4b5b851..288e807 100644
        <p className="text-xs text-muted-foreground">
          Confirm this code on {hostOf(login.verificationUrl)}:
        </p>
-@@ -1737,7 +1737,7 @@ export function ConnectSettingsSection() {
+@@ -1773,7 +1773,7 @@ export function ConnectSettingsSection() {
        {flash !== null && !status.enabled ? (
          <div
            role="status"
@@ -1633,10 +1633,10 @@ index 4b5b851..288e807 100644
            <Icon name="Check" className="size-3.5 text-success" />
            {flash}
 diff --git a/plugins/docs/app.tsx b/plugins/docs/app.tsx
-index 15ced8e..91f202e 100644
+index 85ad60e..a8b0317 100644
 --- a/plugins/docs/app.tsx
 +++ b/plugins/docs/app.tsx
-@@ -388,16 +388,16 @@ const EDITOR_CSS = `
+@@ -389,16 +389,16 @@ const EDITOR_CSS = `
  .bb-simple-notes-editor .tiptap li::marker { color: var(--muted-foreground); }
  .bb-simple-notes-editor .tiptap a { color: inherit; font-weight: 500; text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 30%, transparent); cursor: pointer; }
  .bb-simple-notes-editor .tiptap a:hover { text-decoration-color: currentColor; }
@@ -1657,7 +1657,7 @@ index 15ced8e..91f202e 100644
  .bb-simple-notes-editor .tiptap .tableWrapper { margin: 1.5em 0 0; overflow-x: auto; }
  .bb-simple-notes-editor .tiptap table { width: 100%; border-collapse: collapse; table-layout: fixed; }
  .bb-simple-notes-editor .tiptap th,
-@@ -419,7 +419,7 @@ const EDITOR_CSS = `
+@@ -420,7 +420,7 @@ const EDITOR_CSS = `
  .bb-simple-notes-editor .tiptap ul[data-type="taskList"] li[data-checked="true"] > div { color: var(--muted-foreground); text-decoration: line-through; }
  .bb-simple-notes-editor .tiptap p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--muted-foreground); }
  .bb-simple-notes-editor .tiptap ::selection { background: color-mix(in oklab, var(--primary) 22%, transparent); }
@@ -1667,19 +1667,19 @@ index 15ced8e..91f202e 100644
  .simple-html-embed iframe { display:block; width:100%; border:0; background:white; }
  .bb-docs-panel .tiptap { max-width: none; padding: 1rem 0 3rem; font-size: 14px; }
 diff --git a/plugins/git/ui/diff/GitDiffTabContent.tsx b/plugins/git/ui/diff/GitDiffTabContent.tsx
-index 4cd44fc..ee132b0 100644
+index 70a0412..a65553c 100644
 --- a/plugins/git/ui/diff/GitDiffTabContent.tsx
 +++ b/plugins/git/ui/diff/GitDiffTabContent.tsx
-@@ -50,7 +50,7 @@ export function GitDiffLoadingSkeleton() {
+@@ -49,7 +49,7 @@ export function GitDiffLoadingSkeleton() {
  function GitDiffUnavailableNotice({ message }: { message: string }) {
    return (
      <GitDiffMessageSlot>
 -      <div className="rounded-md border border-border bg-surface-raised px-3 py-2 text-xs text-muted-foreground">
 +      <div className="rounded-lg border border-border bg-surface-raised px-3 py-2 text-xs text-muted-foreground">
-         <p className="font-medium text-foreground">Workspace unavailable</p>
+         <p className="font-medium text-foreground">Environment unavailable</p>
          <p className="mt-1 leading-5">{message}</p>
        </div>
-@@ -61,7 +61,7 @@ function GitDiffUnavailableNotice({ message }: { message: string }) {
+@@ -60,7 +60,7 @@ function GitDiffUnavailableNotice({ message }: { message: string }) {
  function GitDiffNotApplicableNotice({ message }: { message: string }) {
    return (
      <GitDiffMessageSlot>
@@ -1688,7 +1688,7 @@ index 4cd44fc..ee132b0 100644
          <p className="mt-1 leading-5">{message}</p>
        </div>
      </GitDiffMessageSlot>
-@@ -138,7 +138,7 @@ export function GitDiffTabContent({
+@@ -141,7 +141,7 @@ export function GitDiffTabContent({
    if (error && result === undefined) {
      return (
        <GitDiffMessageSlot>
@@ -1697,7 +1697,7 @@ index 4cd44fc..ee132b0 100644
            <p>{error.message || "Failed to load git diff"}</p>
          </div>
        </GitDiffMessageSlot>
-@@ -169,7 +169,7 @@ export function GitDiffTabContent({
+@@ -172,7 +172,7 @@ export function GitDiffTabContent({
            <div
              key={repo.rootPath}
              role="status"
@@ -1706,7 +1706,7 @@ index 4cd44fc..ee132b0 100644
            >
              Couldn't read changes in {repo.label || repo.rootPath}: {repo.error}
            </div>
-@@ -177,7 +177,7 @@ export function GitDiffTabContent({
+@@ -180,7 +180,7 @@ export function GitDiffTabContent({
        {result.truncated ? (
          <div
            role="status"
@@ -1774,7 +1774,7 @@ index 0000000..879228b
 +  });
 +});
 diff --git a/plugins/plugin-api-docs/src/wireframes.tsx b/plugins/plugin-api-docs/src/wireframes.tsx
-index d6eb1dd..9e3af11 100644
+index a42f3f4..bce92b7 100644
 --- a/plugins/plugin-api-docs/src/wireframes.tsx
 +++ b/plugins/plugin-api-docs/src/wireframes.tsx
 @@ -1740,7 +1740,7 @@ export function AppShellRightPanel({
@@ -1796,10 +1796,10 @@ index d6eb1dd..9e3af11 100644
                <span className="flex flex-wrap items-center justify-between gap-2">
                  <span className="text-foreground">Connected as @acme-bot</span>
 diff --git a/plugins/prompt-library/app.tsx b/plugins/prompt-library/app.tsx
-index d70467e..cdf6160 100644
+index 9d13b32..f6880dd 100644
 --- a/plugins/prompt-library/app.tsx
 +++ b/plugins/prompt-library/app.tsx
-@@ -551,13 +551,13 @@ function PromptLibraryPopup() {
+@@ -553,13 +553,13 @@ function PromptLibraryPopup() {
          role="option"
          aria-selected={selected}
          className={cn(
@@ -1860,10 +1860,10 @@ index 38fd66e..ee0ecaf 100644
        )}
      >
 diff --git a/plugins/secrets/app.tsx b/plugins/secrets/app.tsx
-index 53bd580..3f80954 100644
+index 85781d1..b0d8022 100644
 --- a/plugins/secrets/app.tsx
 +++ b/plugins/secrets/app.tsx
-@@ -174,7 +174,7 @@ function SecretRequestInteraction({
+@@ -180,7 +180,7 @@ function SecretRequestInteraction({
  
        {formError ? (
          <p
@@ -1873,10 +1873,10 @@ index 53bd580..3f80954 100644
          >
            {formError}
 diff --git a/plugins/storage-retention/app.tsx b/plugins/storage-retention/app.tsx
-index b766a28..7069386 100644
+index 48faef0..b3913b5 100644
 --- a/plugins/storage-retention/app.tsx
 +++ b/plugins/storage-retention/app.tsx
-@@ -2414,7 +2414,7 @@ function CleanupRow({
+@@ -2417,7 +2417,7 @@ function CleanupRow({
  function StorageSize({ value }: { value: number }) {
    if (value === 0) return null;
    return (
@@ -1885,7 +1885,7 @@ index b766a28..7069386 100644
        {bytes(value)}
      </span>
    );
-@@ -3123,7 +3123,7 @@ function DeveloperStorage({
+@@ -3130,7 +3130,7 @@ function DeveloperStorage({
            <div className="space-y-3">
              <div
                role="status"
@@ -1895,7 +1895,7 @@ index b766a28..7069386 100644
                <p className="text-xs tabular-nums">
                  {plural(selectedEntries.length, "instance")} selected ·{" "}
 diff --git a/plugins/tasks/editor/tasks-editor.tsx b/plugins/tasks/editor/tasks-editor.tsx
-index 3aa0ab9..5c6d658 100644
+index d480e0f..ac30a94 100644
 --- a/plugins/tasks/editor/tasks-editor.tsx
 +++ b/plugins/tasks/editor/tasks-editor.tsx
 @@ -64,12 +64,12 @@ const EDITOR_CSS = `
@@ -1924,10 +1924,10 @@ index 3aa0ab9..5c6d658 100644
    color: var(--primary); padding: 0.05em 0.35em;
    font-size: 0.9em; font-weight: 500; white-space: nowrap;
 diff --git a/plugins/tasks/shell/sidebar.tsx b/plugins/tasks/shell/sidebar.tsx
-index d2949f8..1a054f3 100644
+index ea0774d..a505a51 100644
 --- a/plugins/tasks/shell/sidebar.tsx
 +++ b/plugins/tasks/shell/sidebar.tsx
-@@ -96,7 +96,7 @@ function ProjectDot({ color }: { color: string }) {
+@@ -97,7 +97,7 @@ function ProjectDot({ color }: { color: string }) {
    return (
      <span
        aria-hidden
@@ -1937,10 +1937,10 @@ index d2949f8..1a054f3 100644
      />
    );
 diff --git a/plugins/tasks/shell/topbar.tsx b/plugins/tasks/shell/topbar.tsx
-index 57be105..a2bcf68 100644
+index 8810f95..dd523f8 100644
 --- a/plugins/tasks/shell/topbar.tsx
 +++ b/plugins/tasks/shell/topbar.tsx
-@@ -106,7 +106,7 @@ function ViewToggle({
+@@ -107,7 +107,7 @@ function ViewToggle({
        onClick={() => onChange(mode)}
        aria-pressed={view === mode}
        className={cn(
@@ -1949,7 +1949,7 @@ index 57be105..a2bcf68 100644
          view === mode
            ? "bg-background text-foreground shadow-2xs"
            : "text-muted-foreground hover:text-foreground",
-@@ -241,7 +241,7 @@ export function TasksTopbar({
+@@ -244,7 +244,7 @@ export function TasksTopbar({
              {project ? (
                <span
                  aria-hidden
@@ -1958,7 +1958,7 @@ index 57be105..a2bcf68 100644
                  style={{ backgroundColor: project.color }}
                />
              ) : null}
-@@ -276,7 +276,7 @@ export function TasksTopbar({
+@@ -279,7 +279,7 @@ export function TasksTopbar({
                >
                  <span
                    aria-hidden
@@ -1969,7 +1969,7 @@ index 57be105..a2bcf68 100644
                  <span className="truncate font-medium">{project.name}</span>
 diff --git a/plugins/tasks/views/board/index.test.tsx b/plugins/tasks/views/board/index.test.tsx
 new file mode 100644
-index 0000000..a3cfd51
+index 0000000..f0196fb
 --- /dev/null
 +++ b/plugins/tasks/views/board/index.test.tsx
 @@ -0,0 +1,51 @@
@@ -2016,7 +2016,7 @@ index 0000000..a3cfd51
 +      vi.advanceTimersByTime(200);
 +    });
 +    const placeholders = [
-+      ...container.querySelectorAll(".animate-pulse"),
++      ...container.querySelectorAll('[data-motion="pulse"]'),
 +    ].filter((element) => !element.classList.contains("h-5"));
 +    expect(placeholders).toHaveLength(BOARD_STATUSES.length * 3);
 +    for (const placeholder of placeholders) {
@@ -2025,10 +2025,10 @@ index 0000000..a3cfd51
 +  });
 +});
 diff --git a/plugins/tasks/views/board/index.tsx b/plugins/tasks/views/board/index.tsx
-index 18a33a4..a924910 100644
+index 3cf384b..5fb3aec 100644
 --- a/plugins/tasks/views/board/index.tsx
 +++ b/plugins/tasks/views/board/index.tsx
-@@ -86,7 +86,7 @@ interface TaskCardProps {
+@@ -88,7 +88,7 @@ interface TaskCardProps {
    onClick?: () => void;
  }
  
@@ -2037,7 +2037,7 @@ index 18a33a4..a924910 100644
    task,
    labelsById,
    meta,
-@@ -106,7 +106,7 @@ function TaskCard({
+@@ -108,7 +108,7 @@ function TaskCard({
        onPointerDown={onPointerDown}
        onClick={onClick}
        className={cn(
@@ -2046,7 +2046,7 @@ index 18a33a4..a924910 100644
          ghost
            ? "rotate-2 shadow-md"
            : "cursor-pointer touch-none hover:border-input",
-@@ -153,7 +153,7 @@ function TaskCard({
+@@ -155,7 +155,7 @@ function TaskCard({
    );
  }
  
@@ -2055,7 +2055,7 @@ index 18a33a4..a924910 100644
    return (
      <DelayedLoading>
        <div className="flex h-full items-start gap-3 overflow-x-auto p-4">
-@@ -163,9 +163,9 @@ function BoardSkeleton() {
+@@ -165,9 +165,9 @@ function BoardSkeleton() {
              className="flex w-[230px] shrink-0 flex-col gap-2 p-1"
            >
              <Skeleton className="h-5 w-24" />
@@ -2069,10 +2069,10 @@ index 18a33a4..a924910 100644
          ))}
        </div>
 diff --git a/plugins/tasks/views/detail/rail.tsx b/plugins/tasks/views/detail/rail.tsx
-index a65fae3..70ee16c 100644
+index a01aa85..44f5c23 100644
 --- a/plugins/tasks/views/detail/rail.tsx
 +++ b/plugins/tasks/views/detail/rail.tsx
-@@ -326,7 +326,7 @@ function ProjectSwatch({ project }: { project: Project | undefined }) {
+@@ -327,7 +327,7 @@ function ProjectSwatch({ project }: { project: Project | undefined }) {
    return (
      <span
        aria-hidden
@@ -2082,10 +2082,10 @@ index a65fae3..70ee16c 100644
      />
    );
 diff --git a/plugins/tasks/views/detail/threads.tsx b/plugins/tasks/views/detail/threads.tsx
-index 6e6e9fa..11845b8 100644
+index d87f92f..f0265d4 100644
 --- a/plugins/tasks/views/detail/threads.tsx
 +++ b/plugins/tasks/views/detail/threads.tsx
-@@ -82,7 +82,7 @@ function ThreadCard({
+@@ -83,7 +83,7 @@ function ThreadCard({
    const navigate = useBbNavigate();
    const meta = THREAD_STATUS_META[thread.liveStatus];
    return (
@@ -2108,10 +2108,10 @@ index 73038b3..e876918 100644
                      />
                      {project.name}
 diff --git a/plugins/tasks/views/list/row.tsx b/plugins/tasks/views/list/row.tsx
-index 7be2ecb..ed89cc9 100644
+index 85385be..37274ff 100644
 --- a/plugins/tasks/views/list/row.tsx
 +++ b/plugins/tasks/views/list/row.tsx
-@@ -274,7 +274,7 @@ export const TaskRow = memo(function TaskRow({
+@@ -276,7 +276,7 @@ export const TaskRow = memo(function TaskRow({
              <span
                aria-hidden
                title={project.name}
@@ -2156,13 +2156,13 @@ index e7c6ff7..edafc32 100644
              />
            ) : null}
 diff --git a/plugins/theme-preview/app.test.tsx b/plugins/theme-preview/app.test.tsx
-index a9344d1..aea5c84 100644
+index ce10f68..299c647 100644
 --- a/plugins/theme-preview/app.test.tsx
 +++ b/plugins/theme-preview/app.test.tsx
-@@ -409,6 +409,35 @@ describe("Theme Preview", () => {
-     expect(active?.textContent).toContain("Default");
-   });
+@@ -181,6 +181,35 @@ async function chooseEndlessDark(): Promise<void> {
+ }
  
+ describe("Theme Preview", () => {
 +  it("rounds the picker's colour marks by their size", async () => {
 +    renderPreview({
 +      themeCatalog: () => DEFAULT_CATALOG,
@@ -2426,10 +2426,10 @@ index 858c89c..a5fe9a1 100644
    { id: "radius-compact", title: "Compact", source: "calc(var(--radius) - 2px)" },
    { id: "radius-md", title: "Medium", source: "var(--radius)" },
 diff --git a/plugins/workflows/src/app.tsx b/plugins/workflows/src/app.tsx
-index 25ce01b..4071268 100644
+index a06f375..43d8a5e 100644
 --- a/plugins/workflows/src/app.tsx
 +++ b/plugins/workflows/src/app.tsx
-@@ -428,7 +428,7 @@ function RefreshWarning({ message }: { message: string }) {
+@@ -429,7 +429,7 @@ function RefreshWarning({ message }: { message: string }) {
    return (
      <div
        role="status"
@@ -2438,7 +2438,7 @@ index 25ce01b..4071268 100644
      >
        Could not refresh: {message}.
      </div>
-@@ -971,7 +971,7 @@ function WorkflowRunPanelLoaded({
+@@ -969,7 +969,7 @@ function WorkflowRunPanelLoaded({
          {stopError === null ? null : (
            <div
              role="alert"

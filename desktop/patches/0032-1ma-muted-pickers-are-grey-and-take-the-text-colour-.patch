@@ -6,7 +6,7 @@ Subject: [PATCH] 1ma: muted pickers are grey and take the text colour on hover
 
 ---
  .../pickers/ModelReasoningPicker.test.tsx     | 15 +++++
- .../ThreadEnvironmentSummary.test.tsx         |  2 +
+ .../ThreadEnvironmentSummary.test.tsx         | 33 ++++++++++
  .../plugin-registry/r/option-display.json     |  2 +-
  .../pickers/BranchPicker.trigger.test.tsx     | 64 +++++++++++++++++++
  .../src/components/pickers/BranchPicker.tsx   | 25 ++++++--
@@ -15,14 +15,15 @@ Subject: [PATCH] 1ma: muted pickers are grey and take the text colour on hover
  plugins/environment-git-worktree/app.tsx      |  7 +-
  .../environment-project-checkout/app.test.tsx | 37 +++++++++++
  plugins/environment-project-checkout/app.tsx  | 17 +++--
- 10 files changed, 182 insertions(+), 21 deletions(-)
+ 10 files changed, 213 insertions(+), 21 deletions(-)
+ create mode 100644 apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
  create mode 100644 packages/shared-ui/src/components/pickers/BranchPicker.trigger.test.tsx
 
 diff --git a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
-index b58c38a..749f25a 100644
+index aac7172..28ec8b5 100644
 --- a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
 +++ b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
-@@ -357,6 +357,21 @@ describe("ModelReasoningPicker", () => {
+@@ -362,6 +362,21 @@ describe("ModelReasoningPicker", () => {
      expect(onReasoningChange).not.toHaveBeenCalled();
    });
  
@@ -45,18 +46,44 @@ index b58c38a..749f25a 100644
      renderPicker();
      const trigger = screen.getByRole("button", {
 diff --git a/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx b/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
-index 50af156..bf51003 100644
---- a/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
+new file mode 100644
+index 0000000..7771242
+--- /dev/null
 +++ b/apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx
-@@ -89,6 +89,8 @@ describe("ThreadEnvironmentSummary", () => {
-       "Environment: Bersabel's MacBook Pro",
-     );
-     expect(environmentDisplay!.hasAttribute("tabindex")).toBe(false);
+@@ -0,0 +1,33 @@
++// @vitest-environment jsdom
++
++import { cleanup, render } from "@testing-library/react";
++import { TooltipProvider } from "@bb/shared-ui/tooltip";
++import { afterEach, describe, expect, it } from "vitest";
++import { ThreadEnvironmentSummary } from "./ThreadEnvironmentSummary";
++
++afterEach(cleanup);
++
++describe("ThreadEnvironmentSummary", () => {
++  it("names the environment in its title rather than repeating it in a tooltip", () => {
++    const { container } = render(
++      <TooltipProvider delayDuration={0}>
++        <ThreadEnvironmentSummary
++          environmentLabel="Bersabel's MacBook Pro"
++          environmentCompactLabel="Bersabel's MacBook Pro"
++        />
++      </TooltipProvider>,
++    );
++
++    const environmentDisplay = container.querySelector<HTMLElement>(
++      '[data-option-display=""]',
++    );
++    expect(environmentDisplay).not.toBeNull();
++    expect(environmentDisplay!.className).not.toContain("max-w-[10rem]");
++    expect(environmentDisplay!.getAttribute("title")).toBe(
++      "Environment: Bersabel's MacBook Pro",
++    );
++    expect(environmentDisplay!.hasAttribute("tabindex")).toBe(false);
 +    expect(environmentDisplay!.classList).toContain("text-muted-foreground");
 +    expect(environmentDisplay!.className).not.toContain("hover:");
-   });
- 
-   it("keeps matching environment and branch labels visibly separate", () => {
++  });
++});
 diff --git a/packages/plugin-registry/r/option-display.json b/packages/plugin-registry/r/option-display.json
 index 40a636c..278e4da 100644
 --- a/packages/plugin-registry/r/option-display.json
@@ -247,10 +274,10 @@ index 23fd7d4..79ed082 100644
        )}
      >
 diff --git a/plugins/environment-git-worktree/app.test.tsx b/plugins/environment-git-worktree/app.test.tsx
-index e3e449e..7dda9da 100644
+index 2539bb4..5da0868 100644
 --- a/plugins/environment-git-worktree/app.test.tsx
 +++ b/plugins/environment-git-worktree/app.test.tsx
-@@ -118,6 +118,20 @@ async function openPicker(slot: ReturnType<typeof render>["slot"]) {
+@@ -112,6 +112,20 @@ async function openPicker(slot: ReturnType<typeof render>["slot"]) {
    });
  }
  
@@ -269,10 +296,10 @@ index e3e449e..7dda9da 100644
 +}
 +
  describe("worktree inputs control", () => {
-   it("submits the default branch as soon as it mounts", async () => {
-     const { onChange } = render(null);
-@@ -412,6 +426,21 @@ describe("worktree inputs control", () => {
-     ).toContain("Reuse:code/app-feature");
+   it("moves the Enter target from the search across sections with arrow keys", async () => {
+     const scrollIntoView = vi.fn();
+@@ -278,6 +292,21 @@ describe("worktree inputs control", () => {
+     expect(onChange).not.toHaveBeenCalled();
    });
  
 +  it("lets the trigger label take the muted trigger's colour", async () => {
@@ -290,9 +317,9 @@ index e3e449e..7dda9da 100644
 +    ).toEqual([]);
 +  });
 +
-   it("drops the trigger prefix in a compact promptbox", async () => {
-     const { slot } = render({ branch: { kind: "named", name: "release" } });
-     const trigger = slot.getByRole("combobox", { name: "Worktree" });
+   it("loads existing worktrees only after selecting that section", async () => {
+     const list = vi.fn(() => ({ worktrees: [] }));
+     const slot = renderSlot(
 diff --git a/plugins/environment-git-worktree/app.tsx b/plugins/environment-git-worktree/app.tsx
 index e4f4ddf..95a1034 100644
 --- a/plugins/environment-git-worktree/app.tsx
@@ -314,7 +341,7 @@ index e4f4ddf..95a1034 100644
                </span>
              </span>
 diff --git a/plugins/environment-project-checkout/app.test.tsx b/plugins/environment-project-checkout/app.test.tsx
-index 55a2009..8c97865 100644
+index f0de996..9cd76d9 100644
 --- a/plugins/environment-project-checkout/app.test.tsx
 +++ b/plugins/environment-project-checkout/app.test.tsx
 @@ -1,6 +1,7 @@
@@ -346,8 +373,8 @@ index 55a2009..8c97865 100644
  describe("checkout inputs control", () => {
    it("selects a remote branch before the new machine exists", async () => {
      const onChange = vi.fn();
-@@ -102,6 +117,28 @@ describe("checkout inputs control", () => {
-     expect(chipText).toContain("origin/main");
+@@ -53,6 +68,28 @@ describe("checkout inputs control", () => {
+     });
    });
  
 +  it("lets every chip label take the muted trigger's colour", () => {

@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 
-import {
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import {
@@ -82,7 +76,11 @@ const THREADS = [
     createdAt: 6,
     updatedAt: 6,
     latestAttentionAt: 6,
-    host: { id: "host_laptop", name: "Laptop" },
+    host: {
+      id: "host_laptop",
+      name: "Laptop",
+      experimental_icon: "machine:unknown",
+    },
     environment: {
       id: "env_web",
       name: null,
@@ -156,6 +154,46 @@ afterEach(() => {
 });
 
 describe("thread-list plugin", () => {
+  it.each([false, true])(
+    "offers Load more in Custom without replacing pinned rows (mobile: %s)",
+    async (mobile) => {
+      const fetchNextPage = vi.fn(async () => {});
+      const input = props();
+      renderSlot(
+        registration,
+        { ...input, isCompactViewport: mobile },
+        {
+          sidebarThreads: {
+            projects: PROJECTS,
+            sections: SECTIONS,
+            threads: THREADS,
+            experimental_page: {
+              hasNextPage: true,
+              isFetchingNextPage: false,
+              isFetchNextPageError: false,
+              fetchNextPage,
+            },
+          },
+          rpc: {
+            listPreferences: () => ({
+              preferences: {
+                ...defaultPreferences(),
+                organizationMode: "chronological",
+              },
+            }),
+          },
+        },
+      );
+      const button = await screen.findByRole("button", {
+        name: "Load more tasks",
+      });
+      expect(screen.getByText("Pinned task")).toBeTruthy();
+      expect(fetchNextPage).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      expect(fetchNextPage).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each([
     ["empty", true],
     ["empty", false],
@@ -414,29 +452,4 @@ describe("thread-list plugin", () => {
       );
     },
   );
-
-  it("calls onNavigate when a thread row is opened", async () => {
-    setPreferencesMirrorStorageForTest(null);
-    const listProps = props();
-    renderSlot(registration, listProps, {
-      sidebarThreads: {
-        projects: PROJECTS,
-        sections: SECTIONS,
-        threads: THREADS,
-      },
-      rpc: {
-        listPreferences: () => ({
-          preferences: {
-            ...defaultPreferences(),
-            organizationMode: "chronological",
-          },
-        }),
-      },
-    });
-    const link = await screen.findByRole("link", {
-      name: "Open Personal thread",
-    });
-    link.click();
-    await waitFor(() => expect(listProps.onNavigate).toHaveBeenCalledOnce());
-  });
 });

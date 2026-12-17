@@ -34,7 +34,7 @@ SOFTWARE.
 The schedule arithmetic and the provider-retry handoff of bot routines
 (`src/routines/schedule-helpers.ts`, `src/routines/retry-handoff.ts`) are
 copied from the Automations plugin of [bb](https://github.com/get-bb/bb),
-commit 2f766f523f448b2e2167a5cf8370448e1ab93406 (desktop-v0.51.0).
+commit d7a3c5d715c00f32decdbaf309e9b74e1ae89de7 (desktop-v0.52.0).
 
 MIT License
 

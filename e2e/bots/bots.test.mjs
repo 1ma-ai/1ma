@@ -2241,13 +2241,17 @@ describe("1ma-sidebar with the bots block", () => {
         [fork.id, source],
       );
       await threadLink(group, fork.id).click();
-      const info = page.getByRole("button", { name: "Show thread info panel" });
+      await page.waitForURL((url) => url.href.includes(fork.id));
+      await waitDrawn(page, page.getByText("revised", { exact: true }), "fork-reply");
+      const info = page.getByTestId("thread-info-tab").getByRole("button");
       const preview = page.getByRole("button", { name: "View bot instructions" });
-      if (!(await preview.isVisible())) {
-        if (!(await info.isVisible()))
-          await page.getByRole("button", { name: "Show right panel" }).click();
-        if (!(await preview.isVisible())) await info.click();
-      }
+      const openPanel = page.getByRole("button", { name: "Show right panel" });
+      const panelReady = info.or(preview).first();
+      await waitDrawn(page, openPanel.or(panelReady).first(), "fork-panel-controls");
+      if (await openPanel.isVisible()) await openPanel.click();
+      await waitDrawn(page, panelReady, "fork-info-or-preview");
+      if (!(await preview.isVisible())) await info.click();
+      await waitDrawn(page, preview, "fork-instructions");
       await preview.click();
       const dialog = page.getByRole("dialog", { name: "Instructions from Editor" });
       await dialog.getByText("Use short sentences.", { exact: false }).waitFor();

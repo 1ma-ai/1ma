@@ -16,17 +16,39 @@ every built-in plugin the newer build had added.
 
 Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
 ---
- .../src/services/plugins/plugin-runtime.ts    |  14 ++
- .../src/services/plugins/plugin-service.ts    |  38 ++-
- .../services/plugins/builtin-plugins.test.ts  | 221 +++++++++++++++++-
+ .../plugins/plugin-list-reconciler.ts         |   5 +-
+ .../src/services/plugins/plugin-runtime.ts    |  14 +
+ .../src/services/plugins/plugin-service.ts    |  41 ++-
+ .../services/plugins/builtin-plugins.test.ts  | 258 +++++++++++++++++-
  .../plugins/plugin-dev-build-problems.test.ts |   1 +
  .../query-costs/settings-maintenance-cases.ts |  10 +
  .../query-costs/settings-maintenance-seed.ts  |   2 +
  packages/db/src/data/app-settings.ts          |  18 ++
- 7 files changed, 301 insertions(+), 3 deletions(-)
+ 8 files changed, 345 insertions(+), 4 deletions(-)
 
+diff --git a/apps/server/src/services/plugins/plugin-list-reconciler.ts b/apps/server/src/services/plugins/plugin-list-reconciler.ts
+index 40d38df..d2fa78e 100644
+--- a/apps/server/src/services/plugins/plugin-list-reconciler.ts
++++ b/apps/server/src/services/plugins/plugin-list-reconciler.ts
+@@ -173,13 +173,14 @@ export function createPluginListReconciler(
+ 
+   async function reconcileBeforeLoad(
+     sources: readonly PluginOfferSource[],
++    protectedIds: ReadonlySet<string>,
+   ): Promise<void> {
+     for (const step of planRetirements(sources, readState(deps))) {
+-      await retire(step);
++      if (!protectedIds.has(step.retirement.pluginId)) await retire(step);
+     }
+     for (const step of planPluginList(sources, readState(deps))) {
+       if (step.kind === "withdraw") {
+-        await withdraw(step);
++        if (!protectedIds.has(step.pluginId)) await withdraw(step);
+         continue;
+       }
+       if (step.kind === "skip") {
 diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
-index fde5a18..0589853 100644
+index 143ff4e..1e3e310 100644
 --- a/apps/server/src/services/plugins/plugin-runtime.ts
 +++ b/apps/server/src/services/plugins/plugin-runtime.ts
 @@ -380,6 +380,7 @@ interface PluginRuntimeContext {
@@ -37,7 +59,7 @@ index fde5a18..0589853 100644
    settingsChanged?: () => void;
  }
  
-@@ -1951,6 +1952,19 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+@@ -1993,6 +1994,19 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
      row: InstalledPluginRow,
      attempt: PluginLoadAttempt,
    ): Promise<string | null> {
@@ -58,7 +80,7 @@ index fde5a18..0589853 100644
      if (held !== null) {
        await disposeOne(row.id);
 diff --git a/apps/server/src/services/plugins/plugin-service.ts b/apps/server/src/services/plugins/plugin-service.ts
-index 868c2e7..7e3cab3 100644
+index 4f65421..7f1b178 100644
 --- a/apps/server/src/services/plugins/plugin-service.ts
 +++ b/apps/server/src/services/plugins/plugin-service.ts
 @@ -8,6 +8,7 @@ import type {
@@ -69,23 +91,23 @@ index 868c2e7..7e3cab3 100644
  import { watch } from "node:fs";
  import { readFile, rm } from "node:fs/promises";
  import { join } from "node:path";
-@@ -78,6 +79,7 @@ import {
+@@ -82,6 +83,7 @@ import {
+   forgetPluginProviders,
    getDisabledPluginProviderCatalog,
    getInstalledPlugin,
-   getInstalledPluginRegistration,
 +  getNewestAppVersion,
    getPluginSafeMode,
    getThread,
    getLatestThreadSequence,
-@@ -96,6 +98,7 @@ import {
+@@ -102,6 +104,7 @@ import {
+   recordPluginScheduleResult,
    setDisabledPluginProviderCatalog,
-   getPluginSettingsValues,
    setInstalledPluginEnabled,
 +  setNewestAppVersion,
-   setPluginSettingsValues,
    setPluginSafeMode,
    type InstalledPluginRow,
-@@ -771,6 +774,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+   type PluginMarketplaceRow,
+@@ -809,6 +812,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
          .filter((plugin) => plugin.autoInstall)
          .map((plugin) => plugin.name),
      ),
@@ -93,11 +115,10 @@ index 868c2e7..7e3cab3 100644
      machineEnrollments: deps.machineEnrollments ?? null,
      settingsChanged: notifyPluginsChanged,
    });
-@@ -1436,7 +1440,28 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
-     );
+@@ -1522,6 +1526,25 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+     });
    }
  
--  async function removeUnbundledBuiltins(): Promise<void> {
 +  function isNewerThanThisApp(version: string | null): version is string {
 +    if (version === null) return false;
 +    const own = semver.valid(deps.appVersion);
@@ -117,44 +138,49 @@ index 868c2e7..7e3cab3 100644
 +    }
 +  }
 +
-+  async function removeUnbundledBuiltins(
-+    newerAppVersion: string | null,
-+  ): Promise<void> {
-     const rows = [
-       ...listInstalledPlugins(deps.db).filter(isOrphanedBuiltinRow),
-       // A cloud plugin the user removed earlier still has its row, storage
-@@ -1445,6 +1470,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
-     ];
-     for (const row of rows) {
-       const bbCloud = isBbCloudBuiltinRow(row);
-+      if (newerAppVersion !== null && !bbCloud) {
-+        logger.warn(
-+          `plugin ${row.id} kept as it is: this version (${deps.appVersion}) does not include ${row.source}, but version ${newerAppVersion} used this data folder; its settings, secrets, and schedules are kept for that version`,
-+        );
-+        continue;
+   const pluginListReconciler = createPluginListReconciler({
+     deps,
+     emptyPluginUpdateState,
+@@ -1530,12 +1553,28 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+   });
+ 
+   async function reconcileBuiltinPlugins(): Promise<void> {
++    const newest = getNewestAppVersion(deps.db);
++    const protectedIds = new Set<string>();
++    if (isNewerThanThisApp(newest)) {
++      for (const row of listInstalledPlugins(deps.db)) {
++        if (
++          isOrphanedBuiltinRow(row) &&
++          !BB_CLOUD_PLUGIN_NAMES.includes(row.sourceBuiltinName ?? "")
++        ) {
++          protectedIds.add(row.id);
++          logger.warn(
++            `plugin ${row.id} kept as it is: this version (${deps.appVersion}) does not include ${row.source}, but version ${newest} used this data folder; its settings, secrets, and schedules are kept for that version`,
++          );
++        }
 +      }
-       await deleteRemovedPluginData(row, pluginProviderIds(row));
-       if (bbCloud) {
-         deleteAllPluginKvValues(deps.db, row.id);
-@@ -1674,9 +1705,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
-           }
-           await recoverIncompletePluginRollbacks();
-         });
-+        const newestAppVersion = getNewestAppVersion(deps.db);
-+        const keptForNewer = isNewerThanThisApp(newestAppVersion);
-+        raiseNewestAppVersion(newestAppVersion);
-         await handOverRetiredBuiltins();
-         await reconcileBundled();
--        await removeUnbundledBuiltins();
-+        await removeUnbundledBuiltins(keptForNewer ? newestAppVersion : null);
-         await loadAll();
-       } finally {
-         loadPassActive = false;
++    }
++    raiseNewestAppVersion(newest);
+     await pluginListReconciler.reconcileBeforeLoad([
+       await builtinPluginOfferSource({
+         bundledPlugins,
+         retiredPlugins: retiredBundledPlugins,
+       }),
+-    ]);
++    ], protectedIds);
+   }
+ 
+   return {
 diff --git a/apps/server/test/services/plugins/builtin-plugins.test.ts b/apps/server/test/services/plugins/builtin-plugins.test.ts
-index a5bc2dc..d167c7d 100644
+index 5bf3711..31498cd 100644
 --- a/apps/server/test/services/plugins/builtin-plugins.test.ts
 +++ b/apps/server/test/services/plugins/builtin-plugins.test.ts
-@@ -18,6 +18,7 @@ import {
+@@ -15,10 +15,12 @@ import { fileURLToPath } from "node:url";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import {
+   getInstalledPlugin,
++  getPluginSourceInstall,
+   getUserPluginChoice,
    getPluginKvValue,
    getPluginSettingsValues,
    listPluginSchedules,
@@ -162,7 +188,7 @@ index a5bc2dc..d167c7d 100644
    setPluginKvValue,
    setPluginSettingsValues,
    upsertPluginSchedule,
-@@ -173,6 +174,7 @@ async function copyPackagedBuiltinRuntime(
+@@ -194,12 +196,14 @@ async function copyPackagedBuiltinRuntime(
  }
  
  function createService(args: {
@@ -170,16 +196,34 @@ index a5bc2dc..d167c7d 100644
    dataDir: string;
    db: DbConnection;
    builtinName?: string;
-@@ -196,7 +198,7 @@ function createService(args: {
+   autoInstall?: boolean;
+   defaultEnabled?: boolean;
+   includeBuiltin?: boolean;
++  retireFixture?: boolean;
+   pluginId?: string;
+   rootDir?: string;
+   watchBuiltinPluginSources?: boolean;
+@@ -217,7 +221,18 @@ function createService(args: {
      },
      logger,
      dataDir: args.dataDir,
 -    appVersion: "0.9.0",
 +    appVersion: args.appVersion ?? "0.9.0",
++    ...(args.retireFixture
++      ? {
++          retiredBundledPlugins: [
++            {
++              pluginId: "builtin-fixture",
++              successorPluginId: "replacement",
++              carriedSettings: ["mode"],
++            },
++          ],
++        }
++      : {}),
      bundledPlugins:
        args.includeBuiltin === false
          ? []
-@@ -455,6 +457,223 @@ describe("builtin plugin reconciliation", () => {
+@@ -456,6 +471,247 @@ describe("builtin plugin reconciliation", () => {
      }
    });
  
@@ -199,8 +243,12 @@ index a5bc2dc..d167c7d 100644
 +  }
 +
 +  async function expectFixtureKept(secretsDir: string): Promise<void> {
-+    expect(getInstalledPluginRegistration(db, "builtin-fixture")).toMatchObject(
-+      { enabled: true, removedAt: null, sourceBuiltinName: "fixture" },
++    expect(getPluginSourceInstall(db, "builtin-fixture")).toMatchObject({
++      sourceId: "bb",
++      installedBy: "source",
++    });
++    expect(getInstalledPlugin(db, "builtin-fixture")).toMatchObject(
++      { enabled: true, sourceBuiltinName: "fixture" },
 +    );
 +    expect(getPluginSettingsValues(db, "builtin-fixture")).toEqual({
 +      mode: "on",
@@ -258,6 +306,26 @@ index a5bc2dc..d167c7d 100644
 +    expect(await readFile(join(secretsDir, "token"), "utf8")).toBe("secret");
 +  });
 +
++  it("does not retire or move settings from a plugin restored by a newer build", async () => {
++    const dataDir = join(workDir, "data");
++    service = createService({ db, dataDir, appVersion: "1.0.0" });
++    await service.start();
++    await service.stop();
++    const secretsDir = await storeFixtureData(dataDir);
++    service = createService({
++      db,
++      dataDir,
++      appVersion: "0.9.0",
++      includeBuiltin: false,
++      retireFixture: true,
++    });
++    await service.start();
++
++    await expectFixtureKept(secretsDir);
++    expect(getPluginSettingsValues(db, "replacement")).toEqual({});
++    expect(loadCount()).toBe(1);
++  });
++
 +  it("an older build started twice still keeps the builtin a newer build added", async () => {
 +    const dataDir = join(workDir, "data");
 +    service = createService({ db, dataDir, appVersion: "1.0.0" });
@@ -301,7 +369,7 @@ index a5bc2dc..d167c7d 100644
 +      await service.start();
 +
 +      expect(
-+        getInstalledPluginRegistration(db, "builtin-fixture"),
++        getInstalledPlugin(db, "builtin-fixture"),
 +      ).toBeUndefined();
 +      expect(getPluginSettingsValues(db, "builtin-fixture")).toEqual({});
 +      expect(listPluginSchedules(db, "builtin-fixture")).toEqual([]);
@@ -369,7 +437,7 @@ index a5bc2dc..d167c7d 100644
 +    });
 +    await service.start();
 +
-+    expect(getInstalledPluginRegistration(db, pluginId)).toBeUndefined();
++    expect(getInstalledPlugin(db, pluginId)).toBeUndefined();
 +    expect(getPluginKvValue(db, pluginId, "session")).toBeUndefined();
 +  });
 +
@@ -381,7 +449,7 @@ index a5bc2dc..d167c7d 100644
 +    db.$client.exec(
 +      "DELETE FROM app_settings_values WHERE key = 'newestAppVersion'",
 +    );
-+    expect(getInstalledPluginRegistration(db, "builtin-fixture")).toMatchObject(
++    expect(getInstalledPlugin(db, "builtin-fixture")).toMatchObject(
 +      { rootDir: fixtureRoot, enabled: true },
 +    );
 +
@@ -416,7 +484,7 @@ index dbc18df..2ce47d8 100644
        db,
        hub: {
 diff --git a/packages/db/scripts/query-costs/settings-maintenance-cases.ts b/packages/db/scripts/query-costs/settings-maintenance-cases.ts
-index 4682a17..ccc9f4d 100644
+index 905c08e..11a88fc 100644
 --- a/packages/db/scripts/query-costs/settings-maintenance-cases.ts
 +++ b/packages/db/scripts/query-costs/settings-maintenance-cases.ts
 @@ -10,6 +10,7 @@ import {
@@ -426,16 +494,16 @@ index 4682a17..ccc9f4d 100644
 +  getNewestAppVersion,
    getPluginRecommendationId,
    getPluginSafeMode,
-   getServerAccessOrigins,
-@@ -22,6 +23,7 @@ import {
+   getRequireSignIn,
+@@ -23,6 +24,7 @@ import {
    setAutoAppUpdate,
    setDisabledPluginProviderCatalog,
    setDisabledProviderIds,
 +  setNewestAppVersion,
    setPluginRecommendationId,
    setPluginSafeMode,
-   setServerAccessOrigins,
-@@ -388,6 +390,10 @@ const SETTINGS_CASES: readonly Case[] = [
+   setRequireSignIn,
+@@ -425,6 +427,10 @@ const SETTINGS_CASES: readonly Case[] = [
          },
        ]),
    },
@@ -446,7 +514,7 @@ index 4682a17..ccc9f4d 100644
    {
      name: `${APP_SETTINGS}#getAiServiceSelections`,
      run: (db) => getAiServiceSelections(db),
-@@ -444,6 +450,10 @@ const SETTINGS_CASES: readonly Case[] = [
+@@ -485,6 +491,10 @@ const SETTINGS_CASES: readonly Case[] = [
      name: `${APP_SETTINGS}#getAutoAppUpdate`,
      run: (db) => getAutoAppUpdate(db),
    },
@@ -458,7 +526,7 @@ index 4682a17..ccc9f4d 100644
      name: `${APP_THEME}#getStoredThemeId`,
      run: (db) => getStoredThemeId(db),
 diff --git a/packages/db/scripts/query-costs/settings-maintenance-seed.ts b/packages/db/scripts/query-costs/settings-maintenance-seed.ts
-index b471fa7..70b37a7 100644
+index d0d2934..295b9e7 100644
 --- a/packages/db/scripts/query-costs/settings-maintenance-seed.ts
 +++ b/packages/db/scripts/query-costs/settings-maintenance-seed.ts
 @@ -13,6 +13,7 @@ import {
@@ -468,8 +536,8 @@ index b471fa7..70b37a7 100644
 +  setNewestAppVersion,
    setPluginRecommendationId,
    setPluginSafeMode,
-   setSkippedAppUpdate,
-@@ -845,6 +846,7 @@ function seedSettings(db: DbConnection): void {
+   setRequireSignIn,
+@@ -941,6 +942,7 @@ function seedSettings(db: DbConnection): void {
    }
    setSkippedAppUpdate(db, "2026.11.1");
    setAutoAppUpdate(db, true);
@@ -478,10 +546,10 @@ index b471fa7..70b37a7 100644
      compactExpiredCache: true,
      serverRoutes: true,
 diff --git a/packages/db/src/data/app-settings.ts b/packages/db/src/data/app-settings.ts
-index 6952210..823f44b 100644
+index 3cfd82a..4032e36 100644
 --- a/packages/db/src/data/app-settings.ts
 +++ b/packages/db/src/data/app-settings.ts
-@@ -44,6 +44,7 @@ const AUTO_APP_UPDATE_KEY = "autoAppUpdate";
+@@ -45,6 +45,7 @@ const AUTO_APP_UPDATE_KEY = "autoAppUpdate";
  const SERVER_ID_KEY = "serverId";
  const SERVER_ACCESS_ORIGINS_KEY = "serverAccessOrigins";
  const SERVER_ID_PREFIX = "srv_";
@@ -489,7 +557,7 @@ index 6952210..823f44b 100644
  
  function parseStoredValue(text: string): unknown {
    try {
-@@ -437,3 +438,20 @@ export function setServerAccessOrigins(
+@@ -464,3 +465,20 @@ export function setServerAccessOrigins(
  ): void {
    writeValue(db, SERVER_ACCESS_ORIGINS_KEY, origins, Date.now());
  }

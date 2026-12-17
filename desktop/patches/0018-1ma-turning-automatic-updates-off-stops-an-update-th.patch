@@ -52,10 +52,10 @@ index bcef34a..2974947 100644
        if (autoUpdate) runAutomaticCheck();
        return withSchedule(await args.inner.getStatus({ forceRefresh: false }));
 diff --git a/apps/server/test/system/app-update.test.ts b/apps/server/test/system/app-update.test.ts
-index 59dbb08..27c77f5 100644
+index b0c9688..5245ce6 100644
 --- a/apps/server/test/system/app-update.test.ts
 +++ b/apps/server/test/system/app-update.test.ts
-@@ -635,6 +635,7 @@ function createScheduledService(args: {
+@@ -607,6 +607,7 @@ function createScheduledService(args: {
    const latest = { version: "1.1.0" };
    const skipped = { key: null as string | null };
    const auto = { enabled: args.autoCheck === true };
@@ -63,7 +63,7 @@ index 59dbb08..27c77f5 100644
    const countRunningThreads = vi.fn(() => running.count);
    const listeners = new Set<(message: ServerChangedMessage) => void>();
    const launcher = new FakeLauncher();
-@@ -642,11 +643,15 @@ function createScheduledService(args: {
+@@ -614,11 +615,15 @@ function createScheduledService(args: {
      currentCommit: null,
      appSurface: "web",
      appVersion: {
@@ -82,7 +82,7 @@ index 59dbb08..27c77f5 100644
      },
      config: { appVersion: "1.0.0", isDevelopment: false },
      countRunningThreads: () => running.count,
-@@ -712,6 +717,7 @@ function createScheduledService(args: {
+@@ -684,6 +689,7 @@ function createScheduledService(args: {
      auto,
      countRunningThreads,
      emitThreadChange,
@@ -90,7 +90,7 @@ index 59dbb08..27c77f5 100644
      latest,
      launcher,
      notifyChanged,
-@@ -856,6 +862,56 @@ describe("checking for bb updates automatically", () => {
+@@ -815,6 +821,56 @@ describe("checking for bb updates automatically", () => {
      expect(applyRequests()).toEqual([]);
    });
  

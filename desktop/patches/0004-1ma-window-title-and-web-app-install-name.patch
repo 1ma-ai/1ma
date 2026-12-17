@@ -41,10 +41,10 @@ index f6b7401..37fb49e 100644
    "display": "standalone",
    "background_color": "#ffffff",
 diff --git a/apps/app/src/components/layout/AppLayout.tsx b/apps/app/src/components/layout/AppLayout.tsx
-index d5417a6..37a45fb 100644
+index f326b95..19ef40d 100644
 --- a/apps/app/src/components/layout/AppLayout.tsx
 +++ b/apps/app/src/components/layout/AppLayout.tsx
-@@ -334,7 +334,7 @@ function SidebarTriggerOverlay({
+@@ -347,7 +347,7 @@ function SidebarTriggerOverlay({
  }
  
  const routeTitles: Record<string, { title: string }> = {
@@ -52,4 +52,4 @@ index d5417a6..37a45fb 100644
 +  "/": { title: "1ma" },
    "/settings": { title: "Settings" },
    "/automations": { title: "Automations" },
-   "/skills": { title: "Skills" },
+ };

@@ -10,14 +10,14 @@ through a non-last child's expanded subtree.
 ---
  .../r/sidebar-row-classes.json                |   2 +-
  .../src/components/ui/sidebar-row-classes.ts  |  10 ++
- .../app/list/ProjectRow.interactions.test.tsx |  86 +++++++++++-
+ .../app/list/ProjectRow.interactions.test.tsx | 120 +++++++++++++++++
  plugins/thread-list/app/list/ProjectRow.tsx   | 123 +++++++++---------
- .../app/list/SidebarSectionRow.test.tsx       |  10 +-
+ .../app/list/SidebarSectionRow.test.tsx       |  32 +++++
  .../app/list/SidebarSectionRow.tsx            |  14 +-
  .../app/rows/SidebarTreeBranch.tsx            |  40 ++++++
  .../thread-list/app/rows/ThreadRow.test.tsx   |  18 ++-
  plugins/thread-list/app/rows/ThreadRow.tsx    |  26 ++--
- 9 files changed, 229 insertions(+), 100 deletions(-)
+ 9 files changed, 294 insertions(+), 91 deletions(-)
  create mode 100644 plugins/thread-list/app/rows/SidebarTreeBranch.tsx
 
 diff --git a/packages/plugin-registry/r/sidebar-row-classes.json b/packages/plugin-registry/r/sidebar-row-classes.json
@@ -59,32 +59,58 @@ index e5e7de5..e008983 100644
  
  export const SIDEBAR_ROW_ACCENT_STATE_CLASS =
 diff --git a/plugins/thread-list/app/list/ProjectRow.interactions.test.tsx b/plugins/thread-list/app/list/ProjectRow.interactions.test.tsx
-index 40b0d37..24bf105 100644
+index b12c2bd..5935600 100644
 --- a/plugins/thread-list/app/list/ProjectRow.interactions.test.tsx
 +++ b/plugins/thread-list/app/list/ProjectRow.interactions.test.tsx
-@@ -590,19 +590,91 @@ describe("ProjectRow interactions", () => {
-     const child = group?.querySelector<HTMLElement>(
-       '[data-sidebar-thread-id="thr_child_a"]',
-     );
--    const guide = group?.querySelector<HTMLElement>(
--      ":scope > div.relative > span.bg-border-hairline",
+@@ -484,6 +484,126 @@ describe("ProjectRow interactions", () => {
+     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+   });
+ 
++  it("indents a nested environment group one level below its parent", () => {
++    const environment = makeSidebarEnvironment({
++      id: "env_nested",
++      name: "Nested workspace",
++      providerId: "git-worktree",
++      isWorktree: true,
++    });
++    const { container } = renderProjectRow(vi.fn(), {
++      status: "ready",
++      threads: [
++        makeThread({ id: "thr_parent", title: "Parent" }),
++        makeThread({
++          id: "thr_child_a",
++          parentThreadId: "thr_parent",
++          environment,
++        }),
++        makeThread({
++          id: "thr_child_b",
++          parentThreadId: "thr_parent",
++          environment,
++        }),
++      ],
++    });
++
++    const group = screen
++      .getByRole("button", { name: "Collapse Nested workspace threads" })
++      .closest("[data-sidebar-sticky-group]");
++    const header = group?.querySelector<HTMLElement>(
++      ".bb-sidebar-hover-actions-row",
++    );
++    const child = group?.querySelector<HTMLElement>(
++      '[data-sidebar-thread-id="thr_child_a"]',
++    );
 +    const childRow = child?.closest<HTMLElement>(
 +      ".bb-sidebar-hover-actions-row",
-     );
- 
-     expect(
-       container.querySelector('[data-sidebar-thread-id="thr_parent"]'),
-     ).not.toBeNull();
--    expect(header?.style.paddingLeft).toBe("32px");
--    expect(guide?.style.left).toBe("40px");
++    );
++
++    expect(
++      container.querySelector('[data-sidebar-thread-id="thr_parent"]'),
++    ).not.toBeNull();
 +    expect(header?.style.marginLeft).toBe("24px");
 +    expect(header?.style.paddingLeft).toBe("8px");
 +    expect(childRow?.style.marginLeft).toBe("48px");
 +    expect(childRow?.style.paddingLeft).toBe("8px");
-     expect(
--      child?.closest<HTMLElement>(".bb-sidebar-hover-actions-row")?.style
--        .paddingLeft,
--    ).toBe("56px");
++    expect(
 +      header
 +        ?.querySelector(":scope > [data-sidebar-tree-branch]")
 +        ?.getAttribute("data-sidebar-tree-branch"),
@@ -158,11 +184,13 @@ index 40b0d37..24bf105 100644
 +        ?.closest("[data-sidebar-sticky-group], [data-sidebar-windowed-item]")
 +        ?.querySelector("[data-sidebar-tree-line]"),
 +    ).toBeNull();
-   });
- 
++  });
++
    it("shows generic runtime activity before a named workflow rollup", () => {
+     renderProjectRow(
+       vi.fn(),
 diff --git a/plugins/thread-list/app/list/ProjectRow.tsx b/plugins/thread-list/app/list/ProjectRow.tsx
-index aebc6d0..9d1946d 100644
+index 64d5e48..f4eb578 100644
 --- a/plugins/thread-list/app/list/ProjectRow.tsx
 +++ b/plugins/thread-list/app/list/ProjectRow.tsx
 @@ -135,9 +135,14 @@ import {
@@ -291,7 +319,7 @@ index aebc6d0..9d1946d 100644
  function ProjectThreadTreeGroup({
    children,
    onClickCapture,
-@@ -730,7 +712,7 @@ function EnvironmentThreadGroupHeader({
+@@ -728,7 +710,7 @@ function EnvironmentThreadGroupHeader({
    representativeThread,
    rowDepth,
    stickyLevel,
@@ -300,7 +328,7 @@ index aebc6d0..9d1946d 100644
    hiddenThreads,
    isCollapsed,
    archiveThreadsPending,
-@@ -796,14 +778,10 @@ function EnvironmentThreadGroupHeader({
+@@ -797,14 +779,10 @@ function EnvironmentThreadGroupHeader({
      SIDEBAR_ROW_BASE_CLASS,
      COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
    );
@@ -317,7 +345,7 @@ index aebc6d0..9d1946d 100644
        <span
          className={cn(
            "pointer-events-none relative z-10 inline-flex shrink-0 items-center justify-center",
-@@ -929,6 +907,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
+@@ -930,6 +908,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
    projectId,
    environmentThreadGroup,
    depthOffset,
@@ -325,7 +353,7 @@ index aebc6d0..9d1946d 100644
    selectedThreadId,
    isCollapsed,
    onProjectSelect,
-@@ -946,13 +925,6 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
+@@ -947,13 +926,6 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
      depthOffset,
      nodeDepth,
    });
@@ -339,7 +367,7 @@ index aebc6d0..9d1946d 100644
    const navigate = useBbNavigate();
    const sectionWhenUnpinned = nodes.every(
      (node) => node.thread.sectionId === representativeThread.sectionId,
-@@ -1004,7 +976,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
+@@ -1005,7 +977,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
              depthOffset,
              node: representativeNode,
            })}
@@ -348,7 +376,7 @@ index aebc6d0..9d1946d 100644
            hiddenThreads={stats.hiddenThreads}
            isCollapsed={isCollapsed}
            archiveThreadsPending={archiveThreadsPending}
-@@ -1014,7 +986,9 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
+@@ -1015,7 +987,9 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
          />
          {!isCollapsed ? (
            <div className="relative space-y-px">
@@ -359,7 +387,7 @@ index aebc6d0..9d1946d 100644
              <SidebarWindowedItems
                itemKeys={itemKeys}
                estimateRows={estimateRows}
-@@ -1032,6 +1006,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
+@@ -1033,6 +1007,7 @@ const EnvironmentThreadGroupRow = memo(function EnvironmentThreadGroupRow({
                      item={nodeItems[index]}
                      sectionDnd={sectionDnd}
                      depthOffset={depthOffset + 1}
@@ -367,7 +395,7 @@ index aebc6d0..9d1946d 100644
                      isEnvGrouped
                      selectedThreadId={selectedThreadIdWithin(
                        nodeItems[index],
-@@ -1110,6 +1085,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
+@@ -1111,6 +1086,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
    projectId,
    item,
    depthOffset,
@@ -375,7 +403,7 @@ index aebc6d0..9d1946d 100644
    selectedThreadId,
    collapsedThreadIds,
    collapsedEnvironmentIds,
-@@ -1130,6 +1106,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
+@@ -1131,6 +1107,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
        <SectionTreeItemRow
          section={item.group}
          depthOffset={depthOffset}
@@ -383,7 +411,7 @@ index aebc6d0..9d1946d 100644
          selectedThreadId={selectedThreadId}
          collapsedThreadIds={collapsedThreadIds}
          collapsedEnvironmentIds={collapsedEnvironmentIds}
-@@ -1154,6 +1131,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
+@@ -1155,6 +1132,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
          projectId={projectId ?? item.node.thread.projectId}
          node={item.node}
          depthOffset={depthOffset}
@@ -391,7 +419,7 @@ index aebc6d0..9d1946d 100644
          isEnvGrouped={isEnvGrouped}
          selectedThreadId={selectedThreadId}
          collapsedThreadIds={collapsedThreadIds}
-@@ -1179,6 +1157,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
+@@ -1180,6 +1158,7 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
        sortableRef={sortableRef}
        sortableStyle={sortableStyle}
        depthOffset={depthOffset}
@@ -399,7 +427,7 @@ index aebc6d0..9d1946d 100644
        selectedThreadId={selectedThreadId}
        isCollapsed={collapsedEnvironmentIds.has(item.group.environmentId)}
        collapsedThreadIds={collapsedThreadIds}
-@@ -1190,34 +1169,27 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
+@@ -1191,34 +1170,27 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
    );
  });
  
@@ -439,7 +467,7 @@ index aebc6d0..9d1946d 100644
        <span className="min-w-0 flex-1 truncate">{thread.displayTitle}</span>
      </div>
    );
-@@ -1252,6 +1224,7 @@ export function SectionThreadDragOverlay({
+@@ -1253,6 +1225,7 @@ export function SectionThreadDragOverlay({
  const SectionTreeItemRow = memo(function SectionTreeItemRow({
    section,
    depthOffset,
@@ -447,7 +475,7 @@ index aebc6d0..9d1946d 100644
    selectedThreadId,
    collapsedThreadIds,
    collapsedEnvironmentIds,
-@@ -1312,8 +1285,8 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
+@@ -1313,8 +1286,8 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
  
    const childrenArea = showChildren ? (
      <div className="relative space-y-px">
@@ -458,7 +486,7 @@ index aebc6d0..9d1946d 100644
        ) : null}
        {showChildren ? (
          <SectionDndSortableList sectionDnd={sectionDnd} parentKey={section.key}>
-@@ -1334,6 +1307,11 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
+@@ -1335,6 +1308,11 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
                      projectId={getItemProjectId(item)}
                      item={item}
                      depthOffset={depthOffset === 0 ? 0 : depthOffset + 1}
@@ -470,7 +498,7 @@ index aebc6d0..9d1946d 100644
                      selectedThreadId={selectedThreadIdWithin(
                        item,
                        selectedThreadId,
-@@ -1436,6 +1414,7 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
+@@ -1437,6 +1415,7 @@ const SectionTreeItemRow = memo(function SectionTreeItemRow({
          onRemove={onRemoveSection ? () => onRemoveSection(section) : undefined}
          onToggleCollapsed={handleToggleCollapsed}
          stickyLevel={stickyLevel}
@@ -478,7 +506,7 @@ index aebc6d0..9d1946d 100644
        />
        <ThreadCreationPlacementScope group={`section:${section.id}`}>
          {childrenArea}
-@@ -1448,6 +1427,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
+@@ -1449,6 +1428,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
    projectId,
    node,
    depthOffset,
@@ -486,7 +514,7 @@ index aebc6d0..9d1946d 100644
    isEnvGrouped,
    selectedThreadId,
    collapsedThreadIds,
-@@ -1529,6 +1509,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
+@@ -1530,6 +1510,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
          stickyLevel: hasChildren
            ? getThreadNodeStickyLevel({ depthOffset, node })
            : undefined,
@@ -494,7 +522,7 @@ index aebc6d0..9d1946d 100644
        }),
      [
        consumeClickSuppression,
-@@ -1541,6 +1522,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
+@@ -1542,6 +1523,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
        nestDrop,
        node,
        onToggleThreadCollapsed,
@@ -502,7 +530,7 @@ index aebc6d0..9d1946d 100644
      ],
    );
    const rowProjectId = node.thread.projectId;
-@@ -1577,7 +1559,9 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
+@@ -1578,7 +1560,9 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
        {row}
        {showChildren || nestPreviewThread !== null ? (
          <div className="relative space-y-px">
@@ -513,7 +541,7 @@ index aebc6d0..9d1946d 100644
            {showChildren ? (
              <SidebarWindowedItems
                itemKeys={itemKeys}
-@@ -1597,12 +1581,22 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
+@@ -1598,12 +1582,22 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
                        <NestDropPreviewRow
                          depth={parentRowDepth + 1}
                          thread={nestPreviewThread}
@@ -536,7 +564,7 @@ index aebc6d0..9d1946d 100644
                        selectedThreadId={selectedThreadIdWithin(
                          item,
                          selectedThreadId,
-@@ -1625,6 +1619,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
+@@ -1626,6 +1620,7 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
              <NestDropPreviewRow
                depth={parentRowDepth + 1}
                thread={nestPreviewThread}
@@ -545,23 +573,36 @@ index aebc6d0..9d1946d 100644
            ) : null}
          </div>
 diff --git a/plugins/thread-list/app/list/SidebarSectionRow.test.tsx b/plugins/thread-list/app/list/SidebarSectionRow.test.tsx
-index e8dd80a..22a657e 100644
+index 9cc0940..e7e7463 100644
 --- a/plugins/thread-list/app/list/SidebarSectionRow.test.tsx
 +++ b/plugins/thread-list/app/list/SidebarSectionRow.test.tsx
-@@ -52,7 +52,7 @@ afterEach(() => {
+@@ -11,6 +11,7 @@ import {
+   installTestPluginRuntime,
+   renderSlot,
+ } from "@get-bb/plugin-sdk/testing/app";
++import { SIDEBAR_CONTROL_STATE_CLASS, SIDEBAR_GROUP_TEXT_CLASS } from "@/components/ui/sidebar-row-classes";
+ 
+ installTestPluginRuntime();
+ const { SidebarSectionRow } = await import("./SidebarSectionRow.js");
+@@ -47,6 +48,37 @@ afterEach(() => {
+ });
  
  describe("SidebarSectionRow", () => {
-   it("renders the section name before the disclosure without a sidebar icon", () => {
--    const result = renderSectionRow({});
++  it("renders the section name before the disclosure without a sidebar icon", () => {
 +    const result = renderSectionRow({ treeBranch: "last" });
- 
-     const disclosure = screen.getByRole("button", {
-       name: "Collapse Nested work section",
-@@ -66,7 +66,13 @@ describe("SidebarSectionRow", () => {
-       label.compareDocumentPosition(disclosure) &
-         Node.DOCUMENT_POSITION_FOLLOWING,
-     ).not.toBe(0);
--    expect(row?.style.paddingLeft).toBe("32px");
++
++    const disclosure = screen.getByRole("button", {
++      name: "Collapse Nested work section",
++    });
++    const icon = result.container.querySelector('[data-icon="ListView"]');
++    const label = screen.getByText("Nested work");
++    const row = label.parentElement?.parentElement as HTMLElement | null;
++
++    expect(icon).toBeNull();
++    expect(
++      label.compareDocumentPosition(disclosure) &
++        Node.DOCUMENT_POSITION_FOLLOWING,
++    ).not.toBe(0);
 +    expect(row?.style.marginLeft).toBe("24px");
 +    expect(row?.style.paddingLeft).toBe("8px");
 +    expect(
@@ -569,9 +610,18 @@ index e8dd80a..22a657e 100644
 +        ?.querySelector(":scope > [data-sidebar-tree-branch]")
 +        ?.getAttribute("data-sidebar-tree-branch"),
 +    ).toBe("last");
-     expect(row?.classList.contains(SIDEBAR_GROUP_TEXT_CLASS)).toBe(true);
-     for (const token of SIDEBAR_CONTROL_STATE_CLASS.split(" ")) {
-       expect(disclosure.classList.contains(token)).toBe(true);
++    expect(row?.classList.contains(SIDEBAR_GROUP_TEXT_CLASS)).toBe(true);
++    for (const token of SIDEBAR_CONTROL_STATE_CLASS.split(" ")) {
++      expect(disclosure.classList.contains(token)).toBe(true);
++    }
++    expect(disclosure.classList.contains("hover:bg-sidebar-accent")).toBe(
++      false,
++    );
++  });
++
+   it("rolls hidden split threads up to the collapsed section row", () => {
+     renderSectionRow(
+       {
 diff --git a/plugins/thread-list/app/list/SidebarSectionRow.tsx b/plugins/thread-list/app/list/SidebarSectionRow.tsx
 index 75c44e5..9c48de9 100644
 --- a/plugins/thread-list/app/list/SidebarSectionRow.tsx
@@ -681,19 +731,19 @@ index 0000000..4460494
 +  );
 +}
 diff --git a/plugins/thread-list/app/rows/ThreadRow.test.tsx b/plugins/thread-list/app/rows/ThreadRow.test.tsx
-index 80b56ba..c49c4b8 100644
+index cb9aea1..0fd39b2 100644
 --- a/plugins/thread-list/app/rows/ThreadRow.test.tsx
 +++ b/plugins/thread-list/app/rows/ThreadRow.test.tsx
-@@ -1468,7 +1468,7 @@ describe("ThreadRow", () => {
-     },
-   );
+@@ -735,7 +735,7 @@ describe("ThreadRow", () => {
+     expect(clickLink).not.toHaveBeenCalled();
+   });
  
 -  it("renders a sticky parent tier with its guide line", () => {
 +  it("renders a sticky parent tier with its branch into the parent's line", () => {
      const { container } = renderThreadRow({
        options: {
          kind: "parent",
-@@ -1478,6 +1478,7 @@ describe("ThreadRow", () => {
+@@ -745,6 +745,7 @@ describe("ThreadRow", () => {
          childCount: 1,
          hiddenThreads: [],
          stickyLevel: 1,
@@ -701,7 +751,7 @@ index 80b56ba..c49c4b8 100644
          onToggleCollapsed: vi.fn(),
        },
      });
-@@ -1488,10 +1489,19 @@ describe("ThreadRow", () => {
+@@ -755,10 +756,19 @@ describe("ThreadRow", () => {
      expect(
        tier?.style.getPropertyValue("--bb-sidebar-sticky-parent-level"),
      ).toBe("1");

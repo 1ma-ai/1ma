@@ -345,6 +345,8 @@ function conversationDecisions(text, context, rules, ranges) {
       /push-notifications [^\n`]*\|$/u.test(before);
     const quotedKey = match[1] === "t" && /["']$/u.test(before) && /^["']/u.test(after);
     const objectField =
+      after.startsWith(":%") ||
+      (match[0] === "threads" && after.startsWith(`.${PLACEHOLDER}`)) ||
       (before.lastIndexOf("{") > before.lastIndexOf("}") && /^\s*[:,}]/u.test(after)) ||
       (/[,{]\s*$/u.test(before) && /^\s*:/u.test(after)) ||
       after.startsWith("={") ||

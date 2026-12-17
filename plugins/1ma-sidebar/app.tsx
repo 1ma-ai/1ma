@@ -19,12 +19,12 @@ function ThreadList({
   onNavigate,
   experimental_scrollElement,
 }: PluginThreadListProps) {
-  useSidebarThreadReveal();
   return (
     <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
       <SidebarScrollAreaProvider scrollElement={experimental_scrollElement}>
         <TooltipProvider>
           <PreferencesSync />
+          <ThreadListReveal />
           <ThreadSelectionProvider activeThreadId={activeThreadId}>
             <BotDropProvider>
               <ProjectList
@@ -37,6 +37,11 @@ function ThreadList({
       </SidebarScrollAreaProvider>
     </CompactViewportOverrideProvider>
   );
+}
+
+function ThreadListReveal() {
+  useSidebarThreadReveal();
+  return null;
 }
 
 export default definePluginApp((app) => {

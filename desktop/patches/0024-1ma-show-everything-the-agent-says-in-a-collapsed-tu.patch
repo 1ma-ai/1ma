@@ -56,17 +56,18 @@ the event type, now displayable, is listed in its NOT_GENERATED table.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  apps/server/src/services/threads/timeline.ts  |  96 +-
+ .../test/providers/bb-harness-steer.test.ts   |   3 +-
  ...ad-timeline-completed-turn-display.test.ts |   8 +-
  ...ublic-thread-timeline-turn-details.test.ts |  66 +-
  .../conversation-outline-performance.test.ts  |   8 +-
  .../threads/timeline-guard-coverage.test.ts   |   1 +
- .../threads/timeline-main-run-answers.test.ts | 915 ++++++++++++++++++
+ .../threads/timeline-main-run-answers.test.ts | 917 ++++++++++++++++++
  .../threads/timeline-selection-memo.test.ts   |   6 +-
- .../threads/timeline-visible-messages.test.ts | 372 +++++++
+ .../threads/timeline-visible-messages.test.ts | 374 +++++++
  .../recordings/row-counts.json                |  32 +-
  .../src/apply-turn-message-detail.ts          |   7 +-
  .../thread-view/src/build-thread-timeline.ts  |  34 +-
- .../src/completed-turn-grouping.ts            |  43 +-
+ .../src/completed-turn-grouping.ts            |  79 +-
  packages/thread-view/src/event-projection.ts  |   1 +
  .../src/group-event-projection-turns.ts       |  16 +
  .../src/timeline-message-helpers.ts           |  11 +
@@ -74,21 +75,21 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  packages/thread-view/src/timeline-row-plan.ts |  16 +
  .../test/completed-turn-grouping.test.ts      |  26 +-
  .../completed-turn-main-run-answers.test.ts   | 653 +++++++++++++
- .../completed-turn-summary-rendering.test.ts  |  14 +-
+ .../completed-turn-summary-rendering.test.ts  |  31 +-
  .../completed-turn-visible-messages.test.ts   | 307 ++++++
  .../timeline-cli-rendering.snapshots.test.ts  |  18 +-
  .../test/timeline-row-plan.test.ts            |   2 +-
- 23 files changed, 2532 insertions(+), 121 deletions(-)
+ 24 files changed, 2544 insertions(+), 169 deletions(-)
  create mode 100644 apps/server/test/services/threads/timeline-main-run-answers.test.ts
  create mode 100644 apps/server/test/services/threads/timeline-visible-messages.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-main-run-answers.test.ts
  create mode 100644 packages/thread-view/test/completed-turn-visible-messages.test.ts
 
 diff --git a/apps/server/src/services/threads/timeline.ts b/apps/server/src/services/threads/timeline.ts
-index 7037a01..7a18b82 100644
+index 93b7560..c5e125e 100644
 --- a/apps/server/src/services/threads/timeline.ts
 +++ b/apps/server/src/services/threads/timeline.ts
-@@ -95,6 +95,7 @@ import {
+@@ -97,6 +97,7 @@ import {
    listStoredTimelineThreadWindowEventRows,
    listTimelineRootWindowTurnIds,
    listStoredDelegatingItemRowsByItemIds,
@@ -96,7 +97,7 @@ index 7037a01..7a18b82 100644
    listStoredTurnInputAcceptedRowsByClientRequestIds,
    listStoredTurnRejectedRowsByClientRequestIds,
    listStoredTurnStartedRowsByTurnIdsUpToSequence,
-@@ -257,6 +258,10 @@ interface BuildTimelineTurnSummaryDetailsOptions extends TimelineTurnSummarySele
+@@ -259,6 +260,10 @@ interface BuildTimelineTurnSummaryDetailsOptions extends TimelineTurnSummarySele
    providerDisplayName?: string;
  }
  
@@ -107,7 +108,7 @@ index 7037a01..7a18b82 100644
  export const THREAD_TIMELINE_DEFAULT_SEGMENT_LIMIT = 20;
  const MAX_EMPTY_TIMELINE_WINDOWS = 8;
  
-@@ -2511,15 +2516,23 @@ function buildTimelineTurnSummaryDetailsPage(
+@@ -2522,15 +2527,23 @@ function buildTimelineTurnSummaryDetailsPage(
    );
    const contentCursor = readTimelineContentCursor(detailsPage);
    const projection = getOrProjectTimelineTurnDetails(db, {
@@ -136,7 +137,7 @@ index 7037a01..7a18b82 100644
      revision: JSON.stringify([
        timelineSnapshotKey(snapshot),
        getThreadEventRewriteGeneration(thread.id),
-@@ -2552,10 +2565,57 @@ function buildTimelineTurnSummaryDetailsPage(
+@@ -2563,10 +2576,57 @@ function buildTimelineTurnSummaryDetailsPage(
    };
  }
  
@@ -195,7 +196,7 @@ index 7037a01..7a18b82 100644
    readRange: TimelineTurnDetailsReadRange,
    snapshot: TimelineSnapshot,
    now: number,
-@@ -2601,7 +2661,9 @@ function projectTimelineTurnSummaryDetails(
+@@ -2612,7 +2672,9 @@ function projectTimelineTurnSummaryDetails(
    });
    const exactEventRowsForRequestedTurn = filterExactEventRowsForRequestedTurn({
      acceptedClientRequestIdsForOtherTurns:
@@ -206,7 +207,7 @@ index 7037a01..7a18b82 100644
      delegatedTurnIds: readRange.delegatedTurnIds,
      exactEventRows,
      turnId: options.turnId,
-@@ -2700,6 +2762,7 @@ function projectTimelineTurnSummaryDetails(
+@@ -2711,6 +2773,7 @@ function projectTimelineTurnSummaryDetails(
      events: projectionEvents,
      options: {
        completedTurnDisplay: options.completedTurnDisplay,
@@ -214,7 +215,7 @@ index 7037a01..7a18b82 100644
        includeDiagnosticOperations,
        sourceSeqStart: Math.min(options.sourceSeqStart, readRange.sequenceStart),
        summarizeShellCommands: options.summarizeShellCommands,
-@@ -2712,6 +2775,25 @@ function projectTimelineTurnSummaryDetails(
+@@ -2723,6 +2786,25 @@ function projectTimelineTurnSummaryDetails(
    });
  
    if (children.kind === "missing-match") {
@@ -240,6 +241,20 @@ index 7037a01..7a18b82 100644
      throw new ApiError(
        400,
        "invalid_request",
+diff --git a/apps/server/test/providers/bb-harness-steer.test.ts b/apps/server/test/providers/bb-harness-steer.test.ts
+index a10b143..04f2985 100644
+--- a/apps/server/test/providers/bb-harness-steer.test.ts
++++ b/apps/server/test/providers/bb-harness-steer.test.ts
+@@ -335,7 +335,8 @@ describe("bb harness: a message sent while it works", () => {
+       "GET",
+       `/threads/${threadId}/timeline?includeNestedRows=true`,
+     );
+-    const [, turn, , idleNotice] = whole.rows;
++    const turn = whole.rows.find((row) => row.kind === "turn");
++    const idleNotice = whole.rows.at(-2);
+     expect(turn?.kind).toBe("turn");
+     expect(turn?.children?.at(-1)).toMatchObject({
+       role: "user",
 diff --git a/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts b/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts
 index 0659d9a..34d2b7d 100644
 --- a/apps/server/test/public/public-thread-timeline-completed-turn-display.test.ts
@@ -404,10 +419,10 @@ index caea2b8..d471682 100644
        ]);
      });
 diff --git a/apps/server/test/services/threads/conversation-outline-performance.test.ts b/apps/server/test/services/threads/conversation-outline-performance.test.ts
-index 255c4cc..b24b10f 100644
+index a12a05b..413976f 100644
 --- a/apps/server/test/services/threads/conversation-outline-performance.test.ts
 +++ b/apps/server/test/services/threads/conversation-outline-performance.test.ts
-@@ -305,7 +305,7 @@ describe("thread conversation outline performance", () => {
+@@ -307,7 +307,7 @@ describe("thread conversation outline performance", () => {
            item: {
              id: "message-1",
              type: "agentMessage",
@@ -416,7 +431,7 @@ index 255c4cc..b24b10f 100644
            },
          }),
        },
-@@ -339,7 +339,11 @@ describe("thread conversation outline performance", () => {
+@@ -341,7 +341,11 @@ describe("thread conversation outline performance", () => {
        maxSeq: 4,
      });
  
@@ -443,10 +458,10 @@ index 367749d..a7521c1 100644
    "provider/rateLimits/updated (thread scope)": NOT_GENERATED_YET,
 diff --git a/apps/server/test/services/threads/timeline-main-run-answers.test.ts b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
 new file mode 100644
-index 0000000..27a8144
+index 0000000..e2f55f2
 --- /dev/null
 +++ b/apps/server/test/services/threads/timeline-main-run-answers.test.ts
-@@ -0,0 +1,915 @@
+@@ -0,0 +1,917 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  encodeClientTurnRequestIdNumber,
@@ -457,6 +472,7 @@ index 0000000..27a8144
 +import {
 +  createProject,
 +  createThread,
++  getOwnerUserId,
 +  insertEvents,
 +  noopNotifier,
 +  upsertHost,
@@ -496,6 +512,7 @@ index 0000000..27a8144
 +    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
 +  });
 +  const thread = createThread(db, noopNotifier, {
++    createdByUserId: getOwnerUserId(db),
 +    projectId: project.id,
 +    providerId: "claude-code",
 +  });
@@ -1363,10 +1380,10 @@ index 0000000..27a8144
 +  });
 +});
 diff --git a/apps/server/test/services/threads/timeline-selection-memo.test.ts b/apps/server/test/services/threads/timeline-selection-memo.test.ts
-index cffb16e..51c82ad 100644
+index 65e82ad..c5b1b66 100644
 --- a/apps/server/test/services/threads/timeline-selection-memo.test.ts
 +++ b/apps/server/test/services/threads/timeline-selection-memo.test.ts
-@@ -1100,7 +1100,11 @@ describe("latest timeline selection memo", () => {
+@@ -1101,7 +1101,11 @@ describe("latest timeline selection memo", () => {
        ]);
        append(testThread, [
          acceptedInput(2, "turn-1"),
@@ -1381,10 +1398,10 @@ index cffb16e..51c82ad 100644
        ]);
 diff --git a/apps/server/test/services/threads/timeline-visible-messages.test.ts b/apps/server/test/services/threads/timeline-visible-messages.test.ts
 new file mode 100644
-index 0000000..df839b1
+index 0000000..5065966
 --- /dev/null
 +++ b/apps/server/test/services/threads/timeline-visible-messages.test.ts
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,374 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  encodeClientTurnRequestIdNumber,
@@ -1395,6 +1412,7 @@ index 0000000..df839b1
 +import {
 +  createProject,
 +  createThread,
++  getOwnerUserId,
 +  insertEvents,
 +  noopNotifier,
 +  upsertHost,
@@ -1427,6 +1445,7 @@ index 0000000..df839b1
 +    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
 +  });
 +  const thread = createThread(db, noopNotifier, {
++    createdByUserId: getOwnerUserId(db),
 +    projectId: project.id,
 +    providerId,
 +  });
@@ -1758,7 +1777,7 @@ index 0000000..df839b1
 +  );
 +});
 diff --git a/packages/provider-bridge-protocol/recordings/row-counts.json b/packages/provider-bridge-protocol/recordings/row-counts.json
-index 9e15c67..0d069e3 100644
+index 59888dd..a315473 100644
 --- a/packages/provider-bridge-protocol/recordings/row-counts.json
 +++ b/packages/provider-bridge-protocol/recordings/row-counts.json
 @@ -1,7 +1,7 @@
@@ -1875,19 +1894,19 @@ index 9e15c67..0d069e3 100644
 @@ -247,7 +247,7 @@
    },
    "pi/compaction": {
-     "events": 39,
+     "events": 37,
 -    "rows": 3,
 +    "rows": 5,
-     "unhandled": 2,
+     "unhandled": 0,
      "grammarDrops": 0
    },
 @@ -271,7 +271,7 @@
    },
    "pi/steer": {
-     "events": 39,
+     "events": 37,
 -    "rows": 3,
 +    "rows": 5,
-     "unhandled": 2,
+     "unhandled": 0,
      "grammarDrops": 0
    },
 @@ -283,7 +283,7 @@
@@ -1932,10 +1951,10 @@ index 2df2231..18dfd5b 100644
    if (terminalMessage) {
      detailedTurn.terminalMessage = terminalMessage;
 diff --git a/packages/thread-view/src/build-thread-timeline.ts b/packages/thread-view/src/build-thread-timeline.ts
-index 4849191..21e2d7c 100644
+index 2cff252..6ae2d7e 100644
 --- a/packages/thread-view/src/build-thread-timeline.ts
 +++ b/packages/thread-view/src/build-thread-timeline.ts
-@@ -153,6 +153,10 @@ export interface ThreadTimelineFromEventsResult {
+@@ -156,6 +156,10 @@ export interface ThreadTimelineFromEventsResult {
  
  interface BuildThreadTimelineTurnDetailsFromEventsOptions {
    completedTurnDisplay: CompletedTurnDisplay;
@@ -1946,7 +1965,7 @@ index 4849191..21e2d7c 100644
    includeDiagnosticOperations: boolean;
    sourceSeqStart: number;
    summarizeShellCommands: boolean;
-@@ -1312,6 +1316,20 @@ function findTurnSummaryStartingAt(
+@@ -1366,6 +1370,20 @@ function findTurnSummaryStartingAt(
    return match;
  }
  
@@ -1967,7 +1986,7 @@ index 4849191..21e2d7c 100644
  export function buildThreadTimelineTurnDetailsFromEvents(
    args: BuildThreadTimelineTurnDetailsFromEventsArgs,
  ): ThreadTimelineTurnDetailsFromEventsResult {
-@@ -1344,18 +1362,22 @@ export function buildThreadTimelineTurnDetailsFromEvents(
+@@ -1398,18 +1416,22 @@ export function buildThreadTimelineTurnDetailsFromEvents(
      options.completedTurnDisplay,
      options.rowIdPrefix,
    );
@@ -1997,7 +2016,7 @@ index 4849191..21e2d7c 100644
    }
    return {
 diff --git a/packages/thread-view/src/completed-turn-grouping.ts b/packages/thread-view/src/completed-turn-grouping.ts
-index 830276e..a61a8df 100644
+index 54fe292..a61a8df 100644
 --- a/packages/thread-view/src/completed-turn-grouping.ts
 +++ b/packages/thread-view/src/completed-turn-grouping.ts
 @@ -7,6 +7,7 @@ import { getMessageStartedAt } from "./format-helpers.js";
@@ -2008,7 +2027,7 @@ index 830276e..a61a8df 100644
    isTimelineUngroupableMessage,
  } from "./timeline-message-helpers.js";
  
-@@ -142,32 +143,13 @@ function splitCompletedTurnMessages(
+@@ -142,68 +143,13 @@ function splitCompletedTurnMessages(
    };
  }
  
@@ -2023,6 +2042,35 @@ index 830276e..a61a8df 100644
    );
  }
  
+-function isReasoningOperationMessage(
+-  message: EventProjectionMessage | undefined,
+-): boolean {
+-  return message?.kind === "operation" && message.opType === "reasoning";
+-}
+-
+-function isQuestionOrFormMessage(
+-  message: EventProjectionMessage | undefined,
+-): boolean {
+-  return (
+-    message?.kind === "user-question-lifecycle" ||
+-    message?.kind === "plugin-form-lifecycle"
+-  );
+-}
+-
+-function nextVisibleTriggerMessage(
+-  summaryMessages: readonly EventProjectionMessage[],
+-  startIndex: number,
+-  terminalMessage: EventProjectionMessage | undefined,
+-): EventProjectionMessage | undefined {
+-  for (let index = startIndex; index < summaryMessages.length; index += 1) {
+-    const candidate = summaryMessages[index];
+-    if (!isReasoningOperationMessage(candidate)) {
+-      return candidate;
+-    }
+-  }
+-  return terminalMessage;
+-}
+-
 -function findVisibleResponseMessageIds(
 -  summaryMessages: readonly EventProjectionMessage[],
 -  terminalMessage: EventProjectionMessage | undefined,
@@ -2030,10 +2078,17 @@ index 830276e..a61a8df 100644
 -  const visibleIds = new Set<string>();
 -  for (let index = 0; index < summaryMessages.length; index += 1) {
 -    const message = summaryMessages[index];
--    const nextMessage = summaryMessages[index + 1] ?? terminalMessage;
+-    if (!isAssistantResponseMessage(message)) {
+-      continue;
+-    }
+-    const nextMessage = nextVisibleTriggerMessage(
+-      summaryMessages,
+-      index + 1,
+-      terminalMessage,
+-    );
 -    if (
--      isAssistantResponseMessage(message) &&
--      isAssistantResponseMessage(nextMessage)
+-      isAssistantResponseMessage(nextMessage) ||
+-      isQuestionOrFormMessage(nextMessage)
 -    ) {
 -      visibleIds.add(message.id);
 -    }
@@ -2044,7 +2099,7 @@ index 830276e..a61a8df 100644
  function groupCompletedTurnSummaryMessages(
    turn: EventProjectionTurn,
    summaryMessages: EventProjectionMessage[],
-@@ -178,14 +160,9 @@ function groupCompletedTurnSummaryMessages(
+@@ -214,14 +160,9 @@ function groupCompletedTurnSummaryMessages(
        terminalMessage === undefined ||
        sequence < terminalMessage.sourceSeqStart,
    );
@@ -2060,7 +2115,7 @@ index 830276e..a61a8df 100644
    ) {
      return [
        {
-@@ -260,15 +237,7 @@ function groupCompletedTurnSummaryMessages(
+@@ -296,15 +237,7 @@ function groupCompletedTurnSummaryMessages(
  
    for (const message of summaryMessages) {
      flushExternalBoundariesBefore(message);
@@ -2930,11 +2985,11 @@ index 0000000..fb9568b
 +  });
 +});
 diff --git a/packages/thread-view/test/completed-turn-summary-rendering.test.ts b/packages/thread-view/test/completed-turn-summary-rendering.test.ts
-index 04d569b..20d20b7 100644
+index ec2ad14..a0f62e8 100644
 --- a/packages/thread-view/test/completed-turn-summary-rendering.test.ts
 +++ b/packages/thread-view/test/completed-turn-summary-rendering.test.ts
-@@ -101,7 +101,7 @@ describe("completed turn summary rendering", () => {
-     expect(turnRows(timeline.rows)).toHaveLength(0);
+@@ -139,7 +139,7 @@ describe("completed turn summary rendering", () => {
+     ).toEqual(["system:operation"]);
    });
  
 -  it("folds narration before work but keeps the answer that precedes a hook reply", () => {
@@ -2942,7 +2997,7 @@ index 04d569b..20d20b7 100644
      const event = createTimelineEventFactory({ threadId: "thread-1" });
      const request = event.clientTurnRequested({
        target: { kind: "new-turn" },
-@@ -132,7 +132,8 @@ describe("completed turn summary rendering", () => {
+@@ -170,7 +170,8 @@ describe("completed turn summary rendering", () => {
  
      expect(rowSignatures(timeline.rows)).toEqual([
        "conversation:user",
@@ -2952,7 +3007,7 @@ index 04d569b..20d20b7 100644
        "conversation:assistant",
        "conversation:assistant",
      ]);
-@@ -140,12 +141,9 @@ describe("completed turn summary rendering", () => {
+@@ -178,12 +179,9 @@ describe("completed turn summary rendering", () => {
      expect(turnRow).toMatchObject({
        startedAt: 2,
        completedAt: 8,
@@ -2967,7 +3022,43 @@ index 04d569b..20d20b7 100644
    });
  
    it("keeps turn-scoped environment directory update operations inside the completed turn summary", () => {
-@@ -776,6 +774,6 @@ describe("flat completed turn display", () => {
+@@ -746,12 +744,13 @@ describe("completed turn summary rendering", () => {
+         ],
+       });
+ 
+-      const signatures = rowSignatures(timeline.rows);
+-      expect(signatures).toEqual([
++      expect(rowSignatures(timeline.rows)).toEqual([
+         "conversation:user",
++        "conversation:assistant",
+         expect.stringMatching(/^turn:/),
+         "conversation:assistant",
+         expect.stringMatching(/^turn:/),
++        `work:${expectedWorkKind}`,
+         "conversation:assistant",
+       ]);
+       expect(
+@@ -760,16 +759,10 @@ describe("completed turn summary rendering", () => {
+             ? [row.text]
+             : [],
+         ),
+-      ).toEqual([findings, followUp]);
++      ).toEqual([narration, findings, followUp]);
+       const turns = turnRows(timeline.rows);
+-      expect(turns[0]?.children?.map(rowSignature)).toEqual([
+-        "conversation:assistant",
+-        "work:command",
+-      ]);
+-      expect(turns[1]?.children?.map(rowSignature)).toEqual([
+-        "system:operation",
+-        `work:${expectedWorkKind}`,
+-      ]);
++      expect(turns[0]?.children?.map(rowSignature)).toEqual(["work:command"]);
++      expect(turns[1]?.children?.map(rowSignature)).toEqual(["system:operation"]);
+     },
+   );
+ });
+@@ -889,6 +882,6 @@ describe("flat completed turn display", () => {
      expect(collapsed.kind).toBe("matched");
      expect(
        collapsed.kind === "matched" ? rowSignatures(collapsed.rows) : [],
@@ -3289,10 +3380,10 @@ index 0000000..68fec1c
 +  });
 +});
 diff --git a/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts b/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
-index d1acf73..7c5ea5d 100644
+index 823958d..b6a8969 100644
 --- a/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
 +++ b/packages/thread-view/test/timeline-cli-rendering.snapshots.test.ts
-@@ -1135,13 +1135,19 @@ describe("timeline CLI rendering snapshots", () => {
+@@ -1068,13 +1068,19 @@ describe("timeline CLI rendering snapshots", () => {
        },
      });
  

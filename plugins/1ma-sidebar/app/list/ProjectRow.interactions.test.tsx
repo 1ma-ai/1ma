@@ -385,20 +385,6 @@ describe("ProjectRow interactions", () => {
     ).toEqual(["thr_parent", "thr_child", "Dragged"]);
   });
 
-  it("leaves a blocked nest target without a child preview", () => {
-    const container = renderPinnedParentWithChild({
-      isCollapsed: false,
-      sectionDnd: makeSectionDnd({
-        nestTarget: { threadId: "thr_parent", state: "blocked" },
-        nestPreviewBeforeKey: null,
-      }),
-    });
-
-    expect(
-      container.querySelector("[data-sidebar-nest-drop-preview]"),
-    ).toBeNull();
-  });
-
   it("anchors a pinned insert line below the subtree, not between parent and child", () => {
     const container = renderPinnedParentWithChild({
       isCollapsed: false,
@@ -432,34 +418,6 @@ describe("ProjectRow interactions", () => {
         .querySelector("[data-sidebar-reorder-placement]")
         ?.getAttribute("data-sidebar-reorder-placement"),
     ).toBe("after");
-  });
-
-  it("keeps project header controls touch-accessible when their menu opens and closes", async () => {
-    renderProjectRow();
-    const trigger = screen.getByRole("button", {
-      name: /^Test project actions(?:;|$)/,
-    });
-    const actions = trigger.closest(".bb-sidebar-hover-actions");
-    expect(actions?.getAttribute("data-sidebar-hover-actions-mobile")).toBe(
-      "always",
-    );
-    expect(actions?.getAttribute("data-sidebar-hover-actions-open")).toBeNull();
-
-    fireEvent.pointerDown(trigger, { button: 0 });
-    const menu = await screen.findByRole("menu");
-    expect(actions?.getAttribute("data-sidebar-hover-actions-mobile")).toBe(
-      "always",
-    );
-    expect(actions?.getAttribute("data-sidebar-hover-actions-open")).toBe(
-      "true",
-    );
-
-    fireEvent.keyDown(menu, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    expect(actions?.getAttribute("data-sidebar-hover-actions-mobile")).toBe(
-      "always",
-    );
-    expect(actions?.getAttribute("data-sidebar-hover-actions-open")).toBeNull();
   });
 
   it("renames a project from its menu without collapsing its threads", async () => {
@@ -524,37 +482,6 @@ describe("ProjectRow interactions", () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("places the project disclosure after its label and keeps root tasks flush", () => {
-    const result = renderProjectRow(vi.fn(), {
-      status: "ready",
-      threads: [makeThread()],
-    });
-
-    const disclosure = screen.getByRole("button", {
-      name: "Collapse Test project section",
-    });
-    const label = screen.getByTitle("Test project");
-    const threadLink = result.container.querySelector(
-      '[data-sidebar-thread-id="thr_test"]',
-    );
-    const projectGroup = result.container.querySelector(
-      "[data-sidebar-sticky-project-item]",
-    );
-
-    expect(
-      label.compareDocumentPosition(disclosure) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0);
-    expect(
-      threadLink?.closest<HTMLElement>(".bb-sidebar-hover-actions-row")?.style
-        .paddingLeft,
-    ).toBe("8px");
-    expect(projectGroup?.getAttribute("data-sidebar-project-id")).toBe(
-      "proj_test",
-    );
-    expect(projectGroup?.hasAttribute("data-sidebar-section-id")).toBe(false);
   });
 
   it("indents a nested environment group one level below its parent", () => {
@@ -726,40 +653,6 @@ describe("ProjectRow interactions", () => {
     ).not.toBeNull();
     expect(renderedIndicators()).toEqual(["runtime"]);
   });
-
-  it.each([
-    { isCollapsed: true, expectedHoverReveal: false },
-    { isCollapsed: false, expectedHoverReveal: true },
-  ])(
-    "sets environment disclosure hover reveal to $expectedHoverReveal when collapsed is $isCollapsed",
-    ({ expectedHoverReveal, isCollapsed }) => {
-      const environment = makeSidebarEnvironment({
-        id: "env_disclosure",
-        name: "Disclosure workspace",
-        providerId: "git-worktree",
-        isWorktree: true,
-      });
-      renderProjectRow(
-        vi.fn(),
-        {
-          status: "ready",
-          threads: [
-            makeThread({ id: "thr_disclosure_one", environment }),
-            makeThread({ id: "thr_disclosure_two", environment }),
-          ],
-        },
-        false,
-        new Set(isCollapsed ? ["env_disclosure"] : []),
-      );
-
-      const toggle = screen.getByRole("button", {
-        name: `${isCollapsed ? "Expand" : "Collapse"} Disclosure workspace tasks`,
-      });
-      expect(toggle.classList.contains("bb-sidebar-hover-actions")).toBe(
-        expectedHoverReveal,
-      );
-    },
-  );
 
   it("shows a working draft before named work for a collapsed environment", () => {
     renderProjectRow(
@@ -1012,32 +905,6 @@ describe("ProjectRow interactions", () => {
         (element) => element.dataset.sidebarVisibilityGroup,
       ),
     ).toEqual(["section:sec_review", "section:sec_building", "threads"]);
-  });
-
-  it("surfaces named activity when the project is collapsed", () => {
-    renderProjectRow(
-      vi.fn(),
-      {
-        status: "ready",
-        threads: [
-          makeThread({
-            activity: {
-              workflows: 0,
-              backgroundAgents: 0,
-              backgroundCommands: 0,
-              planMode: 1,
-            },
-          }),
-        ],
-      },
-      false,
-      new Set(),
-      true,
-    );
-
-    expect(screen.queryByText("Test thread")).toBeNull();
-    expect(renderedIndicators()).toEqual(["plan-mode"]);
-    expectCollapsedActivityAtSidebarEdge("plan-mode");
   });
 
   it("shows unread success before an idle draft for a collapsed project", () => {

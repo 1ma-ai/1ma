@@ -10,32 +10,45 @@ Automations and every plugin panel, including one that appears later,
 open from More until they are pinned in Customize navigation. A stored
 visible list stays authoritative, and a pinned Rail stays the Rail.
 ---
- .../layout/AppLayoutSidebar.test.tsx          | 85 +++++++++++------
- .../plugin/PluginSidebarFooterItems.test.tsx  | 13 ++-
- .../plugin/pluginNavSidebarOrder.test.ts      | 51 +++++------
- .../plugin/pluginNavSidebarOrder.ts           | 11 ++-
- .../sidebar/SidebarNavigationHost.test.tsx    | 21 ++++-
- .../sidebar/SidebarNavigationList.test.tsx    | 91 ++++++++++++++++++-
- .../sidebar/SidebarNavigationRail.test.tsx    | 41 +++++++--
- .../sidebar/sidebarNavigationProvider.test.ts |  8 +-
- .../sidebar/sidebarNavigationProvider.ts      |  4 +-
- .../useSidebarNavigationArrangement.ts        | 25 +----
- docs/api_to_audit.md                          |  6 +-
- docs/configuration.md                         | 38 ++++----
- packages/domain/src/ui-preferences.ts         |  4 +-
- packages/plugin-sdk/src/app-contract.ts       |  4 +-
- .../src/templates/bb-guide-customization.md   | 55 +++++------
- .../references/frontend-core-slots.md         | 11 ++-
- .../references/frontend-sidebar-navigation.md |  6 +-
- plugins/navigation/PLUGIN_OVERVIEW.md         |  6 +-
- plugins/navigation/app.tsx                    | 14 +--
- 19 files changed, 315 insertions(+), 179 deletions(-)
+ .../layout/AppLayoutSidebar.test.tsx          | 114 +++++++++++++---
+ .../plugin/PluginSidebarFooterItems.test.tsx  |  13 +-
+ .../plugin/pluginNavSidebarOrder.test.ts      |  51 +++----
+ .../plugin/pluginNavSidebarOrder.ts           |  11 +-
+ .../sidebar/SidebarNavigationHost.test.tsx    |  20 +++
+ .../sidebar/SidebarNavigationList.test.tsx    | 126 +++++++++++++++++-
+ .../sidebar/SidebarNavigationRail.test.tsx    |  41 ++++--
+ .../sidebar/sidebarNavigationProvider.test.ts |   8 +-
+ .../sidebar/sidebarNavigationProvider.ts      |   4 +-
+ .../useSidebarNavigationArrangement.ts        |  25 +---
+ docs/api_to_audit.md                          |   6 +-
+ docs/configuration.md                         |  38 +++---
+ packages/domain/src/ui-preferences.ts         |   4 +-
+ packages/plugin-sdk/src/app-contract.ts       |   4 +-
+ .../src/templates/bb-guide-customization.md   |  55 ++++----
+ .../references/frontend-core-slots.md         |  11 +-
+ .../references/frontend-sidebar-navigation.md |   6 +-
+ plugins/navigation/PLUGIN_OVERVIEW.md         |   6 +-
+ plugins/navigation/app.tsx                    |  14 +-
+ 19 files changed, 391 insertions(+), 166 deletions(-)
 
 diff --git a/apps/app/src/components/layout/AppLayoutSidebar.test.tsx b/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
-index 6dbf000..c1696b8 100644
+index 5926a78..bd60680 100644
 --- a/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
 +++ b/apps/app/src/components/layout/AppLayoutSidebar.test.tsx
-@@ -188,19 +188,29 @@ afterEach(() => {
+@@ -29,9 +29,12 @@ import {
+ } from "@/components/ui/sidebar";
+ import {
+   sidebarNavigationPlacement,
++  sidebarNavigationProviderAtom,
+   type ResolvedSidebarNavigation,
+ } from "@/components/sidebar/sidebarNavigationProvider";
+ import { resetPluginSlotStoreForTest } from "@/lib/plugin-slots";
++import { registerNavigationPlugin } from "@/test/fixtures/navigation-plugin";
++import { createStore, Provider } from "jotai";
+ import { AppLayoutSidebar } from "./AppLayoutSidebar";
+ import { resolveRouteSidebar } from "./routeSidebar";
+ 
+@@ -176,19 +179,29 @@ afterEach(() => {
    resetAppRouteHistoryForTest();
  });
  
@@ -51,30 +64,6 @@ index 6dbf000..c1696b8 100644
  }
  
  describe("AppLayoutSidebar", () => {
--  it("holds the body of a closing compact drawer until it has settled, keeping one panel, the rail, and the app sidebar mounted", () => {
-+  it("holds the body of a closing compact drawer until it has settled, keeping one panel, the rail, and the app sidebar mounted", async () => {
-+    const store = await railLayoutStore();
-     vi.useFakeTimers();
-     render(
--      <CompactViewportOverrideProvider isCompactViewport>
--        <SidebarProvider>
--          <SidebarModeHarness />
--        </SidebarProvider>
--      </CompactViewportOverrideProvider>,
-+      <Provider store={store}>
-+        <CompactViewportOverrideProvider isCompactViewport>
-+          <SidebarProvider>
-+            <SidebarModeHarness />
-+          </SidebarProvider>
-+        </CompactViewportOverrideProvider>
-+      </Provider>,
-     );
- 
-     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-@@ -271,14 +281,17 @@ describe("AppLayoutSidebar", () => {
-     expect(mountCounts.appSidebar).toBe(1);
-   });
- 
 -  it("swaps the body beside the rail immediately when navigation leaves the compact drawer open", () => {
 +  it("swaps the body beside the rail immediately when navigation leaves the compact drawer open", async () => {
 +    const store = await railLayoutStore();
@@ -95,7 +84,7 @@ index 6dbf000..c1696b8 100644
      );
  
      fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-@@ -303,13 +316,16 @@ describe("AppLayoutSidebar", () => {
+@@ -213,13 +226,16 @@ describe("AppLayoutSidebar", () => {
      expect(screen.getByTestId("settings-sidebar-body")).toBeTruthy();
    });
  
@@ -118,7 +107,7 @@ index 6dbf000..c1696b8 100644
      );
  
      const rail = getRail();
-@@ -438,11 +454,13 @@ function panelSidebarTree({
+@@ -320,11 +336,13 @@ function panelSidebarTree({
    pathname = "/plugins/home/home/inbox",
    compact = false,
    onResizeMouseDown = vi.fn(),
@@ -132,7 +121,7 @@ index 6dbf000..c1696b8 100644
  } = {}) {
    const client = new QueryClient();
    client.setQueryData(
-@@ -450,7 +468,7 @@ function panelSidebarTree({
+@@ -332,7 +350,7 @@ function panelSidebarTree({
      makeThreadWithRuntime({ id: "thr_sidebar", projectId: "proj_sidebar" }),
    );
    const routeSidebar = resolveRouteSidebar(pathname, target ?? null);
@@ -141,7 +130,7 @@ index 6dbf000..c1696b8 100644
      <QueryClientProvider client={client}>
        <MemoryRouter initialEntries={["/plugins/home/home/inbox"]}>
          <RouteNavigationProvider>
-@@ -474,6 +492,7 @@ function panelSidebarTree({
+@@ -356,6 +374,7 @@ function panelSidebarTree({
        </MemoryRouter>
      </QueryClientProvider>
    );
@@ -149,34 +138,59 @@ index 6dbf000..c1696b8 100644
  }
  describe("navigation panel sidebar composition", () => {
    it.each(["Open dashboard", "Dashboard link"])(
-@@ -581,10 +600,11 @@ describe("navigation panel sidebar composition", () => {
-       screen.getByRole("navigation", { name: "Home navigation" }).textContent,
-     ).toBe("home:inbox");
-   });
--  it("keeps the scoped body during compact drawer closing and restores native navigation after settling", () => {
-+  it("keeps the scoped body during compact drawer closing and restores native navigation after settling", async () => {
-+    const store = await railLayoutStore();
-     vi.useFakeTimers();
-     const { rerender } = render(
--      panelSidebarTree({ target: panelSidebar("inbox"), compact: true }),
-+      panelSidebarTree({ store, target: panelSidebar("inbox"), compact: true }),
+@@ -431,9 +450,58 @@ describe("navigation panel sidebar composition", () => {
+       "/plugins/home/home/dashboard",
      );
-     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-     settleMobileToggle();
-@@ -592,7 +612,7 @@ describe("navigation panel sidebar composition", () => {
-     const rail = getRail();
-     expect(panel.dataset.state).toBe("open");
-     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
--    rerender(panelSidebarTree({ compact: true }));
-+    rerender(panelSidebarTree({ store, compact: true }));
-     expect(
-       screen.getByRole("navigation", { name: "Home navigation" }),
-     ).toBeTruthy();
-@@ -607,9 +627,10 @@ describe("navigation panel sidebar composition", () => {
-     expect(getRail()).toBe(rail);
-     expect(mountCounts.appSidebar).toBe(1);
    });
 -  it("uses the exact plugin scope/subpath and restores the same native rail/body on leaving or disabling the panel", () => {
++  it("gives the panel sidebar the back row and names it by the panel title without a visible label in the top list layout", async () => {
++    await registerNavigationPlugin();
++    const store = createStore();
++    store.set(sidebarNavigationProviderAtom, "navigation/top-list");
++    render(
++      <Provider store={store}>
++        {panelSidebarTree({ target: panelSidebar("inbox") })}
++      </Provider>,
++    );
++    expect(getAppSidebarBody().hidden).toBe(true);
++    expect(
++      screen.getByRole("link", { name: "Back to app" }).getAttribute("href"),
++    ).toBe("/");
++    expect(screen.queryByText("Home")).toBeNull();
++    expect(screen.getByRole("region", { name: "Home" })).toBe(
++      screen.getByTestId("plugin-sidebar-body"),
++    );
++    expect(
++      screen.getByRole("navigation", { name: "Home navigation" }).textContent,
++    ).toBe("home:inbox");
++  });
++  it("keeps the scoped body during compact drawer closing and restores native navigation after settling", async () => {
++    const store = await railLayoutStore();
++    vi.useFakeTimers();
++    const { rerender } = render(
++      panelSidebarTree({ store, target: panelSidebar("inbox"), compact: true }),
++    );
++    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
++    settleMobileToggle();
++    const panel = getMobilePanel();
++    const rail = getRail();
++    expect(panel.dataset.state).toBe("open");
++    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
++    rerender(panelSidebarTree({ store, compact: true }));
++    expect(
++      screen.getByRole("navigation", { name: "Home navigation" }),
++    ).toBeTruthy();
++    expect(getAppSidebarBody().hidden).toBe(true);
++    settleMobileToggle();
++    expect(
++      screen.queryByRole("navigation", { name: "Home navigation" }),
++    ).toBeNull();
++    expect(getAppSidebarBody().hidden).toBe(false);
++    expect(getMobilePanel()).toBe(panel);
++    expect(panel.dataset.state).toBe("closed");
++    expect(getRail()).toBe(rail);
++    expect(mountCounts.appSidebar).toBe(1);
++  });
 +  it("uses the exact plugin scope/subpath and restores the same native rail/body on leaving or disabling the panel", async () => {
 +    const store = await railLayoutStore();
      const { rerender } = render(
@@ -185,7 +199,7 @@ index 6dbf000..c1696b8 100644
      );
      const rail = getRail();
      const native = getAppSidebarBody();
-@@ -617,12 +638,12 @@ describe("navigation panel sidebar composition", () => {
+@@ -441,12 +509,12 @@ describe("navigation panel sidebar composition", () => {
      expect(
        screen.getByRole("navigation", { name: "Home navigation" }).textContent,
      ).toBe("home:inbox");
@@ -200,7 +214,7 @@ index 6dbf000..c1696b8 100644
      expect(
        screen.queryByRole("navigation", { name: "Home navigation" }),
      ).toBeNull();
-@@ -650,7 +671,8 @@ describe("navigation panel sidebar composition", () => {
+@@ -474,7 +542,8 @@ describe("navigation panel sidebar composition", () => {
        screen.queryByRole("navigation", { name: "Home navigation" }),
      ).toBeNull();
    });
@@ -210,7 +224,7 @@ index 6dbf000..c1696b8 100644
      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
      const error = vi.spyOn(console, "error").mockImplementation(() => {});
      const Broken = () => {
-@@ -658,19 +680,22 @@ describe("navigation panel sidebar composition", () => {
+@@ -482,19 +551,22 @@ describe("navigation panel sidebar composition", () => {
      };
      try {
        const { rerender } = render(
@@ -289,7 +303,7 @@ index 569ce46..dcfe768 100644
        "builtin:report-bug",
      ]);
 diff --git a/apps/app/src/components/plugin/pluginNavSidebarOrder.test.ts b/apps/app/src/components/plugin/pluginNavSidebarOrder.test.ts
-index da2a206..c8edfae 100644
+index f02cbf9..006f4f1 100644
 --- a/apps/app/src/components/plugin/pluginNavSidebarOrder.test.ts
 +++ b/apps/app/src/components/plugin/pluginNavSidebarOrder.test.ts
 @@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
@@ -299,8 +313,8 @@ index da2a206..c8edfae 100644
 +  DEFAULT_VISIBLE_SIDEBAR_NAVIGATION_KEYS,
    getPluginNavPanelKey,
    seedSkillsNavigationPreference,
-   togglePluginNavPanelVisibility,
-@@ -63,19 +64,17 @@ describe("seedSkillsNavigationPreference", () => {
+ } from "./pluginNavSidebarOrder";
+@@ -62,19 +63,17 @@ describe("seedSkillsNavigationPreference", () => {
  });
  
  describe("arrangePluginNavPanelPreferences", () => {
@@ -322,7 +336,7 @@ index da2a206..c8edfae 100644
        "calendar/agenda",
      ]);
      expect(result.ordered.map(getPluginNavPanelKey)).toEqual([
-@@ -84,12 +83,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+@@ -83,12 +82,7 @@ describe("arrangePluginNavPanelPreferences", () => {
        "docs/vault",
        "calendar/agenda",
      ]);
@@ -336,7 +350,7 @@ index da2a206..c8edfae 100644
      expect(result.normalizedVisibleKeys).toBeNull();
    });
  
-@@ -98,7 +92,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+@@ -97,7 +91,7 @@ describe("arrangePluginNavPanelPreferences", () => {
        panels: [github, docs, tasks],
        storedOrder: [],
        storedVisibleKeys: [],
@@ -345,7 +359,7 @@ index da2a206..c8edfae 100644
      });
  
      expect(result.visible).toEqual([]);
-@@ -115,7 +109,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+@@ -114,7 +108,7 @@ describe("arrangePluginNavPanelPreferences", () => {
        panels: [github, docs, tasks],
        storedOrder: ["future/main", "docs/vault", "github/pulls"],
        storedVisibleKeys: ["future/main", "github/pulls", "future/main"],
@@ -354,7 +368,7 @@ index da2a206..c8edfae 100644
      });
  
      expect(result.visible.map(getPluginNavPanelKey)).toEqual(["github/pulls"]);
-@@ -135,7 +129,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+@@ -134,7 +128,7 @@ describe("arrangePluginNavPanelPreferences", () => {
        panels: [github, docs, tasks],
        storedOrder: ["github/pulls", "docs/vault"],
        storedVisibleKeys: ["github/pulls", "docs/vault"],
@@ -363,7 +377,7 @@ index da2a206..c8edfae 100644
      });
  
      expect(result.visible.map(getPluginNavPanelKey)).toEqual([
-@@ -154,7 +148,7 @@ describe("arrangePluginNavPanelPreferences", () => {
+@@ -153,7 +147,7 @@ describe("arrangePluginNavPanelPreferences", () => {
        panels: [github, docs, tasks],
        storedOrder: ["tasks/board", "github/pulls", "docs/vault"],
        storedVisibleKeys: ["docs/vault", "tasks/board"],
@@ -372,7 +386,7 @@ index da2a206..c8edfae 100644
      });
  
      expect(result.visible.map(getPluginNavPanelKey)).toEqual([
-@@ -168,43 +162,40 @@ describe("arrangePluginNavPanelPreferences", () => {
+@@ -167,42 +161,39 @@ describe("arrangePluginNavPanelPreferences", () => {
      ]);
    });
  
@@ -428,7 +442,6 @@ index da2a206..c8edfae 100644
 +    expect(result.visibleKeys).toEqual(["github/pulls"]);
    });
  });
- 
 diff --git a/apps/app/src/components/plugin/pluginNavSidebarOrder.ts b/apps/app/src/components/plugin/pluginNavSidebarOrder.ts
 index 98e8f80..7b479fa 100644
 --- a/apps/app/src/components/plugin/pluginNavSidebarOrder.ts
@@ -477,7 +490,7 @@ index 98e8f80..7b479fa 100644
  
    return {
 diff --git a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
-index 91490c7..b33d387 100644
+index ac672d5..97d1f22 100644
 --- a/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
 +++ b/apps/app/src/components/sidebar/SidebarNavigationHost.test.tsx
 @@ -16,6 +16,7 @@ import type {
@@ -488,7 +501,7 @@ index 91490c7..b33d387 100644
  import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
  import { SidebarProvider } from "@/components/ui/sidebar";
  import {
-@@ -106,6 +107,13 @@ function registerPlugin(setup: (app: PluginAppBuilder) => void) {
+@@ -107,6 +108,13 @@ function registerPlugin(setup: (app: PluginAppBuilder) => void) {
    );
  }
  
@@ -502,7 +515,7 @@ index 91490c7..b33d387 100644
  function registerDocsPanel() {
    setPluginSlotRegistrations(
      "garden",
-@@ -151,10 +159,14 @@ function renderHost(
+@@ -154,10 +162,14 @@ function renderHost(
      splitEnabled?: boolean;
      compact?: boolean;
      store?: ReturnType<typeof createStore>;
@@ -517,25 +530,23 @@ index 91490c7..b33d387 100644
    return render(
      <Provider store={store}>
        <MemoryRouter initialEntries={[THREAD_PATH]}>
-@@ -460,11 +472,12 @@ describe("sidebar navigation providers", () => {
+@@ -459,6 +471,14 @@ describe("sidebar navigation providers", () => {
      });
    });
  
--  it("draws the bundled Rail when no other plugin provides navigation", () => {
--    renderHost();
 +  it("draws the bundled Top list when no other plugin provides navigation", () => {
 +    renderHost("__automatic__", { visibleKeys: "defaults" });
- 
--    expect(region().dataset.sidebarNavigationPlacement).toBe("rail");
--    expect(screen.getByTestId("app-nav-rail")).toBeDefined();
++
 +    expect(region().dataset.sidebarNavigationPlacement).toBe("list");
 +    expect(screen.getByTestId("sidebar-navigation-list")).toBeDefined();
 +    expect(screen.queryByTestId("app-nav-rail")).toBeNull();
-   });
- 
++  });
++
    it("lets an installed plugin draw the navigation above the thread list from the shared model", () => {
+     registerPlugin((app) =>
+       app.slots.experimental_sidebarNavigation({
 diff --git a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
-index a575189..5b74b51 100644
+index fab249b..ff42430 100644
 --- a/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
 +++ b/apps/app/src/components/sidebar/SidebarNavigationList.test.tsx
 @@ -1,5 +1,6 @@
@@ -545,7 +556,7 @@ index a575189..5b74b51 100644
    cleanup,
    fireEvent,
    render,
-@@ -72,6 +73,7 @@ const ALL_KEYS = [
+@@ -67,6 +68,7 @@ const ALL_KEYS = [
    "__bb__/skills",
    "garden/docs",
  ];
@@ -553,7 +564,7 @@ index a575189..5b74b51 100644
  
  function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
    const location = useLocation();
-@@ -100,16 +102,19 @@ function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
+@@ -95,16 +97,19 @@ function ListHarness({ splitEnabled }: { splitEnabled: boolean }) {
  function renderList(
    initialPath: string,
    options: {
@@ -576,10 +587,33 @@ index a575189..5b74b51 100644
    }
    return render(
      <Provider store={store}>
-@@ -215,6 +220,86 @@ describe("SidebarNavigationList", () => {
-     ]);
-   });
+@@ -195,6 +200,121 @@ afterEach(() => {
+ });
  
+ describe("SidebarNavigationList", () => {
++  it("labels each visible destination in a row and puts hidden ones, New thread included, behind More", async () => {
++    renderList(THREAD_PATH, {
++      visibleKeys: ["__bb__/extensions", "garden/docs"],
++    });
++
++    expect(rowLabels()).toEqual(["Plugins", "Docs", "More"]);
++
++    fireEvent.keyDown(within(list()).getByRole("button", { name: "More" }), {
++      key: "Enter",
++    });
++    const menu = await screen.findByTestId("sidebar-navigation-more-menu");
++    expect(
++      within(menu)
++        .getAllByRole("menuitem")
++        .map((item) => item.textContent),
++    ).toEqual([
++      "New thread",
++      "Search threads",
++      "Skills",
++      "Customize navigation",
++    ]);
++  });
++
 +  it("shows only New thread and Search threads before the user customizes, with every other destination under More", async () => {
 +    renderList(THREAD_PATH, { visibleKeys: "defaults" });
 +
@@ -660,11 +694,23 @@ index a575189..5b74b51 100644
 +    expect(rowLabels()).toEqual(["New thread", "Plugins", "More"]);
 +  });
 +
-   it("scrolls the destinations, New thread among them, keeping More in view", () => {
-     renderList(THREAD_PATH);
- 
++  it("scrolls the destinations, New thread among them, keeping More in view", () => {
++    renderList(THREAD_PATH);
++
++    const destinations = screen.getByTestId("sidebar-navigation-destinations");
++    expect(destinations.className).toContain("overflow-y-auto");
++    expect(
++      rowButtons(destinations).map((button) => button.textContent),
++    ).toEqual(["New thread", "Plugins", "Skills", "Docs"]);
++    const more = within(list()).getByRole("button", { name: "More" });
++    expect(destinations.contains(more)).toBe(false);
++  });
++
+   it("hides New thread from Customize like any other row", async () => {
+     const store = createStore();
+     renderList(THREAD_PATH, { store });
 diff --git a/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx b/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
-index 98f24c2..c385ae0 100644
+index 6444b1b..ea39c9a 100644
 --- a/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
 +++ b/apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx
 @@ -54,7 +54,10 @@ import {
@@ -712,7 +758,7 @@ index 98f24c2..c385ae0 100644
    }
    return render(
      <Provider store={store}>
-@@ -436,7 +444,9 @@ describe("Rail", () => {
+@@ -450,7 +458,9 @@ describe("Rail", () => {
        }),
      );
  
@@ -723,7 +769,7 @@ index 98f24c2..c385ae0 100644
  
      expect(railButton("Automations")).toBeDefined();
    });
-@@ -455,7 +465,7 @@ describe("Rail", () => {
+@@ -469,7 +479,7 @@ describe("Rail", () => {
          hideFromNavigation: false,
        },
      ]);
@@ -732,7 +778,7 @@ index 98f24c2..c385ae0 100644
      const remembered = railButton("Demo board");
  
      act(() => {
-@@ -493,7 +503,7 @@ describe("Rail", () => {
+@@ -507,7 +517,7 @@ describe("Rail", () => {
          hideFromNavigation: false,
        },
      ]);
@@ -741,7 +787,7 @@ index 98f24c2..c385ae0 100644
  
      fireEvent.click(railButton("Demo board"));
  
-@@ -516,7 +526,7 @@ describe("Rail", () => {
+@@ -530,7 +540,7 @@ describe("Rail", () => {
          hideFromNavigation: false,
        },
      ]);
@@ -750,7 +796,7 @@ index 98f24c2..c385ae0 100644
      expect(railButton("Ghost board")).toBeDefined();
  
      act(() => markPluginFrontendsSettled());
-@@ -541,7 +551,9 @@ describe("Rail", () => {
+@@ -555,7 +565,9 @@ describe("Rail", () => {
        pluginId: AUTOMATIONS_PLUGIN_ID,
        path: AUTOMATIONS_PLUGIN_PANEL_PATH,
      });
@@ -761,7 +807,7 @@ index 98f24c2..c385ae0 100644
      expect(currentRailLabels()).toEqual([]);
  
      act(() => {
-@@ -788,6 +800,17 @@ describe("Rail", () => {
+@@ -809,6 +821,17 @@ describe("Rail", () => {
      ).toBe("warning");
    });
  
@@ -882,10 +928,10 @@ index 5d8ed2c..27a1d54 100644
    const orderedKeys = useMemo(
      () => ordered.map(getPluginNavPanelKey),
 diff --git a/docs/api_to_audit.md b/docs/api_to_audit.md
-index bf3e90a..5f65ccc 100644
+index af5f676..3ec569f 100644
 --- a/docs/api_to_audit.md
 +++ b/docs/api_to_audit.md
-@@ -2742,7 +2742,7 @@ in the sidebar header. Exclusive.
+@@ -2955,7 +2955,7 @@ in the sidebar header. Exclusive.
  `sidebar.navigationProvider` picks the provider by plugin key: the bundled
  Navigation plugin's `navigation/rail` or `navigation/top-list`, another
  plugin's key, or `__automatic__` (the default: the first registered provider
@@ -894,7 +940,7 @@ index bf3e90a..5f65ccc 100644
  `navigation/navigation` read as `__automatic__`.
  
  The registration declares `placement`, `rail` or `list` (the default). bb lays
-@@ -2774,7 +2774,7 @@ navigations that has no `headerComponent`.
+@@ -2987,7 +2987,7 @@ navigations that has no `headerComponent`.
  
  Before plugin frontends settle, a pinned provider, or the provider Automatic
  last chose, reserves the placement it last had and draws nothing until it
@@ -903,7 +949,7 @@ index bf3e90a..5f65ccc 100644
  frontends settle, a missing pinned provider falls back like Automatic, and
  with no provider at all the sidebar uses the list placement and says no
  navigation plugin is enabled. A crashing provider is replaced by the
-@@ -2794,7 +2794,7 @@ the navigation model. Rail's header is its New thread button, registered as
+@@ -3007,7 +3007,7 @@ the navigation model. Rail's header is its New thread button, registered as
  2. **Boundary.** Verify providers can express useful navigation without the
     drawer, thread list, footer, resize handle, Settings, or shortcuts.
  3. **Arbitration.** Confirm Automatic preferring the first installed
@@ -913,10 +959,10 @@ index bf3e90a..5f65ccc 100644
  4. **Loading.** Confirm an empty region in the remembered placement, now
     also for the bundled Navigation plugin at every boot, is acceptable.
 diff --git a/docs/configuration.md b/docs/configuration.md
-index 0995d0b..33340c6 100644
+index 334607c..cce3307 100644
 --- a/docs/configuration.md
 +++ b/docs/configuration.md
-@@ -1023,7 +1023,7 @@ list|get|set|reset` or `sdk.system.uiPreferences` (see
+@@ -1062,7 +1062,7 @@ list|get|set|reset` or `sdk.system.uiPreferences` (see
  | Key                                   | Value                                                                                                                                                                                                         |
  | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
  | `sidebar.threadListProvider`          | Plugin key or `__automatic__` (default): the first installed thread list plugin other than the bundled `thread-list/thread-list`, else the bundled one                                                        |
@@ -925,7 +971,7 @@ index 0995d0b..33340c6 100644
  | `composer.provider`                   | Plugin key or `__automatic__` (default): the composer that draws the input box                                                                                                                                |
  | `diff.provider`                       | Plugin key, `__builtin__` (bb's diff), or `__automatic__` (default)                                                                                                                                           |
  | `sourceCode.provider`                 | Plugin key, `__builtin__` (bb's source viewer), or `__automatic__` (default)                                                                                                                                  |
-@@ -1033,7 +1033,7 @@ list|get|set|reset` or `sdk.system.uiPreferences` (see
+@@ -1073,7 +1073,7 @@ list|get|set|reset` or `sdk.system.uiPreferences` (see
  | `codeFence.byLanguage`                | JSON map of code fence language to plugin key or `__builtin__` (bb's code block); a missing language is Automatic                                                                                             |
  | `messageDirective.byName`             | JSON map of directive name to plugin key or `__builtin__` (show as text); a name several plugins claim shows a plugin picker in the message until it is listed                                                |
  | `sidebar.pluginPanelOrder`            | Navigation destination order                                                                                                                                                                                  |
@@ -934,7 +980,7 @@ index 0995d0b..33340c6 100644
  | `sidebar.footerOrder`                 | Footer action order                                                                                                                                                                                           |
  | `sidebar.hiddenFooterItems`           | Footer actions moved into More                                                                                                                                                                                |
  | `sidebar.updates.providerCli`         | `true` (default) counts provider CLI updates in the sidebar update button; `false` leaves them out of its count, card, and the card's update button (Settings → Updates and `bb updates` still list them)     |
-@@ -1065,24 +1065,28 @@ footer can also be edited from its More menu or Settings → Appearance → Side
+@@ -1105,24 +1105,28 @@ footer can also be edited from its More menu or Settings → Appearance → Side
  footer.
  
  The bundled Navigation plugin draws the navigation. Its default layout,
@@ -979,10 +1025,10 @@ index 0995d0b..33340c6 100644
  toggle; legacy `__builtin__` and `navigation/navigation` read as
  `__automatic__`. Disabling the Navigation plugin with no other navigation
 diff --git a/packages/domain/src/ui-preferences.ts b/packages/domain/src/ui-preferences.ts
-index 29498d3..b0a1c08 100644
+index 0c62092..ed5b58f 100644
 --- a/packages/domain/src/ui-preferences.ts
 +++ b/packages/domain/src/ui-preferences.ts
-@@ -160,7 +160,7 @@ export const uiPreferenceDefinitions = {
+@@ -161,7 +161,7 @@ export const uiPreferenceDefinitions = {
    "sidebar.visiblePluginPanels": defineUiPreference(
      uiPreferenceStringListSchema.nullable(),
      null,
@@ -991,7 +1037,7 @@ index 29498d3..b0a1c08 100644
    ),
    "sidebar.navigationProvider": defineUiPreference(
      uiPreferenceStringSchema.transform((value) =>
-@@ -169,7 +169,7 @@ export const uiPreferenceDefinitions = {
+@@ -170,7 +170,7 @@ export const uiPreferenceDefinitions = {
          : value,
      ),
      "__automatic__",
@@ -1001,10 +1047,10 @@ index 29498d3..b0a1c08 100644
    "sidebar.threadListProvider": defineUiPreference(
      uiPreferenceStringSchema.transform((value) =>
 diff --git a/packages/plugin-sdk/src/app-contract.ts b/packages/plugin-sdk/src/app-contract.ts
-index ba5b026..76ad96c 100644
+index 91f2034..7dddc24 100644
 --- a/packages/plugin-sdk/src/app-contract.ts
 +++ b/packages/plugin-sdk/src/app-contract.ts
-@@ -3174,8 +3174,8 @@ export interface PluginThreadListRegistration {
+@@ -3231,8 +3231,8 @@ export interface PluginThreadListRegistration {
   * Draw the sidebar's navigation: New thread, Plugins, Skills, Automations,
   * plugin panels, and More, plus optional controls in the sidebar header.
   * Exclusive (see "Exclusive slots" in the Plugin Guide): bb's bundled
@@ -1016,10 +1062,10 @@ index ba5b026..76ad96c 100644
   * by the Navigation plugin's provider for the same placement.
   *
 diff --git a/packages/templates/src/templates/bb-guide-customization.md b/packages/templates/src/templates/bb-guide-customization.md
-index 7ea1bdb..9d99743 100644
+index de2d7bb..b69360c 100644
 --- a/packages/templates/src/templates/bb-guide-customization.md
 +++ b/packages/templates/src/templates/bb-guide-customization.md
-@@ -374,39 +374,40 @@ choice sits with what it changes: Settings → Appearance for the composer,
+@@ -398,39 +398,40 @@ choice sits with what it changes: Settings → Appearance for the composer,
  thread list, navigation, renderers and header title, Appearance → Markdown
  for code blocks and directives, and Settings → Files → File openers.
  
@@ -1088,13 +1134,13 @@ index 7ea1bdb..9d99743 100644
  Footer actions: `sidebar.footerOrder` and `sidebar.hiddenFooterItems` are
  string lists of `builtin:settings` (top list only), `builtin:mobile`,
 diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
-index 9556575..459ee3c 100644
+index 9ff4e58..04011c6 100644
 --- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
 +++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-core-slots.md
-@@ -98,8 +98,9 @@ Slot props contracts (versioned, additive-only):
+@@ -102,8 +102,9 @@ Slot props contracts (versioned, additive-only):
    only that overlay. Use a content script instead for DOM enhancement that does
    not need React context. Experimental: see `docs/api_to_audit.md`.
- - `navPanel` → `{ subPath: string }` — owns the whole route at
+ - `navPanel` → `{ subPath: string, experimental_search?: string }` — owns the whole route at
 -  `/plugins/<pluginId>/<path>/*` and gets its own navigation rail destination. `subPath`
 -  is the route remainder after the panel root (`""` at the root) as it appears
 +  `/plugins/<pluginId>/<path>/*` and gets its own sidebar navigation
@@ -1103,7 +1149,7 @@ index 9556575..459ee3c 100644
    in the URL, with each segment still percent-encoded, so deep links like
    `/plugins/notes/notes/work/my%20ideas.md` land with
    `subPath: "work/my%20ideas.md"`; decode each segment with
-@@ -168,9 +169,9 @@ Slot props contracts (versioned, additive-only):
+@@ -180,9 +181,9 @@ Slot props contracts (versioned, additive-only):
    `experimental_sidebar` is a component that receives the same `{ subPath }`
    as the page and replaces the thread list while the panel's route is active,
    for example a list of the panel's items. BB renders it in the same section

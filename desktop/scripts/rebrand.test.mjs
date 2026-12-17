@@ -1637,6 +1637,11 @@ test("conversation labels change while routes, mentions and operating-system thr
   const ui = { kind: "jsx-text", file: "apps/app/src/Test.tsx" };
   const convert = (value) => rebrandString(value, ui, rules).result;
   assert.equal(convert("Archive threads?"), "Archive tasks?");
+  assert.equal(convert("held_by like 'thread:%'"), "held_by like 'thread:%'");
+  assert.equal(
+    convert(`threads.${PLACEHOLDER} takes thread IDs`),
+    `threads.${PLACEHOLDER} takes task IDs`,
+  );
   assert.equal(convert("Thread not found"), "Task not found");
   assert.equal(convert("Threads"), "Tasks");
   assert.equal(
