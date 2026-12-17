@@ -2242,6 +2242,7 @@ describe("1ma-sidebar with the bots block", () => {
       );
       await threadLink(group, fork.id).click();
       await page.waitForURL((url) => url.href.includes(fork.id));
+      await waitDrawn(page, page.getByText("revised", { exact: true }), "fork-reply");
       const info = page.getByTestId("thread-info-tab").getByRole("button");
       const preview = page.getByRole("button", { name: "View bot instructions" });
       const openPanel = page.getByRole("button", { name: "Show right panel" });
