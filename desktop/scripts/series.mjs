@@ -55,10 +55,17 @@ function patchFiles(patch) {
 // Applies every patch it can. A patch that does not apply is left out and
 // reported, and the rest are still tried, so one run lists all the work a new
 // bb release needs (a later patch may fail only because an earlier one is out).
-export function applySeries(out, patchesDir, log = () => {}) {
+export function applySeries(out, patchesDir, log = () => {}, privateBuild = false) {
   const names = readdirSync(patchesDir)
     .filter((name) => name.endsWith(".patch"))
     .toSorted();
+  if (privateBuild) {
+    const extra = readdirSync(path.join(patchesDir, "private"))
+      .filter((name) => name.endsWith(".patch"))
+      .toSorted();
+    if (!extra.length) throw new Error("missing private patches");
+    names.push(...extra.map((name) => `private/${name}`));
+  }
   const applied = [];
   const failed = [];
   for (const name of names) {

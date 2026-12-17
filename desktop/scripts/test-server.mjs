@@ -55,7 +55,7 @@ export function installTarball(tarball, install) {
   };
 }
 
-export async function startServer(installed, dataDir) {
+export async function startServer(installed, dataDir, overrides = {}) {
   const [serverPort, daemonPort] = [await freePort(), await freePort()];
   const base = `http://127.0.0.1:${serverPort}`;
   const child = spawn(
@@ -69,7 +69,10 @@ export async function startServer(installed, dataDir) {
       String(daemonPort),
       "--no-in-app-updates",
     ],
-    { env: { ...process.env, BB_LOG_LEVEL: "warn", BB_TELEMETRY: "false" }, stdio: "inherit" },
+    {
+      env: { ...process.env, BB_LOG_LEVEL: "warn", BB_TELEMETRY: "false", ...overrides },
+      stdio: "inherit",
+    },
   );
   const get = async (route) => {
     const response = await fetch(`${base}${route}`);

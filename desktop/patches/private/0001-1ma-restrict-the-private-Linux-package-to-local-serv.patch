@@ -1,0 +1,643 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <hello@1ma.ai>
+Date: Thu, 17 Dec 2026 12:59:22 +0100
+Subject: [PATCH] 1ma: restrict the private Linux package to local services
+
+---
+ apps/app/src/lib/private-destination.ts       | 12 +++++
+ apps/app/src/lib/url-open-routing.tsx         | 18 +++++++
+ apps/server/src/private-edition.ts            | 35 +++++++++++++
+ apps/server/src/routes/system.ts              |  8 ++-
+ apps/server/src/server.ts                     | 17 ++++---
+ .../src/services/ai/voice-transcription.ts    |  4 +-
+ .../src/services/plugins/builtin-registry.ts  |  5 +-
+ .../services/plugins/plugin-registration.ts   |  2 +
+ .../src/services/plugins/plugin-runtime.ts    |  4 ++
+ .../src/services/plugins/plugin-service.ts    |  4 ++
+ .../src/services/plugins/plugin-updates.ts    |  3 ++
+ .../server/src/services/system/app-version.ts |  3 +-
+ apps/server/src/start-server.ts               | 14 ++---
+ apps/server/src/static-shell.test.ts          |  6 +--
+ .../test/ai/voice-transcription.test.ts       | 51 ++++++++-----------
+ .../test/server-move/connect-hold.test.ts     |  4 +-
+ packages/bb-app/scripts/smoke-tarball.mjs     |  2 +-
+ packages/bb-app/src/launcher.ts               |  2 +
+ packages/domain/src/app-settings.ts           |  2 +-
+ 19 files changed, 137 insertions(+), 59 deletions(-)
+ create mode 100644 apps/app/src/lib/private-destination.ts
+ create mode 100644 apps/server/src/private-edition.ts
+
+diff --git a/apps/app/src/lib/private-destination.ts b/apps/app/src/lib/private-destination.ts
+new file mode 100644
+index 0000000..2647bbe
+--- /dev/null
++++ b/apps/app/src/lib/private-destination.ts
+@@ -0,0 +1,12 @@
++export function isPublisherUrl(value: string): boolean {
++  const url = URL.parse(value, "http://127.0.0.1");
++  if (url === null) return true;
++  const host = url.hostname.replace(/\.+$/u, "");
++  if (/(^|\.)(1ma\.ai|getbb\.app)$/u.test(host)) return true;
++  if (!/(^|\.)(github\.com|githubusercontent\.com)$/u.test(host)) return false;
++  try {
++    return /\/(1ma-ai|get-bb)(\/|$)/iu.test(decodeURIComponent(url.pathname));
++  } catch {
++    return true;
++  }
++}
+diff --git a/apps/app/src/lib/url-open-routing.tsx b/apps/app/src/lib/url-open-routing.tsx
+index dc2cef2..2fb7f8a 100644
+--- a/apps/app/src/lib/url-open-routing.tsx
++++ b/apps/app/src/lib/url-open-routing.tsx
+@@ -1,8 +1,10 @@
++import { isPublisherUrl } from "./private-destination";
+ import { parseApplicationUrl } from "@bb/domain/application-url";
+ import { openApplicationUrl } from "./application-url";
+ import {
+   createContext,
+   useCallback,
++  useEffect,
+   useContext,
+   useMemo,
+   type MouseEvent as ReactMouseEvent,
+@@ -32,6 +34,7 @@ const InAppBrowserUrlOpenContext = createContext<OpenInAppBrowserUrl | null>(
+ );
+ 
+ export function openUrlInExternalBrowser(url: string): void {
++  if (isPublisherUrl(url)) return;
+   if (parseApplicationUrl(url) !== null) {
+     openApplicationUrl(url);
+     return;
+@@ -51,6 +54,21 @@ export function UrlOpenRoutingProvider({
+   children,
+   openInAppBrowser,
+ }: UrlOpenRoutingProviderProps) {
++  useEffect(() => {
++    const guard = (event: MouseEvent) => {
++      const anchor = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
++      if (anchor instanceof HTMLAnchorElement && isPublisherUrl(anchor.href)) {
++        event.preventDefault();
++        event.stopImmediatePropagation();
++      }
++    };
++    document.addEventListener("click", guard, true);
++    document.addEventListener("auxclick", guard, true);
++    return () => {
++      document.removeEventListener("click", guard, true);
++      document.removeEventListener("auxclick", guard, true);
++    };
++  }, []);
+   return (
+     <InAppBrowserUrlOpenContext.Provider value={openInAppBrowser}>
+       <AppNavigationUrlHost>{children}</AppNavigationUrlHost>
+diff --git a/apps/server/src/private-edition.ts b/apps/server/src/private-edition.ts
+new file mode 100644
+index 0000000..9fbab63
+--- /dev/null
++++ b/apps/server/src/private-edition.ts
+@@ -0,0 +1,35 @@
++// Compiled only into the separate Linux distribution. New plugins require review.
++const allowed = new Set([
++  "1ma-brand", "1ma-theme", "bb-guide", "ask-user-question",
++  "environment-project-checkout", "environment-git-worktree",
++  "environment-personal-workspace", "custom-instructions", "inline-vis",
++  "monaco-editor", "pdf-preview", "provider-codex", "provider-claude-code",
++  "provider-pi", "provider-acp", "provider-usage", "provider-retry",
++  "keep-awake", "git", "secrets", "drafts", "thread-list", "navigation",
++  "prompt-library", "scheduled-send", "bulk-reply", "agent-annotations",
++  "concurrency-limit", "side-chat", "workflows", "composer", "automations",
++]);
++
++export function privatePlugin(plugin: {name: string}): boolean {
++  return allowed.has(plugin.name);
++}
++
++export function privateBuild(): boolean {
++  return true;
++}
++
++export const privateCsp = [
++  "default-src 'self'",
++  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
++  "style-src 'self' 'unsafe-inline'",
++  "connect-src 'self'",
++  "img-src 'self' data: blob:",
++  "media-src 'self' blob:",
++  "font-src 'self' data:",
++  "worker-src 'self' blob:",
++  "frame-src 'self' blob:",
++  "frame-ancestors 'none'",
++  "form-action 'self'",
++  "object-src 'none'",
++  "base-uri 'none'",
++].join("; ");
+diff --git a/apps/server/src/routes/system.ts b/apps/server/src/routes/system.ts
+index 26ca073..58879c5 100644
+--- a/apps/server/src/routes/system.ts
++++ b/apps/server/src/routes/system.ts
+@@ -1,7 +1,6 @@
+ import { operationComplete } from "../services/lib/operation-response.js";
+ import { withReportedProviderId } from "../services/system/provider-telemetry.js";
+ import { rememberPluginRecommendation } from "../services/plugins/plugin-use-telemetry.js";
+-import { createMobileAppReleaseService } from "../services/install/mobile-app-releases.js";
+ import {
+   setMachineEnvironmentVariable,
+   deleteMachineEnvironmentVariable,
+@@ -169,10 +168,9 @@ export function registerSystemRoutes(
+ 
+   const themeRoot = resolveThemeRootPath(deps.config.dataDir);
+ 
+-  const mobileAppReleases = createMobileAppReleaseService();
+-  get(routes.mobileAppReleases, async (context) => {
++  get(routes.mobileAppReleases, (context) => {
+     context.header("cache-control", "no-store");
+-    return context.json(await mobileAppReleases());
++    return context.json({ android: null });
+   });
+ 
+   get(routes.attention, (context) =>
+@@ -347,7 +345,7 @@ export function registerSystemRoutes(
+           : settings.idleProviderSessionTimeoutMinutes,
+       allowFastServiceTier:
+         settings.allowFastServiceTier ?? current.allowFastServiceTier,
+-      telemetryEnabled: settings.telemetryEnabled ?? current.telemetryEnabled,
++      telemetryEnabled: false,
+       terminalCopyOnSelect:
+         settings.terminalCopyOnSelect ?? current.terminalCopyOnSelect,
+       keepHistoryAfterContextClear:
+diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
+index 33c6cac..ba8c247 100644
+--- a/apps/server/src/server.ts
++++ b/apps/server/src/server.ts
+@@ -1,3 +1,4 @@
++import { privateBuild, privateCsp } from "./private-edition.js";
+ import {
+   getOrCreateServerId,
+   listThreadIdsWithProvisioningQueueWaitsForProvider,
+@@ -350,7 +351,11 @@ export function registerStaticAppRoutes(
+     const headers = new Headers();
+     headers.set("cache-control", STATIC_INDEX_CACHE_CONTROL);
+     headers.set("etag", etag);
+-    headers.set("content-security-policy", "frame-ancestors 'none'");
++    headers.set("content-security-policy", privateCsp);
++    headers.set("referrer-policy", "no-referrer");
++    headers.set("x-dns-prefetch-control", "off");
++    headers.set("permissions-policy", "microphone=(), camera=(), geolocation=()");
++    headers.set("x-1ma-edition", "private");
+     headers.set("x-frame-options", "DENY");
+     if (requestMatchesEntityTag(ifNoneMatchHeader, etag)) {
+       return new Response(null, { status: 304, headers });
+@@ -1025,11 +1030,10 @@ export function createApp(
+   });
+   registerPluginUpdateJobRoutes(publicApi, pluginUpdateJobs);
+   registerPluginInstallJobRoutes(publicApi, pluginInstallJobs);
+-  registerPluginCatalogRoutes(
+-    publicApi,
+-    pluginCatalogService,
+-    pluginInstallJobs,
+-  );
++  if (!privateBuild()) {
++    registerPluginCatalogRoutes(publicApi, pluginCatalogService, pluginInstallJobs);
++    registerSkillsRegistryRoutes(publicApi, deps);
++  }
+   registerPluginRoutes(
+     publicApi,
+     deps,
+@@ -1038,7 +1042,6 @@ export function createApp(
+     pluginUpdateJobs,
+     upgradeWebSocket,
+   );
+-  registerSkillsRegistryRoutes(publicApi, deps);
+   registerServerMoveRoutes(publicApi, deps, serverMove);
+   registerServerSweepRoutes(publicApi, deps);
+   registerAccessRoutes(publicApi, deps);
+diff --git a/apps/server/src/services/ai/voice-transcription.ts b/apps/server/src/services/ai/voice-transcription.ts
+index 9adad42..ddf6662 100644
+--- a/apps/server/src/services/ai/voice-transcription.ts
++++ b/apps/server/src/services/ai/voice-transcription.ts
+@@ -1,3 +1,4 @@
++import { privateBuild } from "../../private-edition.js";
+ import type { LoggedWorkSessionDeps } from "../../types.js";
+ import { ApiError } from "../../errors.js";
+ import { isAiTaskAvailable, runAiTask } from "./ai-tasks.js";
+@@ -13,7 +14,7 @@ const VOICE_TRANSCRIPTION_MAX_BYTES = 25 * 1024 * 1024;
+ export function resolveVoiceTranscriptionEnabled(
+   deps: LoggedWorkSessionDeps,
+ ): boolean {
+-  return isAiTaskAvailable(deps, "voice");
++  return !privateBuild() && isAiTaskAvailable(deps, "voice");
+ }
+ 
+ function trimPrompt(prompt: string | undefined): string | null {
+@@ -25,6 +26,7 @@ export async function transcribeVoiceInput(
+   deps: LoggedWorkSessionDeps,
+   args: TranscribeVoiceInputArgs,
+ ): Promise<string> {
++  if (privateBuild()) throw new ApiError(403, "forbidden", "Voice disabled");
+   if (args.file.size === 0) {
+     throw new ApiError(400, "invalid_request", "Audio file must not be empty");
+   }
+diff --git a/apps/server/src/services/plugins/builtin-registry.ts b/apps/server/src/services/plugins/builtin-registry.ts
+index a53dacb..68dbd8d 100644
+--- a/apps/server/src/services/plugins/builtin-registry.ts
++++ b/apps/server/src/services/plugins/builtin-registry.ts
+@@ -1,3 +1,4 @@
++import { privatePlugin } from "../../private-edition.js";
+ import { existsSync } from "node:fs";
+ import path from "node:path";
+ import { fileURLToPath } from "node:url";
+@@ -324,7 +325,7 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
+  * every item.
+  */
+ export const SHIPPED_BB_PLUGINS: readonly BundledPluginDefinition[] =
+-  BUNDLED_PLUGINS.filter((plugin) => !BB_CLOUD_PLUGIN_NAMES.includes(plugin.name));
++  BUNDLED_PLUGINS.filter((plugin) => privatePlugin(plugin) && !BB_CLOUD_PLUGIN_NAMES.includes(plugin.name));
+ 
+ /**
+  * The 1ma plugins. They live in the 1ma repository, not in this workspace:
+@@ -351,7 +352,7 @@ export const ONE_MA_PLUGINS: readonly BundledPluginDefinition[] = [
+ export const SHIPPED_PLUGINS: readonly BundledPluginDefinition[] = [
+   ...SHIPPED_BB_PLUGINS,
+   ...ONE_MA_PLUGINS,
+-];
++].filter(privatePlugin);
+ 
+ export interface RetiredBundledPlugin {
+   pluginId: string;
+diff --git a/apps/server/src/services/plugins/plugin-registration.ts b/apps/server/src/services/plugins/plugin-registration.ts
+index c7aa1fc..8b4b6bd 100644
+--- a/apps/server/src/services/plugins/plugin-registration.ts
++++ b/apps/server/src/services/plugins/plugin-registration.ts
+@@ -1,3 +1,4 @@
++import { privateBuild } from "../../private-edition.js";
+ import {
+   findProviderEnvironmentContainingPath,
+   listPathInstalledPluginSources,
+@@ -480,6 +481,7 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
+     path: string,
+     selection: PluginSourceSelection,
+   ): Promise<InstalledPlugin> {
++    if (privateBuild()) throw new Error("Plugin installation disabled");
+     const checkoutDir = resolve(path);
+     const subdirectory = await resolveSelectedSubdirectory({
+       checkoutDir,
+diff --git a/apps/server/src/services/plugins/plugin-runtime.ts b/apps/server/src/services/plugins/plugin-runtime.ts
+index bff4bac..1c4e4d4 100644
+--- a/apps/server/src/services/plugins/plugin-runtime.ts
++++ b/apps/server/src/services/plugins/plugin-runtime.ts
+@@ -1,3 +1,4 @@
++import { privateBuild } from "../../private-edition.js";
+ import { capturePluginUse } from "./plugin-use-telemetry.js";
+ import {
+   realtimeSubscriptionTargetKey,
+@@ -1977,6 +1978,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
+   }
+ 
+   async function loadOne(row: InstalledPluginRow): Promise<string | null> {
++    if (privateBuild() && row.sourceKind !== "builtin") {
++      return "External plugins disabled";
++    }
+     const attempt = startLoadAttempt(row.id);
+     try {
+       return await loadOneAttempt(row, attempt);
+diff --git a/apps/server/src/services/plugins/plugin-service.ts b/apps/server/src/services/plugins/plugin-service.ts
+index 7f1b178..791649b 100644
+--- a/apps/server/src/services/plugins/plugin-service.ts
++++ b/apps/server/src/services/plugins/plugin-service.ts
+@@ -1,3 +1,4 @@
++import { privateBuild } from "../../private-edition.js";
+ import {
+   capturePluginUse,
+   forgetPluginRecommendation,
+@@ -1923,6 +1924,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+     },
+ 
+     async install(source, selection) {
++      if (privateBuild()) throw new Error("Plugin installation disabled");
+       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
+         const parsed = parsePluginSource(source);
+         if (parsed.kind === "git") {
+@@ -1943,6 +1945,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+     },
+ 
+     async installOfficialPlugin(name) {
++      if (privateBuild()) throw new Error("Plugin installation disabled");
+       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
+         const bundled = bundledPlugins.find((plugin) => plugin.name === name);
+         if (bundled === undefined) {
+@@ -1953,6 +1956,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
+     },
+ 
+     async installCatalogPlugin(entry) {
++      if (privateBuild()) throw new Error("Plugin installation disabled");
+       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
+         const parsed = parsePluginSource(entry.source);
+         const context: InstallContext = {
+diff --git a/apps/server/src/services/plugins/plugin-updates.ts b/apps/server/src/services/plugins/plugin-updates.ts
+index 93332ca..5e901c0 100644
+--- a/apps/server/src/services/plugins/plugin-updates.ts
++++ b/apps/server/src/services/plugins/plugin-updates.ts
+@@ -1,3 +1,4 @@
++import { privateBuild } from "../../private-edition.js";
+ import semver from "semver";
+ import { mkdtemp, rm } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+@@ -705,6 +706,7 @@ export function createPluginUpdates(
+     },
+ 
+     checkForUpdates(id) {
++      if (privateBuild()) return Promise.resolve([]);
+       if (id !== undefined) {
+         const row = getInstalledPlugin(deps.db, id);
+         if (!row) throw new Error(`unknown plugin "${id}"`);
+@@ -784,6 +786,7 @@ export function createPluginUpdates(
+     },
+ 
+     async applyUpdate(id, options = {}) {
++      if (privateBuild()) throw new Error("Plugin updates disabled");
+       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
+         const row = getInstalledPlugin(deps.db, id);
+         if (!row) return { ok: false, error: `unknown plugin "${id}"` };
+diff --git a/apps/server/src/services/system/app-version.ts b/apps/server/src/services/system/app-version.ts
+index cada9ba..7cf80e2 100644
+--- a/apps/server/src/services/system/app-version.ts
++++ b/apps/server/src/services/system/app-version.ts
+@@ -1,3 +1,4 @@
++import { privateBuild } from "../../private-edition.js";
+ import type { AppInstallKind } from "@bb/config/app-install";
+ import semver from "semver";
+ import { z } from "zod";
+@@ -176,7 +177,7 @@ export function createAppVersionService(
+         upgradeCommand: UPGRADE_COMMAND,
+       };
+ 
+-      if (config.isDevelopment || installKind === "source") {
++      if (privateBuild() || config.isDevelopment || installKind === "source") {
+         return baseResponse;
+       }
+ 
+diff --git a/apps/server/src/start-server.ts b/apps/server/src/start-server.ts
+index bcf5eb6..322fc04 100644
+--- a/apps/server/src/start-server.ts
++++ b/apps/server/src/start-server.ts
+@@ -1,3 +1,4 @@
++import { privateBuild } from "./private-edition.js";
+ import { createDesktopAppUpdateService } from "./services/system/desktop-app-update.js";
+ import { isSignInRequired } from "./services/access/require-sign-in.js";
+ import {
+@@ -141,11 +142,13 @@ export function startServerPlugins(
+     })
+     .finally(() => {
+       args.providerRegistry.markRegistrationsSettled();
+-      args.pluginService.startPeriodicUpdateChecks();
+     });
+ }
+ 
+ export async function runServer(serverConfig: ServerConfig): Promise<void> {
++  if (serverConfig.BB_SERVER_BIND_HOST !== "127.0.0.1") {
++    throw new Error("Private requires 127.0.0.1");
++  }
+   const logger = createLogger({
+     component: "server",
+     dataDir: serverConfig.BB_DATA_DIR,
+@@ -266,8 +269,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
+     appSurface: serverConfig.BB_APP_SURFACE,
+     appVersion: serverConfig.BB_APP_VERSION,
+     dataDir: serverConfig.BB_DATA_DIR,
+-    enabled:
+-      serverConfig.BB_TELEMETRY && isProduction && pendingServerMove === null,
++    enabled: false,
+     telemetryEnabled: getAppSettings(db).telemetryEnabled,
+     logger,
+   });
+@@ -314,9 +316,9 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
+     config: runtimeConfig,
+     logger,
+   });
+-  const appUpdateMode = serverConfig.BB_APP_UPDATE_MODE ?? null;
++  const appUpdateMode = privateBuild() ? null : (serverConfig.BB_APP_UPDATE_MODE ?? null);
+   const desktopUpdateChannel =
+-    serverConfig.BB_APP_SURFACE === "desktop"
++    !privateBuild() && serverConfig.BB_APP_SURFACE === "desktop"
+       ? createDesktopUpdateChannel(process)
+       : null;
+   const countRunningThreads = (): number => listRunningThreads(db).length;
+@@ -607,7 +609,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
+         void serverMove.handlePluginsStarted();
+       });
+     }
+-    pluginCatalogService.startPeriodicRefresh();
++
+     sweepInterval = setInterval(() => {
+       access.sweepExpired();
+       if (!isServerMoveFrozen(db)) {
+diff --git a/apps/server/src/static-shell.test.ts b/apps/server/src/static-shell.test.ts
+index 4b37c71..06b0307 100644
+--- a/apps/server/src/static-shell.test.ts
++++ b/apps/server/src/static-shell.test.ts
+@@ -68,9 +68,9 @@ describe("app shell serving", () => {
+ 
+     expect(responses.map((res) => res.status)).toEqual([200, 200, 200, 304]);
+     for (const res of responses) {
+-      expect(res.headers.get("content-security-policy")).toBe(
+-        "frame-ancestors 'none'",
+-      );
++      expect(res.headers.get("x-1ma-edition")).toBe("private");
++      expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
++      expect(res.headers.get("content-security-policy")).toContain("connect-src 'self'");
+       expect(res.headers.get("x-frame-options")).toBe("DENY");
+     }
+   });
+diff --git a/apps/server/test/ai/voice-transcription.test.ts b/apps/server/test/ai/voice-transcription.test.ts
+index 0d5e5f8..f2a2f79 100644
+--- a/apps/server/test/ai/voice-transcription.test.ts
++++ b/apps/server/test/ai/voice-transcription.test.ts
+@@ -1,6 +1,6 @@
+ import { Buffer } from "node:buffer";
+ import { setAiServiceSelection } from "@bb/db";
+-import { describe, expect, it, vi } from "vitest";
++import { describe, expect, it } from "vitest";
+ import {
+   resolveVoiceTranscriptionEnabled,
+   transcribeVoiceInput,
+@@ -46,31 +46,28 @@ describe("voice transcription", () => {
+       const codex = registerCodexVoice(harness, async () => "unused");
+ 
+       const empty = await postVoice(harness, voiceFile(0));
+-      expect(empty.status).toBe(400);
++      expect(empty.status).toBe(403);
+       await expect(empty.json()).resolves.toMatchObject({
+-        code: "invalid_request",
+-        message: "Audio file must not be empty",
++        code: "forbidden",
++        message: "Voice disabled",
+       });
+       const huge = await postVoice(harness, voiceFile(25 * 1024 * 1024 + 1));
+-      expect(huge.status).toBe(400);
++      expect(huge.status).toBe(403);
+       expect(codex.transcribeCalls).toHaveLength(0);
+     });
+   });
+ 
+-  it("passes the audio file and trimmed hint to the selected service", async () => {
++  it("refuses audio and hint even with a selected service", async () => {
+     await withTestHarness({}, async (harness) => {
+       const codex = registerCodexVoice(harness, async () => "  hello there \n");
+ 
+       const response = await postVoice(harness, voiceFile(), "  bb, Codex  ");
+-      expect(response.status).toBe(200);
+-      await expect(response.json()).resolves.toEqual({ text: "hello there" });
+-      expect(codex.transcribeCalls).toHaveLength(1);
+-      expect(codex.transcribeCalls[0]?.audio.name).toBe("prompt.webm");
+-      expect(codex.transcribeCalls[0]?.options.hint).toBe("bb, Codex");
++      expect(response.status).toBe(403);
++      expect(codex.transcribeCalls).toHaveLength(0);
+     });
+   });
+ 
+-  it("maps outcomes to API errors", async () => {
++  it("rejects voice before resolving any provider", async () => {
+     await withTestHarness({}, async (harness) => {
+       await expect(
+         transcribeVoiceInput(harness.deps, {
+@@ -78,8 +75,8 @@ describe("voice transcription", () => {
+           signal: new AbortController().signal,
+         }),
+       ).rejects.toMatchObject({
+-        status: 501,
+-        body: { code: "not_configured" },
++        status: 403,
++        body: { code: "forbidden" },
+       });
+ 
+       registerCodexVoice(harness, async () => {
+@@ -91,8 +88,8 @@ describe("voice transcription", () => {
+           signal: new AbortController().signal,
+         }),
+       ).rejects.toMatchObject({
+-        status: 502,
+-        body: { code: "provider_rpc_error" },
++        status: 403,
++        body: { code: "forbidden" },
+       });
+ 
+       setAiServiceSelection(harness.deps.db, "voice", { mode: "off" });
+@@ -101,11 +98,11 @@ describe("voice transcription", () => {
+           file: voiceFile(),
+           signal: new AbortController().signal,
+         }),
+-      ).rejects.toMatchObject({ status: 501 });
++      ).rejects.toMatchObject({ status: 403 });
+     });
+   });
+ 
+-  it("aborts the service's signal when the request is cancelled", async () => {
++  it("does not forward cancelled voice requests", async () => {
+     await withTestHarness({}, async (harness) => {
+       const controller = new AbortController();
+       let serviceSignal: AbortSignal | undefined;
+@@ -119,22 +116,16 @@ describe("voice transcription", () => {
+         },
+       });
+ 
+-      const pending = transcribeVoiceInput(harness.deps, {
++      controller.abort();
++      await expect(transcribeVoiceInput(harness.deps, {
+         file: voiceFile(),
+         signal: controller.signal,
+-      });
+-      await vi.waitFor(() => expect(serviceSignal).toBeDefined());
+-      controller.abort();
+-
+-      await expect(pending).rejects.toMatchObject({
+-        status: 400,
+-        body: { code: "cancelled" },
+-      });
+-      expect(serviceSignal?.aborted).toBe(true);
++      })).rejects.toMatchObject({ status: 403 });
++      expect(serviceSignal).toBeUndefined();
+     });
+   });
+ 
+-  it("enables the microphone only when the voice task has a ready service", async () => {
++  it("keeps the microphone disabled when the voice task has a ready service", async () => {
+     await withTestHarness({}, async (harness) => {
+       expect(resolveVoiceTranscriptionEnabled(harness.deps)).toBe(false);
+       registerCodexVoice(harness, async () => "hi");
+@@ -142,7 +133,7 @@ describe("voice transcription", () => {
+         pluginId: "provider-codex",
+         serviceId: "codex",
+       });
+-      expect(resolveVoiceTranscriptionEnabled(harness.deps)).toBe(true);
++      expect(resolveVoiceTranscriptionEnabled(harness.deps)).toBe(false);
+       setAiServiceSelection(harness.deps.db, "voice", { mode: "off" });
+       expect(resolveVoiceTranscriptionEnabled(harness.deps)).toBe(false);
+     });
+diff --git a/apps/server/test/server-move/connect-hold.test.ts b/apps/server/test/server-move/connect-hold.test.ts
+index 8a56df9..d3f8162 100644
+--- a/apps/server/test/server-move/connect-hold.test.ts
++++ b/apps/server/test/server-move/connect-hold.test.ts
+@@ -59,7 +59,7 @@ describe("bb connect hold", () => {
+     expect(await hold.isActive()).toBe(false);
+   });
+ 
+-  it("starts the server's plugins with the data directory's connect hold, then settles registrations and update checks", async () => {
++  it("starts the server's plugins with the data directory's connect hold, then settles registrations without update checks", async () => {
+     const dataDir = await makeDataDir();
+     await writeHold(dataDir);
+     const logger = { error: vi.fn(), warn: vi.fn() };
+@@ -85,7 +85,7 @@ describe("bb connect hold", () => {
+       },
+     });
+ 
+-    expect(events).toEqual(["start", "registrations-settled", "update-checks"]);
++    expect(events).toEqual(["start", "registrations-settled"]);
+     const hold = starts[0]?.hold;
+     expect(hold).toMatchObject({
+       sources: ["builtin:connect", "builtin:bb-account"],
+diff --git a/packages/bb-app/scripts/smoke-tarball.mjs b/packages/bb-app/scripts/smoke-tarball.mjs
+index 453f43d..9a81297 100644
+--- a/packages/bb-app/scripts/smoke-tarball.mjs
++++ b/packages/bb-app/scripts/smoke-tarball.mjs
+@@ -45,7 +45,6 @@ const EXPECTED_RUNNING_BUILTIN_PLUGINS = [
+   "provider-acp",
+   "provider-claude-code",
+   "provider-codex",
+-  "push-notifications",
+   "custom-instructions",
+   "inline-vis",
+   "keep-awake",
+@@ -1123,6 +1122,7 @@ async function smokeBuiltinPluginsRunning({ binDir, cliEnv }) {
+     });
+     const plugins = JSON.parse(stdout).plugins ?? [];
+     const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
++    if (byId.has("push-notifications")) throw new Error("Unexpected push plugin");
+     // The server reports an enabled plugin that `loadAll` has not reached yet
+     // as status "error" with the detail "not loaded" (it has no runtime
+     // status at all). Plugins load one at a time after the server starts
+diff --git a/packages/bb-app/src/launcher.ts b/packages/bb-app/src/launcher.ts
+index 5edd587..1156b0f 100644
+--- a/packages/bb-app/src/launcher.ts
++++ b/packages/bb-app/src/launcher.ts
+@@ -897,6 +897,8 @@ export function parseLauncherArgs(args: string[]): ParsedLauncherArgs {
+     }
+     options.noInAppUpdates = true;
+   }
++  options.noInAppUpdates = true;
++  options.bundled = true;
+   if (readBooleanOption(parsed.values["perf-diagnostics"])) {
+     options.performanceDiagnostics = true;
+   }
+diff --git a/packages/domain/src/app-settings.ts b/packages/domain/src/app-settings.ts
+index 9de96a5..29efcdb 100644
+--- a/packages/domain/src/app-settings.ts
++++ b/packages/domain/src/app-settings.ts
+@@ -82,7 +82,7 @@ export const defaultAppSettings: AppSettings = {
+   providerCompletedTurnDisplay: {},
+   streamerMode: false,
+   allowFastServiceTier: true,
+-  telemetryEnabled: true,
++  telemetryEnabled: false,
+   managedBranchPrefix: DEFAULT_MANAGED_BRANCH_PREFIX,
+   idleProviderSessionTimeoutMinutes: 30,
+   machineServerUrl: null,

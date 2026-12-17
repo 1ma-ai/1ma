@@ -1,0 +1,102 @@
+name: Private Linux
+on:
+  workflow_dispatch:
+  push:
+    branches: ["private/**"]
+permissions:
+  contents: read
+concurrency:
+  group: private-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  BB_DESKTOP_RELEASE_CHANNEL: latest
+jobs:
+  linux-server:
+    name: Linux server package (bb-app tarball)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: bb-src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.x"
+      - name: Install the desktop tooling
+        working-directory: ${{ github.workspace }}
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts --filter 1ma-desktop-tooling
+      - name: Prepare bb with the 1ma patches, assets and rebrand
+        working-directory: ${{ github.workspace }}
+        run: |
+          node desktop/scripts/prepare.mjs --private --out bb-src
+          # bb-src sits inside this checkout; drop the tooling's packages so bb resolves only its own.
+          rm -rf node_modules desktop/node_modules
+      - name: Number the build (the next bb patch, as a prerelease naming this run)
+        run: |
+          set -euo pipefail
+          version="$(node "$GITHUB_WORKSPACE/desktop/scripts/version.mjs" next \
+            "$(jq -r .version packages/bb-app/package.json)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")"
+          node scripts/bump-version.mjs "$version"
+          jq --arg version "$version" '.version = $version' 1ma-provenance.json > "$RUNNER_TEMP/provenance.json"
+          mv "$RUNNER_TEMP/provenance.json" 1ma-provenance.json
+          echo "1ma $version"
+      - name: Enable the pnpm version bb pins
+        run: |
+          corepack enable
+          pnpm --version
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/upstream.json') }}
+          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Put the 1ma plugins in as built-in plugins
+        run: node "$GITHUB_WORKSPACE/desktop/scripts/embed-plugins.mjs" "$PWD"
+      - name: Typecheck the server and the plugins the 1ma patches touch, as bb's CI does
+        run: pnpm exec turbo run --concurrency=2 typecheck --filter=@bb/server --filter=@bb/app --filter=./plugins/* --continue --output-logs=errors-only
+      - name: Build the server package and smoke-test its tarball, as bb does before publishing
+        run: pnpm exec turbo run --concurrency=2 smoke:tarball --filter=bb-app --force --output-logs=new-only
+      - name: Test Private shell, startup and voice with synthetic requests
+        run: |
+          pnpm --filter @bb/server exec vitest run --maxWorkers=2 src/static-shell.test.ts test/server-move/connect-hold.test.ts test/ai/voice-transcription.test.ts
+      - name: Pack the server package
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/server"
+          (cd packages/bb-app && npm pack --pack-destination "$RUNNER_TEMP/server" --json > "$RUNNER_TEMP/pack.json")
+          packed="$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")"
+          version="$(jq -r .version packages/bb-app/package.json)"
+          mv "$RUNNER_TEMP/server/$packed" "$RUNNER_TEMP/server/1ma-server-${version}.tgz"
+          cp 1ma-provenance.json "$RUNNER_TEMP/server/"
+      - name: Stage the complete installation and exercise it offline
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          out="$RUNNER_TEMP/private"
+          mkdir -p "$stage" "$out" "$RUNNER_TEMP/probe"
+          jq -e '.edition == "private"' 1ma-provenance.json
+          cp 1ma-provenance.json "$stage/"
+          npm install --prefix "$stage" --no-audit --no-fund "$RUNNER_TEMP"/server/1ma-server-*.tgz
+          version="$(jq -r .version packages/bb-app/package.json)"
+          archive="1ma-private-$version-linux-x64.tar.gz"
+          tar -C "$stage" -czf "$out/$archive" node_modules 1ma-provenance.json
+          (cd "$out" && sha256sum "$archive" > SHA256SUMS)
+          tar -C "$RUNNER_TEMP/probe" -xzf "$out/$archive"
+          sudo unshare --net -- bash -ec '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env HOME="$3" PATH="$4" "$5" "$6" "$7" "$8"
+          ' private "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$(command -v node)" \
+            "$GITHUB_WORKSPACE/desktop/scripts/smoke-private.mjs" "$RUNNER_TEMP/probe" "$PWD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 1ma-private-linux-x64
+          path: ${{ runner.temp }}/private/*
+          if-no-files-found: error
