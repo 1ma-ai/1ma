@@ -58,16 +58,31 @@ export async function exerciseTask(base, root, packageDir, tools) {
     page.on("console", (msg) => {
       if (msg.type() === "error") console.error(msg.text().slice(0, 200));
     });
+    page.on("response", (response) => {
+      if (response.status() >= 400)
+        console.log(response.status(), new URL(response.url()).pathname);
+    });
     await page.goto(base);
-    await page
-      .getByRole("button", { name: "Skip setup" })
-      .click({ timeout: 15000 })
-      .catch(() => {});
+    const advance = async (step, button = "Continue") => {
+      await page.getByRole("heading", { name: step, exact: true }).waitFor();
+      await page.getByRole("button", { name: button, exact: true }).click();
+    };
+    await advance("Connect a coding agent");
+    await advance("Add your projects", /^(Continue|Import [0-9]+ projects?)$/u);
+    await advance("Make 1ma yours");
+    await advance("Use 1ma away from this computer", "Start using 1ma");
+    await waitFor("saved first-run settings", 30000, async () =>
+      Boolean((await server.api("GET", "/system/config")).generalSettings.onboardingCompletedAt),
+    );
     await page.goto(`${base}/projects/${project}/threads/${task.id}`);
     await page
       .getByText("Private turn passed", { exact: true })
       .first()
-      .waitFor({ timeout: 30000 });
+      .waitFor({ timeout: 30000 })
+      .catch(async (error) => {
+        console.error(page.url(), (await page.locator("body").innerText()).slice(0, 1200));
+        throw error;
+      });
     assert.deepEqual([...external], []);
     console.log("Chromium rendered the offline agent response without external requests");
   } finally {

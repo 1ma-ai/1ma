@@ -7,8 +7,8 @@ Subject: [PATCH] 1ma: restrict the private Linux package to local services
  apps/app/src/lib/private-destination.ts       | 12 +++++
  apps/app/src/lib/url-open-routing.tsx         | 18 +++++++
  apps/server/src/private-edition.ts            | 35 +++++++++++++
- apps/server/src/routes/system.ts              |  8 ++-
- apps/server/src/server.ts                     | 17 ++++---
+ apps/server/src/routes/system.ts              | 16 ++----
+ apps/server/src/server.ts                     | 22 +++++---
  .../src/services/ai/voice-transcription.ts    |  4 +-
  .../src/services/plugins/builtin-registry.ts  |  5 +-
  .../services/plugins/plugin-registration.ts   |  2 +
@@ -20,10 +20,11 @@ Subject: [PATCH] 1ma: restrict the private Linux package to local services
  apps/server/src/static-shell.test.ts          |  6 +--
  .../test/ai/voice-transcription.test.ts       | 51 ++++++++-----------
  .../test/server-move/connect-hold.test.ts     |  4 +-
+ .../test/system/local-helper-ports.test.ts    |  7 +--
  packages/bb-app/scripts/smoke-tarball.mjs     |  2 +-
  packages/bb-app/src/launcher.ts               |  2 +
  packages/domain/src/app-settings.ts           |  2 +-
- 19 files changed, 137 insertions(+), 59 deletions(-)
+ 20 files changed, 145 insertions(+), 71 deletions(-)
  create mode 100644 apps/app/src/lib/private-destination.ts
  create mode 100644 apps/server/src/private-edition.ts
 
@@ -132,7 +133,7 @@ index 0000000..9fbab63
 +  "base-uri 'none'",
 +].join("; ");
 diff --git a/apps/server/src/routes/system.ts b/apps/server/src/routes/system.ts
-index 26ca073..58879c5 100644
+index 26ca073..bfde651 100644
 --- a/apps/server/src/routes/system.ts
 +++ b/apps/server/src/routes/system.ts
 @@ -1,7 +1,6 @@
@@ -156,7 +157,29 @@ index 26ca073..58879c5 100644
    });
  
    get(routes.attention, (context) =>
-@@ -347,7 +345,7 @@ export function registerSystemRoutes(
+@@ -223,12 +221,6 @@ export function registerSystemRoutes(
+   async function buildSystemConfigResponse(serverUrl: string) {
+     const keybindingOverrides = readAppKeybindingOverrides();
+     const primaryHostId = resolvePrimaryHostId(deps);
+-    const localHelperPorts = [
+-      ...new Set([
+-        deps.config.hostDaemonPort,
+-        ...deps.hub.listDaemonLocalApiPorts(),
+-      ]),
+-    ];
+     const access = await serverAccessOverview(deps);
+     return {
+       serverId: access.serverId,
+@@ -253,7 +245,7 @@ export function registerSystemRoutes(
+       pluginThemes: pluginService.listThemes(),
+       featureFlags: deps.config.featureFlags,
+       hostDaemonPort: deps.config.hostDaemonPort,
+-      localHelperPorts,
++      localHelperPorts: [],
+       serverUrl,
+       primaryHostId,
+       primaryHostPlatform:
+@@ -347,7 +339,7 @@ export function registerSystemRoutes(
            : settings.idleProviderSessionTimeoutMinutes,
        allowFastServiceTier:
          settings.allowFastServiceTier ?? current.allowFastServiceTier,
@@ -166,7 +189,7 @@ index 26ca073..58879c5 100644
          settings.terminalCopyOnSelect ?? current.terminalCopyOnSelect,
        keepHistoryAfterContextClear:
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 33c6cac..ba8c247 100644
+index 33c6cac..6124ded 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -1,3 +1,4 @@
@@ -187,7 +210,7 @@ index 33c6cac..ba8c247 100644
      headers.set("x-frame-options", "DENY");
      if (requestMatchesEntityTag(ifNoneMatchHeader, etag)) {
        return new Response(null, { status: 304, headers });
-@@ -1025,11 +1030,10 @@ export function createApp(
+@@ -1025,11 +1030,15 @@ export function createApp(
    });
    registerPluginUpdateJobRoutes(publicApi, pluginUpdateJobs);
    registerPluginInstallJobRoutes(publicApi, pluginInstallJobs);
@@ -199,11 +222,16 @@ index 33c6cac..ba8c247 100644
 +  if (!privateBuild()) {
 +    registerPluginCatalogRoutes(publicApi, pluginCatalogService, pluginInstallJobs);
 +    registerSkillsRegistryRoutes(publicApi, deps);
++  } else {
++    publicApi.get("/plugin-catalog/search", (context) =>
++      context.json({ results: [], categories: [], collections: [] }),
++    );
++    publicApi.get("/marketplaces", (context) => context.json({ marketplaces: [] }));
 +  }
    registerPluginRoutes(
      publicApi,
      deps,
-@@ -1038,7 +1042,6 @@ export function createApp(
+@@ -1038,7 +1047,6 @@ export function createApp(
      pluginUpdateJobs,
      upgradeWebSocket,
    );
@@ -595,6 +623,31 @@ index 8a56df9..d3f8162 100644
      const hold = starts[0]?.hold;
      expect(hold).toMatchObject({
        sources: ["builtin:connect", "builtin:bb-account"],
+diff --git a/apps/server/test/system/local-helper-ports.test.ts b/apps/server/test/system/local-helper-ports.test.ts
+index 2eee5b9..81bd8a9 100644
+--- a/apps/server/test/system/local-helper-ports.test.ts
++++ b/apps/server/test/system/local-helper-ports.test.ts
+@@ -5,7 +5,7 @@ import { readJson } from "../helpers/json.js";
+ import { withTestHarness } from "../helpers/test-app.js";
+ 
+ describe("system config local helper ports", () => {
+-  it("advertises the primary port and distinct ports reported by connected daemons", async () => {
++  it("does not ask a remote browser to probe local helper ports", async () => {
+     await withTestHarness(async (harness) => {
+       harness.hub.recordDaemonSessionLocalApiPort("session-remote-1", 38_888);
+       harness.hub.registerDaemon(
+@@ -29,10 +29,7 @@ describe("system config local helper ports", () => {
+       const response = await harness.app.request("/api/v1/system/config");
+       const config = systemConfigResponseSchema.parse(await readJson(response));
+ 
+-      expect(config.localHelperPorts).toEqual([
+-        harness.config.hostDaemonPort,
+-        38_888,
+-      ]);
++      expect(config.localHelperPorts).toEqual([]);
+     });
+   });
+ });
 diff --git a/packages/bb-app/scripts/smoke-tarball.mjs b/packages/bb-app/scripts/smoke-tarball.mjs
 index 453f43d..9a81297 100644
 --- a/packages/bb-app/scripts/smoke-tarball.mjs

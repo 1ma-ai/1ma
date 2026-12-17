@@ -63,6 +63,7 @@ try {
   assert.equal(response.headers.get("content-security-policy"), policy.privateCsp);
   const read = async (route) => (await server.get("/api/v1/system/" + route)).json();
   const config = await read("config");
+  assert.deepEqual(config.localHelperPorts, []);
   assert.equal(config.voiceTranscriptionEnabled, false);
   assert.equal(config.generalSettings.telemetryEnabled, false);
   assert.equal((await read("version?force=true")).latestVersion, null);
