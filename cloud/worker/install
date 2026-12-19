@@ -10,14 +10,22 @@ for tool in bwrap socat sudo visudo systemd-tmpfiles; do command -v "$tool" >/de
 here=$(dirname "$(realpath "$0")")
 root=/opt/1ma-worker
 useradd --system --user-group --home-dir /var/lib/1ma-worker --no-create-home --shell /usr/sbin/nologin 1ma-worker
-usermod -aG 1ma-worker "$service"
+groupadd --system 1ma-channel
+usermod -aG 1ma-channel "$service"
+usermod -aG 1ma-channel 1ma-worker
 install -d -m 0700 -o 1ma-worker -g 1ma-worker /var/lib/1ma-worker
 install -d -m 0755 "$root"
 install -m 0755 "$here"/{launcher,sandbox}.py "$root"
 install -m 0644 "$here"/{adapter.py,inside.py,provider.json} "$root"
-install -m 0640 -g 1ma-worker "$here/proxy.json" "$root"
+install -m 0640 -g 1ma-channel "$here/proxy.json" "$root"
 install -m 0750 -g 1ma-worker "$binary" "$root/opencode"
-printf 'd /run/1ma-worker 2710 %s 1ma-worker -\n' "$service" > /etc/tmpfiles.d/1ma-worker.conf
+install -m 0750 -g 1ma-worker /usr/bin/bwrap "$root/bwrap"
+if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+  profile=/etc/apparmor.d/1ma-worker-bwrap
+  install -m 0644 "$here/1ma-worker.apparmor" "$profile"
+  apparmor_parser -r "$profile"
+fi
+printf 'd /run/1ma-worker 2710 %s 1ma-channel -\n' "$service" > /etc/tmpfiles.d/1ma-worker.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/1ma-worker.conf
 printf '%s ALL=(1ma-worker) NOPASSWD: %s/sandbox.py\n' "$service" "$root" > "$root/sudoers"
 visudo -cf "$root/sudoers"

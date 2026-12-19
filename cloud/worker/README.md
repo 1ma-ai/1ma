@@ -17,7 +17,12 @@ account. There is no route from that process to the host network.
    service PATH and keep provider installations and self-updates disabled. The installer
    creates a non-login worker, private state, boot-time socket directory and one sudo rule.
    The service must be able to run that command as the worker. Start it with its new groups.
-3. Provision `/opt/1ma-worker/proxy.json` as root, group `1ma-worker`, mode 0640.
+   On [Ubuntu with restricted user namespaces](https://documentation.ubuntu.com/release-notes/24.04/)
+   install AppArmor and its parser. The profile grants user namespace setup to a dedicated
+   copy of bubblewrap, executable only by root and the worker group. Keep the system policy
+   enabled. Refresh the private copy from the system package on each bubblewrap update with
+   `install -m 0750 -g 1ma-worker /usr/bin/bwrap /opt/1ma-worker/bwrap` while work is stopped.
+3. Provision `/opt/1ma-worker/proxy.json` as root, group `1ma-channel`, mode 0640.
    Use the dedicated loopback proxy port, its VM-scoped key and the permitted model alias.
    **All three values are readable by the worker.** The vendor credential belongs exclusively
    to the separate model proxy. Reserve this port for that proxy and have it enforce model,

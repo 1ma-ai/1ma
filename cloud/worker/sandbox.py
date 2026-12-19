@@ -24,7 +24,7 @@ else:
         mounts.extend(["--bind", str(path), "/home/worker" if name == "home" else "/workspace"])
 
 # Neither the parent of the two writable mounts nor the host project is mounted.
-os.execve("/usr/bin/bwrap", [
+os.execve(root / "bwrap", [
     "bwrap", "--unshare-user", "--disable-userns", "--unshare-pid", "--unshare-net",
     "--unshare-uts", "--unshare-ipc", "--unshare-cgroup", "--cap-drop", "ALL",
     "--new-session", "--die-with-parent", "--hostname", "worker",
