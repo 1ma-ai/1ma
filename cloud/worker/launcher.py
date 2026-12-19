@@ -1,0 +1,211 @@
+#!/usr/bin/python3 -I
+"""Trusted end of the ACP pipes. Only this process gets the service environment."""
+import asyncio
+import json
+import os
+import re
+import signal
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path("/opt/1ma-worker")
+RUNTIME = Path("/run/1ma-worker")
+SESSIONS = {"session/new", "session/load", "session/resume"}
+LIMIT = 8 * 1024 * 1024
+CLEAN = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+PIPE = asyncio.subprocess.PIPE
+
+
+def bridge_for(params, thread):
+    bridges = [s for s in params.get("mcpServers", []) if s["name"] == "bb-bridge"]
+    if not bridges:
+        return None
+    bridge, = bridges
+    ids = [e["value"] for e in bridge["env"] if e["name"] == "BB_ACP_DYNAMIC_TOOL_THREAD_ID"]
+    if not thread or ids != [thread] or bridge["args"][-1] != "--mcp-stdio":
+        raise ValueError("Unexpected tool bridge")
+    return bridge
+
+
+def for_worker(method, params, thread):
+    if method == "initialize":
+        return {"protocolVersion": params["protocolVersion"], "clientCapabilities": {}}
+    if method in SESSIONS:
+        tools = [] if bridge_for(params, thread) is None else [{
+            "name": "conversation", "command": "/usr/bin/python3",
+            "args": ["-I", "/adapter.py"], "env": [],
+        }]
+        return {"cwd": "/workspace", "mcpServers": tools,
+                **({} if method == "session/new" else {"sessionId": params["sessionId"]})}
+    if method in {"session/prompt", "session/cancel", "session/close", "session/set_model",
+                  "session/set_mode", "session/set_config_option"}:
+        return params
+    raise ValueError("Unsupported ACP operation")
+
+
+def can_forward(message):
+    if not isinstance(message, dict):
+        return False
+    if "method" not in message:
+        return "id" in message and ("result" in message or "error" in message)
+    return message["method"] == "session/update" and "id" not in message
+
+
+def allowed_call(params):
+    return params == {"name": "bot_read", "arguments": {}}
+
+
+async def send(stream, message):
+    stream.write(json.dumps(message, allow_nan=False, separators=(",", ":")).encode() + b"\n")
+    await stream.drain()
+
+
+async def stop(child):
+    if child.returncode is None:
+        child.terminate()
+        try:
+            await asyncio.wait_for(child.wait(), 2)
+        except TimeoutError:
+            child.kill()
+            await child.wait()
+
+
+async def read_bot(bridge):
+    # This descriptor comes only from the parent, never from the agent. Ask the
+    # supplied stdio server directly so its thread binding stays outside the jail.
+    env = {e["name"]: e["value"] for e in bridge["env"]
+           if e["name"].startswith("BB_ACP_DYNAMIC_TOOL")}
+    child = await asyncio.create_subprocess_exec(
+        bridge["command"], *bridge["args"], env={**CLEAN, **env}, cwd="/",
+        stdin=PIPE, stdout=PIPE, stderr=asyncio.subprocess.DEVNULL, limit=LIMIT)
+
+    async def request(number, method, params):
+        await send(child.stdin, {"jsonrpc": "2.0", "id": number, "method": method, "params": params})
+        while line := await child.stdout.readline():
+            reply = json.loads(line)
+            if reply.get("id") == number:
+                return reply["result"]
+        raise ValueError("Closed tool server")
+
+    try:
+        await request(1, "initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                        "clientInfo": {"name": "conversation", "version": "1"}})
+        await send(child.stdin, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return await request(2, "tools/call", {"name": "bot_read", "arguments": {}})
+    finally:
+        await stop(child)
+
+
+class Conversation:
+    def __init__(self, thread):
+        self.thread = thread
+        self.bridge = None
+        self.busy = False
+
+    async def tool(self, reader, writer):
+        try:
+            async with asyncio.timeout(15):
+                params = json.loads(await reader.readline())
+                if self.busy or self.bridge is None or not allowed_call(params):
+                    return
+                self.busy = True
+                try:
+                    await send(writer, await read_bot(self.bridge))
+                finally:
+                    self.busy = False
+        except (TimeoutError, KeyError, ValueError, OSError):
+            pass
+        finally:
+            writer.close()
+
+    async def incoming(self, reader, child):
+        while line := await reader.readline():
+            msg = json.loads(line)
+            method = msg["method"]
+            params = msg.get("params", {})
+            if method in SESSIONS:
+                self.bridge = bridge_for(params, self.thread)
+            if method == "session/close":
+                self.bridge = None
+            await send(child.stdin, {"jsonrpc": "2.0", "method": method,
+                                     **({"id": msg["id"]} if "id" in msg else {}),
+                                     "params": for_worker(method, params, self.thread)})
+
+
+async def outgoing(child):
+    while line := await child.stdout.readline():
+        msg = json.loads(line)
+        if can_forward(msg):
+            print(json.dumps(msg, allow_nan=False), flush=True)
+        elif isinstance(msg, dict) and "id" in msg:
+            await send(child.stdin, {"jsonrpc": "2.0", "id": msg["id"],
+                                     "error": {"code": -32601, "message": "Unavailable"}})
+        else:
+            raise ValueError("Unexpected ACP message")
+
+
+async def run(directory):
+    thread = os.environ.get("BB_THREAD_ID")
+    if thread is not None and not re.fullmatch(r"thr_[a-zA-Z0-9_-]{1,100}", thread):
+        raise ValueError("Invalid task")
+    session = Conversation(thread)
+    config = json.loads((ROOT / "proxy.json").read_text())
+    port = config["port"]
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError("Invalid proxy port")
+    directory.chmod(0o2750)
+    tools = await asyncio.start_unix_server(session.tool, directory / "tool", limit=4096)
+    (directory / "tool").chmod(0o660)
+    # socat connects to one fixed endpoint. The worker supplies no address.
+    proxy = await asyncio.create_subprocess_exec(
+        "/usr/bin/socat", f"UNIX-LISTEN:{directory}/model,mode=0660,fork,max-children=16",
+        f"TCP4:127.0.0.1:{port}", cwd="/", env=CLEAN, start_new_session=True,
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
+    try:
+        async with asyncio.timeout(5):
+            while not (directory / "model").exists():
+                if proxy.returncode is not None:
+                    raise RuntimeError("Proxy socket failed")
+                await asyncio.sleep(.01)
+        child = await asyncio.create_subprocess_exec(
+            "/usr/bin/sudo", "-n", "-u", "1ma-worker", "--", str(ROOT / "sandbox.py"),
+            directory.name, thread or "discovery", stdin=PIPE, stdout=PIPE,
+            cwd="/", env=CLEAN, limit=LIMIT)
+        try:
+            reader = asyncio.StreamReader(limit=LIMIT)
+            await asyncio.get_running_loop().connect_read_pipe(
+                lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
+            jobs = [asyncio.create_task(coro) for coro in
+                    (session.incoming(reader, child), outgoing(child), proxy.wait())]
+            done, pending = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
+            for job in pending:
+                job.cancel()
+            for job in done:
+                job.result()
+        finally:
+            await stop(child)
+    finally:
+        tools.close()
+        if proxy.returncode is None:
+            os.killpg(proxy.pid, signal.SIGTERM)
+        await proxy.wait()
+
+
+async def main():
+    task = asyncio.current_task()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, task.cancel)
+    with tempfile.TemporaryDirectory(dir=RUNTIME) as directory:
+        await run(Path(directory))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["acp"]:
+        sys.exit(64)
+    try:
+        asyncio.run(main())
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        sys.exit("Worker protocol or launch failed")

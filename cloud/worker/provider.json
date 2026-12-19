@@ -1,0 +1,8 @@
+[
+  {
+    "id": "opencode",
+    "displayName": "OpenCode",
+    "command": "/opt/1ma-worker/launcher.py",
+    "args": ["acp"]
+  }
+]
