@@ -33,7 +33,16 @@ The installer creates two non-login users, installs a dedicated Node runtime and
 
 Use integer nanodollars for the monthly limit, rates per token and costs. Require a vendor-enforced hard **combined** context bound, one completion per request, reliable prompt and completion counts including billed reasoning, flat per-token prices and no additional fees. Configure the full bound and maximum applicable rates. Do not admit a vendor until these assumptions have been verified. This is a text and function-calling adapter. It sends a single non-streaming request and adapts the final answer to OpenCode's event stream. No arbitrary routes, vendor headers, redirects, provider overrides or paid vendor tools.
 
-A single SQLite insert reserves the entire window at the higher rate before each attempt, including key checks. If even one full reservation does not fit, smaller calls are also refused. A lost reply, invalid usage or interruption retains the full reservation. Periods follow UTC dispatch time. WP8 can read `/var/lib/1ma-proxy/usage.db` through a trusted read-only report process. Return aggregates only. The `usage` table contains ISO UTC `time`, configured `model`, `purpose` (setup/chat), `input` and `output` token counts, `cost` and `outcome` (ok/unknown/reserved). Only ok rows are settled. The other rows have null counts and the reserved upper bound.
+A single SQLite insert reserves the entire window at the higher rate before each attempt, including key checks. If even one full reservation does not fit, smaller calls are also refused before dispatch and no row is added. Periods follow UTC dispatch time. Require the vendor to leave refused calls unbilled.
+
+WP8 can read `/var/lib/1ma-proxy/usage.db` through a trusted read-only report process. Return aggregates only. The `usage` table contains ISO UTC `time`, configured `model`, `purpose` (setup/chat), `input` and `output` token counts, `cost` and `outcome`. Sum all costs for the amount counted against the limit. Only `ok` rows have measured usage.
+
+| Outcome    | Meaning                                                                           | Token counts  | Cost                  |
+| ---------- | --------------------------------------------------------------------------------- | ------------- | --------------------- |
+| `ok`       | Validated completion                                                              | Vendor counts | Calculated from usage |
+| `refused`  | Vendor returned non-2xx other than 504 or 524                                     | Null          | Zero                  |
+| `unknown`  | HTTP 504 or 524, local timeout, lost reply, invalid or oversized success response | Null          | Full reservation      |
+| `reserved` | In progress or interrupted before reconciliation                                  | Null          | Full reservation      |
 
 ## Enrollment
 

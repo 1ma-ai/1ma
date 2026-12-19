@@ -38,7 +38,7 @@ test("setup, model and enrollment listeners are separate and only a tested key s
       input: 2,
       output: 3,
       context: 100,
-      limit: 630,
+      limit: 330,
     },
   });
   const dir = mkdtempSync(join(tmpdir(), "proxy-"));
@@ -108,6 +108,10 @@ test("setup, model and enrollment listeners are separate and only a tested key s
   assert.equal((await (await request(path, { data })).json()).company, config.company);
   assert.equal(await (await request(path, { data, key: "fixture-wrong-key" })).text(), "failed");
   assert.equal(gateway.key, undefined);
+  const refusal = gateway.db.prepare("SELECT * FROM usage").get();
+  assert.equal(refusal.purpose, "setup");
+  assert.equal(refusal.outcome, "refused");
+  assert.equal(refusal.cost, 0);
   assert.ok(active);
   assert.equal(await (await request(path, { data, key: secret })).text(), "saved");
   assert.equal((await request(path, { data, key: secret })).status, 404);

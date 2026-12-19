@@ -161,13 +161,15 @@ export class Gateway {
       const res = await this.send(endpoint, {
         method: "POST",
         headers: { authorization: "Bearer " + key, "content-type": "application/json" },
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(90000),
         body: JSON.stringify(data),
       });
       if (!res.ok) {
-        await res.body?.cancel();
-        throw Error("Denied");
+        await res.body?.cancel().catch(() => {});
+        if (res.status === 504 || res.status === 524) throw Error("Gateway timeout");
+        this.db.prepare("UPDATE usage SET cost=0,outcome='refused' WHERE rowid=?").run(id);
+        return { status: 502 };
       }
       const result = await bounded(res.body, 4 * 1024 * 1024);
       const { prompt_tokens: p, completion_tokens: c } = result.usage;

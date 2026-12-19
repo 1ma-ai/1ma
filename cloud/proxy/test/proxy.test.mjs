@@ -78,17 +78,35 @@ test("reject other routes, models and credentials and strip routing and billing 
   await call({ ...request, n: 20, provider: "other", service_tier: "priority" });
   const [url, opts] = upstream.mock.calls[0].arguments;
   assert.equal(url, policy.endpoint);
-  assert.equal(opts.redirect, "error");
+  assert.equal(opts.redirect, "manual");
   assert.equal(opts.headers.authorization, "Bearer " + vendor);
   assert.deepEqual(JSON.parse(opts.body), { model: "fixture", messages: request.messages });
 });
+for (const status of [307, 401, 402, 429, 503])
+  test(`vendor HTTP ${status} releases the reservation without exposing the reply`, async () => {
+    const { call, db, upstream, gateway } = setup();
+    upstream.mock.mockImplementationOnce(async () =>
+      Response.json({ error: vendor }, { status, headers: { location: "https://other.example/" } }),
+    );
+    if (status === 401) assert.equal(await gateway.verify(vendor), false);
+    else assert.deepEqual(await call(), { status: 502 });
+    const row = db.prepare("select * from usage").get();
+    assert.equal(row.outcome, "refused");
+    assert.equal(row.cost, 0);
+    assert.equal(row.input, null);
+    assert.equal(row.output, null);
+    assert.equal((await call()).status, 200);
+    assert.equal(upstream.mock.callCount(), 2);
+  });
 test("ambiguous charges survive restart and upstream failures cannot echo credentials", async () => {
   await Promise.all(
     [
       async () => {
         throw Error(vendor);
       },
-      async () => Response.json({ error: vendor }, { status: 401 }),
+      async () => Response.json({ error: vendor }, { status: 504 }),
+      async () => Response.json({ error: vendor }, { status: 524 }),
+      async () => Response.json({ ...response, padding: "x".repeat(4 * 1024 * 1024) }),
       async () => Response.json({ ...response, usage: null }),
       async () =>
         Response.json({
@@ -101,6 +119,9 @@ test("ambiguous charges survive restart and upstream failures cannot echo creden
       const result = await call();
       assert.ok(result.status >= 400);
       assert.ok(!JSON.stringify(result).includes(vendor));
+      const row = db.prepare("select * from usage").get();
+      assert.equal(row.outcome, "unknown");
+      assert.equal(row.cost, policy.context * policy.output);
       const next = new Gateway(db, policy, worker, upstream, file);
       assert.equal(
         (await next.chat("/v1/chat/completions", "Bearer " + worker, request)).status,

@@ -77,13 +77,14 @@ async function start(text) {
       redirect: "error",
     });
   try {
-    if (!data) return;
-    const reply = await post();
-    if (!reply.ok) return;
+    const reply = data ? await post() : null;
+    if (!reply?.ok) {
+      status.textContent = text.denied;
+      return;
+    }
     const info = await reply.json();
     get("company").textContent = "1ma · " + info.company;
     get("instructions").textContent = info.instructions;
-    status.textContent = "";
     panel.hidden = false;
     button.addEventListener("click", async () => {
       if (!input.value.trim() || button.disabled) return;
@@ -108,6 +109,7 @@ async function start(text) {
     });
   } catch {
     reset();
+    status.textContent = text.denied;
   }
 }
 
@@ -135,7 +137,7 @@ button:disabled{opacity:.6}
 </style><main><small id="company"></small><div hidden id="panel"><h1>${t.title}</h1>
 <p id="instructions"></p><label for="key">${t.label}</label>
 <input id="key" type="password" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false">
-<button id="save" type="button">${t.save}</button></div><p role="status" id="status">${t.denied}</p></main>
+<button id="save" type="button">${t.save}</button></div><p role="status" id="status"></p></main>
 <script nonce="${nonce}">(${start.toString()})(${JSON.stringify(t)})</script></html>`,
   };
 }
