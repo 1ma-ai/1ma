@@ -464,6 +464,7 @@ export function QuestionForm({
   const {
     density,
     promptShownAbove,
+    registerPromptAbove,
     shortcuts,
     actionShortcuts,
     registerChoiceHandler,
@@ -472,6 +473,18 @@ export function QuestionForm({
 
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentIndex] ?? null;
+  const promptAbove =
+    registerPromptAbove &&
+    totalQuestions === 1 &&
+    currentQuestion &&
+    isPlainPrompt(currentQuestion.prompt) &&
+    isCutFrom(promptShownAbove, currentQuestion.prompt)
+      ? currentQuestion.prompt
+      : null;
+  useLayoutEffect(() => {
+    if (promptAbove === null || !registerPromptAbove) return undefined;
+    return registerPromptAbove(promptAbove);
+  }, [promptAbove, registerPromptAbove]);
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === totalQuestions - 1;
   const canSubmit = useMemo(
@@ -645,9 +658,10 @@ export function QuestionForm({
           key={currentQuestion.id}
           density={density}
           showPrompt={
-            totalQuestions > 1 ||
-            currentQuestion.prompt !== promptShownAbove ||
-            !isPlainPrompt(currentQuestion.prompt)
+            promptAbove === null &&
+            (totalQuestions > 1 ||
+              currentQuestion.prompt !== promptShownAbove ||
+              !isPlainPrompt(currentQuestion.prompt))
           }
           disabled={disabled}
           question={currentQuestion}
@@ -729,4 +743,11 @@ const MARKDOWN_SIGNIFICANT_PROMPT =
 
 function isPlainPrompt(prompt: string): boolean {
   return !MARKDOWN_SIGNIFICANT_PROMPT.test(prompt);
+}
+
+function isCutFrom(shownAbove: string | null, prompt: string): boolean {
+  if (shownAbove === null || !shownAbove.endsWith("…")) return false;
+  const start = shownAbove.slice(0, -1).trimEnd();
+  const whole = prompt.trim();
+  return start.length > 0 && whole.length > start.length && whole.startsWith(start);
 }
