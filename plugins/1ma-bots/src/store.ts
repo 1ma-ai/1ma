@@ -34,7 +34,12 @@ import {
   KEY_HANDOFF_BOT_INDEX,
   KEY_HANDOFF_TABLE,
 } from "./integration-keys.js";
-import { SLACK_BOT_TABLES, SLACK_PROMPT_TABLE, SLACK_TABLES } from "./slack/store.js";
+import {
+  SLACK_BOT_TABLES,
+  SLACK_PEOPLE_TABLES,
+  SLACK_PROMPT_TABLE,
+  SLACK_TABLES,
+} from "./slack/store.js";
 import {
   TELEGRAM_ACCESS_TABLE,
   TELEGRAM_BOT_TABLES,
@@ -233,6 +238,7 @@ export const MIGRATIONS = [
   SLACK_TABLES,
   TELEGRAM_ACCESS_TABLE,
   SLACK_PROMPT_TABLE,
+  SLACK_PEOPLE_TABLES,
 ];
 
 interface SummaryRow {

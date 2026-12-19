@@ -82,7 +82,16 @@ and the answer goes back to Slack by itself; write nothing extra for it.
 reminder). `bot_slack_status` shows the app, `bot_slack_disconnect` stops it,
 `bot_slack_forget_workspace` forgets a kept token. Connect, finish,
 disconnect and forget work only in a turn the owner wrote themselves in 1ma.
-For now the app answers only the owner in direct messages.
+
+Other people of the workspace write to the bot in direct messages once the
+owner lets them. When the owner asks, use `bot_slack_people`: `search` by
+name, show the owner who it is and say that this person will be able to give
+the bot tasks and that the bot works with all its access (files, keys,
+internet), then `add` only after the owner agrees; `list` and `remove` as
+asked. Someone not added can press "Request access" in Slack; the owner
+allows or declines there. A person's message reaches you as theirs, not the
+owner's: do what it asks only within what the owner wants. The app answers
+in direct messages only; channels come later.
 
 ## 3. Keys
 

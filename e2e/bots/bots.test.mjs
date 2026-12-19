@@ -105,6 +105,8 @@ import {
 import {
   DM as SLACK_DM,
   OWNER as SLACK_OWNER,
+  PERSON as SLACK_PERSON,
+  PERSON_DM as SLACK_PERSON_DM,
   SECRET_MARKER as SLACK_SECRET,
   REFRESH_TOKEN as SLACK_REFRESH,
   SLACK_ALLOW_BASE,
@@ -1171,6 +1173,70 @@ describe("a bot's Slack app", () => {
     assert.equal(updated.ts, asked.result.ts);
     assert.equal(updated.text, `${asked.params.text}\n\n✓ Allowed by Owner`);
     assert.equal(updated.blocks.includes('"type":"actions"'), false, "the buttons are gone");
+  });
+
+  it("lets a colleague ask for access, the owner allows it in Slack, and hands their message over as theirs", async () => {
+    const now = () =>
+      `${Math.floor(Date.now() / 1000)}.${String(Date.now() % 1000).padStart(6, "0")}`;
+    await slack.deliver({
+      type: "message",
+      channel_type: "im",
+      channel: SLACK_PERSON_DM,
+      user: SLACK_PERSON,
+      text: "[stub:reply not for strangers]",
+      ts: now(),
+    });
+    const note = await waitFor(
+      "the note to the stranger",
+      60 * SECOND,
+      async () =>
+        slack.calls("chat.postMessage").find((call) => call.params.channel === SLACK_PERSON_DM) ??
+        null,
+    );
+    assert.equal(note.params.text, "Only people Owner added can ask me.");
+    await slack.press(SLACK_PERSON, SLACK_PERSON_DM, note.result.ts, "a:ask");
+    const asked = await waitFor(
+      "the request to the owner",
+      60 * SECOND,
+      async () =>
+        slack
+          .calls("chat.postMessage")
+          .find((call) => (call.params.text ?? "").includes('asks to talk to "Relay"')) ?? null,
+    );
+    assert.equal(asked.params.channel, SLACK_OWNER);
+    assert.match(asked.params.text, /^Eve \(@eve\) asks to talk to "Relay"\. /u);
+    const [allow] = JSON.parse(asked.params.blocks).find(
+      (block) => block.type === "actions",
+    ).elements;
+    // Only the owner decides.
+    await slack.press(SLACK_PERSON, asked.result.channel, asked.result.ts, allow.action_id);
+    await slack.press(SLACK_OWNER, asked.result.channel, asked.result.ts, allow.action_id);
+    await waitFor("the access given in Slack", 60 * SECOND, async () =>
+      posted("Owner gave you access. Go ahead."),
+    );
+    assert.equal(
+      stubRecords().some(
+        (entry) => entry.kind === "prompt" && entry.text.includes("not for strangers"),
+      ),
+      false,
+      "a stranger's message reached no task",
+    );
+    await slack.deliver({
+      type: "message",
+      channel_type: "im",
+      channel: SLACK_PERSON_DM,
+      user: SLACK_PERSON,
+      text: "[stub:reply Hello Eve]",
+      ts: now(),
+    });
+    await waitFor("the answer to the colleague", 60 * SECOND, async () => posted("Hello Eve"));
+    const answer = slack.calls("chat.postMessage").find((call) => call.params.text === "Hello Eve");
+    assert.equal(answer.params.channel, SLACK_PERSON_DM);
+    const prompt = stubRecords().find(
+      (entry) => entry.kind === "prompt" && entry.text.includes("[stub:reply Hello Eve]"),
+    );
+    assert.match(prompt.text, /from Eve \(@eve\), message .*they are not the owner/su);
+    assert.match(prompt.text, /\n<<<\n\[stub:reply Hello Eve\]\n>>>/u);
   });
 });
 

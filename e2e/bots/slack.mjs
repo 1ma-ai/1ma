@@ -25,6 +25,9 @@ export const APP_ID = "A0E2E";
 export const OWNER = "U0OWNER";
 export const BOT_USER = "U0BOT";
 export const DM = "D0OWNER";
+// A colleague in the workspace and their DM with the bot.
+export const PERSON = "U0EVE";
+export const PERSON_DM = "D0EVE";
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -123,18 +126,31 @@ export function fakeSlack() {
           }
         : { ok: false, error: "invalid_code" },
     "users.info": (params, token) =>
-      token === BOT_TOKEN && params.user === OWNER
-        ? {
-            ok: true,
-            user: {
-              id: OWNER,
-              name: "owner",
-              real_name: "Owner",
-              locale: "en-US",
-              profile: { display_name: "Owner" },
-            },
-          }
-        : { ok: false, error: "user_not_found" },
+      token !== BOT_TOKEN
+        ? { ok: false, error: "invalid_auth" }
+        : params.user === OWNER
+          ? {
+              ok: true,
+              user: {
+                id: OWNER,
+                name: "owner",
+                real_name: "Owner",
+                locale: "en-US",
+                profile: { display_name: "Owner" },
+              },
+            }
+          : params.user === PERSON
+            ? {
+                ok: true,
+                user: {
+                  id: PERSON,
+                  name: "eve",
+                  real_name: "Eve",
+                  locale: "en-US",
+                  profile: { display_name: "eve" },
+                },
+              }
+            : { ok: false, error: "user_not_found" },
     "apps.connections.open": (_params, token) =>
       token === APP_TOKEN
         ? { ok: true, url: `ws://127.0.0.1:${SLACK_PORT}/socket` }

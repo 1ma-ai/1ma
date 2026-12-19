@@ -1,7 +1,7 @@
 import { slackText } from "../../strings.js";
 import { SlackApiError, type SlackApi } from "./client.js";
 import { shownName } from "./orca/shared/connector-asker-prompt.js";
-import type { Workspace } from "./store.js";
+import type { SlackPerson, Workspace } from "./store.js";
 
 // Slack's limits for an app's name and description.
 const NAME_MAX = 35;
@@ -160,6 +160,33 @@ export function memberOf(answer: unknown, userId: string) {
   return {
     name: name ?? "",
     language: text(field(user, "locale")) ?? "",
+  };
+}
+
+// Someone the owner may let write to the bot: anyone of Slack but a bot or a
+// deactivated account. The kind is what the owner is shown before adding.
+export function personOf(answer: unknown, userId: string, teamId: string): SlackPerson | null {
+  const user = field(answer, "user");
+  if (field(user, "id") !== userId)
+    throw new SlackApiError("users.info", null, "an answer about another user");
+  if (field(user, "is_bot") === true || field(user, "deleted") === true || userId === "USLACKBOT")
+    return null;
+  const profile = field(user, "profile");
+  const first = (...values: unknown[]) =>
+    values.map((value) => shownName(text(value) ?? undefined)).find((value) => value !== null) ??
+    "";
+  const handle = first(field(profile, "display_name"), field(user, "name"));
+  return {
+    userId,
+    name: first(field(profile, "real_name"), field(user, "real_name"), handle) || userId,
+    handle,
+    language: text(field(user, "locale")) ?? "",
+    kind:
+      field(user, "is_stranger") === true || (text(field(user, "team_id")) ?? teamId) !== teamId
+        ? "external"
+        : field(user, "is_restricted") === true || field(user, "is_ultra_restricted") === true
+          ? "guest"
+          : "member",
   };
 }
 

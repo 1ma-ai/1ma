@@ -5,6 +5,7 @@ import { slackAgentText as text, slackLanguage, slackText } from "../../strings.
 import { BotsError } from "../errors.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
+import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { chatConversationOf, inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
 import { buildReplyDocumentSummary } from "../telegram/orca/main/telegram/telegram-format.js";
 import {
@@ -20,11 +21,17 @@ import { slackConfigTokenKind } from "./orca/shared/connector-bot-slack-contract
 import { redactLocalPaths } from "./orca/shared/connectors/slack-local-paths.js";
 import { slackMarkupShownText } from "./orca/shared/connectors/slack-message-markup.js";
 import {
+  accessButtons,
+  accessMessage,
+  ASK,
   closedMessage,
+  DECIDE,
   in1maMessage,
   PRESS,
   promptButtons,
   promptMessage,
+  strangerNote,
+  withoutButtons,
   type PromptMessage,
 } from "./prompts.js";
 import {
@@ -32,10 +39,19 @@ import {
   createdApp,
   grantOf,
   memberOf,
+  personOf,
   rotateConfigToken,
   slackManifest,
 } from "./setup.js";
-import { dmKey, SlackStore, type SlackApp, type SlackPrompt, type Workspace } from "./store.js";
+import {
+  accessHold,
+  dmKey,
+  SlackStore,
+  type SlackApp,
+  type SlackPerson,
+  type SlackPrompt,
+  type Workspace,
+} from "./store.js";
 
 export const SLACK_TOOLS = [
   "bot_slack_connect",
@@ -44,6 +60,7 @@ export const SLACK_TOOLS = [
   "bot_slack_disconnect",
   "bot_slack_forget_workspace",
   "bot_slack_send",
+  "bot_slack_people",
 ] as const;
 
 export const SLACK_TOKEN_NAME = "SLACK_CONFIG_TOKEN";
@@ -61,6 +78,13 @@ export const STALE_DM_MS = 24 * 60 * 60 * 1000;
 export const TEXT_MAX = 8_000;
 const TITLE_MAX = 60;
 export const SENDS_PER_HOUR = 20;
+// Telegram's values: a person's turns an hour, and the owner's access requests an hour.
+export const PERSON_MESSAGES_PER_HOUR = 30;
+export const ACCESS_REQUESTS_PER_HOUR = 10;
+// People search reads at most this many pages of the workspace's members.
+const SEARCH_PAGES = 5;
+const FOUND_MAX = 20;
+const USER_ID = /^[UW][A-Z0-9]{2,20}$/u;
 const HOUR_MS = 60 * 60 * 1000;
 const BACKOFF_MIN_MS = 1_000;
 const BACKOFF_MAX_MS = 60_000;
@@ -145,6 +169,12 @@ const field = (value: unknown, name: string): unknown =>
     : undefined;
 const textOf = (value: unknown) => (typeof value === "string" ? value : null);
 
+// A person as the agent and the owner read them: the handle is theirs to pick.
+const whoOf = (person: SlackPerson) =>
+  person.handle === "" || person.handle === person.name
+    ? person.name
+    : `${person.name} (@${person.handle})`;
+
 const answeredElsewhere = (status: string | null) =>
   status === "resolved" || status === "resolving";
 
@@ -225,15 +255,24 @@ export function createSlack(host: SlackHost) {
   const bestEffort = (app: SlackApp, work: () => Promise<unknown>) => quietly(watched(app, work));
 
   // A message for the task: into the conversation's task while it is still
-  // this bot's and open, otherwise into a new one.
-  const forward = async (app: SlackApp, channel: string, ts: string, words: string) => {
+  // this bot's and open, otherwise into a new one. A person's text is theirs,
+  // not the owner's: named as such and fenced.
+  const forward = async (
+    app: SlackApp,
+    channel: string,
+    ts: string,
+    words: string,
+    person: SlackPerson | null,
+  ) => {
     const owner = app.owner!;
     const key = dmKey(app.botId, app.teamId, channel);
     const cut = words.length > TEXT_MAX;
     const kept = cut ? words.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : words;
     const full = [
-      text.fromOwner(owner.name, channel, ts),
-      kept,
+      person === null
+        ? text.fromOwner(owner.name, channel, ts)
+        : text.fromPerson(inlineUntrusted(whoOf(person)), channel, ts),
+      person === null ? kept : fenceQuotedText(kept),
       ...(cut ? [text.cut(TEXT_MAX)] : []),
     ].join("\n");
     const hash = inputHash(full);
@@ -266,8 +305,46 @@ export function createSlack(host: SlackHost) {
     );
   };
 
-  // Step 1 hears the owner's direct messages alone; people and channels
-  // come in later steps.
+  // At most once an hour per key; marked once it went, so a failed one goes again.
+  const once = async (botId: string, key: string, work: () => Promise<void>) => {
+    if (counted(botId, key) > 0) return;
+    await work();
+    count(botId, key);
+  };
+
+  const lookUp = async (app: SlackApp, user: string) =>
+    personOf(
+      await watched(app, () => apiOf(app).call("users.info", { user, include_locale: true })),
+      user,
+      app.teamId,
+    );
+
+  // A person's DM reads in their language, the owner's in the owner's.
+  const languageOfChannel = (app: SlackApp, channel: string) =>
+    slackText[
+      slackLanguage(store.personByChannel(app.botId, channel)?.language || app.owner?.language)
+    ];
+
+  // Someone without access hears, once an hour, how to ask the owner; a
+  // person whose request waits on the owner or was declined lately gets no button.
+  const onStranger = (app: SlackApp, user: string, channel: string) =>
+    once(app.botId, `stranger:${user}`, async () => {
+      const owner = app.owner!;
+      const who = await lookUp(app, user);
+      if (who === null) return;
+      const hold = accessHold(store.accessRequest(app.botId, user), host.now());
+      const note = strangerNote(
+        owner.name,
+        slackLanguage(who.language || owner.language),
+        hold === null || hold === "undelivered",
+      );
+      await watched(app, () =>
+        apiOf(app).call("chat.postMessage", { channel, text: note.text, blocks: note.blocks }),
+      );
+    });
+
+  // Direct messages of the owner and of the people they let write; anyone
+  // else hears how to ask. Channels come in step 4.
   const onMessage = async (app: SlackApp, event: unknown) => {
     if (field(event, "channel_type") !== "im") return;
     const subtype = field(event, "subtype");
@@ -277,14 +354,31 @@ export function createSlack(host: SlackHost) {
     const channel = textOf(field(event, "channel"));
     const ts = textOf(field(event, "ts"));
     if (user === null || channel === null || ts === null || app.owner === null) return;
-    if (user === app.botUserId || user !== app.owner.userId) return;
+    if (user === app.botUserId) return;
     if (Number(ts) * 1000 < host.now() - STALE_DM_MS) return;
     // As Slack shows it: links as `text (url)`, mentions as names. The
     // channel and ts in the hashed input make a message one handed over once,
     // whichever event or delivery brings it.
     const raw = textOf(field(event, "text")) ?? "";
     const words = (slackMarkupShownText(raw)?.text ?? raw).trim();
-    if (words !== "") await forward(app, channel, ts, words);
+    if (user === app.owner.userId) {
+      if (words !== "") await forward(app, channel, ts, words, null);
+      return;
+    }
+    const person = store.person(app.botId, user);
+    if (person === null) return onStranger(app, user, channel);
+    store.notePersonChannel(app.botId, user, channel);
+    if (words === "") return;
+    const turns = `turn:${user}`;
+    if (counted(app.botId, turns) >= PERSON_MESSAGES_PER_HOUR) {
+      const line = slackText[slackLanguage(person.language || app.owner.language)].overLimit;
+      await once(app.botId, `limit:${user}`, async () => {
+        await watched(app, () => apiOf(app).call("chat.postMessage", { channel, text: line }));
+      });
+      return;
+    }
+    await forward(app, channel, ts, words, person);
+    count(app.botId, turns);
   };
 
   const closeMessage = (
@@ -304,23 +398,153 @@ export function createSlack(host: SlackHost) {
     );
   };
 
-  // A button answers the request in the task, once; in step 2 every request
-  // is in the owner's DM, so only the owner answers.
+  // A person without access asks from the note in their own DM. Only a
+  // request whose message Slack took is confirmed to them; one that did not
+  // reach the owner goes again on the next press.
+  const onAsk = async (
+    app: SlackApp & { owner: NonNullable<SlackApp["owner"]> },
+    body: unknown,
+    user: string,
+    channel: string,
+    ts: string,
+  ) => {
+    const { owner } = app;
+    // Only the person's own DM with the bot: nobody else can press there.
+    if (user === owner.userId || !channel.startsWith("D")) return;
+    const tell = (line: string) =>
+      bestEffort(app, () => apiOf(app).call("chat.postEphemeral", { channel, user, text: line }));
+    const note = withoutButtons(field(body, "message"));
+    const takeOff = () =>
+      note === null
+        ? Promise.resolve()
+        : bestEffort(app, () => apiOf(app).call("chat.update", { channel, ts, ...note }));
+    const who = await lookUp(app, user);
+    if (who === null) return;
+    const theirs = slackLanguage(who.language || owner.language);
+    const language = slackText[theirs];
+    if (store.person(app.botId, user) !== null) {
+      await takeOff();
+      return tell(language.closed);
+    }
+    const now = host.now();
+    const hold = accessHold(store.accessRequest(app.botId, user), now);
+    if (hold === "declined") {
+      await takeOff();
+      return tell(language.closed);
+    }
+    if (hold === "delivered") return tell(language.requestSent(owner.name));
+    if (counted(app.botId, "access") >= ACCESS_REQUESTS_PER_HOUR) return tell(language.overLimit);
+    if (
+      hold === null &&
+      !store.requestAccess({
+        id: randomBytes(8).toString("hex"),
+        botId: app.botId,
+        ownerUser: owner.userId,
+        person: who,
+        channel,
+        at: now,
+      })
+    )
+      return tell(language.closed);
+    const request = store.accessRequest(app.botId, user);
+    if (request === null) return tell(language.closed);
+    const ownerLanguage = slackLanguage(owner.language);
+    const message = accessMessage(request, host.botName(app.botId), ownerLanguage);
+    const sent = await watched(app, () =>
+      apiOf(app).call<{ channel?: unknown; ts?: unknown }>("chat.postMessage", {
+        channel: owner.userId,
+        text: message.text,
+        blocks: [...message.blocks, accessButtons(request.id, ownerLanguage)],
+        unfurl_links: false,
+        unfurl_media: false,
+      }),
+    );
+    count(app.botId, "access");
+    const ownerTs = textOf(sent.ts);
+    const ownerChannel = textOf(sent.channel);
+    if (
+      ownerTs === null ||
+      ownerChannel === null ||
+      !store.deliveredAccess(request.id, { channel: ownerChannel, ts: ownerTs, ...message })
+    )
+      return;
+    const asked = closedMessage(
+      strangerNote(owner.name, theirs, false),
+      language.requestSent(owner.name),
+    );
+    await bestEffort(app, () => apiOf(app).call("chat.update", { channel, ts, ...asked }));
+  };
+
+  // The owner answers a request on its own message, while it is open.
+  const onDecide = async (
+    app: SlackApp & { owner: NonNullable<SlackApp["owner"]> },
+    body: unknown,
+    at: { channel: string; ts: string },
+    allow: boolean,
+    id: string,
+  ) => {
+    const { owner } = app;
+    const language = slackText[slackLanguage(owner.language)];
+    const now = host.now();
+    const request = allow
+      ? store.grantAccess(app.botId, id, owner.userId, at, now)
+      : store.declineAccess(app.botId, id, owner.userId, at, now);
+    if (request === null) {
+      const message = withoutButtons(field(body, "message"));
+      if (message !== null)
+        await bestEffort(app, () => apiOf(app).call("chat.update", { ...at, ...message }));
+      await bestEffort(app, () =>
+        apiOf(app).call("chat.postEphemeral", {
+          channel: at.channel,
+          user: owner.userId,
+          text: language.closed,
+        }),
+      );
+      return;
+    }
+    await closeMessage(
+      app,
+      { ...at, text: request.ownerText ?? "", blocks: request.ownerBlocks ?? [] },
+      allow ? language.allowedBy(owner.name) : language.deniedBy(owner.name),
+    );
+    if (!allow) return;
+    const theirs = slackText[slackLanguage(request.language || owner.language)];
+    await bestEffort(app, () =>
+      apiOf(app).call("chat.postMessage", {
+        channel: request.channel,
+        text: theirs.accessGiven(owner.name),
+      }),
+    );
+  };
+
+  // A button answers the request in the task, once: an approval only for the
+  // owner, a question also for the person in whose DM it was asked.
   const onPress = async (app: SlackApp, body: unknown) => {
     const user = textOf(field(field(body, "user"), "id"));
     const actions = field(body, "actions");
-    const press = PRESS.exec(
-      (Array.isArray(actions) ? textOf(field(actions[0], "action_id")) : null) ?? "",
-    );
+    const action = (Array.isArray(actions) ? textOf(field(actions[0], "action_id")) : null) ?? "";
     const container = field(body, "container");
     const channel =
       textOf(field(field(body, "channel"), "id")) ?? textOf(field(container, "channel_id"));
     const ts =
       textOf(field(field(body, "message"), "ts")) ?? textOf(field(container, "message_ts"));
-    if (press === null || channel === null || app.owner === null || user !== app.owner.userId)
-      return;
+    if (user === null || channel === null || ts === null || app.owner === null) return;
+    if (user === app.botUserId) return;
+    const owned = { ...app, owner: app.owner };
+    if (action === ASK) return onAsk(owned, body, user, channel, ts);
+    const decide = DECIDE.exec(action);
+    if (decide !== null) {
+      if (user !== app.owner.userId) return;
+      return onDecide(owned, body, { channel, ts }, decide[1] === "allow", decide[2]!);
+    }
+    const press = PRESS.exec(action);
+    if (press === null) return;
     const owner = app.owner;
-    const language = slackText[slackLanguage(owner.language)];
+    const isOwner = user === owner.userId;
+    const person = isOwner ? null : store.person(app.botId, user);
+    if (!isOwner && person === null) return;
+    const presser = person ?? owner;
+    const language = slackText[slackLanguage(presser.language || owner.language)];
     const prompt = store.prompt(press[1]!);
     const choice = prompt?.choices[Number(press[2])];
     if (
@@ -329,15 +553,12 @@ export function createSlack(host: SlackHost) {
       prompt.botId !== app.botId ||
       prompt.channel !== channel ||
       prompt.ts !== ts ||
+      !(isOwner || (choice.outcome === "chosen" && person!.channel === prompt.channel)) ||
       host.botOfThread(prompt.threadId) !== app.botId ||
       !store.closePrompt(prompt.id)
     ) {
       await bestEffort(app, () =>
-        apiOf(app).call("chat.postEphemeral", {
-          channel,
-          user: owner.userId,
-          text: language.closed,
-        }),
+        apiOf(app).call("chat.postEphemeral", { channel, user, text: language.closed }),
       );
       return;
     }
@@ -380,7 +601,7 @@ export function createSlack(host: SlackHost) {
         ? language.allowedBy(owner.name)
         : choice.outcome === "denied"
           ? language.deniedBy(owner.name)
-          : language.chosenBy(choice.label, owner.name),
+          : language.chosenBy(choice.label, presser.name),
     );
   };
 
@@ -618,7 +839,7 @@ export function createSlack(host: SlackHost) {
         if (app === null || !store.closePrompt(prompt.id)) continue;
         // The post may have landed during the lookup: close the message it made.
         const closed = store.prompt(prompt.id) ?? prompt;
-        const language = slackText[slackLanguage(app.owner?.language)];
+        const language = languageOfChannel(app, closed.channel);
         await closeMessage(
           app,
           closed,
@@ -638,14 +859,31 @@ export function createSlack(host: SlackHost) {
       const found = await answering(threadId, { turnId: request.turnId });
       if (found === null) return;
       const { app, conversation } = found;
-      const language = slackLanguage(app.owner!.language);
-      const prompt = chatPromptOf(request.payload, slackText[language]);
-      if (prompt === null) return;
+      const owner = app.owner!;
+      // A person's conversation: its questions are asked there, anything for
+      // the owner goes to the owner's DM saying where it came from.
+      const person = store.personByChannel(app.botId, conversation.channel);
+      const ownerLanguage = slackLanguage(owner.language);
+      const first = chatPromptOf(request.payload, slackText[ownerLanguage]);
+      if (first === null) return;
+      const elsewhere =
+        person !== null && (first.forOwner || first.kind === "in1ma") ? person : null;
+      const language =
+        person === null || elsewhere !== null
+          ? ownerLanguage
+          : slackLanguage(person.language || owner.language);
+      const prompt =
+        language === ownerLanguage ? first : chatPromptOf(request.payload, slackText[language])!;
+      const target = elsewhere === null ? conversation.channel : owner.userId;
       const botName = host.botName(app.botId);
-      const message =
+      const asked =
         prompt.kind === "buttons"
           ? promptMessage(prompt, botName, language)
           : in1maMessage(botName, await host.threadTitle(threadId), language);
+      const message =
+        elsewhere === null
+          ? asked
+          : closedMessage(asked, slackText[language].fromConversation(elsewhere.name));
       // The title was awaited: the task may have left the bot meanwhile.
       if (
         host.botOfThread(threadId) !== app.botId ||
@@ -661,7 +899,7 @@ export function createSlack(host: SlackHost) {
           botId: app.botId,
           threadId,
           interactionId: request.id,
-          channel: conversation.channel,
+          channel: target,
           text: message.text,
           blocks: message.blocks,
           choices,
@@ -672,7 +910,7 @@ export function createSlack(host: SlackHost) {
       try {
         const sent = await watched(app, () =>
           apiOf(app).call<{ channel?: unknown; ts?: unknown }>("chat.postMessage", {
-            channel: conversation.channel,
+            channel: target,
             text: message.text,
             blocks: [
               ...message.blocks,
@@ -683,7 +921,7 @@ export function createSlack(host: SlackHost) {
           }),
         );
         const ts = textOf(sent.ts);
-        const channel = textOf(sent.channel) ?? conversation.channel;
+        const channel = textOf(sent.channel) ?? target;
         if (ts === null || store.setPromptMessage(id, channel, ts)) return;
         // Closed or forgotten while it was being posted: its buttons go now.
         const status = await host.interactionStatus(threadId, request.id).catch(() => null);
@@ -1135,6 +1373,103 @@ export function createSlack(host: SlackHost) {
         return JSON.stringify({ sent: true });
       },
     }),
+    tool({
+      name: "bot_slack_people",
+      description: text.tools.people,
+      parameters: z.object({
+        action: z.enum(["search", "list", "add", "remove"]),
+        query: z.string().trim().min(1).max(80).optional(),
+        user: z.string().regex(USER_ID).optional(),
+      }),
+      execute: async ({ action, query, user }, ctx) => {
+        const botId = host.requireBot(ctx.threadId);
+        await ownerTurn(ctx.threadId, text.actions.people);
+        const app = store.app(botId);
+        if (app === null) throw new BotsError("not_found", text.notConnected);
+        if (app.state === "token_revoked") throw new BotsError("conflict", text.stopped);
+        if (app.state !== "installed" || app.owner === null)
+          throw new BotsError("conflict", text.notInstalled(app.state));
+        const owner = app.owner;
+        const shown = (person: SlackPerson) => ({
+          user: person.userId,
+          name: inlineUntrusted(person.name),
+          handle: inlineUntrusted(person.handle),
+          kind: person.kind,
+        });
+        try {
+          if (action === "list") {
+            const people = store.people(botId).map(shown);
+            return JSON.stringify({ people, ...(people.length === 0 && { next: text.noPeople }) });
+          }
+          if (action === "search") {
+            if (query === undefined) throw new BotsError("invalid", text.peopleNeedQuery);
+            const wanted = query.toLocaleLowerCase();
+            const found: SlackPerson[] = [];
+            let cursor = "";
+            let more = false;
+            for (let page = 0; page < SEARCH_PAGES; page += 1) {
+              const answer = await watched(app, () =>
+                apiOf(app).call("users.list", {
+                  limit: 200,
+                  ...(cursor !== "" && { cursor }),
+                }),
+              );
+              const members = field(answer, "members");
+              for (const member of Array.isArray(members) ? members : []) {
+                const id = textOf(field(member, "id"));
+                if (id === null || id === owner.userId || id === app.botUserId) continue;
+                const person = personOf({ user: member }, id, app.teamId);
+                if (
+                  person === null ||
+                  ![person.name, person.handle].some((name) =>
+                    name.toLocaleLowerCase().includes(wanted),
+                  )
+                )
+                  continue;
+                if (found.length === FOUND_MAX) more = true;
+                else found.push(person);
+              }
+              cursor = textOf(field(field(answer, "response_metadata"), "next_cursor")) ?? "";
+              if (cursor === "" || more) break;
+            }
+            const cut = more || cursor !== "";
+            return JSON.stringify({
+              found: found.map(shown),
+              ...(found.length === 0 && !cut && { next: text.noneFound }),
+              ...(cut && { next: text.searchCut }),
+            });
+          }
+          if (user === undefined) throw new BotsError("invalid", text.peopleNeedUser);
+          if (action === "add") {
+            if (user === owner.userId || user === app.botUserId)
+              throw new BotsError("invalid", text.notAPerson);
+            const person = await lookUp(app, user);
+            if (person === null) throw new BotsError("invalid", text.notAPerson);
+            if (!store.addPerson(botId, owner.userId, person, host.now()))
+              throw new BotsError("conflict", text.notAdded);
+            return JSON.stringify({
+              added: shown(person),
+              next: text.added(
+                inlineUntrusted(whoOf(person)),
+                slackText[slackLanguage(owner.language)].disclosure,
+              ),
+            });
+          }
+          const removed = store.removePerson(botId, app.teamId, user);
+          if (removed === null) throw new BotsError("not_found", text.notAPerson);
+          const closed = slackText[slackLanguage(removed.person.language || owner.language)].closed;
+          for (const prompt of removed.prompts) await closeMessage(app, prompt, closed);
+          return JSON.stringify({
+            removed: user,
+            next: text.removedPerson(inlineUntrusted(whoOf(removed.person))),
+          });
+        } catch (error) {
+          if (error instanceof SlackApiError)
+            throw new BotsError("conflict", text.peopleFailed(error.reason));
+          throw error;
+        }
+      },
+    }),
   ];
 
   return {
@@ -1167,7 +1502,7 @@ export function createSlack(host: SlackHost) {
         for (const prompt of store.unlinkThread(threadId)) {
           const app = store.app(prompt.botId);
           if (app !== null)
-            await closeMessage(app, prompt, slackText[slackLanguage(app.owner?.language)].closed);
+            await closeMessage(app, prompt, languageOfChannel(app, prompt.channel).closed);
         }
       }),
   };

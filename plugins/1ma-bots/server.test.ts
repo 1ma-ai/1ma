@@ -942,6 +942,7 @@ describe("an old conversation bound to a bot", () => {
       "bot_slack_disconnect",
       "bot_slack_finish",
       "bot_slack_forget_workspace",
+      "bot_slack_people",
       "bot_slack_send",
       "bot_slack_status",
       "bot_tasks",
