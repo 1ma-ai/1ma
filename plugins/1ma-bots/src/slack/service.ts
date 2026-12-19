@@ -89,6 +89,11 @@ export const STALE_CHANNEL_MS = 30 * 60 * 1000;
 // Orca's caps on what came before in a thread.
 export const CONTEXT_MAX = 20;
 const REPLIES_MAX = 200;
+// Pages of a thread read for what came before a mention, oldest first.
+const REPLY_PAGES = 5;
+// How long a mention event waits for its message event, which knows the
+// channel's type; Slack sends the two together.
+const MENTION_WAIT_MS = 2_000;
 const CONTEXT_SUBTYPES = new Set(["file_share", "thread_broadcast", "bot_message", "me_message"]);
 export const TEXT_MAX = 8_000;
 const TITLE_MAX = 60;
@@ -279,6 +284,11 @@ export function createSlack(host: SlackHost) {
       });
   };
 
+  // One message is handed over once, whichever event or delivery brings it.
+  const messageId = (channel: string, ts: string) => inputHash(`slack-message:${channel}:${ts}`);
+  const handed = (app: SlackApp, channel: string, ts: string) =>
+    store.wasDelivered(messageId(channel, ts), app.botId);
+
   const counted = (botId: string, key: string) => store.marks(botId, key, host.now() - HOUR_MS);
   const count = (botId: string, key: string) =>
     store.mark(botId, key, host.now(), host.now() - HOUR_MS);
@@ -304,72 +314,93 @@ export function createSlack(host: SlackHost) {
 
   // What came before a mention partway through a thread, for a task that
   // starts there (Orca's context items and caps): people with access by name,
-  // anyone else and other apps labelled as such, all of it fenced.
+  // anyone else and other apps labelled as such, all of it fenced. After a
+  // bare mention the writer's own messages since the bot last answered are
+  // their request; older ones are context.
   const threadContext = async (app: SlackApp, message: Incoming) => {
     const owner = app.owner!;
     const bare = message.words === "" && message.mentioned;
-    let replies: unknown;
+    const items: { label: string; words: string; cut: boolean; mine: boolean }[] = [];
+    let dropped = false;
+    let cursor: string | null = null;
     try {
-      replies = await watched(app, () =>
-        apiOf(app).call("conversations.replies", {
-          channel: message.channel,
-          ts: message.root,
-          latest: message.ts,
-          inclusive: false,
-          limit: REPLIES_MAX,
-        }),
-      );
-    } catch {
+      for (let page = 0; page < REPLY_PAGES; page++) {
+        const after = cursor;
+        const replies = await watched(app, () =>
+          apiOf(app).call("conversations.replies", {
+            channel: message.channel,
+            ts: message.root,
+            latest: message.ts,
+            inclusive: false,
+            limit: REPLIES_MAX,
+            ...(after !== null && { cursor: after }),
+          }),
+        );
+        const listed = field(replies, "messages");
+        for (const posted of Array.isArray(listed) ? listed : []) {
+          const ts = textOf(field(posted, "ts"));
+          if (ts === null || Number(ts) >= Number(message.ts)) continue;
+          const subtype = field(posted, "subtype");
+          if (subtype !== undefined && !CONTEXT_SUBTYPES.has(String(subtype))) continue;
+          const raw = textOf(field(posted, "text")) ?? "";
+          const shown = (slackMarkupShownText(raw)?.text ?? raw).trim();
+          if (shown === "") continue;
+          const cut = shown.length > TEXT_MAX;
+          const words = cut ? shown.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : shown;
+          const user = textOf(field(posted, "user"));
+          if (user === app.botUserId) {
+            for (const item of items) item.mine = false;
+            items.push({ label: text.yourPost, words, cut, mine: false });
+          } else if (field(posted, "bot_id") !== undefined || subtype === "bot_message") {
+            const name = textOf(field(field(posted, "bot_profile"), "name"));
+            items.push({
+              label: text.botPost(shownName(name ?? undefined)),
+              words,
+              cut,
+              mine: false,
+            });
+          } else if (user !== null) {
+            const person = user === owner.userId ? null : store.person(app.botId, user);
+            items.push({
+              label:
+                user === owner.userId
+                  ? text.earlier(inlineUntrusted(owner.name || `<@${user}>`))
+                  : person === null
+                    ? text.noAccess(`<@${user}>`)
+                    : text.earlier(inlineUntrusted(whoOf(person))),
+              words,
+              cut,
+              mine: bare && user === message.user,
+            });
+          }
+          if (items.length > CONTEXT_MAX) {
+            items.shift();
+            dropped = true;
+          }
+        }
+        const next = textOf(field(field(replies, "response_metadata"), "next_cursor"));
+        cursor = next === null || next === "" ? null : next;
+        if (cursor === null) {
+          if (field(replies, "has_more") === true) dropped = true;
+          break;
+        }
+      }
+    } catch (error) {
+      if (revokedBy(error)) throw error;
       return { lines: [text.threadUnreadable], own: false, others: false, first: "" };
     }
-    const listed = field(replies, "messages");
-    const items: { label: string; words: string; own: boolean }[] = [];
-    for (const posted of Array.isArray(listed) ? listed : []) {
-      const ts = textOf(field(posted, "ts"));
-      if (ts === null || Number(ts) >= Number(message.ts)) continue;
-      const subtype = field(posted, "subtype");
-      if (subtype !== undefined && !CONTEXT_SUBTYPES.has(String(subtype))) continue;
-      const raw = textOf(field(posted, "text")) ?? "";
-      const shown = (slackMarkupShownText(raw)?.text ?? raw).trim();
-      if (shown === "") continue;
-      const words = shown.length > TEXT_MAX ? shown.slice(0, TEXT_MAX) : shown;
-      const user = textOf(field(posted, "user"));
-      if (user === app.botUserId) {
-        items.push({ label: text.yourPost, words, own: false });
-        continue;
-      }
-      if (field(posted, "bot_id") !== undefined || subtype === "bot_message") {
-        const name = textOf(field(field(posted, "bot_profile"), "name"));
-        items.push({ label: text.botPost(shownName(name ?? undefined)), words, own: false });
-        continue;
-      }
-      if (user === null) continue;
-      if (bare && user === message.user) {
-        items.push({ label: text.theirOwn, words, own: true });
-        continue;
-      }
-      const person = user === owner.userId ? null : store.person(app.botId, user);
-      items.push({
-        label:
-          user === owner.userId
-            ? text.earlier(inlineUntrusted(owner.name || `<@${user}>`))
-            : person === null
-              ? text.noAccess(`<@${user}>`)
-              : text.earlier(inlineUntrusted(whoOf(person))),
-        words,
-        own: false,
-      });
-    }
-    const kept = items.slice(-CONTEXT_MAX);
-    const more = kept.length < items.length || field(replies, "has_more") === true;
     return {
       lines: [
-        ...(more ? [text.more] : []),
-        ...kept.flatMap((item) => [item.label, fenceQuotedText(item.words)]),
+        ...(dropped || cursor !== null ? [text.more] : []),
+        ...items.flatMap((item) => [
+          item.mine ? text.theirOwn : item.label,
+          fenceQuotedText(item.words),
+          ...(item.cut ? [text.cut(TEXT_MAX)] : []),
+        ]),
       ],
-      own: kept.some((item) => item.own),
-      others: kept.some((item) => !item.own),
-      first: kept.find((item) => item.own)?.words ?? kept[0]?.words ?? "",
+      own: items.some((item) => item.mine),
+      others: items.some((item) => !item.mine),
+      first: items.find((item) => item.mine)?.words ?? items[0]?.words ?? "",
     };
   };
 
@@ -377,16 +408,20 @@ export function createSlack(host: SlackHost) {
   // this bot's and open, otherwise into a new one. A person's text is theirs,
   // not the owner's: named as such and fenced. A task that starts partway
   // through a thread gets what came before in it.
-  const forward = async (app: SlackApp, message: Incoming, person: Granted | null) => {
+  // True once the message is handed over.
+  const forward = async (
+    app: SlackApp,
+    message: Incoming,
+    person: Granted | null,
+  ): Promise<boolean> => {
     const owner = app.owner!;
     const { channel, ts, place, words } = message;
     const inChannel = place !== null;
     const key = inChannel
       ? threadKey(app.botId, app.teamId, channel, message.root)
       : dmKey(app.botId, app.teamId, channel);
-    // One message is handed over once, whichever event or delivery brings it.
-    const identity = inputHash(`slack-message:${channel}:${ts}`);
-    if (store.wasDelivered(identity, app.botId)) return;
+    const identity = messageId(channel, ts);
+    if (store.wasDelivered(identity, app.botId)) return false;
     store.noteInput(identity, app.botId, key, host.now());
     const cut = words.length > TEXT_MAX;
     const kept = cut ? words.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : words;
@@ -427,19 +462,25 @@ export function createSlack(host: SlackHost) {
       host.botOfThread(linked.threadId) === app.botId &&
       store.conversation(key)?.threadId === linked.threadId;
     let sent = full;
+    // A thread's task is shared: a person removed while it was looked up
+    // gets nothing into it, and the thread keeps its task.
     const intoLinked = async () => {
       if (linked === null || !stillLinked() || !(await host.threadOpen(linked.threadId)))
-        return false;
-      if (!stillLinked()) return false;
+        return "gone";
+      if (!stillLinked()) return "gone";
+      if (!allowed()) return "denied";
       store.noteInput(inputHash(full), app.botId, key, host.now());
       await host.sendToThread(linked.threadId, full);
       store.touch(key, linked.threadId, host.now(), language);
-      return true;
+      return "sent";
     };
-    if (!(await intoLinked())) {
+    const into = await intoLinked();
+    if (into === "denied") return false;
+    if (into === "gone") {
       if (linked !== null) store.unlink(key);
-      if (!allowed()) return;
+      if (!allowed()) return false;
       const before = inChannel && message.root !== ts ? await threadContext(app, message) : null;
+      if (!allowed()) return false;
       if (before !== null) {
         const note = !bare
           ? message.mentioned
@@ -458,7 +499,7 @@ export function createSlack(host: SlackHost) {
       const threadId = await host.startThread(app.botId, sent, title);
       if (!allowed()) {
         store.delivered(identity, app.botId);
-        return;
+        return false;
       }
       store.link(
         {
@@ -478,6 +519,7 @@ export function createSlack(host: SlackHost) {
     await bestEffort(app, () =>
       apiOf(app).call("reactions.add", { channel, timestamp: ts, name: "eyes" }),
     );
+    return true;
   };
 
   // At most once an hour per key; marked once it went, so a failed one goes again.
@@ -578,6 +620,8 @@ export function createSlack(host: SlackHost) {
     const place = placeOf(field(event, "channel_type"), mention, channel);
     if (place === undefined) return;
     if (Number(ts) * 1000 < host.now() - (place === null ? STALE_DM_MS : STALE_CHANNEL_MS)) return;
+    // The other event of a message already handed over changes nothing.
+    if (handed(app, channel, ts)) return;
     // As Slack shows it: links as `text (url)`, mentions as names; the bot's
     // own mention says only that it is addressed.
     const raw = textOf(field(event, "text")) ?? "";
@@ -599,20 +643,19 @@ export function createSlack(host: SlackHost) {
     store.notePersonChannel(app.botId, user, channel);
     if (words === "") return;
     if (await overLimit(app, person, channel)) return;
-    await forward(app, message, person);
-    count(app.botId, `turn:${user}`);
+    if (await forward(app, message, person)) count(app.botId, `turn:${user}`);
   };
 
   const onChannel = async (app: SlackApp, message: Incoming) => {
     const owner = app.owner!;
     const { user, channel, mentioned } = message;
     const key = threadKey(app.botId, app.teamId, channel, message.root);
-    const joined = store.conversation(key) !== null && !store.muted(app.botId, key);
-    if (!mentioned && !joined) return;
+    if (!mentioned && !store.following(app.botId, key)) return;
     if (!mentioned && message.words === "") return;
     if (user === owner.userId) {
-      if (mentioned) store.unmute(app.botId, key);
-      return forward(app, message, null);
+      if (mentioned) store.follow(app.botId, key);
+      await forward(app, message, null);
+      return;
     }
     const person = store.person(app.botId, user);
     if (person === null) {
@@ -622,10 +665,9 @@ export function createSlack(host: SlackHost) {
       return;
     }
     if (Number(message.ts) * 1000 < person.since) return;
-    if (mentioned) store.unmute(app.botId, key);
+    if (mentioned) store.follow(app.botId, key);
     if (await overLimit(app, person, channel)) return;
-    await forward(app, message, person);
-    count(app.botId, `turn:${user}`);
+    if (await forward(app, message, person)) count(app.botId, `turn:${user}`);
   };
 
   const closeMessage = (
@@ -864,7 +906,32 @@ export function createSlack(host: SlackHost) {
     );
   };
 
-  const onEvent = async (botId: string, payload: string) => {
+  // Slack's mention event has no channel type; the message event of the same
+  // message, sent with it, has. Once both are kept the mention takes it.
+  const typed = async (
+    app: SlackApp,
+    event: unknown,
+    receivedAt: number,
+    signal: AbortSignal,
+  ): Promise<unknown> => {
+    const channel = textOf(field(event, "channel"));
+    const ts = textOf(field(event, "ts"));
+    if (field(event, "channel_type") !== undefined || channel === null || ts === null) return event;
+    let type = store.channelTypeOf(app.botId, channel, ts);
+    const wait = receivedAt + MENTION_WAIT_MS - host.now();
+    if (type === null && wait > 0) {
+      await host.sleep(wait, signal);
+      type = store.channelTypeOf(app.botId, channel, ts);
+    }
+    return type === null ? event : { ...(event as object), channel_type: type };
+  };
+
+  const onEvent = async (
+    botId: string,
+    payload: string,
+    receivedAt: number,
+    signal: AbortSignal,
+  ) => {
     const app = store.app(botId);
     if (app?.state !== "installed") return;
     const body: unknown = JSON.parse(payload);
@@ -886,7 +953,7 @@ export function createSlack(host: SlackHost) {
         await onMessage(app, event, false);
         return;
       case "app_mention":
-        await onMessage(app, event, true);
+        await onMessage(app, await typed(app, event, receivedAt, signal), true);
         return;
       default:
         return;
@@ -935,7 +1002,7 @@ export function createSlack(host: SlackHost) {
       const next = store.nextEvent(botId);
       if (next === null) return;
       try {
-        await onEvent(botId, next.payload);
+        await onEvent(botId, next.payload, next.receivedAt, signal);
       } catch (error) {
         if (!lasting(error) && !revokedBy(error)) {
           if (!failing.has(next.eventKey))

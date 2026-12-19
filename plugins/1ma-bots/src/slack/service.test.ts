@@ -242,13 +242,16 @@ function setup(options: { db?: Database.Database } = {}) {
     statusWait: (): Promise<void> => Promise.resolve(),
     // What a look at whether a task is open waits on.
     openWait: (): Promise<void> => Promise.resolve(),
+    // What happens while the service sleeps, given how long it asked for.
+    duringSleep: async (_ms: number): Promise<void> => {},
   };
   const handoffs = handoffStore(db);
   const service = createSlack({
     db,
     pluginId: PLUGIN,
     now: () => state.now,
-    sleep: async () => {
+    sleep: async (ms) => {
+      await state.duringSleep(ms);
       await new Promise((resolve) => setTimeout(resolve, 1));
     },
     client: slack.client,
@@ -2074,12 +2077,16 @@ describe("people in Slack", () => {
     await t.people({ action: "add", user: OTHER });
     await t.say("second");
     expect(t.started).toHaveLength(2);
+    const turns = () => t.store.marks("bot_a", `turn:${OTHER}`, 0);
+    const before = turns();
     t.state.openWait = async () => {
       t.store.removePerson("bot_a", TEAM, OTHER);
     };
     await t.say("third");
     expect(t.started).toHaveLength(2);
     expect(t.sentToThreads).toEqual([]);
+    // What was not handed over takes none of the person's turns.
+    expect(turns()).toBe(before);
   });
 
   it("sends the owner's approvals to the owner even when the person row is gone", async () => {
@@ -2413,8 +2420,11 @@ describe("channels in Slack", () => {
     expect(message.split(slackAgentText.earlier("Kira"))).toHaveLength(21);
     expect(message).not.toContain(fenceQuotedText("m4"));
     expect(message).toContain(fenceQuotedText("m5"));
-    expect(message).toContain(fenceQuotedText("x".repeat(8_000)));
+    expect(message).toContain(
+      [fenceQuotedText("x".repeat(8_000)), slackAgentText.cut(8_000)].join("\n"),
+    );
     expect(message).not.toContain("x".repeat(8_001));
+    expect(message.split(slackAgentText.cut(8_000))).toHaveLength(2);
   });
 
   it("says when the thread could not be read", async () => {
@@ -2566,6 +2576,287 @@ describe("channels in Slack", () => {
     await later.post("on one", { thread_ts: one });
     expect(again.started).toEqual([]);
     expect(again.sentToThreads.map((each) => each.threadId)).toEqual(["thr_s2", "thr_s1"]);
+  });
+
+  const restart = async (t: Awaited<ReturnType<typeof channels>>, threads: string[]) => {
+    t.socket.end();
+    const again = setup({ db: t.db });
+    for (const threadId of threads) {
+      again.owners.set(threadId, "bot_a");
+      again.open.add(threadId);
+    }
+    again.serve();
+    await vi.waitFor(() => expect(again.slack.sockets.filter((each) => each.open)).toHaveLength(1));
+    // Slack's event ids go on from where the first process left them.
+    for (let skipped = 0; skipped < 10; skipped += 1) again.envelopeId();
+    return withSocket(again, again.slack.sockets.at(-1)!);
+  };
+
+  it("hands one mention over once across a restart, whichever event comes first", async () => {
+    const t = await channels();
+    const one = `${t.state.now / 1000}.4001`;
+    const two = `${t.state.now / 1000}.4002`;
+    await t.post(`<@${BOT_USER}> one`, { ts: one });
+    await t.mentionEvent(`<@${BOT_USER}> two`, { ts: two });
+    expect(t.started).toHaveLength(2);
+    const later = await restart(t, ["thr_s1", "thr_s2"]);
+    await later.mentionEvent(`<@${BOT_USER}> one`, { ts: one });
+    await later.post(`<@${BOT_USER}> two`, { ts: two });
+    expect(later.started).toEqual([]);
+    expect(later.sentToThreads).toEqual([]);
+  });
+
+  it("names a public or private channel whichever event of a mention is handled first", async () => {
+    const t = await channels();
+    const cases = [
+      ["mention", "channel"],
+      ["message", "channel"],
+      ["mention", "group"],
+      ["message", "group"],
+    ] as const;
+    const stamps: string[] = [];
+    for (const [index, [first, type]] of cases.entries()) {
+      const ts = `${t.state.now / 1000}.500${index}`;
+      stamps.push(ts);
+      const text = `<@${BOT_USER}> hi ${index}`;
+      const typed = t.message({ channel_type: type, channel: CH, text, ts });
+      const mention = t.message({ channel: CH, text, ts });
+      (mention.body.event as Record<string, unknown>).type = "app_mention";
+      delete (mention.body.event as Record<string, unknown>).channel_type;
+      // Both kept before either is handled, as Slack sends them together.
+      await Promise.all(
+        (first === "mention" ? [mention, typed] : [typed, mention]).map((each) =>
+          t.socket.deliver(each),
+        ),
+      );
+      await t.drained();
+    }
+    expect(t.started.map((each) => each.message.split("\n")[0])).toEqual(
+      cases.map(([, type], index) =>
+        slackAgentText.fromOwnerInChannel("Kira", type, CH, stamps[index]!),
+      ),
+    );
+    expect(t.sentToThreads).toEqual([]);
+  });
+
+  it("waits a moment for a mention's other event to name the channel", async () => {
+    const t = await channels();
+    const ts = `${t.state.now / 1000}.5101`;
+    const text = `<@${BOT_USER}> private`;
+    const typed = t.message({ channel_type: "group", channel: CH, text, ts });
+    const mention = t.message({ channel: CH, text, ts });
+    (mention.body.event as Record<string, unknown>).type = "app_mention";
+    delete (mention.body.event as Record<string, unknown>).channel_type;
+    const waits: number[] = [];
+    t.state.duringSleep = async (ms) => {
+      waits.push(ms);
+      if (waits.length === 1) await t.socket.deliver(typed);
+    };
+    await t.socket.deliver(mention);
+    await t.drained();
+    expect(waits).toEqual([2_000]);
+    expect(t.started.map((each) => each.message.split("\n")[0])).toEqual([
+      slackAgentText.fromOwnerInChannel("Kira", "group", CH, ts),
+    ]);
+    expect(t.sentToThreads).toEqual([]);
+  });
+
+  it("counts one turn of a person's hour for both events of a mention", async () => {
+    const t = await channels();
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    const turns = () => t.store.marks("bot_a", `turn:${OTHER}`, 0);
+    const one = `${t.state.now / 1000}.6001`;
+    await t.mentionEvent(`<@${BOT_USER}> one`, { user: OTHER, ts: one });
+    await t.post(`<@${BOT_USER}> one`, { user: OTHER, ts: one });
+    const two = `${t.state.now / 1000}.6002`;
+    await t.post(`<@${BOT_USER}> two`, { user: OTHER, ts: two });
+    await t.mentionEvent(`<@${BOT_USER}> two`, { user: OTHER, ts: two });
+    expect(turns()).toBe(2);
+    expect(t.started).toHaveLength(2);
+    // The other event of the hour's last turn is no turn over the limit.
+    for (let used = 2; used < 29; used += 1)
+      t.store.mark("bot_a", `turn:${OTHER}`, t.state.now, t.state.now - 60 * MIN);
+    const last = `${t.state.now / 1000}.6003`;
+    await t.post(`<@${BOT_USER}> last`, { user: OTHER, ts: last });
+    t.slack.calls.splice(0);
+    await t.mentionEvent(`<@${BOT_USER}> last`, { user: OTHER, ts: last });
+    expect(turns()).toBe(30);
+    expect(t.sent()).toEqual([]);
+  });
+
+  it("stays out of a thread it left when the mention's other event comes later, also after a restart", async () => {
+    const t = await channels();
+    const ts = `${t.state.now / 1000}.7001`;
+    await t.post(`<@${BOT_USER}> watch`, { ts });
+    await t.run("bot_slack_leave_thread", {}, "thr_s1");
+    await t.mentionEvent(`<@${BOT_USER}> watch`, { ts });
+    await t.post("quiet", { thread_ts: ts });
+    expect(t.sentToThreads).toEqual([]);
+    const later = await restart(t, ["thr_s1"]);
+    await later.mentionEvent(`<@${BOT_USER}> watch`, { ts });
+    await later.post("still quiet", { thread_ts: ts });
+    expect(later.sentToThreads).toEqual([]);
+    expect(later.started).toEqual([]);
+    await later.post(`<@${BOT_USER}> back`, { thread_ts: ts });
+    expect(later.sentToThreads.map((each) => each.threadId)).toEqual(["thr_s1"]);
+  });
+
+  it("stays in a thread whose task was deleted or moved: the next reply starts a new task", async () => {
+    const t = await channels();
+    const root = await t.post(`<@${BOT_USER}> start`);
+    t.open.delete("thr_s1");
+    await t.service.forgetThread("thr_s1");
+    await t.post("next", { thread_ts: root });
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_s1", "thr_s2"]);
+    t.owners.set("thr_s2", "bot_b");
+    await t.service.forgetThread("thr_s2");
+    await t.post("again", { thread_ts: root });
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_s1", "thr_s2", "thr_s3"]);
+    expect(t.sentToThreads).toEqual([]);
+    // A thread it left stays left.
+    await t.run("bot_slack_leave_thread", {}, "thr_s3");
+    await t.service.forgetThread("thr_s3");
+    await t.post("quiet", { thread_ts: root });
+    expect(t.started).toHaveLength(3);
+    expect(t.sentToThreads).toEqual([]);
+  });
+
+  it("hands nothing of a person removed while their message is on its way", async () => {
+    const t = await channels();
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    const root = await t.post(`<@${BOT_USER}> start`);
+    // While the thread's task is looked up: the thread keeps its task.
+    t.state.openWait = async () => {
+      t.store.removePerson("bot_a", TEAM, OTHER);
+    };
+    await t.post("from Eve", { user: OTHER, thread_ts: root });
+    expect(t.sentToThreads).toEqual([]);
+    // Removed and added again meanwhile: a new grant, not the one it came under.
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    t.state.openWait = async () => {
+      const person = t.store.person("bot_a", OTHER)!;
+      t.store.removePerson("bot_a", TEAM, OTHER);
+      t.store.addPerson("bot_a", OWNER, person, t.state.now + 1);
+    };
+    await t.post("from Eve again", { user: OTHER, thread_ts: root });
+    expect(t.sentToThreads).toEqual([]);
+    // What was not handed over takes none of the person's turns.
+    expect(t.store.marks("bot_a", `turn:${OTHER}`, 0)).toBe(0);
+    t.state.openWait = () => Promise.resolve();
+    const next = await t.post("from Kira", { thread_ts: root });
+    expect(t.sentToThreads).toEqual([{ threadId: "thr_s1", message: `${owner(next)}\nfrom Kira` }]);
+    // While what came before in a new thread is read.
+    t.store.removePerson("bot_a", TEAM, OTHER);
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    t.slack.answers.set("conversations.replies", () => {
+      t.store.removePerson("bot_a", TEAM, OTHER);
+      return { ok: true, messages: [] };
+    });
+    await t.post(`<@${BOT_USER}> new`, { user: OTHER, thread_ts: "1800000000.000001" });
+    expect(t.started).toHaveLength(1);
+    // A token revoked while it is read stops the app; nothing starts.
+    t.slack.answers.delete("conversations.replies");
+    t.slack.failures.set("conversations.replies", [
+      new SlackApiError("conversations.replies", "token_revoked", "token_revoked"),
+    ]);
+    await t.post(`<@${BOT_USER}> other`, { thread_ts: "1800000000.000002" });
+    expect(t.started).toHaveLength(1);
+  });
+
+  it("takes a bare mention's request only from what the writer wrote since the bot last answered", async () => {
+    const t = await channels();
+    const root = `${t.state.now / 1000 - 600}.000100`;
+    const at = (n: number) => `${t.state.now / 1000 - 600 + n}.000100`;
+    const done = [
+      { ts: root, user: OWNER, text: "send the invoice" },
+      { ts: at(1), user: BOT_USER, text: "sent" },
+    ];
+    t.slack.answers.set("conversations.replies", () => ({ ok: true, messages: done }));
+    const bare = await t.post(`<@${BOT_USER}>`, { thread_ts: root });
+    expect(t.started[0]!.message).toBe(
+      [
+        owner(bare),
+        slackAgentText.earlier("Kira"),
+        fenceQuotedText("send the invoice"),
+        slackAgentText.yourPost,
+        fenceQuotedText("sent"),
+        slackAgentText.othersOnly,
+      ].join("\n"),
+    );
+    const other = `${t.state.now / 1000 - 300}.000100`;
+    t.slack.answers.set("conversations.replies", () => ({
+      ok: true,
+      messages: [
+        { ...done[0], ts: other },
+        { ...done[1], ts: at(301) },
+        { ts: at(302), user: OWNER, text: "now the receipt" },
+      ],
+    }));
+    const again = await t.post(`<@${BOT_USER}>`, { thread_ts: other });
+    expect(t.started[1]).toMatchObject({
+      title: "Slack: now the receipt",
+      message: [
+        owner(again),
+        slackAgentText.earlier("Kira"),
+        fenceQuotedText("send the invoice"),
+        slackAgentText.yourPost,
+        fenceQuotedText("sent"),
+        slackAgentText.theirOwn,
+        fenceQuotedText("now the receipt"),
+        slackAgentText.earlierOwn,
+      ].join("\n"),
+    });
+  });
+
+  it("reads every page of a long thread and keeps its latest messages", async () => {
+    const t = await channels();
+    const root = `${t.state.now / 1000 - 900}.000100`;
+    const at = (n: number) => `${t.state.now / 1000 - 900 + n}.000100`;
+    t.slack.answers.set("conversations.replies", (args) =>
+      args.cursor === undefined
+        ? {
+            ok: true,
+            messages: Array.from({ length: 30 }, (_, n) => ({
+              ts: at(n),
+              user: OWNER,
+              text: `m${n}`,
+            })),
+            has_more: true,
+            response_metadata: { next_cursor: "c2" },
+          }
+        : {
+            ok: true,
+            messages: [{ ts: at(40), user: OWNER, text: "use the new numbers" }],
+            has_more: false,
+            response_metadata: { next_cursor: "" },
+          },
+    );
+    await t.post(`<@${BOT_USER}> sum up`, { thread_ts: root });
+    expect(t.calls("conversations.replies").map((call) => call.args.cursor)).toEqual([
+      undefined,
+      "c2",
+    ]);
+    const message = t.started[0]!.message;
+    expect(message).toContain(slackAgentText.more);
+    expect(message).not.toContain(fenceQuotedText("m10"));
+    expect(message).toContain(fenceQuotedText("m11"));
+    expect(message).toContain(fenceQuotedText("use the new numbers"));
+    // A short page with a cursor is not the end of the thread.
+    const short = `${t.state.now / 1000 - 800}.000100`;
+    t.slack.calls.splice(0);
+    t.slack.answers.set("conversations.replies", (args) =>
+      args.cursor === undefined
+        ? {
+            ok: true,
+            messages: [{ ts: short, user: OWNER, text: "first" }],
+            response_metadata: { next_cursor: "c2" },
+          }
+        : { ok: true, messages: [{ ts: at(150), user: OWNER, text: "correction" }] },
+    );
+    await t.post(`<@${BOT_USER}> check`, { thread_ts: short });
+    expect(t.calls("conversations.replies")).toHaveLength(2);
+    expect(t.started[1]!.message).toContain(fenceQuotedText("correction"));
+    expect(t.started[1]!.message).not.toContain(slackAgentText.more);
   });
 
   it("drops channel messages older than half an hour, and group DMs", async () => {

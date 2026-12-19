@@ -142,13 +142,16 @@ export const SLACK_PEOPLE_TABLES = `
 
 // Channels (step 4): a thread is a conversation of its own, answered in the
 // thread, in the language of whoever wrote to it last. A thread the bot left
-// stays quiet until someone with access mentions it again.
+// stays quiet until someone with access mentions it again. Which threads the
+// bot is in is kept apart from their tasks: a deleted or moved task leaves the
+// bot in the thread, and the next reply starts a new task.
 export const SLACK_CHANNEL_TABLES = `
   ALTER TABLE slack_conversations ADD COLUMN thread_ts TEXT;
   ALTER TABLE slack_conversations ADD COLUMN language TEXT;
-  CREATE TABLE slack_muted_threads (
+  CREATE TABLE slack_threads (
     bot_id TEXT NOT NULL,
     key TEXT NOT NULL,
+    muted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (bot_id, key)
   );
 `;
@@ -163,7 +166,7 @@ export const SLACK_BOT_TABLES = [
   "slack_prompts",
   "slack_people",
   "slack_access_requests",
-  "slack_muted_threads",
+  "slack_threads",
 ] as const;
 
 // A request stays open this long, and a decline holds this long after it.
@@ -702,16 +705,38 @@ export class SlackStore {
     );
   }
 
-  nextEvent(botId: string): { eventKey: string; type: string; payload: string } | null {
+  nextEvent(
+    botId: string,
+  ): { eventKey: string; type: string; payload: string; receivedAt: number } | null {
     const row = this.db
-      .prepare<[string], { event_key: string; type: string; payload: string }>(
-        `SELECT event_key, type, payload FROM slack_events
+      .prepare<[string], { event_key: string; type: string; payload: string; received_at: number }>(
+        `SELECT event_key, type, payload, received_at FROM slack_events
          WHERE bot_id = ? AND payload IS NOT NULL ORDER BY received_at, rowid LIMIT 1`,
       )
       .get(botId);
     return row === undefined
       ? null
-      : { eventKey: row.event_key, type: row.type, payload: row.payload };
+      : {
+          eventKey: row.event_key,
+          type: row.type,
+          payload: row.payload,
+          receivedAt: row.received_at,
+        };
+  }
+
+  // The channel type of a kept, not yet handled message event of that message.
+  channelTypeOf(botId: string, channel: string, ts: string): string | null {
+    const row = this.db
+      .prepare<[string, string, string], { type: unknown }>(
+        `SELECT json_extract(payload, '$.event.channel_type') AS type FROM slack_events
+         WHERE bot_id = ? AND type = 'message' AND payload IS NOT NULL
+           AND json_extract(payload, '$.event.channel') = ?
+           AND json_extract(payload, '$.event.ts') = ?
+           AND json_extract(payload, '$.event.channel_type') IS NOT NULL
+         LIMIT 1`,
+      )
+      .get(botId, channel, ts);
+    return typeof row?.type === "string" ? row.type : null;
   }
 
   eventHandled(botId: string, eventKey: string, at: number): void {
@@ -1107,25 +1132,31 @@ export class SlackStore {
       .run(botId, userId);
   }
 
-  muted(botId: string, key: string): boolean {
+  // A thread the bot is in and has not left.
+  following(botId: string, key: string): boolean {
     return (
       this.db
-        .prepare("SELECT 1 FROM slack_muted_threads WHERE bot_id = ? AND key = ?")
+        .prepare("SELECT 1 FROM slack_threads WHERE bot_id = ? AND key = ? AND muted = 0")
         .get(botId, key) !== undefined
     );
   }
 
-  mute(botId: string, key: string): void {
-    this.db
-      .prepare(
-        `INSERT OR IGNORE INTO slack_muted_threads (bot_id, key)
-         SELECT ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)`,
-      )
-      .run(botId, key, botId);
+  follow(botId: string, key: string): void {
+    this.setMuted(botId, key, 0);
   }
 
-  unmute(botId: string, key: string): void {
-    this.db.prepare("DELETE FROM slack_muted_threads WHERE bot_id = ? AND key = ?").run(botId, key);
+  mute(botId: string, key: string): void {
+    this.setMuted(botId, key, 1);
+  }
+
+  private setMuted(botId: string, key: string, muted: 0 | 1): void {
+    this.db
+      .prepare(
+        `INSERT INTO slack_threads (bot_id, key, muted)
+         SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)
+         ON CONFLICT (bot_id, key) DO UPDATE SET muted = excluded.muted`,
+      )
+      .run(botId, key, muted, botId);
   }
 
   // A message the task works on, by its input, marked 👀 in Slack until the
