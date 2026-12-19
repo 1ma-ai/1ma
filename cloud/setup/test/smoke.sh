@@ -35,8 +35,41 @@ ExecStart=
 ExecStart=/usr/bin/caddy run --config /opt/Caddyfile
 UNIT
 "$release/cloud/proxy/install" <<JSON
-{"company":"Lipa","host":"$host","bot":"42:fixture","policy":{"provider":"Example","endpoint":"https://127.0.0.1:18444/v1/chat/completions","model":"fixture","context":100,"input":2,"output":3,"limit":600}}
+{"company":"Lipa","host":"$host","bot":"42:fixture","policy":{"provider":"Example","endpoint":"https://127.0.0.1:18444/v1/chat/completions","model":"fixture","context":100,"input":2,"output":3,"limit":1200}}
 JSON
 chgrp 1ma-setup /opt/key.pem
 chmod 0640 /opt/key.pem
+runtime=/opt/turn-test
+home=/var/lib/turn-test
+install -d -m 0700 -o cloud-service -g cloud-service "$home"
+cp -a "$release" "$runtime"
+chown -R root:cloud-service "$runtime"
+chmod -R g+rX "$runtime"
+cp --parents cloud/proxy/test/turn.mjs e2e/lib/servers.mjs "$runtime/"
+cd "$runtime"
+as_service=(runuser -u cloud-service -- env -i HOME="$home" PATH=/usr/bin:/bin "$runtime/bin/node")
+unshare --net -- bash -ec 'ip link set lo up; exec "$@"' bootstrap "${as_service[@]}" service.mjs bootstrap "$home"
+ip netns exec company "${as_service[@]}" cloud/proxy/test/turn.mjs "$runtime" "$home" > /opt/turn.log 2>&1 &
+turn=$!
+trap 'kill "$turn" 2>/dev/null || true' EXIT
+for i in {1..160}; do
+  if [[ -e $home/ready ]]; then break; fi
+  kill -0 "$turn"
+  sleep 1
+done
+test -e "$home/ready"
+cd - >/dev/null
 "$base/node" cloud/setup/test/outside.mjs "$host"
+touch "$home/connected"
+if ! wait "$turn"; then
+  grep -E '^Error: Turn [12] failed\. Events ' /opt/turn.log || true
+  echo "Company turn failed"
+  exit 1
+fi
+trap - EXIT
+if grep -aFrl 'fixture-vendor-never-disclose' "$home" /var/lib/1ma-worker /opt/turn.log; then
+  echo "Vendor sentinel leaked to a task, tool output, worker state or log"
+  exit 1
+fi
+ip netns exec company "$base/node" cloud/proxy/test/audit.mjs
+echo "Pinned OpenCode completed a tool call and resumed after server restart"

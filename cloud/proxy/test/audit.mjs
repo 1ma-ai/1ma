@@ -11,7 +11,8 @@ const db=new DatabaseSync(base+"usage.db",{readOnly:true});
 const rows=()=> db.prepare("SELECT * FROM usage").all();
 const clean=value=>assert.ok(!value.includes(vendor),"vendor credential escaped");
 assert.throws(()=>clean(vendor),/credential escaped/u);
-assert.ok(calls()>=3,"expected setup and both turns");
+assert.ok(readFileSync(base+"tool","utf8").includes("read"));
+assert.ok(calls()>=4,"expected setup and both turns");
 assert.equal(rows().length,calls());
 const ask=async()=>{
  const response=await fetch("http://127.0.0.1:"+worker.port+"/v1/chat/completions",{
@@ -21,18 +22,18 @@ const ask=async()=>{
  clean(await response.text());
  return response.status;
 };
-// Fixture limit 600, reservation 300, each settlement 30. The 11th fits exactly.
-const remaining=11-calls();
+// Fixture limit 1200, reservation 300, each settlement 30. The 31st fits exactly.
+const remaining=31-calls();
 assert.ok(remaining>=0);
 for(let i=0;i<remaining;i++){
  // Each settlement releases budget for the next request.
  // oxlint-disable-next-line no-await-in-loop
  assert.equal(await ask(),200);
 }
-assert.equal(calls(),11);
+assert.equal(calls(),31);
 assert.equal(await ask(),429);
-assert.equal(calls(),11);
-assert.equal(rows().length,11);
+assert.equal(calls(),31);
+assert.equal(rows().length,31);
 for(const row of rows()){
  assert.equal(row.model,"fixture");
  assert.equal(row.outcome,"ok");
