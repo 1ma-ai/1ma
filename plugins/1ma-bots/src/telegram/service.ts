@@ -932,16 +932,11 @@ export function createTelegram(host: TelegramHost) {
       }),
     );
 
-  // The owner's message links the very account Allow would add: the name
-  // through its id, or the handle Telegram made a mention of.
+  // The owner's message links the very account Allow would add. Only a link
+  // through the account's id does: a handle can change hands meanwhile.
   const namesAccount = (sent: TelegramMessage, request: AccessRequest) =>
-    (sent.entities ?? []).some((entity) =>
-      entity.type === "text_mention"
-        ? entity.user?.id === request.tgUserId
-        : entity.type === "mention" &&
-          request.username !== null &&
-          sent.text?.slice(entity.offset, entity.offset + entity.length).toLowerCase() ===
-            `@${request.username.toLowerCase()}`,
+    (sent.entities ?? []).some(
+      (entity) => entity.type === "text_mention" && entity.user?.id === request.tgUserId,
     );
 
   // A stranger asks the owner from the note in their own chat. Only a request
@@ -981,14 +976,12 @@ export function createTelegram(host: TelegramHost) {
       store.dropUnsent(bot.botId, from.id);
       return answer(language.hiddenAccount(owner.name));
     };
-    // Without a handle the owner tells the account apart only by the link,
-    // which Telegram drops when the person hides forwarded messages.
-    if (from.username === undefined) {
-      const chat = await apiOf(bot)
-        .call<{ has_private_forwards?: boolean }>("getChat", { chat_id: from.id })
-        .catch(() => null);
-      if (chat?.has_private_forwards === true) return hidden();
-    }
+    // The owner tells the account apart only by the link, which Telegram
+    // drops when the person hides forwarded messages.
+    const chat = await apiOf(bot)
+      .call<{ has_private_forwards?: boolean }>("getChat", { chat_id: from.id })
+      .catch(() => null);
+    if (chat?.has_private_forwards === true) return hidden();
     if (hold === null) {
       const made = store.requestAccess({
         id: randomBytes(8).toString("hex"),

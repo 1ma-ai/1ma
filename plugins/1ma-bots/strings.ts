@@ -866,7 +866,7 @@ export const telegramText = {
     requestAccess: "Request access",
     requestSent: (owner: string) => `Request sent to ${owner}.`,
     hiddenAccount: (owner: string) =>
-      `Telegram hides your account from ${owner}. Add a username in Telegram settings, then press again.`,
+      `Telegram hides your account from ${owner}. Ask ${owner} to add you.`,
     asksAccess: (who: string, bot: string) =>
       `${who} asks to talk to "${bot}". They will be able to give it tasks, and it works with all its access: files, keys, internet.`,
     allowAccess: "Allow",
@@ -930,7 +930,7 @@ export const telegramText = {
     requestAccess: "Запросить доступ",
     requestSent: (owner: string) => `Запрос отправлен ${owner}.`,
     hiddenAccount: (owner: string) =>
-      `Telegram скрывает ваш аккаунт от ${owner}. Добавьте имя пользователя в настройках Telegram и нажмите ещё раз.`,
+      `Telegram скрывает ваш аккаунт от ${owner}. Попросите ${owner} добавить вас.`,
     asksAccess: (who: string, bot: string) =>
       `${who} просит доступ к «${bot}». Он сможет давать задачи, а «${bot}» работает со всеми своими доступами: файлы, ключи, интернет.`,
     allowAccess: "Разрешить",

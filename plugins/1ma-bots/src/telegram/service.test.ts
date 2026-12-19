@@ -2480,18 +2480,29 @@ describe("access requests", () => {
     expect(t.asks()).toHaveLength(1);
     expect(t.requests()).toEqual({ n: 0 });
 
-    t.hide(ANNA, { inLookup: true });
-    await t.decide(await t.ask(ANNA), 0);
-    expect(t.people()).toEqual([ANNA.id]);
-    expect(t.api.sent("getChat").map((each) => each.params.chat_id)).toEqual([
-      STRANGER.id,
-      TWIN.id,
-    ]);
+    // A handle Telegram still shows is no proof: it may belong to someone else by now.
+    t.hide(ANNA, { inLookup: false });
+    const anna = await t.note(ANNA);
+    expect(
+      await t.press(ANNA, ANNA.id, t.idOf(anna), t.buttons(anna)[0]!.callback_data),
+    ).toMatchObject(hiddenToast);
+    const handleOnly = t.asks().at(-1)!;
+    expect(handleOnly.params.text).toContain("(@anna)");
+    expect(await t.decide(handleOnly, 0)).toMatchObject({ text: telegramText.ru.closed });
+    expect(t.people()).toEqual([]);
+    expect(t.requests()).toEqual({ n: 0 });
   });
 
   it("keeps an answer to the bot whose owner message it came on", async () => {
     const t = await ready();
     const other = "b".repeat(16);
+    t.db
+      .prepare(
+        `INSERT INTO telegram_bots (bot_id, tg_bot_id, username, token, state, owner_tg_id,
+         owner_name, owner_language, connected_at) VALUES ('bot_b', 99, 'writer_bot', 'x',
+         'token_revoked', ?, 'Kira', 'ru', 0)`,
+      )
+      .run(OWNER.id);
     t.db
       .prepare(
         `INSERT INTO telegram_access_requests (bot_id, tg_user_id, id, owner_tg_id, name,

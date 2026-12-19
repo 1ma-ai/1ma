@@ -42,9 +42,10 @@ query.from.id`), the bot has an owner, the presser is not the owner and not an a
    - The bot already sent the owner 10 requests in the last hour (a `telegram_marks` count): the toast is the
      existing "Too many messages this hour. Try again later." and nothing is sent. This holds for a new request and
      for an undelivered one sent again alike.
-   - The person has no username and Telegram reports their forwarded messages hidden (`getChat`,
-     `has_private_forwards`): the link would not open their account in the owner's chat, so nothing goes to the
-     owner and the toast asks them to add a username and press again.
+   - Telegram reports the person's forwarded messages hidden (`getChat`, `has_private_forwards`): the link would not
+     open their account in the owner's chat, so nothing goes to the owner and the toast says "Telegram hides your
+     account from <owner>. Ask <owner> to add you." (owner's choice, 19.12.2026): the owner can add them with `/add`
+     from the owner's own contacts.
    - Otherwise a request is stored (below) with no owner message yet, and the owner gets a message in the owner's
      language: "<name> (@handle) asks to talk to <coworker>. They will be able to give it tasks, and it works with all
      its access: files, keys, internet." [Allow] [Decline] (callback data `ga:<id>` / `gd:<id>`, id 16 hex characters).
@@ -52,10 +53,10 @@ query.from.id`), the bot has an owner, the presser is not the owner and not an a
      (`<a href="tg://user?id=<id>">`, which Telegram resolves because the person has written to the bot), so the owner
      can open the exact account Allow would add; two accounts with the same name and handle text are told apart by
      it. The visible text stays the approved one.
-   - Telegram's answer must link the very account: a `text_mention` entity with the person's id, or a `mention`
-     entity of their `@handle`. Otherwise the owner message is deleted, the unsent request goes, it still counts
-     toward the hourly limit, and the person gets the same username toast: Allow never acts on a message that does
-     not link the account it would add.
+   - Telegram's answer must link the very account: a `text_mention` entity with the person's id. A handle is no proof
+     (it can be changed or passed to someone else between the request and Allow). Otherwise the owner message is
+     deleted, the unsent request goes, it still counts toward the hourly limit, and the person gets the same toast:
+     Allow never acts on a message that does not link the account it would add.
    - Only after Telegram accepted the owner message: its message id and text are stored on the request, the hourly
      count goes up, the note's message is edited to the note text plus "Request sent to <owner>." with no button, and
      the toast says the same. If the send fails, nothing is confirmed to the person: a passing error makes polling
@@ -202,3 +203,16 @@ Report: thread storage `review-tg-access-pr-astra.md`. Scores are reviewer's / m
 
 To state (former owner's old Allow): point 3 now says it gets `closed` and loses its buttons; test "closes a former
 owner's Allow after the bot was paired again".
+
+## Code review round 2 (GPT Astra, 19.12.2026)
+
+Report: thread storage `review-tg-access-pr-astra-r2.md`. #2, #3 and the to-state line resolved.
+
+1. Round 1 #1 not resolved: a `@handle` mention was accepted as proof, but a handle can change hands between the
+   request and Allow, so the owner could open one account while Allow adds another: 1×10 / 1×10 — needs a handle
+   change during an open request; risk path with severity 10: fixed (only a `text_mention` with the person's id
+   counts; the `getChat` check runs for every requester; the toast is the owner's new choice). Test: "never lets the
+   owner allow an account its message cannot link" now sends a handle-only message and Allow answers `closed`; seen
+   red with the mention fallback put back.
+   Evidence caveat on #2's test: its bot_b fixture now has a paired row with the same owner, so `addPerson` alone no
+   longer refuses it; seen red without the grant predicate.
