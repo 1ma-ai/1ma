@@ -118,11 +118,11 @@ afterEach(() => {
 });
 
 describe("tasks per project", () => {
-  it("shows five, the open one and a running one, then Show N more", async () => {
+  it("shows five rows, the open one and a running one among them, then Show N more", async () => {
     render();
-    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const more = await screen.findByRole("button", { name: "Show 7 more" });
     expect(shownIn1ma()).toEqual(
-      ["thr_0", "thr_1", "thr_2", "thr_3", RUNNING, OPEN].sort(),
+      ["thr_0", "thr_1", "thr_2", RUNNING, OPEN].sort(),
     );
     expect(more.getAttribute("aria-expanded")).toBe("false");
     // An unread reply alone folds away and marks the row.
@@ -136,7 +136,7 @@ describe("tasks per project", () => {
 
   it("draws Show N more like the project header: its colour, 12px text and a 12px chevron", async () => {
     render();
-    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const more = await screen.findByRole("button", { name: "Show 7 more" });
     const sizeStep = (node: Element | null): string | undefined => {
       for (let at = node; at; at = at.parentElement) {
         const step = [...at.classList].find((name) => /^text-(xs|sm|base|lg)$/.test(name));
@@ -153,7 +153,7 @@ describe("tasks per project", () => {
 
   it("opens the rest and folds it back", async () => {
     render();
-    fireEvent.click(await screen.findByRole("button", { name: "Show 6 more" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show 7 more" }));
     const less = await screen.findByRole("button", { name: "Show less" });
     expect(less.getAttribute("aria-expanded")).toBe("true");
     expect(
@@ -161,19 +161,19 @@ describe("tasks per project", () => {
     ).toBeNull();
     expect(shownIn1ma()).toEqual([...ALL_1MA].sort());
     fireEvent.click(less);
-    await screen.findByRole("button", { name: "Show 6 more" });
-    expect(shownIn1ma()).toHaveLength(6);
+    await screen.findByRole("button", { name: "Show 7 more" });
+    expect(shownIn1ma()).toHaveLength(5);
   });
 
   it("folds the list back when its project folds", async () => {
     render();
-    fireEvent.click(await screen.findByRole("button", { name: "Show 6 more" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show 7 more" }));
     await screen.findByRole("button", { name: "Show less" });
     fireEvent.click(screen.getByRole("button", { name: "Collapse 1ma section" }));
     expect(shownIn1ma()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Expand 1ma section" }));
-    await screen.findByRole("button", { name: "Show 6 more" });
-    expect(shownIn1ma()).toHaveLength(6);
+    await screen.findByRole("button", { name: "Show 7 more" });
+    expect(shownIn1ma()).toHaveLength(5);
   });
 
   it("shows every thread at 0", async () => {
@@ -186,16 +186,18 @@ describe("tasks per project", () => {
 
   it("keeps a running thread past the limit in creation order", async () => {
     render({ preferences: { chronologicalSort: "created" } });
-    await screen.findByRole("button", { name: "Show 5 more" });
+    await screen.findByRole("button", { name: "Show 7 more" });
     expect(shownIn1ma()).toEqual(
-      ["thr_0", "thr_1", "thr_2", "thr_3", "thr_4", RUNNING, OPEN].sort(),
+      ["thr_0", "thr_1", "thr_2", RUNNING, OPEN].sort(),
     );
   });
 
   it("keeps a task with an unsent draft past the limit", async () => {
     render({ drafts: ["thr_11"] });
-    await screen.findByRole("button", { name: "Show 5 more" });
-    expect(shownIn1ma()).toContain("thr_11");
+    await screen.findByRole("button", { name: "Show 7 more" });
+    expect(shownIn1ma()).toEqual(
+      ["thr_0", "thr_1", RUNNING, OPEN, "thr_11"].sort(),
+    );
   });
 
   it("marks only an unread reply on the row, not a hidden row's plugin badge", async () => {
@@ -203,7 +205,7 @@ describe("tasks per project", () => {
       thr_11: { icon: "Check", label: "Review complete", tone: "success" },
     };
     render({ rowStatuses });
-    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const more = await screen.findByRole("button", { name: "Show 7 more" });
     const glyph = more.querySelector("[data-thread-status-glyph]");
     expect(glyph?.getAttribute("data-thread-status-glyph")).toBe(
       "unread-success",
@@ -221,14 +223,14 @@ describe("tasks per project", () => {
     resetPreferencesSyncForTest();
 
     render({ rowStatuses, threads: changed(UNREAD, { lastReadAt: 1_000, isUnread: false }) });
-    const read = await screen.findByRole("button", { name: "Show 6 more" });
+    const read = await screen.findByRole("button", { name: "Show 7 more" });
     expect(read.querySelector("[data-row-status]")).toBeNull();
     expect(read.querySelector("[data-thread-status-glyph]")).toBeNull();
   });
 
   it("keeps a task with a draft even when its reply is unread", async () => {
     render({ drafts: [UNREAD] });
-    await screen.findByRole("button", { name: "Show 5 more" });
+    await screen.findByRole("button", { name: "Show 7 more" });
     expect(shownIn1ma()).toContain(UNREAD);
   });
 
@@ -238,7 +240,7 @@ describe("tasks per project", () => {
         activity: { backgroundCommands: 1 },
       } as Partial<Parameters<typeof makeSidebarThread>[0]>),
     });
-    await screen.findByRole("button", { name: "Show 5 more" });
+    await screen.findByRole("button", { name: "Show 7 more" });
     expect(shownIn1ma()).toContain(UNREAD);
   });
 

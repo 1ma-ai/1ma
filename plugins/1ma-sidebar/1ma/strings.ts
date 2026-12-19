@@ -85,7 +85,7 @@ export const strings = {
     showRowMetadata: "Show plugin metadata, such as pull request status, on each task row.",
     showEmptyProjects: "Show project groups that have no visible tasks when organized by project.",
     threadsPerProject:
-      "Top-level tasks each project shows before a Show more row; 0 shows them all. The open task and tasks that are working or need attention stay visible beyond it.",
+      "Top-level tasks each project shows before a Show more row; 0 shows them all. The open task and tasks that are working or need attention take these rows first, and all stay when they alone pass it.",
     threadLifecycles:
       "Task lifecycles shown in the list: active, archived, or both. At least one is required.",
     organizationMode:
