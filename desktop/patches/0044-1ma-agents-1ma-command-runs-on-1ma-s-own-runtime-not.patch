@@ -1,0 +1,411 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 19 Dec 2026 08:45:45 +0100
+Subject: [PATCH] 1ma: agents' 1ma command runs on 1ma's own runtime, not
+ PATH's node
+
+The bundled CLI (host-daemon/dist/1ma) starts with "#!/usr/bin/env
+node", and BB_CLI, BB_CLI_DIR and the host daemon's PATH entry pointed
+straight at it. Login shells of Claude Code and Codex reset PATH through
+/etc/profile, so the CLI ran on whichever node came first there. With a
+system Node 20 every command that loads the bundled execa (task list,
+task create, provider models) failed with "union is not a function".
+
+The launcher now writes 1ma and bb launchers into <data dir>/cli that
+exec the runtime the launcher itself runs on (Electron as Node in the
+desktop app, the AppImage on Linux AppImages), in the format of the
+<data dir>/bin launcher, and hands that directory to the server and the
+host daemon, which passes it on to every agent. The launchers set
+BB_CLI_REEXEC=1: they are the BB_CLI an official entry re-executes to.
+Windows keeps the bundled entry, which bb already starts through the
+caller's runtime; its .cmd shims are unchanged.
+---
+ packages/bb-app/src/cli-launcher.ts       | 60 ++++++++++++++++++-
+ packages/bb-app/src/launcher.ts           | 34 +++++++++--
+ packages/bb-app/test/cli-launcher.test.ts | 40 ++++++++++++-
+ packages/bb-app/test/index.test.ts        | 70 +++++++++++++++++++++++
+ 4 files changed, 195 insertions(+), 9 deletions(-)
+
+diff --git a/packages/bb-app/src/cli-launcher.ts b/packages/bb-app/src/cli-launcher.ts
+index 1b5f14f..0252ddf 100644
+--- a/packages/bb-app/src/cli-launcher.ts
++++ b/packages/bb-app/src/cli-launcher.ts
+@@ -4,6 +4,7 @@ import {
+   CLI_COMMAND_NAME,
+   CLI_COMMAND_NAMES,
+   CLI_LAUNCHER_MARKER,
++  CLI_REEXEC_ENV_NAME,
+ } from "@bb/config/cli-command";
+ 
+ const CLI_LAUNCHER_MOVED_MESSAGE =
+@@ -88,12 +89,12 @@ export function formatCliLauncherPaths(args: {
+ 
+ export function resolveCliLauncherTarget(args: {
+   electron: boolean;
++  entryPath: string;
+   env: NodeJS.ProcessEnv;
+   execPath: string;
+-  packageRoot: string;
+   platform: NodeJS.Platform;
+ }): CliLauncherTarget {
+-  const entryPath = join(args.packageRoot, "dist", "bb.js");
++  const { entryPath } = args;
+   const appImagePath = args.env.APPIMAGE?.trim();
+   const appDirPath = args.env.APPDIR?.trim();
+   if (
+@@ -121,6 +122,7 @@ export function resolveCliLauncherTarget(args: {
+ 
+ function renderWindowsCliLauncher(args: {
+   dataDir: string;
++  reexecTarget: boolean;
+   target: Extract<CliLauncherTarget, { kind: "direct" }>;
+ }): string {
+   const paths = [args.target.runtimePath, args.target.entryPath, args.dataDir];
+@@ -140,6 +142,7 @@ function renderWindowsCliLauncher(args: {
+       : []),
+     `if not defined BB_DATA_DIR set "BB_DATA_DIR=${cmdText(args.dataDir)}"`,
+     ...(args.target.electron ? ['set "ELECTRON_RUN_AS_NODE=1"'] : []),
++    ...(args.reexecTarget ? [`set "${CLI_REEXEC_ENV_NAME}=1"`] : []),
+     `if not exist ${cmdWord(args.target.runtimePath)} goto moved`,
+     `if exist ${cmdWord(args.target.entryPath)} goto run`,
+     ":moved",
+@@ -158,20 +161,27 @@ function renderWindowsCliLauncher(args: {
+ export function renderCliLauncher(args: {
+   dataDir: string;
+   platform: NodeJS.Platform;
++  reexecTarget?: boolean;
+   target: CliLauncherTarget;
+ }): string {
+   const { target } = args;
++  const reexecTarget = args.reexecTarget === true;
+   if (args.platform === "win32") {
+     if (target.kind !== "direct") {
+       throw new Error("An AppImage bb command launcher is Linux only.");
+     }
+-    return renderWindowsCliLauncher({ dataDir: args.dataDir, target });
++    return renderWindowsCliLauncher({
++      dataDir: args.dataDir,
++      reexecTarget,
++      target,
++    });
+   }
+   const header = [
+     "#!/bin/sh",
+     `# ${CLI_LAUNCHER_MARKER}`,
+     `data_dir=${shellWord(args.dataDir)}`,
+     'export BB_DATA_DIR="${BB_DATA_DIR:-$data_dir}"',
++    ...(reexecTarget ? [`export ${CLI_REEXEC_ENV_NAME}=1`] : []),
+   ];
+   const moved = [`  echo "${CLI_LAUNCHER_MOVED_MESSAGE}" >&2`, "  exit 127"];
+   if (target.kind === "direct") {
+@@ -229,3 +239,47 @@ export async function writeCliLauncher(args: {
+   }
+   return "written";
+ }
++
++export function formatBundledCliDir(args: {
++  daemonBundleDir: string;
++  dataDir: string;
++  platform: NodeJS.Platform;
++}): string {
++  return args.platform === "win32"
++    ? args.daemonBundleDir
++    : join(args.dataDir, "cli");
++}
++
++export async function writeBundledCliLaunchers(args: {
++  daemonBundleDir: string;
++  dataDir: string;
++  electron: boolean;
++  env: NodeJS.ProcessEnv;
++  execPath: string;
++  platform: NodeJS.Platform;
++}): Promise<void> {
++  if (args.platform === "win32") {
++    return;
++  }
++  const content = renderCliLauncher({
++    dataDir: args.dataDir,
++    platform: args.platform,
++    reexecTarget: true,
++    target: resolveCliLauncherTarget({
++      electron: args.electron,
++      entryPath: join(args.daemonBundleDir, CLI_COMMAND_NAME),
++      env: args.env,
++      execPath: args.execPath,
++      platform: args.platform,
++    }),
++  });
++  const directory = formatBundledCliDir(args);
++  for (const name of CLI_COMMAND_NAMES) {
++    const launcherPath = join(directory, name);
++    if ((await writeCliLauncher({ content, launcherPath })) === "foreign") {
++      throw new Error(
++        `${launcherPath} was not written by bb. Remove it so bb can give its command to agents.`,
++      );
++    }
++  }
++}
+diff --git a/packages/bb-app/src/launcher.ts b/packages/bb-app/src/launcher.ts
+index 5edd587..c7c8613 100644
+--- a/packages/bb-app/src/launcher.ts
++++ b/packages/bb-app/src/launcher.ts
+@@ -116,10 +116,12 @@ import {
+ import { z } from "zod";
+ import { resolveAppInstall } from "./app-install.js";
+ import {
++  formatBundledCliDir,
+   formatCliLauncherPath,
+   formatCliLauncherPaths,
+   renderCliLauncher,
+   resolveCliLauncherTarget,
++  writeBundledCliLaunchers,
+   writeCliLauncher,
+ } from "./cli-launcher.js";
+ import {
+@@ -2103,9 +2105,9 @@ async function writeOwnCliLauncher(
+           platform: process.platform,
+           target: resolveCliLauncherTarget({
+             electron: process.versions.electron !== undefined,
++            entryPath: join(context.packageRoot, "dist", "bb.js"),
+             env: process.env,
+             execPath: process.execPath,
+-            packageRoot: context.packageRoot,
+             platform: process.platform,
+           }),
+         }),
+@@ -2124,6 +2126,27 @@ async function writeOwnCliLauncher(
+   return ownLauncherPath;
+ }
+ 
++function bundledCliDir(context: BbAppStartContext): string {
++  return formatBundledCliDir({
++    daemonBundleDir: context.daemonBundleDir,
++    dataDir: context.dataDir,
++    platform: process.platform,
++  });
++}
++
++async function writeOwnBundledCliLaunchers(
++  context: BbAppStartContext,
++): Promise<void> {
++  await writeBundledCliLaunchers({
++    daemonBundleDir: context.daemonBundleDir,
++    dataDir: context.dataDir,
++    electron: process.versions.electron !== undefined,
++    env: process.env,
++    execPath: process.execPath,
++    platform: process.platform,
++  });
++}
++
+ async function runClientCommand(args: RunClientCommandArgs): Promise<void> {
+   const commandArgs = args.args;
+   if (
+@@ -2636,8 +2659,8 @@ export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
+       : { [CLI_LAUNCHER_ENV_NAME]: args.cliLauncherPath }),
+     BB_APP_VERSION: args.context.appVersion,
+     [APP_SURFACE_ENV_NAME]: resolveServerAppSurface(args.env),
+-    BB_CLI: join(args.context.daemonBundleDir, CLI_COMMAND_NAME),
+-    BB_CLI_DIR: args.context.daemonBundleDir,
++    BB_CLI: join(bundledCliDir(args.context), CLI_COMMAND_NAME),
++    BB_CLI_DIR: bundledCliDir(args.context),
+     BB_DATA_DIR: args.context.dataDir,
+     BB_HOST_DAEMON_PORT: String(args.context.daemonPort),
+     BB_SERVER_PORT: String(args.context.serverPort),
+@@ -2650,7 +2673,7 @@ export function createDaemonEnv(args: CreateDaemonEnvArgs): NodeJS.ProcessEnv {
+     ...hostToolchain.environment(stripThreadContextEnv(args.env)),
+     BB_APP_VERSION: args.context.appVersion,
+     BB_BRIDGE_DIR: args.context.daemonBundleDir,
+-    BB_CLI_DIR: args.context.daemonBundleDir,
++    BB_CLI_DIR: bundledCliDir(args.context),
+     BB_DATA_DIR: args.context.dataDir,
+     BB_HOST_DAEMON_PORT: String(args.context.daemonPort),
+     BB_SERVER_URL: args.serverUrl,
+@@ -2941,6 +2964,7 @@ Exits with code 3 without starting when the server on this data directory moved
+     runtime,
+   });
+   assertBbAppArtifacts(runtime.context);
++  await writeOwnBundledCliLaunchers(runtime.context);
+ 
+   log(" ", dim(`logs: ${runtime.context.logDir}/`));
+   const childProcess = spawnLoggedProcess({
+@@ -2962,6 +2986,7 @@ Exits with code 3 without starting when the server on this data directory moved
+ }
+ 
+ async function runHostDaemonOnly(args: RunHostDaemonOnlyArgs): Promise<void> {
++  await writeOwnBundledCliLaunchers(args.context);
+   const command = resolveHostDaemonCommand(args.args);
+   const baseDaemonEnv = args.env;
+   const serverUrl = resolveHostDaemonServerUrl({
+@@ -4338,6 +4363,7 @@ export async function runBbApp(
+       return;
+     }
+   }
++  await writeOwnBundledCliLaunchers(context);
+   const cliLauncherPath =
+     options.worktreePolicy === null && !runsFromSourceCheckout(import.meta.url)
+       ? await writeOwnCliLauncher(context)
+diff --git a/packages/bb-app/test/cli-launcher.test.ts b/packages/bb-app/test/cli-launcher.test.ts
+index 1c0c573..cf48f76 100644
+--- a/packages/bb-app/test/cli-launcher.test.ts
++++ b/packages/bb-app/test/cli-launcher.test.ts
+@@ -147,8 +147,15 @@ describe("bb command launcher", () => {
+       const target = resolveCliLauncherTarget({
+         electron: true,
+         env: { APPDIR: join(root, "stale-mount"), APPIMAGE: appImagePath },
++        entryPath: join(
++          root,
++          "stale-mount",
++          "resources",
++          "bb-app",
++          "dist",
++          "bb.js",
++        ),
+         execPath: join(root, "stale-mount", "bb"),
+-        packageRoot: join(root, "stale-mount", "resources", "bb-app"),
+         platform: "linux",
+       });
+       expect(target).toEqual({
+@@ -197,9 +204,9 @@ describe("bb command launcher", () => {
+ 
+   it("runs Electron as Node only for an install that runs inside Electron", () => {
+     const base = {
++      entryPath: "/Applications/bb.app/Contents/Resources/bb-app/dist/bb.js",
+       env: {},
+       execPath: "/Applications/bb.app/Contents/MacOS/bb",
+-      packageRoot: "/Applications/bb.app/Contents/Resources/bb-app",
+       platform: "darwin" as const,
+     };
+     const electron = renderCliLauncher({
+@@ -217,6 +224,35 @@ describe("bb command launcher", () => {
+     expect(node).not.toContain("ELECTRON_RUN_AS_NODE");
+   });
+ 
++  it("marks only the CLI launcher handed to agents as the re-exec target", () => {
++    const target = {
++      electron: false,
++      entryPath: "/opt/bb/host-daemon/dist/1ma",
++      kind: "direct" as const,
++      runtimePath: "/opt/node/bin/node",
++    };
++
++    expect(
++      renderCliLauncher({
++        dataDir: "/home/me/.bb",
++        platform: "linux",
++        reexecTarget: true,
++        target,
++      }),
++    ).toContain("export BB_CLI_REEXEC=1\n");
++    expect(
++      renderCliLauncher({
++        dataDir: "C:\\Users\\me\\.bb",
++        platform: "win32",
++        reexecTarget: true,
++        target,
++      }),
++    ).toContain('set "BB_CLI_REEXEC=1"\r\n');
++    expect(
++      renderCliLauncher({ dataDir: "/home/me/.bb", platform: "linux", target }),
++    ).not.toContain("BB_CLI_REEXEC");
++  });
++
+   it("writes a Windows batch launcher that survives percent signs and spaces", () => {
+     const launcher = renderCliLauncher({
+       dataDir: "C:\\Users\\me\\.bb",
+diff --git a/packages/bb-app/test/index.test.ts b/packages/bb-app/test/index.test.ts
+index ed20bf3..63ebe38 100644
+--- a/packages/bb-app/test/index.test.ts
++++ b/packages/bb-app/test/index.test.ts
+@@ -1,6 +1,7 @@
+ import { execHostFile, nodeNetworkArgs } from "@bb/process-utils";
+ import { execFileSync, spawn } from "node:child_process";
+ import {
++  chmodSync,
+   existsSync,
+   mkdirSync,
+   mkdtempSync,
+@@ -46,6 +47,7 @@ import {
+   terminateManagedFullStackProcesses,
+   waitForHostDaemonStatus,
+ } from "../src/launcher.js";
++import { writeBundledCliLaunchers } from "../src/cli-launcher.js";
+ import type {
+   BbAppStartContext,
+   DelayMillisecondsArgs,
+@@ -879,6 +881,74 @@ describe("bb-app launcher", () => {
+     expect(readFileSync(outputPath, "utf8")).toBe("bundled");
+   });
+ 
++  it.skipIf(process.platform === "win32")(
++    "hands the server and the host daemon a CLI that runs on bb's runtime when PATH starts with another node",
++    async () => {
++      const dataDir = mkdtempSync(join(tmpdir(), "bb-app-bundled-cli-"));
++      try {
++        const daemonBundleDir = join(dataDir, "host-daemon");
++        mkdirSync(daemonBundleDir);
++        const bundledCli = join(daemonBundleDir, "1ma");
++        writeFileSync(
++          bundledCli,
++          "#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ args: process.argv.slice(2), reexec: process.env.BB_CLI_REEXEC ?? null, runtime: process.execPath }));\n",
++        );
++        chmodSync(bundledCli, 0o755);
++        const staleNodeDir = join(dataDir, "stale-node");
++        mkdirSync(staleNodeDir);
++        writeFileSync(
++          join(staleNodeDir, "node"),
++          "#!/bin/sh\necho 'stale node from PATH' >&2\nexit 42\n",
++        );
++        chmodSync(join(staleNodeDir, "node"), 0o755);
++        const context = {
++          ...createTestStartContext(),
++          dataDir,
++          daemonBundleDir,
++        };
++        await writeBundledCliLaunchers({
++          daemonBundleDir,
++          dataDir,
++          electron: false,
++          env: {},
++          execPath: process.execPath,
++          platform: process.platform,
++        });
++        const serverEnv = createServerEnv({
++          cliLauncherPath: null,
++          context,
++          env: {},
++          install: { kind: "npm" },
++        });
++        const daemonEnv = createDaemonEnv({
++          context,
++          env: {},
++          serverUrl: context.serverUrl,
++        });
++        const shellPath = `${staleNodeDir}:/usr/bin:/bin`;
++        const commands = [
++          serverEnv.BB_CLI,
++          join(daemonEnv.BB_CLI_DIR ?? "", "1ma"),
++          join(daemonEnv.BB_CLI_DIR ?? "", "bb"),
++        ];
++
++        for (const command of commands) {
++          const stdout = execFileSync(command ?? "", ["task", "a b"], {
++            encoding: "utf8",
++            env: { PATH: shellPath },
++          });
++          expect(JSON.parse(stdout)).toEqual({
++            args: ["task", "a b"],
++            reexec: "1",
++            runtime: process.execPath,
++          });
++        }
++      } finally {
++        rmSync(dataDir, { recursive: true, force: true });
++      }
++    },
++  );
++
+   it("uses a supplied join code without requesting a loopback enroll key", async () => {
+     const dataDir = mkdtempSync(join(tmpdir(), "bb-app-remote-join-"));
+     const context = { ...createTestStartContext(), dataDir };
