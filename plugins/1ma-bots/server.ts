@@ -2108,6 +2108,15 @@ export default function botsPlugin(
       await bb.sdk.threads.stop({ threadId });
     },
     retryHandoff: (threadId, failedAt) => readRetryHandoff(bb, { threadId, failedAt, now: now() }),
+    alert: async (alert) => {
+      const policy = templates.policy(alert.botId);
+      if (!policy) return;
+      const zone = policy.routines[0]?.timezone;
+      const timezone =
+        policy.timezone ??
+        (zone && policy.routines.every((routine) => routine.timezone === zone) ? zone : "UTC");
+      await telegram.scheduleAlert(alert, timezone, policy.id === "team-assistant");
+    },
     notify: async (push) => {
       await bb.sdk.plugins.callRpc({
         pluginId: "push-notifications",

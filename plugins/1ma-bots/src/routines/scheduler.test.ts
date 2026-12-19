@@ -73,6 +73,7 @@ function setup() {
     pushes: [] as Array<{ title: string; body: string; threadId?: string }>,
     done: [] as string[],
     handoffs: 0,
+    alerts: [] as Parameters<RoutineHost["alert"]>[0][],
   };
   let nextThread = 1;
   const behaviour = {
@@ -117,6 +118,9 @@ function setup() {
     retryHandoff: async () => {
       calls.handoffs += 1;
       return behaviour.handoff();
+    },
+    alert: async (alert) => {
+      calls.alerts.push(alert);
     },
     notify: async (push) => {
       calls.pushes.push(push);
@@ -214,6 +218,7 @@ describe("a failed turn", () => {
     await t.scheduler.noteChange(run.threadId!);
     expect(getRun(t.store, run.id)).toMatchObject({ status: "succeeded", failedAt: null });
     expect(t.calls.done).toEqual([run.threadId]);
+    expect(t.calls.alerts).toEqual([]);
   });
 
   it("ends the run as failed when provider-retry is absent or declines", async () => {
@@ -241,6 +246,23 @@ describe("a failed turn", () => {
     expect(getRun(t.store, run.id)).toMatchObject({ status: "failed", error: "turn-failed" });
   });
 
+  it("does not send again after an ambiguous delivery or let it block another missed slot", async () => {
+    const t = setup();
+    const first = t.routine("0 9 * * 1");
+    const second = t.routine("0 10 * * 1", "Digest");
+    t.reachNext(second.id, 2 * DAY_MS);
+    const sent: string[] = [];
+    t.host.alert = async ({ name }) => {
+      sent.push(name);
+      throw new Error("lost reply");
+    };
+    await t.scheduler.sweep();
+    expect(t.runs(first.id)[0]?.skipReason).toBe("missed");
+    expect(t.runs(second.id)[0]?.skipReason).toBe("missed");
+    await createRoutineScheduler(t.host).sweep();
+    expect(sent.sort()).toEqual(["Digest", "Site check"]);
+  });
+
   it("three final failures in a row pause the routine and tell the owner once", async () => {
     const t = setup();
     const id = t.routine("*/15 * * * *").id;
@@ -259,6 +281,8 @@ describe("a failed turn", () => {
       nextRunAt: null,
       consecutiveFailures: 3,
     });
+    expect(t.calls.alerts).toHaveLength(3);
+    expect(t.calls.alerts.at(-1)?.nextRunAt).toBeNull();
     expect(t.calls.pushes).toEqual([
       expect.objectContaining({
         title: "Site check is paused",
@@ -335,6 +359,10 @@ describe("a run's task", () => {
     await t.scheduler.noteChange(run.threadId!);
     expect(getRun(t.store, run.id)).toMatchObject({ status: "timed_out" });
     expect(t.calls.done).toEqual([]);
+    await createRoutineScheduler(t.host).sweep();
+    expect(t.calls.alerts).toMatchObject([
+      { outcome: "timed_out", scheduledFor: run.scheduledFor },
+    ]);
   });
 
   it("a later turn does not restart its 60 minutes", async () => {
@@ -487,12 +515,23 @@ describe("starting a run", () => {
     await t.scheduler.sweep();
     t.clock.now = startedAt + 89_000;
     await t.scheduler.sweep();
+    expect(t.calls.alerts).toEqual([]);
     t.clock.now = startedAt + 90_000;
     await t.scheduler.sweep();
     t.clock.now += 10 * MINUTE;
     await t.scheduler.sweep();
     expect(t.calls.starts.map(({ at }) => at - startedAt)).toEqual([0, 30_000, 90_000]);
     expect(t.runs()[0]).toMatchObject({ status: "failed", error: "server busy" });
+    await createRoutineScheduler(t.host).sweep();
+    expect(t.calls.alerts).toEqual([
+      {
+        outcome: "failed",
+        botId: t.bot.id,
+        name: "Site check",
+        scheduledFor: t.runs()[0]!.scheduledFor,
+        nextRunAt: getRoutine(t.store, t.routineId())!.nextRunAt,
+      },
+    ]);
   });
 
   it("is not tried again once the owner paused the routine or hid its bot", async () => {
@@ -672,6 +711,10 @@ describe("starting a run", () => {
     await t.scheduler.sweep();
     expect(t.calls.starts).toEqual([]);
     expect(t.runs()).toMatchObject([{ status: "skipped", skipReason: "missed" }]);
+    await createRoutineScheduler(t.host).sweep();
+    expect(t.calls.alerts).toMatchObject([
+      { outcome: "missed", scheduledFor: t.runs()[0]!.scheduledFor },
+    ]);
   });
 
   it("keeps at most two routine tasks at once, started a few seconds apart", async () => {

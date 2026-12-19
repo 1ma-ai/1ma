@@ -40,6 +40,14 @@ export class RoutineConfigurationError extends Error {
   }
 }
 
+export interface ScheduleAlert {
+  botId: string;
+  name: string;
+  outcome: "failed" | "timed_out" | "missed";
+  scheduledFor: number;
+  nextRunAt: number | null;
+}
+
 export interface RoutineHost {
   store: BotStore;
   now(): number;
@@ -50,6 +58,7 @@ export interface RoutineHost {
   task(threadId: string): Promise<RoutineTask>;
   stop(threadId: string): Promise<void>;
   retryHandoff(threadId: string, failedAt: number): Promise<RetryHandoff>;
+  alert(alert: ScheduleAlert): Promise<void>;
   notify(push: { title: string; body: string; threadId?: string }): Promise<void>;
   markDone(threadId: string): void;
   // Drops what outlived its time, whatever else runs or is paused.
@@ -136,28 +145,63 @@ export function createRoutineScheduler(host: RoutineHost) {
     await notify({ ...pushFor(routine).paused(routine.name, why), ...(threadId && { threadId }) });
   };
 
+  // Only the sweep or event that committed the terminal transition may send.
+  const alert = async (
+    routine: Routine,
+    outcome: ScheduleAlert["outcome"],
+    scheduledFor: number,
+  ) => {
+    try {
+      await host.alert({
+        botId: routine.botId,
+        name: routine.name,
+        outcome,
+        scheduledFor,
+        nextRunAt: routine.nextRunAt,
+      });
+    } catch {
+      host.warn("Scheduled task alert not delivered.");
+    }
+  };
+
+  const alertRun = async (run: RoutineRun, outcome: "failed" | "timed_out") => {
+    if (run.trigger !== "schedule" || run.scheduledFor === null) return;
+    const routine = data.getRoutine(store, run.routineId);
+    if (routine !== null) await alert(routine, outcome, run.scheduledFor);
+  };
+
   const fail = async (run: RoutineRun, outcome: "failed" | "timed_out", error: string) => {
     const failures = data.finishRun(store, run.id, outcome, host.now(), { error });
     seen.delete(run.id);
-    if (failures === null || failures < FAILURES_TO_PAUSE) return;
-    const routine = data.getRoutine(store, run.routineId);
-    if (routine === null) return;
-    await pause(
-      routine,
-      "failures",
-      pushFor(routine).failures(failures),
-      run.threadId ?? undefined,
-    );
+    if (failures === null) return;
+    if (failures >= FAILURES_TO_PAUSE) {
+      const routine = data.getRoutine(store, run.routineId);
+      if (routine === null) return;
+      await pause(
+        routine,
+        "failures",
+        pushFor(routine).failures(failures),
+        run.threadId ?? undefined,
+      );
+    }
+    await alertRun(run, outcome);
   };
 
   const refuse = async (run: RoutineRun, routine: Routine, error: RoutineConfigurationError) => {
-    data.finishRun(store, run.id, "failed", host.now(), { error: error.message, uncounted: true });
+    if (
+      data.finishRun(store, run.id, "failed", host.now(), {
+        error: error.message,
+        uncounted: true,
+      }) === null
+    )
+      return;
     const push = pushFor(routine);
     await pause(
       routine,
       "configuration",
       error.reason === "full-access" ? push.fullAccess : push.notConfigured,
     );
+    await alertRun(run, "failed");
   };
 
   const attach = (run: RoutineRun, threadId: string, settings: StartSettings | null) => {
@@ -278,7 +322,11 @@ export function createRoutineScheduler(host: RoutineHost) {
     }
     switch (state) {
       case "gone":
-        data.finishRun(store, run.id, "failed", now, { error: "task-gone", uncounted: true });
+        if (
+          data.finishRun(store, run.id, "failed", now, { error: "task-gone", uncounted: true }) !==
+          null
+        )
+          await alertRun(run, "failed");
         seen.delete(run.id);
         return;
       case "done":
@@ -360,7 +408,8 @@ export function createRoutineScheduler(host: RoutineHost) {
         continue;
       }
       if (slot.missed) {
-        data.skipSlot(store, routine, slot, "missed", now);
+        if (data.skipSlot(store, routine, slot, "missed", now))
+          await alert({ ...routine, nextRunAt: slot.next }, "missed", slot.scheduledFor);
         continue;
       }
       if (started > 0 && data.activeRunCount(store) < data.RUNNING_MAX) {
