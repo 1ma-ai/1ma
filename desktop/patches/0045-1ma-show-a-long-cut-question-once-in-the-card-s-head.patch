@@ -1,19 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <noreply@1ma.invalid>
-Date: Sat, 19 Dec 2026 09:02:52 +0100
+Date: Sat, 19 Dec 2026 11:21:57 +0100
 Subject: [PATCH] 1ma: show a long cut question once, in the card's header
 
 ---
- .../banner/ThreadPromptContextBanner.tsx      | 12 ++--
- .../PendingInteractionShell.tsx               | 30 +++++++--
- .../user-questions/QuestionForm.test.tsx      | 63 +++++++++++++++++++
- .../user-questions/ThreadQuestionFormHost.tsx |  4 ++
+ .../banner/ThreadPromptContextBanner.tsx      | 12 ++-
+ .../PendingInteractionShell.tsx               | 30 ++++++-
+ .../user-questions/QuestionForm.test.tsx      | 80 +++++++++++++++++++
+ .../user-questions/ThreadQuestionFormHost.tsx |  4 +
  docs/api_to_audit.md                          |  6 +-
  packages/plugin-registry/r/question-form.json |  2 +-
  packages/plugin-sdk/src/app-contract.ts       | 10 ++-
- .../src/components/ui/question-form.tsx       | 27 +++++++-
- .../references/frontend-hooks-and-ui.md       | 11 ++--
- 9 files changed, 147 insertions(+), 18 deletions(-)
+ .../src/components/ui/question-form.tsx       | 27 ++++++-
+ .../references/frontend-hooks-and-ui.md       | 11 ++-
+ 9 files changed, 164 insertions(+), 18 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
 index 9850816..850b938 100644
@@ -152,7 +152,7 @@ index 60c2cd3..9b7400e 100644
              id={contentId}
              hidden={!isExpanded}
 diff --git a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
-index e50d02a..8a45df6 100644
+index e50d02a..88bbcfc 100644
 --- a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
 +++ b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
 @@ -15,6 +15,10 @@ import type {
@@ -166,7 +166,7 @@ index e50d02a..8a45df6 100644
  import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
  import { LazyPluginMarkdown } from "@/components/plugin/lazy-plugin-renderers";
  import { LazyMarkdownHtml } from "@/components/ui/lazy-markdown-html";
-@@ -369,6 +373,65 @@ describe("answering a single-select question", () => {
+@@ -369,6 +373,82 @@ describe("answering a single-select question", () => {
      expect(labelAbove.getAllByText(prompt)).toHaveLength(2);
    });
  
@@ -206,6 +206,19 @@ index e50d02a..8a45df6 100644
 +      expect(slot.queryByText(cut)).toBeNull();
 +    });
 +
++    it("keeps the answers reachable when the whole question is long", () => {
++      const slot = renderReact(
++        <AppCommandProvider>
++          <PendingInteractionShell label={cut} expandedByDefault testId="card">
++            {form}
++          </PendingInteractionShell>
++        </AppCommandProvider>,
++      );
++      const header = slot.getByTitle(prompt);
++      expect(header.className).toContain("max-h-[4lh]");
++      expect(header.className).toContain("overflow-y-auto");
++    });
++
 +    it("hands the whole question to the parent's card for a child's question", () => {
 +      const registerPromptAbove = vi.fn(() => () => {});
 +      const slot = renderReact(
@@ -213,7 +226,11 @@ index e50d02a..8a45df6 100644
 +          <InlinePendingInteractionContext.Provider
 +            value={{ promptShownAbove: cut, registerPromptAbove }}
 +          >
-+            <PendingInteractionShell label={cut} expandedByDefault testId="card">
++            <PendingInteractionShell
++              label={cut}
++              expandedByDefault
++              testId="card"
++            >
 +              {form}
 +            </PendingInteractionShell>
 +          </InlinePendingInteractionContext.Provider>
