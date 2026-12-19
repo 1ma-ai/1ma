@@ -107,6 +107,26 @@ export const TELEGRAM_GROUP_TABLES = `
   ALTER TABLE telegram_conversations ADD COLUMN reply_to INTEGER;
 `;
 
+// A stranger's request to talk to the bot, which the owner allows or declines
+// in Telegram. Its owner message is known once Telegram took it.
+export const TELEGRAM_ACCESS_TABLE = `
+  CREATE TABLE telegram_access_requests (
+    bot_id TEXT NOT NULL,
+    tg_user_id INTEGER NOT NULL,
+    id TEXT NOT NULL UNIQUE,
+    owner_tg_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    username TEXT,
+    language TEXT NOT NULL DEFAULT '',
+    owner_message_id INTEGER,
+    owner_html TEXT,
+    state TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    PRIMARY KEY (bot_id, tg_user_id)
+  );
+`;
+
 export const TELEGRAM_BOT_TABLES = [
   "telegram_bots",
   "telegram_conversations",
@@ -117,7 +137,11 @@ export const TELEGRAM_BOT_TABLES = [
   "telegram_marks",
   "telegram_groups",
   "telegram_messages",
+  "telegram_access_requests",
 ] as const;
+
+// A request stays open this long, and a decline holds this long after it.
+export const ACCESS_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 
 // What reached Telegram's queue before a bot was connected, or while it was
 // paused, is not answered: a stale task is worse than none.
@@ -238,6 +262,70 @@ const personOf = (row: PersonRow): Person => ({
   language: row.language,
 });
 
+export interface AccessRequest {
+  id: string;
+  botId: string;
+  tgUserId: number;
+  ownerTgId: number;
+  name: string;
+  username: string | null;
+  language: string;
+  ownerMessageId: number | null;
+  ownerHtml: string | null;
+  state: "open" | "declined";
+  createdAt: number;
+  decidedAt: number | null;
+}
+
+interface AccessRow {
+  id: string;
+  bot_id: string;
+  tg_user_id: number;
+  owner_tg_id: number;
+  name: string;
+  username: string | null;
+  language: string;
+  owner_message_id: number | null;
+  owner_html: string | null;
+  state: "open" | "declined";
+  created_at: number;
+  decided_at: number | null;
+}
+
+const accessOf = (row: AccessRow | undefined): AccessRequest | null =>
+  row === undefined
+    ? null
+    : {
+        id: row.id,
+        botId: row.bot_id,
+        tgUserId: row.tg_user_id,
+        ownerTgId: row.owner_tg_id,
+        name: row.name,
+        username: row.username,
+        language: row.language,
+        ownerMessageId: row.owner_message_id,
+        ownerHtml: row.owner_html,
+        state: row.state,
+        createdAt: row.created_at,
+        decidedAt: row.decided_at,
+      };
+
+// What a person's earlier request means for a new one: a fresh decline holds
+// it off, an open one is the request (still to reach the owner, or waiting on
+// them), and anything older is replaced.
+export const accessHold = (
+  request: AccessRequest | null,
+  now: number,
+): "declined" | "delivered" | "undelivered" | null => {
+  if (request === null) return null;
+  if (request.state === "declined")
+    return request.decidedAt !== null && request.decidedAt > now - ACCESS_KEPT_MS
+      ? "declined"
+      : null;
+  if (request.createdAt <= now - ACCESS_KEPT_MS) return null;
+  return request.ownerMessageId === null ? "undelivered" : "delivered";
+};
+
 export const dmKey = (botId: string, chatId: number) => `${botId}:${chatId}:dm`;
 export const topicKey = (botId: string, chatId: number, topicId: number) =>
   `${botId}:${chatId}:topic:${topicId}`;
@@ -329,23 +417,154 @@ export class TelegramStore {
   // Only while the bot is still paired with the owner who picked them: a bot
   // forgotten meanwhile keeps no one. Added again: the name the owner picked
   // now, the language they wrote in kept.
+  // Their request, open or declined, ends with it.
   addPerson(
     botId: string,
     ownerTgId: number,
-    person: Omit<Person, "language">,
+    person: Omit<Person, "language"> & { language?: string },
     at: number,
   ): boolean {
+    return this.db.transaction(() => {
+      const added =
+        this.db
+          .prepare(
+            `INSERT INTO telegram_people (bot_id, tg_user_id, name, username, language, added_at)
+             SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (
+               SELECT 1 FROM telegram_bots WHERE bot_id = ? AND owner_tg_id = ?
+             )
+             ON CONFLICT (bot_id, tg_user_id) DO UPDATE SET name = excluded.name, username = excluded.username`,
+          )
+          .run(
+            botId,
+            person.tgId,
+            person.name,
+            person.username,
+            person.language ?? "",
+            at,
+            botId,
+            ownerTgId,
+          ).changes === 1;
+      if (added) this.dropAccess(botId, person.tgId);
+      return added;
+    })();
+  }
+
+  accessRequest(botId: string, tgUserId: number): AccessRequest | null {
+    return accessOf(
+      this.db
+        .prepare<[string, number], AccessRow>(
+          "SELECT * FROM telegram_access_requests WHERE bot_id = ? AND tg_user_id = ?",
+        )
+        .get(botId, tgUserId),
+    );
+  }
+
+  // A new request, only while the bot is paired with this owner, the person is
+  // not let write, and their earlier request may be replaced (see accessHold):
+  // two presses at once make one request, and no old button gets around a decline.
+  requestAccess(args: {
+    id: string;
+    botId: string;
+    ownerTgId: number;
+    person: Person;
+    at: number;
+  }): boolean {
+    const { id, botId, ownerTgId, person, at } = args;
+    const before = at - ACCESS_KEPT_MS;
     return (
       this.db
         .prepare(
-          `INSERT INTO telegram_people (bot_id, tg_user_id, name, username, added_at)
-           SELECT ?, ?, ?, ?, ? WHERE EXISTS (
-             SELECT 1 FROM telegram_bots WHERE bot_id = ? AND owner_tg_id = ?
-           )
-           ON CONFLICT (bot_id, tg_user_id) DO UPDATE SET name = excluded.name, username = excluded.username`,
+          `INSERT INTO telegram_access_requests
+             (bot_id, tg_user_id, id, owner_tg_id, name, username, language, state, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, 'open', ?
+           WHERE EXISTS (SELECT 1 FROM telegram_bots WHERE bot_id = ? AND owner_tg_id = ?)
+             AND NOT EXISTS (SELECT 1 FROM telegram_people WHERE bot_id = ? AND tg_user_id = ?)
+           ON CONFLICT (bot_id, tg_user_id) DO UPDATE SET
+             id = excluded.id, owner_tg_id = excluded.owner_tg_id, name = excluded.name,
+             username = excluded.username, language = excluded.language, owner_message_id = NULL,
+             owner_html = NULL, state = 'open', created_at = excluded.created_at, decided_at = NULL
+           WHERE (state = 'open' AND created_at <= ?) OR (state = 'declined' AND decided_at <= ?)`,
         )
-        .run(botId, person.tgId, person.name, person.username, at, botId, ownerTgId).changes === 1
+        .run(
+          botId,
+          person.tgId,
+          id,
+          ownerTgId,
+          person.name,
+          person.username,
+          person.language,
+          at,
+          botId,
+          ownerTgId,
+          botId,
+          person.tgId,
+          before,
+          before,
+        ).changes === 1
     );
+  }
+
+  // The owner's message went: from now on only it answers the request.
+  deliveredAccess(id: string, messageId: number, html: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE telegram_access_requests SET owner_message_id = ?, owner_html = ?
+           WHERE id = ? AND state = 'open' AND owner_message_id IS NULL`,
+        )
+        .run(messageId, html, id).changes === 1
+    );
+  }
+
+  // Allowed from the owner message of an open request made under this owner:
+  // the person is added as /add adds them, which ends the request.
+  grantAccess(id: string, ownerTgId: number, messageId: number, at: number): AccessRequest | null {
+    return this.db.transaction(() => {
+      const request = accessOf(
+        this.db
+          .prepare<[string, number, number, number], AccessRow>(
+            `SELECT * FROM telegram_access_requests WHERE id = ? AND state = 'open'
+             AND owner_tg_id = ? AND owner_message_id = ? AND created_at > ?`,
+          )
+          .get(id, ownerTgId, messageId, at - ACCESS_KEPT_MS),
+      );
+      if (request === null) return null;
+      const added = this.addPerson(
+        request.botId,
+        ownerTgId,
+        {
+          tgId: request.tgUserId,
+          name: request.name,
+          username: request.username,
+          language: request.language,
+        },
+        at,
+      );
+      return added ? request : null;
+    })();
+  }
+
+  declineAccess(
+    id: string,
+    ownerTgId: number,
+    messageId: number,
+    at: number,
+  ): AccessRequest | null {
+    return accessOf(
+      this.db
+        .prepare<[number, string, number, number, number], AccessRow>(
+          `UPDATE telegram_access_requests SET state = 'declined', decided_at = ?
+           WHERE id = ? AND state = 'open' AND owner_tg_id = ? AND owner_message_id = ?
+           AND created_at > ? RETURNING *`,
+        )
+        .get(at, id, ownerTgId, messageId, at - ACCESS_KEPT_MS),
+    );
+  }
+
+  private dropAccess(botId: string, tgUserId: number): void {
+    this.db
+      .prepare("DELETE FROM telegram_access_requests WHERE bot_id = ? AND tg_user_id = ?")
+      .run(botId, tgUserId);
   }
 
   person(botId: string, tgId: number): Person | null {
@@ -385,6 +604,7 @@ export class TelegramStore {
         )
         .get(botId, tgId);
       if (row === undefined) return null;
+      this.dropAccess(botId, tgId);
       this.unlink(dmKey(botId, tgId));
       const prompts = this.db
         .prepare<[string, number], PromptRow>(

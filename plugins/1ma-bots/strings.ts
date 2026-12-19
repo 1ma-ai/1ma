@@ -859,8 +859,17 @@ export const telegramText = {
       `"${bot}" asked a question that is easier to answer in 1ma: task "${task}".`,
     // People the owner lets write (approved by the owner 14.12.2026).
     fromConversation: (name: string) => `From the conversation with ${name}.`,
-    stranger: "Only people the owner invited can write here.",
     overLimit: "Too many messages this hour. Try again later.",
+    // Access requests (approved by the owner for Slack 14.12.2026, Telegram 19.12.2026).
+    // In asksAccess both values are Telegram HTML.
+    stranger: (owner: string) => `Only people ${owner} added can ask me.`,
+    requestAccess: "Request access",
+    requestSent: (owner: string) => `Request sent to ${owner}.`,
+    asksAccess: (who: string, bot: string) =>
+      `${who} asks to talk to "${bot}". They will be able to give it tasks, and it works with all its access: files, keys, internet.`,
+    allowAccess: "Allow",
+    declineAccess: "Decline",
+    accessGiven: (owner: string) => `${owner} gave you access. Go ahead.`,
     // Files Telegram does not give the bot (approved by the owner 14.12.2026).
     fileTooLarge:
       "The file is over 20 MB: Telegram doesn't let bots download files that big. Send a link to it instead.",
@@ -914,8 +923,15 @@ export const telegramText = {
     answerIn1ma: (bot: string, task: string) =>
       `«${bot}» задал вопрос, на который проще ответить в 1ma: задача «${task}».`,
     fromConversation: (name: string) => `Из разговора с ${name}.`,
-    stranger: "Писать сюда могут только люди, которых пригласил владелец.",
     overLimit: "Слишком много сообщений за час. Попробуйте позже.",
+    stranger: (owner: string) => `Мне могут писать только люди, которых добавил ${owner}.`,
+    requestAccess: "Запросить доступ",
+    requestSent: (owner: string) => `Запрос отправлен ${owner}.`,
+    asksAccess: (who: string, bot: string) =>
+      `${who} просит доступ к «${bot}». Он сможет давать задачи, а «${bot}» работает со всеми своими доступами: файлы, ключи, интернет.`,
+    allowAccess: "Разрешить",
+    declineAccess: "Отклонить",
+    accessGiven: (owner: string) => `${owner} дал вам доступ. Пишите.`,
     fileTooLarge:
       "Файл больше 20 МБ: Telegram не даёт ботам скачивать такие. Пришлите ссылку на него.",
     fileFailed: "Не удалось получить файл. Пришлите его ещё раз.",

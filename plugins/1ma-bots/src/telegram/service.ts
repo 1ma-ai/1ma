@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { telegramAgentText as text, telegramLanguage, telegramText } from "../../strings.js";
@@ -30,6 +30,7 @@ import {
   stripTelegramHtml,
 } from "./orca/main/telegram/telegram-format.js";
 import {
+  accessHold,
   chainKey,
   dmKey,
   generalKey,
@@ -66,6 +67,8 @@ const TITLE_MAX = 60;
 export const SENDS_PER_HOUR = 20;
 // A person other than the owner starts at most this many turns an hour.
 export const PERSON_MESSAGES_PER_HOUR = 30;
+// The owner gets at most this many access requests an hour.
+export const ACCESS_REQUESTS_PER_HOUR = 10;
 const PICK_REQUEST = 1;
 // A Telegram name is at most 129 characters and a username 32, so this many
 // lines stay well under a message's 4,096.
@@ -171,6 +174,16 @@ const answeredElsewhere = (status: string | null) =>
 
 const PRESS = /^p:([0-9a-f]{16}):(\d{1,2})$/u;
 const REMOVE = /^r:(\d{1,16})$/u;
+const ASK = /^q:([0-9a-f]{16})$/u;
+const DECIDE = /^g([ad]):([0-9a-f]{16})$/u;
+
+// A note's button belongs to the pairing it was sent under: after a new
+// token or owner it asks no one.
+const pairingOf = (bot: TelegramBot & { owner: { tgId: number } }) =>
+  createHash("sha256")
+    .update(`${bot.botId}:${bot.owner.tgId}:${bot.connectedAt}`)
+    .digest("hex")
+    .slice(0, 16);
 
 const who = (name: string, username: string | null) =>
   username === null ? name : `${name} (@${username})`;
@@ -835,9 +848,26 @@ export function createTelegram(host: TelegramHost) {
     if (from.id === bot.owner.tgId) return onOwner(bot, message, from);
     const known = store.person(bot.botId, from.id);
     if (known !== null) return onPerson(bot, message, known, from);
-    await once(bot.botId, `stranger:${message.chat.id}`, () =>
-      say(api, message.chat.id, language.stranger),
-    );
+    const owner = bot.owner;
+    await once(bot.botId, `stranger:${message.chat.id}`, async () => {
+      const hold = accessHold(store.accessRequest(bot.botId, from.id), host.now());
+      await api.call("sendMessage", {
+        chat_id: message.chat.id,
+        text: language.stranger(owner.name),
+        ...((hold === null || hold === "undelivered") && {
+          reply_markup: {
+            inline_keyboard: [
+              [
+                {
+                  text: language.requestAccess,
+                  callback_data: `q:${pairingOf({ ...bot, owner })}`,
+                },
+              ],
+            ],
+          },
+        }),
+      });
+    });
   };
 
   // The owner's chat reads in the owner's language, a person's in theirs.
@@ -890,6 +920,137 @@ export function createTelegram(host: TelegramHost) {
     await bestEffort(apiOf(bot).call("answerCallbackQuery", { callback_query_id: query.id }));
   };
 
+  const takeButtonsOff = (
+    bot: TelegramBot,
+    message: { message_id: number; chat: { id: number } },
+  ) =>
+    bestEffort(
+      apiOf(bot).call("editMessageReplyMarkup", {
+        chat_id: message.chat.id,
+        message_id: message.message_id,
+      }),
+    );
+
+  // A stranger asks the owner from the note in their own chat. Only a request
+  // whose message Telegram took is confirmed to them; one that did not reach
+  // the owner goes again on the next press.
+  const onAsk = async (
+    bot: TelegramBot & { owner: NonNullable<TelegramBot["owner"]> },
+    query: TelegramCallbackQuery,
+    pairing: string,
+  ) => {
+    const { owner } = bot;
+    const from = query.from;
+    const note = query.message;
+    const language = telegramText[telegramLanguage(from.language_code)];
+    const answer = (line?: string) =>
+      bestEffort(
+        apiOf(bot).call("answerCallbackQuery", {
+          callback_query_id: query.id,
+          ...(line !== undefined && { text: line }),
+        }),
+      );
+    if (note === undefined || note.chat.id !== from.id || from.is_bot || from.id === owner.tgId)
+      return answer();
+    if (store.person(bot.botId, from.id) !== null) return answer(language.closed);
+    const now = host.now();
+    const hold =
+      pairing === pairingOf(bot)
+        ? accessHold(store.accessRequest(bot.botId, from.id), now)
+        : "stale";
+    if (hold === "stale" || hold === "declined") {
+      await takeButtonsOff(bot, note);
+      return answer(language.closed);
+    }
+    if (hold === "delivered") return answer(language.requestSent(owner.name));
+    if (hold === null) {
+      if (counted(bot.botId, "access") >= ACCESS_REQUESTS_PER_HOUR)
+        return answer(language.overLimit);
+      const made = store.requestAccess({
+        id: randomBytes(8).toString("hex"),
+        botId: bot.botId,
+        ownerTgId: owner.tgId,
+        person: personOf(from),
+        at: now,
+      });
+      if (!made) return answer(language.closed);
+    }
+    const request = store.accessRequest(bot.botId, from.id)!;
+    const ownerLanguage = telegramText[telegramLanguage(owner.language)];
+    const name = `<a href="tg://user?id=${request.tgUserId}">${escapeTelegramHtml(request.name)}</a>`;
+    const html = ownerLanguage.asksAccess(
+      request.username === null ? name : `${name} (@${escapeTelegramHtml(request.username)})`,
+      escapeTelegramHtml(host.botName(bot.botId)),
+    );
+    const sent = await apiOf(bot).call<TelegramMessage>("sendMessage", {
+      chat_id: owner.tgId,
+      text: html,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: ownerLanguage.allowAccess, callback_data: `ga:${request.id}` },
+            { text: ownerLanguage.declineAccess, callback_data: `gd:${request.id}` },
+          ],
+        ],
+      },
+    });
+    store.deliveredAccess(request.id, sent.message_id, html);
+    count(bot.botId, "access");
+    await bestEffort(
+      apiOf(bot).call("editMessageText", {
+        chat_id: note.chat.id,
+        message_id: note.message_id,
+        text: `${language.stranger(owner.name)}\n\n${language.requestSent(owner.name)}`,
+      }),
+    );
+    await answer(language.requestSent(owner.name));
+  };
+
+  // The owner answers a request on its own message, while it is open.
+  const onDecide = async (
+    bot: TelegramBot & { owner: NonNullable<TelegramBot["owner"]> },
+    query: TelegramCallbackQuery & { message: NonNullable<TelegramCallbackQuery["message"]> },
+    allow: boolean,
+    id: string,
+  ) => {
+    const { owner } = bot;
+    const language = telegramText[telegramLanguage(owner.language)];
+    const now = host.now();
+    const request = allow
+      ? store.grantAccess(id, owner.tgId, query.message.message_id, now)
+      : store.declineAccess(id, owner.tgId, query.message.message_id, now);
+    const answer = (line?: string) =>
+      bestEffort(
+        apiOf(bot).call("answerCallbackQuery", {
+          callback_query_id: query.id,
+          ...(line !== undefined && { text: line }),
+        }),
+      );
+    if (request === null) {
+      await takeButtonsOff(bot, query.message);
+      return answer(language.closed);
+    }
+    const name = displayName(query.from);
+    await bestEffort(
+      apiOf(bot).call("editMessageText", {
+        chat_id: owner.tgId,
+        message_id: query.message.message_id,
+        text: `${request.ownerHtml ?? ""}\n\n${escapeTelegramHtml(
+          allow ? language.allowedBy(name) : language.deniedBy(name),
+        )}`,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+      }),
+    );
+    if (allow) {
+      const theirs = telegramText[telegramLanguage(request.language || owner.language)];
+      await bestEffort(say(apiOf(bot), request.tgUserId, theirs.accessGiven(owner.name)));
+    }
+    await answer();
+  };
+
   // A button answers the request in the task, once: an approval only for the
   // owner, a question for whoever it was asked in whose chat.
   const onPress = async (bot: TelegramBot, query: TelegramCallbackQuery) => {
@@ -901,6 +1062,15 @@ export function createTelegram(host: TelegramHost) {
         }),
       );
     if (bot.owner === null) return answer();
+    const owned = { ...bot, owner: bot.owner };
+    const ask = ASK.exec(query.data ?? "");
+    if (ask !== null) return onAsk(owned, query, ask[1]!);
+    const decide = DECIDE.exec(query.data ?? "");
+    if (decide !== null) {
+      const message = query.message;
+      if (query.from.id !== bot.owner.tgId || message?.chat.id !== bot.owner.tgId) return answer();
+      return onDecide(owned, { ...query, message }, decide[1] === "a", decide[2]!);
+    }
     const isOwner = query.from.id === bot.owner.tgId;
     const remove = REMOVE.exec(query.data ?? "");
     if (remove !== null) {

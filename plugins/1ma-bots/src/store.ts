@@ -36,6 +36,7 @@ import {
 } from "./integration-keys.js";
 import { SLACK_BOT_TABLES, SLACK_TABLES } from "./slack/store.js";
 import {
+  TELEGRAM_ACCESS_TABLE,
   TELEGRAM_BOT_TABLES,
   TELEGRAM_GROUP_TABLES,
   TELEGRAM_MARKS_TABLE,
@@ -230,6 +231,7 @@ export const MIGRATIONS = [
   TELEGRAM_MARKS_TABLE,
   TELEGRAM_GROUP_TABLES,
   SLACK_TABLES,
+  TELEGRAM_ACCESS_TABLE,
 ];
 
 interface SummaryRow {
