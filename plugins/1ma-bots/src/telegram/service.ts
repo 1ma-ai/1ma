@@ -12,10 +12,12 @@ import { PHONE_NAME, phoneHash } from "./provision.js";
 import {
   outwardAgentText,
   packageText,
+  scheduleAlertText,
   telegramAgentText as text,
   telegramLanguage,
   telegramText,
 } from "../../strings.js";
+import type { ScheduleAlert } from "../routines/scheduler.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
@@ -1854,6 +1856,43 @@ export function createTelegram(host: TelegramHost) {
   return {
     tools,
     configureConnector: outward.configureConnector,
+    async scheduleAlert(alert: ScheduleAlert, timeZone: string, teamAssistant: boolean) {
+      const bot = store.bot(alert.botId);
+      if (
+        bot?.state !== "connected" ||
+        !bot.owner ||
+        !Number.isSafeInteger(bot.owner.tgId) ||
+        bot.owner.tgId <= 0
+      )
+        return;
+      const language = telegramLanguage(bot.owner.language);
+      const words = scheduleAlertText[language];
+      const date = new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-US", {
+        timeZone,
+        day: "numeric",
+        month: "long",
+      });
+      const time = new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      });
+      const when = (at: number) => `${date.format(at)}, ${time.format(at)}`;
+      const name =
+        teamAssistant && alert.name === packageText.daily.name ? words.daily : alert.name;
+      const [title, detail] = words[alert.outcome](name, when(alert.scheduledFor));
+      await apiOf(bot).call("sendMessage", {
+        chat_id: bot.owner.tgId,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+        text: [
+          `<b>${escapeTelegramHtml(title)}</b>`,
+          detail,
+          ...(alert.nextRunAt === null ? [] : [words.next(when(alert.nextRunAt))]),
+        ].join("\n"),
+      });
+    },
     provision: (botId: string, content: string) => {
       requireStart(botId);
       return connect(botId, content, null);
