@@ -15,8 +15,16 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { importInput, packageRpc, packageTool, packages, packagePolicy } from "./src/packages.js";
+import { connectorKind } from "./src/outward/connectors.js";
 import { provisionRpc, provisioningForms } from "./src/telegram/provision.js";
-import { packageText, agentText, slackAgentText, strings, telegramAgentText } from "./strings.js";
+import {
+  outwardAgentText,
+  packageText,
+  agentText,
+  slackAgentText,
+  strings,
+  telegramAgentText,
+} from "./strings.js";
 import {
   botNameSchema,
   botRoleSchema,
@@ -112,6 +120,9 @@ import {
 } from "./src/routines/scheduler.js";
 import {
   allRoutines,
+  getRoutine,
+  getRun,
+  runOfLineage,
   pruneDeletedRuns,
   routinesOf,
   type StartSettings,
@@ -304,6 +315,7 @@ export default function botsPlugin(
   });
 
   const templates = packages(store, now);
+  const connectorForms = provisioningForms(() => bb.storage.experimental_directory(), "connector");
   const forms = provisioningForms(() => bb.storage.experimental_directory());
   const settings = bb.settings.define({
     autoCompleteHours: {
@@ -2278,6 +2290,24 @@ export default function botsPlugin(
     },
   };
   const telegram = createTelegram({
+    outward: {
+      timezone: (botId, tool) => {
+        const policy = templates.policy(botId);
+        return policy?.approvalRules.outward === "requester-or-responsible" &&
+          policy.toolGrants.includes(tool)
+          ? (policy.timezone ?? null)
+          : null;
+      },
+      routine: (threadId, botId) => {
+        const id = runOfLineage(store, threadId);
+        const run = id === null ? null : getRun(store, id);
+        return (
+          run?.threadId === threadId &&
+          run.status === "running" &&
+          getRoutine(store, run.routineId)?.botId === botId
+        );
+      },
+    },
     allGroupMembers: (botId) => templates.policy(botId)?.allGroupMembers === true,
     db,
     pluginId: bb.pluginId,
@@ -2817,6 +2847,34 @@ export default function botsPlugin(
   };
   const jsonResult = (value: unknown) => ({ exitCode: 0, stdout: JSON.stringify(value) });
   const packageCommands = {
+    "connector prepare": cliCommand({
+      summary: outwardAgentText.prepare,
+      positionals: [botArgument],
+      run(input, ctx) {
+        operatorOnly(ctx.threadId);
+        store.get(input.positionals.botId);
+        return jsonResult(connectorForms.prepare(input.positionals.botId));
+      },
+    }),
+    "connector provision": cliCommand({
+      summary: outwardAgentText.provision,
+      positionals: [
+        botArgument,
+        { name: "kind", description: outwardAgentText.kind, required: true },
+        { name: "ticket", description: outwardAgentText.ticket, required: true },
+      ],
+      run(input, ctx) {
+        operatorOnly(ctx.threadId);
+        const { botId, kind, ticket } = input.positionals;
+        store.get(botId);
+        telegram.configureConnector(
+          botId,
+          parsed(connectorKind, kind),
+          connectorForms.take(botId, ticket),
+        );
+        return jsonResult({ ok: true });
+      },
+    }),
     "package import": cliCommand({
       summary: packageText.import,
       options: {

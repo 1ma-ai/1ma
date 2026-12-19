@@ -17,7 +17,8 @@ storage).
    в Telegram — не больше 15 минут, без ручной работы на сервере.
 2. **Бот работает круглосуточно и только для сотрудников.** Сотрудники пишут ему в личку и в общий чат; посторонний
    ответа не получает, но может попросить доступ. Действия наружу (письмо, запись в таблицу или CRM) — только после
-   кнопки «Подтвердить» у ответственного. Раз в неделю ответственный получает отчёт: что бот сделал, что не
+   кнопки «Подтвердить» у того, кто попросил, или у ответственного. За задачи по расписанию решает только
+   ответственный. Раз в неделю ответственный получает отчёт: что бот сделал, что не
    получилось, сколько ушло на модели; не выполнилась задача по расписанию — сообщение сразу. _Проверка:_ три
    тестовых сотрудника и один посторонний; ночная задача по расписанию при выключенных компьютерах; письмо без
    кнопки не уходит; после перезагрузки сервера бот поднимается сам.
@@ -62,8 +63,8 @@ storage).
   adds the bot to its Telegram and enters its model key by a secure link).
 - Audience: «Только сотрудникам» (staff only; the company's own customers are out of scope).
   In groups this includes everyone the company put in the group (owner, 19.12.2026).
-- Autonomy: «Наружу — только по кнопке» (inside work alone; outward actions only after the responsible person's
-  button).
+- Autonomy: «Наружу — только по кнопке», «Кто попросил» (inside work alone. The person who asked or the
+  responsible person confirms outward actions. Only the responsible person confirms scheduled actions).
 - Servers: «Германия, ЕС». A server purchase is asked separately with its price.
 - Not in this block: «Оплата картой и кабинет, Enterprise у клиента, Наши токены, Windows, телефон, установщик; в
   целом все из этого можем делать позже. Это не приоритет.»
@@ -144,8 +145,10 @@ off-site backup store
   Later that day the owner decided: «давай тоже не усложнять с "кому отвечать", а кому нет. Мне кажется собственник просто добавляет сам в группу или канал и все в этой гурппе могут общатсья с ботом. Давай не усложнять. Поэтому давай как у всех - компания сама решает, в какие группы добавить бота»
   Risk: everyone in a group the company added the bot to can use it and see its replies. An outward action waits for a button press by the person who asked or by the responsible person (owner, 19.12.2026). The company budget caps spend (WP3).
 - **Outward actions.** A bot never holds write credentials of outside systems. Each allowed outward action is a tool
-  that sends the exact payload to the responsible person as a card and runs only after that person's «Подтвердить»,
-  bound to that payload and destination; credentials stay with the plugin.
+  that shows the exact payload and destination in the requesting chat. Only the person who asked or the current
+  responsible person can confirm or decline. Routines ask only the responsible person in private. The first valid
+  decision within 24 hours binds the bot, requester, approver, destination and payload digest. Only «Подтвердить»
+  releases a write. Credentials stay with the plugin.
 - **Watch and repair.** A health agent on each VM checks every minute (server, poll age, proxy and key, budget,
   memory and OOM, disk, queue age, missed runs, backup age, drift from the desired state, error counts with redacted
   codes), restarts what fell and reports. The watcher on the control machine alerts after three missed heartbeats or
@@ -173,7 +176,7 @@ a 1ma server, a VM or a sandbox is tested only in GitHub Actions.
 | 4   | Controller and company servers: control service, hosting adapter, cloud-init, firewall, systemd, owner's buttons; `1ma-cloud` plugin with CLI and agent tools over the scoped token                  | new `cloud/controller/`, `cloud/provision/`, `plugins/1ma-cloud/` | tests with a fake hosting API: a create without the owner's button for that priced order makes zero purchases; a retried order makes one VM; delete needs the button; under the coordinator's and on-call agent's identity on the owner's host, sentinel hosting, DNS, backup and SSH credentials are unreachable and the scoped token does only typed operations               | L    | 1       |
 | 5   | Typed operations: status, redacted diagnostics, restart, pause, resume, restore managed settings, apply release, roll back, back up; audit; the owner's access to a company's 1ma                    | `cloud/controller/`, `cloud/fleet/`, `plugins/1ma-cloud/`         | tests: an operation outside the set is refused; diagnostics carry no message text; one company's key cannot act on another; an unverified or unpromoted release is refused on every apply path; a forward-only session without the company's 1ma sign-in gets nothing                                                                                                           | M    | 4       |
 | 6   | Ready-bot template, responsible person and audience: package export and import, team-assistant template, enrollment bound to the recorded phone, group-wide requests, non-interactive Telegram setup | `plugins/1ma-bots`                                                | tests: import into an empty company gives the same coworker, routines and rules; re-import keeps people and approvals; a wrong account with a valid code first, then the intended person: only the latter enrolls and gets approvals; a non-staff member gets an answer in an owner-added group, a group added by anyone else receives no reply; the token never reaches a task | M    | —       |
-| 7   | Outward actions only by button                                                                                                                                                                       | `plugins/1ma-bots`                                                | tests with a recording connector: zero writes for a regular employee pressing the button, a revoked approver, a changed payload or destination, and on replay; exactly one write to the shown destination for the current approver; scheduled work follows the same policy                                                                                                      | L    | 6       |
+| 7   | Outward actions only by button                                                                                                                                                                       | `plugins/1ma-bots`                                                | tests with a recording connector: zero writes for another member, a revoked approver, changed payload or destination, expiry or replay. Exactly one write as shown for the requester or current responsible person, named on the card. Only the responsible person confirms a routine in private. No credentials in tool results, tasks or logs                                 | L    | 6       |
 | 8   | Weekly report and immediate failure messages to the responsible person                                                                                                                               | `plugins/1ma-bots` (routines)                                     | tests: report lists done, failed and usage; the first terminal failure, timeout and missed run each send one private message at once                                                                                                                                                                                                                                            | S    | 3, 7    |
 | 9   | One-command company: create binds a fresh bot token from the pool, starts the poller, issues the enrollment, sends the key link after enrollment                                                     | `plugins/1ma-cloud/`, `cloud/controller/`                         | CI with fake hosting and Telegram: from the command with an unconnected token to a useful reply, customer steps included, with no operator step on the VM                                                                                                                                                                                                                       | M    | 3, 5, 6 |
 | 10  | Watch and repair: health agent, watcher, owner alerts, on-call routine                                                                                                                               | `cloud/health/`, `cloud/controller/`, `plugins/1ma-cloud/`        | CI: a killed server restarts and reports «fixed»; a silent VM alerts within 5 minutes; a broken managed setting is diagnosed, restored and confirmed by a fresh green check; alert text has no conversation or key                                                                                                                                                              | L    | 5       |
@@ -210,7 +213,7 @@ batches for rollout.
 
 Card payments and the cabinet with credits; Enterprise on a client's server, anonymizer, SSO; selling our own
 tokens; Windows, phone, installer; the company's own customers talking to bots; employee sign-in and personal spaces
-(next block); Slack, webhooks and the multi-company gateway for company bots (after Telegram works for companies).
+(next block); Slack, inbound webhooks and the multi-company gateway for company bots (after Telegram works for companies).
 
 ## Open questions (asked when they matter)
 

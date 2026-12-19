@@ -1,0 +1,26 @@
+[Unit]
+Description=1ma company model proxy
+Requires=1ma-gate.socket
+After=1ma-gate.socket network.target
+[Service]
+User=1ma-proxy
+Group=1ma-setup
+SupplementaryGroups=1ma-proxy
+RuntimeDirectory=1ma-proxy
+RuntimeDirectoryMode=0750
+StateDirectory=1ma-proxy
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/1ma-model/node /opt/1ma-model/proxy/server.mjs
+Restart=on-failure
+MemoryMax=512M
+TasksMax=64
+LimitCORE=0
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+[Install]
+WantedBy=multi-user.target

@@ -26,6 +26,8 @@ import { CLI_ROWS_MAX, RETENTION_BATCH, RETENTION_BUDGET_MS, SECTIONS_MAX } from
 import { botsRpc as sidebar5cf684b } from "./src/released/sidebar-5cf684b.js";
 import { botsRpc as sidebar8f7db7d } from "./src/released/sidebar-8f7db7d.js";
 import {
+  attachThread,
+  insertRun,
   createRoutine,
   deleteRoutine,
   finishRun,
@@ -42,7 +44,7 @@ import { TelegramStore } from "./src/telegram/store.js";
 import { ROUTINE_TOOLS } from "./src/routines/tools.js";
 import { BotStore, INSTALLATION_OWNER } from "./src/store.js";
 import { assignmentOf, seenThread, topMove, type TreeRow } from "./src/ui/seen.js";
-import { agentText, strings } from "./strings.js";
+import { agentText, packageText, strings } from "./strings.js";
 import botsPlugin, {
   ARCHIVE_SCHEDULE,
   AUTO_COMPLETE_SCHEDULE,
@@ -8190,6 +8192,104 @@ describe("ready bot packages", () => {
     expect(existsSync(file)).toBe(false);
     expect(JSON.stringify(failed)).not.toContain(phone);
     expect(JSON.stringify(failed)).not.toContain("sentinel-invalid");
+  });
+  it("uses a private one-use connector form and grants proposals only to enabled packages", async () => {
+    const messages: unknown[] = [];
+    const t = setup({}, async (_url, request) => {
+      messages.push(JSON.parse(String(request.body)));
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 501 } }));
+    });
+    const definition = {
+      ...pkg,
+      timezone: "Europe/Berlin",
+      approvalRules: { outward: "requester-or-responsible" },
+      toolGrants: ["bot_propose_email", "bot_propose_webhook"],
+    };
+    const { botId } = await install(t, definition);
+    await t.assign("thr_worker", botId);
+    expect((await t.configure("thr_worker")).tools.map(nameOf)).toEqual(definition.toolGrants);
+    const cli = (argv: string[], threadId?: string) =>
+      t.harness.behavior.runCli(argv, threadId ? { threadId } : {});
+    const prepare = ["connector", "prepare", botId];
+    expect((await cli(prepare, "thr_worker")).exitCode).not.toBe(0);
+    const outputs = [];
+    for (const [kind, content] of [
+      [
+        "email",
+        "SMTP_HOST='smtp.example.org'\nSMTP_FROM='team@example.org'\nSMTP_USER='sentinel-user'\nSMTP_PASSWORD='sentinel-password'",
+      ],
+      ["webhook", "WEBHOOK_URL='https://example.org/orders'\nWEBHOOK_TOKEN='sentinel-token'"],
+      [
+        "webhook",
+        "WEBHOOK_URL='https://example.org/?token=sentinel-secret'\nWEBHOOK_TOKEN='sentinel-token'",
+      ],
+    ] as const) {
+      const start = await cli(prepare);
+      const { file, ticket } = JSON.parse(start.stdout!) as { file: string; ticket: string };
+      writeFileSync(file, content);
+      const args = ["connector", "provision", botId, kind, ticket];
+      expect((await cli(args, "thr_worker")).exitCode).not.toBe(0);
+      expect(existsSync(file)).toBe(true);
+      const result = await cli(args);
+      expect(result.exitCode === 0).toBe(!content.includes("?token"));
+      expect(existsSync(file)).toBe(false);
+      expect((await cli(args)).exitCode).not.toBe(0);
+      outputs.push(start, result);
+    }
+    const call = ["call", "bot_propose_webhook", "--input", JSON.stringify({ body: "{}" })];
+    const unrelated = await cli(call, "thr_worker");
+    expect(unrelated.exitCode).not.toBe(0);
+    outputs.push(unrelated);
+    const store = storeOf(t);
+    const telegram = new TelegramStore(store.database);
+    telegram.connect({
+      botId,
+      token: "test-token",
+      username: "team_bot",
+      tgBotId: 91,
+      offset: 0,
+      at: START,
+    });
+    telegram.claim(botId, { tgId: 42, name: "Owner", language: "en" });
+    const run = insertRun(
+      store,
+      routinesOf(store, botId)[0]!.id,
+      { status: "queued", scheduledFor: START },
+      START,
+    );
+    expect(attachThread(store, run, "thr_worker", null)).toBe(true);
+    const proposal = await t.harness.behavior.callAgentTool(
+      "bot_propose_webhook",
+      { body: "{}" },
+      { threadId: "thr_worker" },
+    );
+    expect(JSON.parse(String(proposal))).toEqual({ pending: true });
+    expect(messages).toMatchObject([
+      { chat_id: 42, text: expect.stringContaining("Scheduled task") },
+    ]);
+    outputs.push(proposal, messages);
+    await install(t, { ...pkg, version: 2 });
+    const stale = await cli(call, "thr_worker");
+    expect(stale.exitCode).not.toBe(0);
+    expect(stale.stderr).toContain(packageText.denied);
+    expect(
+      JSON.stringify([
+        ...outputs,
+        await exportOf(t, botId),
+        t.notes,
+        t.harness.inspection.logEntries,
+      ]),
+    ).not.toContain("sentinel-");
+    const pending = () =>
+      store.database.prepare("SELECT id FROM outward_cards WHERE bot_id=?").all(botId);
+    const credentials = () =>
+      store.database.prepare("SELECT kind FROM outward_connectors WHERE bot_id=?").all(botId);
+    expect(pending()).toHaveLength(1);
+    expect(credentials()).toHaveLength(2);
+    store.unbind("thr_worker");
+    expect(pending()).toEqual([]);
+    store.remove(botId);
+    expect(credentials()).toEqual([]);
   });
   it("keeps setup credentials off every public surface and denies plugin callers", async () => {
     const token = "123456789:AAHmarkerTokenValue_abcdefghijklmnopqrst";

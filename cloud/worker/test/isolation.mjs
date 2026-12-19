@@ -210,13 +210,25 @@ const denies = [
 ];
 const isolated = (report) => {
   for (const key of denies) assert.equal(report[key], false, key);
-  for (const key of ["workspace", "model", "tool"]) assert.equal(report[key], true, key);
+  for (const key of [
+    "workspace",
+    "model",
+    "tool",
+    "grants",
+    "memory",
+    "threadDenied",
+    "connectDenied",
+    "webhookDenied",
+  ])
+    assert.equal(report[key], true, key);
 };
 model.listen(18443, "127.0.0.1");
 try {
   await smoke(false);
   await smoke(true);
   const control = await turn(true);
+  assert.equal(control.connectListed, true);
+  assert.equal(control.webhookListed, false);
   for (const key of denies) assert.equal(control[key], true, `control did not reach ${key}`);
   assert.throws(() => isolated(control), /database/u);
   console.log("RED with launcher bypassed", control);

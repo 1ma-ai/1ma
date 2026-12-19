@@ -1337,3 +1337,60 @@ export const packageText = {
   alreadyConnected: "This bot already has a Telegram connection.",
   notWaiting: "This bot is not waiting for company enrollment.",
 } as const;
+
+export const outwardText = {
+  en: {
+    email: "Send email?",
+    webhook: "Send data?",
+    from: "From",
+    to: "To",
+    subject: "Subject",
+    request: (name: string) => `Requested by ${name}`,
+    scheduled: "Scheduled task",
+    who: (name: string) => `${name} or the responsible person can decide.`,
+    only: "Only you can decide.",
+    deadline: (time: string) => `Expires ${time}`,
+    confirm: "Confirm",
+    decline: "Decline",
+    sent: (name: string) => `Confirmed by ${name} · Sent`,
+    declined: (name: string) => `Declined by ${name} · Not sent`,
+    expired: "Expired · Not sent",
+    uncertain: (name: string) =>
+      `Confirmed by ${name}. Delivery unverified. Check before sending again.`,
+    changed: "Settings changed. Request a new card.",
+  },
+  ru: {
+    email: "Отправить письмо?",
+    webhook: "Отправить данные?",
+    from: "От",
+    to: "Кому",
+    subject: "Тема",
+    request: (name: string) => `Запрос от ${name}`,
+    scheduled: "Задача по расписанию",
+    who: (name: string) => `Решение за ${name} или ответственным.`,
+    only: "Решение за вами.",
+    deadline: (time: string) => `До ${time}`,
+    confirm: "Подтвердить",
+    decline: "Отклонить",
+    sent: (name: string) => `Подтверждено · ${name} · Отправлено`,
+    declined: (name: string) => `Отклонено · ${name} · Не отправлено`,
+    expired: "Срок истёк · Не отправлено",
+    uncertain: (name: string) =>
+      `Подтверждено · ${name}. Отправку проверить не удалось. Проверьте перед повторной отправкой.`,
+    changed: "Настройки изменились. Запросите новую карточку.",
+  },
+} as const;
+
+export const outwardAgentText = {
+  email:
+    "Propose a plain-text email to one address. This posts the full draft in the requesting Telegram chat for approval. It does not send email.",
+  webhook:
+    "Propose a JSON POST to the configured endpoint. Pass body as a complete JSON string. This posts the full request in the requesting Telegram chat for approval. It does not send the data.",
+  unavailable:
+    "No approval card was issued. Check the connector, package permissions and that the request came from one Telegram sender or a routine.",
+  invalidForm: "Missing or invalid connector setup form.",
+  prepare: "Prepare a private file for an email or webhook connector",
+  provision: "Set up or replace a connector using its completed secure form",
+  kind: "Connector type (email or webhook)",
+  ticket: "Ticket from connector prepare",
+} as const;

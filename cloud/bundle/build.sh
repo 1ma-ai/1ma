@@ -14,6 +14,16 @@ tar -xzf "$archive" -O opencode > "$out/opencode"
 chmod 755 "$out/opencode"
 install -m755 "$(command -v node)" "$root/bin/"
 cp manifest.mjs policy.mjs provider.mjs service.mjs "$root/"
+mkdir -p "$root/cloud/"{proxy,setup}
+# Same Caddy build as plugins/1ma-gateway/src/binaries.ts.
+caddy=$RUNNER_TEMP/caddy.tar.gz
+curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz" -o "$caddy"
+echo "5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb  $caddy" | sha256sum -c -
+tar -xzf "$caddy" -O caddy > "$root/cloud/setup/caddy"
+echo "a563843e11cbce39c557bd429ebb787d56f49d51d9bbb3292cd9b36b37a60cdf  $root/cloud/setup/caddy" | sha256sum -c -
+chmod 755 "$root/cloud/setup/caddy"
+cp ../proxy/{*.mjs,*.service,install} "$root/cloud/proxy/"
+cp ../setup/{*.mjs,*.service,*.socket,*.nft,gate,Caddyfile} "$root/cloud/setup/"
 if [[ -f ../worker/provider.json ]]; then
   mkdir -p "$root/cloud/worker"
   cp ../worker/{install,refresh-bwrap,*.py,provider.json,proxy.json,1ma-worker.apparmor} "$root/cloud/worker/"
