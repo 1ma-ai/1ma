@@ -10,8 +10,10 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkBrandMarks } from "./brand-marks.mjs";
 import { checkDesignInventory } from "./design-inventory.mjs";
 import { SCAFFOLD, checkPatchedRegistry, checkRegistry, pinRegistry } from "./registry.mjs";
+import { loadRules } from "./rebrand.mjs";
 import { applySeries, checkoutUpstream, describeFailures, git } from "./series.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -96,6 +98,12 @@ for (const [from, to] of ASSETS) {
   copyFileSync(source, target);
 }
 console.log(`replaced ${ASSETS.length} bb assets with 1ma assets`);
+checkBrandMarks(
+  out,
+  loadRules(),
+  readFileSync(path.join(repo, "plugins/1ma-brand/assets/icon.svg"), "utf8"),
+);
+console.log("the shipped tree draws the 1ma mark, not bb's");
 
 let rebranded = null;
 if (rebrand) {
