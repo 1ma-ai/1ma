@@ -1492,6 +1492,27 @@ describe("approvals and questions in Telegram", () => {
     expect(t.state.resolveCalls).toBe(1);
   });
 
+  it("tells a press of a request answered in 1ma so, without answering again", async () => {
+    const t = await paired();
+    const sent = await t.ask(command("pnpm test"));
+    t.interactions.set("int_1", "resolved");
+    expect(await t.press(sent, 0)).toMatchObject({ text: telegramText.ru.closed });
+    expect(t.state.resolveCalls).toBe(0);
+    expect(t.edits().map((edit) => edit.text)).toEqual([
+      `${sent.params.text as string}\n\n${telegramText.ru.answeredIn1ma}`,
+    ]);
+  });
+
+  it("takes the buttons off a request answered in 1ma when the next one comes", async () => {
+    const t = await paired();
+    const first = await t.ask(command("pnpm test"));
+    t.interactions.set("int_1", "resolved");
+    await t.ask(command("pnpm build"), "int_2");
+    expect(t.edits().map((edit) => edit.text)).toEqual([
+      `${first.params.text as string}\n\n${telegramText.ru.answeredIn1ma}`,
+    ]);
+  });
+
   const pointer = {
     chat_id: OWNER.id,
     parse_mode: "HTML",

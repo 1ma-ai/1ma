@@ -256,8 +256,9 @@ the text, notice to the sender once for a file that is too big or could not be f
 `slack_workspaces` (team, name, config token pair, grant user, rotated at), `slack_apps` (coworker, team, app id,
 client id, client secret, app-level token, bot token, bot user, expected installer, owner user, state, oauth failure,
 manifest revision, install state hash + expiry), `slack_people`, `slack_conversations` (key → task, last message ts),
-`slack_events` (event id, message identity, received at, payload until handled, handled mark), `slack_buttons`
-(id → task + interaction or access request), `slack_access_requests`, `slack_muted_threads`, `slack_inputs`
+`slack_events` (event id, message identity, received at, payload until handled, handled mark), `slack_prompts`
+(button id → task + interaction, the message and its choices; step 2), `slack_access_requests` (their own buttons, as
+in Telegram), `slack_muted_threads`, `slack_inputs`
 and `slack_marks` (Slack's own copies of Telegram's input-hash and hourly-limit tables; Telegram's stay as they are). Secrets are never returned by a tool, written to logs, prompts or task text
 (same marker test as Telegram).
 

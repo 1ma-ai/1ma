@@ -1045,6 +1045,35 @@ export const telegramAgentText = {
   title: (text: string) => `Telegram: ${text}`,
 } as const;
 
+// Approvals and questions read in Slack as in Telegram (the plan's rule for
+// texts Telegram already has).
+const promptWords = (language: keyof typeof telegramText) => {
+  const {
+    asksPermission,
+    actions,
+    allow,
+    deny,
+    allowedBy,
+    deniedBy,
+    chosenBy,
+    answeredIn1ma,
+    closed,
+    answerIn1ma,
+  } = telegramText[language];
+  return {
+    asksPermission,
+    actions,
+    allow,
+    deny,
+    allowedBy,
+    deniedBy,
+    chosenBy,
+    answeredIn1ma,
+    closed,
+    answerIn1ma,
+  };
+};
+
 // What a bot's Slack app writes to people, in the language of the person's
 // Slack locale; the browser pages after Allow follow the browser's language
 // (approved by the owner 14.12.2026).
@@ -1060,6 +1089,7 @@ export const slackText = {
     greeting: (bot: string) => `Hi! I'm ${bot}. Write to me here or mention me in a channel.`,
     taskFailed: "Something went wrong: the task stopped with an error. Check it in 1ma.",
     startFailed: "I couldn't start a task. Check this bot in 1ma.",
+    ...promptWords("en"),
   },
   ru: {
     pageTitle: "1ma и Slack",
@@ -1072,6 +1102,7 @@ export const slackText = {
     greeting: (bot: string) => `Привет! Я ${bot}. Пишите мне здесь или упомяните меня в канале.`,
     taskFailed: "Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.",
     startFailed: "Не получилось начать задачу. Проверьте этого бота в 1ma.",
+    ...promptWords("ru"),
   },
 } as const;
 

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { slackAgentText as text, slackLanguage, slackText } from "../../strings.js";
 import { BotsError } from "../errors.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
+import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { chatConversationOf, inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
 import { buildReplyDocumentSummary } from "../telegram/orca/main/telegram/telegram-format.js";
 import {
@@ -19,6 +20,14 @@ import { slackConfigTokenKind } from "./orca/shared/connector-bot-slack-contract
 import { redactLocalPaths } from "./orca/shared/connectors/slack-local-paths.js";
 import { slackMarkupShownText } from "./orca/shared/connectors/slack-message-markup.js";
 import {
+  closedMessage,
+  in1maMessage,
+  PRESS,
+  promptButtons,
+  promptMessage,
+  type PromptMessage,
+} from "./prompts.js";
+import {
   allowPage,
   createdApp,
   grantOf,
@@ -26,7 +35,7 @@ import {
   rotateConfigToken,
   slackManifest,
 } from "./setup.js";
-import { dmKey, SlackStore, type SlackApp, type Workspace } from "./store.js";
+import { dmKey, SlackStore, type SlackApp, type SlackPrompt, type Workspace } from "./store.js";
 
 export const SLACK_TOOLS = [
   "bot_slack_connect",
@@ -91,6 +100,22 @@ export interface SlackHost {
   missingStart(botId: string): string[];
   startThread(botId: string, message: string, title: string): Promise<string>;
   turnRequests(threadId: string, pick: TurnPick): Promise<TurnRequest[] | null>;
+  threadTitle(threadId: string): Promise<string>;
+  resolveInteraction(
+    threadId: string,
+    interactionId: string,
+    resolution: PromptResolution,
+  ): Promise<void>;
+  // The request's status, or null when it is gone.
+  interactionStatus(threadId: string, interactionId: string): Promise<string | null>;
+}
+
+// What the plugin reads of a request a task waits on.
+export interface WaitingRequest {
+  id: string;
+  status: string;
+  turnId: string | null;
+  payload: unknown;
 }
 
 export interface SlackTool<Schema extends z.ZodType = z.ZodType> {
@@ -119,6 +144,9 @@ const field = (value: unknown, name: string): unknown =>
     ? (value as Record<string, unknown>)[name]
     : undefined;
 const textOf = (value: unknown) => (typeof value === "string" ? value : null);
+
+const answeredElsewhere = (status: string | null) =>
+  status === "resolved" || status === "resolving";
 
 const languageOfRequest = (request: Request) =>
   slackLanguage(request.headers.get("accept-language")?.split(",")[0]?.trim());
@@ -259,10 +287,111 @@ export function createSlack(host: SlackHost) {
     if (words !== "") await forward(app, channel, ts, words);
   };
 
+  const closeMessage = (
+    app: SlackApp,
+    prompt: Pick<SlackPrompt, "channel" | "ts" | "text" | "blocks">,
+    ending: string,
+  ) => {
+    const { ts } = prompt;
+    if (ts === null) return Promise.resolve();
+    const message: PromptMessage = { text: prompt.text, blocks: prompt.blocks };
+    return bestEffort(app, () =>
+      apiOf(app).call("chat.update", {
+        channel: prompt.channel,
+        ts,
+        ...closedMessage(message, ending),
+      }),
+    );
+  };
+
+  // A button answers the request in the task, once; in step 2 every request
+  // is in the owner's DM, so only the owner answers.
+  const onPress = async (app: SlackApp, body: unknown) => {
+    const user = textOf(field(field(body, "user"), "id"));
+    const actions = field(body, "actions");
+    const press = PRESS.exec(
+      (Array.isArray(actions) ? textOf(field(actions[0], "action_id")) : null) ?? "",
+    );
+    const container = field(body, "container");
+    const channel =
+      textOf(field(field(body, "channel"), "id")) ?? textOf(field(container, "channel_id"));
+    const ts =
+      textOf(field(field(body, "message"), "ts")) ?? textOf(field(container, "message_ts"));
+    if (press === null || channel === null || app.owner === null || user !== app.owner.userId)
+      return;
+    const owner = app.owner;
+    const language = slackText[slackLanguage(owner.language)];
+    const prompt = store.prompt(press[1]!);
+    const choice = prompt?.choices[Number(press[2])];
+    if (
+      prompt === null ||
+      choice === undefined ||
+      prompt.botId !== app.botId ||
+      prompt.channel !== channel ||
+      prompt.ts !== ts ||
+      host.botOfThread(prompt.threadId) !== app.botId ||
+      !store.closePrompt(prompt.id)
+    ) {
+      await bestEffort(app, () =>
+        apiOf(app).call("chat.postEphemeral", {
+          channel,
+          user: owner.userId,
+          text: language.closed,
+        }),
+      );
+      return;
+    }
+    // An archived task takes no answer, even in bb's undo window. bb takes
+    // the same answer again without a word: one given in 1ma is told so.
+    const before = (await host.threadOpen(prompt.threadId).catch(() => false))
+      ? await host.interactionStatus(prompt.threadId, prompt.interactionId).catch(() => "pending")
+      : null;
+    if (before !== "pending") {
+      await closeMessage(
+        app,
+        prompt,
+        answeredElsewhere(before) ? language.answeredIn1ma : language.closed,
+      );
+      return;
+    }
+    try {
+      await host.resolveInteraction(prompt.threadId, prompt.interactionId, choice.resolution);
+    } catch (error) {
+      const status = await host
+        .interactionStatus(prompt.threadId, prompt.interactionId)
+        .catch(() => "pending");
+      if (status === "pending") {
+        // Not taken, and the task still waits: the buttons stay for another try.
+        store.reopenPrompt(prompt.id);
+        host.warn(`A Slack answer to task ${prompt.threadId} was not taken: ${reasonOf(error)}`);
+        return;
+      }
+      await closeMessage(
+        app,
+        prompt,
+        answeredElsewhere(status) ? language.answeredIn1ma : language.closed,
+      );
+      return;
+    }
+    await closeMessage(
+      app,
+      prompt,
+      choice.outcome === "allowed"
+        ? language.allowedBy(owner.name)
+        : choice.outcome === "denied"
+          ? language.deniedBy(owner.name)
+          : language.chosenBy(choice.label, owner.name),
+    );
+  };
+
   const onEvent = async (botId: string, payload: string) => {
     const app = store.app(botId);
     if (app?.state !== "installed") return;
     const body: unknown = JSON.parse(payload);
+    if (field(body, "type") === "block_actions") {
+      await onPress(app, body);
+      return;
+    }
     const event = field(body, "event");
     switch (field(event, "type")) {
       case "app_uninstalled":
@@ -297,6 +426,20 @@ export function createSlack(host: SlackHost) {
           host.now(),
         );
       }
+      // A button press: Slack does not send it again, so its envelope is its key.
+      if (
+        envelope.type === "interactive" &&
+        field(envelope.body, "type") === "block_actions" &&
+        field(envelope.body, "api_app_id") === appId
+      )
+        store.keepEvent(
+          botId,
+          appId,
+          `press:${envelope.id}`,
+          "block_actions",
+          JSON.stringify(envelope.body),
+          host.now(),
+        );
       await envelope.ack();
       wake();
     };
@@ -465,8 +608,100 @@ export function createSlack(host: SlackHost) {
     }
   };
 
+  // Requests answered in 1ma, or no longer waited on, lose their buttons.
+  const settle = (threadId: string) =>
+    reported(threadId, async () => {
+      for (const prompt of store.openPrompts(threadId)) {
+        const status = await host.interactionStatus(threadId, prompt.interactionId);
+        if (status === "pending" || status === "resolving") continue;
+        const app = store.app(prompt.botId);
+        if (app === null || !store.closePrompt(prompt.id)) continue;
+        // The post may have landed during the lookup: close the message it made.
+        const closed = store.prompt(prompt.id) ?? prompt;
+        const language = slackText[slackLanguage(app.owner?.language)];
+        await closeMessage(
+          app,
+          closed,
+          answeredElsewhere(status) ? language.answeredIn1ma : language.closed,
+        );
+      }
+    });
+
+  // A request the task now waits on, in a turn that came from Slack: buttons
+  // when they can answer it, otherwise a pointer to the task in 1ma.
+  const onPending = (threadId: string, request: WaitingRequest) =>
+    reported(threadId, async () => {
+      // A request of no turn (a plugin's card) cannot be tied to Slack.
+      if (request.status !== "pending" || request.turnId === null) return;
+      // bb tells of no answer given in 1ma; a new request is the next sign of one.
+      await settle(threadId);
+      const found = await answering(threadId, { turnId: request.turnId });
+      if (found === null) return;
+      const { app, conversation } = found;
+      const language = slackLanguage(app.owner!.language);
+      const prompt = chatPromptOf(request.payload, slackText[language]);
+      if (prompt === null) return;
+      const botName = host.botName(app.botId);
+      const message =
+        prompt.kind === "buttons"
+          ? promptMessage(prompt, botName, language)
+          : in1maMessage(botName, await host.threadTitle(threadId), language);
+      // The title was awaited: the task may have left the bot meanwhile.
+      if (
+        host.botOfThread(threadId) !== app.botId ||
+        store.conversation(conversation.key)?.threadId !== threadId ||
+        store.app(app.botId)?.botToken !== app.botToken
+      )
+        return;
+      const id = randomBytes(8).toString("hex");
+      const choices = prompt.kind === "buttons" ? prompt.choices : [];
+      const added = store.addPrompt(
+        {
+          id,
+          botId: app.botId,
+          threadId,
+          interactionId: request.id,
+          channel: conversation.channel,
+          text: message.text,
+          blocks: message.blocks,
+          choices,
+        },
+        host.now(),
+      );
+      if (!added) return;
+      try {
+        const sent = await watched(app, () =>
+          apiOf(app).call<{ channel?: unknown; ts?: unknown }>("chat.postMessage", {
+            channel: conversation.channel,
+            text: message.text,
+            blocks: [
+              ...message.blocks,
+              ...(choices.length > 0 ? [promptButtons(id, choices)] : []),
+            ],
+            unfurl_links: false,
+            unfurl_media: false,
+          }),
+        );
+        const ts = textOf(sent.ts);
+        const channel = textOf(sent.channel) ?? conversation.channel;
+        if (ts === null || store.setPromptMessage(id, channel, ts)) return;
+        // Closed or forgotten while it was being posted: its buttons go now.
+        const status = await host.interactionStatus(threadId, request.id).catch(() => null);
+        const words = slackText[language];
+        await closeMessage(
+          app,
+          { channel, ts, ...message },
+          answeredElsewhere(status) ? words.answeredIn1ma : words.closed,
+        );
+      } catch (error) {
+        store.removePrompt(id);
+        throw error;
+      }
+    });
+
   const onIdle = (threadId: string, lastText: string | null) =>
     reported(threadId, async () => {
+      await settle(threadId);
       if (lastText === null || lastText.trim() === "") return;
       const found = await answering(threadId, { ended: true });
       if (found === null) return;
@@ -477,6 +712,7 @@ export function createSlack(host: SlackHost) {
 
   const onFailed = (threadId: string) =>
     reported(threadId, async () => {
+      await settle(threadId);
       const found = await answering(threadId, { ended: false });
       if (found === null) return;
       const { app, conversation, inputs } = found;
@@ -907,6 +1143,8 @@ export function createSlack(host: SlackHost) {
     allow,
     onIdle,
     onFailed,
+    onPending,
+    onActive: settle,
     // The bot was deleted: its rows went with it.
     forgetBot: async (botId: string) => {
       await stopLoop(botId);
@@ -922,9 +1160,15 @@ export function createSlack(host: SlackHost) {
     // What the bot's next task is told: an app that stopped by itself.
     notice: (botId: string) =>
       store.app(botId)?.state === "token_revoked" ? text.stoppedNotice : null,
-    // A task deleted or moved to another bot: Slack no longer writes into it.
-    forgetThread: (threadId: string) => {
-      store.unlinkThread(threadId);
-    },
+    // A task deleted or moved to another bot: Slack no longer writes into it
+    // and its requests are no longer answered there.
+    forgetThread: (threadId: string) =>
+      reported(threadId, async () => {
+        for (const prompt of store.unlinkThread(threadId)) {
+          const app = store.app(prompt.botId);
+          if (app !== null)
+            await closeMessage(app, prompt, slackText[slackLanguage(app.owner?.language)].closed);
+        }
+      }),
   };
 }
