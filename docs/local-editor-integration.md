@@ -8,7 +8,7 @@ integration** turns this on. It is optional.
 
 Every machine of a 1ma server runs a small 1ma helper. The helper finds the
 installed editors and opens files in them. It listens only on its own
-computer, never on the network, and it answers a 1ma page only at the server
+computer, never on the network, and it answers a 1ma page at the server
 address its machine was added with. The 1ma page in your browser talks to
 the helper once you turn the integration on.
 
@@ -40,7 +40,7 @@ The helper then opens that computer's files in its editors.
 1. Check that the computer with the browser is listed and connected in
    Settings → Machines.
 2. Check that the browser shows 1ma at the server address the machine was
-   added with. The helper does not answer the same server at another address,
+   added with. The helper may not answer the same server at another address,
    for example its bb connect address when the machine was added through
    Tailscale.
 3. Check that the browser allows local network access for the 1ma page. If
