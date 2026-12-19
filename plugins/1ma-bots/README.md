@@ -178,6 +178,9 @@ RPC `bots.v2.importPackage` и `bots.v2.exportPackage` принимают соо
 
 Те же операции доступны оператору через `bots.v2.telegramPrepare({botId})`,
 `bots.v2.telegramProvision({botId, ticket})`, `bots.v2.telegramCode({botId})`.
+Служебный запрос оператора `bots.v2.telegramHealth({})` возвращает только
+`botId`, состояние опроса и секунды с последнего успешного `getUpdates`
+(до первого ответа — с запуска опроса).
 Номер и токен не передаются аргументами. Ответственный управляет сотрудниками
 и подтверждениями в Telegram. Ход из Telegram не даёт прав оператора 1ma.
 Шаблон включает для этого бота `allGroupMembers`. В группах, куда его добавил
