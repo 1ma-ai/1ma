@@ -82,16 +82,20 @@ test("reject other routes, models and credentials and strip routing and billing 
   assert.equal(opts.headers.authorization, "Bearer " + vendor);
   assert.deepEqual(JSON.parse(opts.body), { model: "fixture", messages: request.messages });
 });
-for (const status of [307, 401, 402, 429, 503])
+test("setup rejects an invalid key and records only the refusal", async () => {
+  const { gateway, db } = setup(async () => new Response(vendor, { status: 401 }));
+  assert.equal(await gateway.verify(vendor), false);
+  assert.equal(db.prepare("select outcome from usage").get().outcome, "key-refused");
+});
+for (const status of [307, 401, 402, 403, 429, 503])
   test(`vendor HTTP ${status} releases the reservation without exposing the reply`, async () => {
-    const { call, db, upstream, gateway } = setup();
+    const { call, db, upstream } = setup();
     upstream.mock.mockImplementationOnce(async () =>
       Response.json({ error: vendor }, { status, headers: { location: "https://other.example/" } }),
     );
-    if (status === 401) assert.equal(await gateway.verify(vendor), false);
-    else assert.deepEqual(await call(), { status: 502 });
+    assert.deepEqual(await call(), { status: 502 });
     const row = db.prepare("select * from usage").get();
-    assert.equal(row.outcome, "refused");
+    assert.equal(row.outcome, status === 401 || status === 403 ? "key-refused" : "refused");
     assert.equal(row.cost, 0);
     assert.equal(row.input, null);
     assert.equal(row.output, null);

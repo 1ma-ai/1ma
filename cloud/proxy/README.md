@@ -37,12 +37,13 @@ A single SQLite insert reserves the entire window at the higher rate before each
 
 WP8 can read `/var/lib/1ma-proxy/usage.db` through a trusted read-only report process. Return aggregates only. The `usage` table contains ISO UTC `time`, configured `model`, `purpose` (setup/chat), `input` and `output` token counts, `cost` and `outcome`. Sum all costs for the amount counted against the limit. Only `ok` rows have measured usage.
 
-| Outcome    | Meaning                                                                           | Token counts  | Cost                  |
-| ---------- | --------------------------------------------------------------------------------- | ------------- | --------------------- |
-| `ok`       | Validated completion                                                              | Vendor counts | Calculated from usage |
-| `refused`  | Vendor returned non-2xx other than 504 or 524                                     | Null          | Zero                  |
-| `unknown`  | HTTP 504 or 524, local timeout, lost reply, invalid or oversized success response | Null          | Full reservation      |
-| `reserved` | In progress or interrupted before reconciliation                                  | Null          | Full reservation      |
+| Outcome       | Meaning                                                                           | Token counts  | Cost                  |
+| ------------- | --------------------------------------------------------------------------------- | ------------- | --------------------- |
+| `ok`          | Validated completion                                                              | Vendor counts | Calculated from usage |
+| `key-refused` | Vendor returned 401 or 403                                                        | Null          | Zero                  |
+| `refused`     | Vendor returned other non-2xx except 504 or 524                                   | Null          | Zero                  |
+| `unknown`     | HTTP 504 or 524, local timeout, lost reply, invalid or oversized success response | Null          | Full reservation      |
+| `reserved`    | In progress or interrupted before reconciliation                                  | Null          | Full reservation      |
 
 ## Enrollment
 

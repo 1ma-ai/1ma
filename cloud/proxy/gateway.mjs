@@ -168,7 +168,8 @@ export class Gateway {
       if (!res.ok) {
         await res.body?.cancel().catch(() => {});
         if (res.status === 504 || res.status === 524) throw Error("Gateway timeout");
-        this.db.prepare("UPDATE usage SET cost=0,outcome='refused' WHERE rowid=?").run(id);
+        const outcome = res.status === 401 || res.status === 403 ? "key-refused" : "refused";
+        this.db.prepare("UPDATE usage SET cost=0,outcome=? WHERE rowid=?").run(outcome, id);
         return { status: 502 };
       }
       const result = await bounded(res.body, 4 * 1024 * 1024);

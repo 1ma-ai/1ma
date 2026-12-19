@@ -277,7 +277,11 @@ export function createTelegram(host: TelegramHost) {
     challenges.delete(botId);
     codes.clear(botId);
   };
-  const loops = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  type PollClock = { started: number; success: number | null };
+  const loops = new Map<
+    string,
+    { controller: AbortController; done: Promise<void>; clock: PollClock }
+  >();
   let serving: AbortSignal | null = null;
 
   const apiOf = (bot: TelegramBot): TelegramApi => telegramApi(bot.token, host.fetch, host.apiBase);
@@ -1272,7 +1276,7 @@ export function createTelegram(host: TelegramHost) {
   // working or the plugin stops. Telegram forgets an update only once the
   // next poll starts after it, so polling goes on after an update only once
   // it was handled.
-  const poll = async (botId: string, signal: AbortSignal) => {
+  const poll = async (botId: string, signal: AbortSignal, clock: PollClock) => {
     let backoff = BACKOFF_MIN_MS;
     const failing = new Set<number>();
     const wait = async (error: unknown) => {
@@ -1285,8 +1289,8 @@ export function createTelegram(host: TelegramHost) {
     while (!signal.aborted) {
       const bot = store.bot(botId);
       if (bot === null || !POLLED_STATES.includes(bot.state)) return;
-      const fetchUpdates = (timeout: number) =>
-        apiOf(bot).call<TelegramUpdate[]>(
+      const fetchUpdates = async (timeout: number) => {
+        const batch = await apiOf(bot).call<TelegramUpdate[]>(
           "getUpdates",
           {
             offset: bot.offset,
@@ -1295,6 +1299,9 @@ export function createTelegram(host: TelegramHost) {
           },
           signal,
         );
+        clock.success = host.now();
+        return batch;
+      };
       let updates: TelegramUpdate[];
       try {
         await outward.refresh(bot);
@@ -1402,7 +1409,8 @@ export function createTelegram(host: TelegramHost) {
     if (serving === null || serving.aborted || loops.has(botId)) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([serving, controller.signal]);
-    const done = poll(botId, signal)
+    const clock: PollClock = { started: host.now(), success: null };
+    const done = poll(botId, signal, clock)
       .catch((error: unknown) =>
         host.warn(
           `Telegram polling of bot ${botId} stopped: ${error instanceof Error ? error.message : String(error)}`,
@@ -1411,7 +1419,7 @@ export function createTelegram(host: TelegramHost) {
       .finally(() => {
         if (loops.get(botId)?.controller === controller) loops.delete(botId);
       });
-    loops.set(botId, { controller, done });
+    loops.set(botId, { controller, done, clock });
   };
 
   const stopLoop = async (botId: string) => {
@@ -1855,6 +1863,21 @@ export function createTelegram(host: TelegramHost) {
 
   return {
     tools,
+    health() {
+      const now = host.now();
+      return host.db
+        .prepare<[], { botId: string }>("SELECT bot_id AS botId FROM telegram_bots")
+        .all()
+        .map(({ botId }) => {
+          const clock = loops.get(botId)?.clock;
+          const state = !clock ? "stopped" : clock.success === null ? "starting" : "polling";
+          const ageSeconds = Math.max(
+            0,
+            Math.floor((now - (clock?.success ?? clock?.started ?? now)) / 1000),
+          );
+          return { botId, state, ageSeconds } as const;
+        });
+    },
     configureConnector: outward.configureConnector,
     async scheduleAlert(alert: ScheduleAlert, timeZone: string, teamAssistant: boolean) {
       const bot = store.bot(alert.botId);

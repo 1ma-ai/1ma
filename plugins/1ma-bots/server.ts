@@ -2518,6 +2518,10 @@ export default function botsPlugin(
       asOwner(ctx);
       return templates.exportPackage(botId);
     },
+    "bots.v2.telegramHealth": (_input, ctx) => {
+      asOwner(ctx);
+      return telegram.health();
+    },
     "bots.v2.telegramPrepare": ({ botId }, ctx) => {
       asOwner(ctx);
       return prepareTelegram(botId);

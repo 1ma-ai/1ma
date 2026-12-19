@@ -1,0 +1,9 @@
+# Company VM health
+
+WP10a supplies a oneshot service and a minute timer. Installation and the controller's SSH read belong to WP10. Nothing here opens a listener or sends a heartbeat. The future installer must ship this directory under the verified service bundle, keep the code and config root-owned, and stop the timer during intentional pauses, restores and upgrades.
+
+The timer runs the bundle's Node as root. The Telegram reader drops to the service account and calls the same local SDK as the bundle. The server must answer on `/health`. The proxy rejects a GET with 405 before dispatch. No credentials or model traffic are needed for these two probes. The private proxy config supplies the reservation size and limit. A read-only ledger query counts all costs this UTC month, including outstanding reservations. It also checks the latest non-reserved row in dispatch order. Older ledgers work as-is. Historical generic refusals cannot identify a rejected key.
+
+The controller reads only `/var/lib/1ma-health/status.json` (0644, atomic replacement). Times are Unix seconds. A missing backup marker is `unknown` until backups are provisioned. Missing required inputs are red. The Telegram check reports the bot count and oldest poll age. Before the first success the age starts at poller startup. A stopped poller with a revoked or conflicting token needs operator action. No bot IDs or command output are published.
+
+Two consecutive server misses or one poll older than 300 seconds request a server restart. A failed proxy probe requests a proxy restart. Each unit has three attempts in a rolling hour, including failed systemctl requests. The private state file survives agent and VM restarts. A repair starts with `fixed: null`. The following sample records whether the unit's checks recovered. Use the overall status as well before reporting recovery to the owner.

@@ -18,6 +18,16 @@ export const PHONE_NAME = "TELEGRAM_OWNER_PHONE";
 const target = z.strictObject({ botId: z.string().regex(/^bot_[0-9a-f]{16}$/u) });
 const ticket = z.string().regex(/^[0-9a-f]{32}$/u);
 export const provisionRpc = {
+  "bots.v2.telegramHealth": {
+    input: z.strictObject({}),
+    output: z.array(
+      z.strictObject({
+        botId: target.shape.botId,
+        state: z.enum(["starting", "polling", "stopped"]),
+        ageSeconds: z.number().int().nonnegative(),
+      }),
+    ),
+  },
   "bots.v2.telegramPrepare": { input: target, output: z.object({ file: z.string(), ticket }) },
   "bots.v2.telegramProvision": {
     input: target.extend({ ticket }),

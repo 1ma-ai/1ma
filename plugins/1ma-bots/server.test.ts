@@ -52,6 +52,7 @@ import botsPlugin, {
   AUTO_COMPLETE_SCHEDULE,
   RECONCILE_SERVICE,
   ROUTINES_SERVICE,
+  TELEGRAM_SERVICE,
   UPKEEP_SCHEDULE,
 } from "./server.js";
 
@@ -604,6 +605,49 @@ describe("a test's hosts", () => {
     await closeHosts();
     expect(database.open).toBe(false);
   });
+});
+
+it("reports only bot ids, poll state and seconds since a successful Telegram poll", async () => {
+  let polls = 0;
+  const t = setup({}, async (url, init) => {
+    if (!url.endsWith("/getUpdates")) return Response.json({ ok: true, result: true });
+    polls++;
+    if (polls === 1) return Response.json({ ok: true, result: [] });
+    return new Promise<Response>((_, reject) => {
+      init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  });
+  const { id: botId } = await t.create("sentinel-bot");
+  const tg = new TelegramStore(t.bb.storage.database());
+  tg.connect({
+    botId,
+    token: "sentinel-token",
+    username: "sentinel-name",
+    tgBotId: 91,
+    offset: 0,
+    at: START,
+  });
+  tg.claim(botId, { tgId: 42345, name: "sentinel-owner", language: "en" });
+  const run = t.harness.behavior.runService(TELEGRAM_SERVICE);
+  try {
+    await vi.waitFor(() => expect(polls).toBe(2));
+    t.advance(301_500);
+    expect(await t.rpc("bots.v2.telegramHealth")).toStrictEqual([
+      { botId, state: "polling", ageSeconds: 301 },
+    ]);
+    await expect(
+      t.harness.behavior.callRpc(
+        "bots.v2.telegramHealth",
+        {},
+        {
+          experimental_caller: { kind: "plugin", pluginId: "other" },
+        },
+      ),
+    ).rejects.toThrow(strings.routines.ownerOnly);
+  } finally {
+    run.controller.abort();
+    await run.done;
+  }
 });
 
 describe("the superagent seam", () => {
