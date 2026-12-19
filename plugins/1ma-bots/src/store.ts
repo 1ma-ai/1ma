@@ -238,6 +238,10 @@ export const MIGRATIONS = [
   SLACK_TABLES,
   TELEGRAM_ACCESS_TABLE,
   SLACK_PROMPT_TABLE,
+  `ALTER TABLE telegram_bots ADD COLUMN phone_hash TEXT;
+  ALTER TABLE bots ADD COLUMN package_id TEXT;
+  ALTER TABLE bots ADD COLUMN package_state TEXT;
+  CREATE UNIQUE INDEX bots_by_package ON bots(owner_id,package_id) WHERE package_id IS NOT NULL;`,
   SLACK_PEOPLE_TABLES,
 ];
 
@@ -261,6 +265,7 @@ interface BotRow extends SummaryRow {
   reach: string | null;
   revision: number;
   order_revision: number;
+  package_state: string | null;
 }
 
 interface ThreadRow {
@@ -512,6 +517,11 @@ export class BotStore {
     this.db
       .prepare("UPDATE bots SET order_revision = order_revision + 1 WHERE owner_id = ? AND id = ?")
       .run(this.owner, botId);
+  }
+
+  forAgent(botId: string) {
+    const row = this.row(botId);
+    return row ? { bot: this.detail(row), packageState: row.package_state } : null;
   }
 
   find(botId: string): BotDetail | null {

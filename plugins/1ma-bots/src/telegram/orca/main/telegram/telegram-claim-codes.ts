@@ -31,7 +31,7 @@ export class TelegramClaimCodes {
   }
 
   /** Only `pair <digits>` counts; after 5 wrong in an hour every guess is ignored until it passes. */
-  check(telegramBotId: string, text: string): TelegramClaimCheck {
+  check(telegramBotId: string, text: string, consume = true): TelegramClaimCheck {
     const guess = GUESS_RE.exec(text.trim())
     if (!guess) {
       return 'not_a_guess'
@@ -51,7 +51,7 @@ export class TelegramClaimCodes {
       now - live.issuedAt < TELEGRAM_CLAIM_CODE_TTL_MS &&
       `pair ${guess[1]}` === live.code
     ) {
-      this.clear(telegramBotId)
+      if (consume) this.clear(telegramBotId)
       return 'match'
     }
     window.wrong += 1

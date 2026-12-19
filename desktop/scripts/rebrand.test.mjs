@@ -1874,3 +1874,78 @@ describe("a testReplace rule that names the 1ma commit", () => {
     assert.throws(() => withOneMaCommit({ ...rules, testReplace: [pin] }, "main"), /commit/);
   });
 });
+
+describe("bb links the owner moved to 1ma", () => {
+  const owned = {
+    ...rules,
+    replace: loaded.replace,
+    keep: loaded.keep,
+    product: loaded.product,
+  };
+  const value = (file) => ({ kind: "value", file });
+  const text = (file) => ({ kind: "jsx-text", file });
+  const moved = (input, context) => rebrandString(input, context, owned).result;
+
+  test("Help, View License opens 1ma's license page, which carries bb's notice", () => {
+    assert.equal(
+      moved("https://github.com/get-bb/bb/blob/main/LICENSE", value("apps/desktop/src/menu.ts")),
+      "https://github.com/1ma-ai/1ma/blob/main/desktop/LICENSE",
+    );
+  });
+
+  test("the local editor setup guide is 1ma's", () => {
+    assert.equal(
+      moved(
+        "https://github.com/get-bb/bb/blob/main/docs/multiple-devices.md#open-bb-from-another-browser",
+        value("apps/app/src/views/SettingsView.tsx"),
+      ),
+      "https://github.com/1ma-ai/1ma/blob/main/docs/local-editor-integration.md",
+    );
+  });
+
+  test("the GitHub star prompt asks for a star for 1ma", () => {
+    assert.equal(
+      moved("https://github.com/get-bb/bb", value("plugins/github-star/app.tsx")),
+      "https://github.com/1ma-ai/1ma",
+    );
+    assert.equal(
+      moved("A star on GitHub helps bb grow.", text("plugins/github-star/app.tsx")),
+      "A star on GitHub helps 1ma grow.",
+    );
+  });
+
+  test("the 1ma harness sends a broken install to 1ma's bug reports", () => {
+    assert.equal(
+      moved("https://github.com/get-bb/bb", value("plugins/bb-harness/src/declaration.ts")),
+      "https://github.com/1ma-ai/1ma/issues/new",
+    );
+  });
+
+  test("plugin authors are sent to bb's source as the project 1ma is built on", () => {
+    assert.equal(
+      moved(
+        "Confused by the API, or need something the types don't explain? Clone the BB\nrepo and read the source: <https://github.com/get-bb/bb>.\n",
+        value("packages/templates/src/plugin-scaffold.ts"),
+      ),
+      "Confused by the API, or need something the types don't explain? Clone bb, the\nopen-source project 1ma is built on, and read its source: <https://github.com/get-bb/bb>.\n",
+    );
+    assert.equal(
+      moved(
+        "// Confused by the API, or need a symbol that isn't here? Clone the BB repo",
+        value("packages/plugin-sdk/scripts/build-bundled-dts.mjs"),
+      ),
+      "// Confused by the API, or need a symbol that isn't here? Clone bb, the open-source project 1ma is built on,",
+    );
+  });
+
+  test("bb's repository stays where bb itself is meant", () => {
+    for (const file of [
+      "plugins/docs/package.json",
+      "plugins/bb-guide/skills/1ma-plugin-authoring/references/distribution.md",
+    ])
+      assert.equal(
+        moved("https://github.com/get-bb/bb", value(file)),
+        "https://github.com/get-bb/bb",
+      );
+  });
+});
