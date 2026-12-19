@@ -1407,6 +1407,56 @@ describe("approvals and questions in Telegram", () => {
       sessionGrant: null,
     },
   });
+  it("keeps the offset over a paused restart, drains once and runs one poller", async () => {
+    const first = setup();
+    await first.pair();
+    await first.telegram.setIntake(true);
+    const api = first.api;
+    const before = api.sent("getUpdates").length;
+    expect(api.waiting).toBe(0);
+    const pending = first.message(OWNER, "queued");
+    api.push(TOKEN, pending);
+    await stops.shift()!();
+    const t = setup({ db: first.db, api });
+    expect(t.telegram.intakePaused()).toBe(true);
+    expect(api.sent("getUpdates")).toHaveLength(before);
+    await Promise.all([t.telegram.setIntake(false), t.telegram.setIntake(false)]);
+    await t.handled(pending);
+    expect(t.started).toHaveLength(1);
+    expect(api.waiting).toBe(1);
+    expect(api.sent("getUpdates")[before]!.params.offset).toBe(pending.update_id);
+    await t.telegram.setIntake(true);
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    await t.telegram.onIdle("thr_t1", "done");
+    expect(api.sent().at(-1)?.params.text).toContain("done");
+    await t.telegram.setIntake(false);
+    await vi.waitFor(() => expect(api.waiting).toBe(1));
+    expect(t.started).toHaveLength(1);
+  });
+
+  it("invalidates old enrollment and pending contact challenges on rotation", async () => {
+    const t = setup();
+    const phone = "+12025550129";
+    const form = "TELEGRAM_OWNER_PHONE='" + phone + "'\n";
+    const old = await t.telegram.provision("bot_a", "TELEGRAM_BOT_TOKEN='" + TOKEN + "'\n" + form);
+    const share = (from: TelegramUser, number = phone, user = from.id) =>
+      t.message(from, "", { text: undefined, contact: { user_id: user, phone_number: number } });
+    await t.deliver(t.message(OWNER, old.pairCode));
+    const { pairCode } = await t.telegram.reenroll("bot_a", form);
+    expect(pairCode).not.toBe(old.pairCode);
+    await t.deliver(share(OWNER), t.message(OWNER, old.pairCode), share(OWNER));
+    expect(botRow(t.db)?.owner_tg_id).toBeNull();
+    await t.deliver(
+      t.message(STRANGER, pairCode),
+      share(STRANGER, phone, OWNER.id),
+      share(STRANGER, "+12025550128"),
+    );
+    expect(botRow(t.db)?.owner_tg_id).toBeNull();
+    await t.deliver(share(STRANGER));
+    expect(botRow(t.db)?.owner_tg_id).toBe(STRANGER.id);
+    expect(t.api.waiting).toBe(1);
+  });
+
   it("binds the company code to the sender's own contact and sends approvals only to the responsible person", async () => {
     const t = setup();
     const phone = "+12025550123";
@@ -3028,6 +3078,43 @@ describe("groups", () => {
       expect(t.writes).toEqual([]);
       return { ...t, card, keyboard, press, edited, propose };
     };
+    it("re-enrollment preserves staff and history and revokes both old approval paths", async () => {
+      const t = await proposal();
+      const before = botRow(t.db)!;
+      const snapshot = () =>
+        ["telegram_people", "telegram_conversations", "telegram_groups"].map((name) =>
+          t.db.prepare("SELECT * FROM " + name).all(),
+        );
+      const rows = snapshot();
+      const phone = "+12025550129";
+      const { pairCode } = await t.telegram.reenroll(
+        "bot_a",
+        "TELEGRAM_OWNER_PHONE='" + phone + "'\n",
+      );
+      expect(botRow(t.db)).toMatchObject({
+        owner_tg_id: null,
+        token: TOKEN,
+        update_offset: before.update_offset,
+      });
+      expect(snapshot()).toEqual(rows);
+      await t.press(OWNER);
+      await t.deliver(say(t, STRANGER, "@notifier_bot during handover"));
+      expect(t.api.sent("leaveChat")).toEqual([]);
+      expect(t.started).toHaveLength(1);
+      await t.deliver(
+        t.message(IVAN, pairCode),
+        t.message(IVAN, "", {
+          text: undefined,
+          contact: { user_id: IVAN.id, phone_number: phone },
+        }),
+      );
+      expect(botRow(t.db)?.owner_tg_id).toBe(IVAN.id);
+      await t.press(OWNER);
+      await t.press(STRANGER);
+      await t.press(IVAN);
+      expect(t.writes).toEqual([]);
+      expect(t.api.waiting).toBe(1);
+    });
     it.each([STRANGER, OWNER])(
       "only the requester or current owner confirms once, including a replay ($first_name)",
       async (who) => {

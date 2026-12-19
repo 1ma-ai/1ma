@@ -110,6 +110,14 @@ export class Hetzner {
   }
   async create(order, request) {
     if (request.labels.generation !== order.generation) throw Error();
+    if (this.config.operatorKey) {
+      try {
+        const key = this.config.operatorKey(order);
+        request.user_data = cloudInit({ ...this.config, key }, order);
+      } catch {
+        throw new PurchaseRefused();
+      }
+    }
     const { server } = await this.call("/servers", request);
     return identity(server);
   }

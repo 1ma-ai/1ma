@@ -7,3 +7,11 @@ The forced command reads a fixed stream with four-byte big-endian lengths. It ch
 The Ubuntu 24.04 unit delegates memory and pids controllers. The server lives in its own subgroup. The launcher moves into the sibling workers group before starting the bridge or worker. The aggregate cap is 4 GiB, no swap and 256 tasks. A group OOM kills the worker group. The server continues. A missing limit or readiness marker prevents launch.
 
 Only the GitHub Actions VM job applies cloud-init on a disposable runner. It substitutes the current CI ref for the main ref inside the test copy of the installer and uses a fake provider. It checks enrollment, pinned SSH, the installed unit, firewall, users and listening sockets. It lowers the worker cap for a bounded synthetic memory hog inside WP2 and checks the kernel OOM counter, unchanged server PID and HTTP health.
+
+## Operations after installation
+
+Cloud-init installs a restricted command per generation with a dedicated public key. SSH forwarding, shell and PTY access remain disabled. The controller sends a bounded JSON object on stdin. The VM validates it independently and uses fixed command arguments. The SDK runs as cloud-service. Only the system manager and inspection of system files need privilege. Health reads at most 8193 bytes from the atomic WP10 status file and returns unknown when absent, oversized or invalid. Diagnostics request unit and priority fields from the journal and emit only a fixed vocabulary.
+
+The settings repair compares the company, proxy and setup unit files with the sealed copies and reloads systemd on change. Running processes pick up unit changes on the next restart. The operator can restart company.service separately. The package import preserves local edits and never silently downgrades a newer or unrelated package. The v1 profile expects a single company bot.
+
+Access binds an ephemeral port to controller loopback for five minutes. Each connection uses pinned SSH and a fixed byte relay to company loopback. The VM checks readiness and anonymous access rejection before connecting. The controller checks for HTTP 401 through the relay before reporting the port. No session credentials are supplied. A new session for the same company, power-off or expiry closes existing connections.

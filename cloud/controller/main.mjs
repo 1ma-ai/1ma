@@ -1,4 +1,7 @@
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { access, execute } from "../provision/transport.mjs";
+import { forced } from "../provision/operations.mjs";
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Controller } from "./controller.mjs";
@@ -32,7 +35,27 @@ async function configure() {
     .split(/\s+/)
     .slice(0, 2)
     .join(" ");
-  const provisioning = { address, key, ghDigest: hash(gh), hosting: read("hosting") };
+  const identity = ({ generation }) => {
+    if (!/^[a-f0-9]{32}$/.test(generation)) throw Error();
+    return ssh + "-" + generation;
+  };
+  const provisioning = {
+    address,
+    key,
+    ghDigest: hash(gh),
+    hosting: read("hosting"),
+    operatorKey(order) {
+      const path = identity(order);
+      execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-f", path, "-N", ""], {
+        stdio: "ignore",
+        timeout: 5000,
+      });
+      return read(path + ".pub")
+        .split(/\s+/)
+        .slice(0, 2)
+        .join(" ");
+    },
+  };
   let desired;
   if (release) {
     if (!/^[a-f0-9]{40}$/.test(release)) throw Error();
@@ -44,6 +67,7 @@ async function configure() {
       hash(dir + "opencode") !== promotion.workerDigest
     )
       throw Error();
+    forced({ op: "restore_settings", settings, template });
     desired = { ...promotion, settings, template };
     cloudInit(provisioning, { ...desired, generation: "0".repeat(32) });
   }
@@ -52,8 +76,10 @@ async function configure() {
     cap,
     desired,
     hosting: new Hetzner(provisioning),
-    register: (order) => register(ssh, order),
-    install: (order) => install({ ssh, gh, releases }, order),
+    register: (order) => register(identity(order), order),
+    install: (order) => install({ ssh: identity(order), gh, releases }, order),
+    execute: (order, body) => execute(identity(order), order, body),
+    access: (order) => access(identity(order), order),
   });
   api(read("token"), controller).listen(18442, "127.0.0.1", async () => {
     for (;;) {

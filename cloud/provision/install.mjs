@@ -40,7 +40,7 @@ async function* payload(gh, dir, company, generation) {
   yield profile;
 }
 const run = promisify(execFile);
-const options = [
+export const options = [
   "-F",
   "/dev/null",
   "-T",

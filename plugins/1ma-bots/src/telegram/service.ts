@@ -271,6 +271,8 @@ const fileLine = (note: FileNote, heard: ReadonlyMap<InboundFile, string | null>
 
 export function createTelegram(host: TelegramHost) {
   const store = new TelegramStore(host.db);
+  const intakePaused = () =>
+    Boolean(host.db.prepare("SELECT 1 FROM company_intake WHERE paused=1").get());
   const codes = new TelegramClaimCodes(host.now);
   const challenges = new Map<string, Map<number, string>>();
   const clearPairing = (botId: string) => {
@@ -726,7 +728,8 @@ export function createTelegram(host: TelegramHost) {
     // have been missed, the bot leaves once it is addressed there; Telegram's
     // own notes about members (also the one of the bot's joining, which may
     // come first) are not a reason.
-    const group = bot.owner === null ? null : store.group(bot.botId, chatId);
+    const group = store.group(bot.botId, chatId);
+    if (group !== null && bot.owner === null) return;
     if (bot.owner === null || group === null) {
       if (addressed) await leave(api, chatId);
       return;
@@ -1406,7 +1409,7 @@ export function createTelegram(host: TelegramHost) {
   };
 
   const startLoop = (botId: string) => {
-    if (serving === null || serving.aborted || loops.has(botId)) return;
+    if (serving === null || serving.aborted || loops.has(botId) || intakePaused()) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([serving, controller.signal]);
     const clock: PollClock = { started: host.now(), success: null };
@@ -1428,6 +1431,17 @@ export function createTelegram(host: TelegramHost) {
     loop.controller.abort();
     loops.delete(botId);
     await loop.done;
+  };
+
+  // A resume must wait for the previous long poll to finish aborting.
+  let intakeTransition = Promise.resolve();
+  const transition = <T>(fn: () => Promise<T>) => {
+    const result = intakeTransition.then(fn);
+    intakeTransition = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
   };
 
   const serve = async (signal: AbortSignal) => {
@@ -1534,11 +1548,13 @@ export function createTelegram(host: TelegramHost) {
           : []),
       ].join("\n\n");
       const chatId = toOwner ? owner.tgId : conversation.chatId;
-      // The title was awaited: the task may have left the bot meanwhile.
+      // The title was awaited. The task or pairing may have changed.
+      const current = store.bot(bot.botId);
       if (
         host.botOfThread(threadId) !== bot.botId ||
         store.conversation(conversation.key)?.threadId !== threadId ||
-        store.bot(bot.botId)?.token !== bot.token
+        current?.connectedAt !== bot.connectedAt ||
+        current.token !== bot.token
       )
         return;
       const added = store.addPrompt(
@@ -1863,6 +1879,35 @@ export function createTelegram(host: TelegramHost) {
 
   return {
     tools,
+    intakePaused,
+    setIntake: (paused: boolean) =>
+      transition(async () => {
+        host.db.prepare("UPDATE company_intake SET paused=?").run(Number(paused));
+        if (paused) await Promise.all([...loops.keys()].map(stopLoop));
+        else for (const bot of store.polled()) startLoop(bot.botId);
+        return { paused };
+      }),
+    reenroll: (botId: string, content: string) =>
+      transition(async () => {
+        const bot = connectedBot(botId);
+        const parsed = parseHandoff(content, [PHONE_NAME]);
+        const hash = parsed.ok ? phoneHash(bot.token, parsed.values.get(PHONE_NAME)!) : null;
+        if (hash === null) throw new BotsError("invalid", packageText.invalidForm);
+        if (connecting.has(botId) || !POLLED_STATES.includes(bot.state))
+          throw new BotsError("conflict", packageText.notWaiting);
+        connecting.add(botId);
+        try {
+          await stopLoop(botId);
+          store.reenroll(botId, bot.token, hash, host.now());
+          const previous = codes.current(botId);
+          clearPairing(botId);
+          while (codes.current(botId) === previous) codes.clear(botId);
+          return { pairCode: codes.current(botId) };
+        } finally {
+          connecting.delete(botId);
+          startLoop(botId);
+        }
+      }),
     health() {
       const now = host.now();
       return host.db

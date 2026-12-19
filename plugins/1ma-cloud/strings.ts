@@ -5,6 +5,16 @@ export const strings = {
     "Filled in by the controller install. Server purchases are capped by the controller; deleted servers can be restored for 7 days.",
   summary: "Manage company servers.",
   commands: {
+    diagnostics:
+      "Read unit states, restart counts and the last 1 to 50 error codes. Defaults to 10.",
+    restart: "Stop the company service and start it again.",
+    pause: "Pause new Telegram work and routines. Active turns finish.",
+    resume: "Resume Telegram intake and routines.",
+    restore_settings:
+      "Restore the managed template, plugin settings and service files. Return changed components.",
+    change_responsible:
+      "Revoke the current responsible person's approvals and issue a new pairing code for an international phone number starting with +.",
+    access: "Open a five-minute loopback forward. Company sign-in is required.",
     list: "List company servers.",
     status:
       "Check a company server or get a quote for a new one. Prices are monthly euro cents including IPv4, excluding VAT.",
@@ -15,6 +25,9 @@ export const strings = {
     restore: "Power a deleted company server back on within 7 days.",
   },
   reasons: {
+    unavailable: "unavailable",
+    busy: "busy",
+    inactive: "inactive",
     cap: "The controller's server limit has been reached. No server was purchased.",
     price_changed: "The price changed. Check the new monthly price and ask the owner again.",
     provider_refused:
@@ -25,5 +38,5 @@ export const strings = {
   },
   unavailable: "Cloud request failed. Check the controller settings and company ID.",
   usage:
-    "Usage: 1ma cloud list | status <company> | create <company> <request-id> <monthly-cents> | delete <company> | restore <company>",
+    "Usage: 1ma cloud list | status <company> | create <company> <request-id> <monthly-cents> | delete <company> | restore <company> | diagnostics <company> [lines] | restart <company> | pause <company> | resume <company> | restore-settings <company> | change-responsible <company> <phone> | access <company>",
 };

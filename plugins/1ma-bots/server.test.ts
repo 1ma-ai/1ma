@@ -8615,6 +8615,8 @@ describe("ready bot packages", () => {
       ["bots.v2.telegramPrepare", { botId }],
       ["bots.v2.telegramProvision", { botId, ticket: prepared.ticket }],
       ["bots.v2.telegramCode", { botId }],
+      ["bots.v2.telegramReenroll", { botId, ticket: prepared.ticket }],
+      ["bots.v2.setIntake", { paused: true }],
     ] as const)
       await expect(
         t.harness.behavior.callRpc(method, args, {
@@ -8632,6 +8634,18 @@ describe("ready bot packages", () => {
     expect(existsSync(prepared.file)).toBe(false);
     const cli = await t.harness.behavior.runCli(["telegram", "code", botId]);
     expect(JSON.parse(cli.stdout)).toEqual({ pairCode: result.pairCode });
+    const form = await t.rpc<{ file: string; ticket: string }>("bots.v2.telegramPrepare", {
+      botId,
+    });
+    writeFileSync(form.file, "TELEGRAM_OWNER_PHONE='" + phone + "'\n");
+    const rotate = () =>
+      t.rpc<{ pairCode: string }>("bots.v2.telegramReenroll", { botId, ticket: form.ticket });
+    expect((await rotate()).pairCode).not.toBe(result.pairCode);
+    expect(existsSync(form.file)).toBe(false);
+    await expect(rotate()).rejects.toThrow();
+    for (const paused of [true, false]) {
+      expect(await t.rpc("bots.v2.setIntake", { paused })).toEqual({ paused });
+    }
     await t.assign("thr_worker", botId);
     const config = await t.configure("thr_worker");
     const visible = JSON.stringify([

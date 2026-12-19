@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { Controller } from "../controller/controller.mjs";
 import { FakeHosting } from "./fake.mjs";
 import { Hetzner } from "./hetzner.mjs";
+import { access, execute } from "./transport.mjs";
 import { install, register } from "./install.mjs";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
@@ -31,9 +32,11 @@ const controller = new Controller({
     serviceDigest: hash(join(artifact, "company.tgz")),
     workerDigest: hash(join(artifact, "opencode")),
     template: "v1",
-    settings: {},
+    settings: { chainLetters: 17 },
   },
   hosting: new Hetzner({ address: ip, key, ghDigest: hash(gh) }, fake.call.bind(fake)),
+  execute: (order, body) => execute(ssh, order, body),
+  access: (order) => access(ssh, order),
   register: (order) => register(ssh, order),
   install: (order) => install({ ssh, gh, releases: dir }, order),
 });
@@ -58,6 +61,35 @@ try {
   await controller.tick();
   assert.ok(controller.get("lipa").hostKey);
   assert.equal(controller.get("lipa").state, "active");
+  const request = (op) => controller.request({ company: "lipa", op });
+  const order = controller.get("lipa");
+  await assert.rejects(execute(ssh, order, { op: "restart", unit: "ssh" }));
+  await assert.rejects(execute(ssh, { ...order, generation: "0".repeat(32) }, { op: "status" }));
+  await assert.rejects(execute(ssh, { ...order, hostKey: key }, { op: "status" }));
+  const other = ssh + "-other";
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-f", other, "-N", ""]);
+  await assert.rejects(execute(other, order, { op: "status" }));
+  assert.equal((await request("status")).release, release);
+  assert.equal((await request("diagnostics")).units[0].state, "active");
+  const session = await request("access");
+  assert.ok(session.port);
+  assert.equal((await fetch("http://127.0.0.1:" + session.port + "/api/v1/threads")).status, 401);
+  const unit = "/etc/systemd/system/company.service";
+  execFileSync("sudo", ["tee", "-a", unit], { input: "\n# drift\n" });
+  const repair = await request("restore_settings");
+  assert.deepEqual(repair.changed?.sort(), ["1ma-bots", "company.service", "template"]);
+  assert.deepEqual((await request("restore_settings")).changed, []);
+  assert.equal(readFileSync(unit, "utf8"), readFileSync("cloud/provision/company.service", "utf8"));
+  const pid = () =>
+    execFileSync("systemctl", ["show", "-p", "MainPID", "--value", "company"], {
+      encoding: "utf8",
+    }).trim();
+  assert.equal((await request("pause")).ok, true);
+  const before = pid();
+  assert.equal((await request("restart")).ok, true);
+  assert.notEqual(before, pid());
+  assert.equal((await request("resume")).ok, true);
+  assert.equal((await request("diagnostics")).units[0].state, "active");
 } finally {
   controller.close();
 }

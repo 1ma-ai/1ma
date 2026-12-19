@@ -67,3 +67,57 @@ it("only forwards typed calls and returns no controller credentials", async () =
     await harness.lifecycle.dispose();
   }
 });
+
+it("routes the fleet commands and tools with typed arguments, stripping unexpected VM output", async () => {
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "1ma-cloud",
+    settings: { url: "http://127.0.0.1:18442", token: "scope" },
+  });
+  const send = vi.fn(async (_url: string, init: RequestInit) =>
+    Response.json({
+      company: "lipa",
+      size: "CX33",
+      state: "active",
+      ok: true,
+      op: JSON.parse(String(init.body)).op,
+      pairCode: "pair 123456",
+      token: "SENTINEL",
+    }),
+  );
+  vi.stubGlobal("fetch", send);
+  plugin(bb);
+  try {
+    for (const op of [
+      "diagnostics",
+      "restart",
+      "pause",
+      "resume",
+      "restore_settings",
+      "change_responsible",
+      "access",
+    ]) {
+      const extra =
+        op === "change_responsible"
+          ? { phone: "+10000000000" }
+          : op === "diagnostics"
+            ? { lines: 4 }
+            : {};
+      const args = { company: "lipa", ...extra };
+      const cli = await harness.behavior.runCli([
+        op.replaceAll("_", "-"),
+        "lipa",
+        ...Object.values(extra).map(String),
+      ]);
+      expect(cli.exitCode).toBe(0);
+      const tool = await harness.behavior.callAgentTool("cloud_" + op, args);
+      expect(tool).toMatchObject({ isError: false });
+      expect(JSON.stringify([cli, tool])).not.toContain("SENTINEL");
+      expect(JSON.stringify([cli, tool]).includes("pair 123456")).toBe(op === "change_responsible");
+      for (const [, init] of send.mock.calls.slice(-2))
+        expect(JSON.parse(String(init.body))).toEqual({ op, ...args });
+    }
+    expect(send).toHaveBeenCalledTimes(14);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});

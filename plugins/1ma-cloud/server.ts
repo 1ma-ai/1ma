@@ -14,9 +14,60 @@ const operations = {
   create: purchase,
   delete: target,
   restore: target,
+  restart: target,
+  diagnostics: target.extend({ lines: z.int().min(1).max(50).optional() }),
+  restore_settings: target,
+  pause: target,
+  resume: target,
+  change_responsible: target.extend({ phone: z.string().regex(/^\+[1-9]\d{6,14}$/) }),
+  access: target,
 };
 type Operation = keyof typeof operations;
 const names = Object.keys(operations) as Operation[];
+const unit = z.enum([
+  "company.service",
+  "1ma-proxy.service",
+  "1ma-gate.socket",
+  "1ma-gate@.service",
+  "1ma-setup.service",
+]);
+const count = z.int().nonnegative();
+const check = z.object({
+  code: z.enum([
+    "ok",
+    "unavailable",
+    "down",
+    "restart-loop",
+    "restart-failed",
+    "stale",
+    "stopped",
+    "starting",
+    "paused",
+    "key-refused",
+    "exhausted",
+    "oom-kill",
+    "low",
+    "unknown",
+  ]),
+  ageSeconds: count.optional(),
+  count: count.optional(),
+  freePercent: count.max(100).optional(),
+});
+const health = z.object({
+  time: count,
+  overall: z.enum(["ok", "red"]),
+  checks: z.object({
+    server: check,
+    proxy: check,
+    telegram: check,
+    key: check,
+    budget: check,
+    memory: check,
+    disk: check,
+    backup: check,
+  }),
+  lastRepair: z.object({ unit, time: count, fixed: z.boolean().nullable() }).nullable(),
+});
 const row = z.object({
   company,
   size: z.literal("CX33"),
@@ -36,8 +87,54 @@ const row = z.object({
     "failed",
   ]),
   removeAt: z.int().positive().optional(),
+  vm: z.enum(["unknown", "running", "off", "starting", "stopping"]).optional(),
+  release: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
+  health: z.union([health, z.literal("unknown")]).optional(),
+  units: z
+    .array(
+      z.object({
+        unit,
+        state: z.enum([
+          "active",
+          "inactive",
+          "activating",
+          "deactivating",
+          "reloading",
+          "failed",
+          "maintenance",
+          "unknown",
+        ]),
+        restarts: count,
+      }),
+    )
+    .max(5)
+    .optional(),
+  errors: z
+    .array(z.object({ unit, code: z.enum(["emergency", "alert", "critical", "error"]) }))
+    .max(50)
+    .optional(),
+  changed: z
+    .array(z.union([unit, z.enum(["1ma-bots", "1ma-auto-updates", "provider-acp", "template"])]))
+    .max(9)
+    .optional(),
+  port: z.int().positive().max(65535).optional(),
+  expiresAt: count.optional(),
+  ok: z.literal(true).optional(),
   reason: z
-    .enum(["price_changed", "request_conflict", "cap", "expired", "no_release", "provider_refused"])
+    .enum([
+      "price_changed",
+      "request_conflict",
+      "cap",
+      "expired",
+      "no_release",
+      "provider_refused",
+      "unavailable",
+      "busy",
+      "inactive",
+    ])
     .optional(),
 });
 
@@ -62,7 +159,10 @@ export default function plugin(bb: BbPluginApi) {
         headers: { authorization: "Bearer " + token, "content-type": "application/json" },
         body: JSON.stringify({ op, ...args }),
         redirect: "error",
-        signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(60000)]),
+        signal: AbortSignal.any([
+          ...(signal ? [signal] : []),
+          AbortSignal.timeout(op === "restart" ? 330000 : 90000),
+        ]),
       });
       if (!response.ok || !response.body) throw Error();
       const reader = response.body.getReader();
@@ -81,8 +181,20 @@ export default function plugin(bb: BbPluginApi) {
       const data: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
       if (op === "list")
         return { text: JSON.stringify(row.array().max(500).parse(data)), error: false };
-      const result = row.parse(data);
+      const result =
+        op === "change_responsible"
+          ? row
+              .extend({
+                pairCode: z
+                  .string()
+                  .regex(/^pair \d{6}$/)
+                  .optional(),
+              })
+              .parse(data)
+          : row.parse(data);
       if (!("company" in args) || args.company !== result.company) throw Error();
+      if (op === "status" && result.vm && result.reason)
+        return { text: JSON.stringify(result), error: true };
       return result.reason
         ? { text: strings.reasons[result.reason], error: true }
         : { text: JSON.stringify(result), error: false };
@@ -94,24 +206,39 @@ export default function plugin(bb: BbPluginApi) {
     name: "cloud",
     summary: strings.summary,
     commands: names.map((name) => ({
-      name,
+      name: name.replaceAll("_", "-"),
       summary: strings.commands[name],
       usage:
         "1ma cloud " +
-        name +
+        name.replaceAll("_", "-") +
         (name === "list" ? "" : " <company>") +
-        (name === "create" ? " <request-id> <monthly-cents>" : ""),
+        (name === "create"
+          ? " <request-id> <monthly-cents>"
+          : name === "diagnostics"
+            ? " [lines]"
+            : name === "change_responsible"
+              ? " <phone>"
+              : ""),
     })),
     async run(argv, ctx) {
-      const op = names.find((name) => name === argv[0]);
-      if (!op || argv.length !== (op === "list" ? 1 : op === "create" ? 4 : 2))
+      const op = names.find((name) => name.replaceAll("_", "-") === argv[0]);
+      if (
+        !op ||
+        (!(op === "diagnostics" && argv.length === 3) &&
+          argv.length !==
+            (op === "list" ? 1 : op === "create" ? 4 : op === "change_responsible" ? 3 : 2))
+      )
         return { exitCode: 1, stderr: strings.usage };
       const args =
         op === "list"
           ? {}
           : op === "create"
             ? { company: argv[1], requestId: argv[2], cents: Number(argv[3]) }
-            : { company: argv[1] };
+            : op === "change_responsible"
+              ? { company: argv[1], phone: argv[2] }
+              : op === "diagnostics" && argv.length === 3
+                ? { company: argv[1], lines: Number(argv[2]) }
+                : { company: argv[1] };
       if (!operations[op].safeParse(args).success) return { exitCode: 1, stderr: strings.usage };
       const result = await request(op, args, ctx.signal);
       return result.error
