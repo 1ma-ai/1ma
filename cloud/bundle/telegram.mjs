@@ -20,7 +20,6 @@ export async function smoke(release, home, launch, providerFile) {
       server.dataDir = join(home, "data");
       server.hostId = () =>
         sdk.hosts.list().then((hosts) => hosts.find((h) => h.status === "connected")?.id);
-      await waitFor("connected machine", 60000, server.hostId);
       const projectId = await server.createProject("Fixture", join(home, "repo"));
       const pluginId = "provider-acp";
       const { values } = await sdk.plugins.getSettings({ pluginId });
@@ -77,7 +76,19 @@ export async function smoke(release, home, launch, providerFile) {
         },
         "threadId",
       );
-      const idle = () => sdk.threads.wait({ threadId, status: "idle", timeoutMs: 60000 });
+      let turn = 0;
+      const idle = async () => {
+        turn++;
+        await waitFor("completed turn " + turn, 60000, async () => {
+          const events = await sdk.threads.events.list({
+            threadId,
+            types: ["turn/completed"],
+            limit: 100,
+          });
+          return events.length >= turn;
+        });
+        await sdk.threads.wait({ threadId, status: "idle", timeoutMs: 60000 });
+      };
       await idle();
       const tool = async (name) => {
         await sdk.threads.send({

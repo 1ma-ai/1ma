@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { inventory, verify } from "./manifest.mjs";
-import { checkPolicy, checkResponse, routes } from "./policy.mjs";
+import { checkPolicy, checkResponse, pluginsReady, routes } from "./policy.mjs";
 import { answered } from "./telegram.mjs";
 
 const source = "a".repeat(40);
@@ -92,4 +92,20 @@ test("the service refuses a missing WP2 configuration, missing launcher or fallb
     provider(join(import.meta.dirname, "fixture/provider.json"))[0].command,
     "/usr/bin/false",
   );
+});
+
+test("bootstrap waits for settings and the end of the plugin load pass", () => {
+  const embedded = ["1ma-auto-updates"];
+  const running = { status: "running", hasSettings: true };
+  const plugins = new Map([[embedded[0], running]]);
+  assert.equal(pluginsReady(plugins, embedded), false);
+  plugins.set("provider-acp", { status: "starting" });
+  assert.equal(pluginsReady(plugins, embedded), false);
+  plugins.set("provider-acp", { status: "running", hasSettings: false });
+  assert.equal(pluginsReady(plugins, embedded), false);
+  plugins.set("provider-acp", running);
+  plugins.set("tasks", { status: "starting" });
+  assert.equal(pluginsReady(plugins, embedded), false);
+  plugins.set("tasks", { status: "disabled" });
+  assert.equal(pluginsReady(plugins, embedded), true);
 });

@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { BBSdk } from "bb-app";
 import { provider, servicePath } from "./provider.mjs";
 import { json } from "./manifest.mjs";
-import { checkPolicy, checkRoutes, disabled } from "./policy.mjs";
+import { checkPolicy, checkRoutes, disabled, pluginsReady } from "./policy.mjs";
 
 const root = import.meta.dirname;
 const url = "http://127.0.0.1:38886";
@@ -43,6 +43,7 @@ async function configure(sdk, plugins, agents) {
 
 async function running(sdk, manifest, child) {
   const deadline = Date.now() + 150000;
+  let waiting = "server";
   while (Date.now() < deadline) {
     if (child.exitCode !== null || child.signalCode !== null)
       throw new Error("launcher exited during startup");
@@ -54,11 +55,21 @@ async function running(sdk, manifest, child) {
     ) {
       const { plugins } = await sdk.plugins.list();
       const byId = new Map(plugins.map((p) => [p.id, p]));
-      if (manifest.embedded.every((id) => byId.get(id)?.status === "running")) return byId;
+      if (pluginsReady(byId, manifest.embedded)) {
+        if ((await sdk.hosts.list()).some((host) => host.status === "connected")) return byId;
+        waiting = "connected host";
+      } else {
+        waiting =
+          "plugin startup " +
+          plugins
+            .filter((p) => p.enabled && p.status !== "running")
+            .map((p) => p.id + "=" + p.status)
+            .join(", ");
+      }
     }
     await sleep(500);
   }
-  throw new Error("server or embedded plugins unavailable");
+  throw new Error("timeout waiting for " + waiting);
 }
 
 export async function launch(mode, home, providerFile = join(root, "cloud/worker/provider.json")) {

@@ -83,6 +83,19 @@ export const routes = [
   { method: "GET", path: "/api/v1/plugins/1ma-bots/http/slack", status: 404, empty: true },
 ];
 
+export function pluginsReady(plugins, embedded) {
+  // bb starts plugins one at a time in id order. All 1ma plugins may be
+  // running before the provider has registered its settings.
+  return (
+    embedded.every((id) => plugins.get(id)?.status === "running") &&
+    ["provider-acp", "1ma-auto-updates"].every((id) => {
+      const plugin = plugins.get(id);
+      return plugin?.status === "running" && plugin.hasSettings;
+    }) &&
+    !Array.from(plugins.values()).some((plugin) => plugin.status === "starting")
+  );
+}
+
 export function checkPolicy(config, app, values) {
   assert.equal(config.experiments.serverRoutes, true);
   assert.equal(config.requireSignIn, true);
