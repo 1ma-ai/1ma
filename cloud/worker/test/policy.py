@@ -1,12 +1,15 @@
+import asyncio
+import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import launcher
 
 
-class Policy(unittest.TestCase):
+class Policy(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.bridge = {
             "name": "bb-bridge",
@@ -56,12 +59,106 @@ class Policy(unittest.TestCase):
         self.assertFalse(launcher.can_forward({"method": "session/update", "id": 2}))
         self.assertTrue(launcher.can_forward({"id": 1, "result": {}}))
 
-    def test_tool_scope(self):
-        self.assertTrue(launcher.allowed_call({"name": "bot_read", "arguments": {}}))
-        for args in ({"threadId": "thr_b"}, {"path": "/srv/secret"}, None):
-            self.assertFalse(launcher.allowed_call({"name": "bot_read", "arguments": args}))
-        for name in ("bot_message", "bot_key_store", "call_tool", "bot_telegram_send"):
-            self.assertFalse(launcher.allowed_call({"name": name, "arguments": {}}))
+    async def asyncSetUp(self):
+        self.conversation = launcher.Conversation("thr_a")
+        self.conversation.bridge = launcher.bridge_for(self.params, "thr_a")
+        self.tools = [
+            {"name": name, "description": "from host: " + name,
+             "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in keys}}}
+            for name, keys in [
+                ("bot_read", ()), ("bot_memory_update", ("action", "fact", "content")),
+                ("bot_propose_email", ("to", "subject", "body")), ("bot_telegram_connect", ()),
+            ]
+        ]
+        self.calls = []
+        self.result = {"content": [{"type": "text", "text": "refused"}], "isError": True}
+        self.spawn = self.enterContext(patch("asyncio.create_subprocess_exec", side_effect=self.host))
+
+    def host(self, *args, env, **kwargs):
+        self.assertEqual(args, (self.bridge["command"], *self.bridge["args"]))
+        self.assertEqual(env["BB_ACP_DYNAMIC_TOOL_THREAD_ID"], "thr_a")
+        self.assertEqual(env["BB_ACP_DYNAMIC_TOOL_TOKEN"], "sentinel")
+        stdout = asyncio.StreamReader()
+
+        def respond(line):
+            msg = json.loads(line)
+            if "id" not in msg:
+                return
+            if msg["method"] == "initialize":
+                result = {}
+            elif msg["method"] == "tools/list":
+                result = {"tools": self.tools}
+            else:
+                self.assertEqual(msg["method"], "tools/call")
+                self.calls.append(msg["params"])
+                result = self.result
+            stdout.feed_data(json.dumps({"id": msg["id"], "result": result}).encode() + b"\n")
+
+        return Mock(stdin=Mock(write=respond, drain=AsyncMock()), stdout=stdout, returncode=0)
+
+    async def request(self, params):
+        reader = asyncio.StreamReader()
+        reader.feed_data(json.dumps(params, ensure_ascii=False).encode() + b"\n")
+        writer = Mock(drain=AsyncMock())
+        await self.conversation.tool(reader, writer)
+        if not writer.write.called:
+            return "closed"
+        return json.loads(writer.write.call_args.args[0])
+
+    async def test_list_and_recheck_grants(self):
+        with self.subTest("discovery"):
+            self.assertEqual(await self.request({"method": "tools/list"}), {"tools": self.tools[:3]})
+        for name in ("bot_telegram_connect", "bot_message", "bot_key_store", "call_tool",
+                     "bot_telegram_send", "bot_propose_webhook"):
+            with self.subTest(name=name):
+                self.assertIsNone(await self.request({"name": name, "arguments": {}}))
+        self.tools.pop(1)
+        self.assertIsNone(await self.request({"name": "bot_memory_update",
+                                              "arguments": {"action": "append", "fact": "gone"}}))
+        self.assertFalse(self.calls)
+
+    async def test_proposals_and_plugin_refusal(self):
+        self.tools.append({"name": "bot_propose_webhook", "description": "from host",
+                           "inputSchema": {"type": "object", "properties": {"body": {}}}})
+        for name, args in [
+            ("bot_propose_email", {"to": "test@example.org", "subject": "status", "body": "ok"}),
+            ("bot_propose_webhook", {"body": "{}"}),
+        ]:
+            with self.subTest(name=name):
+                params = {"name": name, "arguments": args}
+                self.assertEqual(await self.request(params), self.result)
+                self.assertEqual(self.calls.pop(), params)
+
+    async def test_argument_boundary(self):
+        for args in (None, [], "{}", 1):
+            with self.subTest(kind=type(args).__name__):
+                self.assertIsNone(await self.request({"name": "bot_memory_update", "arguments": args}))
+        self.assertEqual(await self.request({"name": "bot_memory_update",
+                                             "arguments": {"content": "é" * 16384}}), "closed")
+        self.spawn.assert_not_called()
+        params = {"name": "bot_memory_update",
+                  "arguments": {"action": "overwrite", "content": "文" * 3000}}
+        self.assertEqual(await self.request(params), self.result)
+        self.assertEqual(self.calls, [params])
+
+    async def test_worker_cannot_supply_context(self):
+        for key, value in [("threadId", "thr_b"), ("path", "/srv/secret"), ("command", "other"),
+                           ("bridge", self.bridge), ("recipient", "other")]:
+            for params in [{"name": "bot_read", "arguments": {}, key: value},
+                           {"name": "bot_read", "arguments": {key: value}},
+                           {"name": "bot_memory_update", "arguments": {"action": "append", key: value}}]:
+                with self.subTest(key=key):
+                    self.assertIsNone(await self.request(params))
+        self.assertFalse(self.calls)
+        self.assertEqual(await self.request({"name": "bot_read", "arguments": {}}), self.result)
+
+    async def test_busy_or_unbound(self):
+        self.conversation.busy = True
+        self.assertEqual(await self.request({"method": "tools/list"}), "closed")
+        self.conversation.busy = False
+        self.conversation.bridge = None
+        self.assertEqual(await self.request({"name": "bot_read", "arguments": {}}), "closed")
+        self.spawn.assert_not_called()
 
 
 unittest.main()

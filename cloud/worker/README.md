@@ -50,11 +50,19 @@ account. There is no route from that process to the host network.
   has disposable storage. System executables and libraries are read-only. Further user
   namespaces are disabled. The syscall filter limits sockets to local Unix and IPv4.
 - Each launch gets a private read-only mount with two Unix sockets. A private loopback
-  listener forwards to the configured model endpoint through one socket. The other accepts
-  only `bot_read({})`. The service invokes the MCP server supplied by the parent for the
-  current task, after checking the thread binding. It never accepts a worker-supplied
-  command, tool selector, recipient or thread ID. Bots delivers final assistant text to
-  the conversation. Additional tools need explicit grants and argument checks. There is no
+  listener forwards to the configured model endpoint through one socket. The other serves
+  tool discovery and calls, one request at a time. The launcher checks the parent-supplied
+  MCP server's thread binding. It takes names, descriptions and schemas from that server's
+  `tools/list`, keeping only `bot_read`, `bot_memory_update`, `bot_propose_email` and
+  `bot_propose_webhook`. It checks the current list again before each call on the same
+  MCP connection. A call contains only a name and a JSON object with fields declared by
+  the tool. The entire socket request including its newline is limited to 32 KiB.
+- Bots validates arguments and grants again. Proposals request approval for the supplied
+  payload (including the proposed email address). Bots selects the approval chat and
+  recipient and controls delivery. The worker cannot provide a command, bridge descriptor,
+  thread ID or Telegram recipient. The launcher allows 40 seconds per request, including
+  the 20-second Telegram request timeout. The adapter waits 45 seconds. Plugin results,
+  including `isError`, pass through unchanged. There is no
   service CLI, shared attachment directory, direct Telegram access or arbitrary file bridge.
 - This is a boundary against model-driven execution. The administrator, kernel, bundle,
   server and plugins remain trusted. Whole-company isolation still requires one VM per
@@ -66,6 +74,8 @@ account. There is no route from that process to the host network.
 runs the server and sandbox. It installs a checksummed 1ma release, substitutes an offline
 ACP fixture for OpenCode, plants four sentinel values and requires the bypass control to
 reach every protected target. With the profile active the same turn must fail all probes,
-read its bot identity through the real tool bridge, use a fake proxy, round-trip a workspace
-file and return a reply. This exercises the launcher contract. Real OpenCode compatibility
+write and read back bot memory through the real tool bridge, use a fake proxy, round-trip
+a workspace file and return a reply. The launcher must refuse both a listed Telegram setup
+tool and an unlisted webhook proposal. The pinned release predates proposal grants, so
+local policy tests use a recording MCP fixture for granted proposals. Real OpenCode compatibility
 with the selected vendor, the production proxy, provisioning and rollout are separate checks.

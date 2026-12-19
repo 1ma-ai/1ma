@@ -34,7 +34,12 @@ import {
   KEY_HANDOFF_BOT_INDEX,
   KEY_HANDOFF_TABLE,
 } from "./integration-keys.js";
-import { SLACK_BOT_TABLES, SLACK_PROMPT_TABLE, SLACK_TABLES } from "./slack/store.js";
+import {
+  SLACK_BOT_TABLES,
+  SLACK_PEOPLE_TABLES,
+  SLACK_PROMPT_TABLE,
+  SLACK_TABLES,
+} from "./slack/store.js";
 import {
   TELEGRAM_ACCESS_TABLE,
   TELEGRAM_BOT_TABLES,
@@ -51,6 +56,7 @@ import {
   ROUTINE_EVENT_TABLES,
   ROUTINE_TABLES,
 } from "./routines/store.js";
+import { OUTWARD_TABLES } from "./outward/schema.js";
 import { agentText } from "../strings.js";
 
 // The only owner of an installation without sign-in; migration 6 gives it every
@@ -237,6 +243,8 @@ export const MIGRATIONS = [
   ALTER TABLE bots ADD COLUMN package_id TEXT;
   ALTER TABLE bots ADD COLUMN package_state TEXT;
   CREATE UNIQUE INDEX bots_by_package ON bots(owner_id,package_id) WHERE package_id IS NOT NULL;`,
+  SLACK_PEOPLE_TABLES,
+  OUTWARD_TABLES,
 ];
 
 interface SummaryRow {

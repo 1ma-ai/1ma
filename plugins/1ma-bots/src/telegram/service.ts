@@ -1,8 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import { OUTWARD_PRESS, outwardActions, type OutwardHost } from "../outward/actions.js";
+import {
+  email,
+  webhook,
+  tools as proposalTools,
+  type ProposalTool,
+} from "../outward/connectors.js";
 import { PHONE_NAME, phoneHash } from "./provision.js";
 import {
+  outwardAgentText,
   packageText,
   telegramAgentText as text,
   telegramLanguage,
@@ -120,6 +128,7 @@ export interface TelegramHost {
   botRole(botId: string): string;
   // A turn the owner opened by writing in 1ma, in a task no routine started.
   mayConfirm(threadId: string): Promise<boolean>;
+  outward?: OutwardHost;
   allGroupMembers?(botId: string): boolean;
   storage(threadId: string): Promise<{ hostId: string; root: string }>;
   joinPath(root: string, relative: string): string;
@@ -168,7 +177,7 @@ export interface WaitingRequest {
 }
 
 export interface TelegramTool<Schema extends z.ZodType = z.ZodType> {
-  name: (typeof TELEGRAM_TOOLS)[number];
+  name: (typeof TELEGRAM_TOOLS)[number] | ProposalTool;
   description: string;
   parameters: Schema;
   execute(params: z.output<Schema>, ctx: { threadId: string }): Promise<string>;
@@ -425,7 +434,7 @@ export function createTelegram(host: TelegramHost) {
     // The same message again (under a new update id, or after a restart that
     // came before the update was marked handled) is not handed over twice.
     if (store.wasDelivered(hash, bot.botId)) return;
-    store.noteInput(hash, bot.botId, key, host.now());
+    store.noteInput(hash, bot.botId, key, host.now(), message.from && personOf(message.from));
     const linked = store.conversation(key);
     const stillLinked = () =>
       linked !== null &&
@@ -1137,6 +1146,12 @@ export function createTelegram(host: TelegramHost) {
       );
     if (bot.owner === null) return answer();
     const owned = { ...bot, owner: bot.owner };
+    const action = OUTWARD_PRESS.exec(query.data ?? "");
+    if (action) {
+      const answered = answer();
+      await outward.press(bot, query, personOf(query.from), action[1] === "a", action[2]!);
+      return answered;
+    }
     const ask = ASK.exec(query.data ?? "");
     if (ask !== null) return onAsk(owned, query, ask[1]!);
     const decide = DECIDE.exec(query.data ?? "");
@@ -1280,6 +1295,8 @@ export function createTelegram(host: TelegramHost) {
         );
       let updates: TelegramUpdate[];
       try {
+        await outward.refresh(bot);
+        if (signal.aborted) return;
         updates = await fetchUpdates(LONG_POLL_SECONDS);
         // Telegram sends an album as one message per file, moments apart.
         // When the updates end inside one, the same updates are asked for
@@ -1587,6 +1604,13 @@ export function createTelegram(host: TelegramHost) {
       store.noteMessage(bot.botId, conversation.chatId, id, conversation.key, host.now());
   };
 
+  const outward = outwardActions(
+    host,
+    store,
+    apiOf,
+    (bot, conversation) => placed(placeOf(bot, conversation)),
+    noteSent,
+  );
   const ownerTurn = async (threadId: string, action: string) => {
     if (!(await host.mayConfirm(threadId)))
       throw new BotsError("forbidden", text.ownerOnly(action));
@@ -1708,6 +1732,20 @@ export function createTelegram(host: TelegramHost) {
 
   const tools: TelegramTool[] = [
     tool({
+      name: proposalTools.email,
+      description: outwardAgentText.email,
+      parameters: email,
+      execute: (input, ctx) =>
+        outward.propose(ctx.threadId, { kind: "email", ...email.parse(input) }),
+    }),
+    tool({
+      name: proposalTools.webhook,
+      description: outwardAgentText.webhook,
+      parameters: webhook,
+      execute: (input, ctx) =>
+        outward.propose(ctx.threadId, { kind: "webhook", ...webhook.parse(input) }),
+    }),
+    tool({
       name: "bot_telegram_connect",
       description: text.tools.connect,
       parameters: z.object({}),
@@ -1815,6 +1853,7 @@ export function createTelegram(host: TelegramHost) {
 
   return {
     tools,
+    configureConnector: outward.configureConnector,
     provision: (botId: string, content: string) => {
       requireStart(botId);
       return connect(botId, content, null);

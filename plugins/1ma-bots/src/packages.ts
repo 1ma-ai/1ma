@@ -22,7 +22,24 @@ import {
 import type { BotStore } from "./store.js";
 
 const key = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u);
-const grant = z.enum(["bot_read", "bot_memory_update", "bot_routines"]);
+const grant = z.enum([
+  "bot_read",
+  "bot_memory_update",
+  "bot_routines",
+  "bot_propose_email",
+  "bot_propose_webhook",
+]);
+const timezone = z
+  .string()
+  .max(80)
+  .refine((value) => {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: value });
+      return true;
+    } catch {
+      return false;
+    }
+  });
 const routine = z.strictObject({
   key,
   name: botNameSchema,
@@ -41,6 +58,7 @@ const definition = z
     instructions: z.string().max(INSTRUCTIONS_MAX),
     memorySeed: z.string().max(MEMORY_MAX),
     allGroupMembers: z.boolean().optional(),
+    timezone: timezone.optional(),
     approvalRules: z.strictObject({
       outward: z.enum(["disabled", "requester-or-responsible"]),
     }),
@@ -49,6 +67,9 @@ const definition = z
   })
   .refine(
     (value) =>
+      (!value.toolGrants.some((name) => name.startsWith("bot_propose_")) ||
+        (value.approvalRules.outward === "requester-or-responsible" &&
+          value.timezone !== undefined)) &&
       new Set(value.routines.map((r) => r.key)).size === value.routines.length &&
       new Set(value.toolGrants).size === value.toolGrants.length &&
       Buffer.byteLength(JSON.stringify(value)) <= 32000,

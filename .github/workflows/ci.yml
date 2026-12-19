@@ -81,6 +81,8 @@ jobs:
           PATHS: |
             cloud/bundle/**
             cloud/worker/**
+            cloud/proxy/**
+            cloud/setup/**
             desktop/**
             brand/**
             cloud/controller/**
