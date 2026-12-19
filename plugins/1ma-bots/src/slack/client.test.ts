@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import type { Duplex } from "node:stream";
+import type { AddressInfo, Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { SLACK_API_BASE, SlackApiError, slackApiBase, slackClient, type Fetch } from "./client.js";
 
@@ -161,18 +160,25 @@ describe("slackClient", () => {
 
 describe("slackClient's Socket Mode connection", () => {
   let server: Server | null = null;
-  const upgraded: Duplex[] = [];
+  // Every accepted connection, also one upgraded after its test ended: an HTTP
+  // server keeps a half-closed socket open, and close() waits for it.
+  const accepted = new Set<Socket>();
   afterEach(async () => {
-    for (const socket of upgraded.splice(0)) socket.destroy();
-    await new Promise((resolve) => server?.close(resolve) ?? resolve(undefined));
+    const closing = new Promise((resolve) => server?.close(resolve) ?? resolve(undefined));
+    for (const socket of accepted) socket.destroy();
+    accepted.clear();
+    await closing;
     server = null;
   });
 
   // A WebSocket server that accepts the connection and never says hello.
   const silent = async () => {
     server = createServer();
+    server.on("connection", (socket) => {
+      accepted.add(socket);
+      socket.once("close", () => accepted.delete(socket));
+    });
     server.on("upgrade", (request, socket) => {
-      upgraded.push(socket);
       const accept = createHash("sha1")
         .update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
         .digest("base64");
@@ -212,4 +218,20 @@ describe("slackClient's Socket Mode connection", () => {
     await expect(opening).rejects.toBeInstanceOf(SlackApiError);
     expect(Date.now() - started).toBeLessThan(2_000);
   });
+
+  it.each([1, 2, 4, 6, 8])(
+    "stops opening when its signal ends %ims in, while the connection is still opening",
+    async (delay) => {
+      const url = await silent();
+      const { fetch } = fakeFetch(() => json({ ok: true, url }));
+      const controller = new AbortController();
+      const opening = slackClient({ apiBase: BASE, warn: () => {}, fetch }).socket(
+        "xapp-1-MARKER",
+        async () => {},
+        controller.signal,
+      );
+      setTimeout(() => controller.abort(), delay);
+      await expect(opening).rejects.toBeInstanceOf(SlackApiError);
+    },
+  );
 });
