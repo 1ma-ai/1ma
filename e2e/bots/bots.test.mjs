@@ -1146,7 +1146,8 @@ describe("a bot's Slack app", () => {
           .calls("chat.postMessage")
           .find((call) => (call.params.blocks ?? "").includes('"type":"actions"')) ?? null,
     );
-    assert.equal(asked.params.channel, SLACK_DM);
+    assert.equal(asked.params.channel, SLACK_OWNER);
+    assert.equal(asked.result.channel, SLACK_DM);
     assert.match(asked.params.text, /^"Relay" asks for permission:\n/u);
     const buttons = JSON.parse(asked.params.blocks).find(
       (block) => block.type === "actions",

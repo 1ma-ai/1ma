@@ -185,6 +185,19 @@ const personOf = (row: PersonRow): SlackPerson & { channel: string | null } => (
   channel: row.channel,
 });
 
+// A person with access since `since`: removed and added again, they are
+// another grant, and nothing begun under the earlier one goes on.
+export interface Granted extends SlackPerson {
+  channel: string | null;
+  since: number;
+}
+
+interface GrantRow extends PersonRow {
+  added_at: number;
+}
+
+const grantOf = (row: GrantRow): Granted => ({ ...personOf(row), since: row.added_at });
+
 export interface AccessRequest extends SlackPerson {
   id: string;
   botId: string;
@@ -837,31 +850,41 @@ export class SlackStore {
     })();
   }
 
-  person(botId: string, userId: string): (SlackPerson & { channel: string | null }) | null {
+  person(botId: string, userId: string): Granted | null {
     const row = this.db
-      .prepare<[string, string], PersonRow>(
+      .prepare<[string, string], GrantRow>(
         "SELECT * FROM slack_people WHERE bot_id = ? AND user_id = ?",
       )
       .get(botId, userId);
-    return row === undefined ? null : personOf(row);
+    return row === undefined ? null : grantOf(row);
   }
 
-  people(botId: string): (SlackPerson & { channel: string | null })[] {
-    return this.db
-      .prepare<[string], PersonRow>(
-        "SELECT * FROM slack_people WHERE bot_id = ? ORDER BY added_at, user_id",
+  // Whether this grant of the person still stands.
+  granted(botId: string, person: Pick<Granted, "userId" | "since">): boolean {
+    return this.person(botId, person.userId)?.since === person.since;
+  }
+
+  // A page of the people, in the order they were added, and how many there are.
+  people(botId: string, offset = 0, limit = -1): { people: Granted[]; total: number } {
+    const people = this.db
+      .prepare<[string, number, number], GrantRow>(
+        "SELECT * FROM slack_people WHERE bot_id = ? ORDER BY added_at, user_id LIMIT ? OFFSET ?",
       )
-      .all(botId)
-      .map(personOf);
+      .all(botId, limit, offset)
+      .map(grantOf);
+    const { n } = this.db
+      .prepare<[string], { n: number }>("SELECT count(*) AS n FROM slack_people WHERE bot_id = ?")
+      .get(botId)!;
+    return { people, total: n };
   }
 
-  personByChannel(botId: string, channel: string): (SlackPerson & { channel: string }) | null {
+  personByChannel(botId: string, channel: string): (Granted & { channel: string }) | null {
     const row = this.db
-      .prepare<[string, string], PersonRow>(
+      .prepare<[string, string], GrantRow>(
         "SELECT * FROM slack_people WHERE bot_id = ? AND channel = ?",
       )
       .get(botId, channel);
-    return row === undefined ? null : { ...personOf(row), channel };
+    return row === undefined ? null : { ...grantOf(row), channel };
   }
 
   // The DM a person writes from: their conversation, ended when they go.
@@ -1066,14 +1089,18 @@ export class SlackStore {
   }
 
   // Marks at or before `forgottenBefore` are no longer counted by anyone.
+  // None for a bot whose app went meanwhile: a key may hold a Slack user id.
   mark(botId: string, key: string, at: number, forgottenBefore: number): void {
     this.db.transaction(() => {
       this.db
         .prepare("DELETE FROM slack_marks WHERE bot_id = ? AND at <= ?")
         .run(botId, forgottenBefore);
       this.db
-        .prepare("INSERT INTO slack_marks (bot_id, key, at) VALUES (?, ?, ?)")
-        .run(botId, key, at);
+        .prepare(
+          `INSERT INTO slack_marks (bot_id, key, at)
+           SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)`,
+        )
+        .run(botId, key, at, botId);
     })();
   }
 

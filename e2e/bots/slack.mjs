@@ -159,7 +159,8 @@ export function fakeSlack() {
       token === BOT_TOKEN
         ? {
             ok: true,
-            channel: params.channel,
+            // As Slack does: a post to a user id lands in their DM with the bot.
+            channel: { [OWNER]: DM, [PERSON]: PERSON_DM }[params.channel] ?? params.channel,
             ts: `${Math.floor(Date.now() / 1000)}.${String(nextTs++).padStart(6, "0")}`,
           }
         : { ok: false, error: "invalid_auth" },

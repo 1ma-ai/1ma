@@ -240,6 +240,8 @@ function setup(options: { db?: Database.Database } = {}) {
     removeWait: (): Promise<void> => Promise.resolve(),
     // What a look at a request's state in bb waits on.
     statusWait: (): Promise<void> => Promise.resolve(),
+    // What a look at whether a task is open waits on.
+    openWait: (): Promise<void> => Promise.resolve(),
   };
   const handoffs = handoffStore(db);
   const service = createSlack({
@@ -284,7 +286,10 @@ function setup(options: { db?: Database.Database } = {}) {
       files.delete(path);
     },
     handoffs,
-    threadOpen: async (threadId) => open.has(threadId),
+    threadOpen: async (threadId) => {
+      await state.openWait();
+      return open.has(threadId);
+    },
     sendToThread: async (threadId, message) => {
       sentToThreads.push({ threadId, message });
     },
@@ -1309,8 +1314,9 @@ describe("approvals and questions in Slack", () => {
   it("asks the owner with Allow and Deny and allows once on a press", async () => {
     const t = await asked();
     const post = (await t.ask(command("pnpm test")))!;
+    // To the owner by their user id: Slack posts it in their DM with the bot.
     expect(post).toMatchObject({
-      channel: DM,
+      channel: OWNER,
       text: "«Notifier» просит разрешения:\nзапустить команду\npnpm test",
     });
     expect(t.buttons(post).map((button) => [button.text.text, button.style])).toEqual([
@@ -1743,7 +1749,7 @@ describe("people in Slack", () => {
     await t.socket.deliver(envelope);
     await vi.waitFor(() => expect(t.started).toHaveLength(1));
     expect(t.started[0]!.message).toBe(
-      `${slackAgentText.fromPerson("Eve", EVE_DM, envelope.body.event.ts)}\n${fenceQuotedText(text)}`,
+      `${slackAgentText.fromPerson("Eve", "member", EVE_DM, envelope.body.event.ts)}\n${fenceQuotedText(text)}`,
     );
     await t.say("and again");
     expect(t.sentToThreads.map((each) => each.threadId)).toEqual(["thr_s1"]);
@@ -1935,6 +1941,196 @@ describe("people in Slack", () => {
     await t.people({ action: "add", user: OTHER });
     await t.say("back");
     await vi.waitFor(() => expect(t.started).toHaveLength(2));
+  });
+
+  it("tells the task a guest writes as a guest, in every message", async () => {
+    const t = await people();
+    t.slack.people.set("U0GUEST", {
+      id: "U0GUEST",
+      is_restricted: true,
+      profile: { display_name: "Gus" },
+    });
+    await t.people({ action: "add", user: "U0GUEST" });
+    await t.say("first", "U0GUEST", "D0GUEST");
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    await t.say("second", "U0GUEST", "D0GUEST");
+    for (const message of [t.started[0]!.message, t.sentToThreads[0]!.message])
+      expect(message).toContain("from Gus, a guest of the workspace,");
+  });
+
+  it("lists people a page at a time", async () => {
+    const t = await people();
+    for (let index = 0; index < 55; index += 1)
+      t.store.addPerson(
+        "bot_a",
+        OWNER,
+        { userId: `U0P${index}`, name: `P${index}`, handle: "", language: "", kind: "member" },
+        t.state.now + index,
+      );
+    const first = await t.people({ action: "list" });
+    expect((first.people as unknown[]).length).toBe(50);
+    expect(first.next).toBe(slackAgentText.morePeople(50, 55));
+    const rest = await t.people({ action: "list", offset: 50 });
+    expect((rest.people as { user: string }[]).map((each) => each.user)).toEqual([
+      "U0P50",
+      "U0P51",
+      "U0P52",
+      "U0P53",
+      "U0P54",
+    ]);
+    expect(rest.next).toBeUndefined();
+  });
+
+  it("shows the owner who asks and what the bot can do, in either language", async () => {
+    for (const locale of ["ru-RU", "en-US"]) {
+      const t = setup();
+      t.slack.people.set(OWNER, { id: OWNER, profile: { display_name: "Kira" }, locale });
+      const socket = await t.installed();
+      await socket.deliver(t.message({ user: OTHER, channel: EVE_DM, text: "hi" }));
+      await vi.waitFor(() =>
+        expect(t.slack.calls.some((call) => call.method === "chat.postMessage")).toBe(true),
+      );
+      const note = t.slack.calls.find((call) => call.method === "chat.postMessage")!;
+      const at = t.slack.results.get(note as never) as { channel: string; ts: string };
+      await socket.deliver({
+        id: t.envelopeId(),
+        type: "interactive",
+        body: {
+          type: "block_actions",
+          api_app_id: APP,
+          team: { id: TEAM },
+          user: { id: OTHER },
+          container: { type: "message", channel_id: at.channel, message_ts: at.ts },
+          channel: { id: at.channel },
+          message: { ts: at.ts, ...note.args },
+          actions: [{ type: "button", action_id: "a:ask", block_id: "b", value: "v" }],
+        },
+      });
+      await vi.waitFor(() =>
+        expect(t.slack.calls.filter((call) => call.method === "chat.postMessage").length).toBe(2),
+      );
+      const asked = t.slack.calls.filter((call) => call.method === "chat.postMessage")[1]!;
+      const shown = JSON.stringify(asked.args.blocks);
+      for (const words of locale === "en-US"
+        ? ["They will be able to give it tasks", "files, keys, internet"]
+        : ["сможет давать задачи", "файлы, ключи, интернет"])
+        expect(shown).toContain(words);
+    }
+  });
+
+  it("writes to a person without a Slack language in English, also when their task fails", async () => {
+    const t = await people();
+    t.slack.people.set("U0NOL", { id: "U0NOL", profile: { display_name: "Nol" } });
+    await t.say("hi", "U0NOL", "D0NOL");
+    expect(t.calls("chat.postMessage")[0]!.args.text).toBe(slackText.en.stranger("Kira"));
+    await t.people({ action: "add", user: "U0NOL" });
+    await t.say("check the site", "U0NOL", "D0NOL");
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    await t.service.onFailed("thr_s1");
+    expect(t.calls("chat.postMessage").map((call) => call.args)).toEqual([
+      { channel: "D0NOL", text: slackText.en.taskFailed },
+    ]);
+  });
+
+  it("hands over nothing a person wrote before the owner let them in", async () => {
+    const t = await people();
+    const early = t.message({ user: OTHER, channel: EVE_DM, text: "written as a stranger" });
+    t.state.now += 1000;
+    await t.people({ action: "add", user: OTHER });
+    await t.socket.deliver(early);
+    await t.drained();
+    await t.people({ action: "remove", user: OTHER });
+    const between = t.message({ user: OTHER, channel: EVE_DM, text: "written while removed" });
+    t.state.now += 1000;
+    await t.people({ action: "add", user: OTHER });
+    await t.socket.deliver(between);
+    await t.drained();
+    expect(t.started).toEqual([]);
+    expect(t.sent()).toEqual([]);
+  });
+
+  it("starts nothing for a person removed while their task starts or their task is looked up", async () => {
+    const t = await people();
+    await t.people({ action: "add", user: OTHER });
+    t.state.beforeStart = () => {
+      t.store.removePerson("bot_a", TEAM, OTHER);
+    };
+    await t.say("first");
+    expect(t.started).toHaveLength(1);
+    t.state.beforeStart = () => {};
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.interactions.set("int_1", "pending");
+    t.slack.calls.splice(0);
+    await t.service.onPending("thr_s1", {
+      id: "int_1",
+      status: "pending",
+      turnId: "turn_1",
+      payload: command("cat .env"),
+    });
+    expect(t.sent()).toEqual([]);
+    // Added again, their next message goes on; removed while it is looked up, nothing starts.
+    await t.people({ action: "add", user: OTHER });
+    await t.say("second");
+    expect(t.started).toHaveLength(2);
+    t.state.openWait = async () => {
+      t.store.removePerson("bot_a", TEAM, OTHER);
+    };
+    await t.say("third");
+    expect(t.started).toHaveLength(2);
+    expect(t.sentToThreads).toEqual([]);
+  });
+
+  it("sends the owner's approvals to the owner even when the person row is gone", async () => {
+    const t = await people();
+    await t.people({ action: "add", user: OTHER });
+    await t.say("check the site");
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.db.prepare("DELETE FROM slack_people").run();
+    t.interactions.set("int_1", "pending");
+    t.slack.calls.splice(0);
+    await t.service.onPending("thr_s1", {
+      id: "int_1",
+      status: "pending",
+      turnId: "turn_1",
+      payload: command("cat .env"),
+    });
+    expect(t.calls("chat.postMessage").map((call) => call.args.channel)).toEqual([OWNER]);
+  });
+
+  it("takes no answer from a person removed while their press is checked", async () => {
+    const t = await people();
+    await t.people({ action: "add", user: OTHER });
+    await t.say("check the site");
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.interactions.set("int_1", "pending");
+    await t.service.onPending("thr_s1", {
+      id: "int_1",
+      status: "pending",
+      turnId: "turn_1",
+      payload: choose(["Daily", "Weekly"]),
+    });
+    const question = t.landed(t.calls("chat.postMessage").at(-1)!);
+    t.state.statusWait = async () => {
+      t.store.removePerson("bot_a", TEAM, OTHER);
+    };
+    await t.press(t.actionsOf(question)[0]!, question, OTHER);
+    expect(t.state.resolveCalls).toBe(0);
+    expect(t.calls("chat.update").map((call) => call.args.text)).toEqual([
+      `Which report?\n\n${slackText.en.closed}`,
+    ]);
+  });
+
+  it("leaves no rows of a person when the bot is removed while their task starts", async () => {
+    const t = await people();
+    await t.people({ action: "add", user: OTHER });
+    t.state.beforeStart = () => t.store.forget("bot_a");
+    await t.say("racing");
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    expect(t.rows("bot_a")).toEqual([]);
   });
 
   it("forgets people and requests with the app", async () => {
