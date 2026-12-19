@@ -348,10 +348,6 @@
       "reason": "calls to the bb object of the MCP code sandbox (bb.cli, bb.json), an identifier in the snippet"
     },
     {
-      "text": "A star on GitHub helps bb grow.",
-      "reason": "bb's GitHub star prompt links to github.com/get-bb/bb; it is off by default in 1ma (the star prompt patch) and, when turned on, must name the product whose repository it asks to star"
-    },
-    {
       "text": "No installed bb machine CLI is available.",
       "reason": "the server recognizes the machine CLI shim by this exact line, which the install script prints (apps/server/src/assets/install-machine.sh, which stays bb); renamed in the server alone, the shim is no longer detected"
     },
@@ -361,6 +357,48 @@
     }
   ],
   "replace": [
+    {
+      "file": "apps/desktop/src/menu.ts",
+      "text": "https://github.com/get-bb/bb/blob/main/LICENSE",
+      "to": "https://github.com/1ma-ai/1ma/blob/main/desktop/LICENSE",
+      "reason": "owner's decision of 19 December 2026: links that led 1ma users to bb lead to 1ma; Help > View License opens 1ma's license page, which carries bb's MIT notice as bb's license requires"
+    },
+    {
+      "file": "apps/app/src/views/SettingsView.tsx",
+      "text": "https://github.com/get-bb/bb/blob/main/docs/multiple-devices.md#open-bb-from-another-browser",
+      "to": "https://github.com/1ma-ai/1ma/blob/main/docs/local-editor-integration.md",
+      "reason": "owner's decision of 19 December 2026: links that led 1ma users to bb lead to 1ma; bb's guide is about bb connect, Tailscale and bb's commands, 1ma's covers only this setting"
+    },
+    {
+      "file": "plugins/github-star/app.tsx",
+      "text": "https://github.com/get-bb/bb",
+      "to": "https://github.com/1ma-ai/1ma",
+      "reason": "owner's decision of 19 December 2026: links that led 1ma users to bb lead to 1ma; the star prompt (off by default, the star prompt patch) asks for a star for 1ma"
+    },
+    {
+      "file": "plugins/github-star/app.tsx",
+      "text": "A star on GitHub helps bb grow.",
+      "to": "A star on GitHub helps 1ma grow.",
+      "reason": "owner's decision of 19 December 2026: links that led 1ma users to bb lead to 1ma; the prompt names the product whose repository it asks to star"
+    },
+    {
+      "file": "plugins/bb-harness/src/declaration.ts",
+      "text": "https://github.com/get-bb/bb",
+      "to": "https://github.com/1ma-ai/1ma/issues/new",
+      "reason": "owner's decision of 19 December 2026 that bug reports come to 1ma: the harness is part of 1ma, so a missing harness is a broken 1ma install to report"
+    },
+    {
+      "file": "packages/templates/src/plugin-scaffold.ts",
+      "text": "Clone the BB\nrepo and read the source",
+      "to": "Clone bb, the\nopen-source project 1ma is built on, and read its source",
+      "reason": "the link is bb's repository, the source 1ma is built on; renamed to 1ma the sentence sent plugin authors to a repository it did not link"
+    },
+    {
+      "file": "packages/plugin-sdk/scripts/build-bundled-dts.mjs",
+      "text": "Clone the BB repo",
+      "to": "Clone bb, the open-source project 1ma is built on,",
+      "reason": "the next line links bb's repository, the source 1ma is built on; renamed to 1ma the comment named a repository it did not link"
+    },
     {
       "text": "bb-managed folder",
       "to": "1ma-managed folder",
