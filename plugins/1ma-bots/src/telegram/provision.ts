@@ -11,7 +11,7 @@ import {
 import { join } from "node:path";
 import type { PluginRpcMethodContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { packageText as text } from "../../strings.js";
+import { packageText as text, outwardAgentText } from "../../strings.js";
 import { BotsError } from "../errors.js";
 
 export const PHONE_NAME = "TELEGRAM_OWNER_PHONE";
@@ -35,11 +35,15 @@ export function phoneHash(token: string, number: string) {
 
 // Only the service can read the secure form. The controller supplies a ticket,
 // never a caller-selected path or a credential in an RPC or command argument.
-export function provisioningForms(directory: () => string) {
+export function provisioningForms(
+  directory: () => string,
+  purpose: "telegram" | "connector" = "telegram",
+) {
+  const invalid = purpose === "telegram" ? text.invalidForm : outwardAgentText.invalidForm;
   const path = (botId: string, id: string) => {
     if (!target.safeParse({ botId }).success || !ticket.safeParse(id).success)
-      throw new BotsError("invalid", text.invalidForm);
-    const folder = join(directory(), "telegram-forms");
+      throw new BotsError("invalid", invalid);
+    const folder = join(directory(), `${purpose}-forms`);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     return join(folder, `${botId}.${id}.env`);
   };
@@ -55,13 +59,14 @@ export function provisioningForms(directory: () => string) {
         try {
           unlinkSync(file);
           const info = fstatSync(fd);
-          if (!info.isFile() || info.size > 1024) throw new BotsError("invalid", text.invalidForm);
+          if (!info.isFile() || info.size > (purpose === "telegram" ? 1024 : 4096))
+            throw new BotsError("invalid", invalid);
           return readFileSync(fd, "utf8");
         } finally {
           closeSync(fd);
         }
       } catch {
-        throw new BotsError("invalid", text.invalidForm);
+        throw new BotsError("invalid", invalid);
       }
     },
   };
