@@ -10,8 +10,10 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkBrandMarks } from "./brand-marks.mjs";
 import { checkDesignInventory } from "./design-inventory.mjs";
 import { SCAFFOLD, checkPatchedRegistry, checkRegistry, pinRegistry } from "./registry.mjs";
+import { loadRules } from "./rebrand.mjs";
 import { applySeries, checkoutUpstream, describeFailures, git } from "./series.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -24,6 +26,7 @@ const ASSETS = [
   ["brand/app-icon-1024.png", "apps/desktop/assets/icon.png"],
   ["brand/app-icon-1024.png", "apps/desktop/assets/icon-nightly.png"],
   ["brand/app-icon-1024.png", "apps/desktop/assets/icon-dev.png"],
+  ["plugins/1ma-brand/assets/icon.svg", "plugins/bb-harness/icons/bb.svg"],
   ["plugins/1ma-brand/assets/app-icon-192.png", "apps/app/public/icon-192.png"],
   ["plugins/1ma-brand/assets/app-icon-512.png", "apps/app/public/icon-512.png"],
   ["plugins/1ma-brand/assets/app-icon-192-maskable.png", "apps/app/public/icon-192-maskable.png"],
@@ -96,6 +99,17 @@ for (const [from, to] of ASSETS) {
   copyFileSync(source, target);
 }
 console.log(`replaced ${ASSETS.length} bb assets with 1ma assets`);
+checkBrandMarks(
+  out,
+  loadRules(),
+  readFileSync(path.join(repo, "plugins/1ma-brand/assets/icon.svg"), "utf8"),
+  { update: updateLock },
+);
+console.log(
+  updateLock
+    ? "wrote desktop/rebrand/images.json; review its diff before committing"
+    : "the shipped tree draws the 1ma mark, not bb's, and its images match desktop/rebrand/images.json",
+);
 
 let rebranded = null;
 if (rebrand) {
