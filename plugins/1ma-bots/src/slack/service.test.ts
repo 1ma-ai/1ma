@@ -1071,10 +1071,11 @@ describe("Slack messages to the bot", () => {
     const socket = await t.installed();
     t.state.beforeStart = () => t.store.forget("bot_a");
     await socket.deliver(t.message({ text: "racing" }));
-    await vi.waitFor(() =>
-      expect(t.slack.calls.map((call) => call.method)).toContain("reactions.add"),
-    );
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(t.rows("bot_a")).toEqual([]);
+    // Its message is not marked as taken in a workspace it no longer answers.
+    expect(t.slack.calls.map((call) => call.method)).not.toContain("reactions.add");
   });
 
   it("stops when a reaction finds the token revoked", async () => {
@@ -2661,6 +2662,22 @@ describe("channels in Slack", () => {
     expect(t.sentToThreads).toEqual([]);
   });
 
+  it("hands nothing over when the app stops while a mention waits for its other event", async () => {
+    const t = await channels();
+    const root = await t.post(`<@${BOT_USER}> start`);
+    const state = (value: string) =>
+      t.db.prepare("UPDATE slack_apps SET state = ? WHERE bot_id = 'bot_a'").run(value);
+    t.state.duringSleep = async () => {
+      state("token_revoked");
+    };
+    // Into the thread's task, and as a new task at the top level.
+    await t.mentionEvent(`<@${BOT_USER}> more`, { thread_ts: root });
+    state("installed");
+    await t.mentionEvent(`<@${BOT_USER}> new`);
+    expect(t.started).toHaveLength(1);
+    expect(t.sentToThreads).toEqual([]);
+  });
+
   it("counts one turn of a person's hour for both events of a mention", async () => {
     const t = await channels();
     await t.run("bot_slack_people", { action: "add", user: OTHER });
@@ -2857,6 +2874,39 @@ describe("channels in Slack", () => {
     expect(t.calls("conversations.replies")).toHaveLength(2);
     expect(t.started[1]!.message).toContain(fenceQuotedText("correction"));
     expect(t.started[1]!.message).not.toContain(slackAgentText.more);
+    // Pages left unread may hold the bot's answer: what is shown is no open request.
+    const long = `${t.state.now / 1000 - 700}.000100`;
+    // Five pages are read; the fifth ends with the request, the sixth is left.
+    t.slack.answers.set("conversations.replies", (args) => {
+      const page = Number(String(args.cursor ?? "c0").slice(1));
+      return {
+        ok: true,
+        messages: [
+          page === 4
+            ? { ts: at(300), user: OWNER, text: "send the invoice" }
+            : { ts: at(200 + page), user: OTHER, text: "chat" },
+        ],
+        response_metadata: { next_cursor: `c${page + 1}` },
+      };
+    });
+    const bare = await t.post(`<@${BOT_USER}>`, { thread_ts: long });
+    expect(t.started[2]!.message).toBe(
+      [
+        owner(bare),
+        slackAgentText.more,
+        slackAgentText.noAccess(`<@${OTHER}>`),
+        fenceQuotedText("chat"),
+        slackAgentText.noAccess(`<@${OTHER}>`),
+        fenceQuotedText("chat"),
+        slackAgentText.noAccess(`<@${OTHER}>`),
+        fenceQuotedText("chat"),
+        slackAgentText.noAccess(`<@${OTHER}>`),
+        fenceQuotedText("chat"),
+        slackAgentText.earlier("Kira"),
+        fenceQuotedText("send the invoice"),
+        slackAgentText.othersOnly,
+      ].join("\n"),
+    );
   });
 
   it("drops channel messages older than half an hour, and group DMs", async () => {

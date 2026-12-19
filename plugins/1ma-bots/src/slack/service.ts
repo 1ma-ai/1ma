@@ -385,6 +385,9 @@ export function createSlack(host: SlackHost) {
           break;
         }
       }
+      // Pages left unread may hold the bot's answer to what is shown, so
+      // nothing shown counts as a request still open.
+      if (cursor !== null) for (const item of items) item.mine = false;
     } catch (error) {
       if (revokedBy(error)) throw error;
       return { lines: [text.threadUnreadable], own: false, others: false, first: "" };
@@ -455,8 +458,13 @@ export function createSlack(host: SlackHost) {
     );
     const language = person === null ? owner.language : person.language;
     const linked = store.conversation(key);
-    // A person removed meanwhile gets no task: their DM stays unlinked.
-    const allowed = () => person === null || store.granted(app.botId, person);
+    // A person removed meanwhile gets no task: their DM stays unlinked. An app
+    // stopped or reinstalled meanwhile hands nothing over, not even the owner's.
+    const allowed = () => {
+      const now = store.app(app.botId);
+      if (now?.state !== "installed" || now.botToken !== app.botToken) return false;
+      return person === null || store.granted(app.botId, person);
+    };
     const stillLinked = () =>
       linked !== null &&
       host.botOfThread(linked.threadId) === app.botId &&
