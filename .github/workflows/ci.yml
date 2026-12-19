@@ -80,3 +80,170 @@ jobs:
       - run: pnpm add -D -w bb-app@latest
       - run: pnpm run typecheck
       - run: pnpm run build
+
+  company-paths:
+    name: Company bundle inputs
+    if: github.event_name != 'schedule'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.paths.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: paths
+        env:
+          PATHS: |
+            cloud/bundle/**
+            cloud/worker/**
+            desktop/**
+            brand/**
+            plugins/1ma-brand/**
+            plugins/1ma-theme/**
+            plugins/1ma-server-switcher/**
+            plugins/1ma-auto-updates/**
+            plugins/1ma-bots/**
+            plugins/1ma-sidebar/**
+            e2e/lib/**
+            e2e/bots/telegram.mjs
+            package.json
+            pnpm-workspace.yaml
+            pnpm-lock.yaml
+            scripts/lib/changed-paths.mjs
+            .github/workflows/ci.yml
+            .github/workflows/desktop.yml
+            !desktop/**/*.md
+        run: node scripts/lib/changed-paths.mjs
+
+  # Same package as Desktop through the pack step. Keep build dependencies
+  # and the code under test out of the job with signing permissions.
+  company-build:
+    name: Build the company bundle
+    needs: company-paths
+    if: needs.company-paths.outputs.changed == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: bb-src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.x"
+      - name: Install the desktop tooling
+        working-directory: ${{ github.workspace }}
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts --filter 1ma-desktop-tooling
+      - name: Prepare bb with the 1ma patches, assets and rebrand
+        working-directory: ${{ github.workspace }}
+        run: |
+          node desktop/scripts/prepare.mjs --out bb-src
+          # bb-src sits inside this checkout; drop the tooling's packages so bb resolves only its own.
+          rm -rf node_modules desktop/node_modules
+      - name: Number the build (the next bb patch, as a prerelease naming this run)
+        run: |
+          set -euo pipefail
+          version="$(node "$GITHUB_WORKSPACE/desktop/scripts/version.mjs" next \
+            "$(jq -r .version packages/bb-app/package.json)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")"
+          node scripts/bump-version.mjs "$version"
+          jq --arg version "$version" '.version = $version' 1ma-provenance.json > "$RUNNER_TEMP/provenance.json"
+          mv "$RUNNER_TEMP/provenance.json" 1ma-provenance.json
+          echo "1ma $version"
+      - name: Enable the pnpm version bb pins
+        run: |
+          corepack enable
+          pnpm --version
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/upstream.json') }}
+          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Put the 1ma plugins in as built-in plugins
+        run: node "$GITHUB_WORKSPACE/desktop/scripts/embed-plugins.mjs" "$PWD"
+      - name: Build the server package and smoke-test its tarball, as bb does before publishing
+        run: pnpm exec turbo run smoke:tarball --filter=bb-app --force --output-logs=new-only
+      - name: Pack the server package
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/server"
+          (cd packages/bb-app && npm pack --pack-destination "$RUNNER_TEMP/server" --json > "$RUNNER_TEMP/pack.json")
+          packed="$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")"
+          version="$(jq -r .version packages/bb-app/package.json)"
+          mv "$RUNNER_TEMP/server/$packed" "$RUNNER_TEMP/server/1ma-server-${version}.tgz"
+          cp 1ma-provenance.json "$RUNNER_TEMP/server/"
+      - name: Assemble the company runtime
+        working-directory: ${{ github.workspace }}
+        run: bash cloud/bundle/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: company-unsigned
+          path: ${{ runner.temp }}/company/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  company-attest:
+    name: Attest the company bundle
+    needs: company-build
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+      artifact-metadata: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: company-unsigned
+          path: ${{ runner.temp }}/company
+      - id: sign
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/company/company.tgz
+            ${{ runner.temp }}/company/opencode
+            ${{ runner.temp }}/company/manifest.json
+      - env:
+          SIGNATURE: ${{ steps.sign.outputs.bundle-path }}
+        run: cp "$SIGNATURE" "$RUNNER_TEMP/company/attestation.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: company-linux-x64
+          path: ${{ runner.temp }}/company/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  company-smoke:
+    name: Verify the installed company bundle
+    needs: company-attest
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.x"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: company-linux-x64
+          path: ${{ runner.temp }}/company
+      - run: node scripts/lib/test-temp-dir.mjs bash cloud/bundle/smoke.sh

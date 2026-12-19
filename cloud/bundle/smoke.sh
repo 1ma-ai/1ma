@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+artifact="$RUNNER_TEMP/company"
+root="$TMPDIR"
+digest=$(sha256sum "$artifact/company.tgz" | cut -d' ' -f1)
+worker=$(jq -er .opencodeSha256 "$artifact/manifest.json")
+# Exercise the release installer against the PR ref without relaxing its main-only CLI.
+run_install() {
+  bash -c 'source cloud/bundle/install.sh; install_bundle "$@"' installer \
+    "$GITHUB_REF" "$1" "$artifact" "$root/$2" "$GITHUB_SHA" "$3"
+}
+mv "$artifact/attestation.json" "$root/signature"
+if run_install service unsigned "$digest"; then exit 1; fi
+test ! -e "$root/unsigned"
+mv "$root/signature" "$artifact/attestation.json"
+cp "$artifact/manifest.json" "$root/original"
+echo ' ' >> "$artifact/manifest.json"
+if run_install service mismatch "$digest"; then exit 1; fi
+test ! -e "$root/mismatch"
+mv "$root/original" "$artifact/manifest.json"
+printf '\x00' | dd of="$artifact/company.tgz" bs=1 count=1 conv=notrunc
+if run_install service tampered "$digest"; then exit 1; fi
+test ! -e "$root/tampered"
+printf '\x1f' | dd of="$artifact/company.tgz" bs=1 count=1 conv=notrunc
+run_install service release "$digest"
+run_install worker worker "$worker"
+test "$(OPENCODE_CONFIG="$root/worker/opencode.json" "$root/worker/opencode" --version)" = "$(jq -er .opencode "$artifact/manifest.json")"
+jq -e '.update=="disable" and .share=="disabled"' "$root/worker/opencode.json"
+# No network except loopback. Run both starts and the fake services without privileges.
+sudo unshare --net -- bash -c '
+  set -eu
+  ip link set lo up
+  exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+    env -i HOME="$3" PATH=/usr/bin:/bin "$3/release/bin/node" cloud/bundle/smoke.mjs "$3/release" "$3/home"
+' smoke "$(id -u)" "$(id -g)" "$root"
