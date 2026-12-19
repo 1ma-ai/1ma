@@ -1126,6 +1126,18 @@ export function createTelegram(host: TelegramHost) {
       !store.closePrompt(prompt.id)
     )
       return answer(language.closed);
+    // bb takes the same answer again without a word: one given in 1ma is told so.
+    const before = await host
+      .interactionStatus(prompt.threadId, prompt.interactionId)
+      .catch(() => "pending");
+    if (before !== "pending") {
+      await closeMessage(
+        bot,
+        prompt,
+        answeredElsewhere(before) ? language.answeredIn1ma : language.closed,
+      );
+      return answer(language.closed);
+    }
     try {
       await host.resolveInteraction(prompt.threadId, prompt.interactionId, choice.resolution);
     } catch (error) {
@@ -1387,6 +1399,8 @@ export function createTelegram(host: TelegramHost) {
     reported(threadId, async () => {
       // A request of no turn (a plugin's card) cannot be tied to Telegram.
       if (request.status !== "pending" || request.turnId === null) return;
+      // bb tells of no answer given in 1ma; a new request is the next sign of one.
+      await settle(threadId);
       const found = await answering(threadId, { turnId: request.turnId });
       if (found?.bot.owner == null) return;
       const { bot, conversation } = found;

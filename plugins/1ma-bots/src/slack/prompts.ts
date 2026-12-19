@@ -29,14 +29,12 @@ export function promptMessage(prompt: Buttons, bot: string, language: Language):
   const asks = words.asksPermission(bot);
   const action = words.actions[body.action];
   return {
-    text: [asks, action, ...(body.detail === "" ? [] : [body.detail])].join("\n"),
+    text: [asks, action, body.detail].join("\n"),
     blocks: [
-      rich(
-        line(run(`${asks}\n`), run(action, { bold: true })),
-        ...(body.detail === ""
-          ? []
-          : [{ type: "rich_text_preformatted", elements: [run(body.detail)] }]),
-      ),
+      rich(line(run(`${asks}\n`), run(action, { bold: true })), {
+        type: "rich_text_preformatted",
+        elements: [run(body.detail)],
+      }),
     ],
   };
 }

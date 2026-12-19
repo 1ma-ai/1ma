@@ -52,6 +52,8 @@ interface Socket {
 
 function fakeSlack() {
   const calls: Call[] = [];
+  // What Slack answered each call.
+  const results = new WeakMap<Call, unknown>();
   const uploads: { token: string | null; channel: string; name: string; content: string }[] = [];
   const failures = new Map<string, Error[]>();
   const socketFailures: Error[] = [];
@@ -119,12 +121,15 @@ function fakeSlack() {
   const client: SlackClient = {
     api: (token) => ({
       call: async <T>(method: string, args: Record<string, unknown> = {}) => {
-        calls.push({ token, method, args });
+        const call: Call = { token, method, args };
+        calls.push(call);
         seen.onCall(method);
         await holds.get(method);
         const failure = failures.get(method)?.shift();
         if (failure !== undefined) throw failure;
-        return ((answers.get(method) ?? (() => ({ ok: true })))(args) ?? { ok: true }) as T;
+        const result = (answers.get(method) ?? (() => ({ ok: true })))(args) ?? { ok: true };
+        results.set(call, result);
+        return result as T;
       },
       upload: async (file) => {
         uploads.push({ token, ...file });
@@ -169,6 +174,7 @@ function fakeSlack() {
   return {
     client,
     calls,
+    results,
     uploads,
     failures,
     socketFailures,
@@ -1349,7 +1355,7 @@ describe("approvals and questions in Slack", () => {
     expect(t.updates()[0]!.args.text).toMatch(/✓ Разрешил Kira$/u);
   });
 
-  it("asks a question with its options and names the choice", async () => {
+  it("asks a question with its options, answered by the owner alone, and names the choice", async () => {
     const t = await asked();
     const post = (await t.ask(choose(["Daily", "Weekly"])))!;
     expect(post.text).toBe("Which *report*?");
@@ -1358,6 +1364,9 @@ describe("approvals and questions in Slack", () => {
       ["Daily", undefined],
       ["Weekly", undefined],
     ]);
+    await t.press(post, 1, OTHER);
+    expect(t.slack.calls).toEqual([]);
+    expect(t.state.resolveCalls).toBe(0);
     await t.press(post, 1);
     expect(t.resolutions.map((each) => each.resolution)).toEqual([
       { kind: "user_answer", answers: { q1: { selected: ["weekly"] } } },
@@ -1372,6 +1381,62 @@ describe("approvals and questions in Slack", () => {
     const post = (await t.ask(command("x".repeat(DETAIL_MAX + 1))))!;
     expect(post.text).toBe(slackText.ru.answerIn1ma("Notifier", "Status check"));
     expect(t.buttons(post)).toEqual([]);
+    // A file change of no named scope: the change itself is only in 1ma.
+    const change = (await t.ask(
+      {
+        kind: "approval",
+        availableDecisions: ["allow_once", "deny"],
+        reason: "Update the report template",
+        subject: { kind: "file_change", writeScope: null },
+      },
+      "int_2",
+    ))!;
+    expect(change.text).toBe(slackText.ru.answerIn1ma("Notifier", "Status check"));
+    expect(t.buttons(change)).toEqual([]);
+  });
+
+  it("tells a press of a request answered in 1ma so, without answering again", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("pnpm test")))!;
+    t.interactions.set("int_1", "resolved");
+    await t.press(post, 0);
+    expect(t.state.resolveCalls).toBe(0);
+    expect(t.updates().map((call) => call.args.text)).toEqual([
+      `${post.text as string}\n\n${slackText.ru.answeredIn1ma}`,
+    ]);
+  });
+
+  it("takes the buttons off a request answered in 1ma when the next one comes", async () => {
+    const t = await asked();
+    const first = (await t.ask(command("pnpm test")))!;
+    t.interactions.set("int_1", "resolved");
+    await t.ask(command("pnpm build"), "int_2");
+    expect(t.updates().map((call) => call.args.text)).toEqual([
+      `${first.text as string}\n\n${slackText.ru.answeredIn1ma}`,
+    ]);
+    expect(t.store.openPrompts("thr_s1")).toHaveLength(1);
+  });
+
+  it("takes the buttons off a request whose task left Slack while it was posted", async () => {
+    const t = await asked();
+    const release = t.hold("chat.postMessage");
+    const asking = t.ask(command("pnpm test"));
+    await vi.waitFor(() =>
+      expect(t.slack.calls.map((call) => call.method)).toContain("chat.postMessage"),
+    );
+    await t.service.forgetThread("thr_s1");
+    expect(t.updates()).toEqual([]);
+    release();
+    const post = (await asking)!;
+    const [update, ...more] = t.updates();
+    expect(more).toEqual([]);
+    const sent = t.slack.calls.findLast((call) => call.method === "chat.postMessage")!;
+    expect(update!.args).toMatchObject({
+      channel: DM,
+      ts: (t.slack.results.get(sent) as { ts: string }).ts,
+      text: `${post.text as string}\n\n${slackText.ru.closed}`,
+    });
+    expect((update!.args.blocks as Block[]).some((block) => block.type === "actions")).toBe(false);
   });
 
   it("asks nothing for a request of no turn or of a turn from 1ma", async () => {

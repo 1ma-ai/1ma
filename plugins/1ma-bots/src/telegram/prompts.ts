@@ -25,7 +25,7 @@ export function promptOf(payload: unknown, bot: string, language: Language): Pro
       ? [
           escapeTelegramHtml(words.asksPermission(bot)),
           `<b>${escapeTelegramHtml(words.actions[body.action])}</b>`,
-          ...(body.detail === "" ? [] : [`<code>${escapeTelegramHtml(body.detail)}</code>`]),
+          `<code>${escapeTelegramHtml(body.detail)}</code>`,
         ].join("\n")
       : escapeTelegramHtml(body.text);
   return { kind: "buttons", forOwner: prompt.forOwner, html, choices: prompt.choices };

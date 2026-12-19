@@ -287,7 +287,11 @@ export function createSlack(host: SlackHost) {
     if (words !== "") await forward(app, channel, ts, words);
   };
 
-  const closeMessage = (app: SlackApp, prompt: SlackPrompt, ending: string) => {
+  const closeMessage = (
+    app: SlackApp,
+    prompt: Pick<SlackPrompt, "channel" | "ts" | "text" | "blocks">,
+    ending: string,
+  ) => {
     const { ts } = prompt;
     if (ts === null) return Promise.resolve();
     const message: PromptMessage = { text: prompt.text, blocks: prompt.blocks };
@@ -334,6 +338,18 @@ export function createSlack(host: SlackHost) {
           user: owner.userId,
           text: language.closed,
         }),
+      );
+      return;
+    }
+    // bb takes the same answer again without a word: one given in 1ma is told so.
+    const before = await host
+      .interactionStatus(prompt.threadId, prompt.interactionId)
+      .catch(() => "pending");
+    if (before !== "pending") {
+      await closeMessage(
+        app,
+        prompt,
+        answeredElsewhere(before) ? language.answeredIn1ma : language.closed,
       );
       return;
     }
@@ -614,6 +630,8 @@ export function createSlack(host: SlackHost) {
     reported(threadId, async () => {
       // A request of no turn (a plugin's card) cannot be tied to Slack.
       if (request.status !== "pending" || request.turnId === null) return;
+      // bb tells of no answer given in 1ma; a new request is the next sign of one.
+      await settle(threadId);
       const found = await answering(threadId, { turnId: request.turnId });
       if (found === null) return;
       const { app, conversation } = found;
@@ -662,8 +680,16 @@ export function createSlack(host: SlackHost) {
           }),
         );
         const ts = textOf(sent.ts);
-        if (ts !== null)
-          store.setPromptMessage(id, textOf(sent.channel) ?? conversation.channel, ts);
+        const channel = textOf(sent.channel) ?? conversation.channel;
+        if (ts === null || store.setPromptMessage(id, channel, ts)) return;
+        // Closed or forgotten while it was being posted: its buttons go now.
+        const status = await host.interactionStatus(threadId, request.id).catch(() => null);
+        const words = slackText[language];
+        await closeMessage(
+          app,
+          { channel, ts, ...message },
+          answeredElsewhere(status) ? words.answeredIn1ma : words.closed,
+        );
       } catch (error) {
         store.removePrompt(id);
         throw error;

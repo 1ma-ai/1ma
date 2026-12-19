@@ -112,9 +112,10 @@ export function chatPromptOf(payload: unknown, words: PromptWords): ChatPrompt |
       });
     if (availableDecisions.includes("deny"))
       choices.push({ label: words.deny, outcome: "denied", resolution: { decision: "deny" } });
-    // Allow grants the whole request, so the owner sees all of it or answers in 1ma.
+    // Allow grants the whole request, so the owner sees all of it or answers in
+    // 1ma; a file change of no named scope is the change itself, which 1ma shows.
     const detail = detailOf(what).trim();
-    if (choices.length === 0 || detail.length > DETAIL_MAX)
+    if (choices.length === 0 || detail === "" || detail.length > DETAIL_MAX)
       return { kind: "in1ma", forOwner: true };
     return {
       kind: "buttons",

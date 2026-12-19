@@ -628,10 +628,14 @@ export class SlackStore {
   }
 
   // Where Slack put the message: a request posted to a person lands in their DM.
-  setPromptMessage(id: string, channel: string, ts: string): void {
-    this.db
-      .prepare("UPDATE slack_prompts SET channel = ?, ts = ? WHERE id = ?")
-      .run(channel, ts, id);
+  // False when the request was closed or forgotten while it was being posted.
+  setPromptMessage(id: string, channel: string, ts: string): boolean {
+    const row = this.db
+      .prepare<[string, string, string], { closed: number }>(
+        "UPDATE slack_prompts SET channel = ?, ts = ? WHERE id = ? RETURNING closed",
+      )
+      .get(channel, ts, id);
+    return row?.closed === 0;
   }
 
   removePrompt(id: string): void {
