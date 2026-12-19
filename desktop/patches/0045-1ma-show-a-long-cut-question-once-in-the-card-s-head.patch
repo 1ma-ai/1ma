@@ -1,19 +1,21 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <noreply@1ma.invalid>
-Date: Sat, 19 Dec 2026 11:21:57 +0100
+Date: Sat, 19 Dec 2026 11:22:03 +0100
 Subject: [PATCH] 1ma: show a long cut question once, in the card's header
 
 ---
  .../banner/ThreadPromptContextBanner.tsx      | 12 ++-
- .../PendingInteractionShell.tsx               | 30 ++++++-
+ .../PendingInteractionShell.tsx               | 33 +++++++-
  .../user-questions/QuestionForm.test.tsx      | 80 +++++++++++++++++++
  .../user-questions/ThreadQuestionFormHost.tsx |  4 +
  docs/api_to_audit.md                          |  6 +-
+ .../plugin-registry/r/question-form-host.json |  2 +-
  packages/plugin-registry/r/question-form.json |  2 +-
  packages/plugin-sdk/src/app-contract.ts       | 10 ++-
+ .../src/components/ui/question-form-host.tsx  |  4 +-
  .../src/components/ui/question-form.tsx       | 27 ++++++-
- .../references/frontend-hooks-and-ui.md       | 11 ++-
- 9 files changed, 164 insertions(+), 18 deletions(-)
+ .../references/frontend-hooks-and-ui.md       | 14 ++--
+ 11 files changed, 171 insertions(+), 23 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx
 index 9850816..850b938 100644
@@ -63,7 +65,7 @@ index 9850816..850b938 100644
          {total > 1 ? (
            <div className="-mr-1.5 flex shrink-0 items-center text-xs">
 diff --git a/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx b/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
-index 60c2cd3..9b7400e 100644
+index 60c2cd3..42293cf 100644
 --- a/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
 +++ b/apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx
 @@ -4,6 +4,7 @@ import {
@@ -123,7 +125,7 @@ index 60c2cd3..9b7400e 100644
            aria-describedby={errorMessage ? errorId : undefined}
            onClick={handleToggle}
            className="flex min-h-7 min-w-0 flex-1 items-center rounded-md py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-@@ -175,20 +193,24 @@ export function PendingInteractionShell({
+@@ -175,20 +193,27 @@ export function PendingInteractionShell({
                <AttentionDot hasError={Boolean(errorMessage)} />
              </span>
              <span
@@ -132,6 +134,9 @@ index 60c2cd3..9b7400e 100644
                className={cn(
                  "min-w-0 text-xs font-medium text-foreground",
                  isExpanded ? "whitespace-normal wrap-anywhere" : "truncate",
++                isExpanded &&
++                  promptAbove !== null &&
++                  "max-h-[4lh] touch-pan-y overflow-y-auto overscroll-contain",
                )}
              >
 -              <BreakableLabel label={label} />
@@ -299,6 +304,19 @@ index a6aee7c..73416da 100644
  is keyed by option index, with `registerChoiceHandler` for a chosen index.
  `actionShortcuts` and `registerActionHandler` do the same for the form actions
  `submit`, `previous`, `next`, and `cancel` (`question.submit`,
+diff --git a/packages/plugin-registry/r/question-form-host.json b/packages/plugin-registry/r/question-form-host.json
+index 80f2796..c906433 100644
+--- a/packages/plugin-registry/r/question-form-host.json
++++ b/packages/plugin-registry/r/question-form-host.json
+@@ -7,7 +7,7 @@
+   "files": [
+     {
+       "path": "registry/components/ui/question-form-host.tsx",
+-      "content": "import {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormAction,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@get-bb/plugin-sdk/app\";\n\nexport type QuestionFormHost = ExperimentalQuestionFormHost;\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\nexport type QuestionFormAction = ExperimentalQuestionFormAction;\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n",
++      "content": "import {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormAction,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@get-bb/plugin-sdk/app\";\n\nexport type QuestionFormHost = ExperimentalQuestionFormHost & {\n  registerPromptAbove?: (prompt: string) => () => void;\n};\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\nexport type QuestionFormAction = ExperimentalQuestionFormAction;\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n",
+       "type": "registry:ui",
+       "target": "components/ui/question-form-host.tsx"
+     }
 diff --git a/packages/plugin-registry/r/question-form.json b/packages/plugin-registry/r/question-form.json
 index d3a2ffb..7eb250a 100644
 --- a/packages/plugin-registry/r/question-form.json
@@ -335,6 +353,21 @@ index 6393fe2..e9fbf40 100644
    /**
     * Shortcut per zero-based option index, as a string (`"0"` is the first
     * option). Missing entries have no binding.
+diff --git a/packages/shared-ui/src/components/ui/question-form-host.tsx b/packages/shared-ui/src/components/ui/question-form-host.tsx
+index 2f55bdb..557cc53 100644
+--- a/packages/shared-ui/src/components/ui/question-form-host.tsx
++++ b/packages/shared-ui/src/components/ui/question-form-host.tsx
+@@ -5,7 +5,9 @@ import {
+   type ExperimentalQuestionShortcut,
+ } from "@get-bb/plugin-sdk/app";
+ 
+-export type QuestionFormHost = ExperimentalQuestionFormHost;
++export type QuestionFormHost = ExperimentalQuestionFormHost & {
++  registerPromptAbove?: (prompt: string) => () => void;
++};
+ export type QuestionShortcut = ExperimentalQuestionShortcut;
+ export type QuestionFormAction = ExperimentalQuestionFormAction;
+ export const useQuestionFormHost: () => QuestionFormHost =
 diff --git a/packages/shared-ui/src/components/ui/question-form.tsx b/packages/shared-ui/src/components/ui/question-form.tsx
 index f0a1340..6cda49c 100644
 --- a/packages/shared-ui/src/components/ui/question-form.tsx
@@ -392,24 +425,27 @@ index f0a1340..6cda49c 100644
 +  return start.length > 0 && whole.length > start.length && whole.startsWith(start);
 +}
 diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
-index bc10897..d11b732 100644
+index bc10897..ff03f93 100644
 --- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
 +++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
-@@ -43,10 +43,13 @@ Hooks:
+@@ -42,13 +42,13 @@ Hooks:
+   it (localStorage entries, log prefixes) so a copy published under another
    package name does not share the original's state. `renderSlot` returns its
    `pluginId` option, `test-plugin` by default.
- - `experimental_useQuestionFormHost()` → `{ density, promptShownAbove,
+-- `experimental_useQuestionFormHost()` → `{ density, promptShownAbove,
 -  shortcuts, actionShortcuts, registerChoiceHandler, registerActionHandler }`
 -  in a `pendingInteraction` component. `density` is `"compact"` in a parent's
 -  Active child threads card, else `"default"`; `promptShownAbove` is the text
 -  above the form so single-question forms can avoid repetition. Answer shortcuts by
-+  registerPromptAbove?, shortcuts, actionShortcuts, registerChoiceHandler,
-+  registerActionHandler }` in a `pendingInteraction` component. `density` is
-+  `"compact"` in a parent's Active child threads card, else `"default"`;
-+  `promptShownAbove` is the text above the form so single-question forms can
-+  avoid repetition. A long header is cut and ends in `…`; pass the whole prompt
-+  to `registerPromptAbove` to show it above instead, and call the returned
-+  function to undo. Answer shortcuts by
-   option index, `submit`/`previous`/`next`/`cancel` action shortcuts (they also
-   fire in text fields inside `data-question-form`), and handlers for both.
+-  option index, `submit`/`previous`/`next`/`cancel` action shortcuts (they also
+-  fire in text fields inside `data-question-form`), and handlers for both.
++- `experimental_useQuestionFormHost()` → `{ density, promptShownAbove, registerPromptAbove?,
++  shortcuts, actionShortcuts, registerChoiceHandler, registerActionHandler }` in a
++  `pendingInteraction` component. `density` is `"compact"` in a parent's Active child threads
++  card, else `"default"`; `promptShownAbove` is the text above the form so single-question
++  forms can avoid repetition; if it ends in a cut `…`, `registerPromptAbove(whole)` shows it
++  all and returns an undo. Answer shortcuts by option index, `submit`/`previous`/`next`/`cancel`
++  action shortcuts (they also fire in text fields inside `data-question-form`), and handlers for both.
    bb's own and the registry's `question-form` use it.
+ - `useBbNavigate()` → `{ toThread(id, options?), toProject(id), toPluginPanel(path, { subPath?, replace?, experimental_search? }?),
+   toCompose({ initialPrompt?, focusPrompt?, split? }?), openUrl(url), experimental_openFilePreview(options),
