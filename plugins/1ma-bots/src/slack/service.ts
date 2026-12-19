@@ -193,7 +193,11 @@ const whoOf = (person: SlackPerson) =>
 
 // Where a message was written: null for a DM; undefined for what the bot
 // does not take (group DMs, a mention event outside a channel).
-const placeOf = (type: unknown, mention: boolean, channel: string): SlackPlace | null | undefined => {
+const placeOf = (
+  type: unknown,
+  mention: boolean,
+  channel: string,
+): SlackPlace | null | undefined => {
   if (type === "im") return null;
   if (type === "channel" || type === "group") return type;
   return type === undefined && mention && /^[CG]/u.test(channel) ? "unknown" : undefined;
@@ -435,8 +439,7 @@ export function createSlack(host: SlackHost) {
     if (!(await intoLinked())) {
       if (linked !== null) store.unlink(key);
       if (!allowed()) return;
-      const before =
-        inChannel && message.root !== ts ? await threadContext(app, message) : null;
+      const before = inChannel && message.root !== ts ? await threadContext(app, message) : null;
       if (before !== null) {
         const note = !bare
           ? message.mentioned
@@ -493,9 +496,7 @@ export function createSlack(host: SlackHost) {
 
   // The bot's DM with someone, opened when it is not yet.
   const dmOf = async (app: SlackApp, user: string) => {
-    const opened = await watched(app, () =>
-      apiOf(app).call("conversations.open", { users: user }),
-    );
+    const opened = await watched(app, () => apiOf(app).call("conversations.open", { users: user }));
     const channel = textOf(field(field(opened, "channel"), "id"));
     if (channel === null)
       throw new SlackApiError("conversations.open", null, "an answer without its channel");
@@ -576,8 +577,7 @@ export function createSlack(host: SlackHost) {
     if (user === app.botUserId) return;
     const place = placeOf(field(event, "channel_type"), mention, channel);
     if (place === undefined) return;
-    if (Number(ts) * 1000 < host.now() - (place === null ? STALE_DM_MS : STALE_CHANNEL_MS))
-      return;
+    if (Number(ts) * 1000 < host.now() - (place === null ? STALE_DM_MS : STALE_CHANNEL_MS)) return;
     // As Slack shows it: links as `text (url)`, mentions as names; the bot's
     // own mention says only that it is addressed.
     const raw = textOf(field(event, "text")) ?? "";
