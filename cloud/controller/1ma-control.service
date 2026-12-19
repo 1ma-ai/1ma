@@ -1,0 +1,19 @@
+[Unit]
+Description=1ma company controller
+After=network-online.target
+
+[Service]
+User=1ma-control
+WorkingDirectory=/var/lib/1ma-control
+ExecStart=/opt/1ma-control/bin/node /opt/1ma-control/cloud/controller/main.mjs
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/1ma-control
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

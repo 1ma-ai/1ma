@@ -85,6 +85,8 @@ jobs:
             cloud/setup/**
             desktop/**
             brand/**
+            cloud/controller/**
+            cloud/provision/**
             plugins/1ma-brand/**
             plugins/1ma-theme/**
             plugins/1ma-server-switcher/**
@@ -230,6 +232,27 @@ jobs:
           name: company-linux-x64
           path: ${{ runner.temp }}/company
       - run: node scripts/lib/test-temp-dir.mjs bash cloud/bundle/smoke.sh
+
+  company-vm:
+    name: Provision the company VM
+    needs: company-attest
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.x"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: company-linux-x64
+          path: ${{ runner.temp }}/company
+      - run: node scripts/lib/test-temp-dir.mjs bash cloud/controller/permissions.sh
+      - run: node scripts/lib/test-temp-dir.mjs bash cloud/provision/smoke.sh
 
   bb-latest:
     name: Build against latest bb (drift check)
