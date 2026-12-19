@@ -38,13 +38,15 @@ sudo unshare --net -- bash -c '
 ' smoke "$(id -u)" "$(id -g)" "$root"
 
 if [[ -f cloud/worker/provider.json ]]; then
+  sudo systemctl mask caddy.service
   sudo apt-get update -qq
-  sudo apt-get install -y bubblewrap socat python3-seccomp
+  sudo apt-get install -y caddy nftables bubblewrap socat python3-seccomp
   sudo useradd --system --create-home cloud-service
   sudo "$root/release/cloud/worker/install" cloud-service "$root/worker/opencode"
   sudo -Hu cloud-service test ! -x /opt/1ma-worker/opencode
   sudo install -m 0644 cloud/bundle/worker.mjs /opt/worker-smoke.mjs
   sudo -Hu cloud-service "$(command -v node)" /opt/worker-smoke.mjs
+  sudo bash cloud/setup/test/smoke.sh actions "$root/release"
 else
   echo '::notice::Real OpenCode startup requires the worker package from PR 171'
 fi

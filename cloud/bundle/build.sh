@@ -14,6 +14,9 @@ tar -xzf "$archive" -O opencode > "$out/opencode"
 chmod 755 "$out/opencode"
 install -m755 "$(command -v node)" "$root/bin/"
 cp manifest.mjs policy.mjs provider.mjs service.mjs "$root/"
+mkdir -p "$root/cloud/"{proxy,setup}
+cp ../proxy/{*.mjs,*.service,install} "$root/cloud/proxy/"
+cp ../setup/{*.mjs,*.service,*.socket,*.nft,gate,Caddyfile} "$root/cloud/setup/"
 if [[ -f ../worker/provider.json ]]; then
   mkdir -p "$root/cloud/worker"
   cp ../worker/{install,refresh-bwrap,*.py,provider.json,proxy.json,1ma-worker.apparmor} "$root/cloud/worker/"
