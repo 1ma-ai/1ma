@@ -5,7 +5,9 @@ import {
   type ExperimentalQuestionShortcut,
 } from "@get-bb/plugin-sdk/app";
 
-export type QuestionFormHost = ExperimentalQuestionFormHost;
+export type QuestionFormHost = ExperimentalQuestionFormHost & {
+  registerPromptAbove?: (prompt: string) => () => void;
+};
 export type QuestionShortcut = ExperimentalQuestionShortcut;
 export type QuestionFormAction = ExperimentalQuestionFormAction;
 export const useQuestionFormHost: () => QuestionFormHost =

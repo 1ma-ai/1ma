@@ -7,7 +7,7 @@
   "files": [
     {
       "path": "registry/components/ui/question-form-host.tsx",
-      "content": "import {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormAction,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@get-bb/plugin-sdk/app\";\n\nexport type QuestionFormHost = ExperimentalQuestionFormHost;\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\nexport type QuestionFormAction = ExperimentalQuestionFormAction;\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n",
+      "content": "import {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormAction,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@get-bb/plugin-sdk/app\";\n\nexport type QuestionFormHost = ExperimentalQuestionFormHost & {\n  registerPromptAbove?: (prompt: string) => () => void;\n};\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\nexport type QuestionFormAction = ExperimentalQuestionFormAction;\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n",
       "type": "registry:ui",
       "target": "components/ui/question-form-host.tsx"
     }
