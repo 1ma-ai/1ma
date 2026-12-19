@@ -1,0 +1,29 @@
+name: Feature request
+description: A workflow you could not complete, or behavior 1ma should have.
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        See [docs/filing-issues.md](https://github.com/1ma-ai/1ma/blob/main/docs/filing-issues.md).
+  - type: textarea
+    id: workflow
+    attributes:
+      label: The workflow
+      description: What were you trying to do, step by step, and where did 1ma stop you or make it awkward?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+      description: Current behavior, with a screenshot if it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: wanted
+    attributes:
+      label: What you want
+      description: The behavior you want. Describe the shape you have in mind if you have one.
+    validations:
+      required: true

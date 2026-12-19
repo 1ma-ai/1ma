@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in 1ma does not work the way it should.
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please read [docs/filing-issues.md](https://github.com/1ma-ai/1ma/blob/main/docs/filing-issues.md) first. Short and precise beats long and vague.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What you did, what happened, what you expected. Two or three sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 1ma version and OS
+      description: The version from About 1ma in the app menu or `1ma --version`, and your operating system. Name the agent provider if an agent is involved.
+      placeholder: |
+        - 1ma 0.52.1 (desktop app), macOS 26
+        - Claude Code
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered and minimal. Exact clicks, commands or prompt text.
+      placeholder: |
+        1. Open a project and start a task with Codex.
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs actual
+      description: What you expected, then what happened. Paste error text verbatim; attach a screenshot for visual bugs and say what to look at.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (optional)
+      description: Trimmed lines from ~/.1ma/logs (Local Logs in the app menu opens the folder). Remove tokens, keys and anything private before pasting.
+      render: text
