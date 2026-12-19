@@ -17,7 +17,7 @@ selection, and a provider fallback model is sent as an explicit choice.
  .../app/src/hooks/useThreadCreationOptions.ts |  60 +++
  .../thread-detail-prompt-area-harness.tsx     |  32 +-
  .../ThreadDetailPromptArea.test.tsx           | 449 +++++++++++++++++-
- .../thread-detail/ThreadDetailPromptArea.tsx  |  78 +--
+ .../thread-detail/ThreadDetailPromptArea.tsx  |  80 ++--
  .../providers/plugin-provider-registration.ts |   3 +
  .../plugin-provider-registration.test.ts      |  17 +
  .../first-party-provider-plugins.test.ts      |   1 +
@@ -25,7 +25,7 @@ selection, and a provider fallback model is sent as an explicit choice.
  packages/plugin-sdk/src/backend-contract.ts   |   1 +
  .../plugin-sdk/src/internal/host-policy.ts    |   4 +
  plugins/provider-codex/server.ts              |   2 +-
- 15 files changed, 724 insertions(+), 69 deletions(-)
+ 15 files changed, 725 insertions(+), 70 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/FollowUpPromptBox.tsx b/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
 index 7aeb0ac..d6d73cc 100644
@@ -184,7 +184,7 @@ index 3a494fc..450b52a 100644
      const selection = selectWithDaybreak("luna", { daybreak: false });
      expect(selection.selectedModel).toBe("luna");
 diff --git a/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts b/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
-index 6d97d6c..e3081df 100644
+index 6d97d6c..1694eb0 100644
 --- a/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
 +++ b/apps/app/src/hooks/thread-creation-options/model-catalog-selection.ts
 @@ -24,6 +24,8 @@ interface ResolveModelCatalogSelectionArgs {
@@ -277,8 +277,8 @@ index 6d97d6c..e3081df 100644
 -    availableModels.find((model) => model.model === selectedModel) ??
 -    availableModels.find((model) => model.isDefault) ??
 -    availableModels[0];
-+    modelNeedsConfirmation ||
-+    (preserveSelectedModel && selectedModel.length > 0)
++    (requireModelConfirmation || preserveSelectedModel) &&
++    selectedModel.length > 0
 +      ? matchingModel
 +      : (matchingModel ??
 +        availableModels.find((model) => model.isDefault) ??
@@ -1088,7 +1088,7 @@ index 92f9282..1f31c63 100644
 +  });
 +});
 diff --git a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
-index 3a8d09f..47018a2 100644
+index 3a8d09f..c9c9d61 100644
 --- a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx
 @@ -103,7 +103,10 @@ import {
@@ -1164,7 +1164,13 @@ index 3a8d09f..47018a2 100644
      initialServiceTier: defaultExecutionOptions?.serviceTier,
      initialReasoningLevel: defaultExecutionOptions?.reasoningLevel,
      initialPermissionMode: defaultExecutionOptions?.permissionMode,
-@@ -837,7 +846,13 @@ export function ThreadDetailPromptArea({
+@@ -832,12 +841,18 @@ export function ThreadDetailPromptArea({
+   >(null);
+   const isFallbackModelActive =
+     !isHandoffSelection &&
+-    selectedProviderId === thread.providerId &&
++    (selectedProviderId || thread.providerId) === thread.providerId &&
+     modelFallback !== null &&
      overriddenFallbackIdentity !== fallbackIdentity;
    const effectiveSelectedModel = isFallbackModelActive
      ? modelFallback.fallbackModel
