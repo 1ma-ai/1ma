@@ -1,0 +1,268 @@
+#!/usr/bin/python3 -I
+"""Nightly company backup and offline recovery on a fresh VM."""
+from contextlib import closing, contextmanager
+from datetime import datetime
+import fcntl
+import grp
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import signal
+import socket
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+TAG = "1ma-nightly"
+STATE = "var/lib/1ma-backup"
+SKIP_DIRS = {".cache", "cache", "__pycache__", "tmp", ".tmp", "temp"}
+SKIP_SUFFIXES = (".tmp", ".temp", ".swp", "~")
+SQLITE = b"SQLite format 3\0"
+
+
+@contextmanager
+def errors(code):
+    # Exceptions and tool diagnostics can contain file names or credentials.
+    try:
+        yield
+    except Exception:
+        sys.exit(code)
+
+
+def credentials(path):
+    with errors("credentials-invalid"):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as file:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600):
+                sys.exit("credentials-invalid")
+            env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/root")}
+            for line in file.read().splitlines():
+                if not line or line.startswith("#"):
+                    continue
+                key, sep, value = line.partition("=")
+                if not sep or not re.fullmatch(r"(RESTIC|AWS)_[A-Z0-9_]+", key) or key in env:
+                    sys.exit("credentials-invalid")
+                env[key] = value
+            if not env.get("RESTIC_REPOSITORY") or not env.get("RESTIC_PASSWORD"):
+                sys.exit("credentials-invalid")
+            return env
+
+
+def restic(env, command, *args, cwd=None):
+    with errors(command + "-failed"):
+        output = subprocess.PIPE if command == "snapshots" else subprocess.DEVNULL
+        return subprocess.run(
+            ["restic", command, *args], env=env, cwd=cwd, check=True,
+            stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
+        ).stdout
+
+
+def copy_file(source, dest):
+    with source.open("rb") as file:
+        header = file.read(16)
+        if header != SQLITE:
+            with dest.open("xb") as target:
+                target.write(header)
+                shutil.copyfileobj(file, target)
+            return
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
+        with closing(sqlite3.connect(dest)) as target:
+            db.backup(target, pages=256)
+
+
+def sidecar(path):
+    base, _, suffix = path.name.rpartition("-")
+    if not base or suffix not in {"wal", "shm", "journal"}:
+        return False
+    if base.endswith((".db", ".sqlite", ".sqlite3")):
+        return True
+    main = path.with_name(base)
+    if main.is_symlink() or not main.is_file():
+        return False
+    with main.open("rb") as file:
+        return file.read(16) == SQLITE
+
+
+def stage(source, dest, owners, tree=None):
+    info = source.lstat()
+    mode = info.st_mode
+    if stat.S_ISDIR(mode):
+        dest.mkdir()
+        for child in source.iterdir():
+            name = child.name
+            if name.endswith(SKIP_SUFFIXES) or ".tmp-" in name or sidecar(child):
+                continue
+            if tree == "proxy" and name == "vendor.new":
+                continue
+            payload = tree == "service" and name in {"release", "releases", "worker", "worker-payloads"}
+            if (name in SKIP_DIRS or payload) and child.is_dir():
+                continue
+            stage(child, dest / name, owners)
+    elif stat.S_ISREG(mode):
+        copy_file(source, dest)
+    elif stat.S_ISLNK(mode):
+        dest.symlink_to(os.readlink(source))
+    else:
+        return
+    owners["entries"] += 1
+    owners["users"].add(info.st_uid)
+    owners["groups"].add(info.st_gid)
+    os.lchown(dest, info.st_uid, info.st_gid)
+    if not stat.S_ISLNK(mode):
+        dest.chmod(stat.S_IMODE(mode))
+        os.utime(dest, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+
+def mark(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as file:
+        try:
+            file.write(str(value) + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+            os.replace(file.name, path)
+        finally:
+            Path(file.name).unlink(missing_ok=True)
+
+
+def backup(env, roots, state):
+    with errors("stage-failed"), tempfile.TemporaryDirectory(dir=state) as folder:
+        owners = {"entries": 0, "users": set(), "groups": set()}
+        for name, source in roots.items():
+            if not stat.S_ISDIR(source.lstat().st_mode):
+                sys.exit("stage-failed")
+            stage(source, Path(folder) / name, owners, name)
+        # System accounts may receive different numeric IDs on a replacement VM.
+        (Path(folder) / "owners.json").write_text(json.dumps({
+            "entries": owners["entries"],
+            "users": {uid: pwd.getpwuid(uid).pw_name for uid in owners["users"]},
+            "groups": {gid: grp.getgrgid(gid).gr_name for gid in owners["groups"]},
+        }))
+        restic(env, "backup", "--host", socket.gethostname(), "--tag", TAG,
+               "--group-by", "tags", ".", cwd=folder)
+    restic(env, "forget", "--tag", TAG, "--group-by", "tags", "--keep-daily", "14", "--prune")
+    mark(state / "last-success", int(time.time()))
+
+
+def require_stopped():
+    with errors("services-not-stopped"):
+        for unit in ("company.service", "1ma-proxy.service"):
+            result = subprocess.run(
+                ["systemctl", "show", "--property=ActiveState", "--value", unit],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
+            )
+            if result.stdout.strip() != b"inactive":
+                sys.exit("services-not-stopped")
+
+
+def snapshot_id(env, requested):
+    with errors("snapshot-invalid"):
+        snapshots = json.loads(restic(env, "snapshots", "--json", "--tag", TAG))
+        if requested == "latest":
+            selected = max(snapshots, key=lambda row: datetime.fromisoformat(row["time"]))["id"]
+        else:
+            if not re.fullmatch("[0-9a-f]{8,64}", requested):
+                sys.exit("snapshot-invalid")
+            selected, = (row["id"] for row in snapshots if row["id"].startswith(requested))
+        if not re.fullmatch("[0-9a-f]{64}", selected):
+            sys.exit("snapshot-invalid")
+        return selected
+
+
+def restore_owners(folder, users, groups):
+    info = folder.lstat()
+    uid, gid = users[str(info.st_uid)], groups[str(info.st_gid)]
+    if (uid, gid) != (info.st_uid, info.st_gid):
+        os.lchown(folder, uid, gid)
+        if not stat.S_ISLNK(info.st_mode):
+            folder.chmod(stat.S_IMODE(info.st_mode))
+    entries = 1
+    if stat.S_ISDIR(info.st_mode):
+        for child in folder.iterdir():
+            entries += restore_owners(child, users, groups)
+    return entries
+
+
+def ensure_parent(path):
+    # A new /var/lib must be traversable even with the backup service's private umask.
+    if not path.parent.exists():
+        ensure_parent(path.parent)
+        path.parent.mkdir()
+        path.parent.chmod(0o755)
+
+
+def restore(env, roots, state, requested):
+    for dest in roots.values():
+        if dest.resolve() != dest or dest.is_symlink() or (dest.exists() and any(dest.iterdir())):
+            sys.exit("target-not-empty")
+    snapshot = snapshot_id(env, requested)
+    with errors("restore-failed"), tempfile.TemporaryDirectory(dir=state) as folder:
+        restic(env, "restore", snapshot, "--target", folder, "--verify")
+        owners = json.loads((Path(folder) / "owners.json").read_text())
+        users = {uid: pwd.getpwnam(name).pw_uid for uid, name in owners["users"].items()}
+        groups = {gid: grp.getgrnam(name).gr_gid for gid, name in owners["groups"].items()}
+        entries = 0
+        for name in roots:
+            tree = Path(folder) / name
+            if not stat.S_ISDIR(tree.lstat().st_mode):
+                sys.exit("restore-failed")
+            entries += restore_owners(tree, users, groups)
+        # restic can save a partial snapshot on exit 3. --verify only checks stored files.
+        if entries != owners["entries"]:
+            sys.exit("restore-failed")
+        require_stopped()
+        for name, dest in roots.items():
+            ensure_parent(dest)
+            (Path(folder) / name).rename(dest)
+    mark(state / "restored-from", json.dumps({"snapshot": snapshot, "time": int(time.time())}))
+
+
+def run(action, args, root):
+    os.umask(0o077)
+    with errors("operation-failed"):
+        if (action, len(args)) not in {("backup", 0), ("restore", 2)}:
+            sys.exit("usage")
+        env = credentials(root / "etc/1ma-backup.env")
+        target = root if action == "backup" else Path(args[1]).resolve(strict=True)
+        paths = json.loads(Path(__file__).with_name("paths.json").read_text())
+        if set(paths) != {"service", "proxy"}:
+            sys.exit("paths-invalid")
+        roots = {name: target / Path(path).relative_to("/") for name, path in paths.items()}
+        state = target / STATE
+        service, proxy = roots.values()
+        if any(path.resolve() != path for path in (state, service, proxy)):
+            sys.exit("target-not-empty" if action == "restore" else "paths-invalid")
+        if any(a.is_relative_to(b) or b.is_relative_to(a)
+               for a, b in ((service, proxy), (service, state), (proxy, state))):
+            sys.exit("paths-invalid")
+        if action == "restore":
+            require_stopped()
+        ensure_parent(state)
+        state.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(state, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if action == "backup":
+                backup(env, roots, state)
+            else:
+                restore(env, roots, state, args[0])
+        finally:
+            os.close(fd)
+
+
+def terminate(*_):
+    sys.exit("interrupted")
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0:
+        sys.exit("root-required")
+    signal.signal(signal.SIGTERM, terminate)
+    run(Path(sys.argv[0]).name, sys.argv[1:], Path("/"))
