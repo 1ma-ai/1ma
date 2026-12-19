@@ -109,3 +109,15 @@ test("bootstrap waits for settings and the end of the plugin load pass", () => {
   plugins.set("tasks", { status: "disabled" });
   assert.equal(pluginsReady(plugins, embedded), true);
 });
+
+test("the launcher must return ACP version 1 and create a real session without a prompt", async () => {
+  const { startSession } = await import("./worker.mjs");
+  const calls = [];
+  await startSession(async (id, method) => {
+    calls.push(method);
+    return id === 1 ? { protocolVersion: 1 } : { sessionId: "sentinel" };
+  });
+  assert.deepEqual(calls, ["initialize", "session/new"]);
+  await assert.rejects(startSession(async () => ({ protocolVersion: 2 })));
+  await assert.rejects(startSession(async () => ({ protocolVersion: 1, sessionId: "" })));
+});
