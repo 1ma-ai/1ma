@@ -38,6 +38,7 @@ import {
 } from "./src/routines/store.js";
 import { HOOKS_PATH } from "./src/routines/hooks.js";
 import { fakeGh, ghRefusal, type FakeHook } from "./src/routines/fake-gh.js";
+import { TelegramStore } from "./src/telegram/store.js";
 import { ROUTINE_TOOLS } from "./src/routines/tools.js";
 import { BotStore, INSTALLATION_OWNER } from "./src/store.js";
 import { assignmentOf, seenThread, topMove, type TreeRow } from "./src/ui/seen.js";
@@ -85,7 +86,10 @@ const reloadHost = async (harness: ReturnType<typeof createFakePluginHost>["harn
   return replaced;
 };
 
-function setup(settings: Record<string, number> = {}) {
+function setup(
+  settings: Record<string, number> = {},
+  telegramFetch?: Parameters<typeof botsPlugin>[4],
+) {
   const delivery = { immediate: true, queued: [] as SentLetter[] };
   const inQueue = new Set<SentLetter>();
   // The thread events bb records per conversation: turn requests, refusals
@@ -445,7 +449,7 @@ function setup(settings: Record<string, number> = {}) {
     },
   });
   const gh = fakeGh();
-  botsPlugin(host.bb, () => clock, undefined, gh.run);
+  botsPlugin(host.bb, () => clock, undefined, gh.run, telegramFetch);
   const { harness } = host;
   hosts.push(harness);
   const rpc = <T>(method: string, input: unknown = {}) =>
@@ -644,6 +648,7 @@ describe("the superagent seam", () => {
     await t.create("Main");
     expect((await t.configure("thr_x", { startToken: "made-up" })).tools.map(nameOf)).toEqual([
       ...ROUTINE_TOOLS,
+      "bot_package",
     ]);
   });
 });
@@ -1105,12 +1110,12 @@ describe("an old conversation bound to a bot", () => {
     },
   );
 
-  it("an unbound conversation gets only the skill that tells it how to become a bot, and the routine tools", async () => {
+  it("an unbound conversation gets the bot skill and the package and routine tools", async () => {
     const t = setup();
     await t.create("Marketer");
     const config = await t.configure("thr_free");
     expect(config).toMatchObject({ instructions: null, skills: ["1ma-bots"] });
-    expect(config.tools.map(nameOf)).toEqual([...ROUTINE_TOOLS]);
+    expect(config.tools.map(nameOf)).toEqual([...ROUTINE_TOOLS, "bot_package"]);
   });
 });
 
@@ -1310,7 +1315,7 @@ describe("pending bot continuations", () => {
       const first = await t.configure(thread.id);
       if (detach) {
         expect(first).toMatchObject({ instructions: null });
-        expect(first.tools.map(nameOf)).toEqual([...ROUTINE_TOOLS]);
+        expect(first.tools.map(nameOf)).toEqual([...ROUTINE_TOOLS, "bot_package"]);
         expect((await t.list()).bots[0]!.threads).toMatchObject([
           { threadId: "thr_source", completed: true },
         ]);
@@ -6102,7 +6107,10 @@ describe("bot mentions", () => {
       await expect(
         t.harness.registrations.hooks["message.dispatch"]!(pending(["coworkers:" + bot.id])),
       ).rejects.toThrow("write failed");
-      expect((await t.configure("thr_mention")).tools.map(nameOf)).toEqual([...ROUTINE_TOOLS]);
+      expect((await t.configure("thr_mention")).tools.map(nameOf)).toEqual([
+        ...ROUTINE_TOOLS,
+        "bot_package",
+      ]);
     } finally {
       bind.mockRestore();
     }
@@ -6348,7 +6356,10 @@ describe("routines set up from chat", () => {
 
   it("are offered to a task of no bot and to a bot's task", async () => {
     const t = await chat();
-    expect((await t.configure("thr_plain")).tools.map(nameOf)).toEqual([...ROUTINE_TOOLS]);
+    expect((await t.configure("thr_plain")).tools.map(nameOf)).toEqual([
+      ...ROUTINE_TOOLS,
+      "bot_package",
+    ]);
     await t.assign("thr_bot_task", t.bot.id);
     expect((await t.configure("thr_bot_task")).tools.map(nameOf)).toEqual(
       expect.arrayContaining([...ROUTINE_TOOLS, "bot_routines"]),
@@ -7934,5 +7945,327 @@ describe("routines on the owner's pages and in the terminal", () => {
     });
     expect(await deleted).toMatchObject({ exitCode: 0 });
     expect(getRoutine(t.store, routine.id)).toBeNull();
+  });
+});
+
+describe("ready bot packages", () => {
+  const pkg = {
+    format: 1,
+    id: "team",
+    version: 1,
+    name: "Team assistant",
+    role: "Answer staff",
+    goal: "Keep track",
+    instructions: "Answer only staff.",
+    memorySeed: "The week starts on Monday.",
+    approvalRules: { outward: "disabled" },
+    toolGrants: ["bot_read", "bot_memory_update"],
+    routines: [
+      {
+        key: "daily",
+        name: "Daily summary",
+        message: "Summarize updates",
+        cron: "0 17 * * *",
+        timezone: "Europe/Berlin",
+      },
+    ],
+  };
+  const install = (t: ReturnType<typeof setup>, item: unknown = pkg) =>
+    t.rpc<{ botId: string; conflicts: string[] }>("bots.v2.importPackage", { package: item });
+  const read = (t: ReturnType<typeof setup>, botId: string) =>
+    t.rpc<BotDetail>("bots.v2.get", { botId });
+  const exportOf = (t: ReturnType<typeof setup>, botId: string) =>
+    t.rpc("bots.v2.exportPackage", { botId });
+  const storeOf = (t: ReturnType<typeof setup>) =>
+    new BotStore(
+      t.bb.storage.database(),
+      () => START,
+      INSTALLATION_OWNER,
+      () => {},
+    );
+  it("installs the bundled assistant via CLI and reproduces its definition on an empty server", async () => {
+    const t = setup();
+    const result = await t.harness.behavior.runCli([
+      "package",
+      "import",
+      "--input",
+      JSON.stringify({ package: "team-assistant" }),
+    ]);
+    expect(result.exitCode).toBe(0);
+    const { botId } = JSON.parse(result.stdout!) as { botId: string };
+    const exported = await t.harness.behavior.runCli(["package", "export", botId]);
+    const definition = JSON.parse(exported.stdout!) as typeof pkg;
+    expect(definition).toMatchObject({
+      name: "Team assistant",
+      allGroupMembers: true,
+      approvalRules: pkg.approvalRules,
+      routines: [{ name: "Daily summary", cron: "0 17 * * *" }],
+    });
+    const empty = setup();
+    const copy = await install(empty, definition);
+    expect(await exportOf(empty, copy.botId)).toEqual(definition);
+    expect(await read(empty, copy.botId)).toMatchObject({
+      name: definition.name,
+      instructions: definition.instructions,
+      memory: definition.memorySeed,
+    });
+    expect(routinesOf(storeOf(empty), copy.botId)).toMatchObject([
+      { enabled: false, message: definition.routines[0]!.message },
+    ]);
+  });
+  it("updates managed fields and rules in place without exporting company data or losing access decisions", async () => {
+    const t = setup();
+    const { botId } = await install(t);
+    const store = storeOf(t);
+    const tg = new TelegramStore(store.database);
+    const token = "sentinel-credential";
+    tg.connect({ botId, token, username: "example", tgBotId: 91, offset: 50, at: START });
+    tg.claim(botId, { tgId: 42, name: "Owner", language: "en" });
+    tg.addPerson(botId, 42, { tgId: 43, name: "Member", username: null }, START);
+    tg.requestAccess({
+      botId,
+      id: "req",
+      ownerTgId: 42,
+      person: { tgId: 44, name: "Visitor", username: null, language: "en" },
+      at: START,
+    });
+    tg.deliveredAccess("req", 5, "request");
+    tg.declineAccess(botId, "req", 42, 5, START);
+    await t.assign("thr_chat", botId);
+    tg.link({ botId, key: "chat", threadId: "thr_chat", chatId: 43 }, START);
+    const original = store.get(botId);
+    store.update({
+      botId,
+      expectedRevision: original.revision,
+      role: "Local",
+      memory: "Private company facts",
+    });
+    const routine = routinesOf(store, botId)[0]!;
+    updateRoutine(store, routine.id, { name: "Local name" }, START);
+    expect(await exportOf(t, botId)).toEqual(pkg);
+    const updated = {
+      ...pkg,
+      version: 2,
+      role: "Central",
+      instructions: "New instructions",
+      memorySeed: "New seed",
+      toolGrants: ["bot_read"],
+      approvalRules: { outward: "requester-or-responsible" },
+      routines: [
+        { ...pkg.routines[0], name: "New name", message: "New routine", cron: "0 18 * * *" },
+      ],
+    };
+    const result = await install(t, updated);
+    expect(result.botId).toBe(botId);
+    expect(result.conflicts.toSorted()).toEqual(["memorySeed", "role", "routines.daily.name"]);
+    expect(store.get(botId)).toMatchObject({
+      instructions: updated.instructions,
+      role: "Local",
+      memory: "Private company facts",
+      conversations: 1,
+    });
+    expect(routinesOf(store, botId)).toMatchObject([
+      {
+        id: routine.id,
+        name: "Local name",
+        message: "New routine",
+        trigger: { cron: "0 18 * * *" },
+      },
+    ]);
+    expect(await exportOf(t, botId)).toEqual(updated);
+    expect(tg.bot(botId)).toMatchObject({ token, offset: 50, owner: { tgId: 42 } });
+    expect(tg.person(botId, 43)?.name).toBe("Member");
+    expect(tg.accessRequest(botId, 44)?.state).toBe("declined");
+    expect(tg.conversation("chat")?.threadId).toBe("thr_chat");
+    expect((await t.configure("thr_chat")).tools.map(nameOf)).toEqual(["bot_read"]);
+    await expect(
+      t.harness.behavior.callAgentTool(
+        "bot_memory_update",
+        { action: "append", fact: "No" },
+        { threadId: "thr_chat" },
+      ),
+    ).rejects.toThrow();
+    expect(
+      (
+        await t.harness.behavior.runCli(["call", "bot_telegram_send", "--input", '{"text":"no"}'], {
+          threadId: "thr_chat",
+        })
+      ).stderr,
+    ).toContain("grant");
+    expect((await install(t, updated)).botId).toBe(botId);
+    expect(routinesOf(store, botId)).toHaveLength(1);
+    await expect(install(t)).rejects.toThrow();
+  });
+  it("refuses bad versions, unsafe grants, extra data, duplicate keys and invalid schedules without partial writes", async () => {
+    const t = setup();
+    const { botId } = await install(t);
+    const original = await read(t, botId);
+    const routine = pkg.routines[0]!;
+    for (const bad of [
+      { format: 2 },
+      { version: 1 },
+      { people: [] },
+      { token: "unwanted" },
+      { toolGrants: ["bot_telegram_send"] },
+      { approvalRules: { outward: "anyone" } },
+      { routines: [routine, routine] },
+      {
+        routines: [
+          { ...routine, message: "changed" },
+          { ...routine, key: "other", cron: "* * * * *" },
+        ],
+      },
+    ]) {
+      await expect(
+        install(t, { ...pkg, instructions: "changed", version: 2, ...bad }),
+      ).rejects.toThrow();
+      expect(await read(t, botId)).toEqual(original);
+      expect(await exportOf(t, botId)).toEqual(pkg);
+      expect(routinesOf(storeOf(t), botId)).toMatchObject([{ message: routine.message }]);
+    }
+    await expect(
+      install(t, { ...pkg, id: "broken", routines: [{ ...routine, cron: "* * * * *" }] }),
+    ).rejects.toThrow();
+    expect((await t.list()).bots).toHaveLength(1);
+  });
+  it("rolls back earlier writes when the last schedule cannot fit and forgets the package with its bot", async () => {
+    const t = setup();
+    const { botId } = await install(t);
+    const store = storeOf(t);
+    const original = store.get(botId);
+    for (let i = 1; i < 20; i++)
+      createRoutine(
+        store,
+        {
+          botId,
+          name: "Local",
+          message: "Keep",
+          trigger: { type: "schedule", cron: "0 9 * * *", timezone: "UTC" },
+          enabled: false,
+        },
+        START,
+      );
+    const first = pkg.routines[0]!;
+    await expect(
+      install(t, {
+        ...pkg,
+        version: 2,
+        instructions: "Changed",
+        routines: [
+          { ...first, message: "Changed" },
+          { ...first, key: "extra" },
+        ],
+      }),
+    ).rejects.toThrow();
+    expect(store.get(botId)).toEqual(original);
+    expect(routinesOf(store, botId).map((r) => r.message)).not.toContain("Changed");
+    expect(await exportOf(t, botId)).toEqual(pkg);
+    await t.rpc("bots.v1.remove", { botId });
+    expect((await install(t)).botId).not.toBe(botId);
+  });
+  it("provisions from a local secure form only outside tasks, removes it on error and never quotes credentials", async () => {
+    const t = setup();
+    const { botId } = await t.rpc<{ botId: string }>("bots.v2.importPackage", {
+      package: pkg,
+      newChat: {
+        projectId: "proj_a",
+        execution: { providerId: "provider", model: "model", reasoningLevel: "medium" },
+        permissionMode: "accept-edits",
+      },
+    });
+    const cli = (argv: string[], threadId?: string) =>
+      t.harness.behavior.runCli(argv, threadId ? { threadId } : {});
+    expect((await cli(["telegram", "prepare", botId], "thr_chat")).exitCode).not.toBe(0);
+    const prepared = await cli(["telegram", "prepare", botId]);
+    const { file, ticket } = JSON.parse(prepared.stdout!) as { file: string; ticket: string };
+    const phone = "+12025550123";
+    writeFileSync(file, `TELEGRAM_BOT_TOKEN='sentinel-invalid'\nTELEGRAM_OWNER_PHONE='${phone}'\n`);
+    const args = ["telegram", "provision", botId, ticket];
+    expect((await cli(args, "thr_chat")).exitCode).not.toBe(0);
+    expect(existsSync(file)).toBe(true);
+    const failed = await cli(args);
+    expect(failed.exitCode).not.toBe(0);
+    expect(existsSync(file)).toBe(false);
+    expect(JSON.stringify(failed)).not.toContain(phone);
+    expect(JSON.stringify(failed)).not.toContain("sentinel-invalid");
+  });
+  it("keeps setup credentials off every public surface and denies plugin callers", async () => {
+    const token = "123456789:AAHmarkerTokenValue_abcdefghijklmnopqrst";
+    const phone = "+12025550123";
+    const t = setup(
+      {},
+      async (url) =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            result: url.endsWith("/getMe") ? { id: 234, is_bot: true, username: "team_bot" } : true,
+          }),
+        ),
+    );
+    const input = {
+      package: pkg,
+      newChat: {
+        projectId: "proj_a",
+        execution: { providerId: "provider", model: "model", reasoningLevel: "medium" },
+        permissionMode: "accept-edits",
+      },
+    };
+    const { botId } = await t.rpc<{ botId: string }>("bots.v2.importPackage", input);
+    const prepared = await t.rpc<{ file: string; ticket: string }>("bots.v2.telegramPrepare", {
+      botId,
+    });
+    writeFileSync(
+      prepared.file,
+      `TELEGRAM_BOT_TOKEN='${token}'\nTELEGRAM_OWNER_PHONE='${phone}'\n`,
+    );
+    for (const [method, args] of [
+      ["bots.v2.importPackage", input],
+      ["bots.v2.exportPackage", { botId }],
+      ["bots.v2.telegramPrepare", { botId }],
+      ["bots.v2.telegramProvision", { botId, ticket: prepared.ticket }],
+      ["bots.v2.telegramCode", { botId }],
+    ] as const)
+      await expect(
+        t.harness.behavior.callRpc(method, args, {
+          experimental_caller: { kind: "plugin", pluginId: "other" },
+        }),
+      ).rejects.toThrow(strings.routines.ownerOnly);
+    const result = await t.rpc<{ pairCode: string }>("bots.v2.telegramProvision", {
+      botId,
+      ticket: prepared.ticket,
+    });
+    expect(result).toMatchObject({
+      pairCode: expect.stringMatching(/^pair \d{6}$/u),
+      username: "team_bot",
+    });
+    expect(existsSync(prepared.file)).toBe(false);
+    const cli = await t.harness.behavior.runCli(["telegram", "code", botId]);
+    expect(JSON.parse(cli.stdout)).toEqual({ pairCode: result.pairCode });
+    await t.assign("thr_worker", botId);
+    const config = await t.configure("thr_worker");
+    const visible = JSON.stringify([
+      prepared,
+      result,
+      cli,
+      await exportOf(t, botId),
+      config.instructions,
+      t.notes,
+      t.harness.inspection.logEntries,
+    ]);
+    expect(visible).not.toContain(phone.slice(1));
+    expect(visible).not.toContain(token);
+  });
+  it("permits package tools only in an owner turn outside a bot", async () => {
+    const t = setup();
+    const call = (input: unknown) =>
+      t.harness.behavior.callAgentTool("bot_package", input, { threadId: "thr_management" });
+    const input = { action: "import", package: pkg };
+    t.recordTurn("thr_management", "user", null, "start", { originPluginId: "1ma-bots" });
+    await expect(call(input)).rejects.toThrow();
+    t.recordTurn("thr_management", "user", null);
+    const { botId } = JSON.parse(String(await call(input))) as { botId: string };
+    expect(JSON.parse(String(await call({ action: "export", botId })))).toEqual(pkg);
+    await t.assign("thr_management", botId);
+    await expect(call(input)).rejects.toThrow();
   });
 });

@@ -160,6 +160,7 @@ export interface TelegramBot {
   owner: { tgId: number; name: string; language: string } | null;
   offset: number;
   connectedAt: number;
+  phoneHash: string | null;
 }
 
 interface BotRow {
@@ -173,6 +174,7 @@ interface BotRow {
   owner_language: string | null;
   update_offset: number;
   connected_at: number;
+  phone_hash: string | null;
 }
 
 const botOf = (row: BotRow | undefined): TelegramBot | null =>
@@ -194,6 +196,7 @@ const botOf = (row: BotRow | undefined): TelegramBot | null =>
               },
         offset: row.update_offset,
         connectedAt: row.connected_at,
+        phoneHash: row.phone_hash,
       };
 
 export interface Conversation {
@@ -368,6 +371,7 @@ export class TelegramStore {
     tgBotId: number;
     username: string;
     token: string;
+    phoneHash?: string | null;
     offset: number;
     at: number;
   }): void {
@@ -375,10 +379,18 @@ export class TelegramStore {
       this.forget(args.botId);
       this.db
         .prepare(
-          `INSERT INTO telegram_bots (bot_id, tg_bot_id, username, token, state, update_offset, connected_at)
-           VALUES (?, ?, ?, ?, 'waiting_for_pair', ?, ?)`,
+          `INSERT INTO telegram_bots (bot_id, tg_bot_id, username, token, state, update_offset, connected_at, phone_hash)
+           VALUES (?, ?, ?, ?, 'waiting_for_pair', ?, ?, ?)`,
         )
-        .run(args.botId, args.tgBotId, args.username, args.token, args.offset, args.at);
+        .run(
+          args.botId,
+          args.tgBotId,
+          args.username,
+          args.token,
+          args.offset,
+          args.at,
+          args.phoneHash ?? null,
+        );
     })();
   }
 
@@ -397,14 +409,18 @@ export class TelegramStore {
   }
 
   // Only the first claim counts.
-  claim(botId: string, owner: { tgId: number; name: string; language: string }): boolean {
+  claim(
+    botId: string,
+    owner: { tgId: number; name: string; language: string },
+    phoneHash: string | null = null,
+  ): boolean {
     return (
       this.db
         .prepare(
-          `UPDATE telegram_bots SET owner_tg_id = ?, owner_name = ?, owner_language = ?, state = 'connected'
-           WHERE bot_id = ? AND owner_tg_id IS NULL AND state = 'waiting_for_pair'`,
+          `UPDATE telegram_bots SET owner_tg_id = ?, owner_name = ?, owner_language = ?, state = 'connected', phone_hash=NULL
+           WHERE bot_id = ? AND owner_tg_id IS NULL AND state = 'waiting_for_pair' AND phone_hash IS ?`,
         )
-        .run(owner.tgId, owner.name, owner.language, botId).changes === 1
+        .run(owner.tgId, owner.name, owner.language, botId, phoneHash).changes === 1
     );
   }
 
