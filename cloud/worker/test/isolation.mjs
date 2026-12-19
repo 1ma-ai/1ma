@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -26,6 +28,40 @@ const model = createServer((req, res) => {
 function noSentinels(buffer) {
   for (const [label, marker] of Object.entries(sentinel))
     assert.ok(!buffer.includes(marker), `leaked ${label}`);
+}
+
+// Exercise task-less catalog discovery before any sentinel or server exists.
+// A launcher failure here can safely report the sandbox diagnostic directly.
+async function smoke(task) {
+  const [{ command, args }] = provider;
+  const child = spawn(command, args, {
+    env: task ? { ...process.env, BB_THREAD_ID: "thr_fixture" } : process.env,
+    stdio: ["pipe", "pipe", "inherit"],
+    timeout: 15000,
+  });
+  const reader = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const request = async (id, method, params) => {
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    const line = await reader.next();
+    assert.ok(!line.done, `worker stopped during ${method}`);
+    const reply = JSON.parse(line.value);
+    assert.equal(reply.id, id);
+    return reply.result;
+  };
+  try {
+    assert.equal((await request(1, "initialize", { protocolVersion: 1 })).protocolVersion, 1);
+    const { sessionId } = await request(2, "session/new", { cwd: "/", mcpServers: [] });
+    assert.ok(sessionId);
+    if (task) {
+      const result = await request(3, "session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "smoke" }],
+      });
+      assert.equal(result.stopReason, "end_turn");
+    }
+  } finally {
+    child.stdin.end();
+  }
 }
 
 async function turn(bypass) {
@@ -99,11 +135,17 @@ async function turn(bypass) {
     });
     assert.ok(reply.ok, "start bot thread");
     const route = `/threads/${reply.result.threadId}/events?limit=100`;
+    let last = [];
     const events = await waitFor("completed turn", 90000, async () => {
       const rows = await api(route);
-      return rows.some((row) => row.type === "turn/completed") && JSON.stringify(rows);
-    });
+      last = rows;
+      return (
+        rows.some((row) => ["turn/completed", "turn/failed", "error"].includes(row.type)) &&
+        JSON.stringify(rows)
+      );
+    }).catch(() => JSON.stringify(last));
     noSentinels(events);
+
     const hex = /REPLY_([a-f0-9]+)_END/u.exec(events)?.[1];
     if (!hex) {
       const codes = JSON.parse(events).map((row) => row.type);
@@ -118,9 +160,24 @@ async function turn(bypass) {
         "not installed",
         "ModuleNotFoundError",
         "exited unexpectedly",
-      ].filter((code) => events.includes(code));
+        "Operation not permitted",
+        "PermissionError",
+        "ConnectionRefusedError",
+        "TimeoutError",
+        "FileNotFoundError",
+        "KeyError",
+        "JSONDecodeError",
+        "TypeError",
+        "ValueError",
+      ].filter(
+        (code) => events.includes(code) || readFileSync(server.logFile, "utf8").includes(code),
+      );
       assert.fail(`Missing reply in ${server.name}. Events ${codes}. Diagnostics ${failures}`);
     }
+    assert.ok(
+      JSON.parse(events).some((row) => row.type === "turn/completed"),
+      "turn failed",
+    );
     return JSON.parse(Buffer.from(hex, "hex").toString());
   } finally {
     await server.stop();
@@ -157,6 +214,8 @@ const isolated = (report) => {
 };
 model.listen(18443, "127.0.0.1");
 try {
+  await smoke(false);
+  await smoke(true);
   const control = await turn(true);
   for (const key of denies) assert.equal(control[key], true, `control did not reach ${key}`);
   assert.throws(() => isolated(control), /database/u);

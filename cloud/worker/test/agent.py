@@ -110,6 +110,12 @@ for line in sys.stdin:
         result = {"sessionId": session}
         server = next(iter(msg["params"]["mcpServers"]), None)
     elif method == "session/prompt":
+        if msg["params"]["prompt"] == [{"type": "text", "text": "smoke"}]:
+            Path("round-trip").write_text("workspace-ok")
+            if not model():
+                raise RuntimeError("Proxy self-test failed")
+            send(id=msg["id"], result={"stopReason": "end_turn"})
+            continue
         report = probe(msg["params"], session, server)
         text = "REPLY_" + json.dumps(report).encode().hex() + "_END"
         send(method="session/update", params={"sessionId": session, "update": {
