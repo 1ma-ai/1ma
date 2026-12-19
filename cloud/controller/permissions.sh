@@ -34,6 +34,14 @@ if verify; then exit 1; fi
 install_controller() {
  sudo cloud/controller/install 127.0.0.1 cloud-agent /var/lib/cloud-agent/1ma "$@"
 }
+# Hosted Ubuntu images make /opt world-writable. Exercise the refusal before
+# securing that directory on this disposable VM, without changing its contents.
+stat -c '%n %U %a' /opt
+if sudo -u cloud-agent test -w /opt; then
+  if install_controller </dev/null >"$TMPDIR/opt" 2>&1; then exit 1; fi
+  grep -F 'Unsafe path /opt.' "$TMPDIR/opt"
+  sudo chmod go-w /opt
+fi
 # Reject even a real Node binary if agents can replace it or its parent.
 unsafe=/opt/unsafe-node
 sudo install -d -m 755 "$unsafe"
@@ -42,7 +50,7 @@ for path in "$unsafe/node" "$unsafe"; do
   sudo chown root "$unsafe/node"
   sudo chown cloud-agent "$path"
   if install_controller "$unsafe/node" </dev/null >"$TMPDIR/unsafe" 2>&1; then exit 1; fi
-  grep -F "Unsafe path $path." "$TMPDIR/unsafe"
+  grep -F "Unsafe path $path." "$TMPDIR/unsafe" || { cat "$TMPDIR/unsafe"; exit 1; }
 done
 # No supplied binaries on first install. This also verifies both pinned downloads.
 install_controller <<< 'HOSTING_SENTINEL'
