@@ -52,6 +52,7 @@ import { createTelegram, TELEGRAM_TOOLS } from "./src/telegram/service.js";
 import { slackApiBase, slackClient, type SlackClient } from "./src/slack/client.js";
 import { createSlack, SLACK_PATH, SLACK_TOOLS, slackAllowBase } from "./src/slack/service.js";
 import { turnRequests, TURN_EVENT_TYPES } from "./src/chat/turns.js";
+import type { PromptResolution } from "./src/chat/prompts.js";
 import {
   acceptDelivery,
   cancelLetters,
@@ -2237,6 +2238,26 @@ export default function botsPlugin(
   const handoffs = handoffStore(db);
   for (const tool of keyTools(keyHost, handoffs)) registerTool(tool);
 
+  // Requests a task waits on, answered from a chat's buttons.
+  const interactions = {
+    threadTitle: async (threadId: string) => (await bb.sdk.threads.get({ threadId })).title ?? "",
+    resolveInteraction: async (
+      threadId: string,
+      interactionId: string,
+      resolution: PromptResolution,
+    ) => {
+      await bb.sdk.threads.interactions.resolve({ threadId, interactionId, resolution });
+    },
+    interactionStatus: async (threadId: string, interactionId: string) => {
+      const interaction = await bb.sdk.threads.interactions
+        .get({ threadId, interactionId })
+        .catch((error: unknown) => {
+          if (missing(error)) return null;
+          throw error;
+        });
+      return interaction?.status ?? null;
+    },
+  };
   const telegram = createTelegram({
     db,
     pluginId: bb.pluginId,
@@ -2296,19 +2317,7 @@ export default function botsPlugin(
       }
     },
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
-    threadTitle: async (threadId) => (await bb.sdk.threads.get({ threadId })).title ?? "",
-    resolveInteraction: async (threadId, interactionId, resolution) => {
-      await bb.sdk.threads.interactions.resolve({ threadId, interactionId, resolution });
-    },
-    interactionStatus: async (threadId, interactionId) => {
-      const interaction = await bb.sdk.threads.interactions
-        .get({ threadId, interactionId })
-        .catch((error: unknown) => {
-          if (missing(error)) return null;
-          throw error;
-        });
-      return interaction?.status ?? null;
-    },
+    ...interactions,
   });
   for (const tool of telegram.tools) registerTool(tool);
   bb.events.on("thread.idle", ({ thread, lastAssistantText }) =>
@@ -2381,6 +2390,7 @@ export default function botsPlugin(
         .threadId;
     },
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
+    ...interactions,
   });
   for (const tool of slack.tools) registerTool(tool);
   bb.events.on("thread.idle", ({ thread, lastAssistantText }) =>
@@ -2388,6 +2398,10 @@ export default function botsPlugin(
   );
   bb.events.on("thread.failed", ({ thread }) => slack.onFailed(thread.id));
   bb.events.on("thread.deleted", ({ thread }) => slack.forgetThread(thread.id));
+  bb.events.on("thread.active", ({ thread }) => slack.onActive(thread.id));
+  bb.events.on("interaction.pending", ({ thread, interaction }) =>
+    slack.onPending(thread.id, interaction),
+  );
   bb.http.route("GET", SLACK_PATH, (c) => slack.allow(c.req.raw), { auth: "none" });
   bb.background.service(SLACK_SERVICE, { start: (signal) => slack.serve(signal) });
   const ownerRoutines = routineActions(routineHost);

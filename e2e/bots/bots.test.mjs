@@ -1125,6 +1125,53 @@ describe("a bot's Slack app", () => {
       "the agent never saw a token or secret",
     );
   });
+
+  it("asks the owner in Slack before a command and goes on after Allow", async () => {
+    // The direct message is one conversation: this goes into its task.
+    await slack.deliver({
+      type: "message",
+      channel_type: "im",
+      channel: SLACK_DM,
+      user: SLACK_OWNER,
+      text: "[stub:ask Build from Slack]",
+      ts: `${Math.floor(Date.now() / 1000)}.000300`,
+    });
+    const asked = await waitFor(
+      "the approval in Slack",
+      60 * SECOND,
+      async () =>
+        slack
+          .calls("chat.postMessage")
+          .find((call) => (call.params.blocks ?? "").includes('"type":"actions"')) ?? null,
+    );
+    assert.equal(asked.params.channel, SLACK_DM);
+    assert.match(asked.params.text, /^"Relay" asks for permission:\n/u);
+    const buttons = JSON.parse(asked.params.blocks).find(
+      (block) => block.type === "actions",
+    ).elements;
+    assert.deepEqual(
+      buttons.map((button) => button.text.text),
+      ["Allow", "Deny"],
+    );
+    await slack.press(SLACK_OWNER, SLACK_DM, asked.result.ts, buttons[0].action_id);
+    const decided = await waitFor(
+      "the task to go on",
+      60 * SECOND,
+      async () =>
+        stubRecords().find(
+          (entry) => entry.kind === "asked" && entry.title === "Build from Slack",
+        ) ?? null,
+    );
+    assert.equal(decided.outcome?.optionId, "allow", "Allow in Slack allowed the command");
+    const updated = await waitFor(
+      "the approval closed in Slack",
+      60 * SECOND,
+      async () => slack.calls("chat.update").at(-1)?.params ?? null,
+    );
+    assert.equal(updated.ts, asked.result.ts);
+    assert.equal(updated.text, `${asked.params.text}\n\n✓ Allowed by Owner`);
+    assert.equal(updated.blocks.includes('"type":"actions"'), false, "the buttons are gone");
+  });
 });
 
 describe("1ma-sidebar with the bots block", () => {

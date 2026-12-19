@@ -215,9 +215,9 @@ describe("1000 bots and 50 000 conversations", () => {
       20,
     );
     // Four of them read the new bot's setup for the note to the thread; two
-    // end the thread's Telegram conversation and its requests there, one its
-    // Slack conversation.
-    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 22);
+    // end the thread's Telegram conversation and its requests there, two its
+    // Slack conversation and its requests there.
+    await write("bots.v1.assign", { threadId: moved, botId: botId(501), place: "first" }, 23);
     await write("bots.v1.setCompleted", { threadId: thread, completed: true }, 8);
     await write("bots.v1.setCompleted", { threadId: thread, completed: false }, 8);
     expect(
@@ -246,7 +246,7 @@ describe("1000 bots and 50 000 conversations", () => {
           lastAssistantText: null,
         } as never);
       });
-      expect(sql).toBeLessThanOrEqual(event === "thread.deleted" ? 8 : 5);
+      expect(sql).toBeLessThanOrEqual(event === "thread.deleted" ? 9 : 6);
       expect(t.harness.experimental_rpcInvalidations).toHaveLength(before);
     },
   );
@@ -304,10 +304,10 @@ describe("1000 bots and 50 000 conversations", () => {
   });
 
   it("removing a bot costs the same however many there are", async () => {
-    // Seven of them are Slack's and ten Telegram's: the bot's rows, one table
+    // Eight of them are Slack's and ten Telegram's: the bot's rows, one table
     // each, and its secure forms in flight.
     const { sql } = await t.rpc("bots.v1.remove", { botId: botId(0) });
-    expect(sql).toBeLessThanOrEqual(28);
+    expect(sql).toBeLessThanOrEqual(29);
     expect(t.db.prepare("SELECT COUNT(*) AS n FROM bot_threads").get()).toEqual({
       n: CONVERSATIONS - EACH,
     });

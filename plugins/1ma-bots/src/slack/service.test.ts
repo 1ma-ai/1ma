@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { slackAgentText, slackText } from "../../strings.js";
 import { handoffStore } from "../integration-keys.js";
 import { MIGRATIONS } from "../store.js";
+import { DETAIL_MAX } from "../chat/prompts.js";
 import type { TurnRequest } from "../chat/turns.js";
 import { SlackApiError, type SlackClient, type SlackEnvelope } from "./client.js";
 import { MARKDOWN_MAX } from "./markdown.js";
@@ -203,8 +204,12 @@ function setup(options: { db?: Database.Database } = {}) {
   const started: { botId: string; message: string; title: string; threadId: string }[] = [];
   const turns = new Map<string, TurnRequest[] | null>();
   const pages: string[] = [];
+  const interactions = new Map<string, string>();
+  const resolutions: { threadId: string; interactionId: string; resolution: unknown }[] = [];
   const state = {
     now: Date.UTC(2026, 11, 14, 12),
+    resolveCalls: 0,
+    resolveFails: 0,
     owner: true,
     gateway: true,
     missing: [] as string[],
@@ -273,6 +278,18 @@ function setup(options: { db?: Database.Database } = {}) {
       return threadId;
     },
     turnRequests: async (threadId) => turns.get(threadId) ?? null,
+    threadTitle: async () => "Status check",
+    resolveInteraction: async (threadId, interactionId, resolution) => {
+      state.resolveCalls += 1;
+      if (state.resolveFails > 0) {
+        state.resolveFails -= 1;
+        throw new Error("bb is busy");
+      }
+      if (interactions.get(interactionId) !== "pending") throw new Error("not pending");
+      interactions.set(interactionId, "resolved");
+      resolutions.push({ threadId, interactionId, resolution });
+    },
+    interactionStatus: async (_threadId, interactionId) => interactions.get(interactionId) ?? null,
   });
   const tool = (name: string) => service.tools.find((each) => each.name === name)!;
   const run = async (name: string, input: Record<string, unknown> = {}, threadId = "thr_a") =>
@@ -388,6 +405,9 @@ function setup(options: { db?: Database.Database } = {}) {
     started,
     turns,
     pages,
+    interactions,
+    resolutions,
+    envelopeId: () => `env-${(envelopes += 1)}`,
     run,
     paste,
     allow,
@@ -1185,6 +1205,234 @@ describe("answers going back to Slack", () => {
     expect(socket.open).toBe(false);
     expect(t.store.app("bot_a")).toBeNull();
     expect((await t.run("bot_slack_status")).state).toBe("not_created");
+  });
+});
+
+describe("approvals and questions in Slack", () => {
+  const command = (line: string) => ({
+    kind: "approval",
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    reason: null,
+    subject: {
+      kind: "command",
+      command: line,
+      cwd: "/work",
+      actions: [],
+      itemId: "item_1",
+      sessionGrant: null,
+    },
+  });
+  const choose = (options: string[]) => ({
+    kind: "user_question",
+    questions: [
+      {
+        id: "q1",
+        prompt: "Which *report*?",
+        multiSelect: false,
+        allowFreeText: true,
+        required: true,
+        options: options.map((label) => ({ label, value: label.toLowerCase() })),
+      },
+    ],
+  });
+  type Button = { action_id: string; text: { text: string }; style?: string };
+  type Block = { type: string; elements?: Button[] };
+
+  const asked = async () => {
+    const t = setup();
+    const socket = await t.installed();
+    await socket.deliver(t.message());
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    const posts = () => t.slack.calls.filter((call) => call.method === "chat.postMessage");
+    const ask = async (payload: unknown, id = "int_1", turnId: string | null = "turn_1") => {
+      t.interactions.set(id, "pending");
+      const before = posts().length;
+      await t.service.onPending("thr_s1", { id, status: "pending", turnId, payload });
+      return posts().length > before ? posts().at(-1)!.args : null;
+    };
+    const buttons = (post: Record<string, unknown>) =>
+      (post.blocks as Block[]).find((block) => block.type === "actions")?.elements ?? [];
+    const drained = () => vi.waitFor(() => expect(t.store.nextEvent("bot_a")).toBeNull());
+    // Slack sends a press of the message's button, as `user` made it.
+    const press = async (post: Record<string, unknown>, index: number, user = OWNER) => {
+      const actionId = buttons(post)[index]!.action_id;
+      const ts = t.store.prompt(actionId.split(":")[1]!)?.ts ?? "1800000000.009";
+      await pressRaw(actionId, ts, user);
+    };
+    const pressRaw = async (actionId: string, ts: string, user = OWNER) => {
+      t.slack.calls.splice(0);
+      await socket.deliver({
+        id: t.envelopeId(),
+        type: "interactive",
+        body: {
+          type: "block_actions",
+          api_app_id: APP,
+          team: { id: TEAM },
+          user: { id: user },
+          container: { type: "message", channel_id: DM, message_ts: ts },
+          channel: { id: DM },
+          message: { ts },
+          actions: [{ type: "button", action_id: actionId, block_id: "b", value: "v" }],
+        },
+      });
+      await drained();
+    };
+    const updates = () => t.slack.calls.filter((call) => call.method === "chat.update");
+    return { ...t, socket, ask, buttons, press, pressRaw, updates };
+  };
+
+  it("asks the owner with Allow and Deny and allows once on a press", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("pnpm test")))!;
+    expect(post).toMatchObject({
+      channel: DM,
+      text: "«Notifier» просит разрешения:\nзапустить команду\npnpm test",
+    });
+    expect(t.buttons(post).map((button) => [button.text.text, button.style])).toEqual([
+      ["Разрешить", "primary"],
+      ["Отклонить", "danger"],
+    ]);
+    await t.press(post, 0);
+    expect(t.resolutions).toEqual([
+      {
+        threadId: "thr_s1",
+        interactionId: "int_1",
+        resolution: { decision: "allow_once", grantedPermissions: null },
+      },
+    ]);
+    const [update, ...more] = t.updates();
+    expect(more).toEqual([]);
+    expect(update!.args).toMatchObject({
+      channel: DM,
+      text: `${post.text as string}\n\n✓ Разрешил Kira`,
+    });
+    expect((update!.args.blocks as Block[]).some((block) => block.type === "actions")).toBe(false);
+  });
+
+  it("denies; a second press is told the request is closed, a stranger's press does nothing", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("rm -rf build")))!;
+    await t.press(post, 1, OTHER);
+    expect(t.resolutions).toEqual([]);
+    expect(t.slack.calls).toEqual([]);
+    await t.press(post, 1);
+    expect(t.resolutions.map((each) => each.resolution)).toEqual([{ decision: "deny" }]);
+    expect(t.updates()[0]!.args.text).toMatch(/✗ Отклонил Kira$/u);
+    await t.press(post, 0);
+    expect(t.slack.calls.map((call) => [call.method, call.args])).toEqual([
+      ["chat.postEphemeral", { channel: DM, user: OWNER, text: slackText.ru.closed }],
+    ]);
+    expect(t.state.resolveCalls).toBe(1);
+  });
+
+  it("tells an unknown request or another message's button that it is closed", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("pnpm test")))!;
+    await t.pressRaw("p:0123456789abcdef:0", "1800000000.001");
+    expect(t.slack.calls.map((call) => call.method)).toEqual(["chat.postEphemeral"]);
+    await t.pressRaw(t.buttons(post)[0]!.action_id, "1700000000.000");
+    expect(t.slack.calls.map((call) => call.method)).toEqual(["chat.postEphemeral"]);
+    expect(t.state.resolveCalls).toBe(0);
+  });
+
+  it("keeps the buttons when the answer was not taken and the task still waits", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("pnpm test")))!;
+    t.state.resolveFails = 1;
+    await t.press(post, 0);
+    expect(t.updates()).toEqual([]);
+    expect(t.warnings.at(-1)).toMatch(/not taken: bb is busy$/u);
+    await t.press(post, 0);
+    expect(t.resolutions).toHaveLength(1);
+    expect(t.updates()[0]!.args.text).toMatch(/✓ Разрешил Kira$/u);
+  });
+
+  it("asks a question with its options and names the choice", async () => {
+    const t = await asked();
+    const post = (await t.ask(choose(["Daily", "Weekly"])))!;
+    expect(post.text).toBe("Which *report*?");
+    expect(JSON.stringify(post.blocks)).toContain('"type":"rich_text"');
+    expect(t.buttons(post).map((button) => [button.text.text, button.style])).toEqual([
+      ["Daily", undefined],
+      ["Weekly", undefined],
+    ]);
+    await t.press(post, 1);
+    expect(t.resolutions.map((each) => each.resolution)).toEqual([
+      { kind: "user_answer", answers: { q1: { selected: ["weekly"] } } },
+    ]);
+    expect(t.updates()[0]!.args.text).toBe(
+      `Which *report*?\n\n${slackText.ru.chosenBy("Weekly", "Kira")}`,
+    );
+  });
+
+  it("points to the task in 1ma when the request does not fit buttons", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("x".repeat(DETAIL_MAX + 1))))!;
+    expect(post.text).toBe(slackText.ru.answerIn1ma("Notifier", "Status check"));
+    expect(t.buttons(post)).toEqual([]);
+  });
+
+  it("asks nothing for a request of no turn or of a turn from 1ma", async () => {
+    const t = await asked();
+    expect(await t.ask(command("pnpm test"), "int_1", null)).toBeNull();
+    t.turns.set("thr_s1", [{ originPluginId: null, groups: [[{ type: "text", text: "typed" }]] }]);
+    expect(await t.ask(command("pnpm test"), "int_2")).toBeNull();
+    expect(t.store.openPrompts("thr_s1")).toEqual([]);
+  });
+
+  it("takes the buttons off a request answered in 1ma", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("pnpm test")))!;
+    await t.service.onActive("thr_s1");
+    expect(t.updates()).toEqual([]);
+    t.interactions.set("int_1", "resolved");
+    await t.service.onActive("thr_s1");
+    expect(t.updates()[0]!.args.text).toBe(
+      `${post.text as string}\n\n${slackText.ru.answeredIn1ma}`,
+    );
+    await t.press(post, 0);
+    expect(t.slack.calls.map((call) => call.method)).toEqual(["chat.postEphemeral"]);
+  });
+
+  it("closes the requests of a task that leaves Slack", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("pnpm test")))!;
+    await t.service.forgetThread("thr_s1");
+    expect(t.updates()[0]!.args.text).toBe(`${post.text as string}\n\n${slackText.ru.closed}`);
+    expect(t.store.openPrompts("thr_s1")).toEqual([]);
+    await t.press(post, 0);
+    expect(t.state.resolveCalls).toBe(0);
+  });
+
+  it("forgets the request when Slack refuses its message", async () => {
+    const t = await asked();
+    t.slack.failures.set("chat.postMessage", [
+      new SlackApiError("chat.postMessage", "channel_not_found", "channel_not_found"),
+    ]);
+    await t.ask(command("pnpm test"));
+    expect(t.store.openPrompts("thr_s1")).toEqual([]);
+    expect(t.warnings.at(-1)).toMatch(/channel_not_found/u);
+  });
+
+  it("leaves no request behind when the bot is removed, also while it is asked", async () => {
+    const t = await asked();
+    await t.ask(command("pnpm test"));
+    expect(t.store.openPrompts("thr_s1")).toHaveLength(1);
+    t.store.forget("bot_a");
+    expect(t.rows("bot_a")).toEqual([]);
+
+    const again = await asked();
+    const release = again.hold("chat.postMessage");
+    const asking = again.ask(command("pnpm test"));
+    await vi.waitFor(() =>
+      expect(again.slack.calls.map((call) => call.method)).toContain("chat.postMessage"),
+    );
+    again.store.forget("bot_a");
+    release();
+    await asking;
+    expect(again.rows("bot_a")).toEqual([]);
   });
 });
 

@@ -156,6 +156,14 @@ export function fakeSlack() {
     "reactions.remove": (_params, token) =>
       token === BOT_TOKEN ? { ok: true } : { ok: false, error: "invalid_auth" },
     "auth.revoke": () => ({ ok: true, revoked: true }),
+    "chat.update": (params, token) =>
+      token === BOT_TOKEN
+        ? { ok: true, channel: params.channel, ts: params.ts }
+        : { ok: false, error: "invalid_auth" },
+    "chat.postEphemeral": (_params, token) =>
+      token === BOT_TOKEN
+        ? { ok: true, message_ts: "1.000001" }
+        : { ok: false, error: "invalid_auth" },
   };
 
   // The gateway's part: /s/<slk>?<query> goes on to the plugin's route with
@@ -196,12 +204,11 @@ export function fakeSlack() {
       return;
     }
     const token = bearer(request);
-    calls.push({ method, params, at: Date.now() });
     const handle = methods[method];
-    answer(
-      response,
-      handle === undefined ? { ok: false, error: "unknown_method" } : handle(params, token),
-    );
+    const result =
+      handle === undefined ? { ok: false, error: "unknown_method" } : handle(params, token);
+    calls.push({ method, params, result, at: Date.now() });
+    answer(response, result);
   });
 
   server.on("upgrade", (request, socket) => {
@@ -253,6 +260,24 @@ export function fakeSlack() {
     });
   });
 
+  // An envelope on the open connection; settles on its ack.
+  const envelope = (type, payloadOf) => {
+    const entry = sockets.findLast((each) => each.open);
+    if (entry === undefined) throw new Error("no open Socket Mode connection");
+    const id = `env-${nextEnvelope}`;
+    nextEnvelope += 1;
+    const acked = new Promise((resolve) => acks.set(id, resolve));
+    entry.send({
+      envelope_id: id,
+      type,
+      accepts_response_payload: false,
+      retry_attempt: 0,
+      retry_reason: "",
+      payload: payloadOf(id),
+    });
+    return acked;
+  };
+
   return {
     start: (bbServerUrl) =>
       new Promise((resolve) => {
@@ -276,28 +301,32 @@ export function fakeSlack() {
       return { status: response.status, body: await response.text() };
     },
     // An events_api delivery on the open connection; settles on its ack.
-    deliver: (event) => {
-      const entry = sockets.findLast((each) => each.open);
-      if (entry === undefined) throw new Error("no open Socket Mode connection");
-      const id = `env-${nextEnvelope}`;
-      nextEnvelope += 1;
-      const acked = new Promise((resolve) => acks.set(id, resolve));
-      entry.send({
-        envelope_id: id,
-        type: "events_api",
-        accepts_response_payload: false,
-        retry_attempt: 0,
-        retry_reason: "",
-        payload: {
-          type: "event_callback",
-          api_app_id: APP_ID,
-          team_id: TEAM.id,
-          event_id: `Ev${id}`,
-          event_time: Math.floor(Date.now() / 1000),
-          event,
-        },
-      });
-      return acked;
-    },
+    deliver: (event) =>
+      envelope("events_api", (id) => ({
+        type: "event_callback",
+        api_app_id: APP_ID,
+        team_id: TEAM.id,
+        event_id: `Ev${id}`,
+        event_time: Math.floor(Date.now() / 1000),
+        event,
+      })),
+    // A press of a button of the message `ts` in `channel`, as Slack sends it.
+    press: (user, channel, ts, actionId) =>
+      envelope("interactive", () => ({
+        type: "block_actions",
+        api_app_id: APP_ID,
+        team: { id: TEAM.id },
+        user: { id: user },
+        container: { type: "message", channel_id: channel, message_ts: ts },
+        channel: { id: channel },
+        message: { ts },
+        actions: [
+          {
+            type: "button",
+            action_id: actionId,
+            block_id: actionId.split(":").slice(0, 2).join(":"),
+          },
+        ],
+      })),
   };
 }

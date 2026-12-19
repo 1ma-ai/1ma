@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
+import type { PromptChoice } from "../chat/prompts.js";
 
 // Slack keeps its own copies of what Telegram keeps; the tokens and the
 // app's secret are the plugin's alone: no task or agent gets them.
@@ -82,6 +83,27 @@ export const SLACK_TABLES = `
   CREATE INDEX slack_marks_key ON slack_marks (bot_id, key, at);
 `;
 
+// A request a task waits on, posted to Slack (step 2): its buttons answer it,
+// or it points to 1ma, until it is closed. The message's blocks are kept
+// without their buttons, so closing it keeps what it said.
+export const SLACK_PROMPT_TABLE = `
+  CREATE TABLE slack_prompts (
+    id TEXT PRIMARY KEY,
+    bot_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    interaction_id TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    ts TEXT,
+    text TEXT NOT NULL,
+    blocks TEXT NOT NULL,
+    choices TEXT NOT NULL,
+    closed INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE (thread_id, interaction_id)
+  );
+  CREATE INDEX slack_prompts_bot ON slack_prompts (bot_id);
+`;
+
 export const SLACK_BOT_TABLES = [
   "slack_apps",
   "slack_conversations",
@@ -89,6 +111,7 @@ export const SLACK_BOT_TABLES = [
   "slack_events",
   "slack_working",
   "slack_marks",
+  "slack_prompts",
 ] as const;
 
 export const INPUTS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
@@ -108,6 +131,45 @@ export interface Workspace {
   grantUser: string;
   expiresAt: number;
 }
+
+export interface SlackPrompt {
+  id: string;
+  botId: string;
+  threadId: string;
+  interactionId: string;
+  channel: string;
+  ts: string | null;
+  text: string;
+  blocks: unknown[];
+  choices: PromptChoice[];
+  closed: boolean;
+}
+
+interface PromptRow {
+  id: string;
+  bot_id: string;
+  thread_id: string;
+  interaction_id: string;
+  channel: string;
+  ts: string | null;
+  text: string;
+  blocks: string;
+  choices: string;
+  closed: number;
+}
+
+const promptOfRow = (row: PromptRow): SlackPrompt => ({
+  id: row.id,
+  botId: row.bot_id,
+  threadId: row.thread_id,
+  interactionId: row.interaction_id,
+  channel: row.channel,
+  ts: row.ts,
+  text: row.text,
+  blocks: JSON.parse(row.blocks) as unknown[],
+  choices: JSON.parse(row.choices) as PromptChoice[],
+  closed: row.closed === 1,
+});
 
 export interface SlackApp {
   botId: string;
@@ -528,8 +590,80 @@ export class SlackStore {
     this.db.prepare("DELETE FROM slack_conversations WHERE key = ?").run(key);
   }
 
-  unlinkThread(threadId: string): void {
-    this.db.prepare("DELETE FROM slack_conversations WHERE thread_id = ?").run(threadId);
+  // The task's open requests go with it, returned so their messages close.
+  unlinkThread(threadId: string): SlackPrompt[] {
+    return this.db.transaction(() => {
+      this.db.prepare("DELETE FROM slack_conversations WHERE thread_id = ?").run(threadId);
+      return this.db
+        .prepare<[string], PromptRow>("DELETE FROM slack_prompts WHERE thread_id = ? RETURNING *")
+        .all(threadId)
+        .filter((row) => row.closed === 0)
+        .map(promptOfRow);
+    })();
+  }
+
+  // Only the first time a request is seen, and only for an app still kept:
+  // false when it already went or the bot was removed meanwhile.
+  addPrompt(prompt: Omit<SlackPrompt, "ts" | "closed">, at: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO slack_prompts
+             (id, bot_id, thread_id, interaction_id, channel, text, blocks, choices, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)`,
+        )
+        .run(
+          prompt.id,
+          prompt.botId,
+          prompt.threadId,
+          prompt.interactionId,
+          prompt.channel,
+          prompt.text,
+          JSON.stringify(prompt.blocks),
+          JSON.stringify(prompt.choices),
+          at,
+          prompt.botId,
+        ).changes === 1
+    );
+  }
+
+  // Where Slack put the message: a request posted to a person lands in their DM.
+  setPromptMessage(id: string, channel: string, ts: string): void {
+    this.db
+      .prepare("UPDATE slack_prompts SET channel = ?, ts = ? WHERE id = ?")
+      .run(channel, ts, id);
+  }
+
+  removePrompt(id: string): void {
+    this.db.prepare("DELETE FROM slack_prompts WHERE id = ?").run(id);
+  }
+
+  prompt(id: string): SlackPrompt | null {
+    const row = this.db
+      .prepare<[string], PromptRow>("SELECT * FROM slack_prompts WHERE id = ?")
+      .get(id);
+    return row === undefined ? null : promptOfRow(row);
+  }
+
+  openPrompts(threadId: string): SlackPrompt[] {
+    return this.db
+      .prepare<[string], PromptRow>(
+        "SELECT * FROM slack_prompts WHERE thread_id = ? AND closed = 0 ORDER BY created_at",
+      )
+      .all(threadId)
+      .map(promptOfRow);
+  }
+
+  // Only one closing counts: a button press and the task's end may race.
+  closePrompt(id: string): boolean {
+    return (
+      this.db.prepare("UPDATE slack_prompts SET closed = 1 WHERE id = ? AND closed = 0").run(id)
+        .changes === 1
+    );
+  }
+
+  reopenPrompt(id: string): void {
+    this.db.prepare("UPDATE slack_prompts SET closed = 0 WHERE id = ?").run(id);
   }
 
   // A message the task works on, by its input, marked 👀 in Slack until the
