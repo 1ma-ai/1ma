@@ -24,8 +24,11 @@ test ! -e "$root/tampered"
 printf '\x1f' | dd of="$artifact/company.tgz" bs=1 count=1 conv=notrunc
 run_install service release "$digest"
 run_install worker worker "$worker"
-test "$(OPENCODE_CONFIG="$root/worker/opencode.json" "$root/worker/opencode" --version)" = "$(jq -er .opencode "$artifact/manifest.json")"
-jq -e '.update=="disable" and .share=="disabled"' "$root/worker/opencode.json"
+export XDG_CONFIG_HOME="$root/worker/config"
+version=$(NO_COLOR=1 "$root/worker/opencode" --version)
+echo "Worker version: $version"
+test "$version" = "opencode v$(jq -er .opencode "$artifact/manifest.json")"
+jq -e '.update=="disable" and .share=="disabled"' "$XDG_CONFIG_HOME/opencode/opencode.json"
 # No network except loopback. Run both starts and the fake services without privileges.
 sudo unshare --net -- bash -c '
   set -eu

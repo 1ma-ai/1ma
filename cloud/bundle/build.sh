@@ -16,7 +16,7 @@ install -m755 "$(command -v node)" "$root/bin/"
 cp manifest.mjs policy.mjs provider.mjs service.mjs "$root/"
 if [[ -f ../worker/provider.json ]]; then
   mkdir -p "$root/cloud/worker"
-  cp ../worker/provider.json "$root/cloud/worker/"
+  cp ../worker/{install,*.py,provider.json,proxy.json} "$root/cloud/worker/"
 fi
 echo '{"name":"company-server","private":true}' > "$root/package.json"
 packages=("$server"/1ma-server-*.tgz)

@@ -23,7 +23,8 @@ install_bundle() (
   mkdir "$staging/release"
   if [[ $kind == worker ]]; then
     install -m 700 "$staging/opencode" "$staging/release/opencode"
-    echo '{"update":"disable","share":"disabled"}' > "$staging/release/opencode.json"
+    mkdir -p "$staging/release/config/opencode"
+    echo '{"update":"disable","share":"disabled"}' > "$staging/release/config/opencode/opencode.json"
   else
     tar --no-same-owner -xzf "$staging/company.tgz" -C "$staging/release"
     cmp "$artifact/manifest.json" "$staging/release/manifest.json"
