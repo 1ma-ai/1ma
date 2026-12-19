@@ -118,6 +118,7 @@ import {
   eventsReport,
   leftLines,
   ROUTINE_TOOLS,
+  SCHEDULE_TOOLS,
   routineActions,
   routineTools,
   unconfirmedFullAccess,
@@ -291,6 +292,7 @@ export default function botsPlugin(
   gh: GhRunner = spawnGh(),
   telegramFetch: Fetch = (url, init) => fetch(url, init),
   slackClientOf: ((warn: (message: string) => void) => SlackClient) | null = null,
+  allowRelay = true,
 ): void {
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
@@ -424,7 +426,7 @@ export default function botsPlugin(
 
   const instructionsOf = (bot: BotDetail) => {
     const instructions = botInstructions(bot, store.peers(bot, PEERS_LISTED_MAX));
-    const notices = [telegram.notice(bot.id), slack.notice(bot.id)].filter(
+    const notices = [telegram.notice(bot.id), slack?.notice(bot.id) ?? null].filter(
       (notice) => notice !== null,
     );
     return [instructions, ...notices].join("\n\n");
@@ -802,14 +804,21 @@ export default function botsPlugin(
     return { ok: true as const };
   };
 
+  const routineNames = allowRelay ? ROUTINE_TOOLS : SCHEDULE_TOOLS;
   bb.agents.configure((ctx) => {
     const botId = botOf(ctx.thread.id, ctx.pluginMetadata, ctx.thread.sourceThreadId);
     const bot = botId === null ? null : store.find(botId);
     // The skill goes to every thread: a thread assigned while its session runs
     // keeps the skills it started with, and follows the handover note to it.
-    if (bot === null) return { tools: [...ROUTINE_TOOLS], skills: [agentText.skill] };
+    if (bot === null) return { tools: [...routineNames], skills: [agentText.skill] };
     return {
-      tools: [...TOOLS, ...ROUTINE_TOOLS, ...KEY_TOOLS, ...TELEGRAM_TOOLS, ...SLACK_TOOLS],
+      tools: [
+        ...TOOLS,
+        ...routineNames,
+        ...KEY_TOOLS,
+        ...TELEGRAM_TOOLS,
+        ...(allowRelay ? SLACK_TOOLS : []),
+      ],
       skills: [agentText.skill, agentText.integrationsSkill],
       instructions: instructionsOf(bot),
     };
@@ -1601,7 +1610,7 @@ export default function botsPlugin(
   const forgetGone = async (threadId: string) => {
     store.forgetThread(threadId);
     await telegram.forgetThread(threadId);
-    slack.forgetThread(threadId);
+    slack?.forgetThread(threadId);
   };
 
   // The queue leaves out what it is handing over right now, so a letter is gone
@@ -1785,7 +1794,7 @@ export default function botsPlugin(
           // it; a task moved to another bot stops answering there.
           if (botId !== (seen?.botId ?? null)) {
             telegram.forgetThread(threadId);
-            slack.forgetThread(threadId);
+            slack?.forgetThread(threadId);
           }
           if (botId === null) {
             store.unbind(threadId);
@@ -2005,17 +2014,18 @@ export default function botsPlugin(
     warn: (message) => bb.log.warn(message),
     sleep: (ms) => sleep(ms),
   });
-  const intake = createHookIntake({
-    store,
-    now,
-    keys: routineKeyFiles,
-    pausedAll,
-    warn: (message) => bb.log.warn(message),
-    pinged: (routineId) => gitHub.pinged(routineId),
-  });
-  bb.http.route("POST", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
-  bb.http.route("GET", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
-
+  if (allowRelay) {
+    const intake = createHookIntake({
+      store,
+      now,
+      keys: routineKeyFiles,
+      pausedAll,
+      warn: (message) => bb.log.warn(message),
+      pinged: (routineId) => gitHub.pinged(routineId),
+    });
+    bb.http.route("POST", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
+    bb.http.route("GET", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
+  }
   const routines = createRoutineScheduler({
     store,
     now,
@@ -2187,7 +2197,7 @@ export default function botsPlugin(
     github: gitHub,
     warn: (message: string) => bb.log.warn(message),
   };
-  for (const tool of [...routineTools(routineHost), coworkerRoutinesTool(routineHost)])
+  for (const tool of [...routineTools(routineHost, allowRelay), coworkerRoutinesTool(routineHost)])
     registerTool(tool);
 
   const missing = (error: unknown) =>
@@ -2323,73 +2333,79 @@ export default function botsPlugin(
   bb.background.service(TELEGRAM_SERVICE, { start: (signal) => telegram.serve(signal) });
 
   const slackWarn = (message: string) => bb.log.warn(message);
-  const slack = createSlack({
-    db,
-    pluginId: bb.pluginId,
-    now,
-    sleep,
-    client:
-      slackClientOf?.(slackWarn) ??
-      slackClient({
-        apiBase: slackApiBase(process.env.E2E_SLACK_API_BASE, slackWarn),
+  const slack = !allowRelay
+    ? null
+    : createSlack({
+        db,
+        pluginId: bb.pluginId,
+        now,
+        sleep,
+        client:
+          slackClientOf?.(slackWarn) ??
+          slackClient({
+            apiBase: slackApiBase(process.env.E2E_SLACK_API_BASE, slackWarn),
+            warn: slackWarn,
+          }),
+        allowBase: slackAllowBase(process.env.E2E_SLACK_ALLOW_BASE, slackWarn),
+        // No redirect is followed: the answer comes from this server or not at all.
+        probe: async (url) => {
+          try {
+            const response = await fetch(url, {
+              redirect: "error",
+              signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+            });
+            return response.ok ? (await response.text()).slice(0, PROBE_MAX) : null;
+          } catch {
+            return null;
+          }
+        },
         warn: slackWarn,
-      }),
-    allowBase: slackAllowBase(process.env.E2E_SLACK_ALLOW_BASE, slackWarn),
-    // No redirect is followed: the answer comes from this server or not at all.
-    probe: async (url) => {
-      try {
-        const response = await fetch(url, {
-          redirect: "error",
-          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-        });
-        return response.ok ? (await response.text()).slice(0, PROBE_MAX) : null;
-      } catch {
-        return null;
-      }
-    },
-    warn: slackWarn,
-    botOfThread: (threadId) => store.botOfThread(threadId),
-    requireBot,
-    botName: (botId) => store.get(botId).name,
-    botRole: (botId) => store.get(botId).role,
-    mayConfirm: routineHost.mayConfirm,
-    storage: keyHost.storage,
-    joinPath: keyHost.joinPath,
-    readFile: keyHost.readFile,
-    removeFile: keyHost.removeFile,
-    handoffs,
-    threadOpen: async (threadId) => {
-      const thread = await bb.sdk.threads.get({ threadId }).catch((error: unknown) => {
-        if (missing(error)) return null;
-        throw error;
+        botOfThread: (threadId) => store.botOfThread(threadId),
+        requireBot,
+        botName: (botId) => store.get(botId).name,
+        botRole: (botId) => store.get(botId).role,
+        mayConfirm: routineHost.mayConfirm,
+        storage: keyHost.storage,
+        joinPath: keyHost.joinPath,
+        readFile: keyHost.readFile,
+        removeFile: keyHost.removeFile,
+        handoffs,
+        threadOpen: async (threadId) => {
+          const thread = await bb.sdk.threads.get({ threadId }).catch((error: unknown) => {
+            if (missing(error)) return null;
+            throw error;
+          });
+          return thread !== null && thread.deletedAt === null && thread.archivedAt === null;
+        },
+        sendToThread: async (threadId, message) => {
+          await bb.sdk.threads.send({
+            threadId,
+            input: [{ type: "text", text: message, mentions: [] }],
+            mode: "queue-if-active",
+          });
+        },
+        missingStart: (botId) => unattendedStart(botId).missing,
+        // Nobody watches a Slack task start, so it starts like a routine's.
+        startThread: async (botId, message, title) => {
+          const { start, missing } = unattendedStart(botId);
+          if (missing.length > 0)
+            throw new BotsError("invalid", slackAgentText.notConfigured(missing));
+          return (
+            await launch(botId, message, { kind: "owner", id: null }, { start, title }, title)
+          ).threadId;
+        },
+        turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
       });
-      return thread !== null && thread.deletedAt === null && thread.archivedAt === null;
-    },
-    sendToThread: async (threadId, message) => {
-      await bb.sdk.threads.send({
-        threadId,
-        input: [{ type: "text", text: message, mentions: [] }],
-        mode: "queue-if-active",
-      });
-    },
-    missingStart: (botId) => unattendedStart(botId).missing,
-    // Nobody watches a Slack task start, so it starts like a routine's.
-    startThread: async (botId, message, title) => {
-      const { start, missing } = unattendedStart(botId);
-      if (missing.length > 0) throw new BotsError("invalid", slackAgentText.notConfigured(missing));
-      return (await launch(botId, message, { kind: "owner", id: null }, { start, title }, title))
-        .threadId;
-    },
-    turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
-  });
-  for (const tool of slack.tools) registerTool(tool);
-  bb.events.on("thread.idle", ({ thread, lastAssistantText }) =>
-    slack.onIdle(thread.id, lastAssistantText),
-  );
-  bb.events.on("thread.failed", ({ thread }) => slack.onFailed(thread.id));
-  bb.events.on("thread.deleted", ({ thread }) => slack.forgetThread(thread.id));
-  bb.http.route("GET", SLACK_PATH, (c) => slack.allow(c.req.raw), { auth: "none" });
-  bb.background.service(SLACK_SERVICE, { start: (signal) => slack.serve(signal) });
+  if (slack) {
+    for (const tool of slack.tools) registerTool(tool);
+    bb.events.on("thread.idle", ({ thread, lastAssistantText }) =>
+      slack.onIdle(thread.id, lastAssistantText),
+    );
+    bb.events.on("thread.failed", ({ thread }) => slack.onFailed(thread.id));
+    bb.events.on("thread.deleted", ({ thread }) => slack.forgetThread(thread.id));
+    bb.http.route("GET", SLACK_PATH, (c) => slack.allow(c.req.raw), { auth: "none" });
+    bb.background.service(SLACK_SERVICE, { start: (signal) => slack.serve(signal) });
+  }
   const ownerRoutines = routineActions(routineHost);
   const views = async () =>
     routineViews(
@@ -2466,7 +2482,7 @@ export default function botsPlugin(
       if (gitHubOnes.length > 0) asOwner(ctx);
       store.remove(botId);
       await telegram.forgetBot(botId);
-      await slack.forgetBot(botId);
+      await slack?.forgetBot(botId);
       const left: GitHubLeft[] = [];
       for (const { routineId, signature } of gitHubOnes)
         left.push(...(await gitHub.release(routineId, signature)));
@@ -2575,6 +2591,7 @@ export default function botsPlugin(
     // A GitHub routine's new address goes into GitHub, not on the screen.
     "bots.v2.newRoutineAddress": async ({ routineId }, ctx) => {
       asOwner(ctx);
+      if (!allowRelay) throw new BotsError("invalid", agentText.routines.oneTrigger);
       if (gitHubSignatureOf(ownerRoutines.eventOf(routineId, "owner")) !== null) {
         let left: GitHubLeft[];
         try {
@@ -2835,7 +2852,7 @@ export default function botsPlugin(
           positionals: [
             {
               name: "tool",
-              description: agentText.terminal.tool([...TOOLS, ...ROUTINE_TOOLS]),
+              description: agentText.terminal.tool([...TOOLS, ...routineNames]),
               required: true,
             },
           ],

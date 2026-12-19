@@ -131,3 +131,39 @@ describe("the 1ma patch series on a bb release", () => {
     );
   });
 });
+
+test("Private cannot silently fall back to the standard edition", () => {
+  const dir = fresh("editions");
+  mkdirSync(path.join(dir, "private"), { recursive: true });
+  assert.deepEqual(applySeries(dir, dir).names, []);
+  assert.throws(() => applySeries(dir, dir, () => {}, true), /missing private patches/u);
+});
+
+test("only Private applies the second series after the common patches", () => {
+  const dir = fresh("source");
+  const patches = fresh("patches");
+  mkdirSync(dir);
+  mkdirSync(path.join(patches, "private"), { recursive: true });
+  git(dir, "init");
+  git(dir, "commit", "--allow-empty", "-m", "base");
+  for (const [folder, edition] of [
+    ["", "standard"],
+    ["private", "private"],
+  ]) {
+    writeFileSync(path.join(dir, "edition"), edition);
+    git(dir, "add", "edition");
+    git(dir, "commit", "-m", edition);
+    git(dir, "format-patch", "-1", "-o", path.join(patches, folder));
+  }
+  for (const privateBuild of [false, true]) {
+    const target = fresh("target");
+    git(dir, "clone", "--quiet", dir, target);
+    git(target, "checkout", "--detach", "HEAD~2");
+    const result = applySeries(target, patches, () => {}, privateBuild);
+    assert.deepEqual(result.failed, []);
+    assert.equal(
+      readFileSync(path.join(target, "edition"), "utf8"),
+      privateBuild ? "private" : "standard",
+    );
+  }
+});

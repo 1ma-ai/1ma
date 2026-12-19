@@ -68,7 +68,7 @@ function trackedFiles(dir) {
   return run("git", ["ls-files", "-z", "--", "."], { cwd: dir }).split("\0").filter(Boolean);
 }
 
-export function embedPlugin({ tree, name, log = () => {} }) {
+export function embedPlugin({ tree, name, privateEdition = false, log = () => {} }) {
   const source = path.join(repo, "plugins", name);
   const manifest = JSON.parse(readFileSync(path.join(source, "package.json"), "utf8"));
   const staging = path.join(tree, ".1ma-plugins", name);
@@ -77,6 +77,10 @@ export function embedPlugin({ tree, name, log = () => {} }) {
   for (const file of trackedFiles(source)) {
     mkdirSync(path.dirname(path.join(staging, file)), { recursive: true });
     cpSync(path.join(source, file), path.join(staging, file));
+  }
+  if (privateEdition && name === "1ma-bots") {
+    manifest.bb.server = "./private.ts";
+    writeFileSync(path.join(staging, "package.json"), JSON.stringify(manifest));
   }
   // Part of the bundled-plugins build's turbo inputs (the same patch), which see
   // the sources here but not the git-ignored node_modules and dist: a change
@@ -133,8 +137,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error("usage: node desktop/scripts/embed-plugins.mjs <prepared bb tree>");
     process.exit(1);
   }
+  const privateEdition = process.argv[3] === "--private";
+  const expected = privateEdition ? [...EMBEDDED, "1ma-superagent"] : EMBEDDED;
   const registered = registeredNames(tree);
-  if (JSON.stringify(registered) !== JSON.stringify(EMBEDDED)) {
+  if (JSON.stringify(registered) !== JSON.stringify(expected)) {
     throw new Error(
       `desktop/embedded-plugins.json lists ${EMBEDDED.join(", ")}, the bb tree registers ${registered.join(", ")}`,
     );
@@ -157,5 +163,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     },
   );
   refreshHarnessCatalog(tree);
-  for (const name of EMBEDDED) embedPlugin({ tree: path.resolve(tree), name, log: console.log });
+  for (const name of expected)
+    embedPlugin({ tree: path.resolve(tree), name, privateEdition, log: console.log });
 }

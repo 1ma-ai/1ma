@@ -42,7 +42,7 @@ function parseArgs(argv) {
   const index = argv.indexOf("--out");
   if (index === -1 || !argv[index + 1]) {
     throw new Error(
-      "usage: node desktop/scripts/prepare.mjs --out <empty directory> [--no-rebrand | [--update-rebrand-lock] [--update-registry-lock]] [--update-design-lock]",
+      "usage: node desktop/scripts/prepare.mjs --out <empty directory> [--private] [--no-rebrand | [--update-rebrand-lock] [--update-registry-lock]] [--update-design-lock]",
     );
   }
   return {
@@ -70,11 +70,20 @@ mkdirSync(out, { recursive: true });
 checkoutUpstream(out, upstream);
 console.log(`bb ${upstream.tag} (${upstream.commit.slice(0, 7)}) checked out in ${out}`);
 
-const { names: patches, failed } = applySeries(out, path.join(desktop, "patches"), console.log);
+const privateBuild = process.argv.includes("--private");
+const { names: patches, failed } = applySeries(
+  out,
+  path.join(desktop, "patches"),
+  console.log,
+  privateBuild,
+);
 if (failed.length > 0) {
   throw new Error(
     `${failed.length} of ${patches.length} 1ma patches do not apply to bb ${upstream.tag}:\n${describeFailures(failed)}\nRebase them in a prepared tree (desktop/README.md).`,
   );
+}
+if (existsSync(path.join(out, "apps/server/src/private-edition.ts")) !== privateBuild) {
+  throw new Error("Unexpected 1ma edition in the prepared tree");
 }
 // The patch series ends here; the asset swap and the rebrand come on top and are
 // never exported as patches.
@@ -162,6 +171,7 @@ if (rebrand) {
 }
 
 const provenance = {
+  ...(privateBuild ? { edition: "private" } : {}),
   upstream,
   patches,
   rebrand: rebranded,

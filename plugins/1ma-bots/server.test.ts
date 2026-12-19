@@ -85,7 +85,7 @@ const reloadHost = async (harness: ReturnType<typeof createFakePluginHost>["harn
   return replaced;
 };
 
-function setup(settings: Record<string, number> = {}) {
+function setup(settings: Record<string, number> = {}, allowRelay = true) {
   const delivery = { immediate: true, queued: [] as SentLetter[] };
   const inQueue = new Set<SentLetter>();
   // The thread events bb records per conversation: turn requests, refusals
@@ -445,7 +445,7 @@ function setup(settings: Record<string, number> = {}) {
     },
   });
   const gh = fakeGh();
-  botsPlugin(host.bb, () => clock, undefined, gh.run);
+  botsPlugin(host.bb, () => clock, undefined, gh.run, undefined, null, allowRelay);
   const { harness } = host;
   hosts.push(harness);
   const rpc = <T>(method: string, input: unknown = {}) =>
@@ -919,6 +919,32 @@ describe("an old conversation bound to a bot", () => {
       threadId: "thr_old",
     });
     expect(result.exitCode).not.toBe(0);
+  });
+
+  it("Private keeps local schedules and Telegram but refuses relay tools and events", async () => {
+    const t = setup({}, false);
+    const bot = await t.create("Marketer");
+    await t.assign("thr_old", bot.id);
+    const names = t.harness.registrations.agentTools.map(nameOf);
+    expect(names.filter((name) => /slack|routine_(event|github|test_filter)/u.test(name))).toEqual(
+      [],
+    );
+    const offered = (await t.configure("thr_old")).tools.map(nameOf);
+    expect(offered).toEqual(
+      expect.arrayContaining([
+        "bot_message",
+        "bot_memory_update",
+        "routine_create",
+        "bot_telegram_connect",
+      ]),
+    );
+    await expect(
+      t.harness.behavior.callAgentTool(
+        "routine_create",
+        { bot: bot.id, name: "Lead", message: "Review", onEvent: true },
+        { threadId: "thr_old" },
+      ),
+    ).rejects.toThrow(/cron|runAt/iu);
   });
 
   it("gets the bot's instructions and tools but is marked as not started from the bot", async () => {
