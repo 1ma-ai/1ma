@@ -1,10 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 test "$GITHUB_ACTIONS" = true
-trap 'sudo journalctl -u company -u ssh --no-pager -n 40; sudo tail -40 /var/log/company-install.log || true' ERR
+trap 'echo "VM check failed at line $LINENO"; sudo journalctl -u company -u ssh --no-pager -n 40; sudo tail -40 /var/log/company-install.log || true' ERR
 verify_host() {
   id cloud-operator && id cloud-service && id 1ma-worker &&
-    sudo nft list chain inet company input | grep -q 'policy drop' &&
+    sudo nft list chain inet company input | grep -F 'policy drop' &&
     systemctl is-active --quiet company
 }
 if verify_host; then exit 1; fi
