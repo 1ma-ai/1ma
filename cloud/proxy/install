@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ $EUID = 0 && ! -e /opt/1ma-model && -f /opt/1ma-worker/proxy.json ]]
 cd "$(dirname "$(realpath "$0")")"/../..
-for tool in nft caddy systemctl; do command -v "$tool" >/dev/null; done
+for tool in nft systemctl; do command -v "$tool" >/dev/null; done
 for user in 1ma-proxy 1ma-setup; do
   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$user"
 done
@@ -11,7 +11,7 @@ install -d /opt/1ma-model/{proxy,setup}
 install -m 0755 bin/node /opt/1ma-model/
 install -m 0644 cloud/proxy/*.mjs /opt/1ma-model/proxy/
 install -m 0644 cloud/setup/{*.mjs,Caddyfile} /opt/1ma-model/setup/
-install -m 0755 cloud/setup/gate /opt/1ma-model/setup/
+install -m 0755 cloud/setup/{gate,caddy} /opt/1ma-model/setup/
 install -m 0644 cloud/{proxy,setup}/*.service cloud/setup/1ma-gate.socket /etc/systemd/system/
 umask 077
 bin/node cloud/proxy/provision.mjs

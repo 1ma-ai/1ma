@@ -19,7 +19,7 @@ for unit in 1ma-gate@ 1ma-proxy 1ma-setup; do
  mkdir -p "$dir"
  printf '[Service]\nNetworkNamespacePath=/run/netns/company\n' > "$dir/network.conf"
 done
-SETUP_HOST=$host caddy validate --config "$release/cloud/setup/Caddyfile" --adapter caddyfile
+SETUP_HOST=$host "$release/cloud/setup/caddy" validate --config "$release/cloud/setup/Caddyfile" --adapter caddyfile
 # Local certificate for the offline namespace. No call to a public CA.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$host" \
  -addext "subjectAltName=DNS:$host,IP:127.0.0.1" -keyout /opt/key.pem -out /opt/cert.pem 2>/dev/null
@@ -32,7 +32,7 @@ UNIT
 sed '/^ tls {/,/^ }/c\ tls /opt/cert.pem /opt/key.pem' "$release/cloud/setup/Caddyfile" > /opt/Caddyfile
 cat >> /run/systemd/system/1ma-setup.service.d/network.conf <<'UNIT'
 ExecStart=
-ExecStart=/usr/bin/caddy run --config /opt/Caddyfile
+ExecStart=/opt/1ma-model/setup/caddy run --config /opt/Caddyfile
 UNIT
 "$release/cloud/proxy/install" <<JSON
 {"company":"Lipa","host":"$host","bot":"42:fixture","policy":{"provider":"Example","endpoint":"https://127.0.0.1:18444/v1/chat/completions","model":"fixture","context":100,"input":2,"output":3,"limit":1200}}
@@ -58,10 +58,12 @@ for i in {1..160}; do
   sleep 1
 done
 test -e "$home/ready"
+echo "Server started with installed worker profile"
 cd - >/dev/null
 "$base/node" cloud/setup/test/outside.mjs "$host"
 touch "$home/connected"
 if ! wait "$turn"; then
+  journalctl --no-pager -u 1ma-proxy -u '1ma-gate@*' -u 1ma-setup | grep -E 'Model service failure|Failed to start|Failed with result' || true
   grep -E '^Error: Turn [12] failed\. Events ' /opt/turn.log || true
   echo "Company turn failed"
   exit 1

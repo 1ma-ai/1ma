@@ -27,10 +27,11 @@ createServer({ cert: read("cert.pem"), key: read("key.pem") }, async (req, res) 
     return;
   }
   appendFileSync(base + "calls", "call\n");
-  if(body.includes("fixture-vendor-never-disclose"))throw Error("Credential reached model input");
-  const tool=input.messages.find(m=>m.role==="tool"&&m.tool_call_id==="call_read");
-  const readWorkspace=body.includes("FIRST_TURN")&&!tool&&input.tools?.some(t=>t.function.name==="read");
-  if(tool) appendFileSync(base+"tool","read\n");
+  if (body.includes("fixture-vendor-never-disclose")) throw Error("Credential reached model input");
+  const tool = input.messages.find((m) => m.role === "tool" && m.tool_call_id === "call_read");
+  const readWorkspace =
+    body.includes("FIRST_TURN") && !tool && input.tools?.some((t) => t.function.name === "read");
+  if (tool) appendFileSync(base + "tool", "read\n");
   const follow = body.includes("SECOND_TURN");
   const content = follow
     ? body.includes("FIRST_ANSWER")
@@ -43,7 +44,28 @@ createServer({ cert: read("cert.pem"), key: read("key.pem") }, async (req, res) 
       id: "chatcmpl-fixture",
       object: "chat.completion",
       model: "fixture",
-      choices: [readWorkspace?{index:0,message:{role:"assistant",content:null,tool_calls:[{id:"call_read",type:"function",function:{name:"read",arguments:JSON.stringify({filePath:"/workspace"})}}]},finish_reason:"tool_calls"}:{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+      choices: [
+        readWorkspace
+          ? {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  {
+                    id: "call_read",
+                    type: "function",
+                    function: {
+                      name: "read",
+                      arguments: JSON.stringify({ filePath: "/workspace" }),
+                    },
+                  },
+                ],
+              },
+              finish_reason: "tool_calls",
+            }
+          : { index: 0, message: { role: "assistant", content }, finish_reason: "stop" },
+      ],
       usage: { prompt_tokens: 12, completion_tokens: 2, total_tokens: 14 },
     }),
   );

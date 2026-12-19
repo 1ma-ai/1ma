@@ -4,7 +4,7 @@ One company VM, one OpenAI-compatible HTTPS chat-completions endpoint, one permi
 
 ## Provisioning contract
 
-Use the verified, sealed company bundle on a fresh systemd VM after installing the worker. Install nftables and a maintained Caddy 2 with the stock service disabled. Keep other listeners off the public interfaces. The controller creates a DNS A record with a fresh random 32-hex-character label under its setup zone, pointing to this VM. Pass the resulting single hostname as `host`. No DNS credential goes to the VM.
+Use the verified, sealed company bundle on a fresh systemd VM after installing the worker. Install nftables. The bundle includes the same checksummed Caddy 2.11.9 executable as 1ma Gateway. Keep any distribution Caddy service disabled. Keep other listeners off the public interfaces. The controller creates a DNS A record with a fresh random 32-hex-character label under its setup zone, pointing to this VM. Pass the resulting single hostname as `host`. No DNS credential goes to the VM.
 
 The VM firewall in `cloud/setup/company.nft` takes the controller's IPv4 address as `nft -D controller="$controller" -f cloud/setup/company.nft`. Install it persistently before startup. If provisioning supplies the surrounding default-deny chain, retain the exact `inet company setup_ports` timeout set and the two HTTPS rules before established connections in that chain. A separate upstream firewall must allow TCP 443 to reach this filter while a link is open. Do not expose HTTP, UDP 443 or any service port. Only the controller gets SSH.
 

@@ -74,8 +74,19 @@ function outside(port, path = "/", body) {
   return +result.stdout.slice(-3);
 }
 function privateOnly() {
-  execFileSync("ip",["netns","exec","company","curl","--noproxy","*","-fsS","http://127.0.0.1:38886/health"]);
-  const internal=execFileSync("ip",["netns","exec","company","ss","-ltnH"],{encoding:"utf8"});
+  execFileSync("ip", [
+    "netns",
+    "exec",
+    "company",
+    "curl",
+    "--noproxy",
+    "*",
+    "-fsS",
+    "http://127.0.0.1:38886/health",
+  ]);
+  const internal = execFileSync("ip", ["netns", "exec", "company", "ss", "-ltnH"], {
+    encoding: "utf8",
+  });
   assert.ok(internal.includes("127.0.0.1:18443"));
   for (const port of [18443, 38886, 38896, 18444]) assert.equal(outside(port), 0);
 }
