@@ -16,6 +16,8 @@ Links and sections that led to bb's site, community and mobile app now go to
   /settings/community goes back to General. The ids stay in the section type
   so upstream code keeps compiling.
 - The sidebar footer no longer has the built-in Mobile apps button.
+- Report a bug in the sidebar footer opens a new issue in 1ma's GitHub
+  repository, where 1ma's issue forms take it, instead of bb's.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -35,9 +37,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../components/settings/settings-sections.ts  |  13 +-
  .../app/src/components/sidebar/AppSidebar.tsx |   9 -
  .../sidebar/sidebarFooterPreferences.ts       |   9 +-
+ apps/app/src/lib/bug-report-url.test.ts       |   8 +
  apps/desktop/src/menu.ts                      |   3 +-
  apps/desktop/test/menu.test.ts                | 218 ++++++++-
- 18 files changed, 785 insertions(+), 254 deletions(-)
+ 19 files changed, 793 insertions(+), 254 deletions(-)
+ create mode 100644 apps/app/src/lib/bug-report-url.test.ts
 
 diff --git a/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx b/apps/app/src/components/plugin/PluginSidebarFooterItems.test.tsx
 index 4f3ea63..569ce46 100644
@@ -1293,6 +1297,20 @@ index f0cb00f..c82d0fe 100644
      ...sidebarFooterItems.map((slot): FooterItem => ({
        kind: "plugin",
        key: footerPreferenceKey(slot),
+diff --git a/apps/app/src/lib/bug-report-url.test.ts b/apps/app/src/lib/bug-report-url.test.ts
+new file mode 100644
+index 0000000..6974f1d
+--- /dev/null
++++ b/apps/app/src/lib/bug-report-url.test.ts
+@@ -0,0 +1,8 @@
++import { describe, expect, it } from "vitest";
++import { BUG_REPORT_NEW_ISSUE_URL } from "./bug-report-url";
++
++describe("BUG_REPORT_NEW_ISSUE_URL", () => {
++  it("opens a new issue in 1ma's repository", () => {
++    expect(BUG_REPORT_NEW_ISSUE_URL).toBe("https://github.com/1ma-ai/1ma/issues/new");
++  });
++});
 diff --git a/apps/desktop/src/menu.ts b/apps/desktop/src/menu.ts
 index 9fbddb1..90b7899 100644
 --- a/apps/desktop/src/menu.ts
