@@ -62,3 +62,77 @@ export const closedMessage = (message: PromptMessage, ending: string): PromptMes
   text: `${message.text}\n\n${ending}`,
   blocks: [...message.blocks, rich(line(run(ending)))],
 });
+
+// A person without access asks from the note in their DM; the owner answers
+// on the request's own message in theirs.
+export const ASK = "a:ask";
+export const DECIDE = /^a:(allow|decline):([0-9a-f]{16})$/u;
+
+const button = (actionId: string, label: string, style?: "primary" | "danger") => ({
+  type: "button",
+  action_id: actionId,
+  value: actionId,
+  text: { type: "plain_text", text: label, emoji: true },
+  ...(style !== undefined && { style }),
+});
+
+export function strangerNote(owner: string, language: Language, ask: boolean) {
+  const words = slackText[language];
+  const text = words.stranger(owner);
+  return {
+    text,
+    blocks: [
+      rich(line(run(text))),
+      ...(ask
+        ? [{ type: "actions", block_id: "a", elements: [button(ASK, words.requestAccess)] }]
+        : []),
+    ],
+  };
+}
+
+// The person is a mention of their account: Slack shows their current handle
+// and opens the very account Allow would add. Their name is plain text.
+export function accessMessage(
+  person: { userId: string; name: string; handle: string },
+  bot: string,
+  language: Language,
+): PromptMessage {
+  const words = slackText[language];
+  const marker = "\u0000";
+  const [before = "", after = ""] = words.asksAccess(marker, bot).split(marker);
+  return {
+    text: words.asksAccess(
+      person.handle === "" ? person.name : `${person.name} (@${person.handle})`,
+      bot,
+    ),
+    blocks: [
+      rich(
+        line(
+          run(`${before}${person.name} (`),
+          { type: "user", user_id: person.userId },
+          run(`)${after}`),
+        ),
+      ),
+    ],
+  };
+}
+
+export const accessButtons = (id: string, language: Language) => ({
+  type: "actions",
+  block_id: `a:${id}`,
+  elements: [
+    button(`a:allow:${id}`, slackText[language].allowAccess, "primary"),
+    button(`a:decline:${id}`, slackText[language].declineAccess, "danger"),
+  ],
+});
+
+// A message as Slack sent it with a press, without its buttons.
+export const withoutButtons = (message: unknown): PromptMessage | null => {
+  if (typeof message !== "object" || message === null) return null;
+  const { text, blocks } = message as { text?: unknown; blocks?: unknown };
+  if (typeof text !== "string" || !Array.isArray(blocks)) return null;
+  return {
+    text,
+    blocks: blocks.filter((block) => (block as { type?: unknown } | null)?.type !== "actions"),
+  };
+};

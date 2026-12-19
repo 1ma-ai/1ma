@@ -104,6 +104,42 @@ export const SLACK_PROMPT_TABLE = `
   CREATE INDEX slack_prompts_bot ON slack_prompts (bot_id);
 `;
 
+// People the owner let talk to the bot (step 3), and the requests of people
+// without access, which the owner allows or declines in their DM. A person's
+// DM channel is known once they write or ask.
+export const SLACK_PEOPLE_TABLES = `
+  CREATE TABLE slack_people (
+    bot_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    handle TEXT NOT NULL,
+    language TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    channel TEXT,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (bot_id, user_id)
+  );
+  CREATE TABLE slack_access_requests (
+    bot_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    id TEXT NOT NULL UNIQUE,
+    owner_user TEXT NOT NULL,
+    name TEXT NOT NULL,
+    handle TEXT NOT NULL,
+    language TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    owner_channel TEXT,
+    owner_ts TEXT,
+    owner_text TEXT,
+    owner_blocks TEXT,
+    state TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    PRIMARY KEY (bot_id, user_id)
+  );
+`;
+
 export const SLACK_BOT_TABLES = [
   "slack_apps",
   "slack_conversations",
@@ -112,7 +148,117 @@ export const SLACK_BOT_TABLES = [
   "slack_working",
   "slack_marks",
   "slack_prompts",
+  "slack_people",
+  "slack_access_requests",
 ] as const;
+
+// A request stays open this long, and a decline holds this long after it.
+export const ACCESS_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+
+// member: a full member of the app's workspace; guest: a single- or
+// multi-channel guest; external: someone of another organisation.
+export type PersonKind = "member" | "guest" | "external";
+
+export interface SlackPerson {
+  userId: string;
+  name: string;
+  handle: string;
+  language: string;
+  kind: PersonKind;
+}
+
+interface PersonRow {
+  user_id: string;
+  name: string;
+  handle: string;
+  language: string;
+  kind: PersonKind;
+  channel: string | null;
+}
+
+const personOf = (row: PersonRow): SlackPerson & { channel: string | null } => ({
+  userId: row.user_id,
+  name: row.name,
+  handle: row.handle,
+  language: row.language,
+  kind: row.kind,
+  channel: row.channel,
+});
+
+// A person with access since `since`: removed and added again, they are
+// another grant, and nothing begun under the earlier one goes on.
+export interface Granted extends SlackPerson {
+  channel: string | null;
+  since: number;
+}
+
+interface GrantRow extends PersonRow {
+  added_at: number;
+}
+
+const grantOf = (row: GrantRow): Granted => ({ ...personOf(row), since: row.added_at });
+
+export interface AccessRequest extends SlackPerson {
+  id: string;
+  botId: string;
+  ownerUser: string;
+  channel: string;
+  ownerChannel: string | null;
+  ownerTs: string | null;
+  ownerText: string | null;
+  ownerBlocks: unknown[] | null;
+  state: "open" | "declined";
+  createdAt: number;
+  decidedAt: number | null;
+}
+
+interface AccessRow extends PersonRow {
+  bot_id: string;
+  id: string;
+  owner_user: string;
+  channel: string;
+  owner_channel: string | null;
+  owner_ts: string | null;
+  owner_text: string | null;
+  owner_blocks: string | null;
+  state: "open" | "declined";
+  created_at: number;
+  decided_at: number | null;
+}
+
+const accessOf = (row: AccessRow | undefined): AccessRequest | null =>
+  row === undefined
+    ? null
+    : {
+        ...personOf(row),
+        id: row.id,
+        botId: row.bot_id,
+        ownerUser: row.owner_user,
+        channel: row.channel,
+        ownerChannel: row.owner_channel,
+        ownerTs: row.owner_ts,
+        ownerText: row.owner_text,
+        ownerBlocks: row.owner_blocks === null ? null : (JSON.parse(row.owner_blocks) as unknown[]),
+        state: row.state,
+        createdAt: row.created_at,
+        decidedAt: row.decided_at,
+      };
+
+// What a person's earlier request means for a new one: a fresh decline holds
+// it off, an open one is the request (still to reach the owner, or waiting on
+// them), and anything older is replaced. As in Telegram.
+export const accessHold = (
+  request: AccessRequest | null,
+  now: number,
+): "declined" | "delivered" | "undelivered" | null => {
+  if (request === null) return null;
+  if (request.state === "declined")
+    return request.decidedAt !== null && request.decidedAt > now - ACCESS_KEPT_MS
+      ? "declined"
+      : null;
+  if (request.createdAt <= now - ACCESS_KEPT_MS) return null;
+  return request.ownerTs === null ? "undelivered" : "delivered";
+};
 
 export const INPUTS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 // Handled deliveries are kept a day without their payload, so a resend is known.
@@ -670,6 +816,252 @@ export class SlackStore {
     this.db.prepare("UPDATE slack_prompts SET closed = 0 WHERE id = ?").run(id);
   }
 
+  // Only while the app is installed for this owner: a bot disconnected
+  // meanwhile keeps no one. Added again: the name Slack tells now, the DM
+  // kept. Their request, open or declined, ends with it.
+  addPerson(botId: string, ownerUser: string, person: SlackPerson, at: number): boolean {
+    return this.db.transaction(() => {
+      const added =
+        this.db
+          .prepare(
+            `INSERT INTO slack_people (bot_id, user_id, name, handle, language, kind, added_at)
+             SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+               SELECT 1 FROM slack_apps WHERE bot_id = ? AND owner_user = ? AND state = 'installed'
+             ) AND ? != ?
+             ON CONFLICT (bot_id, user_id) DO UPDATE SET
+               name = excluded.name, handle = excluded.handle, language = excluded.language,
+               kind = excluded.kind`,
+          )
+          .run(
+            botId,
+            person.userId,
+            person.name,
+            person.handle,
+            person.language,
+            person.kind,
+            at,
+            botId,
+            ownerUser,
+            person.userId,
+            ownerUser,
+          ).changes === 1;
+      if (added) this.dropAccess(botId, person.userId);
+      return added;
+    })();
+  }
+
+  person(botId: string, userId: string): Granted | null {
+    const row = this.db
+      .prepare<[string, string], GrantRow>(
+        "SELECT * FROM slack_people WHERE bot_id = ? AND user_id = ?",
+      )
+      .get(botId, userId);
+    return row === undefined ? null : grantOf(row);
+  }
+
+  // Whether this grant of the person still stands.
+  granted(botId: string, person: Pick<Granted, "userId" | "since">): boolean {
+    return this.person(botId, person.userId)?.since === person.since;
+  }
+
+  // A page of the people, in the order they were added, and how many there are.
+  people(botId: string, offset = 0, limit = -1): { people: Granted[]; total: number } {
+    const people = this.db
+      .prepare<[string, number, number], GrantRow>(
+        "SELECT * FROM slack_people WHERE bot_id = ? ORDER BY added_at, user_id LIMIT ? OFFSET ?",
+      )
+      .all(botId, limit, offset)
+      .map(grantOf);
+    const { n } = this.db
+      .prepare<[string], { n: number }>("SELECT count(*) AS n FROM slack_people WHERE bot_id = ?")
+      .get(botId)!;
+    return { people, total: n };
+  }
+
+  personByChannel(botId: string, channel: string): (Granted & { channel: string }) | null {
+    const row = this.db
+      .prepare<[string, string], GrantRow>(
+        "SELECT * FROM slack_people WHERE bot_id = ? AND channel = ?",
+      )
+      .get(botId, channel);
+    return row === undefined ? null : { ...grantOf(row), channel };
+  }
+
+  // The DM a person writes from: their conversation, ended when they go.
+  notePersonChannel(botId: string, userId: string, channel: string): void {
+    this.db
+      .prepare(
+        "UPDATE slack_people SET channel = ? WHERE bot_id = ? AND user_id = ? AND channel IS NOT ?",
+      )
+      .run(channel, botId, userId, channel);
+  }
+
+  // The person, the task their DM went to and the questions asked there:
+  // nothing of theirs reaches the bot's tasks any more, also once they are
+  // added again. The questions still open come back, to take their buttons off.
+  removePerson(
+    botId: string,
+    teamId: string,
+    userId: string,
+  ): { person: SlackPerson; prompts: SlackPrompt[] } | null {
+    return this.db.transaction(() => {
+      const row = this.db
+        .prepare<[string, string], PersonRow>(
+          "DELETE FROM slack_people WHERE bot_id = ? AND user_id = ? RETURNING *",
+        )
+        .get(botId, userId);
+      if (row === undefined) return null;
+      this.dropAccess(botId, userId);
+      if (row.channel === null) return { person: personOf(row), prompts: [] };
+      this.unlink(dmKey(botId, teamId, row.channel));
+      const prompts = this.db
+        .prepare<[string, string], PromptRow>(
+          "DELETE FROM slack_prompts WHERE bot_id = ? AND channel = ? RETURNING *",
+        )
+        .all(botId, row.channel)
+        .filter((prompt) => prompt.closed === 0)
+        .map(promptOfRow);
+      return { person: personOf(row), prompts };
+    })();
+  }
+
+  accessRequest(botId: string, userId: string): AccessRequest | null {
+    return accessOf(
+      this.db
+        .prepare<[string, string], AccessRow>(
+          "SELECT * FROM slack_access_requests WHERE bot_id = ? AND user_id = ?",
+        )
+        .get(botId, userId),
+    );
+  }
+
+  // A new request, only while the app is installed for this owner, the person
+  // is not let write, and their earlier request may be replaced (see
+  // accessHold): two presses at once make one request, and no old button gets
+  // around a decline.
+  requestAccess(args: {
+    id: string;
+    botId: string;
+    ownerUser: string;
+    person: SlackPerson;
+    channel: string;
+    at: number;
+  }): boolean {
+    const { id, botId, ownerUser, person, channel, at } = args;
+    const before = at - ACCESS_KEPT_MS;
+    return (
+      this.db
+        .prepare(
+          `INSERT INTO slack_access_requests
+             (bot_id, user_id, id, owner_user, name, handle, language, kind, channel, state, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?
+           WHERE EXISTS (
+               SELECT 1 FROM slack_apps WHERE bot_id = ? AND owner_user = ? AND state = 'installed'
+             )
+             AND NOT EXISTS (SELECT 1 FROM slack_people WHERE bot_id = ? AND user_id = ?)
+           ON CONFLICT (bot_id, user_id) DO UPDATE SET
+             id = excluded.id, owner_user = excluded.owner_user, name = excluded.name,
+             handle = excluded.handle, language = excluded.language, kind = excluded.kind,
+             channel = excluded.channel, owner_channel = NULL, owner_ts = NULL, owner_text = NULL,
+             owner_blocks = NULL, state = 'open', created_at = excluded.created_at, decided_at = NULL
+           WHERE (state = 'open' AND created_at <= ?) OR (state = 'declined' AND decided_at <= ?)`,
+        )
+        .run(
+          botId,
+          person.userId,
+          id,
+          ownerUser,
+          person.name,
+          person.handle,
+          person.language,
+          person.kind,
+          channel,
+          at,
+          botId,
+          ownerUser,
+          botId,
+          person.userId,
+          before,
+          before,
+        ).changes === 1
+    );
+  }
+
+  // The owner's message went: from now on only it answers the request.
+  deliveredAccess(
+    id: string,
+    message: { channel: string; ts: string; text: string; blocks: unknown[] },
+  ): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE slack_access_requests
+             SET owner_channel = ?, owner_ts = ?, owner_text = ?, owner_blocks = ?
+           WHERE id = ? AND state = 'open' AND owner_ts IS NULL`,
+        )
+        .run(message.channel, message.ts, message.text, JSON.stringify(message.blocks), id)
+        .changes === 1
+    );
+  }
+
+  // A request whose owner message Slack refused goes; the person may ask again.
+  dropUnsent(botId: string, userId: string): void {
+    this.db
+      .prepare(
+        "DELETE FROM slack_access_requests WHERE bot_id = ? AND user_id = ? AND owner_ts IS NULL",
+      )
+      .run(botId, userId);
+  }
+
+  // Allowed from the owner message of an open request made under this owner:
+  // the person is added as the owner adds them, which ends the request.
+  grantAccess(
+    botId: string,
+    id: string,
+    ownerUser: string,
+    message: { channel: string; ts: string },
+    at: number,
+  ): AccessRequest | null {
+    return this.db.transaction(() => {
+      const request = accessOf(
+        this.db
+          .prepare<[string, string, string, string, string, number], AccessRow>(
+            `SELECT * FROM slack_access_requests WHERE bot_id = ? AND id = ? AND state = 'open'
+             AND owner_user = ? AND owner_channel = ? AND owner_ts = ? AND created_at > ?`,
+          )
+          .get(botId, id, ownerUser, message.channel, message.ts, at - ACCESS_KEPT_MS),
+      );
+      if (request === null) return null;
+      if (!this.addPerson(botId, ownerUser, request, at)) return null;
+      this.notePersonChannel(botId, request.userId, request.channel);
+      return request;
+    })();
+  }
+
+  declineAccess(
+    botId: string,
+    id: string,
+    ownerUser: string,
+    message: { channel: string; ts: string },
+    at: number,
+  ): AccessRequest | null {
+    return accessOf(
+      this.db
+        .prepare<[number, string, string, string, string, string, number], AccessRow>(
+          `UPDATE slack_access_requests SET state = 'declined', decided_at = ?
+           WHERE bot_id = ? AND id = ? AND state = 'open' AND owner_user = ?
+           AND owner_channel = ? AND owner_ts = ? AND created_at > ? RETURNING *`,
+        )
+        .get(at, botId, id, ownerUser, message.channel, message.ts, at - ACCESS_KEPT_MS),
+    );
+  }
+
+  private dropAccess(botId: string, userId: string): void {
+    this.db
+      .prepare("DELETE FROM slack_access_requests WHERE bot_id = ? AND user_id = ?")
+      .run(botId, userId);
+  }
+
   // A message the task works on, by its input, marked 👀 in Slack until the
   // turn that took it is answered.
   working(botId: string, hash: string, channel: string, ts: string): void {
@@ -697,14 +1089,18 @@ export class SlackStore {
   }
 
   // Marks at or before `forgottenBefore` are no longer counted by anyone.
+  // None for a bot whose app went meanwhile: a key may hold a Slack user id.
   mark(botId: string, key: string, at: number, forgottenBefore: number): void {
     this.db.transaction(() => {
       this.db
         .prepare("DELETE FROM slack_marks WHERE bot_id = ? AND at <= ?")
         .run(botId, forgottenBefore);
       this.db
-        .prepare("INSERT INTO slack_marks (bot_id, key, at) VALUES (?, ?, ?)")
-        .run(botId, key, at);
+        .prepare(
+          `INSERT INTO slack_marks (bot_id, key, at)
+           SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)`,
+        )
+        .run(botId, key, at, botId);
     })();
   }
 
