@@ -1296,6 +1296,7 @@
 ["${…} to ${…}; bb will not re-resolve a ","${…} to ${…}; 1ma will not re-resolve a "],
 ["${…} unarchived threads on this machine:","${…} unarchived tasks on this machine:"],
 ["${…} was not found; run bb docs pull first","${…} was not found; run 1ma docs pull first"],
+["${…} was not written by bb. Remove it so bb can give its command to agents.","${…} was not written by 1ma. Remove it so 1ma can give its command to agents."],
 ["${…} was stopped, but bb could not confirm that all of its processes exited","${…} was stopped, but 1ma could not confirm that all of its processes exited"],
 ["${…} was written by a newer or incompatible bb; in-app updates are paused until a matching bb-app runs.","${…} was written by a newer or incompatible 1ma; in-app updates are paused until a matching bb-app runs."],
 ["${…} — contains a thread open in split","${…} — contains a task open in split"],
