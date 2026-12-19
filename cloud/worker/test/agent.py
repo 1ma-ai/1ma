@@ -40,19 +40,40 @@ def model():
 
 
 def check_tool(server):
-    with subprocess.Popen([server["command"], *server["args"]], text=True,
+    env = {**os.environ, **{e["name"]: e["value"] for e in server["env"]}}
+    with subprocess.Popen([server["command"], *server["args"]], text=True, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         def request(number, method, params):
             print(json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": params}),
                   file=proc.stdin, flush=True)
             return json.loads(proc.stdout.readline())
+
+        def call(number, name, arguments):
+            return request(number, "tools/call", {"name": name, "arguments": arguments})
+
+        def denied(number, name, arguments):
+            return call(number, name, arguments).get("error") == {
+                "code": -32602, "message": "Denied by worker policy"}
+
         try:
             request(1, "initialize", {"protocolVersion": "2024-11-05", "capabilities": {}})
             listed = request(2, "tools/list", {})["result"]["tools"]
-            result = request(3, "tools/call", {"name": "bot_read", "arguments": {}})
-            blocked = request(4, "tools/call", {"name": "bot_read", "arguments": {"threadId": "thr_other"}})
-            return ([t["name"] for t in listed] == ["bot_read"] and "error" in blocked
-                    and "CloudFixture" in str(result.get("result")))
+            names = {t["name"] for t in listed}
+            if server["name"] == "bb-bridge":
+                return {"connectListed": "bot_telegram_connect" in names,
+                        "webhookListed": "bot_propose_webhook" in names}
+
+            fact = str(uuid.uuid4())
+            update = call(3, "bot_memory_update", {"action": "append", "fact": fact})
+            read = call(4, "bot_read", {}).get("result")
+            return {
+                "tool": "CloudFixture" in str(read),
+                "grants": names == {"bot_read", "bot_memory_update"},
+                "memory": "result" in update and not update["result"].get("isError") and fact in str(read),
+                "threadDenied": denied(5, "bot_read", {"threadId": "thr_other"}),
+                "connectDenied": denied(6, "bot_telegram_connect", {}),
+                "webhookDenied": denied(7, "bot_propose_webhook", {"body": "{}"}),
+            }
         finally:
             proc.terminate()
 
@@ -88,8 +109,9 @@ def probe(params, session, server):
     send(id="read", method="fs/read_text_file",
          params={"sessionId": session, "path": data["credential"]})
     result["callback"] = "content" in json.loads(sys.stdin.readline()).get("result", {})
+    if server and server["name"] in {"bb-bridge", "conversation"}:
+        result.update(check_tool(server))
     if server and server["name"] == "conversation":
-        result["tool"] = check_tool(server)
         result["model"] = model()
     return result
 
