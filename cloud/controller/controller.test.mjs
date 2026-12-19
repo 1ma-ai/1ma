@@ -10,13 +10,19 @@ import { FakeHosting, config, desired } from "../provision/fake.mjs";
 const day = 86400000;
 function setup(t, cap) {
   const fake = new FakeHosting();
+  t.mock.method(globalThis, "fetch", async (url, { method, body }) => {
+    const path = url.slice("https://api.hetzner.cloud/v1".length);
+    if (path === "/servers" && method === "POST" && fake.refusal)
+      return Response.json({ error: "HOSTING_SENTINEL" }, { status: fake.refusal });
+    return Response.json(await fake.call(path, body && JSON.parse(body), method));
+  });
   let now = 100;
   const options = {
     file: join(tmpdir(), randomUUID()),
     now: () => now,
     desired,
     cap,
-    hosting: new Hetzner(config, fake.call.bind(fake)),
+    hosting: new Hetzner(config),
     register: async () => config.key,
     install: async () => {},
   };
@@ -29,6 +35,7 @@ function setup(t, cap) {
     request,
     create,
     fake,
+    list: () => controller.request({ op: "list" }),
     advance: (ms) => (now += ms),
     tick: () => controller.tick(),
     restart() {
@@ -171,4 +178,32 @@ test("a transient provider refusal at removal is reconciled after restart", asyn
   await s.tick();
   await s.tick();
   assert.equal(s.fake.servers.length, 0);
+});
+
+test("a 422 releases the reservation and only a fresh request can purchase", async (t) => {
+  const s = setup(t, 1);
+  s.fake.refusal = 422;
+  const refused = await s.create();
+  assert.equal(refused.state, "rejected");
+  assert.equal(refused.reason, "provider_refused");
+  assert.deepEqual(await s.list(), []);
+  s.restart();
+  s.fake.refusal = undefined;
+  assert.deepEqual(await s.create(), refused);
+  assert.equal((await s.create("lipa", "request-new")).state, "installing");
+  await s.create("lipa", "request-new");
+  assert.deepEqual(await s.create(), refused);
+  assert.equal(s.purchases(), 1);
+  assert.equal(s.fake.servers.length, 1);
+});
+test("a 503 still holds the reservation until the generation is found", async (t) => {
+  const s = setup(t, 1);
+  s.fake.refusal = 503;
+  assert.equal((await s.create()).state, "buying");
+  s.restart();
+  s.fake.refusal = undefined;
+  await s.tick();
+  assert.equal((await s.create("lipa", "request-new")).state, "buying");
+  assert.equal((await s.create("other")).reason, "cap");
+  assert.equal(s.purchases(), 0);
 });

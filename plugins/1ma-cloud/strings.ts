@@ -17,6 +17,8 @@ export const strings = {
   reasons: {
     cap: "The controller's server limit has been reached. No server was purchased.",
     price_changed: "The price changed. Check the new monthly price and ask the owner again.",
+    provider_refused:
+      "The provider refused the purchase. No server was created. Use a new request ID after checking the price and asking the owner again.",
     request_conflict: "This request ID belongs to another order.",
     expired: "The 7-day restore window has closed.",
     no_release: "No verified server release is configured.",

@@ -47,6 +47,18 @@ it("only forwards typed calls and returns no controller credentials", async () =
     expect(fetcher).toHaveBeenCalledTimes(10);
     expect((await harness.behavior.runCli(["approve", "lipa"])).exitCode).not.toBe(0);
     expect(fetcher).toHaveBeenCalledTimes(10);
+    fetcher.mockResolvedValueOnce(
+      Response.json({
+        company: "lipa",
+        size: "CX33",
+        cents: 899,
+        state: "rejected",
+        reason: "provider_refused",
+      }),
+    );
+    const rejected = await harness.behavior.runCli(["create", "lipa", "request-lipa", "899"]);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.stderr).toContain("provider refused");
     fetcher.mockRejectedValueOnce(Error(secrets.join(" ")));
     expect(JSON.stringify(await harness.behavior.callAgentTool("cloud_list", {}))).not.toContain(
       "SENTINEL",

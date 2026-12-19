@@ -32,10 +32,13 @@ const row = z.object({
     "restoring",
     "removing",
     "deleted",
+    "rejected",
     "failed",
   ]),
   removeAt: z.int().positive().optional(),
-  reason: z.enum(["price_changed", "request_conflict", "cap", "expired", "no_release"]).optional(),
+  reason: z
+    .enum(["price_changed", "request_conflict", "cap", "expired", "no_release", "provider_refused"])
+    .optional(),
 });
 
 export default function plugin(bb: BbPluginApi) {

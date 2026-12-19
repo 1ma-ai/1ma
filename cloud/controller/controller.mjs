@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
+import { PurchaseRefused } from "../provision/hetzner.mjs";
 
+const available = (order) => ["absent", "deleted", "rejected"].includes(order.state);
 const week = 7 * 86400000;
 export function operation(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error();
@@ -61,7 +63,7 @@ export class Controller {
       )
       .all()
       .map((row) => JSON.parse(row.record))
-      .filter((o) => o.state !== "deleted");
+      .filter((o) => !available(o));
   }
   async request(input) {
     const args = operation(input);
@@ -69,7 +71,7 @@ export class Controller {
     if (op === "list") return this.fleet().map((o) => status(o));
     const order = this.get(company);
     if (op === "status") {
-      if (["absent", "deleted"].includes(order.state)) order.cents = await this.hosting.price();
+      if (available(order)) order.cents = await this.hosting.price();
       return status(order);
     }
     if (op === "create") return this.create(args);
@@ -98,10 +100,10 @@ export class Controller {
     if (prior) {
       const saved = JSON.parse(prior.record);
       return saved.company === company && saved.cents === cents
-        ? status(saved)
+        ? status(saved, saved.state === "rejected" ? "provider_refused" : undefined)
         : status(initial, "request_conflict");
     }
-    if (!["absent", "deleted"].includes(initial.state)) return status(initial);
+    if (!available(initial)) return status(initial);
     if (!this.desired) return status(initial, "no_release");
     if (this.fleet().length >= this.cap) return status(initial, "cap");
     const order = {
@@ -131,7 +133,12 @@ export class Controller {
     try {
       const vm = await this.hosting.create(order, prepared);
       if (this.get(order.company).state === "buying") this.accept(order, vm);
-    } catch {
+    } catch (error) {
+      if (error instanceof PurchaseRefused && this.get(company).state === "buying") {
+        order.state = "rejected";
+        this.save(order);
+        return status(order, "provider_refused");
+      }
       // Only the generation lookup may resolve an ambiguous purchase.
     }
     return status(this.get(company));

@@ -2,6 +2,7 @@
 # Local operator only. Pin a completed main run and both independently checked digests.
 set -euo pipefail
 umask 077
+export PATH=/opt/1ma-control/bin:/usr/bin:/bin
 run=${1:?run id}
 revision=${2:?source commit}
 service=${3:?service SHA256}
@@ -9,9 +10,11 @@ worker=${4:?worker SHA256}
 root=${5:?release store}
 [[ $EUID != 0 && $run =~ ^[0-9]+$ && $revision =~ ^[a-f0-9]{40}$ && $root = /* ]]
 repo=1ma-ai/1ma
-gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$revision" '
- .event=="push" and .head_branch=="main" and .head_sha==$sha and
- .path==".github/workflows/ci.yml" and .conclusion=="success"' >/dev/null
+gh api "repos/$repo/actions/runs/$run" | node -e '
+  const run = JSON.parse(require("node:fs").readFileSync(0));
+  if (run.event !== "push" || run.head_branch !== "main" || run.head_sha !== process.argv[1] ||
+      run.path !== ".github/workflows/ci.yml" || run.conclusion !== "success") process.exit(1);
+' "$revision"
 mkdir -p "$root"
 work=$(mktemp -d "$root/.promote-XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -19,7 +22,10 @@ gh run download "$run" -R "$repo" -n company-linux-x64 -D "$work/artifact"
 installer="$(dirname "$0")/../bundle/install.sh"
 bash "$installer" service "$work/artifact" "$work/service" "$revision" "$service"
 bash "$installer" worker "$work/artifact" "$work/worker" "$revision" "$worker"
-jq -e --arg digest "$worker" '.opencodeSha256==$digest' "$work/artifact/manifest.json" >/dev/null
+node -e '
+  const manifest = JSON.parse(require("node:fs").readFileSync(process.argv[1]));
+  if (manifest.opencodeSha256 !== process.argv[2]) process.exit(1);
+' "$work/artifact/manifest.json" "$worker"
 printf '{"release":"%s","serviceDigest":"%s","workerDigest":"%s"}\n' "$revision" "$service" "$worker" > "$work/artifact/promotion.json"
 chmod -R a-w "$work/artifact"
 mv -T "$work/artifact" "$root/$revision"

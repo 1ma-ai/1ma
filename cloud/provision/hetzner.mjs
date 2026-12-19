@@ -14,6 +14,8 @@ function identity(server) {
   return { id: server.id, ip, status: server.status };
 }
 
+export class PurchaseRefused extends Error {}
+
 export class Hetzner {
   constructor(config, call) {
     this.config = config;
@@ -32,6 +34,13 @@ export class Hetzner {
         });
         if (response.status === 404 && method === "GET" && /^\/servers\/\d+$/.test(path))
           return { server: null };
+        if (
+          method === "POST" &&
+          path === "/servers" &&
+          response.status >= 400 &&
+          response.status < 500
+        )
+          throw new PurchaseRefused();
         if (!response.ok) throw Error("Hosting request failed");
         return response.json();
       });
