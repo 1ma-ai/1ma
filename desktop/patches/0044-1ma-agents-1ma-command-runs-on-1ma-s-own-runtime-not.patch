@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: 1ma <noreply@1ma.invalid>
-Date: Sat, 19 Dec 2026 08:45:45 +0100
+Date: Sat, 19 Dec 2026 09:22:00 +0100
 Subject: [PATCH] 1ma: agents' 1ma command runs on 1ma's own runtime, not
  PATH's node
 
@@ -20,17 +20,21 @@ BB_CLI_REEXEC=1: they are the BB_CLI an official entry re-executes to.
 Windows keeps the bundled entry, which bb already starts through the
 caller's runtime; its .cmd shims are unchanged.
 ---
- packages/bb-app/src/cli-launcher.ts       | 60 ++++++++++++++++++-
- packages/bb-app/src/launcher.ts           | 34 +++++++++--
- packages/bb-app/test/cli-launcher.test.ts | 40 ++++++++++++-
- packages/bb-app/test/index.test.ts        | 70 +++++++++++++++++++++++
- 4 files changed, 195 insertions(+), 9 deletions(-)
+ packages/bb-app/src/cli-launcher.ts       |  77 +++++++++++-
+ packages/bb-app/src/launcher.ts           |  34 +++++-
+ packages/bb-app/test/cli-launcher.test.ts |  40 +++++-
+ packages/bb-app/test/index.test.ts        | 141 ++++++++++++++++++++++
+ 4 files changed, 283 insertions(+), 9 deletions(-)
 
 diff --git a/packages/bb-app/src/cli-launcher.ts b/packages/bb-app/src/cli-launcher.ts
-index 1b5f14f..0252ddf 100644
+index 1b5f14f..c2cd422 100644
 --- a/packages/bb-app/src/cli-launcher.ts
 +++ b/packages/bb-app/src/cli-launcher.ts
-@@ -4,6 +4,7 @@ import {
+@@ -1,9 +1,11 @@
++import { createHash } from "node:crypto";
+ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+ import { dirname, isAbsolute, join, relative } from "node:path";
+ import {
    CLI_COMMAND_NAME,
    CLI_COMMAND_NAMES,
    CLI_LAUNCHER_MARKER,
@@ -38,7 +42,7 @@ index 1b5f14f..0252ddf 100644
  } from "@bb/config/cli-command";
  
  const CLI_LAUNCHER_MOVED_MESSAGE =
-@@ -88,12 +89,12 @@ export function formatCliLauncherPaths(args: {
+@@ -88,12 +90,12 @@ export function formatCliLauncherPaths(args: {
  
  export function resolveCliLauncherTarget(args: {
    electron: boolean;
@@ -53,7 +57,7 @@ index 1b5f14f..0252ddf 100644
    const appImagePath = args.env.APPIMAGE?.trim();
    const appDirPath = args.env.APPDIR?.trim();
    if (
-@@ -121,6 +122,7 @@ export function resolveCliLauncherTarget(args: {
+@@ -121,6 +123,7 @@ export function resolveCliLauncherTarget(args: {
  
  function renderWindowsCliLauncher(args: {
    dataDir: string;
@@ -61,7 +65,7 @@ index 1b5f14f..0252ddf 100644
    target: Extract<CliLauncherTarget, { kind: "direct" }>;
  }): string {
    const paths = [args.target.runtimePath, args.target.entryPath, args.dataDir];
-@@ -140,6 +142,7 @@ function renderWindowsCliLauncher(args: {
+@@ -140,6 +143,7 @@ function renderWindowsCliLauncher(args: {
        : []),
      `if not defined BB_DATA_DIR set "BB_DATA_DIR=${cmdText(args.dataDir)}"`,
      ...(args.target.electron ? ['set "ELECTRON_RUN_AS_NODE=1"'] : []),
@@ -69,7 +73,7 @@ index 1b5f14f..0252ddf 100644
      `if not exist ${cmdWord(args.target.runtimePath)} goto moved`,
      `if exist ${cmdWord(args.target.entryPath)} goto run`,
      ":moved",
-@@ -158,20 +161,27 @@ function renderWindowsCliLauncher(args: {
+@@ -158,20 +162,27 @@ function renderWindowsCliLauncher(args: {
  export function renderCliLauncher(args: {
    dataDir: string;
    platform: NodeJS.Platform;
@@ -98,33 +102,22 @@ index 1b5f14f..0252ddf 100644
    ];
    const moved = [`  echo "${CLI_LAUNCHER_MOVED_MESSAGE}" >&2`, "  exit 127"];
    if (target.kind === "direct") {
-@@ -229,3 +239,47 @@ export async function writeCliLauncher(args: {
+@@ -229,3 +240,63 @@ export async function writeCliLauncher(args: {
    }
    return "written";
  }
 +
-+export function formatBundledCliDir(args: {
-+  daemonBundleDir: string;
-+  dataDir: string;
-+  platform: NodeJS.Platform;
-+}): string {
-+  return args.platform === "win32"
-+    ? args.daemonBundleDir
-+    : join(args.dataDir, "cli");
-+}
-+
-+export async function writeBundledCliLaunchers(args: {
++type BundledCliLaunchersArgs = {
 +  daemonBundleDir: string;
 +  dataDir: string;
 +  electron: boolean;
 +  env: NodeJS.ProcessEnv;
 +  execPath: string;
 +  platform: NodeJS.Platform;
-+}): Promise<void> {
-+  if (args.platform === "win32") {
-+    return;
-+  }
-+  const content = renderCliLauncher({
++};
++
++function renderBundledCliLauncher(args: BundledCliLaunchersArgs): string {
++  return renderCliLauncher({
 +    dataDir: args.dataDir,
 +    platform: args.platform,
 +    reexecTarget: true,
@@ -136,7 +129,34 @@ index 1b5f14f..0252ddf 100644
 +      platform: args.platform,
 +    }),
 +  });
-+  const directory = formatBundledCliDir(args);
++}
++
++function bundledCliDirFor(args: { content: string; dataDir: string }): string {
++  const identity = createHash("sha256")
++    .update(args.content)
++    .digest("hex")
++    .slice(0, 16);
++  return join(args.dataDir, "cli", identity);
++}
++
++export function formatBundledCliDir(args: BundledCliLaunchersArgs): string {
++  if (args.platform === "win32") {
++    return args.daemonBundleDir;
++  }
++  return bundledCliDirFor({
++    content: renderBundledCliLauncher(args),
++    dataDir: args.dataDir,
++  });
++}
++
++export async function writeBundledCliLaunchers(
++  args: BundledCliLaunchersArgs,
++): Promise<void> {
++  if (args.platform === "win32") {
++    return;
++  }
++  const content = renderBundledCliLauncher(args);
++  const directory = bundledCliDirFor({ content, dataDir: args.dataDir });
 +  for (const name of CLI_COMMAND_NAMES) {
 +    const launcherPath = join(directory, name);
 +    if ((await writeCliLauncher({ content, launcherPath })) === "foreign") {
@@ -147,7 +167,7 @@ index 1b5f14f..0252ddf 100644
 +  }
 +}
 diff --git a/packages/bb-app/src/launcher.ts b/packages/bb-app/src/launcher.ts
-index 5edd587..c7c8613 100644
+index 5edd587..4add65d 100644
 --- a/packages/bb-app/src/launcher.ts
 +++ b/packages/bb-app/src/launcher.ts
 @@ -116,10 +116,12 @@ import {
@@ -178,25 +198,25 @@ index 5edd587..c7c8613 100644
    return ownLauncherPath;
  }
  
-+function bundledCliDir(context: BbAppStartContext): string {
-+  return formatBundledCliDir({
-+    daemonBundleDir: context.daemonBundleDir,
-+    dataDir: context.dataDir,
-+    platform: process.platform,
-+  });
-+}
-+
-+async function writeOwnBundledCliLaunchers(
-+  context: BbAppStartContext,
-+): Promise<void> {
-+  await writeBundledCliLaunchers({
++function ownBundledCliLaunchers(context: BbAppStartContext) {
++  return {
 +    daemonBundleDir: context.daemonBundleDir,
 +    dataDir: context.dataDir,
 +    electron: process.versions.electron !== undefined,
 +    env: process.env,
 +    execPath: process.execPath,
 +    platform: process.platform,
-+  });
++  };
++}
++
++function bundledCliDir(context: BbAppStartContext): string {
++  return formatBundledCliDir(ownBundledCliLaunchers(context));
++}
++
++async function writeOwnBundledCliLaunchers(
++  context: BbAppStartContext,
++): Promise<void> {
++  await writeBundledCliLaunchers(ownBundledCliLaunchers(context));
 +}
 +
  async function runClientCommand(args: RunClientCommandArgs): Promise<void> {
@@ -230,14 +250,14 @@ index 5edd587..c7c8613 100644
  
    log(" ", dim(`logs: ${runtime.context.logDir}/`));
    const childProcess = spawnLoggedProcess({
-@@ -2962,6 +2986,7 @@ Exits with code 3 without starting when the server on this data directory moved
- }
+@@ -2963,6 +2987,7 @@ Exits with code 3 without starting when the server on this data directory moved
  
  async function runHostDaemonOnly(args: RunHostDaemonOnlyArgs): Promise<void> {
-+  await writeOwnBundledCliLaunchers(args.context);
    const command = resolveHostDaemonCommand(args.args);
++  await writeOwnBundledCliLaunchers(args.context);
    const baseDaemonEnv = args.env;
    const serverUrl = resolveHostDaemonServerUrl({
+     context: args.context,
 @@ -4338,6 +4363,7 @@ export async function runBbApp(
        return;
      }
@@ -315,7 +335,7 @@ index 1c0c573..cf48f76 100644
      const launcher = renderCliLauncher({
        dataDir: "C:\\Users\\me\\.bb",
 diff --git a/packages/bb-app/test/index.test.ts b/packages/bb-app/test/index.test.ts
-index ed20bf3..63ebe38 100644
+index ed20bf3..2ad60bd 100644
 --- a/packages/bb-app/test/index.test.ts
 +++ b/packages/bb-app/test/index.test.ts
 @@ -1,6 +1,7 @@
@@ -334,7 +354,7 @@ index ed20bf3..63ebe38 100644
  import type {
    BbAppStartContext,
    DelayMillisecondsArgs,
-@@ -879,6 +881,74 @@ describe("bb-app launcher", () => {
+@@ -879,6 +881,145 @@ describe("bb-app launcher", () => {
      expect(readFileSync(outputPath, "utf8")).toBe("bundled");
    });
  
@@ -367,7 +387,7 @@ index ed20bf3..63ebe38 100644
 +          daemonBundleDir,
 +          dataDir,
 +          electron: false,
-+          env: {},
++          env: process.env,
 +          execPath: process.execPath,
 +          platform: process.platform,
 +        });
@@ -397,6 +417,77 @@ index ed20bf3..63ebe38 100644
 +          expect(JSON.parse(stdout)).toEqual({
 +            args: ["task", "a b"],
 +            reexec: "1",
++            runtime: process.execPath,
++          });
++        }
++      } finally {
++        rmSync(dataDir, { recursive: true, force: true });
++      }
++    },
++  );
++
++  it.skipIf(process.platform === "win32")(
++    "keeps a running install's agents on its own runtime when another install writes its CLI to the same data directory",
++    async () => {
++      const dataDir = mkdtempSync(join(tmpdir(), "bb-app-bundled-cli-shared-"));
++      try {
++        const writeBundle = (name: string): string => {
++          const bundleDir = join(dataDir, name, "host-daemon");
++          mkdirSync(bundleDir, { recursive: true });
++          writeFileSync(
++            join(bundleDir, "1ma"),
++            `process.stdout.write(JSON.stringify({ bundle: ${JSON.stringify(name)}, runtime: process.execPath }));\n`,
++          );
++          return bundleDir;
++        };
++        const ownBundleDir = writeBundle("own");
++        const otherBundleDir = writeBundle("other");
++        const otherRuntime = join(dataDir, "other", "runtime");
++        writeFileSync(
++          otherRuntime,
++          "#!/bin/sh\necho 'other install runtime' >&2\nexit 42\n",
++        );
++        chmodSync(otherRuntime, 0o755);
++        const context = {
++          ...createTestStartContext(),
++          dataDir,
++          daemonBundleDir: ownBundleDir,
++        };
++        await writeBundledCliLaunchers({
++          daemonBundleDir: ownBundleDir,
++          dataDir,
++          electron: false,
++          env: process.env,
++          execPath: process.execPath,
++          platform: process.platform,
++        });
++        const serverEnv = createServerEnv({
++          cliLauncherPath: null,
++          context,
++          env: {},
++          install: { kind: "npm" },
++        });
++        await writeBundledCliLaunchers({
++          daemonBundleDir: otherBundleDir,
++          dataDir,
++          electron: true,
++          env: process.env,
++          execPath: otherRuntime,
++          platform: process.platform,
++        });
++        const commands = [
++          serverEnv.BB_CLI,
++          join(serverEnv.BB_CLI_DIR ?? "", "1ma"),
++          join(serverEnv.BB_CLI_DIR ?? "", "bb"),
++        ];
++
++        for (const command of commands) {
++          const stdout = execFileSync(command ?? "", [], {
++            encoding: "utf8",
++            env: { PATH: "/usr/bin:/bin" },
++          });
++          expect(JSON.parse(stdout)).toEqual({
++            bundle: "own",
 +            runtime: process.execPath,
 +          });
 +        }
