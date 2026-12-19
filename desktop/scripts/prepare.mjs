@@ -103,8 +103,13 @@ checkBrandMarks(
   out,
   loadRules(),
   readFileSync(path.join(repo, "plugins/1ma-brand/assets/icon.svg"), "utf8"),
+  { update: updateLock },
 );
-console.log("the shipped tree draws the 1ma mark, not bb's");
+console.log(
+  updateLock
+    ? "wrote desktop/rebrand/images.json; review its diff before committing"
+    : "the shipped tree draws the 1ma mark, not bb's, and its images match desktop/rebrand/images.json",
+);
 
 let rebranded = null;
 if (rebrand) {
