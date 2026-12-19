@@ -470,6 +470,13 @@ export function createSlack(host: SlackHost) {
       host.botOfThread(linked.threadId) === app.botId &&
       store.conversation(key)?.threadId === linked.threadId;
     let sent = full;
+    // What the task now holds and the message's claim are kept together, so a
+    // stop between them cannot hand the message over again after a restart.
+    const claimed = (keep: () => void) =>
+      host.db.transaction(() => {
+        keep();
+        store.delivered(identity, app.botId);
+      })();
     // A thread's task is shared: a person removed while it was looked up
     // gets nothing into it, and the thread keeps its task.
     const intoLinked = async () => {
@@ -479,7 +486,7 @@ export function createSlack(host: SlackHost) {
       if (!allowed()) return "denied";
       store.noteInput(inputHash(full), app.botId, key, host.now());
       await host.sendToThread(linked.threadId, full);
-      store.touch(key, linked.threadId, host.now(), language);
+      claimed(() => store.touch(key, linked.threadId, host.now(), language));
       return "sent";
     };
     const into = await intoLinked();
@@ -509,19 +516,20 @@ export function createSlack(host: SlackHost) {
         store.delivered(identity, app.botId);
         return false;
       }
-      store.link(
-        {
-          key,
-          botId: app.botId,
-          channel,
-          threadId,
-          threadTs: inChannel ? message.root : null,
-          language,
-        },
-        host.now(),
+      claimed(() =>
+        store.link(
+          {
+            key,
+            botId: app.botId,
+            channel,
+            threadId,
+            threadTs: inChannel ? message.root : null,
+            language,
+          },
+          host.now(),
+        ),
       );
     }
-    store.delivered(identity, app.botId);
     // Orca's working sign: 👀 until the answer, then ✅.
     store.working(app.botId, inputHash(sent), channel, ts);
     await bestEffort(app, () =>

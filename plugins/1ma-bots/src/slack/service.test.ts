@@ -2662,6 +2662,24 @@ describe("channels in Slack", () => {
     expect(t.sentToThreads).toEqual([]);
   });
 
+  it("keeps a new thread's link only together with the message's claim", async () => {
+    const t = await channels();
+    // The message's claim fails once its task has started.
+    t.db.exec(`CREATE TEMP TRIGGER stop_claim BEFORE UPDATE OF delivered ON slack_inputs
+      BEGIN SELECT RAISE(ABORT, 'stopped'); END`);
+    const ts = `${t.state.now / 1000}.8001`;
+    const linked: (string | undefined)[] = [];
+    t.state.duringSleep = async () => {
+      linked.push(t.store.conversation(`bot_a:${TEAM}:${CH}:thread:${ts}`)?.threadId);
+      t.db.exec("DROP TRIGGER IF EXISTS stop_claim");
+    };
+    await t.post(`<@${BOT_USER}> first`, { ts });
+    // No link without the claim, so the retry is no second turn into that task.
+    expect(linked).toEqual([undefined]);
+    expect(t.sentToThreads).toEqual([]);
+    expect(t.store.conversation(`bot_a:${TEAM}:${CH}:thread:${ts}`)?.threadId).toBe("thr_s2");
+  });
+
   it("hands nothing over when the app stops while a mention waits for its other event", async () => {
     const t = await channels();
     const root = await t.post(`<@${BOT_USER}> start`);
