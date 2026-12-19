@@ -135,7 +135,13 @@ const readable =
 export interface SlackApi {
   call<T = Record<string, unknown>>(method: string, args?: Record<string, unknown>): Promise<T>;
   // A file in a conversation, with a comment above it.
-  upload(file: { channel: string; name: string; content: string; comment: string }): Promise<void>;
+  upload(file: {
+    channel: string;
+    threadTs?: string | null;
+    name: string;
+    content: string;
+    comment: string;
+  }): Promise<void>;
 }
 
 // One delivery from Slack over Socket Mode. It is acknowledged once kept:
@@ -200,12 +206,16 @@ export function slackClient(options: {
         },
         upload: async (file) => {
           try {
-            await web.filesUploadV2({
-              channel_id: file.channel,
+            const content = {
               filename: file.name,
               file: Buffer.from(file.content, "utf8"),
               initial_comment: file.comment,
-            });
+            };
+            await web.filesUploadV2(
+              file.threadTs == null
+                ? { channel_id: file.channel, ...content }
+                : { channel_id: file.channel, thread_ts: file.threadTs, ...content },
+            );
           } catch (error) {
             throw errorOf("files.uploadV2", error);
           }

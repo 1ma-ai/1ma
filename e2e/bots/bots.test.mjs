@@ -103,6 +103,7 @@ import {
   writeConfig,
 } from "./gateway.mjs";
 import {
+  BOT_USER as SLACK_BOT_USER,
   DM as SLACK_DM,
   OWNER as SLACK_OWNER,
   PERSON as SLACK_PERSON,
@@ -1238,6 +1239,55 @@ describe("a bot's Slack app", () => {
     );
     assert.match(prompt.text, /from Eve \(@eve\), message .*they are not the owner/su);
     assert.match(prompt.text, /\n<<<\n\[stub:reply Hello Eve\]\n>>>/u);
+  });
+
+  it("joins a channel thread on a mention, answers in it and takes its replies without one", async () => {
+    const { bot } = fixture;
+    const channel = "C0E2E";
+    const now = () =>
+      `${Math.floor(Date.now() / 1000)}.${String(Date.now() % 1000).padStart(6, "0")}`;
+    const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
+    const root = now();
+    await slack.deliver({
+      type: "message",
+      channel_type: "channel",
+      channel,
+      user: SLACK_OWNER,
+      text: `<@${SLACK_BOT_USER}> [stub:reply In the thread]`,
+      ts: root,
+    });
+    const task = await waitFor("a task of the bot from the channel", 60 * SECOND, async () => {
+      const started = (await conversations(bot.id)).find((row) => !before.has(row.threadId));
+      return started?.threadId ?? null;
+    });
+    await waitFor("the answer in the thread", 60 * SECOND, async () => posted("In the thread"));
+    const answer = slack
+      .calls("chat.postMessage")
+      .find((call) => call.params.text === "In the thread");
+    assert.equal(answer.params.channel, channel);
+    assert.equal(answer.params.thread_ts, root);
+    await waitStatus(task, "idle");
+    await slack.deliver({
+      type: "message",
+      channel_type: "channel",
+      channel,
+      user: SLACK_OWNER,
+      text: "[stub:reply Followed up]",
+      ts: now(),
+      thread_ts: root,
+    });
+    await waitFor("the reply's answer in the thread", 60 * SECOND, async () =>
+      posted("Followed up"),
+    );
+    assert.equal(await turnsDone(task), 2, "the reply went into the same task");
+    const followed = slack
+      .calls("chat.postMessage")
+      .find((call) => call.params.text === "Followed up");
+    assert.equal(followed.params.thread_ts, root);
+    const prompt = stubRecords().find(
+      (entry) => entry.kind === "prompt" && entry.text.includes("[stub:reply In the thread]"),
+    );
+    assert.match(prompt.text, /\[Slack public channel <#C0E2E>, in a thread, from the owner/u);
   });
 });
 

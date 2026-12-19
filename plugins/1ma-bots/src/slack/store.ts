@@ -140,6 +140,19 @@ export const SLACK_PEOPLE_TABLES = `
   );
 `;
 
+// Channels (step 4): a thread is a conversation of its own, answered in the
+// thread, in the language of whoever wrote to it last. A thread the bot left
+// stays quiet until someone with access mentions it again.
+export const SLACK_CHANNEL_TABLES = `
+  ALTER TABLE slack_conversations ADD COLUMN thread_ts TEXT;
+  ALTER TABLE slack_conversations ADD COLUMN language TEXT;
+  CREATE TABLE slack_muted_threads (
+    bot_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    PRIMARY KEY (bot_id, key)
+  );
+`;
+
 export const SLACK_BOT_TABLES = [
   "slack_apps",
   "slack_conversations",
@@ -150,6 +163,7 @@ export const SLACK_BOT_TABLES = [
   "slack_prompts",
   "slack_people",
   "slack_access_requests",
+  "slack_muted_threads",
 ] as const;
 
 // A request stays open this long, and a decline holds this long after it.
@@ -404,11 +418,36 @@ export interface Conversation {
   botId: string;
   channel: string;
   threadId: string;
+  // The root of a channel thread; null for a DM.
+  threadTs: string | null;
+  // The Slack locale of the last writer; null for a row of before step 4.
+  language: string | null;
 }
 
-// A DM is one conversation (Orca); keys are made of Slack ids alone.
+interface ConversationRow {
+  key: string;
+  bot_id: string;
+  channel: string;
+  thread_id: string;
+  thread_ts: string | null;
+  language: string | null;
+}
+
+const conversationOf = (row: ConversationRow): Conversation => ({
+  key: row.key,
+  botId: row.bot_id,
+  channel: row.channel,
+  threadId: row.thread_id,
+  threadTs: row.thread_ts,
+  language: row.language,
+});
+
+// A DM is one conversation, and so is a channel thread (Orca); keys are made
+// of Slack ids alone.
 export const dmKey = (botId: string, teamId: string, channel: string) =>
   `${botId}:${teamId}:${channel}:dm`;
+export const threadKey = (botId: string, teamId: string, channel: string, rootTs: string) =>
+  `${botId}:${teamId}:${channel}:thread:${rootTs}`;
 
 // The install link's state is kept hashed: the database alone does not open it.
 export const stateHash = (state: string) => createHash("sha256").update(state).digest("hex");
@@ -688,48 +727,54 @@ export class SlackStore {
 
   conversation(key: string): Conversation | null {
     const row = this.db
-      .prepare<[string], { key: string; bot_id: string; channel: string; thread_id: string }>(
-        "SELECT key, bot_id, channel, thread_id FROM slack_conversations WHERE key = ?",
+      .prepare<[string], ConversationRow>(
+        `SELECT key, bot_id, channel, thread_id, thread_ts, language FROM slack_conversations
+         WHERE key = ?`,
       )
       .get(key);
-    return row === undefined
-      ? null
-      : { key: row.key, botId: row.bot_id, channel: row.channel, threadId: row.thread_id };
+    return row === undefined ? null : conversationOf(row);
   }
 
   conversationOfThread(threadId: string, botId: string): Conversation | null {
     const row = this.db
-      .prepare<[string, string], { key: string; channel: string }>(
-        `SELECT key, channel FROM slack_conversations WHERE thread_id = ? AND bot_id = ?
-         ORDER BY last_message_at DESC LIMIT 1`,
+      .prepare<[string, string], ConversationRow>(
+        `SELECT key, bot_id, channel, thread_id, thread_ts, language FROM slack_conversations
+         WHERE thread_id = ? AND bot_id = ? ORDER BY last_message_at DESC LIMIT 1`,
       )
       .get(threadId, botId);
-    return row === undefined ? null : { key: row.key, botId, channel: row.channel, threadId };
+    return row === undefined ? null : conversationOf(row);
   }
 
   // Rows written after a wait on 1ma or Slack: none for a bot whose app went meanwhile.
   link(conversation: Conversation, at: number): void {
     this.db
       .prepare(
-        `INSERT INTO slack_conversations (key, bot_id, channel, thread_id, last_message_at)
-         SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)
-         ON CONFLICT (key) DO UPDATE SET thread_id = excluded.thread_id, last_message_at = excluded.last_message_at`,
+        `INSERT INTO slack_conversations
+           (key, bot_id, channel, thread_id, thread_ts, language, last_message_at)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)
+         ON CONFLICT (key) DO UPDATE SET thread_id = excluded.thread_id,
+           language = excluded.language, last_message_at = excluded.last_message_at`,
       )
       .run(
         conversation.key,
         conversation.botId,
         conversation.channel,
         conversation.threadId,
+        conversation.threadTs,
+        conversation.language,
         at,
         conversation.botId,
       );
   }
 
   // Only while the conversation still goes to that task: an unlink meanwhile stays.
-  touch(key: string, threadId: string, at: number): void {
+  touch(key: string, threadId: string, at: number, language: string): void {
     this.db
-      .prepare("UPDATE slack_conversations SET last_message_at = ? WHERE key = ? AND thread_id = ?")
-      .run(at, key, threadId);
+      .prepare(
+        `UPDATE slack_conversations SET last_message_at = ?, language = ?
+         WHERE key = ? AND thread_id = ?`,
+      )
+      .run(at, language, key, threadId);
   }
 
   unlink(key: string): void {
@@ -1060,6 +1105,27 @@ export class SlackStore {
     this.db
       .prepare("DELETE FROM slack_access_requests WHERE bot_id = ? AND user_id = ?")
       .run(botId, userId);
+  }
+
+  muted(botId: string, key: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM slack_muted_threads WHERE bot_id = ? AND key = ?")
+        .get(botId, key) !== undefined
+    );
+  }
+
+  mute(botId: string, key: string): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO slack_muted_threads (bot_id, key)
+         SELECT ?, ? WHERE EXISTS (SELECT 1 FROM slack_apps WHERE bot_id = ?)`,
+      )
+      .run(botId, key, botId);
+  }
+
+  unmute(botId: string, key: string): void {
+    this.db.prepare("DELETE FROM slack_muted_threads WHERE bot_id = ? AND key = ?").run(botId, key);
   }
 
   // A message the task works on, by its input, marked 👀 in Slack until the
