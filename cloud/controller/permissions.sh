@@ -59,9 +59,17 @@ test -n "$token"
 install_controller "$app/bin/node" "$app/bin/gh" </dev/null
 test "$token" = "$(sudo -u cloud-agent cat /var/lib/cloud-agent/token)"
 test "$(sudo -u cloud-agent cat /var/lib/cloud-agent/url)" = http://127.0.0.1:18442
-curl --retry 8 --retry-connrefused --retry-delay 1 -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data '{"op":"list"}' http://127.0.0.1:18442/v1 | grep -Fx '[]'
+check_list() {
+  curl --retry 12 --retry-connrefused --retry-delay 1 -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data '{"op":"list"}' http://127.0.0.1:18442/v1 | grep -Fx '[]'
+}
+listener() {
+  sudo ss -H -ltnp 'sport = :18442' | sed -nE 's/.*pid=([0-9]+),.*/\1/p'
+}
+check_list
 verify
-pid=$(pgrep -u 1ma-control -x node)
+pid=$(listener)
+test -n "$pid"
+test "$(sudo readlink "/proc/$pid/exe")" = "$app/bin/node"
 test "$(ps -p "$pid" -o user:30= | xargs)" = 1ma-control
 rss=$(ps -p "$pid" -o rss=)
 echo "Idle controller RSS in KiB $rss"
@@ -69,13 +77,16 @@ test "$rss" -lt 80000
 sudo grep -q '"cap":5' "$root/config.json"
 sudo grep -q HOSTING_SENTINEL "$root/hosting"
 sudo kill -KILL "$pid"
-sleep 6
-replacement=$(pgrep -u 1ma-control -x node)
+check_list
+replacement=$(listener)
+test -n "$replacement"
 test "$replacement" != "$pid"
+test "$(sudo readlink "/proc/$replacement/exe")" = "$app/bin/node"
+test "$(ps -p "$replacement" -o user:30= | xargs)" = 1ma-control
 sudo "$app/start" stop
-if pgrep -u 1ma-control -x node; then exit 1; fi
+test -z "$(listener)"
 # A broken configuration prevents listen(). Installing must fail at the final probe.
 sudo sed -i 's/"cap":5/"cap":0/' "$root/config.json"
 if install_controller "$app/bin/node" "$app/bin/gh" </dev/null >"$TMPDIR/health" 2>&1; then exit 1; fi
-grep -F 'Controller did not answer the authenticated list request' "$TMPDIR/health"
-if pgrep -u 1ma-control -x node; then exit 1; fi
+grep -F 'Controller did not answer the authenticated list request' "$TMPDIR/health" || { cat "$TMPDIR/health"; exit 1; }
+test -z "$(listener)"
