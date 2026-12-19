@@ -518,15 +518,21 @@ export class TelegramStore {
 
   // Allowed from the owner message of an open request made under this owner:
   // the person is added as /add adds them, which ends the request.
-  grantAccess(id: string, ownerTgId: number, messageId: number, at: number): AccessRequest | null {
+  grantAccess(
+    botId: string,
+    id: string,
+    ownerTgId: number,
+    messageId: number,
+    at: number,
+  ): AccessRequest | null {
     return this.db.transaction(() => {
       const request = accessOf(
         this.db
-          .prepare<[string, number, number, number], AccessRow>(
-            `SELECT * FROM telegram_access_requests WHERE id = ? AND state = 'open'
+          .prepare<[string, string, number, number, number], AccessRow>(
+            `SELECT * FROM telegram_access_requests WHERE bot_id = ? AND id = ? AND state = 'open'
              AND owner_tg_id = ? AND owner_message_id = ? AND created_at > ?`,
           )
-          .get(id, ownerTgId, messageId, at - ACCESS_KEPT_MS),
+          .get(botId, id, ownerTgId, messageId, at - ACCESS_KEPT_MS),
       );
       if (request === null) return null;
       const added = this.addPerson(
@@ -545,6 +551,7 @@ export class TelegramStore {
   }
 
   declineAccess(
+    botId: string,
     id: string,
     ownerTgId: number,
     messageId: number,
@@ -552,13 +559,23 @@ export class TelegramStore {
   ): AccessRequest | null {
     return accessOf(
       this.db
-        .prepare<[number, string, number, number, number], AccessRow>(
+        .prepare<[number, string, string, number, number, number], AccessRow>(
           `UPDATE telegram_access_requests SET state = 'declined', decided_at = ?
-           WHERE id = ? AND state = 'open' AND owner_tg_id = ? AND owner_message_id = ?
-           AND created_at > ? RETURNING *`,
+           WHERE bot_id = ? AND id = ? AND state = 'open' AND owner_tg_id = ?
+           AND owner_message_id = ? AND created_at > ? RETURNING *`,
         )
-        .get(at, id, ownerTgId, messageId, at - ACCESS_KEPT_MS),
+        .get(at, botId, id, ownerTgId, messageId, at - ACCESS_KEPT_MS),
     );
+  }
+
+  // A request the owner could not be shown who made it goes; the person may ask again.
+  dropUnsent(botId: string, tgUserId: number): void {
+    this.db
+      .prepare(
+        `DELETE FROM telegram_access_requests
+         WHERE bot_id = ? AND tg_user_id = ? AND owner_message_id IS NULL`,
+      )
+      .run(botId, tgUserId);
   }
 
   private dropAccess(botId: string, tgUserId: number): void {

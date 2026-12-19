@@ -39,8 +39,12 @@ query.from.id`), the bot has an owner, the presser is not the owner and not an a
      <owner>." and nothing else happens.
    - An open request exists whose owner message was not delivered (the send failed, or 1ma stopped between storing
      and sending): the owner message is sent now, as below. This is how a failed delivery is resumed.
-   - The bot already sent the owner 10 new requests in the last hour (a `telegram_marks` count): the toast is the
-     existing "Too many messages this hour. Try again later." and no request is made.
+   - The bot already sent the owner 10 requests in the last hour (a `telegram_marks` count): the toast is the
+     existing "Too many messages this hour. Try again later." and nothing is sent. This holds for a new request and
+     for an undelivered one sent again alike.
+   - The person has no username and Telegram reports their forwarded messages hidden (`getChat`,
+     `has_private_forwards`): the link would not open their account in the owner's chat, so nothing goes to the
+     owner and the toast asks them to add a username and press again.
    - Otherwise a request is stored (below) with no owner message yet, and the owner gets a message in the owner's
      language: "<name> (@handle) asks to talk to <coworker>. They will be able to give it tasks, and it works with all
      its access: files, keys, internet." [Allow] [Decline] (callback data `ga:<id>` / `gd:<id>`, id 16 hex characters).
@@ -48,6 +52,10 @@ query.from.id`), the bot has an owner, the presser is not the owner and not an a
      (`<a href="tg://user?id=<id>">`, which Telegram resolves because the person has written to the bot), so the owner
      can open the exact account Allow would add; two accounts with the same name and handle text are told apart by
      it. The visible text stays the approved one.
+   - Telegram's answer must link the very account: a `text_mention` entity with the person's id, or a `mention`
+     entity of their `@handle`. Otherwise the owner message is deleted, the unsent request goes, it still counts
+     toward the hourly limit, and the person gets the same username toast: Allow never acts on a message that does
+     not link the account it would add.
    - Only after Telegram accepted the owner message: its message id and text are stored on the request, the hourly
      count goes up, the note's message is edited to the note text plus "Request sent to <owner>." with no button, and
      the toast says the same. If the send fails, nothing is confirmed to the person: a passing error makes polling
@@ -55,7 +63,8 @@ query.from.id`), the bot has an owner, the presser is not the owner and not an a
      leaves the request undelivered, and the person's next press tries again. A message sent whose id was not stored
      (1ma stopped in between) has buttons that answer `closed`, because Allow and Decline match the stored message id:
      exactly one owner message can act on a request.
-3. **Owner's answer.** Only the owner, only in the owner's own chat, only on the message that carries this request.
+3. **Owner's answer.** Only the owner, only in the owner's own chat, only on the message that carries this request,
+   only for a request of the bot the press came to.
    - Allow: in one transaction the request is checked (still open, not expired, made under this owner, this message)
      and the person is added exactly as `/add` adds them (`addPerson`, fenced on the owner), which deletes the request
      row (point 5). The owner's message keeps its stored text and loses its buttons, with the existing "✓ Allowed by
@@ -63,7 +72,8 @@ query.from.id`), the bot has an owner, the presser is not the owner and not an a
    - Decline: the request becomes declined with its decision time; the owner's message gets the existing "✗ Denied by
      <owner>" line and loses its buttons. The person is told nothing more.
    - A press on a request that is no longer open (answered, expired, its bot reconnected, the person already added
-     through `/add`): toast "This request is no longer open." and the buttons are taken off that message.
+     through `/add`): toast "This request is no longer open." and the buttons are taken off that message. This
+     includes a former owner pressing in their own chat after the bot was paired with someone else.
 4. **Expiry.** A request is open for 7 days. After that it can no longer be allowed, and the person may ask again
    (from the next hourly note).
 5. **Adding and removing a person ends their request.** `addPerson` (both `/add` and Allow) and `removePerson` delete
@@ -173,3 +183,22 @@ Report: thread storage `review-tg-access-plan-astra.md`. Scores are reviewer's /
    fixed (add and removal delete the request).
 
 To state (closing edits after a rename or language change): answered in "Data" (`owner_html`).
+
+## Code review round 1 (GPT Astra, 19.12.2026)
+
+Report: thread storage `review-tg-access-pr-astra.md`. Scores are reviewer's / mine (frequency × severity).
+
+1. Owner message without a usable account link: 2×10 / 2×10 — Telegram drops a `tg://user` link when the person hides
+   forwarded messages (Bot API, formatting options), so an impostor with a colleague's name and no username could be
+   allowed unseen; risk path with severity 10: fixed (`getChat` check before sending, entity check on Telegram's
+   answer, Allow only on a message that links the account). Test: "never lets the owner allow an account its message
+   cannot link", seen red with the entity check removed.
+2. A decision on one bot changes another: 1×9 / 1×9 — needs forged callback data from the owner's own account; risk
+   path with severity 9: fixed (bot id in both SQL predicates). Test: "keeps an answer to the bot whose owner message
+   it came on", seen red without the predicate.
+3. Undelivered requests skip the hourly limit: 2×4 / 2×4 — below 15, but it breaks the written limit in this plan,
+   which always blocks: fixed (the limit is checked before any send). Test: "counts a request sent again after a
+   failed delivery against the hourly limit", seen red with the old check.
+
+To state (former owner's old Allow): point 3 now says it gets `closed` and loses its buttons; test "closes a former
+owner's Allow after the bot was paired again".

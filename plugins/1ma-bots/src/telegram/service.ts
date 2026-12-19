@@ -31,6 +31,7 @@ import {
 } from "./orca/main/telegram/telegram-format.js";
 import {
   accessHold,
+  type AccessRequest,
   chainKey,
   dmKey,
   generalKey,
@@ -931,6 +932,18 @@ export function createTelegram(host: TelegramHost) {
       }),
     );
 
+  // The owner's message links the very account Allow would add: the name
+  // through its id, or the handle Telegram made a mention of.
+  const namesAccount = (sent: TelegramMessage, request: AccessRequest) =>
+    (sent.entities ?? []).some((entity) =>
+      entity.type === "text_mention"
+        ? entity.user?.id === request.tgUserId
+        : entity.type === "mention" &&
+          request.username !== null &&
+          sent.text?.slice(entity.offset, entity.offset + entity.length).toLowerCase() ===
+            `@${request.username.toLowerCase()}`,
+    );
+
   // A stranger asks the owner from the note in their own chat. Only a request
   // whose message Telegram took is confirmed to them; one that did not reach
   // the owner goes again on the next press.
@@ -963,9 +976,20 @@ export function createTelegram(host: TelegramHost) {
       return answer(language.closed);
     }
     if (hold === "delivered") return answer(language.requestSent(owner.name));
+    if (counted(bot.botId, "access") >= ACCESS_REQUESTS_PER_HOUR) return answer(language.overLimit);
+    const hidden = () => {
+      store.dropUnsent(bot.botId, from.id);
+      return answer(language.hiddenAccount(owner.name));
+    };
+    // Without a handle the owner tells the account apart only by the link,
+    // which Telegram drops when the person hides forwarded messages.
+    if (from.username === undefined) {
+      const chat = await apiOf(bot)
+        .call<{ has_private_forwards?: boolean }>("getChat", { chat_id: from.id })
+        .catch(() => null);
+      if (chat?.has_private_forwards === true) return hidden();
+    }
     if (hold === null) {
-      if (counted(bot.botId, "access") >= ACCESS_REQUESTS_PER_HOUR)
-        return answer(language.overLimit);
       const made = store.requestAccess({
         id: randomBytes(8).toString("hex"),
         botId: bot.botId,
@@ -996,8 +1020,14 @@ export function createTelegram(host: TelegramHost) {
         ],
       },
     });
-    store.deliveredAccess(request.id, sent.message_id, html);
     count(bot.botId, "access");
+    if (!namesAccount(sent, request)) {
+      await bestEffort(
+        apiOf(bot).call("deleteMessage", { chat_id: owner.tgId, message_id: sent.message_id }),
+      );
+      return hidden();
+    }
+    store.deliveredAccess(request.id, sent.message_id, html);
     await bestEffort(
       apiOf(bot).call("editMessageText", {
         chat_id: note.chat.id,
@@ -1019,8 +1049,8 @@ export function createTelegram(host: TelegramHost) {
     const language = telegramText[telegramLanguage(owner.language)];
     const now = host.now();
     const request = allow
-      ? store.grantAccess(id, owner.tgId, query.message.message_id, now)
-      : store.declineAccess(id, owner.tgId, query.message.message_id, now);
+      ? store.grantAccess(bot.botId, id, owner.tgId, query.message.message_id, now)
+      : store.declineAccess(bot.botId, id, owner.tgId, query.message.message_id, now);
     const answer = (line?: string) =>
       bestEffort(
         apiOf(bot).call("answerCallbackQuery", {
@@ -1068,7 +1098,12 @@ export function createTelegram(host: TelegramHost) {
     const decide = DECIDE.exec(query.data ?? "");
     if (decide !== null) {
       const message = query.message;
-      if (query.from.id !== bot.owner.tgId || message?.chat.id !== bot.owner.tgId) return answer();
+      if (message?.chat.id !== query.from.id) return answer();
+      // A former owner's message from before the bot was paired again.
+      if (query.from.id !== bot.owner.tgId) {
+        await takeButtonsOff(bot, message);
+        return answer(telegramText[telegramLanguage(query.from.language_code)].closed);
+      }
       return onDecide(owned, { ...query, message }, decide[1] === "a", decide[2]!);
     }
     const isOwner = query.from.id === bot.owner.tgId;

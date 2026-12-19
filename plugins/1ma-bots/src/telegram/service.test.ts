@@ -2275,16 +2275,63 @@ describe("access requests", () => {
   type Setup = ReturnType<typeof setup>;
   type Buttons = { inline_keyboard: { text: string; callback_data: string }[][] };
 
+  const unescape = (html: string) =>
+    html
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&amp;", "&");
+  // What Telegram makes of an HTML message: plain text, a text mention for a
+  // tg://user link unless the account hides it, and a mention for each @handle.
+  const rendered = (html: string, hidden: ReadonlySet<number>) => {
+    let text = "";
+    const entities: TelegramEntity[] = [];
+    for (const [, id, name, , plain] of html.matchAll(
+      /<a href="tg:\/\/user\?id=(\d+)">([^<]*)<\/a>|(<[^>]+>)|([^<]+)/gu,
+    )) {
+      if (id !== undefined) {
+        const shown = unescape(name!);
+        if (!hidden.has(Number(id)))
+          entities.push({
+            type: "text_mention",
+            offset: text.length,
+            length: shown.length,
+            user: { id: Number(id) },
+          });
+        text += shown;
+      } else if (plain !== undefined) text += unescape(plain);
+    }
+    for (const mention of text.matchAll(/@\w+/gu))
+      entities.push({ type: "mention", offset: mention.index, length: mention[0].length });
+    return { text, entities };
+  };
+
   const ready = async () => {
     const t = setup();
     await t.pair();
     let nextSent = 900;
     const ids = new Map<Record<string, unknown>, number>();
+    // Accounts whose link Telegram drops in the owner's chat; those in
+    // `forwardsHidden` also say so when the bot looks them up.
+    const linkHidden = new Set<number>();
+    const forwardsHidden = new Set<number>();
     t.api.results.set("sendMessage", (params) => {
       const id = nextSent++;
       ids.set(params, id);
-      return { message_id: id, date: 0, chat: { id: params.chat_id, type: "private" } };
+      return {
+        message_id: id,
+        date: 0,
+        chat: { id: params.chat_id, type: "private" },
+        ...(params.parse_mode === "HTML"
+          ? rendered(params.text as string, linkHidden)
+          : { text: params.text }),
+      };
     });
+    t.api.results.set("getChat", (params) => ({
+      id: params.chat_id,
+      type: "private",
+      ...(forwardsHidden.has(params.chat_id as number) && { has_private_forwards: true }),
+    }));
     t.api.calls.splice(0);
     const idOf = (call: Call) => ids.get(call.params)!;
     const buttons = (call: Call) =>
@@ -2300,7 +2347,7 @@ describe("access requests", () => {
         },
       };
       await t.deliver(update);
-      return t.api.sent("answerCallbackQuery").at(-1)!.params;
+      return t.api.sent("answerCallbackQuery").at(-1)?.params;
     };
     // The stranger writes and gets the note.
     const note = async (from: TelegramUser = STRANGER) => {
@@ -2338,7 +2385,11 @@ describe("access requests", () => {
         .map((row) => (row as { id: number }).id);
     const requests = () =>
       t.db.prepare("SELECT count(*) AS n FROM telegram_access_requests").get() as { n: number };
-    return { ...t, idOf, buttons, press, note, asks, ask, decide, people, requests };
+    const hide = (user: TelegramUser, { inLookup }: { inLookup: boolean }) => {
+      linkHidden.add(user.id);
+      if (inLookup) forwardsHidden.add(user.id);
+    };
+    return { ...t, idOf, buttons, press, note, asks, ask, decide, people, requests, hide };
   };
   const share = (t: Setup, ...users: TelegramSharedUser[]) =>
     t.message(OWNER, "", { text: undefined, users_shared: { request_id: 1, users } });
@@ -2404,6 +2455,61 @@ describe("access requests", () => {
     expect(t.people()).toEqual([TWIN.id]);
   });
 
+  it("never lets the owner allow an account its message cannot link", async () => {
+    const t = await ready();
+    const hiddenToast = { text: telegramText.en.hiddenAccount("Kira") };
+
+    t.hide(STRANGER, { inLookup: false });
+    const sent = await t.note();
+    const data = t.buttons(sent)[0]!.callback_data;
+    expect(await t.press(STRANGER, STRANGER.id, t.idOf(sent), data)).toMatchObject(hiddenToast);
+    const unlinked = t.asks();
+    expect(unlinked).toHaveLength(1);
+    expect(t.api.sent("deleteMessage").map((each) => each.params)).toEqual([
+      { chat_id: OWNER.id, message_id: t.idOf(unlinked[0]!) },
+    ]);
+    expect(t.requests()).toEqual({ n: 0 });
+    expect(await t.decide(unlinked[0]!, 0)).toMatchObject({ text: telegramText.ru.closed });
+    expect(t.people()).toEqual([]);
+
+    t.hide(TWIN, { inLookup: true });
+    const twin = await t.note(TWIN);
+    expect(
+      await t.press(TWIN, TWIN.id, t.idOf(twin), t.buttons(twin)[0]!.callback_data),
+    ).toMatchObject(hiddenToast);
+    expect(t.asks()).toHaveLength(1);
+    expect(t.requests()).toEqual({ n: 0 });
+
+    t.hide(ANNA, { inLookup: true });
+    await t.decide(await t.ask(ANNA), 0);
+    expect(t.people()).toEqual([ANNA.id]);
+    expect(t.api.sent("getChat").map((each) => each.params.chat_id)).toEqual([
+      STRANGER.id,
+      TWIN.id,
+    ]);
+  });
+
+  it("keeps an answer to the bot whose owner message it came on", async () => {
+    const t = await ready();
+    const other = "b".repeat(16);
+    t.db
+      .prepare(
+        `INSERT INTO telegram_access_requests (bot_id, tg_user_id, id, owner_tg_id, name,
+         username, language, owner_message_id, owner_html, state, created_at)
+         VALUES ('bot_b', ?, ?, ?, 'Eve', NULL, 'en', 42, 'x', 'open', ?)`,
+      )
+      .run(STRANGER.id, other, OWNER.id, t.state.now);
+    for (const decision of ["ga", "gd"])
+      expect(await t.press(OWNER, OWNER.id, 42, `${decision}:${other}`)).toMatchObject({
+        text: telegramText.ru.closed,
+      });
+    expect(t.people()).toEqual([]);
+    expect(
+      t.db.prepare("SELECT state, decided_at AS decided FROM telegram_access_requests").all(),
+    ).toEqual([{ state: "open", decided: null }]);
+    expect(t.api.sent().filter((each) => each.params.chat_id === STRANGER.id)).toEqual([]);
+  });
+
   it("takes no press from another chat, from the owner, from an added person, or with forged data", async () => {
     const t = await ready();
     const sent = await t.note();
@@ -2438,6 +2544,18 @@ describe("access requests", () => {
     expect(fresh.params.text).toBe(
       telegramText.en.asksAccess(`<a href="tg://user?id=${STRANGER.id}">Eve</a>`, "Notifier"),
     );
+  });
+
+  it("closes a former owner's Allow after the bot was paired again", async () => {
+    const t = await ready();
+    const sent = await t.ask();
+    const { pairCode } = await t.connect();
+    await t.deliver(t.message(NEW_OWNER, pairCode!));
+    expect(await t.decide(sent, 0)).toMatchObject({ text: telegramText.ru.closed });
+    expect(t.api.sent("editMessageReplyMarkup").map((each) => each.params)).toEqual([
+      { chat_id: OWNER.id, message_id: t.idOf(sent) },
+    ]);
+    expect(t.people()).toEqual([]);
   });
 
   it("allows: adds the person, tells them, and closes the owner's message", async () => {
@@ -2532,6 +2650,31 @@ describe("access requests", () => {
       await t.press(last, last.id, t.idOf(sent), t.buttons(sent)[0]!.callback_data),
     ).toMatchObject({ text: telegramText.en.overLimit });
     expect(t.asks()).toHaveLength(ACCESS_REQUESTS_PER_HOUR);
+  });
+
+  it("counts a request sent again after a failed delivery against the hourly limit", async () => {
+    const t = await ready();
+    const sent = await t.note();
+    const data = t.buttons(sent)[0]!.callback_data;
+    t.api.fail("sendMessage", {
+      status: 403,
+      description: "Forbidden: bot was blocked by the user",
+    });
+    await t.press(STRANGER, STRANGER.id, t.idOf(sent), data);
+    // The refused attempt is the only one the owner's chat saw so far.
+    for (let index = 0; index < ACCESS_REQUESTS_PER_HOUR; index++)
+      await t.ask({ id: 7000 + index, is_bot: false, first_name: `P${index}` });
+    const strangers = () =>
+      t.asks().filter((each) => (each.params.text as string).includes(`id=${STRANGER.id}"`));
+    expect(await t.press(STRANGER, STRANGER.id, t.idOf(sent), data)).toMatchObject({
+      text: telegramText.en.overLimit,
+    });
+    expect(strangers()).toHaveLength(1);
+    t.state.now += HOUR;
+    expect(await t.press(STRANGER, STRANGER.id, t.idOf(sent), data)).toMatchObject({
+      text: telegramText.en.requestSent("Kira"),
+    });
+    expect(strangers()).toHaveLength(2);
   });
 
   it("confirms a request only once the owner's message went, and sends it again on a retry or the next press", async () => {
