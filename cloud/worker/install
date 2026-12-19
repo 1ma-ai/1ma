@@ -19,7 +19,10 @@ install -m 0755 "$here"/{launcher,sandbox}.py "$root"
 install -m 0644 "$here"/{adapter.py,inside.py,provider.json} "$root"
 install -m 0640 -g 1ma-channel "$here/proxy.json" "$root"
 install -m 0750 -g 1ma-worker "$binary" "$root/opencode"
-install -m 0750 -g 1ma-worker /usr/bin/bwrap "$root/bwrap"
+install -m 0700 "$here/refresh-bwrap" "$root/refresh-bwrap"
+printf 'DPkg::Post-Invoke { "%s/refresh-bwrap"; };\n' "$root" > /etc/apt/apt.conf.d/99-1ma-worker
+"$root/refresh-bwrap"
+test -x "$root/bwrap"
 if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
   profile=/etc/apparmor.d/1ma-worker-bwrap
   install -m 0644 "$here/1ma-worker.apparmor" "$profile"

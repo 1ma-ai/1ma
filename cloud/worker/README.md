@@ -20,8 +20,10 @@ account. There is no route from that process to the host network.
    On [Ubuntu with restricted user namespaces](https://documentation.ubuntu.com/release-notes/24.04/)
    install AppArmor and its parser. The profile grants user namespace setup to a dedicated
    copy of bubblewrap, executable only by root and the worker group. Keep the system policy
-   enabled. Refresh the private copy from the system package on each bubblewrap update with
-   `install -m 0750 -g 1ma-worker /usr/bin/bwrap /opt/1ma-worker/bwrap` while work is stopped.
+   enabled. The installer registers an APT `DPkg::Post-Invoke` hook. When the system binary
+   changes, the hook atomically replaces `/opt/1ma-worker/bwrap` with the updated executable
+   (`root:1ma-worker`, mode `0750`). New launches use it immediately. Removing bubblewrap
+   through APT also removes the private copy, so new launches fail until it is reinstalled.
 3. Provision `/opt/1ma-worker/proxy.json` as root, group `1ma-channel`, mode 0640.
    Use the dedicated loopback proxy port, its VM-scoped key and the permitted model alias.
    **All three values are readable by the worker.** The vendor credential belongs exclusively
