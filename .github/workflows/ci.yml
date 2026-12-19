@@ -273,13 +273,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/package"
           echo '{"private":true}' > "$RUNNER_TEMP/package/package.json"
           env -u GH_TOKEN npm install --prefix "$RUNNER_TEMP/package" --no-audit --no-fund "$RUNNER_TEMP/$archive"
-      - name: Exercise the same conversation with and without the launcher
+      - name: Install the worker profile
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y bubblewrap socat python3-seccomp
           sudo useradd --system --create-home cloud-service
           sudo cloud/worker/install cloud-service cloud/worker/test/agent.py
+      - name: Verify that APT refreshes the private bubblewrap executable
+        run: |
+          set -euo pipefail
+          copy=/opt/1ma-worker/bwrap
+          sudo install -m 0700 /usr/bin/true "$copy"
+          stale=$(stat -c %i "$copy")
+          sudo apt-get install --reinstall -y bubblewrap
+          sudo cmp /usr/bin/bwrap "$copy"
+          test "$(stat -c %i "$copy")" != "$stale"
+          test "$(stat -c '%U:%G:%a' "$copy")" = root:1ma-worker:750
+      - name: Exercise the same conversation with and without the launcher
+        run: |
+          set -euo pipefail
           target=/opt/worker-fixture
           sudo mkdir "$target"
           sudo cp -a "$RUNNER_TEMP/package/node_modules" "$target/"
