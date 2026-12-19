@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Sat, 19 Dec 2026 09:02:51 +0100
+Subject: [PATCH] 1ma: show a long cut question once, in the card's header
+
+---
+ .../user-questions/QuestionForm.test.tsx      | 63 +++++++++++++++++++
+ 1 file changed, 63 insertions(+)
+
+diff --git a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
+index e50d02a..8a45df6 100644
+--- a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
++++ b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
+@@ -15,6 +15,10 @@ import type {
+   QuestionAnswer,
+ } from "@bb/shared-ui/question-form-state";
+ import { ThreadQuestionFormHost } from "./ThreadQuestionFormHost";
++import {
++  InlinePendingInteractionContext,
++  PendingInteractionShell,
++} from "@/components/thread/pending-interactions/PendingInteractionShell";
+ import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
+ import { LazyPluginMarkdown } from "@/components/plugin/lazy-plugin-renderers";
+ import { LazyMarkdownHtml } from "@/components/ui/lazy-markdown-html";
+@@ -369,6 +373,65 @@ describe("answering a single-select question", () => {
+     expect(labelAbove.getAllByText(prompt)).toHaveLength(2);
+   });
+ 
++  describe("a question longer than the header's title limit", () => {
++    const prompt =
++      "When the old data moves over, the importer can leave sign-in files behind for plugins that are already removed from this machine. Keep the earlier cleanup for just these leftover plugins?";
++    const cut = `${prompt.slice(0, 159).trimEnd()}…`;
++    const longQuestion: InteractionPayload = {
++      questions: singleSelect.questions.map((question) => ({
++        ...question,
++        prompt,
++      })),
++    };
++    const form = () => (
++      <QuestionForm
++        questions={longQuestion.questions}
++        disabled={false}
++        cancelDisabled={false}
++        onSubmit={() => undefined}
++        onCancel={() => undefined}
++      />
++    );
++    const visibleTexts = (slot: ReturnType<typeof renderReact>, text: string) =>
++      slot.queryAllByText(text).filter((node) => !node.closest(".sr-only"));
++
++    it("shows the whole question once, in the card's header", () => {
++      expect(cut.length).toBeLessThanOrEqual(160);
++      const slot = renderReact(
++        <AppCommandProvider>
++          <PendingInteractionShell label={cut} expandedByDefault testId="card">
++            {form}
++          </PendingInteractionShell>
++        </AppCommandProvider>,
++      );
++      expect(slot.getByRole("button", { name: prompt })).toBeTruthy();
++      expect(visibleTexts(slot, prompt)).toHaveLength(1);
++      expect(slot.queryByText(cut)).toBeNull();
++    });
++
++    it("hands the whole question to the parent's card for a child's question", () => {
++      const registerPromptAbove = vi.fn(() => () => {});
++      const slot = renderReact(
++        <AppCommandProvider>
++          <InlinePendingInteractionContext.Provider
++            value={{ promptShownAbove: cut, registerPromptAbove }}
++          >
++            <PendingInteractionShell label={cut} expandedByDefault testId="card">
++              {form}
++            </PendingInteractionShell>
++          </InlinePendingInteractionContext.Provider>
++        </AppCommandProvider>,
++      );
++      expect(registerPromptAbove).toHaveBeenCalledWith(prompt);
++      expect(visibleTexts(slot, prompt)).toHaveLength(0);
++    });
++
++    it("keeps the question where the text above cannot change", () => {
++      const slot = render(longQuestion, { promptShownAbove: cut });
++      expect(visibleTexts(slot, prompt)).toHaveLength(1);
++    });
++  });
++
+   it("keeps a formatted prompt the header can only show as plain text", () => {
+     const withPrompt = (prompt: string): InteractionPayload => ({
+       questions: singleSelect.questions.map((question) => ({
