@@ -14,7 +14,9 @@ import {
   type PluginAgentToolResult,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { agentText, slackAgentText, strings, telegramAgentText } from "./strings.js";
+import { importInput, packageRpc, packageTool, packages, packagePolicy } from "./src/packages.js";
+import { provisionRpc, provisioningForms } from "./src/telegram/provision.js";
+import { packageText, agentText, slackAgentText, strings, telegramAgentText } from "./strings.js";
 import {
   botNameSchema,
   botRoleSchema,
@@ -301,6 +303,8 @@ export default function botsPlugin(
     else bb.rpc.experimental_invalidate(tags);
   });
 
+  const templates = packages(store, now);
+  const forms = provisioningForms(() => bb.storage.experimental_directory());
   const settings = bb.settings.define({
     autoCompleteHours: {
       type: "number",
@@ -805,10 +809,19 @@ export default function botsPlugin(
 
   bb.agents.configure((ctx) => {
     const botId = botOf(ctx.thread.id, ctx.pluginMetadata, ctx.thread.sourceThreadId);
-    const bot = botId === null ? null : store.find(botId);
+    const setup = botId === null ? null : store.forAgent(botId);
     // The skill goes to every thread: a thread assigned while its session runs
     // keeps the skills it started with, and follows the handover note to it.
-    if (bot === null) return { tools: [...ROUTINE_TOOLS], skills: [agentText.skill] };
+    if (setup === null)
+      return { tools: [...ROUTINE_TOOLS, "bot_package"], skills: [agentText.skill] };
+    const { bot, packageState } = setup;
+    const policy = packagePolicy(packageState);
+    if (policy)
+      return {
+        tools: policy.toolGrants,
+        skills: [agentText.skill],
+        instructions: instructionsOf(bot),
+      };
     return {
       tools: [...TOOLS, ...ROUTINE_TOOLS, ...KEY_TOOLS, ...TELEGRAM_TOOLS, ...SLACK_TOOLS],
       skills: [agentText.skill, agentText.integrationsSkill],
@@ -833,18 +846,24 @@ export default function botsPlugin(
       ): PluginAgentToolResult | Promise<PluginAgentToolResult>;
     },
   ) => {
-    const execute = (params: z.output<Schema>, ctx: PluginAgentToolContext) =>
-      tool.execute(params, ctx, "tool");
+    const execute = (params: z.output<Schema>, ctx: PluginAgentToolContext, via: Via = "tool") => {
+      // A session opened before reassignment or an upgrade may still offer an old tool.
+      const botId = store.botOfThread(ctx.threadId);
+      const policy = botId === null ? undefined : templates.policy(botId);
+      if (policy && !policy.toolGrants.some((name) => name === tool.name))
+        throw new BotsError("forbidden", packageText.denied);
+      return tool.execute(params, ctx, via);
+    };
     const call = async (input: unknown, ctx: PluginAgentToolContext) => {
       const parsed = tool.parameters.safeParse(input);
       if (!parsed.success) throw new BotsError("invalid", z.prettifyError(parsed.error));
-      const result = await tool.execute(parsed.data, ctx, "terminal");
+      const result = await execute(parsed.data, ctx, "terminal");
       if (typeof result === "string") return result;
       const text = result.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
       if (result.isError === true) throw new BotsError("invalid", text.join("\n"));
       return text.join("\n");
     };
-    bb.agents.registerTool({ ...tool, execute });
+    bb.agents.registerTool({ ...tool, execute: (params, ctx) => execute(params, ctx) });
     terminalTools.set(tool.name, call);
   };
 
@@ -2259,6 +2278,7 @@ export default function botsPlugin(
     },
   };
   const telegram = createTelegram({
+    allGroupMembers: (botId) => templates.policy(botId)?.allGroupMembers === true,
     db,
     pluginId: bb.pluginId,
     now,
@@ -2443,7 +2463,34 @@ export default function botsPlugin(
     });
   };
 
-  bb.rpc.register(botsRpc, {
+  const prepareTelegram = (botId: string) => {
+    store.get(botId);
+    return forms.prepare(botId);
+  };
+  const provisionTelegram = (botId: string, ticket: string) =>
+    telegram.provision(botId, forms.take(botId, ticket));
+  const serverRpc = { ...botsRpc, ...packageRpc, ...provisionRpc };
+  bb.rpc.register(serverRpc, {
+    "bots.v2.importPackage": (input, ctx) => {
+      asOwner(ctx);
+      return templates.install(input, actorOf(ctx));
+    },
+    "bots.v2.exportPackage": ({ botId }, ctx) => {
+      asOwner(ctx);
+      return templates.exportPackage(botId);
+    },
+    "bots.v2.telegramPrepare": ({ botId }, ctx) => {
+      asOwner(ctx);
+      return prepareTelegram(botId);
+    },
+    "bots.v2.telegramProvision": ({ botId, ticket }, ctx) => {
+      asOwner(ctx);
+      return provisionTelegram(botId, ticket);
+    },
+    "bots.v2.telegramCode": ({ botId }, ctx) => {
+      asOwner(ctx);
+      return { pairCode: telegram.enrollmentCode(botId) };
+    },
     "bots.v1.list": () => ({ bots: store.released() }),
     "bots.v1.forThread": ({ threadId }) => {
       const botId = store.botOfThread(threadId);
@@ -2745,6 +2792,86 @@ export default function botsPlugin(
     ),
   };
 
+  const packageActor = async (threadId?: string): Promise<Actor> => {
+    if (threadId === undefined) return { kind: "owner", id: null };
+    if (!(await routineHost.mayConfirm(threadId)))
+      throw new BotsError("forbidden", packageText.ownerOnly);
+    return managerOf(threadId);
+  };
+  registerTool({
+    name: "bot_package",
+    description: packageText.tool,
+    parameters: packageTool,
+    execute: async ({ action, botId, ...input }, ctx) => {
+      const actor = await packageActor(ctx.threadId);
+      if (action === "export" && botId && !input.package && !input.newChat)
+        return JSON.stringify(templates.exportPackage(botId));
+      if (action === "import" && botId === undefined)
+        return JSON.stringify(templates.install(parsed(importInput, input), actor));
+      throw new BotsError("invalid", packageText.invalid);
+    },
+  });
+  const botArgument = { name: "botId", description: packageText.botId, required: true } as const;
+  const operatorOnly = (threadId?: string) => {
+    if (threadId !== undefined) throw new BotsError("forbidden", packageText.operatorOnly);
+  };
+  const jsonResult = (value: unknown) => ({ exitCode: 0, stdout: JSON.stringify(value) });
+  const packageCommands = {
+    "package import": cliCommand({
+      summary: packageText.import,
+      options: {
+        input: { type: "string", stdin: true, description: packageText.input, required: true },
+      },
+      async run(input, ctx) {
+        const actor = await packageActor(ctx.threadId);
+        let value: unknown;
+        try {
+          value = JSON.parse(input.options.input);
+        } catch {
+          throw new BotsError("invalid", packageText.invalid);
+        }
+        return jsonResult(templates.install(parsed(importInput, value), actor));
+      },
+    }),
+    "package export": cliCommand({
+      summary: packageText.export,
+      positionals: [botArgument],
+      async run(input, ctx) {
+        await packageActor(ctx.threadId);
+        return jsonResult(templates.exportPackage(input.positionals.botId));
+      },
+    }),
+    "telegram prepare": cliCommand({
+      summary: packageText.prepare,
+      positionals: [botArgument],
+      run(input, ctx) {
+        operatorOnly(ctx.threadId);
+        return jsonResult(prepareTelegram(input.positionals.botId));
+      },
+    }),
+    "telegram provision": cliCommand({
+      summary: packageText.provision,
+      positionals: [
+        botArgument,
+        { name: "ticket", description: packageText.ticket, required: true },
+      ],
+      async run(input, ctx) {
+        operatorOnly(ctx.threadId);
+        return jsonResult(
+          await provisionTelegram(input.positionals.botId, input.positionals.ticket),
+        );
+      },
+    }),
+    "telegram code": cliCommand({
+      summary: packageText.code,
+      positionals: [botArgument],
+      run(input, ctx) {
+        operatorOnly(ctx.threadId);
+        return jsonResult({ pairCode: telegram.enrollmentCode(input.positionals.botId) });
+      },
+    }),
+  };
+
   bb.cli.register(
     defineCli({
       name: "bot",
@@ -2844,6 +2971,7 @@ export default function botsPlugin(
           },
         }),
         ...routineVerbs,
+        ...packageCommands,
         call: cliCommand({
           summary: agentText.terminal.call,
           positionals: [

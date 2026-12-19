@@ -832,6 +832,10 @@ export const telegramText = {
     notSetUp: "This bot is not set up yet.",
     paired: (bot: string) => `Done: you own the bot "${bot}". Write your tasks here.`,
     wrongCode: "That code is wrong.",
+    verifyPhone:
+      "To become the bot owner, share your phone number through Telegram. I’ll check it against the number your company provided.",
+    sharePhone: "Share my phone number",
+    mismatch: "I couldn’t verify your number. Use the button to share your own phone number.",
     taskFailed: "Something went wrong: the task stopped with an error. Check it in 1ma.",
     startFailed: "I couldn't start a task. Check this bot in 1ma.",
     help: (bot: string, role: string) =>
@@ -892,14 +896,18 @@ export const telegramText = {
     remove: (name: string) => `Remove: ${name}`,
     removed: (name: string) => `${name} can no longer write to the bot.`,
     // Groups (approved by the owner 14.12.2026).
-    greeting: (bot: string, username: string) =>
-      `Hi! I'm "${bot}". To give me a task, mention @${username} or reply to my message. I only listen to the owner and the people they added.`,
+    greeting: (bot: string, username: string, allGroupMembers = false) =>
+      `Hi! I'm "${bot}". To give me a task, mention @${username} or reply to my message.${allGroupMembers ? "" : " I only listen to the owner and the people they added."}`,
     fromGroup: (title: string) => `From the group "${title}".`,
   },
   ru: {
     notSetUp: "Этот бот ещё не настроен.",
     paired: (bot: string) => `Готово: вы владелец бота «${bot}». Пишите сюда задачи.`,
     wrongCode: "Код не подошёл.",
+    verifyPhone:
+      "Чтобы стать владельцем бота, поделитесь своим номером через Telegram. Я сверю его с номером, который указала компания.",
+    sharePhone: "Поделиться номером",
+    mismatch: "Не удалось подтвердить номер. Поделитесь своим номером через кнопку.",
     taskFailed: "Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.",
     startFailed: "Не получилось начать задачу. Проверьте этого бота в 1ma.",
     help: (bot: string, role: string) =>
@@ -954,8 +962,8 @@ export const telegramText = {
     noPeople: "Пока писать боту можете только вы. /add — добавить человека.",
     remove: (name: string) => `Убрать: ${name}`,
     removed: (name: string) => `${name} больше не может писать боту.`,
-    greeting: (bot: string, username: string) =>
-      `Привет! Я «${bot}». Чтобы дать задачу, упомяните @${username} или ответьте на моё сообщение. Слушаю только владельца и добавленных им людей.`,
+    greeting: (bot: string, username: string, allGroupMembers = false) =>
+      `Привет! Я «${bot}». Чтобы дать задачу, упомяните @${username} или ответьте на моё сообщение.${allGroupMembers ? "" : " Слушаю только владельца и добавленных им людей."}`,
     fromGroup: (title: string) => `Из группы «${title}».`,
   },
 } as const;
@@ -1190,4 +1198,39 @@ export const slackAgentText = {
     `[Slack direct message ${channel}, from the owner${name === "" ? "" : ` ${name}`}, message ${ts}. Your answer goes back to them in Slack.]`,
   cut: (characters: number) => `[The message was cut to its first ${characters} characters.]`,
   title: (text: string) => `Slack: ${text}`,
+} as const;
+
+export const packageText = {
+  team: {
+    name: "Team assistant",
+    role: "Answer team questions and keep shared team notes",
+    goal: "Keep the team up to date on decisions and open work.",
+    instructions:
+      "Answer in the sender’s language. Everyone in a group the owner added you to can ask for help there. Group membership gives no private access. Use shared memory for team facts and decisions, including dates and sources. Ask before treating a private message as shared information. Never save personal details or credentials. If information is missing or contradictory, say so. Everyone in the group can read group replies. Do not send messages outside this conversation or take external actions.",
+    memorySeed: "Shared team notes. Record confirmed updates with their date and source.",
+  },
+  daily: {
+    name: "Daily summary",
+    message:
+      "Summarize today’s shared updates, open questions and next steps. Flag missing information. Keep the summary in this task.",
+  },
+  noPackage: "This bot has no installed package.",
+  version: "Use a newer version to change an installed package.",
+  denied: "The bot package does not grant this tool.",
+  ownerOnly: "Only the operator can manage packages in a turn they wrote outside a bot.",
+  tool: "Import or export a ready bot in the operator's own turn outside a bot. For import, pass package as team-assistant or a complete definition. For export, pass botId to read the installed definition without local data.",
+  invalid: "Invalid bot package or operation.",
+  import: "Install a ready bot or upgrade its package",
+  export: "Export the installed bot package without local data",
+  input:
+    "JSON with package (team-assistant or a definition) and optional newChat for initial setup",
+  botId: "Installed bot id",
+  prepare: "Prepare a private file for the Telegram token and responsible person's phone",
+  provision: "Connect Telegram using the completed secure form",
+  code: "Get the enrollment code while the bot waits for its owner",
+  ticket: "Ticket from telegram prepare",
+  operatorOnly: "Run this operation outside a task from the operator's terminal.",
+  invalidForm: "The Telegram setup form is missing or invalid.",
+  alreadyConnected: "This bot already has a Telegram connection.",
+  notWaiting: "This bot is not waiting for company enrollment.",
 } as const;

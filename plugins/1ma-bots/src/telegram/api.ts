@@ -177,6 +177,7 @@ export interface TelegramMessage {
   entities?: TelegramEntity[];
   caption_entities?: TelegramEntity[];
   // The owner picked people in Telegram's contact picker (KeyboardButtonRequestUsers).
+  contact?: { user_id?: number; phone_number: string };
   users_shared?: { request_id: number; users: TelegramSharedUser[] };
   // In groups (step 4).
   reply_to_message?: TelegramMessage;

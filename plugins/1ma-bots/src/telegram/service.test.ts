@@ -196,6 +196,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
   const state = {
     now: Date.UTC(2026, 11, 13, 12),
     owner: true,
+    allGroupMembers: false,
     startFails: 0,
     sendFails: 0,
     startRefusal: null as BotsError | null,
@@ -229,6 +230,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     botName: (botId) => (botId === "bot_a" ? "Notifier" : "Writer"),
     botRole: () => "sends reports",
     mayConfirm: async () => state.owner,
+    allGroupMembers: () => state.allGroupMembers,
     storage: async () => ({ hostId: "host_1", root: ROOT }),
     joinPath: (root, relative) => `${root}/${relative}`,
     readFile: async ({ path }) => files.get(path) ?? null,
@@ -1392,6 +1394,112 @@ describe("approvals and questions in Telegram", () => {
       sessionGrant: null,
     },
   });
+  it("binds the company code to the sender's own contact and sends approvals only to the responsible person", async () => {
+    const t = setup();
+    const phone = "+12025550123";
+    const form = `TELEGRAM_BOT_TOKEN='${TOKEN}'\nTELEGRAM_OWNER_PHONE='${phone}'\n`;
+    const result = await t.telegram.provision("bot_a", form);
+    const contact = (from: TelegramUser, id: number, number = phone) =>
+      t.message(from, "", { text: undefined, contact: { user_id: id, phone_number: number } });
+    await t.deliver(t.message(STRANGER, result.pairCode));
+    expect(t.api.sent().at(-1)?.params).toMatchObject({
+      chat_id: STRANGER.id,
+      reply_markup: { keyboard: [[{ request_contact: true }]] },
+    });
+    expect(botRow(t.db)?.owner_tg_id).toBeNull();
+    await t.deliver(
+      contact(STRANGER, OWNER.id),
+      contact(STRANGER, STRANGER.id, "+12025550124"),
+      contact(OWNER, OWNER.id),
+    );
+    expect(botRow(t.db)?.owner_tg_id).toBeNull();
+    expect(t.started).toEqual([]);
+    await t.deliver(t.message(OWNER, result.pairCode), contact(OWNER, OWNER.id, phone.slice(1)));
+    expect(botRow(t.db)).toMatchObject({
+      owner_tg_id: OWNER.id,
+      state: "connected",
+      phone_hash: null,
+    });
+    expect(t.api.sent().at(-1)?.params).toMatchObject({
+      text: telegramText.ru.paired("Notifier"),
+      reply_markup: { remove_keyboard: true },
+    });
+    await t.deliver(contact(OWNER, OWNER.id), t.message(OWNER, "status?"));
+    expect(t.started).toHaveLength(1);
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    t.interactions.set("int_1", "pending");
+    t.api.results.set("sendMessage", () => ({ message_id: 500 }));
+    t.api.calls.splice(0);
+    await t.telegram.onPending("thr_t1", {
+      id: "int_1",
+      status: "pending",
+      turnId: "turn_1",
+      payload: command("pwd"),
+    });
+    expect(t.api.sent().map((c) => c.params.chat_id)).toEqual([OWNER.id]);
+    await t.call("bot_telegram_status");
+    const visible = JSON.stringify([
+      result,
+      t.said,
+      t.warnings,
+      t.started,
+      t.sentToThreads,
+      t.api.sent().map((c) => c.params),
+    ]);
+    expect(visible).not.toContain(phone.slice(1));
+    expect(visible).not.toContain(TOKEN);
+    await expect(t.telegram.provision("bot_a", form)).rejects.toThrow();
+    expect(botRow(t.db)?.owner_tg_id).toBe(OWNER.id);
+  });
+
+  it("keeps contact details out of retry logs if Telegram fails during enrollment", async () => {
+    const t = setup();
+    const phone = "+12025550123";
+    const { pairCode } = await t.telegram.provision(
+      "bot_a",
+      `TELEGRAM_BOT_TOKEN='${TOKEN}'\nTELEGRAM_OWNER_PHONE='${phone}'\n`,
+    );
+    await t.deliver(t.message(STRANGER, pairCode));
+    t.api.fail("sendMessage", { status: 500, description: `failed ${phone} ${TOKEN}` });
+    await t.deliver(
+      t.message(STRANGER, "", {
+        text: undefined,
+        contact: { user_id: OWNER.id, phone_number: phone },
+      }),
+    );
+    expect(t.warnings.length).toBeGreaterThan(0);
+    expect(t.warnings.join(" ")).not.toContain(phone);
+    expect(t.leaks()).toEqual([]);
+  });
+
+  it("survives restart without allowing a code-only claim or an expired challenge", async () => {
+    const first = setup();
+    const phone = "+12025550123";
+    const { pairCode } = await first.telegram.provision(
+      "bot_a",
+      `TELEGRAM_BOT_TOKEN='${TOKEN}'\nTELEGRAM_OWNER_PHONE='${phone}'\n`,
+    );
+    await stops.shift()!();
+    const t = setup({ db: first.db });
+    const share = () =>
+      t.message(OWNER, "", {
+        text: undefined,
+        contact: { user_id: OWNER.id, phone_number: phone },
+      });
+    const fresh = t.telegram.enrollmentCode("bot_a");
+    await t.deliver(
+      t.message(STRANGER, pairCode),
+      t.message(STRANGER, fresh),
+      t.message(OWNER, fresh),
+    );
+    expect(botRow(t.db)?.owner_tg_id).toBeNull();
+    t.state.now += 3600001;
+    await t.deliver(share());
+    expect(botRow(t.db)?.owner_tg_id).toBeNull();
+    await t.deliver(t.message(OWNER, t.telegram.enrollmentCode("bot_a")), share());
+    expect(botRow(t.db)?.owner_tg_id).toBe(OWNER.id);
+  });
+
   const choose = (options: string[], extra: Record<string, unknown> = {}) => ({
     kind: "user_question",
     questions: [
@@ -2829,8 +2937,9 @@ describe("groups", () => {
     from: BOT_USER,
     text: "an answer",
   });
-  const inGroup = async () => {
+  const inGroup = async (allGroupMembers = false) => {
     const t = setup();
+    t.state.allGroupMembers = allGroupMembers;
     await t.pair();
     await t.deliver(
       t.message(OWNER, "", {
@@ -2850,6 +2959,102 @@ describe("groups", () => {
   };
   const groups = (t: Setup) =>
     t.db.prepare("SELECT chat_id AS id, title FROM telegram_groups").all();
+
+  it("lets every member of an owner-added group ask the team assistant without opening private access", async () => {
+    const t = await inGroup(true);
+    await t.deliver(say(t, STRANGER, "@notifier_bot status?"));
+    expect(t.started).toHaveLength(1);
+    expect(t.started[0]!.message).toContain(fenceQuotedText("status?"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    await t.telegram.onIdle("thr_t1", "All green");
+    expect(t.api.sent().map((c) => c.params)).toMatchObject([
+      { chat_id: GROUP.id, text: "All green" },
+    ]);
+    await t.deliver(
+      say(t, STRANGER, "More?", { reply_to_message: botMessage(500) }),
+      t.message(STRANGER, "Private?"),
+    );
+    expect(t.sentToThreads).toHaveLength(1);
+    expect(t.started).toHaveLength(1);
+    expect(t.api.sent().at(-1)?.params).toMatchObject({
+      chat_id: STRANGER.id,
+      reply_markup: askMarkup,
+    });
+    const store = new TelegramStore(t.db);
+    expect(store.person("bot_a", STRANGER.id)).toBeNull();
+    expect(store.marks("bot_a", `turn:${STRANGER.id}`, 0)).toBe(2);
+    t.state.allGroupMembers = false;
+    await t.deliver(say(t, STRANGER, "@notifier_bot again"));
+    expect(t.started).toHaveLength(1);
+  });
+
+  it("leaves a group another person added the team assistant to and gives no answer", async () => {
+    const t = setup();
+    t.state.allGroupMembers = true;
+    await t.pair();
+    t.api.calls.splice(0);
+    await t.deliver(
+      membership(t, STRANGER, "member"),
+      say(t, STRANGER, "@notifier_bot hi"),
+      say(t, OWNER, "@notifier_bot hi"),
+    );
+    expect(t.api.sent("leaveChat").length).toBeGreaterThan(0);
+    expect(t.api.sent()).toEqual([]);
+    expect(t.started).toEqual([]);
+  });
+
+  it("accepts a group member's answer to a team assistant question in the same group", async () => {
+    const t = await inGroup(true);
+    await t.deliver(say(t, STRANGER, "@notifier_bot report"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    t.interactions.set("int_q", "pending");
+    await t.telegram.onPending("thr_t1", {
+      id: "int_q",
+      status: "pending",
+      turnId: "turn_1",
+      payload: {
+        kind: "user_question",
+        questions: [
+          {
+            id: "q",
+            prompt: "Which?",
+            multiSelect: false,
+            options: [{ label: "Today", value: "today" }],
+          },
+        ],
+      },
+    });
+    const markup = t.api.sent().at(-1)!.params.reply_markup as {
+      inline_keyboard: { callback_data: string }[][];
+    };
+    await t.deliver({
+      update_id: t.message(STRANGER, "").update_id,
+      callback_query: {
+        id: "cb",
+        from: STRANGER,
+        message: { message_id: 500, chat: GROUP },
+        data: markup.inline_keyboard[0]![0]!.callback_data,
+      },
+    });
+    expect(t.resolutions[0]?.resolution).toMatchObject({ kind: "user_answer" });
+  });
+
+  it("ignores a non-staff mention and reply in an approved group, then answers staff in place", async () => {
+    const t = await inGroup();
+    await t.deliver(
+      say(t, STRANGER, "@notifier_bot status?"),
+      say(t, STRANGER, "details?", { reply_to_message: botMessage(1) }),
+    );
+    expect(t.started).toEqual([]);
+    expect(t.api.sent()).toEqual([]);
+    await t.deliver(say(t, IVAN, "@notifier_bot status?"));
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    await t.telegram.onIdle("thr_t1", "All green");
+    expect(t.api.sent().map((c) => c.params)).toMatchObject([
+      { chat_id: GROUP.id, text: "All green" },
+    ]);
+    expect(t.api.sent("getChatMemberCount")).toEqual([]);
+  });
 
   it("joins a group the owner adds, greets it once in the owner's language, and forgets it when removed", async () => {
     const t = setup();
