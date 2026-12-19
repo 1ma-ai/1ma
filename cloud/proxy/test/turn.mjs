@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
+import { setInterval as interval } from "node:timers/promises";
 import { join } from "node:path";
 import { Server, waitFor } from "../../../e2e/lib/servers.mjs";
 
@@ -7,16 +8,22 @@ const [release, home] = process.argv.slice(2);
 const { launch } = await import(join(release, "service.mjs"));
 const input = (text) => [{ type: "text", text, mentions: [] }];
 async function completed(sdk, threadId, count, answer) {
-  let last = [];
-  const result = await waitFor("model turn", 90000, async () => {
-    last = await sdk.threads.events.list({ threadId, limit: 200 });
+  const last = [];
+  const deadline = Date.now() + 90000;
+  for await (const _ of interval(500)) {
+    const page = await sdk.threads.events.list({
+      threadId,
+      limit: 100,
+      order: "asc",
+      afterSeq: last.at(-1)?.seq,
+    });
+    last.push(...page);
     const done = last.filter((e) => e.type === "turn/completed").length;
-    return done >= count || last.some((e) => e.type === "turn/failed" || e.type === "error");
-  }).catch(() => false);
+    if (done >= count || last.some((e) => e.type === "turn/failed") || Date.now() > deadline) break;
+  }
   const serialized = JSON.stringify(last);
   assert.ok(!serialized.includes("fixture-vendor-never-disclose"));
   if (
-    !result ||
     !serialized.includes(answer) ||
     last.filter((e) => e.type === "turn/completed").length !== count
   ) {

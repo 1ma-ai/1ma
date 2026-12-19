@@ -65,6 +65,8 @@ touch "$home/connected"
 if ! wait "$turn"; then
   journalctl --no-pager -u 1ma-proxy -u '1ma-gate@*' -u 1ma-setup | grep -E 'Model service failure|Failed to start|Failed with result' || true
   grep -E '^Error: Turn [12] failed\. Events ' /opt/turn.log || true
+  grep -Eo 'Worker protocol or launch failed|[[:alpha:]]+Error:|session/[a-z_]+|401 Unauthorized|invalid model' /opt/turn.log | sort -u || true
+  wc -l /var/lib/1ma-proxy/{calls,tool} || true
   echo "Company turn failed"
   exit 1
 fi
