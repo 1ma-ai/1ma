@@ -11,7 +11,7 @@ mkdir incoming
 python3 -I -c '
 import sys
 stream = sys.stdin.buffer
-for name in ["gh","attestation.json","manifest.json","company.tgz","opencode"]:
+for name in ["gh","attestation.json","manifest.json","company.tgz","opencode","proxy"]:
     size = int.from_bytes(stream.read(4),"big")
     if not 0 < size < 2**31: sys.exit(1)
     with open("incoming/"+name,"xb") as file:
@@ -41,10 +41,8 @@ echo "$worker_digest  worker/opencode" | sha256sum -c -
 service/cloud/worker/install cloud-service "$PWD/worker/opencode"
 mv /opt/1ma-worker/{launcher,acp}.py
 install -m 755 launcher /opt/1ma-worker/launcher.py
-# WP3 replaces the placeholder port and alias. The key is local to this VM.
-printf '{"port":18443,"model":"company","key":"%s"}\n' "$(openssl rand -hex 32)" > /opt/1ma-worker/proxy.json
-chown root:1ma-channel /opt/1ma-worker/proxy.json
-chmod 0640 /opt/1ma-worker/proxy.json
+service/cloud/proxy/install <incoming/proxy
+rm incoming/proxy
 cmp service/cloud/worker/provider.json /opt/1ma-worker/provider.json
 unshare --net -- bash -ec '
   ip link set lo up
