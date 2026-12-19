@@ -26,6 +26,7 @@ const ASSETS = [
   ["brand/app-icon-1024.png", "apps/desktop/assets/icon.png"],
   ["brand/app-icon-1024.png", "apps/desktop/assets/icon-nightly.png"],
   ["brand/app-icon-1024.png", "apps/desktop/assets/icon-dev.png"],
+  ["plugins/1ma-brand/assets/icon.svg", "plugins/bb-harness/icons/bb.svg"],
   ["plugins/1ma-brand/assets/app-icon-192.png", "apps/app/public/icon-192.png"],
   ["plugins/1ma-brand/assets/app-icon-512.png", "apps/app/public/icon-512.png"],
   ["plugins/1ma-brand/assets/app-icon-192-maskable.png", "apps/app/public/icon-192-maskable.png"],
