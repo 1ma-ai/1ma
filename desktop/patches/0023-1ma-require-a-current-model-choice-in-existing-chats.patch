@@ -10,14 +10,14 @@ a live model list. Codex discovery is advisory for resume, so a Codex
 chat keeps its saved model. A cancelled handoff restores the full source
 selection, and a provider fallback model is sent as an explicit choice.
 ---
- .../promptbox/FollowUpPromptBox.tsx           |  49 +--
+ .../promptbox/FollowUpPromptBox.tsx           |  49 +-
  .../model-catalog-selection.test.ts           |  53 +++
  .../model-catalog-selection.ts                |  42 +-
  .../selection-state.ts                        |   1 +
  .../app/src/hooks/useThreadCreationOptions.ts |  60 +++
  .../thread-detail-prompt-area-harness.tsx     |  32 +-
- .../ThreadDetailPromptArea.test.tsx           | 385 +++++++++++++++++-
- .../thread-detail/ThreadDetailPromptArea.tsx  |  78 ++--
+ .../ThreadDetailPromptArea.test.tsx           | 449 +++++++++++++++++-
+ .../thread-detail/ThreadDetailPromptArea.tsx  |  78 +--
  .../providers/plugin-provider-registration.ts |   3 +
  .../plugin-provider-registration.test.ts      |  17 +
  .../first-party-provider-plugins.test.ts      |   1 +
@@ -25,7 +25,7 @@ selection, and a provider fallback model is sent as an explicit choice.
  packages/plugin-sdk/src/backend-contract.ts   |   1 +
  .../plugin-sdk/src/internal/host-policy.ts    |   4 +
  plugins/provider-codex/server.ts              |   2 +-
- 15 files changed, 660 insertions(+), 69 deletions(-)
+ 15 files changed, 724 insertions(+), 69 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/FollowUpPromptBox.tsx b/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
 index 7aeb0ac..d6d73cc 100644
@@ -557,7 +557,7 @@ index 8518858..032556e 100644
  
  vi.mock("@/hooks/mutations/project-mutations", () => ({
 diff --git a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
-index 92f9282..2c58115 100644
+index 92f9282..1f31c63 100644
 --- a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 @@ -10,6 +10,7 @@ import type {
@@ -842,7 +842,7 @@ index 92f9282..2c58115 100644
    });
  
    async function settledSelection(
-@@ -2430,3 +2626,180 @@ describe("ThreadDetailPromptArea", () => {
+@@ -2430,3 +2626,244 @@ describe("ThreadDetailPromptArea", () => {
      });
    });
  });
@@ -890,9 +890,11 @@ index 92f9282..2c58115 100644
 +    if (mock === undefined) throw new Error("Missing selection hook fixture");
 +    stub.mockImplementation(actual.useThreadCreationOptions);
 +    vi.spyOn(sdk.hosts, "list").mockResolvedValue([]);
++    window.localStorage.clear();
 +    return () => {
 +      stub.mockImplementation(mock);
 +      vi.restoreAllMocks();
++      window.localStorage.clear();
 +    };
 +  });
 +
@@ -1019,6 +1021,68 @@ index 92f9282..2c58115 100644
 +      expect.objectContaining({
 +        model: savedModel,
 +        input: [{ type: "text", text: "Send without waiting", mentions: [] }],
++      }),
++    );
++  });
++
++  it("keeps the chat's model when only permissions change while a remembered list without it loads", async () => {
++    mocks.defaultExecutionOptions = defaults;
++    mocks.promptDraft.text = "Send on the chat's model";
++    const discovery = vi
++      .spyOn(sdk.system, "executionOptions")
++      .mockResolvedValue(catalogue(replacement));
++    const thread = makeThread({ environmentId: "env_fixture" });
++    const first = renderPromptArea({ thread });
++    await screen.findByText(/This model is no longer available/);
++    first.unmount();
++    testQueryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++    discovery.mockReturnValue(new Promise(() => {}));
++
++    renderPromptArea({ thread });
++    click("Choose permission full");
++    await act(async () => {
++      await submit();
++    });
++
++    expect(mocks.sendMessageMutateAsync).toHaveBeenCalledExactlyOnceWith(
++      expect.objectContaining({
++        model: savedModel,
++        permissionMode: "full",
++        input: [
++          { type: "text", text: "Send on the chat's model", mentions: [] },
++        ],
++      }),
++    );
++  });
++
++  it("sends a provider fallback model as an explicit choice before any provider list is known", async () => {
++    mocks.defaultExecutionOptions = { ...defaults, model: "claude-fable-5" };
++    mocks.promptDraft.text = "Continue on the fallback";
++    vi.spyOn(sdk.system, "executionOptions").mockReturnValue(
++      new Promise(() => {}),
++    );
++
++    renderPromptArea({
++      thread: makeThread({ providerId: "claude-code" }),
++      modelFallback: {
++        sourceSeq: 42,
++        detectedAt: 123,
++        originalModel: "claude-fable-5",
++        fallbackModel: "claude-opus-4-8",
++        reason: "refusal",
++        message: "Switched to Opus.",
++      },
++    });
++    await act(async () => {
++      await submit();
++    });
++
++    expect(mocks.sendMessageMutateAsync).toHaveBeenCalledExactlyOnceWith(
++      expect.objectContaining({
++        model: "claude-opus-4-8",
++        executionInputSources: { model: "explicit" },
 +      }),
 +    );
 +  });
