@@ -1,0 +1,323 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+
+const snapshot = "b".repeat(64);
+const sentinel = "PRIVATE_SENTINEL";
+const service = "var/lib/1ma";
+const proxy = "var/lib/1ma-proxy";
+const state = "var/lib/1ma-backup";
+
+// Keep the store outside the VM. Even a failed command can echo secrets on both streams.
+const restic = `#!/usr/bin/python3 -I
+import json, os, shutil, sys
+from pathlib import Path
+base = Path(__file__).parent
+command, *args = sys.argv[1:]
+with (base/"calls").open("a") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+for key in ["RESTIC_REPOSITORY", "RESTIC_PASSWORD", "AWS_SECRET_ACCESS_KEY"]:
+    assert "${sentinel}" in os.environ[key]
+    if command != "snapshots": print(os.environ[key])
+    print(os.environ[key], file=sys.stderr)
+if command == "backup":
+    assert args[-1] == "." and Path.cwd().stat().st_mode & 0o777 == 0o700
+    (base/"stage").write_text(str(Path.cwd()))
+if (base/("fail-" + command)).exists():
+    sys.exit(3)
+store = base/"store"
+if command == "backup":
+    shutil.copytree(".", store, symlinks=True, dirs_exist_ok=True)
+elif command == "snapshots":
+    assert args == ["--json", "--tag", "1ma-nightly"]
+    print(json.dumps([
+        {"id":"${snapshot}", "time":"2026-09-11T00:00:00Z"},
+        {"id":"a"*64, "time":"2026-09-10T00:00:00Z"}
+    ]))
+elif command == "restore":
+    assert "--verify" in args
+    target = Path(args[args.index("--target")+1])
+    shutil.copytree(store, target, symlinks=True, dirs_exist_ok=True)
+else:
+    assert command == "forget"
+`;
+
+const systemctl = `#!/usr/bin/python3 -I
+import os, sys
+from pathlib import Path
+assert "RESTIC_PASSWORD" not in os.environ
+base = Path(__file__).parent
+with (base/"units").open("a") as log:
+    print(" ".join(sys.argv[1:]), file=log)
+assert sys.argv[1] == "show"
+unit = base/sys.argv[-1]
+print(unit.read_text() if unit.exists() else "inactive")
+`;
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "company-backup-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, "vm");
+  const target = join(dir, "fresh");
+  const env = join(root, "etc/1ma-backup.env");
+  const marker = join(root, state, "last-success");
+  for (const name of ["etc", state, proxy, service + "/data"]) {
+    mkdirSync(join(root, name), { recursive: true, mode: 0o700 });
+  }
+  mkdirSync(target);
+  writeFileSync(
+    env,
+    `RESTIC_REPOSITORY=s3:example.invalid/${sentinel}
+RESTIC_PASSWORD=${sentinel}=+#$
+AWS_SECRET_ACCESS_KEY=${sentinel}
+`,
+    { mode: 0o600 },
+  );
+  writeFileSync(join(dir, "restic"), restic, { mode: 0o700 });
+  writeFileSync(join(dir, "systemctl"), systemctl, { mode: 0o700 });
+  writeFileSync(join(root, proxy, "vendor"), sentinel, { mode: 0o600 });
+  writeFileSync(join(root, service, "data/company-ready"), "configured\n", { mode: 0o640 });
+  const calls = () =>
+    existsSync(join(dir, "calls"))
+      ? readFileSync(join(dir, "calls"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : [];
+  function run(action, args = [], failure) {
+    // Use the ordinary test user's uid and a disposable / instead of root privileges.
+    const result = spawnSync(
+      "python3",
+      [
+        "-IB",
+        "-c",
+        `
+import runpy, sys
+from pathlib import Path
+action, root, *args = sys.argv[1:]
+runpy.run_path("cloud/backup/" + action)["run"](action, args, Path(root))
+`,
+        action,
+        root,
+        ...args,
+      ],
+      { encoding: "utf8", timeout: 15000, env: { PATH: dir + ":/usr/bin:/bin" } },
+    );
+    assert.ifError(result.error);
+    assert.doesNotMatch(
+      result.stdout + result.stderr + JSON.stringify(calls()),
+      /PRIVATE_SENTINEL/u,
+    );
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, failure ? failure + "\n" : "");
+    assert.equal(result.status, failure ? 1 : 0);
+  }
+  return { dir, root, target, env, marker, calls, run };
+}
+
+test("online copies include every committed WAL row during an open write, even without a database suffix", (t) => {
+  const { dir, root, target, run, calls } = fixture(t);
+  for (const file of [service + "/data/bb.db", proxy + "/usage.db", service + "/data/plugin"]) {
+    const db = new DatabaseSync(join(root, file));
+    t.after(() => db.close());
+    db.exec(
+      "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE messages(id INTEGER PRIMARY KEY);",
+    );
+    db.exec(
+      "INSERT INTO messages VALUES (1), (2), (3); BEGIN IMMEDIATE; INSERT INTO messages VALUES (4)",
+    );
+  }
+  run("backup");
+  run("restore", ["latest", target]);
+  for (const file of [service + "/data/bb.db", proxy + "/usage.db", service + "/data/plugin"]) {
+    const path = join(target, file);
+    for (const suffix of ["-wal", "-shm", "-journal"]) assert.ok(!existsSync(path + suffix));
+    const copy = new DatabaseSync(path, { readOnly: true });
+    try {
+      assert.equal(copy.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+      assert.deepEqual(
+        copy
+          .prepare("SELECT id FROM messages ORDER BY id")
+          .all()
+          .map((row) => row.id),
+        [1, 2, 3],
+      );
+    } finally {
+      copy.close();
+    }
+  }
+  const [backup, forget] = calls();
+  assert.equal(backup[0], "backup");
+  assert.ok(backup.includes("--host") && backup.includes("--tag"));
+  assert.deepEqual(forget, [
+    "forget",
+    "--tag",
+    "1ma-nightly",
+    "--group-by",
+    "tags",
+    "--keep-daily",
+    "14",
+    "--prune",
+  ]);
+  assert.ok(!existsSync(readFileSync(join(dir, "stage"), "utf8")));
+});
+
+test("excludes releases, worker payloads, caches, temporary writes and sockets", (t) => {
+  const { dir, root, run } = fixture(t);
+  for (const name of ["releases", "worker", ".cache", "data/cache", "tmp"]) {
+    mkdirSync(join(root, service, name));
+    writeFileSync(join(root, service, name, "ignored"), "ignored");
+  }
+  for (const name of ["vendor.new", "usage.db-journal", "write.tmp"])
+    writeFileSync(join(root, proxy, name), "ignored");
+  for (const name of ["daily-journal", "cache"]) writeFileSync(join(root, service, name), "keep");
+  const socket = spawnSync(
+    "python3",
+    ["-I", "-c", "import socket; socket.socket(socket.AF_UNIX).bind('live')"],
+    { cwd: join(root, proxy) },
+  );
+  assert.equal(socket.status, 0);
+  run("backup");
+  assert.deepEqual(readdirSync(join(dir, "store/service"), { recursive: true }).toSorted(), [
+    "cache",
+    "daily-journal",
+    "data",
+    "data/company-ready",
+  ]);
+  assert.deepEqual(readdirSync(join(dir, "store/proxy")), ["vendor"]);
+});
+
+test("a failed copy, upload or prune keeps last-success and removes private staging", (t) => {
+  const { dir, root, marker, calls, run } = fixture(t);
+  writeFileSync(marker, "123\n");
+  for (const command of ["backup", "forget"]) {
+    const fail = join(dir, "fail-" + command);
+    writeFileSync(fail, "");
+    run("backup", [], command + "-failed");
+    rmSync(fail);
+    assert.equal(readFileSync(marker, "utf8"), "123\n");
+    assert.ok(!existsSync(readFileSync(join(dir, "stage"), "utf8")));
+  }
+  assert.deepEqual(
+    calls().map((call) => call[0]),
+    ["backup", "backup", "forget"],
+  );
+  const before = Date.now();
+  run("backup");
+  const time = Number(readFileSync(marker, "utf8"));
+  assert.ok(time >= Math.floor(before / 1000) && time <= Date.now() / 1000);
+  rmSync(join(root, proxy), { recursive: true });
+  run("backup", [], "stage-failed");
+  assert.equal(Number(readFileSync(marker, "utf8")), time);
+  assert.deepEqual(readdirSync(join(root, state)), ["last-success"]);
+});
+
+test("group or world access and symlinked credentials fail before restic", (t) => {
+  const { dir, env, run, calls, marker } = fixture(t);
+  for (const mode of [0o640, 0o604]) {
+    chmodSync(env, mode);
+    run("backup", [], "credentials-invalid");
+  }
+  rmSync(env);
+  writeFileSync(join(dir, "other"), "untrusted", { mode: 0o600 });
+  symlinkSync(join(dir, "other"), env);
+  run("backup", [], "credentials-invalid");
+  assert.deepEqual(calls(), []);
+  assert.ok(!existsSync(marker));
+});
+
+test("restore requires both services stopped and fails closed on uncertain state", (t) => {
+  const { dir, target, run, calls } = fixture(t);
+  for (const unit of ["company.service", "1ma-proxy.service"]) {
+    for (const status of ["active", "activating", "unknown"]) {
+      writeFileSync(join(dir, unit), status);
+      run("restore", ["latest", target], "services-not-stopped");
+    }
+    rmSync(join(dir, unit));
+  }
+  assert.deepEqual(calls(), []);
+  assert.deepEqual(readdirSync(target), []);
+});
+
+test("restore pins latest or a selected ID, preserves private files and writes the actual ID only on success", (t) => {
+  const { dir, root, target, run, calls } = fixture(t);
+  symlinkSync("company-ready", join(root, service, "data/link"));
+  run("backup");
+  const fail = join(dir, "fail-restore");
+  writeFileSync(fail, "");
+  run("restore", ["latest", target], "restore-failed");
+  assert.ok(!existsSync(join(target, state, "restored-from")));
+  rmSync(fail);
+  for (const id of ["latest", "a".repeat(8)]) {
+    const fresh = join(target, id);
+    mkdirSync(fresh);
+    run("restore", [id, fresh]);
+    for (const parent of ["var", "var/lib"]) {
+      assert.equal(lstatSync(join(fresh, parent)).mode & 0o001, 1);
+    }
+    for (const path of [
+      service,
+      service + "/data",
+      service + "/data/company-ready",
+      proxy,
+      proxy + "/vendor",
+    ]) {
+      const source = lstatSync(join(root, path));
+      const restored = lstatSync(join(fresh, path));
+      for (const field of ["mode", "uid", "gid"]) assert.equal(restored[field], source[field]);
+      if (source.isFile())
+        assert.deepEqual(readFileSync(join(fresh, path)), readFileSync(join(root, path)));
+    }
+    assert.equal(readlinkSync(join(fresh, service, "data/link")), "company-ready");
+    const marker = JSON.parse(readFileSync(join(fresh, state, "restored-from"), "utf8"));
+    assert.equal(marker.snapshot, id === "latest" ? snapshot : "a".repeat(64));
+    assert.equal(calls().at(-1)[1], marker.snapshot);
+    assert.ok(marker.time > 0 && marker.time <= Date.now() / 1000);
+    run("restore", [id, fresh], "target-not-empty");
+  }
+  assert.ok(
+    calls().every((call) => ["backup", "forget", "snapshots", "restore"].includes(call[0])),
+  );
+  assert.doesNotMatch(readFileSync(join(dir, "units"), "utf8"), /start|stop/iu);
+});
+
+test("unknown snapshots and symlinked data roots cannot redirect a restore", (t) => {
+  const { dir, target, run, calls } = fixture(t);
+  run("backup");
+  run("restore", ["cccccccc", target], "snapshot-invalid");
+  mkdirSync(join(target, "var/lib"), { recursive: true });
+  const elsewhere = join(dir, "elsewhere");
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, join(target, proxy));
+  run("restore", ["latest", target], "target-not-empty");
+  assert.deepEqual(readdirSync(elsewhere), []);
+  assert.ok(!existsSync(join(target, service)));
+  assert.ok(!calls().some((call) => call[0] === "restore"));
+});
+
+test("restore rejects a partial snapshot even when restic verifies every stored file", (t) => {
+  const { dir, target, run } = fixture(t);
+  run("backup");
+  // An incomplete upload can leave a readable snapshot without some of the source files.
+  rmSync(join(dir, "store/proxy/vendor"));
+  run("restore", ["latest", target], "restore-failed");
+  for (const name of [service, proxy, state + "/restored-from"]) {
+    assert.ok(!existsSync(join(target, name)));
+  }
+});
