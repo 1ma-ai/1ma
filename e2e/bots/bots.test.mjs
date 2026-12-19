@@ -875,9 +875,23 @@ describe("a bot's Telegram bot", () => {
 
     const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
     telegram.send(STRANGER, "[stub:reply stranger got in]");
-    await waitFor("the stranger told off", 60 * SECOND, async () =>
-      to(STRANGER.id, "Only people the owner invited can write here."),
+    const note = await waitFor(
+      "the stranger told off",
+      60 * SECOND,
+      async () =>
+        telegram
+          .sent()
+          .find(
+            (call) =>
+              call.params.chat_id === STRANGER.id &&
+              call.params.text === "Only people Owner added can ask me.",
+          ) ?? null,
     );
+    assert.deepEqual(
+      note.params.reply_markup.inline_keyboard.flat().map((button) => button.text),
+      ["Request access"],
+    );
+    assert.match(note.params.reply_markup.inline_keyboard[0][0].callback_data, /^q:[0-9a-f]{16}$/u);
     telegram.send(PERSON, "[stub:reply Hello Ivan]");
     await waitFor("the answer to the person", 60 * SECOND, async () => to(PERSON.id, "Hello Ivan"));
     const started = (await conversations(bot.id)).filter((row) => !before.has(row.threadId));

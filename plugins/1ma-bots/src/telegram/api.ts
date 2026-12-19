@@ -234,6 +234,8 @@ export interface TelegramEntity {
   type: string;
   offset: number;
   length: number;
+  // For "text_mention": the account the text links to.
+  user?: { id: number };
 }
 
 // A restricted member may also have left: then `is_member` is false.
