@@ -226,6 +226,8 @@ function setup(options: { db?: Database.Database } = {}) {
     storageWait: (): Promise<void> => Promise.resolve(),
     readWait: (): Promise<void> => Promise.resolve(),
     removeWait: (): Promise<void> => Promise.resolve(),
+    // What a look at a request's state in bb waits on.
+    statusWait: (): Promise<void> => Promise.resolve(),
   };
   const handoffs = handoffStore(db);
   const service = createSlack({
@@ -295,7 +297,10 @@ function setup(options: { db?: Database.Database } = {}) {
       interactions.set(interactionId, "resolved");
       resolutions.push({ threadId, interactionId, resolution });
     },
-    interactionStatus: async (_threadId, interactionId) => interactions.get(interactionId) ?? null,
+    interactionStatus: async (_threadId, interactionId) => {
+      await state.statusWait();
+      return interactions.get(interactionId) ?? null;
+    },
   });
   const tool = (name: string) => service.tools.find((each) => each.name === name)!;
   const run = async (name: string, input: Record<string, unknown> = {}, threadId = "thr_a") =>
@@ -1435,6 +1440,46 @@ describe("approvals and questions in Slack", () => {
       channel: DM,
       ts: (t.slack.results.get(sent) as { ts: string }).ts,
       text: `${post.text as string}\n\n${slackText.ru.closed}`,
+    });
+    expect((update!.args.blocks as Block[]).some((block) => block.type === "actions")).toBe(false);
+  });
+
+  it("takes no answer for a task archived while it waits", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("pnpm test")))!;
+    t.open.delete("thr_s1");
+    await t.press(post, 0);
+    expect(t.state.resolveCalls).toBe(0);
+    expect(t.updates().map((call) => call.args.text)).toEqual([
+      `${post.text as string}\n\n${slackText.ru.closed}`,
+    ]);
+    expect(t.store.openPrompts("thr_s1")).toEqual([]);
+  });
+
+  it("takes the buttons off a request answered in 1ma whose post lands during the look", async () => {
+    const t = await asked();
+    const release = t.hold("chat.postMessage");
+    const asking = t.ask(command("pnpm test"));
+    await vi.waitFor(() =>
+      expect(t.slack.calls.map((call) => call.method)).toContain("chat.postMessage"),
+    );
+    t.interactions.set("int_1", "resolved");
+    const pause = paused();
+    t.state.statusWait = pause.wait;
+    const settling = t.service.onActive("thr_s1");
+    await pause.at;
+    release();
+    const post = (await asking)!;
+    expect(t.updates()).toEqual([]);
+    pause.release();
+    await settling;
+    const sent = t.slack.calls.findLast((call) => call.method === "chat.postMessage")!;
+    const [update, ...more] = t.updates();
+    expect(more).toEqual([]);
+    expect(update!.args).toMatchObject({
+      channel: DM,
+      ts: (t.slack.results.get(sent) as { ts: string }).ts,
+      text: `${post.text as string}\n\n${slackText.ru.answeredIn1ma}`,
     });
     expect((update!.args.blocks as Block[]).some((block) => block.type === "actions")).toBe(false);
   });

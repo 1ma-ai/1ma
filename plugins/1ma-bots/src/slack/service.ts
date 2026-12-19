@@ -341,10 +341,11 @@ export function createSlack(host: SlackHost) {
       );
       return;
     }
-    // bb takes the same answer again without a word: one given in 1ma is told so.
-    const before = await host
-      .interactionStatus(prompt.threadId, prompt.interactionId)
-      .catch(() => "pending");
+    // An archived task takes no answer, even in bb's undo window. bb takes
+    // the same answer again without a word: one given in 1ma is told so.
+    const before = (await host.threadOpen(prompt.threadId).catch(() => false))
+      ? await host.interactionStatus(prompt.threadId, prompt.interactionId).catch(() => "pending")
+      : null;
     if (before !== "pending") {
       await closeMessage(
         app,
@@ -615,10 +616,12 @@ export function createSlack(host: SlackHost) {
         if (status === "pending" || status === "resolving") continue;
         const app = store.app(prompt.botId);
         if (app === null || !store.closePrompt(prompt.id)) continue;
+        // The post may have landed during the lookup: close the message it made.
+        const closed = store.prompt(prompt.id) ?? prompt;
         const language = slackText[slackLanguage(app.owner?.language)];
         await closeMessage(
           app,
-          prompt,
+          closed,
           answeredElsewhere(status) ? language.answeredIn1ma : language.closed,
         );
       }
