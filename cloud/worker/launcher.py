@@ -13,6 +13,9 @@ ROOT = Path("/opt/1ma-worker")
 RUNTIME = Path("/run/1ma-worker")
 SESSIONS = {"session/new", "session/load", "session/resume"}
 LIMIT = 8 * 1024 * 1024
+TOOL_REQUEST_LIMIT = 32 * 1024
+TOOL_NAMES = {"bot_read", "bot_memory_update", "bot_propose_email", "bot_propose_webhook"}
+LIST_TOOLS = {"method": "tools/list"}
 CLEAN = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
 PIPE = asyncio.subprocess.PIPE
 
@@ -53,7 +56,9 @@ def can_forward(message):
 
 
 def allowed_call(params):
-    return params == {"name": "bot_read", "arguments": {}}
+    return (isinstance(params, dict) and params.keys() == {"name", "arguments"}
+            and isinstance(params["name"], str) and params["name"] in TOOL_NAMES
+            and isinstance(params["arguments"], dict))
 
 
 async def send(stream, message):
@@ -71,7 +76,7 @@ async def stop(child):
             await child.wait()
 
 
-async def read_bot(bridge):
+async def query_bridge(bridge, params):
     # This descriptor comes only from the parent, never from the agent. Ask the
     # supplied stdio server directly so its thread binding stays outside the jail.
     env = {e["name"]: e["value"] for e in bridge["env"]
@@ -92,7 +97,16 @@ async def read_bot(bridge):
         await request(1, "initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                         "clientInfo": {"name": "conversation", "version": "1"}})
         await send(child.stdin, {"jsonrpc": "2.0", "method": "notifications/initialized"})
-        return await request(2, "tools/call", {"name": "bot_read", "arguments": {}})
+        # Read this task's grants on the same connection as the call. A worker
+        # may skip discovery or keep a stale list after a package change.
+        listing = await request(2, "tools/list", {})
+        tools = {t["name"]: t for t in listing["tools"] if t["name"] in TOOL_NAMES}
+        if params == LIST_TOOLS:
+            return {"tools": list(tools.values())}
+        tool = tools.get(params["name"])
+        if tool is None or params["arguments"].keys() - tool["inputSchema"].get("properties", {}).keys():
+            return None
+        return await request(3, "tools/call", params)
     finally:
         await stop(child)
 
@@ -105,16 +119,20 @@ class Conversation:
 
     async def tool(self, reader, writer):
         try:
-            async with asyncio.timeout(15):
-                params = json.loads(await reader.readline())
-                if self.busy or self.bridge is None or not allowed_call(params):
+            async with asyncio.timeout(40):
+                line = await reader.readline()
+                if len(line) > TOOL_REQUEST_LIMIT or self.busy or self.bridge is None:
+                    return
+                params = json.loads(line)
+                if params != LIST_TOOLS and not allowed_call(params):
+                    await send(writer, None)
                     return
                 self.busy = True
                 try:
-                    await send(writer, await read_bot(self.bridge))
+                    await send(writer, await query_bridge(self.bridge, params))
                 finally:
                     self.busy = False
-        except (TimeoutError, KeyError, ValueError, OSError):
+        except (TimeoutError, KeyError, ValueError, OSError, RecursionError):
             pass
         finally:
             writer.close()
@@ -155,7 +173,7 @@ async def run(directory):
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("Invalid proxy port")
     directory.chmod(0o2750)
-    tools = await asyncio.start_unix_server(session.tool, directory / "tool", limit=4096)
+    tools = await asyncio.start_unix_server(session.tool, directory / "tool", limit=TOOL_REQUEST_LIMIT)
     (directory / "tool").chmod(0o660)
     # socat connects to one fixed endpoint. The worker supplies no address.
     proxy = await asyncio.create_subprocess_exec(

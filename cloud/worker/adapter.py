@@ -3,6 +3,16 @@ import json
 import socket
 import sys
 
+
+def forward(params):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(45)
+        sock.connect("/bridge/tool")
+        sock.sendall(json.dumps(params, ensure_ascii=False, separators=(",", ":")).encode() + b"\n")
+        with sock.makefile("rb") as stream:
+            return json.loads(stream.readline())
+
+
 for line in sys.stdin:
     msg = json.loads(line)
     if "id" not in msg:
@@ -14,25 +24,21 @@ for line in sys.stdin:
             "protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
             "serverInfo": {"name": "conversation", "version": "1"},
         }
-    elif method == "tools/list":
-        response["result"] = {"tools": [{
-            "name": "bot_read", "description": "Read this bot's identity and memory.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-        }]}
     elif method == "ping":
         response["result"] = {}
-    elif method == "tools/call":
-        params = msg["params"]
-        with socket.socket(socket.AF_UNIX) as sock:
-            sock.settimeout(20)
-            sock.connect("/bridge/tool")
-            sock.sendall(json.dumps({"name": params["name"],
-                                     "arguments": params.get("arguments", {})}).encode() + b"\n")
-            reply = sock.makefile("rb").readline()
-        if reply:
-            response["result"] = json.loads(reply)
-        else:
-            response["error"] = {"code": -32602, "message": "Unavailable"}
+    elif method in ("tools/list", "tools/call"):
+        try:
+            if method == "tools/list":
+                result = forward({"method": method})
+            else:
+                params = msg["params"]
+                result = forward({"name": params["name"], "arguments": params.get("arguments", {})})
+            if result is None:
+                response["error"] = {"code": -32602, "message": "Denied by worker policy"}
+            else:
+                response["result"] = result
+        except (KeyError, TypeError, ValueError, OSError):
+            response["error"] = {"code": -32603, "message": "Unavailable"}
     else:
         response["error"] = {"code": -32601, "message": "Unavailable"}
     print(json.dumps(response), flush=True)
