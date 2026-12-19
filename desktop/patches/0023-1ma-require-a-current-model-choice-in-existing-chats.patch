@@ -20,28 +20,28 @@ let session events wake stale discovery without publishing their lists.
  .../cache-owners/system-cache-effects.ts      |  19 +-
  apps/app/src/hooks/queries/query-keys.ts      |  25 +-
  .../src/hooks/queries/system-queries.test.ts  |  20 +
- apps/app/src/hooks/queries/system-queries.ts  |  84 +++-
+ apps/app/src/hooks/queries/system-queries.ts  |  84 ++-
  .../src/hooks/realtime-cache-effects.test.ts  |  53 ++
  .../model-catalog-selection.test.ts           |  53 ++
  .../model-catalog-selection.ts                |  42 +-
  .../selection-state.ts                        |   2 +
  .../app/src/hooks/useThreadCreationOptions.ts | 106 +++-
  .../thread-detail-prompt-area-harness.tsx     |  36 +-
- .../ThreadDetailPromptArea.test.tsx           | 459 +++++++++++++++++-
+ .../ThreadDetailPromptArea.test.tsx           | 486 +++++++++++++++++-
  .../thread-detail/ThreadDetailPromptArea.tsx  | 150 ++++--
  apps/server/src/internal/events.ts            |   6 +-
  .../server/src/services/plugins/plugin-api.ts |  16 +
  .../src/services/plugins/plugin-runtime.ts    |   2 +
  .../plugins/plugin-service-internal.ts        |   2 +-
  .../providers/plugin-provider-registration.ts |   3 +
- .../providers/provider-model-catalog-store.ts | 219 +++++----
+ .../providers/provider-model-catalog-store.ts | 219 +++++---
  .../providers/session-model-catalog.ts        |  36 +-
  .../src/services/system/execution-options.ts  |  39 +-
  .../threads/thread-execution-override.ts      |   5 +-
  .../test/helpers/provider-model-catalogs.ts   |  40 +-
  .../plugin-provider-registration.test.ts      |  17 +
  .../provider-model-catalog-store.test.ts      | 292 ++++++++---
- .../providers/session-model-catalog.test.ts   | 227 ++++++---
+ .../providers/session-model-catalog.test.ts   | 227 ++++++--
  .../first-party-provider-plugins.test.ts      |   1 +
  packages/domain/src/provider-types.ts         |   1 +
  packages/plugin-sdk/src/backend-contract.ts   |   9 +-
@@ -55,7 +55,7 @@ let session events wake stale discovery without publishing their lists.
  plugins/account-pool/src/server.test.ts       |  35 ++
  plugins/account-pool/src/server.ts            |  15 +-
  plugins/provider-codex/server.ts              |   2 +-
- 40 files changed, 1745 insertions(+), 371 deletions(-)
+ 40 files changed, 1772 insertions(+), 371 deletions(-)
 
 diff --git a/apps/app/src/components/promptbox/FollowUpPromptBox.tsx b/apps/app/src/components/promptbox/FollowUpPromptBox.tsx
 index 7aeb0ac..d6d73cc 100644
@@ -1123,7 +1123,7 @@ index 8518858..5bfffc5 100644
  
  vi.mock("@/hooks/mutations/project-mutations", () => ({
 diff --git a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
-index 92f9282..c169e7a 100644
+index 92f9282..809c9a1 100644
 --- a/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 +++ b/apps/app/src/views/thread-detail/ThreadDetailPromptArea.test.tsx
 @@ -10,6 +10,7 @@ import type {
@@ -1466,7 +1466,7 @@ index 92f9282..c169e7a 100644
    });
  
    async function settledSelection(
-@@ -2430,3 +2684,196 @@ describe("ThreadDetailPromptArea", () => {
+@@ -2430,3 +2684,223 @@ describe("ThreadDetailPromptArea", () => {
      });
    });
  });
@@ -1659,6 +1659,33 @@ index 92f9282..c169e7a 100644
 +        input: [
 +          { type: "text", text: "Keep this during a timeout", mentions: [] },
 +        ],
++      }),
++    );
++  });
++
++  it("sends at once from the cached model list while a newer list loads", async () => {
++    mocks.defaultExecutionOptions = defaults;
++    mocks.promptDraft.text = "Send without waiting";
++    const discovery = vi
++      .spyOn(sdk.system, "executionOptions")
++      .mockResolvedValue(catalogue(savedModel, replacement));
++    const thread = makeThread({ environmentId: "env_fixture" });
++    const first = renderPromptArea({ thread });
++    await waitFor(() =>
++      expect(screen.getByTestId("selected-model").textContent).toBe(savedModel),
++    );
++    first.unmount();
++    discovery.mockReturnValue(new Promise(() => {}));
++
++    renderPromptArea({ thread });
++    await act(async () => {
++      await submit();
++    });
++
++    expect(mocks.sendMessageMutateAsync).toHaveBeenCalledExactlyOnceWith(
++      expect.objectContaining({
++        model: savedModel,
++        input: [{ type: "text", text: "Send without waiting", mentions: [] }],
 +      }),
 +    );
 +  });
