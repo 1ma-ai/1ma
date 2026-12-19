@@ -11,6 +11,8 @@ const icon = readFileSync(path.join(repo, "plugins/1ma-brand/assets/icon.svg"), 
 const rules = loadRules();
 const scratch = mkdtempSync(path.join(tmpdir(), "1ma-brand-marks-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
+const noImages = path.join(scratch, "no-images.json");
+writeFileSync(noImages, "{}\n");
 
 const BB_PATH = '<path d="M243.173 132.901C209.16 110.325 161.732 109.355Z"/>';
 const component = (svg = icon) => {
@@ -48,11 +50,11 @@ describe("the bb mark in the shipped tree", () => {
   test("bb's own website is not shipped and may keep its mark", () => {
     const root = tree({ "apps/web/public/brand/bb-logo-flat-black.svg": BB_PATH });
     assert.deepEqual(filesWithBbMark(root, rules), []);
-    assert.doesNotThrow(() => checkBrandMarks(root, rules, icon));
+    assert.doesNotThrow(() => checkBrandMarks(root, rules, icon, { lockPath: noImages }));
   });
 
   test("the mark component passes only while it draws the 1ma icon's squares", () => {
-    assert.doesNotThrow(() => checkBrandMarks(tree({}), rules, icon));
+    assert.doesNotThrow(() => checkBrandMarks(tree({}), rules, icon, { lockPath: noImages }));
     const moved = icon.replace('x="540" y="190"', 'x="541" y="190"');
     assert.throws(
       () => checkBrandMarks(tree({ [MARK_COMPONENT]: component(moved) }), rules, icon),
@@ -66,6 +68,43 @@ describe("the bb mark in the shipped tree", () => {
           icon,
         ),
       /bb-mark\.tsx draws the bb mark/,
+    );
+  });
+
+  test("a copy of bb's outline written with other spacing still fails", () => {
+    const root = tree({
+      "plugins/new-agent/icons/agent.svg": '<svg><path d="M 243.173 132.901"/></svg>',
+    });
+    assert.deepEqual(filesWithBbMark(root, rules), ["plugins/new-agent/icons/agent.svg"]);
+  });
+
+  test("a new, changed or gone shipped image fails prepare by name until the lock is rewritten", () => {
+    const lockPath = path.join(scratch, "images.json");
+    const root = tree({
+      "apps/desktop/assets/icon.png": "1ma icon",
+      "apps/web/public/bb.png": "bb's website",
+    });
+    checkBrandMarks(root, rules, icon, { lockPath, update: true });
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(lockPath, "utf8"))), [
+      "apps/desktop/assets/icon.png",
+    ]);
+    assert.doesNotThrow(() => checkBrandMarks(root, rules, icon, { lockPath }));
+
+    writeFileSync(path.join(root, "apps/desktop/assets/icon-beta.png"), "bb icon");
+    assert.throws(
+      () => checkBrandMarks(root, rules, icon, { lockPath }),
+      /apps\/desktop\/assets\/icon-beta\.png is a new or changed image/,
+    );
+    rmSync(path.join(root, "apps/desktop/assets/icon-beta.png"));
+    writeFileSync(path.join(root, "apps/desktop/assets/icon.png"), "bb icon");
+    assert.throws(
+      () => checkBrandMarks(root, rules, icon, { lockPath }),
+      /apps\/desktop\/assets\/icon\.png is a new or changed image/,
+    );
+    rmSync(path.join(root, "apps/desktop/assets/icon.png"));
+    assert.throws(
+      () => checkBrandMarks(root, rules, icon, { lockPath }),
+      /apps\/desktop\/assets\/icon\.png is gone/,
     );
   });
 
