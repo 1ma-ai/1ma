@@ -1,6 +1,6 @@
 # Telegram: a person without access asks the owner for it
 
-Status: plan, before GPT Astra review. Branch `bb/telegram-access`. Risk paths: permissions (who may give a coworker
+Status: plan, GPT Astra review round 1 answered (below). Branch `bb/telegram-access`. Risk paths: permissions (who may give a coworker
 tasks), database changes (a new table), personal data (Telegram names of people who ask). One PR.
 
 ## Owner's decision (19.12.2026, verbatim)
@@ -22,34 +22,54 @@ bot ignores anyone the owner did not add.
 
 1. **Note with a button.** A stranger's direct message gets, at most once an hour per chat (the existing `once` mark),
    the approved note in the stranger's language: "Only people <owner> added can ask me." with one button
-   [Request access] (callback data `q`). <owner> is the owner's Telegram name as the bot knows it. Nothing the stranger
-   writes reaches a task, as today. If this person has a request that is open, or declined less than 7 days ago, the
-   note goes without the button (a declined person cannot make the owner answer again and again).
+   [Request access] (callback data `q:<pairing>`, where `<pairing>` is the first 16 hex characters of
+   SHA-256 over the bot id, the owner's Telegram id and the bot's `connected_at`). <owner> is the owner's Telegram name
+   as the bot knows it. Nothing the stranger writes reaches a task, as today. If this person has a request whose owner
+   message was delivered, or a request declined less than 7 days ago (counted from the decline), the note goes without
+   the button (a declined person cannot make the owner answer again and again).
 2. **Press.** Identity is `callback_query.from.id`, which Telegram fills; names and usernames are shown, never trusted.
    The press counts only when it comes from that person's own private chat with the bot (`query.message.chat.id ===
-query.from.id`), the bot has an owner, the presser is not the owner and not an added person. Otherwise the press is
-   answered with nothing done (`closed` toast for a known person).
-   - An open request of this person exists: the toast says "Request sent to <owner>." and nothing else happens.
+query.from.id`), the bot has an owner, the presser is not the owner and not an added person, and `<pairing>` matches
+   the current pairing. A note from before the bot was paired again (a new token, maybe a new owner) therefore never
+   sends anything to the current owner: its press gets the `closed` toast and the button is taken off. Otherwise the
+   press is answered with nothing done (`closed` toast for a known person).
+   - The person's request is declined less than 7 days ago: `closed` toast, the button is taken off, nothing is sent.
+     The same check sits in the write (below), so an older note's button cannot get around it.
+   - An open request of this person exists whose owner message was delivered: the toast says "Request sent to
+     <owner>." and nothing else happens.
+   - An open request exists whose owner message was not delivered (the send failed, or 1ma stopped between storing
+     and sending): the owner message is sent now, as below. This is how a failed delivery is resumed.
    - The bot already sent the owner 10 new requests in the last hour (a `telegram_marks` count): the toast is the
      existing "Too many messages this hour. Try again later." and no request is made.
-   - Otherwise a request is stored (below), the note's message is edited to the note text plus "Request sent to
-     <owner>." with no button, and the owner gets a message in the owner's language: "<name> (@handle) asks to talk to
-     <coworker>. They will be able to give it tasks, and it works with all its access: files, keys, internet."
-     [Allow] [Decline] (callback data `ga:<id>` / `gd:<id>`, id 16 hex characters). `(@handle)` is left out when the
-     person has no username.
+   - Otherwise a request is stored (below) with no owner message yet, and the owner gets a message in the owner's
+     language: "<name> (@handle) asks to talk to <coworker>. They will be able to give it tasks, and it works with all
+     its access: files, keys, internet." [Allow] [Decline] (callback data `ga:<id>` / `gd:<id>`, id 16 hex characters).
+     `(@handle)` is left out when the person has no username. `<name>` is a link to the person's own account
+     (`<a href="tg://user?id=<id>">`, which Telegram resolves because the person has written to the bot), so the owner
+     can open the exact account Allow would add; two accounts with the same name and handle text are told apart by
+     it. The visible text stays the approved one.
+   - Only after Telegram accepted the owner message: its message id and text are stored on the request, the hourly
+     count goes up, the note's message is edited to the note text plus "Request sent to <owner>." with no button, and
+     the toast says the same. If the send fails, nothing is confirmed to the person: a passing error makes polling
+     try the same press again (updates of a bot are handled one at a time), a lasting one (the owner blocked the bot)
+     leaves the request undelivered, and the person's next press tries again. A message sent whose id was not stored
+     (1ma stopped in between) has buttons that answer `closed`, because Allow and Decline match the stored message id:
+     exactly one owner message can act on a request.
 3. **Owner's answer.** Only the owner, only in the owner's own chat, only on the message that carries this request.
-   - Allow: in one transaction the request is closed as granted (only if it is still open, not expired, and made under
-     this owner) and the person is added exactly as `/add` adds them (`addPerson`, fenced on the owner). The owner's
-     message keeps its text and loses its buttons, with the existing "✓ Allowed by <owner>" line. The person gets, in
-     their language, "<owner> gave you access. Go ahead."
-   - Decline: the request is closed as declined; the owner's message gets the existing "✗ Denied by <owner>" line and
-     loses its buttons. The person is told nothing more.
+   - Allow: in one transaction the request is checked (still open, not expired, made under this owner, this message)
+     and the person is added exactly as `/add` adds them (`addPerson`, fenced on the owner), which deletes the request
+     row (point 5). The owner's message keeps its stored text and loses its buttons, with the existing "✓ Allowed by
+     <owner>" line. The person gets, in their language, "<owner> gave you access. Go ahead."
+   - Decline: the request becomes declined with its decision time; the owner's message gets the existing "✗ Denied by
+     <owner>" line and loses its buttons. The person is told nothing more.
    - A press on a request that is no longer open (answered, expired, its bot reconnected, the person already added
      through `/add`): toast "This request is no longer open." and the buttons are taken off that message.
 4. **Expiry.** A request is open for 7 days. After that it can no longer be allowed, and the person may ask again
    (from the next hourly note).
-5. **Later removal.** A person removed with `/people` is a stranger again and may ask again; their old request row does
-   not block them.
+5. **Adding and removing a person ends their request.** `addPerson` (both `/add` and Allow) and `removePerson` delete
+   the person's request row in the same transaction, open or declined. So an old owner message cannot add a person the
+   owner added and then removed (its Allow finds no row: `closed`), a decline does not outlive an `/add`, and a person
+   removed with `/people` is a stranger again who may ask again.
 6. **Groups: unchanged.** Telegram has no private messages inside a group, so a note there would be posted for
    everyone at every mention. A stranger in a group is still ignored; they can open the bot's chat and ask there.
 7. **Owner reconnects or forgets the bot.** `connect()` and `forget()` already delete every per-bot table; the new
@@ -70,16 +90,21 @@ CREATE TABLE telegram_access_requests (
   name TEXT NOT NULL,
   username TEXT,
   language TEXT NOT NULL DEFAULT '',
-  owner_message_id INTEGER,
-  state TEXT NOT NULL,          -- open | granted | declined
+  owner_message_id INTEGER,     -- NULL until Telegram accepted the owner message
+  owner_html TEXT,              -- that message's text, kept for the closing edit
+  state TEXT NOT NULL,          -- open | declined
   created_at INTEGER NOT NULL,
+  decided_at INTEGER,           -- when it was declined
   PRIMARY KEY (bot_id, tg_user_id)
 );
 ```
 
-One row per person and bot: a new request replaces a row that is granted, expired, or declined more than 7 days ago,
-in the same statement that checks it (`INSERT … ON CONFLICT DO UPDATE … WHERE`), so two presses at once make one
-request. The row keeps only what the owner's message shows (name, username, language), and goes with the bot.
+One row per person and bot: a new request replaces a row that is open and expired (`created_at` older than 7 days) or
+declined more than 7 days ago (`decided_at`), in the same statement that checks it (`INSERT … ON CONFLICT DO UPDATE …
+WHERE`), so two presses at once make one request and no button gets around the decline. The row keeps only what the
+owner's message shows (name, username, language and that text), and goes with the bot, with `/add` and with removal.
+The closing edits of the owner's message use the stored `owner_html`, because a callback carries only the chat and
+message id; a rename of the coworker or a change of the owner's language meanwhile does not change it.
 
 ## Texts
 
@@ -101,17 +126,28 @@ approvals' English "Deny" stays for approvals). Reused Telegram texts (approved 
 ## Tests (unit, fake Telegram, each seen red)
 
 - A stranger's message gets the note with the button once an hour; nothing reaches a task.
-- Press from the stranger's own chat: one owner message with the person's id-derived name, handle and the disclosure;
-  the note loses its button; a second press makes no second owner message.
+- Press from the stranger's own chat: one owner message with the person's name linked to `tg://user?id=<their id>`,
+  handle and the disclosure; the note loses its button; a second press makes no second owner message.
+- Two different ids with the same name and handle text: each owner message links the id that its Allow adds.
 - Press from another chat, by the owner, by an added person, with forged callback data: nothing stored, nothing sent.
+- Press on a note from before the bot was paired again with another owner: no row, nothing sent to the new owner,
+  `closed`; a fresh note's press works.
+- The owner message fails with a passing error: nothing confirmed; the retried press sends exactly one owner
+  message, and only it acts. A lasting failure leaves the request undelivered; the next note has the button and the
+  next press delivers. A stored request without a message id (1ma stopped) is delivered on the next press, and an
+  owner message whose id was never stored answers `closed`.
 - Allow by the owner adds the person (they can then write and their turn starts), tells them, edits the owner's
   message; a second Allow or a Decline after it answers `closed`.
 - Allow pressed by anyone but the owner, or outside the owner's chat, or on another message: refused.
 - Allow after 7 days: refused, buttons taken off; the person can ask again.
 - Allow after the bot was reconnected (new token, new owner): refused, no person added.
-- Decline: no person, nothing sent to the stranger; their next note has no button for 7 days; after that it has one.
+- Decline: no person, nothing sent to the stranger; their next note has no button for 7 days from the decline; after
+  that it has one. A request made on day 0 and declined on day 6 cannot be renewed before day 13, neither from a new
+  note nor from an older note's button.
 - The eleventh request in an hour gets `overLimit` and no owner message.
 - A person removed with `/people` gets the note with the button again and can ask.
+- Request, then `/add`, then removal: the old Allow answers `closed` and adds no one; a fresh request works.
+  The same after decline, then `/add`, then removal.
 - Two presses at once make one request (store test).
 - Forgetting the coworker deletes its requests (store test).
 
@@ -119,3 +155,21 @@ approvals' English "Deny" stays for approvals). Reused Telegram texts (approved 
 
 Groups (point 6); Slack's own request flow (Slack step 3 builds it with the same rules); showing requests in 1ma's
 panel (the bot section of the Info panel, later, with its own mockup).
+
+## Review round 1 (GPT Astra, 19.12.2026)
+
+Report: thread storage `review-tg-access-plan-astra.md`. Scores are reviewer's / mine (frequency × severity).
+
+1. Old note reaches a new owner: 1×9 / 1×9 — rare (a bot paired again while a stranger keeps an old note), but a
+   person's name and handle go to someone they did not ask; risk path with severity 9: fixed (note bound to the
+   pairing).
+2. Same name and handle for two accounts: 2×10 / 2×10 — needs someone copying a colleague's name, and Allow then gives
+   that account access: fixed (the name links to the exact account).
+3. Failed owner message leaves a dead request: 3×6 / 3×5 = 15 — a Telegram outage or restart at that moment; the
+   person waits a week: fixed (undelivered until accepted, resumed on the next press).
+4. Late decline shortens the cooldown: 3×5 / 3×4 = 12 — below 15, but the plan itself promises 7 days from the
+   decline, so the data model is corrected to keep that requirement (`decided_at`, checked in the write).
+5. Manual add and removal leave an old request: 2×9 / 2×9 — removed access could come back from an old button:
+   fixed (add and removal delete the request).
+
+To state (closing edits after a rename or language change): answered in "Data" (`owner_html`).
