@@ -193,7 +193,11 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
   const picks: TurnPick[] = [];
   const interactions = new Map<string, string>();
   const resolutions: { threadId: string; interactionId: string; resolution: unknown }[] = [];
+  const writes: unknown[] = [];
   const state = {
+    routine: "",
+    allowOutward: true,
+    failSend: false,
     now: Date.UTC(2026, 11, 13, 12),
     owner: true,
     allGroupMembers: false,
@@ -231,6 +235,14 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     botRole: () => "sends reports",
     mayConfirm: async () => state.owner,
     allGroupMembers: () => state.allGroupMembers,
+    outward: {
+      timezone: () => (state.allowOutward ? "Europe/Berlin" : null),
+      routine: (threadId) => state.routine === threadId,
+      send: async (action, config) => {
+        writes.push(action);
+        if (state.failSend) throw new Error(JSON.stringify(config));
+      },
+    },
     storage: async () => ({ hostId: "host_1", root: ROOT }),
     joinPath: (root, relative) => `${root}/${relative}`,
     readFile: async ({ path }) => files.get(path) ?? null,
@@ -381,6 +393,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     files,
     warnings,
     said,
+    writes,
     sleeps,
     owners,
     open,
@@ -2960,6 +2973,205 @@ describe("groups", () => {
   const groups = (t: Setup) =>
     t.db.prepare("SELECT chat_id AS id, title FROM telegram_groups").all();
 
+  describe("outward actions", () => {
+    const mail = {
+      to: "office@example.org",
+      subject: "Order 42",
+      body: "Ready <today> & tomorrow",
+    };
+    const hook = { body: '{"order":42,"status":"ready"}' };
+    const emailForm =
+      "SMTP_HOST='smtp.example.org'\nSMTP_FROM='team@example.org'\nSMTP_USER='sentinel-user'\nSMTP_PASSWORD='sentinel-password'";
+    const hookForm = "WEBHOOK_URL='https://example.org/orders'\nWEBHOOK_TOKEN='sentinel-token'";
+    const proposal = async (source: "group" | "private" | "routine" = "group") => {
+      const t = await inGroup(true);
+      t.telegram.configureConnector("bot_a", "email", emailForm);
+      t.telegram.configureConnector("bot_a", "webhook", hookForm);
+      const chat =
+        source === "group"
+          ? GROUP
+          : { type: "private" as const, id: source === "routine" ? OWNER.id : IVAN.id };
+      const thread = source === "routine" ? "thr_a" : "thr_t1";
+      if (source === "routine") t.state.routine = thread;
+      else {
+        await t.deliver(
+          source === "group" ? say(t, STRANGER, "@notifier_bot send") : t.message(IVAN, "send"),
+        );
+        t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+      }
+      const propose = () =>
+        source === "private"
+          ? t.call("bot_propose_webhook", hook, thread)
+          : t.call("bot_propose_email", mail, thread);
+      await propose();
+      const card = t.api.sent().at(-1)!.params;
+      const keyboard = (
+        card.reply_markup as { inline_keyboard: { callback_data: string; text: string }[][] }
+      ).inline_keyboard[0]!;
+      const press = async (
+        from: TelegramUser,
+        button = 0,
+        message_id = 500,
+        where: TelegramChat = chat,
+      ) =>
+        t.deliver({
+          update_id: t.message(from, "").update_id,
+          callback_query: {
+            id: "cb",
+            from,
+            message: { message_id, chat: where },
+            data: keyboard[button]!.callback_data,
+          },
+        });
+      const edited = () => t.api.sent("editMessageText").at(-1)?.params.text;
+      expect(card.chat_id).toBe(chat.id);
+      expect(t.writes).toEqual([]);
+      return { ...t, card, keyboard, press, edited, propose };
+    };
+    it.each([STRANGER, OWNER])(
+      "only the requester or current owner confirms once, including a replay ($first_name)",
+      async (who) => {
+        const t = await proposal();
+        expect(t.card.text).toContain("Requested by Eve");
+        expect(t.card.text).toContain("13:00");
+        expect(t.card.text).toContain(mail.to);
+        expect(t.card.text).toContain("Ready &lt;today&gt; &amp; tomorrow");
+        expect(t.keyboard.map((b) => b.text)).toEqual(["Confirm", "Decline"]);
+        await t.press(IVAN);
+        await t.press(IVAN, 1);
+        await t.press(who, 0, 501);
+        await t.press(who, 0, 500, { id: -555, type: "group" });
+        expect(t.writes).toEqual([]);
+        await t.press(who);
+        await t.press(who);
+        await t.press(OWNER, 1);
+        expect(t.writes).toEqual([{ kind: "email", from: "team@example.org", ...mail }]);
+        expect(t.edited()).toContain(`Confirmed by ${who.first_name} · Sent`);
+        expect(t.api.sent("editMessageText").at(-1)?.params.reply_markup).toEqual({
+          inline_keyboard: [],
+        });
+        expect(
+          JSON.stringify([t.warnings, t.started, t.sentToThreads, t.said, t.api.calls]),
+        ).not.toContain("sentinel-");
+      },
+    );
+    it("binds the private webhook to its configured destination and shows the username", async () => {
+      const t = await proposal("private");
+      expect(t.card.text).toContain("Requested by @ivan");
+      expect(t.card.text).toContain("POST https://example.org/orders");
+      expect(t.card.text).toContain(hook.body);
+      await t.press(IVAN);
+      expect(t.writes).toEqual([{ kind: "webhook", url: "https://example.org/orders", ...hook }]);
+      expect(t.edited()).toContain("Confirmed by @ivan");
+    });
+    it("only the current responsible person can confirm a scheduled card privately", async () => {
+      const t = await proposal("routine");
+      expect(t.card.text).toContain("Задача по расписанию");
+      expect(t.keyboard.map((b) => b.text)).toEqual(["Подтвердить", "Отклонить"]);
+      await t.press(IVAN);
+      await t.press(OWNER, 0, 500, GROUP);
+      expect(t.writes).toEqual([]);
+      await t.press(OWNER);
+      await t.press(OWNER);
+      expect(t.writes).toHaveLength(1);
+      expect(t.edited()).toContain("Подтверждено · Kira · Отправлено");
+    });
+    it.each(["group", "routine"] as const)(
+      "refuses a revoked responsible person in %s",
+      async (source) => {
+        const t = await proposal(source);
+        t.db.prepare("UPDATE telegram_bots SET owner_tg_id=?").run(IVAN.id);
+        await t.press(OWNER);
+        expect(t.writes).toEqual([]);
+        if (source === "group") {
+          await t.press(IVAN);
+          expect(t.writes).toHaveLength(1);
+        }
+      },
+    );
+    it.each(["payload", "recipient", "endpoint", "policy", "expiry", "access"] as const)(
+      "requires a new card after a change to %s",
+      async (what) => {
+        const t = await proposal(what === "endpoint" || what === "access" ? "private" : "group");
+        if (what === "payload" || what === "recipient")
+          t.db
+            .prepare("UPDATE outward_cards SET snapshot=replace(snapshot, ?, 'different')")
+            .run(what === "payload" ? "tomorrow" : "office");
+        if (what === "endpoint")
+          t.telegram.configureConnector("bot_a", "webhook", hookForm.replace("/orders", "/other"));
+        if (what === "access") new TelegramStore(t.db).removePerson("bot_a", IVAN.id);
+        if (what === "policy") t.state.allowOutward = false;
+        if (what === "expiry") t.state.now += 86_400_000;
+        await t.press(what === "endpoint" || what === "access" ? IVAN : STRANGER);
+        expect(t.writes).toEqual([]);
+        if (what === "expiry") expect(t.edited()).toContain("Expired · Not sent");
+        if (what === "endpoint") expect(t.edited()).toContain("Settings changed");
+      },
+    );
+    it("does not attribute a turn shared by two people to the last sender", async () => {
+      const t = await proposal();
+      await t.deliver(say(t, IVAN, "other", { reply_to_message: botMessage(500) }));
+      const other = t.sentToThreads[0] ?? t.started[1]!;
+      t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message, other.message));
+      await expect(t.propose()).rejects.toThrow();
+      expect(t.api.sent()).toHaveLength(1);
+    });
+    it("expires an unattended card and removes the buttons on the next poll", async () => {
+      const t = await proposal("routine");
+      t.state.now += 86_400_000;
+      await t.deliver(t.message(OWNER, "/help"));
+      expect(t.edited()).toContain("Срок истёк · Не отправлено");
+      await t.press(OWNER);
+      expect(t.writes).toEqual([]);
+    });
+    it("retries the card edit after a network error without repeating a delivery", async () => {
+      const t = await proposal();
+      t.api.fail("editMessageText", "network");
+      await t.press(STRANGER);
+      expect(t.api.sent("editMessageText")).toHaveLength(2);
+      await t.press(OWNER);
+      expect(t.writes).toHaveLength(1);
+      expect(t.edited()).toContain("Confirmed by Eve · Sent");
+    });
+    it("refuses a stale group button after leaving and rejoining", async () => {
+      const t = await proposal();
+      await t.deliver(membership(t, OWNER, "left"), membership(t, OWNER, "member"));
+      await t.press(STRANGER);
+      expect(t.writes).toEqual([]);
+    });
+    it("binds two identical drafts to different messages and keeps the original requester", async () => {
+      const t = await proposal();
+      await t.deliver(say(t, IVAN, "another", { reply_to_message: botMessage(500) }));
+      expect(t.sentToThreads).toHaveLength(1);
+      await t.propose();
+      const second = t.api.sent().at(-1)!.params;
+      expect(second.text).toContain("Requested by Eve");
+      expect(second.reply_markup).not.toEqual(t.card.reply_markup);
+      await t.press(STRANGER, 0, 501);
+      await t.press(IVAN);
+      expect(t.writes).toEqual([]);
+      await t.press(STRANGER);
+      expect(t.writes).toHaveLength(1);
+    });
+    it("a decline wins over a later confirmation", async () => {
+      const t = await proposal();
+      await t.press(STRANGER, 1);
+      await t.press(OWNER);
+      expect(t.edited()).toContain("Declined by Eve · Not sent");
+      expect(t.writes).toEqual([]);
+    });
+    it("never retries an uncertain delivery or surfaces transport errors", async () => {
+      const t = await proposal();
+      t.state.failSend = true;
+      await t.press(OWNER);
+      await t.press(OWNER);
+      expect(t.writes).toHaveLength(1);
+      expect(t.edited()).toContain("Delivery unverified");
+      expect(
+        JSON.stringify([t.warnings, t.started, t.sentToThreads, t.said, t.api.calls]),
+      ).not.toContain("sentinel-");
+    });
+  });
   it("lets every member of an owner-added group ask the team assistant without opening private access", async () => {
     const t = await inGroup(true);
     await t.deliver(say(t, STRANGER, "@notifier_bot status?"));

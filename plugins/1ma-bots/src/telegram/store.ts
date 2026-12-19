@@ -639,6 +639,11 @@ export class TelegramStore {
       if (row === undefined) return null;
       this.dropAccess(botId, tgId);
       this.unlink(dmKey(botId, tgId));
+      this.db
+        .prepare(
+          "DELETE FROM outward_cards WHERE bot_id = ? AND chat_id = ? AND status = 'pending'",
+        )
+        .run(botId, tgId);
       const prompts = this.db
         .prepare<[string, number], PromptRow>(
           "DELETE FROM telegram_prompts WHERE bot_id = ? AND chat_id = ? RETURNING *",
@@ -773,7 +778,12 @@ export class TelegramStore {
   // questions still open there come back to take their buttons off.
   leaveGroup(botId: string, chatId: number): SentPrompt[] {
     return this.db.transaction(() => {
-      for (const table of ["telegram_groups", "telegram_messages", "telegram_conversations"])
+      for (const table of [
+        "telegram_groups",
+        "telegram_messages",
+        "telegram_conversations",
+        "outward_cards",
+      ])
         this.db.prepare(`DELETE FROM ${table} WHERE bot_id = ? AND chat_id = ?`).run(botId, chatId);
       const prefix = `${botId}:${chatId}:`;
       this.db
@@ -924,13 +934,13 @@ export class TelegramStore {
 
   // Kept before the text goes to the task, so its answer is known even when the
   // turn ends at once; marked delivered once the task has it.
-  noteInput(hash: string, botId: string, key: string, at: number): void {
+  noteInput(hash: string, botId: string, key: string, at: number, requester?: Person): void {
     this.db
       .prepare(
-        `INSERT INTO telegram_inputs (bot_id, hash, conversation_key, created_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (bot_id, hash) DO UPDATE SET conversation_key = excluded.conversation_key`,
+        `INSERT INTO telegram_inputs (bot_id, hash, conversation_key, created_at, requester) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (bot_id, hash) DO UPDATE SET conversation_key = excluded.conversation_key, requester = excluded.requester`,
       )
-      .run(botId, hash, key, at);
+      .run(botId, hash, key, at, requester ? JSON.stringify(requester) : null);
     this.db.prepare("DELETE FROM telegram_inputs WHERE created_at < ?").run(at - INPUTS_KEPT_MS);
   }
 
@@ -946,6 +956,15 @@ export class TelegramStore {
         .prepare("SELECT 1 FROM telegram_inputs WHERE bot_id = ? AND hash = ? AND delivered = 1")
         .get(botId, hash) !== undefined
     );
+  }
+
+  requesterOfInput(hash: string, botId: string): Person | null {
+    const row = this.db
+      .prepare<[string, string], { requester: string | null }>(
+        "SELECT requester FROM telegram_inputs WHERE hash = ? AND bot_id = ?",
+      )
+      .get(hash, botId);
+    return row?.requester == null ? null : (JSON.parse(row.requester) as Person);
   }
 
   conversationOfInput(hash: string, botId: string): string | null {
