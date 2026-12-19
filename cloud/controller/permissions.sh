@@ -39,7 +39,7 @@ pid=$(systemctl show -p MainPID --value 1ma-control)
 test "$(ps -p "$pid" -o user:30= | xargs)" = 1ma-control
 rss=$(ps -p "$pid" -o rss=)
 echo "Idle controller RSS in KiB $rss"
-test "$rss" -lt 90000
+test "$rss" -lt 80000
 sudo grep -q '"cap":5' "$root/config.json"
 sudo grep -q HOSTING_SENTINEL "$root/hosting"
 sudo systemctl stop 1ma-control

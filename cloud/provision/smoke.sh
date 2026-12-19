@@ -3,7 +3,7 @@ set -euo pipefail
 test "$GITHUB_ACTIONS" = true
 trap 'sudo journalctl -u company -u ssh --no-pager -n 40; sudo tail -40 /var/log/company-install.log || true' ERR
 verify_host() {
-  id operator && id cloud-service && id 1ma-worker &&
+  id cloud-operator && id cloud-service && id 1ma-worker &&
     sudo nft list chain inet company input | grep -q 'policy drop' &&
     systemctl is-active --quiet company
 }
@@ -11,7 +11,7 @@ if verify_host; then exit 1; fi
 node cloud/provision/simulation.mjs
 verify_host
 sudo nft list chain inet company input | grep -F 'ip saddr 127.0.0.1 tcp dport 22 accept'
-sudo sshd -T | grep -x 'allowusers operator'
+sudo sshd -T | grep -x 'allowusers cloud-operator'
 test "$(stat -c '%U:%a' /var/lib/1ma)" = cloud-service:700
 test "$(stat -c '%U:%G:%a' /opt/1ma-worker/proxy.json)" = root:1ma-channel:640
 test -f /etc/apt/apt.conf.d/99-1ma-worker

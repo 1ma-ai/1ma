@@ -57,14 +57,14 @@ systemctl restart nftables
 useradd --system --user-group --home-dir /var/lib/1ma --no-create-home --shell /usr/sbin/nologin cloud-service
 install -d -m 0700 -o cloud-service -g cloud-service /var/lib/1ma
 useradd --system --user-group --home-dir /opt/company/stage --no-create-home --shell /usr/sbin/nologin cloud-stage
-useradd --system --user-group --home-dir /var/lib/operator --no-create-home --shell /bin/sh operator
-install -d -m 0755 /var/lib/operator/.ssh /opt/company
+useradd --system --user-group --home-dir /var/lib/cloud-operator --no-create-home --shell /bin/sh cloud-operator
+install -d -m 0755 /var/lib/cloud-operator/.ssh /opt/company
 cd /opt/company
 ${write("pins", pins, "644")}
 ${write("install.sh", read("../bundle/install.sh"), "644")}
 ${["bootstrap", "limits", "launcher", "start"].map((name) => write(name, read(name))).join("\n")}
 ${write("/etc/systemd/system/company.service", read("company.service"), "644")}
-echo 'operator ALL=(root) NOPASSWD: /opt/company/bootstrap ""' >/etc/sudoers.d/company
+echo 'cloud-operator ALL=(root) NOPASSWD: /opt/company/bootstrap ""' >/etc/sudoers.d/company
 chmod 440 /etc/sudoers.d/company
 visudo -cf /etc/sudoers.d/company
 cat > /opt/company/operator <<'OP'
@@ -76,10 +76,10 @@ case "$SSH_ORIGINAL_COMMAND" in
 esac
 OP
 chmod 755 /opt/company/operator
-echo 'restrict,command="/opt/company/operator" ${key}' >/var/lib/operator/.ssh/authorized_keys
+echo 'restrict,command="/opt/company/operator" ${key}' >/var/lib/cloud-operator/.ssh/authorized_keys
 cat >/etc/ssh/sshd_config.d/00-company.conf <<'SSH'
 PermitRootLogin no
-AllowUsers operator
+AllowUsers cloud-operator
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 DisableForwarding yes

@@ -49,7 +49,15 @@ export async function register(ssh, { ip, generation }) {
     writeFileSync(known, ip + " " + key + "\n");
     const response = await run(
       "ssh",
-      [...options, "-o", "UserKnownHostsFile=" + known, "-i", ssh, "operator@" + ip, "register"],
+      [
+        ...options,
+        "-o",
+        "UserKnownHostsFile=" + known,
+        "-i",
+        ssh,
+        "cloud-operator@" + ip,
+        "register",
+      ],
       { timeout: 15000, maxBuffer: 4096 },
     );
     return response.stdout.trim() === generation ? key : null;
@@ -73,7 +81,15 @@ export async function install({ ssh, gh, releases }, { ip, release, hostKey }) {
     writeFileSync(known, ip + " " + hostKey + "\n");
     const child = spawn(
       "ssh",
-      [...options, "-o", "UserKnownHostsFile=" + known, "-i", ssh, "operator@" + ip, "install"],
+      [
+        ...options,
+        "-o",
+        "UserKnownHostsFile=" + known,
+        "-i",
+        ssh,
+        "cloud-operator@" + ip,
+        "install",
+      ],
       { stdio: ["pipe", "ignore", "ignore"], timeout: 600000 },
     );
     const [, [code]] = await Promise.all([

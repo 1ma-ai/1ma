@@ -21,7 +21,7 @@ test("Hetzner includes IPv4 and attaches the management firewall, SSH key and ge
   assert.doesNotMatch(body.user_data, /SENTINEL/);
   assert(Buffer.byteLength(body.user_data) < 32768);
   assert.match(body.user_data, /policy drop/);
-  assert.match(body.user_data, /AllowUsers operator/);
+  assert.match(body.user_data, /AllowUsers cloud-operator/);
 });
 test("reconciliation refuses duplicate generation labels and unexpected firewall access", async () => {
   const fake = new FakeHosting();

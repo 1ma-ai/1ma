@@ -1,4 +1,4 @@
-import { createReadStream, readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Controller } from "./controller.mjs";
@@ -8,9 +8,19 @@ import { install, register } from "../provision/install.mjs";
 import { cloudInit } from "../provision/init.mjs";
 
 const read = (file) => readFileSync(file, "utf8").trim();
-async function hash(path) {
+function hash(path) {
   const digest = createHash("sha256");
-  for await (const part of createReadStream(path)) digest.update(part);
+  const fd = openSync(path, "r");
+  const buffer = Buffer.alloc(256 * 1024);
+  try {
+    for (;;) {
+      const size = readSync(fd, buffer);
+      if (!size) break;
+      digest.update(buffer.subarray(0, size));
+    }
+  } finally {
+    closeSync(fd);
+  }
   return digest.digest("hex");
 }
 async function configure() {
@@ -22,7 +32,7 @@ async function configure() {
     .split(/\s+/)
     .slice(0, 2)
     .join(" ");
-  const provisioning = { address, key, ghDigest: await hash(gh), hosting: read("hosting") };
+  const provisioning = { address, key, ghDigest: hash(gh), hosting: read("hosting") };
   let desired;
   if (release) {
     if (!/^[a-f0-9]{40}$/.test(release)) throw Error();
@@ -30,8 +40,8 @@ async function configure() {
     const promotion = JSON.parse(read(dir + "promotion.json"));
     if (
       promotion.release !== release ||
-      (await hash(dir + "company.tgz")) !== promotion.serviceDigest ||
-      (await hash(dir + "opencode")) !== promotion.workerDigest
+      hash(dir + "company.tgz") !== promotion.serviceDigest ||
+      hash(dir + "opencode") !== promotion.workerDigest
     )
       throw Error();
     desired = { ...promotion, settings, template };
