@@ -1,0 +1,59 @@
+import { createReadStream, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Controller } from "./controller.mjs";
+import { api } from "./http.mjs";
+import { Hetzner } from "../provision/hetzner.mjs";
+import { install, register } from "../provision/install.mjs";
+import { cloudInit } from "../provision/init.mjs";
+
+const read = (file) => readFileSync(file, "utf8").trim();
+async function hash(path) {
+  const digest = createHash("sha256");
+  for await (const part of createReadStream(path)) digest.update(part);
+  return digest.digest("hex");
+}
+async function configure() {
+  const { release, address, settings, template, cap } = JSON.parse(read("config.json"));
+  const gh = "/opt/1ma-control/bin/gh";
+  const ssh = process.cwd() + "/operator";
+  const releases = process.cwd() + "/releases";
+  const key = read(ssh + ".pub")
+    .split(/\s+/)
+    .slice(0, 2)
+    .join(" ");
+  const provisioning = { address, key, ghDigest: await hash(gh), hosting: read("hosting") };
+  let desired;
+  if (release) {
+    if (!/^[a-f0-9]{40}$/.test(release)) throw Error();
+    const dir = releases + "/" + release + "/";
+    const promotion = JSON.parse(read(dir + "promotion.json"));
+    if (
+      promotion.release !== release ||
+      (await hash(dir + "company.tgz")) !== promotion.serviceDigest ||
+      (await hash(dir + "opencode")) !== promotion.workerDigest
+    )
+      throw Error();
+    desired = { ...promotion, settings, template };
+    cloudInit(provisioning, { ...desired, generation: "0".repeat(32) });
+  }
+  const controller = new Controller({
+    file: "orders.db",
+    cap,
+    desired,
+    hosting: new Hetzner(provisioning),
+    register: (order) => register(ssh, order),
+    install: (order) => install({ ssh, gh, releases }, order),
+  });
+  api(read("token"), controller).listen(18442, "127.0.0.1", async () => {
+    for (;;) {
+      await controller.tick();
+      await sleep(10000);
+    }
+  });
+}
+process.umask(0o077);
+configure().catch(() => {
+  console.error("Check controller configuration and promoted release");
+  process.exitCode = 1;
+});

@@ -1,0 +1,51 @@
+#!/bin/bash
+# Run from a trusted checkout. The paths to node and gh must be admin-controlled.
+set -euo pipefail
+umask 077
+[[ $EUID = 0 ]]
+address=${1:?controller egress IPv4}
+owner=${2:?unprivileged 1ma user}
+cli=${3:?absolute path to the owner CLI}
+node=${4:-/usr/bin/node}
+gh=${5:-/usr/bin/gh}
+[[ $cli = /* && $address =~ ^[0-9.]+$ && -x $node && -x $gh ]]
+here=$(dirname "$(realpath "$0")")
+root=/opt/1ma-control
+state=/var/lib/1ma-control
+user=1ma-control
+if ! id "$user" >/dev/null 2>&1; then
+  useradd --system --user-group --home-dir "$state" --no-create-home --shell /usr/sbin/nologin "$user"
+fi
+[[ $owner =~ ^[a-z0-9][a-z0-9_-]*$ && $(id -u "$owner") != 0 && $(id -u "$user") != 0 && $(id -u "$owner") != "$(id -u "$user")" ]]
+id "$owner" >/dev/null
+install -d -m 700 -o "$user" -g "$user" "$state" "$state/releases"
+install -d -m 755 "$root" "$root/bin" "$root/cloud" "$root/cloud/"{controller,provision,bundle}
+install -m 755 "$node" "$root/bin/node"
+install -m 755 "$gh" "$root/bin/gh"
+install -m 644 "$here"/{main,http,controller}.mjs "$root/cloud/controller/"
+install -m 755 "$here/promote" "$root/cloud/controller/"
+install -m 644 "$here"/../provision/{init.mjs,hetzner.mjs,install.mjs,bootstrap,limits,launcher,start,company.service} "$root/cloud/provision/"
+install -m 644 "$here/../bundle/install.sh" "$root/cloud/bundle/"
+if [[ ! -f $state/hosting ]]; then
+  read -rsp 'Hetzner token: ' hosting
+  echo
+  [[ -n $hosting ]]
+  printf '%s' "$hosting" >"$state/hosting"
+  unset hosting
+fi
+if [[ ! -f $state/token ]]; then openssl rand -hex 32 >"$state/token"; fi
+if [[ ! -f $state/operator ]]; then
+  runuser -u "$user" -- ssh-keygen -q -t ed25519 -N '' -f "$state/operator"
+fi
+if [[ ! -f $state/config.json ]]; then
+  printf '{"address":"%s","cap":5,"template":"v1","settings":{}}\n' "$address" >"$state/config.json"
+fi
+chown "$user:$user" "$state"/{config.json,token,hosting}
+chmod 600 "$state"/{config.json,token,hosting}
+install -m 644 "$here/1ma-control.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable 1ma-control
+systemctl restart 1ma-control
+# Run the owner's CLI only as its owner. No infrastructure credentials cross this boundary.
+runuser -u "$owner" -- "$cli" plugin config 1ma-cloud set url http://127.0.0.1:18442 >/dev/null
+runuser -u "$owner" -- "$cli" plugin config 1ma-cloud set token "$(cat "$state/token")" >/dev/null

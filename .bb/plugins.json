@@ -40,6 +40,10 @@
       "source": "./plugins/1ma-memory-gate"
     },
     {
+      "name": "1ma-cloud",
+      "source": "./plugins/1ma-cloud"
+    },
+    {
       "name": "1ma-gateway",
       "source": "./plugins/1ma-gateway"
     }

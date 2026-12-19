@@ -45,8 +45,8 @@ storage).
 сравним их на тестовой компании до пилота. Закон о персональных данных страны пилота может требовать договора на
 обработку и согласий — проверяем сейчас, до ответа настоящие данные не загружаем. Деньги: у каждой компании свой
 небольшой сервер в Германии, около €6–9 в месяц (на пилот два: тестовая и настоящая), хранилище для копий около
-€4 в месяц и небольшой управляющий сервер около €6, если не поместится на уже имеющийся; точные цены назову перед
-покупкой, покупаете и вводите доступы вы. Самое трудное — не дать боту добраться до ключей и токенов на его же
+€4 в месяц. Управление — на вашем сервере. Точные цены назову перед
+покупкой. Агент спросит вас в 1ma перед покупкой или удалением сервера. Самое трудное — не дать боту добраться до ключей и токенов на его же
 сервере: это проверяем отдельным опытом в самом начале. Ошибка в настройке может открыть чужой доступ — поэтому
 отдельная проверка «посторонний не проходит» и ревью другой моделью. Объём
 крупный (несколько недель работы агентов); первым заработает пункт 1.
@@ -89,9 +89,9 @@ storage).
 owner's 1ma ── 1ma-cloud plugin: CLI and agent tools, fleet status, on-call routine
    │  scoped controller token: typed operations only, no credentials
    ▼
-control machine (outside the owner's host and every company VM)
+owner's host, separate system account
    controller: hosting, DNS, backup and SSH credentials; desired state per company; release promotion
-   owner's buttons in Telegram for purchases and deletions; watcher with alerts to the owner
+   five-server cap, seven-day restore window; watcher with alerts to the owner
    │  SSH to each company, forced command, typed operations only        ▲ heartbeat every minute
    ▼                                                                    │
 Germany: one small VM per company
@@ -119,12 +119,14 @@ off-site backup store
 - **Worker apart from the service.** The model-driven agent runs as its own user without the service's home,
   plugin databases, channel tokens, owner credentials or cloud metadata, and reaches only the model proxy and its
   own tool bridge. Prompts are not a boundary; this is. Proven first by a spike with sentinel secrets.
-- **Controller apart from the owner's agents.** Hosting, DNS, backup and SSH credentials live on a separate control
-  machine, never on the owner's 1ma host, where agents run as the service user. The owner's 1ma holds only a scoped
-  controller token whose power equals the typed operations. A priced order (create a VM, buy storage) and a deletion
-  run only after the owner's button in the controller's own Telegram channel, bound to that order; retries reuse the
-  order. Every path that installs a release (rollout, single company, repair) accepts only a verified, promoted
-  release. The controller keeps each company's desired state: release, managed settings, template version.
+- **Controller apart from the owner's agents.** Owner decision, 19.12.2026. A separate system account on the
+  owner's server holds the hosting, DNS, backup and SSH credentials and the controller database. Agents run
+  without sudo. The installer fills the owner's plugin settings with a loopback URL and a scoped token.
+  Before buying or deleting, the agent asks the owner in 1ma, naming the company, size and monthly price.
+  This is an ordinary question. The controller enforces a five-server cap, one purchase per request ID and a
+  fresh price check. Delete powers the VM off. Restore can bring it back for seven days before final removal.
+  Every release path requires a verified, promoted release. Desired state includes the release, managed
+  settings and template version.
 - **Models.** The company's own API key for an open model (Claude and ChatGPT subscriptions are a later block). The
   worker gets a proxy key valid on its own VM; the vendor key lives only in the proxy. The proxy reserves budget
   before each call, stops at the monthly limit and keeps the usage ledger for the weekly report. No fallback to the
@@ -148,7 +150,7 @@ off-site backup store
   bound to that payload and destination; credentials stay with the plugin.
 - **Watch and repair.** A health agent on each VM checks every minute (server, poll age, proxy and key, budget,
   memory and OOM, disk, queue age, missed runs, backup age, drift from the desired state, error counts with redacted
-  codes), restarts what fell and reports. The watcher on the control machine alerts after three missed heartbeats or
+  codes), restarts what fell and reports. The watcher on the owner’s server alerts after three missed heartbeats or
   a red check: a Telegram message straight to the owner, and a hook to the owner's 1ma where an on-call routine
   starts an agent with the typed operations, including restoring managed settings to the desired state. It fixes
   what the operations can fix, opens a PR for a code fix (normal review and release), and reports «fixed» after a
@@ -170,7 +172,7 @@ a 1ma server, a VM or a sandbox is tested only in GitHub Actions.
 | 1   | Company bundle: server release + plugins + pinned provider CLIs, self-updates off, sign-in enforced, checksum and attestation                                                                        | `.github/workflows/`, new `cloud/bundle/`                         | CI starts the bundle on a clean runner: anonymous API and socket refused, plugin routes checked, a coworker answers through a fake Telegram; a tampered or unattested bundle is refused                                                                                                                                                                                         | M    | —       |
 | 2   | Worker apart from the service: spike, then the launcher and system profile                                                                                                                           | new `cloud/worker/`, provider launch config                       | CI: the agent asked to read sentinel tokens, plugin databases, the owner credential or the 1ma API gets nothing; its tools still work                                                                                                                                                                                                                                           | L    | —       |
 | 3   | Model proxy and key link: proxy with budget and ledger, setup page with its temporary outside route                                                                                                  | new `cloud/proxy/`, `cloud/setup/`                                | CI with the production firewall rules: the page answers from outside only on its path and only while the link is valid; 1ma and the proxy stay unreachable before, during and after; the link opens only for the person it was issued to, works once, expires; the key never appears in task text, logs or tool output; the limit stops calls before they go out                | L    | 1       |
-| 4   | Controller and company servers: control service, hosting adapter, cloud-init, firewall, systemd, owner's buttons; `1ma-cloud` plugin with CLI and agent tools over the scoped token                  | new `cloud/controller/`, `cloud/provision/`, `plugins/1ma-cloud/` | tests with a fake hosting API: a create without the owner's button for that priced order makes zero purchases; a retried order makes one VM; delete needs the button; under the coordinator's and on-call agent's identity on the owner's host, sentinel hosting, DNS, backup and SSH credentials are unreachable and the scoped token does only typed operations               | L    | 1       |
+| 4   | Controller and company servers under a separate system account on the owner's host, plus the 1ma Cloud plugin                                                                                        | new `cloud/controller/`, `cloud/provision/`, `plugins/1ma-cloud/` | Fake hosting proves the cap, price recheck, one VM per request including lost responses, power-off and seven-day restore before permanent deletion. CI checks credential and database isolation, scoped operations, firewall, users and worker limits.                                                                                                                          | L    | 1       |
 | 5   | Typed operations: status, redacted diagnostics, restart, pause, resume, restore managed settings, apply release, roll back, back up; audit; the owner's access to a company's 1ma                    | `cloud/controller/`, `cloud/fleet/`, `plugins/1ma-cloud/`         | tests: an operation outside the set is refused; diagnostics carry no message text; one company's key cannot act on another; an unverified or unpromoted release is refused on every apply path; a forward-only session without the company's 1ma sign-in gets nothing                                                                                                           | M    | 4       |
 | 6   | Ready-bot template, responsible person and audience: package export and import, team-assistant template, enrollment bound to the recorded phone, group-wide requests, non-interactive Telegram setup | `plugins/1ma-bots`                                                | tests: import into an empty company gives the same coworker, routines and rules; re-import keeps people and approvals; a wrong account with a valid code first, then the intended person: only the latter enrolls and gets approvals; a non-staff member gets an answer in an owner-added group, a group added by anyone else receives no reply; the token never reaches a task | M    | —       |
 | 7   | Outward actions only by button                                                                                                                                                                       | `plugins/1ma-bots`                                                | tests with a recording connector: zero writes for a regular employee pressing the button, a revoked approver, a changed payload or destination, and on replay; exactly one write to the shown destination for the current approver; scheduled work follows the same policy                                                                                                      | L    | 6       |
@@ -192,8 +194,8 @@ batches for rollout.
 
 - **A. Simulation.** Every package's checks pass in GitHub Actions with fake hosting, Telegram and model. Merging
   packages proves only this.
-- **B. Test company on real hosting.** The owner opens the hosting account, the control machine and the backup
-  store after a card with prices and enters their tokens through 1ma's secret form. Package 12 then runs points
+- **B. Test company on real hosting.** The owner opens the hosting account and the backup store after
+  seeing the prices, then supplies credentials directly to the controller installer. Package 12 then runs points
   1–4 and 6 with made-up data; the chosen open models are compared on its tasks.
 - **C. Real pilot.** The owner approves the spend; the pilot's data-processing terms, model vendor confirmation and
   any required screening for its country are done; the job is agreed with the company. Only then real data.
@@ -217,5 +219,4 @@ tokens; Windows, phone, installer; the company's own customers talking to bots; 
 1. The pilot's first job package, chosen with the pilot company from what data it can show.
 2. Hosting provider and VM size with prices, before gate B (Hetzner recommended for its API and provisioning speed;
    Contabo is cheaper).
-3. The control machine: the existing EU gateway VPS if it fits and the owner agrees, otherwise a small separate VM.
-4. Which company runs the first real pilot: the legal checks of gate C differ by country and take time.
+3. Which company runs the first real pilot: the legal checks of gate C differ by country and take time.
