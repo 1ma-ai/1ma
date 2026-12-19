@@ -17,9 +17,24 @@ describe("limitItems", () => {
     });
   });
 
-  it("keeps a held item past the limit in its place", () => {
+  it("gives a held item past the limit one of the rows, in its place", () => {
     expect(limitItems(ITEMS, 3, (item) => item === "f")).toEqual({
-      items: ["a", "b", "c", "f"],
+      items: ["a", "b", "f"],
+      hiddenCount: 4,
+    });
+  });
+
+  it("keeps held items inside the limit without taking extra rows", () => {
+    expect(limitItems(ITEMS, 3, (item) => item === "b")).toEqual({
+      items: ["a", "b", "c"],
+      hiddenCount: 4,
+    });
+  });
+
+  it("shows every held item when they outnumber the limit", () => {
+    const held = new Set(["c", "d", "e", "g"]);
+    expect(limitItems(ITEMS, 3, (item) => held.has(item))).toEqual({
+      items: ["c", "d", "e", "g"],
       hiddenCount: 3,
     });
   });
