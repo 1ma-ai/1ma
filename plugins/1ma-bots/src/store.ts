@@ -36,6 +36,7 @@ import {
 } from "./integration-keys.js";
 import {
   SLACK_BOT_TABLES,
+  SLACK_CHANNEL_TABLES,
   SLACK_PEOPLE_TABLES,
   SLACK_PROMPT_TABLE,
   SLACK_TABLES,
@@ -243,6 +244,7 @@ export const MIGRATIONS = [
   ALTER TABLE bots ADD COLUMN package_state TEXT;
   CREATE UNIQUE INDEX bots_by_package ON bots(owner_id,package_id) WHERE package_id IS NOT NULL;`,
   SLACK_PEOPLE_TABLES,
+  SLACK_CHANNEL_TABLES,
 ];
 
 interface SummaryRow {
