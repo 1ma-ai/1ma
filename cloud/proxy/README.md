@@ -19,7 +19,7 @@ Run `cloud/proxy/install` once as the provisioner from the release. Supply the f
     "provider": "Example",
     "endpoint": "https://model.example/v1/chat/completions",
     "model": "fixture",
-    "context": 8192,
+    "context": 32768,
     "input": 100,
     "output": 300,
     "limit": 1000000000
@@ -33,7 +33,7 @@ The installer creates two non-login users, installs a dedicated Node runtime and
 
 Use integer nanodollars for the monthly limit, rates per token and costs. Require a vendor-enforced hard **combined** context bound, one completion per request, reliable prompt and completion counts including billed reasoning, flat per-token prices and no additional fees. Configure the full bound and maximum applicable rates. Do not admit a vendor until these assumptions have been verified. This is a text and function-calling adapter. It sends a single non-streaming request and adapts the final answer to OpenCode's event stream. No arbitrary routes, vendor headers, redirects, provider overrides or paid vendor tools.
 
-OpenCode receives the combined context window for automatic compaction. Both the worker and the proxy cap a reply at half the window or 8192 tokens, whichever is smaller. Verify that the vendor accepts this cap. The policy's `output` field is a price per token. The upstream deadline is 280 seconds, below the 290-second proxy socket timeout and OpenCode 2.6.4’s 300-second default header timeout.
+OpenCode receives the combined context window for automatic compaction. Both the worker and the proxy cap a reply at half the window or 8192 tokens, whichever is smaller. Verify that the vendor accepts this cap and that the window fits the initial system prompt, the configured tool schemas and a reply. OpenCode counts them before the first turn. The policy's `output` field is a price per token. The upstream deadline is 280 seconds, below the 290-second proxy socket timeout and OpenCode 2.6.4’s 300-second default header timeout.
 
 A single SQLite insert reserves the entire window at the higher rate before each attempt, including key checks. If even one full reservation does not fit, smaller calls are also refused before dispatch and no row is added. Periods follow UTC dispatch time. Require the vendor to leave refused calls unbilled.
 

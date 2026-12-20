@@ -9,7 +9,30 @@ verify_host() {
 }
 if verify_host; then exit 1; fi
 bash cloud/provision/fixtures.sh
-node cloud/provision/simulation.mjs
+if ! node cloud/provision/simulation.mjs; then
+  # The fixture contains private credentials. Only emit fixed labels and counts.
+  sudo python3 -I - <<'PY'
+from pathlib import Path
+import sqlite3
+
+group = Path("/sys/fs/cgroup/system.slice/company.service/workers")
+if group.is_dir():
+    for name in ("memory.events", "pids.events"):
+        print(name, (group / name).read_text())
+    print("launch groups", len(list(group.glob("[0-9]*"))))
+with sqlite3.connect("file:/var/lib/1ma-proxy/usage.db?mode=ro", uri=True) as db:
+    print("model calls", db.execute("select count(*) from usage where purpose='chat'").fetchone()[0])
+with sqlite3.connect("file:/var/lib/1ma/data/bb.db?mode=ro", uri=True) as db:
+    for label in ("turn/failed", "turn/completed", "turn/started", "error"):
+        print(label, db.execute("select count(*) from events where type=?", (label,)).fetchone()[0])
+    for flag in ("Permission denied", "not found", "timeout", "Invalid model", "session/prompt",
+                 "Worker protocol or launch failed", "exited", "failed to spawn", "EACCES",
+                 "compaction", "context length", "out of memory", "provider", "cgroup", "flock"):
+        if db.execute("select 1 from events where data like ? limit 1", ("%" + flag + "%",)).fetchone():
+            print("event contains", flag)
+PY
+  exit 1
+fi
 sudo journalctl -u company -u 1ma-proxy -u ssh --no-pager >"$TMPDIR/journal"
 if sudo grep -qE "E2EfakeTokenMarker|fixture-vendor-never-disclose" "$TMPDIR/journal" /var/log/company-install.log /opt/1ma-control/controller.log; then exit 1; fi
 verify_host
@@ -25,7 +48,7 @@ with open("/etc/1ma-proxy.json") as source, open("/opt/1ma-worker/proxy.json") a
     worker = json.load(target)
     assert worker == json.load(source)["worker"]
     assert set(worker) == {"key", "model", "port", "limit"} and len(worker["key"]) == 64
-    assert worker["limit"] == {"context": 8192, "output": 4096}
+    assert worker["limit"] == {"context": 32768, "output": 8192}
 PYTHON
 sudo ss -ltnup >"$TMPDIR/listeners"
 cat "$TMPDIR/listeners"
