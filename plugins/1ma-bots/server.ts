@@ -56,8 +56,7 @@ import { coworkerProvider, isNewAppThread, mentionedCoworkers } from "./src/cowo
 import { botInstructions } from "./src/instructions.js";
 import { KEY_TOOLS, handoffStore, keyTools, type KeyHost } from "./src/integration-keys.js";
 import { telegramApiBase, type Fetch } from "./src/telegram/api.js";
-import { attachFiles, reusedUploads } from "./src/telegram/attach.js";
-import type { InboundFile } from "./src/telegram/media.js";
+import { attachFiles, reusedUploads, type ChatFile } from "./src/chat/attach.js";
 import { createTelegram, TELEGRAM_TOOLS } from "./src/telegram/service.js";
 import { slackApiBase, slackClient, type SlackClient } from "./src/slack/client.js";
 import { createSlack, SLACK_PATH, SLACK_TOOLS, slackAllowBase } from "./src/slack/service.js";
@@ -293,6 +292,9 @@ function defaultsFrom(request: Record<string, unknown>): ChatDefaults {
 
 // A folder or a branch is bb's host form, which resolves the project's folder
 // on that machine.
+// A start its caller withdrew before the task was created.
+class Withdrawn extends Error {}
+
 const HOST_WORKSPACES: Record<string, HostWorkspace | undefined> = {
   [WORKPLACE_PROVIDERS.folder]: { type: "unmanaged", path: null },
   [WORKPLACE_PROVIDERS.branch]: { type: "managed-worktree", baseBranch: { kind: "default" } },
@@ -1929,7 +1931,16 @@ export default function botsPlugin(
   };
 
   const uploads = reusedUploads(() => Date.now());
-  const attach = (projectId: string, files: readonly InboundFile[]) =>
+  // Files a message brought from Telegram or Slack, and what the task hears
+  // when 1ma refuses one.
+  // `proceed` turning false while the files upload or the start is decided
+  // starts nothing (Withdrawn): the sender may have lost access meanwhile.
+  interface Inbound {
+    files: readonly ChatFile[];
+    refused: (name: string) => string;
+    proceed?: () => boolean;
+  }
+  const attach = (projectId: string, { files, refused }: Inbound) =>
     attachFiles(
       uploads(projectId, async (file) =>
         bb.sdk.projects.attachments.upload({
@@ -1940,6 +1951,7 @@ export default function botsPlugin(
         }),
       ),
       files,
+      refused,
     );
 
   // Starts a conversation without a person: the bot's own fields, nothing
@@ -1950,7 +1962,7 @@ export default function botsPlugin(
     actor: Actor,
     routine?: { start: ChatStart; title: string; runId?: string },
     title = routine?.title,
-    files: readonly InboundFile[] = [],
+    inbound?: Inbound,
   ) => {
     const bot = store.get(botId);
     const { projectId, environment, firstMessage, ...execution } = routine?.start ?? bot.start;
@@ -1963,7 +1975,8 @@ export default function botsPlugin(
     if (project === undefined) {
       throw new BotsError("not_found", agentText.launch.noProject(bot.name));
     }
-    const attached = files.length === 0 ? [] : await attach(project.id, files);
+    const attached =
+      inbound === undefined || inbound.files.length === 0 ? [] : await attach(project.id, inbound);
     const spawnArgs = {
       ...execution,
       projectId: project.id,
@@ -1976,16 +1989,17 @@ export default function botsPlugin(
       (reads) => mainThread(botId, reads),
       (main) => store.addPendingStart(botId, main === undefined ? [] : [main.threadId]),
     );
-    const started = await startWith(token, (startToken) =>
-      bb.sdk.threads.spawn({
+    const started = await startWith(token, (startToken) => {
+      if (inbound?.proceed?.() === false) throw new Withdrawn();
+      return bb.sdk.threads.spawn({
         ...spawnArgs,
         ...(title !== undefined && { title }),
         pluginMetadata: {
           [START_TOKEN]: startToken,
           ...(routine?.runId !== undefined && { [ROUTINE_RUN]: routine.runId }),
         },
-      }),
-    );
+      });
+    });
     store.record({ botId, kind: "thread.launched", actor, detail: started });
     return started;
   };
@@ -2343,7 +2357,10 @@ export default function botsPlugin(
       return thread !== null && thread.deletedAt === null && thread.archivedAt === null;
     },
     attachTo: async (threadId, files) =>
-      attach((await bb.sdk.threads.get({ threadId })).projectId, files),
+      attach((await bb.sdk.threads.get({ threadId })).projectId, {
+        files,
+        refused: telegramAgentText.fileRefused,
+      }),
     sendToThread: async (threadId, message, attached) => {
       await bb.sdk.threads.send({
         threadId,
@@ -2358,7 +2375,10 @@ export default function botsPlugin(
       if (missing.length > 0)
         throw new BotsError("invalid", telegramAgentText.notConfigured(missing));
       return (
-        await launch(botId, message, { kind: "owner", id: null }, { start, title }, title, files)
+        await launch(botId, message, { kind: "owner", id: null }, { start, title }, title, {
+          files,
+          refused: telegramAgentText.fileRefused,
+        })
       ).threadId;
     },
     // Through the voice service set up in 1ma; without one, the task gets the file alone.
@@ -2433,20 +2453,35 @@ export default function botsPlugin(
       });
       return thread !== null && thread.deletedAt === null && thread.archivedAt === null;
     },
-    sendToThread: async (threadId, message) => {
+    attachTo: async (threadId, files) =>
+      attach((await bb.sdk.threads.get({ threadId })).projectId, {
+        files,
+        refused: slackAgentText.fileRefused,
+      }),
+    sendToThread: async (threadId, message, attached) => {
       await bb.sdk.threads.send({
         threadId,
-        input: [{ type: "text", text: message, mentions: [] }],
+        input: [{ type: "text", text: message, mentions: [] }, ...attached],
         mode: "queue-if-active",
       });
     },
     missingStart: (botId) => unattendedStart(botId).missing,
     // Nobody watches a Slack task start, so it starts like a routine's.
-    startThread: async (botId, message, title) => {
+    startThread: async (botId, message, title, files, proceed) => {
       const { start, missing } = unattendedStart(botId);
       if (missing.length > 0) throw new BotsError("invalid", slackAgentText.notConfigured(missing));
-      return (await launch(botId, message, { kind: "owner", id: null }, { start, title }, title))
-        .threadId;
+      try {
+        return (
+          await launch(botId, message, { kind: "owner", id: null }, { start, title }, title, {
+            files,
+            refused: slackAgentText.fileRefused,
+            proceed,
+          })
+        ).threadId;
+      } catch (error) {
+        if (error instanceof Withdrawn) return null;
+        throw error;
+      }
     },
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
     ...interactions,

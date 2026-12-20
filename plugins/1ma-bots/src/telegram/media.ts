@@ -1,6 +1,7 @@
 // The files a message carries, fetched for its task. The choice of files and
 // the 20 MB limit follow Orca's telegram-media.ts (MIT); the files go to 1ma
 // as attachments of the task's message instead of a local folder.
+import { safeName, safeType, type ChatFile } from "../chat/attach.js";
 import {
   TelegramApiError,
   type TelegramApi,
@@ -11,15 +12,11 @@ import {
 
 // Telegram lets bots download files up to 20 MB.
 export const FILE_MAX_BYTES = 20 * 1024 * 1024;
-const NAME_MAX = 120;
 export const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 
 const area = (size: TelegramPhotoSize) => size.width * size.height;
 
-export interface InboundFile {
-  name: string;
-  mimeType: string;
-  bytes: Uint8Array<ArrayBuffer>;
+export interface InboundFile extends ChatFile {
   voice: boolean;
 }
 
@@ -37,25 +34,6 @@ interface Candidate {
   mimeType: string;
   voice: boolean;
 }
-
-// A sender's file name and type reach the agent inside 1ma's own
-// "[Attached file …]" line, so they keep to letters, digits and a few marks:
-// never a path, a quote, a bracket or a line break.
-const safeName = (name: string) =>
-  [
-    ...name
-      .replace(/[^\p{L}\p{M}\p{N} ._()+,=@#&-]/gu, " ")
-      .replace(/\s+/gu, " ")
-      .trim(),
-  ]
-    .slice(0, NAME_MAX)
-    .join("")
-    .trim() || "file";
-const MIME_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/u;
-const safeType = (type: string | undefined, fallback: string) => {
-  const lower = type?.toLowerCase();
-  return lower !== undefined && MIME_TYPE.test(lower) ? lower : fallback;
-};
 
 const one = (file: { file_id: string; file_size?: number }) => [
   { fileId: file.file_id, size: file.file_size },

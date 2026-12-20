@@ -1289,6 +1289,46 @@ describe("a bot's Slack app", () => {
     );
     assert.match(prompt.text, /\[Slack public channel <#C0E2E>, in a thread, from the owner/u);
   });
+
+  // The direct message is one conversation: the file goes into its task.
+  it("hands the files of a Slack message to the task, readable on disk", async () => {
+    const document = Buffer.from("e2e slack document");
+    const shared = slack.share("F0E2EDOC", "brief.txt", "text/plain", document);
+    const missing = { id: "F0E2EGONE", name: "gone.txt" };
+    await slack.deliver({
+      type: "message",
+      subtype: "file_share",
+      channel_type: "im",
+      channel: SLACK_DM,
+      user: SLACK_OWNER,
+      text: "[stub:reply Got the brief]",
+      files: [shared, missing],
+      ts: `${Math.floor(Date.now() / 1000)}.000900`,
+    });
+    await waitFor("the answer about the brief", 60 * SECOND, async () => posted("Got the brief"));
+    const linked = stubRecords().find(
+      (entry) => entry.kind === "prompt" && entry.text.includes("Got the brief"),
+    );
+    const link = linked?.links?.find((each) => each.name === "brief.txt");
+    assert.ok(link, `the file reached the agent: ${JSON.stringify(linked)}`);
+    assert.deepEqual(readFileSync(fileURLToPath(link.uri)), document);
+    assert.match(linked.text, /Attached from Slack: brief\.txt \(text\/plain, 18 bytes\)/u);
+    assert.match(linked.text, /Not attached: gone\.txt\. Slack did not give the file/u);
+    assert.ok(
+      posted("Couldn't get the file. Please send it again."),
+      "the owner was told about the missing file",
+    );
+    assert.deepEqual(
+      slack.downloads().map((each) => each.id),
+      ["F0E2EDOC"],
+      "only the file Slack described was fetched",
+    );
+    assert.equal(
+      readFileSync(stubLog, "utf8").includes(SLACK_SECRET),
+      false,
+      "the agent never saw a token or secret",
+    );
+  });
 });
 
 describe("1ma-sidebar with the bots block", () => {

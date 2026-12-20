@@ -13,6 +13,27 @@ import { sanitizeSlackRefusalDetail } from "./orca/shared/connector-bot-slack-co
 export const SLACK_API_BASE = "https://slack.com/api/";
 const TEST_API_BASE = /^http:\/\/127\.0\.0\.1:\d{2,5}\/api\/$/u;
 const REQUEST_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+const REDIRECTS_MAX = 5;
+
+// Slack's own hosts (t3code's Slack adapter, MIT): the bot token goes to no
+// other, and on the end-to-end tests' loopback only to their fake Slack. A
+// file's own address is on files.slack.com; its redirects may go to any of them.
+const isSlackHost = (host: string) =>
+  host === "slack.com" ||
+  host.endsWith(".slack.com") ||
+  host === "slack-gov.com" ||
+  host.endsWith(".slack-gov.com");
+const onFileHost = (apiBase: string) => {
+  const test = TEST_API_BASE.test(apiBase) ? new URL(apiBase).origin : null;
+  return (address: string, first: boolean) => {
+    const url = URL.canParse(address) ? new URL(address) : null;
+    if (url === null || url.username !== "" || url.password !== "") return false;
+    if (test !== null && url.origin === test) return true;
+    if (url.protocol !== "https:" || url.port !== "") return false;
+    return first ? url.hostname === "files.slack.com" : isSlackHost(url.hostname);
+  };
+};
 
 // Slack itself, unless the end-to-end tests point the server at their fake
 // Slack on loopback; any other value is refused, so no token leaves for
@@ -134,6 +155,9 @@ const readable =
 
 export interface SlackApi {
   call<T = Record<string, unknown>>(method: string, args?: Record<string, unknown>): Promise<T>;
+  // A file's bytes from Slack's file host with the bot token, or "too_large"
+  // past maxBytes. Each redirect is followed by hand and must stay on Slack.
+  download(url: string, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | "too_large">;
   // A file in a conversation, with a comment above it.
   upload(file: {
     channel: string;
@@ -172,12 +196,95 @@ export interface SlackClient {
   ): Promise<SlackSocket>;
 }
 
+// One file from Slack's file host. Errors name only the status: the address
+// is Slack's, the token never part of it.
+const downloadWith = async (
+  fetchFile: typeof globalThis.fetch,
+  allowed: (address: string, first: boolean) => boolean,
+  token: string | null,
+  url: string,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer> | "too_large"> => {
+  const fail = (code: string | null, detail: string) =>
+    new SlackApiError("files.download", code, detail);
+  if (token === null) throw fail("not_authed", "not_authed");
+  let address = url;
+  for (let hop = 0; hop <= REDIRECTS_MAX; hop += 1) {
+    if (!allowed(address, hop === 0)) throw fail("file_host", "a file address off Slack");
+    let response: Response;
+    try {
+      response = await fetchFile(address, {
+        headers: { authorization: `Bearer ${token}` },
+        redirect: "manual",
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+      });
+    } catch {
+      throw fail(null, "no answer");
+    }
+    const { status } = response;
+    if (status >= 300 && status < 400) {
+      const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => undefined);
+      if (location === null || !URL.canParse(location, address))
+        throw fail(`http_${status}`, `HTTP ${status}`);
+      address = new URL(location, address).href;
+      continue;
+    }
+    if (status === 429) {
+      await response.body?.cancel().catch(() => undefined);
+      throw fail("ratelimited", "ratelimited");
+    }
+    if (status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      throw fail(`http_${status}`, `HTTP ${status}`);
+    }
+    // Slack answers a token it does not take with its sign-in page.
+    if ((response.headers.get("content-type") ?? "").toLowerCase().includes("text/html")) {
+      await response.body?.cancel().catch(() => undefined);
+      throw fail("html_answer", "a page instead of the file");
+    }
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    try {
+      if (Number(response.headers.get("content-length") ?? 0) > maxBytes) {
+        await response.body?.cancel().catch(() => undefined);
+        return "too_large";
+      }
+      const reader = response.body?.getReader();
+      for (;;) {
+        const read = await reader?.read();
+        if (read === undefined || read.done) break;
+        size += read.value.byteLength;
+        if (size > maxBytes) {
+          await reader?.cancel().catch(() => undefined);
+          return "too_large";
+        }
+        parts.push(read.value);
+      }
+    } catch {
+      throw fail(null, "no answer");
+    }
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) {
+      bytes.set(part, at);
+      at += part.byteLength;
+    }
+    return bytes;
+  }
+  throw fail("redirects", "too many redirects");
+};
+
 export function slackClient(options: {
   apiBase: string;
   warn: (message: string) => void;
   fetch?: Fetch;
+  // Files come from Slack's file host, outside the Web API.
+  fetchFile?: typeof globalThis.fetch;
 }): SlackClient {
   const logger = loggerOf(options.warn);
+  const fetchFile = options.fetchFile ?? ((url, init) => globalThis.fetch(url, init));
+  const allowed = onFileHost(options.apiBase);
   const fetch = readable(
     options.fetch ?? ((url, init) => globalThis.fetch(url, init)),
     options.apiBase,
@@ -204,6 +311,7 @@ export function slackClient(options: {
             throw errorOf(method, error);
           }
         },
+        download: (url, maxBytes) => downloadWith(fetchFile, allowed, token, url, maxBytes),
         upload: async (file) => {
           try {
             const content = {
