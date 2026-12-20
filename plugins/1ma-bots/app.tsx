@@ -2,6 +2,7 @@ import {
   definePluginApp,
   experimental_THREAD_ACTION_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
+  experimental_THREAD_INFO_SECTION_GROUPS,
   experimental_useRpcMutation as useRpcMutation,
 } from "@get-bb/plugin-sdk/app";
 import { strings } from "./strings.js";
@@ -11,6 +12,7 @@ import { botsRpc } from "./src/contract.js";
 import { ROUTINE_CARD } from "./src/routines/card.js";
 import { useBotTree } from "./src/ui/bot-tree.js";
 import { RoutineCard } from "./src/ui/routine-card.js";
+import { ThreadRoutinesSection } from "./src/ui/routine-pages.js";
 import { seenThread, topMove } from "./src/ui/seen.js";
 import { ThreadBotRow } from "./src/ui/thread-bot-row.js";
 
@@ -27,6 +29,13 @@ export default definePluginApp((app) => {
     id: "thread-bot",
     group: experimental_THREAD_INFO_ROW_GROUPS.thread,
     component: ThreadBotRow,
+  });
+  // Below bb's Child tasks, in its group: a group of its own would sort after storage.
+  app.slots.experimental_threadInfoSection({
+    id: "bot-routines",
+    group: experimental_THREAD_INFO_SECTION_GROUPS.related,
+    order: 10,
+    component: ThreadRoutinesSection,
   });
   app.slots.experimental_threadAction(assignToBotAction);
   app.slots.experimental_threadAction({

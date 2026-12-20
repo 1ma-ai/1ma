@@ -523,7 +523,8 @@ export const botsReads = {
     output: z.object({ threadId: z.string().nullable() }),
   },
   "bots.v2.routines": {
-    input: z.object({}),
+    // One bot's routines, all of them, when botId is given.
+    input: z.object({ botId: z.string().optional() }),
     output: z.object({ routines: z.array(routineSummarySchema), total: z.number().int() }),
     tags: () => [tags.routines, tags.bots],
   },

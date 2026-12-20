@@ -720,6 +720,52 @@ describe("routines on a real server", () => {
       await browser.close();
     }
   });
+
+  it("shows the bot's routines in its task's Info, and leads to them on the Routines page", async () => {
+    const { bot, owner } = fixture;
+    const browser = await launch();
+    try {
+      const { context, page, problems } = await openApp(browser, "light");
+      try {
+        await page.goto(`${server.url}/projects/${projects.alpha}/threads/${owner}`);
+        const info = page.getByTestId("thread-info-tab").getByRole("button");
+        const openPanel = page.getByRole("button", { name: "Show right panel" });
+        await waitDrawn(page, openPanel.or(info).first(), "info-routines-panel");
+        if (await openPanel.isVisible()) await openPanel.click();
+        await info.click();
+        const morning = page.getByRole("switch", { name: "Pause Morning digest", exact: true });
+        await waitDrawn(page, morning, "info-routines");
+        assert.equal(await morning.getAttribute("aria-checked"), "true");
+        for (const name of ["Evening digest", "Proposed by a run"]) {
+          assert.equal(
+            await page
+              .getByRole("switch", { name: `Turn on ${name}`, exact: true })
+              .getAttribute("aria-checked"),
+            "false",
+          );
+        }
+        await screenshot(page, "info-routines");
+        // Real clicks: the switch sits on the row, whose click opens the routine.
+        await morning.click();
+        const resume = page.getByRole("switch", { name: "Turn on Morning digest", exact: true });
+        await waitFor("Morning digest paused", 30 * SECOND, async () =>
+          (await resume.count()) === 1 ? true : null,
+        );
+        assert.equal((await routineNamed("Morning digest")).enabled, false);
+        assert.ok(page.url().includes(owner), "the task stays open after the switch");
+        await resume.click();
+        await morning.waitFor();
+        assert.equal((await routineNamed("Morning digest")).enabled, true);
+        await page.getByRole("button", { name: "Show in Routines", exact: true }).click();
+        await page.waitForURL((url) => url.pathname.endsWith(`/bots/routines/${bot.id}`));
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  });
 });
 
 describe("a bot's Telegram bot", () => {

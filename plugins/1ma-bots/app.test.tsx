@@ -63,6 +63,13 @@ const membersFor = (members: ReadonlyMap<string, BotMember>, input: unknown) =>
       .keys.map((key) => [key, members.get(key) ?? null]),
   );
 
+// The routines a call asks for: one bot's when it names one.
+const ofBot = (shown: RoutineSummary[]) => (input: unknown) => {
+  const { botId } = botsRpc["bots.v2.routines"].input.parse(input);
+  const own = shown.filter((each) => botId === undefined || each.botId === botId);
+  return { routines: own, total: own.length };
+};
+
 async function threadRow(
   threadId: string,
   bots: BotSummary[],
@@ -1058,14 +1065,141 @@ describe("routines", () => {
     expect(await switchOf("Digest")).toBe("false");
   });
 
-  it("show only the bot the bot page linked to", async () => {
-    await routinesTab(
+  it("show only the bot the bot page linked to, asked for that bot alone", async () => {
+    const view = await routinesTab(
       [routine("rtn_1", "Weekly report"), routine("rtn_2", "Edits", { botId: "bot_2" })],
       {},
       "routines/bot_2",
     );
     await screen.findByText("Edits");
     expect(screen.queryByText("Weekly report")).toBeNull();
+    // The tab's count stays the whole list's.
+    expect(calls(view, "bots.v2.routines")).toEqual(
+      expect.arrayContaining([{ botId: "bot_2" }, {}]),
+    );
+  });
+
+  it("change the bot page's filter to more bots, another bot alone, or every bot", async () => {
+    const view = await routinesTab(
+      [routine("rtn_1", "Weekly report"), routine("rtn_2", "Edits", { botId: "bot_2" })],
+      {
+        "bots.v2.routines": ofBot([
+          routine("rtn_1", "Weekly report"),
+          routine("rtn_2", "Edits", { botId: "bot_2" }),
+        ]),
+      },
+      "routines/bot_2",
+    );
+    await screen.findByText("Edits");
+    const pick = async (name: string) => {
+      fireEvent.keyDown(await screen.findByRole("button", { name: /^Filters/ }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitemcheckbox", { name }));
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    };
+    // From the bot page's filter: add another bot, keep that one alone, then clear.
+    await pick("Marketer");
+    await screen.findByText("Weekly report");
+    expect(screen.getByText("Edits")).toBeTruthy();
+    await pick("Editor");
+    await waitFor(() => expect(calls(view, "bots.v2.routines")).toContainEqual({ botId: "bot_1" }));
+    await waitFor(() => expect(screen.queryByText("Edits")).toBeNull());
+    await screen.findByText("Weekly report");
+    await pick("Marketer");
+    await screen.findByText("Edits");
+    expect(screen.getByText("Weekly report")).toBeTruthy();
+  });
+
+  async function infoSection(
+    members: ReadonlyMap<string, BotMember>,
+    shown: RoutineSummary[],
+    rpc: RenderSlotOptions["rpc"] = {},
+  ) {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const section = app.threadInfoSections.find((item) => item.id === "bot-routines")!;
+    // In bb's group with Child tasks (order 10), which goes first on a tie, before Forks (20).
+    expect([section.group, section.order]).toEqual(["1_related", 10]);
+    return renderSlot(
+      section,
+      { threadId: "thr_a", projectId: "proj_1", environment: null },
+      {
+        pluginId: "1ma-bots",
+        rpc: {
+          "bots.v2.forThreads": (input) => membersFor(members, input),
+          "bots.v2.routines": ofBot(shown),
+          "bots.v2.setRoutineEnabled": () => ({ ok: true }),
+          ...rpc,
+        },
+      },
+    );
+  }
+
+  it("show the task's bot's routines in its Info, with when each runs", async () => {
+    const lastEvent = Date.UTC(2026, 11, 19, 16, 40);
+    const view = await infoSection(membersOf("bot_1", ["thr_a"]), [
+      routine("rtn_on", "Weekly report"),
+      routine("rtn_lead", "New lead", { onEvent: true, nextRunAt: null, lastEventAt: lastEvent }),
+      routine("rtn_off", "Competitor digest", { enabled: false, nextRunAt: null }),
+      routine("rtn_other", "Edits", { botId: "bot_2" }),
+    ]);
+    const section = await screen.findByRole("region", { name: strings.routines.tab });
+    expect(within(section).getByRole("heading").textContent).toBe(`${strings.routines.tab}3`);
+    const line = (name: string) =>
+      within(section).getByRole("button", { name }).nextElementSibling?.textContent;
+    expect(line("Weekly report")).toBe(`every Monday at 09:00 (Europe/Warsaw) · ${nextRun}`);
+    expect(line("New lead")).toBe(
+      `${strings.routines.onEvent} · ${strings.routines.lastEvent(
+        new Intl.DateTimeFormat(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        }).format(new Date(lastEvent)),
+      )}`,
+    );
+    expect(line("Competitor digest")).toBe(
+      `every Monday at 09:00 (Europe/Warsaw) · ${strings.routines.state.off}`,
+    );
+    expect(within(section).queryByText("Edits")).toBeNull();
+    expect(calls(view, "bots.v2.routines")).toEqual([{ botId: "bot_1" }]);
+  });
+
+  it.each([
+    ["a task with no bot", new Map<string, BotMember>()],
+    ["a bot with no routines", membersOf("bot_2", ["thr_a"])],
+  ])("are not shown in the Info of %s", async (_name, members) => {
+    const view = await infoSection(members, [routine("rtn_on", "Weekly report")]);
+    await waitFor(() =>
+      expect(view.inspection.rpcCalls.some((call) => call.method === "bots.v2.forThreads")).toBe(
+        true,
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("region", { name: strings.routines.tab })).toBeNull();
+    expect(screen.queryByText("Weekly report")).toBeNull();
+  });
+
+  it("turn on and off from a task's Info, and open the routine or the bot's list", async () => {
+    const view = await infoSection(membersOf("bot_1", ["thr_a"]), [
+      routine("rtn_on", "Weekly report"),
+    ]);
+    const toggle = await screen.findByRole("switch", {
+      name: strings.routines.turnOff("Weekly report"),
+    });
+    // bb's row opens on a click anywhere through its name button's overlay;
+    // a control is clickable only lifted above it (the e2e clicks it for real).
+    expect(toggle.closest(".relative.z-10")).not.toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(calls(view, "bots.v2.setRoutineEnabled")).toEqual([
+        { routineId: "rtn_on", enabled: false },
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Weekly report" }));
+    fireEvent.click(screen.getByRole("button", { name: strings.routines.showAll }));
+    expect(view.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "bots", options: { subPath: "routine/rtn_on" } },
+      { method: "toPluginPanel", path: "bots", options: { subPath: "routines/bot_1" } },
+    ]);
   });
 
   it("say what to set when the server refuses to turn one on", async () => {
@@ -1493,14 +1627,11 @@ describe("routines", () => {
         }),
         "bots.v2.list": () => ({ bots: [] }),
         "bots.v1.events": () => ({ events: [] }),
-        "bots.v2.routines": () => ({
-          routines: [
-            routine("rtn_1", "A"),
-            routine("rtn_2", "B"),
-            routine("rtn_3", "C", { botId: "bot_2" }),
-          ],
-          total: 3,
-        }),
+        "bots.v2.routines": ofBot([
+          routine("rtn_1", "A"),
+          routine("rtn_2", "B"),
+          routine("rtn_3", "C", { botId: "bot_2" }),
+        ]),
       },
     });
     await screen.findByText(strings.routines.ofCoworker(2));
