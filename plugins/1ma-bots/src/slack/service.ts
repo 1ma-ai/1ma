@@ -740,8 +740,9 @@ export function createSlack(host: SlackHost) {
   // "stop": the task of this conversation stops its turn. The owner may stop
   // any; anyone else only the open turn of this conversation that they alone
   // wrote, and only their own queued messages are dropped; they hear nothing
-  // otherwise. Handled once, as a message is: marked before the answer, a
-  // nicety whose failure never repeats the stop.
+  // otherwise. Handled once, as a message is: marked at its outcome, so a
+  // failed read retries the stop, and before the answer, a nicety whose
+  // failure never repeats it.
   const stopFrom = async (
     app: SlackApp,
     message: Incoming,
@@ -750,8 +751,10 @@ export function createSlack(host: SlackHost) {
   ) => {
     const language = slackText[slackLanguage((person ?? app.owner!).language)];
     const identity = messageId(message.channel, message.ts);
-    store.noteInput(identity, app.botId, key, host.now());
-    store.delivered(identity, app.botId);
+    const done = () => {
+      store.noteInput(identity, app.botId, key, host.now());
+      store.delivered(identity, app.botId);
+    };
     const reply = (line: string) =>
       bestEffort(app, () =>
         apiOf(app).call("chat.postMessage", {
@@ -764,6 +767,7 @@ export function createSlack(host: SlackHost) {
     const threadId =
       linked !== null && host.botOfThread(linked.threadId) === app.botId ? linked.threadId : null;
     if (threadId === null || !isRunning(await host.stops.status(threadId))) {
+      done();
       await reply(language.nothingRunning);
       return;
     }
@@ -778,7 +782,10 @@ export function createSlack(host: SlackHost) {
         : null;
     };
     const turn = await writerOf();
-    if (person !== null && turn === null) return;
+    if (person !== null && turn === null) {
+      done();
+      return;
+    }
     const allowed = async () => {
       const current = store.app(app.botId);
       if (current?.state !== "installed" || current.botToken !== app.botToken) return false;
@@ -806,6 +813,7 @@ export function createSlack(host: SlackHost) {
       },
       allowed,
     );
+    done();
     if (dropped === null) return;
     await answered(app, [...(running?.inputs ?? []), ...dropped], false);
     await reply(language.stopped);

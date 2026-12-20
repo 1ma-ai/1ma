@@ -259,6 +259,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
   const queued = new Map<string, QueuedInput[]>();
   const stopCalls: string[] = [];
   const droppedQueued: string[] = [];
+  const drainedQueued: string[] = [];
   const state = {
     stopAnswer: "idle",
     // What a look at the queued messages, or a drop of one, waits on.
@@ -347,6 +348,9 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
       }
       const files = attached.map((item) => uploads.get(item)!);
       sentToThreads.push({ threadId, message, ...(files.length > 0 && { files }) });
+      // bb's next turn takes this message and what still waits in the queue.
+      drainedQueued.push(...(queued.get(threadId) ?? []).map((row) => row.id));
+      queued.delete(threadId);
     },
     missingStart: () => state.missing,
     transcribe: async (file) => heard.get(file.name) ?? null,
@@ -502,6 +506,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     queued,
     stopCalls,
     droppedQueued,
+    drainedQueued,
     state,
     handoffs,
     telegram,
@@ -2644,6 +2649,8 @@ describe("people the owner lets write", () => {
       await t.deliver(t.message(OWNER, "do the summary instead"));
       expect(t.sentToThreads.at(-1)?.threadId).toBe("thr_t1");
       expect(t.sentToThreads.at(-1)?.message).toContain("do the summary instead");
+      // The next turn runs what was left in the queue, without the dropped message.
+      expect(t.drainedQueued).toEqual(["q_app", "q_letter"]);
     });
 
     it("never repeats a stop whose answer Telegram refused, even once a new turn runs", async () => {
@@ -2745,6 +2752,13 @@ describe("people the owner lets write", () => {
       expect(t.stopCalls).toEqual([]);
       expect(replies(t)).toEqual([]);
       await t.deliver(t.message(STRANGER, "/stop"));
+      await t.deliver(
+        t.message(STRANGER, "", {
+          text: undefined,
+          caption: "/stop",
+          photo: [{ file_id: "shot", width: 1, height: 1 }],
+        }),
+      );
       expect(t.stopCalls).toEqual([]);
       expect(t.api.calls.filter((each) => each.params.chat_id === STRANGER.id)).toEqual([]);
     });
@@ -4401,6 +4415,11 @@ describe("groups", () => {
       expect(t.droppedQueued).toEqual(["q_ivan"]);
       expect(t.stopCalls).toEqual(["thr_t1"]);
       expect(t.queued.get("thr_t1")?.map((row) => row.id)).toEqual(["q_other"]);
+      await t.deliver(
+        say(t, IVAN, "@notifier_bot just the summary", { reply_to_message: first.message }),
+      );
+      expect(t.sentToThreads.at(-1)?.message).toContain("just the summary");
+      expect(t.drainedQueued).toEqual(["q_other"]);
     });
 
     it("keeps another member from stopping it, silently, and lets the owner", async () => {

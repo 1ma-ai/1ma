@@ -1008,7 +1008,7 @@ export function createTelegram(host: TelegramHost) {
     const known = store.person(bot.botId, from.id);
     if (known !== null) return onPerson(bot, message, known, from);
     // A stop from someone without access is left unanswered, as in a group.
-    if (commandOf(message.text ?? "", bot.username)?.name === "stop") return;
+    if (commandOf(message.text ?? message.caption ?? "", bot.username)?.name === "stop") return;
     const owner = bot.owner;
     await once(bot.botId, `stranger:${message.chat.id}`, async () => {
       const hold = accessHold(store.accessRequest(bot.botId, from.id), host.now());
