@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+test -f /run/1ma-company/ready
+echo "$$" > /sys/fs/cgroup/system.slice/company.service/workers/cgroup.procs
+exec /opt/1ma-worker/acp.py "$@"

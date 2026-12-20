@@ -18,10 +18,32 @@ export const PHONE_NAME = "TELEGRAM_OWNER_PHONE";
 const target = z.strictObject({ botId: z.string().regex(/^bot_[0-9a-f]{16}$/u) });
 const ticket = z.string().regex(/^[0-9a-f]{32}$/u);
 export const provisionRpc = {
+  "bots.v2.telegramHealth": {
+    input: z.strictObject({}),
+    output: z.array(
+      z.strictObject({
+        botId: target.shape.botId,
+        state: z.enum(["starting", "polling", "stopped", "paused", "network"]),
+        ageSeconds: z.number().int().nonnegative(),
+      }),
+    ),
+  },
+  "bots.v2.setIntake": {
+    input: z.strictObject({ paused: z.boolean() }),
+    output: z.strictObject({ paused: z.boolean() }),
+  },
+  "bots.v2.telegramReenroll": {
+    input: target.extend({ ticket }),
+    output: z.strictObject({ pairCode: z.string() }),
+  },
   "bots.v2.telegramPrepare": { input: target, output: z.object({ file: z.string(), ticket }) },
   "bots.v2.telegramProvision": {
     input: target.extend({ ticket }),
     output: z.object({ username: z.string(), pairCode: z.string() }),
+  },
+  "bots.v2.telegramOwner": {
+    input: target,
+    output: z.strictObject({ user: z.int().positive(), language: z.enum(["en", "ru"]) }).nullable(),
   },
   "bots.v2.telegramCode": { input: target, output: z.object({ pairCode: z.string() }) },
 } satisfies Record<string, PluginRpcMethodContract>;

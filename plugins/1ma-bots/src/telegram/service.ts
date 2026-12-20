@@ -12,10 +12,12 @@ import { PHONE_NAME, phoneHash } from "./provision.js";
 import {
   outwardAgentText,
   packageText,
+  scheduleAlertText,
   telegramAgentText as text,
   telegramLanguage,
   telegramText,
 } from "../../strings.js";
+import type { ScheduleAlert } from "../routines/scheduler.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
@@ -269,13 +271,19 @@ const fileLine = (note: FileNote, heard: ReadonlyMap<InboundFile, string | null>
 
 export function createTelegram(host: TelegramHost) {
   const store = new TelegramStore(host.db);
+  const intakePaused = () =>
+    Boolean(host.db.prepare("SELECT 1 FROM company_intake WHERE paused=1").get());
   const codes = new TelegramClaimCodes(host.now);
   const challenges = new Map<string, Map<number, string>>();
   const clearPairing = (botId: string) => {
     challenges.delete(botId);
     codes.clear(botId);
   };
-  const loops = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  type PollClock = { failedAt?: number; started: number; success: number | null };
+  const loops = new Map<
+    string,
+    { controller: AbortController; done: Promise<void>; clock: PollClock }
+  >();
   let serving: AbortSignal | null = null;
 
   const apiOf = (bot: TelegramBot): TelegramApi => telegramApi(bot.token, host.fetch, host.apiBase);
@@ -720,7 +728,8 @@ export function createTelegram(host: TelegramHost) {
     // have been missed, the bot leaves once it is addressed there; Telegram's
     // own notes about members (also the one of the bot's joining, which may
     // come first) are not a reason.
-    const group = bot.owner === null ? null : store.group(bot.botId, chatId);
+    const group = store.group(bot.botId, chatId);
+    if (group !== null && bot.owner === null) return;
     if (bot.owner === null || group === null) {
       if (addressed) await leave(api, chatId);
       return;
@@ -1270,7 +1279,7 @@ export function createTelegram(host: TelegramHost) {
   // working or the plugin stops. Telegram forgets an update only once the
   // next poll starts after it, so polling goes on after an update only once
   // it was handled.
-  const poll = async (botId: string, signal: AbortSignal) => {
+  const poll = async (botId: string, signal: AbortSignal, clock: PollClock) => {
     let backoff = BACKOFF_MIN_MS;
     const failing = new Set<number>();
     const wait = async (error: unknown) => {
@@ -1283,8 +1292,8 @@ export function createTelegram(host: TelegramHost) {
     while (!signal.aborted) {
       const bot = store.bot(botId);
       if (bot === null || !POLLED_STATES.includes(bot.state)) return;
-      const fetchUpdates = (timeout: number) =>
-        apiOf(bot).call<TelegramUpdate[]>(
+      const fetchUpdates = async (timeout: number) => {
+        const batch = await apiOf(bot).call<TelegramUpdate[]>(
           "getUpdates",
           {
             offset: bot.offset,
@@ -1293,6 +1302,10 @@ export function createTelegram(host: TelegramHost) {
           },
           signal,
         );
+        delete clock.failedAt;
+        clock.success = host.now();
+        return batch;
+      };
       let updates: TelegramUpdate[];
       try {
         await outward.refresh(bot);
@@ -1321,6 +1334,8 @@ export function createTelegram(host: TelegramHost) {
         }
       } catch (error) {
         if (signal.aborted) return;
+        if (error instanceof TelegramApiError && error.method === "getUpdates")
+          clock.failedAt = host.now();
         if (error instanceof TelegramApiError && error.status === 401) {
           stopped(botId, bot.token, "token_revoked");
           return;
@@ -1397,10 +1412,11 @@ export function createTelegram(host: TelegramHost) {
   };
 
   const startLoop = (botId: string) => {
-    if (serving === null || serving.aborted || loops.has(botId)) return;
+    if (serving === null || serving.aborted || loops.has(botId) || intakePaused()) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([serving, controller.signal]);
-    const done = poll(botId, signal)
+    const clock: PollClock = { started: host.now(), success: null };
+    const done = poll(botId, signal, clock)
       .catch((error: unknown) =>
         host.warn(
           `Telegram polling of bot ${botId} stopped: ${error instanceof Error ? error.message : String(error)}`,
@@ -1409,7 +1425,7 @@ export function createTelegram(host: TelegramHost) {
       .finally(() => {
         if (loops.get(botId)?.controller === controller) loops.delete(botId);
       });
-    loops.set(botId, { controller, done });
+    loops.set(botId, { controller, done, clock });
   };
 
   const stopLoop = async (botId: string) => {
@@ -1418,6 +1434,17 @@ export function createTelegram(host: TelegramHost) {
     loop.controller.abort();
     loops.delete(botId);
     await loop.done;
+  };
+
+  // A resume must wait for the previous long poll to finish aborting.
+  let intakeTransition = Promise.resolve();
+  const transition = <T>(fn: () => Promise<T>) => {
+    const result = intakeTransition.then(fn);
+    intakeTransition = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
   };
 
   const serve = async (signal: AbortSignal) => {
@@ -1524,11 +1551,13 @@ export function createTelegram(host: TelegramHost) {
           : []),
       ].join("\n\n");
       const chatId = toOwner ? owner.tgId : conversation.chatId;
-      // The title was awaited: the task may have left the bot meanwhile.
+      // The title was awaited. The task or pairing may have changed.
+      const current = store.bot(bot.botId);
       if (
         host.botOfThread(threadId) !== bot.botId ||
         store.conversation(conversation.key)?.threadId !== threadId ||
-        store.bot(bot.botId)?.token !== bot.token
+        current?.connectedAt !== bot.connectedAt ||
+        current.token !== bot.token
       )
         return;
       const added = store.addPrompt(
@@ -1853,10 +1882,106 @@ export function createTelegram(host: TelegramHost) {
 
   return {
     tools,
+    intakePaused,
+    setIntake: (paused: boolean) =>
+      transition(async () => {
+        host.db.prepare("UPDATE company_intake SET paused=?").run(Number(paused));
+        if (paused) await Promise.all([...loops.keys()].map(stopLoop));
+        else for (const bot of store.polled()) startLoop(bot.botId);
+        return { paused };
+      }),
+    reenroll: (botId: string, content: string) =>
+      transition(async () => {
+        const bot = connectedBot(botId);
+        const parsed = parseHandoff(content, [PHONE_NAME]);
+        const hash = parsed.ok ? phoneHash(bot.token, parsed.values.get(PHONE_NAME)!) : null;
+        if (hash === null) throw new BotsError("invalid", packageText.invalidForm);
+        if (connecting.has(botId) || !POLLED_STATES.includes(bot.state))
+          throw new BotsError("conflict", packageText.notWaiting);
+        connecting.add(botId);
+        try {
+          await stopLoop(botId);
+          store.reenroll(botId, bot.token, hash, host.now());
+          const previous = codes.current(botId);
+          clearPairing(botId);
+          while (codes.current(botId) === previous) codes.clear(botId);
+          return { pairCode: codes.current(botId) };
+        } finally {
+          connecting.delete(botId);
+          startLoop(botId);
+        }
+      }),
+    health() {
+      const paused = intakePaused();
+      const now = host.now();
+      return host.db
+        .prepare<[], { botId: string }>("SELECT bot_id AS botId FROM telegram_bots")
+        .all()
+        .map(({ botId }) => {
+          const clock = loops.get(botId)?.clock;
+          if (paused) return { botId, state: "paused", ageSeconds: 0 } as const;
+          // Retry backoff and the following long poll can take up to 125 seconds.
+          const state = !clock
+            ? "stopped"
+            : clock.failedAt !== undefined && now - clock.failedAt <= 150000
+              ? "network"
+              : clock.success === null
+                ? "starting"
+                : "polling";
+          const ageSeconds = Math.max(
+            0,
+            Math.floor((now - (clock?.success ?? clock?.started ?? now)) / 1000),
+          );
+          return { botId, state, ageSeconds } as const;
+        });
+    },
     configureConnector: outward.configureConnector,
+    async scheduleAlert(alert: ScheduleAlert, timeZone: string, teamAssistant: boolean) {
+      const bot = store.bot(alert.botId);
+      if (
+        bot?.state !== "connected" ||
+        !bot.owner ||
+        !Number.isSafeInteger(bot.owner.tgId) ||
+        bot.owner.tgId <= 0
+      )
+        return;
+      const language = telegramLanguage(bot.owner.language);
+      const words = scheduleAlertText[language];
+      const date = new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-US", {
+        timeZone,
+        day: "numeric",
+        month: "long",
+      });
+      const time = new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      });
+      const when = (at: number) => `${date.format(at)}, ${time.format(at)}`;
+      const name =
+        teamAssistant && alert.name === packageText.daily.name ? words.daily : alert.name;
+      const [title, detail] = words[alert.outcome](name, when(alert.scheduledFor));
+      await apiOf(bot).call("sendMessage", {
+        chat_id: bot.owner.tgId,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+        text: [
+          `<b>${escapeTelegramHtml(title)}</b>`,
+          detail,
+          ...(alert.nextRunAt === null ? [] : [words.next(when(alert.nextRunAt))]),
+        ].join("\n"),
+      });
+    },
     provision: (botId: string, content: string) => {
       requireStart(botId);
       return connect(botId, content, null);
+    },
+    enrolledOwner(botId: string) {
+      const bot = connectedBot(botId);
+      return bot.state === "connected" && bot.owner
+        ? { user: bot.owner.tgId, language: telegramLanguage(bot.owner.language) }
+        : null;
     },
     enrollmentCode: (botId: string) => {
       const bot = connectedBot(botId);

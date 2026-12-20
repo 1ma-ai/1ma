@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+exec >>/var/log/company-install.log 2>&1
+cd /opt/company
+exec 9>/run/company-install.lock
+flock -n 9
+if [[ -f installed ]]; then systemctl is-active --quiet company; exit; fi
+mkdir incoming
+# Fixed filenames and lengths. No shell, paths or archive options from the caller.
+python3 -I -c '
+import sys
+stream = sys.stdin.buffer
+for name in ["gh","attestation.json","manifest.json","company.tgz","opencode","proxy"]:
+    size = int.from_bytes(stream.read(4),"big")
+    if not 0 < size < 2**31: sys.exit(1)
+    with open("incoming/"+name,"xb") as file:
+        while size:
+            block = stream.read(min(size,1048576))
+            if not block: sys.exit(1)
+            file.write(block)
+            size -= len(block)
+'
+source ./pins
+echo "$gh_digest  incoming/gh" | sha256sum -c -
+chmod 755 incoming incoming/gh
+chmod 644 incoming/{attestation.json,manifest.json,company.tgz,opencode}
+install -d -m 700 -o cloud-stage -g cloud-stage stage
+for kind in service worker; do
+  digest=$service_digest
+  if [[ $kind = worker ]]; then digest=$worker_digest; fi
+  runuser -u cloud-stage -- env -i HOME=/opt/company/stage PATH=/opt/company/incoming:/usr/bin:/bin \
+    bash install.sh "$kind" /opt/company/incoming "/opt/company/stage/$kind" "$revision" "$digest"
+  mv "stage/$kind" .
+  chown -hR root:root "$kind"
+  chmod -R go-w "$kind"
+done
+chmod -R a+rX service
+runuser -u cloud-service -- service/bin/node service/manifest.mjs "$revision"
+echo "$worker_digest  worker/opencode" | sha256sum -c -
+service/cloud/worker/install cloud-service "$PWD/worker/opencode"
+mv /opt/1ma-worker/{launcher,acp}.py
+install -m 755 launcher /opt/1ma-worker/launcher.py
+service/cloud/proxy/install <incoming/proxy
+rm incoming/proxy
+cmp service/cloud/worker/provider.json /opt/1ma-worker/provider.json
+unshare --net -- bash -ec '
+  ip link set lo up
+  exec setpriv --reuid=cloud-service --regid=cloud-service --clear-groups env -i HOME=/var/lib/1ma PATH=/usr/bin:/bin \
+    /opt/company/service/bin/node /opt/company/service/service.mjs bootstrap /var/lib/1ma
+'
+install -m 644 service/cloud/health/1ma-health.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now company.service 1ma-health.timer
+touch installed

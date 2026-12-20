@@ -1,0 +1,4 @@
+{
+  "service": "/var/lib/1ma",
+  "proxy": "/var/lib/1ma-proxy"
+}

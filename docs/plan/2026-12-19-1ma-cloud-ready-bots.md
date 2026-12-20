@@ -18,8 +18,8 @@ storage).
 2. **Бот работает круглосуточно и только для сотрудников.** Сотрудники пишут ему в личку и в общий чат; посторонний
    ответа не получает, но может попросить доступ. Действия наружу (письмо, запись в таблицу или CRM) — только после
    кнопки «Подтвердить» у того, кто попросил, или у ответственного. За задачи по расписанию решает только
-   ответственный. Раз в неделю ответственный получает отчёт: что бот сделал, что не
-   получилось, сколько ушло на модели; не выполнилась задача по расписанию — сообщение сразу. _Проверка:_ три
+   ответственный. Не выполнилась, не уложилась во время или не запустилась задача по расписанию — ответственный
+   сразу получает сообщение в личку. _Проверка:_ три
    тестовых сотрудника и один посторонний; ночная задача по расписанию при выключенных компьютерах; письмо без
    кнопки не уходит; после перезагрузки сервера бот поднимается сам.
 3. **Компании отделены друг от друга, ключи спрятаны.** Бот компании не видит файлов, переписки и ключей другой
@@ -35,19 +35,19 @@ storage).
    работу без вашей ручной помощи.
 6. **Серверы под присмотром: поломки чинятся, вы узнаёте сразу.** Каждую минуту проверяется каждая компания: жив ли
    сервер и бот, работает ли ключ модели, хватает ли места и памяти, сделана ли копия данных. Упавшее поднимается
-   само. Если само не поднялось — через несколько минут вам сообщение в Telegram, а дежурный агент в вашей 1ma
+   само. Если само не поднялось — через несколько минут вам уведомление от 1ma, а дежурный агент в вашей 1ma
    разбирается: перезапускает, возвращает прежнюю версию или готовит исправление кода через обычную проверку, потом
    пишет «починено» или что нужно от вас. Сторож стоит отдельно от серверов компаний и сообщит, даже если сервер
-   выключился целиком. _Проверка:_ на тестовой компании роняем программу — поднимается сама, приходит сообщение и
-   «починено»; выключаем сервер целиком — сообщение не позже чем через 5 минут; ломаем настройку — дежурный агент
+   выключился целиком. _Проверка:_ на тестовой компании роняем программу — поднимается сама, приходит уведомление и
+   «починено»; выключаем сервер целиком — уведомление не позже чем через 5 минут; ломаем настройку — дежурный агент
    находит причину и чинит; в сообщениях об ошибках нет переписки сотрудников и ключей.
 
 **Чем рискуем.** Открытые модели (DeepSeek, GLM, Kimi) слабее Claude в сложных задачах: бот может ошибаться чаще —
 сравним их на тестовой компании до пилота. Закон о персональных данных страны пилота может требовать договора на
 обработку и согласий — проверяем сейчас, до ответа настоящие данные не загружаем. Деньги: у каждой компании свой
 небольшой сервер в Германии, около €6–9 в месяц (на пилот два: тестовая и настоящая), хранилище для копий около
-€4 в месяц и небольшой управляющий сервер около €6, если не поместится на уже имеющийся; точные цены назову перед
-покупкой, покупаете и вводите доступы вы. Самое трудное — не дать боту добраться до ключей и токенов на его же
+€4 в месяц. Управление — на вашем сервере. Точные цены назову перед
+покупкой. Агент спросит вас в 1ma перед покупкой или удалением сервера. Самое трудное — не дать боту добраться до ключей и токенов на его же
 сервере: это проверяем отдельным опытом в самом начале. Ошибка в настройке может открыть чужой доступ — поэтому
 отдельная проверка «посторонний не проходит» и ревью другой моделью. Объём
 крупный (несколько недель работы агентов); первым заработает пункт 1.
@@ -71,6 +71,8 @@ storage).
 - Workers: «все задачи делай на gpt astra, можешь даже параллельно запускать согласно правилам проекта.»
 - Acceptance: «ок, еще важно тк мы управляем сервером держать его в рабочем состоянии. Может если приходят ошибки,
   то чинить их. И как-то получать их быстро, если вдруг что сломалось.» (point 6)
+- Features: «так делают конкуренты? Если да - делаем. Если нет - не усложняй там, где можно не усложнять». The
+  weekly report was dropped: competitors message at once on a failure and make reports only on request.
 
 ## What this changes
 
@@ -90,11 +92,11 @@ storage).
 owner's 1ma ── 1ma-cloud plugin: CLI and agent tools, fleet status, on-call routine
    │  scoped controller token: typed operations only, no credentials
    ▼
-control machine (outside the owner's host and every company VM)
+owner's host, separate system account
    controller: hosting, DNS, backup and SSH credentials; desired state per company; release promotion
-   owner's buttons in Telegram for purchases and deletions; watcher with alerts to the owner
-   │  SSH to each company, forced command, typed operations only        ▲ heartbeat every minute
-   ▼                                                                    │
+   five-server cap, seven-day restore window; watcher with alerts to the owner
+   │  SSH to each company, forced command: typed operations only, health read every minute
+   ▼
 Germany: one small VM per company
 ┌────────────────────────────────────────────────────────────────────────────────┐
 │ service user: 1ma server + plugins + ready-bot template, loopback only, sign-in │──▶ Telegram (long polling)
@@ -120,15 +122,17 @@ off-site backup store
 - **Worker apart from the service.** The model-driven agent runs as its own user without the service's home,
   plugin databases, channel tokens, owner credentials or cloud metadata, and reaches only the model proxy and its
   own tool bridge. Prompts are not a boundary; this is. Proven first by a spike with sentinel secrets.
-- **Controller apart from the owner's agents.** Hosting, DNS, backup and SSH credentials live on a separate control
-  machine, never on the owner's 1ma host, where agents run as the service user. The owner's 1ma holds only a scoped
-  controller token whose power equals the typed operations. A priced order (create a VM, buy storage) and a deletion
-  run only after the owner's button in the controller's own Telegram channel, bound to that order; retries reuse the
-  order. Every path that installs a release (rollout, single company, repair) accepts only a verified, promoted
-  release. The controller keeps each company's desired state: release, managed settings, template version.
+- **Controller apart from the owner's agents.** Owner decision, 19.12.2026. A separate system account on the
+  owner's server holds the hosting, DNS, backup and SSH credentials and the controller database. Agents run
+  without sudo. The installer fills the owner's plugin settings with a loopback URL and a scoped token.
+  Before buying or deleting, the agent asks the owner in 1ma, naming the company, size and monthly price.
+  This is an ordinary question. The controller enforces a five-server cap, one purchase per request ID and a
+  fresh price check. Delete powers the VM off. Restore can bring it back for seven days before final removal.
+  Every release path requires a verified, promoted release. Desired state includes the release, managed
+  settings and template version.
 - **Models.** The company's own API key for an open model (Claude and ChatGPT subscriptions are a later block). The
   worker gets a proxy key valid on its own VM; the vendor key lives only in the proxy. The proxy reserves budget
-  before each call, stops at the monthly limit and keeps the usage ledger for the weekly report. No fallback to the
+  before each call, stops at the monthly limit and keeps the usage ledger. No fallback to the
   owner's accounts.
 - **Key link.** Sent by the bot only into the enrolled responsible person's private chat, single-use, short expiry.
   While it is open, a hardened HTTPS listener on the company VM answers only the setup path under one opaque name;
@@ -150,14 +154,17 @@ off-site backup store
   decision within 24 hours binds the bot, requester, approver, destination and payload digest. Only «Подтвердить»
   releases a write. Credentials stay with the plugin.
 - **Watch and repair.** A health agent on each VM checks every minute (server, poll age, proxy and key, budget,
-  memory and OOM, disk, queue age, missed runs, backup age, drift from the desired state, error counts with redacted
-  codes), restarts what fell and reports. The watcher on the control machine alerts after three missed heartbeats or
-  a red check: a Telegram message straight to the owner, and a hook to the owner's 1ma where an on-call routine
+  memory and OOM, disk, backup age), restarts what fell, within a cap, and writes a status without names or text.
+  The watcher on the owner’s server reads that status over SSH every minute (company VMs never connect to the
+  owner's host). A status older than three minutes counts as red, so a stopped health agent alerts too. The watcher
+  alerts after three failed reads or a red check: a 1ma notification straight to the owner, and a hook to the
+  owner's 1ma where an on-call routine
   starts an agent with the typed operations, including restoring managed settings to the desired state. It fixes
   what the operations can fix, opens a PR for a code fix (normal review and release), and reports «fixed» after a
   fresh green check, or what it needs from the owner. Alerts carry no conversation text, names or keys.
-- **Backups and updates.** A nightly encrypted copy of each company's quiesced data off the VM. Before an update the
-  bot stops taking work, a matched snapshot is taken, then the new release migrates; if it fails readiness, the
+- **Backups and updates.** A nightly encrypted copy of each company's data off the VM, taken while the bot runs:
+  each database is consistent on its own, different databases may differ by moments. Before an update the bot stops
+  taking work, a matched snapshot of all data is taken, then the new release migrates; if it fails readiness, the
   snapshot and the old release come back. After any restore the bot reopens held: the responsible person confirms
   the staff list again, and outward actions since the copy are listed, not repeated.
 
@@ -168,35 +175,35 @@ high on risk paths) from a brief file; at most three run at once, and packages t
 at the same time. Each PR passes `pnpm run check` and `pnpm run build` (under heavy) and its CI; anything that starts
 a 1ma server, a VM or a sandbox is tested only in GitHub Actions.
 
-| WP  | Goal                                                                                                                                                                                                 | Main files                                                        | Proven by                                                                                                                                                                                                                                                                                                                                                                       | Size | After   |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
-| 1   | Company bundle: server release + plugins + pinned provider CLIs, self-updates off, sign-in enforced, checksum and attestation                                                                        | `.github/workflows/`, new `cloud/bundle/`                         | CI starts the bundle on a clean runner: anonymous API and socket refused, plugin routes checked, a coworker answers through a fake Telegram; a tampered or unattested bundle is refused                                                                                                                                                                                         | M    | —       |
-| 2   | Worker apart from the service: spike, then the launcher and system profile                                                                                                                           | new `cloud/worker/`, provider launch config                       | CI: the agent asked to read sentinel tokens, plugin databases, the owner credential or the 1ma API gets nothing; its tools still work                                                                                                                                                                                                                                           | L    | —       |
-| 3   | Model proxy and key link: proxy with budget and ledger, setup page with its temporary outside route                                                                                                  | new `cloud/proxy/`, `cloud/setup/`                                | CI with the production firewall rules: the page answers from outside only on its path and only while the link is valid; 1ma and the proxy stay unreachable before, during and after; the link opens only for the person it was issued to, works once, expires; the key never appears in task text, logs or tool output; the limit stops calls before they go out                | L    | 1       |
-| 4   | Controller and company servers: control service, hosting adapter, cloud-init, firewall, systemd, owner's buttons; `1ma-cloud` plugin with CLI and agent tools over the scoped token                  | new `cloud/controller/`, `cloud/provision/`, `plugins/1ma-cloud/` | tests with a fake hosting API: a create without the owner's button for that priced order makes zero purchases; a retried order makes one VM; delete needs the button; under the coordinator's and on-call agent's identity on the owner's host, sentinel hosting, DNS, backup and SSH credentials are unreachable and the scoped token does only typed operations               | L    | 1       |
-| 5   | Typed operations: status, redacted diagnostics, restart, pause, resume, restore managed settings, apply release, roll back, back up; audit; the owner's access to a company's 1ma                    | `cloud/controller/`, `cloud/fleet/`, `plugins/1ma-cloud/`         | tests: an operation outside the set is refused; diagnostics carry no message text; one company's key cannot act on another; an unverified or unpromoted release is refused on every apply path; a forward-only session without the company's 1ma sign-in gets nothing                                                                                                           | M    | 4       |
-| 6   | Ready-bot template, responsible person and audience: package export and import, team-assistant template, enrollment bound to the recorded phone, group-wide requests, non-interactive Telegram setup | `plugins/1ma-bots`                                                | tests: import into an empty company gives the same coworker, routines and rules; re-import keeps people and approvals; a wrong account with a valid code first, then the intended person: only the latter enrolls and gets approvals; a non-staff member gets an answer in an owner-added group, a group added by anyone else receives no reply; the token never reaches a task | M    | —       |
-| 7   | Outward actions only by button                                                                                                                                                                       | `plugins/1ma-bots`                                                | tests with a recording connector: zero writes for another member, a revoked approver, changed payload or destination, expiry or replay. Exactly one write as shown for the requester or current responsible person, named on the card. Only the responsible person confirms a routine in private. No credentials in tool results, tasks or logs                                 | L    | 6       |
-| 8   | Weekly report and immediate failure messages to the responsible person                                                                                                                               | `plugins/1ma-bots` (routines)                                     | tests: report lists done, failed and usage; the first terminal failure, timeout and missed run each send one private message at once                                                                                                                                                                                                                                            | S    | 3, 7    |
-| 9   | One-command company: create binds a fresh bot token from the pool, starts the poller, issues the enrollment, sends the key link after enrollment                                                     | `plugins/1ma-cloud/`, `cloud/controller/`                         | CI with fake hosting and Telegram: from the command with an unconnected token to a useful reply, customer steps included, with no operator step on the VM                                                                                                                                                                                                                       | M    | 3, 5, 6 |
-| 10  | Watch and repair: health agent, watcher, owner alerts, on-call routine                                                                                                                               | `cloud/health/`, `cloud/controller/`, `plugins/1ma-cloud/`        | CI: a killed server restarts and reports «fixed»; a silent VM alerts within 5 minutes; a broken managed setting is diagnosed, restored and confirmed by a fresh green check; alert text has no conversation or key                                                                                                                                                              | L    | 5       |
-| 11  | Backups, restore and staged updates                                                                                                                                                                  | `cloud/backup/`, `cloud/rollout/`, `cloud/controller/`            | CI: restore on a fresh VM with no outward effects; a release failing after its migration returns to the snapshot and the old release serving the last pre-update record; a person removed after the copy stays out until the responsible person confirms the list; a delivered action is not repeated; one poller after every step                                              | M    | 5       |
-| 12  | Test company on real hosting, then the pilot runbook                                                                                                                                                 | `.github/workflows/`, `docs/runbooks/cloud-pilot.md`              | gate B below: points 1–4 and 6 pass on the test company, the 15 minutes timed from a fresh command; memory and spend recorded                                                                                                                                                                                                                                                   | M    | 1–11    |
-| 13  | Pilot week (coordinator, not a PR)                                                                                                                                                                   | —                                                                 | gate C below, then a week of the agreed daily job on the company's own key; the responsible person confirms it ran without operator help; company evidence kept private                                                                                                                                                                                                         | —    | 12      |
+| WP  | Goal                                                                                                                                                                                                 | Main files                                                        | Proven by                                                                                                                                                                                                                                                                                                                                                                                              | Size | After   |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---- | ------- |
+| 1   | Company bundle: server release + plugins + pinned provider CLIs, self-updates off, sign-in enforced, checksum and attestation                                                                        | `.github/workflows/`, new `cloud/bundle/`                         | CI starts the bundle on a clean runner: anonymous API and socket refused, plugin routes checked, a coworker answers through a fake Telegram; a tampered or unattested bundle is refused                                                                                                                                                                                                                | M    | —       |
+| 2   | Worker apart from the service: spike, then the launcher and system profile                                                                                                                           | new `cloud/worker/`, provider launch config                       | CI: the agent asked to read sentinel tokens, plugin databases, the owner credential or the 1ma API gets nothing; its tools still work                                                                                                                                                                                                                                                                  | L    | —       |
+| 3   | Model proxy and key link: proxy with budget and ledger, setup page with its temporary outside route                                                                                                  | new `cloud/proxy/`, `cloud/setup/`                                | CI with the production firewall rules: the page answers from outside only on its path and only while the link is valid; 1ma and the proxy stay unreachable before, during and after; the link opens only for the person it was issued to, works once, expires; the key never appears in task text, logs or tool output; the limit stops calls before they go out                                       | L    | 1       |
+| 4   | Controller and company servers under a separate system account on the owner's host, plus the 1ma Cloud plugin                                                                                        | new `cloud/controller/`, `cloud/provision/`, `plugins/1ma-cloud/` | Fake hosting proves the cap, price recheck, one VM per request including lost responses, power-off and seven-day restore before permanent deletion. CI checks credential and database isolation, scoped operations, firewall, users and worker limits.                                                                                                                                                 | L    | 1       |
+| 5   | Typed operations: status, redacted diagnostics, restart, pause, resume, restore managed settings, change of the responsible person; audit; the owner's access to a company's 1ma                     | `cloud/controller/`, `cloud/fleet/`, `plugins/1ma-cloud/`         | tests: an operation outside the set is refused; diagnostics carry no message text; one company's key cannot act on another; a forward-only session without the company's 1ma sign-in gets nothing                                                                                                                                                                                                      | M    | 4       |
+| 6   | Ready-bot template, responsible person and audience: package export and import, team-assistant template, enrollment bound to the recorded phone, group-wide requests, non-interactive Telegram setup | `plugins/1ma-bots`                                                | tests: import into an empty company gives the same coworker, routines and rules; re-import keeps people and approvals; a wrong account with a valid code first, then the intended person: only the latter enrolls and gets approvals; a non-staff member gets an answer in an owner-added group, a group added by anyone else receives no reply; the token never reaches a task                        | M    | —       |
+| 7   | Outward actions only by button                                                                                                                                                                       | `plugins/1ma-bots`                                                | tests with a recording connector: zero writes for another member, a revoked approver, changed payload or destination, expiry or replay. Exactly one write as shown for the requester or current responsible person, named on the card. Only the responsible person confirms a routine in private. No credentials in tool results, tasks or logs                                                        | L    | 6       |
+| 8   | Immediate failure messages to the responsible person                                                                                                                                                 | `plugins/1ma-bots` (routines)                                     | tests: the final failure, timeout and missed run of a scheduled task each send one private message at once; none while a retry is still possible                                                                                                                                                                                                                                                       | S    | 6       |
+| 9   | One-command company: create binds a fresh bot token from the pool, starts the poller, issues the enrollment, sends the key link after enrollment                                                     | `plugins/1ma-cloud/`, `cloud/controller/`                         | CI with fake hosting and Telegram: from the command with an unconnected token to a useful reply, customer steps included, with no operator step on the VM                                                                                                                                                                                                                                              | M    | 3, 5, 6 |
+| 10  | Watch and repair: health agent, watcher, owner alerts, on-call routine                                                                                                                               | `cloud/health/`, `cloud/controller/`, `plugins/1ma-cloud/`        | CI: a killed server restarts and reports «fixed»; a silent VM and a stopped health agent behind a working SSH each alert within 5 minutes; a broken managed setting is diagnosed, restored and confirmed by a fresh green check; alert text has no conversation or key                                                                                                                                 | L    | 5       |
+| 11  | Backups, restore, staged updates, apply release and roll back                                                                                                                                        | `cloud/backup/`, `cloud/rollout/`, `cloud/controller/`            | CI: restore on a fresh VM with no outward effects; a release failing after its migration returns to the snapshot and the old release serving the last pre-update record; a person removed after the copy stays out until the responsible person confirms the list; a delivered action is not repeated; one poller after every step; an unverified or unpromoted release is refused on every apply path | M    | 5       |
+| 12  | Test company on real hosting, then the pilot runbook                                                                                                                                                 | `.github/workflows/`, `docs/runbooks/cloud-pilot.md`              | gate B below: points 1–4 and 6 pass on the test company, the 15 minutes timed from a fresh command; memory and spend recorded                                                                                                                                                                                                                                                                          | M    | 1–11    |
+| 13  | Pilot week (coordinator, not a PR)                                                                                                                                                                   | —                                                                 | gate C below, then a week of the agreed daily job on the company's own key; the responsible person confirms it ran without operator help; company evidence kept private                                                                                                                                                                                                                                | —    | 12      |
 
 Order: three lanes run side by side. Bots: 6 → 7 → 8 (all change `plugins/1ma-bots`). Cloud: 1 → 4 → 5 → 9 →
 10 → 11 (4, 5, 9, 10 and 11 change `plugins/1ma-cloud` and the controller). Separate: 2 from the start, 3 after 1.
 First wave 1, 2 and 6; then 3, 4 and 7. 12 waits for all, 13 for 12. Proven open-source parts are copied, not
 invented: a model proxy with virtual keys and budgets (LiteLLM, pinned by hash, or a small own proxy if its
-footprint fails), restic for backups, a push-heartbeat watcher (Uptime Kuma or Healthchecks), Kamal's limited
+footprint fails), restic for backups, a polling watcher (as Uptime Kuma does), Kamal's limited
 batches for rollout.
 
 ## Gates
 
 - **A. Simulation.** Every package's checks pass in GitHub Actions with fake hosting, Telegram and model. Merging
   packages proves only this.
-- **B. Test company on real hosting.** The owner opens the hosting account, the control machine and the backup
-  store after a card with prices and enters their tokens through 1ma's secret form. Package 12 then runs points
+- **B. Test company on real hosting.** The owner opens the hosting account and the backup store after
+  seeing the prices, then supplies credentials directly to the controller installer. Package 12 then runs points
   1–4 and 6 with made-up data; the chosen open models are compared on its tasks.
 - **C. Real pilot.** The owner approves the spend; the pilot's data-processing terms, model vendor confirmation and
   any required screening for its country are done; the job is agreed with the company. Only then real data.
@@ -220,5 +227,4 @@ tokens; Windows, phone, installer; the company's own customers talking to bots; 
 1. The pilot's first job package, chosen with the pilot company from what data it can show.
 2. Hosting provider and VM size with prices, before gate B (Hetzner recommended for its API and provisioning speed;
    Contabo is cheaper).
-3. The control machine: the existing EU gateway VPS if it fits and the owner agrees, otherwise a small separate VM.
-4. Which company runs the first real pilot: the legal checks of gate C differ by country and take time.
+3. Which company runs the first real pilot: the legal checks of gate C differ by country and take time.

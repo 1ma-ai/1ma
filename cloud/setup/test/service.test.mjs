@@ -110,7 +110,7 @@ test("setup, model and enrollment listeners are separate and only a tested key s
   assert.equal(gateway.key, undefined);
   const refusal = gateway.db.prepare("SELECT * FROM usage").get();
   assert.equal(refusal.purpose, "setup");
-  assert.equal(refusal.outcome, "refused");
+  assert.equal(refusal.outcome, "key-refused");
   assert.equal(refusal.cost, 0);
   assert.ok(active);
   assert.equal(await (await request(path, { data, key: secret })).text(), "saved");

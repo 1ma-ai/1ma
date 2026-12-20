@@ -1338,6 +1338,28 @@ export const packageText = {
   notWaiting: "This bot is not waiting for company enrollment.",
 } as const;
 
+export const scheduleAlertText = {
+  en: {
+    daily: packageText.daily.name,
+    failed: (name: string, time: string) => [`Task “${name}” failed`, `${time} — error.`] as const,
+    timed_out: (name: string, time: string) =>
+      [`Task “${name}” stopped`, `${time} — ran out of time.`] as const,
+    missed: (name: string, time: string) =>
+      [`Task “${name}” didn’t start`, `${time} — the bot wasn’t running at that time.`] as const,
+    next: (time: string) => `Next run — ${time}.`,
+  },
+  ru: {
+    daily: "Сводка за день",
+    failed: (name: string, time: string) =>
+      [`Задача «${name}» не выполнилась`, `${time} — ошибка.`] as const,
+    timed_out: (name: string, time: string) =>
+      [`Задача «${name}» остановлена`, `${time} — не хватило времени.`] as const,
+    missed: (name: string, time: string) =>
+      [`Задача «${name}» не запустилась`, `${time} — в это время бот не работал.`] as const,
+    next: (time: string) => `Следующий запуск — ${time}.`,
+  },
+} as const;
+
 export const outwardText = {
   en: {
     email: "Send email?",

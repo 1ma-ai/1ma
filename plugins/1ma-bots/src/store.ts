@@ -246,6 +246,8 @@ export const MIGRATIONS = [
   CREATE UNIQUE INDEX bots_by_package ON bots(owner_id,package_id) WHERE package_id IS NOT NULL;`,
   SLACK_PEOPLE_TABLES,
   OUTWARD_TABLES,
+  `CREATE TABLE company_intake (paused INTEGER NOT NULL CHECK(paused IN (0,1)));
+  INSERT INTO company_intake VALUES(0);`,
   SLACK_CHANNEL_TABLES,
 ];
 

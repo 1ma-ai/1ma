@@ -32,6 +32,8 @@ import {
   deleteRoutine,
   finishRun,
   getRoutine,
+  noteTimedOut,
+  setRoutineEnabled,
   pauseRoutine,
   queueManualRun,
   routinesOf,
@@ -50,6 +52,7 @@ import botsPlugin, {
   AUTO_COMPLETE_SCHEDULE,
   RECONCILE_SERVICE,
   ROUTINES_SERVICE,
+  TELEGRAM_SERVICE,
   UPKEEP_SCHEDULE,
 } from "./server.js";
 
@@ -91,6 +94,7 @@ const reloadHost = async (harness: ReturnType<typeof createFakePluginHost>["harn
 function setup(
   settings: Record<string, number> = {},
   telegramFetch?: Parameters<typeof botsPlugin>[4],
+  sleep?: Parameters<typeof botsPlugin>[2],
 ) {
   const delivery = { immediate: true, queued: [] as SentLetter[] };
   const inQueue = new Set<SentLetter>();
@@ -451,7 +455,7 @@ function setup(
     },
   });
   const gh = fakeGh();
-  botsPlugin(host.bb, () => clock, undefined, gh.run, telegramFetch);
+  botsPlugin(host.bb, () => clock, sleep, gh.run, telegramFetch);
   const { harness } = host;
   hosts.push(harness);
   const rpc = <T>(method: string, input: unknown = {}) =>
@@ -601,6 +605,53 @@ describe("a test's hosts", () => {
     await closeHosts();
     expect(database.open).toBe(false);
   });
+});
+
+it("reports only bot ids, poll state and seconds since a successful Telegram poll", async () => {
+  let polls = 0;
+  const t = setup({}, async (url, init) => {
+    if (!url.endsWith("/getUpdates")) return Response.json({ ok: true, result: true });
+    polls++;
+    if (polls === 1) return Response.json({ ok: true, result: [] });
+    return new Promise<Response>((_, reject) => {
+      init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  });
+  const { id: botId } = await t.create("sentinel-bot");
+  const tg = new TelegramStore(t.bb.storage.database());
+  tg.connect({
+    botId,
+    token: "sentinel-token",
+    username: "sentinel-name",
+    tgBotId: 91,
+    offset: 0,
+    at: START,
+  });
+  tg.claim(botId, { tgId: 42345, name: "sentinel-owner", language: "en" });
+  const run = t.harness.behavior.runService(TELEGRAM_SERVICE);
+  try {
+    await vi.waitFor(() => expect(polls).toBe(2));
+    t.advance(301_500);
+    expect(await t.rpc("bots.v2.telegramHealth")).toStrictEqual([
+      { botId, state: "polling", ageSeconds: 301 },
+    ]);
+    await t.rpc("bots.v2.setIntake", { paused: true });
+    expect(await t.rpc("bots.v2.telegramHealth")).toStrictEqual([
+      { botId, state: "paused", ageSeconds: 0 },
+    ]);
+    await expect(
+      t.harness.behavior.callRpc(
+        "bots.v2.telegramHealth",
+        {},
+        {
+          experimental_caller: { kind: "plugin", pluginId: "other" },
+        },
+      ),
+    ).rejects.toThrow(strings.routines.ownerOnly);
+  } finally {
+    run.controller.abort();
+    await run.done;
+  }
 });
 
 describe("the superagent seam", () => {
@@ -7987,6 +8038,249 @@ describe("ready bot packages", () => {
       INSTALLATION_OWNER,
       () => {},
     );
+  describe("private schedule alerts", () => {
+    async function fixture(language: string, definition: unknown = "team-assistant") {
+      const messages: unknown[] = [];
+      let stop: () => void;
+      const t = setup(
+        {},
+        async (url, request) => {
+          messages.push({ method: url.split("/").at(-1), ...JSON.parse(String(request.body)) });
+          return Response.json({ ok: true, result: { message_id: 501 } });
+        },
+        async () => stop(),
+      );
+      const sweep = async () => {
+        const service = t.harness.behavior.runService(ROUTINES_SERVICE);
+        stop = () => service.controller.abort();
+        await service.done;
+      };
+      const { botId } = await install(t, definition);
+      const store = storeOf(t);
+      const tg = new TelegramStore(store.database);
+      const connect = (id: string, tgId: number) => {
+        tg.connect({
+          botId: id,
+          token: "sentinel-credential",
+          username: "test_bot",
+          tgBotId: 91,
+          offset: 0,
+          at: START,
+        });
+        tg.claim(id, { tgId, name: "Owner", language });
+      };
+      connect(botId, 42);
+      const routine = routinesOf(store, botId)[0]!;
+      const at = Date.parse("2026-12-08T16:00:00Z");
+      const attach = (scheduledFor: number) => {
+        setRoutineEnabled(store, routine.id, true, scheduledFor);
+        updateRoutine(
+          store,
+          routine.id,
+          { message: "sentinel-conversation sentinel-email-body" },
+          scheduledFor,
+        );
+        const run = insertRun(store, routine.id, { status: "queued", scheduledFor }, scheduledFor);
+        attachThread(store, run, "thr_run", null);
+        return run;
+      };
+      return { t, botId, store, tg, connect, routine, at, attach, sweep, messages };
+    }
+
+    it.each([
+      [
+        "en",
+        "Task “Daily summary” failed",
+        "December 8, 17:00 — error.",
+        "Next run — December 9, 17:00.",
+      ],
+      [
+        "ru",
+        "Задача «Сводка за день» не выполнилась",
+        "8 декабря, 17:00 — ошибка.",
+        "Следующий запуск — 9 декабря, 17:00.",
+      ],
+    ] as const)(
+      "sends the first final failure only to the current owner in %s",
+      async (language, title, detail, next) => {
+        const { t, botId, store, connect, routine, at, attach, sweep, messages } =
+          await fixture(language);
+        attach(at);
+        t.advance(at - START);
+        t.threads.set("thr_run", makeThreadResponse({ id: "thr_run", status: "active" }));
+        await sweep();
+        expect(messages).toEqual([]);
+        connect(botId, 43);
+        t.harness.sdk.stub("plugins.experimental_discoverRpc", async () => []);
+        const thread = makeThreadResponse({
+          id: "thr_run",
+          status: "error",
+          title: "sentinel-title",
+        });
+        t.threads.set(thread.id, thread);
+        const fail = () =>
+          t.harness.behavior.emitThreadEvent("thread.failed", {
+            thread,
+            error: "sentinel-private-error",
+          });
+        await fail();
+        expect(runsOf(store, routine.id)[0]?.status).toBe("failed");
+        expect(messages).toEqual([
+          {
+            method: "sendMessage",
+            chat_id: 43,
+            parse_mode: "HTML",
+            link_preview_options: { is_disabled: true },
+            text: `<b>${title}</b>\n${detail}\n${next}`,
+          },
+        ]);
+        await fail();
+        await sweep();
+        expect(messages).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      [
+        "en",
+        "Task “Daily summary” stopped",
+        "December 9, 17:00 — ran out of time.",
+        "Next run — December 10, 17:00.",
+      ],
+      [
+        "ru",
+        "Задача «Сводка за день» остановлена",
+        "9 декабря, 17:00 — не хватило времени.",
+        "Следующий запуск — 10 декабря, 17:00.",
+      ],
+    ] as const)(
+      "announces a timeout once after the task stops in %s",
+      async (language, title, detail, next) => {
+        const { t, store, routine, at, attach, sweep, messages } = await fixture(language);
+        const run = attach(at + DAY);
+        t.advance(at + DAY - START + 3600000);
+        noteTimedOut(store, run, at + DAY + 3600000);
+        t.threads.set("thr_run", makeThreadResponse({ id: "thr_run", status: "stopping" }));
+        await sweep();
+        expect(messages).toEqual([]);
+        t.threads.set("thr_run", makeThreadResponse({ id: "thr_run", status: "idle" }));
+        await sweep();
+        expect(runsOf(store, routine.id)[0]?.status).toBe("timed_out");
+        expect(messages).toMatchObject([
+          { chat_id: 42, text: `<b>${title}</b>\n${detail}\n${next}` },
+        ]);
+        await sweep();
+        expect(messages).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      [
+        "en",
+        "Task “Daily summary” didn’t start",
+        "December 10, 17:00 — the bot wasn’t running at that time.",
+        "Next run — December 17, 17:00.",
+      ],
+      [
+        "ru",
+        "Задача «Сводка за день» не запустилась",
+        "10 декабря, 17:00 — в это время бот не работал.",
+        "Следующий запуск — 17 декабря, 17:00.",
+      ],
+    ] as const)(
+      "announces a missed slot once in the package time zone in %s",
+      async (language, title, detail, next) => {
+        const { t, store, routine, at, sweep, messages } = await fixture(language);
+        updateRoutine(
+          store,
+          routine.id,
+          { trigger: { type: "schedule", cron: "0 16 * * 4", timezone: "UTC" } },
+          at,
+        );
+        setRoutineEnabled(store, routine.id, true, at);
+        t.advance(at + 3 * DAY - START);
+        await sweep();
+        expect(runsOf(store, routine.id)[0]?.skipReason).toBe("missed");
+        expect(messages).toMatchObject([
+          { chat_id: 42, text: `<b>${title}</b>\n${detail}\n${next}` },
+        ]);
+        await sweep();
+        expect(messages).toHaveLength(1);
+      },
+    );
+
+    it("escapes the title, uses the explicit zone and omits the next run when configuration pauses a schedule", async () => {
+      const { t, store, routine, at, sweep, messages } = await fixture("en", {
+        ...pkg,
+        timezone: "Asia/Tokyo",
+      });
+      updateRoutine(store, routine.id, { name: "A & <B>" }, at);
+      setRoutineEnabled(store, routine.id, true, at - 1000);
+      t.advance(at - START);
+      await sweep();
+      expect(getRoutine(store, routine.id)?.pausedReason).toBe("configuration");
+      expect(messages).toMatchObject([
+        { chat_id: 42, text: "<b>Task “A &amp; &lt;B&gt;” failed</b>\nDecember 9, 01:00 — error." },
+      ]);
+    });
+
+    it("falls back to UTC for mixed zones and leaves a missed one-off without a next run", async () => {
+      const { t, botId, store, at, sweep, messages } = await fixture("en", {
+        ...pkg,
+        routines: [
+          ...pkg.routines,
+          { ...pkg.routines[0], key: "other", name: "Other", timezone: "Asia/Tokyo" },
+        ],
+      });
+      createRoutine(
+        store,
+        {
+          botId,
+          name: "Review",
+          message: "sentinel-private",
+          enabled: true,
+          trigger: { type: "once", runAt: at },
+        },
+        at - DAY,
+      );
+      t.advance(at + DAY - START);
+      await sweep();
+      expect(messages).toMatchObject([
+        {
+          chat_id: 42,
+          text: "<b>Task “Review” didn’t start</b>\nDecember 8, 16:00 — the bot wasn’t running at that time.",
+        },
+      ]);
+    });
+
+    it("does not alert a group, an unpaired account or a personal bot", async () => {
+      const { t, botId, store, tg, connect, routine, at, sweep, messages } = await fixture("en");
+      const personal = await t.create("Personal");
+      t.advance(at + DAY - START);
+      for (const [id, recipient] of [
+        [botId, -123],
+        [botId, null],
+        [personal.id, 43],
+      ] as const) {
+        tg.forget(botId);
+        if (recipient !== null) connect(id, recipient);
+        const once = createRoutine(
+          store,
+          {
+            botId: id,
+            name: routine.name,
+            message: "Private",
+            enabled: true,
+            trigger: { type: "once", runAt: at },
+          },
+          at - DAY,
+        );
+        await sweep();
+        expect(runsOf(store, once.id)[0]?.skipReason).toBe("missed");
+      }
+      expect(messages).toEqual([]);
+    });
+  });
   it("installs the bundled assistant via CLI and reproduces its definition on an empty server", async () => {
     const t = setup();
     const result = await t.harness.behavior.runCli([
@@ -8326,6 +8620,9 @@ describe("ready bot packages", () => {
       ["bots.v2.telegramPrepare", { botId }],
       ["bots.v2.telegramProvision", { botId, ticket: prepared.ticket }],
       ["bots.v2.telegramCode", { botId }],
+      ["bots.v2.telegramOwner", { botId }],
+      ["bots.v2.telegramReenroll", { botId, ticket: prepared.ticket }],
+      ["bots.v2.setIntake", { paused: true }],
     ] as const)
       await expect(
         t.harness.behavior.callRpc(method, args, {
@@ -8340,9 +8637,22 @@ describe("ready bot packages", () => {
       pairCode: expect.stringMatching(/^pair \d{6}$/u),
       username: "team_bot",
     });
+    expect(await t.rpc("bots.v2.telegramOwner", { botId })).toBeNull();
     expect(existsSync(prepared.file)).toBe(false);
     const cli = await t.harness.behavior.runCli(["telegram", "code", botId]);
     expect(JSON.parse(cli.stdout)).toEqual({ pairCode: result.pairCode });
+    const form = await t.rpc<{ file: string; ticket: string }>("bots.v2.telegramPrepare", {
+      botId,
+    });
+    writeFileSync(form.file, "TELEGRAM_OWNER_PHONE='" + phone + "'\n");
+    const rotate = () =>
+      t.rpc<{ pairCode: string }>("bots.v2.telegramReenroll", { botId, ticket: form.ticket });
+    expect((await rotate()).pairCode).not.toBe(result.pairCode);
+    expect(existsSync(form.file)).toBe(false);
+    await expect(rotate()).rejects.toThrow();
+    for (const paused of [true, false]) {
+      expect(await t.rpc("bots.v2.setIntake", { paused })).toEqual({ paused });
+    }
     await t.assign("thr_worker", botId);
     const config = await t.configure("thr_worker");
     const visible = JSON.stringify([

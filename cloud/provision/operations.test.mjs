@@ -1,0 +1,273 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import { connect } from "node:net";
+import { once } from "node:events";
+import { Controller, operation } from "../controller/controller.mjs";
+import { FakeHosting, config, desired, seed } from "./fake.mjs";
+import { Hetzner } from "./hetzner.mjs";
+
+const company = "lipa";
+const health = {
+  time: 23,
+  overall: "ok",
+  checks: Object.fromEntries(
+    ["server", "proxy", "key", "budget", "telegram", "disk", "memory", "backup"].map((k) => [
+      k,
+      { code: "ok", message: "MESSAGE_SENTINEL" },
+    ]),
+  ),
+  lastRepair: { unit: "company.service", time: 19, fixed: true, name: "NAME_SENTINEL" },
+  key: "KEY_SENTINEL",
+};
+function setup(t, execute) {
+  const fake = new FakeHosting();
+  const controller = new Controller({
+    file: ":memory:",
+    desired,
+    hosting: new Hetzner(config, fake.call.bind(fake)),
+    register: async (o) => (o.company === company ? config.key : config.key.replaceAll("A", "B")),
+    install: async () => {},
+    execute: (order, body) =>
+      body.op === "connect"
+        ? { pairCode: "pair 999999", username: "team_bot" }
+        : execute(order, body),
+  });
+  seed(controller);
+  t.after(() => controller.close());
+  const request = (op, extra = {}) => controller.request({ company, op, ...extra });
+  async function create(id = company) {
+    await request("create", {
+      company: id,
+      requestId: "order-" + id,
+      cents: 899,
+      phone: "+10000000000",
+    });
+    await controller.tick();
+    assert.equal(controller.get(id).state, "active");
+  }
+  return { request, create, controller, fake };
+}
+test("typed fleet operations reject unknown fields on both sides, including managed overrides", async () => {
+  const bodies = [
+    { op: "exec" },
+    { op: "restart", unit: "other" },
+    { op: "change_responsible", phone: "bad" },
+    { op: "access", port: 80 },
+    { op: "diagnostics", lines: 51 },
+    { op: "pause", paused: false },
+    { op: "restore_settings", settings: {}, template: "v1" },
+  ];
+  for (const input of bodies) assert.throws(() => operation({ ...input, company }));
+  assert.equal(operation({ op: "restart", company }).op, "restart");
+  const { forced } = await import("./operations.mjs");
+  for (const body of [
+    ...bodies.slice(0, -1),
+    { op: "restore_settings", settings: { shell: true }, template: "v1" },
+  ])
+    assert.throws(() => forced(body));
+  assert.deepEqual(forced({ op: "pause" }), { op: "pause" });
+});
+test("VM only emits bounded health fields and classified journal entries", async () => {
+  const { readHealth, diagnostics } = await import("./vm.mjs");
+  const path = join(tmpdir(), "status.json");
+  assert.equal(readHealth(path), "unknown");
+  writeFileSync(path, JSON.stringify(health));
+  assert.equal(readHealth(path).time, 23);
+  assert.doesNotMatch(JSON.stringify(readHealth(path)), /SENTINEL/);
+  for (const value of [
+    "{",
+    " ".repeat(20000) + JSON.stringify(health),
+    JSON.stringify({ ...health, overall: "TOKEN_SENTINEL" }),
+  ]) {
+    writeFileSync(path, value);
+    assert.equal(readHealth(path), "unknown");
+  }
+  const report = diagnostics(1, (cmd) =>
+    cmd === "systemctl"
+      ? "ActiveState=active\nNRestarts=3\n"
+      : JSON.stringify({
+          _SYSTEMD_UNIT: "company.service",
+          PRIORITY: "3",
+          MESSAGE: "TOKEN_SENTINEL",
+          SYSLOG_IDENTIFIER: "NAME_SENTINEL",
+        }),
+  );
+  assert.equal(report.units[0].restarts, 3);
+  assert.deepEqual(report.errors, [{ unit: "company.service", code: "error" }]);
+  assert.doesNotMatch(JSON.stringify(report), /SENTINEL/);
+});
+test("controller binds the host and generation, bounds results, audits once even on refusal", async (t) => {
+  const seen = [];
+  const { controller, create, request, fake } = setup(t, async (order, body) => {
+    seen.push({ order, body });
+    if (body.op === "restart") throw Error("TOKEN_SENTINEL");
+    if (body.op === "status") return { release: desired.release, health, token: "TOKEN_SENTINEL" };
+    if (body.op === "diagnostics")
+      return {
+        units: [{ unit: "company.service", state: "active", restarts: 0, name: "NAME_SENTINEL" }],
+        errors: [{ unit: "company.service", code: "error", text: "MESSAGE_SENTINEL" }],
+      };
+    if (body.op === "change_responsible") return { pairCode: "pair 123456" };
+    if (body.op === "restore_settings") return { changed: ["template"] };
+    return { ok: true };
+  });
+  await create();
+  await create("other");
+  const result = await request("status");
+  assert.equal(result.release, desired.release);
+  assert.equal(result.vm, "running");
+  assert.equal(result.health.overall, "ok");
+  const logs = await request("diagnostics", { lines: 1 });
+  assert.equal(logs.errors.length, 1);
+  assert.doesNotMatch(JSON.stringify([result, logs]), /SENTINEL/);
+  for (const op of ["pause", "resume"]) assert.equal((await request(op)).ok, true);
+  assert.deepEqual((await request("restore_settings")).changed, ["template"]);
+  assert.equal(
+    (await request("change_responsible", { phone: "+10000000000" })).pairCode,
+    "pair 123456",
+  );
+  assert.equal((await request("restart")).reason, "unavailable");
+  await assert.rejects(request("exec_SENTINEL"));
+  fake.servers[0].labels.generation = "unknown";
+  assert.equal((await request("pause")).reason, "unavailable");
+  assert.equal((await request("status")).vm, "unknown");
+  assert.equal(seen.length, 7);
+  for (const { order } of seen) assert.equal(order.hostKey, config.key);
+  assert.equal(seen[4].body.template, "v1");
+  const audit = controller.db.prepare("select * from audit").all();
+  assert.equal(audit.length, 12);
+  assert.deepEqual(Object.keys(audit[0]).sort(), ["actor", "at", "company", "op", "result"]);
+  assert.doesNotMatch(JSON.stringify(audit), /SENTINEL|123456|10000000000/);
+  assert.equal(audit.at(-1).result, "unavailable");
+});
+test("SSH uses only the target pin and identity, never an address from arguments", async () => {
+  const { pinned } = await import("./transport.mjs");
+  const target = { ip: "127.0.0.1", hostKey: config.key, generation: "a".repeat(32) };
+  await pinned("identity-a", target, async (args) => {
+    const file = args.find((a) => a.startsWith("UserKnownHostsFile=")).split("=")[1];
+    assert.equal(readFileSync(file, "utf8"), target.ip + " " + config.key + "\n");
+    assert.ok(args.includes("StrictHostKeyChecking=yes"));
+    assert.ok(args.includes("GlobalKnownHostsFile=/dev/null"));
+    assert.ok(args.includes("identity-a"));
+    assert.ok(args.includes("cloud-operator@" + target.ip));
+  });
+  await assert.rejects(
+    pinned("identity-a", { ...target, hostKey: config.key + "\nsecond" }, () => assert.fail()),
+  );
+});
+test("forward conveys no sign-in, closes live sockets and refuses a public endpoint", async (t) => {
+  const { forward } = await import("./transport.mjs");
+  let status = 401;
+  const service = createServer((req, res) => {
+    assert.equal(req.headers.authorization, undefined);
+    res.writeHead(status);
+    res.end();
+  });
+  service.listen(0, "127.0.0.1");
+  await once(service, "listening");
+  t.after(() => service.close());
+  const open = () =>
+    forward((socket) => {
+      const dest = connect(service.address().port, "127.0.0.1");
+      socket.pipe(dest).pipe(socket);
+      socket.on("close", () => dest.destroy());
+    });
+  const session = await open();
+  t.after(() => session.close());
+  const response = await fetch("http://127.0.0.1:" + session.port + "/api/v1/threads");
+  assert.equal(response.status, 401);
+  const live = connect(session.port, "127.0.0.1");
+  await once(live, "connect");
+  const closed = once(live, "close");
+  session.close();
+  await closed;
+  status = 200;
+  await assert.rejects(open());
+});
+test("managed restore applies only pinned values and detects actual changes", async () => {
+  const { manage } = await import("./vm.mjs");
+  const settings = {
+    "1ma-bots": { chainLetters: 2, pauseRoutines: true },
+    "1ma-auto-updates": { plugins: true },
+    "provider-acp": {},
+  };
+  let installed = false;
+  const sdk = {
+    plugins: {
+      getSettings: ({ pluginId }) => ({ values: settings[pluginId] }),
+      updateSettings: ({ pluginId, values }) => Object.assign(settings[pluginId], values),
+      callRpc: ({ method }) => {
+        if (method === "bots.v2.list") return { bots: installed ? [{ id: "fixture" }] : [] };
+        if (method === "bots.v2.exportPackage") return { id: "team-assistant", version: 1 };
+        assert.equal(method, "bots.v2.importPackage");
+        installed = true;
+        return { version: 1, conflicts: [] };
+      },
+    },
+  };
+  const input = { op: "restore_settings", settings: { chainLetters: 4 }, template: "v1" };
+  assert.deepEqual((await manage(input, sdk, [])).changed, [
+    "1ma-auto-updates",
+    "provider-acp",
+    "1ma-bots",
+    "template",
+  ]);
+  assert.equal(settings["1ma-bots"].pauseRoutines, true);
+  assert.deepEqual(await manage(input, sdk, []), { changed: [] });
+});
+test("phone handoff uses only the plugin's protected ticket and fresh form format", async () => {
+  const { manage } = await import("./vm.mjs");
+  const file = join(tmpdir(), "phone.env");
+  const botId = "bot_1234567890abcdef";
+  const ticket = "a".repeat(32);
+  const sdk = {
+    plugins: {
+      callRpc({ method, input }) {
+        if (method === "bots.v2.list") return { bots: [{ id: botId }] };
+        if (method === "bots.v2.telegramPrepare") return { ticket, file };
+        assert.equal(method, "bots.v2.telegramReenroll");
+        assert.deepEqual(input, { botId, ticket });
+        assert.equal(readFileSync(file, "utf8"), "TELEGRAM_OWNER_PHONE='+10000000000'\n");
+        return { pairCode: "pair 123456" };
+      },
+    },
+  };
+  assert.deepEqual(await manage({ op: "change_responsible", phone: "+10000000000" }, sdk), {
+    pairCode: "pair 123456",
+  });
+  assert.equal(existsSync(file), false);
+});
+test("access is closed on replacement and shutdown, and calls share one audit trail", async (t) => {
+  let closed = 0;
+  const { controller, create, request } = setup(t, () => ({ ok: true }));
+  controller.access = async () => ({ port: 12345, expiresAt: 56789, close: () => closed++ });
+  await create();
+  await controller.request({ op: "list" });
+  assert.equal((await request("access")).port, 12345);
+  assert.equal((await request("access")).expiresAt, 56789);
+  assert.equal(closed, 1);
+  await request("delete");
+  assert.equal(closed, 2);
+  await request("restore");
+  assert.deepEqual(
+    controller.db
+      .prepare("select op from audit order by rowid")
+      .all()
+      .map((row) => row.op),
+    ["create", "list", "access", "access", "delete", "restore"],
+  );
+});
+test("the provider bootstrap key is excluded from per-company forced commands", async () => {
+  const fake = new FakeHosting();
+  const key = config.key.replaceAll("A", "B");
+  const hosting = new Hetzner({ ...config, operatorKey: () => key }, fake.call.bind(fake));
+  const order = { ...desired, generation: "b".repeat(32) };
+  await hosting.create(order, await hosting.prepare(order));
+  const init = fake.calls.at(-1).body.user_data;
+  assert.ok(init.includes('restrict,command="/opt/company/operator" ' + key));
+  assert.ok(!init.includes(config.key));
+});

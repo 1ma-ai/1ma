@@ -2026,7 +2026,7 @@ export default function botsPlugin(
     z
       .boolean()
       .catch(false)
-      .parse((await settings.get()).pauseRoutines);
+      .parse((await settings.get()).pauseRoutines) || telegram.intakePaused();
 
   const routineKeyFiles = routineKeys(() => bb.storage.experimental_directory());
   const gitHub = gitHubHooks({
@@ -2108,6 +2108,15 @@ export default function botsPlugin(
       await bb.sdk.threads.stop({ threadId });
     },
     retryHandoff: (threadId, failedAt) => readRetryHandoff(bb, { threadId, failedAt, now: now() }),
+    alert: async (alert) => {
+      const policy = templates.policy(alert.botId);
+      if (!policy) return;
+      const zone = policy.routines[0]?.timezone;
+      const timezone =
+        policy.timezone ??
+        (zone && policy.routines.every((routine) => routine.timezone === zone) ? zone : "UTC");
+      await telegram.scheduleAlert(alert, timezone, policy.id === "team-assistant");
+    },
     notify: async (push) => {
       await bb.sdk.plugins.callRpc({
         pluginId: "push-notifications",
@@ -2509,6 +2518,18 @@ export default function botsPlugin(
       asOwner(ctx);
       return templates.exportPackage(botId);
     },
+    "bots.v2.telegramHealth": (_input, ctx) => {
+      asOwner(ctx);
+      return telegram.health();
+    },
+    "bots.v2.setIntake": ({ paused }, ctx) => {
+      asOwner(ctx);
+      return telegram.setIntake(paused);
+    },
+    "bots.v2.telegramReenroll": ({ botId, ticket }, ctx) => {
+      asOwner(ctx);
+      return telegram.reenroll(botId, forms.take(botId, ticket));
+    },
     "bots.v2.telegramPrepare": ({ botId }, ctx) => {
       asOwner(ctx);
       return prepareTelegram(botId);
@@ -2516,6 +2537,10 @@ export default function botsPlugin(
     "bots.v2.telegramProvision": ({ botId, ticket }, ctx) => {
       asOwner(ctx);
       return provisionTelegram(botId, ticket);
+    },
+    "bots.v2.telegramOwner": ({ botId }, ctx) => {
+      asOwner(ctx);
+      return telegram.enrolledOwner(botId);
     },
     "bots.v2.telegramCode": ({ botId }, ctx) => {
       asOwner(ctx);

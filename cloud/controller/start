@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+root=/opt/1ma-control
+state=/var/lib/1ma-control
+if (( EUID == 0 )); then
+  exec setpriv --reuid=1ma-control --regid=1ma-control --clear-groups --no-new-privs \
+    env -i HOME="$state" PATH="$root/bin:/usr/bin:/bin" /bin/bash "$root/start" "$@"
+fi
+[[ $(id -un) = 1ma-control ]]
+cd "$state"
+exec 9>>supervisor.lock
+if [[ ${1:-} = stop ]]; then
+  if ! flock -n 9; then
+    read -r pid < supervisor.pid
+    kill -TERM "$pid"
+    flock -w 15 9
+  fi
+  exit 0
+fi
+flock -n 9 || { echo 'Controller already supervised' >&2; exit 1; }
+echo "$$" >supervisor.pid
+stop() {
+  kill -TERM "$child" 2>/dev/null || true
+  wait "$child" || true
+  exit 0
+}
+while true; do
+  "$root/bin/node" "$root/cloud/controller/main.mjs" 9>&- &
+  child=$!
+  trap stop TERM INT
+  wait "$child" || true
+  sleep 5 9>&- &
+  child=$!
+  wait "$child"
+done

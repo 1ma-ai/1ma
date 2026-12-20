@@ -1,0 +1,100 @@
+#!/bin/bash
+# Run as root from a trusted checkout outside agent control.
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+fail() { echo "$*" >&2; exit 1; }
+trap 'echo "Controller installation failed at line $LINENO" >&2' ERR
+[[ $EUID = 0 ]] || fail 'Run the controller installer as root'
+address=${1:?controller egress IPv4}
+owner=${2:?unprivileged 1ma user}
+cli=${3:?absolute path to the owner CLI}
+[[ $cli = /* && $address =~ ^[0-9.]+$ ]] || fail 'Expected an IPv4 address and an absolute CLI path'
+here=$(dirname "$(realpath "$0")")
+root=/opt/1ma-control
+state=/var/lib/1ma-control
+user=1ma-control
+
+# Reject symlinks and writable ancestors as well as writable executables.
+trusted() {
+  local path=$1 uid mode
+  [[ $path = /* ]] || fail 'Use an absolute binary path'
+  if [[ $path != / ]]; then
+    trusted "$(dirname -- "$path")"
+    read -r uid mode < <(stat -c '%u %a' -- "$path") || fail "Cannot inspect $path"
+    [[ ! -L $path && $uid = 0 ]] && (( (8#$mode & 022) == 0 )) ||
+      fail "Unsafe path $path. Require root ownership, no links and no group or other writes"
+  fi
+}
+trusted /opt
+if [[ -e $root || -L $root ]]; then trusted "$root"; fi
+install -d -m 755 "$root"
+work=$(mktemp -d "$root/.install-XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+binary() {
+  local name=$1 source=$2 url=$3 digest=$4 member=$5
+  if [[ -n $source ]]; then
+    trusted "$source"
+    [[ -f $source && -x $source ]] || fail "Expected an executable $name"
+    install -m 755 "$source" "$work/$name"
+  else
+    curl -qfsSL --proto '=https' --proto-redir '=https' "$url" -o "$work/archive"
+    echo "$digest  $work/archive" | sha256sum -c -
+    tar -xOf "$work/archive" "$member" > "$work/$name"
+    chmod 755 "$work/$name"
+  fi
+}
+binary node "${4:-}" https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz \
+  e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 node-v24.24.0-linux-x64/bin/node
+binary gh "${5:-}" https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz \
+  09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e gh_2.108.0_linux_amd64/bin/gh
+env -i "$work/node" -e 'if (process.versions.node.split(".")[0] !== "24" || !require("node:sqlite").DatabaseSync) process.exit(1)' ||
+  fail 'The controller requires Node 24 with node:sqlite'
+env -i "$work/gh" --version >/dev/null || fail 'Cannot run the GitHub CLI'
+
+if ! id "$user" >/dev/null 2>&1; then
+  useradd --system --user-group --home-dir "$state" --no-create-home --shell /usr/sbin/nologin "$user"
+fi
+[[ $owner =~ ^[a-z0-9][a-z0-9_-]*$ && $(id -u "$owner") != 0 && $(id -u "$user") != 0 && $(id -u "$owner") != "$(id -u "$user")" ]] ||
+  fail 'Use a separate unprivileged 1ma account'
+id "$owner" >/dev/null
+install -d -m 700 -o "$user" -g "$user" "$state" "$state/releases"
+if [[ ! -f $state/hosting ]]; then
+  read -rsp 'Hetzner token: ' hosting
+  echo
+  [[ -n $hosting ]] || fail 'Missing hosting token'
+  printf '%s' "$hosting" >"$state/hosting"
+  unset hosting
+fi
+if [[ ! -f $state/token ]]; then openssl rand -hex 32 >"$state/token"; fi
+if [[ ! -f $state/operator ]]; then
+  runuser -u "$user" -- ssh-keygen -q -t ed25519 -N '' -f "$state/operator"
+fi
+if [[ ! -f $state/config.json ]]; then
+  printf '{"address":"%s","cap":5,"template":"v1","settings":{}}\n' "$address" >"$state/config.json"
+fi
+chown "$user:$user" "$state"/{config.json,token,hosting}
+chmod 600 "$state"/{config.json,token,hosting}
+if [[ -x $root/start ]]; then
+  trusted "$root/start"
+  "$root/start" stop
+fi
+install -d -m 755 "$root/bin" "$root/cloud" "$root/cloud/"{controller,provision,bundle,setup,proxy}
+install -m 755 "$work"/{node,gh} "$root/bin/"
+install -m 755 "$here/start" "$root/start"
+install -m 644 "$here"/{main,http,controller,health,pool,watch}.mjs "$root/cloud/controller/"
+install -m 644 "$here"/../proxy/{gateway,provision}.mjs "$root/cloud/proxy/"
+install -m 644 "$here"/../setup/links.mjs "$root/cloud/setup/"
+install -m 755 "$here/promote" "$root/cloud/controller/"
+install -m 644 "$here"/../provision/{init.mjs,hetzner.mjs,install.mjs,operations.mjs,transport.mjs,vm.mjs,bootstrap,limits,launcher,start,company.service} "$root/cloud/provision/"
+install -m 644 "$here/../bundle/install.sh" "$root/cloud/bundle/"
+setsid -f "$root/start" </dev/null >>"$root/controller.log" 2>&1
+if ! (cd "$state" && setpriv --reuid="$user" --regid="$user" --clear-groups env -i \
+    "$root/bin/node" "$root/cloud/controller/health.mjs"); then
+  "$root/start" stop
+  fail "Controller did not answer the authenticated list request. Check $root/controller.log"
+fi
+
+# Run the owner's CLI only as its owner. No infrastructure credentials cross this boundary.
+runuser -u "$owner" -- "$cli" plugin config 1ma-cloud set url http://127.0.0.1:18442 >/dev/null
+runuser -u "$owner" -- "$cli" plugin config 1ma-cloud set token "$(cat "$state/token")" >/dev/null

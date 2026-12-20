@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly 1ma company backup
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+RandomizedDelaySec=30min
+Persistent=yes
+
+[Install]
+WantedBy=timers.target
