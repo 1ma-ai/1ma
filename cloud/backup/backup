@@ -23,6 +23,7 @@ import time
 TAG = "1ma-nightly"
 PRE_UPDATE = "1ma-pre-update"
 STATE = "var/lib/1ma-backup"
+SERVICES = ("company.service", "1ma-proxy.service")
 SKIP_DIRS = {".cache", "cache", "__pycache__", "tmp", ".tmp", "temp"}
 SKIP_SUFFIXES = (".tmp", ".temp", ".swp", "~")
 SQLITE = b"SQLite format 3\0"
@@ -205,15 +206,29 @@ def backup(env, roots, state):
     mark(state / "last-success", int(time.time()))
 
 
+def unit_state(unit):
+    return subprocess.run(
+        ["systemctl", "show", "--property=ActiveState", "--value", unit],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
+    ).stdout.strip()
+
+
 def require_stopped():
     with errors("services-not-stopped"):
-        for unit in ("company.service", "1ma-proxy.service"):
-            result = subprocess.run(
-                ["systemctl", "show", "--property=ActiveState", "--value", unit],
-                check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
-            )
-            if result.stdout.strip() != b"inactive":
+        for unit in SERVICES:
+            if unit_state(unit) != b"inactive":
                 sys.exit("services-not-stopped")
+
+
+def stop_writers(*extra):
+    system("stop", *SERVICES)
+    system("stop", "1ma-gate@*.service", *extra)
+    # A stop job on a failed unit leaves its recorded failure in place.
+    # Only clear it after stop, then require both writers to be inactive.
+    for unit in SERVICES:
+        if unit_state(unit) == b"failed":
+            system("reset-failed", unit)
+    require_stopped()
 
 
 def snapshot_id(env, requested, tag=TAG):
@@ -297,16 +312,13 @@ def recover(env, roots, state, requested):
     previous = state / "previous"
     blocked = state / "blocked"
     timer = "1ma-health.timer"
-    services = ("company.service", "1ma-proxy.service")
     try:
         system("stop", timer)
         system("stop", "1ma-health.service")
         if previous.exists():
             raise ValueError()
         mark(blocked, 1)
-        system("stop", *services)
-        system("stop", "1ma-gate@*.service")
-        require_stopped()
+        stop_writers()
         previous.mkdir(mode=0o700)
         for name, path in roots.items():
             if path.exists():
@@ -314,12 +326,12 @@ def recover(env, roots, state, requested):
         restore(env, roots, state, requested)
         hold(roots["service"])
         blocked.unlink()
-        system("start", *reversed(services))
+        system("start", *reversed(SERVICES))
         system("is-active", "--quiet", "company.service")
         system("is-active", "--quiet", "1ma-proxy.service")
     except (Exception, SystemExit):
         mark(blocked, 1)
-        system("stop", *services)
+        system("stop", *SERVICES)
         sys.exit("recovery-failed")
     finally:
         system("start", timer)

@@ -273,7 +273,7 @@ test("group or world access and symlinked credentials fail before restic", (t) =
 test("restore requires both services stopped and fails closed on uncertain state", (t) => {
   const { dir, target, run, calls } = fixture(t);
   for (const unit of ["company.service", "1ma-proxy.service"]) {
-    for (const status of ["active", "activating", "unknown"]) {
+    for (const status of ["active", "activating", "unknown", "failed"]) {
       writeFileSync(join(dir, unit), status);
       run("restore", ["latest", target], "services-not-stopped");
     }
@@ -388,7 +388,9 @@ test("before the first service start a restored database is held and all pending
   );
   db.close();
   run("backup");
+  writeFileSync(join(dir, "company.service"), "failed");
   run("recover", ["latest"]);
+  assert.equal(readFileSync(join(dir, "company.service"), "utf8"), "inactive");
   const copy = new DatabaseSync(join(folder, "data.db"), { readOnly: true });
   assert.equal(copy.prepare("select * from company_intake").get().paused, 1);
   assert.deepEqual(

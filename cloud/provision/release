@@ -64,15 +64,7 @@ def check(action):
 
 def stop(backup):
     backup["mark"](BLOCKED, 1)
-    run("systemctl", "stop", *SERVICES)
-    run("systemctl", "stop", "1ma-gate@*.service", "1ma-setup.service")
-    # systemd treats a failed unit as already stopped. Clear that recorded
-    # failure before requiring both writers to be explicitly inactive.
-    for unit in SERVICES:
-        state = run("systemctl", "show", "--property=ActiveState", "--value", unit, capture=True)
-        if state.strip() == b"failed":
-            run("systemctl", "reset-failed", unit)
-    backup["require_stopped"]()
+    backup["stop_writers"]("1ma-setup.service")
 
 
 def start(paused):
