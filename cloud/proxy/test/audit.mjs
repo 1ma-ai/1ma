@@ -29,7 +29,7 @@ const ask = async () => {
   clean(await response.text());
   return response.status;
 };
-// Fixture limit 1200, reservation 300, each settlement 30. The 31st fits exactly.
+// Fixture limit 99204, reservation 98304, each settlement 30. The 31st fits exactly.
 const remaining = 31 - calls();
 assert.ok(remaining >= 0);
 for (let i = 0; i < remaining; i++) {

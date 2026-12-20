@@ -1,5 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 test -f /run/1ma-company/ready
-echo "$$" > /sys/fs/cgroup/system.slice/company.service/workers/cgroup.procs
+# Serialize creation through migration so cleanup cannot remove a new empty group.
+exec 9>/run/1ma-company/launch.lock
+flock -w 10 9
+workers=/sys/fs/cgroup/system.slice/company.service/workers
+# The kernel refuses rmdir for populated groups.
+rmdir "$workers"/[0-9]* 2>/dev/null || true
+group=$workers/$$
+mkdir "$group"
+echo 1 > "$group/memory.oom.group"
+echo 128 > "$group/pids.max"
+echo "$$" > "$group/cgroup.procs"
+exec 9>&-
 exec /opt/1ma-worker/acp.py "$@"

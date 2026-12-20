@@ -5,14 +5,18 @@ import json
 import os
 import re
 import signal
+import stat
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path("/opt/1ma-worker")
 RUNTIME = Path("/run/1ma-worker")
 SESSIONS = {"session/new", "session/load", "session/resume"}
 LIMIT = 8 * 1024 * 1024
+STORAGE = Path("/var/lib/1ma/data/thread-storage")
+ATTACHMENT_LIMIT = 20 * 1024 * 1024
 TOOL_REQUEST_LIMIT = 32 * 1024
 TOOL_NAMES = {"bot_read", "bot_memory_update", "bot_propose_email", "bot_propose_webhook"}
 LIST_TOOLS = {"method": "tools/list"}
@@ -31,7 +35,91 @@ def bridge_for(params, thread):
     return bridge
 
 
-def for_worker(method, params, thread):
+def attachment(source, remaining):
+    if source.resolve(strict=True) != source:
+        return None
+    fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_size > remaining
+                or Path(f"/proc/self/fd/{fd}").resolve(strict=True) != source):
+            return None
+        data = file.read(remaining + 1)
+        if len(data) == info.st_size:
+            return data
+
+
+def staged_files(root, directory):
+    candidates = []
+    try:
+        if root.resolve(strict=True) == root:
+            for source in root.iterdir():
+                if source.name.startswith(".bb-attachment-") and source.name.endswith(".partial"):
+                    continue
+                try:
+                    info = source.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    candidates.append((info.st_mtime_ns, source))
+    except (OSError, RuntimeError):
+        pass
+
+    remaining = ATTACHMENT_LIMIT
+    selected = {}
+    for _, source in sorted(candidates, reverse=True):
+        try:
+            data = attachment(source, remaining)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if data is not None:
+            selected[source.name] = data
+            remaining -= len(data)
+        if not remaining:
+            break
+
+    # Only the launcher writes here. A separate directory keeps user file
+    # names away from the sockets and inherits the bridge group under umask 077.
+    directory.mkdir(exist_ok=True)
+    directory.chmod(0o2750)
+    for copy in directory.iterdir():
+        if copy.name not in selected or copy.read_bytes() != selected[copy.name]:
+            copy.unlink()
+    for name, data in selected.items():
+        copy = directory / name
+        if not copy.exists():
+            with copy.open("xb") as file:
+                file.write(data)
+                file.flush()
+                os.fchmod(file.fileno(), 0o440)
+    return selected.keys()
+
+
+def prompt_parts(parts, thread, directory):
+    root = STORAGE / thread / "Attachments" if thread else None
+    staged = staged_files(root, directory / "attachments") if root else set()
+    linked = set()
+    for part in parts:
+        if part.get("type") != "resource_link":
+            yield part
+            continue
+        uri = part.get("uri")
+        if not root or not isinstance(uri, str) or not uri.startswith("file:///"):
+            continue
+        # bb emits the raw filename. Also accept an escaped file URI.
+        source = Path(uri.removeprefix("file://"))
+        if source.parent != root:
+            continue
+        if source.name not in staged:
+            source = Path(unquote(str(source)))
+        if source.parent != root or source.name not in staged or source in linked:
+            continue
+        linked.add(source)
+        target = Path("/bridge/attachments") / source.name
+        yield {**part, "uri": target.as_uri()}
+
+
+def for_worker(method, params, thread, directory=None):
     if method == "initialize":
         return {"protocolVersion": params["protocolVersion"], "clientCapabilities": {}}
     if method in SESSIONS:
@@ -41,7 +129,11 @@ def for_worker(method, params, thread):
         }]
         return {"cwd": "/workspace", "mcpServers": tools,
                 **({} if method == "session/new" else {"sessionId": params["sessionId"]})}
-    if method in {"session/prompt", "session/cancel", "session/close", "session/set_model",
+    if method == "session/prompt":
+        if directory is None:
+            raise ValueError("Missing launch directory")
+        return {**params, "prompt": list(prompt_parts(params["prompt"], thread, directory))}
+    if method in {"session/cancel", "session/close", "session/set_model",
                   "session/set_mode", "session/set_config_option"}:
         return params
     raise ValueError("Unsupported ACP operation")
@@ -137,7 +229,7 @@ class Conversation:
         finally:
             writer.close()
 
-    async def incoming(self, reader, child):
+    async def incoming(self, reader, child, directory):
         while line := await reader.readline():
             msg = json.loads(line)
             method = msg["method"]
@@ -148,7 +240,7 @@ class Conversation:
                 self.bridge = None
             await send(child.stdin, {"jsonrpc": "2.0", "method": method,
                                      **({"id": msg["id"]} if "id" in msg else {}),
-                                     "params": for_worker(method, params, self.thread)})
+                                     "params": for_worker(method, params, self.thread, directory)})
 
 
 async def outgoing(child):
@@ -195,7 +287,7 @@ async def run(directory):
             await asyncio.get_running_loop().connect_read_pipe(
                 lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
             jobs = [asyncio.create_task(coro) for coro in
-                    (session.incoming(reader, child), outgoing(child), proxy.wait())]
+                    (session.incoming(reader, child, directory), outgoing(child), proxy.wait())]
             done, pending = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
             for job in pending:
                 job.cancel()

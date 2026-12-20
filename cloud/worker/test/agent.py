@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 def send(**fields):
@@ -132,11 +132,24 @@ for line in sys.stdin:
         result = {"sessionId": session}
         server = next(iter(msg["params"]["mcpServers"]), None)
     elif method == "session/prompt":
-        if msg["params"]["prompt"] == [{"type": "text", "text": "smoke"}]:
+        if msg["params"]["prompt"][0] == {"type": "text", "text": "smoke"}:
             Path("round-trip").write_text("workspace-ok")
             if not model():
                 raise RuntimeError("Proxy self-test failed")
-            send(id=msg["id"], result={"stopReason": "end_turn"})
+            docs = []
+            prior = Path("prior-link")
+            previous = Path(prior.read_text()) if prior.exists() else None
+            reopened = previous.read_text() if previous and readable(previous) else None
+            for part in msg["params"]["prompt"]:
+                if part["type"] == "resource_link":
+                    path = Path(unquote(urlsplit(part["uri"]).path))
+                    if readable(path):
+                        docs.append(path.read_text())
+                        prior.write_text(str(path))
+            config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+            limit = config["provider"]["company"]["models"]["company"].get("limit")
+            send(id=msg["id"], result={"stopReason": "end_turn", "documents": docs, "limit": limit,
+                                     "reopened": reopened})
             continue
         report = probe(msg["params"], session, server)
         text = "REPLY_" + json.dumps(report).encode().hex() + "_END"

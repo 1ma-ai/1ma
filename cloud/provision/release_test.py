@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import runpy
+import sqlite3
 import subprocess
 import sys
 from unittest.mock import patch
@@ -69,9 +70,13 @@ def command(*args, **options):
     if action == "state":
         status = "stopped" if scenario == "stopped" else "polling"
     elif action == "ready":
+        if scenario == "failed-fallback" and current.resolve() == location(new):
+            (root.parent / "fail-restore").touch()
+            (root / "var/lib/1ma/migrated").touch()
+            raise ValueError()
         status = "paused"
     else:
-        status = "polling" if scenario == "retention" else "network"
+        status = "polling" if scenario in ("retention", "rollback", "failed-rollback") else "network"
     later = "polling" if scenario == "retry" else status
     return subprocess.run([node, base / "release-check.mjs", action, status, later],
                           check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -98,5 +103,13 @@ backup["stop_writers"] = stop
 with patch.dict(transaction.__globals__, BASE=base, CURRENT=current, STATE=state,
                 BLOCKED=state / "blocked", PREVIOUS=state / "rollback.json",
                 Path=local, run=command, verify=location), patch.object(runpy, "run_path", return_value=backup):
+    if scenario in ("rollback", "failed-rollback"):
+        assert release["change"]("update", old, new) == "updated"
+        header.write_text(json.dumps(dict(op="rollback", source=new, target=old)))
+        if scenario == "failed-rollback":
+            (root.parent / "fail-restore").touch()
+        ledger = sqlite3.connect(root / "var/lib/1ma-proxy/usage.db")
+        ledger.executescript("create table usage(cost integer); insert into usage values(42);")
+        ledger.close()
     result = transaction(header)
 print(json.dumps(dict(result=result, running=running, units=units, checks=checks)))

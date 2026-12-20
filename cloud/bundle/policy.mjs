@@ -49,7 +49,14 @@ const inactive = {
   ].map((name) => "POST /" + name),
   tasks: ["POST /attachments/upload", "GET /attachments/download", "DELETE /attachments/delete"],
 };
-export const disabled = [...Object.keys(inactive), "bb--tailscale"];
+export const disabled = [
+  ...Object.keys(inactive),
+  "bb--tailscale",
+  "bb--harness",
+  "provider-claude-code",
+  "provider-codex",
+  "provider-pi",
+];
 const brand = [
   "wordmark.svg",
   "icon.svg",
@@ -99,6 +106,7 @@ export function pluginsReady(plugins, embedded) {
 export function checkPolicy(config, app, values) {
   assert.equal(config.experiments.serverRoutes, true);
   assert.equal(config.requireSignIn, true);
+  assert.equal(config.generalSettings.idleProviderSessionTimeoutMinutes, 5);
   assert.equal(config.generalSettings.localNetworkEnabled, false);
   assert.equal(config.generalSettings.machineServerUrl, null);
   assert.deepEqual(config.routes, []);

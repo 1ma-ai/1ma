@@ -15,28 +15,59 @@ export async function bounded(source, max) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function payload(model, body) {
+export function modelLimit({ context }) {
+  // Leave room for the prompt on smaller combined windows.
+  return { context, output: Math.max(1, Math.min(8192, Math.floor(context / 2))) };
+}
+
+function textPart(part) {
+  if (part?.type === "text" && typeof part.text === "string") return part;
   if (
-    !Array.isArray(body.messages) ||
-    !body.messages.length ||
-    !body.messages.every(
-      (m) =>
-        m &&
-        ["system", "user", "assistant", "tool"].includes(m.role) &&
-        (typeof m.content === "string" ||
-          (m.role === "assistant" && Array.isArray(m.tool_calls) && m.content == null) ||
-          (Array.isArray(m.content) &&
-            m.content.every((p) => p?.type === "text" && typeof p.text === "string"))),
-    )
+    part?.type === "image_url" &&
+    typeof part.image_url?.url === "string" &&
+    /^data:image\/(?:jpeg|png|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/u.test(part.image_url.url)
   )
-    return;
+    return { type: "text", text: "[This assistant cannot view the attached image.]" };
+  if (
+    part?.type === "file" &&
+    typeof part.file?.filename === "string" &&
+    part.file.filename &&
+    typeof part.file.file_data === "string" &&
+    /^data:application\/pdf;base64,[A-Za-z0-9+/]+={0,2}$/u.test(part.file.file_data)
+  )
+    return { type: "text", text: "[Use pdftotext to read the attached PDF.]" };
+}
+
+function payload(policy, body) {
+  if (!Array.isArray(body.messages) || !body.messages.length) return;
+  const messages = [];
+  for (const message of body.messages) {
+    if (!["system", "user", "assistant", "tool"].includes(message?.role)) return;
+    if (Array.isArray(message.content)) {
+      const content = message.content.map(textPart);
+      if (content.includes(undefined)) return;
+      messages.push({ ...message, content });
+    } else if (
+      typeof message.content === "string" ||
+      (message.role === "assistant" && Array.isArray(message.tool_calls) && message.content == null)
+    ) {
+      messages.push(message);
+    } else return;
+  }
   if (
     body.tools !== undefined &&
     (!Array.isArray(body.tools) || !body.tools.every((t) => t?.type === "function"))
   )
     return;
-  const result = { model, messages: body.messages, tools: body.tools };
-  for (const k of ["temperature", "top_p", "frequency_penalty", "presence_penalty", "max_tokens"]) {
+  const cap = modelLimit(policy).output;
+  const result = {
+    model: policy.model,
+    messages,
+    tools: body.tools,
+    max_tokens:
+      count(body.max_tokens) && body.max_tokens > 0 ? Math.min(body.max_tokens, cap) : cap,
+  };
+  for (const k of ["temperature", "top_p", "frequency_penalty", "presence_penalty"]) {
     if (Number.isFinite(body[k])) result[k] = body[k];
   }
   return result;
@@ -102,6 +133,7 @@ export class Gateway {
       }
     }
     this.db = db;
+    db.exec("PRAGMA busy_timeout = 2000");
     db.exec(`CREATE TABLE IF NOT EXISTS usage(
     time TEXT NOT NULL, model TEXT NOT NULL, purpose TEXT NOT NULL, input INTEGER, output INTEGER,
     cost INTEGER NOT NULL, outcome TEXT NOT NULL) STRICT;
@@ -133,7 +165,7 @@ export class Gateway {
     if (url !== route || auth.length !== this.worker.length || !timingSafeEqual(auth, this.worker))
       return { status: 403 };
     if (body?.model !== "company") return { status: 400 };
-    const data = payload(this.policy.model, body);
+    const data = payload(this.policy, body);
     if (!data) return { status: 400 };
     if (!this.key) return { status: 503 };
     return this.complete(this.key, data, body.stream === true, "chat");
@@ -162,7 +194,7 @@ export class Gateway {
         method: "POST",
         headers: { authorization: "Bearer " + key, "content-type": "application/json" },
         redirect: "manual",
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(280000),
         body: JSON.stringify(data),
       });
       if (!res.ok) {

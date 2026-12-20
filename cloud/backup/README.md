@@ -14,7 +14,11 @@ The snapshot records the VM hostname. [Retention](https://restic.readthedocs.io/
 
 Use the [owner operations](../../plugins/1ma-cloud/README.md). `recover-data` runs under systemd with the same exclusive lock as nightly copies. The recovery stops the health timer and any running probe, blocks automatic service starts across reboots, stops the server and proxy and moves current trees into `/var/lib/1ma-backup/previous`. Allow room for the old and restored trees together. After verification the recovery sets the Bots intake gate and expires pending outward cards in one offline transaction before allowing any service start. Only healthy service starts release the saved trees. The health timer starts again even on failure.
 
-If the command fails, check service state first. A blocked recovery leaves the services stopped. Preserve the private saved trees. An administrator must inspect the failure and move any partial restore and the previous trees to separate private storage before retrying. Keep the restart block in place. Never start the restored bot by hand. Recheck access and external actions with the owner before resuming. Each database, including the proxy ledger, returns to its copy time. Reconcile later vendor spend before allowing new model calls.
+Recovery and rollback keep the current proxy usage database and its SQLite journal when present. This retains spend recorded since the snapshot. Other databases and the vendor key return to their copy time.
+
+A failure before publication puts the complete live trees back and restarts the services. The command still reports failure. Retry with a verified snapshot. If an update candidate failed and its fallback restore also failed, its potentially migrated trees stay private in `previous`. When the roots are empty, retry with `recover-data` on the old release. After a successful retry the saved candidate remains for inspection and blocks further replacements until an administrator archives it.
+
+A partial publication stays blocked. Keep services stopped and preserve the private saved trees. An administrator must inspect the failure and move the partial restore to separate private storage before retrying. Never start the restored bot by hand. Recheck access and external actions with the owner before resuming.
 
 ## Offline restore primitive
 

@@ -5,7 +5,10 @@ service=${1:?service account}
 binary=${2:?standalone OpenCode executable}
 [[ $EUID = 0 && $service =~ ^[a-z0-9][a-z0-9_-]*$ && $service != 1ma-worker ]]
 [[ $(id -u "$service") != 0 && -x "$binary" ]]
-for tool in bwrap socat sudo visudo systemd-tmpfiles; do command -v "$tool" >/dev/null; done
+if [[ ! -x /usr/bin/pdftotext ]]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends poppler-utils </dev/null
+fi
+for tool in pdftotext bwrap socat sudo visudo systemd-tmpfiles; do command -v "$tool" >/dev/null; done
 /usr/bin/python3 -I -c 'import seccomp'
 here=$(dirname "$(realpath "$0")")
 root=/opt/1ma-worker

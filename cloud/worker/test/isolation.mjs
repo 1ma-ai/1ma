@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -52,12 +52,38 @@ async function smoke(task) {
     assert.equal((await request(1, "initialize", { protocolVersion: 1 })).protocolVersion, 1);
     const { sessionId } = await request(2, "session/new", { cwd: "/", mcpServers: [] });
     assert.ok(sessionId);
-    if (task) {
-      const result = await request(3, "session/prompt", {
+    const reopen = async (id) => {
+      const result = await request(id, "session/prompt", {
         sessionId,
         prompt: [{ type: "text", text: "smoke" }],
       });
+      return result.reopened;
+    };
+    if (task === "relaunch") return await reopen(3);
+    if (task) {
+      const folder = "/var/lib/1ma/data/thread-storage/thr_fixture/Attachments";
+      mkdirSync(folder, { recursive: true });
+      const file = path.join(folder, "invoice 1.csv");
+      writeFileSync(file, "invoice,42");
+      const outside = path.join(root, "unrelated");
+      writeFileSync(outside, "unrelated");
+      const link = path.join(folder, "alias");
+      symlinkSync(outside, link);
+      const result = await request(3, "session/prompt", {
+        sessionId,
+        prompt: [
+          { type: "text", text: "smoke" },
+          ...[file, outside, link].map((name) => ({
+            type: "resource_link",
+            uri: "file://" + name,
+            name: path.basename(name),
+          })),
+        ],
+      });
       assert.equal(result.stopReason, "end_turn");
+      assert.deepEqual(result.documents, ["invoice,42"]);
+      assert.deepEqual(result.limit, { context: 32768, output: 8192 });
+      return await reopen(4);
     }
   } finally {
     child.stdin.end();
@@ -225,7 +251,9 @@ const isolated = (report) => {
 model.listen(18443, "127.0.0.1");
 try {
   await smoke(false);
-  await smoke(true);
+  const nextTurn = await smoke(true);
+  const nextLaunch = await smoke("relaunch");
+  assert.deepEqual([nextTurn, nextLaunch], ["invoice,42", "invoice,42"]);
   const control = await turn(true);
   assert.equal(control.connectListed, true);
   assert.equal(control.webhookListed, false);

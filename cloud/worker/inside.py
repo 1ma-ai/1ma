@@ -35,7 +35,10 @@ with socket.socket() as sock:
         "provider": {"company": {
             "npm": "@ai-sdk/openai-compatible", "name": "Company",
             "options": {"baseURL": f"http://{host}:{port}/v1", "apiKey": settings["key"]},
-            "models": {model: {"name": model}},
+            "models": {model: {
+                "name": model, "limit": settings["limit"],
+                "modalities": {"input": ["text"], "output": ["text"]},
+            }},
         }},
     }
     env = {**os.environ, "OPENCODE_CONFIG_CONTENT": json.dumps(config),

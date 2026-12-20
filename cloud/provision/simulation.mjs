@@ -88,7 +88,8 @@ const controller = new Controller({
       provider: "Example",
       endpoint: "https://127.0.0.1:18444/v1/chat/completions",
       model: "fixture",
-      context: 8192,
+      // OpenCode counts the system prompt and tool schemas before the first turn.
+      context: 32768,
       input: 100,
       output: 300,
       limit: 100000000,

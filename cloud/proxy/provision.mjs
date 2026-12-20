@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { modelLimit } from "./gateway.mjs";
 
 export function provision({ host, company, bot, policy }) {
   if (
@@ -15,7 +16,12 @@ export function provision({ host, company, bot, policy }) {
     !/^\d+:[\w-]+$/u.test(bot)
   )
     throw Error("Invalid setup");
-  const worker = { port: 18443, key: randomBytes(32).toString("hex"), model: "company" };
+  const worker = {
+    port: 18443,
+    key: randomBytes(32).toString("hex"),
+    model: "company",
+    limit: modelLimit(policy),
+  };
   return { worker, config: { host, company, bot, policy, worker } };
 }
 

@@ -4,6 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { once } from "node:events";
+import { Worker } from "node:worker_threads";
+import { model } from "../server.mjs";
+import { provision } from "../provision.mjs";
 import { Gateway } from "../gateway.mjs";
 
 const vendor = "fixture-vendor-never-disclose";
@@ -80,7 +84,11 @@ test("reject other routes, models and credentials and strip routing and billing 
   assert.equal(url, policy.endpoint);
   assert.equal(opts.redirect, "manual");
   assert.equal(opts.headers.authorization, "Bearer " + vendor);
-  assert.deepEqual(JSON.parse(opts.body), { model: "fixture", messages: request.messages });
+  assert.deepEqual(JSON.parse(opts.body), {
+    model: "fixture",
+    messages: request.messages,
+    max_tokens: 50,
+  });
 });
 test("setup rejects an invalid key and records only the refusal", async () => {
   const { gateway, db } = setup(async () => new Response(vendor, { status: 401 }));
@@ -163,4 +171,115 @@ test("UTC rollover does not release reservations in the current month", async ()
     "INSERT INTO usage (time,model,purpose,cost,outcome) VALUES(?, 'fixture','chat',1,'reserved')",
   ).run(new Date().toISOString());
   assert.equal((await call()).status, 429);
+});
+
+test("a 95-second completion settles once before the worker deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const deadline = t.mock.method(AbortSignal, "timeout", (ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  });
+  const { call, db, gateway } = setup(
+    (_, { signal }) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+        setTimeout(() => resolve(Response.json(response)), 95000);
+      }),
+  );
+  const pending = call();
+  t.mock.timers.tick(95000);
+  assert.equal((await pending).status, 200);
+  assert.deepEqual(
+    db
+      .prepare("select outcome from usage")
+      .all()
+      .map((row) => row.outcome),
+    ["ok"],
+  );
+  const [timeout] = deadline.mock.calls[0].arguments;
+  assert.ok(timeout < 300000 && model(gateway).timeout > timeout);
+});
+
+test("worker limits and vendor requests use the same output cap, independent of price", async () => {
+  const { worker: config } = provision({
+    host: "a".repeat(32) + ".setup.example",
+    company: "Fixture",
+    bot: "42:fixture",
+    policy: { ...policy, provider: "Example", context: 32768 },
+  });
+  assert.deepEqual(config.limit, { context: 32768, output: 8192 });
+  const { call, upstream } = setup();
+  await call({ ...request, max_tokens: 32000 });
+  await call({ ...request, max_tokens: 4 });
+  assert.deepEqual(
+    upstream.mock.calls.map(({ arguments: [, opts] }) => JSON.parse(opts.body).max_tokens),
+    [50, 4],
+  );
+});
+
+test("the ledger waits for a concurrent health read to finish", async (t) => {
+  const file = join(mkdtempSync(join(tmpdir(), "ledger-")), "usage.db");
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  const gateway = new Gateway(db, policy, worker, async () => Response.json(response));
+  gateway.save(vendor);
+  const reader = new Worker(
+    `
+    const {parentPort,workerData} = require("node:worker_threads");
+    const db = new (require("node:sqlite").DatabaseSync)(workerData, {readOnly: true});
+    db.exec("BEGIN; SELECT sum(cost) FROM usage");
+    parentPort.postMessage("locked");
+    parentPort.once("message", () => setTimeout(() => db.close(), 80));
+  `,
+    { eval: true, workerData: file },
+  );
+  t.after(() => reader.terminate());
+  await once(reader, "message");
+  reader.postMessage("release");
+  assert.equal(
+    (await gateway.chat("/v1/chat/completions", "Bearer " + worker, request)).status,
+    200,
+  );
+  assert.equal(db.prepare("select outcome from usage").get().outcome, "ok");
+});
+
+test("replace media with text in a resumed conversation while refusing malformed parts", async () => {
+  const { call, upstream } = setup();
+  const text = { type: "text", text: "caption" };
+  const image = { type: "image_url", image_url: { url: "data:image/jpeg;base64,AQID" } };
+  const pdf = {
+    type: "file",
+    file: { filename: "a.pdf", file_data: "data:application/pdf;base64,BAUG" },
+  };
+  const prompt = (...parts) =>
+    call({
+      ...request,
+      messages: [
+        { role: "user", content: [text, ...parts] },
+        { role: "assistant", content: "received" },
+        { role: "user", content: "follow-up" },
+      ],
+    });
+  const invalid = [
+    null,
+    { type: "image_url" },
+    { type: "image_url", image_url: { url: 42 } },
+    { type: "image_url", image_url: { url: "invalid" } },
+    { type: "file", file: { filename: "a.pdf", file_data: "invalid" } },
+    { type: "file", file: { filename: "a.pdf" } },
+    { type: "audio" },
+    { type: "text", text: 42 },
+  ];
+  const results = await Promise.all(invalid.map((part) => prompt(part)));
+  assert.ok(results.every((result) => result.status === 400));
+  assert.equal(upstream.mock.callCount(), 0);
+  assert.equal((await prompt(image, pdf)).status, 200);
+  const { messages } = JSON.parse(upstream.mock.calls[0].arguments[1].body);
+  assert.deepEqual(messages[0].content, [
+    text,
+    { type: "text", text: "[This assistant cannot view the attached image.]" },
+    { type: "text", text: "[Use pdftotext to read the attached PDF.]" },
+  ]);
+  assert.equal(messages[2].content, "follow-up");
 });

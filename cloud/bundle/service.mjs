@@ -21,6 +21,7 @@ async function configure(sdk, plugins, agents) {
   const { generalSettings } = await sdk.system.config();
   await sdk.system.updateGeneralSettings({
     ...generalSettings,
+    idleProviderSessionTimeoutMinutes: 5,
     localNetworkEnabled: false,
     machineServerUrl: null,
     machineGitCredentialsEnabled: false,

@@ -35,7 +35,7 @@ ExecStart=
 ExecStart=/opt/1ma-model/setup/caddy run --config /opt/Caddyfile
 UNIT
 "$release/cloud/proxy/install" <<JSON
-{"company":"Lipa","host":"$host","bot":"42:fixture","policy":{"provider":"Example","endpoint":"https://127.0.0.1:18444/v1/chat/completions","model":"fixture","context":100,"input":2,"output":3,"limit":1200}}
+{"company":"Lipa","host":"$host","bot":"42:fixture","policy":{"provider":"Example","endpoint":"https://127.0.0.1:18444/v1/chat/completions","model":"fixture","context":32768,"input":2,"output":3,"limit":99204}}
 JSON
 chgrp 1ma-setup /opt/key.pem
 chmod 0640 /opt/key.pem
@@ -54,7 +54,10 @@ turn=$!
 trap 'kill "$turn" 2>/dev/null || true' EXIT
 for i in {1..160}; do
   if [[ -e $home/ready ]]; then break; fi
-  kill -0 "$turn"
+  if ! kill -0 "$turn" 2>/dev/null; then
+    grep -Eo '([[:alpha:]]+Error|EADDRINUSE|ECONNREFUSED|ENOENT|EACCES|service.mjs:[0-9]+|launcher exited during startup)' /opt/turn.log | sort -u || true
+    exit 1
+  fi
   sleep 1
 done
 test -e "$home/ready"

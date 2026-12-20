@@ -9,6 +9,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -366,24 +367,7 @@ test("worker files and nested data named cache survive while private worker stat
   run("backup", [], "stage-failed");
 });
 
-test("in-place recovery fences restarts before moving data and on failed verification preserves it and restarts the health timer", (t) => {
-  const { root, dir, run } = fixture(t);
-  run("backup");
-  writeFileSync(join(root, proxy, "vendor"), "new");
-  rmSync(join(dir, "store/proxy/vendor"));
-  run("recover", ["latest"], "recovery-failed");
-  assert.equal(readFileSync(join(root, state, "previous/proxy/vendor"), "utf8"), "new");
-  assert.ok(!existsSync(join(root, service)));
-  assert.ok(existsSync(join(root, state, "blocked")));
-  const log = readFileSync(join(dir, "units"), "utf8").trim().split("\n");
-  assert.equal(log[0], "stop 1ma-health.timer");
-  assert.ok(log.includes("stop company.service 1ma-proxy.service"));
-  assert.equal(log.at(-1), "start 1ma-health.timer");
-  assert.ok(!log.some((line) => line.startsWith("start ") && line.includes("company.service")));
-});
-
-test("before the first service start a restored database is held and all pending actions have expired", (t) => {
-  const { root, dir, run } = fixture(t);
+function intake(root) {
   const folder = join(root, service, "data/plugins/1ma-bots");
   mkdirSync(folder, { recursive: true });
   const db = new DatabaseSync(join(folder, "data.db"));
@@ -391,6 +375,92 @@ test("before the first service start a restored database is held and all pending
     "create table company_intake(paused integer); insert into company_intake values(0); create table outward_cards(status text,dirty integer); insert into outward_cards values('pending',0),('sent',0),('pending',0)",
   );
   db.close();
+  return folder;
+}
+
+test("a failed verification restores live trees, restarts services and allows retry", (t) => {
+  const { root, dir, run } = fixture(t);
+  intake(root);
+  run("backup");
+  writeFileSync(join(root, proxy, "vendor"), "new");
+  rmSync(join(dir, "store/proxy/vendor"));
+  run("recover", ["latest"], "recovery-failed");
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), "new");
+  assert.ok(existsSync(join(root, service)));
+  assert.ok(!existsSync(join(root, state, "blocked")));
+  assert.ok(!existsSync(join(root, state, "previous")));
+  const log = readFileSync(join(dir, "units"), "utf8").trim().split("\n");
+  assert.equal(log[0], "stop 1ma-health.timer");
+  assert.ok(log.includes("stop company.service 1ma-proxy.service"));
+  assert.equal(log.at(-1), "start 1ma-health.timer");
+  assert.ok(log.includes("start 1ma-proxy.service company.service"));
+  writeFileSync(join(dir, "store/proxy/vendor"), sentinel);
+  run("recover", ["latest"]);
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), sentinel);
+});
+
+test("recovery keeps post-snapshot spend including the live WAL", (t) => {
+  const { root, run } = fixture(t);
+  intake(root);
+  const file = join(root, proxy, "usage.db");
+  const ledger = new DatabaseSync(file);
+  t.after(() => ledger.close());
+  ledger.exec("PRAGMA journal_mode=WAL; CREATE TABLE usage(time TEXT, cost INTEGER)");
+  const spend = ledger.prepare("INSERT INTO usage VALUES(?, ?)");
+  const now = new Date().toISOString();
+  spend.run(now, 10);
+  run("backup");
+  spend.run(now, 42);
+  run("recover", ["latest"]);
+  const live = new DatabaseSync(file, { readOnly: true });
+  t.after(() => live.close());
+  assert.equal(
+    live.prepare("SELECT sum(cost) AS total FROM usage WHERE time >= ?").get(now.slice(0, 7)).total,
+    52,
+  );
+  assert.equal(live.prepare("SELECT count(*) AS n FROM usage WHERE cost = 42").get().n, 1);
+});
+
+test("failed restic restore returns to live data and a retry succeeds", (t) => {
+  const { root, dir, run } = fixture(t);
+  intake(root);
+  run("backup");
+  writeFileSync(join(root, proxy, "vendor"), "new");
+  writeFileSync(join(dir, "fail-restore"), "");
+  run("recover", ["latest"], "recovery-failed");
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), "new");
+  assert.ok(!existsSync(join(root, state, "blocked")));
+  assert.match(readFileSync(join(dir, "units"), "utf8"), /start 1ma-proxy.service company.service/);
+  rmSync(join(dir, "fail-restore"));
+  run("recover", ["latest"]);
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), sentinel);
+});
+
+test("retry into empty roots keeps migrated candidate data private", (t) => {
+  const { root, dir, run } = fixture(t);
+  intake(root);
+  run("backup");
+  const saved = join(root, state, "previous");
+  mkdirSync(saved);
+  writeFileSync(join(root, state, "blocked"), "1");
+  writeFileSync(join(root, proxy, "vendor"), "candidate");
+  for (const [tree, path] of Object.entries({ service, proxy, worker: "var/lib/1ma-worker" }))
+    renameSync(join(root, path), join(saved, tree));
+  mkdirSync(join(root, service));
+  writeFileSync(join(dir, "fail-restore"), "");
+  run("recover", ["latest"], "recovery-failed");
+  assert.ok(existsSync(join(root, state, "blocked")));
+  assert.ok(!existsSync(join(root, proxy)));
+  rmSync(join(dir, "fail-restore"));
+  run("recover", ["latest"]);
+  assert.equal(readFileSync(join(saved, "proxy/vendor"), "utf8"), "candidate");
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), sentinel);
+  assert.ok(!existsSync(join(root, state, "blocked")));
+});
+
+test("before the first service start a restored database is held and all pending actions have expired", (t) => {
+  const { root, dir, run } = fixture(t);
+  const folder = intake(root);
   run("backup");
   writeFileSync(join(dir, "company.service"), "failed");
   run("recover", ["latest"]);
@@ -606,7 +676,8 @@ with patch.dict(stop.__globals__, run=command, BLOCKED=base/"blocked"):
 });
 
 function applyFixture(t, scenario) {
-  const { root, dir, calls } = fixture(t);
+  const { root, dir, calls, run } = fixture(t);
+  intake(root);
   const processResult = spawnSync(
     "python3",
     ["-IB", "cloud/provision/release_test.py", root, process.execPath, scenario],
@@ -616,7 +687,7 @@ function applyFixture(t, scenario) {
   const base = join(root, "opt/company");
   const builds = readdirSync(join(base, "releases")).sort();
   const current = readlinkSync(join(base, "current")).split("/").at(-1);
-  return { ...JSON.parse(processResult.stdout), root, builds, current, calls: calls() };
+  return { ...JSON.parse(processResult.stdout), root, builds, current, calls: calls(), dir, run };
 }
 
 test("a stopped Telegram bot refuses an update before pausing or stopping anything", (t) => {
@@ -667,4 +738,45 @@ test("checkpoint cleanup retains the exact rollback snapshot even with a newer o
     run.calls.filter(([op]) => op === "forget"),
     [["forget", "c".repeat(64)]],
   );
+});
+
+test("rollback keeps spend recorded after the matching checkpoint", (t) => {
+  const result = applyFixture(t, "rollback");
+  assert.equal(result.result, "rolled_back");
+  const ledger = new DatabaseSync(join(result.root, proxy, "usage.db"), { readOnly: true });
+  t.after(() => ledger.close());
+  assert.equal(ledger.prepare("select sum(cost) as total from usage").get().total, 42);
+});
+
+test("rollback restore failure before publication restarts the live release", (t) => {
+  const result = applyFixture(t, "failed-rollback");
+  assert.equal(result.result, "rollback_failed");
+  assert.equal(result.running, true);
+  assert.equal(result.current, "b".repeat(64));
+  assert.ok(existsSync(join(result.root, proxy, "usage.db")));
+  assert.ok(!existsSync(join(result.root, state, "blocked")));
+});
+
+test("failed update fallback fences candidate data and allows a nightly recovery on the old release", (t) => {
+  const result = applyFixture(t, "failed-fallback");
+  assert.equal(result.result, "recovery_failed");
+  assert.equal(result.running, false);
+  assert.equal(result.current, "a".repeat(64));
+  assert.ok(existsSync(join(result.root, state, "blocked")));
+  rmSync(join(result.dir, "fail-restore"));
+  result.run("recover", ["latest"]);
+  assert.ok(existsSync(join(result.root, state, "previous/service/migrated")));
+  assert.ok(!existsSync(join(result.root, service, "migrated")));
+});
+
+test("failed hold after publication stays fenced, even on a retry", (t) => {
+  const { root, dir, run } = fixture(t);
+  run("backup");
+  writeFileSync(join(root, proxy, "vendor"), "new");
+  run("recover", ["latest"], "recovery-failed");
+  run("recover", ["latest"], "recovery-failed");
+  assert.equal(readFileSync(join(root, state, "previous/proxy/vendor"), "utf8"), "new");
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), sentinel);
+  assert.ok(existsSync(join(root, state, "blocked")));
+  assert.doesNotMatch(readFileSync(join(dir, "units"), "utf8"), /start 1ma-proxy.service/);
 });
