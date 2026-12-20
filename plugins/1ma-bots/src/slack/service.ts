@@ -1043,6 +1043,16 @@ export function createSlack(host: SlackHost) {
     };
   };
 
+  // A message event without files takes those of its kept mention event, so
+  // whichever of the two comes first carries them.
+  const withMentionFiles = (app: SlackApp, event: unknown): unknown => {
+    const channel = textOf(field(event, "channel"));
+    const ts = textOf(field(event, "ts"));
+    if (filesOf(event).length > 0 || channel === null || ts === null) return event;
+    const files = store.pairedMentionFiles(app.botId, channel, ts);
+    return files === null ? event : { ...(event as object), files };
+  };
+
   const onEvent = async (
     botId: string,
     payload: string,
@@ -1067,7 +1077,7 @@ export function createSlack(host: SlackHost) {
         return;
       }
       case "message":
-        await onMessage(app, event, false);
+        await onMessage(app, withMentionFiles(app, event), false);
         return;
       case "app_mention":
         await onMessage(app, await typed(app, event, receivedAt, signal), true);

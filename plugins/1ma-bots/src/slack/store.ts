@@ -724,7 +724,6 @@ export class SlackStore {
         };
   }
 
-  // The channel type of a kept, not yet handled message event of that message.
   // The kept message event of a message: its channel type and its files as Slack sent them.
   pairedMessage(
     botId: string,
@@ -745,6 +744,22 @@ export class SlackStore {
     if (typeof row?.type !== "string") return null;
     const files: unknown = typeof row.files === "string" ? JSON.parse(row.files) : null;
     return { channelType: row.type, files: Array.isArray(files) ? files : null };
+  }
+
+  // The files of the kept, not yet handled mention event of that message.
+  pairedMentionFiles(botId: string, channel: string, ts: string): unknown[] | null {
+    const row = this.db
+      .prepare<[string, string, string], { files: unknown }>(
+        `SELECT json_extract(payload, '$.event.files') AS files FROM slack_events
+         WHERE bot_id = ? AND type = 'app_mention' AND payload IS NOT NULL
+           AND json_extract(payload, '$.event.channel') = ?
+           AND json_extract(payload, '$.event.ts') = ?
+           AND json_extract(payload, '$.event.files') IS NOT NULL
+         LIMIT 1`,
+      )
+      .get(botId, channel, ts);
+    const files: unknown = typeof row?.files === "string" ? JSON.parse(row.files) : null;
+    return Array.isArray(files) ? files : null;
   }
 
   eventHandled(botId: string, eventKey: string, at: number): void {

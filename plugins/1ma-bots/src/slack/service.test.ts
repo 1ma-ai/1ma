@@ -3249,6 +3249,25 @@ describe("files from Slack", () => {
       ["chart.png"],
     ]);
   });
+
+  it("takes the files of a message from its mention event when the message is handled first", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const file = withFile(t, "F0A1", "chart.png", five(), { mimetype: "image/png" });
+    const ts = `${t.state.now / 1000}.7000`;
+    const text = `<@${BOT_USER}> chart`;
+    const typed = t.message({ channel_type: "channel", channel: CH, text, ts });
+    const mention = t.message({ channel: CH, text, ts });
+    (mention.body.event as Record<string, unknown>).type = "app_mention";
+    (mention.body.event as Record<string, unknown>).files = [file.ref];
+    delete (mention.body.event as Record<string, unknown>).channel_type;
+    await Promise.all([typed, mention].map((each) => socket.deliver(each)));
+    await drained(t);
+    expect(t.started).toHaveLength(1);
+    expect(t.startedFiles.map((each) => each.files.map((one) => one.name))).toEqual([
+      ["chart.png"],
+    ]);
+  });
 });
 
 describe("slackAllowBase", () => {
