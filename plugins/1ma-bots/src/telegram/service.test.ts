@@ -1794,6 +1794,54 @@ describe("approvals and questions in Telegram", () => {
     ]);
   });
 
+  // An ACP agent's fetch, as bb asks it: the page is only in the title.
+  const fetchPage = (
+    title: string,
+    availableDecisions = ["allow_once", "allow_for_session", "deny"],
+    reason: string | null = null,
+  ) => ({
+    kind: "approval",
+    availableDecisions,
+    reason,
+    subject: {
+      kind: "tool_use",
+      itemId: "item_1",
+      tool: "fetch",
+      presentation: {
+        icon: { glyph: "x" },
+        label: { pending: "Fetching page", completed: "Fetched page" },
+        title,
+      },
+    },
+  });
+
+  it("allows a tool call in this task on the owner's press", async () => {
+    const t = await paired();
+    const sent = await t.ask(fetchPage("https://example.org/a"));
+    await t.press(sent, 1);
+    const [only] = t.resolutions;
+    expect(only?.resolution).toEqual({ decision: "allow_for_session", grantedPermissions: null });
+    expect(pendingInteractionResolutionSchema.safeParse(only?.resolution).success).toBe(true);
+    expect(t.edits().map((edit) => edit.text)).toEqual([
+      `${sent.params.text as string}\n\n✓ Разрешил в этой задаче Kira`,
+    ]);
+  });
+
+  it("shows what a tool call is aimed at and why, as bb's own card does", async () => {
+    const t = await paired();
+    const first = await t.ask(fetchPage("https://example.org/a"));
+    const second = await t.ask(
+      fetchPage("https://example.org/b", undefined, "For the <report>"),
+      "int_2",
+    );
+    expect(first.params.text).toMatch(
+      /<code>fetch\nFetching page\nhttps:\/\/example\.org\/a<\/code>$/u,
+    );
+    expect(second.params.text).toMatch(
+      /<code>fetch\nFor the &lt;report&gt;\nhttps:\/\/example\.org\/b<\/code>$/u,
+    );
+  });
+
   const grant = { network: { enabled: true }, fileSystem: null };
   it.each([
     [
@@ -1887,6 +1935,14 @@ describe("approvals and questions in Telegram", () => {
       },
     ],
     ["a command too long to show whole", command(`echo ${"x".repeat(DETAIL_MAX)}`)],
+    [
+      "a tool call aimed too long to show whole",
+      fetchPage(`https://example.org/${"x".repeat(DETAIL_MAX)}`),
+    ],
+    [
+      "a request the provider may allow for good, with no one-time allow",
+      fetchPage("https://example.org/a", ["allow_for_session", "deny"]),
+    ],
   ])("sends %s to 1ma, never Allow for what the owner was not shown", async (_name, payload) => {
     const t = await paired();
     const sent = await t.ask(payload);

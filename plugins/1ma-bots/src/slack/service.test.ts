@@ -1557,6 +1557,50 @@ describe("approvals and questions in Slack", () => {
     ]);
   });
 
+  // An ACP agent's fetch, as bb asks it: the page is only in the title.
+  const fetchPage = (
+    title: string,
+    availableDecisions = ["allow_once", "allow_for_session", "deny"],
+    reason: string | null = null,
+  ) => ({
+    kind: "approval",
+    availableDecisions,
+    reason,
+    subject: {
+      kind: "tool_use",
+      itemId: "item_1",
+      tool: "fetch",
+      presentation: {
+        icon: { glyph: "x" },
+        label: { pending: "Fetching page", completed: "Fetched page" },
+        title,
+      },
+    },
+  });
+
+  it("allows a tool call in this task on the owner's press", async () => {
+    const t = await asked();
+    const post = (await t.ask(fetchPage("https://example.org/a")))!;
+    await t.press(post, 1);
+    const [only] = t.resolutions;
+    expect(only?.resolution).toEqual({ decision: "allow_for_session", grantedPermissions: null });
+    expect(pendingInteractionResolutionSchema.safeParse(only?.resolution).success).toBe(true);
+    expect(t.updates().map((update) => update.args.text)).toEqual([
+      `${post.text as string}\n\n✓ Разрешил в этой задаче Kira`,
+    ]);
+  });
+
+  it("shows what a tool call is aimed at and why, as bb's own card does", async () => {
+    const t = await asked();
+    const first = (await t.ask(fetchPage("https://example.org/a")))!;
+    const second = (await t.ask(
+      fetchPage("https://example.org/b", undefined, "For the report"),
+      "int_2",
+    ))!;
+    expect(first.text).toMatch(/\nfetch\nFetching page\nhttps:\/\/example\.org\/a$/u);
+    expect(second.text).toMatch(/\nfetch\nFor the report\nhttps:\/\/example\.org\/b$/u);
+  });
+
   it.each([
     [
       "a tool call",
@@ -1656,6 +1700,15 @@ describe("approvals and questions in Slack", () => {
     const post = (await t.ask(command("x".repeat(DETAIL_MAX + 1))))!;
     expect(post.text).toBe(slackText.ru.answerIn1ma("Notifier", "Status check"));
     expect(t.buttons(post)).toEqual([]);
+    for (const [id, payload] of [
+      ["int_3", fetchPage(`https://example.org/${"x".repeat(DETAIL_MAX)}`)],
+      // With no one-time allow the provider may allow for good (ACP's allow_always).
+      ["int_4", fetchPage("https://example.org/a", ["allow_for_session", "deny"])],
+    ] as const) {
+      const pointer = (await t.ask(payload, id))!;
+      expect(pointer.text).toBe(slackText.ru.answerIn1ma("Notifier", "Status check"));
+      expect(t.buttons(pointer)).toEqual([]);
+    }
     // A file change of no named scope: the change itself is only in 1ma.
     const change = (await t.ask(
       {
