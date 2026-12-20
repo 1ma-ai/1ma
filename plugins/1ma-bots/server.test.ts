@@ -26,6 +26,7 @@ import { CLI_ROWS_MAX, RETENTION_BATCH, RETENTION_BUDGET_MS, SECTIONS_MAX } from
 import { botsRpc as sidebar5cf684b } from "./src/released/sidebar-5cf684b.js";
 import { botsRpc as sidebar8f7db7d } from "./src/released/sidebar-8f7db7d.js";
 import {
+  allRoutines,
   attachThread,
   insertRun,
   createRoutine,
@@ -40,6 +41,7 @@ import {
   runsOf,
   updateRoutine,
 } from "./src/routines/store.js";
+import { ROUTINES_SHOWN_MAX } from "./src/routines/views.js";
 import { HOOKS_PATH } from "./src/routines/hooks.js";
 import { fakeGh, ghRefusal, type FakeHook } from "./src/routines/fake-gh.js";
 import { TelegramStore } from "./src/telegram/store.js";
@@ -7748,6 +7750,36 @@ describe("routines on the owner's pages and in the terminal", () => {
       t.harness.behavior.runCli(argv, threadId === undefined ? {} : { threadId });
     return { ...t, store, make, list, row, cli };
   }
+
+  it("give one bot all its routines, also those the whole list cuts", async () => {
+    const t = await owner();
+    const own = [t.make("Weekly"), t.make("Digest")];
+    // Rows of an id that sorts before every bot's fill the whole list's cut.
+    const columns = (
+      t.store.database.prepare("PRAGMA table_info(routines)").all() as { name: string }[]
+    ).map((column) => column.name);
+    const copied = columns.map((name) =>
+      name === "id" ? "id || '_' || n" : name === "bot_id" ? "'bot_'" : name,
+    );
+    t.store.database
+      .prepare(
+        `WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?)
+         INSERT INTO routines (${columns.join(", ")})
+         SELECT ${copied.join(", ")} FROM routines, k WHERE id = ?`,
+      )
+      .run(ROUTINES_SHOWN_MAX, own[0]!.id);
+    const all = allRoutines(t.store, ROUTINES_SHOWN_MAX);
+    expect(all.total).toBe(ROUTINES_SHOWN_MAX + own.length);
+    expect(all.routines.some((each) => each.botId === t.bot.id)).toBe(false);
+    const listed = await t.rpc<{ routines: Array<Record<string, unknown>>; total: number }>(
+      "bots.v2.routines",
+      { botId: t.bot.id },
+    );
+    expect(listed.total).toBe(own.length);
+    expect(listed.routines.map((each) => each.id).toSorted()).toEqual(
+      own.map((each) => each.id).toSorted(),
+    );
+  });
 
   it("are listed with the state each one is in", async () => {
     const t = await owner();

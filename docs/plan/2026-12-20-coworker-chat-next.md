@@ -75,6 +75,7 @@ Tool `bot_send_file` for the bot's tasks, in `src/chat/` with a Telegram and a S
 - `experimental_InfoSection` label "Routines" with the count; `experimental_InfoList` (limit 5) of `experimental_InfoListRow`: name; context = "On event" or the schedule, then the state from `routineState` or the next run, as on the Routines page; trailing = the Routines page's `LifecycleControl` with the same handler (owner checks, full-access routines stay chat-only, proposed routines as on that page). Clicking a row opens `routine/<id>`; "Show in Routines" (existing text) opens the list filtered to the bot.
 - Built only from the SDK Info components and the existing routine pieces; no new styles.
 - Tests: section hidden without bot or routines; a bot whose routine sorts beyond the global cut still shows it in the section and in the filtered Routines view; rows show schedule/state; switch calls `setRoutineEnabled`; click navigates; screenshot check in a browser test.
+- As built (20.12.2026): `bots.v2.routines` takes an optional `botId` and then returns all of that bot's routines (at most 20 per bot); the section, the Routines list filtered to a bot and the count on a bot's page use it. Each row has an icon for a schedule or an event; its line is the schedule or "On event", then the state, the last event or the next run time, with existing words only. The browser test opens a bot task's Info, checks the switches, takes a screenshot and follows "Show in Routines".
 
 ## New visible texts (approved by the owner 20.12.2026)
 

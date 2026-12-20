@@ -1,8 +1,13 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
+  experimental_InfoList as InfoList,
+  experimental_InfoListRow as InfoListRow,
+  experimental_InfoSection as InfoSection,
+  experimental_useRpcKeyedQuery as useRpcKeyedQuery,
   experimental_useRpcMutation as useRpcMutation,
   experimental_useRpcQuery as useRpcQuery,
   useBbNavigate,
+  type ExperimentalThreadInfoProps,
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -350,7 +355,11 @@ export function RoutinesToolbarAndList({
   bots: readonly BotSummary[];
   coworker: string | null;
 }) {
-  const query = useRpcQuery({ contract: botsRpc, method: "bots.v2.routines", input: {} });
+  const query = useRpcQuery({
+    contract: botsRpc,
+    method: "bots.v2.routines",
+    input: coworker === null ? {} : { botId: coworker },
+  });
   const actions = useRoutineActions();
   const routines = query.data?.routines ?? null;
   const botsById = useMemo(() => new Map(bots.map((bot) => [bot.id, bot])), [bots]);
@@ -1093,10 +1102,10 @@ export function RoutinePage({ routineId }: { routineId: string }) {
 // The line on a bot's page: how many routines it has, and the way to them.
 export function CoworkerRoutinesLine({ botId }: { botId: string }) {
   const navigate = useBbNavigate();
-  const routines = useRpcQuery({ contract: botsRpc, method: "bots.v2.routines", input: {} }).data
-    ?.routines;
+  const routines = useRpcQuery({ contract: botsRpc, method: "bots.v2.routines", input: { botId } })
+    .data?.routines;
   if (routines === undefined) return null;
-  const count = routines.filter((routine) => routine.botId === botId).length;
+  const count = routines.length;
   return (
     <p className="flex items-center gap-2 text-sm">
       <span>{text.ofCoworker(count)}</span>
@@ -1110,5 +1119,91 @@ export function CoworkerRoutinesLine({ botId }: { botId: string }) {
         {text.showAll}
       </Button>
     </p>
+  );
+}
+
+// The line of a routine in a task's Info: when it runs, then what it is doing
+// or its next time, as on the Routines page.
+function routineContext(routine: RoutineSummary): string {
+  const state = routineState(routine);
+  const when = routine.onEvent ? text.onEvent : routine.schedule;
+  const then =
+    state ??
+    (routine.onEvent
+      ? routine.lastEventAt === null
+        ? null
+        : text.lastEvent(RUN_TIME.format(new Date(routine.lastEventAt)))
+      : routine.nextRunAt === null
+        ? null
+        : RUN_TIME.format(new Date(routine.nextRunAt)));
+  return then === null ? when : `${when} · ${then}`;
+}
+
+function InfoRoutineRow({
+  routine,
+  actions,
+}: {
+  routine: RoutineSummary;
+  actions: ReturnType<typeof useRoutineActions>;
+}) {
+  const [pending, setPending] = useState(false);
+  return (
+    <InfoListRow
+      leading={<Icon name={routine.onEvent ? "Zap" : "DateTime"} className="size-3" aria-hidden />}
+      leadingLabel={routine.onEvent ? text.onEvent : text.schedule}
+      name={routine.name}
+      title={routine.name}
+      context={routineContext(routine)}
+      onSelect={() =>
+        actions.navigate.toPluginPanel(PANEL_PATH, { subPath: routineRoute(routine.id) })
+      }
+      trailing={
+        <LifecycleControl
+          routine={routine}
+          disabled={pending}
+          onCheckedChange={(enabled) => {
+            setPending(true);
+            void actions.changeEnabled(routine.id, enabled).finally(() => setPending(false));
+          }}
+        />
+      }
+    />
+  );
+}
+
+// The routines of a task's bot, in the task's Info; nothing for a task with no
+// bot or a bot with no routines.
+export function ThreadRoutinesSection({ threadId }: ExperimentalThreadInfoProps) {
+  const member = useRpcKeyedQuery({
+    contract: botsRpc,
+    method: "bots.v2.forThreads",
+    keys: [threadId],
+  }).data?.[threadId];
+  const botId = member?.botId ?? null;
+  const routines = useRpcQuery({
+    contract: botsRpc,
+    method: "bots.v2.routines",
+    input: { botId: botId ?? "" },
+    enabled: botId !== null,
+  }).data?.routines;
+  const actions = useRoutineActions();
+  if (botId === null || routines === undefined || routines.length === 0) return null;
+  return (
+    <InfoSection label={text.tab} count={routines.length}>
+      <InfoList
+        items={routines}
+        getKey={(routine) => routine.id}
+        renderItem={(routine) => <InfoRoutineRow routine={routine} actions={actions} />}
+      />
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        className={cn("h-auto self-start p-0", TEXT_ACTION_CLASS)}
+        onClick={() => actions.navigate.toPluginPanel(PANEL_PATH, { subPath: `routines/${botId}` })}
+      >
+        {text.showAll}
+      </Button>
+    </InfoSection>
   );
 }

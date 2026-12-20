@@ -2781,8 +2781,12 @@ export default function botsPlugin(
       store.arrange(arrangement, seen);
       return { ok: true as const };
     },
-    "bots.v2.routines": async () => {
+    "bots.v2.routines": async ({ botId }) => {
       const { summary } = await views();
+      if (botId !== undefined) {
+        const own = routinesOf(store, botId);
+        return { routines: own.map(summary), total: own.length };
+      }
       const { routines: shown, total } = allRoutines(store, ROUTINES_SHOWN_MAX);
       return { routines: shown.map(summary), total };
     },
