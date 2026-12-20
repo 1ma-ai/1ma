@@ -23,6 +23,14 @@ const operations = {
   create: purchase,
   delete: target,
   restore: target,
+  backup_now: target,
+  snapshots: target,
+  recover_data: target.extend({
+    snapshot: z
+      .string()
+      .regex(/^(latest|[0-9a-f]{64})$/)
+      .optional(),
+  }),
   restart: target,
   diagnostics: target.extend({ lines: z.int().min(1).max(50).optional() }),
   restore_settings: target,
@@ -41,6 +49,8 @@ const unit = z.enum([
   "1ma-setup.service",
   "1ma-health.timer",
   "1ma-health.service",
+  "1ma-backup.timer",
+  "1ma-backup.service",
 ]);
 const count = z.int().nonnegative();
 const check = z.object({
@@ -122,7 +132,7 @@ const row = z.object({
         restarts: count,
       }),
     )
-    .max(7)
+    .max(9)
     .optional(),
   errors: z
     .array(z.object({ unit, code: z.enum(["emergency", "alert", "critical", "error"]) }))
@@ -130,13 +140,14 @@ const row = z.object({
     .optional(),
   changed: z
     .array(z.union([unit, z.enum(["1ma-bots", "1ma-auto-updates", "provider-acp", "template"])]))
-    .max(11)
+    .max(13)
     .optional(),
   port: z.int().positive().max(65535).optional(),
   expiresAt: count.optional(),
   ok: z.literal(true).optional(),
   reason: z
     .enum([
+      "recovery_failed",
       "price_changed",
       "no_token",
       "not_enrolled",
@@ -192,13 +203,33 @@ export default function plugin(bb: BbPluginApi) {
         payload,
         AbortSignal.any([
           ...(signal ? [signal] : []),
-          AbortSignal.timeout(op === "restart" || op === "key_link" ? 330000 : 90000),
+          AbortSignal.timeout(
+            op === "recover_data" || op === "backup_now"
+              ? 12100000
+              : op === "restart" || op === "key_link"
+                ? 330000
+                : 90000,
+          ),
         ]),
       );
       if (op === "list" || op === "token_add") {
         const pool = z.object({ freeTokens: count });
         const schema = op === "list" ? pool.extend({ companies: row.array().max(500) }) : pool;
         return { text: JSON.stringify(schema.parse(data)), error: false };
+      }
+      if (op === "snapshots" || op === "backup_now" || op === "recover_data") {
+        const base = row.parse(data);
+        if (!("company" in args) || args.company !== base.company) throw Error();
+        if (base.reason) return { text: strings.reasons[base.reason], error: true };
+        const output =
+          op === "snapshots"
+            ? z.object({
+                snapshots: z
+                  .array(z.object({ id: z.string().regex(/^[0-9a-f]{64}$/), time: count }))
+                  .max(100),
+              })
+            : z.object({ ok: z.literal(true) });
+        return { text: JSON.stringify(output.parse(data)), error: false };
       }
       const code = z
         .string()
@@ -249,7 +280,10 @@ export default function plugin(bb: BbPluginApi) {
             : op === "change_responsible"
               ? 3
               : 2;
-      if (argv.length !== length && !(op === "diagnostics" && argv.length === 3))
+      if (
+        argv.length !== length &&
+        !((op === "diagnostics" || op === "recover_data") && argv.length === 3)
+      )
         return { exitCode: 1, stderr: strings.usage };
       const args =
         length === 1
@@ -260,9 +294,11 @@ export default function plugin(bb: BbPluginApi) {
               ? { company, requestId: extra, cents: Number(cents), phone }
               : op === "change_responsible"
                 ? { company, phone: extra }
-                : op === "diagnostics" && extra !== undefined
-                  ? { company, lines: Number(extra) }
-                  : { company };
+                : op === "recover_data" && extra !== undefined
+                  ? { company, snapshot: extra }
+                  : op === "diagnostics" && extra !== undefined
+                    ? { company, lines: Number(extra) }
+                    : { company };
       if (!operations[op].safeParse(args).success) return { exitCode: 1, stderr: strings.usage };
       const result = await request(op, args, ctx.signal);
       return result.error

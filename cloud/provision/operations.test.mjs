@@ -271,3 +271,44 @@ test("the provider bootstrap key is excluded from per-company forced commands", 
   assert.ok(init.includes('restrict,command="/opt/company/operator" ' + key));
   assert.ok(!init.includes(config.key));
 });
+
+test("backup, list and recovery keep only a fixed receipt or full IDs and times and exclude concurrent work", async (t) => {
+  const id = "a".repeat(64),
+    time = 1700000000;
+  const { promise, resolve } = Promise.withResolvers();
+  const { request, create, controller } = setup(t, (_, body) => {
+    if (body.op === "backup_now") return promise;
+    if (body.op === "snapshots")
+      return { snapshots: [{ id, time, paths: ["SENTINEL"] }], secret: "SENTINEL" };
+    if (body.op === "recover_data") return { ok: true, secret: "SENTINEL" };
+    throw Error();
+  });
+  await create();
+  const copy = request("backup_now");
+  assert.equal((await request("recover_data")).reason, "busy");
+  resolve({ ok: true, password: "SENTINEL" });
+  assert.equal((await copy).ok, true);
+  const list = await request("snapshots");
+  assert.deepEqual(list.snapshots, [{ id, time }]);
+  for (const snapshot of ["latest", id]) {
+    const result = await request("recover_data", { snapshot });
+    assert.equal(result.ok, true);
+    assert.equal(controller.get(company).paused, true);
+    assert.doesNotMatch(JSON.stringify([list, result, await copy]), /SENTINEL/);
+  }
+  assert.throws(() => operation({ company, op: "recover_data", snapshot: "../path" }));
+  assert.throws(() => operation({ company, op: "snapshots", path: "other" }));
+});
+
+test("a failed data recovery projects a fixed outcome", async (t) => {
+  const { request, create, controller } = setup(t, () => ({
+    reason: "recovery_failed",
+    error: "CREDENTIAL_SENTINEL",
+  }));
+  await create();
+  assert.equal((await request("recover_data")).reason, "recovery_failed");
+  assert.doesNotMatch(
+    JSON.stringify(controller.db.prepare("select * from audit").all()),
+    /SENTINEL/,
+  );
+});

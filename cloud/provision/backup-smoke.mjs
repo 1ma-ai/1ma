@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -65,6 +66,15 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     assert.equal(checks.telegram.code, code);
     assert.equal(checks.backup.code, "ok");
   };
+  const requests = channel("http.server.request.start");
+  let active = 0,
+    peak = 0;
+  const observe = ({ request, response }) => {
+    if (!request.url.endsWith("/getUpdates")) return;
+    peak = Math.max(peak, ++active);
+    response.once("close", () => active--);
+  };
+  requests.subscribe(observe);
   let deliveries = 0;
   const sink = createServer((req, res) => {
     deliveries++;
@@ -79,17 +89,20 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     sudo("-u", "1ma-worker", "touch", "/var/lib/1ma-worker/retained");
     assert.equal((await request("backup_now")).ok, true);
     await poll("ok");
+    console.log("Nightly service stored the copy and health reported success");
     const { snapshots } = await request("snapshots");
     const { id, time } = snapshots[0];
     assert.match(id, /^[a-f0-9]{64}$/);
     assert.ok(time > 0);
     assert.deepEqual(snapshots[0], { id, time });
     sudo("bash", "cloud/provision/storage-fixture", "isolation");
+    console.log("SFTP isolation verified");
     const confirm = () => telegram.press(owner, 9999, "oa:" + card.id);
     confirm();
     await until(() => deliveries === 1 && table("check").status === "sent");
     await poll("ok");
 
+    console.log("Confirmed one delivery to the local webhook");
     system("start", "1ma-health.service");
     system("stop", "company.service", "1ma-proxy.service");
     sudo("rm", "-rf", "/var/lib/1ma", "/var/lib/1ma-proxy", "/var/lib/1ma-worker");
@@ -132,11 +145,13 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     assert.equal(table("check").thread, card.thread);
     assert.equal(table("check").status, "expired");
     assert.equal(deliveries, 1);
+    assert.equal(peak, 1);
     await poll("ok");
     console.log(
       "Restored conversation and worker state, paused poller and expired approval verified",
     );
   } finally {
+    requests.unsubscribe(observe);
     sink.close();
   }
   await request("delete");

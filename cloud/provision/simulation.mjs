@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { fixtures, telegramRequest, clean } from "./onboarding.mjs";
 import { exerciseWatch } from "./watch-smoke.mjs";
+import { StorageBox } from "../controller/storage.mjs";
 import { Controller } from "../controller/controller.mjs";
 import { FakeHosting } from "./fake.mjs";
 import { Hetzner } from "./hetzner.mjs";
@@ -27,11 +28,34 @@ const key = readFileSync(ssh + ".pub", "utf8")
   .join(" ");
 const ip = "127.0.0.1";
 const fake = new FakeHosting();
+const command = (args, input) =>
+  execFileSync("sudo", ["bash", "cloud/provision/storage-fixture", ...args], {
+    input,
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+const keyFile = join(dir, "storage-key");
+execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-f", keyFile, "-N", ""]);
+execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-f", join(dir, "storage-host"), "-N", ""]);
+fake.addAccount = (body) =>
+  command(
+    ["create", body.home_directory, keyFile + ".pub", join(dir, "storage-host")],
+    body.password + "\n",
+  );
+fake.removeAccount = () => command(["delete"]);
 const test = await fixtures();
 const controller = new Controller({
   file: join(dir, "company.db"),
 
   telegramRequest,
+  storage: new StorageBox(
+    {
+      id: 42,
+      keyFile,
+      hostKey: readFileSync(join(dir, "storage-host.pub"), "utf8").split(" ").slice(0, 2).join(" "),
+      hosting: "fixture",
+    },
+    fake.storage.bind(fake),
+  ),
   desired: {
     zone: "setup.example",
     policy: {

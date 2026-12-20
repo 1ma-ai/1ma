@@ -1,5 +1,41 @@
 // The same HTTP contract feeds the adapter tests, controller and CI VM.
 export class FakeHosting {
+  accounts = new Map();
+  nextAccount = 1;
+  async storage(path, body, method = body ? "POST" : "GET") {
+    if (this.storageFailure) throw Error(this.storageFailure);
+    const base = "/storage_boxes/42";
+    const action = { status: "success" };
+    if (path === base)
+      return { storage_box: { id: 42, username: "u123", server: "u123.your-storagebox.de" } };
+    if (path === base + "/subaccounts" && method === "POST") {
+      if (body.access_settings.readonly || !body.access_settings.ssh_enabled || !body.password)
+        throw Error();
+      const id = this.nextAccount++;
+      const username = "u123-sub" + id;
+      await this.addAccount?.(body);
+      this.accounts.set(id, {
+        id,
+        name: body.name,
+        home_directory: body.home_directory,
+        username,
+        server: username + ".your-storagebox.de",
+      });
+      return { subaccount: { id }, action };
+    }
+    if (path.startsWith(base + "/subaccounts?name=") && method === "GET") {
+      return {
+        subaccounts: [...this.accounts.values()].filter((a) => a.name === path.split("=")[1]),
+      };
+    }
+    const id = Number(path.split("/").at(-1));
+    if (path === base + "/subaccounts/" + id && method === "DELETE" && this.accounts.has(id)) {
+      await this.removeAccount?.();
+      this.accounts.delete(id);
+      return { action };
+    }
+    throw Error("Unexpected storage request");
+  }
   calls = [];
   dns = new Map();
   open = new Set();

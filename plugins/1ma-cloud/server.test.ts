@@ -211,3 +211,55 @@ it("cloud_status keeps the Telegram failure category and drops command output", 
     await harness.lifecycle.dispose();
   }
 });
+
+it("offers a fixed backup result, lists only snapshot IDs and times and recovers by ID or latest", async () => {
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "1ma-cloud",
+    settings: { url: "http://127.0.0.1:18442", token: "scope" },
+  });
+  const id = "a".repeat(64),
+    time = 1711111111;
+  const send = vi.fn(async (_url: string, init: RequestInit) => {
+    const { op } = JSON.parse(String(init.body));
+    const result =
+      op === "snapshots" ? { snapshots: [{ id, time, paths: ["PATH_SENTINEL"] }] } : { ok: true };
+    return Response.json({
+      company: "lipa",
+      size: "CX33",
+      state: "active",
+      ...result,
+      password: "PASSWORD_SENTINEL",
+      username: "USER_SENTINEL",
+    });
+  });
+  vi.stubGlobal("fetch", send);
+  plugin(bb);
+  try {
+    for (const [op, snapshot] of [
+      ["backup_now", undefined],
+      ["snapshots", undefined],
+      ["recover_data", undefined],
+      ["recover_data", id],
+    ] as const) {
+      const args = { company: "lipa", ...(snapshot ? { snapshot } : {}) };
+      const tool = await harness.behavior.callAgentTool("cloud_" + op, args);
+      const cli = await harness.behavior.runCli([
+        op.replaceAll("_", "-"),
+        "lipa",
+        ...(snapshot ? [snapshot] : []),
+      ]);
+      expect(cli.exitCode).toBe(0);
+      expect(tool).toMatchObject({ isError: false });
+      expect(JSON.stringify([tool, cli])).not.toContain("SENTINEL");
+      expect(JSON.parse(cli.stdout)).toEqual(
+        op === "snapshots" ? { snapshots: [{ id, time }] } : { ok: true },
+      );
+      for (const [, init] of send.mock.calls.slice(-2))
+        expect(JSON.parse(String(init.body))).toEqual({ op, ...args });
+    }
+    expect((await harness.behavior.runCli(["recover-data", "lipa", "--target"])).exitCode).toBe(1);
+    expect(send).toHaveBeenCalledTimes(8);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});

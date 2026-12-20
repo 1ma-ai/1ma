@@ -41,6 +41,13 @@ echo "$worker_digest  worker/opencode" | sha256sum -c -
 service/cloud/worker/install cloud-service "$PWD/worker/opencode"
 mv /opt/1ma-worker/{launcher,acp}.py
 install -m 755 launcher /opt/1ma-worker/launcher.py
+cp -a service/cloud/backup /opt/1ma-backup
+/opt/1ma-backup/install <incoming/proxy
+install -m 644 /opt/1ma-backup/1ma-backup.{service,timer} /etc/systemd/system/
+for unit in company.service 1ma-proxy.service; do
+  install -d -m 755 "/etc/systemd/system/$unit.d"
+  install -m 644 /opt/1ma-backup/restore.conf "/etc/systemd/system/$unit.d/"
+done
 service/cloud/proxy/install <incoming/proxy
 rm incoming/proxy
 cmp service/cloud/worker/provider.json /opt/1ma-worker/provider.json
@@ -51,5 +58,5 @@ unshare --net -- bash -ec '
 '
 install -m 644 service/cloud/health/1ma-health.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now company.service 1ma-health.timer
+systemctl enable --now company.service 1ma-health.timer 1ma-backup.timer
 touch installed

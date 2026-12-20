@@ -1,9 +1,10 @@
 #!/usr/bin/python3 -I
-"""Nightly company backup and offline recovery on a fresh VM."""
+"""Nightly company backup and offline recovery on the company VM."""
 from contextlib import closing, contextmanager
 from datetime import datetime
 import fcntl
 import grp
+from itertools import combinations
 import json
 import os
 from pathlib import Path
@@ -48,6 +49,10 @@ def credentials(path):
                 if not line or line.startswith("#"):
                     continue
                 key, sep, value = line.partition("=")
+                if sep and key == "SFTP_PASSWORD" and value:
+                    env["SSH_ASKPASS_REQUIRE"] = "force"
+                    env["SSH_ASKPASS"] = "/opt/1ma-backup/askpass"
+                    continue
                 if not sep or not re.fullmatch(r"(RESTIC|AWS)_[A-Z0-9_]+", key) or key in env:
                     sys.exit("credentials-invalid")
                 env[key] = value
@@ -59,8 +64,14 @@ def credentials(path):
 def restic(env, command, *args, cwd=None):
     with errors(command + "-failed"):
         output = subprocess.PIPE if command == "snapshots" else subprocess.DEVNULL
+        ssh = []
+        if "SSH_ASKPASS" in env:
+            ssh = ["-o", "sftp.args=-F /dev/null -oStrictHostKeyChecking=yes "
+                   "-oUserKnownHostsFile=/etc/1ma-backup.hosts -oGlobalKnownHostsFile=/dev/null "
+                   "-oPreferredAuthentications=password -oNumberOfPasswordPrompts=1 "
+                   "-oConnectTimeout=20 -oServerAliveInterval=30"]
         return subprocess.run(
-            ["restic", command, *args], env=env, cwd=cwd, check=True,
+            ["restic", command, *ssh, *args], env=env, cwd=cwd, check=True,
             stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
         ).stdout
 
@@ -103,7 +114,7 @@ def stage(source, dest, owners, tree=None):
             if tree == "proxy" and name == "vendor.new":
                 continue
             payload = tree == "service" and name in {"release", "releases", "worker", "worker-payloads"}
-            if (name in SKIP_DIRS or payload) and child.is_dir():
+            if (payload or (tree and name in SKIP_DIRS) or child.parts[-3:] == ("1ma", "data", "cache")) and child.is_dir():
                 continue
             stage(child, dest / name, owners)
     elif stat.S_ISREG(mode):
@@ -132,13 +143,35 @@ def mark(path, value):
             Path(file.name).unlink(missing_ok=True)
 
 
+def stage_worker(folder, owners):
+    # A running task controls its tree, including symlinks. Never traverse it as root.
+    user = pwd.getpwnam("1ma-worker")
+    if not user.pw_uid or not user.pw_gid:
+        raise ValueError()
+    with tempfile.TemporaryDirectory(dir=folder) as work:
+        os.chown(work, user.pw_uid, user.pw_gid)
+        result = subprocess.run(
+            ["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "worker"],
+            user=user.pw_uid, group=user.pw_gid, extra_groups=[], check=True, cwd=work,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        owners["entries"] += int(result.stdout)
+        owners["users"].add(user.pw_uid)
+        owners["groups"].add(user.pw_gid)
+        (Path(work) / "worker").rename(Path(folder) / "worker")
+
+
 def backup(env, roots, state):
     with errors("stage-failed"), tempfile.TemporaryDirectory(dir=state) as folder:
         owners = {"entries": 0, "users": set(), "groups": set()}
         for name, source in roots.items():
             if not stat.S_ISDIR(source.lstat().st_mode):
                 sys.exit("stage-failed")
-            stage(source, Path(folder) / name, owners, name)
+            if name == "worker" and os.geteuid() == 0:
+                stage_worker(folder, owners)
+            else:
+                stage(source, Path(folder) / name, owners, name)
         # System accounts may receive different numeric IDs on a replacement VM.
         (Path(folder) / "owners.json").write_text(json.dumps({
             "entries": owners["entries"],
@@ -224,23 +257,81 @@ def restore(env, roots, state, requested):
     mark(state / "restored-from", json.dumps({"snapshot": snapshot, "time": int(time.time())}))
 
 
+def system(*args):
+    subprocess.run(["systemctl", *args], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=360)
+
+
+def hold(home):
+    path = home / "data/plugins/1ma-bots/data.db"
+    if path.resolve(strict=True) != path:
+        raise ValueError()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db, db:
+        if db.execute("UPDATE company_intake SET paused=1").rowcount != 1:
+            raise ValueError()
+        db.execute("UPDATE outward_cards SET status='expired',dirty=1 WHERE status='pending'")
+
+
+def recover(env, roots, state, requested):
+    previous = state / "previous"
+    blocked = state / "blocked"
+    timer = "1ma-health.timer"
+    services = ("company.service", "1ma-proxy.service")
+    try:
+        system("stop", timer)
+        system("stop", "1ma-health.service")
+        if previous.exists():
+            raise ValueError()
+        mark(blocked, 1)
+        system("stop", *services)
+        system("stop", "1ma-gate@*.service")
+        require_stopped()
+        previous.mkdir(mode=0o700)
+        for name, path in roots.items():
+            if path.exists():
+                path.rename(previous / name)
+        restore(env, roots, state, requested)
+        hold(roots["service"])
+        blocked.unlink()
+        system("start", *reversed(services))
+        system("is-active", "--quiet", "company.service")
+        system("is-active", "--quiet", "1ma-proxy.service")
+    except (Exception, SystemExit):
+        mark(blocked, 1)
+        system("stop", *services)
+        sys.exit("recovery-failed")
+    finally:
+        system("start", timer)
+    shutil.rmtree(previous)
+
+
 def run(action, args, root):
     os.umask(0o077)
     with errors("operation-failed"):
-        if (action, len(args)) not in {("backup", 0), ("restore", 2)}:
+        if (action, len(args)) not in {("backup", 0), ("restore", 2), ("recover", 1),
+                                      ("snapshots", 0), ("init", 0)}:
             sys.exit("usage")
         env = credentials(root / "etc/1ma-backup.env")
-        target = root if action == "backup" else Path(args[1]).resolve(strict=True)
+        if action == "init":
+            restic(env, "init")
+            return
+        if action == "snapshots":
+            rows = json.loads(restic(env, "snapshots", "--json", "--tag", TAG))
+            snapshots = [{"id": row["id"], "time": int(datetime.fromisoformat(row["time"]).timestamp())}
+                         for row in rows if re.fullmatch("[a-f0-9]{64}", row["id"])]
+            print(json.dumps(sorted(snapshots, key=lambda row: -row["time"])[:100]))
+            return
+        target = Path(args[1]).resolve(strict=True) if action == "restore" else root
         paths = json.loads(Path(__file__).with_name("paths.json").read_text())
-        if set(paths) != {"service", "proxy"}:
+        if set(paths) != {"service", "proxy", "worker"}:
             sys.exit("paths-invalid")
         roots = {name: target / Path(path).relative_to("/") for name, path in paths.items()}
         state = target / STATE
-        service, proxy = roots.values()
-        if any(path.resolve() != path for path in (state, service, proxy)):
+        locations = (state, *roots.values())
+        if any(path.resolve() != path for path in locations):
             sys.exit("target-not-empty" if action == "restore" else "paths-invalid")
         if any(a.is_relative_to(b) or b.is_relative_to(a)
-               for a, b in ((service, proxy), (service, state), (proxy, state))):
+               for a, b in combinations(locations, 2)):
             sys.exit("paths-invalid")
         if action == "restore":
             require_stopped()
@@ -250,7 +341,11 @@ def run(action, args, root):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if action == "backup":
+                if (state / "blocked").exists():
+                    sys.exit("recovery-incomplete")
                 backup(env, roots, state)
+            elif action == "recover":
+                recover(env, roots, state, args[0])
             else:
                 restore(env, roots, state, args[0])
         finally:
@@ -262,7 +357,18 @@ def terminate(*_):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["worker"] and os.geteuid() != 0:
+        os.umask(0o077)
+        metadata = {"entries": 0, "users": set(), "groups": set()}
+        stage(Path("/var/lib/1ma-worker"), Path("worker"), metadata, "worker")
+        if metadata["users"] != {os.geteuid()} or metadata["groups"] != {os.getegid()}:
+            sys.exit("worker-invalid")
+        print(metadata["entries"])
+        sys.exit(0)
     if os.geteuid() != 0:
         sys.exit("root-required")
     signal.signal(signal.SIGTERM, terminate)
-    run(Path(sys.argv[0]).name, sys.argv[1:], Path("/"))
+    action, args = Path(sys.argv[0]).name, sys.argv[1:]
+    if action == "backup" and args and args[0] in {"init", "recover", "snapshots"}:
+        action, *args = args
+    run(action, args, Path("/"))

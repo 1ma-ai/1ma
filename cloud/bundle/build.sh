@@ -14,7 +14,8 @@ tar -xzf "$archive" -O opencode > "$out/opencode"
 chmod 755 "$out/opencode"
 install -m755 "$(command -v node)" "$root/bin/"
 cp manifest.mjs policy.mjs provider.mjs service.mjs "$root/"
-mkdir -p "$root/cloud/"{proxy,setup,health}
+mkdir -p "$root/cloud/"{proxy,setup,health,backup}
+cp -a ../backup/{backup,restore,askpass,install,paths.json,restore.conf,*.service,*.timer} "$root/cloud/backup/"
 # Same Caddy build as plugins/1ma-gateway/src/binaries.ts.
 caddy=$RUNNER_TEMP/caddy.tar.gz
 curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz" -o "$caddy"

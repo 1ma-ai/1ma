@@ -1,0 +1,27 @@
+#!/usr/bin/python3 -I
+"""Install the SSH stream's private storage profile as root, before services start."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+os.umask(0o077)
+try:
+    profile = json.load(sys.stdin)["backup"]
+    user, host = profile["username"], profile["server"]
+    key, password, secret = profile["hostKey"], profile["password"], profile["resticPassword"]
+    if not (re.fullmatch(r"u[0-9]+-sub[0-9]+", user) and host == user + ".your-storagebox.de"
+            and re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}", key)
+            and re.fullmatch(r"[a-f0-9]{48}Aa1!", password) and re.fullmatch(r"[a-f0-9]{64}", secret)):
+        raise ValueError()
+    with Path("/etc/1ma-backup.hosts").open("x") as known:
+        known.write(f"[{host}]:23 {key}\n")
+    with Path("/etc/1ma-backup.env").open("x") as env:
+        env.write(f"RESTIC_REPOSITORY=sftp://{user}@{host}:23/repo\n"
+                  f"RESTIC_PASSWORD={secret}\nSFTP_PASSWORD={password}\n")
+    subprocess.run(["/opt/1ma-backup/backup", "init"], check=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+except Exception:
+    sys.exit("backup-install-failed")

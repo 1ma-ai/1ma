@@ -65,6 +65,7 @@ assert "RESTIC_PASSWORD" not in os.environ
 base = Path(__file__).parent
 with (base/"units").open("a") as log:
     print(" ".join(sys.argv[1:]), file=log)
+if sys.argv[1] in {"start", "stop", "is-active"}: sys.exit(0)
 assert sys.argv[1] == "show"
 unit = base/sys.argv[-1]
 print(unit.read_text() if unit.exists() else "inactive")
@@ -77,7 +78,7 @@ function fixture(t) {
   const target = join(dir, "fresh");
   const env = join(root, "etc/1ma-backup.env");
   const marker = join(root, state, "last-success");
-  for (const name of ["etc", state, proxy, service + "/data"]) {
+  for (const name of ["etc", state, proxy, "var/lib/1ma-worker", service + "/data"]) {
     mkdirSync(join(root, name), { recursive: true, mode: 0o700 });
   }
   mkdirSync(target);
@@ -111,7 +112,7 @@ AWS_SECRET_ACCESS_KEY=${sentinel}
 import runpy, sys
 from pathlib import Path
 action, root, *args = sys.argv[1:]
-runpy.run_path("cloud/backup/" + action)["run"](action, args, Path(root))
+runpy.run_path("cloud/backup/backup")["run"](action, args, Path(root))
 `,
         action,
         root,
@@ -320,4 +321,101 @@ test("restore rejects a partial snapshot even when restic verifies every stored 
   for (const name of [service, proxy, state + "/restored-from"]) {
     assert.ok(!existsSync(join(target, name)));
   }
+});
+
+test("worker files and nested data named cache survive while private worker state is mandatory", (t) => {
+  const { root, dir, run } = fixture(t);
+  mkdirSync(join(root, service, "data/project/cache"), { recursive: true });
+  writeFileSync(join(root, service, "data/project/cache/one"), "1");
+  writeFileSync(join(root, "var/lib/1ma-worker/task"), "record");
+  run("backup");
+  assert.equal(readFileSync(join(dir, "store/worker/task"), "utf8"), "record");
+  assert.equal(readFileSync(join(dir, "store/service/data/project/cache/one"), "utf8"), "1");
+  rmSync(join(root, "var/lib/1ma-worker"), { recursive: true });
+  run("backup", [], "stage-failed");
+});
+
+test("in-place recovery fences restarts before moving data and on failed verification preserves it and restarts the health timer", (t) => {
+  const { root, dir, run } = fixture(t);
+  run("backup");
+  writeFileSync(join(root, proxy, "vendor"), "new");
+  rmSync(join(dir, "store/proxy/vendor"));
+  run("recover", ["latest"], "recovery-failed");
+  assert.equal(readFileSync(join(root, state, "previous/proxy/vendor"), "utf8"), "new");
+  assert.ok(!existsSync(join(root, service)));
+  assert.ok(existsSync(join(root, state, "blocked")));
+  const log = readFileSync(join(dir, "units"), "utf8").trim().split("\n");
+  assert.equal(log[0], "stop 1ma-health.timer");
+  assert.ok(log.includes("stop company.service 1ma-proxy.service"));
+  assert.equal(log.at(-1), "start 1ma-health.timer");
+  assert.ok(!log.some((line) => line.startsWith("start ") && line.includes("company.service")));
+});
+
+test("before the first service start a restored database is held and all pending actions have expired", (t) => {
+  const { root, dir, run } = fixture(t);
+  const folder = join(root, service, "data/plugins/1ma-bots");
+  mkdirSync(folder, { recursive: true });
+  const db = new DatabaseSync(join(folder, "data.db"));
+  db.exec(
+    "create table company_intake(paused integer); insert into company_intake values(0); create table outward_cards(status text,dirty integer); insert into outward_cards values('pending',0),('sent',0),('pending',0)",
+  );
+  db.close();
+  run("backup");
+  run("recover", ["latest"]);
+  const copy = new DatabaseSync(join(folder, "data.db"), { readOnly: true });
+  assert.equal(copy.prepare("select * from company_intake").get().paused, 1);
+  assert.deepEqual(
+    copy
+      .prepare("select * from outward_cards")
+      .all()
+      .map((row) => [row.status, row.dirty]),
+    [
+      ["expired", 1],
+      ["sent", 0],
+      ["expired", 1],
+    ],
+  );
+  copy.close();
+  assert.ok(!existsSync(join(root, state, "previous")));
+  assert.ok(!existsSync(join(root, state, "blocked")));
+  assert.match(readFileSync(join(dir, "units"), "utf8"), /start 1ma-proxy.service company.service/);
+});
+
+test("SFTP errors cannot echo a password and listing discards names and paths", (t) => {
+  const { root, dir, env, calls } = fixture(t);
+  const credential = "SFTP_CREDENTIAL_SENTINEL";
+  writeFileSync(
+    env,
+    "RESTIC_REPOSITORY=sftp:fixture:repo\nRESTIC_PASSWORD=RESTIC_SENTINEL\nSFTP_PASSWORD=" +
+      credential +
+      "\n",
+  );
+  writeFileSync(
+    join(dir, "restic"),
+    `#!/usr/bin/python3 -I
+import os,json,sys
+assert os.environ["SSH_ASKPASS_REQUIRE"]=="force"
+assert "StrictHostKeyChecking=yes" in str(sys.argv)
+assert "SFTP_PASSWORD" not in os.environ
+assert "SENTINEL" not in str(sys.argv)
+print("SFTP_CREDENTIAL_SENTINEL",os.environ["RESTIC_PASSWORD"],file=sys.stderr)
+print(json.dumps([{"id":"${snapshot}","time":"2026-09-11T00:00:00Z","paths":["private"],"hostname":"secret"}]))
+`,
+  );
+  const out = spawnSync(
+    "python3",
+    [
+      "-IB",
+      "-c",
+      'import sys,runpy,pathlib;runpy.run_path("cloud/backup/backup")["run"]("snapshots",[],pathlib.Path(sys.argv[1]))',
+      root,
+    ],
+    { encoding: "utf8", env: { PATH: dir + ":/usr/bin:/bin" } },
+  );
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stderr, "");
+  assert.deepEqual(JSON.parse(out.stdout), [
+    { id: snapshot, time: Date.parse("2026-09-11T00:00:00Z") / 1000 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(calls()), /SENTINEL/);
 });

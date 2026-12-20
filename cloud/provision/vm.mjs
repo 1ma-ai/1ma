@@ -195,7 +195,9 @@ function restoreUnits() {
             ? "proxy/"
             : unit.startsWith("1ma-health.")
               ? "health/"
-              : "setup/") +
+              : unit.startsWith("1ma-backup.")
+                ? "backup/"
+                : "setup/") +
           unit);
     const dest = "/etc/systemd/system/" + unit;
     const desired = readFileSync(source);
@@ -210,14 +212,15 @@ function restoreUnits() {
   if (changed.length) {
     execFileSync("systemctl", ["daemon-reload"], options);
   }
-  const timer = "1ma-health.timer";
-  if (changed.includes(timer)) execFileSync("systemctl", ["restart", timer], options);
-  try {
-    execFileSync("systemctl", ["is-enabled", "--quiet", timer], options);
-    execFileSync("systemctl", ["is-active", "--quiet", timer], options);
-  } catch {
-    execFileSync("systemctl", ["enable", "--now", timer], options);
-    if (!changed.includes(timer)) changed.push(timer);
+  for (const timer of ["1ma-health.timer", "1ma-backup.timer"]) {
+    if (changed.includes(timer)) execFileSync("systemctl", ["restart", timer], options);
+    try {
+      execFileSync("systemctl", ["is-enabled", "--quiet", timer], options);
+      execFileSync("systemctl", ["is-active", "--quiet", timer], options);
+    } catch {
+      execFileSync("systemctl", ["enable", "--now", timer], options);
+      if (!changed.includes(timer)) changed.push(timer);
+    }
   }
   return changed;
 }
@@ -231,6 +234,34 @@ async function operate(input) {
       };
     case "diagnostics":
       return diagnostics(input.lines);
+    case "backup_now":
+      execFileSync("systemctl", ["start", "1ma-backup.service"], { ...options, timeout: 11000000 });
+      return { ok: true };
+    case "snapshots":
+      return {
+        snapshots: JSON.parse(
+          execFileSync("/opt/1ma-backup/backup", ["snapshots"], { ...options, timeout: 60000 }),
+        ),
+      };
+    case "recover_data":
+      try {
+        execFileSync(
+          "systemd-run",
+          [
+            "--wait",
+            "--quiet",
+            "--collect",
+            "--unit=1ma-recover",
+            "/opt/1ma-backup/backup",
+            "recover",
+            input.snapshot,
+          ],
+          { ...options, timeout: 11900000 },
+        );
+        return { ok: true };
+      } catch {
+        return { reason: "recovery_failed" };
+      }
     case "restart":
       execFileSync("systemctl", ["restart", "company.service"], { ...options, timeout: 270000 });
       return { ok: true };
