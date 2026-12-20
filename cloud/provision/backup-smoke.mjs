@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { BOT_USER } from "../../e2e/bots/telegram.mjs";
 
 const sudo = (...args) => execFileSync("sudo", args, { encoding: "utf8" }).trim();
@@ -120,7 +121,15 @@ export async function exerciseBackup(controller, fake, request, telegram) {
 
     console.log("Confirmed one delivery to the local webhook");
     system("start", "1ma-health.service");
-    system("stop", "company.service", "1ma-proxy.service");
+    // This process also serves Telegram. Drain the old poll during shutdown
+    // so it can't arrive in the restored company's observation window.
+    await promisify(execFile)("sudo", [
+      "systemctl",
+      "stop",
+      "company.service",
+      "1ma-proxy.service",
+    ]);
+    await until(() => active === 0);
     sudo("rm", "-rf", "/var/lib/1ma", "/var/lib/1ma-proxy", "/var/lib/1ma-worker");
     const polls = () => telegram.sent("getUpdates").length;
     const before = polls();
