@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -53,11 +53,26 @@ async function smoke(task) {
     const { sessionId } = await request(2, "session/new", { cwd: "/", mcpServers: [] });
     assert.ok(sessionId);
     if (task) {
+      const folder = "/var/lib/1ma/data/thread-storage/thr_fixture/Attachments";
+      mkdirSync(folder, { recursive: true });
+      const file = path.join(folder, "invoice 1.csv");
+      writeFileSync(file, "invoice,42");
+      const outside = path.join(root, "unrelated");
+      writeFileSync(outside, "unrelated");
+      const link = path.join(folder, "alias");
+      symlinkSync(outside, link);
       const result = await request(3, "session/prompt", {
         sessionId,
-        prompt: [{ type: "text", text: "smoke" }],
+        prompt: [
+          { type: "text", text: "smoke" },
+          ...[file, outside, link].map((name) => ({
+            type: "resource_link", uri: "file://" + name, name: path.basename(name),
+          })),
+        ],
       });
       assert.equal(result.stopReason, "end_turn");
+      assert.deepEqual(result.documents, ["invoice,42"]);
+      assert.deepEqual(result.limit, {context: 32768, output: 8192});
     }
   } finally {
     child.stdin.end();

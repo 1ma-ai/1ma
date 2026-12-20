@@ -43,16 +43,17 @@ group=/sys/fs/cgroup/system.slice/company.service
 test "$(sudo -u cloud-service cat "$group/workers/pids.max")" = 256
 test "$(sudo -u cloud-service cat "$group/workers/memory.max")" = 4294967296
 # Bound the synthetic workload even if the containment under test regresses.
-echo 134217728 | sudo tee "$group/workers/memory.max"
+echo 268435456 | sudo tee "$group/workers/memory.max"
 cat > "$TMPDIR/hog" <<'PY'
 #!/usr/bin/python3 -I
-blocks = [bytearray(1024 * 1024) for _ in range(256)]
+import json, sys
+for line in sys.stdin:
+    if json.loads(line)["method"] == "session/prompt":
+        blocks = [bytearray(1024 * 1024) for _ in range(320)]
+    print('{"id":1,"result":{}}', flush=True)
 PY
 sudo install -m 750 -g 1ma-worker "$TMPDIR/hog" /opt/1ma-worker/opencode
-sudo bash -ec '
-  echo $$ > "$1/server/cgroup.procs"
-  exec setpriv --reuid=cloud-service --regid=cloud-service --init-groups env -i PATH=/usr/bin:/bin BB_THREAD_ID=thr_hog /opt/1ma-worker/launcher.py acp
-' test "$group" < <(sleep 30) && exit 1
+sudo timeout 60 python3 -I cloud/worker/test/neighbour.py "$group"
 sudo -u cloud-service grep -E '^oom_kill [1-9]' "$group/workers/memory.events"
 test "$pid" = "$(systemctl show -p MainPID --value company)"
 curl -fsS http://127.0.0.1:38886/health >/dev/null

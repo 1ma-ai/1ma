@@ -37,7 +37,7 @@ const settings = {
   experiments: { serverRoutes: true, pluginUpdates: false, mcpGateway: false },
   requireSignIn: true,
   routes: [],
-  generalSettings: { localNetworkEnabled: false, machineServerUrl: null },
+  generalSettings: { localNetworkEnabled: false, machineServerUrl: null, idleProviderSessionTimeoutMinutes: 5 },
 };
 const app = {
   support: { kind: "unsupported", reason: "unmanaged" },
@@ -50,6 +50,7 @@ test("read both sign-in controls and reject LAN, automatic and pending updates",
   for (const change of [
     { experiments: { ...settings.experiments, serverRoutes: false } },
     { requireSignIn: false },
+    { generalSettings: { ...settings.generalSettings, idleProviderSessionTimeoutMinutes: 30 } },
     { routes: [{}] },
     { generalSettings: { localNetworkEnabled: true } },
   ])

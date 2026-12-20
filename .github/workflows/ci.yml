@@ -28,6 +28,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Reproduce company runtime findings on the unmodified runtime
+        run: node scripts/lib/test-temp-dir.mjs node --test --test-concurrency=2 cloud/proxy/test/proxy.test.mjs scripts/lib/company-{backup,bundle}.test.mjs
       - run: pnpm run check:marketplace
       - run: pnpm run check:brand
       - run: pnpm run lint
@@ -358,6 +360,7 @@ jobs:
           sudo apt-get install -y bubblewrap socat python3-seccomp
           sudo useradd --system --create-home cloud-service
           sudo cloud/worker/install cloud-service cloud/worker/test/agent.py
+          sudo install -d -o cloud-service -m 700 /var/lib/1ma/data/thread-storage
       - name: Verify that APT refreshes the private bubblewrap executable
         run: |
           set -euo pipefail
