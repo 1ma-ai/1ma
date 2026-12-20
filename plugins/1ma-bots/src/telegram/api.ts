@@ -26,8 +26,9 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export class TelegramApiError extends Error {
   constructor(
     readonly method: string,
+    // Telegram's error_code, or the HTTP status; null when not reached.
     readonly status: number | null,
-    description: string,
+    readonly description: string,
     readonly retryAfterSeconds: number | null = null,
   ) {
     super(`Telegram ${method}: ${description}`);

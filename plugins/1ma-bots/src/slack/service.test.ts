@@ -1,7 +1,8 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { slackAgentText, slackText } from "../../strings.js";
+import { fileAgentText, slackAgentText, slackText } from "../../strings.js";
+import { sendFileTool, type FileChannel } from "../chat/send-file.js";
 import { handoffStore } from "../integration-keys.js";
 import { MIGRATIONS } from "../store.js";
 import { DETAIL_MAX } from "../chat/prompts.js";
@@ -560,6 +561,25 @@ const paused = () => {
       return gate;
     },
   };
+};
+
+// The real bot_send_file over these channels; `during.read` runs while the
+// file is being read.
+const fileTool = (files: FileChannel, during: { read: () => unknown } = { read: () => {} }) => {
+  const tool = sendFileTool({
+    channels: [files],
+    requireBot: () => "bot_a",
+    folderOf: async () => ({ hostId: "host_1", root: "/work" }),
+    read: async () => {
+      await during.read();
+      return { content: Buffer.from("offer").toString("base64"), contentEncoding: "base64" };
+    },
+  });
+  return (threadId: string) =>
+    tool.execute({ path: "/work/offer.pdf" }, { threadId }).then(
+      () => "sent",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
 };
 
 const refusal = (run: Promise<unknown>) =>
@@ -2470,8 +2490,52 @@ describe("channels in Slack", () => {
     t.turns.set("thr_s1", t.slackTurn(theirs, ours));
     expect(await kind()).toBe("refused");
     expect(await kind("thr_other")).toBe("unlinked");
-    await t.service.files.toOwner("bot_a")!(file);
+    await t.service.files.toOwner("thr_a", "bot_a")!.send(file);
     expect(t.slack.uploads.at(-1)).toMatchObject({ channel: DM, threadTs: null });
+  });
+
+  it("sends a shared thread's file by who has access when the read ends, never to the owner instead", async () => {
+    const t = await channels();
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    await t.post(`<@${BOT_USER}> make the offer`, { user: OTHER });
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    const during = { read: (): unknown => undefined };
+    const send = fileTool(t.service.files, during);
+    during.read = () => t.store.removePerson("bot_a", TEAM, OTHER);
+    expect(await send("thr_s1")).toBe(fileAgentText.notThisTurn);
+    expect(t.slack.uploads).toEqual([]);
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    during.read = async () => {
+      t.store.removePerson("bot_a", TEAM, OTHER);
+      await t.run("bot_slack_people", { action: "add", user: OTHER });
+    };
+    expect(await send("thr_s1")).toBe("sent");
+    expect(t.slack.uploads).toEqual([expect.objectContaining({ channel: CH, name: "offer.pdf" })]);
+    // The task lost its link before the call: its chat turn reaches nobody.
+    during.read = () => undefined;
+    t.store.unlinkThread("thr_s1");
+    expect(await send("thr_s1")).toBe(fileAgentText.notThisTurn);
+    expect(await send("thr_s1")).toBe(fileAgentText.notThisTurn);
+    expect(t.slack.uploads).toHaveLength(1);
+  });
+
+  it("uploads nothing to the owner when the task moves or Slack is disconnected while their DM opens", async () => {
+    const t = await channels();
+    const opening = async (meanwhile: () => void) => {
+      const release = t.hold("conversations.open");
+      const opened = t.calls("conversations.open").length;
+      const sending = fileTool(t.service.files)("thr_a");
+      await vi.waitFor(() => expect(t.calls("conversations.open")).toHaveLength(opened + 1));
+      meanwhile();
+      release();
+      return sending;
+    };
+    expect(await opening(() => t.owners.set("thr_a", "bot_b"))).toBe(
+      fileAgentText.notConnected("slack"),
+    );
+    t.owners.set("thr_a", "bot_a");
+    expect(await opening(() => t.store.forget("bot_a"))).toBe(fileAgentText.notConnected("slack"));
+    expect(t.slack.uploads).toEqual([]);
   });
 
   it("starts a thread task on a mention, answers in the thread, and takes its replies", async () => {

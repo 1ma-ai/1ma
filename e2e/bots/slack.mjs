@@ -261,7 +261,15 @@ export function fakeSlack() {
     if (upload !== null && request.method === "POST") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      const bytes = Buffer.concat(chunks);
+      const body = Buffer.concat(chunks);
+      // The library posts the file as one multipart field; keep its bytes.
+      const type = request.headers["content-type"] ?? "";
+      let bytes = body;
+      if (type.startsWith("multipart/form-data")) {
+        const form = await new Response(body, { headers: { "content-type": type } }).formData();
+        const field = [...form.values()].find((value) => typeof value !== "string");
+        bytes = field === undefined ? Buffer.alloc(0) : Buffer.from(await field.arrayBuffer());
+      }
       uploads.push({ id: upload[1], bytes });
       response.writeHead(200, { "content-type": "text/plain" });
       response.end(`OK - ${bytes.length}`);

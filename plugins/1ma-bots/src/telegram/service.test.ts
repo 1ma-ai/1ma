@@ -1,7 +1,8 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { telegramAgentText, telegramText } from "../../strings.js";
+import { fileAgentText, telegramAgentText, telegramText } from "../../strings.js";
+import { sendFileTool, type FileChannel } from "../chat/send-file.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { handoffStore } from "../integration-keys.js";
@@ -171,6 +172,25 @@ function botApi() {
     sent: (method = "sendMessage") => calls.filter((call) => call.method === method),
   };
 }
+
+// The real bot_send_file over these channels; `during.read` runs while the
+// file is being read.
+const fileTool = (files: FileChannel, during: { read: () => unknown } = { read: () => {} }) => {
+  const tool = sendFileTool({
+    channels: [files],
+    requireBot: () => "bot_a",
+    folderOf: async () => ({ hostId: "host_1", root: "/work" }),
+    read: async () => {
+      await during.read();
+      return { content: Buffer.from("offer").toString("base64"), contentEncoding: "base64" };
+    },
+  });
+  return (threadId: string) =>
+    tool.execute({ path: "/work/offer.pdf" }, { threadId }).then(
+      () => "sent",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+};
 
 function database() {
   const { bb } = createFakePluginHost({ pluginId: PLUGIN });
@@ -2466,6 +2486,42 @@ describe("people the owner lets write", () => {
     t.state.owner = false;
     expect(await t.call("bot_telegram_status")).not.toHaveProperty("people");
   });
+
+  it("refuses a DM task's file once /new or a removal took its link, sending none to the owner", async () => {
+    const t = await withIvan();
+    const during = { read: (): unknown => undefined };
+    const send = fileTool(t.telegram.files, during);
+    await t.deliver(t.message(IVAN, "make the offer"));
+    const first = t.started[0]!.threadId;
+    t.turns.set(first, t.telegramTurn(first, t.started[0]!.message));
+    expect(await send(first)).toBe("sent");
+    during.read = () => t.deliver(t.message(IVAN, "/new"));
+    expect(await send(first)).toBe(fileAgentText.notThisTurn);
+    during.read = () => undefined;
+    expect(await send(first)).toBe(fileAgentText.notThisTurn);
+    await t.deliver(t.message(IVAN, "and the table"));
+    const second = t.started[1]!.threadId;
+    t.turns.set(second, t.telegramTurn(second, t.started[1]!.message));
+    new TelegramStore(t.db).removePerson("bot_a", IVAN.id);
+    expect(await send(second)).toBe(fileAgentText.notThisTurn);
+    expect(t.api.sent("sendDocument").map((each) => each.params.chat_id)).toEqual([
+      String(IVAN.id),
+    ]);
+  });
+
+  it("names Telegram's error code when it refuses a file", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "make the offer"));
+    const thread = t.started[0]!.threadId;
+    t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+    t.api.fail("sendDocument", {
+      status: 403,
+      description: "Forbidden: bot was blocked by the user",
+    });
+    expect(await fileTool(t.telegram.files)(thread)).toBe(
+      telegramAgentText.sendFailed("403 Forbidden: bot was blocked by the user"),
+    );
+  });
 });
 
 describe("access requests", () => {
@@ -3566,7 +3622,7 @@ describe("groups", () => {
     new TelegramStore(t.db).removePerson("bot_a", IVAN.id);
     expect(await kind()).toBe("refused");
     expect(await kind("thr_other")).toBe("unlinked");
-    await t.telegram.files.toOwner("bot_a")!(file);
+    await t.telegram.files.toOwner("thr_a", "bot_a")!.send(file);
     expect(t.api.sent("sendDocument").at(-1)?.params).toMatchObject({ chat_id: String(OWNER.id) });
     expect(t.api.sent("sendDocument").at(-1)?.params).not.toHaveProperty("reply_parameters");
   });

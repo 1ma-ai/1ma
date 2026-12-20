@@ -95,7 +95,14 @@ const errorOf = (method: string, error: unknown): SlackApiError => {
     return new SlackApiError(method, "ratelimited", "ratelimited");
   if (error instanceof WebAPIHTTPError)
     return new SlackApiError(method, `http_${error.statusCode}`, `HTTP ${error.statusCode}`);
-  return new SlackApiError(method, null, error instanceof Error ? error.message : String(error));
+  // The library names the address it called (a file's one-time upload URL)
+  // in its own errors: kept out like the tokens.
+  const detail = error instanceof Error ? error.message : String(error);
+  return new SlackApiError(
+    method,
+    null,
+    detail.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s,)]+/giu, "<address>"),
+  );
 };
 
 // The libraries log through this: nothing below a warning, and every line

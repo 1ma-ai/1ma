@@ -30,7 +30,8 @@ export type FileTarget =
   // The task answers a conversation of this channel, but this turn may not
   // send there; never sent anywhere else.
   | { kind: "refused" }
-  // Connected, and the task answers no conversation of this channel.
+  // Connected, and neither the task nor this turn answers a conversation of
+  // this channel.
   | { kind: "unlinked" }
   // Not connected.
   | { kind: "absent" };
@@ -38,10 +39,16 @@ export type FileTarget =
 export interface FileChannel {
   name: ChannelName;
   target(threadId: string, botId: string): Promise<FileTarget>;
-  // The owner's direct messages; null when not connected.
-  toOwner(botId: string): ((file: OutFile) => Promise<void>) | null;
+  // The owner's direct messages, who that owner is, and the send that checks
+  // again before uploading; null when not connected.
+  toOwner(threadId: string, botId: string): Destination | null;
   sentThisHour(botId: string): number;
   noteSent(botId: string): void;
+}
+
+export interface Destination {
+  where: string;
+  send(file: OutFile): Promise<void>;
 }
 
 export interface FileFolder {
@@ -113,7 +120,7 @@ export function sendFileTool(host: SendFileHost) {
     threadId: string,
     botId: string,
     channel: ChannelName | undefined,
-  ): Promise<{ channel: FileChannel; where: string; send(file: OutFile): Promise<void> }> => {
+  ): Promise<Destination & { channel: FileChannel }> => {
     const targets = await Promise.all(
       host.channels.map(async (each) => ({ each, target: await each.target(threadId, botId) })),
     );
@@ -123,7 +130,10 @@ export function sendFileTool(host: SendFileHost) {
     );
     if (chats.length === 1) return chats[0]!;
     if (chats.length > 1) throw refusedBy(text.notThisTurn);
-    const connected = targets.filter(({ target }) => target.kind === "unlinked");
+    const connected = targets.flatMap(({ each, target }) => {
+      const owner = target.kind === "unlinked" ? each.toOwner(threadId, botId) : null;
+      return owner === null ? [] : [{ each, owner }];
+    });
     const chosen =
       channel === undefined ? connected : connected.filter(({ each }) => each.name === channel);
     if (chosen.length === 0)
@@ -132,10 +142,8 @@ export function sendFileTool(host: SendFileHost) {
         channel === undefined ? text.noChat : text.notConnected(channel),
       );
     if (chosen.length > 1) throw new BotsError("invalid", text.whichChannel);
-    const picked = chosen[0]!.each;
-    const send = picked.toOwner(botId);
-    if (send === null) throw new BotsError("conflict", text.notConnected(picked.name));
-    return { channel: picked, where: `${picked.name}:owner`, send };
+    const { each: picked, owner } = chosen[0]!;
+    return { channel: picked, where: `${picked.name}:${owner.where}`, send: owner.send };
   };
 
   return {
@@ -152,8 +160,9 @@ export function sendFileTool(host: SendFileHost) {
     ): Promise<string> => {
       const botId = host.requireBot(ctx.threadId);
       const before = await destination(ctx.threadId, botId, input.channel);
-      const used = host.channels.reduce((sum, each) => sum + each.sentThisHour(botId), 0);
-      if (used >= FILES_PER_HOUR) throw new BotsError("conflict", text.overLimit);
+      const overLimit = () =>
+        host.channels.reduce((sum, each) => sum + each.sentThisHour(botId), 0) >= FILES_PER_HOUR;
+      if (overLimit()) throw new BotsError("conflict", text.overLimit);
       const folder = await host.folderOf(ctx.threadId, ctx.signal);
       if (folder === null) throw new BotsError("conflict", text.noFolder);
       const problem = pathProblem(input.path, folder.root);
@@ -179,7 +188,11 @@ export function sendFileTool(host: SendFileHost) {
       if (bytes.byteLength > max) throw new BotsError("invalid", text.tooLarge(max));
       // Rechecked after the read: who may get it can change meanwhile.
       const after = await destination(ctx.threadId, botId, input.channel);
-      if (after.where !== before.where) throw refusedBy(text.notThisTurn);
+      if (after.where !== before.where || host.requireBot(ctx.threadId) !== botId)
+        throw refusedBy(text.notThisTurn);
+      // Counted with nothing awaited since the check: two calls at once take
+      // one slot each.
+      if (overLimit()) throw new BotsError("conflict", text.overLimit);
       after.channel.noteSent(botId);
       await after.send({ name, mimeType, bytes, caption: input.caption ?? null });
       return JSON.stringify({ sent: true, name, bytes: bytes.byteLength, to: after.channel.name });

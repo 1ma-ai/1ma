@@ -19,6 +19,7 @@ interface Fake {
   target: FileTarget["kind"];
   where?: string;
   owner?: boolean;
+  ownerWhere?: string;
   sent: OutFile[];
   toOwner: OutFile[];
   count: number;
@@ -31,6 +32,7 @@ function setup(
   const disk = new Map<string, { content: string; contentEncoding: "utf8" | "base64" }>();
   const reads: string[] = [];
   let duringRead = () => {};
+  let bot = "bot_1";
   const list: FileChannel[] = Object.entries(channels).map(([name, given]) => {
     const fake: Fake = { target: "chat", sent: [], toOwner: [], count: 0, owner: true, ...given };
     fakes.set(name as ChannelName, fake);
@@ -48,8 +50,11 @@ function setup(
           : { kind: fake.target },
       toOwner: () =>
         fake.owner === true
-          ? async (file) => {
-              fake.toOwner.push(file);
+          ? {
+              where: fake.ownerWhere ?? "owner:1",
+              send: async (file: OutFile) => {
+                fake.toOwner.push(file);
+              },
             }
           : null,
       sentThisHour: () => fake.count,
@@ -60,10 +65,11 @@ function setup(
   });
   const tool = sendFileTool({
     channels: list,
-    requireBot: () => "bot_1",
+    requireBot: () => bot,
     folderOf: async () => ({ hostId: "host_1", root: ROOT }),
     read: async (_folder, file) => {
       reads.push(file);
+      await Promise.resolve();
       duringRead();
       const found = disk.get(file);
       if (found === undefined) throw new Error(`ENOENT: ${file}`);
@@ -91,6 +97,7 @@ function setup(
     refusal,
     sent,
     onRead: (work: () => void) => (duringRead = work),
+    reassign: (to: string) => (bot = to),
   };
 }
 
@@ -139,6 +146,8 @@ describe("bot_send_file", () => {
     expect(await t.refusal({ path: `${ROOT}/missing.pdf` })).toBe(
       text.unreadable(`ENOENT: ${ROOT}/missing.pdf`),
     );
+    // The daemon refuses a directory as it does a missing file.
+    expect(await t.refusal({ path: `${ROOT}/out` })).toBe(text.unreadable(`ENOENT: ${ROOT}/out`));
     expect(t.sent()).toEqual([]);
   });
 
@@ -182,7 +191,36 @@ describe("bot_send_file", () => {
     expect(await none.refusal({ path: `${ROOT}/x.pdf` })).toBe(text.noChat);
     const ownerless = setup({ slack: { target: "unlinked", owner: false } });
     ownerless.put(`${ROOT}/x.pdf`, bytes(3));
-    expect(await ownerless.refusal({ path: `${ROOT}/x.pdf` })).toBe(text.notConnected("slack"));
+    expect(await ownerless.refusal({ path: `${ROOT}/x.pdf` })).toBe(text.noChat);
+    expect(await ownerless.refusal({ path: `${ROOT}/x.pdf`, channel: "slack" })).toBe(
+      text.notConnected("slack"),
+    );
+  });
+
+  it("does not ask for a channel that cannot reach the owner", async () => {
+    for (const [ready, waiting] of [
+      ["telegram", "slack"],
+      ["slack", "telegram"],
+    ] as const) {
+      const t = setup({
+        [ready]: { target: "unlinked" },
+        [waiting]: { target: "unlinked", owner: false },
+      });
+      t.put(`${ROOT}/x.pdf`, bytes(3));
+      expect(JSON.parse(await t.run({ path: `${ROOT}/x.pdf` })).to).toBe(ready);
+      expect(t.fakes.get(ready)!.toOwner).toHaveLength(1);
+    }
+  });
+
+  it("sends an unlinked task's file to nobody when its owner or bot changes during the read", async () => {
+    const t = setup({ telegram: { target: "unlinked" } });
+    t.put(`${ROOT}/x.pdf`, bytes(3));
+    const fake = t.fakes.get("telegram")!;
+    t.onRead(() => (fake.ownerWhere = "owner:2"));
+    expect(await t.refusal({ path: `${ROOT}/x.pdf` })).toBe(text.notThisTurn);
+    t.onRead(() => t.reassign("bot_2"));
+    expect(await t.refusal({ path: `${ROOT}/x.pdf` })).toBe(text.notThisTurn);
+    expect(t.sent()).toEqual([]);
   });
 
   it("sends nothing when the chat of the turn changes or goes during the read", async () => {
@@ -203,6 +241,21 @@ describe("bot_send_file", () => {
     t.fakes.get("slack")!.count = FILES_PER_HOUR - 1;
     await t.run({ path: `${ROOT}/x.pdf` });
     expect(await t.refusal({ path: `${ROOT}/x.pdf` })).toBe(text.overLimit);
+    expect(t.sent()).toHaveLength(1);
+  });
+
+  it("takes the last slot of the hour once when two sends run at once", async () => {
+    const t = setup();
+    t.put(`${ROOT}/x.pdf`, bytes(3));
+    t.fakes.get("telegram")!.count = FILES_PER_HOUR - 1;
+    const results = await Promise.allSettled([
+      t.run({ path: `${ROOT}/x.pdf` }),
+      t.run({ path: `${ROOT}/x.pdf` }),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({
+      reason: { message: text.overLimit },
+    });
     expect(t.sent()).toHaveLength(1);
   });
 });

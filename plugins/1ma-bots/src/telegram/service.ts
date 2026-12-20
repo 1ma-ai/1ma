@@ -68,7 +68,13 @@ import { carriesFiles, fetchFiles, type FileNote, type InboundFile } from "./med
 import { promptOf, type PromptResolution } from "./prompts.js";
 import type { TaskAttachment } from "../chat/attach.js";
 import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
-import { inputHash, chatConversationOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
+import {
+  inputHash,
+  chatConversationOf,
+  pluginInputsOf,
+  type TurnPick,
+  type TurnRequest,
+} from "../chat/turns.js";
 
 export const TELEGRAM_TOOLS = [
   "bot_telegram_connect",
@@ -1649,6 +1655,14 @@ export function createTelegram(host: TelegramHost) {
   // A file the task made: to the conversation and person of its current
   // turn, placed like a text answer; a linked task's other turns send none.
   const allowedHere = chatAllowed(host, store);
+  // Telegram's refusal for the agent: its code and its own description.
+  const refusal = (error: TelegramApiError) =>
+    new BotsError(
+      "conflict",
+      text.sendFailed(
+        error.status === null ? error.description : `${error.status} ${error.description}`,
+      ),
+    );
   // A caption as Telegram HTML, like a reply; plain when the HTML is too long.
   const captionOf = (caption: string | null): Record<string, string> => {
     if (caption === null) return {};
@@ -1673,8 +1687,7 @@ export function createTelegram(host: TelegramHost) {
       );
       return document.message_id;
     } catch (error) {
-      if (error instanceof TelegramApiError)
-        throw new BotsError("conflict", text.sendFailed(error.message));
+      if (error instanceof TelegramApiError) throw refusal(error);
       throw error;
     }
   };
@@ -1683,8 +1696,15 @@ export function createTelegram(host: TelegramHost) {
     async target(threadId, botId): Promise<FileTarget> {
       const bot = store.bot(botId);
       if (bot === null) return { kind: "absent" };
-      if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
       const requests = await host.turnRequests(threadId, { ended: false });
+      // A chat turn whose link is gone (/new, the person removed) is refused,
+      // never sent to the owner instead.
+      if (store.conversationOfThread(threadId, botId) === null)
+        return pluginInputsOf(requests, host.pluginId).some(
+          (hash) => store.conversationOfInput(hash, botId) !== null,
+        )
+          ? { kind: "refused" }
+          : { kind: "unlinked" };
       const people = new Map<number, Person>();
       const key = chatConversationOf(requests, host.pluginId, (hash) => {
         const person = store.requesterOfInput(hash, botId);
@@ -1719,12 +1739,15 @@ export function createTelegram(host: TelegramHost) {
         },
       };
     },
-    toOwner(botId) {
+    toOwner(_threadId, botId) {
       const bot = store.bot(botId);
       const owner = bot?.owner;
       if (bot === null || !owner || bot.state !== "connected") return null;
-      return async (file) => {
-        await sendFile(bot, owner.tgId, null, file);
+      return {
+        where: `owner:${owner.tgId}`,
+        send: async (file) => {
+          await sendFile(bot, owner.tgId, null, file);
+        },
       };
     },
     sentThisHour: (botId) => counted(botId, "file"),
@@ -1962,8 +1985,7 @@ export function createTelegram(host: TelegramHost) {
         try {
           await deliver(apiOf(bot), bot.owner.tgId, message);
         } catch (error) {
-          if (error instanceof TelegramApiError)
-            throw new BotsError("conflict", text.sendFailed(error.message));
+          if (error instanceof TelegramApiError) throw refusal(error);
           throw error;
         }
         return JSON.stringify({ sent: true });

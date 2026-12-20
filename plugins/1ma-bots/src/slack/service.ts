@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import {
+  fileAgentText as fileText,
   slackAgentText as text,
   slackLanguage,
   slackText,
@@ -13,7 +14,13 @@ import type { ChatFile, TaskAttachment } from "../chat/attach.js";
 import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
-import { chatConversationOf, inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
+import {
+  chatConversationOf,
+  inputHash,
+  pluginInputsOf,
+  type TurnPick,
+  type TurnRequest,
+} from "../chat/turns.js";
 import { buildReplyDocumentSummary } from "../telegram/orca/main/telegram/telegram-format.js";
 import {
   REVOKED,
@@ -1317,7 +1324,16 @@ export function createSlack(host: SlackHost) {
     async target(threadId, botId): Promise<FileTarget> {
       const app = store.app(botId);
       if (app === null) return { kind: "absent" };
-      if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
+      // A chat turn whose link is gone (the person removed) is refused, never
+      // sent to the owner instead.
+      if (store.conversationOfThread(threadId, botId) === null) {
+        const requests = await host.turnRequests(threadId, { ended: false });
+        return pluginInputsOf(requests, host.pluginId).some(
+          (hash) => store.conversationOfInput(hash, botId) !== null,
+        )
+          ? { kind: "refused" }
+          : { kind: "unlinked" };
+      }
       const turn = await answering(threadId, { ended: false });
       if (turn === null) return { kind: "refused" };
       const writers = new Set(
@@ -1338,20 +1354,33 @@ export function createSlack(host: SlackHost) {
         send: (file) => sendFile(current, conversation.channel, conversation.threadTs, file),
       };
     },
-    toOwner(botId) {
+    toOwner(threadId, botId) {
       const app = store.app(botId);
       const owner = app?.owner;
       if (app?.state !== "installed" || !owner) return null;
-      return async (file) => {
-        let channel: string;
-        try {
-          channel = await dmOf(app, owner.userId);
-        } catch (error) {
-          if (error instanceof SlackApiError)
-            throw new BotsError("conflict", text.sendFailed(error.reason));
-          throw error;
-        }
-        await sendFile(app, channel, null, file);
+      return {
+        where: `owner:${owner.userId}:${app.botToken}`,
+        send: async (file) => {
+          let channel: string;
+          try {
+            channel = await dmOf(app, owner.userId);
+          } catch (error) {
+            if (error instanceof SlackApiError)
+              throw new BotsError("conflict", text.sendFailed(error.reason));
+            throw error;
+          }
+          // Opening the DM waited on Slack: the same installation, owner and
+          // task still, or nothing is uploaded.
+          const current = store.app(botId);
+          if (
+            current?.state !== "installed" ||
+            current.botToken !== app.botToken ||
+            current.owner?.userId !== owner.userId ||
+            host.botOfThread(threadId) !== botId
+          )
+            throw new BotsError("conflict", fileText.notConnected("slack"));
+          await sendFile(app, channel, null, file);
+        },
       };
     },
     sentThisHour: (botId) => counted(botId, "file"),

@@ -134,6 +134,25 @@ describe("slackClient", () => {
     ]);
   });
 
+  it("names no upload address when Slack's file host refuses without a retry time", async () => {
+    const { fetch } = fakeFetch(({ url }) => {
+      if (url.endsWith("files.getUploadURLExternal"))
+        return json({
+          ok: true,
+          upload_url: "https://files.slack.com/upload/v1/MARKERslot",
+          file_id: "F1",
+        });
+      return new Response("", { status: 429 });
+    });
+    const error = await slackClient({ apiBase: BASE, warn: () => {}, fetch })
+      .api(TOKEN)
+      .upload({ channel: "D1", name: "x.pdf", content: Uint8Array.from([1]), comment: null })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SlackApiError);
+    expect((error as SlackApiError).reason).toContain("<address>");
+    expect(String(error)).not.toContain("MARKER");
+  });
+
   it("calls a failure to reach Slack passing, without the token", async () => {
     const { fetch } = fakeFetch(() => {
       throw new TypeError(`fetch failed with ${TOKEN}`);
