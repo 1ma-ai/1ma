@@ -65,7 +65,7 @@ function fixture(t) {
   t.after(() => f.c.close());
   return f;
 }
-test("a stale sample opens once and only a later green sample closes, even across restarts", async (t) => {
+test("a new failure supersedes a stale alert and only a later green sample closes, even across restarts", async (t) => {
   const f = fixture(t);
   f.now = 1180;
   await f.c.watch();
@@ -81,22 +81,23 @@ test("a stale sample opens once and only a later green sample closes, even acros
   f.health.lastRepair = { unit: "company.service", time: 1000, fixed: true };
   await f.c.watch();
   const open = { company: "lipa", state: "open", since: 1181, checks: ["health.stale"], id: 1 };
-  assert.deepEqual(await f.alerts(), [open]);
+  const second = { ...open, id: 2, since: 1182, checks: ["key.key-refused"] };
+  assert.deepEqual(await f.alerts(), [open, second]);
   f.health.overall = "ok";
   f.health.checks.key.code = "ok";
   await f.c.watch();
-  assert.deepEqual(await f.alerts(1), []);
+  assert.deepEqual(await f.alerts(2), []);
   f.health.time = ++f.now;
   await f.c.watch();
   f.restart();
   await f.c.watch();
-  assert.deepEqual(await f.alerts(1), [{ ...open, state: "closed", id: 2 }]);
+  assert.deepEqual(await f.alerts(2), [{ ...second, state: "closed", id: 3 }]);
   f.health.time = ++f.now;
   f.health.overall = "red";
   f.health.checks.key.code = "key-refused";
   await f.c.watch();
-  assert.deepEqual(await f.alerts(2), [
-    { ...open, id: 3, since: f.now, checks: ["key.key-refused"] },
+  assert.deepEqual(await f.alerts(3), [
+    { ...open, id: 4, since: f.now, checks: ["key.key-refused"] },
   ]);
 });
 test("three failed reads count around skips and restarts, the fourth is silent", async (t) => {
@@ -132,7 +133,7 @@ test("owner operations never wait for the watch; discard even a completed overla
   await pending;
   assert.deepEqual(await f.alerts(), []);
 });
-test("a persisted pause and non-active orders skip monitoring", async (t) => {
+test("paused companies are monitored while non-active orders are skipped", async (t) => {
   const f = fixture(t);
   await f.c.request({ company: "lipa", op: "pause" });
   f.restart();
@@ -141,14 +142,14 @@ test("a persisted pause and non-active orders skip monitoring", async (t) => {
     reads++;
     throw Error();
   };
-  await f.c.watch();
+  for (let i = 0; i < 3; i++) await f.c.watch();
   await f.c.request({ company: "lipa", op: "resume" });
   for (const state of ["off", "stopping", "removing", "restoring", "failed"]) {
     f.c.save({ ...f.order, state });
     await f.c.watch();
   }
-  assert.equal(reads, 0);
-  assert.deepEqual(await f.alerts(), []);
+  assert.equal(reads, 3);
+  assert.deepEqual((await f.alerts())[0].checks, ["health.unavailable"]);
 });
 for (const state of ["paused", "network"])
   test(state + " pollers never request a restart", async (t) => {
@@ -232,3 +233,18 @@ for (const reason of ["timeout", "exit", "json", "row"])
     status.checks.telegram.reason = "sentinel";
     assert.deepEqual(projectHealth(status).checks.telegram, { code: "unavailable" });
   });
+
+test("an open budget alert cannot mask a later outage", async (t) => {
+  const f = fixture(t);
+  f.health.overall = "red";
+  f.health.checks.budget.code = "exhausted";
+  await f.c.watch();
+  f.read = async () => {
+    throw Error();
+  };
+  for (let i = 0; i < 4; i++) await f.c.watch();
+  assert.deepEqual(
+    (await f.alerts()).map((a) => a.checks),
+    [["budget.exhausted"], ["health.unavailable"]],
+  );
+});

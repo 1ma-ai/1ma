@@ -47,6 +47,7 @@ function setup(t, cap) {
       controller.close();
       controller = new Controller(options);
     },
+    controller: () => controller,
     purchases: () => fake.calls.filter((c) => c.path === "/servers" && c.method === "POST").length,
   };
 }
@@ -212,4 +213,110 @@ test("a 503 still holds the reservation until the generation is found", async (t
   assert.equal((await s.create("lipa", "request-new")).state, "buying");
   assert.equal((await s.create("other")).reason, "cap");
   assert.equal(s.purchases(), 0);
+});
+
+test("the installer refuses an untrusted source tree before attempting privileged work", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { cpSync, mkdtempSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "source-"));
+  const file = join(dir, "install");
+  cpSync(new URL("./install", import.meta.url), file);
+  const result = spawnSync("bash", [file, "127.0.0.1", "cloud-agent", "/missing"], {
+    encoding: "utf8",
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unsafe path/);
+});
+
+test("only verified main push runs change the durable desired release used by rollout", async (t) => {
+  const { chmodSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync } =
+    await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  const dir = mkdtempSync(join(tmpdir(), "promotion-"));
+  const store = join(dir, "releases");
+  const release = "c".repeat(40);
+  const run = {
+    id: 123,
+    event: "push",
+    head_branch: "main",
+    head_sha: release,
+    path: ".github/workflows/ci.yml",
+    conclusion: "success",
+  };
+  const script = (file, text) =>
+    writeFileSync(join(dir, file), "#!/bin/bash\nset -eu\n" + text, { mode: 0o700 });
+  mkdirSync(join(dir, "bin"));
+  script("bin/node", 'test "$2" = "' + release + '"');
+  script(
+    "gh",
+    `
+case "$1" in
+ api) cat "$FIXTURE/run";;
+ run)
+   dest="\${!#}"
+   mkdir "$dest"
+   printf worker > "$dest/opencode"
+   echo "{\\"opencodeSha256\\":\\"$(sha256sum "$dest/opencode" | cut -d' ' -f1)\\"}" > "$FIXTURE/manifest.json"
+   cp "$FIXTURE/manifest.json" "$dest/"
+   tar --mtime=@0 -czf "$dest/company.tgz" -C "$FIXTURE" manifest.json bin ;;
+ attestation)
+   [[ $* == *"--source-ref refs/heads/main --source-digest $REVISION --deny-self-hosted-runners"* ]]
+   echo "$3" >> "$FIXTURE/verified"
+   test ! -f "$FIXTURE/refuse";;
+ *) exit 1;;
+esac`,
+  );
+  const promote = async (runId) => {
+    const { fileURLToPath } = await import("node:url");
+    const path = fileURLToPath(new URL("./promote", import.meta.url));
+    const output = execFileSync(path, [runId, store], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: dir + ":" + process.env.PATH, FIXTURE: dir, REVISION: release },
+    });
+    const target = JSON.parse(output);
+    const { promoted } = await import("../provision/install.mjs");
+    await promoted(store, target);
+    return { ...desired, ...target };
+  };
+  const s = setup(t);
+  await s.create();
+  await s.tick();
+  const c = s.controller();
+  c.promote = promote;
+  c.canary = "lipa";
+  const request = () => c.request({ op: "promote", runId: "123" });
+  for (const bad of [
+    { event: "pull_request" },
+    { head_branch: "side" },
+    { path: "other" },
+    { conclusion: "failure" },
+    { head_sha: "invalid" },
+    { id: 124 },
+  ]) {
+    writeFileSync(join(dir, "run"), JSON.stringify({ ...run, ...bad }));
+    assert.ok((await request()).reason);
+    assert.equal(c.desired.release, desired.release);
+  }
+  writeFileSync(join(dir, "run"), JSON.stringify(run));
+  assert.deepEqual(await request(), { release });
+  t.after(() => chmodSync(join(store, release), 0o700));
+  assert.equal(readFileSync(join(dir, "verified"), "utf8").trim().split("\n").length, 2);
+  assert.equal(c.desired.release, release);
+  assert.deepEqual(await request(), { release });
+  writeFileSync(join(dir, "refuse"), "");
+  assert.ok((await request()).reason);
+  s.restart();
+  const next = s.controller();
+  next.pruneReleases(store);
+  assert.equal(next.desired.release, release);
+  assert.equal(JSON.parse(readFileSync(join(store, release, "promotion.json"))).release, release);
+  next.canary = "lipa";
+  next.apply = async (_, target) => {
+    assert.equal(target.release, release);
+    return { result: "updated" };
+  };
+  assert.deepEqual(await next.request({ op: "rollout" }), {
+    results: [{ company: "lipa", result: "updated" }],
+  });
 });

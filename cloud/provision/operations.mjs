@@ -20,6 +20,22 @@ const keys = (obj, ...names) =>
 export function forced(input) {
   assert(record(input));
   const { op, lines, phone, template, settings } = input;
+  if (op === "connector_add") {
+    const { kind, content } = input;
+    assert(keys(input, "op", "kind", "content") && ["email", "webhook"].includes(kind));
+    assert(typeof content === "string" && Buffer.byteLength(content) <= 4096);
+    const names = new Set(
+      kind === "email"
+        ? ["SMTP_HOST", "SMTP_FROM", "SMTP_USER", "SMTP_PASSWORD"]
+        : ["WEBHOOK_URL", "WEBHOOK_TOKEN"],
+    );
+    for (const line of content.replace(/\r?\n$/u, "").split(/\r?\n/u)) {
+      const index = line.indexOf("=");
+      assert(index > 0 && names.delete(line.slice(0, index)));
+    }
+    assert(names.size === 0);
+    return { op, kind, content };
+  }
   if (op === "recover_data") {
     const snapshot = keys(input, "op") ? "latest" : input.snapshot;
     assert(

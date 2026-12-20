@@ -15,6 +15,13 @@ export function operation(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error();
   const { op, company, requestId, cents } = input;
   const fields = Object.keys(input).length;
+  if (
+    op === "promote" &&
+    fields === 2 &&
+    typeof input.runId === "string" &&
+    /^[1-9][0-9]{0,18}$/.test(input.runId)
+  )
+    return { op, runId: input.runId };
   if (op === "alerts" && fields === 2 && Number.isSafeInteger(input.after) && input.after >= 0)
     return { op, after: input.after };
   if (["rollout", "list"].includes(op) && fields === 1) return { op };
@@ -72,6 +79,7 @@ export class Controller {
     register,
     install,
     apply,
+    promote,
     canary,
     execute,
     access,
@@ -89,6 +97,7 @@ export class Controller {
       register,
       install,
       apply,
+      promote,
       canary,
       execute,
       access,
@@ -100,8 +109,11 @@ export class Controller {
     this.db.exec(`PRAGMA synchronous=FULL;
  CREATE TABLE IF NOT EXISTS tokens(bot INTEGER PRIMARY KEY,token TEXT UNIQUE,orderId TEXT UNIQUE);
  CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,company TEXT NOT NULL,record TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS selection(id INTEGER PRIMARY KEY CHECK(id=1),pins TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS audit(actor TEXT,at INTEGER,company TEXT,op TEXT,result TEXT);
  CREATE INDEX IF NOT EXISTS by_company ON orders(company);`);
+    const selected = this.db.prepare("SELECT pins FROM selection WHERE id=1").get();
+    if (selected) this.desired = { ...desired, ...pins(JSON.parse(selected.pins)) };
     this.watcher = new Watcher(this);
   }
   async watch() {
@@ -137,6 +149,12 @@ export class Controller {
     this.db
       .prepare("UPDATE orders SET record=? WHERE id=?")
       .run(JSON.stringify(order), order.requestId);
+  }
+  notify(order, code) {
+    this.transaction(() => {
+      this.save(order);
+      this.watcher.open(order.company, [code]);
+    });
   }
   fleet() {
     return this.db
@@ -219,11 +237,16 @@ export class Controller {
       const input = forced({ op: "key_link" });
       const result = receipt(input, await this.execute(order, input));
       delete order.pollAt;
+      delete order.linkFailures;
       this.save(order);
       return result;
     } catch {
       order.until = this.now();
-      this.save(order);
+      order.linkFailures = (order.linkFailures ?? 0) + 1;
+      if (order.linkFailures === 3) {
+        delete order.pollAt;
+        this.notify(order, "setup.unavailable");
+      } else this.save(order);
       throw Error("Setup unavailable");
     }
   }
@@ -240,7 +263,7 @@ export class Controller {
     if (!order.pairCode) await this.issue(order);
   }
   async rollout() {
-    if (this.rolling) return { reason: "busy" };
+    if (this.rolling || this.promoting) return { reason: "busy" };
     const active = this.fleet().filter((o) => o.state === "active");
     const pilot = active.find((o) => o.company === this.canary);
     if (!pilot) return { reason: "canary_unavailable" };
@@ -306,6 +329,10 @@ export class Controller {
       if (vm.status !== "running") throw Error();
       if (input.op === "key_link") {
         if (order.pairCode) return status(order, "not_enrolled");
+        if (order.linkFailures >= 3) {
+          delete order.linkFailures;
+          order.pollAt = this.now() + 60000;
+        }
         return { ...status(order), ...(await this.issue(order)) };
       }
       if (input.op === "enrollment") {
@@ -340,6 +367,7 @@ export class Controller {
         this.save(order);
       }
       if (body.op === "change_responsible") {
+        delete order.linkFailures;
         order.pairCode = response.pairCode;
         order.pollAt = this.now() + 60000;
         this.save(order);
@@ -359,6 +387,23 @@ export class Controller {
   }
   async dispatch({ company, ...input }) {
     const { op } = input;
+    if (op === "promote") {
+      if (this.rolling || this.promoting) return { reason: "busy" };
+      this.promoting = true;
+      try {
+        const profile = await this.promote(input.runId);
+        const selected = pins(profile);
+        this.db
+          .prepare("INSERT OR REPLACE INTO selection VALUES(1,?)")
+          .run(JSON.stringify(selected));
+        this.desired = profile;
+        return { release: selected.release };
+      } catch {
+        return { reason: "release_invalid" };
+      } finally {
+        this.promoting = false;
+      }
+    }
     if (op === "rollout") return this.rollout();
     if (op === "alerts") return { alerts: this.watcher.alerts(input.after) };
     if (op === "list")
@@ -382,7 +427,7 @@ export class Controller {
       this.watcher.pending.delete(company);
       order.beforeStop = order.state;
       order.state = "stopping";
-      this.save(order);
+      this.notify(order, "server.deleting");
       await this.advance(order);
     } else if (op === "restore" && ["stopping", "off"].includes(order.state)) {
       if (order.state === "stopping") {
@@ -432,6 +477,7 @@ export class Controller {
     const fleet = this.fleet();
     for (const entry of fleet) ids.add(entry.vm ?? entry.generation);
     if (ids.size >= this.cap) return status(current, "cap");
+    order.orderedAt = this.now();
     const reason = this.transaction(() => {
       if (!this.free()) return "no_token";
       const added = this.db
@@ -476,6 +522,14 @@ export class Controller {
     if (this.inFlight.has(order.requestId)) return;
     this.inFlight.add(order.requestId);
     try {
+      if (
+        order.state === "buying" &&
+        !order.unconfirmed &&
+        this.now() - (order.orderedAt ?? 0) >= 900000
+      ) {
+        order.unconfirmed = true;
+        this.notify(order, "provision.unconfirmed");
+      }
       if (order.state === "stopping") await this.closeWindow(order);
       const vm = await this.hosting.find(order);
       if (order.state === "buying") {
@@ -565,8 +619,10 @@ export class Controller {
         case "off":
           if (this.now() < order.removeAt) return;
           if (vm.status !== "off") throw Error();
-          order.state = "removing";
-          this.save(order);
+          if (order.state !== "removing") {
+            order.state = "removing";
+            this.notify(order, "server.removing");
+          }
           await this.removeBackup(order);
           if (order.zone) await this.hosting.dns(order, false);
           await this.hosting.remove(order);
@@ -575,7 +631,8 @@ export class Controller {
           return;
       }
       delete order.phone;
-      this.save(order);
+      if (order.state === "failed" && !order.beforeStop) this.notify(order, "provision.failed");
+      else this.save(order);
     } finally {
       this.inFlight.delete(order.requestId);
     }

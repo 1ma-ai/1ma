@@ -155,3 +155,34 @@ it("rejects unrecognized check codes before forwarding", async () => {
   expect(f.pushes).toEqual([]);
   expect(f.hooks).toEqual([]);
 });
+
+it.each(["en", "ru"])(
+  "delivers deletion deadlines, final removal and onboarding alerts once (%s)",
+  async (lang) => {
+    const f = fixture();
+    if (lang === "en") f.routine.message = "Check health";
+    const codes = [
+      "server.deleting",
+      "server.removing",
+      "provision.failed",
+      "provision.unconfirmed",
+      "setup.unavailable",
+    ];
+    f.feed.splice(
+      0,
+      1,
+      ...codes.map((code, i) => ({ ...alert, since: 1767225600, id: i + 1, checks: [code] })),
+      { ...alert, id: 6 },
+    );
+    await f.poll();
+    await f.poll();
+    expect(f.pushes).toHaveLength(6);
+    expect(f.pushes[0]).toMatchObject({
+      body: expect.stringMatching(
+        lang === "en" ? /restored until 2026-01-08/ : /восстановить до 2026-01-08/,
+      ),
+    });
+    expect(JSON.stringify(f.pushes)).not.toMatch(/provision\.|setup\.|server\./);
+    expect(f.hooks).toHaveLength(6);
+  },
+);

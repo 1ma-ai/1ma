@@ -90,7 +90,17 @@ async function project(sdk) {
   });
   return result.id;
 }
-export async function manage(input, sdk, agents, token) {
+function connectorCli(args) {
+  return JSON.parse(
+    execFileSync(
+      process.execPath,
+      [root + "service/node_modules/bb-app/dist/bb.js", "bot", "connector", ...args],
+      { ...options, env: process.env, cwd: home },
+    ),
+  );
+}
+
+export async function manage(input, sdk, agents, token, connector = connectorCli) {
   const rpc = (method, args) =>
     sdk.plugins.callRpc({
       pluginId: "1ma-bots",
@@ -98,6 +108,21 @@ export async function manage(input, sdk, agents, token) {
       input: args,
       outputSchema: { parse: (value) => value },
     });
+  if (input.op === "connector_add") {
+    const { bots } = await rpc("list", {});
+    if (bots.length !== 1 || !/^bot_[0-9a-f]{16}$/.test(bots[0].id)) throw Error();
+    const botId = bots[0].id;
+    const { ticket, file } = connector(["prepare", botId]);
+    if (!/^[a-f0-9]{32}$/.test(ticket) || !file.endsWith("/" + botId + "." + ticket + ".env"))
+      throw Error();
+    writeFileSync(file, input.content, { flag: "wx", mode: 0o600 });
+    try {
+      if (connector(["provision", botId, input.kind, ticket]).ok !== true) throw Error();
+      return { ok: true };
+    } finally {
+      rmSync(file, { force: true });
+    }
+  }
   if (input.op === "pause" || input.op === "resume") {
     const paused = input.op === "pause";
     const result = await rpc("setIntake", { paused });
@@ -314,12 +339,13 @@ if (import.meta.main) {
     let size = 0;
     for await (const part of process.stdin) {
       size += part.length;
-      if (size > 1024) throw Error();
+      if (size > 10240) throw Error();
       chunks.push(part);
     }
     const data = JSON.parse(Buffer.concat(chunks).toString());
     const service = process.argv[2] === "service" && process.getuid() !== 0;
     const input = forced(service ? data.input : data);
+    if (size > 1024 && input.op !== "connector_add") throw Error();
     let result;
     if (service) {
       const { BBSdk } = await import("bb-app");

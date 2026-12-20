@@ -13,17 +13,25 @@ export function api(token, controller) {
         throw Error();
       if (req.method !== "POST" || req.headers["content-type"] !== "application/json")
         throw Error();
-      let body = "";
+      const chunks = [];
+      let size = 0;
       for await (const chunk of req) {
-        body += chunk;
-        if (body.length > 1024) throw Error();
+        size += chunk.length;
+        if (size > 10240) throw Error();
+        chunks.push(chunk);
       }
-      const input = JSON.parse(body);
+      const input = JSON.parse(Buffer.concat(chunks).toString());
+      if (size > 1024 && input?.op !== "connector_add") throw Error();
       // The loopback fetch client times out after five silent minutes, even
       // with a longer abort deadline. Whitespace keeps one JSON response open.
-      const heartbeat = ["update", "rollback", "rollout", "backup_now", "recover_data"].includes(
-        input?.op,
-      )
+      const heartbeat = [
+        "promote",
+        "update",
+        "rollback",
+        "rollout",
+        "backup_now",
+        "recover_data",
+      ].includes(input?.op)
         ? setInterval(() => res.write(" "), 60000)
         : undefined;
       try {
