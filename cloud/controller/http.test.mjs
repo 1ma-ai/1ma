@@ -41,3 +41,30 @@ test("the scoped bearer has no other methods, paths, enrollment or order control
   ])
     assert.notEqual(await send(...args), 200);
 });
+
+test("a long recovery returns one JSON receipt while keeping the HTTP client alive", async (t) => {
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const server = api("scope", {
+    request() {
+      started.resolve();
+      return pending.promise;
+    },
+  });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const reply = fetch("http://127.0.0.1:" + server.address().port + "/v1", {
+    method: "POST",
+    headers: { authorization: "Bearer scope", "content-type": "application/json" },
+    body: JSON.stringify({ op: "recover_data", company: "lipa" }),
+  });
+  await started.promise;
+  t.mock.timers.tick(60000);
+  pending.resolve({ ok: true });
+  const response = await reply;
+  const text = await response.text();
+  assert.match(text, /^\s+/);
+  assert.deepEqual(JSON.parse(text), { ok: true });
+});

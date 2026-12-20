@@ -19,10 +19,20 @@ export function api(token, controller) {
         if (body.length > 1024) throw Error();
       }
       const input = JSON.parse(body);
-      const result = await controller.request(input);
-      res.end(JSON.stringify(result ?? {}));
+      // The loopback fetch client times out after five silent minutes, even
+      // with a longer abort deadline. Whitespace keeps one JSON response open.
+      const heartbeat =
+        input?.op === "backup_now" || input?.op === "recover_data"
+          ? setInterval(() => res.write(" "), 60000)
+          : undefined;
+      try {
+        const result = await controller.request(input);
+        res.end(JSON.stringify(result ?? {}));
+      } finally {
+        clearInterval(heartbeat);
+      }
     } catch {
-      res.writeHead(403);
+      if (!res.headersSent) res.writeHead(403);
       res.end("{}");
     }
   });
