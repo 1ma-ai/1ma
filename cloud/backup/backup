@@ -143,15 +143,17 @@ def mark(path, value):
             Path(file.name).unlink(missing_ok=True)
 
 
-def stage_worker(folder, owners):
+def stage_worker(source, folder, owners):
     # A running task controls its tree, including symlinks. Never traverse it as root.
     user = pwd.getpwnam("1ma-worker")
     if not user.pw_uid or not user.pw_gid:
         raise ValueError()
-    with tempfile.TemporaryDirectory(dir=folder) as work:
+    # SQLite reopens its target by absolute path. Give the worker its own
+    # private sibling until it exits, keeping the root staging tree off limits.
+    with tempfile.TemporaryDirectory(dir=source.parent) as work:
         os.chown(work, user.pw_uid, user.pw_gid)
         result = subprocess.run(
-            ["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "worker"],
+            ["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "worker", str(source)],
             user=user.pw_uid, group=user.pw_gid, extra_groups=[], check=True, cwd=work,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env={"PATH": "/usr/bin:/bin"},
@@ -169,7 +171,7 @@ def backup(env, roots, state):
             if not stat.S_ISDIR(source.lstat().st_mode):
                 sys.exit("stage-failed")
             if name == "worker" and os.geteuid() == 0:
-                stage_worker(folder, owners)
+                stage_worker(source, folder, owners)
             else:
                 stage(source, Path(folder) / name, owners, name)
         # System accounts may receive different numeric IDs on a replacement VM.
@@ -357,10 +359,10 @@ def terminate(*_):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["worker"] and os.geteuid() != 0:
+    if len(sys.argv) == 3 and sys.argv[1] == "worker" and os.geteuid() != 0:
         os.umask(0o077)
         metadata = {"entries": 0, "users": set(), "groups": set()}
-        stage(Path("/var/lib/1ma-worker"), Path("worker"), metadata, "worker")
+        stage(Path(sys.argv[2]), Path("worker"), metadata, "worker")
         if metadata["users"] != {os.geteuid()} or metadata["groups"] != {os.getegid()}:
             sys.exit("worker-invalid")
         print(metadata["entries"])

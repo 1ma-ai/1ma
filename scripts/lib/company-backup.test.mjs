@@ -419,3 +419,47 @@ print(json.dumps([{"id":"${snapshot}","time":"2026-09-11T00:00:00Z","paths":["pr
   ]);
   assert.doesNotMatch(JSON.stringify(calls()), /SENTINEL/);
 });
+
+test("the worker can stage a live SQLite database without traversing the root-only backup tree", (t) => {
+  const { root } = fixture(t);
+  const worker = join(root, "var/lib/1ma-worker");
+  const original = new DatabaseSync(join(worker, "session.db"));
+  t.after(() => original.close());
+  original.exec(
+    "PRAGMA journal_mode=WAL; CREATE TABLE sessions(id INTEGER); INSERT INTO sessions VALUES(4)",
+  );
+  const result = spawnSync(
+    "python3",
+    [
+      "-IB",
+      "-c",
+      `
+import os, pwd, runpy, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+stage = runpy.run_path("cloud/backup/backup")["stage_worker"]
+owners = {"entries":0, "users":set(), "groups":set()}
+source, state = map(Path, sys.argv[1:])
+run = subprocess.run
+def unprivileged(command, *, user, group, extra_groups, **options):
+    # Reproduce the worker's lack of search permission on the parent even
+    # when the test user owns both trees. The child can still enter its cwd.
+    options["preexec_fn"] = lambda: state.chmod(0)
+    try:
+        return run(command, **options)
+    finally:
+        state.chmod(0o700)
+with patch.object(pwd, "getpwnam", return_value=pwd.getpwuid(os.getuid())), patch.object(subprocess, "run", unprivileged):
+    stage(source,state,owners)
+assert owners["entries"] == 2
+`,
+      worker,
+      join(root, state),
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const copy = new DatabaseSync(join(root, state, "worker/session.db"), { readOnly: true });
+  t.after(() => copy.close());
+  assert.equal(copy.prepare("select id from sessions").get().id, 4);
+});

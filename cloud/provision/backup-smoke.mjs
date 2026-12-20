@@ -87,7 +87,23 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     const card = table("seed", sink.address().port);
     assert.equal(card.status, "pending");
     sudo("-u", "1ma-worker", "touch", "/var/lib/1ma-worker/retained");
-    assert.equal((await request("backup_now")).ok, true);
+    const copy = await request("backup_now");
+    if (!copy.ok) {
+      const journal = sudo(
+        "journalctl",
+        "-u",
+        "1ma-backup.service",
+        "-o",
+        "cat",
+        "--no-pager",
+        "-n",
+        "20",
+      );
+      const code = journal
+        .split("\n")
+        .find((line) => /^(stage|operation|backup|forget)-failed$/.test(line));
+      assert.fail(code ?? "backup service unavailable");
+    }
     await poll("ok");
     console.log("Nightly service stored the copy and health reported success");
     const { snapshots } = await request("snapshots");
