@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, readFileSync, renameSync, statfsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { homeOwner } from "./polls.mjs";
 import defaults from "./config.json" with { type: "json" };
@@ -120,15 +120,19 @@ function spending(config, time) {
 
 function backup(path, time) {
   let text;
+  let awaitingFirst = false;
   try {
     text = readFileSync(path, "utf8").trim();
   } catch (error) {
-    return error.code === "ENOENT" ? { code: "unknown" } : unavailable;
+    if (error.code !== "ENOENT") return unavailable;
+    text = readFileSync(join(dirname(path), "installed-at"), "utf8").trim();
+    awaitingFirst = true;
   }
   const ageSeconds = time - Number(text);
   if (!/^\d+$/u.test(text) || !Number.isSafeInteger(ageSeconds) || ageSeconds < 0)
     return unavailable;
-  return { code: ageSeconds > 36 * 3600 ? "stale" : "ok", ageSeconds };
+  if (ageSeconds > 36 * 3600) return { code: "stale", ageSeconds };
+  return awaitingFirst ? { code: "unknown" } : { code: "ok", ageSeconds };
 }
 
 function publicRepair(repair, config) {

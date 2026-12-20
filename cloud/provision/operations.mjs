@@ -8,6 +8,8 @@ export const units = [
   "1ma-gate@.service",
   "1ma-health.service",
   "1ma-health.timer",
+  "1ma-backup.timer",
+  "1ma-backup.service",
 ];
 export const managed = ["template", "1ma-bots", "1ma-auto-updates", "provider-acp", ...units];
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
@@ -18,6 +20,15 @@ const keys = (obj, ...names) =>
 export function forced(input) {
   assert(record(input));
   const { op, lines, phone, template, settings } = input;
+  if (op === "recover_data") {
+    const snapshot = keys(input, "op") ? "latest" : input.snapshot;
+    assert(
+      (keys(input, "op") || keys(input, "op", "snapshot")) &&
+        typeof snapshot === "string" &&
+        /^(latest|[0-9a-f]{64})$/.test(snapshot),
+    );
+    return { op, snapshot };
+  }
   if (op === "diagnostics") {
     assert(keys(input, "op", "lines") && count(lines) && lines > 0 && lines <= 50);
     return { op, lines };
@@ -42,7 +53,17 @@ export function forced(input) {
   }
   assert(
     keys(input, "op") &&
-      ["status", "restart", "pause", "resume", "access", "enrollment", "key_link"].includes(op),
+      [
+        "status",
+        "restart",
+        "pause",
+        "resume",
+        "access",
+        "enrollment",
+        "key_link",
+        "backup_now",
+        "snapshots",
+      ].includes(op),
   );
   return { op };
 }
@@ -98,6 +119,18 @@ export function projectHealth(value) {
 export const priorities = ["emergency", "alert", "critical", "error"];
 export function receipt(input, value) {
   switch (input.op) {
+    case "snapshots":
+      assert(Array.isArray(value.snapshots) && value.snapshots.length <= 100);
+      return {
+        snapshots: value.snapshots.map(({ id, time }) => {
+          assert(typeof id === "string" && /^[0-9a-f]{64}$/.test(id) && count(time));
+          return { id, time };
+        }),
+      };
+    case "recover_data":
+      if (value.reason === "recovery_failed") return { reason: "recovery_failed" };
+      assert(value.ok === true);
+      return { ok: true };
     case "status":
       assert(typeof value.release === "string" && /^[a-f0-9]{40}$/.test(value.release));
       return { release: value.release, health: projectHealth(value.health) };

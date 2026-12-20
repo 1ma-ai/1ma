@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { access, execute } from "../provision/transport.mjs";
 import { forced } from "../provision/operations.mjs";
 import { createHash } from "node:crypto";
+import { StorageBox } from "./storage.mjs";
 import { Controller } from "./controller.mjs";
 import { api } from "./http.mjs";
 import { Hetzner } from "../provision/hetzner.mjs";
@@ -26,7 +27,7 @@ function hash(path) {
   return digest.digest("hex");
 }
 async function configure() {
-  const { release, address, settings, template, cap, zone, policy } = JSON.parse(
+  const { release, address, settings, template, cap, zone, policy, storage } = JSON.parse(
     read("config.json"),
   );
   const gh = "/opt/1ma-control/bin/gh";
@@ -77,6 +78,10 @@ async function configure() {
     cap,
     desired,
     hosting: new Hetzner(provisioning),
+    storage:
+      release || storage
+        ? new StorageBox({ ...storage, hosting: provisioning.hosting })
+        : undefined,
     register: (order) => register(identity(order), order),
     install: (order, profile) => install({ ssh: identity(order), gh, releases }, order, profile),
     execute: (order, body) => execute(identity(order), order, body),

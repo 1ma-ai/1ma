@@ -7,6 +7,9 @@ export const usage = {
   create: " <company> <request-id> <monthly-cents> <phone>",
   delete: " <company>",
   restore: " <company>",
+  backup_now: " <company>",
+  snapshots: " <company>",
+  recover_data: " <company> [snapshot-id|latest]",
   diagnostics: " <company> [lines]",
   restart: " <company>",
   pause: " <company>",
@@ -47,8 +50,13 @@ export const strings = {
     delete:
       "First ask the owner in 1ma to approve deletion. Name the company, server size and monthly price from cloud_status. The server powers off and billing continues until permanent removal after 7 days.",
     restore: "Power a deleted company server back on within 7 days.",
+    backup_now: "Run the nightly encrypted company backup now.",
+    snapshots: "List company backup IDs and Unix times, newest first.",
+    recover_data:
+      "First ask the owner in 1ma to approve replacing the named company's current data. State the backup time and that later data will be lost. Prefer a full ID from cloud_snapshots. Defaults to latest. Keep intake paused until the responsible person checks the staff list and the owner authorizes resume.",
   },
   reasons: {
+    recovery_failed: "recovery_failed",
     unavailable: "unavailable",
     no_token: "Add a fresh Telegram bot before purchasing a server.",
     not_enrolled: "The responsible person has not enrolled yet.",

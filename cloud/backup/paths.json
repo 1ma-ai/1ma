@@ -1,4 +1,5 @@
 {
   "service": "/var/lib/1ma",
-  "proxy": "/var/lib/1ma-proxy"
+  "proxy": "/var/lib/1ma-proxy",
+  "worker": "/var/lib/1ma-worker"
 }

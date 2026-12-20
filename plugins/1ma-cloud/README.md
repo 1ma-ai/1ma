@@ -12,6 +12,9 @@ Install only on the owner's server. The [controller installer](../../cloud/contr
 | `1ma cloud create lipa request-lipa 899 <phone>` | `cloud_create`             |
 | `1ma cloud delete lipa`                          | `cloud_delete`             |
 | `1ma cloud restore lipa`                         | `cloud_restore`            |
+| `1ma cloud backup-now lipa`                      | `cloud_backup_now`         |
+| `1ma cloud snapshots lipa`                       | `cloud_snapshots`          |
+| `1ma cloud recover-data lipa [snapshot]`         | `cloud_recover_data`       |
 | `1ma cloud diagnostics lipa [lines]`             | `cloud_diagnostics`        |
 | `1ma cloud restart lipa`                         | `cloud_restart`            |
 | `1ma cloud pause lipa`                           | `cloud_pause`              |
@@ -22,7 +25,7 @@ Install only on the owner's server. The [controller installer](../../cloud/contr
 
 Ask the owner first. For each unused BotFather bot, run token-prepare and open the 1ma secret form with `1ma secret request TELEGRAM_BOT_TOKEN --write-env <file>` using the returned file. Never request a token in chat, read the form file or pass the token as an argument. Submit just the ticket to token-add. List and status report how many tokens remain free.
 
-For a purchase, check status first. Ask the owner in 1ma before creating or deleting. Name the company, size and monthly price. Use the actual quoted euro cents including IPv4 and excluding VAT. The example price is illustrative. Generate one request ID (8–64 letters, digits, hyphens or underscores) per purchase and reuse it for retries. The create tool takes `{ "company":"lipa", "requestId":"request-lipa", "cents":899, "phone":"<phone>" }`. Diagnostics accepts an optional lines count from 1 through 50, default 10. Creation and change of responsible person require a phone number in international format with a leading plus. Other single-company tools take only company. Use an opaque ID of up to 32 lowercase letters, digits or hyphens starting with a letter.
+For a purchase, check status first. Ask the owner in 1ma before creating or deleting. Name the company, size and monthly price. Use the actual quoted euro cents including IPv4 and excluding VAT. The example price is illustrative. Generate one request ID (8–64 letters, digits, hyphens or underscores) per purchase and reuse it for retries. The create tool takes `{ "company":"lipa", "requestId":"request-lipa", "cents":899, "phone":"<phone>" }`. Diagnostics accepts an optional lines count from 1 through 50, default 10. Creation and change of responsible person require a phone number in international format with a leading plus. Recovery also accepts an optional snapshot. Use an opaque ID of up to 32 lowercase letters, digits or hyphens starting with a letter.
 
 Agents on this host may have the same OS identity as the plugin. The controller enforces the cap and restore window independently. The owner's question is a conversation step. Anyone with the scoped token can request these operations.
 
@@ -31,6 +34,12 @@ Use `cloud_change_responsible` or `1ma cloud change-responsible` only if the own
 After creation, check status for the bot username and current pairing code. Give the code only to the owner to pass to the responsible person. They send the code privately to the bot and share their own Telegram contact. The bot sends them a private model setup link. If it expires, key-link requests another one. The model key belongs only on that page.
 
 Status includes the running release and a bounded health record for active VMs. Diagnostics reports restart counts, states and error priorities without journal text. Restore-settings returns only changed components. Pause and resume control new work and preserve active turns. Access returns a local port and expiry in Unix milliseconds. Use the company sign-in on that connection.
+
+## Backup and recovery
+
+Use `backup-now` for an extra nightly copy and `snapshots` for full IDs and Unix times, newest first. `restore` powers a deleted server back on during its seven-day window. `recover-data` replaces data on the current server. First ask the owner in 1ma to approve the company and backup time, explaining that later data will be lost. Prefer the approved full ID in `snapshot`. Omitting it or choosing `latest` uses the newest copy at execution time.
+
+Tell the owner when recovery completes and that intake is paused. Have the responsible person recheck the staff list, including group membership, and correct any access changes since the copy. Reconcile later spending and external actions. Pending approvals in the copy have expired. Keep intake paused until the owner authorizes `resume`. If recovery reports `recovery_failed` or the connection is lost, check status and follow the [recovery instructions](../../cloud/backup/README.md) before any restart or retry.
 
 ## Watch and repair
 

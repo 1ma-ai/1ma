@@ -65,6 +65,7 @@ export class Controller {
     file,
     cap = 5,
     hosting,
+    storage,
     register,
     install,
     execute,
@@ -79,6 +80,7 @@ export class Controller {
       telegramRequest,
       cap,
       hosting,
+      storage,
       register,
       install,
       execute,
@@ -239,8 +241,12 @@ export class Controller {
         await this.poll(order);
         return status(order);
       }
-      if (input.op === "change_responsible" && order.until !== undefined) {
+      if (["change_responsible", "recover_data"].includes(input.op) && order.until !== undefined) {
         await this.closeWindow(order);
+      }
+      if (input.op === "recover_data") {
+        this.sessions.get(generation)?.close();
+        this.sessions.delete(generation);
       }
       const body = forced(
         input.op === "restore_settings"
@@ -248,8 +254,16 @@ export class Controller {
           : input,
       );
       const response = receipt(body, await this.execute(order, body));
-      if (body.op === "pause" || body.op === "resume") {
-        order.paused = body.op === "pause";
+      if (body.op === "recover_data" && response.ok) {
+        delete order.pairCode;
+        delete order.pollAt;
+      }
+      if (
+        body.op === "pause" ||
+        body.op === "resume" ||
+        (body.op === "recover_data" && response.ok)
+      ) {
+        order.paused = body.op !== "resume";
         this.save(order);
       }
       if (body.op === "change_responsible") {
@@ -378,6 +392,12 @@ export class Controller {
     Object.assign(order, { vm: vm.id, ip: vm.ip, state: "installing", started: this.now() });
     this.save(order);
   }
+  async removeBackup(order) {
+    if (!order.backup) return;
+    await this.storage.remove(order);
+    delete order.backup;
+    this.save(order);
+  }
   async advance(order) {
     if (this.inFlight.has(order.requestId)) return;
     this.inFlight.add(order.requestId);
@@ -394,6 +414,7 @@ export class Controller {
         return;
       }
       if (order.state === "removing" && !vm && !(await this.hosting.exists(order))) {
+        await this.removeBackup(order);
         order.state = "deleted";
         delete order.pairCode;
         delete order.username;
@@ -422,7 +443,14 @@ export class Controller {
             const { token: bot } = this.db
               .prepare("SELECT token FROM tokens WHERE orderId=?")
               .get(order.requestId);
+            if (this.storage) {
+              order.backup = this.storage.reserve();
+              this.save(order);
+              order.backup = await this.storage.create(order);
+              this.save(order);
+            }
             await this.install(order, {
+              backup: order.backup,
               company: order.company,
               host: order.generation + "." + order.zone,
               policy: order.policy,
@@ -465,6 +493,7 @@ export class Controller {
           if (vm.status !== "off") throw Error();
           order.state = "removing";
           this.save(order);
+          await this.removeBackup(order);
           if (order.zone) await this.hosting.dns(order, false);
           await this.hosting.remove(order);
           return;

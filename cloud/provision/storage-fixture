@@ -1,0 +1,62 @@
+#!/bin/bash
+set -euo pipefail
+# Disposable runner only. The main account can clean generation directories.
+base=/srv/box
+case "$1" in
+create)
+  [[ $2 =~ ^company-[a-f0-9]{32}$ ]]
+  useradd -M -d "$base" -s /bin/sh u123
+  useradd -M -d /home -s /usr/sbin/nologin u123-sub1
+  openssl rand -hex 32 | sed 's/^/u123:/' | chpasswd
+  sed 's/^/u123-sub1:/' | chpasswd
+  install -d -m 755 -o u123 "$base" "$base/other"
+  touch "$base/other/sentinel"
+  install -d -m 755 -o root "$base/$2"
+  install -d -m 700 -o u123-sub1 "$base/$2/home"
+  # OpenSSH requires every ancestor of the chroot to belong to root.
+  chown root "$base"
+  install -m 644 "$3" /etc/box-key
+  install -m 600 "$4" /etc/box-host
+  echo '127.0.0.1 u123.your-storagebox.de u123-sub1.your-storagebox.de' >> /etc/hosts
+  cat >/etc/box-sshd <<CFG
+ListenAddress 127.0.0.1:23
+HostKey /etc/box-host
+PidFile /run/box.pid
+AllowUsers u123 u123-sub1
+DisableForwarding yes
+PermitTTY no
+AuthorizedKeysFile /etc/box-key
+Subsystem sftp internal-sftp
+PasswordAuthentication no
+Match User u123-sub1
+    AuthenticationMethods password
+    PasswordAuthentication yes
+    ChrootDirectory $base/$2
+    ForceCommand internal-sftp
+CFG
+  /usr/sbin/sshd -f /etc/box-sshd
+  cat >/run/systemd/system/company.service.d/observe.conf <<'UNIT'
+[Service]
+ExecStartPre=+/bin/sh -c 'if test -f /var/lib/1ma-backup/restored-from; then systemctl show -p ActiveState --value 1ma-health.timer >/run/restore-observed; fi'
+UNIT
+  ;;
+delete)
+  usermod -L u123-sub1
+  chown u123 "$base"
+  chown -R u123 "$base"/company-*
+  ;;
+isolation)
+  export SSH_ASKPASS_REQUIRE=force SSH_ASKPASS=/opt/1ma-backup/askpass
+  sftp_request() {
+    sftp -F /dev/null -P 23 -oStrictHostKeyChecking=yes -oUserKnownHostsFile=/etc/1ma-backup.hosts -oBatchMode=no -b - u123-sub1@u123-sub1.your-storagebox.de <<<"$1" >/dev/null 2>&1
+  }
+  sftp_request 'ls repo/config'
+  if sftp_request 'ls /../other' || sftp_request 'rm /../other/sentinel'; then exit 1; fi
+  test -f "$base/other/sentinel"
+  ;;
+removed)
+  if compgen -G "$base/company-*"; then exit 1; fi
+  test -f "$base/other/sentinel"
+  ;;
+*) exit 64 ;;
+esac
