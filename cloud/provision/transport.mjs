@@ -39,7 +39,7 @@ export function execute(ssh, order, body) {
         const child = execFile(
           "ssh",
           [...args, "operate-" + order.generation],
-          { timeout: 300000, maxBuffer: 16384 },
+          { timeout: body.op === "status" ? 20000 : 300000, maxBuffer: 16384 },
           (err, stdout) => {
             if (err) return reject(err);
             try {

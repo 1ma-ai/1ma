@@ -117,7 +117,7 @@ export async function exerciseWatch(controller, fake, request) {
   }
   controller.now = real;
   assert.deepEqual(events[2].checks, ["health.stale"]);
-  assert.deepEqual((await request("restore_settings")).changed.sort(), ["1ma-bots", timer]);
+  assert.deepEqual((await request("restore_settings")).changed.toSorted(), ["1ma-bots", timer]);
   assert.equal(system("is-enabled", timer), "enabled");
   assert.equal(system("is-active", timer), "active");
   await green();
@@ -166,7 +166,7 @@ export async function exerciseWatch(controller, fake, request) {
   await green();
   assert.equal(events.length, 6);
   for (const [i, event] of events.entries()) {
-    assert.deepEqual(Object.keys(event).sort(), ["checks", "company", "since", "state"]);
+    assert.deepEqual(Object.keys(event).toSorted(), ["checks", "company", "since", "state"]);
     assert.equal(event.company, "lipa");
     assert.equal(event.state, i % 2 ? "closed" : "open");
     assert.equal(typeof event.since, "number");

@@ -635,6 +635,10 @@ it("reports only bot ids, poll state and seconds since a successful Telegram pol
     expect(await t.rpc("bots.v2.telegramHealth")).toStrictEqual([
       { botId, state: "polling", ageSeconds: 301 },
     ]);
+    await t.rpc("bots.v2.setIntake", { paused: true });
+    expect(await t.rpc("bots.v2.telegramHealth")).toStrictEqual([
+      { botId, state: "paused", ageSeconds: 0 },
+    ]);
     await expect(
       t.harness.behavior.callRpc(
         "bots.v2.telegramHealth",

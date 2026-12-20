@@ -1197,6 +1197,16 @@ describe("polling", () => {
     expect(t.telegram.notice("bot_a")).toBeNull();
   });
 
+  it("distinguishes a live retrier from a poll that stopped making progress", async () => {
+    const t = setup();
+    t.api.fail("getUpdates", "network");
+    await t.connect();
+    await vi.waitFor(() => expect(t.api.waiting).toBe(1));
+    expect(t.telegram.health()[0]?.state).toBe("network");
+    t.state.now += 301000;
+    expect(t.telegram.health()[0]?.state).toBe("starting");
+  });
+
   it("waits as long as Telegram asks", async () => {
     const t = setup();
     t.api.fail("getUpdates", { status: 429, retryAfter: 7 });

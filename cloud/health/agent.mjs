@@ -67,14 +67,23 @@ function telegram(config, command) {
     if (
       !Number.isSafeInteger(poll.ageSeconds) ||
       poll.ageSeconds < 0 ||
-      !["polling", "starting", "stopped"].includes(poll.state)
+      !["polling", "starting", "stopped", "paused", "network"].includes(poll.state)
     )
       return unavailable;
+    if (poll.state === "paused") {
+      if (code === "ok") code = "paused";
+      continue;
+    }
     ageSeconds = Math.max(ageSeconds, poll.ageSeconds);
-    if (poll.state === "stopped") code = "stopped";
-    else if (poll.state === "starting" && code === "ok") code = "starting";
+    if (code === "stale") continue;
+    if (poll.ageSeconds > 300 && poll.state !== "network" && poll.state !== "stopped")
+      code = "stale";
+    else if (poll.state === "stopped") code = "stopped";
+    else if (poll.state === "network" && poll.ageSeconds > 300 && code !== "stopped")
+      code = "network";
+    else if (["network", "starting"].includes(poll.state) && code === "ok") code = "starting";
   }
-  return { code: ageSeconds > 300 ? "stale" : code, count: polls.length, ageSeconds };
+  return { code, count: polls.length, ageSeconds };
 }
 
 function spending(config, time) {
@@ -203,7 +212,7 @@ export async function run(
   if (proxy.code === "down") restart("proxy", config.proxyUnit, true);
   publish(path, state, 0o600);
   const green = Object.values(checks).every(({ code }) =>
-    ["ok", "unknown", "starting"].includes(code),
+    ["ok", "unknown", "starting", "paused"].includes(code),
   );
   publish(
     join(config.directory, "status.json"),

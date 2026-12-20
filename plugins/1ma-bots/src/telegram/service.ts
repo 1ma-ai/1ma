@@ -279,7 +279,7 @@ export function createTelegram(host: TelegramHost) {
     challenges.delete(botId);
     codes.clear(botId);
   };
-  type PollClock = { started: number; success: number | null };
+  type PollClock = { failedAt?: number; started: number; success: number | null };
   const loops = new Map<
     string,
     { controller: AbortController; done: Promise<void>; clock: PollClock }
@@ -1302,6 +1302,7 @@ export function createTelegram(host: TelegramHost) {
           },
           signal,
         );
+        delete clock.failedAt;
         clock.success = host.now();
         return batch;
       };
@@ -1333,6 +1334,8 @@ export function createTelegram(host: TelegramHost) {
         }
       } catch (error) {
         if (signal.aborted) return;
+        if (error instanceof TelegramApiError && error.method === "getUpdates")
+          clock.failedAt = host.now();
         if (error instanceof TelegramApiError && error.status === 401) {
           stopped(botId, bot.token, "token_revoked");
           return;
@@ -1909,13 +1912,22 @@ export function createTelegram(host: TelegramHost) {
         }
       }),
     health() {
+      const paused = intakePaused();
       const now = host.now();
       return host.db
         .prepare<[], { botId: string }>("SELECT bot_id AS botId FROM telegram_bots")
         .all()
         .map(({ botId }) => {
           const clock = loops.get(botId)?.clock;
-          const state = !clock ? "stopped" : clock.success === null ? "starting" : "polling";
+          if (paused) return { botId, state: "paused", ageSeconds: 0 } as const;
+          // Retry backoff and the following long poll can take up to 125 seconds.
+          const state = !clock
+            ? "stopped"
+            : clock.failedAt !== undefined && now - clock.failedAt <= 150000
+              ? "network"
+              : clock.success === null
+                ? "starting"
+                : "polling";
           const ageSeconds = Math.max(
             0,
             Math.floor((now - (clock?.success ?? clock?.started ?? now)) / 1000),
