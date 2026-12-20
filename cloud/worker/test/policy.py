@@ -74,7 +74,40 @@ class Policy(unittest.IsolatedAsyncioTestCase):
                 parts = launcher.for_worker("session/prompt", {"prompt": links}, "thr_a", directory)
             link, = parts["prompt"]
             self.assertTrue(link["uri"].startswith("file:///bridge/"))
-            self.assertEqual([p.read_text() for p in directory.iterdir()], ["ok"])
+            self.assertEqual([p.read_text() for p in (directory / "attachments").iterdir()], ["ok"])
+
+    def test_stable_attachment_names_eviction_and_removal(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(launcher, "STORAGE", Path(folder)), \
+                patch.object(launcher, "ATTACHMENT_LIMIT", 4):
+            root = Path(folder) / "thr_a/Attachments"
+            root.mkdir(parents=True)
+            directory = Path(folder) / "launch"
+            directory.mkdir()
+            older = root / "invoice #1"
+            older.write_text("one")
+            os.utime(older, (1, 1))
+            (root / ".bb-attachment-test.partial").write_text("held")
+            part = {"type": "resource_link", "uri": older.as_uri()}
+            first = list(launcher.prompt_parts([part], "thr_a", directory))
+            self.assertEqual(first, [{**part, "uri": "file:///bridge/attachments/invoice%20%231"}])
+            staged = directory / "attachments" / older.name
+            inode = staged.stat().st_ino
+            list(launcher.prompt_parts([], "thr_a", directory))
+            self.assertEqual(staged.stat().st_ino, inode)
+            newest = root / "model"
+            newest.write_text("two")
+            self.assertEqual(list(launcher.prompt_parts([part], "thr_a", directory)), [])
+            self.assertFalse(staged.exists())
+            copy = directory / "attachments" / newest.name
+            self.assertEqual(copy.read_text(), "two")
+            newest.unlink()
+            list(launcher.prompt_parts([], "thr_a", directory))
+            self.assertFalse(copy.exists())
+            self.assertEqual(staged.read_text(), "one")
+            older.unlink()
+            older.symlink_to(copy.parent)
+            list(launcher.prompt_parts([], "thr_a", directory))
+            self.assertFalse(staged.exists())
 
     def test_deny_reverse_calls_and_batch(self):
         for method in ("fs/read_text_file", "fs/write_text_file", "terminal/create",

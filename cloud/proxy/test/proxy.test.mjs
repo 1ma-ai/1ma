@@ -243,3 +243,41 @@ test("the ledger waits for a concurrent health read to finish", async (t) => {
   );
   assert.equal(db.prepare("select outcome from usage").get().outcome, "ok");
 });
+
+test("replace media with text in a resumed conversation while refusing malformed parts", async () => {
+  const { call, upstream } = setup();
+  const text = { type: "text", text: "caption" };
+  const image = { type: "image_url", image_url: { url: "data:image/jpeg;base64,AQID" } };
+  const pdf = {
+    type: "file",
+    file: { filename: "a.pdf", file_data: "data:application/pdf;base64,BAUG" },
+  };
+  const prompt = (...parts) =>
+    call({
+      ...request,
+      messages: [
+        { role: "user", content: [text, ...parts] },
+        { role: "assistant", content: "received" },
+        { role: "user", content: "follow-up" },
+      ],
+    });
+  const invalid = [
+    null,
+    { type: "image_url" },
+    { type: "image_url", image_url: { url: 42 } },
+    { type: "file", file: { filename: "a.pdf" } },
+    { type: "audio" },
+    { type: "text", text: 42 },
+  ];
+  const results = await Promise.all(invalid.map((part) => prompt(part)));
+  assert.ok(results.every((result) => result.status === 400));
+  assert.equal(upstream.mock.callCount(), 0);
+  assert.equal((await prompt(image, pdf)).status, 200);
+  const { messages } = JSON.parse(upstream.mock.calls[0].arguments[1].body);
+  assert.deepEqual(messages[0].content, [
+    text,
+    { type: "text", text: "[This assistant cannot view the attached image.]" },
+    { type: "text", text: "[Use pdftotext to read the attached PDF.]" },
+  ]);
+  assert.equal(messages[2].content, "follow-up");
+});

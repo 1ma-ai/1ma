@@ -16,6 +16,8 @@ account. There is no route from that process to the host network.
    the service. This is a first-install step. Use a standalone executable, keep it off the
    service PATH and keep provider installations and self-updates disabled. The installer
    creates a non-login worker, private state, boot-time socket directory and one sudo rule.
+   It installs `poppler-utils` if needed. Refresh the APT indexes before provisioning.
+   OpenCode can run `pdftotext` inside the sandbox through its read-only system mount.
    The service must be able to run that command as the worker. Start it with its new groups.
    On [Ubuntu with restricted user namespaces](https://documentation.ubuntu.com/release-notes/24.04/)
    install AppArmor and its parser. The profile grants user namespace setup to a dedicated
@@ -49,10 +51,13 @@ account. There is no route from that process to the host network.
   storage. Only its task's home and workspace under `/var/lib/1ma-worker` persist. Discovery
   has disposable storage. System executables and libraries are read-only. Further user
   namespaces are disabled. The syscall filter limits sockets to local Unix and IPv4.
-- On each prompt, the launcher copies up to 20 MiB of regular files from this thread's
-  `Attachments` directory into its private read-only bridge and rewrites ACP file links.
+- On every prompt, the launcher refreshes the thread's regular files under
+  `/bridge/attachments` and rewrites ACP links. It takes the newest files that fit within
+  20 MiB total. Names stay stable across turns and launches while the source exists and fits.
   It verifies the real path and opened file, refuses symlinks and never follows a worker
-  workspace path as the service user. Copies expire at the next prompt or launcher exit.
+  workspace path as the service user. The worker sees only read-only copies.
+- The model accepts text. The worker can extract text from a PDF with `pdftotext` in the
+  sandbox. Image interpretation and OCR are outside this profile.
 - Each launch gets a private read-only mount with two Unix sockets. A private loopback
   listener forwards to the configured model endpoint through one socket. The other serves
   tool discovery and calls, one request at a time. The launcher checks the parent-supplied

@@ -35,18 +35,8 @@ def bridge_for(params, thread):
     return bridge
 
 
-def attachment(part, thread, directory, remaining):
-    uri = part["uri"]
-    if not thread or not uri.startswith("file:///"):
-        return None
-    root = STORAGE / thread / "Attachments"
-    # bb emits the raw filename. Also accept an escaped file URI.
-    source = Path(uri.removeprefix("file://"))
-    if source.parent != root:
-        return None
-    if not source.exists():
-        source = Path(unquote(str(source)))
-    if source.parent != root or source.resolve(strict=True) != source:
+def attachment(source, remaining):
+    if source.resolve(strict=True) != source:
         return None
     fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as file:
@@ -55,33 +45,78 @@ def attachment(part, thread, directory, remaining):
                 or Path(f"/proc/self/fd/{fd}").resolve(strict=True) != source):
             return None
         data = file.read(remaining + 1)
-        if len(data) > remaining:
-            return None
-    # The private bridge is already mounted read-only. Never write into a
-    # worker-controlled path from the service account.
-    with tempfile.NamedTemporaryFile(dir=directory, prefix="attachment-", suffix=source.suffix, delete=False) as copy:
-        copy.write(data)
-        os.fchmod(copy.fileno(), 0o440)
-    target = Path("/bridge") / Path(copy.name).name
-    return {**part, "uri": target.as_uri()}, len(data)
+        if len(data) == info.st_size:
+            return data
+
+
+def staged_files(root, directory):
+    candidates = []
+    try:
+        if root.resolve(strict=True) == root:
+            for source in root.iterdir():
+                if source.name.startswith(".bb-attachment-") and source.name.endswith(".partial"):
+                    continue
+                try:
+                    info = source.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    candidates.append((info.st_mtime_ns, source))
+    except (OSError, RuntimeError):
+        pass
+
+    remaining = ATTACHMENT_LIMIT
+    selected = {}
+    for _, source in sorted(candidates, reverse=True):
+        try:
+            data = attachment(source, remaining)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if data is not None:
+            selected[source.name] = data
+            remaining -= len(data)
+        if not remaining:
+            break
+
+    # Only the launcher writes here. A separate directory keeps user file
+    # names away from the sockets and inherits the bridge group under umask 077.
+    directory.mkdir(exist_ok=True)
+    directory.chmod(0o2750)
+    for copy in directory.iterdir():
+        if copy.name not in selected or copy.read_bytes() != selected[copy.name]:
+            copy.unlink()
+    for name, data in selected.items():
+        copy = directory / name
+        if not copy.exists():
+            with copy.open("xb") as file:
+                file.write(data)
+                file.flush()
+                os.fchmod(file.fileno(), 0o440)
+    return selected.keys()
 
 
 def prompt_parts(parts, thread, directory):
-    for stale in directory.glob("attachment-*"):
-        stale.unlink()
-    remaining = ATTACHMENT_LIMIT
+    root = STORAGE / thread / "Attachments" if thread else None
+    staged = staged_files(root, directory / "attachments") if root else set()
+    linked = set()
     for part in parts:
         if part.get("type") != "resource_link":
             yield part
             continue
-        try:
-            result = attachment(part, thread, directory, remaining)
-        except (OSError, RuntimeError, ValueError):
+        uri = part.get("uri")
+        if not root or not isinstance(uri, str) or not uri.startswith("file:///"):
             continue
-        if result is not None:
-            link, size = result
-            remaining -= size
-            yield link
+        # bb emits the raw filename. Also accept an escaped file URI.
+        source = Path(uri.removeprefix("file://"))
+        if source.parent != root:
+            continue
+        if source.name not in staged:
+            source = Path(unquote(str(source)))
+        if source.parent != root or source.name not in staged or source in linked:
+            continue
+        linked.add(source)
+        target = Path("/bridge/attachments") / source.name
+        yield {**part, "uri": target.as_uri()}
 
 
 def for_worker(method, params, thread, directory=None):

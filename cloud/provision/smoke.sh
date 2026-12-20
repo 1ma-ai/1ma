@@ -21,8 +21,6 @@ if group.is_dir():
     for name in ("memory.events", "pids.events"):
         print(name, (group / name).read_text())
     print("launch groups", len(list(group.glob("[0-9]*"))))
-    for child in group.glob("[0-9]*"):
-        print("launch memory.max", (child / "memory.max").read_text().strip())
 with sqlite3.connect("file:/var/lib/1ma-proxy/usage.db?mode=ro", uri=True) as db:
     print("model calls", db.execute("select count(*) from usage where purpose='chat'").fetchone()[0])
 with sqlite3.connect("file:/var/lib/1ma/data/bb.db?mode=ro", uri=True) as db:
@@ -37,6 +35,8 @@ PY
   exit 1
 fi
 sudo journalctl -u company -u 1ma-proxy -u ssh --no-pager >"$TMPDIR/journal"
+grep -q 'Model response 200$' "$TMPDIR/journal"
+if grep -E 'Model response [0-9]{3}$' "$TMPDIR/journal" | grep -v 'Model response 200$'; then exit 1; fi
 if sudo grep -qE "E2EfakeTokenMarker|fixture-vendor-never-disclose" "$TMPDIR/journal" /var/log/company-install.log /opt/1ma-control/controller.log; then exit 1; fi
 verify_host
 sudo nft list chain inet company input | grep -F 'ip saddr 127.0.0.1 tcp dport 22 accept'

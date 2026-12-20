@@ -78,7 +78,9 @@ export async function fixtures() {
             {
               index: 0,
               finish_reason: media?.tool_calls ? "tool_calls" : "stop",
-              message: media?.tool_calls ? media : { role: "assistant", content: media ?? (asked ? "120 minutes" : "OK") },
+              message: media?.tool_calls
+                ? media
+                : { role: "assistant", content: media ?? (asked ? "120 minutes" : "OK") },
             },
           ],
           usage: { prompt_tokens: 12, completion_tokens: 2, total_tokens: 14 },
