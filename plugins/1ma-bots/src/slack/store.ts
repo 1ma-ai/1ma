@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
+import { keepChatInput } from "../chat/ledger.js";
 import type { PromptChoice } from "../chat/prompts.js";
 
 // Slack keeps its own copies of what Telegram keeps; the tokens and the
@@ -155,6 +156,13 @@ export const SLACK_CHANNEL_TABLES = `
     PRIMARY KEY (bot_id, key)
   );
 `;
+
+// Who wrote each message given to a task, so what the task sends from that
+// turn goes only where they may see it (files, step 2 of the chat plan).
+export const SLACK_INPUT_REQUESTER = "ALTER TABLE slack_inputs ADD COLUMN requester TEXT;";
+
+// The owner, or a person with access. Unknown (null) for older rows.
+export type InputRequester = { owner: true } | { userId: string };
 
 export const SLACK_BOT_TABLES = [
   "slack_apps",
@@ -1226,14 +1234,22 @@ export class SlackStore {
 
   // Kept before the text goes to the task, so its answer is known even when the
   // turn ends at once; marked delivered once the task has it.
-  noteInput(hash: string, botId: string, key: string, at: number): void {
+  noteInput(
+    hash: string,
+    botId: string,
+    key: string,
+    at: number,
+    requester: InputRequester | null = null,
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO slack_inputs (bot_id, hash, conversation_key, created_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (bot_id, hash) DO UPDATE SET conversation_key = excluded.conversation_key`,
+        `INSERT INTO slack_inputs (bot_id, hash, conversation_key, created_at, requester) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (bot_id, hash) DO UPDATE SET conversation_key = excluded.conversation_key,
+           requester = excluded.requester`,
       )
-      .run(botId, hash, key, at);
+      .run(botId, hash, key, at, requester === null ? null : JSON.stringify(requester));
     this.db.prepare("DELETE FROM slack_inputs WHERE created_at < ?").run(at - INPUTS_KEPT_MS);
+    keepChatInput(this.db, botId, hash, at);
   }
 
   delivered(hash: string, botId: string): void {
@@ -1248,6 +1264,15 @@ export class SlackStore {
         .prepare("SELECT 1 FROM slack_inputs WHERE bot_id = ? AND hash = ? AND delivered = 1")
         .get(botId, hash) !== undefined
     );
+  }
+
+  requesterOfInput(hash: string, botId: string): InputRequester | null {
+    const row = this.db
+      .prepare<[string, string], { requester: string | null }>(
+        "SELECT requester FROM slack_inputs WHERE hash = ? AND bot_id = ?",
+      )
+      .get(hash, botId);
+    return row?.requester == null ? null : (JSON.parse(row.requester) as InputRequester);
   }
 
   conversationOfInput(hash: string, botId: string): string | null {

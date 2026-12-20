@@ -1422,6 +1422,26 @@ export const outwardText = {
   },
 } as const;
 
+// bot_send_file: a file the task made, to the chat its turn came from.
+export const fileAgentText = {
+  tool: "Send a file from this task's working folder to the person you are answering, as a document in the Telegram or Slack conversation this turn came from, where your text answer goes. Use it when the result of the work is a file (a corrected contract, a proposal, a table). In a task no chat is linked to, the file goes to the owner's direct messages; pass channel when both Telegram and Slack are connected. Pass the file's absolute path inside the working folder; hidden files and folders and .env files are not sent. Documents up to 25 MiB, images up to 10 MiB, 20 files an hour. Then say in your reply what you sent.",
+  notAbsolute: "Pass the file's absolute path, written plainly, without . or .. parts.",
+  outside: (root: string) => `The file must be inside the task's working folder ${root}.`,
+  hidden: "Hidden files and folders and .env files are not sent.",
+  notThisTurn:
+    "Nothing was sent: this task answers a chat, and this turn did not come from one person there who may get files. A file goes to the chat in a turn started by a message from it.",
+  noChat:
+    "Neither Telegram nor Slack is connected to this coworker, so the file has nowhere to go.",
+  notConnected: (channel: string) =>
+    `${channel === "slack" ? "Slack" : "Telegram"} is not connected to this coworker, or it has no owner yet.`,
+  whichChannel:
+    "Both Telegram and Slack are connected: pass channel (telegram or slack) to choose where the file goes.",
+  overLimit: "20 files were sent in the last hour. Try again later.",
+  noFolder: "This task has no working folder, so there is no file to send.",
+  unreadable: (reason: string) => `The file could not be read: ${reason}`,
+  tooLarge: (max: number) => `The file is over ${max / 1024 / 1024} MiB, the most that is sent.`,
+} as const;
+
 export const outwardAgentText = {
   email:
     "Propose a plain-text email to one address. This posts the full draft in the requesting Telegram chat for approval. It does not send email.",

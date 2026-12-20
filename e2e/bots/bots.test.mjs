@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,6 +31,7 @@ import {
   projects,
   regularThread,
   rename,
+  repoDir,
   rpc,
   say,
   server,
@@ -763,6 +765,7 @@ describe("a bot's Telegram bot", () => {
     await waitStatus(owner, "idle");
     const file = /"file":"([^"]+)"/.exec(lastOutput("bot_telegram_connect"))?.[1];
     assert.ok(file, diagnose());
+    fixture.handoff = file;
     // What `1ma secret request --write-env` writes once the owner pastes the
     // token; like it, the fixture creates the folder.
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -1007,6 +1010,63 @@ describe("a bot's Telegram bot", () => {
       false,
       "the agent never saw the token",
     );
+  });
+
+  // A link in the working folder into task storage, where the connection
+  // forms keep their files, fails at the host daemon's real-path check.
+  it("sends a file the task made to Telegram, and refuses a link out of its folder or a directory", async () => {
+    const bot = fixture.bot;
+    const folder = repoDir("alpha");
+    const secret = "e2e-storage-secret";
+    const probe = path.join(path.dirname(fixture.handoff), "probe.txt");
+    mkdirSync(path.dirname(probe), { recursive: true });
+    writeFileSync(probe, secret);
+    symlinkSync(probe, path.join(folder, "linked.txt"));
+    const offer = Buffer.concat([
+      Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]),
+      Buffer.from("e2e offer"),
+    ]);
+    writeFileSync(path.join(folder, "offer.docx"), offer);
+    mkdirSync(path.join(folder, "drafts"), { recursive: true });
+    const calls = () =>
+      stubRecords().filter((entry) => entry.kind === "tool" && entry.name === "bot_send_file");
+    const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
+    telegram.send(
+      OWNER,
+      `/new ${stubCall("bot_send_file", { path: path.join(folder, "linked.txt") })}`,
+    );
+    const refused = await waitFor("the refused link", 60 * SECOND, async () => calls()[0] ?? null);
+    assert.equal(refused.isError, true, refused.output);
+    const task = (await conversations(bot.id)).find((row) => !before.has(row.threadId))?.threadId;
+    assert.ok(task, "the message started a task");
+    await waitStatus(task, "idle");
+    telegram.send(OWNER, stubCall("bot_send_file", { path: path.join(folder, "drafts") }));
+    const directory = await waitFor("the refused directory", 60 * SECOND, async () =>
+      calls().length >= 2 ? calls()[1] : null,
+    );
+    assert.equal(directory.isError, true, directory.output);
+    await waitStatus(task, "idle");
+    telegram.send(
+      OWNER,
+      stubCall("bot_send_file", { path: path.join(folder, "offer.docx"), caption: "The offer" }),
+    );
+    const sent = await waitFor(
+      "the file in Telegram",
+      60 * SECOND,
+      async () => telegram.sent("sendDocument").find((call) => call.raw?.includes(offer)) ?? null,
+    );
+    assert.equal(calls().length, 3, diagnose());
+    assert.match(calls()[2].output, /"sent":true/u);
+    const body = sent.raw.toString("latin1");
+    assert.match(body, /filename="offer\.docx"/u);
+    assert.match(body, new RegExp(`name="chat_id"\\r\\n\\r\\n${OWNER.id}\\r\\n`, "u"));
+    assert.match(body, /name="caption"\r\n\r\nThe offer\r\n/u);
+    assert.equal(
+      telegram.sent("sendDocument").some((call) => call.raw?.includes(secret)),
+      false,
+      "the linked file was never uploaded",
+    );
+    assert.equal(readFileSync(stubLog, "utf8").includes(secret), false, "nor shown to the agent");
   });
 });
 
@@ -1327,6 +1387,42 @@ describe("a bot's Slack app", () => {
       readFileSync(stubLog, "utf8").includes(SLACK_SECRET),
       false,
       "the agent never saw a token or secret",
+    );
+  });
+
+  it("sends a file the task made into the owner's direct messages", async () => {
+    const report = Buffer.concat([
+      Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]),
+      Buffer.from("e2e report"),
+    ]);
+    const file = path.join(repoDir("alpha"), "report.docx");
+    writeFileSync(file, report);
+    await slack.deliver({
+      type: "message",
+      channel_type: "im",
+      channel: SLACK_DM,
+      user: SLACK_OWNER,
+      text: stubCall("bot_send_file", { path: file, caption: "The report" }),
+      ts: `${Math.floor(Date.now() / 1000)}.000950`,
+    });
+    const done = await waitFor(
+      "the file in Slack",
+      60 * SECOND,
+      async () => slack.calls("files.completeUploadExternal").at(-1) ?? null,
+    );
+    assert.equal(done.params.channel_id, SLACK_DM);
+    assert.equal(done.params.initial_comment, "The report");
+    const [uploaded] = JSON.parse(done.params.files);
+    assert.equal(uploaded.title, "report.docx");
+    assert.deepEqual(
+      slack.uploads().find((each) => each.id === uploaded.id)?.bytes,
+      report,
+      "Slack got the file's bytes",
+    );
+    await waitFor("the tool's answer", 60 * SECOND, async () =>
+      lastOutput("bot_send_file").includes(
+        `"name":"report.docx","bytes":${report.length},"to":"slack"`,
+      ),
     );
   });
 });

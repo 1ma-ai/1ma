@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import {
+  fileAgentText as fileText,
   slackAgentText as text,
   slackLanguage,
   slackText,
@@ -10,6 +11,7 @@ import {
 import { BotsError } from "../errors.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
 import type { ChatFile, TaskAttachment } from "../chat/attach.js";
+import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { chatConversationOf, inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
@@ -59,6 +61,7 @@ import {
   type Conversation,
   type SlackApp,
   type Granted,
+  type InputRequester,
   type SlackPerson,
   type SlackPrompt,
   type Workspace,
@@ -509,6 +512,7 @@ export function createSlack(host: SlackHost) {
     if (store.wasDelivered(identity, app.botId)) return false;
     store.noteInput(identity, app.botId, key, host.now());
     const language = person === null ? owner.language : person.language;
+    const requester: InputRequester = person === null ? { owner: true } : { userId: person.userId };
     const notes =
       message.files.length === 0
         ? []
@@ -591,7 +595,7 @@ export function createSlack(host: SlackHost) {
       const attached = files.length === 0 ? [] : await host.attachTo(linked.threadId, files);
       if (!stillLinked()) return "gone";
       if (!allowed()) return "denied";
-      store.noteInput(inputHash(full), app.botId, key, host.now());
+      store.noteInput(inputHash(full), app.botId, key, host.now(), requester);
       await host.sendToThread(linked.threadId, full, attached);
       claimed(() => store.touch(key, linked.threadId, host.now(), language));
       return "sent";
@@ -615,7 +619,7 @@ export function createSlack(host: SlackHost) {
               : text.bareMention;
         sent = compose(before.lines, note);
       }
-      store.noteInput(inputHash(sent), app.botId, key, host.now());
+      store.noteInput(inputHash(sent), app.botId, key, host.now(), requester);
       const named = [kept, before?.first ?? "", files[0]?.name ?? ""].find((each) => each !== "");
       const title = text.title((named ?? "").replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
       const threadId = await host.startThread(app.botId, sent, title, files, allowed);
@@ -1282,6 +1286,88 @@ export function createSlack(host: SlackHost) {
       ),
     );
     return { app: current, conversation, inputs };
+  };
+
+  // A file the task made: to the conversation of its current turn when every
+  // message of the turn is from one writer who still has access; a linked
+  // task's other turns send none.
+  const sendFile = async (
+    app: SlackApp,
+    channel: string,
+    threadTs: string | null,
+    file: OutFile,
+  ) => {
+    try {
+      await watched(app, () =>
+        apiOf(app).upload({
+          channel,
+          threadTs,
+          name: file.name,
+          content: file.bytes,
+          comment: file.caption === null ? null : redactLocalPaths(file.caption),
+        }),
+      );
+    } catch (error) {
+      if (error instanceof SlackApiError)
+        throw new BotsError("conflict", text.sendFailed(error.reason));
+      throw error;
+    }
+  };
+  const files: FileChannel = {
+    name: "slack",
+    async target(threadId, botId): Promise<FileTarget> {
+      const app = store.app(botId);
+      if (app === null) return { kind: "absent" };
+      if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
+      const turn = await answering(threadId, { ended: false });
+      if (turn === null) return { kind: "refused" };
+      const writers = new Set(
+        turn.inputs.map((hash) => {
+          const requester = store.requesterOfInput(hash, botId);
+          return requester === null ? null : JSON.stringify(requester);
+        }),
+      );
+      const [writer] = writers;
+      if (writers.size !== 1 || writer == null) return { kind: "refused" };
+      const requester = JSON.parse(writer) as InputRequester;
+      if (!("owner" in requester) && store.person(botId, requester.userId) === null)
+        return { kind: "refused" };
+      const { app: current, conversation } = turn;
+      return {
+        kind: "chat",
+        where: `slack:${conversation.key}:${writer}:${current.botToken}`,
+        send: (file) => sendFile(current, conversation.channel, conversation.threadTs, file),
+      };
+    },
+    toOwner(threadId, botId) {
+      const app = store.app(botId);
+      const owner = app?.owner;
+      if (app?.state !== "installed" || !owner) return null;
+      return {
+        where: `owner:${owner.userId}:${app.botToken}`,
+        send: async (file) => {
+          let channel: string;
+          try {
+            channel = await dmOf(app, owner.userId);
+          } catch (error) {
+            if (error instanceof SlackApiError)
+              throw new BotsError("conflict", text.sendFailed(error.reason));
+            throw error;
+          }
+          // Opening the DM waited on Slack: the same installation, owner and
+          // task still, or nothing is uploaded.
+          const current = store.app(botId);
+          if (
+            current?.state !== "installed" ||
+            current.botToken !== app.botToken ||
+            current.owner?.userId !== owner.userId ||
+            host.botOfThread(threadId) !== botId
+          )
+            throw new BotsError("conflict", fileText.notConnected("slack"));
+          await sendFile(app, channel, null, file);
+        },
+      };
+    },
   };
 
   const reported = (threadId: string, work: () => Promise<void>) =>
@@ -1965,6 +2051,7 @@ export function createSlack(host: SlackHost) {
 
   return {
     tools,
+    files,
     serve,
     allow,
     onIdle,

@@ -93,6 +93,18 @@ export const inputHash = (text: string) => createHash("sha256").update(text).dig
 // The files this plugin attaches after a chat message's text (Telegram, Slack).
 const ATTACHED = new Set(["localImage", "localFile"]);
 
+// The texts of the turn this plugin sent, by their inputs: a channel that
+// recorded one of them as a chat message knows the turn came from its chat,
+// even after the conversation lost its link.
+export const pluginInputsOf = (requests: readonly TurnRequest[] | null, pluginId: string) =>
+  (requests ?? []).flatMap((request) =>
+    request.originPluginId === pluginId
+      ? request.groups.flatMap(([words]) =>
+          words?.type === "text" ? [inputHash(words.text ?? "")] : [],
+        )
+      : [],
+  );
+
 // The one chat conversation every message of the turn came from, or null:
 // a turn with anything else in it (a message from 1ma, a letter, a note, a
 // message of another conversation) answers nowhere but in 1ma. A message is

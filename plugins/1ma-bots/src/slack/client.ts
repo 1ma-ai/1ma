@@ -95,7 +95,14 @@ const errorOf = (method: string, error: unknown): SlackApiError => {
     return new SlackApiError(method, "ratelimited", "ratelimited");
   if (error instanceof WebAPIHTTPError)
     return new SlackApiError(method, `http_${error.statusCode}`, `HTTP ${error.statusCode}`);
-  return new SlackApiError(method, null, error instanceof Error ? error.message : String(error));
+  // The library names the address it called (a file's one-time upload URL)
+  // in its own errors: kept out like the tokens.
+  const detail = error instanceof Error ? error.message : String(error);
+  return new SlackApiError(
+    method,
+    null,
+    detail.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s,)]+/giu, "<address>"),
+  );
 };
 
 // The libraries log through this: nothing below a warning, and every line
@@ -158,13 +165,13 @@ export interface SlackApi {
   // A file's bytes from Slack's file host with the bot token, or "too_large"
   // past maxBytes. Each redirect is followed by hand and must stay on Slack.
   download(url: string, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | "too_large">;
-  // A file in a conversation, with a comment above it.
+  // A file in a conversation, with a comment above it when there is one.
   upload(file: {
     channel: string;
     threadTs?: string | null;
     name: string;
-    content: string;
-    comment: string;
+    content: string | Uint8Array<ArrayBuffer>;
+    comment: string | null;
   }): Promise<void>;
 }
 
@@ -316,8 +323,11 @@ export function slackClient(options: {
           try {
             const content = {
               filename: file.name,
-              file: Buffer.from(file.content, "utf8"),
-              initial_comment: file.comment,
+              file:
+                typeof file.content === "string"
+                  ? Buffer.from(file.content, "utf8")
+                  : Buffer.from(file.content),
+              ...(file.comment !== null && { initial_comment: file.comment }),
             };
             await web.filesUploadV2(
               file.threadTs == null

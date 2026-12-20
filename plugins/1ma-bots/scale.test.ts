@@ -304,10 +304,10 @@ describe("1000 bots and 50 000 conversations", () => {
   });
 
   it("removing a bot costs the same however many there are", async () => {
-    // Ten of them are Slack's and ten Telegram's: the bot's rows, one table
-    // each, and its secure forms in flight.
+    // Ten of them are Slack's, ten Telegram's and two the chat record's: the
+    // bot's rows, one table each, and its secure forms in flight.
     const { sql } = await t.rpc("bots.v1.remove", { botId: botId(0) });
-    expect(sql).toBeLessThanOrEqual(32);
+    expect(sql).toBeLessThanOrEqual(34);
     expect(t.db.prepare("SELECT COUNT(*) AS n FROM bot_threads").get()).toEqual({
       n: CONVERSATIONS - EACH,
     });

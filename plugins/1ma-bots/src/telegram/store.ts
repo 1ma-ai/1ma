@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { keepChatInput } from "../chat/ledger.js";
 import type { PromptChoice } from "./prompts.js";
 
 // One bot per bot. The token is kept here for the plugin alone: tasks and
@@ -968,6 +969,7 @@ export class TelegramStore {
       )
       .run(botId, hash, key, at, requester ? JSON.stringify(requester) : null);
     this.db.prepare("DELETE FROM telegram_inputs WHERE created_at < ?").run(at - INPUTS_KEPT_MS);
+    keepChatInput(this.db, botId, hash, at);
   }
 
   delivered(hash: string, botId: string): void {

@@ -1,11 +1,13 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { slackAgentText, slackText } from "../../strings.js";
+import { fileAgentText, slackAgentText, slackText } from "../../strings.js";
+import { ChatLedger } from "../chat/ledger.js";
+import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
 import { handoffStore } from "../integration-keys.js";
 import { MIGRATIONS } from "../store.js";
 import { DETAIL_MAX } from "../chat/prompts.js";
-import type { TurnRequest } from "../chat/turns.js";
+import { pluginInputsOf, type TurnRequest } from "../chat/turns.js";
 import { SlackApiError, type SlackClient, type SlackEnvelope } from "./client.js";
 import { FILE_MAX_BYTES } from "./files.js";
 import { MARKDOWN_MAX } from "./markdown.js";
@@ -58,7 +60,14 @@ function fakeSlack() {
   const calls: Call[] = [];
   // What Slack answered each call.
   const results = new WeakMap<Call, unknown>();
-  const uploads: { token: string | null; channel: string; name: string; content: string }[] = [];
+  const uploads: {
+    token: string | null;
+    channel: string;
+    threadTs?: string | null;
+    name: string;
+    content: string | Uint8Array<ArrayBuffer>;
+    comment: string | null;
+  }[] = [];
   // Files in the workspace by id, as files.info gives them, and their bytes
   // on the file host by address.
   const files = new Map<string, Record<string, unknown>>();
@@ -157,6 +166,8 @@ function fakeSlack() {
         return result as T;
       },
       upload: async (file) => {
+        const failure = failures.get("upload")?.shift();
+        if (failure !== undefined) throw failure;
         uploads.push({ token, ...file });
       },
       download: async (url, maxBytes) => {
@@ -551,6 +562,52 @@ const paused = () => {
       return gate;
     },
   };
+};
+
+// The real bot_send_file over these channels; `during.read` runs while the
+// file is being read.
+// The file tool as the server builds it: the chat record and the hourly count
+// live in the plugin's database, beside the channels.
+const fileTool = (
+  t: { db: Database.Database; turns: Map<string, TurnRequest[] | null> },
+  channels: FileChannel | FileChannel[],
+  during: { read: () => unknown } = { read: () => {} },
+) => {
+  const ledger = new ChatLedger(t.db);
+  const tool = sendFileTool({
+    channels: Array.isArray(channels) ? channels : [channels],
+    requireBot: () => "bot_a",
+    chatTurn: async (threadId) =>
+      ledger.anyChatInput(pluginInputsOf(t.turns.get(threadId) ?? null, PLUGIN)),
+    filesThisHour: (botId) => ledger.filesThisHour(botId, Date.now()),
+    noteFile: (botId) => ledger.noteFile(botId, Date.now()),
+    folderOf: async () => ({ hostId: "host_1", root: "/work" }),
+    read: async () => {
+      await during.read();
+      return { content: Buffer.from("offer").toString("base64"), contentEncoding: "base64" };
+    },
+  });
+  return (threadId: string) =>
+    tool.execute({ path: "/work/offer.pdf" }, { threadId }).then(
+      () => "sent",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+};
+
+// The other channel, connected with its owner ready and linked to nothing.
+const pairedOwner = () => {
+  const got: OutFile[] = [];
+  const channel: FileChannel = {
+    name: "telegram",
+    target: async () => ({ kind: "unlinked" }),
+    toOwner: () => ({
+      where: "owner:7",
+      send: async (file) => {
+        got.push(file);
+      },
+    }),
+  };
+  return { channel, got };
 };
 
 const refusal = (run: Promise<unknown>) =>
@@ -2405,6 +2462,127 @@ describe("channels in Slack", () => {
     };
   };
   const owner = (ts: string) => slackAgentText.fromOwnerInChannel("Kira", "channel", CH, ts);
+
+  it("sends a task's file to its thread while the writer has access, and an unlinked task's to the owner", async () => {
+    const t = await channels();
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    const root = await t.post(`<@${BOT_USER}> make the offer`, { user: OTHER });
+    expect(t.started).toHaveLength(1);
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    const file = {
+      name: "offer.pdf",
+      mimeType: "application/pdf",
+      bytes: Uint8Array.from([0, 255, 7]),
+      caption: "Offer from /home/dev/work/offer.pdf",
+    };
+    const target = await t.service.files.target("thr_s1", "bot_a");
+    if (target.kind !== "chat") throw new Error(target.kind);
+    await target.send(file);
+    expect(t.slack.uploads).toEqual([
+      expect.objectContaining({
+        channel: CH,
+        threadTs: root,
+        name: "offer.pdf",
+        content: file.bytes,
+        comment: expect.not.stringContaining("/home/dev"),
+      }),
+    ]);
+    // Slack's refusal reaches the agent with its code.
+    t.slack.failures.set("upload", [
+      new SlackApiError("files.uploadV2", "not_in_channel", "not_in_channel"),
+    ]);
+    await expect(target.send(file)).rejects.toThrow(slackAgentText.sendFailed("not_in_channel"));
+    const kind = async (threadId = "thr_s1") =>
+      (await t.service.files.target(threadId, "bot_a")).kind;
+    t.store.removePerson("bot_a", TEAM, OTHER);
+    expect(await kind()).toBe("refused");
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    expect(await kind()).toBe("chat");
+    t.turns.set("thr_s1", [
+      ...t.slackTurn(t.started[0]!.message),
+      { originPluginId: null, groups: [[{ type: "text", text: "typed in 1ma" }]] },
+    ]);
+    expect(await kind()).toBe("refused");
+    t.turns.set("thr_s1", t.slackTurn("a text 1ma never forwarded"));
+    expect(await kind()).toBe("refused");
+    // A reply in the thread is its writer's; a turn of two writers sends none.
+    await t.post("and the table too", { user: OTHER, thread_ts: root });
+    const theirs = t.sentToThreads.at(-1)!.message;
+    t.turns.set("thr_s1", t.slackTurn(theirs));
+    expect(await kind()).toBe("chat");
+    await t.post("make it shorter", { thread_ts: root });
+    const ours = t.sentToThreads.at(-1)!.message;
+    expect(ours).not.toBe(theirs);
+    t.turns.set("thr_s1", t.slackTurn(ours));
+    expect(await kind()).toBe("chat");
+    t.turns.set("thr_s1", t.slackTurn(theirs, ours));
+    expect(await kind()).toBe("refused");
+    expect(await kind("thr_other")).toBe("unlinked");
+    await t.service.files.toOwner("thr_a", "bot_a")!.send(file);
+    expect(t.slack.uploads.at(-1)).toMatchObject({ channel: DM, threadTs: null });
+  });
+
+  it("sends a shared thread's file by who has access when the read ends, never to the owner instead", async () => {
+    const t = await channels();
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    await t.post(`<@${BOT_USER}> make the offer`, { user: OTHER });
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    const during = { read: (): unknown => undefined };
+    const send = fileTool(t, t.service.files, during);
+    during.read = () => t.store.removePerson("bot_a", TEAM, OTHER);
+    expect(await send("thr_s1")).toBe(fileAgentText.notThisTurn);
+    expect(t.slack.uploads).toEqual([]);
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    during.read = async () => {
+      t.store.removePerson("bot_a", TEAM, OTHER);
+      await t.run("bot_slack_people", { action: "add", user: OTHER });
+    };
+    expect(await send("thr_s1")).toBe("sent");
+    expect(t.slack.uploads).toEqual([expect.objectContaining({ channel: CH, name: "offer.pdf" })]);
+    // The task lost its link before the call: its chat turn reaches nobody.
+    during.read = () => undefined;
+    t.store.unlinkThread("thr_s1");
+    expect(await send("thr_s1")).toBe(fileAgentText.notThisTurn);
+    expect(await send("thr_s1")).toBe(fileAgentText.notThisTurn);
+    expect(t.slack.uploads).toHaveLength(1);
+  });
+
+  it("uploads nothing to the owner when the task moves or Slack is disconnected while their DM opens", async () => {
+    const t = await channels();
+    const opening = async (meanwhile: () => void) => {
+      const release = t.hold("conversations.open");
+      const opened = t.calls("conversations.open").length;
+      const sending = fileTool(t, t.service.files)("thr_a");
+      await vi.waitFor(() => expect(t.calls("conversations.open")).toHaveLength(opened + 1));
+      meanwhile();
+      release();
+      return sending;
+    };
+    expect(await opening(() => t.owners.set("thr_a", "bot_b"))).toBe(
+      fileAgentText.notConnected("slack"),
+    );
+    t.owners.set("thr_a", "bot_a");
+    expect(await opening(() => t.store.forget("bot_a"))).toBe(fileAgentText.notConnected("slack"));
+    expect(t.slack.uploads).toEqual([]);
+  });
+
+  it("sends a Slack chat's file to no one once Slack is disconnected, and keeps the hour's count", async () => {
+    const t = await channels();
+    await t.post(`<@${BOT_USER}> make the offer`);
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    const telegram = pairedOwner();
+    const send = fileTool(t, [t.service.files, telegram.channel]);
+    for (let sent = 1; sent < FILES_PER_HOUR; sent += 1) expect(await send("thr_s1")).toBe("sent");
+    await t.run("bot_slack_disconnect");
+    expect(await send("thr_s1")).toBe(fileAgentText.notThisTurn);
+    expect(await send("thr_s1")).toBe(fileAgentText.notThisTurn);
+    expect(telegram.got).toEqual([]);
+    expect(t.slack.uploads).toHaveLength(FILES_PER_HOUR - 1);
+    // A task started in 1ma still reaches the owner left, within the same hour.
+    expect(await send("thr_1ma")).toBe("sent");
+    expect(await send("thr_1ma")).toBe(fileAgentText.overLimit);
+    expect(telegram.got).toHaveLength(1);
+  });
 
   it("starts a thread task on a mention, answers in the thread, and takes its replies", async () => {
     const t = await channels();

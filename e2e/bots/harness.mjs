@@ -18,6 +18,8 @@ const scratch = requireEnv("E2E_ROOT");
 const root = path.join(scratch, "bots");
 export const screenshotDir = path.join(root, "screenshots");
 export const stubLog = path.join(root, "stub.log");
+// A project's folder; tasks of a bot with the "folder" workplace work in it.
+export const repoDir = (name) => path.join(root, "repos", name);
 
 // Lets a turn held by [stub:until NAME] go on.
 export function signal(name) {
@@ -83,8 +85,8 @@ export async function setUp(onReleased) {
   await fleet.startAll();
   await builtIn(packages.released);
   server.registerStubAgent(stubLog);
-  projects.alpha = await server.createProject("Alpha", path.join(root, "repos/alpha"));
-  projects.beta = await server.createProject("Beta", path.join(root, "repos/beta"));
+  projects.alpha = await server.createProject("Alpha", repoDir("alpha"));
+  projects.beta = await server.createProject("Beta", repoDir("beta"));
   await onReleased();
   await server.stop();
   server.packageDir = packages.built;

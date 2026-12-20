@@ -88,6 +88,9 @@ export function fakeSlack() {
   // Files people shared: what files.info tells of each, and its bytes under /files/.
   const files = new Map();
   const downloads = [];
+  // Files the bot uploaded: the bytes posted to each upload address.
+  const uploads = [];
+  let nextUpload = 1;
 
   const methods = {
     "tooling.tokens.rotate": (params) => {
@@ -196,6 +199,15 @@ export function fakeSlack() {
         },
       };
     },
+    "files.getUploadURLExternal": (_params, token) => {
+      if (token !== BOT_TOKEN) return { ok: false, error: "invalid_auth" };
+      const id = `F0UP${nextUpload++}`;
+      return { ok: true, upload_url: `${ORIGIN}/upload/${id}`, file_id: id };
+    },
+    "files.completeUploadExternal": (params, token) =>
+      token === BOT_TOKEN
+        ? { ok: true, files: JSON.parse(params.files).map((file) => ({ id: file.id })) }
+        : { ok: false, error: "invalid_auth" },
     "chat.postEphemeral": (_params, token) =>
       token === BOT_TOKEN
         ? { ok: true, message_ts: "1.000001" }
@@ -243,6 +255,24 @@ export function fakeSlack() {
         "content-length": String(file.bytes.length),
       });
       response.end(file.bytes);
+      return;
+    }
+    const upload = /^\/upload\/(F\w+)$/u.exec(url.pathname);
+    if (upload !== null && request.method === "POST") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = Buffer.concat(chunks);
+      // The library posts the file as one multipart field; keep its bytes.
+      const type = request.headers["content-type"] ?? "";
+      let bytes = body;
+      if (type.startsWith("multipart/form-data")) {
+        const form = await new Response(body, { headers: { "content-type": type } }).formData();
+        const field = [...form.values()].find((value) => typeof value !== "string");
+        bytes = field === undefined ? Buffer.alloc(0) : Buffer.from(await field.arrayBuffer());
+      }
+      uploads.push({ id: upload[1], bytes });
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.end(`OK - ${bytes.length}`);
       return;
     }
     const method = /^\/api\/([\w.]+)$/u.exec(url.pathname)?.[1];
@@ -351,6 +381,7 @@ export function fakeSlack() {
       return { id, name };
     },
     downloads: () => downloads,
+    uploads: () => uploads,
     connected: () => sockets.some((entry) => entry.open),
     // The browser after Allow: Slack sends it to the redirect address with a code.
     allow: async (redirectUri, state) => {

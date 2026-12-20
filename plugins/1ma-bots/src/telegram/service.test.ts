@@ -1,7 +1,9 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { telegramAgentText, telegramText } from "../../strings.js";
+import { fileAgentText, telegramAgentText, telegramText } from "../../strings.js";
+import { ChatLedger } from "../chat/ledger.js";
+import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { handoffStore } from "../integration-keys.js";
@@ -30,7 +32,7 @@ import {
 import type { InboundFile } from "./media.js";
 import { DETAIL_MAX } from "./prompts.js";
 import { MESSAGES_KEPT_MS, TelegramStore } from "./store.js";
-import { inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
+import { inputHash, pluginInputsOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
 
 const PLUGIN = "1ma-bots";
 const ROOT = "/storage/thr_a";
@@ -86,6 +88,7 @@ function botApi() {
   let waiting = 0;
   const respond = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const files: { method: string; name: string; type: string; bytes: Uint8Array }[] = [];
   const fetch: Fetch = async (url, init) => {
     const file = /\/file\/bot([^/]+)\/(.+)$/u.exec(url);
     if (file !== null) {
@@ -101,8 +104,16 @@ function botApi() {
     const [, token, method] = match as unknown as [string, string, string];
     let params: Record<string, unknown> = {};
     if (init.body instanceof FormData) {
-      for (const [name, value] of init.body.entries())
+      for (const [name, value] of init.body.entries()) {
         params[name] = typeof value === "string" ? value : await value.text();
+        if (typeof value !== "string")
+          files.push({
+            method,
+            name: value.name,
+            type: value.type,
+            bytes: new Uint8Array(await value.arrayBuffer()),
+          });
+      }
     } else if (typeof init.body === "string") params = JSON.parse(init.body) as typeof params;
     calls.push({ token, method, params });
     const failure = failures.get(method)?.shift();
@@ -144,6 +155,7 @@ function botApi() {
   };
   return {
     calls,
+    files,
     fetch,
     results,
     downloads,
@@ -161,6 +173,52 @@ function botApi() {
     sent: (method = "sendMessage") => calls.filter((call) => call.method === method),
   };
 }
+
+// The real bot_send_file over these channels; `during.read` runs while the
+// file is being read.
+// The file tool as the server builds it: the chat record and the hourly count
+// live in the plugin's database, beside the channels.
+const fileTool = (
+  t: { db: Database.Database; turns: Map<string, TurnRequest[] | null> },
+  channels: FileChannel | FileChannel[],
+  during: { read: () => unknown } = { read: () => {} },
+) => {
+  const ledger = new ChatLedger(t.db);
+  const tool = sendFileTool({
+    channels: Array.isArray(channels) ? channels : [channels],
+    requireBot: () => "bot_a",
+    chatTurn: async (threadId) =>
+      ledger.anyChatInput(pluginInputsOf(t.turns.get(threadId) ?? null, PLUGIN)),
+    filesThisHour: (botId) => ledger.filesThisHour(botId, Date.now()),
+    noteFile: (botId) => ledger.noteFile(botId, Date.now()),
+    folderOf: async () => ({ hostId: "host_1", root: "/work" }),
+    read: async () => {
+      await during.read();
+      return { content: Buffer.from("offer").toString("base64"), contentEncoding: "base64" };
+    },
+  });
+  return (threadId: string) =>
+    tool.execute({ path: "/work/offer.pdf" }, { threadId }).then(
+      () => "sent",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+};
+
+// The other channel, connected with its owner ready and linked to nothing.
+const pairedOwner = () => {
+  const got: OutFile[] = [];
+  const channel: FileChannel = {
+    name: "slack",
+    target: async () => ({ kind: "unlinked" }),
+    toOwner: () => ({
+      where: "owner:7",
+      send: async (file) => {
+        got.push(file);
+      },
+    }),
+  };
+  return { channel, got };
+};
 
 function database() {
   const { bb } = createFakePluginHost({ pluginId: PLUGIN });
@@ -2456,6 +2514,59 @@ describe("people the owner lets write", () => {
     t.state.owner = false;
     expect(await t.call("bot_telegram_status")).not.toHaveProperty("people");
   });
+
+  it("refuses a DM task's file once /new or a removal took its link, sending none to the owner", async () => {
+    const t = await withIvan();
+    const during = { read: (): unknown => undefined };
+    const send = fileTool(t, t.telegram.files, during);
+    await t.deliver(t.message(IVAN, "make the offer"));
+    const first = t.started[0]!.threadId;
+    t.turns.set(first, t.telegramTurn(first, t.started[0]!.message));
+    expect(await send(first)).toBe("sent");
+    during.read = () => t.deliver(t.message(IVAN, "/new"));
+    expect(await send(first)).toBe(fileAgentText.notThisTurn);
+    during.read = () => undefined;
+    expect(await send(first)).toBe(fileAgentText.notThisTurn);
+    await t.deliver(t.message(IVAN, "and the table"));
+    const second = t.started[1]!.threadId;
+    t.turns.set(second, t.telegramTurn(second, t.started[1]!.message));
+    new TelegramStore(t.db).removePerson("bot_a", IVAN.id);
+    expect(await send(second)).toBe(fileAgentText.notThisTurn);
+    expect(t.api.sent("sendDocument").map((each) => each.params.chat_id)).toEqual([
+      String(IVAN.id),
+    ]);
+  });
+
+  it("sends a Telegram chat's file to no one once Telegram is disconnected, and keeps the hour's count", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "make the offer"));
+    const thread = t.started[0]!.threadId;
+    t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+    const slack = pairedOwner();
+    const send = fileTool(t, [t.telegram.files, slack.channel]);
+    for (let sent = 1; sent < FILES_PER_HOUR; sent += 1) expect(await send(thread)).toBe("sent");
+    await t.call("bot_telegram_disconnect");
+    expect(await send(thread)).toBe(fileAgentText.notThisTurn);
+    expect(slack.got).toEqual([]);
+    expect(t.api.sent("sendDocument")).toHaveLength(FILES_PER_HOUR - 1);
+    expect(await send("thr_1ma")).toBe("sent");
+    expect(await send("thr_1ma")).toBe(fileAgentText.overLimit);
+    expect(slack.got).toHaveLength(1);
+  });
+
+  it("names Telegram's error code when it refuses a file", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "make the offer"));
+    const thread = t.started[0]!.threadId;
+    t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+    t.api.fail("sendDocument", {
+      status: 403,
+      description: "Forbidden: bot was blocked by the user",
+    });
+    expect(await fileTool(t, t.telegram.files)(thread)).toBe(
+      telegramAgentText.sendFailed("403 Forbidden: bot was blocked by the user"),
+    );
+  });
 });
 
 describe("access requests", () => {
@@ -3502,6 +3613,63 @@ describe("groups", () => {
     expect(t.api.sent().at(-1)?.params).toMatchObject({ chat_id: GROUP.id, message_thread_id: 42 });
     await t.deliver(say(t, OWNER, "@notifier_bot unrelated"));
     expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1", "thr_t2"]);
+  });
+
+  it("sends a task's file to its group where its answer goes, while the writer has access", async () => {
+    const t = await inGroup();
+    const topic = { is_topic_message: true, message_thread_id: 42 };
+    const asked = say(t, IVAN, "@notifier_bot make the offer", topic);
+    await t.deliver(asked);
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    t.api.results.set("sendDocument", () => ({ message_id: 900, date: 0, chat: GROUP }));
+    const bytes = Uint8Array.from([0, 255, 1, 2]);
+    const file = {
+      name: "offer.pdf",
+      mimeType: "application/pdf",
+      bytes,
+      caption: "The **offer**",
+    };
+    const target = await t.telegram.files.target("thr_t1", "bot_a");
+    if (target.kind !== "chat") throw new Error(target.kind);
+    await target.send(file);
+    expect(t.api.sent("sendDocument")[0]?.params).toMatchObject({
+      chat_id: String(GROUP.id),
+      caption: "The <b>offer</b>",
+      parse_mode: "HTML",
+      message_thread_id: "42",
+      reply_parameters: JSON.stringify({
+        message_id: asked.message.message_id,
+        allow_sending_without_reply: true,
+      }),
+    });
+    expect(t.api.files).toEqual([
+      { method: "sendDocument", name: "offer.pdf", type: "application/pdf", bytes },
+    ]);
+    // A reply to the file continues the task, as a reply to an answer does.
+    await t.deliver(say(t, IVAN, "thanks", { ...topic, reply_to_message: botMessage(900) }));
+    expect(t.sentToThreads.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    const kind = async (threadId = "thr_t1") =>
+      (await t.telegram.files.target(threadId, "bot_a")).kind;
+    t.turns.set("thr_t1", [
+      ...t.telegramTurn("thr_t1", t.started[0]!.message),
+      { originPluginId: null, groups: [[{ type: "text", text: "typed in 1ma" }]] },
+    ]);
+    expect(await kind()).toBe("refused");
+    // A turn of two writers sends none, though each alone would get it.
+    await t.deliver(say(t, OWNER, "shorter", { ...topic, reply_to_message: botMessage(900) }));
+    const [theirs, ours] = t.sentToThreads.map((each) => each.message);
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", ours!));
+    expect(await kind()).toBe("chat");
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", theirs!, ours!));
+    expect(await kind()).toBe("refused");
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    new TelegramStore(t.db).removePerson("bot_a", IVAN.id);
+    expect(await kind()).toBe("refused");
+    expect(await kind("thr_other")).toBe("unlinked");
+    await t.telegram.files.toOwner("thr_a", "bot_a")!.send(file);
+    expect(t.api.sent("sendDocument").at(-1)?.params).toMatchObject({ chat_id: String(OWNER.id) });
+    expect(t.api.sent("sendDocument").at(-1)?.params).not.toHaveProperty("reply_parameters");
   });
 
   it("keeps one task for a forum's General topic and answers there without a topic id", async () => {
