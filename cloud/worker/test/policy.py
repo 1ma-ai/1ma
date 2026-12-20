@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
@@ -50,6 +52,29 @@ class Policy(unittest.IsolatedAsyncioTestCase):
         for method in ("session/fork", "authenticate", "unknown"):
             with self.assertRaises(ValueError):
                 launcher.for_worker(method, self.params, "thr_a")
+
+    def test_only_bounded_regular_files_from_this_thread(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(launcher, "STORAGE", Path(folder)):
+            base = Path(folder)
+            directory = base / "launch"
+            directory.mkdir()
+            root = base / "thr_a/Attachments"
+            root.mkdir(parents=True)
+            other = base / "thr_b/Attachments"
+            other.mkdir(parents=True)
+            (other / "other").write_text("private")
+            (root / "alias").symlink_to(other / "other")
+            (root / "ok file").write_text("ok")
+            (root / "large").write_text("large")
+            os.mkfifo(root / "fifo")
+            links = [{"type": "resource_link", "uri": path.as_uri()}
+                     for path in (root / "alias", other / "other", root / "fifo",
+                                  root / "large", root / "ok file", root / "ok file")]
+            with patch.object(launcher, "ATTACHMENT_LIMIT", 3):
+                parts = launcher.for_worker("session/prompt", {"prompt": links}, "thr_a", directory)
+            link, = parts["prompt"]
+            self.assertTrue(link["uri"].startswith("file:///bridge/"))
+            self.assertEqual([p.read_text() for p in directory.iterdir()], ["ok"])
 
     def test_deny_reverse_calls_and_batch(self):
         for method in ("fs/read_text_file", "fs/write_text_file", "terminal/create",

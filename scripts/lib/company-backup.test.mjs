@@ -765,3 +765,15 @@ test("failed update fallback fences candidate data and allows a nightly recovery
   assert.ok(existsSync(join(result.root,state,"previous/service/migrated")));
   assert.ok(!existsSync(join(result.root,service,"migrated")));
 });
+
+test("failed hold after publication stays fenced, even on a retry", (t) => {
+  const { root, dir, run } = fixture(t);
+  run("backup");
+  writeFileSync(join(root, proxy, "vendor"), "new");
+  run("recover", ["latest"], "recovery-failed");
+  run("recover", ["latest"], "recovery-failed");
+  assert.equal(readFileSync(join(root, state, "previous/proxy/vendor"), "utf8"), "new");
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), sentinel);
+  assert.ok(existsSync(join(root, state, "blocked")));
+  assert.doesNotMatch(readFileSync(join(dir, "units"), "utf8"), /start 1ma-proxy.service/);
+});

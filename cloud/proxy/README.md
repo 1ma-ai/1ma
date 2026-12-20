@@ -1,6 +1,6 @@
 # Company model service
 
-One company VM, one OpenAI-compatible HTTPS chat-completions endpoint, one permitted model. The worker sees only the alias `company`, a random VM credential and a loopback port. An untrusted worker can spend up to the company limit. It cannot issue setup links or obtain the vendor credential. Root, the verified runtime, the configured model vendor and the authenticated Telegram client are trusted. Root access to the VM is equivalent to access to the key. Never expose a shell, a filesystem browser, process memory, raw backups or a generic command interface to an operator or agent.
+One company VM, one OpenAI-compatible HTTPS chat-completions endpoint, one permitted model. The worker sees only the alias `company`, a random VM credential, a loopback port and the token limits. An untrusted worker can spend up to the company limit. It cannot issue setup links or obtain the vendor credential. Root, the verified runtime, the configured model vendor and the authenticated Telegram client are trusted. Root access to the VM is equivalent to access to the key. Never expose a shell, a filesystem browser, process memory, raw backups or a generic command interface to an operator or agent.
 
 ## Provisioning contract
 
@@ -33,9 +33,11 @@ The installer creates two non-login users, installs a dedicated Node runtime and
 
 Use integer nanodollars for the monthly limit, rates per token and costs. Require a vendor-enforced hard **combined** context bound, one completion per request, reliable prompt and completion counts including billed reasoning, flat per-token prices and no additional fees. Configure the full bound and maximum applicable rates. Do not admit a vendor until these assumptions have been verified. This is a text and function-calling adapter. It sends a single non-streaming request and adapts the final answer to OpenCode's event stream. No arbitrary routes, vendor headers, redirects, provider overrides or paid vendor tools.
 
+OpenCode receives the combined context window for automatic compaction. Both the worker and the proxy cap a reply at half the window or 8192 tokens, whichever is smaller. Verify that the vendor accepts this cap. The policy's `output` field is a price per token. The upstream deadline is 280 seconds, below the 290-second proxy socket timeout and OpenCode 2.6.4’s 300-second default header timeout.
+
 A single SQLite insert reserves the entire window at the higher rate before each attempt, including key checks. If even one full reservation does not fit, smaller calls are also refused before dispatch and no row is added. Periods follow UTC dispatch time. Require the vendor to leave refused calls unbilled.
 
-WP8 can read `/var/lib/1ma-proxy/usage.db` through a trusted read-only report process. Return aggregates only. The `usage` table contains ISO UTC `time`, configured `model`, `purpose` (setup/chat), `input` and `output` token counts, `cost` and `outcome`. Sum all costs for the amount counted against the limit. Only `ok` rows have measured usage.
+The `usage` table in `/var/lib/1ma-proxy/usage.db` contains ISO UTC `time`, configured `model`, `purpose` (setup/chat), `input` and `output` token counts, `cost` and `outcome`. Sum all costs for the amount counted against the limit. Only `ok` rows have measured usage.
 
 | Outcome       | Meaning                                                                           | Token counts  | Cost                  |
 | ------------- | --------------------------------------------------------------------------------- | ------------- | --------------------- |

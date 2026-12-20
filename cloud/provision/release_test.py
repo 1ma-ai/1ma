@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import runpy
+import sqlite3
 import subprocess
 import sys
 from unittest.mock import patch
@@ -102,15 +103,13 @@ backup["stop_writers"] = stop
 with patch.dict(transaction.__globals__, BASE=base, CURRENT=current, STATE=state,
                 BLOCKED=state / "blocked", PREVIOUS=state / "rollback.json",
                 Path=local, run=command, verify=location), patch.object(runpy, "run_path", return_value=backup):
-    result = transaction(header)
     if scenario in ("rollback", "failed-rollback"):
-        assert result == "updated"
+        assert release["change"]("update", old, new) == "updated"
         header.write_text(json.dumps(dict(op="rollback", source=new, target=old)))
         if scenario == "failed-rollback":
             (root.parent / "fail-restore").touch()
-        import sqlite3
         ledger = sqlite3.connect(root / "var/lib/1ma-proxy/usage.db")
         ledger.executescript("create table usage(cost integer); insert into usage values(42);")
         ledger.close()
-        result = transaction(header)
+    result = transaction(header)
 print(json.dumps(dict(result=result, running=running, units=units, checks=checks)))

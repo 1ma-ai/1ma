@@ -15,7 +15,12 @@ export async function bounded(source, max) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function payload(model, body) {
+export function modelLimit({ context }) {
+  // Leave room for the prompt on smaller combined windows.
+  return { context, output: Math.max(1, Math.min(8192, Math.floor(context / 2))) };
+}
+
+function payload(policy, body) {
   if (
     !Array.isArray(body.messages) ||
     !body.messages.length ||
@@ -35,8 +40,14 @@ function payload(model, body) {
     (!Array.isArray(body.tools) || !body.tools.every((t) => t?.type === "function"))
   )
     return;
-  const result = { model, messages: body.messages, tools: body.tools };
-  for (const k of ["temperature", "top_p", "frequency_penalty", "presence_penalty", "max_tokens"]) {
+  const cap = modelLimit(policy).output;
+  const result = {
+    model: policy.model,
+    messages: body.messages,
+    tools: body.tools,
+    max_tokens: count(body.max_tokens) && body.max_tokens > 0 ? Math.min(body.max_tokens, cap) : cap,
+  };
+  for (const k of ["temperature", "top_p", "frequency_penalty", "presence_penalty"]) {
     if (Number.isFinite(body[k])) result[k] = body[k];
   }
   return result;
@@ -102,6 +113,7 @@ export class Gateway {
       }
     }
     this.db = db;
+    db.exec("PRAGMA busy_timeout = 2000");
     db.exec(`CREATE TABLE IF NOT EXISTS usage(
     time TEXT NOT NULL, model TEXT NOT NULL, purpose TEXT NOT NULL, input INTEGER, output INTEGER,
     cost INTEGER NOT NULL, outcome TEXT NOT NULL) STRICT;
@@ -133,7 +145,7 @@ export class Gateway {
     if (url !== route || auth.length !== this.worker.length || !timingSafeEqual(auth, this.worker))
       return { status: 403 };
     if (body?.model !== "company") return { status: 400 };
-    const data = payload(this.policy.model, body);
+    const data = payload(this.policy, body);
     if (!data) return { status: 400 };
     if (!this.key) return { status: 503 };
     return this.complete(this.key, data, body.stream === true, "chat");
@@ -162,7 +174,7 @@ export class Gateway {
         method: "POST",
         headers: { authorization: "Bearer " + key, "content-type": "application/json" },
         redirect: "manual",
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(280000),
         body: JSON.stringify(data),
       });
       if (!res.ok) {

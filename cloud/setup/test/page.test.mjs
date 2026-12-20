@@ -7,11 +7,11 @@ import { provision } from "../../proxy/provision.mjs";
 
 test("opaque DNS record and separate VM-scoped keys", () => {
   const host = "a".repeat(32) + ".setup.example";
-  const input = { host, bot: "42:fixture", company: "Lipa", policy: { provider: "Example" } };
+  const input = { host, bot: "42:fixture", company: "Lipa", policy: { provider: "Example", context: 8192 } };
   const first = provision(input);
   assert.equal(first.config.host, host);
   assert.notEqual(first.worker.key, provision(input).worker.key);
-  assert.deepEqual(Object.keys(first.worker).toSorted(), ["key", "model", "port"]);
+  assert.deepEqual(Object.keys(first.worker).toSorted(), ["key", "limit", "model", "port"]);
   for (const name of ["*.example", "human.example", host + "\nX=yes"])
     assert.throws(() => provision({ ...input, host: name }));
 });

@@ -25,8 +25,8 @@ account. There is no route from that process to the host network.
    (`root:1ma-worker`, mode `0750`). New launches use it immediately. Removing bubblewrap
    through APT also removes the private copy, so new launches fail until it is reinstalled.
 3. Provision `/opt/1ma-worker/proxy.json` as root, group `1ma-channel`, mode 0640.
-   Use the dedicated loopback proxy port, its VM-scoped key and the permitted model alias.
-   **All three values are readable by the worker.** The vendor credential belongs exclusively
+   Use the dedicated loopback proxy port, its VM-scoped key, the model alias and the token limits.
+   **The worker can read this file.** The vendor credential belongs exclusively
    to the separate model proxy. Reserve this port for that proxy and have it enforce model,
    routes and spend. The file here contains a placeholder for simulation.
 4. Before admitting work, with sign-in enforced, run as the service account
@@ -49,6 +49,10 @@ account. There is no route from that process to the host network.
   storage. Only its task's home and workspace under `/var/lib/1ma-worker` persist. Discovery
   has disposable storage. System executables and libraries are read-only. Further user
   namespaces are disabled. The syscall filter limits sockets to local Unix and IPv4.
+- On each prompt, the launcher copies up to 20 MiB of regular files from this thread's
+  `Attachments` directory into its private read-only bridge and rewrites ACP file links.
+  It verifies the real path and opened file, refuses symlinks and never follows a worker
+  workspace path as the service user. Copies expire at the next prompt or launcher exit.
 - Each launch gets a private read-only mount with two Unix sockets. A private loopback
   listener forwards to the configured model endpoint through one socket. The other serves
   tool discovery and calls, one request at a time. The launcher checks the parent-supplied

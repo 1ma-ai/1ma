@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 from contextlib import ExitStack
 
 group = Path(sys.argv[1])
@@ -23,7 +24,8 @@ def launch(name):
 
 
 def ask(proc, method):
-    print(json.dumps({"id": 1, "method": method, "params": {"protocolVersion": 1}}),
+    params = {"protocolVersion": 1} if method == "initialize" else {"prompt": [{"type": "text", "text": "hog"}]}
+    print(json.dumps({"id": 1, "method": method, "params": params}),
           file=proc.stdin, flush=True)
 
 
@@ -41,6 +43,9 @@ with ExitStack() as stack:
     ask(idle, "initialize")
     assert json.loads(idle.stdout.readline())["id"] == 1
     assert (workers / str(idle.pid)).is_dir()
-    assert int(dict(line.split() for line in (child / "memory.events").read_text().splitlines())["oom_kill"]) > 0
+    events = dict(line.split() for line in (child / "memory.events").read_text().splitlines())
+    assert int(events["oom_kill"]) > 0
+    while "populated 1" in (child / "cgroup.events").read_text():
+        time.sleep(0.05)
     launch("next")
     assert not child.exists()

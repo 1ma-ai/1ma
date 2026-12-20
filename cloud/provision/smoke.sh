@@ -24,7 +24,8 @@ import json
 with open("/etc/1ma-proxy.json") as source, open("/opt/1ma-worker/proxy.json") as target:
     worker = json.load(target)
     assert worker == json.load(source)["worker"]
-    assert set(worker) == {"key", "model", "port"} and len(worker["key"]) == 64
+    assert set(worker) == {"key", "model", "port", "limit"} and len(worker["key"]) == 64
+    assert worker["limit"] == {"context": 8192, "output": 4096}
 PYTHON
 sudo ss -ltnup >"$TMPDIR/listeners"
 cat "$TMPDIR/listeners"

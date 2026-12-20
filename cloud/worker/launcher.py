@@ -5,14 +5,18 @@ import json
 import os
 import re
 import signal
+import stat
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path("/opt/1ma-worker")
 RUNTIME = Path("/run/1ma-worker")
 SESSIONS = {"session/new", "session/load", "session/resume"}
 LIMIT = 8 * 1024 * 1024
+STORAGE = Path("/var/lib/1ma/data/thread-storage")
+ATTACHMENT_LIMIT = 20 * 1024 * 1024
 TOOL_REQUEST_LIMIT = 32 * 1024
 TOOL_NAMES = {"bot_read", "bot_memory_update", "bot_propose_email", "bot_propose_webhook"}
 LIST_TOOLS = {"method": "tools/list"}
@@ -31,7 +35,56 @@ def bridge_for(params, thread):
     return bridge
 
 
-def for_worker(method, params, thread):
+def attachment(part, thread, directory, remaining):
+    uri = part["uri"]
+    if not thread or not uri.startswith("file:///"):
+        return None
+    root = STORAGE / thread / "Attachments"
+    # bb emits the raw filename. Also accept an escaped file URI.
+    source = Path(uri.removeprefix("file://"))
+    if source.parent != root:
+        return None
+    if not source.exists():
+        source = Path(unquote(str(source)))
+    if source.parent != root or source.resolve(strict=True) != source:
+        return None
+    fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_size > remaining
+                or Path(f"/proc/self/fd/{fd}").resolve(strict=True) != source):
+            return None
+        data = file.read(remaining + 1)
+        if len(data) > remaining:
+            return None
+    # The private bridge is already mounted read-only. Never write into a
+    # worker-controlled path from the service account.
+    with tempfile.NamedTemporaryFile(dir=directory, prefix="attachment-", suffix=source.suffix, delete=False) as copy:
+        copy.write(data)
+        os.fchmod(copy.fileno(), 0o440)
+    target = Path("/bridge") / Path(copy.name).name
+    return {**part, "uri": target.as_uri()}, len(data)
+
+
+def prompt_parts(parts, thread, directory):
+    for stale in directory.glob("attachment-*"):
+        stale.unlink()
+    remaining = ATTACHMENT_LIMIT
+    for part in parts:
+        if part.get("type") != "resource_link":
+            yield part
+            continue
+        try:
+            result = attachment(part, thread, directory, remaining)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if result is not None:
+            link, size = result
+            remaining -= size
+            yield link
+
+
+def for_worker(method, params, thread, directory=None):
     if method == "initialize":
         return {"protocolVersion": params["protocolVersion"], "clientCapabilities": {}}
     if method in SESSIONS:
@@ -41,7 +94,11 @@ def for_worker(method, params, thread):
         }]
         return {"cwd": "/workspace", "mcpServers": tools,
                 **({} if method == "session/new" else {"sessionId": params["sessionId"]})}
-    if method in {"session/prompt", "session/cancel", "session/close", "session/set_model",
+    if method == "session/prompt":
+        if directory is None:
+            raise ValueError("Missing launch directory")
+        return {**params, "prompt": list(prompt_parts(params["prompt"], thread, directory))}
+    if method in {"session/cancel", "session/close", "session/set_model",
                   "session/set_mode", "session/set_config_option"}:
         return params
     raise ValueError("Unsupported ACP operation")
@@ -137,7 +194,7 @@ class Conversation:
         finally:
             writer.close()
 
-    async def incoming(self, reader, child):
+    async def incoming(self, reader, child, directory):
         while line := await reader.readline():
             msg = json.loads(line)
             method = msg["method"]
@@ -148,7 +205,7 @@ class Conversation:
                 self.bridge = None
             await send(child.stdin, {"jsonrpc": "2.0", "method": method,
                                      **({"id": msg["id"]} if "id" in msg else {}),
-                                     "params": for_worker(method, params, self.thread)})
+                                     "params": for_worker(method, params, self.thread, directory)})
 
 
 async def outgoing(child):
@@ -195,7 +252,7 @@ async def run(directory):
             await asyncio.get_running_loop().connect_read_pipe(
                 lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
             jobs = [asyncio.create_task(coro) for coro in
-                    (session.incoming(reader, child), outgoing(child), proxy.wait())]
+                    (session.incoming(reader, child, directory), outgoing(child), proxy.wait())]
             done, pending = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
             for job in pending:
                 job.cancel()

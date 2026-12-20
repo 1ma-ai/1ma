@@ -24,7 +24,7 @@ function listener(handle) {
     },
   );
   server.maxConnections = 32;
-  server.setTimeout(110000);
+  server.setTimeout(290000);
   return server;
 }
 
