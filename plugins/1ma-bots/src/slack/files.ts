@@ -62,7 +62,9 @@ const fetchOne = async (
     const bytes = await guard(() => api.download(url, FILE_MAX_BYTES));
     if (bytes === "too_large") return { kind: "too_large", name };
     if (bytes.byteLength !== size) return { kind: "failed", name };
-    const mimeType = safeType(textOf(field(info, "mimetype")), "application/octet-stream");
+    // The type without its parameters ("audio/webm; codecs=opus"), which stay out.
+    const type = textOf(field(info, "mimetype"))?.split(";")[0]?.trim();
+    const mimeType = safeType(type, "application/octet-stream");
     const voice = field(info, "subtype") === "slack_audio" || mimeType.startsWith("audio/");
     return { kind: "attached", file: { name, mimeType, bytes }, voice };
   } catch (error) {

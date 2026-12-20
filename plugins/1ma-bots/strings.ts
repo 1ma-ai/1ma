@@ -974,6 +974,14 @@ export const telegramLanguage = (code: string | null | undefined): keyof typeof 
 const telegramStopped = (state: string) =>
   `The bot is stopped (${state}): ${state === "token_revoked" ? "Telegram no longer accepts its token. Ask the owner for a new token and connect again" : "another program uses its token. Stop that program, or make a new token in @BotFather, and connect again"}.`;
 
+// A voice clip a chat message carried, and whether its text came with it.
+const voiceLines = (source: string, kind: string) => ({
+  voiceHeard: (name: string, bytes: number) =>
+    `[Attached from ${source}: the ${kind} ${name} (${bytes} bytes). The text above it is what 1ma's voice service heard in it.]`,
+  voiceUnheard: (name: string, bytes: number) =>
+    `[Attached from ${source}: the ${kind} ${name} (${bytes} bytes). 1ma's voice service could not turn it into text; the file is attached.]`,
+});
+
 export const telegramAgentText = {
   tools: {
     connect:
@@ -1041,10 +1049,7 @@ export const telegramAgentText = {
   // Files the message carried; their names are the sender's.
   attached: (name: string, mimeType: string, bytes: number) =>
     `[Attached from Telegram: ${name} (${mimeType}, ${bytes} bytes).]`,
-  voiceHeard: (name: string, bytes: number) =>
-    `[Attached from Telegram: the voice message ${name} (${bytes} bytes). The text above it is what 1ma's voice service heard in it.]`,
-  voiceUnheard: (name: string, bytes: number) =>
-    `[Attached from Telegram: the voice message ${name} (${bytes} bytes). 1ma's voice service could not turn it into text; the file is attached.]`,
+  ...voiceLines("Telegram", "voice message"),
   tooLarge: (name: string) =>
     `[Not attached: ${name}. It is over 20 MB, and Telegram lets bots download only smaller files. The sender was told.]`,
   fileRefused: (name: string) => `1ma did not take the file ${name} from Telegram.`,
@@ -1293,10 +1298,7 @@ export const slackAgentText = {
   // Files the message carried; their names are the sender's.
   attached: (name: string, mimeType: string, bytes: number) =>
     `[Attached from Slack: ${name} (${mimeType}, ${bytes} bytes).]`,
-  voiceHeard: (name: string, bytes: number) =>
-    `[Attached from Slack: the voice clip ${name} (${bytes} bytes). The text above it is what 1ma's voice service heard in it.]`,
-  voiceUnheard: (name: string, bytes: number) =>
-    `[Attached from Slack: the voice clip ${name} (${bytes} bytes). 1ma's voice service could not turn it into text; the file is attached.]`,
+  ...voiceLines("Slack", "voice clip"),
   tooLarge: (name: string, told: boolean) =>
     `[Not attached: ${name}. It is over 30 MB, the most 1ma takes from Slack. ${told ? "The sender was told." : "Slack did not take the notice to the sender."}]`,
   notFetched: (name: string, told: boolean) =>

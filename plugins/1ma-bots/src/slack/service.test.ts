@@ -3320,6 +3320,23 @@ describe("files from Slack", () => {
     expect(t.started[0]!.message).toContain("send the contract");
   });
 
+  it("hears audio whose type has parameters and keeps them out of the file", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const clip = withFile(t, "F0V4", "memo.webm", five(), { mimetype: "audio/webm; codecs=opus" });
+    const pdf = withFile(t, "F0V5", "brief.pdf", five(), { mimetype: "application/pdf" });
+    await socket.deliver(
+      t.message({ subtype: "file_share", text: "", files: [clip.ref, pdf.ref] }),
+    );
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    expect(t.heardFiles).toEqual(["memo.webm"]);
+    expect(t.started[0]!.message).toContain(slackAgentText.voiceHeard("memo.webm", 5));
+    expect(t.startedFiles[0]!.files.map((file) => file.mimeType)).toEqual([
+      "audio/webm",
+      "application/pdf",
+    ]);
+  });
+
   it("gives the clip alone with a line saying it was not heard when the voice service fails", async () => {
     const t = setup();
     t.state.transcript = null;
