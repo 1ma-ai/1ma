@@ -9,6 +9,11 @@ sudo install -m 644 "$TMPDIR/cert.pem" /opt/cert.pem
 sudo install -m 644 "$TMPDIR/model-key.pem" /opt/test-key.pem
 sudo install -d /run/systemd/system/{1ma-proxy,company,1ma-setup}.service.d
 sudo tee /opt/test-api.mjs >/dev/null <<'JS'
+import { channel } from "node:diagnostics_channel";
+channel("http.server.response.finish").subscribe(({request, response}) => {
+  if (request.url === "/v1/chat/completions")
+    console.log("Model response", response.statusCode);
+});
 const original = globalThis.fetch;
 globalThis.fetch = (url, options) => {
   const local = url.replace("https://api.telegram.org/", "http://127.0.0.1:18431/");

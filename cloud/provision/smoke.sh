@@ -10,6 +10,7 @@ verify_host() {
 if verify_host; then exit 1; fi
 bash cloud/provision/fixtures.sh
 if ! node cloud/provision/simulation.mjs; then
+  sudo journalctl -u 1ma-proxy --no-pager -o cat | grep -E '^Model response [0-9]{3}$' || true
   # The fixture contains private credentials. Only emit fixed labels and counts.
   sudo python3 -I - <<'PY'
 from pathlib import Path

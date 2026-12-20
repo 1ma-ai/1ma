@@ -1,3 +1,4 @@
+import { mediaReply, mediaTurns } from "../bundle/media-smoke.mjs";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
@@ -66,7 +67,9 @@ export async function fixtures() {
       clean(body);
       assert.ok(req.headers.authorization === "Bearer " + key);
       assert.equal(req.url, "/v1/chat/completions");
-      assert.equal(JSON.parse(body).model, "fixture");
+      const input = JSON.parse(body);
+      assert.equal(input.model, "fixture");
+      const media = mediaReply(input);
       asked ||= body.includes("How many minutes in two hours");
       res.setHeader("content-type", "application/json");
       res.end(
@@ -74,8 +77,8 @@ export async function fixtures() {
           choices: [
             {
               index: 0,
-              finish_reason: "stop",
-              message: { role: "assistant", content: asked ? "120 minutes" : "OK" },
+              finish_reason: media?.tool_calls ? "tool_calls" : "stop",
+              message: media?.tool_calls ? media : { role: "assistant", content: media ?? (asked ? "120 minutes" : "OK") },
             },
           ],
           usage: { prompt_tokens: 12, completion_tokens: 2, total_tokens: 14 },
@@ -160,6 +163,7 @@ export async function fixtures() {
         90000,
       );
       assert.ok(asked);
+      await mediaTurns(telegram, owner, until);
       clean(telegram.calls);
       clean(controller.db.prepare("select * from audit").all());
       assert.ok(Date.now() - start < 900000);
