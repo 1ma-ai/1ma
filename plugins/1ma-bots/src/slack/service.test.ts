@@ -164,6 +164,8 @@ function fakeSlack() {
         return result as T;
       },
       upload: async (file) => {
+        const failure = failures.get("upload")?.shift();
+        if (failure !== undefined) throw failure;
         uploads.push({ token, ...file });
       },
       download: async (url, maxBytes) => {
@@ -2437,6 +2439,11 @@ describe("channels in Slack", () => {
         comment: expect.not.stringContaining("/home/dev"),
       }),
     ]);
+    // Slack's refusal reaches the agent with its code.
+    t.slack.failures.set("upload", [
+      new SlackApiError("files.uploadV2", "not_in_channel", "not_in_channel"),
+    ]);
+    await expect(target.send(file)).rejects.toThrow(slackAgentText.sendFailed("not_in_channel"));
     const kind = async (threadId = "thr_s1") =>
       (await t.service.files.target(threadId, "bot_a")).kind;
     t.store.removePerson("bot_a", TEAM, OTHER);

@@ -60,7 +60,8 @@ export function fakeTelegram() {
     const method = match[2];
     const json = (request.headers["content-type"] ?? "").startsWith("application/json");
     const params = json && body !== "" ? JSON.parse(body) : { multipart: body };
-    calls.push({ method, params, at: Date.now() });
+    // A multipart upload keeps its bytes as sent.
+    calls.push({ method, params, ...(!json && { raw: Buffer.concat(chunks) }), at: Date.now() });
     if (method === "getMe") return reply(response, BOT_USER);
     if (method === "getFile") {
       const bytes = files.get(params.file_id);
@@ -88,7 +89,7 @@ export function fakeTelegram() {
         });
       }
     }
-    if (method === "sendMessage") {
+    if (method === "sendMessage" || method === "sendDocument") {
       const messageId = 10_000 + nextMessage++;
       calls.at(-1).messageId = messageId;
       return reply(response, { message_id: messageId });
