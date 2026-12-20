@@ -69,6 +69,11 @@ base = Path(__file__).parent
 with (base/"units").open("a") as log:
     print(" ".join(sys.argv[1:]), file=log)
 if sys.argv[1] in {"start", "stop", "is-active"}: sys.exit(0)
+if sys.argv[1] == "reset-failed":
+    unit = base/sys.argv[2]
+    assert unit.read_text()=="failed"
+    unit.write_text("inactive")
+    sys.exit(0)
 assert sys.argv[1] == "show"
 unit = base/sys.argv[-1]
 print(unit.read_text() if unit.exists() else "inactive")
@@ -555,4 +560,41 @@ print(b["checkpoint"](env,{"service":root/"var/lib/1ma","proxy":root/"var/lib/1m
   assert.match(tag, /^1ma-pre-update,[a-f0-9]{32}$/);
   assert.deepEqual(list, ["snapshots", "--json", "--tag", tag]);
   assert.ok(!existsSync(marker));
+});
+
+test("failed candidate startup can be fenced for restore without accepting an active writer", (t) => {
+  const { root, dir } = fixture(t);
+  const stop = (unitState) => {
+    writeFileSync(join(dir, "company.service"), unitState);
+    return spawnSync(
+      "python3",
+      [
+        "-IB",
+        "-c",
+        `
+import runpy,sys
+from pathlib import Path
+from unittest.mock import patch
+backup=runpy.run_path("cloud/backup/backup")
+release=runpy.run_path("cloud/provision/release")
+stop=release["stop"]
+run=release["run"]
+base=Path(sys.argv[1])
+def command(*args,**kw):
+    return run(*args, cwd=base, **kw)
+with patch.dict(stop.__globals__, run=command, BLOCKED=base/"blocked"):
+    stop(backup)
+`,
+        root,
+      ],
+      { encoding: "utf8", env: { PATH: dir + ":/usr/bin:/bin" } },
+    );
+  };
+  const failed = stop("failed");
+  assert.equal(failed.status, 0, failed.stderr);
+  assert.ok(existsSync(join(root, "blocked")));
+  assert.equal(readFileSync(join(dir, "company.service"), "utf8"), "inactive");
+  const active = stop("active");
+  assert.equal(active.stderr.trim(), "services-not-stopped");
+  assert.equal(readFileSync(join(dir, "company.service"), "utf8"), "active");
 });

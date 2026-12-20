@@ -123,12 +123,14 @@ export async function exerciseUpdates(controller, request, telegram, first, next
       }),
     );
     const failed = await controller.request({ op: "rollout" });
+    assert.equal(sudo("cat", "/run/update-migrated"), "yes");
+    console.log("The candidate dropped the table and failed startup");
+    assert.equal(system("is-active", "1ma-health.timer"), "active");
     assert.deepEqual(failed.results, [{ company: "lipa", result: "update_failed" }]);
     controller.db.prepare("delete from orders where id='other'").run();
     await check();
     assert.equal(selected(), old);
     assert.equal(record(), "last");
-    assert.equal(sudo("cat", "/run/update-migrated"), "yes");
     sudo("bash", "cloud/provision/update-fixture", "verify");
     const replies = () =>
       telegram
