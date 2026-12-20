@@ -143,6 +143,8 @@ export interface SlackHost {
   removeFile(file: HostFile): Promise<void>;
   handoffs: HandoffStore;
   threadOpen(threadId: string): Promise<boolean>;
+  // What 1ma's voice service heard in a voice clip, or null without a service or text.
+  transcribe(file: ChatFile): Promise<string | null>;
   // Files a message brought, uploaded into the task's project.
   attachTo(threadId: string, files: readonly ChatFile[]): Promise<TaskAttachment[]>;
   // The message and the files uploaded for it.
@@ -243,10 +245,15 @@ const bareOf = (message: Incoming) =>
   message.words === "" && message.files.length === 0 && message.mentioned;
 
 // The task's line about one file the message carried; names and types are the sender's.
-const fileLine = (note: FileNote, told: boolean) => {
+const fileLine = (note: FileNote, told: boolean, heard: ReadonlyMap<ChatFile, string | null>) => {
   if (note.kind === "too_large") return text.tooLarge(inlineUntrusted(note.name), told);
   if (note.kind === "failed") return text.notFetched(inlineUntrusted(note.name), told);
   const { file } = note;
+  if (note.voice) {
+    const name = inlineUntrusted(file.name);
+    const size = file.bytes.byteLength;
+    return heard.get(file) == null ? text.voiceUnheard(name, size) : text.voiceHeard(name, size);
+  }
   return text.attached(
     inlineUntrusted(file.name),
     inlineUntrusted(file.mimeType),
@@ -501,14 +508,23 @@ export function createSlack(host: SlackHost) {
     const identity = messageId(channel, ts);
     if (store.wasDelivered(identity, app.botId)) return false;
     store.noteInput(identity, app.botId, key, host.now());
-    const cut = words.length > TEXT_MAX;
-    const kept = cut ? words.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : words;
     const language = person === null ? owner.language : person.language;
     const notes =
       message.files.length === 0
         ? []
         : await fetchFiles(apiOf(app), (work) => watched(app, work), message.files);
     const files = notes.flatMap((note) => (note.kind === "attached" ? [note.file] : []));
+    // A voice clip's text follows the typed words, as in Telegram, inside the
+    // same fence and limit.
+    const heard = new Map<ChatFile, string | null>();
+    for (const note of notes)
+      if (note.kind === "attached" && note.voice)
+        heard.set(note.file, await host.transcribe(note.file));
+    const said = [words, ...[...heard.values()].filter((line) => line !== null)]
+      .filter((line) => line !== "")
+      .join("\n");
+    const cut = said.length > TEXT_MAX;
+    const kept = cut ? said.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : said;
     const told =
       notes.length > files.length && (await fileNotice(app, message, key, language, notes));
     // Only files Slack did not give, and no words: nothing for a task.
@@ -538,7 +554,7 @@ export function createSlack(host: SlackHost) {
         ...context,
         ...body,
         ...(cut ? [text.cut(TEXT_MAX)] : []),
-        ...notes.map((note) => fileLine(note, told)),
+        ...notes.map((note) => fileLine(note, told, heard)),
         ...(note === null ? [] : [note]),
       ].join("\n");
     const full = compose(

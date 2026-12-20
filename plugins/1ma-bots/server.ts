@@ -2312,6 +2312,24 @@ export default function botsPlugin(
       return interaction?.status ?? null;
     },
   };
+  // Through the voice service set up in 1ma; without one, the task gets the file alone.
+  const transcribe = async (
+    source: string,
+    file: Pick<ChatFile, "bytes" | "mimeType">,
+  ): Promise<string | null> => {
+    try {
+      const { text } = await bb.sdk.system.transcribeVoice({
+        file: new Blob([file.bytes], { type: file.mimeType }),
+      });
+      return text.trim() === "" ? null : text.trim();
+    } catch (error) {
+      bb.log.warn(
+        `A ${source} voice message was not turned into text: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  };
+
   const telegram = createTelegram({
     outward: {
       timezone: (botId, tool) => {
@@ -2381,20 +2399,7 @@ export default function botsPlugin(
         })
       ).threadId;
     },
-    // Through the voice service set up in 1ma; without one, the task gets the file alone.
-    transcribe: async (file) => {
-      try {
-        const { text } = await bb.sdk.system.transcribeVoice({
-          file: new Blob([file.bytes], { type: file.mimeType }),
-        });
-        return text.trim() === "" ? null : text.trim();
-      } catch (error) {
-        bb.log.warn(
-          `A Telegram voice message was not turned into text: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return null;
-      }
-    },
+    transcribe: (file) => transcribe("Telegram", file),
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
     ...interactions,
   });
@@ -2446,6 +2451,7 @@ export default function botsPlugin(
     readFile: keyHost.readFile,
     removeFile: keyHost.removeFile,
     handoffs,
+    transcribe: (file) => transcribe("Slack", file),
     threadOpen: async (threadId) => {
       const thread = await bb.sdk.threads.get({ threadId }).catch((error: unknown) => {
         if (missing(error)) return null;

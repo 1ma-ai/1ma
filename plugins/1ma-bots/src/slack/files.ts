@@ -13,9 +13,10 @@ export interface SlackFileRef {
   name: string;
 }
 
-// What happened to one file: attached, or why not.
+// What happened to one file: attached, or why not. A voice clip (recorded in
+// Slack, or any audio file) also goes to 1ma's voice service.
 export type FileNote =
-  | { kind: "attached"; file: ChatFile }
+  | { kind: "attached"; file: ChatFile; voice: boolean }
   | { kind: "too_large"; name: string }
   | { kind: "failed"; name: string };
 
@@ -62,7 +63,8 @@ const fetchOne = async (
     if (bytes === "too_large") return { kind: "too_large", name };
     if (bytes.byteLength !== size) return { kind: "failed", name };
     const mimeType = safeType(textOf(field(info, "mimetype")), "application/octet-stream");
-    return { kind: "attached", file: { name, mimeType, bytes } };
+    const voice = field(info, "subtype") === "slack_audio" || mimeType.startsWith("audio/");
+    return { kind: "attached", file: { name, mimeType, bytes }, voice };
   } catch (error) {
     if (refused(error)) return failed;
     throw error;

@@ -1293,6 +1293,10 @@ export const slackAgentText = {
   // Files the message carried; their names are the sender's.
   attached: (name: string, mimeType: string, bytes: number) =>
     `[Attached from Slack: ${name} (${mimeType}, ${bytes} bytes).]`,
+  voiceHeard: (name: string, bytes: number) =>
+    `[Attached from Slack: the voice clip ${name} (${bytes} bytes). The text above it is what 1ma's voice service heard in it.]`,
+  voiceUnheard: (name: string, bytes: number) =>
+    `[Attached from Slack: the voice clip ${name} (${bytes} bytes). 1ma's voice service could not turn it into text; the file is attached.]`,
   tooLarge: (name: string, told: boolean) =>
     `[Not attached: ${name}. It is over 30 MB, the most 1ma takes from Slack. ${told ? "The sender was told." : "Slack did not take the notice to the sender."}]`,
   notFetched: (name: string, told: boolean) =>
