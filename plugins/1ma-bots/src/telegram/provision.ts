@@ -41,6 +41,10 @@ export const provisionRpc = {
     input: target.extend({ ticket }),
     output: z.object({ username: z.string(), pairCode: z.string() }),
   },
+  "bots.v2.telegramOwner": {
+    input: target,
+    output: z.strictObject({ user: z.int().positive(), language: z.enum(["en", "ru"]) }).nullable(),
+  },
   "bots.v2.telegramCode": { input: target, output: z.object({ pairCode: z.string() }) },
 } satisfies Record<string, PluginRpcMethodContract>;
 

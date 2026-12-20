@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
+import { fixtures, telegramRequest, clean } from "./onboarding.mjs";
 import { Controller } from "../controller/controller.mjs";
 import { FakeHosting } from "./fake.mjs";
 import { Hetzner } from "./hetzner.mjs";
@@ -24,10 +25,22 @@ const key = readFileSync(ssh + ".pub", "utf8")
   .join(" ");
 const ip = "127.0.0.1";
 const fake = new FakeHosting();
+const test = await fixtures();
 const controller = new Controller({
   file: join(dir, "company.db"),
 
+  telegramRequest,
   desired: {
+    zone: "setup.example",
+    policy: {
+      provider: "Example",
+      endpoint: "https://127.0.0.1:18444/v1/chat/completions",
+      model: "fixture",
+      context: 8192,
+      input: 100,
+      output: 300,
+      limit: 100000000,
+    },
     release,
     serviceDigest: hash(join(artifact, "company.tgz")),
     workerDigest: hash(join(artifact, "opencode")),
@@ -38,15 +51,10 @@ const controller = new Controller({
   execute: (order, body) => execute(ssh, order, body),
   access: (order) => access(ssh, order),
   register: (order) => register(ssh, order),
-  install: (order) => install({ ssh, gh, releases: dir }, order),
+  install: (order, profile) => install({ ssh, gh, releases: dir }, order, profile),
 });
 try {
-  await controller.request({
-    op: "create",
-    company: "lipa",
-    requestId: "request-lipa",
-    cents: 899,
-  });
+  const start = await test.create(controller);
   let script = fake.calls.find((c) => c.body?.user_data).body.user_data;
   // As in WP1's smoke, test the attestation on the current PR ref only on the runner.
   assert.match(ref, /^refs\/[a-zA-Z0-9_./-]+$/);
@@ -61,7 +69,8 @@ try {
   await controller.tick();
   assert.ok(controller.get("lipa").hostKey);
   assert.equal(controller.get("lipa").state, "active");
-  const request = (op) => controller.request({ company: "lipa", op });
+  await test.onboard(controller, fake, start);
+  const request = async (op) => clean(await controller.request({ company: "lipa", op }));
   const order = controller.get("lipa");
   await assert.rejects(execute(ssh, order, { op: "restart", unit: "ssh" }));
   await assert.rejects(execute(ssh, { ...order, generation: "0".repeat(32) }, { op: "status" }));
@@ -77,7 +86,7 @@ try {
   const unit = "/etc/systemd/system/company.service";
   execFileSync("sudo", ["tee", "-a", unit], { input: "\n# drift\n" });
   const repair = await request("restore_settings");
-  assert.deepEqual(repair.changed?.sort(), ["1ma-bots", "company.service", "template"]);
+  assert.deepEqual(repair.changed?.sort(), ["1ma-bots", "company.service"]);
   assert.deepEqual((await request("restore_settings")).changed, []);
   assert.equal(readFileSync(unit, "utf8"), readFileSync("cloud/provision/company.service", "utf8"));
   const pid = () =>
@@ -92,4 +101,5 @@ try {
   assert.equal((await request("diagnostics")).units[0].state, "active");
 } finally {
   controller.close();
+  await test.stop();
 }

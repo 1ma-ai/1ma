@@ -1,14 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 test "$GITHUB_ACTIONS" = true
-trap 'echo "VM check failed at line $LINENO"; sudo journalctl -u company -u ssh --no-pager -n 40; sudo tail -40 /var/log/company-install.log || true' ERR
+trap 'echo "VM check failed at line $LINENO"; exit 1' ERR
 verify_host() {
   id cloud-operator && id cloud-service && id 1ma-worker &&
     sudo nft list chain inet company input | grep -F 'policy drop' &&
     systemctl is-active --quiet company
 }
 if verify_host; then exit 1; fi
+bash cloud/provision/fixtures.sh
 node cloud/provision/simulation.mjs
+sudo journalctl -u company -u 1ma-proxy -u ssh --no-pager >"$TMPDIR/journal"
+if sudo grep -qE "E2EfakeTokenMarker|fixture-vendor-never-disclose" "$TMPDIR/journal" /var/log/company-install.log /opt/1ma-control/controller.log; then exit 1; fi
 verify_host
 sudo nft list chain inet company input | grep -F 'ip saddr 127.0.0.1 tcp dport 22 accept'
 sudo sshd -T | grep -x 'allowusers cloud-operator'

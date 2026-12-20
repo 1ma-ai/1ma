@@ -8615,6 +8615,7 @@ describe("ready bot packages", () => {
       ["bots.v2.telegramPrepare", { botId }],
       ["bots.v2.telegramProvision", { botId, ticket: prepared.ticket }],
       ["bots.v2.telegramCode", { botId }],
+      ["bots.v2.telegramOwner", { botId }],
       ["bots.v2.telegramReenroll", { botId, ticket: prepared.ticket }],
       ["bots.v2.setIntake", { paused: true }],
     ] as const)
@@ -8631,6 +8632,7 @@ describe("ready bot packages", () => {
       pairCode: expect.stringMatching(/^pair \d{6}$/u),
       username: "team_bot",
     });
+    expect(await t.rpc("bots.v2.telegramOwner", { botId })).toBeNull();
     expect(existsSync(prepared.file)).toBe(false);
     const cli = await t.harness.behavior.runCli(["telegram", "code", botId]);
     expect(JSON.parse(cli.stdout)).toEqual({ pairCode: result.pairCode });

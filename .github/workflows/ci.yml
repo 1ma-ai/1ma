@@ -252,7 +252,8 @@ jobs:
           name: company-linux-x64
           path: ${{ runner.temp }}/company
       - run: node scripts/lib/test-temp-dir.mjs bash cloud/controller/permissions.sh
-      - run: node scripts/lib/test-temp-dir.mjs bash cloud/provision/smoke.sh
+      - name: Create a company and answer staff through Telegram
+        run: node scripts/lib/test-temp-dir.mjs bash cloud/provision/smoke.sh
 
   bb-latest:
     name: Build against latest bb (drift check)

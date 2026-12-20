@@ -12,7 +12,7 @@ while (!deadline.aborted) {
       redirect: "error",
       signal: deadline,
     });
-    if (response.ok && Array.isArray(await response.json())) process.exit(0);
+    if (response.ok && Array.isArray((await response.json()).companies)) process.exit(0);
     break;
   } catch {
     await sleep(250);

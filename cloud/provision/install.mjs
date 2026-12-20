@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { once } from "node:events";
 import { isIPv4 } from "node:net";
 
-async function* payload(gh, dir, company, generation) {
+async function* payload(gh, dir, setup) {
   for (const file of [
     gh,
     ...["attestation.json", "manifest.json", "company.tgz", "opencode"].map((f) => join(dir, f)),
@@ -17,23 +17,7 @@ async function* payload(gh, dir, company, generation) {
     yield length;
     yield* createReadStream(file);
   }
-  // Gate A. WP9 supplies the enrolled bot and policy over this private stream.
-  const profile = Buffer.from(
-    JSON.stringify({
-      company,
-      host: generation + ".setup.invalid",
-      bot: "0:fixture",
-      policy: {
-        provider: "Example",
-        endpoint: "https://model.invalid/v1/chat/completions",
-        model: "fixture",
-        context: 8192,
-        input: 100,
-        output: 300,
-        limit: 1,
-      },
-    }),
-  );
+  const profile = Buffer.from(JSON.stringify(setup));
   const size = Buffer.alloc(4);
   size.writeUInt32BE(profile.length);
   yield size;
@@ -89,10 +73,7 @@ export async function register(ssh, { ip, generation }) {
   }
 }
 
-export async function install(
-  { ssh, gh, releases },
-  { ip, release, hostKey, company, generation },
-) {
+export async function install({ ssh, gh, releases }, { ip, release, hostKey }, setup) {
   if (
     !isIPv4(ip) ||
     !/^[a-f0-9]{40}$/.test(release) ||
@@ -117,7 +98,7 @@ export async function install(
       { stdio: ["pipe", "ignore", "ignore"], timeout: 600000 },
     );
     const [, [code]] = await Promise.all([
-      pipeline(payload(gh, join(releases, release), company, generation), child.stdin),
+      pipeline(payload(gh, join(releases, release), setup), child.stdin),
       once(child, "close"),
     ]);
     if (code !== 0) throw Error("Install failed");

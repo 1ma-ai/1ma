@@ -1,3 +1,6 @@
+import { chmodSync } from "node:fs";
+import { lifetime } from "../setup/links.mjs";
+import { addToken, tokenFormat, validateProfile } from "./pool.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
 import { forced, receipt } from "../provision/operations.mjs";
@@ -10,17 +13,31 @@ export function operation(input) {
   const { op, company, requestId, cents } = input;
   const fields = Object.keys(input).length;
   if (op === "list" && fields === 1) return { op };
+  if (
+    op === "add_token" &&
+    fields === 2 &&
+    typeof input.token === "string" &&
+    tokenFormat.test(input.token)
+  )
+    return { op, token: input.token };
+  if (["connect", "enrollment"].includes(op)) throw Error();
   if (typeof company !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(company)) throw Error();
   if (fields === 2 && ["status", "delete", "restore"].includes(op)) return { op, company };
   if (
-    fields === 4 &&
+    fields === 5 &&
     op === "create" &&
     typeof requestId === "string" &&
     /^[a-zA-Z0-9_-]{8,64}$/.test(requestId) &&
     Number.isSafeInteger(cents) &&
     cents > 0
   )
-    return { op, company, requestId, cents };
+    return {
+      op,
+      company,
+      requestId,
+      cents,
+      phone: forced({ op: "connect", phone: input.phone }).phone,
+    };
   if (op === "restore_settings") {
     if (fields !== 2) throw Error();
     return { op, company };
@@ -51,14 +68,44 @@ export class Controller {
     access,
     desired,
     now = Date.now,
+    telegramRequest = fetch,
   }) {
     if (!Number.isSafeInteger(cap) || cap < 1) throw Error("Invalid cap");
-    Object.assign(this, { cap, hosting, register, install, execute, access, desired, now });
+    if (desired) validateProfile(desired);
+    Object.assign(this, {
+      telegramRequest,
+      cap,
+      hosting,
+      register,
+      install,
+      execute,
+      access,
+      desired,
+      now,
+    });
     this.db = new DatabaseSync(file);
+    if (file !== ":memory:") chmodSync(file, 0o600);
     this.db.exec(`PRAGMA synchronous=FULL;
+ CREATE TABLE IF NOT EXISTS tokens(bot INTEGER PRIMARY KEY,token TEXT UNIQUE,orderId TEXT UNIQUE);
  CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,company TEXT NOT NULL,record TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS audit(actor TEXT,at INTEGER,company TEXT,op TEXT,result TEXT);
  CREATE INDEX IF NOT EXISTS by_company ON orders(company);`);
+  }
+  transaction(run) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const answer = run();
+      this.db.exec("COMMIT");
+      return answer;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  free() {
+    return this.db
+      .prepare("SELECT count(*) AS n FROM tokens WHERE orderId IS NULL AND token IS NOT NULL")
+      .get().n;
   }
   close() {
     for (const session of this.sessions.values()) session.close();
@@ -103,11 +150,62 @@ export class Controller {
     let code = "failed";
     try {
       const answer = await this.dispatch(args);
+      if (op === "status") {
+        answer.freeTokens = this.free();
+        const current = this.get(company);
+        if (current.state === "active" && current.pairCode) {
+          answer.pairCode = current.pairCode;
+          answer.username = current.username;
+        }
+      }
       code = answer.reason ?? answer.state ?? "ok";
       return answer;
     } finally {
       this.db.prepare("UPDATE audit SET result=? WHERE rowid=?").run(code, row);
     }
+  }
+  async closeWindow(order) {
+    if (order.until === undefined) return;
+    await this.hosting.https(order, false);
+    delete order.until;
+    if (order.state === "stopping" && this.get(order.company).restoreRequested)
+      order.restoreRequested = true;
+    this.save(order);
+  }
+  async issue(order) {
+    if (order.until !== undefined) {
+      if (this.now() < order.until) return { reason: "link_active" };
+      await this.closeWindow(order);
+    }
+    // Persist before any external write, including a lost firewall response.
+    order.until = this.now() + lifetime * 1000;
+    this.save(order);
+    try {
+      await this.hosting.https(order, true);
+      order.until = this.now() + lifetime * 1000;
+      this.save(order);
+      const input = forced({ op: "key_link" });
+      const result = receipt(input, await this.execute(order, input));
+      delete order.pollAt;
+      this.save(order);
+      return result;
+    } catch {
+      order.until = this.now();
+      this.save(order);
+      throw Error("Setup unavailable");
+    }
+  }
+  async poll(order) {
+    order.pollAt = this.now() + 60000;
+    this.save(order);
+    if (order.pairCode) {
+      const check = forced({ op: "enrollment" });
+      const result = receipt(check, await this.execute(order, check));
+      if (result.enrolled) delete order.pairCode;
+      else order.pairCode = result.pairCode;
+      this.save(order);
+    }
+    if (!order.pairCode) await this.issue(order);
   }
   async remote(order, input) {
     const { company, generation } = order;
@@ -116,17 +214,37 @@ export class Controller {
     this.busy.add(company);
     const state = input.op === "status" ? { vm: "unknown" } : {};
     try {
+      if (input.op === "enrollment" && order.until <= this.now()) {
+        await this.closeWindow(order);
+        return status(order);
+      }
       const vm = await this.hosting.find(order);
       if (!vm || vm.id !== order.vm || vm.ip !== order.ip || !order.hostKey) throw Error();
       if (input.op === "status" && ["running", "off", "starting", "stopping"].includes(vm.status))
         state.vm = vm.status;
       if (vm.status !== "running") throw Error();
+      if (input.op === "key_link") {
+        if (order.pairCode) return status(order, "not_enrolled");
+        return { ...status(order), ...(await this.issue(order)) };
+      }
+      if (input.op === "enrollment") {
+        await this.poll(order);
+        return status(order);
+      }
+      if (input.op === "change_responsible" && order.until !== undefined) {
+        await this.closeWindow(order);
+      }
       const body = forced(
         input.op === "restore_settings"
           ? { ...input, settings: order.settings, template: order.template }
           : input,
       );
       const response = receipt(body, await this.execute(order, body));
+      if (body.op === "change_responsible") {
+        order.pairCode = response.pairCode;
+        order.pollAt = this.now() + 60000;
+        this.save(order);
+      }
       if (body.op === "access") {
         this.sessions.get(generation)?.close();
         const session = await this.access(order);
@@ -142,7 +260,12 @@ export class Controller {
   }
   async dispatch({ company, ...input }) {
     const { op } = input;
-    if (op === "list") return this.fleet().map((o) => status(o));
+    if (op === "list")
+      return { companies: this.fleet().map((o) => status(o)), freeTokens: this.free() };
+    if (op === "add_token") {
+      await addToken(this.db, input.token, this.telegramRequest);
+      return { freeTokens: this.free() };
+    }
     const order = this.get(company);
     if (op === "status") {
       if (order.state === "active") return this.remote(order, input);
@@ -173,7 +296,7 @@ export class Controller {
     }
     return status(this.get(company));
   }
-  async create({ company, requestId, cents }) {
+  async create({ company, requestId, cents, phone }) {
     const initial = this.get(company);
     const prior = this.db.prepare("SELECT record FROM orders WHERE id=?").get(requestId);
     if (prior) {
@@ -185,8 +308,10 @@ export class Controller {
     if (!available(initial)) return status(initial);
     if (!this.desired) return status(initial, "no_release");
     if (this.fleet().length >= this.cap) return status(initial, "cap");
+    if (!this.free()) return status(initial, "no_token");
     const order = {
       ...this.desired,
+      phone,
       company,
       requestId,
       cents,
@@ -205,17 +330,30 @@ export class Controller {
     const fleet = this.fleet();
     for (const entry of fleet) ids.add(entry.vm ?? entry.generation);
     if (ids.size >= this.cap) return status(current, "cap");
-    const added = this.db
-      .prepare("INSERT OR IGNORE INTO orders VALUES(?,?,?)")
-      .run(requestId, company, JSON.stringify(order));
-    if (!added.changes) return status(current, "request_conflict");
+    const reason = this.transaction(() => {
+      if (!this.free()) return "no_token";
+      const added = this.db
+        .prepare("INSERT OR IGNORE INTO orders VALUES(?,?,?)")
+        .run(requestId, company, JSON.stringify(order));
+      if (!added.changes) return "request_conflict";
+      this.db
+        .prepare(
+          "UPDATE tokens SET orderId=? WHERE bot=(SELECT bot FROM tokens WHERE orderId IS NULL AND token IS NOT NULL LIMIT 1)",
+        )
+        .run(requestId);
+    });
+    if (reason) return status(current, reason);
     try {
       const vm = await this.hosting.create(order, prepared);
       if (this.get(order.company).state === "buying") this.accept(order, vm);
     } catch (error) {
       if (error instanceof PurchaseRefused && this.get(company).state === "buying") {
         order.state = "rejected";
-        this.save(order);
+        delete order.phone;
+        this.transaction(() => {
+          this.db.prepare("UPDATE tokens SET orderId=NULL WHERE orderId=?").run(requestId);
+          this.save(order);
+        });
         return status(order, "provider_refused");
       }
       // Only the generation lookup may resolve an ambiguous purchase.
@@ -230,6 +368,7 @@ export class Controller {
     if (this.inFlight.has(order.requestId)) return;
     this.inFlight.add(order.requestId);
     try {
+      if (order.state === "stopping") await this.closeWindow(order);
       const vm = await this.hosting.find(order);
       if (order.state === "buying") {
         if (
@@ -242,24 +381,42 @@ export class Controller {
       }
       if (order.state === "removing" && !vm && !(await this.hosting.exists(order))) {
         order.state = "deleted";
-        this.save(order);
+        delete order.pairCode;
+        delete order.username;
+        delete order.phone;
+        this.transaction(() => {
+          this.db.prepare("UPDATE tokens SET token=NULL WHERE orderId=?").run(order.requestId);
+          this.save(order);
+        });
         return;
       }
       if (!vm || vm.id !== order.vm || vm.ip !== order.ip) throw Error();
       if (this.get(order.company).state !== order.state) return;
       switch (order.state) {
         case "installing": {
-          if (this.now() - order.started > 900000) {
+          if (!order.zone || !order.phone || this.now() - order.started > 900000) {
             order.state = "failed";
             break;
           }
           const hostKey = await this.register(order);
           if (!hostKey) return;
+          await this.hosting.dns(order, true);
           order.hostKey = hostKey;
           order.state = "provisioning";
           this.save(order);
           try {
-            await this.install(order);
+            const { token: bot } = this.db
+              .prepare("SELECT token FROM tokens WHERE orderId=?")
+              .get(order.requestId);
+            await this.install(order, {
+              company: order.company,
+              host: order.generation + "." + order.zone,
+              policy: order.policy,
+              bot,
+            });
+            const connect = forced({ op: "connect", phone: order.phone });
+            const pairing = receipt(connect, await this.execute(order, connect));
+            Object.assign(order, pairing, { pollAt: this.now() + 60000 });
             order.state = "active";
           } catch {
             order.state = "failed";
@@ -294,11 +451,13 @@ export class Controller {
           if (vm.status !== "off") throw Error();
           order.state = "removing";
           this.save(order);
+          if (order.zone) await this.hosting.dns(order, false);
           await this.hosting.remove(order);
           return;
         default:
           return;
       }
+      delete order.phone;
       this.save(order);
     } finally {
       this.inFlight.delete(order.requestId);
@@ -306,14 +465,20 @@ export class Controller {
   }
   inFlight = new Set();
   async tick() {
-    for (const snapshot of this.fleet()) {
-      const order = this.get(snapshot.company);
-      if (["active", "failed"].includes(order.state)) continue;
-      try {
-        await this.advance(order);
-      } catch {
-        console.error("Company reconciliation failed");
-      }
-    }
+    await Promise.all(
+      this.fleet().map(async (order) => {
+        if (order.state === "failed") return;
+        if (order.state === "active") {
+          if (order.until <= this.now() || order.pollAt <= this.now())
+            await this.remote(order, { op: "enrollment" });
+          return;
+        }
+        try {
+          await this.advance(order);
+        } catch {
+          console.error("Company reconciliation failed");
+        }
+      }),
+    );
   }
 }

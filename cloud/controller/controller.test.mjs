@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Controller, operation } from "./controller.mjs";
 import { Hetzner } from "../provision/hetzner.mjs";
-import { FakeHosting, config, desired } from "../provision/fake.mjs";
+import { FakeHosting, config, desired, seed } from "../provision/fake.mjs";
 
 const day = 86400000;
 function setup(t, cap) {
@@ -25,12 +25,17 @@ function setup(t, cap) {
     hosting: new Hetzner(config),
     register: async () => config.key,
     install: async () => {},
+    execute: async (_, input) =>
+      input.op === "connect"
+        ? { pairCode: "pair 123456", username: "team_bot" }
+        : { release: desired.release },
   };
   let controller = new Controller(options);
+  seed(controller);
   t.after(() => controller.close());
   const request = (op, company = "lipa") => controller.request({ op, company });
   const create = (company = "lipa", requestId = "request-" + company, cents = 899) =>
-    controller.request({ op: "create", company, requestId, cents });
+    controller.request({ op: "create", company, requestId, cents, phone: "+10000000000" });
   return {
     request,
     create,
@@ -50,6 +55,7 @@ test("a create needs the same quoted monthly price and size", async (t) => {
   assert.deepEqual(await s.request("status"), {
     company: "lipa",
     state: "absent",
+    freeTokens: 6,
     size: "CX33",
     cents: 899,
   });
@@ -186,7 +192,7 @@ test("a 422 releases the reservation and only a fresh request can purchase", asy
   const refused = await s.create();
   assert.equal(refused.state, "rejected");
   assert.equal(refused.reason, "provider_refused");
-  assert.deepEqual(await s.list(), []);
+  assert.deepEqual(await s.list(), { companies: [], freeTokens: 6 });
   s.restart();
   s.fake.refusal = undefined;
   assert.deepEqual(await s.create(), refused);

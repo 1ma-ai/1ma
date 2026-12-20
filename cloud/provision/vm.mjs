@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  mkdirSync,
   rmSync,
   closeSync,
   constants,
@@ -73,7 +74,23 @@ export function diagnostics(lines, run = execFileSync) {
   return receipt({ op: "diagnostics", lines }, { units: states, errors });
 }
 
-export async function manage(input, sdk, agents) {
+async function project(sdk) {
+  const path = home + "/team";
+  const hosts = (await sdk.hosts.list()).filter((h) => h.status === "connected");
+  if (hosts.length !== 1) throw Error();
+  const hostId = hosts[0].id;
+  const found = (await sdk.projects.list()).find((p) =>
+    p.sources.some((s) => s.hostId === hostId && s.path === path),
+  );
+  if (found) return found.id;
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const result = await sdk.projects.create({
+    name: "Team",
+    source: { type: "local_path", path, hostId },
+  });
+  return result.id;
+}
+export async function manage(input, sdk, agents, token) {
   const rpc = (method, args) =>
     sdk.plugins.callRpc({
       pluginId: "1ma-bots",
@@ -87,17 +104,52 @@ export async function manage(input, sdk, agents) {
     if (result.paused !== paused) throw Error();
     return { ok: true };
   }
-  if (input.op === "change_responsible") {
+  if (["enrollment", "key_link"].includes(input.op)) {
+    const { bots } = await rpc("list", {});
+    if (bots.length !== 1) throw Error();
+    const target = { botId: bots[0].id };
+    const owner = await rpc("telegramOwner", target);
+    if (input.op === "key_link") {
+      if (!owner) throw Error();
+      return owner;
+    }
+    return owner ? { enrolled: true } : { enrolled: false, ...(await rpc("telegramCode", target)) };
+  }
+  if (input.op === "connect") {
+    const { bots } = await rpc("list", {});
+    if (!bots.length) {
+      const result = await rpc("importPackage", {
+        package: "team-assistant",
+        newChat: {
+          projectId: await project(sdk),
+          execution: { providerId: "acp-opencode", model: "acp-default", reasoningLevel: "medium" },
+          permissionMode: "accept-edits",
+          workplace: "folder",
+        },
+      });
+      if (result.version !== 1 || result.conflicts.length) throw Error();
+    } else {
+      if (bots.length !== 1) throw Error();
+      const template = await rpc("exportPackage", { botId: bots[0].id });
+      if (template.id !== "team-assistant" || template.version !== 1) throw Error();
+    }
+    if (typeof token !== "string" || !/^\d{5,15}:[A-Za-z0-9_-]{30,64}$/.test(token)) throw Error();
+  }
+  if (input.op === "change_responsible" || input.op === "connect") {
     const { bots } = await rpc("list", {});
     if (bots.length !== 1) throw Error();
     const botId = bots[0].id;
     const { file, ticket } = await rpc("telegramPrepare", { botId });
-    writeFileSync(file, "TELEGRAM_OWNER_PHONE='" + input.phone + "'\n", {
+    const line = input.op === "connect" ? "TELEGRAM_BOT_TOKEN='" + token + "'\n" : "";
+    writeFileSync(file, line + "TELEGRAM_OWNER_PHONE='" + input.phone + "'\n", {
       flag: "wx",
       mode: 0o600,
     });
     try {
-      return await rpc("telegramReenroll", { botId, ticket });
+      return await rpc(input.op === "connect" ? "telegramProvision" : "telegramReenroll", {
+        botId,
+        ticket,
+      });
     } finally {
       rmSync(file, { force: true });
     }
@@ -171,7 +223,15 @@ async function operate(input) {
       execFileSync("systemctl", ["is-active", "--quiet", "company.service"], options);
       return { ok: true };
     default: {
+      if (input.op === "change_responsible") {
+        // Closing the lease socket invalidates any link issued to the previous owner.
+        execFileSync("systemctl", ["stop", "1ma-gate@*.service"], options);
+      }
       const changed = input.op === "restore_settings" ? restoreUnits() : [];
+      const token =
+        input.op === "connect"
+          ? JSON.parse(readFileSync("/etc/1ma-proxy.json", "utf8")).bot
+          : undefined;
       const result = JSON.parse(
         execFileSync(
           "setpriv",
@@ -187,10 +247,15 @@ async function operate(input) {
             ...options,
             env: { ...options.env, HOME: home, BB_SERVER_URL: url, BB_DATA_DIR: home + "/data" },
             timeout: 45000,
-            input: JSON.stringify(input),
+            input: JSON.stringify({ input, token }),
           },
         ),
       );
+      if (input.op === "key_link") {
+        const { issueKeyLink } = await import("/opt/1ma-model/setup/issue.mjs");
+        await issueKeyLink(result.user, result.language);
+        return { ok: true };
+      }
       if (changed.length) result.changed.push(...changed);
       return result;
     }
@@ -206,16 +271,20 @@ if (import.meta.main) {
       if (size > 1024) throw Error();
       chunks.push(part);
     }
-    const input = forced(JSON.parse(Buffer.concat(chunks).toString()));
+    const data = JSON.parse(Buffer.concat(chunks).toString());
+    const service = process.argv[2] === "service" && process.getuid() !== 0;
+    const input = forced(service ? data.input : data);
     let result;
-    if (process.argv[2] === "service" && process.getuid() !== 0) {
+    if (service) {
       const { BBSdk } = await import("bb-app");
       const agents = JSON.parse(readFileSync(root + "service/cloud/worker/provider.json", "utf8"));
-      result = await manage(input, new BBSdk({ baseUrl: url }), agents);
+      result = await manage(input, new BBSdk({ baseUrl: url }), agents, data.token);
     } else if (process.getuid() === 0) {
       result = await operate(input);
     } else throw Error();
-    process.stdout.write(JSON.stringify(receipt(input, result)));
+    process.stdout.write(
+      JSON.stringify(service && input.op === "key_link" ? result : receipt(input, result)),
+    );
   } catch {
     process.exitCode = 64;
   }

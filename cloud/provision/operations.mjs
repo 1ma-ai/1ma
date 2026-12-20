@@ -20,7 +20,7 @@ export function forced(input) {
     assert(keys(input, "op", "lines") && count(lines) && lines > 0 && lines <= 50);
     return { op, lines };
   }
-  if (op === "change_responsible") {
+  if (op === "change_responsible" || op === "connect") {
     assert(
       keys(input, "op", "phone") && typeof phone === "string" && /^\+[1-9]\d{6,14}$/.test(phone),
     );
@@ -38,7 +38,10 @@ export function forced(input) {
     }
     return { op, template, settings };
   }
-  assert(keys(input, "op") && ["status", "restart", "pause", "resume", "access"].includes(op));
+  assert(
+    keys(input, "op") &&
+      ["status", "restart", "pause", "resume", "access", "enrollment", "key_link"].includes(op),
+  );
   return { op };
 }
 
@@ -127,6 +130,13 @@ export function receipt(input, value) {
           value.changed.every((k) => managed.includes(k)),
       );
       return { changed: value.changed };
+    case "connect":
+      assert(typeof value.username === "string" && /^[A-Za-z0-9_]{5,32}$/.test(value.username));
+      return { ...receipt({ op: "change_responsible" }, value), username: value.username };
+    case "enrollment":
+      if (value.enrolled === true) return { enrolled: true };
+      assert(value.enrolled === false);
+      return { enrolled: false, ...receipt({ op: "change_responsible" }, value) };
     case "change_responsible":
       assert(typeof value.pairCode === "string" && /^pair \d{6}$/.test(value.pairCode));
       return { pairCode: value.pairCode };

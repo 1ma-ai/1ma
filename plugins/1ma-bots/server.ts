@@ -2538,6 +2538,10 @@ export default function botsPlugin(
       asOwner(ctx);
       return provisionTelegram(botId, ticket);
     },
+    "bots.v2.telegramOwner": ({ botId }, ctx) => {
+      asOwner(ctx);
+      return telegram.enrolledOwner(botId);
+    },
     "bots.v2.telegramCode": ({ botId }, ctx) => {
       asOwner(ctx);
       return { pairCode: telegram.enrollmentCode(botId) };

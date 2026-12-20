@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { once } from "node:events";
 import { Controller, operation } from "../controller/controller.mjs";
-import { FakeHosting, config, desired } from "./fake.mjs";
+import { FakeHosting, config, desired, seed } from "./fake.mjs";
 import { Hetzner } from "./hetzner.mjs";
 
 const company = "lipa";
@@ -31,12 +31,21 @@ function setup(t, execute) {
     hosting: new Hetzner(config, fake.call.bind(fake)),
     register: async (o) => (o.company === company ? config.key : config.key.replaceAll("A", "B")),
     install: async () => {},
-    execute,
+    execute: (order, body) =>
+      body.op === "connect"
+        ? { pairCode: "pair 999999", username: "team_bot" }
+        : execute(order, body),
   });
+  seed(controller);
   t.after(() => controller.close());
   const request = (op, extra = {}) => controller.request({ company, op, ...extra });
   async function create(id = company) {
-    await request("create", { company: id, requestId: "order-" + id, cents: 899 });
+    await request("create", {
+      company: id,
+      requestId: "order-" + id,
+      cents: 899,
+      phone: "+10000000000",
+    });
     await controller.tick();
     assert.equal(controller.get(id).state, "active");
   }
