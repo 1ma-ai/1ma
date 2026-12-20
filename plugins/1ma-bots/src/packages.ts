@@ -28,6 +28,7 @@ const grant = z.enum([
   "bot_routines",
   "bot_propose_email",
   "bot_propose_webhook",
+  "bot_propose_task",
 ]);
 const timezone = z
   .string()
@@ -68,8 +69,11 @@ const definition = z
   .refine(
     (value) =>
       (!value.toolGrants.some((name) => name.startsWith("bot_propose_")) ||
-        (value.approvalRules.outward === "requester-or-responsible" &&
-          value.timezone !== undefined)) &&
+        value.timezone !== undefined) &&
+      (!value.toolGrants.some(
+        (name) => name === "bot_propose_webhook" || name === "bot_propose_email",
+      ) ||
+        value.approvalRules.outward === "requester-or-responsible") &&
       new Set(value.routines.map((r) => r.key)).size === value.routines.length &&
       new Set(value.toolGrants).size === value.toolGrants.length &&
       Buffer.byteLength(JSON.stringify(value)) <= 32000,
@@ -78,12 +82,19 @@ type Definition = z.infer<typeof definition>;
 const team: Definition = {
   format: 1,
   id: "team-assistant",
-  version: 1,
+  version: 2,
   ...text.team,
   allGroupMembers: true,
-  approvalRules: { outward: "disabled" },
-  toolGrants: ["bot_read", "bot_memory_update"],
-  routines: [{ key: "daily", ...text.daily, cron: "0 17 * * *", timezone: "Europe/Berlin" }],
+  timezone: "Europe/Berlin",
+  approvalRules: { outward: "requester-or-responsible" },
+  toolGrants: [
+    "bot_read",
+    "bot_memory_update",
+    "bot_propose_email",
+    "bot_propose_webhook",
+    "bot_propose_task",
+  ],
+  routines: [],
 };
 const target = z.strictObject({ botId: z.string().min(1).max(128) });
 export const importInput = z.strictObject({

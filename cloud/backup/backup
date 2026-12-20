@@ -337,6 +337,10 @@ def hold(home):
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db, db:
         if db.execute("UPDATE company_intake SET paused=1").rowcount != 1:
             raise ValueError()
+        # A copy may predate the first plugin migration that reads this gate.
+        db.execute("CREATE TABLE IF NOT EXISTS company_staff_hold(nonce TEXT PRIMARY KEY NOT NULL)")
+        db.execute("DELETE FROM company_staff_hold")
+        db.execute("INSERT INTO company_staff_hold(nonce) VALUES(lower(hex(randomblob(16))))")
         db.execute("UPDATE outward_cards SET status='expired',dirty=1 WHERE status='pending'")
 
 

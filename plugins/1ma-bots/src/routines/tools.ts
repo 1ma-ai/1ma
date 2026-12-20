@@ -54,7 +54,7 @@ import { languageOf, type RoutineScheduler } from "./scheduler.js";
 import * as data from "./store.js";
 import type { Routine, StartSettings } from "./store.js";
 
-export const PROPOSALS_PER_BOT_MAX = 5;
+export const PROPOSALS_PER_BOT_MAX = data.PROPOSALS_PER_BOT_MAX;
 export const CARD_TIMEOUT_MS = DAY_MS;
 const LISTED_MAX = 200;
 const LAST_RUNS = 5;

@@ -195,17 +195,17 @@ test("managed restore applies only pinned values and detects actual changes", as
     "1ma-auto-updates": { plugins: true },
     "provider-acp": {},
   };
-  let installed = false;
+  let version = null;
   const sdk = {
     plugins: {
       getSettings: ({ pluginId }) => ({ values: settings[pluginId] }),
       updateSettings: ({ pluginId, values }) => Object.assign(settings[pluginId], values),
       callRpc: ({ method }) => {
-        if (method === "bots.v2.list") return { bots: installed ? [{ id: "fixture" }] : [] };
-        if (method === "bots.v2.exportPackage") return { id: "team-assistant", version: 1 };
+        if (method === "bots.v2.list") return { bots: version ? [{ id: "fixture" }] : [] };
+        if (method === "bots.v2.exportPackage") return { id: "team-assistant", version };
         assert.equal(method, "bots.v2.importPackage");
-        installed = true;
-        return { version: 1, conflicts: [] };
+        version = 2;
+        return { version, conflicts: [] };
       },
     },
   };
@@ -217,7 +217,39 @@ test("managed restore applies only pinned values and detects actual changes", as
     "template",
   ]);
   assert.equal(settings["1ma-bots"].pauseRoutines, true);
+  const { forced } = await import("./operations.mjs");
+  const current = forced({ ...input, template: "v2" });
+  assert.deepEqual(await manage(current, sdk, []), { changed: [] });
+  version = 1;
+  assert.deepEqual(await manage(input, sdk, []), { changed: ["template"] });
+  version = 3;
+  await assert.rejects(manage(current, sdk, []));
+  version = 2;
   assert.deepEqual(await manage(input, sdk, []), { changed: [] });
+});
+test("connect upgrades the previous company template before handing over the token", async () => {
+  const { manage } = await import("./vm.mjs");
+  const file = join(tmpdir(), "upgrade.env");
+  const calls = [];
+  const sdk = {
+    plugins: {
+      callRpc: ({ method, input }) => {
+        calls.push(method);
+        if (method === "bots.v2.list") return { bots: [{ id: "fixture" }] };
+        if (method === "bots.v2.exportPackage") return { id: "team-assistant", version: 1 };
+        if (method === "bots.v2.importPackage") {
+          assert.deepEqual(input, { package: "team-assistant" });
+          return { botId: "fixture", version: 2, conflicts: [] };
+        }
+        if (method === "bots.v2.telegramPrepare") return { file, ticket: "fixture" };
+        assert.equal(method, "bots.v2.telegramProvision");
+        return { pairCode: "pair 123456" };
+      },
+    },
+  };
+  await manage({ op: "connect", phone: "+10000000000" }, sdk, [], "12345678:" + "a".repeat(32));
+  assert.ok(calls.includes("bots.v2.importPackage"));
+  assert.ok(calls.indexOf("bots.v2.importPackage") < calls.indexOf("bots.v2.telegramPrepare"));
 });
 test("phone handoff uses only the plugin's protected ticket and fresh form format", async () => {
   const { manage } = await import("./vm.mjs");

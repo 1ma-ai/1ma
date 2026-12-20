@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { outwardAgentText as text, outwardText, telegramLanguage } from "../../strings.js";
 import { BotsError } from "../errors.js";
-import { chatConversationOf } from "../chat/turns.js";
+import { canReply, telegramSource } from "../telegram/proposals.js";
 import { TelegramApiError, type TelegramApi, type TelegramCallbackQuery } from "../telegram/api.js";
 import type { TelegramHost } from "../telegram/service.js";
 import type { Conversation, Person, TelegramBot, TelegramStore } from "../telegram/store.js";
@@ -45,16 +45,7 @@ const unavailable = () => new BotsError("forbidden", text.unavailable);
 // requester (a routine), only the owner's direct chat.
 export const chatAllowed =
   (host: Pick<TelegramHost, "allGroupMembers">, store: TelegramStore) =>
-  (bot: TelegramBot, chatId: number, requester: number | null) => {
-    if (!bot.owner || bot.state !== "connected") return false;
-    if (requester === null) return chatId === bot.owner.tgId;
-    const known = requester === bot.owner.tgId || store.person(bot.botId, requester) !== null;
-    if (chatId > 0) return chatId === requester && known;
-    return (
-      store.group(bot.botId, chatId) !== null &&
-      (known || host.allGroupMembers?.(bot.botId) === true)
-    );
-  };
+  (bot: TelegramBot, chatId: number, requester: number | null) => canReply(host,store,bot,chatId,requester);
 
 export function outwardActions(
   host: TelegramHost,
@@ -84,34 +75,18 @@ export function outwardActions(
     return { config: JSON.parse(row.settings) as Configuration, revision: row.revision };
   }
 
-  const allowed = chatAllowed(host, store);
-
-  // A turn may consume several queued messages. Every one must have the same
-  // Telegram conversation and sender. Neither comes from the tool's arguments.
-  async function source(threadId: string, botId: string) {
-    if (host.outward?.routine(threadId, botId)) return { conversation: null, requester: null };
-    const requests = await host.turnRequests(threadId, { ended: false });
-    const people = new Map<number, Person>();
-    const key = chatConversationOf(requests, host.pluginId, (hash) => {
-      const person = store.requesterOfInput(hash, botId);
-      if (!person) return null;
-      people.set(person.tgId, person);
-      return store.conversationOfInput(hash, botId);
-    });
-    const conversation = key === null ? null : store.conversation(key);
-    if (people.size !== 1 || conversation?.botId !== botId || conversation.threadId !== threadId)
-      throw unavailable();
-    return { conversation, requester: [...people.values()][0]! };
-  }
-
   async function propose(threadId: string, request: Request) {
     const botId = host.requireBot(threadId);
-    const { conversation, requester } = await source(threadId, botId);
+    const source = host.outward?.routine(threadId, botId)
+      ? { conversation: null, requester: null }
+      : await telegramSource(host, store, threadId, botId);
+    if (!source) throw unavailable();
+    const { conversation, requester } = source;
     const bot = store.bot(botId);
     const timezone = host.outward?.timezone(botId, tools[request.kind]);
     if (!timezone || !bot?.owner || host.botOfThread(threadId) !== botId) throw unavailable();
     const chatId = conversation?.chatId ?? bot.owner.tgId;
-    if (!allowed(bot, chatId, requester?.tgId ?? null)) throw unavailable();
+    if (!canReply(host, store, bot, chatId, requester?.tgId ?? null)) throw unavailable();
     const connection = connector(botId, request.kind);
     if (!connection) throw unavailable();
     const { config, revision } = connection;
@@ -199,7 +174,7 @@ export function outwardActions(
       const current = connector(botId, action.kind);
       const at = host.now();
       const valid =
-        allowed(bot, row.chat_id, value.requester?.id ?? null) &&
+        canReply(host, store, bot, row.chat_id, value.requester?.id ?? null) &&
         host.botOfThread(row.thread_id) === botId &&
         host.outward?.timezone(botId, tools[action.kind]) === value.timezone &&
         current?.revision === value.revision &&

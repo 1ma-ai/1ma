@@ -10,7 +10,7 @@ import { BOT_USER } from "../../e2e/bots/telegram.mjs";
 
 const sudo = (...args) => execFileSync("sudo", args, { encoding: "utf8" }).trim();
 const system = (...args) => sudo("systemctl", ...args);
-const table = (op) =>
+const table = (messageId) =>
   JSON.parse(
     sudo(
       "-u",
@@ -19,24 +19,14 @@ const table = (op) =>
       "-I",
       "-c",
       `
-import base64, hashlib, json, sqlite3, sys, time
-db = sqlite3.connect("file:/var/lib/1ma/data/plugins/1ma-bots/data.db?mode=rw", uri=True)
-bot, thread = db.execute("SELECT bot_id,thread_id FROM telegram_conversations WHERE chat_id=-555").fetchone()
-if sys.argv[1] == "seed":
-    settings, revision = db.execute("SELECT settings,revision FROM outward_connectors WHERE bot_id=? AND kind='webhook'",(bot,)).fetchone()
-    url = json.loads(settings)["url"]
-    expires = int(time.time()*1000)+86400000
-    payload = json.dumps(dict(botId=bot,threadId=thread,chatId=5005,nonce="fixture",revision=revision,
-        language="en",timezone="Europe/Berlin",requester=None,expires=expires,
-        action=dict(kind="webhook",url=url,body="{}")))
-    card = base64.urlsafe_b64encode(hashlib.sha256(payload.encode()).digest()).decode().rstrip("=")
-    db.execute("INSERT INTO outward_cards(id,bot_id,chat_id,thread_id,message_id,snapshot,expires_at) VALUES(?,?,5005,?,9999,?,?)",
-        (card,bot,thread,payload,expires))
-    db.commit()
-card, status = db.execute("SELECT id,status FROM outward_cards WHERE message_id=9999").fetchone()
+import json, sqlite3, sys
+db = sqlite3.connect("file:/var/lib/1ma/data/plugins/1ma-bots/data.db?mode=ro", uri=True)
+card, status, thread = db.execute("""SELECT a.id,a.status,c.thread_id FROM outward_cards a
+    JOIN telegram_conversations c ON a.thread_id=c.thread_id AND a.chat_id=c.chat_id
+    WHERE a.message_id=? AND c.chat_id=-555""",(int(sys.argv[1]),)).fetchone()
 print(json.dumps(dict(thread=thread,id=card,status=status)))
 `,
-      op,
+      String(messageId),
     ),
   );
 
@@ -122,16 +112,49 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     );
     const pkg = (...args) => JSON.parse(cli("bb.js", "bot", "package", ...args));
     const base = pkg("export", bot);
-    const updated = {
-      ...base,
-      version: base.version + 1,
-      timezone: "Europe/Berlin",
-      approvalRules: { outward: "requester-or-responsible" },
-      toolGrants: [...new Set([...base.toolGrants, "bot_propose_webhook"])],
-    };
-    assert.equal(pkg("import", "--input", JSON.stringify({ package: updated })).botId, bot);
-    const card = table("seed");
+    assert.equal(base.version, 2);
+    assert.equal(base.approvalRules.outward, "requester-or-responsible");
+    assert.ok(base.toolGrants.includes("bot_propose_webhook"));
+    assert.deepEqual(base.routines, []);
+    const group = { id: -555, type: "group", title: "Team" };
+    const staff = { ...owner, id: 5006, first_name: "Staff" };
+    const start = telegram.sent().length;
+    telegram.sendIn(
+      group,
+      staff,
+      "@" + BOT_USER.username + " WEBHOOK_TURN Post an empty JSON object",
+    );
+    const proposal = () =>
+      telegram
+        .sent()
+        .slice(start)
+        .find(
+          ({ params }) =>
+            params.chat_id === group.id &&
+            params.reply_markup?.inline_keyboard?.[0][0].callback_data?.startsWith("oa:"),
+        );
+    await until(
+      () =>
+        proposal() &&
+        telegram
+          .sent()
+          .slice(start)
+          .some(({ params }) => params.text?.includes("Proposal complete")),
+    );
+    const { messageId, params } = proposal();
+    const card = table(messageId);
     assert.equal(card.status, "pending");
+    const approve = params.reply_markup.inline_keyboard[0][0].callback_data;
+    assert.equal(approve, "oa:" + card.id);
+    const press = (from) => {
+      const click = telegram.press(from, messageId, approve);
+      click.callback_query.message.chat = group;
+      return click;
+    };
+    const wrong = press({ ...staff, id: 5007 });
+    await until(() => telegram.sent("getUpdates").some((c) => c.params.offset > wrong.update_id));
+    assert.equal(deliveries, 0);
+    assert.equal(table(messageId).status, "pending");
     sudo("-u", "1ma-worker", "touch", "/var/lib/1ma-worker/retained");
     const copy = await request("backup_now");
     if (!copy.ok) {
@@ -159,9 +182,9 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     assert.deepEqual(snapshots[0], { id, time });
     sudo("bash", "cloud/provision/storage-fixture", "isolation");
     console.log("SFTP isolation verified");
-    const confirm = () => telegram.press(owner, 9999, "oa:" + card.id);
+    const confirm = () => press(staff);
     confirm();
-    await until(() => deliveries === 1 && table("check").status === "sent");
+    await until(() => deliveries === 1 && table(messageId).status === "sent");
     await poll("ok");
 
     console.log("Confirmed one delivery to the local webhook");
@@ -201,7 +224,7 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     assert.equal(restored.ok, true, JSON.stringify(restored));
     assert.equal(system("is-active", "1ma-health.timer"), "active");
     assert.equal(sudo("cat", "/run/restore-observed"), "inactive");
-    assert.deepEqual(table("check"), { ...card, status: "expired" });
+    assert.deepEqual(table(messageId), { ...card, status: "expired" });
     sudo("-u", "1ma-worker", "test", "-f", "/var/lib/1ma-worker/retained");
     await poll("paused");
     const answers = () =>
@@ -227,8 +250,8 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     await until(() => polls() > before && callbacks() > clicks);
     message();
     await until(() => answers() > initial);
-    assert.equal(table("check").thread, card.thread);
-    assert.equal(table("check").status, "expired");
+    assert.equal(table(messageId).thread, card.thread);
+    assert.equal(table(messageId).status, "expired");
     assert.equal(deliveries, 1);
     assert.equal(peak, 1);
     await poll("ok");

@@ -10,7 +10,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { forced, priorities, projectHealth, receipt, units } from "./operations.mjs";
+import {
+  assistantVersion,
+  forced,
+  priorities,
+  projectHealth,
+  receipt,
+  units,
+} from "./operations.mjs";
 
 const root = "/opt/company/";
 const url = "http://127.0.0.1:38886";
@@ -140,24 +147,36 @@ export async function manage(input, sdk, agents, token, connector = connectorCli
     }
     return owner ? { enrolled: true } : { enrolled: false, ...(await rpc("telegramCode", target)) };
   }
-  if (input.op === "connect") {
+  const installAssistant = async (connect) => {
     const { bots } = await rpc("list", {});
-    if (!bots.length) {
-      const result = await rpc("importPackage", {
-        package: "team-assistant",
-        newChat: {
-          projectId: await project(sdk),
-          execution: { providerId: "acp-opencode", model: "acp-default", reasoningLevel: "medium" },
-          permissionMode: "accept-edits",
-          workplace: "folder",
-        },
-      });
-      if (result.version !== 1 || result.conflicts.length) throw Error();
-    } else {
-      if (bots.length !== 1) throw Error();
-      const template = await rpc("exportPackage", { botId: bots[0].id });
-      if (template.id !== "team-assistant" || template.version !== 1) throw Error();
+    if (bots.length > 1) throw Error();
+    if (bots.length) {
+      const current = await rpc("exportPackage", { botId: bots[0].id });
+      if (current.id !== "team-assistant") throw Error();
+      if (current.version === assistantVersion) return false;
+      if (current.version !== 1) throw Error();
     }
+    const result = await rpc("importPackage", {
+      package: "team-assistant",
+      ...(connect &&
+        !bots.length && {
+          newChat: {
+            projectId: await project(sdk),
+            execution: {
+              providerId: "acp-opencode",
+              model: "acp-default",
+              reasoningLevel: "medium",
+            },
+            permissionMode: "accept-edits",
+            workplace: "folder",
+          },
+        }),
+    });
+    if (result.version !== assistantVersion || result.conflicts.length) throw Error();
+    return true;
+  };
+  if (input.op === "connect") {
+    await installAssistant(true);
     if (typeof token !== "string" || !/^\d{5,15}:[A-Za-z0-9_-]{30,64}$/.test(token)) throw Error();
   }
   if (input.op === "change_responsible" || input.op === "connect") {
@@ -196,15 +215,7 @@ export async function manage(input, sdk, agents, token, connector = connectorCli
       changed.push(pluginId);
     }
   }
-  const { bots } = await rpc("list", {});
-  if (bots.length > 1) throw Error();
-  const current = bots.length === 0 ? null : await rpc("exportPackage", { botId: bots[0].id });
-  if (current?.id !== "team-assistant" || current.version !== 1) {
-    if (current) throw Error();
-    const result = await rpc("importPackage", { package: "team-assistant" });
-    if (result.version !== 1 || result.conflicts.length) throw Error();
-    changed.push("template");
-  }
+  if (await installAssistant(false)) changed.push("template");
   return { changed };
 }
 

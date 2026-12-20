@@ -257,7 +257,7 @@ test("the VM consumes the protected form locally and enrollment never returns th
           case "bots.v2.list":
             return { bots: [{ id: botId }] };
           case "bots.v2.exportPackage":
-            return { id: "team-assistant", version: 1 };
+            return { id: "team-assistant", version: 2 };
           case "bots.v2.telegramPrepare":
             return { file, ticket };
           case "bots.v2.telegramProvision":

@@ -2050,7 +2050,9 @@ export default function botsPlugin(
     z
       .boolean()
       .catch(false)
-      .parse((await settings.get()).pauseRoutines) || telegram.intakePaused();
+      .parse((await settings.get()).pauseRoutines) ||
+    telegram.intakePaused() ||
+    telegram.staffHeld();
 
   const routineKeyFiles = routineKeys(() => bb.storage.experimental_directory());
   const gitHub = gitHubHooks({
@@ -2372,6 +2374,7 @@ export default function botsPlugin(
   };
 
   const telegram = createTelegram({
+    company: { store, policy: templates.policy },
     outward: {
       timezone: (botId, tool) => {
         const policy = templates.policy(botId);

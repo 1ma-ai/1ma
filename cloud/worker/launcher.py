@@ -18,7 +18,7 @@ LIMIT = 8 * 1024 * 1024
 STORAGE = Path("/var/lib/1ma/data/thread-storage")
 ATTACHMENT_LIMIT = 20 * 1024 * 1024
 TOOL_REQUEST_LIMIT = 32 * 1024
-TOOL_NAMES = {"bot_read", "bot_memory_update", "bot_propose_email", "bot_propose_webhook"}
+TOOL_NAMES = {"bot_read", "bot_memory_update", "bot_propose_email", "bot_propose_webhook", "bot_propose_task"}
 LIST_TOOLS = {"method": "tools/list"}
 CLEAN = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
 PIPE = asyncio.subprocess.PIPE
@@ -148,9 +148,17 @@ def can_forward(message):
 
 
 def allowed_call(params):
-    return (isinstance(params, dict) and params.keys() == {"name", "arguments"}
+    if not (isinstance(params, dict) and params.keys() == {"name", "arguments"}
             and isinstance(params["name"], str) and params["name"] in TOOL_NAMES
-            and isinstance(params["arguments"], dict))
+            and isinstance(params["arguments"], dict)):
+        return False
+    if params["name"] == "bot_propose_task":
+        args = params["arguments"]
+        limits = {"name": 80, "cron": 128, "instructions": 2400}
+        return args.keys() == limits.keys() and all(
+            isinstance(args[k], str) and 0 < len(args[k]) <= size and args[k].strip()
+            for k, size in limits.items())
+    return True
 
 
 async def send(stream, message):

@@ -54,6 +54,26 @@ function visit(url, body) {
     req.end(JSON.stringify(body));
   });
 }
+function webhookReply({ messages, tools }) {
+  const request = messages.findLast((m) => m.role === "user");
+  if (!JSON.stringify(request ?? "").includes("WEBHOOK_TURN")) return;
+  if (messages.some((m) => m.role === "tool" && m.tool_call_id === "call_webhook"))
+    return "Proposal complete";
+  const tool = tools?.find((t) => t.function.name.endsWith("bot_propose_webhook"));
+  if (!tool) return "Webhook tool unavailable";
+  return {
+    role: "assistant",
+    content: null,
+    tool_calls: [
+      {
+        id: "call_webhook",
+        type: "function",
+        function: { name: tool.function.name, arguments: JSON.stringify({ body: "{}" }) },
+      },
+    ],
+  };
+}
+
 export async function fixtures() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   const telegram = fakeTelegram();
@@ -69,7 +89,7 @@ export async function fixtures() {
       assert.equal(req.url, "/v1/chat/completions");
       const input = JSON.parse(body);
       assert.equal(input.model, "fixture");
-      const media = mediaReply(input);
+      const media = webhookReply(input) ?? mediaReply(input);
       asked ||= body.includes("How many minutes in two hours");
       res.setHeader("content-type", "application/json");
       res.end(

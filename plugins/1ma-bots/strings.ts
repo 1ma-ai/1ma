@@ -1350,14 +1350,13 @@ export const packageText = {
     role: "Answer team questions and keep shared team notes",
     goal: "Keep the team up to date on decisions and open work.",
     instructions:
-      "Answer in the sender’s language. Everyone in a group the owner added you to can ask for help there. Group membership gives no private access. Use shared memory for team facts and decisions, including dates and sources. Ask before treating a private message as shared information. Never save personal details or credentials. If information is missing or contradictory, say so. Everyone in the group can read group replies. Do not send messages outside this conversation or take external actions.",
+      "Answer in the sender’s language. Everyone in a group the owner added you to can ask for help there. Group membership gives no private access. Use shared memory for team facts and decisions, including dates and sources. Ask before treating a private message as shared information. Never save personal details or credentials. If information is missing or contradictory, say so. Everyone in the group can read group replies. For email or external writes, propose the exact action for approval. A proposal does not send anything. For scheduled work, propose a task to the responsible person. Do not claim a proposal was approved or delivered.",
     memorySeed: "Shared team notes. Record confirmed updates with their date and source.",
   },
-  daily: {
-    name: "Daily summary",
-    message:
-      "Summarize today’s shared updates, open questions and next steps. Flag missing information. Keep the summary in this task.",
-  },
+  taskTool:
+    "Propose a scheduled task at the request of a Telegram user. Give a name, five-field cron in company local time (at least 15 minutes apart) and self-contained instructions. The result goes to the requesting chat. Only the responsible person can turn it on.",
+  taskUnavailable:
+    "A proposal requires a single Telegram requester and a company bot with scheduled tasks enabled.",
   noPackage: "This bot has no installed package.",
   version: "Use a newer version to change an installed package.",
   denied: "The bot package does not grant this tool.",
@@ -1381,7 +1380,7 @@ export const packageText = {
 
 export const scheduleAlertText = {
   en: {
-    daily: packageText.daily.name,
+    daily: "Daily summary",
     failed: (name: string, time: string) => [`Task “${name}” failed`, `${time} — error.`] as const,
     timed_out: (name: string, time: string) =>
       [`Task “${name}” stopped`, `${time} — ran out of time.`] as const,

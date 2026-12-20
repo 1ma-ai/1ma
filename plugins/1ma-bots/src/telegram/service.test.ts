@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileAgentText, telegramAgentText, telegramText } from "../../strings.js";
 import { ChatLedger } from "../chat/ledger.js";
 import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
+import { routinesOf } from "../routines/store.js";
+import { packages } from "../packages.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { handoffStore } from "../integration-keys.js";
@@ -286,7 +288,15 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     resolveCalls: 0,
   };
   const handoffs = handoffStore(db);
+  const bots = new BotStore(
+    db,
+    () => state.now,
+    INSTALLATION_OWNER,
+    () => {},
+  );
+  const templates = packages(bots, () => state.now);
   const telegram = createTelegram({
+    company: { store: bots, policy: templates.policy },
     db,
     pluginId: PLUGIN,
     now: () => state.now,
@@ -307,9 +317,17 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     botName: (botId) => (botId === "bot_a" ? "Notifier" : "Writer"),
     botRole: () => "sends reports",
     mayConfirm: async () => state.owner,
-    allGroupMembers: () => state.allGroupMembers,
+    allGroupMembers: (botId) => templates.policy(botId)?.allGroupMembers ?? state.allGroupMembers,
     outward: {
-      timezone: () => (state.allowOutward ? "Europe/Berlin" : null),
+      timezone: (botId, tool) => {
+        const policy = templates.policy(botId);
+        if (policy)
+          return policy.approvalRules.outward === "requester-or-responsible" &&
+            policy.toolGrants.includes(tool)
+            ? (policy.timezone ?? null)
+            : null;
+        return state.allowOutward ? "Europe/Berlin" : null;
+      },
       routine: (threadId) => state.routine === threadId,
       send: async (action, config) => {
         writes.push(action);
@@ -490,6 +508,8 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     api,
     files,
     warnings,
+    bots,
+    templates,
     said,
     writes,
     sleeps,
@@ -3469,6 +3489,95 @@ describe("groups", () => {
   };
   const groups = (t: Setup) =>
     t.db.prepare("SELECT chat_id AS id, title FROM telegram_groups").all();
+
+  it("holds restored staff and groups after resume but accepts the responsible person's private messages", async () => {
+    const t = await inGroup(true);
+    await t.telegram.setIntake(true);
+    t.db.prepare("INSERT INTO company_staff_hold(nonce) VALUES(?)").run("restore");
+    await t.telegram.setIntake(false);
+    await t.deliver(
+      t.message(IVAN, "staff"),
+      say(t, OWNER, "@notifier_bot group"),
+      t.message(STRANGER, "visitor"),
+      t.message(OWNER, "private"),
+    );
+    expect(t.started).toHaveLength(1);
+    expect(t.started[0]?.message).toContain("private");
+    expect(t.api.sent().every((c) => c.params.chat_id === OWNER.id)).toBe(true);
+    expect(t.telegram.staffHeld()).toBe(true);
+  });
+
+  it("takes a company task only from a real Telegram turn and leaves it off in the company zone", async () => {
+    const t = setup();
+    const { botId: id } = t.templates.install(
+      { package: "team-assistant" },
+      { kind: "owner", id: null },
+    );
+    t.owners.set("thr_x", id);
+    await t.pair("thr_x");
+    const input = { name: "Replies", cron: "0 9 * * 1-5", instructions: "Check replies" };
+    await expect(t.call("bot_propose_task", input, "thr_x")).rejects.toThrow();
+    await t.deliver(t.message(OWNER, "Please schedule this"));
+    const thread = t.started[0]!.threadId;
+    t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+    for (const extra of [
+      { enabled: true },
+      { timezone: "UTC" },
+      { chatId: 42 },
+      { cron: "* * * * *" },
+      { instructions: "x".repeat(2401) },
+    ])
+      await expect(t.call("bot_propose_task", { ...input, ...extra }, thread)).rejects.toThrow();
+    await t.call("bot_propose_task", input, thread);
+    expect(routinesOf(t.bots, id)).toMatchObject([
+      {
+        name: input.name,
+        message: input.instructions,
+        enabled: false,
+        nextRunAt: null,
+        proposedByThreadId: thread,
+        trigger: { cron: input.cron, timezone: "Europe/Berlin" },
+      },
+    ]);
+  });
+
+  it("the bundled company bot posts a webhook once for its requester and never for another member", async () => {
+    const t = setup();
+    const actor = { kind: "owner", id: null } as const;
+    const { botId } = t.templates.install({ package: "team-assistant" }, actor);
+    t.owners.set("thr_x", botId);
+    await t.pair("thr_x");
+    await t.deliver(membership(t, OWNER, "member"));
+    t.api.results.set("sendMessage", () => ({ message_id: 500 }));
+    t.telegram.configureConnector(
+      botId,
+      "webhook",
+      "WEBHOOK_URL='https://example.org/orders'\nWEBHOOK_TOKEN='sentinel-token'",
+    );
+    await t.deliver(say(t, STRANGER, "@notifier_bot send"));
+    const thread = t.started[0]!.threadId;
+    t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+    await t.call("bot_propose_webhook", { body: "{}" }, thread);
+    const card = t.api.sent().at(-1)!.params;
+    const button = (card.reply_markup as { inline_keyboard: { callback_data: string }[][] })
+      .inline_keyboard[0]![0]!;
+    const press = (from: TelegramUser) =>
+      t.deliver({
+        update_id: t.message(from, "").update_id,
+        callback_query: {
+          id: "click",
+          from,
+          message: { message_id: 500, chat: GROUP },
+          data: button.callback_data,
+        },
+      });
+    t.templates.install({ package: "team-assistant" }, actor);
+    await press(IVAN);
+    expect(t.writes).toEqual([]);
+    await press(STRANGER);
+    await press(STRANGER);
+    expect(t.writes).toEqual([{ kind: "webhook", url: "https://example.org/orders", body: "{}" }]);
+  });
 
   describe("outward actions", () => {
     const mail = {
