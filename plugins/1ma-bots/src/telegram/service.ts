@@ -61,6 +61,7 @@ import {
 } from "./store.js";
 import { carriesFiles, fetchFiles, type FileNote, type InboundFile } from "./media.js";
 import { promptOf, type PromptResolution } from "./prompts.js";
+import type { TaskAttachment } from "../chat/attach.js";
 import { inputHash, chatConversationOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
 
 export const TELEGRAM_TOOLS = [
@@ -109,10 +110,7 @@ const lasting = (error: unknown) =>
     error.status < 500 &&
     error.status !== 429);
 
-// A file uploaded into a task's project, as the task's message carries it.
-export type TaskAttachment =
-  | { type: "localImage"; path: string }
-  | { type: "localFile"; path: string; name: string; mimeType?: string; sizeBytes: number };
+export type { TaskAttachment };
 
 export interface TelegramHost {
   db: Database.Database;

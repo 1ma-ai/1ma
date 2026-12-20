@@ -1,9 +1,39 @@
 import { createHash } from "node:crypto";
 import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
-import { telegramAgentText } from "../../strings.js";
 import { BotsError } from "../errors.js";
-import type { InboundFile } from "./media.js";
-import type { TaskAttachment } from "./service.js";
+
+// A file a message brought from outside, fetched for its task.
+export interface ChatFile {
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array<ArrayBuffer>;
+}
+
+// A file uploaded into a task's project, as the task's message carries it.
+export type TaskAttachment =
+  | { type: "localImage"; path: string }
+  | { type: "localFile"; path: string; name: string; mimeType?: string; sizeBytes: number };
+
+const NAME_MAX = 120;
+
+// A sender's file name and type reach the agent inside 1ma's own
+// "[Attached file …]" line, so they keep to letters, digits and a few marks:
+// never a path, a quote, a bracket or a line break.
+export const safeName = (name: string) =>
+  [
+    ...name
+      .replace(/[^\p{L}\p{M}\p{N} ._()+,=@#&-]/gu, " ")
+      .replace(/\s+/gu, " ")
+      .trim(),
+  ]
+    .slice(0, NAME_MAX)
+    .join("")
+    .trim() || "file";
+const MIME_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/u;
+export const safeType = (type: string | undefined, fallback: string) => {
+  const lower = type?.toLowerCase();
+  return lower !== undefined && MIME_TYPE.test(lower) ? lower : fallback;
+};
 
 // The image types a turn shows; bb refuses some others (HEIC).
 const SHOWN_IMAGES: ReadonlySet<string> = new Set([
@@ -61,7 +91,8 @@ export function reusedUploads(now: () => number) {
 // (408, 429) or an outage is a passing failure, and the update is tried again.
 export async function attachFiles(
   upload: Upload,
-  files: readonly InboundFile[],
+  files: readonly ChatFile[],
+  refused: (name: string) => string,
 ): Promise<TaskAttachment[]> {
   const items: TaskAttachment[] = [];
   for (const file of files) {
@@ -78,7 +109,7 @@ export async function attachFiles(
         error.status !== 408 &&
         error.status !== 429
       )
-        throw new BotsError("invalid", telegramAgentText.fileRefused(file.name));
+        throw new BotsError("invalid", refused(file.name));
       throw error;
     });
     items.push(

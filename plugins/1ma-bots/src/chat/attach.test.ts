@@ -1,15 +1,22 @@
 import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
 import { describe, expect, it } from "vitest";
+import { telegramAgentText } from "../../strings.js";
 import { BotsError } from "../errors.js";
-import { attachFiles, reusedUploads, UPLOAD_REUSE_MS, type Upload } from "./attach.js";
-import type { InboundFile } from "./media.js";
+import {
+  attachFiles as attachWith,
+  reusedUploads,
+  UPLOAD_REUSE_MS,
+  type ChatFile,
+  type Upload,
+} from "./attach.js";
 
-const file = (name: string, mimeType: string): InboundFile => ({
+const file = (name: string, mimeType: string): ChatFile => ({
   name,
   mimeType,
   bytes: new Uint8Array([1, 2]),
-  voice: false,
 });
+const attachFiles = (upload: Upload, files: readonly ChatFile[]) =>
+  attachWith(upload, files, telegramAgentText.fileRefused);
 const failing =
   (status: number): Upload =>
   async () => {
