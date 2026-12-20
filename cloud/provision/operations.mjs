@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+
+export const units = [
+  "company.service",
+  "1ma-proxy.service",
+  "1ma-gate.socket",
+  "1ma-setup.service",
+  "1ma-gate@.service",
+];
+export const managed = ["template", "1ma-bots", "1ma-auto-updates", "provider-acp", ...units];
+const count = (n) => Number.isSafeInteger(n) && n >= 0;
+const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const keys = (obj, ...names) =>
+  Object.keys(obj).length === names.length && names.every((name) => Object.hasOwn(obj, name));
+
+export function forced(input) {
+  assert(record(input));
+  const { op, lines, phone, template, settings } = input;
+  if (op === "diagnostics") {
+    assert(keys(input, "op", "lines") && count(lines) && lines > 0 && lines <= 50);
+    return { op, lines };
+  }
+  if (op === "change_responsible") {
+    assert(
+      keys(input, "op", "phone") && typeof phone === "string" && /^\+[1-9]\d{6,14}$/.test(phone),
+    );
+    return { op, phone };
+  }
+  if (op === "restore_settings") {
+    assert(keys(input, "op", "template", "settings") && template === "v1" && record(settings));
+    for (const [key, value] of Object.entries(settings)) {
+      assert(
+        ["autoCompleteHours", "chainLetters", "hourlyLetters"].includes(key) &&
+          count(value) &&
+          (key === "autoCompleteHours" || value > 0) &&
+          value <= 1000,
+      );
+    }
+    return { op, template, settings };
+  }
+  assert(keys(input, "op") && ["status", "restart", "pause", "resume", "access"].includes(op));
+  return { op };
+}
+
+const codes = {
+  server: ["ok", "down", "restart-loop", "restart-failed"],
+  proxy: ["ok", "down", "restart-loop", "restart-failed"],
+  telegram: ["ok", "stopped", "starting", "stale", "paused"],
+  key: ["ok", "key-refused"],
+  budget: ["ok", "exhausted"],
+  memory: ["ok", "oom-kill"],
+  disk: ["ok", "low"],
+  backup: ["ok", "unknown", "stale"],
+};
+export function projectHealth(value) {
+  try {
+    const { time, overall, checks, lastRepair } = value;
+    assert(count(time) && ["ok", "red"].includes(overall));
+    const result = { time, overall, checks: {}, lastRepair: null };
+    for (const [name, allowed] of Object.entries(codes)) {
+      const check = checks[name];
+      assert(check.code === "unavailable" || allowed.includes(check.code));
+      const entry = { code: check.code };
+      for (const key of ["count", "ageSeconds", "freePercent"]) {
+        if (check[key] !== undefined) {
+          assert(count(check[key]) && (key !== "freePercent" || check[key] <= 100));
+          entry[key] = check[key];
+        }
+      }
+      result.checks[name] = entry;
+    }
+    if (lastRepair !== null) {
+      const { unit, time: repairedAt, fixed } = lastRepair;
+      assert(
+        units.slice(0, 2).includes(unit) &&
+          count(repairedAt) &&
+          [true, false, null].includes(fixed),
+      );
+      result.lastRepair = { unit, time: repairedAt, fixed };
+    }
+    return result;
+  } catch {
+    return "unknown";
+  }
+}
+
+export const priorities = ["emergency", "alert", "critical", "error"];
+export function receipt(input, value) {
+  switch (input.op) {
+    case "status":
+      assert(typeof value.release === "string" && /^[a-f0-9]{40}$/.test(value.release));
+      return { release: value.release, health: projectHealth(value.health) };
+    case "diagnostics":
+      assert(
+        Array.isArray(value.units) &&
+          value.units.length <= units.length &&
+          Array.isArray(value.errors) &&
+          value.errors.length <= input.lines,
+      );
+      return {
+        units: value.units.map(({ unit, state, restarts }) => {
+          assert(
+            units.includes(unit) &&
+              [
+                "active",
+                "inactive",
+                "activating",
+                "deactivating",
+                "reloading",
+                "failed",
+                "maintenance",
+                "unknown",
+              ].includes(state) &&
+              count(restarts),
+          );
+          return { unit, state, restarts };
+        }),
+        errors: value.errors.map(({ unit, code }) => {
+          assert(units.includes(unit) && priorities.includes(code));
+          return { unit, code };
+        }),
+      };
+    case "restore_settings":
+      assert(
+        Array.isArray(value.changed) &&
+          value.changed.length <= managed.length &&
+          value.changed.every((k) => managed.includes(k)),
+      );
+      return { changed: value.changed };
+    case "change_responsible":
+      assert(typeof value.pairCode === "string" && /^pair \d{6}$/.test(value.pairCode));
+      return { pairCode: value.pairCode };
+    default:
+      assert(value.ok === true);
+      return { ok: true };
+  }
+}

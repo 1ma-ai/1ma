@@ -717,6 +717,21 @@ describe("starting a run", () => {
     ]);
   });
 
+  it("honors a pause during the gap between routine starts", async () => {
+    const t = setup();
+    t.routine();
+    const next = t.routine("5 * * * *").id;
+    t.reachNext(next);
+    t.host.sleep = async () => {
+      t.behaviour.pausedAll = true;
+    };
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(1);
+    expect(t.calls.stops).toEqual([]);
+    t.behaviour.pausedAll = false;
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(2);
+  });
   it("keeps at most two routine tasks at once, started a few seconds apart", async () => {
     const t = setup();
     const ids = [t.routine().id, t.routine("5 * * * *").id, t.routine("10 * * * *").id];

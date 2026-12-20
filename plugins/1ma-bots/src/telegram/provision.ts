@@ -28,6 +28,14 @@ export const provisionRpc = {
       }),
     ),
   },
+  "bots.v2.setIntake": {
+    input: z.strictObject({ paused: z.boolean() }),
+    output: z.strictObject({ paused: z.boolean() }),
+  },
+  "bots.v2.telegramReenroll": {
+    input: target.extend({ ticket }),
+    output: z.strictObject({ pairCode: z.string() }),
+  },
   "bots.v2.telegramPrepare": { input: target, output: z.object({ file: z.string(), ticket }) },
   "bots.v2.telegramProvision": {
     input: target.extend({ ticket }),

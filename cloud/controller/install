@@ -84,7 +84,7 @@ install -m 755 "$work"/{node,gh} "$root/bin/"
 install -m 755 "$here/start" "$root/start"
 install -m 644 "$here"/{main,http,controller,health}.mjs "$root/cloud/controller/"
 install -m 755 "$here/promote" "$root/cloud/controller/"
-install -m 644 "$here"/../provision/{init.mjs,hetzner.mjs,install.mjs,bootstrap,limits,launcher,start,company.service} "$root/cloud/provision/"
+install -m 644 "$here"/../provision/{init.mjs,hetzner.mjs,install.mjs,operations.mjs,transport.mjs,vm.mjs,bootstrap,limits,launcher,start,company.service} "$root/cloud/provision/"
 install -m 644 "$here/../bundle/install.sh" "$root/cloud/bundle/"
 setsid -f "$root/start" </dev/null >>"$root/controller.log" 2>&1
 if ! (cd "$state" && setpriv --reuid="$user" --regid="$user" --clear-groups env -i \

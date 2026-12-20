@@ -2026,7 +2026,7 @@ export default function botsPlugin(
     z
       .boolean()
       .catch(false)
-      .parse((await settings.get()).pauseRoutines);
+      .parse((await settings.get()).pauseRoutines) || telegram.intakePaused();
 
   const routineKeyFiles = routineKeys(() => bb.storage.experimental_directory());
   const gitHub = gitHubHooks({
@@ -2521,6 +2521,14 @@ export default function botsPlugin(
     "bots.v2.telegramHealth": (_input, ctx) => {
       asOwner(ctx);
       return telegram.health();
+    },
+    "bots.v2.setIntake": ({ paused }, ctx) => {
+      asOwner(ctx);
+      return telegram.setIntake(paused);
+    },
+    "bots.v2.telegramReenroll": ({ botId, ticket }, ctx) => {
+      asOwner(ctx);
+      return telegram.reenroll(botId, forms.take(botId, ticket));
     },
     "bots.v2.telegramPrepare": ({ botId }, ctx) => {
       asOwner(ctx);

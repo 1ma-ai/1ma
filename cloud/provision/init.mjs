@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { isIPv4 } from "node:net";
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
@@ -64,7 +65,10 @@ ${write("pins", pins, "644")}
 ${write("install.sh", read("../bundle/install.sh"), "644")}
 ${["bootstrap", "limits", "launcher", "start"].map((name) => write(name, read(name))).join("\n")}
 ${write("/etc/systemd/system/company.service", read("company.service"), "644")}
-echo 'cloud-operator ALL=(root) NOPASSWD: /opt/company/bootstrap ""' >/etc/sudoers.d/company
+${write("company.service", read("company.service"), "644")}
+${["operations.mjs", "vm.mjs"].map((name) => "base64 -d <<< " + gzipSync(read(name)).toString("base64") + " | gzip -d > " + name + "\nchmod 644 " + name).join("\n")}
+ln -s service/node_modules node_modules
+echo 'cloud-operator ALL=(root) NOPASSWD: /opt/company/bootstrap "", /opt/company/service/bin/node /opt/company/vm.mjs'  >/etc/sudoers.d/company
 chmod 440 /etc/sudoers.d/company
 visudo -cf /etc/sudoers.d/company
 cat > /opt/company/operator <<'OP'
@@ -72,6 +76,11 @@ cat > /opt/company/operator <<'OP'
 case "$SSH_ORIGINAL_COMMAND" in
   register) echo '${generation}' ;;
   install) exec /usr/bin/sudo -n /opt/company/bootstrap ;;
+  operate-${generation}) exec /usr/bin/sudo -n /opt/company/service/bin/node /opt/company/vm.mjs ;;
+  forward-${generation})
+    systemctl is-active --quiet company.service || exit 1
+    test "$(curl -qs --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:38886/api/v1/threads)" = 401 || exit 1
+    exec timeout 300 socat STDIO TCP4:127.0.0.1:38886 ;;
   *) exit 64 ;;
 esac
 OP

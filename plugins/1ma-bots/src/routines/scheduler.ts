@@ -234,6 +234,7 @@ export function createRoutineScheduler(host: RoutineHost) {
         return;
       }
     }
+    if (await host.pausedAll()) return;
     const routine = data.getRoutine(store, run.routineId);
     if (routine === null) {
       data.finishRun(store, run.id, "skipped", host.now(), { error: "deleted", uncounted: true });

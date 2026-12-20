@@ -408,6 +408,32 @@ export class TelegramStore {
     );
   }
 
+  reenroll(botId: string, token: string, hash: string, at: number): void {
+    this.db.transaction(() => {
+      const updated = this.db
+        .prepare(
+          `UPDATE telegram_bots SET state='waiting_for_pair', phone_hash=?, owner_tg_id=NULL,
+        owner_name=NULL,owner_language=NULL,connected_at=max(connected_at+1,?)
+        WHERE bot_id=? AND token=? AND state IN ('connected','waiting_for_pair')`,
+        )
+        .run(hash, at, botId, token);
+      if (!updated.changes) throw Error("Telegram connection changed");
+      this.db
+        .prepare("UPDATE telegram_prompts SET closed=1 WHERE bot_id=? AND closed=0")
+        .run(botId);
+      this.db
+        .prepare(
+          "UPDATE outward_cards SET status='changed',dirty=1 WHERE bot_id=? AND status='pending'",
+        )
+        .run(botId);
+      this.db
+        .prepare(
+          "UPDATE telegram_access_requests SET state='declined', decided_at=? WHERE bot_id=? AND state='open'",
+        )
+        .run(at - ACCESS_KEPT_MS, botId);
+    })();
+  }
+
   // Only the first claim counts.
   claim(
     botId: string,

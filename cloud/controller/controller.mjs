@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
+import { forced, receipt } from "../provision/operations.mjs";
 import { PurchaseRefused } from "../provision/hetzner.mjs";
 
 const available = (order) => ["absent", "deleted", "rejected"].includes(order.state);
@@ -20,7 +21,13 @@ export function operation(input) {
     cents > 0
   )
     return { op, company, requestId, cents };
-  throw Error();
+  if (op === "restore_settings") {
+    if (fields !== 2) throw Error();
+    return { op, company };
+  }
+  const { company: target, ...args } = input;
+  if (op === "diagnostics" && fields === 2) args.lines = 10;
+  return { company: target, ...forced(args) };
 }
 function status({ company, state, cents, removeAt }, reason) {
   return {
@@ -34,15 +41,27 @@ function status({ company, state, cents, removeAt }, reason) {
 }
 
 export class Controller {
-  constructor({ file, cap = 5, hosting, register, install, desired, now = Date.now }) {
+  constructor({
+    file,
+    cap = 5,
+    hosting,
+    register,
+    install,
+    execute,
+    access,
+    desired,
+    now = Date.now,
+  }) {
     if (!Number.isSafeInteger(cap) || cap < 1) throw Error("Invalid cap");
-    Object.assign(this, { cap, hosting, register, install, desired, now });
+    Object.assign(this, { cap, hosting, register, install, execute, access, desired, now });
     this.db = new DatabaseSync(file);
     this.db.exec(`PRAGMA synchronous=FULL;
  CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,company TEXT NOT NULL,record TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS audit(actor TEXT,at INTEGER,company TEXT,op TEXT,result TEXT);
  CREATE INDEX IF NOT EXISTS by_company ON orders(company);`);
   }
   close() {
+    for (const session of this.sessions.values()) session.close();
     this.db.close();
   }
   get(company) {
@@ -65,17 +84,77 @@ export class Controller {
       .map((row) => JSON.parse(row.record))
       .filter((o) => !available(o));
   }
+  sessions = new Map();
+  busy = new Set();
   async request(input) {
-    const args = operation(input);
+    let args;
+    try {
+      args = operation(input);
+    } catch {
+      this.db
+        .prepare("INSERT INTO audit VALUES(?,?,?,?,?)")
+        .run("owner-plugin", this.now(), null, "invalid", "refused");
+      throw Error();
+    }
     const { op, company } = args;
+    const row = this.db
+      .prepare("INSERT INTO audit VALUES(?,?,?,?,?)")
+      .run("owner-plugin", this.now(), company ?? null, op, "pending").lastInsertRowid;
+    let code = "failed";
+    try {
+      const answer = await this.dispatch(args);
+      code = answer.reason ?? answer.state ?? "ok";
+      return answer;
+    } finally {
+      this.db.prepare("UPDATE audit SET result=? WHERE rowid=?").run(code, row);
+    }
+  }
+  async remote(order, input) {
+    const { company, generation } = order;
+    if (order.state !== "active") return status(order, "inactive");
+    if (this.busy.has(company)) return status(order, "busy");
+    this.busy.add(company);
+    const state = input.op === "status" ? { vm: "unknown" } : {};
+    try {
+      const vm = await this.hosting.find(order);
+      if (!vm || vm.id !== order.vm || vm.ip !== order.ip || !order.hostKey) throw Error();
+      if (input.op === "status" && ["running", "off", "starting", "stopping"].includes(vm.status))
+        state.vm = vm.status;
+      if (vm.status !== "running") throw Error();
+      const body = forced(
+        input.op === "restore_settings"
+          ? { ...input, settings: order.settings, template: order.template }
+          : input,
+      );
+      const response = receipt(body, await this.execute(order, body));
+      if (body.op === "access") {
+        this.sessions.get(generation)?.close();
+        const session = await this.access(order);
+        this.sessions.set(generation, session);
+        return { ...status(order), port: session.port, expiresAt: session.expiresAt };
+      }
+      return { ...status(order), ...state, ...response };
+    } catch {
+      return { ...status(order, "unavailable"), ...state };
+    } finally {
+      this.busy.delete(company);
+    }
+  }
+  async dispatch({ company, ...input }) {
+    const { op } = input;
     if (op === "list") return this.fleet().map((o) => status(o));
     const order = this.get(company);
     if (op === "status") {
+      if (order.state === "active") return this.remote(order, input);
       if (available(order)) order.cents = await this.hosting.price();
       return status(order);
     }
-    if (op === "create") return this.create(args);
+    if (op === "create") return this.create({ company, ...input });
+    if (!["delete", "restore"].includes(op)) return this.remote(order, input);
+    if (this.busy.has(company)) return status(order, "busy");
     if (op === "delete" && ["active", "failed"].includes(order.state)) {
+      this.sessions.get(order.generation)?.close();
+      this.sessions.delete(order.generation);
       order.beforeStop = order.state;
       order.state = "stopping";
       this.save(order);
