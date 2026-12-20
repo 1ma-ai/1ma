@@ -58,7 +58,14 @@ function fakeSlack() {
   const calls: Call[] = [];
   // What Slack answered each call.
   const results = new WeakMap<Call, unknown>();
-  const uploads: { token: string | null; channel: string; name: string; content: string }[] = [];
+  const uploads: {
+    token: string | null;
+    channel: string;
+    threadTs?: string | null;
+    name: string;
+    content: string | Uint8Array<ArrayBuffer>;
+    comment: string | null;
+  }[] = [];
   // Files in the workspace by id, as files.info gives them, and their bytes
   // on the file host by address.
   const files = new Map<string, Record<string, unknown>>();
@@ -2405,6 +2412,60 @@ describe("channels in Slack", () => {
     };
   };
   const owner = (ts: string) => slackAgentText.fromOwnerInChannel("Kira", "channel", CH, ts);
+
+  it("sends a task's file to its thread while the writer has access, and an unlinked task's to the owner", async () => {
+    const t = await channels();
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    const root = await t.post(`<@${BOT_USER}> make the offer`, { user: OTHER });
+    expect(t.started).toHaveLength(1);
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    const file = {
+      name: "offer.pdf",
+      mimeType: "application/pdf",
+      bytes: Uint8Array.from([0, 255, 7]),
+      caption: "Offer from /home/dev/work/offer.pdf",
+    };
+    const target = await t.service.files.target("thr_s1", "bot_a");
+    if (target.kind !== "chat") throw new Error(target.kind);
+    await target.send(file);
+    expect(t.slack.uploads).toEqual([
+      expect.objectContaining({
+        channel: CH,
+        threadTs: root,
+        name: "offer.pdf",
+        content: file.bytes,
+        comment: expect.not.stringContaining("/home/dev"),
+      }),
+    ]);
+    const kind = async (threadId = "thr_s1") =>
+      (await t.service.files.target(threadId, "bot_a")).kind;
+    t.store.removePerson("bot_a", TEAM, OTHER);
+    expect(await kind()).toBe("refused");
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    expect(await kind()).toBe("chat");
+    t.turns.set("thr_s1", [
+      ...t.slackTurn(t.started[0]!.message),
+      { originPluginId: null, groups: [[{ type: "text", text: "typed in 1ma" }]] },
+    ]);
+    expect(await kind()).toBe("refused");
+    t.turns.set("thr_s1", t.slackTurn("a text 1ma never forwarded"));
+    expect(await kind()).toBe("refused");
+    // A reply in the thread is its writer's; a turn of two writers sends none.
+    await t.post("and the table too", { user: OTHER, thread_ts: root });
+    const theirs = t.sentToThreads.at(-1)!.message;
+    t.turns.set("thr_s1", t.slackTurn(theirs));
+    expect(await kind()).toBe("chat");
+    await t.post("make it shorter", { thread_ts: root });
+    const ours = t.sentToThreads.at(-1)!.message;
+    expect(ours).not.toBe(theirs);
+    t.turns.set("thr_s1", t.slackTurn(ours));
+    expect(await kind()).toBe("chat");
+    t.turns.set("thr_s1", t.slackTurn(theirs, ours));
+    expect(await kind()).toBe("refused");
+    expect(await kind("thr_other")).toBe("unlinked");
+    await t.service.files.toOwner("bot_a")!(file);
+    expect(t.slack.uploads.at(-1)).toMatchObject({ channel: DM, threadTs: null });
+  });
 
   it("starts a thread task on a mention, answers in the thread, and takes its replies", async () => {
     const t = await channels();

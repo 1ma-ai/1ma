@@ -1,7 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { OUTWARD_PRESS, outwardActions, type OutwardHost } from "../outward/actions.js";
+import {
+  chatAllowed,
+  OUTWARD_PRESS,
+  outwardActions,
+  type OutwardHost,
+} from "../outward/actions.js";
 import {
   email,
   webhook,
@@ -62,6 +67,7 @@ import {
 import { carriesFiles, fetchFiles, type FileNote, type InboundFile } from "./media.js";
 import { promptOf, type PromptResolution } from "./prompts.js";
 import type { TaskAttachment } from "../chat/attach.js";
+import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { inputHash, chatConversationOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
 
 export const TELEGRAM_TOOLS = [
@@ -83,6 +89,8 @@ export const STALE_GROUP_MS = 30 * 60 * 1000;
 export const TEXT_MAX = 8_000;
 const TITLE_MAX = 60;
 export const SENDS_PER_HOUR = 20;
+// Telegram's limit for a document's caption.
+const CAPTION_LIMIT = 1024;
 // A person other than the owner starts at most this many turns an hour.
 export const PERSON_MESSAGES_PER_HOUR = 30;
 // The owner gets at most this many access requests an hour.
@@ -1638,6 +1646,91 @@ export function createTelegram(host: TelegramHost) {
     (bot, conversation) => placed(placeOf(bot, conversation)),
     noteSent,
   );
+  // A file the task made: to the conversation and person of its current
+  // turn, placed like a text answer; a linked task's other turns send none.
+  const allowedHere = chatAllowed(host, store);
+  // A caption as Telegram HTML, like a reply; plain when the HTML is too long.
+  const captionOf = (caption: string | null): Record<string, string> => {
+    if (caption === null) return {};
+    const html = markdownToTelegramHtml(caption);
+    return html.length <= CAPTION_LIMIT ? { caption: html, parse_mode: "HTML" } : { caption };
+  };
+  const sendFile = async (bot: TelegramBot, chatId: number, place: Place | null, file: OutFile) => {
+    try {
+      const document = await apiOf(bot).upload<TelegramMessage>(
+        "sendDocument",
+        {
+          chat_id: String(chatId),
+          ...captionOf(file.caption),
+          ...Object.fromEntries(
+            Object.entries(placed(place)).map(([name, value]) => [
+              name,
+              typeof value === "number" ? String(value) : JSON.stringify(value),
+            ]),
+          ),
+        },
+        { field: "document", name: file.name, content: file.bytes, mimeType: file.mimeType },
+      );
+      return document.message_id;
+    } catch (error) {
+      if (error instanceof TelegramApiError)
+        throw new BotsError("conflict", text.sendFailed(error.message));
+      throw error;
+    }
+  };
+  const files: FileChannel = {
+    name: "telegram",
+    async target(threadId, botId): Promise<FileTarget> {
+      const bot = store.bot(botId);
+      if (bot === null) return { kind: "absent" };
+      if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
+      const requests = await host.turnRequests(threadId, { ended: false });
+      const people = new Map<number, Person>();
+      const key = chatConversationOf(requests, host.pluginId, (hash) => {
+        const person = store.requesterOfInput(hash, botId);
+        if (person === null) return null;
+        people.set(person.tgId, person);
+        return store.conversationOfInput(hash, botId);
+      });
+      const conversation = key === null ? null : store.conversation(key);
+      const requester = [...people.values()][0];
+      const current = store.bot(botId);
+      if (
+        people.size !== 1 ||
+        requester === undefined ||
+        conversation?.botId !== botId ||
+        conversation.threadId !== threadId ||
+        host.botOfThread(threadId) !== botId ||
+        current === null ||
+        !allowedHere(current, conversation.chatId, requester.tgId)
+      )
+        return { kind: "refused" };
+      return {
+        kind: "chat",
+        where: `telegram:${conversation.key}:${requester.tgId}`,
+        send: async (file) => {
+          const id = await sendFile(
+            current,
+            conversation.chatId,
+            placeOf(current, conversation),
+            file,
+          );
+          noteSent(current, conversation, [id]);
+        },
+      };
+    },
+    toOwner(botId) {
+      const bot = store.bot(botId);
+      const owner = bot?.owner;
+      if (bot === null || !owner || bot.state !== "connected") return null;
+      return async (file) => {
+        await sendFile(bot, owner.tgId, null, file);
+      };
+    },
+    sentThisHour: (botId) => counted(botId, "file"),
+    noteSent: (botId) => count(botId, "file"),
+  };
+
   const ownerTurn = async (threadId: string, action: string) => {
     if (!(await host.mayConfirm(threadId)))
       throw new BotsError("forbidden", text.ownerOnly(action));
@@ -1880,6 +1973,7 @@ export function createTelegram(host: TelegramHost) {
 
   return {
     tools,
+    files,
     intakePaused,
     setIntake: (paused: boolean) =>
       transition(async () => {

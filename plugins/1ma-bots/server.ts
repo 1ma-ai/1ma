@@ -60,6 +60,7 @@ import { attachFiles, reusedUploads, type ChatFile } from "./src/chat/attach.js"
 import { createTelegram, TELEGRAM_TOOLS } from "./src/telegram/service.js";
 import { slackApiBase, slackClient, type SlackClient } from "./src/slack/client.js";
 import { createSlack, SLACK_PATH, SLACK_TOOLS, slackAllowBase } from "./src/slack/service.js";
+import { FILE_TOOLS, sendFileTool } from "./src/chat/send-file.js";
 import { turnRequests, TURN_EVENT_TYPES } from "./src/chat/turns.js";
 import type { PromptResolution } from "./src/chat/prompts.js";
 import {
@@ -837,7 +838,14 @@ export default function botsPlugin(
         instructions: instructionsOf(bot),
       };
     return {
-      tools: [...TOOLS, ...ROUTINE_TOOLS, ...KEY_TOOLS, ...TELEGRAM_TOOLS, ...SLACK_TOOLS],
+      tools: [
+        ...TOOLS,
+        ...ROUTINE_TOOLS,
+        ...KEY_TOOLS,
+        ...TELEGRAM_TOOLS,
+        ...SLACK_TOOLS,
+        ...FILE_TOOLS,
+      ],
       skills: [agentText.skill, agentText.integrationsSkill],
       instructions: instructionsOf(bot),
     };
@@ -2493,6 +2501,30 @@ export default function botsPlugin(
     ...interactions,
   });
   for (const tool of slack.tools) registerTool(tool);
+  registerTool(
+    sendFileTool({
+      channels: [telegram.files, slack.files],
+      requireBot,
+      folderOf: async (threadId, signal) => {
+        const thread = await bb.sdk.threads.get({ threadId, ...(signal && { signal }) });
+        if (thread.environmentId === null) return null;
+        const environment = await bb.sdk.environments.get({
+          environmentId: thread.environmentId,
+          ...(signal && { signal }),
+        });
+        return environment.path === null
+          ? null
+          : { hostId: environment.hostId, root: environment.path };
+      },
+      read: (folder, path, signal) =>
+        bb.sdk.files.read({
+          hostId: folder.hostId,
+          path,
+          rootPath: folder.root,
+          ...(signal && { signal }),
+        }),
+    }),
+  );
   bb.events.on("thread.idle", ({ thread, lastAssistantText }) =>
     slack.onIdle(thread.id, lastAssistantText),
   );

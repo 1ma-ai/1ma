@@ -40,6 +40,22 @@ type Request =
   | { kind: "webhook"; body: string };
 const unavailable = () => new BotsError("forbidden", text.unavailable);
 
+// Whether something the turn of `requester` makes may go to chat `chatId`:
+// their own direct chat, or a group they and the bot are in; without a
+// requester (a routine), only the owner's direct chat.
+export const chatAllowed =
+  (host: Pick<TelegramHost, "allGroupMembers">, store: TelegramStore) =>
+  (bot: TelegramBot, chatId: number, requester: number | null) => {
+    if (!bot.owner || bot.state !== "connected") return false;
+    if (requester === null) return chatId === bot.owner.tgId;
+    const known = requester === bot.owner.tgId || store.person(bot.botId, requester) !== null;
+    if (chatId > 0) return chatId === requester && known;
+    return (
+      store.group(bot.botId, chatId) !== null &&
+      (known || host.allGroupMembers?.(bot.botId) === true)
+    );
+  };
+
 export function outwardActions(
   host: TelegramHost,
   store: TelegramStore,
@@ -68,16 +84,7 @@ export function outwardActions(
     return { config: JSON.parse(row.settings) as Configuration, revision: row.revision };
   }
 
-  const allowed = (bot: TelegramBot, chatId: number, requester: number | null) => {
-    if (!bot.owner || bot.state !== "connected") return false;
-    if (requester === null) return chatId === bot.owner.tgId;
-    const known = requester === bot.owner.tgId || store.person(bot.botId, requester) !== null;
-    if (chatId > 0) return chatId === requester && known;
-    return (
-      store.group(bot.botId, chatId) !== null &&
-      (known || host.allGroupMembers?.(bot.botId) === true)
-    );
-  };
+  const allowed = chatAllowed(host, store);
 
   // A turn may consume several queued messages. Every one must have the same
   // Telegram conversation and sender. Neither comes from the tool's arguments.

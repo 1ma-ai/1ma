@@ -86,6 +86,7 @@ function botApi() {
   let waiting = 0;
   const respond = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const files: { method: string; name: string; type: string; bytes: Uint8Array }[] = [];
   const fetch: Fetch = async (url, init) => {
     const file = /\/file\/bot([^/]+)\/(.+)$/u.exec(url);
     if (file !== null) {
@@ -101,8 +102,16 @@ function botApi() {
     const [, token, method] = match as unknown as [string, string, string];
     let params: Record<string, unknown> = {};
     if (init.body instanceof FormData) {
-      for (const [name, value] of init.body.entries())
+      for (const [name, value] of init.body.entries()) {
         params[name] = typeof value === "string" ? value : await value.text();
+        if (typeof value !== "string")
+          files.push({
+            method,
+            name: value.name,
+            type: value.type,
+            bytes: new Uint8Array(await value.arrayBuffer()),
+          });
+      }
     } else if (typeof init.body === "string") params = JSON.parse(init.body) as typeof params;
     calls.push({ token, method, params });
     const failure = failures.get(method)?.shift();
@@ -144,6 +153,7 @@ function botApi() {
   };
   return {
     calls,
+    files,
     fetch,
     results,
     downloads,
@@ -3502,6 +3512,63 @@ describe("groups", () => {
     expect(t.api.sent().at(-1)?.params).toMatchObject({ chat_id: GROUP.id, message_thread_id: 42 });
     await t.deliver(say(t, OWNER, "@notifier_bot unrelated"));
     expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1", "thr_t2"]);
+  });
+
+  it("sends a task's file to its group where its answer goes, while the writer has access", async () => {
+    const t = await inGroup();
+    const topic = { is_topic_message: true, message_thread_id: 42 };
+    const asked = say(t, IVAN, "@notifier_bot make the offer", topic);
+    await t.deliver(asked);
+    expect(t.started.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    t.api.results.set("sendDocument", () => ({ message_id: 900, date: 0, chat: GROUP }));
+    const bytes = Uint8Array.from([0, 255, 1, 2]);
+    const file = {
+      name: "offer.pdf",
+      mimeType: "application/pdf",
+      bytes,
+      caption: "The **offer**",
+    };
+    const target = await t.telegram.files.target("thr_t1", "bot_a");
+    if (target.kind !== "chat") throw new Error(target.kind);
+    await target.send(file);
+    expect(t.api.sent("sendDocument")[0]?.params).toMatchObject({
+      chat_id: String(GROUP.id),
+      caption: "The <b>offer</b>",
+      parse_mode: "HTML",
+      message_thread_id: "42",
+      reply_parameters: JSON.stringify({
+        message_id: asked.message.message_id,
+        allow_sending_without_reply: true,
+      }),
+    });
+    expect(t.api.files).toEqual([
+      { method: "sendDocument", name: "offer.pdf", type: "application/pdf", bytes },
+    ]);
+    // A reply to the file continues the task, as a reply to an answer does.
+    await t.deliver(say(t, IVAN, "thanks", { ...topic, reply_to_message: botMessage(900) }));
+    expect(t.sentToThreads.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    const kind = async (threadId = "thr_t1") =>
+      (await t.telegram.files.target(threadId, "bot_a")).kind;
+    t.turns.set("thr_t1", [
+      ...t.telegramTurn("thr_t1", t.started[0]!.message),
+      { originPluginId: null, groups: [[{ type: "text", text: "typed in 1ma" }]] },
+    ]);
+    expect(await kind()).toBe("refused");
+    // A turn of two writers sends none, though each alone would get it.
+    await t.deliver(say(t, OWNER, "shorter", { ...topic, reply_to_message: botMessage(900) }));
+    const [theirs, ours] = t.sentToThreads.map((each) => each.message);
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", ours!));
+    expect(await kind()).toBe("chat");
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", theirs!, ours!));
+    expect(await kind()).toBe("refused");
+    t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+    new TelegramStore(t.db).removePerson("bot_a", IVAN.id);
+    expect(await kind()).toBe("refused");
+    expect(await kind("thr_other")).toBe("unlinked");
+    await t.telegram.files.toOwner("bot_a")!(file);
+    expect(t.api.sent("sendDocument").at(-1)?.params).toMatchObject({ chat_id: String(OWNER.id) });
+    expect(t.api.sent("sendDocument").at(-1)?.params).not.toHaveProperty("reply_parameters");
   });
 
   it("keeps one task for a forum's General topic and answers there without a topic id", async () => {

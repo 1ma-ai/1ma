@@ -13,6 +13,8 @@ export function telegramApiBase(testBase: string | undefined, warn: (message: st
 // getUpdates waits this long for news; the request itself may take a little longer.
 export const LONG_POLL_SECONDS = 50;
 const REQUEST_TIMEOUT_MS = 20_000;
+// Up to 25 MiB over a slow line.
+const UPLOAD_TIMEOUT_MS = 120_000;
 const LONG_POLL_TIMEOUT_MS = (LONG_POLL_SECONDS + 15) * 1000;
 // 20 MB at a slow link still fits.
 const DOWNLOAD_TIMEOUT_MS = 120_000;
@@ -39,7 +41,12 @@ export interface TelegramApi {
   upload<T>(
     method: string,
     params: Record<string, string>,
-    file: { field: string; name: string; content: string },
+    file: {
+      field: string;
+      name: string;
+      content: string | Uint8Array<ArrayBuffer>;
+      mimeType?: string;
+    },
   ): Promise<T>;
   // A file a message carries, by the path getFile gave; at most `maxBytes`.
   download(path: string, maxBytes: number): Promise<Uint8Array<ArrayBuffer>>;
@@ -101,8 +108,9 @@ export function telegramApi(token: string, fetch: Fetch, base = TELEGRAM_API_BAS
     upload: (method, params, file) => {
       const form = new FormData();
       for (const [name, value] of Object.entries(params)) form.append(name, value);
-      form.append(file.field, new Blob([file.content], { type: "text/markdown" }), file.name);
-      return send(method, { method: "POST", body: form }, REQUEST_TIMEOUT_MS);
+      const type = file.mimeType ?? "text/markdown";
+      form.append(file.field, new Blob([file.content], { type }), file.name);
+      return send(method, { method: "POST", body: form }, UPLOAD_TIMEOUT_MS);
     },
     // The address holds the token too, so errors name only the status.
     download: async (path, maxBytes) => {

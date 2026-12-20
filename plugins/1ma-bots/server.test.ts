@@ -996,6 +996,7 @@ describe("an old conversation bound to a bot", () => {
       "bot_read",
       "bot_restore_task",
       "bot_routines",
+      "bot_send_file",
       "bot_slack_connect",
       "bot_slack_disconnect",
       "bot_slack_finish",

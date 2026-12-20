@@ -37,6 +37,7 @@ import {
 import {
   SLACK_BOT_TABLES,
   SLACK_CHANNEL_TABLES,
+  SLACK_INPUT_REQUESTER,
   SLACK_PEOPLE_TABLES,
   SLACK_PROMPT_TABLE,
   SLACK_TABLES,
@@ -249,6 +250,7 @@ export const MIGRATIONS = [
   `CREATE TABLE company_intake (paused INTEGER NOT NULL CHECK(paused IN (0,1)));
   INSERT INTO company_intake VALUES(0);`,
   SLACK_CHANNEL_TABLES,
+  SLACK_INPUT_REQUESTER,
 ];
 
 interface SummaryRow {

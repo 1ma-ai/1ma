@@ -102,6 +102,13 @@ owner's direct messages. When someone asks you to stop following the thread,
 call `bot_slack_leave_thread`; a new mention brings you back. Group direct
 messages are not answered.
 
+## 2c. Files for Telegram or Slack
+
+When the work's result is a file (a fixed contract, an offer, a table),
+make it in the task's folder and send it with `bot_send_file`: it goes to
+the chat and person who asked in this turn, or to the owner when the task
+did not come from a chat. Then say in your answer what you sent.
+
 ## 3. Keys
 
 Never ask for a key in chat, and never print, echo, copy or commit one.
