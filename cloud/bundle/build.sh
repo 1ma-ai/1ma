@@ -14,7 +14,8 @@ tar -xzf "$archive" -O opencode > "$out/opencode"
 chmod 755 "$out/opencode"
 install -m755 "$(command -v node)" "$root/bin/"
 cp manifest.mjs policy.mjs provider.mjs service.mjs "$root/"
-mkdir -p "$root/cloud/"{proxy,setup,health,backup}
+mkdir -p "$root/cloud/"{proxy,setup,health,backup,provision}
+cp ../provision/{release,release-check.mjs} "$root/cloud/provision/"
 cp -a ../backup/{backup,restore,askpass,install,paths.json,restore.conf,*.service,*.timer} "$root/cloud/backup/"
 # Same Caddy build as plugins/1ma-gateway/src/binaries.ts.
 caddy=$RUNNER_TEMP/caddy.tar.gz
@@ -29,6 +30,7 @@ cp ../setup/{*.mjs,*.service,*.socket,*.nft,gate,Caddyfile} "$root/cloud/setup/"
 if [[ -f ../worker/provider.json ]]; then
   mkdir -p "$root/cloud/worker"
   cp ../worker/{install,refresh-bwrap,*.py,provider.json,proxy.json,1ma-worker.apparmor} "$root/cloud/worker/"
+  chmod 755 "$root/cloud/worker/"{launcher,sandbox}.py
 fi
 echo '{"name":"company-server","private":true}' > "$root/package.json"
 packages=("$server"/1ma-server-*.tgz)

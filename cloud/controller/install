@@ -89,7 +89,7 @@ install -m 644 "$here"/{main,http,controller,health,pool,watch,storage}.mjs "$ro
 install -m 644 "$here"/../proxy/{gateway,provision}.mjs "$root/cloud/proxy/"
 install -m 644 "$here"/../setup/links.mjs "$root/cloud/setup/"
 install -m 755 "$here/promote" "$root/cloud/controller/"
-install -m 644 "$here"/../provision/{init.mjs,hetzner.mjs,install.mjs,operations.mjs,transport.mjs,vm.mjs,bootstrap,limits,launcher,start,company.service} "$root/cloud/provision/"
+install -m 644 "$here"/../provision/{init.mjs,hetzner.mjs,install.mjs,operations.mjs,transport.mjs,vm.mjs,bootstrap,stage.sh,limits,launcher,start,company.service} "$root/cloud/provision/"
 install -m 644 "$here/../bundle/install.sh" "$root/cloud/bundle/"
 setsid -f "$root/start" </dev/null >>"$root/controller.log" 2>&1
 if ! (cd "$state" && setpriv --reuid="$user" --regid="$user" --clear-groups env -i \

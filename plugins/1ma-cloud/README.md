@@ -15,6 +15,9 @@ Install only on the owner's server. The [controller installer](../../cloud/contr
 | `1ma cloud backup-now lipa`                      | `cloud_backup_now`         |
 | `1ma cloud snapshots lipa`                       | `cloud_snapshots`          |
 | `1ma cloud recover-data lipa [snapshot]`         | `cloud_recover_data`       |
+| `1ma cloud update lipa`                          | `cloud_update`             |
+| `1ma cloud rollback lipa`                        | `cloud_rollback`           |
+| `1ma cloud rollout`                              | `cloud_rollout`            |
 | `1ma cloud diagnostics lipa [lines]`             | `cloud_diagnostics`        |
 | `1ma cloud restart lipa`                         | `cloud_restart`            |
 | `1ma cloud pause lipa`                           | `cloud_pause`              |
@@ -40,6 +43,14 @@ Status includes the running release and a bounded health record for active VMs. 
 Use `backup-now` for an extra nightly copy and `snapshots` for full IDs and Unix times, newest first. `restore` powers a deleted server back on during its seven-day window. `recover-data` replaces data on the current server. First ask the owner in 1ma to approve the company and backup time, explaining that later data will be lost. Prefer the approved full ID in `snapshot`. Omitting it or choosing `latest` uses the newest copy at execution time.
 
 Tell the owner when recovery completes and that intake is paused. Have the responsible person recheck the staff list, including group membership, and correct any access changes since the copy. Reconcile later spending and external actions. Pending approvals in the copy have expired. Keep intake paused until the owner authorizes `resume`. If recovery reports `recovery_failed` or the connection is lost, check status and follow the [recovery instructions](../../cloud/backup/README.md) before any restart or retry.
+
+## Release changes
+
+Run `1ma cloud update <company>` to apply the controller's promoted release to one company. Run `1ma cloud rollout` to update all active companies. The controller checks the test company first, skips companies already on the selected build and stops on the first failure. The response lists the companies it visited in order. Paused intake stays paused.
+
+A failed candidate returns `update_failed` after the old release and its matched data are back. A busy company or active turn can delay the operation. For `release_invalid`, have the administrator check the promotion, retained artifacts and local release files. For `recovery_failed`, keep intake blocked and preserve both copies for manual repair. On an uncertain transport result, inspect status on the VM before requesting any other change.
+
+For `1ma cloud rollback <company>`, first ask the owner in 1ma to approve discarding **all** data written since the previous update. The previous release starts from its matched pre-update snapshot, with intake paused and pending outward approvals expired. Follow the same access and spending checks as for data recovery before the owner authorizes resume.
 
 ## Watch and repair
 

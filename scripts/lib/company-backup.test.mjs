@@ -45,6 +45,9 @@ store = base/"store"
 if command == "backup":
     shutil.copytree(".", store, symlinks=True, dirs_exist_ok=True)
 elif command == "snapshots":
+    if args[-1].startswith("1ma-pre-update,"):
+        print(json.dumps([{"id":"${snapshot}"}]))
+        sys.exit(0)
     assert args == ["--json", "--tag", "1ma-nightly"]
     print(json.dumps([
         {"id":"${snapshot}", "time":"2026-09-11T00:00:00Z"},
@@ -517,4 +520,39 @@ with patch.object(pwd, "getpwnam", return_value=pwd.getpwuid(os.getuid())), \
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(dir, "store/worker/task"), "utf8"), "retained");
+});
+
+test("the matched snapshot requires stopped writers, is uniquely tagged and never counts as a nightly copy", (t) => {
+  const { root, dir, marker, calls } = fixture(t);
+  const checkpoint = () =>
+    spawnSync(
+      "python3",
+      [
+        "-IB",
+        "-c",
+        `
+import runpy,sys
+from pathlib import Path
+b=runpy.run_path("cloud/backup/backup")
+root=Path(sys.argv[1])
+env=b["credentials"](root/"etc/1ma-backup.env")
+print(b["checkpoint"](env,{"service":root/"var/lib/1ma","proxy":root/"var/lib/1ma-proxy","worker":root/"var/lib/1ma-worker"},root/b["STATE"]))
+`,
+        root,
+      ],
+      { encoding: "utf8", env: { PATH: dir + ":/usr/bin:/bin" } },
+    );
+  writeFileSync(join(dir, "company.service"), "active");
+  assert.equal(checkpoint().stderr.trim(), "services-not-stopped");
+  assert.deepEqual(calls(), []);
+  writeFileSync(join(dir, "company.service"), "inactive");
+  const result = checkpoint();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), snapshot);
+  const [copy, list] = calls();
+  assert.equal(calls().length, 2);
+  const tag = copy[copy.indexOf("--tag") + 1];
+  assert.match(tag, /^1ma-pre-update,[a-f0-9]{32}$/);
+  assert.deepEqual(list, ["snapshots", "--json", "--tag", tag]);
+  assert.ok(!existsSync(marker));
 });

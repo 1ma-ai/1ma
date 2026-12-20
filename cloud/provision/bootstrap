@@ -25,23 +25,16 @@ source ./pins
 echo "$gh_digest  incoming/gh" | sha256sum -c -
 chmod 755 incoming incoming/gh
 chmod 644 incoming/{attestation.json,manifest.json,company.tgz,opencode}
-install -d -m 700 -o cloud-stage -g cloud-stage stage
-for kind in service worker; do
-  digest=$service_digest
-  if [[ $kind = worker ]]; then digest=$worker_digest; fi
-  runuser -u cloud-stage -- env -i HOME=/opt/company/stage PATH=/opt/company/incoming:/usr/bin:/bin \
-    bash install.sh "$kind" /opt/company/incoming "/opt/company/stage/$kind" "$revision" "$digest"
-  mv "stage/$kind" .
-  chown -hR root:root "$kind"
-  chmod -R go-w "$kind"
-done
-chmod -R a+rX service
-runuser -u cloud-service -- service/bin/node service/manifest.mjs "$revision"
-echo "$worker_digest  worker/opencode" | sha256sum -c -
+bash stage.sh "$revision" "$service_digest" "$worker_digest"
+ln -s "releases/$service_digest" current
+ln -s current/service service
+ln -s current/worker worker
+install -m 755 service/cloud/provision/release .
+install -m 644 service/cloud/provision/release-check.mjs .
 service/cloud/worker/install cloud-service "$PWD/worker/opencode"
 mv /opt/1ma-worker/{launcher,acp}.py
 install -m 755 launcher /opt/1ma-worker/launcher.py
-cp -a service/cloud/backup /opt/1ma-backup
+ln -s /opt/company/service/cloud/backup /opt/1ma-backup
 /opt/1ma-backup/install <incoming/proxy
 install -m 644 /opt/1ma-backup/1ma-backup.{service,timer} /etc/systemd/system/
 for unit in company.service 1ma-proxy.service; do
@@ -50,6 +43,21 @@ for unit in company.service 1ma-proxy.service; do
 done
 service/cloud/proxy/install <incoming/proxy
 rm incoming/proxy
+chgrp 1ma-worker worker/ worker/opencode
+chmod 750 worker/ worker/opencode
+# The worker and proxy installers create accounts and private configuration
+# once. Only release files follow the atomic current link.
+ln -sfnT /opt/company/service/bin/node /opt/1ma-model/node
+for kind in proxy setup; do
+  for path in /opt/1ma-model/"$kind"/*; do
+    ln -sfnT "/opt/company/service/cloud/$kind/${path##*/}" "$path"
+  done
+done
+for name in sandbox.py adapter.py inside.py provider.json; do
+  ln -sfnT "/opt/company/service/cloud/worker/$name" "/opt/1ma-worker/$name"
+done
+ln -sfnT /opt/company/service/cloud/worker/launcher.py /opt/1ma-worker/acp.py
+ln -sfnT /opt/company/worker/opencode /opt/1ma-worker/opencode
 cmp service/cloud/worker/provider.json /opt/1ma-worker/provider.json
 unshare --net -- bash -ec '
   ip link set lo up

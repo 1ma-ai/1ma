@@ -263,3 +263,39 @@ it("offers a fixed backup result, lists only snapshot IDs and times and recovers
     await harness.lifecycle.dispose();
   }
 });
+
+it("update and rollback accept only a company and rollout returns bounded per-company outcomes", async () => {
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "1ma-cloud",
+    settings: { url: "http://127.0.0.1:18442", token: "scope" },
+  });
+  const send = vi.fn(async (_url: string, init: RequestInit) => {
+    const { op } = JSON.parse(String(init.body));
+    const entry = {
+      company: "lipa",
+      result: op === "rollback" ? "rolled_back" : "updated",
+      extra: "SENTINEL",
+    };
+    return Response.json(op === "rollout" ? { results: [entry] } : entry);
+  });
+  vi.stubGlobal("fetch", send);
+  plugin(bb);
+  try {
+    for (const op of ["update", "rollback", "rollout"]) {
+      const argv = op === "rollout" ? [op] : [op, "lipa"];
+      const args = op === "rollout" ? {} : { company: "lipa" };
+      const tool = await harness.behavior.callAgentTool("cloud_" + op, args);
+      const cli = await harness.behavior.runCli(argv);
+      expect(cli.exitCode).toBe(0);
+      expect(tool).toMatchObject({ isError: false });
+      expect(JSON.stringify([tool, cli])).not.toContain("SENTINEL");
+      expect(cli.stdout).toContain(op === "rollback" ? "rolled_back" : "updated");
+      expect((await harness.behavior.runCli([...argv, "arbitrary-release"])).exitCode).toBe(1);
+      for (const [, init] of send.mock.calls.slice(-2))
+        expect(JSON.parse(String(init.body))).toEqual({ op, ...args });
+    }
+    expect(send).toHaveBeenCalledTimes(6);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});

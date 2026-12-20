@@ -21,6 +21,7 @@ import tempfile
 import time
 
 TAG = "1ma-nightly"
+PRE_UPDATE = "1ma-pre-update"
 STATE = "var/lib/1ma-backup"
 SKIP_DIRS = {".cache", "cache", "__pycache__", "tmp", ".tmp", "temp"}
 SKIP_SUFFIXES = (".tmp", ".temp", ".swp", "~")
@@ -164,7 +165,7 @@ def stage_worker(source, folder, owners):
         (Path(work) / "worker").rename(Path(folder) / "worker")
 
 
-def backup(env, roots, state):
+def upload(env, roots, state, tag):
     # StateDirectory may be a separate mount in the service namespace. Keep
     # both private staging directories beside it so rename stays atomic.
     with errors("stage-failed"), tempfile.TemporaryDirectory(dir=state.parent) as folder:
@@ -182,8 +183,24 @@ def backup(env, roots, state):
             "users": {uid: pwd.getpwuid(uid).pw_name for uid in owners["users"]},
             "groups": {gid: grp.getgrgid(gid).gr_name for gid in owners["groups"]},
         }))
-        restic(env, "backup", "--host", socket.gethostname(), "--tag", TAG,
+        restic(env, "backup", "--host", socket.gethostname(), "--tag", tag,
                "--group-by", "tags", ".", cwd=folder)
+
+
+def checkpoint(env, roots, state):
+    require_stopped()
+    tag = PRE_UPDATE + "," + os.urandom(16).hex()
+    upload(env, roots, state, tag)
+    with errors("snapshot-invalid"):
+        row, = json.loads(restic(env, "snapshots", "--json", "--tag", tag))
+        snapshot = row["id"]
+        if not re.fullmatch("[0-9a-f]{64}", snapshot):
+            raise ValueError()
+        return snapshot
+
+
+def backup(env, roots, state):
+    upload(env, roots, state, TAG)
     restic(env, "forget", "--tag", TAG, "--group-by", "tags", "--keep-daily", "14", "--prune")
     mark(state / "last-success", int(time.time()))
 
@@ -199,9 +216,9 @@ def require_stopped():
                 sys.exit("services-not-stopped")
 
 
-def snapshot_id(env, requested):
+def snapshot_id(env, requested, tag=TAG):
     with errors("snapshot-invalid"):
-        snapshots = json.loads(restic(env, "snapshots", "--json", "--tag", TAG))
+        snapshots = json.loads(restic(env, "snapshots", "--json", "--tag", tag))
         if requested == "latest":
             selected = max(snapshots, key=lambda row: datetime.fromisoformat(row["time"]))["id"]
         else:
@@ -235,11 +252,11 @@ def ensure_parent(path):
         path.parent.chmod(0o755)
 
 
-def restore(env, roots, state, requested):
+def restore(env, roots, state, requested, tag=TAG):
     for dest in roots.values():
         if dest.resolve() != dest or dest.is_symlink() or (dest.exists() and any(dest.iterdir())):
             sys.exit("target-not-empty")
-    snapshot = snapshot_id(env, requested)
+    snapshot = snapshot_id(env, requested, tag)
     with errors("restore-failed"), tempfile.TemporaryDirectory(dir=state) as folder:
         restic(env, "restore", snapshot, "--target", folder, "--verify")
         owners = json.loads((Path(folder) / "owners.json").read_text())

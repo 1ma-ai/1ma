@@ -1,0 +1,202 @@
+#!/usr/bin/python3 -I
+"""Pinned operator stream and the detached systemd release transaction."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+
+BASE = Path("/opt/company")
+STATE = Path("/var/lib/1ma-backup")
+CURRENT = BASE / "current"
+PREVIOUS = STATE / "rollback.json"
+BLOCKED = STATE / "blocked"
+SERVICES = ("company.service", "1ma-proxy.service")
+HEALTH = "1ma-health.timer"
+HOME = "/var/lib/1ma"
+SILENT = dict(stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+def run(*args, timeout=360, capture=False, cwd=BASE):
+    io = {**SILENT, "stdout": subprocess.PIPE} if capture else SILENT
+    return subprocess.run(args, check=True, timeout=timeout, cwd=cwd, **io).stdout
+
+
+def release(pins):
+    for name, length in (("release", 40), ("serviceDigest", 64), ("workerDigest", 64)):
+        if not re.fullmatch("[a-f0-9]{%d}" % length, pins[name]):
+            raise ValueError()
+    return BASE / "releases" / pins["serviceDigest"]
+
+
+def verify(pins):
+    path = release(pins)
+    if path.resolve(strict=True) != path:
+        raise ValueError()
+    run("sha256sum", "--check", "--strict", "seal", cwd=path)
+    manifest = json.loads((path / "service/manifest.json").read_text())
+    if manifest["opencodeSha256"] != pins["workerDigest"]:
+        raise ValueError()
+    run("runuser", "-u", "cloud-service", "--", "service/bin/node", "service/manifest.mjs",
+        pins["release"], cwd=path)
+    return path
+
+
+def select(path):
+    link = BASE / "current.new"
+    link.unlink(missing_ok=True)
+    link.symlink_to(path)
+    link.replace(CURRENT)
+
+
+def check(action):
+    return run("setpriv", "--reuid=cloud-service", "--regid=cloud-service", "--clear-groups",
+               "env", "-i", "PATH=/usr/bin:/bin", "HOME=" + HOME, "BB_DATA_DIR=" + HOME + "/data",
+               "BB_SERVER_URL=http://127.0.0.1:38886", BASE / "service/bin/node",
+               BASE / "release-check.mjs", action, timeout=120 if action == "pause" else 45,
+               capture=True).strip()
+
+
+def stop(backup):
+    backup["mark"](BLOCKED, 1)
+    run("systemctl", "stop", *SERVICES)
+    run("systemctl", "stop", "1ma-gate@*.service", "1ma-setup.service")
+    backup["require_stopped"]()
+
+
+def start(paused):
+    BLOCKED.unlink()
+    run("systemctl", "start", *reversed(SERVICES))
+    check("ready")
+    if not paused:
+        check("resume")
+
+
+def recover(backup, env, roots, snapshot, path, manual, paused):
+    # Keep the replaced data private until readiness has been proved.
+    previous = STATE / "previous"
+    previous.mkdir(mode=0o700)
+    for name, source in roots.items():
+        source.rename(previous / name)
+    backup["restore"](env, roots, STATE, snapshot, backup["PRE_UPDATE"])
+    if manual:
+        backup["hold"](roots["service"])
+    select(path)
+    start(manual or paused)
+    shutil.rmtree(previous)
+
+
+def change(op, source, target):
+    old = verify(source)
+    if CURRENT.resolve(strict=True) != old or BLOCKED.exists() or (STATE / "previous").exists():
+        return "release_invalid"
+    manual = op == "rollback"
+    if manual:
+        saved = json.loads(PREVIOUS.read_text())
+        if saved["source"] != target or saved["target"] != source:
+            return "release_invalid"
+        snapshot = saved["snapshot"]
+    new = verify(target)
+    if old == new:
+        return "release_invalid"
+    backup = runpy.run_path("/opt/1ma-backup/backup")
+    env = backup["credentials"](Path("/etc/1ma-backup.env"))
+    roots = {k: Path(v) for k, v in json.loads(Path("/opt/1ma-backup/paths.json").read_text()).items()}
+    mode = check("state")
+    if mode not in (b"paused", b"running"):
+        return "update_failed"
+    paused = mode == b"paused"
+    try:
+        check("pause")
+    except Exception:
+        if not paused:
+            check("resume")
+        return "turns_busy"
+    failure = "rollback_failed" if manual else "update_failed"
+    try:
+        run("systemctl", "stop", HEALTH)
+        run("systemctl", "stop", "1ma-health.service")
+        stop(backup)
+        if manual:
+            recover(backup, env, roots, snapshot, new, True, paused)
+            PREVIOUS.unlink()
+            return "rolled_back"
+        snapshot = backup["checkpoint"](env, roots, STATE)
+        verify(target)
+        select(new)
+        try:
+            start(paused)
+            backup["mark"](PREVIOUS, json.dumps(dict(source=source, target=target, snapshot=snapshot)))
+            return "updated"
+        except (Exception, SystemExit):
+            stop(backup)
+            recover(backup, env, roots, snapshot, verify(source), False, paused)
+            return failure
+    except (Exception, SystemExit):
+        try:
+            if (STATE / "previous").exists() or CURRENT.resolve() != old:
+                raise ValueError()
+            if BLOCKED.exists():
+                start(paused)
+            elif not paused:
+                check("resume")
+            return failure
+        except (Exception, SystemExit):
+            stop(backup)
+            return "recovery_failed"
+    finally:
+        run("systemctl", "start", HEALTH)
+
+
+def transaction(header):
+    with open(header) as file:
+        request = json.load(file)
+    lock = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return change(**request)
+
+
+def receive():
+    stream = sys.stdin.buffer
+    request = json.loads(stream.readline(1024))
+    source, target, op = request["source"], request["target"], request["op"]
+    release(source)
+    release(target)
+    if op not in ("update", "rollback"):
+        raise ValueError()
+    with open("/run/company-install.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if op == "update":
+            for name in ("attestation.json", "manifest.json", "company.tgz", "opencode"):
+                size = int.from_bytes(stream.read(4), "big")
+                if not 0 < size < 2**31:
+                    raise ValueError()
+                with (BASE / "incoming" / name).open("wb") as file:
+                    while size:
+                        block = stream.read(min(size, 1048576))
+                        if not block:
+                            raise ValueError()
+                        file.write(block)
+                        size -= len(block)
+                    os.fchmod(file.fileno(), 0o644)
+            run("bash", "stage.sh", target["release"], target["serviceDigest"],
+                target["workerDigest"], timeout=600)
+        with tempfile.NamedTemporaryFile(mode="w", dir="/run") as header:
+            json.dump(request, header)
+            header.flush()
+            return run("systemd-run", "--wait", "--pipe", "--quiet", "--collect",
+                       "--unit=1ma-apply", BASE / "release", header.name,
+                       capture=True, timeout=23000).decode().strip()
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        print(receive() if len(sys.argv) == 1 else transaction(sys.argv[1]))
+    except (Exception, SystemExit):
+        print("release_invalid")

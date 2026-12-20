@@ -7,7 +7,7 @@ import { StorageBox } from "./storage.mjs";
 import { Controller } from "./controller.mjs";
 import { api } from "./http.mjs";
 import { Hetzner } from "../provision/hetzner.mjs";
-import { install, register } from "../provision/install.mjs";
+import { install, register, apply } from "../provision/install.mjs";
 import { cloudInit } from "../provision/init.mjs";
 
 const read = (file) => readFileSync(file, "utf8").trim();
@@ -27,7 +27,7 @@ function hash(path) {
   return digest.digest("hex");
 }
 async function configure() {
-  const { release, address, settings, template, cap, zone, policy, storage } = JSON.parse(
+  const { release, address, settings, template, cap, zone, policy, storage, canary } = JSON.parse(
     read("config.json"),
   );
   const gh = "/opt/1ma-control/bin/gh";
@@ -76,7 +76,9 @@ async function configure() {
   const controller = new Controller({
     file: "orders.db",
     cap,
+    canary,
     desired,
+    apply: (order, target, op) => apply({ ssh: identity(order), releases }, order, target, op),
     hosting: new Hetzner(provisioning),
     storage:
       release || storage

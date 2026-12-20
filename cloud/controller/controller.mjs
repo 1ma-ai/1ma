@@ -1,3 +1,4 @@
+import { pins } from "../provision/install.mjs";
 import { Watcher } from "./watch.mjs";
 import { chmodSync } from "node:fs";
 import { lifetime } from "../setup/links.mjs";
@@ -15,7 +16,7 @@ export function operation(input) {
   const fields = Object.keys(input).length;
   if (op === "alerts" && fields === 2 && Number.isSafeInteger(input.after) && input.after >= 0)
     return { op, after: input.after };
-  if (op === "list" && fields === 1) return { op };
+  if (["rollout", "list"].includes(op) && fields === 1) return { op };
   if (
     op === "add_token" &&
     fields === 2 &&
@@ -25,7 +26,8 @@ export function operation(input) {
     return { op, token: input.token };
   if (["connect", "enrollment"].includes(op)) throw Error();
   if (typeof company !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(company)) throw Error();
-  if (fields === 2 && ["status", "delete", "restore"].includes(op)) return { op, company };
+  if (fields === 2 && ["status", "delete", "restore", "update", "rollback"].includes(op))
+    return { op, company };
   if (
     fields === 5 &&
     op === "create" &&
@@ -68,6 +70,8 @@ export class Controller {
     storage,
     register,
     install,
+    apply,
+    canary,
     execute,
     access,
     desired,
@@ -83,6 +87,8 @@ export class Controller {
       storage,
       register,
       install,
+      apply,
+      canary,
       execute,
       access,
       desired,
@@ -216,6 +222,54 @@ export class Controller {
     }
     if (!order.pairCode) await this.issue(order);
   }
+  async rollout() {
+    if (this.rolling) return { reason: "busy" };
+    const active = this.fleet().filter((o) => o.state === "active");
+    const pilot = active.find((o) => o.company === this.canary);
+    if (!pilot) return { reason: "canary_unavailable" };
+    this.rolling = true;
+    const results = [];
+    try {
+      for (const row of [pilot, ...active.filter((o) => o !== pilot)]) {
+        const { company } = row;
+        const order = this.get(company);
+        const answer =
+          order.generation !== row.generation
+            ? { reason: "inactive" }
+            : await this.remote(order, { op: "update" });
+        results.push({ company, result: answer.reason ?? answer.result });
+        if (answer.reason) return { results, reason: answer.reason };
+      }
+      return { results };
+    } finally {
+      this.rolling = false;
+    }
+  }
+  async changeRelease(order, op) {
+    const target = op === "rollback" ? order.previous : this.desired;
+    if (!target) return { reason: op === "rollback" ? "no_previous" : "no_release" };
+    if (
+      op === "update" &&
+      order.release === target.release &&
+      order.serviceDigest === target.serviceDigest &&
+      order.workerDigest === target.workerDigest
+    )
+      return { result: "skipped" };
+    await this.closeWindow(order);
+    this.sessions.get(order.generation)?.close();
+    this.sessions.delete(order.generation);
+    const answer = await this.apply(order, pins(target), op);
+    if (answer.reason) return answer;
+    if (answer.result !== (op === "update" ? "updated" : "rolled_back")) throw Error();
+    if (op === "update") order.previous = pins(order);
+    else {
+      delete order.previous;
+      order.paused = true;
+    }
+    Object.assign(order, pins(target));
+    this.save(order);
+    return answer;
+  }
   async remote(order, input) {
     const { company, generation } = order;
     if (order.state !== "active") return status(order, "inactive");
@@ -241,6 +295,8 @@ export class Controller {
         await this.poll(order);
         return status(order);
       }
+      if (["update", "rollback"].includes(input.op))
+        return { ...status(order), ...(await this.changeRelease(order, input.op)) };
       if (["change_responsible", "recover_data"].includes(input.op) && order.until !== undefined) {
         await this.closeWindow(order);
       }
@@ -286,6 +342,7 @@ export class Controller {
   }
   async dispatch({ company, ...input }) {
     const { op } = input;
+    if (op === "rollout") return this.rollout();
     if (op === "alerts") return { alerts: this.watcher.alerts(input.after) };
     if (op === "list")
       return { companies: this.fleet().map((o) => status(o)), freeTokens: this.free() };

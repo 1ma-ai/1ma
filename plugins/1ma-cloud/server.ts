@@ -23,6 +23,9 @@ const operations = {
   create: purchase,
   delete: target,
   restore: target,
+  update: target,
+  rollback: target,
+  rollout: z.strictObject({}),
   backup_now: target,
   snapshots: target,
   recover_data: target.extend({
@@ -204,14 +207,57 @@ export default function plugin(bb: BbPluginApi) {
         AbortSignal.any([
           ...(signal ? [signal] : []),
           AbortSignal.timeout(
-            op === "recover_data" || op === "backup_now"
-              ? 12100000
-              : op === "restart" || op === "key_link"
-                ? 330000
-                : 90000,
+            op === "rollout"
+              ? 864000000
+              : op === "update" || op === "rollback"
+                ? 24100000
+                : op === "recover_data" || op === "backup_now"
+                  ? 12100000
+                  : op === "restart" || op === "key_link"
+                    ? 330000
+                    : 90000,
           ),
         ]),
       );
+      if (op === "rollout" || op === "update" || op === "rollback") {
+        const reason = z.enum([
+          "busy",
+          "unavailable",
+          "inactive",
+          "no_previous",
+          "no_release",
+          "canary_unavailable",
+          "release_invalid",
+          "turns_busy",
+          "update_failed",
+          "rollback_failed",
+          "recovery_failed",
+        ]);
+        const success = z.enum(["updated", "rolled_back", "skipped"]);
+        if (op === "rollout") {
+          const result = z
+            .object({
+              results: z
+                .array(z.object({ company, result: z.union([success, reason]) }))
+                .max(500)
+                .optional(),
+              reason: reason.optional(),
+            })
+            .parse(data);
+          if (!result.results?.length && !result.reason) throw Error();
+          return { text: JSON.stringify(result), error: !!result.reason };
+        }
+        const result = z
+          .object({ company, result: success.optional(), reason: reason.optional() })
+          .parse(data);
+        if (
+          !("company" in args) ||
+          args.company !== result.company ||
+          (!result.result && !result.reason)
+        )
+          throw Error();
+        return { text: JSON.stringify(result), error: !!result.reason };
+      }
       if (op === "list" || op === "token_add") {
         const pool = z.object({ freeTokens: count });
         const schema = op === "list" ? pool.extend({ companies: row.array().max(500) }) : pool;
@@ -273,7 +319,7 @@ export default function plugin(bb: BbPluginApi) {
       if (!op) return { exitCode: 1, stderr: strings.usage };
       const [, company, extra, cents, phone] = argv;
       const length =
-        op === "list" || op === "token_prepare"
+        op === "rollout" || op === "list" || op === "token_prepare"
           ? 1
           : op === "create"
             ? 5

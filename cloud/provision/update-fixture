@@ -7,7 +7,7 @@ observe)
   cat >/usr/local/bin/restic <<'SH'
 #!/bin/bash
 set -eu
-if [[ $1 = backup && " $* " = *" 1ma-pre-update "* ]]; then
+if [[ $1 = backup && " $* " = *" 1ma-pre-update,"* ]]; then
   for unit in company.service 1ma-proxy.service 1ma-health.timer; do
     test "$(systemctl show -p ActiveState --value "$unit")" = inactive
   done
