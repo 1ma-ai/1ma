@@ -1,12 +1,39 @@
 // The same HTTP contract feeds the adapter tests, controller and CI VM.
 export class FakeHosting {
   calls = [];
+  dns = new Map();
+  open = new Set();
   servers = [];
   cents = 899;
   visible = true;
   loseResponse = false;
   async call(path, body, method = body ? "POST" : "GET") {
     this.calls.push({ path, body, method });
+    const zone = /^\/zones\/([\w.-]+)\/rrsets(?:\/([a-f0-9]{32})\/A)?$/.exec(path);
+    const action = { status: "success" };
+    if (zone) {
+      const host = (zone[2] ?? body.name) + "." + zone[1];
+      if (method === "GET")
+        return { rrset: this.dns.has(host) ? { records: [{ value: this.dns.get(host) }] } : null };
+      if (method === "DELETE") this.dns.delete(host);
+      else if (body.type === "A") this.dns.set(host, body.records[0].value);
+      else throw Error();
+      return { action };
+    }
+    if (path === "/firewalls?name=1ma-setup") return { firewalls: this.setup ? [this.setup] : [] };
+    if (path === "/firewalls" && body.name === "1ma-setup") {
+      this.setup = { ...body, id: 3, applied_to: [] };
+      return { firewall: this.setup, actions: [action] };
+    }
+    if (
+      path === "/firewalls/3/actions/apply_to_resources" ||
+      path === "/firewalls/3/actions/remove_from_resources"
+    ) {
+      if (body.apply_to) this.open.add(body.apply_to[0].server.id);
+      else this.open.delete(body.remove_from[0].server.id);
+      this.setup.applied_to = Array.from(this.open, (id) => ({ type: "server", server: { id } }));
+      return { actions: [action] };
+    }
     switch (path.split("?")[0]) {
       case "/pricing": {
         const price = (net) => [{ location: "nbg1", price_monthly: { net } }];
@@ -71,9 +98,34 @@ export const config = {
   ssh: "SSH_SENTINEL",
 };
 export const desired = {
+  zone: "setup.example",
+  policy: {
+    provider: "Example",
+    endpoint: "https://model.example/v1/chat/completions",
+    model: "fixture",
+    context: 8192,
+    input: 100,
+    output: 300,
+    limit: 100000000,
+  },
   workerDigest: "a".repeat(64),
   serviceDigest: "b".repeat(64),
   release: "b".repeat(40),
   settings: {},
   template: "v1",
 };
+
+export const botToken = (id = 12345678) => id + ":BOT_SENTINEL_abcdefghijklmnopqrstu";
+export const getMe = async (url, init) => {
+  const id = Number(/^https:\/\/api\.telegram\.org\/bot(\d+):[\w-]+\/getMe$/.exec(url)?.[1]);
+  if (!id || init.redirect !== "error") throw Error();
+  return Response.json(
+    id === 99999 ? { ok: false } : { ok: true, result: { is_bot: true, id, username: "team_bot" } },
+  );
+};
+export function seed(controller, count = 6) {
+  for (let n = 0; n < count; n++) {
+    const id = 12345678 + n;
+    controller.db.prepare("insert into tokens(bot,token) values(?,?)").run(id, botToken(id));
+  }
+}

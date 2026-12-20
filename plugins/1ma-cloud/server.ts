@@ -1,15 +1,21 @@
+import { prepare, take } from "./forms.js";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { strings } from "./strings.js";
+import { strings, usage } from "./strings.js";
 
 const company = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const target = z.strictObject({ company });
+const phone = z.string().regex(/^\+[1-9]\d{6,14}$/);
 const purchase = target.extend({
   requestId: z.string().regex(/^[a-zA-Z0-9_-]{8,64}$/),
   cents: z.int().positive(),
+  phone,
 });
 const operations = {
   list: z.strictObject({}),
+  token_prepare: z.strictObject({}),
+  token_add: z.strictObject({ ticket: z.string().regex(/^[a-f0-9]{32}$/) }),
+  key_link: target,
   status: target,
   create: purchase,
   delete: target,
@@ -19,7 +25,7 @@ const operations = {
   restore_settings: target,
   pause: target,
   resume: target,
-  change_responsible: target.extend({ phone: z.string().regex(/^\+[1-9]\d{6,14}$/) }),
+  change_responsible: target.extend({ phone }),
   access: target,
 };
 type Operation = keyof typeof operations;
@@ -126,6 +132,9 @@ const row = z.object({
   reason: z
     .enum([
       "price_changed",
+      "no_token",
+      "not_enrolled",
+      "link_active",
       "request_conflict",
       "cap",
       "expired",
@@ -152,16 +161,22 @@ export default function plugin(bb: BbPluginApi) {
   async function request(op: Operation, input: unknown, signal?: AbortSignal) {
     try {
       const args = operations[op].parse(input);
+      if (op === "token_prepare")
+        return { text: JSON.stringify(prepare(bb.storage.experimental_directory())), error: false };
+      const payload =
+        "ticket" in args
+          ? { op: "add_token", token: take(bb.storage.experimental_directory(), args.ticket) }
+          : { op, ...args };
       const { url, token } = await settings.get();
       if (url !== "http://127.0.0.1:18442" || !token) throw Error();
       const response = await fetch(url + "/v1", {
         method: "POST",
         headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-        body: JSON.stringify({ op, ...args }),
+        body: JSON.stringify(payload),
         redirect: "error",
         signal: AbortSignal.any([
           ...(signal ? [signal] : []),
-          AbortSignal.timeout(op === "restart" ? 330000 : 90000),
+          AbortSignal.timeout(op === "restart" || op === "key_link" ? 330000 : 90000),
         ]),
       });
       if (!response.ok || !response.body) throw Error();
@@ -179,19 +194,30 @@ export default function plugin(bb: BbPluginApi) {
         size += value.length;
       }
       const data: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
-      if (op === "list")
-        return { text: JSON.stringify(row.array().max(500).parse(data)), error: false };
+      if (op === "list" || op === "token_add") {
+        const pool = z.object({ freeTokens: count });
+        const schema = op === "list" ? pool.extend({ companies: row.array().max(500) }) : pool;
+        return { text: JSON.stringify(schema.parse(data)), error: false };
+      }
+      const code = z
+        .string()
+        .regex(/^pair \d{6}$/)
+        .optional();
       const result =
-        op === "change_responsible"
+        op === "status"
           ? row
               .extend({
-                pairCode: z
+                pairCode: code,
+                username: z
                   .string()
-                  .regex(/^pair \d{6}$/)
+                  .regex(/^[A-Za-z0-9_]{5,32}$/)
                   .optional(),
+                freeTokens: count.optional(),
               })
               .parse(data)
-          : row.parse(data);
+          : op === "change_responsible"
+            ? row.extend({ pairCode: code }).parse(data)
+            : row.parse(data);
       if (!("company" in args) || args.company !== result.company) throw Error();
       if (op === "status" && result.vm && result.reason)
         return { text: JSON.stringify(result), error: true };
@@ -208,37 +234,34 @@ export default function plugin(bb: BbPluginApi) {
     commands: names.map((name) => ({
       name: name.replaceAll("_", "-"),
       summary: strings.commands[name],
-      usage:
-        "1ma cloud " +
-        name.replaceAll("_", "-") +
-        (name === "list" ? "" : " <company>") +
-        (name === "create"
-          ? " <request-id> <monthly-cents>"
-          : name === "diagnostics"
-            ? " [lines]"
-            : name === "change_responsible"
-              ? " <phone>"
-              : ""),
+      usage: "1ma cloud " + name.replaceAll("_", "-") + usage[name],
     })),
     async run(argv, ctx) {
       const op = names.find((name) => name.replaceAll("_", "-") === argv[0]);
-      if (
-        !op ||
-        (!(op === "diagnostics" && argv.length === 3) &&
-          argv.length !==
-            (op === "list" ? 1 : op === "create" ? 4 : op === "change_responsible" ? 3 : 2))
-      )
+      if (!op) return { exitCode: 1, stderr: strings.usage };
+      const [, company, extra, cents, phone] = argv;
+      const length =
+        op === "list" || op === "token_prepare"
+          ? 1
+          : op === "create"
+            ? 5
+            : op === "change_responsible"
+              ? 3
+              : 2;
+      if (argv.length !== length && !(op === "diagnostics" && argv.length === 3))
         return { exitCode: 1, stderr: strings.usage };
       const args =
-        op === "list"
+        length === 1
           ? {}
-          : op === "create"
-            ? { company: argv[1], requestId: argv[2], cents: Number(argv[3]) }
-            : op === "change_responsible"
-              ? { company: argv[1], phone: argv[2] }
-              : op === "diagnostics" && argv.length === 3
-                ? { company: argv[1], lines: Number(argv[2]) }
-                : { company: argv[1] };
+          : op === "token_add"
+            ? { ticket: company }
+            : op === "create"
+              ? { company, requestId: extra, cents: Number(cents), phone }
+              : op === "change_responsible"
+                ? { company, phone: extra }
+                : op === "diagnostics" && extra !== undefined
+                  ? { company, lines: Number(extra) }
+                  : { company };
       if (!operations[op].safeParse(args).success) return { exitCode: 1, stderr: strings.usage };
       const result = await request(op, args, ctx.signal);
       return result.error

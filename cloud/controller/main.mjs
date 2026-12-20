@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { access, execute } from "../provision/transport.mjs";
 import { forced } from "../provision/operations.mjs";
 import { createHash } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
 import { Controller } from "./controller.mjs";
 import { api } from "./http.mjs";
 import { Hetzner } from "../provision/hetzner.mjs";
@@ -27,7 +26,9 @@ function hash(path) {
   return digest.digest("hex");
 }
 async function configure() {
-  const { release, address, settings, template, cap } = JSON.parse(read("config.json"));
+  const { release, address, settings, template, cap, zone, policy } = JSON.parse(
+    read("config.json"),
+  );
   const gh = "/opt/1ma-control/bin/gh";
   const ssh = process.cwd() + "/operator";
   const releases = process.cwd() + "/releases";
@@ -68,7 +69,7 @@ async function configure() {
     )
       throw Error();
     forced({ op: "restore_settings", settings, template });
-    desired = { ...promotion, settings, template };
+    desired = { ...promotion, settings, template, zone, policy };
     cloudInit(provisioning, { ...desired, generation: "0".repeat(32) });
   }
   const controller = new Controller({
@@ -77,15 +78,15 @@ async function configure() {
     desired,
     hosting: new Hetzner(provisioning),
     register: (order) => register(identity(order), order),
-    install: (order) => install({ ssh: identity(order), gh, releases }, order),
+    install: (order, profile) => install({ ssh: identity(order), gh, releases }, order, profile),
     execute: (order, body) => execute(identity(order), order, body),
     access: (order) => access(identity(order), order),
   });
-  api(read("token"), controller).listen(18442, "127.0.0.1", async () => {
-    for (;;) {
-      await controller.tick();
-      await sleep(10000);
-    }
+  api(read("token"), controller).listen(18442, "127.0.0.1", () => {
+    const reconcile = () =>
+      controller.tick().catch(() => console.error("Company reconciliation failed"));
+    setInterval(reconcile, 10000);
+    void reconcile();
   });
 }
 process.umask(0o077);

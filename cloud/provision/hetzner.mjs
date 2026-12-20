@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { isIPv4 } from "node:net";
 import { cloudInit } from "./init.mjs";
 
@@ -41,9 +42,65 @@ export class Hetzner {
           response.status < 500
         )
           throw new PurchaseRefused();
+        if (response.status === 404 && method === "GET" && path.startsWith("/zones/"))
+          return { rrset: null };
         if (!response.ok) throw Error("Hosting request failed");
         return response.json();
       });
+  }
+  async wait(resource, action) {
+    for (let i = 0; i < 30; i++) {
+      if (action.status === "success") return;
+      if (action.status !== "running" || !Number.isSafeInteger(action.id)) throw Error();
+      await sleep(500);
+      ({ action } = await this.call("/" + resource + "/actions/" + action.id));
+    }
+    throw Error("Provider action timed out");
+  }
+  async dns({ generation, zone, ip }, create) {
+    const base = "/zones/" + zone + "/rrsets";
+    const path = base + "/" + generation + "/A";
+    const { rrset } = await this.call(path);
+    if (rrset) {
+      if (rrset.records.length !== 1 || rrset.records[0].value !== ip)
+        throw Error("Unexpected DNS target");
+      if (create) return;
+    } else if (!create) return;
+    const { action } = create
+      ? await this.call(base, { name: generation, type: "A", ttl: 60, records: [{ value: ip }] })
+      : await this.call(path, undefined, "DELETE");
+    await this.wait("zones", action);
+  }
+  async https({ vm }, open) {
+    const name = "1ma-setup";
+    const rules = [{ direction: "in", protocol: "tcp", port: "443", source_ips: ["0.0.0.0/0"] }];
+    const { firewalls } = await this.call("/firewalls?name=" + name);
+    if (!firewalls.length && !open) return;
+    let [fw] = firewalls;
+    if (!fw) {
+      const created = await this.call("/firewalls", { name, rules });
+      for (const action of created.actions) await this.wait("firewalls", action);
+      fw = created.firewall;
+    }
+    if (!Number.isSafeInteger(fw.id)) throw Error();
+    const [rule] = fw.rules;
+    if (
+      open &&
+      (fw.rules.length !== 1 ||
+        rule.direction !== "in" ||
+        rule.protocol !== "tcp" ||
+        rule.port !== "443" ||
+        rule.source_ips.length !== 1 ||
+        rule.source_ips[0] !== "0.0.0.0/0")
+    )
+      throw Error("Unexpected setup firewall");
+    if (fw.applied_to.some((r) => r.type === "server" && r.server.id === vm) === open) return;
+    const target = [{ type: "server", server: { id: vm } }];
+    const { actions } = await this.call(
+      "/firewalls/" + fw.id + "/actions/" + (open ? "apply_to_resources" : "remove_from_resources"),
+      open ? { apply_to: target } : { remove_from: target },
+    );
+    for (const action of actions) await this.wait("firewalls", action);
   }
   async price() {
     const { pricing } = await this.call("/pricing");

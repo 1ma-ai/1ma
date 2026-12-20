@@ -60,7 +60,7 @@ install_controller "$app/bin/node" "$app/bin/gh" </dev/null
 test "$token" = "$(sudo -u cloud-agent cat /var/lib/cloud-agent/token)"
 test "$(sudo -u cloud-agent cat /var/lib/cloud-agent/url)" = http://127.0.0.1:18442
 check_list() {
-  curl --retry 12 --retry-connrefused --retry-delay 1 -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data '{"op":"list"}' http://127.0.0.1:18442/v1 | grep -Fx '[]'
+  curl --retry 12 --retry-connrefused --retry-delay 1 -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data '{"op":"list"}' http://127.0.0.1:18442/v1 | grep -Fx '{"companies":[],"freeTokens":0}'
 }
 listener() {
   sudo ss -H -ltnp 'sport = :18442' | sed -nE 's/.*pid=([0-9]+),.*/\1/p'

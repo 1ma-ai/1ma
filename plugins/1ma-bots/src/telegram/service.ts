@@ -1965,6 +1965,12 @@ export function createTelegram(host: TelegramHost) {
       requireStart(botId);
       return connect(botId, content, null);
     },
+    enrolledOwner(botId: string) {
+      const bot = connectedBot(botId);
+      return bot.state === "connected" && bot.owner
+        ? { user: bot.owner.tgId, language: telegramLanguage(bot.owner.language) }
+        : null;
+    },
     enrollmentCode: (botId: string) => {
       const bot = connectedBot(botId);
       if (bot.phoneHash === null || bot.state !== "waiting_for_pair")

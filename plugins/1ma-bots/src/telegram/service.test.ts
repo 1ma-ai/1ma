@@ -1477,7 +1477,9 @@ describe("approvals and questions in Telegram", () => {
     );
     expect(botRow(t.db)?.owner_tg_id).toBeNull();
     expect(t.started).toEqual([]);
+    expect(t.telegram.enrolledOwner("bot_a")).toBeNull();
     await t.deliver(t.message(OWNER, result.pairCode), contact(OWNER, OWNER.id, phone.slice(1)));
+    expect(t.telegram.enrolledOwner("bot_a")).toEqual({ user: OWNER.id, language: "ru" });
     expect(botRow(t.db)).toMatchObject({
       owner_tg_id: OWNER.id,
       state: "connected",

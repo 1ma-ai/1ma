@@ -12,7 +12,7 @@ cloud/controller/install "$egress_ipv4" "$service_user" "$cli"
 
 By default the installer downloads the official Node 24 and GitHub CLI Linux archives and checks pinned SHA256 digests before extracting the binaries into /opt/1ma-control/bin. The CLI is used for promotion and shipped to company servers to verify attestations. To supply administrator-managed standalone binaries instead, append the absolute paths to Node 24 and gh, in that order. Each binary and its parent directories must be root-owned with no symlinks or group or other writes. Node must support node:sqlite.
 
-Enter the hosting key at the hidden prompt. Repeating the command updates and restarts the controller without rotating keys or resetting the cap. The installer waits for an authenticated list response before running the settings commands as the 1ma user. Only the loopback URL and a scoped token go to 1ma. Infrastructure credentials stay under /var/lib/1ma-control, mode 0700. Keep future DNS and backup secrets there too. Persist this directory and the installation across environment restarts.
+Enter the hosting key at the hidden prompt. Repeating the command updates and restarts the controller without rotating keys or resetting the cap. The installer waits for an authenticated list response before running the settings commands as the 1ma user. Only the loopback URL and a scoped token go to 1ma. Infrastructure credentials stay under /var/lib/1ma-control, mode 0700. The hosting token also manages DNS in that project. Persist this directory and the installation across environment restarts.
 
 ## Startup
 
@@ -26,22 +26,45 @@ A fresh installation cannot buy until a release is promoted. Select a successful
 /opt/1ma-control/cloud/controller/promote "$run" "$commit" "$service_sha256" "$worker_sha256" /var/lib/1ma-control/releases
 ```
 
-Promotion checks the run and installs both subjects in disposable staging through WP1. Keep each release directory after Actions artifacts expire. It includes both subjects, the manifest, the attestation and promotion pins. Set release in the controller's private config.json to the promoted commit and stop and start the controller as above. The runtime checks the pins at startup. No agent operation can select a release or change the cap.
+Promotion checks the run and installs both subjects in disposable staging through WP1. Keep each release directory after Actions artifacts expire. It includes both subjects, the manifest, the attestation and promotion pins. In the controller's private config.json, set release to the promoted commit and add a delegated Hetzner zone and one default policy before restarting. Example fields with illustrative prices and an inert endpoint follow.
+
+```json
+{
+  "zone": "setup.example",
+  "policy": {
+    "provider": "Example",
+    "endpoint": "https://model.example/v1/chat/completions",
+    "model": "example",
+    "context": 8192,
+    "input": 100,
+    "output": 300,
+    "limit": 100000000
+  }
+}
+```
+
+Input and output prices are nanodollars per token. Limit is monthly nanodollars. Follow the [proxy contract](../proxy/README.md) for maximum combined context and provider billing. The model key stays on the company VM. The controller checks the policy using the proxy code. The runtime checks the pins at startup. No agent operation can select a release or change the cap.
 
 ## Contract and recovery
 
-POST /v1 on loopback with a bearer token. JSON contains op (list) or op and company (status, delete, restore). Create also needs requestId and cents. Status for an absent company quotes a German CX33 with IPv4, monthly net euro cents. The agent asks the owner in 1ma before purchase or deletion. The API does not authenticate that conversation. The controller enforces the cap (default 5), fresh price check, idempotency and seven-day restore window even if an agent skips the question.
+POST /v1 on loopback with a bearer token. JSON contains op (list) or op and company (status, delete, restore). Create also needs requestId, cents and the approved international phone number. Status for an absent company quotes a German CX33 with IPv4, monthly net euro cents. The agent asks the owner in 1ma before purchase or deletion. The API does not authenticate that conversation. The controller enforces the cap (default 5), fresh price check, idempotency and seven-day restore window even if an agent skips the question.
 
 SQLite retains request IDs after removal. The controller writes a reservation before the sole purchase attempt and reconciles ambiguous responses by generation label. An explicit 4xx refusal of the create POST releases the slot and permanently rejects that request ID. Check the price and get fresh approval before submitting a new ID. Unknown results, including timeouts and 5xx responses, continue to occupy a slot. If a submission never appears, an administrator must reconcile it with provider inventory before repair. Never clear a reservation on timeout or restore a stale database without checking inventory.
 
-Off servers retain their disks, occupy a slot and [remain billable](https://docs.hetzner.com/cloud/billing/faq/). The seven days start after confirmed power-off. A restore cancels removal. The controller rechecks generation and provider ID before destruction. See [VM provisioning](../provision/README.md). Customer onboarding and backup/rollout are separate packages.
+Off servers retain their disks, occupy a slot and [remain billable](https://docs.hetzner.com/cloud/billing/faq/). The seven days start after confirmed power-off. A restore cancels removal. The controller rechecks generation and provider ID before destruction. See [VM provisioning](../provision/README.md). Backups and rollout are separate packages.
 
 ## Company operations
 
 An active order carries the expected provider ID, address, generation, host key, template and settings. The controller checks the generation against provider inventory and compares the ID and address before each call. Only one VM operation runs per company at a time. A busy company returns `busy`, an ineligible one returns `inactive`, and an unavailable VM or unrecognized reply returns `unavailable`. Check status after an ambiguous failure before retrying a change. The original seven-day restore operation only powers a VM back on.
 
-The [operator commands](../../plugins/1ma-cloud/README.md) use the same POST endpoint. Replace CLI hyphens with underscores for the op value. Only diagnostics accepts an optional `lines` count. Only change_responsible accepts `phone`. Never send settings, a port, a destination or a release. The v1 profile uses the built-in team assistant and the bundle's provider and update settings. The order's settings object can also specify managed 1ma-bots values for chainLetters, hourlyLetters and autoCompleteHours. Changes to config.json affect new orders.
+The [operator commands](../../plugins/1ma-cloud/README.md) use the same POST endpoint. Replace CLI hyphens with underscores for the op value. Only diagnostics accepts an optional `lines` count. Both create and change_responsible accept `phone`. Never send settings, a port, a destination or a release. The v1 profile uses the built-in team assistant and the bundle's provider and update settings. The order's settings object can also specify managed 1ma-bots values for chainLetters, hourlyLetters and autoCompleteHours. Changes to config.json affect new orders.
 
 The audit table has one row per authenticated JSON call. Its actor is the authenticated owner-plugin principal shared by CLI and tools. It cannot identify a human behind that token. Fields are actor, timestamp in milliseconds, opaque company ID, operation and outcome. A pending row after a crash means the outcome is uncertain. Invalid calls are recorded as refused without copying arbitrary input.
 
-Keep each operator key under the controller account alongside the database. Newly provisioned VMs authorize a unique key per generation. Existing WP4-only VMs lack the new forced command and need reprovisioning before these operations work. The release itself, backups and onboarding are separate work packages.
+Keep each operator key under the controller account alongside the database. Newly provisioned VMs authorize a unique key per generation. Existing WP4-only VMs lack the new forced command and need reprovisioning before these operations work. Use a release with the matching Bots operator RPCs.
+
+## Telegram onboarding
+
+The plugin consumes one secret form and sends add_token over authenticated loopback. The controller verifies getMe and stores tokens in the private SQLite database (0600). A bot ID may enter the pool only once. List returns companies and freeTokens. Status includes freeTokens and the current username and pairing code while enrollment is pending. The database reserves a token and an order in one transaction. Explicit refusal returns the token. Ambiguous purchases keep it. Final deletion retires the identity permanently.
+
+A generation gets one DNS A record under the configured zone, retained through power-off and removed before releasing the VM address. Enrollment is checked once per minute. A second firewall named 1ma-setup allows inbound IPv4 TCP 443 and is attached only to the individual server during setup. SQLite records the deadline before attachment. The controller reconciles overdue windows on startup and every ten seconds. The VM also gates access locally and closes on successful key submission. A new key_link can be requested after the 30-minute window. Never send a model key to the controller.
