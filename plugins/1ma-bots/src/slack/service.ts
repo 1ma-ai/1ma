@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { slackAgentText as text, slackLanguage, slackText } from "../../strings.js";
+import {
+  slackAgentText as text,
+  slackLanguage,
+  slackText,
+  type SlackPlace,
+} from "../../strings.js";
 import { BotsError } from "../errors.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
@@ -19,6 +24,7 @@ import {
 import { chunkMarkdown, PARTS_MAX } from "./markdown.js";
 import { slackConfigTokenKind } from "./orca/shared/connector-bot-slack-contract.js";
 import { redactLocalPaths } from "./orca/shared/connectors/slack-local-paths.js";
+import { shownName } from "./orca/shared/connector-asker-prompt.js";
 import { slackMarkupShownText } from "./orca/shared/connectors/slack-message-markup.js";
 import {
   accessButtons,
@@ -47,6 +53,8 @@ import {
   accessHold,
   dmKey,
   SlackStore,
+  threadKey,
+  type Conversation,
   type SlackApp,
   type Granted,
   type SlackPerson,
@@ -62,6 +70,7 @@ export const SLACK_TOOLS = [
   "bot_slack_forget_workspace",
   "bot_slack_send",
   "bot_slack_people",
+  "bot_slack_leave_thread",
 ] as const;
 
 export const SLACK_TOKEN_NAME = "SLACK_CONFIG_TOKEN";
@@ -76,6 +85,16 @@ const TEAM_ID = /^[TE][A-Z0-9]{2,20}$/u;
 export const INSTALL_LINK_MS = 30 * 60 * 1000;
 // Telegram's values: a direct message older than a day is not answered after a restart.
 export const STALE_DM_MS = 24 * 60 * 60 * 1000;
+export const STALE_CHANNEL_MS = 30 * 60 * 1000;
+// Orca's caps on what came before in a thread.
+export const CONTEXT_MAX = 20;
+const REPLIES_MAX = 200;
+// Pages of a thread read for what came before a mention, oldest first.
+const REPLY_PAGES = 5;
+// How long a mention event waits for its message event, which knows the
+// channel's type; Slack sends the two together.
+const MENTION_WAIT_MS = 2_000;
+const CONTEXT_SUBTYPES = new Set(["file_share", "thread_broadcast", "bot_message", "me_message"]);
 export const TEXT_MAX = 8_000;
 const TITLE_MAX = 60;
 export const SENDS_PER_HOUR = 20;
@@ -177,6 +196,30 @@ const whoOf = (person: SlackPerson) =>
     ? person.name
     : `${person.name} (@${person.handle})`;
 
+// Where a message was written: null for a DM; undefined for what the bot
+// does not take (group DMs, a mention event outside a channel).
+const placeOf = (
+  type: unknown,
+  mention: boolean,
+  channel: string,
+): SlackPlace | null | undefined => {
+  if (type === "im") return null;
+  if (type === "channel" || type === "group") return type;
+  return type === undefined && mention && /^[CG]/u.test(channel) ? "unknown" : undefined;
+};
+
+// A message the bot takes: root is the thread's first message (the message
+// itself for a DM or a new thread).
+interface Incoming {
+  user: string;
+  channel: string;
+  ts: string;
+  root: string;
+  place: SlackPlace | null;
+  words: string;
+  mentioned: boolean;
+}
+
 const answeredElsewhere = (status: string | null) =>
   status === "resolved" || status === "resolving";
 
@@ -210,13 +253,20 @@ export function createSlack(host: SlackHost) {
   };
 
   // Markdown in markdown blocks, or one file when that would be many messages.
-  const deliver = async (api: SlackApi, channel: string, markdown: string) => {
+  // In a channel, always inside the conversation's thread.
+  const deliver = async (
+    api: SlackApi,
+    channel: string,
+    markdown: string,
+    threadTs: string | null = null,
+  ) => {
     const shown = redactLocalPaths(markdown);
     const parts = chunkMarkdown(shown);
     if (parts?.length === 0) return;
     if (parts === null || parts.length > PARTS_MAX) {
       await api.upload({
         channel,
+        threadTs,
         name: "reply.md",
         content: shown,
         comment: buildReplyDocumentSummary(shown),
@@ -226,12 +276,18 @@ export function createSlack(host: SlackHost) {
     for (const part of parts)
       await api.call("chat.postMessage", {
         channel,
+        ...(threadTs !== null && { thread_ts: threadTs }),
         text: part,
         blocks: [{ type: "markdown", text: part }],
         unfurl_links: false,
         unfurl_media: false,
       });
   };
+
+  // One message is handed over once, whichever event or delivery brings it.
+  const messageId = (channel: string, ts: string) => inputHash(`slack-message:${channel}:${ts}`);
+  const handed = (app: SlackApp, channel: string, ts: string) =>
+    store.wasDelivered(messageId(channel, ts), app.botId);
 
   const counted = (botId: string, key: string) => store.marks(botId, key, host.now() - HOUR_MS);
   const count = (botId: string, key: string) =>
@@ -256,62 +312,230 @@ export function createSlack(host: SlackHost) {
   // A nicety with the bot's token: its failure is let go, a revoked token is not.
   const bestEffort = (app: SlackApp, work: () => Promise<unknown>) => quietly(watched(app, work));
 
+  // What came before a mention partway through a thread, for a task that
+  // starts there (Orca's context items and caps): people with access by name,
+  // anyone else and other apps labelled as such, all of it fenced. After a
+  // bare mention the writer's own messages since the bot last answered are
+  // their request; older ones are context.
+  const threadContext = async (app: SlackApp, message: Incoming) => {
+    const owner = app.owner!;
+    const bare = message.words === "" && message.mentioned;
+    const items: { label: string; words: string; cut: boolean; mine: boolean }[] = [];
+    let dropped = false;
+    let cursor: string | null = null;
+    try {
+      for (let page = 0; page < REPLY_PAGES; page++) {
+        const after = cursor;
+        const replies = await watched(app, () =>
+          apiOf(app).call("conversations.replies", {
+            channel: message.channel,
+            ts: message.root,
+            latest: message.ts,
+            inclusive: false,
+            limit: REPLIES_MAX,
+            ...(after !== null && { cursor: after }),
+          }),
+        );
+        const listed = field(replies, "messages");
+        for (const posted of Array.isArray(listed) ? listed : []) {
+          const ts = textOf(field(posted, "ts"));
+          if (ts === null || Number(ts) >= Number(message.ts)) continue;
+          const subtype = field(posted, "subtype");
+          if (subtype !== undefined && !CONTEXT_SUBTYPES.has(String(subtype))) continue;
+          const raw = textOf(field(posted, "text")) ?? "";
+          const shown = (slackMarkupShownText(raw)?.text ?? raw).trim();
+          if (shown === "") continue;
+          const cut = shown.length > TEXT_MAX;
+          const words = cut ? shown.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : shown;
+          const user = textOf(field(posted, "user"));
+          if (user === app.botUserId) {
+            for (const item of items) item.mine = false;
+            items.push({ label: text.yourPost, words, cut, mine: false });
+          } else if (field(posted, "bot_id") !== undefined || subtype === "bot_message") {
+            const name = textOf(field(field(posted, "bot_profile"), "name"));
+            items.push({
+              label: text.botPost(shownName(name ?? undefined)),
+              words,
+              cut,
+              mine: false,
+            });
+          } else if (user !== null) {
+            const person = user === owner.userId ? null : store.person(app.botId, user);
+            items.push({
+              label:
+                user === owner.userId
+                  ? text.earlier(inlineUntrusted(owner.name || `<@${user}>`))
+                  : person === null
+                    ? text.noAccess(`<@${user}>`)
+                    : text.earlier(inlineUntrusted(whoOf(person))),
+              words,
+              cut,
+              mine: bare && user === message.user,
+            });
+          }
+          if (items.length > CONTEXT_MAX) {
+            items.shift();
+            dropped = true;
+          }
+        }
+        const next = textOf(field(field(replies, "response_metadata"), "next_cursor"));
+        cursor = next === null || next === "" ? null : next;
+        if (cursor === null) {
+          if (field(replies, "has_more") === true) dropped = true;
+          break;
+        }
+      }
+      // Pages left unread may hold the bot's answer to what is shown, so
+      // nothing shown counts as a request still open.
+      if (cursor !== null) for (const item of items) item.mine = false;
+    } catch (error) {
+      if (revokedBy(error)) throw error;
+      return { lines: [text.threadUnreadable], own: false, others: false, first: "" };
+    }
+    return {
+      lines: [
+        ...(dropped || cursor !== null ? [text.more] : []),
+        ...items.flatMap((item) => [
+          item.mine ? text.theirOwn : item.label,
+          fenceQuotedText(item.words),
+          ...(item.cut ? [text.cut(TEXT_MAX)] : []),
+        ]),
+      ],
+      own: items.some((item) => item.mine),
+      others: items.some((item) => !item.mine),
+      first: items.find((item) => item.mine)?.words ?? items[0]?.words ?? "",
+    };
+  };
+
   // A message for the task: into the conversation's task while it is still
   // this bot's and open, otherwise into a new one. A person's text is theirs,
-  // not the owner's: named as such and fenced.
+  // not the owner's: named as such and fenced. A task that starts partway
+  // through a thread gets what came before in it.
+  // True once the message is handed over.
   const forward = async (
     app: SlackApp,
-    channel: string,
-    ts: string,
-    words: string,
+    message: Incoming,
     person: Granted | null,
-  ) => {
+  ): Promise<boolean> => {
     const owner = app.owner!;
-    const key = dmKey(app.botId, app.teamId, channel);
+    const { channel, ts, place, words } = message;
+    const inChannel = place !== null;
+    const key = inChannel
+      ? threadKey(app.botId, app.teamId, channel, message.root)
+      : dmKey(app.botId, app.teamId, channel);
+    const identity = messageId(channel, ts);
+    if (store.wasDelivered(identity, app.botId)) return false;
+    store.noteInput(identity, app.botId, key, host.now());
     const cut = words.length > TEXT_MAX;
     const kept = cut ? words.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : words;
-    const full = [
+    const header =
       person === null
-        ? text.fromOwner(owner.name, channel, ts)
-        : text.fromPerson(inlineUntrusted(whoOf(person)), person.kind, channel, ts),
-      person === null ? kept : fenceQuotedText(kept),
-      ...(cut ? [text.cut(TEXT_MAX)] : []),
-    ].join("\n");
-    const hash = inputHash(full);
-    if (store.wasDelivered(hash, app.botId)) return;
-    store.noteInput(hash, app.botId, key, host.now());
+        ? inChannel
+          ? text.fromOwnerInChannel(owner.name, place, channel, ts)
+          : text.fromOwner(owner.name, channel, ts)
+        : inChannel
+          ? text.fromPersonInChannel(
+              inlineUntrusted(whoOf(person)),
+              person.kind,
+              place,
+              channel,
+              ts,
+            )
+          : text.fromPerson(inlineUntrusted(whoOf(person)), person.kind, channel, ts);
+    const body = kept === "" ? [] : [person === null ? kept : fenceQuotedText(kept)];
+    const bare = kept === "" && message.mentioned;
+    const compose = (context: string[], note: string | null) =>
+      [
+        header,
+        ...context,
+        ...body,
+        ...(cut ? [text.cut(TEXT_MAX)] : []),
+        ...(note === null ? [] : [note]),
+      ].join("\n");
+    const full = compose(
+      [],
+      bare ? text.bareMention : inChannel && message.mentioned ? text.mentioned : null,
+    );
+    const language = person === null ? owner.language : person.language;
     const linked = store.conversation(key);
-    // A person removed meanwhile gets no task: their DM stays unlinked.
-    const allowed = () => person === null || store.granted(app.botId, person);
+    // A person removed meanwhile gets no task: their DM stays unlinked. An app
+    // stopped or reinstalled meanwhile hands nothing over, not even the owner's.
+    const allowed = () => {
+      const now = store.app(app.botId);
+      if (now?.state !== "installed" || now.botToken !== app.botToken) return false;
+      return person === null || store.granted(app.botId, person);
+    };
     const stillLinked = () =>
       linked !== null &&
       host.botOfThread(linked.threadId) === app.botId &&
       store.conversation(key)?.threadId === linked.threadId;
+    let sent = full;
+    // What the task now holds and the message's claim are kept together, so a
+    // stop between them cannot hand the message over again after a restart.
+    const claimed = (keep: () => void) =>
+      host.db.transaction(() => {
+        keep();
+        store.delivered(identity, app.botId);
+      })();
+    // A thread's task is shared: a person removed while it was looked up
+    // gets nothing into it, and the thread keeps its task.
     const intoLinked = async () => {
       if (linked === null || !stillLinked() || !(await host.threadOpen(linked.threadId)))
-        return false;
-      if (!stillLinked()) return false;
+        return "gone";
+      if (!stillLinked()) return "gone";
+      if (!allowed()) return "denied";
+      store.noteInput(inputHash(full), app.botId, key, host.now());
       await host.sendToThread(linked.threadId, full);
-      store.touch(key, linked.threadId, host.now());
-      return true;
+      claimed(() => store.touch(key, linked.threadId, host.now(), language));
+      return "sent";
     };
-    if (!(await intoLinked())) {
+    const into = await intoLinked();
+    if (into === "denied") return false;
+    if (into === "gone") {
       if (linked !== null) store.unlink(key);
-      if (!allowed()) return;
-      const title = text.title(kept.replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
-      const threadId = await host.startThread(app.botId, full, title);
-      if (!allowed()) {
-        store.delivered(hash, app.botId);
-        return;
+      if (!allowed()) return false;
+      const before = inChannel && message.root !== ts ? await threadContext(app, message) : null;
+      if (!allowed()) return false;
+      if (before !== null) {
+        const note = !bare
+          ? message.mentioned
+            ? text.mentioned
+            : null
+          : before.own
+            ? text.earlierOwn
+            : before.others
+              ? text.othersOnly
+              : text.bareMention;
+        sent = compose(before.lines, note);
       }
-      store.link({ key, botId: app.botId, channel, threadId }, host.now());
+      store.noteInput(inputHash(sent), app.botId, key, host.now());
+      const named = kept === "" ? (before?.first ?? "") : kept;
+      const title = text.title(named.replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
+      const threadId = await host.startThread(app.botId, sent, title);
+      if (!allowed()) {
+        store.delivered(identity, app.botId);
+        return false;
+      }
+      claimed(() =>
+        store.link(
+          {
+            key,
+            botId: app.botId,
+            channel,
+            threadId,
+            threadTs: inChannel ? message.root : null,
+            language,
+          },
+          host.now(),
+        ),
+      );
     }
-    store.delivered(hash, app.botId);
     // Orca's working sign: 👀 until the answer, then ✅.
-    store.working(app.botId, hash, channel, ts);
+    store.working(app.botId, inputHash(sent), channel, ts);
     await bestEffort(app, () =>
       apiOf(app).call("reactions.add", { channel, timestamp: ts, name: "eyes" }),
     );
+    return true;
   };
 
   // At most once an hour per key; marked once it went, so a failed one goes again.
@@ -328,14 +552,40 @@ export function createSlack(host: SlackHost) {
       app.teamId,
     );
 
+  // The bot's DM with someone, opened when it is not yet.
+  const dmOf = async (app: SlackApp, user: string) => {
+    const opened = await watched(app, () => apiOf(app).call("conversations.open", { users: user }));
+    const channel = textOf(field(field(opened, "channel"), "id"));
+    if (channel === null)
+      throw new SlackApiError("conversations.open", null, "an answer without its channel");
+    return channel;
+  };
+
   // A person's DM reads in their language, the owner's in the owner's.
   const languageOfChannel = (app: SlackApp, channel: string) => {
     const person = store.personByChannel(app.botId, channel);
     return slackText[slackLanguage(person === null ? app.owner?.language : person.language)];
   };
 
-  // Someone without access hears, once an hour, how to ask the owner; a
-  // person whose request waits on the owner or was declined lately gets no button.
+  // A conversation reads in the language of whoever wrote to it last.
+  const languageOf = (app: SlackApp, conversation: Conversation) =>
+    conversation.language === null
+      ? languageOfChannel(app, conversation.channel)
+      : slackText[slackLanguage(conversation.language)];
+
+  // A request's message, by where it was posted: a thread in its language.
+  const languageOfPrompt = (app: SlackApp, prompt: SlackPrompt) => {
+    const conversation = store.conversationOfThread(prompt.threadId, app.botId);
+    return conversation !== null &&
+      conversation.threadTs !== null &&
+      conversation.channel === prompt.channel
+      ? languageOf(app, conversation)
+      : languageOfChannel(app, prompt.channel);
+  };
+
+  // Someone without access hears, once an hour, how to ask the owner: in
+  // their DM, or only to them in a channel. A person whose request waits on
+  // the owner or was declined lately gets no button.
   const onStranger = (app: SlackApp, user: string, channel: string) =>
     once(app.botId, `stranger:${user}`, async () => {
       const owner = app.owner!;
@@ -347,15 +597,34 @@ export function createSlack(host: SlackHost) {
         slackLanguage(who.language),
         hold === null || hold === "undelivered",
       );
+      const post = { channel, text: note.text, blocks: note.blocks };
       await watched(app, () =>
-        apiOf(app).call("chat.postMessage", { channel, text: note.text, blocks: note.blocks }),
+        channel.startsWith("D")
+          ? apiOf(app).call("chat.postMessage", post)
+          : apiOf(app).call("chat.postEphemeral", { ...post, user }),
       );
     });
 
-  // Direct messages of the owner and of the people they let write; anyone
-  // else hears how to ask. Channels come in step 4.
-  const onMessage = async (app: SlackApp, event: unknown) => {
-    if (field(event, "channel_type") !== "im") return;
+  // A person's own hourly limit: told once an hour, only to them.
+  const overLimit = async (app: SlackApp, person: Granted, channel: string) => {
+    const turns = `turn:${person.userId}`;
+    if (counted(app.botId, turns) < PERSON_MESSAGES_PER_HOUR) return false;
+    const line = slackText[slackLanguage(person.language)].overLimit;
+    await once(app.botId, `limit:${person.userId}`, async () => {
+      await watched(app, () =>
+        channel.startsWith("D")
+          ? apiOf(app).call("chat.postMessage", { channel, text: line })
+          : apiOf(app).call("chat.postEphemeral", { channel, user: person.userId, text: line }),
+      );
+    });
+    return true;
+  };
+
+  // Direct messages of the owner and of the people they let write, and
+  // channel threads: a mention starts one, and once the bot is in a thread
+  // later replies reach it without one, until it leaves. Anyone else who
+  // writes to it hears how to ask.
+  const onMessage = async (app: SlackApp, event: unknown, mention: boolean) => {
     const subtype = field(event, "subtype");
     if (subtype !== undefined && subtype !== "file_share") return;
     if (field(event, "bot_id") !== undefined) return;
@@ -364,14 +633,23 @@ export function createSlack(host: SlackHost) {
     const ts = textOf(field(event, "ts"));
     if (user === null || channel === null || ts === null || app.owner === null) return;
     if (user === app.botUserId) return;
-    if (Number(ts) * 1000 < host.now() - STALE_DM_MS) return;
-    // As Slack shows it: links as `text (url)`, mentions as names. The
-    // channel and ts in the hashed input make a message one handed over once,
-    // whichever event or delivery brings it.
+    const place = placeOf(field(event, "channel_type"), mention, channel);
+    if (place === undefined) return;
+    if (Number(ts) * 1000 < host.now() - (place === null ? STALE_DM_MS : STALE_CHANNEL_MS)) return;
+    // The other event of a message already handed over changes nothing.
+    if (handed(app, channel, ts)) return;
+    // As Slack shows it: links as `text (url)`, mentions as names; the bot's
+    // own mention says only that it is addressed.
     const raw = textOf(field(event, "text")) ?? "";
-    const words = (slackMarkupShownText(raw)?.text ?? raw).trim();
+    const own = `<@${app.botUserId}(?:\\|[^>]*)?>`;
+    const mentioned = place !== null && (mention || new RegExp(own, "u").test(raw));
+    const cleaned = place === null ? raw : raw.replace(new RegExp(own, "gu"), " ");
+    const words = (slackMarkupShownText(cleaned)?.text ?? cleaned).trim();
+    const root = place === null ? ts : (textOf(field(event, "thread_ts")) ?? ts);
+    const message: Incoming = { user, channel, ts, root, place, words, mentioned };
+    if (place !== null) return onChannel(app, message);
     if (user === app.owner.userId) {
-      if (words !== "") await forward(app, channel, ts, words, null);
+      if (words !== "") await forward(app, message, null);
       return;
     }
     const person = store.person(app.botId, user);
@@ -380,16 +658,32 @@ export function createSlack(host: SlackHost) {
     if (Number(ts) * 1000 < person.since) return;
     store.notePersonChannel(app.botId, user, channel);
     if (words === "") return;
-    const turns = `turn:${user}`;
-    if (counted(app.botId, turns) >= PERSON_MESSAGES_PER_HOUR) {
-      const line = slackText[slackLanguage(person.language)].overLimit;
-      await once(app.botId, `limit:${user}`, async () => {
-        await watched(app, () => apiOf(app).call("chat.postMessage", { channel, text: line }));
-      });
+    if (await overLimit(app, person, channel)) return;
+    if (await forward(app, message, person)) count(app.botId, `turn:${user}`);
+  };
+
+  const onChannel = async (app: SlackApp, message: Incoming) => {
+    const owner = app.owner!;
+    const { user, channel, mentioned } = message;
+    const key = threadKey(app.botId, app.teamId, channel, message.root);
+    if (!mentioned && !store.following(app.botId, key)) return;
+    if (!mentioned && message.words === "") return;
+    if (user === owner.userId) {
+      if (mentioned) store.follow(app.botId, key);
+      await forward(app, message, null);
       return;
     }
-    await forward(app, channel, ts, words, person);
-    count(app.botId, turns);
+    const person = store.person(app.botId, user);
+    if (person === null) {
+      // Only someone addressing the bot hears how to ask; another reply in
+      // the thread is left to the next context the task gets.
+      if (mentioned) await onStranger(app, user, channel);
+      return;
+    }
+    if (Number(message.ts) * 1000 < person.since) return;
+    if (mentioned) store.follow(app.botId, key);
+    if (await overLimit(app, person, channel)) return;
+    if (await forward(app, message, person)) count(app.botId, `turn:${user}`);
   };
 
   const closeMessage = (
@@ -420,11 +714,13 @@ export function createSlack(host: SlackHost) {
     ts: string,
   ) => {
     const { owner } = app;
-    // Only the person's own DM with the bot: nobody else can press there.
-    if (user === owner.userId || !channel.startsWith("D")) return;
+    // Only the person's own DM with the bot, or a note in a channel only they
+    // saw: nobody else can press there.
+    const shownToThem = field(field(body, "container"), "is_ephemeral") === true;
+    if (user === owner.userId || (!channel.startsWith("D") && !shownToThem)) return;
     const tell = (line: string) =>
       bestEffort(app, () => apiOf(app).call("chat.postEphemeral", { channel, user, text: line }));
-    const note = withoutButtons(field(body, "message"));
+    const note = shownToThem ? null : withoutButtons(field(body, "message"));
     const takeOff = () =>
       note === null
         ? Promise.resolve()
@@ -445,6 +741,8 @@ export function createSlack(host: SlackHost) {
     }
     if (hold === "delivered") return tell(language.requestSent(owner.name));
     if (counted(app.botId, "access") >= ACCESS_REQUESTS_PER_HOUR) return tell(language.overLimit);
+    // The owner's answer reaches them in their DM, never in a channel.
+    const theirDm = channel.startsWith("D") ? channel : await dmOf(app, user);
     if (
       hold === null &&
       !store.requestAccess({
@@ -452,7 +750,7 @@ export function createSlack(host: SlackHost) {
         botId: app.botId,
         ownerUser: owner.userId,
         person: who,
-        channel,
+        channel: theirDm,
         at: now,
       })
     )
@@ -479,6 +777,7 @@ export function createSlack(host: SlackHost) {
       !store.deliveredAccess(request.id, { channel: ownerChannel, ts: ownerTs, ...message })
     )
       return;
+    if (shownToThem) return tell(language.requestSent(owner.name));
     const asked = closedMessage(
       strangerNote(owner.name, theirs, false),
       language.requestSent(owner.name),
@@ -529,7 +828,8 @@ export function createSlack(host: SlackHost) {
   };
 
   // A button answers the request in the task, once: an approval only for the
-  // owner, a question also for the person in whose DM it was asked.
+  // owner, a question also for the person in whose DM it was asked, or for
+  // anyone with access in a channel thread.
   const onPress = async (app: SlackApp, body: unknown) => {
     const user = textOf(field(field(body, "user"), "id"));
     const actions = field(body, "actions");
@@ -564,7 +864,11 @@ export function createSlack(host: SlackHost) {
       prompt.botId !== app.botId ||
       prompt.channel !== channel ||
       prompt.ts !== ts ||
-      !(isOwner || (choice.outcome === "chosen" && person!.channel === prompt.channel)) ||
+      !(
+        isOwner ||
+        (choice.outcome === "chosen" &&
+          (person!.channel === prompt.channel || !prompt.channel.startsWith("D")))
+      ) ||
       host.botOfThread(prompt.threadId) !== app.botId ||
       !store.closePrompt(prompt.id)
     ) {
@@ -618,7 +922,32 @@ export function createSlack(host: SlackHost) {
     );
   };
 
-  const onEvent = async (botId: string, payload: string) => {
+  // Slack's mention event has no channel type; the message event of the same
+  // message, sent with it, has. Once both are kept the mention takes it.
+  const typed = async (
+    app: SlackApp,
+    event: unknown,
+    receivedAt: number,
+    signal: AbortSignal,
+  ): Promise<unknown> => {
+    const channel = textOf(field(event, "channel"));
+    const ts = textOf(field(event, "ts"));
+    if (field(event, "channel_type") !== undefined || channel === null || ts === null) return event;
+    let type = store.channelTypeOf(app.botId, channel, ts);
+    const wait = receivedAt + MENTION_WAIT_MS - host.now();
+    if (type === null && wait > 0) {
+      await host.sleep(wait, signal);
+      type = store.channelTypeOf(app.botId, channel, ts);
+    }
+    return type === null ? event : { ...(event as object), channel_type: type };
+  };
+
+  const onEvent = async (
+    botId: string,
+    payload: string,
+    receivedAt: number,
+    signal: AbortSignal,
+  ) => {
     const app = store.app(botId);
     if (app?.state !== "installed") return;
     const body: unknown = JSON.parse(payload);
@@ -637,7 +966,10 @@ export function createSlack(host: SlackHost) {
         return;
       }
       case "message":
-        await onMessage(app, event);
+        await onMessage(app, event, false);
+        return;
+      case "app_mention":
+        await onMessage(app, await typed(app, event, receivedAt, signal), true);
         return;
       default:
         return;
@@ -686,7 +1018,7 @@ export function createSlack(host: SlackHost) {
       const next = store.nextEvent(botId);
       if (next === null) return;
       try {
-        await onEvent(botId, next.payload);
+        await onEvent(botId, next.payload, next.receivedAt, signal);
       } catch (error) {
         if (!lasting(error) && !revokedBy(error)) {
           if (!failing.has(next.eventKey))
@@ -852,7 +1184,7 @@ export function createSlack(host: SlackHost) {
         if (app === null || !store.closePrompt(prompt.id)) continue;
         // The post may have landed during the lookup: close the message it made.
         const closed = store.prompt(prompt.id) ?? prompt;
-        const language = languageOfChannel(app, closed.channel);
+        const language = languageOfPrompt(app, closed);
         await closeMessage(
           app,
           closed,
@@ -879,15 +1211,18 @@ export function createSlack(host: SlackHost) {
       const ownerLanguage = slackLanguage(owner.language);
       const first = chatPromptOf(request.payload, slackText[ownerLanguage]);
       if (first === null) return;
-      const elsewhere =
-        person !== null && (first.forOwner || first.kind === "in1ma") ? person : null;
-      const language =
-        person === null || elsewhere !== null ? ownerLanguage : slackLanguage(person.language);
+      const toOwner = first.forOwner || first.kind === "in1ma";
+      const elsewhere = person !== null && toOwner ? person : null;
+      const language = toOwner
+        ? ownerLanguage
+        : slackLanguage(conversation.language ?? person?.language ?? owner.language);
       const prompt =
         language === ownerLanguage ? first : chatPromptOf(request.payload, slackText[language])!;
       // Anything for the owner goes to the owner's DM by their user id, also
-      // when the conversation's person was removed meanwhile.
-      const target = first.forOwner || first.kind === "in1ma" ? owner.userId : conversation.channel;
+      // when the conversation's person was removed meanwhile, and never to a
+      // channel; a question goes to the conversation, in its thread.
+      const target = toOwner ? owner.userId : conversation.channel;
+      const inThread = toOwner ? null : conversation.threadTs;
       const botName = host.botName(app.botId);
       const asked =
         prompt.kind === "buttons"
@@ -924,6 +1259,7 @@ export function createSlack(host: SlackHost) {
         const sent = await watched(app, () =>
           apiOf(app).call<{ channel?: unknown; ts?: unknown }>("chat.postMessage", {
             channel: target,
+            ...(inThread !== null && { thread_ts: inThread }),
             text: message.text,
             blocks: [
               ...message.blocks,
@@ -957,7 +1293,9 @@ export function createSlack(host: SlackHost) {
       const found = await answering(threadId, { ended: true });
       if (found === null) return;
       const { app, conversation, inputs } = found;
-      await watched(app, () => deliver(apiOf(app), conversation.channel, lastText));
+      await watched(app, () =>
+        deliver(apiOf(app), conversation.channel, lastText, conversation.threadTs),
+      );
       await answered(app, inputs, true);
     });
 
@@ -970,7 +1308,8 @@ export function createSlack(host: SlackHost) {
       await watched(app, () =>
         apiOf(app).call("chat.postMessage", {
           channel: conversation.channel,
-          text: languageOfChannel(app, conversation.channel).taskFailed,
+          ...(conversation.threadTs !== null && { thread_ts: conversation.threadTs }),
+          text: languageOf(app, conversation).taskFailed,
         }),
       );
       await answered(app, inputs, false);
@@ -1369,21 +1708,26 @@ export function createSlack(host: SlackHost) {
           throw new BotsError("conflict", text.overLimit);
         count(botId, "send");
         try {
-          await watched(app, async () => {
-            const opened = await apiOf(app).call("conversations.open", {
-              users: app.owner!.userId,
-            });
-            const channel = textOf(field(field(opened, "channel"), "id"));
-            if (channel === null)
-              throw new SlackApiError("conversations.open", null, "an answer without its channel");
-            await deliver(apiOf(app), channel, message);
-          });
+          const channel = await dmOf(app, app.owner.userId);
+          await watched(app, () => deliver(apiOf(app), channel, message));
         } catch (error) {
           if (error instanceof SlackApiError)
             throw new BotsError("conflict", text.sendFailed(error.reason));
           throw error;
         }
         return JSON.stringify({ sent: true });
+      },
+    }),
+    tool({
+      name: "bot_slack_leave_thread",
+      description: text.tools.leaveThread,
+      parameters: z.object({}),
+      execute: async (_input, ctx) => {
+        const botId = host.requireBot(ctx.threadId);
+        const conversation = store.conversationOfThread(ctx.threadId, botId);
+        if (conversation?.threadTs == null) throw new BotsError("conflict", text.notInThread);
+        store.mute(botId, conversation.key);
+        return JSON.stringify({ left: true, next: text.leftThread });
       },
     }),
     tool({
