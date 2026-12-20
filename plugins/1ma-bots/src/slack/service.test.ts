@@ -8,6 +8,7 @@ import { handoffStore } from "../integration-keys.js";
 import { MIGRATIONS } from "../store.js";
 import { DETAIL_MAX } from "../chat/prompts.js";
 import { pluginInputsOf, type TurnRequest } from "../chat/turns.js";
+import type { QueuedInput } from "../chat/stop.js";
 import { SlackApiError, type SlackClient, type SlackEnvelope } from "./client.js";
 import { FILE_MAX_BYTES } from "./files.js";
 import { MARKDOWN_MAX } from "./markdown.js";
@@ -271,6 +272,12 @@ function setup(options: { db?: Database.Database } = {}) {
   const pages: string[] = [];
   const interactions = new Map<string, string>();
   const resolutions: { threadId: string; interactionId: string; resolution: unknown }[] = [];
+  // Tasks' status for a stop from the chat (idle unless set), their queued
+  // messages, the stops asked for and the queued messages dropped.
+  const statuses = new Map<string, string>();
+  const queued = new Map<string, QueuedInput[]>();
+  const stopCalls: string[] = [];
+  const droppedQueued: string[] = [];
   const state = {
     now: Date.UTC(2026, 11, 14, 12),
     resolveCalls: 0,
@@ -295,6 +302,8 @@ function setup(options: { db?: Database.Database } = {}) {
     openWait: (): Promise<void> => Promise.resolve(),
     // What happens while the service sleeps, given how long it asked for.
     duringSleep: async (_ms: number): Promise<void> => {},
+    // What bb answers a stop with.
+    stopAnswer: "idle",
   };
   const handoffs = handoffStore(db);
   const service = createSlack({
@@ -385,6 +394,29 @@ function setup(options: { db?: Database.Database } = {}) {
       return threadId;
     },
     turnRequests: async (threadId) => turns.get(threadId) ?? null,
+    stops: {
+      status: async (threadId) =>
+        owners.has(threadId) ? (statuses.get(threadId) ?? "idle") : null,
+      stop: async (threadId) => {
+        stopCalls.push(threadId);
+        statuses.set(threadId, state.stopAnswer);
+        return state.stopAnswer;
+      },
+      queued: async (threadId) => queued.get(threadId) ?? [],
+      dropQueued: async (threadId, id) => {
+        droppedQueued.push(id);
+        queued.set(
+          threadId,
+          (queued.get(threadId) ?? []).filter((each) => each.id !== id),
+        );
+      },
+      sleep: async (ms) => {
+        state.now += ms;
+        for (const [threadId, status] of statuses)
+          if (status === "stopping") statuses.set(threadId, "idle");
+      },
+      now: () => state.now,
+    },
     threadTitle: async () => "Status check",
     resolveInteraction: async (threadId, interactionId, resolution) => {
       state.resolveCalls += 1;
@@ -518,6 +550,10 @@ function setup(options: { db?: Database.Database } = {}) {
     startedFiles,
     heardFiles,
     turns,
+    statuses,
+    queued,
+    stopCalls,
+    droppedQueued,
     pages,
     interactions,
     resolutions,
@@ -3253,6 +3289,117 @@ describe("channels in Slack", () => {
     expect(t.started).toEqual([]);
     await t.post(`<@${BOT_USER}> recent`, { ts: ago(29 * MIN) });
     expect(t.started).toHaveLength(1);
+  });
+
+  describe("stop from the chat", () => {
+    const posted = (t: Awaited<ReturnType<typeof channels>>) =>
+      t.calls("chat.postMessage").map((call) => call.args);
+    // A thread a person started, its task running.
+    const running = async () => {
+      const t = await channels();
+      await t.run("bot_slack_people", { action: "add", user: OTHER });
+      const root = await t.post(`<@${BOT_USER}> make the offer`, { user: OTHER });
+      t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+      t.statuses.set("thr_s1", "active");
+      t.slack.calls.splice(0);
+      return { t, root };
+    };
+
+    it("lets the person who alone wrote the thread stop its task, unmarking their message", async () => {
+      const { t, root } = await running();
+      await t.post("Stop", { user: OTHER, thread_ts: root });
+      expect(t.stopCalls).toEqual(["thr_s1"]);
+      expect(t.sentToThreads).toEqual([]);
+      expect(
+        t.calls("reactions.remove").map((call) => [call.args.name, call.args.timestamp]),
+      ).toEqual([["eyes", root]]);
+      expect(posted(t)).toEqual([{ channel: CH, thread_ts: root, text: slackText.en.stopped }]);
+    });
+
+    it("keeps a person from stopping a turn they did not alone write, silently, and lets the owner", async () => {
+      const { t, root } = await running();
+      t.turns.set("thr_s1", [
+        ...t.slackTurn(t.started[0]!.message),
+        { originPluginId: null, groups: [[{ type: "text", text: "typed in 1ma" }]] },
+      ]);
+      await t.post("stop", { user: OTHER, thread_ts: root });
+      expect(t.stopCalls).toEqual([]);
+      expect(posted(t)).toEqual([]);
+      expect(t.sentToThreads).toEqual([]);
+      await t.post("стоп", { thread_ts: root });
+      expect(t.stopCalls).toEqual(["thr_s1"]);
+      expect(posted(t)).toEqual([{ channel: CH, thread_ts: root, text: slackText.ru.stopped }]);
+    });
+
+    it("hands over a message that only starts with the word, and stops once for a mention's two events", async () => {
+      const { t, root } = await running();
+      await t.post("stop the deploy", { user: OTHER, thread_ts: root });
+      expect(t.stopCalls).toEqual([]);
+      expect(t.sentToThreads.at(-1)?.message).toContain("stop the deploy");
+      const ts = `${t.state.now / 1000}.009000`;
+      await t.post(`<@${BOT_USER}> !stop`, { thread_ts: root, ts });
+      await t.mentionEvent(`<@${BOT_USER}> !stop`, { thread_ts: root, ts });
+      expect(t.stopCalls).toEqual(["thr_s1"]);
+      expect(posted(t).map((each) => each.text)).toEqual([slackText.ru.stopped]);
+      expect(t.sentToThreads).toHaveLength(1);
+    });
+
+    it("drops only this DM's queued messages and waits for the stop to settle before the next one", async () => {
+      const t = await channels();
+      await t.socket.deliver(t.message({ text: "make the report" }));
+      await t.drained();
+      t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+      t.statuses.set("thr_s1", "active");
+      await t.socket.deliver(t.message({ text: "and add a chart" }));
+      await t.drained();
+      const waiting = t.sentToThreads[0]!.message;
+      t.queued.set("thr_s1", [
+        { id: "q_chat", originPluginId: PLUGIN, text: waiting },
+        { id: "q_app", originPluginId: null, text: waiting },
+        { id: "q_letter", originPluginId: PLUGIN, text: "A letter from another bot." },
+      ]);
+      t.state.stopAnswer = "stopping";
+      t.slack.calls.splice(0);
+      const before = t.state.now;
+      await t.socket.deliver(t.message({ text: "!STOP" }));
+      await t.drained();
+      expect(t.droppedQueued).toEqual(["q_chat"]);
+      expect(t.state.now).toBeGreaterThan(before);
+      expect(t.statuses.get("thr_s1")).toBe("idle");
+      expect(posted(t)).toEqual([{ channel: DM, text: slackText.ru.stopped }]);
+      expect(t.sentToThreads).toHaveLength(1);
+    });
+
+    it("lets a person stop the task of their own DM", async () => {
+      const t = await channels();
+      await t.run("bot_slack_people", { action: "add", user: OTHER });
+      await t.socket.deliver(t.message({ user: OTHER, channel: EVE_DM, text: "make the report" }));
+      await t.drained();
+      t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+      t.statuses.set("thr_s1", "active");
+      t.slack.calls.splice(0);
+      await t.socket.deliver(t.message({ user: OTHER, channel: EVE_DM, text: "stop" }));
+      await t.drained();
+      expect(t.stopCalls).toEqual(["thr_s1"]);
+      expect(posted(t)).toEqual([{ channel: EVE_DM, text: slackText.en.stopped }]);
+      expect(t.sentToThreads).toEqual([]);
+    });
+
+    it("says nothing is running, and hands the word to no task", async () => {
+      const t = await channels();
+      await t.socket.deliver(t.message({ text: "stop" }));
+      await t.drained();
+      expect(t.started).toEqual([]);
+      expect(posted(t)).toEqual([{ channel: DM, text: slackText.ru.nothingRunning }]);
+      await t.socket.deliver(t.message({ text: "make the report" }));
+      await t.drained();
+      t.slack.calls.splice(0);
+      await t.socket.deliver(t.message({ text: "stop" }));
+      await t.drained();
+      expect(t.stopCalls).toEqual([]);
+      expect(posted(t)).toEqual([{ channel: DM, text: slackText.ru.nothingRunning }]);
+      expect(t.sentToThreads).toEqual([]);
+    });
   });
 });
 

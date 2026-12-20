@@ -839,9 +839,10 @@ export const telegramText = {
     taskFailed: "Something went wrong: the task stopped with an error. Check it in 1ma.",
     startFailed: "I couldn't start a task. Check this bot in 1ma.",
     help: (bot: string, role: string) =>
-      `I'm "${bot}"${role === "" ? "" : `, ${role}`}. Write a task as a normal message. /new starts a new conversation.`,
+      `I'm "${bot}"${role === "" ? "" : `, ${role}`}. Write a task as a normal message. /new starts a new conversation. /stop stops the current task.`,
     commands: [
       { command: "new", description: "Start a new conversation" },
+      { command: "stop", description: "Stop the current task" },
       { command: "help", description: "What this bot does" },
     ],
     // Approvals and questions as buttons (approved by the owner 14.12.2026).
@@ -882,6 +883,7 @@ export const telegramText = {
     fileFailed: "Couldn't get the file. Please send it again.",
     ownerCommands: [
       { command: "new", description: "Start a new conversation" },
+      { command: "stop", description: "Stop the current task" },
       { command: "add", description: "Add a person" },
       { command: "people", description: "Who can write here" },
       { command: "help", description: "What this bot does" },
@@ -899,6 +901,9 @@ export const telegramText = {
     greeting: (bot: string, username: string, allGroupMembers = false) =>
       `Hi! I'm "${bot}". To give me a task, mention @${username} or reply to my message.${allGroupMembers ? "" : " I only listen to the owner and the people they added."}`,
     fromGroup: (title: string) => `From the group "${title}".`,
+    // Stop from the chat (approved by the owner 20.12.2026).
+    stopped: "Stopped.",
+    nothingRunning: "Nothing is running.",
   },
   ru: {
     notSetUp: "Этот бот ещё не настроен.",
@@ -911,9 +916,10 @@ export const telegramText = {
     taskFailed: "Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.",
     startFailed: "Не получилось начать задачу. Проверьте этого бота в 1ma.",
     help: (bot: string, role: string) =>
-      `Я «${bot}»${role === "" ? "" : `, ${role}`}. Пишите задачу обычным сообщением. /new — начать новый разговор.`,
+      `Я «${bot}»${role === "" ? "" : `, ${role}`}. Пишите задачу обычным сообщением. /new — начать новый разговор. /stop — остановить текущую задачу.`,
     commands: [
       { command: "new", description: "Начать новый разговор" },
+      { command: "stop", description: "Остановить текущую задачу" },
       { command: "help", description: "Что умеет этот бот" },
     ],
     asksPermission: (bot: string) => `«${bot}» просит разрешения:`,
@@ -949,6 +955,7 @@ export const telegramText = {
     fileFailed: "Не удалось получить файл. Пришлите его ещё раз.",
     ownerCommands: [
       { command: "new", description: "Начать новый разговор" },
+      { command: "stop", description: "Остановить текущую задачу" },
       { command: "add", description: "Добавить человека" },
       { command: "people", description: "Кто может писать" },
       { command: "help", description: "Что умеет этот бот" },
@@ -965,6 +972,8 @@ export const telegramText = {
     greeting: (bot: string, username: string, allGroupMembers = false) =>
       `Привет! Я «${bot}». Чтобы дать задачу, упомяните @${username} или ответьте на моё сообщение.${allGroupMembers ? "" : " Слушаю только владельца и добавленных им людей."}`,
     fromGroup: (title: string) => `Из группы «${title}».`,
+    stopped: "Остановил.",
+    nothingRunning: "Сейчас ничего не выполняется.",
   },
 } as const;
 
@@ -1134,6 +1143,8 @@ export const slackText = {
     // Approved by the owner 14.12.2026; a failed file reads as in Telegram.
     fileTooLarge: "The file is over 30 MB: 1ma takes files up to 30 MB. Send a link to it instead.",
     fileFailed: telegramText.en.fileFailed,
+    stopped: telegramText.en.stopped,
+    nothingRunning: telegramText.en.nothingRunning,
     ...promptWords("en"),
     ...accessWords("en"),
   },
@@ -1152,6 +1163,8 @@ export const slackText = {
       "Он сможет давать ему задачи, а бот работает со всеми своими доступами: файлы, ключи, интернет.",
     fileTooLarge: "Файл больше 30 МБ: 1ma принимает файлы до 30 МБ. Пришлите ссылку на него.",
     fileFailed: telegramText.ru.fileFailed,
+    stopped: telegramText.ru.stopped,
+    nothingRunning: telegramText.ru.nothingRunning,
     ...promptWords("ru"),
     ...accessWords("ru"),
   },

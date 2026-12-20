@@ -15,6 +15,7 @@ import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { chatConversationOf, inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
+import { isRunning, stopTurn, type StopHost } from "../chat/stop.js";
 import { buildReplyDocumentSummary } from "../telegram/orca/main/telegram/telegram-format.js";
 import {
   REVOKED,
@@ -175,6 +176,7 @@ export interface SlackHost {
   ): Promise<void>;
   // The request's status, or null when it is gone.
   interactionStatus(threadId: string, interactionId: string): Promise<string | null>;
+  stops: StopHost;
 }
 
 // What the plugin reads of a request a task waits on.
@@ -263,6 +265,10 @@ const fileLine = (note: FileNote, told: boolean, heard: ReadonlyMap<ChatFile, st
     file.bytes.byteLength,
   );
 };
+
+// A message that only asks to stop: Slack's slash commands need the app's
+// manifest and do not work in thread replies, so a plain word, as Hermes does.
+const STOP_WORD = /^(?:!?stop|стоп)$/iu;
 
 const answeredElsewhere = (status: string | null) =>
   status === "resolved" || status === "resolving";
@@ -731,6 +737,69 @@ export function createSlack(host: SlackHost) {
     return true;
   };
 
+  // "stop": the task of this conversation stops its turn. The owner may stop
+  // any; anyone else only a turn of this conversation that they alone wrote,
+  // and they hear nothing otherwise. Handled once, as a message is.
+  const stopFrom = async (
+    app: SlackApp,
+    message: Incoming,
+    key: string,
+    person: Granted | null,
+  ) => {
+    const language = slackText[slackLanguage((person ?? app.owner!).language)];
+    const done = () => {
+      const identity = messageId(message.channel, message.ts);
+      store.noteInput(identity, app.botId, key, host.now());
+      store.delivered(identity, app.botId);
+    };
+    const reply = async (line: string) => {
+      await watched(app, () =>
+        apiOf(app).call("chat.postMessage", {
+          channel: message.channel,
+          ...(message.place !== null && { thread_ts: message.root }),
+          text: line,
+        }),
+      );
+      done();
+    };
+    const linked = store.conversation(key);
+    const threadId =
+      linked !== null && host.botOfThread(linked.threadId) === app.botId ? linked.threadId : null;
+    if (threadId === null || !isRunning(await host.stops.status(threadId))) {
+      await reply(language.nothingRunning);
+      return;
+    }
+    const turn = person === null ? null : await turnWriter(threadId, app.botId);
+    const allowed = () => {
+      const current = store.app(app.botId);
+      if (current?.state !== "installed" || current.botToken !== app.botToken) return false;
+      if (store.conversation(key)?.threadId !== threadId) return false;
+      if (host.botOfThread(threadId) !== app.botId) return false;
+      // A Slack app's owner changes only with a new install, and so its token.
+      if (person === null) return true;
+      return (
+        turn !== null &&
+        turn.conversation.key === key &&
+        "userId" in turn.requester &&
+        turn.requester.userId === person.userId &&
+        store.granted(app.botId, person)
+      );
+    };
+    if (!allowed()) {
+      done();
+      return;
+    }
+    const running = turn ?? (await answering(threadId, { ended: false }));
+    const dropped = await stopTurn(
+      host.stops,
+      host.pluginId,
+      threadId,
+      (hash) => store.conversationOfInput(hash, app.botId) === key,
+    );
+    await answered(app, [...(running?.inputs ?? []), ...dropped], false);
+    await reply(language.stopped);
+  };
+
   // Direct messages of the owner and of the people they let write, and
   // channel threads: a mention starts one, and once the bot is in a thread
   // later replies reach it without one, until it leaves. Anyone else who
@@ -760,9 +829,15 @@ export function createSlack(host: SlackHost) {
     const files = filesOf(event);
     const message: Incoming = { user, channel, ts, root, place, words, files, mentioned };
     const empty = words === "" && files.length === 0;
-    if (place !== null) return onChannel(app, message);
+    const bareWords = raw.replace(new RegExp(own, "gu"), " ");
+    const stop =
+      files.length === 0 &&
+      STOP_WORD.test((slackMarkupShownText(bareWords)?.text ?? bareWords).trim());
+    if (place !== null) return onChannel(app, message, stop);
+    const key = dmKey(app.botId, app.teamId, channel);
     if (user === app.owner.userId) {
-      if (!empty) await forward(app, message, null);
+      if (stop) await stopFrom(app, message, key, null);
+      else if (!empty) await forward(app, message, null);
       return;
     }
     const person = store.person(app.botId, user);
@@ -771,16 +846,18 @@ export function createSlack(host: SlackHost) {
     if (Number(ts) * 1000 < person.since) return;
     store.notePersonChannel(app.botId, user, channel);
     if (empty) return;
+    if (stop) return stopFrom(app, message, key, person);
     if (await overLimit(app, person, channel)) return;
     if (await forward(app, message, person)) count(app.botId, `turn:${user}`);
   };
 
-  const onChannel = async (app: SlackApp, message: Incoming) => {
+  const onChannel = async (app: SlackApp, message: Incoming, stop: boolean) => {
     const owner = app.owner!;
     const { user, channel, mentioned } = message;
     const key = threadKey(app.botId, app.teamId, channel, message.root);
     if (!mentioned && !store.following(app.botId, key)) return;
     if (!mentioned && message.words === "" && message.files.length === 0) return;
+    if (stop && user === owner.userId) return stopFrom(app, message, key, null);
     if (user === owner.userId) {
       if (mentioned) store.follow(app.botId, key);
       await forward(app, message, null);
@@ -794,6 +871,7 @@ export function createSlack(host: SlackHost) {
       return;
     }
     if (Number(message.ts) * 1000 < person.since) return;
+    if (stop) return stopFrom(app, message, key, person);
     if (mentioned) store.follow(app.botId, key);
     if (await overLimit(app, person, channel)) return;
     if (await forward(app, message, person)) count(app.botId, `turn:${user}`);
@@ -1313,26 +1391,33 @@ export function createSlack(host: SlackHost) {
       throw error;
     }
   };
+  // The task's current turn when every message of it is from one writer who
+  // still has access; null otherwise.
+  const turnWriter = async (threadId: string, botId: string) => {
+    const turn = await answering(threadId, { ended: false });
+    if (turn === null) return null;
+    const writers = new Set(
+      turn.inputs.map((hash) => {
+        const requester = store.requesterOfInput(hash, botId);
+        return requester === null ? null : JSON.stringify(requester);
+      }),
+    );
+    const [writer] = writers;
+    if (writers.size !== 1 || writer == null) return null;
+    const requester = JSON.parse(writer) as InputRequester;
+    if (!("owner" in requester) && store.person(botId, requester.userId) === null) return null;
+    return { ...turn, writer, requester };
+  };
+
   const files: FileChannel = {
     name: "slack",
     async target(threadId, botId): Promise<FileTarget> {
       const app = store.app(botId);
       if (app === null) return { kind: "absent" };
       if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
-      const turn = await answering(threadId, { ended: false });
+      const turn = await turnWriter(threadId, botId);
       if (turn === null) return { kind: "refused" };
-      const writers = new Set(
-        turn.inputs.map((hash) => {
-          const requester = store.requesterOfInput(hash, botId);
-          return requester === null ? null : JSON.stringify(requester);
-        }),
-      );
-      const [writer] = writers;
-      if (writers.size !== 1 || writer == null) return { kind: "refused" };
-      const requester = JSON.parse(writer) as InputRequester;
-      if (!("owner" in requester) && store.person(botId, requester.userId) === null)
-        return { kind: "refused" };
-      const { app: current, conversation } = turn;
+      const { app: current, conversation, writer } = turn;
       return {
         kind: "chat",
         where: `slack:${conversation.key}:${writer}:${current.botToken}`,

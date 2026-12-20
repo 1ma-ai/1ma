@@ -62,6 +62,7 @@ import { slackApiBase, slackClient, type SlackClient } from "./src/slack/client.
 import { createSlack, SLACK_PATH, SLACK_TOOLS, slackAllowBase } from "./src/slack/service.js";
 import { FILE_TOOLS, sendFileTool } from "./src/chat/send-file.js";
 import { ChatLedger } from "./src/chat/ledger.js";
+import type { StopHost } from "./src/chat/stop.js";
 import { pluginInputsOf, turnRequests, TURN_EVENT_TYPES } from "./src/chat/turns.js";
 import type { PromptResolution } from "./src/chat/prompts.js";
 import {
@@ -2256,6 +2257,39 @@ export default function botsPlugin(
 
   const missing = (error: unknown) =>
     error instanceof experimental_BbHttpError && error.status === 404;
+  // A queued message already sent on (409) or deleted (404) is not dropped again.
+  const stops: StopHost = {
+    status: async (threadId) =>
+      (
+        await bb.sdk.threads.get({ threadId }).catch((error: unknown) => {
+          if (missing(error)) return null;
+          throw error;
+        })
+      )?.status ?? null,
+    stop: async (threadId) => (await bb.sdk.threads.stop({ threadId })).status,
+    queued: async (threadId) =>
+      (await bb.sdk.threads.queuedMessages.list({ threadId })).map((row) => {
+        const [first] = row.content;
+        return {
+          id: row.id,
+          originPluginId: row.originPluginId,
+          text: first?.type === "text" ? first.text : null,
+        };
+      }),
+    dropQueued: async (threadId, queuedMessageId) => {
+      await bb.sdk.threads.queuedMessages
+        .delete({ threadId, queuedMessageId })
+        .catch((error: unknown) => {
+          if (
+            !(error instanceof experimental_BbHttpError) ||
+            (error.status !== 404 && error.status !== 409)
+          )
+            throw error;
+        });
+    },
+    sleep: (ms) => sleep(ms),
+    now,
+  };
   const keyHost: KeyHost = {
     botOfThread: requireBot,
     botName: (botId) => store.get(botId).name,
@@ -2410,6 +2444,7 @@ export default function botsPlugin(
     },
     transcribe: (file) => transcribe("Telegram", file),
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
+    stops,
     ...interactions,
   });
   for (const tool of telegram.tools) registerTool(tool);
@@ -2499,6 +2534,7 @@ export default function botsPlugin(
       }
     },
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
+    stops,
     ...interactions,
   });
   for (const tool of slack.tools) registerTool(tool);

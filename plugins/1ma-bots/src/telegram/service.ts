@@ -69,6 +69,7 @@ import { promptOf, type PromptResolution } from "./prompts.js";
 import type { TaskAttachment } from "../chat/attach.js";
 import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { inputHash, chatConversationOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
+import { isRunning, stopTurn, type StopHost } from "../chat/stop.js";
 
 export const TELEGRAM_TOOLS = [
   "bot_telegram_connect",
@@ -174,6 +175,7 @@ export interface TelegramHost {
   ): Promise<void>;
   // The request's status, or null when it is gone.
   interactionStatus(threadId: string, interactionId: string): Promise<string | null>;
+  stops: StopHost;
 }
 
 // What the plugin reads of a request a task waits on.
@@ -570,6 +572,10 @@ export function createTelegram(host: TelegramHost) {
       );
       return;
     }
+    if (command?.name === "stop") {
+      await stopFrom(bot, message, dmKey(bot.botId, message.chat.id), from, language);
+      return;
+    }
     if (command?.name === "add") {
       await api.call("sendMessage", {
         chat_id: message.chat.id,
@@ -653,6 +659,10 @@ export function createTelegram(host: TelegramHost) {
       );
       return;
     }
+    if (command?.name === "stop") {
+      await stopFrom(bot, message, dmKey(bot.botId, message.chat.id), from, language);
+      return;
+    }
     if (await overLimit(bot, person, message, language.overLimit)) return;
     if (command?.name === "new") {
       if (!(await startNew(bot, message, command.rest))) return;
@@ -687,6 +697,47 @@ export function createTelegram(host: TelegramHost) {
         })),
     });
     return sent.message_id;
+  };
+
+  // /stop: the task of this conversation stops its turn. The owner may stop
+  // any; anyone else only a turn of this conversation that they alone wrote,
+  // and they hear nothing otherwise.
+  const stopFrom = async (
+    bot: TelegramBot,
+    message: TelegramMessage,
+    key: string,
+    from: TelegramUser,
+    language: (typeof telegramText)[keyof typeof telegramText],
+  ) => {
+    const linked = store.conversation(key);
+    const threadId =
+      linked !== null && host.botOfThread(linked.threadId) === bot.botId ? linked.threadId : null;
+    if (threadId === null || !isRunning(await host.stops.status(threadId))) {
+      await sayIn(apiOf(bot), message, language.nothingRunning);
+      return;
+    }
+    const writer = from.id === bot.owner?.tgId ? null : await turnWriter(threadId, bot.botId);
+    const allowed = () => {
+      const current = store.bot(bot.botId);
+      if (current?.token !== bot.token || store.conversation(key)?.threadId !== threadId)
+        return false;
+      if (host.botOfThread(threadId) !== bot.botId) return false;
+      if (from.id === current.owner?.tgId) return true;
+      return (
+        writer !== null &&
+        writer.conversation.key === key &&
+        writer.requester.tgId === from.id &&
+        allowedHere(current, writer.conversation.chatId, from.id)
+      );
+    };
+    if (!allowed()) return;
+    await stopTurn(
+      host.stops,
+      host.pluginId,
+      threadId,
+      (hash) => store.conversationOfInput(hash, bot.botId) === key,
+    );
+    await sayIn(apiOf(bot), message, language.stopped);
   };
 
   const groupTypes = new Set(["group", "supergroup"]);
@@ -784,6 +835,10 @@ export function createTelegram(host: TelegramHost) {
         language.help(host.botName(bot.botId), host.botRole(bot.botId)),
       );
       store.noteMessage(bot.botId, chatId, help, key, host.now());
+      return;
+    }
+    if (command?.name === "stop") {
+      await stopFrom(bot, message, key, from, language);
       return;
     }
     if (current !== null && (await overLimit(bot, current, message, language.overLimit))) return;
@@ -1685,33 +1740,42 @@ export function createTelegram(host: TelegramHost) {
       throw error;
     }
   };
+  // The conversation of the task's current turn and its one writer, while
+  // that writer may still write there; null otherwise.
+  const turnWriter = async (threadId: string, botId: string) => {
+    const requests = await host.turnRequests(threadId, { ended: false });
+    const people = new Map<number, Person>();
+    const key = chatConversationOf(requests, host.pluginId, (hash) => {
+      const person = store.requesterOfInput(hash, botId);
+      if (person === null) return null;
+      people.set(person.tgId, person);
+      return store.conversationOfInput(hash, botId);
+    });
+    const conversation = key === null ? null : store.conversation(key);
+    const requester = [...people.values()][0];
+    const current = store.bot(botId);
+    if (
+      people.size !== 1 ||
+      requester === undefined ||
+      conversation?.botId !== botId ||
+      conversation.threadId !== threadId ||
+      host.botOfThread(threadId) !== botId ||
+      current === null ||
+      !allowedHere(current, conversation.chatId, requester.tgId)
+    )
+      return null;
+    return { bot: current, conversation, requester };
+  };
+
   const files: FileChannel = {
     name: "telegram",
     async target(threadId, botId): Promise<FileTarget> {
       const bot = store.bot(botId);
       if (bot === null) return { kind: "absent" };
       if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
-      const requests = await host.turnRequests(threadId, { ended: false });
-      const people = new Map<number, Person>();
-      const key = chatConversationOf(requests, host.pluginId, (hash) => {
-        const person = store.requesterOfInput(hash, botId);
-        if (person === null) return null;
-        people.set(person.tgId, person);
-        return store.conversationOfInput(hash, botId);
-      });
-      const conversation = key === null ? null : store.conversation(key);
-      const requester = [...people.values()][0];
-      const current = store.bot(botId);
-      if (
-        people.size !== 1 ||
-        requester === undefined ||
-        conversation?.botId !== botId ||
-        conversation.threadId !== threadId ||
-        host.botOfThread(threadId) !== botId ||
-        current === null ||
-        !allowedHere(current, conversation.chatId, requester.tgId)
-      )
-        return { kind: "refused" };
+      const writer = await turnWriter(threadId, botId);
+      if (writer === null) return { kind: "refused" };
+      const { bot: current, conversation, requester } = writer;
       return {
         kind: "chat",
         where: `telegram:${conversation.key}:${requester.tgId}`,
