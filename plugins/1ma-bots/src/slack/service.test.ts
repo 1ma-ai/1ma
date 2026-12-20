@@ -1,3 +1,4 @@
+import { pendingInteractionResolutionSchema } from "@get-bb/plugin-sdk/provider-bridge";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1506,6 +1507,7 @@ describe("approvals and questions in Slack", () => {
     });
     expect(t.buttons(post).map((button) => [button.text.text, button.style])).toEqual([
       ["Разрешить", "primary"],
+      ["Разрешить в этой задаче", undefined],
       ["Отклонить", "danger"],
     ]);
     await t.press(post, 0);
@@ -1528,10 +1530,10 @@ describe("approvals and questions in Slack", () => {
   it("denies; a second press is told the request is closed, a stranger's press does nothing", async () => {
     const t = await asked();
     const post = (await t.ask(command("rm -rf build")))!;
-    await t.press(post, 1, OTHER);
+    await t.press(post, 2, OTHER);
     expect(t.resolutions).toEqual([]);
     expect(t.slack.calls).toEqual([]);
-    await t.press(post, 1);
+    await t.press(post, 2);
     expect(t.resolutions.map((each) => each.resolution)).toEqual([{ decision: "deny" }]);
     expect(t.updates()[0]!.args.text).toMatch(/✗ Отклонил Kira$/u);
     await t.press(post, 0);
@@ -1539,6 +1541,71 @@ describe("approvals and questions in Slack", () => {
       ["chat.postEphemeral", { channel: DM, user: OWNER, text: slackText.ru.closed }],
     ]);
     expect(t.state.resolveCalls).toBe(1);
+  });
+
+  it("allows in this task for the rest of the session, and only on the owner's press", async () => {
+    const t = await asked();
+    const post = (await t.ask(command("pnpm test")))!;
+    await t.press(post, 1, OTHER);
+    expect(t.resolutions).toEqual([]);
+    await t.press(post, 1);
+    const [only] = t.resolutions;
+    expect(only?.resolution).toEqual({ decision: "allow_for_session", grantedPermissions: null });
+    expect(pendingInteractionResolutionSchema.safeParse(only?.resolution).success).toBe(true);
+    expect(t.updates().map((update) => update.args.text)).toEqual([
+      `${post.text as string}\n\n✓ Разрешил в этой задаче Kira`,
+    ]);
+  });
+
+  it.each([
+    [
+      "a tool call",
+      ["Разрешить", "Разрешить в этой задаче", "Отклонить"],
+      {
+        kind: "approval",
+        availableDecisions: ["allow_once", "allow_for_session", "deny"],
+        reason: null,
+        subject: {
+          kind: "tool_use",
+          itemId: "item_1",
+          tool: "Bash",
+          presentation: { icon: { glyph: "x" }, label: { pending: "Run", completed: "Ran" } },
+        },
+      },
+    ],
+    [
+      "a command that needs network access for the session",
+      ["Разрешить", "Отклонить"],
+      {
+        ...command("curl example.com"),
+        subject: {
+          ...command("curl example.com").subject,
+          sessionGrant: { network: { enabled: true }, fileSystem: null },
+        },
+      },
+    ],
+    [
+      "a file change that needs a write root for the session",
+      ["Разрешить", "Отклонить"],
+      {
+        ...command("x"),
+        subject: {
+          kind: "file_change",
+          itemId: "item_1",
+          writeScope: "/srv/data",
+          sessionGrant: { network: null, fileSystem: { read: [], write: ["/srv/data"] } },
+        },
+      },
+    ],
+    [
+      "a request that cannot be allowed for the session",
+      ["Разрешить", "Отклонить"],
+      { ...command("pnpm test"), availableDecisions: ["allow_once", "deny"] },
+    ],
+  ])("offers %s the buttons %j", async (_name, labels, payload) => {
+    const t = await asked();
+    const post = (await t.ask(payload))!;
+    expect(t.buttons(post).map((button) => button.text.text)).toEqual(labels);
   });
 
   it("tells an unknown request or another message's button that it is closed", async () => {

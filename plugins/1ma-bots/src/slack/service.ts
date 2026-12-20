@@ -1127,9 +1127,11 @@ export function createSlack(host: SlackHost) {
       prompt,
       choice.outcome === "allowed"
         ? language.allowedBy(owner.name)
-        : choice.outcome === "denied"
-          ? language.deniedBy(owner.name)
-          : language.chosenBy(choice.label, presser.name),
+        : choice.outcome === "allowedInTask"
+          ? language.allowedInTaskBy(owner.name)
+          : choice.outcome === "denied"
+            ? language.deniedBy(owner.name)
+            : language.chosenBy(choice.label, presser.name),
     );
   };
 

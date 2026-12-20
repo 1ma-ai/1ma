@@ -1,3 +1,4 @@
+import { pendingInteractionResolutionSchema } from "@get-bb/plugin-sdk/provider-bridge";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1744,7 +1745,9 @@ describe("approvals and questions in Telegram", () => {
       inline_keyboard: { text: string; callback_data: string }[][];
     };
     expect(markup.inline_keyboard.map((row) => row.map((button) => button.text))).toEqual([
-      ["Разрешить", "Отклонить"],
+      ["Разрешить"],
+      ["Разрешить в этой задаче"],
+      ["Отклонить"],
     ]);
     expect(await t.press(sent, 0)).toEqual({ callback_query_id: expect.any(String) });
     expect(t.resolutions).toEqual([
@@ -1767,14 +1770,75 @@ describe("approvals and questions in Telegram", () => {
   it("denies, and answers a second press or a stranger's press with nothing done", async () => {
     const t = await paired();
     const sent = await t.ask(command("rm -rf build"));
-    expect(await t.press(sent, 1, STRANGER)).toEqual({ callback_query_id: expect.any(String) });
+    expect(await t.press(sent, 2, STRANGER)).toEqual({ callback_query_id: expect.any(String) });
     expect(t.resolutions).toEqual([]);
-    await t.press(sent, 1);
+    await t.press(sent, 2);
     expect(t.resolutions.map((each) => each.resolution)).toEqual([{ decision: "deny" }]);
     expect(t.edits().at(-1)?.text).toMatch(/✗ Отклонил Kira$/u);
     expect(await t.press(sent, 0)).toMatchObject({ text: telegramText.ru.closed });
     expect(t.resolutions).toHaveLength(1);
     expect(t.state.resolveCalls).toBe(1);
+  });
+
+  it("allows in this task for the rest of the session, and only on the owner's press", async () => {
+    const t = await paired();
+    const sent = await t.ask(command("pnpm test"));
+    await t.press(sent, 1, STRANGER);
+    expect(t.resolutions).toEqual([]);
+    await t.press(sent, 1);
+    const [only] = t.resolutions;
+    expect(only?.resolution).toEqual({ decision: "allow_for_session", grantedPermissions: null });
+    expect(pendingInteractionResolutionSchema.safeParse(only?.resolution).success).toBe(true);
+    expect(t.edits().map((edit) => edit.text)).toEqual([
+      `${sent.params.text as string}\n\n✓ Разрешил в этой задаче Kira`,
+    ]);
+  });
+
+  const grant = { network: { enabled: true }, fileSystem: null };
+  it.each([
+    [
+      "a tool call",
+      [["Разрешить"], ["Разрешить в этой задаче"], ["Отклонить"]],
+      {
+        kind: "approval",
+        availableDecisions: ["allow_once", "allow_for_session", "deny"],
+        reason: null,
+        subject: {
+          kind: "tool_use",
+          itemId: "item_1",
+          tool: "Bash",
+          presentation: { icon: { glyph: "x" }, label: { pending: "Run", completed: "Ran" } },
+        },
+      },
+    ],
+    [
+      "a command that needs network access for the session",
+      [["Разрешить", "Отклонить"]],
+      { ...command("curl example.com"), subject: { ...command("x").subject, sessionGrant: grant } },
+    ],
+    [
+      "a file change that needs a write root for the session",
+      [["Разрешить", "Отклонить"]],
+      {
+        ...command("x"),
+        subject: {
+          kind: "file_change",
+          itemId: "item_1",
+          writeScope: "/srv/data",
+          sessionGrant: { network: null, fileSystem: { read: [], write: ["/srv/data"] } },
+        },
+      },
+    ],
+    [
+      "a request that cannot be allowed for the session",
+      [["Разрешить", "Отклонить"]],
+      { ...command("pnpm test"), availableDecisions: ["allow_once", "deny"] },
+    ],
+  ])("offers %s the buttons %j", async (_name, rows, payload) => {
+    const t = await paired();
+    const sent = await t.ask(payload);
+    const markup = sent.params.reply_markup as { inline_keyboard: { text: string }[][] };
+    expect(markup.inline_keyboard.map((row) => row.map((button) => button.text))).toEqual(rows);
   });
 
   it("tells a press of a request answered in 1ma so, without answering again", async () => {

@@ -66,6 +66,7 @@ Tool `bot_send_file` for the bot's tasks, in `src/chat/` with a Telegram and a S
 - Buttons reuse the indexed prompt choices `p:<id>:<index>` (Telegram callback data under 64 bytes; Slack action id the same form).
 - After the press the card edits to "✓ Allowed in this task by NAME" (text below). Owner-only, as now.
 - Tests: Claude Code tool use with `allow_for_session` -> three buttons, press resolves with that decision and null grant; Codex command with a null `sessionGrant` -> three buttons; Codex command with a network grant and a file change with a write-root grant -> two buttons; payload without `allow_for_session` -> two buttons as before; `permission_grant` -> 1ma; non-owner press refused. The resolution shape is checked against the SDK's `pendingInteractionResolutionSchema`.
+- As built: the third button is offered for a subject whose session grant is null (a command or file change with `sessionGrant: null`, any plan or tool call, which carry none). In Telegram two buttons stay side by side and three go one under another, so the longer words are not cut; in Slack the third button has no colour, Allow stays the one primary button. The press goes through the same owner check and indexed choice as Allow and Deny.
 
 ### Step 5. Routines of the bot in the task's Info panel
 

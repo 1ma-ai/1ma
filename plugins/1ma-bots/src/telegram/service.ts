@@ -1338,9 +1338,11 @@ export function createTelegram(host: TelegramHost) {
       prompt,
       choice.outcome === "allowed"
         ? language.allowedBy(name)
-        : choice.outcome === "denied"
-          ? language.deniedBy(name)
-          : language.chosenBy(choice.label, name),
+        : choice.outcome === "allowedInTask"
+          ? language.allowedInTaskBy(name)
+          : choice.outcome === "denied"
+            ? language.deniedBy(name)
+            : language.chosenBy(choice.label, name),
     );
     await answer();
   };
@@ -1673,7 +1675,10 @@ export function createTelegram(host: TelegramHost) {
           ...(!toOwner && placed(placeOf(bot, conversation))),
           ...(buttons.length > 0 && {
             reply_markup: {
-              inline_keyboard: toOwner ? [buttons] : buttons.map((button) => [button]),
+              // Allow and Deny side by side; a third button's longer words
+              // would be cut in one row, so three go one under another.
+              inline_keyboard:
+                toOwner && buttons.length <= 2 ? [buttons] : buttons.map((button) => [button]),
             },
           }),
         });
