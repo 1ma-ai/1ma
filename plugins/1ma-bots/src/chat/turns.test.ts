@@ -127,6 +127,32 @@ describe("turnRequests", () => {
     expect(await turnRequests(newestFirst(rows), { turnId: "t3" })).toBeNull();
   });
 
+  it("returns an open turn only while it runs and nothing newer waits to start", async () => {
+    const open = (rows: TurnEventRow[]) => turnRequests(newestFirst(rows), { open: true });
+    const chat = { id: "t1", requests: [{ id: "r1", origin: PLUGIN, texts: ["chat"] }] };
+    const running = history([{ ...chat, completed: false }]);
+    expect((await open(running))?.[0]?.originPluginId).toBe(PLUGIN);
+    const ended = history([chat]);
+    expect(await open(ended)).toBeNull();
+    // The owner's request from 1ma, sent after the chat turn ended and not started yet.
+    const typed: TurnEventRow[] = [
+      ...ended,
+      {
+        type: "client/turn/requested",
+        scope: { kind: "thread" },
+        data: { requestId: "r9", input: [{ type: "text", text: "from 1ma" }] },
+      },
+    ];
+    expect(await open(typed)).toBeNull();
+    expect(await open([...running, typed.at(-1)!])).toBeNull();
+    // A tool call's turn running inside the chat turn leaves it the open one.
+    const tool = history([
+      { ...chat, completed: false },
+      { id: "sub", requests: [], parentToolCallId: "call_1", completed: false },
+    ]);
+    expect((await open(tool))?.[0]?.groups).toEqual([[{ type: "text", text: "chat" }]]);
+  });
+
   it("finds nothing for a tool call's turn picked by its id", async () => {
     const rows = history([
       { id: "t1", requests: [{ id: "r1", origin: PLUGIN, texts: ["a"] }], completed: false },

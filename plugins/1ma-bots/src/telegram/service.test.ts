@@ -31,8 +31,9 @@ import {
 } from "./service.js";
 import type { InboundFile } from "./media.js";
 import { DETAIL_MAX } from "./prompts.js";
-import { MESSAGES_KEPT_MS, TelegramStore } from "./store.js";
+import { chainKey, MESSAGES_KEPT_MS, TelegramStore } from "./store.js";
 import { inputHash, pluginInputsOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
+import type { QueuedInput } from "../chat/stop.js";
 
 const PLUGIN = "1ma-bots";
 const ROOT = "/storage/thr_a";
@@ -252,7 +253,20 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
   const interactions = new Map<string, string>();
   const resolutions: { threadId: string; interactionId: string; resolution: unknown }[] = [];
   const writes: unknown[] = [];
+  // Tasks' status for a stop from the chat (idle unless set), their queued
+  // messages, the stops asked for and the queued messages dropped.
+  const statuses = new Map<string, string>();
+  const queued = new Map<string, QueuedInput[]>();
+  const stopCalls: string[] = [];
+  const droppedQueued: string[] = [];
+  const drainedQueued: string[] = [];
   const state = {
+    stopAnswer: "idle",
+    // What a look at the queued messages, or a drop of one, waits on.
+    duringQueued: async (): Promise<void> => {},
+    duringDrop: async (): Promise<void> => {},
+    // False once the task's newest turn ended or a newer request waits.
+    openTurn: true,
     routine: "",
     allowOutward: true,
     failSend: false,
@@ -334,6 +348,9 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
       }
       const files = attached.map((item) => uploads.get(item)!);
       sentToThreads.push({ threadId, message, ...(files.length > 0 && { files }) });
+      // bb's next turn takes this message and what still waits in the queue.
+      drainedQueued.push(...(queued.get(threadId) ?? []).map((row) => row.id));
+      queued.delete(threadId);
     },
     missingStart: () => state.missing,
     transcribe: async (file) => heard.get(file.name) ?? null,
@@ -357,6 +374,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     },
     turnRequests: async (threadId, pick) => {
       picks.push(pick);
+      if ("open" in pick && !state.openTurn) return null;
       return turns.get(threadId) ?? null;
     },
     threadTitle: async () => {
@@ -374,6 +392,27 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
       resolutions.push({ threadId, interactionId, resolution });
     },
     interactionStatus: async (_threadId, interactionId) => interactions.get(interactionId) ?? null,
+    stops: {
+      status: async (threadId) =>
+        owners.has(threadId) ? (statuses.get(threadId) ?? "idle") : null,
+      stop: async (threadId) => {
+        stopCalls.push(threadId);
+        statuses.set(threadId, state.stopAnswer);
+        return state.stopAnswer;
+      },
+      queued: async (threadId) => {
+        await state.duringQueued();
+        return queued.get(threadId) ?? [];
+      },
+      dropQueued: async (threadId, queuedMessageId) => {
+        await state.duringDrop();
+        droppedQueued.push(queuedMessageId);
+        queued.set(
+          threadId,
+          (queued.get(threadId) ?? []).filter((row) => row.id !== queuedMessageId),
+        );
+      },
+    },
   });
   const tool = (name: string) => telegram.tools.find((each) => each.name === name)!;
   const call = async (name: string, input: unknown = {}, threadId = "thr_a") => {
@@ -463,6 +502,11 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     picks,
     interactions,
     resolutions,
+    statuses,
+    queued,
+    stopCalls,
+    droppedQueued,
+    drainedQueued,
     state,
     handoffs,
     telegram,
@@ -516,11 +560,11 @@ describe("connecting a Telegram bot", () => {
     expect(botRow(t.db)).toMatchObject({ token: TOKEN, state: "waiting_for_pair" });
     expect(t.files.size).toBe(0);
     expect(t.api.sent("deleteWebhook")[0]?.params).toEqual({ drop_pending_updates: true });
+    await vi.waitFor(() => expect(t.api.sent("getUpdates").length).toBeGreaterThan(0));
     expect(t.api.sent("setMyCommands").map((each) => each.params.language_code)).toEqual([
       undefined,
       "ru",
     ]);
-    await vi.waitFor(() => expect(t.api.sent("getUpdates").length).toBeGreaterThan(0));
     expect(t.leaks()).toEqual([]);
     expect(t.warnings.join("\n")).not.toContain(result.pairCode);
   });
@@ -2432,11 +2476,19 @@ describe("people the owner lets write", () => {
     await t.pair();
     const scoped = () =>
       t.api.sent("setMyCommands").filter((each) => each.params.scope !== undefined);
+    const everyone = () =>
+      t.api
+        .sent("setMyCommands")
+        .filter((each) => each.params.scope === undefined)
+        .map((each) => each.params.language_code);
     expect(scoped()).toHaveLength(1);
+    expect(everyone()).toEqual([undefined, "ru"]);
     t.serving.abort();
     await t.served;
     const again = setup({ db: t.db, api: t.api });
     await vi.waitFor(() => expect(scoped()).toHaveLength(2));
+    // A bot paired before a new command gets everyone's new menu too.
+    expect(everyone()).toEqual([undefined, "ru", undefined, "ru"]);
     await again.deliver(t.message({ ...OWNER, language_code: "en" }, "/help"));
     expect(scoped()).toHaveLength(3);
     expect(scoped().at(-1)?.params.commands).toEqual(telegramText.en.ownerCommands);
@@ -2566,6 +2618,158 @@ describe("people the owner lets write", () => {
     expect(await fileTool(t, t.telegram.files)(thread)).toBe(
       telegramAgentText.sendFailed("403 Forbidden: bot was blocked by the user"),
     );
+  });
+  describe("stop from the chat", () => {
+    // A task the person's message started, now running.
+    const running = async (t: Setup, from: TelegramUser) => {
+      await t.deliver(t.message(from, "make the report"));
+      t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+      t.statuses.set("thr_t1", "active");
+      t.api.calls.splice(0);
+    };
+    const replies = (t: Setup) => t.api.sent("sendMessage").map((each) => each.params.text);
+
+    it("stops the owner's running task, drops only this chat's queued messages and keeps /stop from the task", async () => {
+      const t = await withIvan();
+      await running(t, OWNER);
+      await t.deliver(t.message(OWNER, "and add a chart"));
+      const waiting = t.sentToThreads[0]!.message;
+      t.queued.set("thr_t1", [
+        { id: "q_chat", originPluginId: PLUGIN, text: waiting },
+        { id: "q_app", originPluginId: null, text: waiting },
+        { id: "q_letter", originPluginId: PLUGIN, text: "A letter from another bot." },
+      ]);
+      t.api.calls.splice(0);
+      await t.deliver(t.message(OWNER, "/stop"));
+      expect(t.stopCalls).toEqual(["thr_t1"]);
+      expect(t.droppedQueued).toEqual(["q_chat"]);
+      expect(replies(t)).toEqual([telegramText.ru.stopped]);
+      expect(t.sentToThreads).toHaveLength(1);
+      expect(t.started).toHaveLength(1);
+      await t.deliver(t.message(OWNER, "do the summary instead"));
+      expect(t.sentToThreads.at(-1)?.threadId).toBe("thr_t1");
+      expect(t.sentToThreads.at(-1)?.message).toContain("do the summary instead");
+      // The next turn runs what was left in the queue, without the dropped message.
+      expect(t.drainedQueued).toEqual(["q_app", "q_letter"]);
+    });
+
+    it("never repeats a stop whose answer Telegram refused, even once a new turn runs", async () => {
+      const t = await withIvan();
+      await running(t, OWNER);
+      t.state.stopAnswer = "active";
+      t.api.fail("sendMessage", { status: 500 });
+      await t.deliver(t.message(OWNER, "/stop"), t.message(OWNER, "now the summary"));
+      expect(t.stopCalls).toEqual(["thr_t1"]);
+      expect(replies(t)).toEqual([telegramText.ru.stopped]);
+      expect(t.sentToThreads.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    });
+
+    it("stops, behind a message whose delivery failed once, after that message and drops it", async () => {
+      const t = await withIvan();
+      await running(t, OWNER);
+      t.state.sendFails = 1;
+      t.state.duringQueued = async () => {
+        t.queued.set("thr_t1", [
+          { id: "q_retried", originPluginId: PLUGIN, text: t.sentToThreads[0]!.message },
+        ]);
+      };
+      await t.deliver(t.message(OWNER, "and add a chart"), t.message(OWNER, "/stop"));
+      expect(t.sentToThreads.map((each) => each.message.split("\n").at(-1))).toEqual([
+        "and add a chart",
+      ]);
+      expect(t.droppedQueued).toEqual(["q_retried"]);
+      expect(t.stopCalls).toEqual(["thr_t1"]);
+    });
+
+    it("keeps a person from stopping their turn once it ended or a newer request waits", async () => {
+      const t = await withIvan();
+      await running(t, IVAN);
+      t.state.openTurn = false;
+      await t.deliver(t.message(IVAN, "/stop"));
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([]);
+      expect(t.picks.at(-1)).toEqual({ open: true });
+    });
+
+    it("stops nothing once the person loses access while the stop looks at the queue", async () => {
+      const t = await withIvan();
+      await running(t, IVAN);
+      t.state.duringQueued = async () => {
+        new TelegramStore(t.db).removePerson("bot_a", IVAN.id);
+      };
+      await t.deliver(t.message(IVAN, "/stop"));
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([]);
+    });
+
+    it("drops nothing more and stops nothing once the turn changes during a drop", async () => {
+      const t = await withIvan();
+      await running(t, IVAN);
+      await t.deliver(t.message(IVAN, "add a chart"), t.message(IVAN, "and a table"));
+      const [chart, table] = t.sentToThreads.map((each) => each.message);
+      t.queued.set("thr_t1", [
+        { id: "q_chart", originPluginId: PLUGIN, text: chart! },
+        { id: "q_table", originPluginId: PLUGIN, text: table! },
+      ]);
+      t.state.duringDrop = async () => {
+        t.turns.set("thr_t1", [
+          { originPluginId: null, groups: [[{ type: "text", text: "typed in 1ma" }]] },
+        ]);
+      };
+      t.api.calls.splice(0);
+      await t.deliver(t.message(IVAN, "/stop"));
+      expect(t.droppedQueued).toEqual(["q_chart"]);
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([]);
+    });
+
+    it("says nothing is running when the task is idle or there is none, and stops nothing", async () => {
+      const t = await withIvan();
+      await t.deliver(t.message(IVAN, "/stop"));
+      await t.deliver(t.message(IVAN, "make the report"));
+      t.api.calls.splice(0);
+      await t.deliver(t.message(IVAN, "/stop"));
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([telegramText.en.nothingRunning]);
+    });
+
+    it("lets a person stop a turn of their own chat that they alone wrote", async () => {
+      const t = await withIvan();
+      await running(t, IVAN);
+      await t.deliver(t.message(IVAN, "/stop"));
+      expect(t.stopCalls).toEqual(["thr_t1"]);
+      expect(replies(t)).toEqual([telegramText.en.stopped]);
+      expect(t.sentToThreads).toEqual([]);
+    });
+
+    it("keeps a person from stopping the owner's 1ma turn in their chat's task, silently", async () => {
+      const t = await withIvan();
+      await running(t, IVAN);
+      t.turns.set("thr_t1", [
+        { originPluginId: null, groups: [[{ type: "text", text: "typed in 1ma" }]] },
+      ]);
+      await t.deliver(t.message(IVAN, "/stop"));
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([]);
+      await t.deliver(t.message(STRANGER, "/stop"));
+      await t.deliver(
+        t.message(STRANGER, "", {
+          text: undefined,
+          caption: "/stop",
+          photo: [{ file_id: "shot", width: 1, height: 1 }],
+        }),
+      );
+      expect(t.stopCalls).toEqual([]);
+      expect(t.api.calls.filter((each) => each.params.chat_id === STRANGER.id)).toEqual([]);
+    });
+
+    it("puts /stop in the menu and the help line", async () => {
+      const t = await withIvan();
+      await t.deliver(t.message(IVAN, "/help"));
+      expect(replies(t).at(-1)).toContain("/stop stops the current task.");
+      expect(telegramText.en.commands.map((each) => each.command)).toContain("stop");
+      expect(telegramText.ru.ownerCommands.map((each) => each.command)).toContain("stop");
+    });
   });
 });
 
@@ -4151,6 +4355,107 @@ describe("groups", () => {
     await t.deliver(say(t, IVAN, "here is a link instead", { reply_to_message: botMessage(500) }));
     expect(t.started).toHaveLength(1);
     expect(t.sentToThreads.map((each) => each.threadId)).toEqual(["thr_t1"]);
+  });
+
+  describe("stop from the group", () => {
+    const running = async (allGroupMembers = false) => {
+      const t = await inGroup(allGroupMembers);
+      const first = say(t, IVAN, "@notifier_bot make the report");
+      await t.deliver(first);
+      t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+      t.statuses.set("thr_t1", "active");
+      t.api.calls.splice(0);
+      const stop = (from: TelegramUser) =>
+        t.deliver(say(t, from, "/stop@notifier_bot", { reply_to_message: first.message }));
+      return { t, stop, first };
+    };
+    const replies = (t: Setup) => t.api.sent("sendMessage").map((each) => each.params.text);
+
+    it("lets the person who alone wrote the chain stop its task, answering in the group", async () => {
+      const { t, stop } = await running();
+      await stop(IVAN);
+      expect(t.stopCalls).toEqual(["thr_t1"]);
+      expect(replies(t)).toEqual([telegramText.en.stopped]);
+      expect(t.api.sent("sendMessage")[0]?.params.chat_id).toBe(GROUP.id);
+      expect(t.sentToThreads).toEqual([]);
+    });
+
+    it("goes on in the same chain when someone replies to its answer", async () => {
+      const { t, stop } = await running();
+      t.api.results.set("sendMessage", (params) => ({
+        message_id: 777,
+        date: 0,
+        chat: { id: params.chat_id, type: "group" },
+      }));
+      await stop(IVAN);
+      expect(replies(t)).toEqual([telegramText.en.stopped]);
+      await t.deliver(say(t, IVAN, "go on with the table", { reply_to_message: botMessage(777) }));
+      expect(t.started).toHaveLength(1);
+      expect(t.sentToThreads.map((each) => each.threadId)).toEqual(["thr_t1"]);
+    });
+
+    it("drops only the person's own queued messages of the chain; a later writer stops nothing", async () => {
+      const { t, stop, first } = await running(true);
+      await t.deliver(
+        say(t, IVAN, "@notifier_bot add a chart", { reply_to_message: first.message }),
+        say(t, STRANGER, "@notifier_bot and my numbers", { reply_to_message: first.message }),
+      );
+      const [chart, numbers] = t.sentToThreads.map((each) => each.message);
+      expect(numbers).toContain("and my numbers");
+      t.queued.set("thr_t1", [
+        { id: "q_ivan", originPluginId: PLUGIN, text: chart! },
+        { id: "q_other", originPluginId: PLUGIN, text: numbers! },
+      ]);
+      t.api.calls.splice(0);
+      await stop(STRANGER);
+      expect(t.droppedQueued).toEqual([]);
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([]);
+      await stop(IVAN);
+      expect(t.droppedQueued).toEqual(["q_ivan"]);
+      expect(t.stopCalls).toEqual(["thr_t1"]);
+      expect(t.queued.get("thr_t1")?.map((row) => row.id)).toEqual(["q_other"]);
+      await t.deliver(
+        say(t, IVAN, "@notifier_bot just the summary", { reply_to_message: first.message }),
+      );
+      expect(t.sentToThreads.at(-1)?.message).toContain("just the summary");
+      expect(t.drainedQueued).toEqual(["q_other"]);
+    });
+
+    it("keeps another member from stopping it, silently, and lets the owner", async () => {
+      const { t, stop } = await running(true);
+      await stop(STRANGER);
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([]);
+      expect(t.sentToThreads).toEqual([]);
+      await stop(OWNER);
+      expect(t.stopCalls).toEqual(["thr_t1"]);
+      expect(replies(t)).toEqual([telegramText.ru.stopped]);
+    });
+
+    it("keeps a person from stopping, from a group chain, a task their own DM turn runs", async () => {
+      const t = await inGroup();
+      await t.deliver(t.message(IVAN, "make the report"));
+      t.turns.set("thr_t1", t.telegramTurn("thr_t1", t.started[0]!.message));
+      t.statuses.set("thr_t1", "active");
+      const store = new TelegramStore(t.db);
+      const chain = chainKey("bot_a", GROUP.id, 900);
+      store.link({ key: chain, botId: "bot_a", chatId: GROUP.id, threadId: "thr_t1" }, t.state.now);
+      store.noteMessage("bot_a", GROUP.id, 900, chain, t.state.now);
+      t.api.calls.splice(0);
+      await t.deliver(
+        say(t, IVAN, "/stop@notifier_bot", { reply_to_message: { ...botMessage(900) } }),
+      );
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([]);
+    });
+
+    it("says nothing is running for a /stop outside any chain", async () => {
+      const { t } = await running();
+      await t.deliver(say(t, IVAN, "/stop@notifier_bot"));
+      expect(t.stopCalls).toEqual([]);
+      expect(replies(t)).toEqual([telegramText.en.nothingRunning]);
+    });
   });
 });
 
