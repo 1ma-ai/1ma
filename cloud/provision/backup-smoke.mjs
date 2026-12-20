@@ -70,28 +70,23 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     response.once("close", () => active--);
   };
   requests.subscribe(observe);
-  // Trust only the additional local test CA in the spawned server, whose
-  // production launcher deliberately clears inherited environment variables.
-  const fixture = (path, input) =>
-    execFileSync("sudo", ["tee", path], { input, stdio: ["pipe", "ignore", "inherit"] });
-  fixture(
-    "/run/webhook-ca.mjs",
-    `
-    import children from "node:child_process";
-    import {syncBuiltinESMExports} from "node:module";
-    const spawn=children.spawn;
-    children.spawn=(cmd,args,options)=>{
-      if(args?.[0]?.endsWith("/bb-app/dist/bb-app.js")) options.env.NODE_EXTRA_CA_CERTS="/opt/cert.pem";
-      return spawn(cmd,args,options);
-    };
-    syncBuiltinESMExports();
-  `,
-  );
-  fixture(
-    "/run/systemd/system/company.service.d/webhook.conf",
-    "[Service]\nEnvironment=NODE_OPTIONS=--import=/run/webhook-ca.mjs\n",
-  );
-  system("daemon-reload");
+  const cli = (entry, ...args) =>
+    sudo(
+      "-u",
+      "cloud-service",
+      "env",
+      "-i",
+      "-C",
+      "/var/lib/1ma",
+      "HOME=/var/lib/1ma",
+      "BB_SERVER_URL=http://127.0.0.1:38886",
+      "BB_DATA_DIR=/var/lib/1ma/data",
+      "PATH=/usr/bin:/bin",
+      "/opt/company/service/bin/node",
+      "/opt/company/service/node_modules/bb-app/dist/" + entry,
+      ...args,
+    );
+  cli("bb-app.js", "env", "set", "NODE_EXTRA_CA_CERTS", "/opt/cert.pem");
   assert.equal((await request("restart")).ok, true);
   let deliveries = 0;
   const sink = createServer(
@@ -125,24 +120,7 @@ export async function exerciseBackup(controller, fake, request, telegram) {
       "-c",
       "import sqlite3;print(sqlite3.connect('file:/var/lib/1ma/data/plugins/1ma-bots/data.db?mode=ro', uri=True).execute('SELECT id FROM bots').fetchone()[0])",
     );
-    const pkg = (...args) =>
-      JSON.parse(
-        sudo(
-          "-u",
-          "cloud-service",
-          "env",
-          "-i",
-          "HOME=/var/lib/1ma",
-          "BB_SERVER_URL=http://127.0.0.1:38886",
-          "BB_DATA_DIR=/var/lib/1ma/data",
-          "PATH=/usr/bin:/bin",
-          "/opt/company/service/bin/node",
-          "/opt/company/service/node_modules/bb-app/dist/bb.js",
-          "bot",
-          "package",
-          ...args,
-        ),
-      );
+    const pkg = (...args) => JSON.parse(cli("bb.js", "bot", "package", ...args));
     const base = pkg("export", bot);
     const updated = {
       ...base,
