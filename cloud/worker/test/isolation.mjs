@@ -52,6 +52,14 @@ async function smoke(task) {
     assert.equal((await request(1, "initialize", { protocolVersion: 1 })).protocolVersion, 1);
     const { sessionId } = await request(2, "session/new", { cwd: "/", mcpServers: [] });
     assert.ok(sessionId);
+    const reopen = async (id) => {
+      const result = await request(id, "session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "smoke" }],
+      });
+      return result.reopened;
+    };
+    if (task === "relaunch") return await reopen(3);
     if (task) {
       const folder = "/var/lib/1ma/data/thread-storage/thr_fixture/Attachments";
       mkdirSync(folder, { recursive: true });
@@ -75,6 +83,7 @@ async function smoke(task) {
       assert.equal(result.stopReason, "end_turn");
       assert.deepEqual(result.documents, ["invoice,42"]);
       assert.deepEqual(result.limit, { context: 32768, output: 8192 });
+      return await reopen(4);
     }
   } finally {
     child.stdin.end();
@@ -242,7 +251,9 @@ const isolated = (report) => {
 model.listen(18443, "127.0.0.1");
 try {
   await smoke(false);
-  await smoke(true);
+  const nextTurn = await smoke(true);
+  const nextLaunch = await smoke("relaunch");
+  assert.deepEqual([nextTurn, nextLaunch], ["invoice,42", "invoice,42"]);
   const control = await turn(true);
   assert.equal(control.connectListed, true);
   assert.equal(control.webhookListed, false);

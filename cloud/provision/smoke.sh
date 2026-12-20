@@ -21,6 +21,8 @@ if group.is_dir():
     for name in ("memory.events", "pids.events"):
         print(name, (group / name).read_text())
     print("launch groups", len(list(group.glob("[0-9]*"))))
+    for child in group.glob("[0-9]*"):
+        print("launch memory.max", (child / "memory.max").read_text().strip())
 with sqlite3.connect("file:/var/lib/1ma-proxy/usage.db?mode=ro", uri=True) as db:
     print("model calls", db.execute("select count(*) from usage where purpose='chat'").fetchone()[0])
 with sqlite3.connect("file:/var/lib/1ma/data/bb.db?mode=ro", uri=True) as db:

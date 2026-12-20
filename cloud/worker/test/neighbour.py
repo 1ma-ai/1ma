@@ -33,10 +33,10 @@ with ExitStack() as stack:
     idle = launch("idle")
     hog = launch("hog")
     child = workers / str(hog.pid)
-    if child.exists():
-        assert int((child / "memory.max").read_text()) == 1024**3
-        assert int((child / "pids.max").read_text()) == 128
-        (child / "memory.max").write_text(str(128 * 1024**2))
+    assert (child / "memory.max").read_text().strip() == "max"
+    assert (child / "memory.oom.group").read_text().strip() == "1"
+    assert int((child / "pids.max").read_text()) == 128
+    assert int((workers / "memory.max").read_text()) == 256 * 1024**2
     ask(hog, "session/prompt")
     assert hog.wait(timeout=20) != 0
     assert idle.poll() is None, "idle neighbour was killed"

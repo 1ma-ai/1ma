@@ -37,23 +37,24 @@ export function mediaReply({ messages, tools }) {
   console.log("Vendor media check", {
     sawPhoto, sawInvoice, followup, extracted, attempted,
     staged: Boolean(path),
-    shell: tools?.some((tool) => tool.function.name === "bash"),
+    shell: tools?.some((tool) => tool.function.name === "shell"),
     imageFiltered: history.includes("does not support image input"),
     pdfFiltered: history.includes("does not support pdf input"),
     missingProgram: history.includes("command not found"),
+    denied: history.includes("permission") || history.includes("rejected"),
   });
   if (followup) return sawPhoto && sawInvoice ? "History retained" : "Missing history";
   if (!sawInvoice) return "Photo received";
   if (extracted) return "Total is 753";
-  if (!attempted && path && tools?.some((tool) => tool.function.name === "bash")) {
+  if (!attempted && path && tools?.some((tool) => tool.function.name === "shell")) {
     return {
       role: "assistant",
       content: null,
       tool_calls: [{
         id: "call_invoice", type: "function",
         function: {
-          name: "bash",
-          arguments: JSON.stringify({command: "pdftotext " + path + " -", description: "Read invoice text"}),
+          name: "shell",
+          arguments: JSON.stringify({command: "pdftotext " + path + " -"}),
         },
       }],
     };

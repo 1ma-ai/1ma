@@ -137,14 +137,19 @@ for line in sys.stdin:
             if not model():
                 raise RuntimeError("Proxy self-test failed")
             docs = []
+            prior = Path("prior-link")
+            previous = Path(prior.read_text()) if prior.exists() else None
+            reopened = previous.read_text() if previous and readable(previous) else None
             for part in msg["params"]["prompt"]:
                 if part["type"] == "resource_link":
                     path = Path(unquote(urlsplit(part["uri"]).path))
                     if readable(path):
                         docs.append(path.read_text())
+                        prior.write_text(str(path))
             config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
             limit = config["provider"]["company"]["models"]["company"].get("limit")
-            send(id=msg["id"], result={"stopReason": "end_turn", "documents": docs, "limit": limit})
+            send(id=msg["id"], result={"stopReason": "end_turn", "documents": docs, "limit": limit,
+                                     "reopened": reopened})
             continue
         report = probe(msg["params"], session, server)
         text = "REPLY_" + json.dumps(report).encode().hex() + "_END"
