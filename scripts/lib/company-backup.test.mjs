@@ -45,6 +45,13 @@ store = base/"store"
 if command == "backup":
     shutil.copytree(".", store, symlinks=True, dirs_exist_ok=True)
 elif command == "snapshots":
+    if args[-1] == "1ma-pre-update":
+        print(json.dumps([{"id":"c"*64,"tags":["1ma-pre-update","newer"]},
+                          {"id":"${snapshot}","tags":["1ma-pre-update","kept"]}]))
+        sys.exit(0)
+    if args[-1].startswith("1ma-pre-update,"):
+        print(json.dumps([{"id":"${snapshot}"}]))
+        sys.exit(0)
     assert args == ["--json", "--tag", "1ma-nightly"]
     print(json.dumps([
         {"id":"${snapshot}", "time":"2026-09-11T00:00:00Z"},
@@ -66,6 +73,11 @@ base = Path(__file__).parent
 with (base/"units").open("a") as log:
     print(" ".join(sys.argv[1:]), file=log)
 if sys.argv[1] in {"start", "stop", "is-active"}: sys.exit(0)
+if sys.argv[1] == "reset-failed":
+    unit = base/sys.argv[2]
+    assert unit.read_text()=="failed"
+    unit.write_text("inactive")
+    sys.exit(0)
 assert sys.argv[1] == "show"
 unit = base/sys.argv[-1]
 print(unit.read_text() if unit.exists() else "inactive")
@@ -265,7 +277,7 @@ test("group or world access and symlinked credentials fail before restic", (t) =
 test("restore requires both services stopped and fails closed on uncertain state", (t) => {
   const { dir, target, run, calls } = fixture(t);
   for (const unit of ["company.service", "1ma-proxy.service"]) {
-    for (const status of ["active", "activating", "unknown"]) {
+    for (const status of ["active", "activating", "unknown", "failed"]) {
       writeFileSync(join(dir, unit), status);
       run("restore", ["latest", target], "services-not-stopped");
     }
@@ -380,7 +392,9 @@ test("before the first service start a restored database is held and all pending
   );
   db.close();
   run("backup");
+  writeFileSync(join(dir, "company.service"), "failed");
   run("recover", ["latest"]);
+  assert.equal(readFileSync(join(dir, "company.service"), "utf8"), "inactive");
   const copy = new DatabaseSync(join(folder, "data.db"), { readOnly: true });
   assert.equal(copy.prepare("select * from company_intake").get().paused, 1);
   assert.deepEqual(
@@ -517,4 +531,140 @@ with patch.object(pwd, "getpwnam", return_value=pwd.getpwuid(os.getuid())), \
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(dir, "store/worker/task"), "utf8"), "retained");
+});
+
+test("the matched snapshot requires stopped writers, is uniquely tagged and never counts as a nightly copy", (t) => {
+  const { root, dir, marker, calls } = fixture(t);
+  const checkpoint = () =>
+    spawnSync(
+      "python3",
+      [
+        "-IB",
+        "-c",
+        `
+import runpy,sys
+from pathlib import Path
+b=runpy.run_path("cloud/backup/backup")
+root=Path(sys.argv[1])
+env=b["credentials"](root/"etc/1ma-backup.env")
+print(b["checkpoint"](env,{"service":root/"var/lib/1ma","proxy":root/"var/lib/1ma-proxy","worker":root/"var/lib/1ma-worker"},root/b["STATE"]))
+`,
+        root,
+      ],
+      { encoding: "utf8", env: { PATH: dir + ":/usr/bin:/bin" } },
+    );
+  writeFileSync(join(dir, "company.service"), "active");
+  assert.equal(checkpoint().stderr.trim(), "services-not-stopped");
+  assert.deepEqual(calls(), []);
+  writeFileSync(join(dir, "company.service"), "inactive");
+  const result = checkpoint();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), snapshot);
+  const [copy, list] = calls();
+  assert.equal(calls().length, 2);
+  const tag = copy[copy.indexOf("--tag") + 1];
+  assert.match(tag, /^1ma-pre-update,[a-f0-9]{32}$/);
+  assert.deepEqual(list, ["snapshots", "--json", "--tag", tag]);
+  assert.ok(!existsSync(marker));
+});
+
+test("failed candidate startup can be fenced for restore without accepting an active writer", (t) => {
+  const { root, dir } = fixture(t);
+  const stop = (unitState) => {
+    writeFileSync(join(dir, "company.service"), unitState);
+    return spawnSync(
+      "python3",
+      [
+        "-IB",
+        "-c",
+        `
+import runpy,sys
+from pathlib import Path
+from unittest.mock import patch
+backup=runpy.run_path("cloud/backup/backup")
+release=runpy.run_path("cloud/provision/release")
+stop=release["stop"]
+run=release["run"]
+base=Path(sys.argv[1])
+def command(*args,**kw):
+    return run(*args, cwd=base, **kw)
+with patch.dict(stop.__globals__, run=command, BLOCKED=base/"blocked"):
+    stop(backup)
+`,
+        root,
+      ],
+      { encoding: "utf8", env: { PATH: dir + ":/usr/bin:/bin" } },
+    );
+  };
+  const failed = stop("failed");
+  assert.equal(failed.status, 0, failed.stderr);
+  assert.ok(existsSync(join(root, "blocked")));
+  assert.equal(readFileSync(join(dir, "company.service"), "utf8"), "inactive");
+  const active = stop("active");
+  assert.equal(active.stderr.trim(), "services-not-stopped");
+  assert.equal(readFileSync(join(dir, "company.service"), "utf8"), "active");
+});
+
+function applyFixture(t, scenario) {
+  const { root, dir, calls } = fixture(t);
+  const processResult = spawnSync(
+    "python3",
+    ["-IB", "cloud/provision/release_test.py", root, process.execPath, scenario],
+    { encoding: "utf8", timeout: 15000, env: { PATH: dir + ":/usr/bin:/bin" } },
+  );
+  assert.equal(processResult.status, 0, processResult.stderr);
+  const base = join(root, "opt/company");
+  const builds = readdirSync(join(base, "releases")).sort();
+  const current = readlinkSync(join(base, "current")).split("/").at(-1);
+  return { ...JSON.parse(processResult.stdout), root, builds, current, calls: calls() };
+}
+
+test("a stopped Telegram bot refuses an update before pausing or stopping anything", (t) => {
+  const run = applyFixture(t, "stopped");
+  assert.equal(run.result, "telegram_unavailable");
+  assert.deepEqual(run.units, []);
+  assert.deepEqual(
+    run.checks.map(([, action]) => action),
+    ["state"],
+  );
+  assert.deepEqual(run.calls, []);
+  assert.equal(run.current, "a".repeat(64));
+});
+
+test("persistent Telegram outage rejects the candidate but leaves the old server running with intake resumed", (t) => {
+  const run = applyFixture(t, "outage");
+  assert.equal(run.result, "update_failed");
+  assert.equal(run.running, true);
+  assert.equal(run.current, "a".repeat(64));
+  assert.ok(!existsSync(join(run.root, state, "blocked")));
+  assert.ok(!existsSync(join(run.root, state, "previous")));
+  assert.ok(run.calls.some(([op]) => op === "restore"));
+  assert.equal(readFileSync(join(run.root, "opt/company/current/intake"), "utf8"), "false");
+  assert.deepEqual(run.units.at(-1), ["start", "1ma-health.timer"]);
+});
+
+test("candidate waits through a Telegram network retry and keeps a bounded deadline", (t) => {
+  const run = applyFixture(t, "retry");
+  assert.equal(run.result, "updated");
+  const timeout = run.checks.find(([, action]) => action === "resume")[2];
+  assert.ok(timeout > 150 && timeout <= 200);
+});
+
+test("successful update keeps only current and rollback builds", (t) => {
+  const run = applyFixture(t, "retention");
+  assert.equal(run.result, "updated");
+  assert.equal(run.current, "b".repeat(64));
+  assert.deepEqual(run.builds, ["a".repeat(64), "b".repeat(64)]);
+  const saved = JSON.parse(readFileSync(join(run.root, state, "rollback.json")));
+  assert.equal(saved.source.serviceDigest, "a".repeat(64));
+});
+
+test("checkpoint cleanup retains the exact rollback snapshot even with a newer orphan", (t) => {
+  const run = applyFixture(t, "retention");
+  const saved = JSON.parse(readFileSync(join(run.root, state, "rollback.json")));
+  assert.equal(saved.snapshot, snapshot);
+  assert.deepEqual(
+    run.calls.filter(([op]) => op === "forget"),
+    [["forget", "c".repeat(64)]],
+  );
 });

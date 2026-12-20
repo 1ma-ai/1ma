@@ -1,5 +1,8 @@
 export const usage = {
   list: "",
+  update: " <company>",
+  rollback: " <company>",
+  rollout: "",
   token_prepare: "",
   token_add: " <ticket>",
   key_link: " <company>",
@@ -29,6 +32,12 @@ export const strings = {
   commands: {
     diagnostics:
       "Read unit states, restart counts and the last 1 to 50 error codes. Defaults to 10.",
+    update:
+      "Apply the owner-promoted release to this company. A failed readiness check restores the previous release and data.",
+    rollback:
+      "First ask the owner in 1ma to approve discarding all changes since the named company's last update. Restore the previous release and matched snapshot. Keep intake paused until access has been checked and the owner authorizes resume.",
+    rollout:
+      "Apply the owner-promoted release to active companies. Start with the configured test company and stop at the first failure.",
     restart: "Stop the company service and start it again.",
     pause: "Pause new Telegram work and routines. Active turns finish.",
     resume: "Resume Telegram intake and routines.",

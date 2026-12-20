@@ -1,7 +1,8 @@
 import { exerciseBackup } from "./backup-smoke.mjs";
+import { exerciseUpdates } from "./update-smoke.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, writeFileSync, symlinkSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
@@ -21,6 +22,23 @@ const ssh = join(dir, "operator");
 const gh = execFileSync("which", ["gh"], { encoding: "utf8" }).trim();
 const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 symlinkSync(artifact, join(dir, release));
+const next = join(RUNNER_TEMP, "next");
+copyFileSync(join(artifact, "opencode"), join(next, "opencode"));
+const promote = (folder) => {
+  const pins = {
+    release,
+    serviceDigest: hash(join(folder, "company.tgz")),
+    workerDigest: hash(join(folder, "opencode")),
+  };
+  writeFileSync(join(folder, "promotion.json"), JSON.stringify(pins));
+  return pins;
+};
+const first = promote(artifact),
+  second = promote(next);
+const other = join(dir, "next");
+mkdirSync(other);
+symlinkSync(next, join(other, release));
+const store = (pins) => (pins.serviceDigest === first.serviceDigest ? dir : other);
 execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-f", ssh, "-N", ""]);
 const key = readFileSync(ssh + ".pub", "utf8")
   .split(" ")
@@ -45,6 +63,14 @@ fake.removeAccount = () => command(["delete"]);
 const test = await fixtures();
 const controller = new Controller({
   file: join(dir, "company.db"),
+  canary: "lipa",
+  apply: async (order, target, op) =>
+    (await import("./install.mjs")).apply(
+      { ssh, releases: store(target), current: store(order) },
+      order,
+      target,
+      op,
+    ),
 
   telegramRequest,
   storage: new StorageBox(
@@ -67,9 +93,7 @@ const controller = new Controller({
       output: 300,
       limit: 100000000,
     },
-    release,
-    serviceDigest: hash(join(artifact, "company.tgz")),
-    workerDigest: hash(join(artifact, "opencode")),
+    ...first,
     template: "v1",
     settings: { chainLetters: 17 },
   },
@@ -130,6 +154,7 @@ try {
   assert.notEqual(before, pid());
   assert.equal((await request("resume")).ok, true);
   assert.equal((await request("diagnostics")).units[0].state, "active");
+  await exerciseUpdates(controller, request, test.telegram, artifact, next, second);
   await exerciseBackup(controller, fake, request, test.telegram);
 } finally {
   controller.close();

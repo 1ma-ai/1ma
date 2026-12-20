@@ -21,7 +21,9 @@ import tempfile
 import time
 
 TAG = "1ma-nightly"
+PRE_UPDATE = "1ma-pre-update"
 STATE = "var/lib/1ma-backup"
+SERVICES = ("company.service", "1ma-proxy.service")
 SKIP_DIRS = {".cache", "cache", "__pycache__", "tmp", ".tmp", "temp"}
 SKIP_SUFFIXES = (".tmp", ".temp", ".swp", "~")
 SQLITE = b"SQLite format 3\0"
@@ -164,7 +166,7 @@ def stage_worker(source, folder, owners):
         (Path(work) / "worker").rename(Path(folder) / "worker")
 
 
-def backup(env, roots, state):
+def upload(env, roots, state, tag):
     # StateDirectory may be a separate mount in the service namespace. Keep
     # both private staging directories beside it so rename stays atomic.
     with errors("stage-failed"), tempfile.TemporaryDirectory(dir=state.parent) as folder:
@@ -182,26 +184,69 @@ def backup(env, roots, state):
             "users": {uid: pwd.getpwuid(uid).pw_name for uid in owners["users"]},
             "groups": {gid: grp.getgrgid(gid).gr_name for gid in owners["groups"]},
         }))
-        restic(env, "backup", "--host", socket.gethostname(), "--tag", TAG,
+        restic(env, "backup", "--host", socket.gethostname(), "--tag", tag,
                "--group-by", "tags", ".", cwd=folder)
+
+
+def checkpoint(env, roots, state):
+    require_stopped()
+    tag = PRE_UPDATE + "," + os.urandom(16).hex()
+    upload(env, roots, state, tag)
+    with errors("snapshot-invalid"):
+        row, = json.loads(restic(env, "snapshots", "--json", "--tag", tag))
+        snapshot = row["id"]
+        if not re.fullmatch("[0-9a-f]{64}", snapshot):
+            raise ValueError()
+        return snapshot
+
+
+def forget_checkpoints(env, keep):
+    rows = json.loads(restic(env, "snapshots", "--json", "--tag", PRE_UPDATE))
+    ids = [row["id"] for row in rows if PRE_UPDATE in row["tags"]]
+    if keep is not None and keep not in ids:
+        raise ValueError()
+    if any(not re.fullmatch("[a-f0-9]{64}", item) for item in ids):
+        raise ValueError()
+    obsolete = [item for item in ids if item != keep]
+    if obsolete:
+        # The nightly prune reclaims data blocks after these IDs are forgotten.
+        restic(env, "forget", *obsolete)
+
+
+def backup(env, roots, state):
+    upload(env, roots, state, TAG)
     restic(env, "forget", "--tag", TAG, "--group-by", "tags", "--keep-daily", "14", "--prune")
     mark(state / "last-success", int(time.time()))
 
 
+def unit_state(unit):
+    return subprocess.run(
+        ["systemctl", "show", "--property=ActiveState", "--value", unit],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
+    ).stdout.strip()
+
+
 def require_stopped():
     with errors("services-not-stopped"):
-        for unit in ("company.service", "1ma-proxy.service"):
-            result = subprocess.run(
-                ["systemctl", "show", "--property=ActiveState", "--value", unit],
-                check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
-            )
-            if result.stdout.strip() != b"inactive":
+        for unit in SERVICES:
+            if unit_state(unit) != b"inactive":
                 sys.exit("services-not-stopped")
 
 
-def snapshot_id(env, requested):
+def stop_writers(*extra):
+    system("stop", *SERVICES)
+    system("stop", "1ma-gate@*.service", *extra)
+    # A stop job on a failed unit leaves its recorded failure in place.
+    # Only clear it after stop, then require both writers to be inactive.
+    for unit in SERVICES:
+        if unit_state(unit) == b"failed":
+            system("reset-failed", unit)
+    require_stopped()
+
+
+def snapshot_id(env, requested, tag=TAG):
     with errors("snapshot-invalid"):
-        snapshots = json.loads(restic(env, "snapshots", "--json", "--tag", TAG))
+        snapshots = json.loads(restic(env, "snapshots", "--json", "--tag", tag))
         if requested == "latest":
             selected = max(snapshots, key=lambda row: datetime.fromisoformat(row["time"]))["id"]
         else:
@@ -235,11 +280,11 @@ def ensure_parent(path):
         path.parent.chmod(0o755)
 
 
-def restore(env, roots, state, requested):
+def restore(env, roots, state, requested, tag=TAG):
     for dest in roots.values():
         if dest.resolve() != dest or dest.is_symlink() or (dest.exists() and any(dest.iterdir())):
             sys.exit("target-not-empty")
-    snapshot = snapshot_id(env, requested)
+    snapshot = snapshot_id(env, requested, tag)
     with errors("restore-failed"), tempfile.TemporaryDirectory(dir=state) as folder:
         restic(env, "restore", snapshot, "--target", folder, "--verify")
         owners = json.loads((Path(folder) / "owners.json").read_text())
@@ -280,16 +325,13 @@ def recover(env, roots, state, requested):
     previous = state / "previous"
     blocked = state / "blocked"
     timer = "1ma-health.timer"
-    services = ("company.service", "1ma-proxy.service")
     try:
         system("stop", timer)
         system("stop", "1ma-health.service")
         if previous.exists():
             raise ValueError()
         mark(blocked, 1)
-        system("stop", *services)
-        system("stop", "1ma-gate@*.service")
-        require_stopped()
+        stop_writers()
         previous.mkdir(mode=0o700)
         for name, path in roots.items():
             if path.exists():
@@ -297,12 +339,12 @@ def recover(env, roots, state, requested):
         restore(env, roots, state, requested)
         hold(roots["service"])
         blocked.unlink()
-        system("start", *reversed(services))
+        system("start", *reversed(SERVICES))
         system("is-active", "--quiet", "company.service")
         system("is-active", "--quiet", "1ma-proxy.service")
     except (Exception, SystemExit):
         mark(blocked, 1)
-        system("stop", *services)
+        system("stop", *SERVICES)
         sys.exit("recovery-failed")
     finally:
         system("start", timer)

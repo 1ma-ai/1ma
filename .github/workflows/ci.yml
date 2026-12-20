@@ -180,6 +180,28 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Package a distinct second build for the VM upgrade drill
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir "$RUNNER_TEMP/next"
+          cd "$RUNNER_TEMP/payload"
+          echo second > build-id
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            import { inventory } from "./manifest.mjs";
+            const manifest = JSON.parse(readFileSync("manifest.json"));
+            manifest.files = inventory(process.cwd());
+            writeFileSync("manifest.json", JSON.stringify(manifest) + "\n");'
+          cp manifest.json "$RUNNER_TEMP/next/"
+          tar -cf - . | gzip -1 > "$RUNNER_TEMP/next/company.tgz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: next-unsigned
+          path: ${{ runner.temp }}/next/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   company-attest:
     name: Attest the company bundle
     needs: company-build
@@ -212,6 +234,28 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: next-unsigned
+          path: ${{ runner.temp }}/next
+      - id: sign-next
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/next/company.tgz
+            ${{ runner.temp }}/company/opencode
+            ${{ runner.temp }}/next/manifest.json
+      - env:
+          SIGNATURE: ${{ steps.sign-next.outputs.bundle-path }}
+        run: cp "$SIGNATURE" "$RUNNER_TEMP/next/attestation.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: company-upgrade-fixture
+          path: ${{ runner.temp }}/next/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
   company-smoke:
     name: Verify the installed company bundle
@@ -251,6 +295,10 @@ jobs:
         with:
           name: company-linux-x64
           path: ${{ runner.temp }}/company
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: company-upgrade-fixture
+          path: ${{ runner.temp }}/next
       - run: node scripts/lib/test-temp-dir.mjs bash cloud/controller/permissions.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - run: |

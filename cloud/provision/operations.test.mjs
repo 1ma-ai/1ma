@@ -312,3 +312,134 @@ test("a failed data recovery projects a fixed outcome", async (t) => {
     /SENTINEL/,
   );
 });
+
+async function fleetFixture(t) {
+  const { create, controller } = setup(t, () => {
+    throw Error();
+  });
+  controller.canary = "pilot";
+  for (const id of ["amber", "pilot", "later", "paused"]) await create(id);
+  controller.save({ ...controller.get("paused"), paused: true });
+  controller.save({ ...controller.get("later"), state: "off" });
+  controller.desired = { ...desired, release: "c".repeat(40), serviceDigest: "d".repeat(64) };
+  return controller;
+}
+
+test("rollout starts with the configured canary and visits only active companies in series, preserving pause", async (t) => {
+  const c = await fleetFixture(t);
+  const calls = [];
+  let active = 0,
+    peak = 0;
+  c.apply = async (order, target, op) => {
+    peak = Math.max(peak, ++active);
+    await new Promise((resolve) => setImmediate(resolve));
+    active--;
+    calls.push(order.company);
+    assert.equal(op, "update");
+    assert.equal(target.release, c.desired.release);
+    return { result: "updated" };
+  };
+  const names = ["pilot", "amber", "paused"];
+  assert.deepEqual(
+    (await c.request({ op: "rollout" })).results,
+    names.map((company) => ({ company, result: "updated" })),
+  );
+  assert.deepEqual(calls, names);
+  assert.equal(peak, 1);
+  assert.equal(c.get("paused").paused, true);
+  assert.equal(c.get("pilot").previous.release, desired.release);
+});
+
+test("rollout skips companies already on the pinned build and stops at the first rejection", async (t) => {
+  const c = await fleetFixture(t);
+  c.save({ ...c.get("pilot"), ...c.desired });
+  let closed = false;
+  c.sessions.set(c.get("pilot").generation, {
+    close() {
+      closed = true;
+    },
+  });
+  const calls = [];
+  c.apply = async (order) => {
+    calls.push(order.company);
+    return { reason: "release_invalid" };
+  };
+  const answer = await c.request({ op: "rollout" });
+  assert.deepEqual(answer.results, [
+    { company: "pilot", result: "skipped" },
+    { company: "amber", result: "release_invalid" },
+  ]);
+  assert.deepEqual(calls, ["amber"]);
+  assert.equal(closed, false);
+  assert.equal(c.get("amber").release, desired.release);
+});
+
+test("a missing or failed canary never updates another company", async (t) => {
+  const c = await fleetFixture(t);
+  const calls = [];
+  c.apply = async (order) => {
+    calls.push(order.company);
+    return { reason: "update_failed" };
+  };
+  c.canary = "later";
+  assert.equal((await c.request({ op: "rollout" })).reason, "canary_unavailable");
+  c.canary = "pilot";
+  assert.deepEqual((await c.request({ op: "rollout" })).results, [
+    { company: "pilot", result: "update_failed" },
+  ]);
+  assert.deepEqual(calls, ["pilot"]);
+});
+
+test("rollback can only use the last successful update and returns the restored company paused", async (t) => {
+  const c = await fleetFixture(t);
+  for (const op of ["update", "rollback", "rollout"])
+    for (const key of ["release", "url", "digest"])
+      assert.throws(() =>
+        operation({ op, ...(op === "rollout" ? {} : { company: "pilot" }), [key]: "x" }),
+      );
+  const owner = (op) => c.request({ company: "pilot", op });
+  const gate = Promise.withResolvers();
+  c.apply = async (_order, target, op) => {
+    if (op === "update") return gate.promise;
+    assert.equal(target.release, desired.release);
+    return { result: "rolled_back" };
+  };
+  assert.equal((await owner("rollback")).reason, "no_previous");
+  const updating = owner("update");
+  assert.equal((await owner("rollback")).reason, "busy");
+  gate.resolve({ result: "updated" });
+  assert.equal((await updating).result, "updated");
+  assert.equal((await owner("rollback")).result, "rolled_back");
+  assert.equal(c.get("pilot").release, desired.release);
+  assert.equal(c.get("pilot").paused, true);
+  assert.equal((await owner("rollback")).reason, "no_previous");
+});
+
+test("startup prunes obsolete promotions but keeps configured, active, powered-off and rollback builds", async (t) => {
+  const c = await fleetFixture(t);
+  const { mkdirSync, chmodSync, mkdtempSync, readdirSync, rmSync } = await import("node:fs");
+  const store = mkdtempSync(join(tmpdir(), "promoted-"));
+  t.after(() => {
+    for (const name of readdirSync(store)) chmodSync(join(store, name), 0o700);
+    rmSync(store, { recursive: true, force: true });
+  });
+  for (const name of ["a", "b", "c", "d", "e", "f"]) {
+    const release = name.repeat(40);
+    const folder = join(store, release);
+    mkdirSync(folder);
+    writeFileSync(join(folder, "promotion.json"), JSON.stringify({ ...desired, release }));
+    chmodSync(folder, 0o500);
+  }
+  c.save({
+    ...c.get("later"),
+    release: "a".repeat(40),
+    previous: { ...desired, release: "d".repeat(40) },
+  });
+  c.save({ ...c.get("paused"), state: "deleted", release: "e".repeat(40) });
+  mkdirSync(join(store, ".promote-staging"));
+  c.pruneReleases(store);
+  assert.deepEqual(readdirSync(store).sort(), [
+    ".promote-staging",
+    ...["a", "b", "c", "d"].map((n) => n.repeat(40)),
+  ]);
+});

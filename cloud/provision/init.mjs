@@ -63,12 +63,12 @@ install -d -m 0755 /var/lib/cloud-operator/.ssh /opt/company
 cd /opt/company
 ${write("pins", pins, "644")}
 ${write("install.sh", read("../bundle/install.sh"), "644")}
-${["bootstrap", "limits", "launcher", "start"].map((name) => write(name, read(name))).join("\n")}
+${["bootstrap", "stage.sh", "limits", "launcher", "start"].map((name) => write(name, read(name))).join("\n")}
 ${write("/etc/systemd/system/company.service", read("company.service"), "644")}
 ${write("company.service", read("company.service"), "644")}
 ${["operations.mjs", "vm.mjs"].map((name) => "base64 -d <<< " + gzipSync(read(name)).toString("base64") + " | gzip -d > " + name + "\nchmod 644 " + name).join("\n")}
 ln -s service/node_modules node_modules
-echo 'cloud-operator ALL=(root) NOPASSWD: /opt/company/bootstrap "", /opt/company/service/bin/node /opt/company/vm.mjs'  >/etc/sudoers.d/company
+echo 'cloud-operator ALL=(root) NOPASSWD: /opt/company/bootstrap "", /opt/company/release "", /opt/company/service/bin/node /opt/company/vm.mjs'  >/etc/sudoers.d/company
 chmod 440 /etc/sudoers.d/company
 visudo -cf /etc/sudoers.d/company
 cat > /opt/company/operator <<'OP'
@@ -76,6 +76,7 @@ cat > /opt/company/operator <<'OP'
 case "$SSH_ORIGINAL_COMMAND" in
   register) echo '${generation}' ;;
   install) exec /usr/bin/sudo -n /opt/company/bootstrap ;;
+  apply-${generation}) exec /usr/bin/sudo -n /opt/company/release ;;
   operate-${generation}) exec /usr/bin/sudo -n /opt/company/service/bin/node /opt/company/vm.mjs ;;
   forward-${generation})
     systemctl is-active --quiet company.service || exit 1

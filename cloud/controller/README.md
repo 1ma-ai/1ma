@@ -32,7 +32,7 @@ A fresh installation cannot buy until a release is promoted. Select a successful
 /opt/1ma-control/cloud/controller/promote "$run" "$commit" "$service_sha256" "$worker_sha256" /var/lib/1ma-control/releases
 ```
 
-Promotion checks the run and installs both subjects in disposable staging through WP1. Keep each release directory after Actions artifacts expire. It includes both subjects, the manifest, the attestation and promotion pins. In the controller's private config.json, set release to the promoted commit and add a delegated Hetzner zone and one default policy before restarting. Example fields with illustrative prices and an inert endpoint follow.
+Promotion checks the run and installs both subjects in disposable staging through WP1. The promoted directory includes both subjects, the manifest, the attestation and promotion pins. In the controller's private config.json, set release to the promoted commit and add a delegated Hetzner zone and one default policy before restarting. Example fields with illustrative prices and an inert endpoint follow.
 
 ```json
 {
@@ -80,3 +80,11 @@ A generation gets one DNS A record under the configured zone, retained through p
 Every minute the controller reads status directly over each active generation's pinned SSH connection with a 20-second deadline. It skips paused orders and discards reads overlapping owner operations. Enrollment and access credentials stay outside alert records.
 
 SQLite keeps the consecutive miss count, newest sample time and open incident reference per generation. Three unreadable samples open an incident. One red sample or a status over 180 seconds old opens it immediately. Only a newer green sample closes it. The authenticated loopback operation `{"op":"alerts","after":0}` returns up to 20 transitions in ascending ID order. Pass the last processed ID as the next cursor. This service operation is internal to the owner plugin. Alerts use the opaque company ID, Unix seconds and closed sets of check codes. A close repeats the opening codes and time.
+
+## Staged updates
+
+Set `canary` in the private config to the opaque ID of an active test company. After [promotion](#release), set `release` to that commit before restarting the controller. On startup it removes unreferenced promoted directories. It retains the configured revision and every current and rollback revision of companies still in the fleet, including powered-off companies and pending orders. An unselected promotion can be removed on restart. Check that the release store and the VM have space for both builds and a restore. The controller checks the promotion pins and both file digests again at install and before applying a change. The VM independently verifies the attestation at staging and the sealed local inventory before each switch.
+
+The [operator commands](../../plugins/1ma-cloud/README.md#release-changes) use `update` and `rollback` with a company, or `rollout` alone. Rollout requires an active canary, visits it first and then the other active companies alphabetically, one at a time. It returns one fixed result per visited company and stops at the first error. A second rollout returns `busy`. The current release and the previous promotion pins belong to each order. Agents cannot pick a release.
+
+A lost connection can leave the outcome unknown. Check the actual release, intake and health against the order before any retry. If they disagree, have an administrator reconcile the order and VM from the private release store and rollback record. Older VMs without the versioned layout and generation-specific apply command require fresh provisioning.

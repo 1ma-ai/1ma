@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -130,6 +130,11 @@ export async function exerciseBackup(controller, fake, request, telegram) {
       "1ma-proxy.service",
     ]);
     await until(() => active === 0);
+    for (const unit of ["company.service", "1ma-proxy.service"]) {
+      const state = system("show", "-p", "ActiveState", "--value", unit);
+      assert.ok(["inactive", "failed"].includes(state));
+      console.log("Before deleting the disposable data", unit, state);
+    }
     sudo("rm", "-rf", "/var/lib/1ma", "/var/lib/1ma-proxy", "/var/lib/1ma-worker");
     const polls = () => telegram.sent("getUpdates").length;
     const before = polls();
@@ -138,6 +143,16 @@ export async function exerciseBackup(controller, fake, request, telegram) {
       op: "recover_data",
       snapshot: id,
     });
+    if (!restored.ok) {
+      for (const unit of ["company.service", "1ma-proxy.service", "1ma-health.timer"])
+        console.log(unit, system("show", "-p", "ActiveState,Result,NRestarts", unit));
+      for (const file of ["blocked", "previous"]) {
+        const path = "/var/lib/1ma-backup/" + file;
+        console.log(file, spawnSync("sudo", ["test", "-e", path]).status === 0);
+      }
+      const marker = spawnSync("sudo", ["grep", "-qF", id, "/var/lib/1ma-backup/restored-from"]);
+      console.log("Published nightly snapshot", marker.status === 0);
+    }
     assert.equal(restored.ok, true, JSON.stringify(restored));
     assert.equal(system("is-active", "1ma-health.timer"), "active");
     assert.equal(sudo("cat", "/run/restore-observed"), "inactive");
