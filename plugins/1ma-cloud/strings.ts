@@ -13,7 +13,7 @@ export const strings = {
     restore_settings:
       "Restore the managed template, plugin settings and service files. Return changed components.",
     change_responsible:
-      "Revoke the current responsible person's approvals and issue a new pairing code for an international phone number starting with +.",
+      "Use only if the owner explicitly requested the change in this conversation and specified both the company and the new phone number. This revokes the current responsible person's approvals and issues a new pairing code for the specified number (international format starting with +). Give the pairing code only to the owner.",
     access: "Open a five-minute loopback forward. Company sign-in is required.",
     list: "List company servers.",
     status:
