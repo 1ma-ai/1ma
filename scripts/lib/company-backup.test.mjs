@@ -55,7 +55,7 @@ elif command == "restore":
     target = Path(args[args.index("--target")+1])
     shutil.copytree(store, target, symlinks=True, dirs_exist_ok=True)
 else:
-    assert command == "forget"
+    assert command in {"forget", "init"}
 `;
 
 const systemctl = `#!/usr/bin/python3 -I
@@ -131,6 +131,25 @@ runpy.run_path("cloud/backup/backup")["run"](action, args, Path(root))
   }
   return { dir, root, target, env, marker, calls, run };
 }
+
+test("repository initialization records installation time separately from successful copies", (t) => {
+  const { root, dir, marker, run } = fixture(t);
+  const installed = join(root, state, "installed-at");
+  rmSync(join(root, state), { recursive: true });
+  writeFileSync(join(dir, "fail-init"), "");
+  run("init", [], "init-failed");
+  assert.ok(!existsSync(installed));
+  rmSync(join(dir, "fail-init"));
+  const start = Math.floor(Date.now() / 1000);
+  run("init");
+  const baseline = Number(readFileSync(installed, "utf8"));
+  assert.ok(baseline >= start && baseline <= Date.now() / 1000);
+  assert.ok(!existsSync(marker));
+  writeFileSync(join(dir, "fail-backup"), "");
+  run("backup", [], "backup-failed");
+  assert.equal(Number(readFileSync(installed, "utf8")), baseline);
+  assert.ok(!existsSync(marker));
+});
 
 test("online copies include every committed WAL row during an open write, even without a database suffix", (t) => {
   const { dir, root, target, run, calls } = fixture(t);

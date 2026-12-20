@@ -21,6 +21,8 @@ function fixture(t) {
     backup: join(directory, "last-success"),
   };
   const status = join(directory, "status.json");
+  const installed = join(directory, "installed-at");
+  writeFileSync(installed, String(now));
   const db = new DatabaseSync(config.ledger);
   t.after(() => db.close());
   db.exec(
@@ -42,6 +44,7 @@ function fixture(t) {
     restarts,
     home: { uid: 271, gid: 272, isDirectory: () => true },
     status,
+    installed,
     oom,
     polls: [{ botId: marker, state: "polling", ageSeconds: 30, name: marker, chat: marker }],
     backup: (value) => writeFileSync(config.backup, String(value)),
@@ -183,6 +186,30 @@ test("a worker OOM rise is red for one check and preserves the count", async (t)
   v.oom(0);
   assert.equal((await v.tick(180)).overall, "ok");
   assert.deepEqual(v.restarts, []);
+});
+
+test("the first backup is overdue only after 36 hours from installation, until a real copy succeeds", async (t) => {
+  const v = fixture(t);
+  const deadline = 36 * 3600;
+  const waiting = await v.tick(deadline);
+  assert.equal(waiting.checks.backup.code, "unknown");
+  assert.equal(waiting.overall, "ok");
+  const overdue = await v.tick(deadline + 1);
+  assert.equal(overdue.checks.backup.code, "stale");
+  assert.equal(overdue.overall, "red");
+  v.backup(now + deadline + 2);
+  const recovered = await v.tick(deadline + 3);
+  assert.deepEqual(recovered.checks.backup, { code: "ok", ageSeconds: 1 });
+  assert.equal(recovered.overall, "ok");
+  assert.deepEqual(v.restarts, []);
+});
+
+test("invalid installation time cannot keep a missing first backup green", async (t) => {
+  const v = fixture(t);
+  writeFileSync(v.installed, marker);
+  const bad = await v.tick();
+  assert.equal(bad.checks.backup.code, "unavailable");
+  assert.equal(bad.overall, "red");
 });
 
 test("a missing backup marker is unknown, red only beyond 36 hours", async (t) => {

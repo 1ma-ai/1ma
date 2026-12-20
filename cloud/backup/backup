@@ -318,6 +318,9 @@ def run(action, args, root):
         env = credentials(root / "etc/1ma-backup.env")
         if action == "init":
             restic(env, "init")
+            state = root / STATE
+            state.mkdir(mode=0o700, exist_ok=True)
+            mark(state / "installed-at", int(time.time()))
             return
         if action == "snapshots":
             rows = json.loads(restic(env, "snapshots", "--json", "--tag", TAG))
