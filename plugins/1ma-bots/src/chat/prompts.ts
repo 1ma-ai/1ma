@@ -9,12 +9,14 @@ const CHOICES_MAX = 10;
 // The words of 1ma a request is shown with, in the language of whoever gets it.
 export interface PromptWords {
   allow: string;
+  allowInTask: string;
   deny: string;
 }
 
 // What a button press answers, in the shape bb takes for an interaction.
 export type PromptResolution =
   | { decision: "allow_once"; grantedPermissions: null }
+  | { decision: "allow_for_session"; grantedPermissions: null }
   | { decision: "deny" }
   | { kind: "user_answer"; answers: Record<string, { selected: string[] }> };
 
@@ -22,7 +24,7 @@ export interface PromptChoice {
   label: string;
   resolution: PromptResolution;
   // How the message reads once this choice was pressed.
-  outcome: "allowed" | "denied" | "chosen";
+  outcome: "allowed" | "allowedInTask" | "denied" | "chosen";
 }
 
 export type ApprovalAction = "command" | "file_change" | "plan" | "tool_use";
@@ -43,16 +45,24 @@ export type ChatPrompt = { forOwner: boolean } &
   );
 
 // A grant of access (bb's permission_grant) is not here: what it grants does not
-// fit a short message, so it is answered in 1ma.
+// fit a short message, so it is answered in 1ma. A command's or file change's
+// session grant (Codex network access, write roots) is what bb requires echoed
+// with "for the session"; the message does not show it.
+const sessionGrant = z.unknown().optional();
 const subject = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("command"), command: z.string() }),
-  z.object({ kind: z.literal("file_change"), writeScope: z.string().nullable() }),
+  z.object({ kind: z.literal("command"), command: z.string(), sessionGrant }),
+  z.object({
+    kind: z.literal("file_change"),
+    writeScope: z.string().nullable(),
+    sessionGrant,
+  }),
   z.object({ kind: z.literal("plan"), plan: z.string() }),
   z.object({
     kind: z.literal("tool_use"),
     tool: z.string(),
     presentation: z.object({
       label: z.object({ pending: z.string() }),
+      title: z.string().optional(),
       detail: z.string().optional(),
     }),
   }),
@@ -77,10 +87,16 @@ const question = z.object({
   ),
 });
 
+const grantOf = (value: z.infer<typeof subject>): unknown =>
+  value.kind === "command" || value.kind === "file_change" ? (value.sessionGrant ?? null) : null;
+
 const cut = (value: string, max: number) =>
   value.length > max ? `${value.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, "")}…` : value;
 
-const detailOf = (value: z.infer<typeof subject>): string => {
+// What bb's own card shows of a request: for a tool call that is the tool, why
+// (or what it does), what it is aimed at (an ACP fetch puts its URL in the
+// title) and its detail, one per line.
+const detailOf = (value: z.infer<typeof subject>, reason: string | null): string => {
   switch (value.kind) {
     case "command":
       return value.command;
@@ -91,10 +107,13 @@ const detailOf = (value: z.infer<typeof subject>): string => {
     case "tool_use":
       return [
         value.tool,
-        [value.presentation.label.pending, value.presentation.detail ?? ""]
-          .filter((part) => part !== "")
-          .join(": "),
-      ].join("\n");
+        reason ?? value.presentation.label.pending,
+        value.presentation.title ?? "",
+        value.presentation.detail ?? "",
+      ]
+        .map((line) => line.trim())
+        .filter((line) => line !== "")
+        .join("\n");
   }
 };
 
@@ -102,7 +121,15 @@ const detailOf = (value: z.infer<typeof subject>): string => {
 export function chatPromptOf(payload: unknown, words: PromptWords): ChatPrompt | null {
   const asApproval = approval.safeParse(payload);
   if (asApproval.success) {
-    const { subject: what, availableDecisions } = asApproval.data;
+    const { subject: what, availableDecisions, reason } = asApproval.data;
+    // With no one-time allow, a provider may carry "for the session" out as its
+    // own lasting allow (ACP's allow_always), wider than this task; 1ma shows
+    // the request as the provider offered it.
+    if (
+      availableDecisions.includes("allow_for_session") &&
+      !availableDecisions.includes("allow_once")
+    )
+      return { kind: "in1ma", forOwner: true };
     const choices: PromptChoice[] = [];
     if (availableDecisions.includes("allow_once"))
       choices.push({
@@ -110,11 +137,20 @@ export function chatPromptOf(payload: unknown, words: PromptWords): ChatPrompt |
         outcome: "allowed",
         resolution: { decision: "allow_once", grantedPermissions: null },
       });
+    // For the rest of this task's session, as bb's own "Allow for this
+    // session"; a request with a session grant keeps it for 1ma, where the
+    // grant is shown, so the chat never grants what it did not show.
+    if (availableDecisions.includes("allow_for_session") && grantOf(what) === null)
+      choices.push({
+        label: words.allowInTask,
+        outcome: "allowedInTask",
+        resolution: { decision: "allow_for_session", grantedPermissions: null },
+      });
     if (availableDecisions.includes("deny"))
       choices.push({ label: words.deny, outcome: "denied", resolution: { decision: "deny" } });
     // Allow grants the whole request, so the owner sees all of it or answers in
     // 1ma; a file change of no named scope is the change itself, which 1ma shows.
-    const detail = detailOf(what).trim();
+    const detail = detailOf(what, reason).trim();
     if (choices.length === 0 || detail === "" || detail.length > DETAIL_MAX)
       return { kind: "in1ma", forOwner: true };
     return {

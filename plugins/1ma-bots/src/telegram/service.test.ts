@@ -1,3 +1,4 @@
+import { pendingInteractionResolutionSchema } from "@get-bb/plugin-sdk/provider-bridge";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1744,7 +1745,9 @@ describe("approvals and questions in Telegram", () => {
       inline_keyboard: { text: string; callback_data: string }[][];
     };
     expect(markup.inline_keyboard.map((row) => row.map((button) => button.text))).toEqual([
-      ["Разрешить", "Отклонить"],
+      ["Разрешить"],
+      ["Разрешить в этой задаче"],
+      ["Отклонить"],
     ]);
     expect(await t.press(sent, 0)).toEqual({ callback_query_id: expect.any(String) });
     expect(t.resolutions).toEqual([
@@ -1767,14 +1770,123 @@ describe("approvals and questions in Telegram", () => {
   it("denies, and answers a second press or a stranger's press with nothing done", async () => {
     const t = await paired();
     const sent = await t.ask(command("rm -rf build"));
-    expect(await t.press(sent, 1, STRANGER)).toEqual({ callback_query_id: expect.any(String) });
+    expect(await t.press(sent, 2, STRANGER)).toEqual({ callback_query_id: expect.any(String) });
     expect(t.resolutions).toEqual([]);
-    await t.press(sent, 1);
+    await t.press(sent, 2);
     expect(t.resolutions.map((each) => each.resolution)).toEqual([{ decision: "deny" }]);
     expect(t.edits().at(-1)?.text).toMatch(/✗ Отклонил Kira$/u);
     expect(await t.press(sent, 0)).toMatchObject({ text: telegramText.ru.closed });
     expect(t.resolutions).toHaveLength(1);
     expect(t.state.resolveCalls).toBe(1);
+  });
+
+  it("allows in this task for the rest of the session, and only on the owner's press", async () => {
+    const t = await paired();
+    const sent = await t.ask(command("pnpm test"));
+    await t.press(sent, 1, STRANGER);
+    expect(t.resolutions).toEqual([]);
+    await t.press(sent, 1);
+    const [only] = t.resolutions;
+    expect(only?.resolution).toEqual({ decision: "allow_for_session", grantedPermissions: null });
+    expect(pendingInteractionResolutionSchema.safeParse(only?.resolution).success).toBe(true);
+    expect(t.edits().map((edit) => edit.text)).toEqual([
+      `${sent.params.text as string}\n\n✓ Разрешил в этой задаче Kira`,
+    ]);
+  });
+
+  // An ACP agent's fetch, as bb asks it: the page is only in the title.
+  const fetchPage = (
+    title: string,
+    availableDecisions = ["allow_once", "allow_for_session", "deny"],
+    reason: string | null = null,
+  ) => ({
+    kind: "approval",
+    availableDecisions,
+    reason,
+    subject: {
+      kind: "tool_use",
+      itemId: "item_1",
+      tool: "fetch",
+      presentation: {
+        icon: { glyph: "x" },
+        label: { pending: "Fetching page", completed: "Fetched page" },
+        title,
+      },
+    },
+  });
+
+  it("allows a tool call in this task on the owner's press", async () => {
+    const t = await paired();
+    const sent = await t.ask(fetchPage("https://example.org/a"));
+    await t.press(sent, 1);
+    const [only] = t.resolutions;
+    expect(only?.resolution).toEqual({ decision: "allow_for_session", grantedPermissions: null });
+    expect(pendingInteractionResolutionSchema.safeParse(only?.resolution).success).toBe(true);
+    expect(t.edits().map((edit) => edit.text)).toEqual([
+      `${sent.params.text as string}\n\n✓ Разрешил в этой задаче Kira`,
+    ]);
+  });
+
+  it("shows what a tool call is aimed at and why, as bb's own card does", async () => {
+    const t = await paired();
+    const first = await t.ask(fetchPage("https://example.org/a"));
+    const second = await t.ask(
+      fetchPage("https://example.org/b", undefined, "For the <report>"),
+      "int_2",
+    );
+    expect(first.params.text).toMatch(
+      /<code>fetch\nFetching page\nhttps:\/\/example\.org\/a<\/code>$/u,
+    );
+    expect(second.params.text).toMatch(
+      /<code>fetch\nFor the &lt;report&gt;\nhttps:\/\/example\.org\/b<\/code>$/u,
+    );
+  });
+
+  const grant = { network: { enabled: true }, fileSystem: null };
+  it.each([
+    [
+      "a tool call",
+      [["Разрешить"], ["Разрешить в этой задаче"], ["Отклонить"]],
+      {
+        kind: "approval",
+        availableDecisions: ["allow_once", "allow_for_session", "deny"],
+        reason: null,
+        subject: {
+          kind: "tool_use",
+          itemId: "item_1",
+          tool: "Bash",
+          presentation: { icon: { glyph: "x" }, label: { pending: "Run", completed: "Ran" } },
+        },
+      },
+    ],
+    [
+      "a command that needs network access for the session",
+      [["Разрешить", "Отклонить"]],
+      { ...command("curl example.com"), subject: { ...command("x").subject, sessionGrant: grant } },
+    ],
+    [
+      "a file change that needs a write root for the session",
+      [["Разрешить", "Отклонить"]],
+      {
+        ...command("x"),
+        subject: {
+          kind: "file_change",
+          itemId: "item_1",
+          writeScope: "/srv/data",
+          sessionGrant: { network: null, fileSystem: { read: [], write: ["/srv/data"] } },
+        },
+      },
+    ],
+    [
+      "a request that cannot be allowed for the session",
+      [["Разрешить", "Отклонить"]],
+      { ...command("pnpm test"), availableDecisions: ["allow_once", "deny"] },
+    ],
+  ])("offers %s the buttons %j", async (_name, rows, payload) => {
+    const t = await paired();
+    const sent = await t.ask(payload);
+    const markup = sent.params.reply_markup as { inline_keyboard: { text: string }[][] };
+    expect(markup.inline_keyboard.map((row) => row.map((button) => button.text))).toEqual(rows);
   });
 
   it("tells a press of a request answered in 1ma so, without answering again", async () => {
@@ -1823,6 +1935,14 @@ describe("approvals and questions in Telegram", () => {
       },
     ],
     ["a command too long to show whole", command(`echo ${"x".repeat(DETAIL_MAX)}`)],
+    [
+      "a tool call aimed too long to show whole",
+      fetchPage(`https://example.org/${"x".repeat(DETAIL_MAX)}`),
+    ],
+    [
+      "a request the provider may allow for good, with no one-time allow",
+      fetchPage("https://example.org/a", ["allow_for_session", "deny"]),
+    ],
   ])("sends %s to 1ma, never Allow for what the owner was not shown", async (_name, payload) => {
     const t = await paired();
     const sent = await t.ask(payload);
