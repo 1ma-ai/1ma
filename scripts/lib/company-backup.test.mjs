@@ -463,3 +463,39 @@ assert owners["entries"] == 2
   t.after(() => copy.close());
   assert.equal(copy.prepare("select id from sessions").get().id, 4);
 });
+
+test("worker publication never crosses the backup service's StateDirectory mount", (t) => {
+  const { root, dir } = fixture(t);
+  writeFileSync(join(root, "var/lib/1ma-worker/task"), "retained");
+  const result = spawnSync(
+    "python3",
+    [
+      "-IB",
+      "-c",
+      `
+import errno, os, pwd, runpy, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+script = runpy.run_path("cloud/backup/backup")
+root = Path(sys.argv[1])
+state = root / script["STATE"]
+env = script["credentials"](root / "etc/1ma-backup.env")
+rename, run = Path.rename, subprocess.run
+def mounted(source, target):
+    if source.is_relative_to(state) != target.is_relative_to(state):
+        raise OSError(errno.EXDEV, "cross-device rename")
+    return rename(source, target)
+def child(command, *, user=None, group=None, extra_groups=None, **options):
+    return run(command, **options)
+with patch.object(pwd, "getpwnam", return_value=pwd.getpwuid(os.getuid())), \
+        patch.object(os, "geteuid", return_value=0), patch.object(subprocess, "run", child), \
+        patch.object(Path, "rename", mounted):
+    script["backup"](env, {"worker":root/"var/lib/1ma-worker"}, state)
+`,
+      root,
+    ],
+    { encoding: "utf8", env: { PATH: dir + ":/usr/bin:/bin" } },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(dir, "store/worker/task"), "utf8"), "retained");
+});

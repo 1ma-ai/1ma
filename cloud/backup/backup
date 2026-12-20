@@ -26,32 +26,6 @@ SKIP_DIRS = {".cache", "cache", "__pycache__", "tmp", ".tmp", "temp"}
 SKIP_SUFFIXES = (".tmp", ".temp", ".swp", "~")
 SQLITE = b"SQLite format 3\0"
 
-tree_code = "service"
-
-
-def report(*args, **kwargs):
-    if __file__ == "/opt/1ma-backup/backup":
-        print(*args, **kwargs)
-
-
-def probe(point):
-    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
-    report("wp11", point, os.geteuid(), os.getegid(),
-          *(int(status[key], 16) >> bit & 1 for key in ("CapEff", "CapPrm") for bit in (7, 6)),
-          int(status["NoNewPrivs"]), int(status["Seccomp"]), file=sys.stderr, flush=True)
-
-
-@contextmanager
-def diagnostic(step):
-    try:
-        yield
-    except (Exception, SystemExit) as exc:
-        if not hasattr(exc, "reported"):
-            exc.reported = True
-            code = getattr(exc, "errno", None) or getattr(exc, "sqlite_errorcode", None) or 1
-            report("wp11", tree_code, step, code, file=sys.stderr, flush=True)
-        raise
-
 
 @contextmanager
 def errors(code):
@@ -110,7 +84,7 @@ def copy_file(source, dest):
                 target.write(header)
                 shutil.copyfileobj(file, target)
             return
-    with diagnostic("sqlite"), closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
         with closing(sqlite3.connect(dest)) as target:
             db.backup(target, pages=256)
 
@@ -152,11 +126,10 @@ def stage(source, dest, owners, tree=None):
     owners["entries"] += 1
     owners["users"].add(info.st_uid)
     owners["groups"].add(info.st_gid)
-    with diagnostic("metadata"):
-        os.lchown(dest, info.st_uid, info.st_gid)
-        if not stat.S_ISLNK(mode):
-            dest.chmod(stat.S_IMODE(mode))
-            os.utime(dest, ns=(info.st_atime_ns, info.st_mtime_ns))
+    os.lchown(dest, info.st_uid, info.st_gid)
+    if not stat.S_ISLNK(mode):
+        dest.chmod(stat.S_IMODE(mode))
+        os.utime(dest, ns=(info.st_atime_ns, info.st_mtime_ns))
 
 
 def mark(path, value):
@@ -177,60 +150,38 @@ def stage_worker(source, folder, owners):
         raise ValueError()
     # SQLite reopens its target by absolute path. Give the worker its own
     # private sibling until it exits, keeping the root staging tree off limits.
-    with tempfile.TemporaryDirectory(dir=source.parent) as work:
-        with diagnostic("metadata"):
-            os.chown(work, user.pw_uid, user.pw_gid)
-        with diagnostic("drop"):
-            probe("before-drop")
-            result = subprocess.run(
-                ["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "worker", str(source)],
-                user=user.pw_uid, group=user.pw_gid, extra_groups=[], cwd=work,
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                env={"PATH": "/usr/bin:/bin"},
-            )
-        for line in result.stderr.splitlines():
-            if re.fullmatch(rb"wp11 worker (file|sqlite|metadata|owner) [0-9]+", line):
-                report(line.decode(), file=sys.stderr, flush=True)
-        message = "ok" if not result.returncode else "other"
-        if b"worker-invalid" in result.stderr.splitlines():
-            message = "worker-invalid"
-        report("wp11 child", result.returncode, message, file=sys.stderr, flush=True)
-        result.check_returncode()
+    with tempfile.TemporaryDirectory(dir=Path(folder).parent) as work:
+        os.chown(work, user.pw_uid, user.pw_gid)
+        result = subprocess.run(
+            ["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "worker", str(source)],
+            user=user.pw_uid, group=user.pw_gid, extra_groups=[], check=True, cwd=work,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={"PATH": "/usr/bin:/bin"},
+        )
         owners["entries"] += int(result.stdout)
         owners["users"].add(user.pw_uid)
         owners["groups"].add(user.pw_gid)
-        with diagnostic("rename"):
-            (Path(work) / "worker").rename(Path(folder) / "worker")
+        (Path(work) / "worker").rename(Path(folder) / "worker")
 
 
 def backup(env, roots, state):
-    global tree_code
-    with errors("stage-failed"), diagnostic("file"), tempfile.TemporaryDirectory(dir=state) as folder:
+    # StateDirectory may be a separate mount in the service namespace. Keep
+    # both private staging directories beside it so rename stays atomic.
+    with errors("stage-failed"), tempfile.TemporaryDirectory(dir=state.parent) as folder:
         owners = {"entries": 0, "users": set(), "groups": set()}
-        failed = False
         for name, source in roots.items():
-            tree_code = name
-            try:
-                with diagnostic("file"):
-                    if not stat.S_ISDIR(source.lstat().st_mode):
-                        sys.exit("stage-failed")
-                    if name == "worker" and os.geteuid() == 0:
-                        stage_worker(source, folder, owners)
-                    else:
-                        stage(source, Path(folder) / name, owners, name)
-                report("wp11", name, "done", 0, file=sys.stderr, flush=True)
-            except (Exception, SystemExit):
-                failed = True
-        if failed:
-            sys.exit("stage-failed")
-        tree_code = "owners"
+            if not stat.S_ISDIR(source.lstat().st_mode):
+                sys.exit("stage-failed")
+            if name == "worker" and os.geteuid() == 0:
+                stage_worker(source, folder, owners)
+            else:
+                stage(source, Path(folder) / name, owners, name)
         # System accounts may receive different numeric IDs on a replacement VM.
-        with diagnostic("owner"):
-            (Path(folder) / "owners.json").write_text(json.dumps({
-                "entries": owners["entries"],
-                "users": {uid: pwd.getpwuid(uid).pw_name for uid in owners["users"]},
-                "groups": {gid: grp.getgrgid(gid).gr_name for gid in owners["groups"]},
-            }))
+        (Path(folder) / "owners.json").write_text(json.dumps({
+            "entries": owners["entries"],
+            "users": {uid: pwd.getpwuid(uid).pw_name for uid in owners["users"]},
+            "groups": {gid: grp.getgrgid(gid).gr_name for gid in owners["groups"]},
+        }))
         restic(env, "backup", "--host", socket.gethostname(), "--tag", TAG,
                "--group-by", "tags", ".", cwd=folder)
     restic(env, "forget", "--tag", TAG, "--group-by", "tags", "--keep-daily", "14", "--prune")
@@ -410,17 +361,12 @@ def terminate(*_):
 
 
 if __name__ == "__main__":
-    if sys.argv == ["/opt/1ma-backup/backup"]:
-        probe("start")
     if len(sys.argv) == 3 and sys.argv[1] == "worker" and os.geteuid() != 0:
-        tree_code = "worker"
         os.umask(0o077)
         metadata = {"entries": 0, "users": set(), "groups": set()}
-        with diagnostic("file"):
-            stage(Path(sys.argv[2]), Path("worker"), metadata, "worker")
-        with diagnostic("owner"):
-            if metadata["users"] != {os.geteuid()} or metadata["groups"] != {os.getegid()}:
-                sys.exit("worker-invalid")
+        stage(Path(sys.argv[2]), Path("worker"), metadata, "worker")
+        if metadata["users"] != {os.geteuid()} or metadata["groups"] != {os.getegid()}:
+            sys.exit("worker-invalid")
         print(metadata["entries"])
         sys.exit(0)
     if os.geteuid() != 0:

@@ -87,53 +87,18 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     const card = table("seed", sink.address().port);
     assert.equal(card.status, "pending");
     sudo("-u", "1ma-worker", "touch", "/var/lib/1ma-worker/retained");
-    for (const [label, path] of [
-      ["worker", "/var/lib/1ma-worker"],
-      ["script", "/opt/1ma-backup/backup"],
-    ]) {
-      const mode = sudo("stat", "-c", "%U:%G:%a", path);
-      if (/^[a-z0-9-]+:[a-z0-9-]+:[0-7]{3,4}$/.test(mode)) console.log("wp11", label, mode);
-    }
-    console.log(
-      sudo(
-        "systemd-run",
-        "--wait",
-        "--pipe",
-        "--quiet",
-        "-p",
-        "PrivateTmp=yes",
-        "-p",
-        "NoNewPrivileges=yes",
-        "-p",
-        "UMask=0077",
-        "-p",
-        "LimitCORE=0",
-        "/usr/bin/python3",
-        "-I",
-        "-c",
-        'import runpy; runpy.run_path("/opt/1ma-backup/backup")["probe"]("control")',
-      ),
-    );
     const copy = await request("backup_now");
-    const journal = sudo(
-      "journalctl",
-      "-u",
-      "1ma-backup.service",
-      "-o",
-      "cat",
-      "--no-pager",
-      "-n",
-      "60",
-    );
-    for (const line of journal.split("\n")) {
-      if (
-        /^wp11 (?:(?:before-drop|start)(?: \d+){8}|child -?\d+ (?:ok|other|worker-invalid)|(?:service|proxy|worker|owners) (?:file|owner|sqlite|drop|rename|metadata|done) \d+)$/.test(
-          line,
-        )
-      )
-        console.log(line);
-    }
     if (!copy.ok) {
+      const journal = sudo(
+        "journalctl",
+        "-u",
+        "1ma-backup.service",
+        "-o",
+        "cat",
+        "--no-pager",
+        "-n",
+        "20",
+      );
       const code = journal
         .split("\n")
         .find((line) => /^(stage|operation|backup|forget)-failed$/.test(line));
