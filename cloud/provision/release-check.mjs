@@ -21,7 +21,7 @@ const state = async () => {
 };
 const action = process.argv[2];
 if (action === "state") {
-  console.log((await state()) === "paused" ? "paused" : "running");
+  console.log(await state());
 } else if (action === "pause") {
   await intake(true);
   for (;;) {
@@ -41,11 +41,18 @@ if (action === "state") {
 } else {
   const response = await fetch(url + "/health", { signal: AbortSignal.timeout(3000) });
   if (!response.ok) throw Error();
-  if (action === "resume") await intake(false);
-  for (;;) {
-    const status = await state();
-    if (status === (action === "resume" ? "polling" : "paused")) break;
-    if (status !== "starting") throw Error();
-    await sleep(500);
-  }
+  if (action === "ready") {
+    if ((await state()) !== "paused") throw Error();
+  } else if (action === "reopen") {
+    // The old release must keep serving even during an external outage.
+    await intake(false);
+  } else if (action === "resume") {
+    await intake(false);
+    for (;;) {
+      const status = await state();
+      if (status === "polling") break;
+      if (status !== "starting" && status !== "network") throw Error();
+      await sleep(500);
+    }
+  } else throw Error();
 }

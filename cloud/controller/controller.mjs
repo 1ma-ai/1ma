@@ -1,6 +1,7 @@
 import { pins } from "../provision/install.mjs";
 import { Watcher } from "./watch.mjs";
-import { chmodSync } from "node:fs";
+import { chmodSync, readdirSync, lstatSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { lifetime } from "../setup/links.mjs";
 import { addToken, tokenFormat, validateProfile } from "./pool.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -145,6 +146,22 @@ export class Controller {
       .all()
       .map((row) => JSON.parse(row.record))
       .filter((o) => !available(o));
+  }
+  pruneReleases(store) {
+    const keep = new Set([this.desired?.release]);
+    for (const order of this.fleet()) {
+      keep.add(order.release);
+      if (order.previous) keep.add(order.previous.release);
+    }
+    for (const entry of readdirSync(store, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^[a-f0-9]{40}$/.test(entry.name) || keep.has(entry.name))
+        continue;
+      const path = join(store, entry.name);
+      if (!lstatSync(join(path, "promotion.json"), { throwIfNoEntry: false })?.isFile()) continue;
+      // promote seals its flat artifact directory read-only.
+      chmodSync(path, 0o700);
+      rmSync(path, { recursive: true });
+    }
   }
   sessions = new Map();
   busy = new Map();

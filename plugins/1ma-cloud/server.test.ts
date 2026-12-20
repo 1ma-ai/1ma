@@ -295,6 +295,10 @@ it("update and rollback accept only a company and rollout returns bounded per-co
         expect(JSON.parse(String(init.body))).toEqual({ op, ...args });
     }
     expect(send).toHaveBeenCalledTimes(6);
+    send.mockResolvedValueOnce(Response.json({ company: "lipa", reason: "telegram_unavailable" }));
+    const refusal = await harness.behavior.runCli(["update", "lipa"]);
+    expect(refusal.exitCode).toBe(1);
+    expect(refusal.stdout + refusal.stderr).toContain("telegram_unavailable");
   } finally {
     await harness.lifecycle.dispose();
   }

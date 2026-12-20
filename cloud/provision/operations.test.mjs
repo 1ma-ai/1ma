@@ -414,3 +414,32 @@ test("rollback can only use the last successful update and returns the restored 
   assert.equal(c.get("pilot").paused, true);
   assert.equal((await owner("rollback")).reason, "no_previous");
 });
+
+test("startup prunes obsolete promotions but keeps configured, active, powered-off and rollback builds", async (t) => {
+  const c = await fleetFixture(t);
+  const { mkdirSync, chmodSync, mkdtempSync, readdirSync, rmSync } = await import("node:fs");
+  const store = mkdtempSync(join(tmpdir(), "promoted-"));
+  t.after(() => {
+    for (const name of readdirSync(store)) chmodSync(join(store, name), 0o700);
+    rmSync(store, { recursive: true, force: true });
+  });
+  for (const name of ["a", "b", "c", "d", "e", "f"]) {
+    const release = name.repeat(40);
+    const folder = join(store, release);
+    mkdirSync(folder);
+    writeFileSync(join(folder, "promotion.json"), JSON.stringify({ ...desired, release }));
+    chmodSync(folder, 0o500);
+  }
+  c.save({
+    ...c.get("later"),
+    release: "a".repeat(40),
+    previous: { ...desired, release: "d".repeat(40) },
+  });
+  c.save({ ...c.get("paused"), state: "deleted", release: "e".repeat(40) });
+  mkdirSync(join(store, ".promote-staging"));
+  c.pruneReleases(store);
+  assert.deepEqual(readdirSync(store).sort(), [
+    ".promote-staging",
+    ...["a", "b", "c", "d"].map((n) => n.repeat(40)),
+  ]);
+});

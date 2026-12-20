@@ -89,6 +89,11 @@ async function configure() {
     execute: (order, body) => execute(identity(order), order, body),
     access: (order) => access(identity(order), order),
   });
+  try {
+    controller.pruneReleases(releases);
+  } catch {
+    console.error("Release cleanup failed");
+  }
   api(read("token"), controller).listen(18442, "127.0.0.1", () => {
     const reconcile = () =>
       controller.tick().catch(() => console.error("Company reconciliation failed"));

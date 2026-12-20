@@ -48,6 +48,8 @@ Tell the owner when recovery completes and that intake is paused. Have the respo
 
 Run `1ma cloud update <company>` to apply the controller's promoted release to one company. Run `1ma cloud rollout` to update all active companies. The controller checks the test company first, skips companies already on the selected build and stops on the first failure. The response lists the companies it visited in order. Paused intake stays paused.
 
+An update requires the bot to be polling or intentionally paused. For `telegram_unavailable`, check connectivity and the bot token before trying again. Candidate polling has three minutes to recover from a temporary network failure. If Telegram stays unavailable, the old server resumes its previous intake setting. Check Telegram health separately, since a revoked token or network outage can still prevent delivery.
+
 A failed candidate returns `update_failed` after the old release and its matched data are back. A busy company or active turn can delay the operation. For `release_invalid`, have the administrator check the promotion, retained artifacts and local release files. For `recovery_failed`, keep intake blocked and preserve both copies for manual repair. On an uncertain transport result, inspect status on the VM before requesting any other change.
 
 For `1ma cloud rollback <company>`, first ask the owner in 1ma to approve discarding **all** data written since the previous update. The previous release starts from its matched pre-update snapshot, with intake paused and pending outward approvals expired. Follow the same access and spending checks as for data recovery before the owner authorizes resume.

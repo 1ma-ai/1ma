@@ -45,6 +45,10 @@ store = base/"store"
 if command == "backup":
     shutil.copytree(".", store, symlinks=True, dirs_exist_ok=True)
 elif command == "snapshots":
+    if args[-1] == "1ma-pre-update":
+        print(json.dumps([{"id":"c"*64,"tags":["1ma-pre-update","newer"]},
+                          {"id":"${snapshot}","tags":["1ma-pre-update","kept"]}]))
+        sys.exit(0)
     if args[-1].startswith("1ma-pre-update,"):
         print(json.dumps([{"id":"${snapshot}"}]))
         sys.exit(0)
@@ -599,4 +603,68 @@ with patch.dict(stop.__globals__, run=command, BLOCKED=base/"blocked"):
   const active = stop("active");
   assert.equal(active.stderr.trim(), "services-not-stopped");
   assert.equal(readFileSync(join(dir, "company.service"), "utf8"), "active");
+});
+
+function applyFixture(t, scenario) {
+  const { root, dir, calls } = fixture(t);
+  const processResult = spawnSync(
+    "python3",
+    ["-IB", "cloud/provision/release_test.py", root, process.execPath, scenario],
+    { encoding: "utf8", timeout: 15000, env: { PATH: dir + ":/usr/bin:/bin" } },
+  );
+  assert.equal(processResult.status, 0, processResult.stderr);
+  const base = join(root, "opt/company");
+  const builds = readdirSync(join(base, "releases")).sort();
+  const current = readlinkSync(join(base, "current")).split("/").at(-1);
+  return { ...JSON.parse(processResult.stdout), root, builds, current, calls: calls() };
+}
+
+test("a stopped Telegram bot refuses an update before pausing or stopping anything", (t) => {
+  const run = applyFixture(t, "stopped");
+  assert.equal(run.result, "telegram_unavailable");
+  assert.deepEqual(run.units, []);
+  assert.deepEqual(
+    run.checks.map(([, action]) => action),
+    ["state"],
+  );
+  assert.deepEqual(run.calls, []);
+  assert.equal(run.current, "a".repeat(64));
+});
+
+test("persistent Telegram outage rejects the candidate but leaves the old server running with intake resumed", (t) => {
+  const run = applyFixture(t, "outage");
+  assert.equal(run.result, "update_failed");
+  assert.equal(run.running, true);
+  assert.equal(run.current, "a".repeat(64));
+  assert.ok(!existsSync(join(run.root, state, "blocked")));
+  assert.ok(!existsSync(join(run.root, state, "previous")));
+  assert.ok(run.calls.some(([op]) => op === "restore"));
+  assert.equal(readFileSync(join(run.root, "opt/company/current/intake"), "utf8"), "false");
+  assert.deepEqual(run.units.at(-1), ["start", "1ma-health.timer"]);
+});
+
+test("candidate waits through a Telegram network retry and keeps a bounded deadline", (t) => {
+  const run = applyFixture(t, "retry");
+  assert.equal(run.result, "updated");
+  const timeout = run.checks.find(([, action]) => action === "resume")[2];
+  assert.ok(timeout > 150 && timeout <= 200);
+});
+
+test("successful update keeps only current and rollback builds", (t) => {
+  const run = applyFixture(t, "retention");
+  assert.equal(run.result, "updated");
+  assert.equal(run.current, "b".repeat(64));
+  assert.deepEqual(run.builds, ["a".repeat(64), "b".repeat(64)]);
+  const saved = JSON.parse(readFileSync(join(run.root, state, "rollback.json")));
+  assert.equal(saved.source.serviceDigest, "a".repeat(64));
+});
+
+test("checkpoint cleanup retains the exact rollback snapshot even with a newer orphan", (t) => {
+  const run = applyFixture(t, "retention");
+  const saved = JSON.parse(readFileSync(join(run.root, state, "rollback.json")));
+  assert.equal(saved.snapshot, snapshot);
+  assert.deepEqual(
+    run.calls.filter(([op]) => op === "forget"),
+    [["forget", "c".repeat(64)]],
+  );
 });

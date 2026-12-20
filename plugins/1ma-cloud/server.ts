@@ -229,6 +229,7 @@ export default function plugin(bb: BbPluginApi) {
           "canary_unavailable",
           "release_invalid",
           "turns_busy",
+          "telegram_unavailable",
           "update_failed",
           "rollback_failed",
           "recovery_failed",

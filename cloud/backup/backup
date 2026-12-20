@@ -200,6 +200,19 @@ def checkpoint(env, roots, state):
         return snapshot
 
 
+def forget_checkpoints(env, keep):
+    rows = json.loads(restic(env, "snapshots", "--json", "--tag", PRE_UPDATE))
+    ids = [row["id"] for row in rows if PRE_UPDATE in row["tags"]]
+    if keep is not None and keep not in ids:
+        raise ValueError()
+    if any(not re.fullmatch("[a-f0-9]{64}", item) for item in ids):
+        raise ValueError()
+    obsolete = [item for item in ids if item != keep]
+    if obsolete:
+        # The nightly prune reclaims data blocks after these IDs are forgotten.
+        restic(env, "forget", *obsolete)
+
+
 def backup(env, roots, state):
     upload(env, roots, state, TAG)
     restic(env, "forget", "--tag", TAG, "--group-by", "tags", "--keep-daily", "14", "--prune")

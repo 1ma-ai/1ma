@@ -55,10 +55,12 @@ def select(path):
 
 
 def check(action):
+    # Bots reports network for 150s after a failed poll, including its retry.
+    timeout = {"pause": 120, "resume": 180}.get(action, 45)
     return run("setpriv", "--reuid=cloud-service", "--regid=cloud-service", "--clear-groups",
                "env", "-i", "PATH=/usr/bin:/bin", "HOME=" + HOME, "BB_DATA_DIR=" + HOME + "/data",
                "BB_SERVER_URL=http://127.0.0.1:38886", BASE / "service/bin/node",
-               BASE / "release-check.mjs", action, timeout=120 if action == "pause" else 45,
+               BASE / "release-check.mjs", action, timeout=timeout,
                capture=True).strip()
 
 
@@ -67,12 +69,12 @@ def stop(backup):
     backup["stop_writers"]("1ma-setup.service")
 
 
-def start(paused):
+def start(paused, *, candidate=False):
     BLOCKED.unlink()
     run("systemctl", "start", *reversed(SERVICES))
     check("ready")
     if not paused:
-        check("resume")
+        check("resume" if candidate else "reopen")
 
 
 def recover(backup, env, roots, snapshot, path, manual, paused):
@@ -106,14 +108,14 @@ def change(op, source, target):
     env = backup["credentials"](Path("/etc/1ma-backup.env"))
     roots = {k: Path(v) for k, v in json.loads(Path("/opt/1ma-backup/paths.json").read_text()).items()}
     mode = check("state")
-    if mode not in (b"paused", b"running"):
-        return "update_failed"
+    if not manual and mode not in (b"paused", b"polling"):
+        return "telegram_unavailable"
     paused = mode == b"paused"
     try:
         check("pause")
     except Exception:
         if not paused:
-            check("resume")
+            check("reopen")
         return "turns_busy"
     failure = "rollback_failed" if manual else "update_failed"
     try:
@@ -128,7 +130,7 @@ def change(op, source, target):
         verify(target)
         select(new)
         try:
-            start(paused)
+            start(paused, candidate=True)
             backup["mark"](PREVIOUS, json.dumps(dict(source=source, target=target, snapshot=snapshot)))
             return "updated"
         except (Exception, SystemExit):
@@ -142,7 +144,7 @@ def change(op, source, target):
             if BLOCKED.exists():
                 start(paused)
             elif not paused:
-                check("resume")
+                check("reopen")
             return failure
         except (Exception, SystemExit):
             stop(backup)
@@ -151,12 +153,40 @@ def change(op, source, target):
         run("systemctl", "start", HEALTH)
 
 
+def prune(backup, env, current):
+    releases = BASE / "releases"
+    if CURRENT.resolve(strict=True) != current or current.parent != releases:
+        raise ValueError()
+    keep = {current}
+    snapshot = None
+    if PREVIOUS.exists():
+        saved = json.loads(PREVIOUS.read_text())
+        snapshot = saved["snapshot"]
+        if release(saved["target"]) != current or not re.fullmatch("[a-f0-9]{64}", snapshot):
+            raise ValueError()
+        keep.add(release(saved["source"]))
+    for path in releases.iterdir():
+        if (path not in keep and re.fullmatch("[a-f0-9]{64}", path.name)
+                and not path.is_symlink() and path.is_dir()):
+            shutil.rmtree(path)
+    backup["forget_checkpoints"](env, snapshot)
+
+
 def transaction(header):
     with open(header) as file:
         request = json.load(file)
     lock = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    return change(**request)
+    result = change(**request)
+    if result in ("updated", "rolled_back", "update_failed"):
+        # A committed switch must still reach the controller if cleanup fails.
+        try:
+            build = request["source" if result == "update_failed" else "target"]
+            backup = runpy.run_path("/opt/1ma-backup/backup")
+            prune(backup, backup["credentials"](Path("/etc/1ma-backup.env")), release(build))
+        except (Exception, SystemExit):
+            print("release-cleanup-failed", file=sys.stderr)
+    return result
 
 
 def receive():
@@ -170,6 +200,13 @@ def receive():
     with open("/run/company-install.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if op == "update":
+            if CURRENT.resolve(strict=True) != verify(source):
+                raise ValueError()
+            if check("state") not in (b"paused", b"polling"):
+                # Drain the pinned sender so SSH delivers the refusal instead of EPIPE.
+                with open(os.devnull, "wb") as discard:
+                    shutil.copyfileobj(stream, discard)
+                return "telegram_unavailable"
             for name in ("attestation.json", "manifest.json", "company.tgz", "opencode"):
                 size = int.from_bytes(stream.read(4), "big")
                 if not 0 < size < 2**31:
