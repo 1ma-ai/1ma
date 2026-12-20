@@ -252,7 +252,11 @@ jobs:
           name: company-linux-x64
           path: ${{ runner.temp }}/company
       - run: node scripts/lib/test-temp-dir.mjs bash cloud/controller/permissions.sh
-      - name: Create a company and answer staff through Telegram
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: |
+          pnpm --filter bb-plugin-1ma-cloud install --frozen-lockfile
+          pnpm --filter bb-plugin-1ma-cloud exec tsc --noEmit false --outDir dist
+      - name: Create a company, answer staff and exercise watch and repair
         run: node scripts/lib/test-temp-dir.mjs bash cloud/provision/smoke.sh
 
   bb-latest:

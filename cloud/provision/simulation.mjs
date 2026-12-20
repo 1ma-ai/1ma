@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { fixtures, telegramRequest, clean } from "./onboarding.mjs";
+import { exerciseWatch } from "./watch-smoke.mjs";
 import { Controller } from "../controller/controller.mjs";
 import { FakeHosting } from "./fake.mjs";
 import { Hetzner } from "./hetzner.mjs";
@@ -83,10 +84,11 @@ try {
   const session = await request("access");
   assert.ok(session.port);
   assert.equal((await fetch("http://127.0.0.1:" + session.port + "/api/v1/threads")).status, 401);
+  await exerciseWatch(controller, fake, request);
   const unit = "/etc/systemd/system/company.service";
   execFileSync("sudo", ["tee", "-a", unit], { input: "\n# drift\n" });
   const repair = await request("restore_settings");
-  assert.deepEqual(repair.changed?.sort(), ["1ma-bots", "company.service"]);
+  assert.deepEqual(repair.changed?.sort(), ["company.service"]);
   assert.deepEqual((await request("restore_settings")).changed, []);
   assert.equal(readFileSync(unit, "utf8"), readFileSync("cloud/provision/company.service", "utf8"));
   const pid = () =>
