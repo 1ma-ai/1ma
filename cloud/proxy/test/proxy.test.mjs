@@ -265,6 +265,8 @@ test("replace media with text in a resumed conversation while refusing malformed
     null,
     { type: "image_url" },
     { type: "image_url", image_url: { url: 42 } },
+    { type: "image_url", image_url: { url: "invalid" } },
+    { type: "file", file: { filename: "a.pdf", file_data: "invalid" } },
     { type: "file", file: { filename: "a.pdf" } },
     { type: "audio" },
     { type: "text", text: 42 },
