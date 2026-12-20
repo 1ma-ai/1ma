@@ -64,6 +64,7 @@ function setup(t) {
     },
     tick: () => controller.tick(),
     db: () => controller.db,
+    codes: () => controller.watcher.alerts(0).flatMap((a) => a.checks),
     add: (token = botToken()) => controller.request({ op: "add_token", token }),
     list: () => controller.request({ op: "list" }),
     create: (id = company) =>
@@ -307,4 +308,135 @@ test("the first DNS and firewall action must finish before the VM uses the route
   assert.ok(calls.includes("/zones/actions/17"));
   assert.ok(calls.includes("/firewalls/actions/17"));
   assert.equal(calls.at(-1), "/firewalls/9/actions/apply_to_resources");
+});
+
+test("failed installation alerts once across restarts", async (t) => {
+  const s = setup(t);
+  s.options.install = async () => {
+    throw Error("SENTINEL");
+  };
+  s.restart();
+  await s.add();
+  await s.create();
+  await s.tick();
+  s.restart();
+  await s.tick();
+  assert.equal((await s.request("status")).state, "failed");
+  assert.deepEqual(s.codes(), ["provision.failed"]);
+});
+
+test("unconfirmed purchases alert once at fifteen minutes without releasing the reservation", async (t) => {
+  const s = setup(t);
+  s.fake.loseResponse = true;
+  await s.add();
+  await s.create();
+  s.fake.visible = false;
+  s.advance(899999);
+  await s.tick();
+  assert.deepEqual(s.codes(), []);
+  s.restart();
+  s.advance(1);
+  await s.tick();
+  await s.tick();
+  assert.deepEqual(s.codes(), ["provision.unconfirmed"]);
+  assert.equal((await s.list()).freeTokens, 0);
+  s.fake.visible = true;
+  await s.tick();
+  assert.equal((await s.request("status")).state, "installing");
+});
+
+test("three setup failures stop automatic link attempts until key_link", async (t) => {
+  const s = setup(t);
+  const execute = s.options.execute;
+  let attempts = 0;
+  s.options.execute = async (order, input) => {
+    if (input.op === "key_link" && ++attempts <= 3) throw Error();
+    return execute(order, input);
+  };
+  s.restart();
+  await s.add();
+  await s.create();
+  await s.tick();
+  s.enroll();
+  for (let n = 0; n < 5; n++) {
+    s.advance(60000);
+    await s.tick();
+    await s.tick();
+    s.restart();
+  }
+  assert.equal(attempts, 3);
+  assert.equal(s.fake.open.size, 0);
+  assert.deepEqual(s.codes(), ["setup.unavailable"]);
+  assert.equal((await s.request("key_link")).ok, true);
+  assert.equal(attempts, 4);
+});
+
+test("deletion alerts before power-off and exactly once on final removal", async (t) => {
+  const s = setup(t);
+  await s.add();
+  await s.create();
+  await s.tick();
+  await s.request("delete");
+  assert.deepEqual(s.codes(), ["server.deleting"]);
+  await s.tick();
+  s.advance(7 * 86400000);
+  await s.tick();
+  s.restart();
+  await s.tick();
+  assert.deepEqual(s.codes(), ["server.deleting", "server.removing"]);
+});
+
+test("the generation-bound connector operation hands a protected form to the bot CLI", async (t) => {
+  const { manage } = await import("../provision/vm.mjs");
+  const { forced } = await import("../provision/operations.mjs");
+  const { existsSync, readFileSync } = await import("node:fs");
+  const s = setup(t);
+  const botId = "bot_1234567890abcdef",
+    ticket = "a".repeat(32);
+  const file = join(tmpdir(), botId + "." + ticket + ".env");
+  const sdk = { plugins: { callRpc: () => ({ bots: [{ id: botId }] }) } };
+  const content = "WEBHOOK_URL='https://sink.example/'\nWEBHOOK_TOKEN='FORM_SENTINEL'\n";
+  const input = { op: "connector_add", kind: "webhook", content };
+  const commands = [];
+  const cli = (args) => {
+    commands.push(args);
+    if (args[0] === "prepare") return { ticket, file };
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(readFileSync(file, "utf8"), content);
+    return { ok: true, other: content };
+  };
+  const execute = s.options.execute;
+  s.options.execute = (order, body) =>
+    body.op === "connector_add"
+      ? manage(forced(body), sdk, [], undefined, cli)
+      : execute(order, body);
+  s.restart();
+  await s.add();
+  await s.create();
+  await s.tick();
+  const answer = await s.request("connector_add", { kind: input.kind, content });
+  assert.equal(answer.ok, true);
+  assert.equal(existsSync(file), false);
+  assert.deepEqual(commands, [
+    ["prepare", botId],
+    ["provision", botId, "webhook", ticket],
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify([
+      answer,
+      await s.request("status"),
+      s.db().prepare("select * from audit").all(),
+      s.db().prepare("select * from orders").all(),
+    ]),
+    /FORM_SENTINEL/,
+  );
+  for (const bad of [
+    { kind: "exec" },
+    { command: "other" },
+    { content: "x".repeat(4097) },
+    { content: content + "OTHER='bad'\n" },
+  ]) {
+    assert.throws(() => operation({ company, ...input, ...bad }));
+    assert.throws(() => forced({ ...input, ...bad }));
+  }
 });

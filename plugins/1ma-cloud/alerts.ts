@@ -7,7 +7,7 @@ const addressPattern = /^https:\/\/hooks\.1ma\.ai\/h\/(rtn_[a-f0-9]{16})\/[\w-]{
 const check = z
   .string()
   .regex(
-    /^(?:(?:server|proxy|telegram|disk|memory|backup|key|budget|health)\.unavailable|(?:server|proxy)\.(?:down|restart-loop|restart-failed)|telegram\.(?:stopped|network|stale)|disk\.low|memory\.oom-kill|backup\.stale|key\.key-refused|budget\.exhausted|health\.(?:red|stale))$/,
+    /^(?:(?:server|proxy|telegram|disk|memory|backup|key|budget|health)\.unavailable|(?:server|proxy)\.(?:down|restart-loop|restart-failed)|telegram\.(?:stopped|network|stale)|disk\.low|memory\.oom-kill|backup\.stale|key\.key-refused|budget\.exhausted|health\.(?:red|stale)|server\.(?:deleting|removing)|provision\.(?:failed|unconfirmed)|setup\.unavailable)$/,
   );
 const count = z.int().nonnegative();
 const feed = z.object({
@@ -17,7 +17,7 @@ const feed = z.object({
         id: z.int().positive(),
         company: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
         checks: z.array(check).min(1).max(8),
-        since: count,
+        since: count.max(8640000000000 - 604800),
         state: z.enum(["open", "closed"]),
       }),
     )
@@ -113,7 +113,8 @@ export async function pollAlerts(
       body:
         event.state === "closed"
           ? text.closed
-          : text.open(event.checks.join(", "), Boolean(routineId)),
+          : (text.event(event.checks[0]!, event.since) ??
+            text.open(event.checks.join(", "), Boolean(routineId))),
     });
     state.after = id;
     await bb.storage.kv.set(key, state);

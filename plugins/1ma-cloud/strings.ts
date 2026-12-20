@@ -3,6 +3,9 @@ export const usage = {
   update: " <company>",
   rollback: " <company>",
   rollout: "",
+  promote: " <run-id>",
+  connector_prepare: "",
+  connector_add: " <company> <email|webhook> <ticket>",
   token_prepare: "",
   token_add: " <ticket>",
   key_link: " <company>",
@@ -23,6 +26,9 @@ export const usage = {
 };
 export const strings = {
   address: "On-call routine event address",
+  ownerOnly:
+    "Only an owner task can perform this operation. Bot tasks can monitor and repair servers.",
+  lookupFailed: "Cloud access refused because the task’s bot membership could not be verified.",
   deliveryFailed: "Cloud alert delivery failed.",
   url: "Controller URL",
   token: "Controller token",
@@ -30,6 +36,12 @@ export const strings = {
     "Filled in by the controller install. Server purchases are capped by the controller; deleted servers can be restored for 7 days.",
   summary: "Manage company servers.",
   commands: {
+    promote:
+      "Verify a successful main CI push by its numeric run ID. Select that build for future installations and updates. This does not start a rollout.",
+    connector_prepare:
+      "Ask the owner first. Use the returned file with 1ma secret request SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASSWORD --write-env <file> for email or 1ma secret request WEBHOOK_URL WEBHOOK_TOKEN --write-env <file> for a webhook. Never read the file or ask for credentials in chat.",
+    connector_add:
+      "Configure the named company’s email or webhook connection with the single-use ticket from cloud_connector_prepare. This replaces any previous connection of that kind.",
     diagnostics:
       "Read unit states, restart counts and the last 1 to 50 error codes. Defaults to 10.",
     update:
@@ -89,9 +101,27 @@ export const strings = {
 };
 
 const title = (company: string) => "1ma Cloud: " + company;
+const deadline = (since: number) =>
+  new Date((since + 604800) * 1000).toISOString().slice(0, 19).replace("T", " ") + " UTC";
 export const notices = {
   en: {
     title,
+    event(code: string, since: number) {
+      switch (code) {
+        case "server.deleting":
+          return "Server deletion requested. It can be restored until " + deadline(since) + ".";
+        case "server.removing":
+          return "Permanent removal of the server and backups has started.";
+        case "provision.failed":
+          return "Server setup failed. Check the company status. Billing may continue.";
+        case "provision.unconfirmed":
+          return "The purchase is still unconfirmed after 15 minutes. Check the hosting account before retrying.";
+        case "setup.unavailable":
+          return "The setup link failed three times. Check the server and request a new link.";
+        default:
+          return undefined;
+      }
+    },
     open: (checks: string, routine: boolean) =>
       "Server needs attention: " + checks + "." + (routine ? " The on-call agent is on it." : ""),
     closed: "Fixed: all checks are green again.",
@@ -99,6 +129,22 @@ export const notices = {
   },
   ru: {
     title,
+    event(code: string, since: number) {
+      switch (code) {
+        case "server.deleting":
+          return "Запрошено удаление сервера. Его можно восстановить до " + deadline(since) + ".";
+        case "server.removing":
+          return "Началось окончательное удаление сервера и резервных копий.";
+        case "provision.failed":
+          return "Не удалось настроить сервер. Проверьте состояние компании. Плата за сервер может начисляться дальше.";
+        case "provision.unconfirmed":
+          return "Покупка сервера не подтверждена за 15 минут. Перед повторной попыткой проверьте её у хостера.";
+        case "setup.unavailable":
+          return "Трижды не удалось выдать ссылку для ввода ключа. Проверьте сервер и запросите новую ссылку.";
+        default:
+          return undefined;
+      }
+    },
     open: (checks: string, routine: boolean) =>
       "Сервер требует внимания: " +
       checks +

@@ -28,7 +28,6 @@ export class Watcher {
     const operation = c.busy.get(company);
     if (
       order.state !== "active" ||
-      order.paused ||
       (operation && operation !== "enrollment") ||
       this.pending.has(company)
     )
@@ -47,8 +46,15 @@ export class Watcher {
     if (this.pending.get(company) !== token) return;
     this.pending.delete(company);
     const current = c.get(company);
-    if (current.generation !== generation || current.state !== "active" || current.paused) return;
+    if (current.generation !== generation || current.state !== "active") return;
     c.transaction(() => this.record(order, sample));
+  }
+
+  open(company, checks) {
+    return this.controller.db
+      .prepare("INSERT INTO alerts(company,state,since,checks) VALUES(?,'open',?,?)")
+      .run(company, Math.floor(this.controller.now() / 1000), JSON.stringify(checks))
+      .lastInsertRowid;
   }
 
   record({ company, generation }, sample) {
@@ -72,10 +78,12 @@ export class Watcher {
       } else recovered = sample.time > latest;
       latest = Math.max(latest, sample.time);
     }
-    if (opened === null && checks.length) {
-      opened = db
-        .prepare("INSERT INTO alerts(company,state,since,checks) VALUES(?,'open',?,?)")
-        .run(company, time, JSON.stringify(checks)).lastInsertRowid;
+    if (checks.length) {
+      const known =
+        opened === null
+          ? []
+          : JSON.parse(db.prepare("SELECT checks FROM alerts WHERE id=?").get(opened).checks);
+      if (checks.some((check) => !known.includes(check))) opened = this.open(company, checks);
     } else if (opened !== null && recovered) {
       db.prepare(
         "INSERT INTO alerts(company,state,since,checks) SELECT company,'closed',since,checks FROM alerts WHERE id=?",

@@ -5,12 +5,12 @@ umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 fail() { echo "$*" >&2; exit 1; }
 trap 'echo "Controller installation failed at line $LINENO" >&2' ERR
-[[ $EUID = 0 ]] || fail 'Run the controller installer as root'
 address=${1:?controller egress IPv4}
 owner=${2:?unprivileged 1ma user}
 cli=${3:?absolute path to the owner CLI}
 [[ $cli = /* && $address =~ ^[0-9.]+$ ]] || fail 'Expected an IPv4 address and an absolute CLI path'
-here=$(dirname "$(realpath "$0")")
+source=$(realpath -ms -- "$0")
+cloud=$(dirname "$(dirname "$source")")
 root=/opt/1ma-control
 state=/var/lib/1ma-control
 user=1ma-control
@@ -26,7 +26,21 @@ trusted() {
       fail "Unsafe path $path. Require root ownership, no links and no group or other writes"
   fi
 }
+trusted "$source"
+[[ $EUID = 0 ]] || fail 'Run the controller installer as root'
 trusted /opt
+files=(
+  controller/{main,http,controller,health,pool,watch,storage}.mjs
+  controller/promote
+  proxy/{gateway,provision}.mjs
+  setup/links.mjs
+  provision/{init.mjs,hetzner.mjs,install.mjs,operations.mjs,transport.mjs,vm.mjs,bootstrap,stage.sh,limits,launcher,start,company.service}
+  bundle/install.sh
+)
+for file in controller/start "${files[@]}"; do
+  trusted "$cloud/$file"
+  [[ -f $cloud/$file ]] || fail "Missing source file $file"
+done
 if [[ -e $root || -L $root ]]; then trusted "$root"; fi
 install -d -m 755 "$root"
 work=$(mktemp -d "$root/.install-XXXXXXXX")
@@ -84,13 +98,12 @@ if [[ -x $root/start ]]; then
 fi
 install -d -m 755 "$root/bin" "$root/cloud" "$root/cloud/"{controller,provision,bundle,setup,proxy}
 install -m 755 "$work"/{node,gh} "$root/bin/"
-install -m 755 "$here/start" "$root/start"
-install -m 644 "$here"/{main,http,controller,health,pool,watch,storage}.mjs "$root/cloud/controller/"
-install -m 644 "$here"/../proxy/{gateway,provision}.mjs "$root/cloud/proxy/"
-install -m 644 "$here"/../setup/links.mjs "$root/cloud/setup/"
-install -m 755 "$here/promote" "$root/cloud/controller/"
-install -m 644 "$here"/../provision/{init.mjs,hetzner.mjs,install.mjs,operations.mjs,transport.mjs,vm.mjs,bootstrap,stage.sh,limits,launcher,start,company.service} "$root/cloud/provision/"
-install -m 644 "$here/../bundle/install.sh" "$root/cloud/bundle/"
+install -m 755 "$cloud/controller/start" "$root/start"
+for file in "${files[@]}"; do
+  mode=644
+  if [[ $file = controller/promote ]]; then mode=755; fi
+  install -m "$mode" "$cloud/$file" "$root/cloud/$file"
+done
 setsid -f "$root/start" </dev/null >>"$root/controller.log" 2>&1
 if ! (cd "$state" && setpriv --reuid="$user" --regid="$user" --clear-groups env -i \
     "$root/bin/node" "$root/cloud/controller/health.mjs"); then

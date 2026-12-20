@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { pollAlerts } from "./alerts.js";
 import { query } from "./controller.js";
-import { prepare, take } from "./forms.js";
+import { connectorForm, prepare, take } from "./forms.js";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { strings, usage } from "./strings.js";
@@ -14,10 +14,14 @@ const purchase = target.extend({
   cents: z.int().positive(),
   phone,
 });
+const ticket = z.string().regex(/^[a-f0-9]{32}$/);
 const operations = {
+  promote: z.strictObject({ runId: z.string().regex(/^[1-9][0-9]{0,18}$/) }),
+  connector_prepare: z.strictObject({}),
+  connector_add: target.extend({ kind: z.enum(["email", "webhook"]), ticket }),
   list: z.strictObject({}),
   token_prepare: z.strictObject({}),
-  token_add: z.strictObject({ ticket: z.string().regex(/^[a-f0-9]{32}$/) }),
+  token_add: z.strictObject({ ticket }),
   key_link: target,
   status: target,
   create: purchase,
@@ -43,6 +47,15 @@ const operations = {
   access: target,
 };
 type Operation = keyof typeof operations;
+const onCall: ReadonlySet<Operation> = new Set([
+  "list",
+  "status",
+  "diagnostics",
+  "restart",
+  "restore_settings",
+  "pause",
+  "resume",
+]);
 const names = Object.keys(operations) as Operation[];
 const unit = z.enum([
   "company.service",
@@ -167,6 +180,45 @@ const row = z.object({
     .optional(),
 });
 
+function cliArgs(op: Operation, args: string[]) {
+  const [company, extra, third, phone] = args;
+  switch (op) {
+    case "list":
+    case "rollout":
+    case "token_prepare":
+    case "connector_prepare":
+      return args.length === 0 ? {} : null;
+    case "promote":
+      return args.length === 1 ? { runId: company } : null;
+    case "token_add":
+      return args.length === 1 ? { ticket: company } : null;
+    case "connector_add":
+      return args.length === 3 ? { company, kind: extra, ticket: third } : null;
+    case "create":
+      return args.length === 4 ? { company, requestId: extra, cents: Number(third), phone } : null;
+    case "change_responsible":
+      return args.length === 2 ? { company, phone: extra } : null;
+    case "recover_data":
+      if (args.length === 2) return { company, snapshot: extra };
+      break;
+    case "diagnostics":
+      if (args.length === 2) return { company, lines: Number(extra) };
+      break;
+  }
+  return args.length === 1 ? { company } : null;
+}
+
+const deadlines: Partial<Record<Operation, number>> = {
+  promote: 1_900_000,
+  rollout: 864_000_000,
+  update: 24_100_000,
+  rollback: 24_100_000,
+  recover_data: 12_100_000,
+  backup_now: 12_100_000,
+  restart: 330_000,
+  key_link: 330_000,
+};
+
 export default function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
     address: { type: "string", label: strings.address, secret: true, default: "" },
@@ -191,34 +243,67 @@ export default function plugin(bb: BbPluginApi) {
       }
     },
   });
-  async function request(op: Operation, input: unknown, signal?: AbortSignal) {
+  async function request(op: Operation, input: unknown, signal?: AbortSignal, threadId?: string) {
+    let bot = false;
+    if (threadId !== undefined) {
+      try {
+        bot =
+          (await bb.sdk.plugins.callRpc({
+            pluginId: "1ma-bots",
+            method: "bots.v1.forThread",
+            input: { threadId },
+            outputSchema: z.object({ botId: z.string() }).nullable(),
+            signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(5000)]),
+          })) !== null;
+      } catch {
+        return { text: strings.lookupFailed, error: true };
+      }
+      if (bot && !onCall.has(op)) return { text: strings.ownerOnly, error: true };
+    }
     try {
-      const args = operations[op].parse(input);
-      if (op === "token_prepare")
-        return { text: JSON.stringify(prepare(bb.storage.experimental_directory())), error: false };
-      const payload =
-        "ticket" in args
-          ? { op: "add_token", token: take(bb.storage.experimental_directory(), args.ticket) }
-          : { op, ...args };
+      if (op === "token_prepare" || op === "connector_prepare") {
+        operations[op].parse(input);
+        return {
+          text: JSON.stringify(
+            prepare(
+              bb.storage.experimental_directory(),
+              op === "token_prepare" ? "token" : "connector",
+            ),
+          ),
+          error: false,
+        };
+      }
+      let payload;
+      if (op === "connector_add") {
+        const { ticket, kind, company } = operations.connector_add.parse(input);
+        payload = {
+          op,
+          company,
+          kind,
+          content: connectorForm(bb.storage.experimental_directory(), ticket, kind),
+        };
+      } else if (op === "token_add") {
+        const { ticket } = operations.token_add.parse(input);
+        payload = { op: "add_token", token: take(bb.storage.experimental_directory(), ticket) };
+      } else payload = { op, ...operations[op].parse(input) };
       const { url, token } = await settings.get();
       const data = await query(
         { url, token },
         payload,
         AbortSignal.any([
           ...(signal ? [signal] : []),
-          AbortSignal.timeout(
-            op === "rollout"
-              ? 864000000
-              : op === "update" || op === "rollback"
-                ? 24100000
-                : op === "recover_data" || op === "backup_now"
-                  ? 12100000
-                  : op === "restart" || op === "key_link"
-                    ? 330000
-                    : 90000,
-          ),
+          AbortSignal.timeout(deadlines[op] ?? 90_000),
         ]),
       );
+      if (op === "promote") {
+        const result = z
+          .union([
+            z.object({ release: z.string().regex(/^[a-f0-9]{40}$/) }),
+            z.object({ reason: z.enum(["busy", "release_invalid"]) }),
+          ])
+          .parse(data);
+        return { text: JSON.stringify(result), error: "reason" in result };
+      }
       if (op === "rollout" || op === "update" || op === "rollback") {
         const reason = z.enum([
           "busy",
@@ -252,8 +337,8 @@ export default function plugin(bb: BbPluginApi) {
           .object({ company, result: success.optional(), reason: reason.optional() })
           .parse(data);
         if (
-          !("company" in args) ||
-          args.company !== result.company ||
+          !("company" in payload) ||
+          payload.company !== result.company ||
           (!result.result && !result.reason)
         )
           throw Error();
@@ -264,9 +349,14 @@ export default function plugin(bb: BbPluginApi) {
         const schema = op === "list" ? pool.extend({ companies: row.array().max(500) }) : pool;
         return { text: JSON.stringify(schema.parse(data)), error: false };
       }
-      if (op === "snapshots" || op === "backup_now" || op === "recover_data") {
+      if (
+        op === "connector_add" ||
+        op === "snapshots" ||
+        op === "backup_now" ||
+        op === "recover_data"
+      ) {
         const base = row.parse(data);
-        if (!("company" in args) || args.company !== base.company) throw Error();
+        if (!("company" in payload) || payload.company !== base.company) throw Error();
         if (base.reason) return { text: strings.reasons[base.reason], error: true };
         const output =
           op === "snapshots"
@@ -297,7 +387,8 @@ export default function plugin(bb: BbPluginApi) {
           : op === "change_responsible"
             ? row.extend({ pairCode: code }).parse(data)
             : row.parse(data);
-      if (!("company" in args) || args.company !== result.company) throw Error();
+      if (!("company" in payload) || payload.company !== result.company) throw Error();
+      if (bot && "pairCode" in result) delete result.pairCode;
       if (op === "status" && result.vm && result.reason)
         return { text: JSON.stringify(result), error: true };
       return result.reason
@@ -318,36 +409,9 @@ export default function plugin(bb: BbPluginApi) {
     async run(argv, ctx) {
       const op = names.find((name) => name.replaceAll("_", "-") === argv[0]);
       if (!op) return { exitCode: 1, stderr: strings.usage };
-      const [, company, extra, cents, phone] = argv;
-      const length =
-        op === "rollout" || op === "list" || op === "token_prepare"
-          ? 1
-          : op === "create"
-            ? 5
-            : op === "change_responsible"
-              ? 3
-              : 2;
-      if (
-        argv.length !== length &&
-        !((op === "diagnostics" || op === "recover_data") && argv.length === 3)
-      )
-        return { exitCode: 1, stderr: strings.usage };
-      const args =
-        length === 1
-          ? {}
-          : op === "token_add"
-            ? { ticket: company }
-            : op === "create"
-              ? { company, requestId: extra, cents: Number(cents), phone }
-              : op === "change_responsible"
-                ? { company, phone: extra }
-                : op === "recover_data" && extra !== undefined
-                  ? { company, snapshot: extra }
-                  : op === "diagnostics" && extra !== undefined
-                    ? { company, lines: Number(extra) }
-                    : { company };
+      const args = cliArgs(op, argv.slice(1));
       if (!operations[op].safeParse(args).success) return { exitCode: 1, stderr: strings.usage };
-      const result = await request(op, args, ctx.signal);
+      const result = await request(op, args, ctx.signal, ctx.threadId);
       return result.error
         ? { exitCode: 1, stderr: result.text }
         : { exitCode: 0, stdout: result.text + "\n" };
@@ -359,7 +423,7 @@ export default function plugin(bb: BbPluginApi) {
       description: strings.commands[op],
       parameters: operations[op],
       async execute(input, ctx) {
-        const result = await request(op, input, ctx.signal);
+        const result = await request(op, input, ctx.signal, ctx.threadId);
         return { content: [{ type: "text", text: result.text }], isError: result.error };
       },
     });

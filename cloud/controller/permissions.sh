@@ -31,8 +31,12 @@ verify() {
   ! sudo -u cloud-agent test -w "$app/bin/gh"
 }
 if verify; then exit 1; fi
+checkout=/root/control-checkout
+sudo install -d -m 700 "$checkout"
+sudo cp -R cloud "$checkout/"
+sudo chmod -R go-w "$checkout/cloud"
 install_controller() {
- sudo cloud/controller/install 127.0.0.1 cloud-agent /var/lib/cloud-agent/1ma "$@"
+ sudo "$checkout/cloud/controller/install" 127.0.0.1 cloud-agent /var/lib/cloud-agent/1ma "$@"
 }
 # Hosted Ubuntu images make /opt world-writable. Exercise the refusal before
 # securing that directory on this disposable VM, without changing its contents.
@@ -42,6 +46,17 @@ if sudo -u cloud-agent test -w /opt; then
   grep -F 'Unsafe path /opt.' "$TMPDIR/opt"
   sudo chmod go-w /opt
 fi
+# Neither an agent-owned checkout nor a single replaceable source is safe.
+for path in "$checkout" "$checkout/cloud/provision/vm.mjs"; do
+  sudo chown cloud-agent "$path"
+  if install_controller /missing </dev/null >"$TMPDIR/source" 2>&1; then exit 1; fi
+  grep -F "Unsafe path $path." "$TMPDIR/source" || { cat "$TMPDIR/source"; exit 1; }
+  sudo chown root "$path"
+done
+sudo chmod g+w "$checkout/cloud/controller/start"
+if install_controller /missing </dev/null >"$TMPDIR/source" 2>&1; then exit 1; fi
+grep -F "Unsafe path $checkout/cloud/controller/start." "$TMPDIR/source"
+sudo chmod g-w "$checkout/cloud/controller/start"
 # Reject even a real Node binary if agents can replace it or its parent.
 unsafe=/opt/unsafe-node
 sudo install -d -m 755 "$unsafe"

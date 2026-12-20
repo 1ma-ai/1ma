@@ -1,5 +1,8 @@
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { validateProfile } from "./pool.mjs";
+import { pins, promoted } from "../provision/install.mjs";
 import { access, execute } from "../provision/transport.mjs";
 import { forced } from "../provision/operations.mjs";
 import { createHash } from "node:crypto";
@@ -58,26 +61,28 @@ async function configure() {
         .join(" ");
     },
   };
-  let desired;
-  if (release) {
-    if (!/^[a-f0-9]{40}$/.test(release)) throw Error();
-    const dir = releases + "/" + release + "/";
-    const promotion = JSON.parse(read(dir + "promotion.json"));
-    if (
-      promotion.release !== release ||
-      hash(dir + "company.tgz") !== promotion.serviceDigest ||
-      hash(dir + "opencode") !== promotion.workerDigest
-    )
-      throw Error();
+  const releaseProfile = async (target) => {
+    if (!storage) throw Error();
+    await promoted(releases, target);
     forced({ op: "restore_settings", settings, template });
-    desired = { ...promotion, settings, template, zone, policy };
+    const desired = { ...pins(target), settings, template, zone, policy };
+    validateProfile(desired);
     cloudInit(provisioning, { ...desired, generation: "0".repeat(32) });
-  }
+    return desired;
+  };
   const controller = new Controller({
     file: "orders.db",
     cap,
     canary,
-    desired,
+    async promote(runId) {
+      if (!storage) throw Error();
+      const { stdout } = await promisify(execFile)(
+        import.meta.dirname + "/promote",
+        [runId, releases],
+        { timeout: 1800000, maxBuffer: 65536 },
+      );
+      return releaseProfile(JSON.parse(stdout));
+    },
     apply: (order, target, op) => apply({ ssh: identity(order), releases }, order, target, op),
     hosting: new Hetzner(provisioning),
     storage:
@@ -89,6 +94,13 @@ async function configure() {
     execute: (order, body) => execute(identity(order), order, body),
     access: (order) => access(identity(order), order),
   });
+  if (controller.desired) controller.desired = await releaseProfile(controller.desired);
+  else if (release) {
+    if (typeof release !== "string" || !/^[a-f0-9]{40}$/.test(release)) throw Error();
+    const legacy = JSON.parse(read(releases + "/" + release + "/promotion.json"));
+    if (legacy.release !== release) throw Error();
+    controller.desired = await releaseProfile(legacy);
+  }
   try {
     controller.pruneReleases(releases);
   } catch {

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
-import { createServer } from "node:http";
+import { createServer } from "node:https";
+import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -9,7 +10,7 @@ import { BOT_USER } from "../../e2e/bots/telegram.mjs";
 
 const sudo = (...args) => execFileSync("sudo", args, { encoding: "utf8" }).trim();
 const system = (...args) => sudo("systemctl", ...args);
-const table = (op, port = 0) =>
+const table = (op) =>
   JSON.parse(
     sudo(
       "-u",
@@ -22,16 +23,10 @@ import base64, hashlib, json, sqlite3, sys, time
 db = sqlite3.connect("file:/var/lib/1ma/data/plugins/1ma-bots/data.db?mode=rw", uri=True)
 bot, thread = db.execute("SELECT bot_id,thread_id FROM telegram_conversations WHERE chat_id=-555").fetchone()
 if sys.argv[1] == "seed":
-    # The stock package disables connectors. Grant only the local test sink.
-    state = json.loads(db.execute("SELECT package_state FROM bots WHERE id=?", (bot,)).fetchone()[0])
-    state["base"].update(timezone="Europe/Berlin",approvalRules={"outward":"requester-or-responsible"})
-    state["base"]["toolGrants"].append("bot_propose_webhook")
-    db.execute("UPDATE bots SET package_state=? WHERE id=?", (json.dumps(state),bot))
-    url = "http://127.0.0.1:" + sys.argv[2]
-    config = dict(kind="webhook",url=url,token="fixture")
-    db.execute("INSERT INTO outward_connectors VALUES(?,?,?,?)",(bot,"webhook",json.dumps(config),"test"))
+    settings, revision = db.execute("SELECT settings,revision FROM outward_connectors WHERE bot_id=? AND kind='webhook'",(bot,)).fetchone()
+    url = json.loads(settings)["url"]
     expires = int(time.time()*1000)+86400000
-    payload = json.dumps(dict(botId=bot,threadId=thread,chatId=5005,nonce="fixture",revision="test",
+    payload = json.dumps(dict(botId=bot,threadId=thread,chatId=5005,nonce="fixture",revision=revision,
         language="en",timezone="Europe/Berlin",requester=None,expires=expires,
         action=dict(kind="webhook",url=url,body="{}")))
     card = base64.urlsafe_b64encode(hashlib.sha256(payload.encode()).digest()).decode().rstrip("=")
@@ -42,7 +37,6 @@ card, status = db.execute("SELECT id,status FROM outward_cards WHERE message_id=
 print(json.dumps(dict(thread=thread,id=card,status=status)))
 `,
       op,
-      String(port),
     ),
   );
 
@@ -76,16 +70,89 @@ export async function exerciseBackup(controller, fake, request, telegram) {
     response.once("close", () => active--);
   };
   requests.subscribe(observe);
+  // Trust only the additional local test CA in the spawned server, whose
+  // production launcher deliberately clears inherited environment variables.
+  const fixture = (path, input) =>
+    execFileSync("sudo", ["tee", path], { input, stdio: ["pipe", "ignore", "inherit"] });
+  fixture(
+    "/run/webhook-ca.mjs",
+    `
+    import children from "node:child_process";
+    import {syncBuiltinESMExports} from "node:module";
+    const spawn=children.spawn;
+    children.spawn=(cmd,args,options)=>{
+      if(args?.[0]?.endsWith("/bb-app/dist/bb-app.js")) options.env.NODE_EXTRA_CA_CERTS="/opt/cert.pem";
+      return spawn(cmd,args,options);
+    };
+    syncBuiltinESMExports();
+  `,
+  );
+  fixture(
+    "/run/systemd/system/company.service.d/webhook.conf",
+    "[Service]\nEnvironment=NODE_OPTIONS=--import=/run/webhook-ca.mjs\n",
+  );
+  system("daemon-reload");
+  assert.equal((await request("restart")).ok, true);
   let deliveries = 0;
-  const sink = createServer((req, res) => {
-    deliveries++;
-    res.end();
-  });
+  const sink = createServer(
+    { cert: readFileSync("/opt/cert.pem"), key: readFileSync("/opt/test-key.pem") },
+    (req, res) => {
+      if (req.headers.authorization !== "Bearer fixture") {
+        res.writeHead(401).end();
+        return;
+      }
+      deliveries++;
+      res.end();
+    },
+  );
   sink.listen(0, "127.0.0.1");
   await once(sink, "listening");
   try {
     const owner = { id: 5005, is_bot: false, first_name: "Owner", language_code: "en" };
-    const card = table("seed", sink.address().port);
+    const result = await controller.request({
+      op: "connector_add",
+      company: "lipa",
+      kind: "webhook",
+      content:
+        "WEBHOOK_URL='https://127.0.0.1:" + sink.address().port + "/'\nWEBHOOK_TOKEN='fixture'\n",
+    });
+    assert.equal(result.ok, true);
+    const bot = sudo(
+      "-u",
+      "cloud-service",
+      "python3",
+      "-I",
+      "-c",
+      "import sqlite3;print(sqlite3.connect('file:/var/lib/1ma/data/plugins/1ma-bots/data.db?mode=ro', uri=True).execute('SELECT id FROM bots').fetchone()[0])",
+    );
+    const pkg = (...args) =>
+      JSON.parse(
+        sudo(
+          "-u",
+          "cloud-service",
+          "env",
+          "-i",
+          "HOME=/var/lib/1ma",
+          "BB_SERVER_URL=http://127.0.0.1:38886",
+          "BB_DATA_DIR=/var/lib/1ma/data",
+          "PATH=/usr/bin:/bin",
+          "/opt/company/service/bin/node",
+          "/opt/company/service/node_modules/bb-app/dist/bb.js",
+          "bot",
+          "package",
+          ...args,
+        ),
+      );
+    const base = pkg("export", bot);
+    const updated = {
+      ...base,
+      version: base.version + 1,
+      timezone: "Europe/Berlin",
+      approvalRules: { outward: "requester-or-responsible" },
+      toolGrants: [...new Set([...base.toolGrants, "bot_propose_webhook"])],
+    };
+    assert.equal(pkg("import", "--input", JSON.stringify({ package: updated })).botId, bot);
+    const card = table("seed");
     assert.equal(card.status, "pending");
     sudo("-u", "1ma-worker", "touch", "/var/lib/1ma-worker/retained");
     const copy = await request("backup_now");
