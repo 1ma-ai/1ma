@@ -355,11 +355,18 @@ export function RoutinesToolbarAndList({
   bots: readonly BotSummary[];
   coworker: string | null;
 }) {
-  const query = useRpcQuery({
+  const [coworkers, setCoworkers] = useState<string[]>(coworker === null ? [] : [coworker]);
+  // One coworker chosen: all of its routines, which the whole list may cut;
+  // the whole list still names the coworkers to choose from.
+  const only = coworkers.length === 1 ? coworkers[0]! : null;
+  const all = useRpcQuery({ contract: botsRpc, method: "bots.v2.routines", input: {} });
+  const own = useRpcQuery({
     contract: botsRpc,
     method: "bots.v2.routines",
-    input: coworker === null ? {} : { botId: coworker },
+    input: { botId: only ?? "" },
+    enabled: only !== null,
   });
+  const query = only === null ? all : own;
   const actions = useRoutineActions();
   const routines = query.data?.routines ?? null;
   const botsById = useMemo(() => new Map(bots.map((bot) => [bot.id, bot])), [bots]);
@@ -368,16 +375,16 @@ export function RoutinesToolbarAndList({
     [botsById],
   );
   const [search, setSearch] = useState("");
-  const [coworkers, setCoworkers] = useState<string[]>(coworker === null ? [] : [coworker]);
   const [statuses, setStatuses] = useState<StatusFilter[]>([]);
   const [sortMode, setSortMode] = useState<SortMode>("alpha");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
 
   const coworkerOptions = useMemo(() => {
     const options = new Map<string, string>();
-    for (const routine of routines ?? []) options.set(routine.botId, nameOf(routine));
+    for (const routine of [...(all.data?.routines ?? []), ...(routines ?? [])])
+      options.set(routine.botId, nameOf(routine));
     return [...options].map(([id, label]) => ({ id, label }));
-  }, [routines, nameOf]);
+  }, [all.data, routines, nameOf]);
   const normalized = search.trim().toLowerCase();
   const visible = useMemo(() => {
     const shown = (routines ?? []).filter((routine) => {
@@ -1158,14 +1165,17 @@ function InfoRoutineRow({
         actions.navigate.toPluginPanel(PANEL_PATH, { subPath: routineRoute(routine.id) })
       }
       trailing={
-        <LifecycleControl
-          routine={routine}
-          disabled={pending}
-          onCheckedChange={(enabled) => {
-            setPending(true);
-            void actions.changeEnabled(routine.id, enabled).finally(() => setPending(false));
-          }}
-        />
+        // Above the row's own full-width open button, as bb lifts its row controls.
+        <span className="relative z-10 flex shrink-0">
+          <LifecycleControl
+            routine={routine}
+            disabled={pending}
+            onCheckedChange={(enabled) => {
+              setPending(true);
+              void actions.changeEnabled(routine.id, enabled).finally(() => setPending(false));
+            }}
+          />
+        </span>
       }
     />
   );

@@ -1079,6 +1079,36 @@ describe("routines", () => {
     );
   });
 
+  it("change the bot page's filter to more bots, another bot alone, or every bot", async () => {
+    const view = await routinesTab(
+      [routine("rtn_1", "Weekly report"), routine("rtn_2", "Edits", { botId: "bot_2" })],
+      {
+        "bots.v2.routines": ofBot([
+          routine("rtn_1", "Weekly report"),
+          routine("rtn_2", "Edits", { botId: "bot_2" }),
+        ]),
+      },
+      "routines/bot_2",
+    );
+    await screen.findByText("Edits");
+    const pick = async (name: string) => {
+      fireEvent.keyDown(await screen.findByRole("button", { name: /^Filters/ }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitemcheckbox", { name }));
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    };
+    // From the bot page's filter: add another bot, keep that one alone, then clear.
+    await pick("Marketer");
+    await screen.findByText("Weekly report");
+    expect(screen.getByText("Edits")).toBeTruthy();
+    await pick("Editor");
+    await waitFor(() => expect(calls(view, "bots.v2.routines")).toContainEqual({ botId: "bot_1" }));
+    await waitFor(() => expect(screen.queryByText("Edits")).toBeNull());
+    await screen.findByText("Weekly report");
+    await pick("Marketer");
+    await screen.findByText("Edits");
+    expect(screen.getByText("Weekly report")).toBeTruthy();
+  });
+
   async function infoSection(
     members: ReadonlyMap<string, BotMember>,
     shown: RoutineSummary[],
@@ -1152,9 +1182,13 @@ describe("routines", () => {
     const view = await infoSection(membersOf("bot_1", ["thr_a"]), [
       routine("rtn_on", "Weekly report"),
     ]);
-    fireEvent.click(
-      await screen.findByRole("switch", { name: strings.routines.turnOff("Weekly report") }),
-    );
+    const toggle = await screen.findByRole("switch", {
+      name: strings.routines.turnOff("Weekly report"),
+    });
+    // bb's row opens on a click anywhere through its name button's overlay;
+    // a control is clickable only lifted above it (the e2e clicks it for real).
+    expect(toggle.closest(".relative.z-10")).not.toBeNull();
+    fireEvent.click(toggle);
     await waitFor(() =>
       expect(calls(view, "bots.v2.setRoutineEnabled")).toEqual([
         { routineId: "rtn_on", enabled: false },

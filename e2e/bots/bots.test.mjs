@@ -745,6 +745,17 @@ describe("routines on a real server", () => {
           );
         }
         await screenshot(page, "info-routines");
+        // Real clicks: the switch sits on the row, whose click opens the routine.
+        await morning.click();
+        const resume = page.getByRole("switch", { name: "Turn on Morning digest", exact: true });
+        await waitFor("Morning digest paused", 30 * SECOND, async () =>
+          (await resume.count()) === 1 ? true : null,
+        );
+        assert.equal((await routineNamed("Morning digest")).enabled, false);
+        assert.ok(page.url().includes(owner), "the task stays open after the switch");
+        await resume.click();
+        await morning.waitFor();
+        assert.equal((await routineNamed("Morning digest")).enabled, true);
         await page.getByRole("button", { name: "Show in Routines", exact: true }).click();
         await page.waitForURL((url) => url.pathname.endsWith(`/bots/routines/${bot.id}`));
         assert.deepEqual(problems, []);
