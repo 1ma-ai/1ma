@@ -3,7 +3,8 @@ import { HOUR_MS } from "../limits.js";
 
 // Kept apart from the Telegram and Slack tables, which a disconnect clears:
 // a chat message stays a chat message, and a sent file stays counted, after
-// the channel it came through is gone (step 2 of the chat plan).
+// the channel it came through is gone (step 2 of the chat plan). Messages
+// already given to tasks before this table existed are copied in.
 export const CHAT_LEDGER_TABLES = `CREATE TABLE chat_inputs (
     bot_id TEXT NOT NULL,
     hash TEXT NOT NULL,
@@ -13,7 +14,10 @@ export const CHAT_LEDGER_TABLES = `CREATE TABLE chat_inputs (
   CREATE INDEX chat_inputs_by_hash ON chat_inputs(hash);
   CREATE INDEX chat_inputs_by_time ON chat_inputs(at);
   CREATE TABLE file_sends (bot_id TEXT NOT NULL, at INTEGER NOT NULL);
-  CREATE INDEX file_sends_by_bot ON file_sends(bot_id, at);`;
+  CREATE INDEX file_sends_by_bot ON file_sends(bot_id, at);
+  INSERT OR IGNORE INTO chat_inputs (bot_id, hash, at)
+    SELECT bot_id, hash, created_at FROM telegram_inputs
+    UNION ALL SELECT bot_id, hash, created_at FROM slack_inputs;`;
 
 export const CHAT_LEDGER_BOT_TABLES = ["chat_inputs", "file_sends"] as const;
 
