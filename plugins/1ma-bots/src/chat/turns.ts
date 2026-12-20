@@ -37,8 +37,11 @@ const inputsOf = (value: unknown): Input[] | null =>
 
 // Which turn: the task's last one of its own (not a tool call's), either the
 // last that completed (`ended`, so a turn that started after it does not
-// count) or the last that started; or one turn by its id.
-export type TurnPick = { ended: boolean } | { turnId: string };
+// count) or the last that started; or one turn by its id; or (`open`) the
+// last that started only while it has not completed and no request came
+// after it that it did not take, so a newer request still starting (one
+// typed in 1ma) never counts as that turn.
+export type TurnPick = { ended: boolean } | { turnId: string } | { open: true };
 
 // The requests the provider took into the picked turn, newest events first;
 // null when the turn or one of its requests is not found.
@@ -50,7 +53,8 @@ export async function turnRequests(
   const picked = (turnId: string, row: TurnEventRow, completed: ReadonlySet<string>) =>
     "turnId" in pick
       ? turnId === pick.turnId
-      : field(row.data, "parentToolCallId") === undefined && (!pick.ended || completed.has(turnId));
+      : field(row.data, "parentToolCallId") === undefined &&
+        ("open" in pick || !pick.ended || completed.has(turnId));
   const completed = new Set<string>();
   const acceptedIn = new Map<string, string[]>();
   let wanted: Map<string, TurnRequest | null> | null = null;
@@ -65,7 +69,12 @@ export async function turnRequests(
         if (typeof requestId === "string")
           acceptedIn.set(turnId, [requestId, ...(acceptedIn.get(turnId) ?? [])]);
       } else if (row.type === "turn/started" && turnId !== null && picked(turnId, row, completed)) {
+        if ("open" in pick && completed.has(turnId)) return null;
         wanted = new Map((acceptedIn.get(turnId) ?? []).map((id) => [id, null]));
+      } else if (row.type === "client/turn/requested" && "open" in pick) {
+        const requestId = field(row.data, "requestId");
+        const taken = [...acceptedIn.values()].some((ids) => ids.includes(requestId as string));
+        if (!taken) return null;
       }
       continue;
     }

@@ -2287,8 +2287,6 @@ export default function botsPlugin(
             throw error;
         });
     },
-    sleep: (ms) => sleep(ms),
-    now,
   };
   const keyHost: KeyHost = {
     botOfThread: requireBot,

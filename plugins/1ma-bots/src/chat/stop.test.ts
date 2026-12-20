@@ -1,15 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { STOP_SETTLE_MS, stopTurn, type QueuedInput, type StopHost } from "./stop.js";
+import { stopTurn, type QueuedInput, type StopHost } from "./stop.js";
 import { inputHash } from "./turns.js";
 
-const fake = (statuses: (string | null)[], queued: QueuedInput[] = []) => {
+const fake = (queued: QueuedInput[] = []) => {
   const log: string[] = [];
-  let now = 0;
   const host: StopHost = {
-    status: async () => {
-      log.push("status");
-      return statuses.length > 0 ? statuses.shift()! : "stopping";
-    },
+    status: async () => "active",
     stop: async () => {
       log.push("stop");
       return "stopping";
@@ -18,37 +14,48 @@ const fake = (statuses: (string | null)[], queued: QueuedInput[] = []) => {
     dropQueued: async (_threadId, id) => {
       log.push(`drop ${id}`);
     },
-    sleep: async (ms) => {
-      now += ms;
-    },
-    now: () => now,
   };
-  return { host, log, now: () => now };
+  return { host, log };
 };
 
+const rows: QueuedInput[] = [
+  { id: "q_ours", originPluginId: "1ma-bots", text: "ours" },
+  { id: "q_app", originPluginId: null, text: "ours" },
+  { id: "q_other", originPluginId: "1ma-bots", text: "elsewhere" },
+  { id: "q_file", originPluginId: "1ma-bots", text: null },
+  { id: "q_ours_2", originPluginId: "1ma-bots", text: "ours too" },
+];
+const ours = (hash: string) => hash === inputHash("ours") || hash === inputHash("ours too");
+
 describe("stopTurn", () => {
-  it("drops this chat's queued messages before the stop and waits until it settles", async () => {
-    const { host, log } = fake(
-      ["stopping", "idle"],
-      [
-        { id: "q_ours", originPluginId: "1ma-bots", text: "ours" },
-        { id: "q_app", originPluginId: null, text: "ours" },
-        { id: "q_other", originPluginId: "1ma-bots", text: "elsewhere" },
-        { id: "q_file", originPluginId: "1ma-bots", text: null },
-      ],
-    );
-    const dropped = await stopTurn(host, "1ma-bots", "thr_1", (hash) => hash === inputHash("ours"));
-    expect(dropped).toEqual([inputHash("ours")]);
-    expect(log).toEqual(["drop q_ours", "stop", "status", "status"]);
+  it("drops only this chat's queued messages, then stops, checking before each change", async () => {
+    const { host, log } = fake(rows);
+    let checks = 0;
+    const dropped = await stopTurn(host, "1ma-bots", "thr_1", ours, async () => {
+      log.push("check");
+      checks += 1;
+      return true;
+    });
+    expect(dropped).toEqual([inputHash("ours"), inputHash("ours too")]);
+    expect(log).toEqual(["check", "drop q_ours", "check", "drop q_ours_2", "check", "stop"]);
+    expect(checks).toBe(3);
   });
 
-  it("gives up waiting after the settle time and on a task that is gone", async () => {
-    const stuck = fake([]);
-    await stopTurn(stuck.host, "1ma-bots", "thr_1", () => true);
-    expect(stuck.now()).toBeGreaterThanOrEqual(STOP_SETTLE_MS);
-    expect(stuck.now()).toBeLessThan(STOP_SETTLE_MS + 1000);
-    const gone = fake([null]);
-    await stopTurn(gone.host, "1ma-bots", "thr_1", () => true);
-    expect(gone.log).toEqual(["stop", "status"]);
+  it("changes nothing more and does not stop once a check refuses", async () => {
+    const refusedAt = async (n: number) => {
+      const { host, log } = fake(rows);
+      let checks = 0;
+      const dropped = await stopTurn(host, "1ma-bots", "thr_1", ours, async () => ++checks < n);
+      return { dropped, log };
+    };
+    expect(await refusedAt(1)).toEqual({ dropped: null, log: [] });
+    expect(await refusedAt(2)).toEqual({ dropped: null, log: ["drop q_ours"] });
+    expect(await refusedAt(3)).toEqual({ dropped: null, log: ["drop q_ours", "drop q_ours_2"] });
+  });
+
+  it("stops a turn with nothing queued after one check", async () => {
+    const { host, log } = fake();
+    expect(await stopTurn(host, "1ma-bots", "thr_1", ours, async () => true)).toEqual([]);
+    expect(log).toEqual(["stop"]);
   });
 });

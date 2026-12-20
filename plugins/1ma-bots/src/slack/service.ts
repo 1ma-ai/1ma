@@ -738,8 +738,10 @@ export function createSlack(host: SlackHost) {
   };
 
   // "stop": the task of this conversation stops its turn. The owner may stop
-  // any; anyone else only a turn of this conversation that they alone wrote,
-  // and they hear nothing otherwise. Handled once, as a message is.
+  // any; anyone else only the open turn of this conversation that they alone
+  // wrote, and only their own queued messages are dropped; they hear nothing
+  // otherwise. Handled once, as a message is: marked before the answer, a
+  // nicety whose failure never repeats the stop.
   const stopFrom = async (
     app: SlackApp,
     message: Incoming,
@@ -747,21 +749,17 @@ export function createSlack(host: SlackHost) {
     person: Granted | null,
   ) => {
     const language = slackText[slackLanguage((person ?? app.owner!).language)];
-    const done = () => {
-      const identity = messageId(message.channel, message.ts);
-      store.noteInput(identity, app.botId, key, host.now());
-      store.delivered(identity, app.botId);
-    };
-    const reply = async (line: string) => {
-      await watched(app, () =>
+    const identity = messageId(message.channel, message.ts);
+    store.noteInput(identity, app.botId, key, host.now());
+    store.delivered(identity, app.botId);
+    const reply = (line: string) =>
+      bestEffort(app, () =>
         apiOf(app).call("chat.postMessage", {
           channel: message.channel,
           ...(message.place !== null && { thread_ts: message.root }),
           text: line,
         }),
       );
-      done();
-    };
     const linked = store.conversation(key);
     const threadId =
       linked !== null && host.botOfThread(linked.threadId) === app.botId ? linked.threadId : null;
@@ -769,33 +767,46 @@ export function createSlack(host: SlackHost) {
       await reply(language.nothingRunning);
       return;
     }
-    const turn = person === null ? null : await turnWriter(threadId, app.botId);
-    const allowed = () => {
+    const writerOf = async () => {
+      if (person === null) return null;
+      const turn = await turnWriter(threadId, app.botId, { open: true });
+      return turn !== null &&
+        turn.conversation.key === key &&
+        "userId" in turn.requester &&
+        turn.requester.userId === person.userId
+        ? turn
+        : null;
+    };
+    const turn = await writerOf();
+    if (person !== null && turn === null) return;
+    const allowed = async () => {
       const current = store.app(app.botId);
       if (current?.state !== "installed" || current.botToken !== app.botToken) return false;
       if (store.conversation(key)?.threadId !== threadId) return false;
       if (host.botOfThread(threadId) !== app.botId) return false;
       // A Slack app's owner changes only with a new install, and so its token.
       if (person === null) return true;
+      const now = await writerOf();
       return (
-        turn !== null &&
-        turn.conversation.key === key &&
-        "userId" in turn.requester &&
-        turn.requester.userId === person.userId &&
+        now !== null &&
+        JSON.stringify(now.inputs) === JSON.stringify(turn!.inputs) &&
         store.granted(app.botId, person)
       );
     };
-    if (!allowed()) {
-      done();
-      return;
-    }
     const running = turn ?? (await answering(threadId, { ended: false }));
     const dropped = await stopTurn(
       host.stops,
       host.pluginId,
       threadId,
-      (hash) => store.conversationOfInput(hash, app.botId) === key,
+      (hash) => {
+        if (store.conversationOfInput(hash, app.botId) !== key) return false;
+        if (person === null) return true;
+        const requester = store.requesterOfInput(hash, app.botId);
+        return requester !== null && "userId" in requester && requester.userId === person.userId;
+      },
+      allowed,
     );
+    if (dropped === null) return;
     await answered(app, [...(running?.inputs ?? []), ...dropped], false);
     await reply(language.stopped);
   };
@@ -841,7 +852,8 @@ export function createSlack(host: SlackHost) {
       return;
     }
     const person = store.person(app.botId, user);
-    if (person === null) return onStranger(app, user, channel);
+    // A stop from someone without access is left unanswered.
+    if (person === null) return stop ? undefined : onStranger(app, user, channel);
     // Written before this grant (a delayed or resent delivery): it stays out.
     if (Number(ts) * 1000 < person.since) return;
     store.notePersonChannel(app.botId, user, channel);
@@ -867,7 +879,7 @@ export function createSlack(host: SlackHost) {
     if (person === null) {
       // Only someone addressing the bot hears how to ask; another reply in
       // the thread is left to the next context the task gets.
-      if (mentioned) await onStranger(app, user, channel);
+      if (mentioned && !stop) await onStranger(app, user, channel);
       return;
     }
     if (Number(message.ts) * 1000 < person.since) return;
@@ -1393,8 +1405,8 @@ export function createSlack(host: SlackHost) {
   };
   // The task's current turn when every message of it is from one writer who
   // still has access; null otherwise.
-  const turnWriter = async (threadId: string, botId: string) => {
-    const turn = await answering(threadId, { ended: false });
+  const turnWriter = async (threadId: string, botId: string, pick: TurnPick = { ended: false }) => {
+    const turn = await answering(threadId, pick);
     if (turn === null) return null;
     const writers = new Set(
       turn.inputs.map((hash) => {
