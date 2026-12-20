@@ -1126,6 +1126,9 @@ export const slackText = {
     startFailed: "I couldn't start a task. Check this bot in 1ma.",
     disclosure:
       "They will be able to give it tasks, and it works with all its access: files, keys, internet.",
+    // Approved by the owner 14.12.2026; a failed file reads as in Telegram.
+    fileTooLarge: "The file is over 30 MB: 1ma takes files up to 30 MB. Send a link to it instead.",
+    fileFailed: telegramText.en.fileFailed,
     ...promptWords("en"),
     ...accessWords("en"),
   },
@@ -1142,6 +1145,8 @@ export const slackText = {
     startFailed: "Не получилось начать задачу. Проверьте этого бота в 1ma.",
     disclosure:
       "Он сможет давать ему задачи, а бот работает со всеми своими доступами: файлы, ключи, интернет.",
+    fileTooLarge: "Файл больше 30 МБ: 1ma принимает файлы до 30 МБ. Пришлите ссылку на него.",
+    fileFailed: telegramText.ru.fileFailed,
     ...promptWords("ru"),
     ...accessWords("ru"),
   },
@@ -1285,6 +1290,14 @@ export const slackAgentText = {
     "You left the thread: later replies there do not reach you until someone with access mentions you again.",
   notInThread: "This task is not answering a Slack channel thread, so there is no thread to leave.",
   cut: (characters: number) => `[The message was cut to its first ${characters} characters.]`,
+  // Files the message carried; their names are the sender's.
+  attached: (name: string, mimeType: string, bytes: number) =>
+    `[Attached from Slack: ${name} (${mimeType}, ${bytes} bytes).]`,
+  tooLarge: (name: string) =>
+    `[Not attached: ${name}. It is over 30 MB, the most 1ma takes from Slack. The sender was told.]`,
+  notFetched: (name: string) =>
+    `[Not attached: ${name}. Slack did not give the file. The sender was told.]`,
+  fileRefused: (name: string) => `1ma did not take the file ${name} from Slack.`,
   title: (text: string) => `Slack: ${text}`,
   peopleNeedQuery: "Give query: a name or part of one to search for.",
   peopleNeedUser: "Give user: the person's Slack user id, as search or list shows it.",

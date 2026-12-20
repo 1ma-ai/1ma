@@ -9,6 +9,7 @@ import {
 } from "../../strings.js";
 import { BotsError } from "../errors.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
+import type { ChatFile, TaskAttachment } from "../chat/attach.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { chatConversationOf, inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
@@ -21,6 +22,7 @@ import {
   type SlackEnvelope,
   type SlackSocket,
 } from "./client.js";
+import { fetchFiles, filesOf, type FileNote, type SlackFileRef } from "./files.js";
 import { chunkMarkdown, PARTS_MAX } from "./markdown.js";
 import { slackConfigTokenKind } from "./orca/shared/connector-bot-slack-contract.js";
 import { redactLocalPaths } from "./orca/shared/connectors/slack-local-paths.js";
@@ -141,9 +143,21 @@ export interface SlackHost {
   removeFile(file: HostFile): Promise<void>;
   handoffs: HandoffStore;
   threadOpen(threadId: string): Promise<boolean>;
-  sendToThread(threadId: string, message: string): Promise<void>;
+  // Files a message brought, uploaded into the task's project.
+  attachTo(threadId: string, files: readonly ChatFile[]): Promise<TaskAttachment[]>;
+  // The message and the files uploaded for it.
+  sendToThread(
+    threadId: string,
+    message: string,
+    attached: readonly TaskAttachment[],
+  ): Promise<void>;
   missingStart(botId: string): string[];
-  startThread(botId: string, message: string, title: string): Promise<string>;
+  startThread(
+    botId: string,
+    message: string,
+    title: string,
+    files: readonly ChatFile[],
+  ): Promise<string>;
   turnRequests(threadId: string, pick: TurnPick): Promise<TurnRequest[] | null>;
   threadTitle(threadId: string): Promise<string>;
   resolveInteraction(
@@ -217,8 +231,25 @@ interface Incoming {
   root: string;
   place: SlackPlace | null;
   words: string;
+  files: SlackFileRef[];
   mentioned: boolean;
 }
+
+// A mention with nothing else: the request is in the thread above it.
+const bareOf = (message: Incoming) =>
+  message.words === "" && message.files.length === 0 && message.mentioned;
+
+// The task's line about one file the message carried; names and types are the sender's.
+const fileLine = (note: FileNote) => {
+  if (note.kind === "too_large") return text.tooLarge(inlineUntrusted(note.name));
+  if (note.kind === "failed") return text.notFetched(inlineUntrusted(note.name));
+  const { file } = note;
+  return text.attached(
+    inlineUntrusted(file.name),
+    inlineUntrusted(file.mimeType),
+    file.bytes.byteLength,
+  );
+};
 
 const answeredElsewhere = (status: string | null) =>
   status === "resolved" || status === "resolving";
@@ -319,7 +350,7 @@ export function createSlack(host: SlackHost) {
   // their request; older ones are context.
   const threadContext = async (app: SlackApp, message: Incoming) => {
     const owner = app.owner!;
-    const bare = message.words === "" && message.mentioned;
+    const bare = bareOf(message);
     const items: { label: string; words: string; cut: boolean; mine: boolean }[] = [];
     let dropped = false;
     let cursor: string | null = null;
@@ -407,6 +438,34 @@ export function createSlack(host: SlackHost) {
     };
   };
 
+  // What Slack did not give, the sender hears about once (in a channel only
+  // they see it) and the task reads about. Marked once sent: a notice Slack
+  // held back goes again with the retry.
+  const fileNotice = async (
+    app: SlackApp,
+    message: Incoming,
+    language: string,
+    notes: readonly FileNote[],
+  ) => {
+    const words = slackText[slackLanguage(language)];
+    const line = notes.some((note) => note.kind === "too_large")
+      ? words.fileTooLarge
+      : words.fileFailed;
+    const { channel, user } = message;
+    await once(app.botId, `files:${channel}:${message.ts}`, async () => {
+      await watched(app, () =>
+        message.place === null
+          ? apiOf(app).call("chat.postMessage", { channel, text: line })
+          : apiOf(app).call("chat.postEphemeral", {
+              channel,
+              user,
+              text: line,
+              thread_ts: message.root,
+            }),
+      );
+    });
+  };
+
   // A message for the task: into the conversation's task while it is still
   // this bot's and open, otherwise into a new one. A person's text is theirs,
   // not the owner's: named as such and fenced. A task that starts partway
@@ -428,6 +487,18 @@ export function createSlack(host: SlackHost) {
     store.noteInput(identity, app.botId, key, host.now());
     const cut = words.length > TEXT_MAX;
     const kept = cut ? words.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/u, "") : words;
+    const language = person === null ? owner.language : person.language;
+    const notes =
+      message.files.length === 0
+        ? []
+        : await fetchFiles(apiOf(app), (work) => watched(app, work), message.files);
+    const files = notes.flatMap((note) => (note.kind === "attached" ? [note.file] : []));
+    if (notes.length > files.length) await fileNotice(app, message, language, notes);
+    // Only files Slack did not give, and no words: nothing for a task.
+    if (kept === "" && files.length === 0 && !message.mentioned) {
+      store.delivered(identity, app.botId);
+      return false;
+    }
     const header =
       person === null
         ? inChannel
@@ -443,20 +514,20 @@ export function createSlack(host: SlackHost) {
             )
           : text.fromPerson(inlineUntrusted(whoOf(person)), person.kind, channel, ts);
     const body = kept === "" ? [] : [person === null ? kept : fenceQuotedText(kept)];
-    const bare = kept === "" && message.mentioned;
+    const bare = bareOf(message);
     const compose = (context: string[], note: string | null) =>
       [
         header,
         ...context,
         ...body,
         ...(cut ? [text.cut(TEXT_MAX)] : []),
+        ...notes.map(fileLine),
         ...(note === null ? [] : [note]),
       ].join("\n");
     const full = compose(
       [],
       bare ? text.bareMention : inChannel && message.mentioned ? text.mentioned : null,
     );
-    const language = person === null ? owner.language : person.language;
     const linked = store.conversation(key);
     // A person removed meanwhile gets no task: their DM stays unlinked. An app
     // stopped or reinstalled meanwhile hands nothing over, not even the owner's.
@@ -484,8 +555,11 @@ export function createSlack(host: SlackHost) {
         return "gone";
       if (!stillLinked()) return "gone";
       if (!allowed()) return "denied";
+      const attached = files.length === 0 ? [] : await host.attachTo(linked.threadId, files);
+      if (!stillLinked()) return "gone";
+      if (!allowed()) return "denied";
       store.noteInput(inputHash(full), app.botId, key, host.now());
-      await host.sendToThread(linked.threadId, full);
+      await host.sendToThread(linked.threadId, full, attached);
       claimed(() => store.touch(key, linked.threadId, host.now(), language));
       return "sent";
     };
@@ -509,9 +583,9 @@ export function createSlack(host: SlackHost) {
         sent = compose(before.lines, note);
       }
       store.noteInput(inputHash(sent), app.botId, key, host.now());
-      const named = kept === "" ? (before?.first ?? "") : kept;
-      const title = text.title(named.replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
-      const threadId = await host.startThread(app.botId, sent, title);
+      const named = [kept, before?.first ?? "", files[0]?.name ?? ""].find((each) => each !== "");
+      const title = text.title((named ?? "").replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
+      const threadId = await host.startThread(app.botId, sent, title, files);
       if (!allowed()) {
         store.delivered(identity, app.botId);
         return false;
@@ -646,10 +720,12 @@ export function createSlack(host: SlackHost) {
     const cleaned = place === null ? raw : raw.replace(new RegExp(own, "gu"), " ");
     const words = (slackMarkupShownText(cleaned)?.text ?? cleaned).trim();
     const root = place === null ? ts : (textOf(field(event, "thread_ts")) ?? ts);
-    const message: Incoming = { user, channel, ts, root, place, words, mentioned };
+    const files = filesOf(event);
+    const message: Incoming = { user, channel, ts, root, place, words, files, mentioned };
+    const empty = words === "" && files.length === 0;
     if (place !== null) return onChannel(app, message);
     if (user === app.owner.userId) {
-      if (words !== "") await forward(app, message, null);
+      if (!empty) await forward(app, message, null);
       return;
     }
     const person = store.person(app.botId, user);
@@ -657,7 +733,7 @@ export function createSlack(host: SlackHost) {
     // Written before this grant (a delayed or resent delivery): it stays out.
     if (Number(ts) * 1000 < person.since) return;
     store.notePersonChannel(app.botId, user, channel);
-    if (words === "") return;
+    if (empty) return;
     if (await overLimit(app, person, channel)) return;
     if (await forward(app, message, person)) count(app.botId, `turn:${user}`);
   };
@@ -667,7 +743,7 @@ export function createSlack(host: SlackHost) {
     const { user, channel, mentioned } = message;
     const key = threadKey(app.botId, app.teamId, channel, message.root);
     if (!mentioned && !store.following(app.botId, key)) return;
-    if (!mentioned && message.words === "") return;
+    if (!mentioned && message.words === "" && message.files.length === 0) return;
     if (user === owner.userId) {
       if (mentioned) store.follow(app.botId, key);
       await forward(app, message, null);

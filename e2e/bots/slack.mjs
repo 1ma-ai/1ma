@@ -85,6 +85,9 @@ export function fakeSlack() {
   let nextTs = 1;
   let nextEnvelope = 1;
   let serverUrl = null;
+  // Files people shared: what files.info tells of each, and its bytes under /files/.
+  const files = new Map();
+  const downloads = [];
 
   const methods = {
     "tooling.tokens.rotate": (params) => {
@@ -177,6 +180,22 @@ export function fakeSlack() {
       token === BOT_TOKEN
         ? { ok: true, channel: params.channel, ts: params.ts }
         : { ok: false, error: "invalid_auth" },
+    "files.info": (params, token) => {
+      if (token !== BOT_TOKEN) return { ok: false, error: "invalid_auth" };
+      const file = files.get(params.file);
+      if (file === undefined) return { ok: false, error: "file_not_found" };
+      return {
+        ok: true,
+        file: {
+          id: params.file,
+          name: file.name,
+          mimetype: file.mimetype,
+          size: file.bytes.length,
+          url_private: `${ORIGIN}/files/${params.file}/view`,
+          url_private_download: `${ORIGIN}/files/${params.file}/download`,
+        },
+      };
+    },
     "chat.postEphemeral": (_params, token) =>
       token === BOT_TOKEN
         ? { ok: true, message_ts: "1.000001" }
@@ -206,6 +225,24 @@ export function fakeSlack() {
     const allow = /^\/s\/(slk_[0-9a-f]{16})$/u.exec(url.pathname);
     if (allow !== null && request.method === "GET") {
       await passOn(request, response, allow[1], url.search);
+      return;
+    }
+    const download = /^\/files\/(F\w+)\/download$/u.exec(url.pathname);
+    if (download !== null && request.method === "GET") {
+      const token = bearer(request);
+      downloads.push({ id: download[1], token });
+      const file = files.get(download[1]);
+      // As Slack does: without the bot token the file host answers with its sign-in page.
+      if (token !== BOT_TOKEN || file === undefined) {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end("<html>Sign in</html>");
+        return;
+      }
+      response.writeHead(200, {
+        "content-type": file.mimetype,
+        "content-length": String(file.bytes.length),
+      });
+      response.end(file.bytes);
       return;
     }
     const method = /^\/api\/([\w.]+)$/u.exec(url.pathname)?.[1];
@@ -308,6 +345,12 @@ export function fakeSlack() {
       }),
     calls: (method) => calls.filter((call) => method === undefined || call.method === method),
     pages: () => pages,
+    // A file someone shared in Slack, for a message's `files` to name.
+    share: (id, name, mimetype, bytes) => {
+      files.set(id, { name, mimetype, bytes });
+      return { id, name };
+    },
+    downloads: () => downloads,
     connected: () => sockets.some((entry) => entry.open),
     // The browser after Allow: Slack sends it to the redirect address with a code.
     allow: async (redirectUri, state) => {

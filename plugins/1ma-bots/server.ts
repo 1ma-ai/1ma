@@ -2446,20 +2446,29 @@ export default function botsPlugin(
       });
       return thread !== null && thread.deletedAt === null && thread.archivedAt === null;
     },
-    sendToThread: async (threadId, message) => {
+    attachTo: async (threadId, files) =>
+      attach((await bb.sdk.threads.get({ threadId })).projectId, {
+        files,
+        refused: slackAgentText.fileRefused,
+      }),
+    sendToThread: async (threadId, message, attached) => {
       await bb.sdk.threads.send({
         threadId,
-        input: [{ type: "text", text: message, mentions: [] }],
+        input: [{ type: "text", text: message, mentions: [] }, ...attached],
         mode: "queue-if-active",
       });
     },
     missingStart: (botId) => unattendedStart(botId).missing,
     // Nobody watches a Slack task start, so it starts like a routine's.
-    startThread: async (botId, message, title) => {
+    startThread: async (botId, message, title, files) => {
       const { start, missing } = unattendedStart(botId);
       if (missing.length > 0) throw new BotsError("invalid", slackAgentText.notConfigured(missing));
-      return (await launch(botId, message, { kind: "owner", id: null }, { start, title }, title))
-        .threadId;
+      return (
+        await launch(botId, message, { kind: "owner", id: null }, { start, title }, title, {
+          files,
+          refused: slackAgentText.fileRefused,
+        })
+      ).threadId;
     },
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
     ...interactions,

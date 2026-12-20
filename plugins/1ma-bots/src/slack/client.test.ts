@@ -158,6 +158,128 @@ describe("slackClient", () => {
   });
 });
 
+// Slack's file host, as fetch answers it: one answer per address.
+function fileHost(answers: Record<string, () => Response>) {
+  const sent: { url: string; authorization: string | undefined; redirect: unknown }[] = [];
+  const fetchFile: typeof globalThis.fetch = async (url, init) => {
+    const headers = new Headers(init?.headers);
+    sent.push({
+      url: String(url),
+      authorization: headers.get("authorization") ?? undefined,
+      redirect: init?.redirect,
+    });
+    const answer = answers[String(url)];
+    if (answer === undefined) throw new TypeError("fetch failed");
+    return answer();
+  };
+  return { fetchFile, sent };
+}
+
+const FILE = "https://files.slack.com/files-pri/T1-F1/download/report.pdf";
+const bytes = (count: number) => new Response(new Uint8Array(count), { status: 200 });
+const download = (
+  answers: Record<string, () => Response>,
+  url = FILE,
+  maxBytes = 10,
+  apiBase = SLACK_API_BASE,
+) => {
+  const host = fileHost(answers);
+  const client = slackClient({ apiBase, warn: () => {}, fetchFile: host.fetchFile });
+  const result = client
+    .api(TOKEN)
+    .download(url, maxBytes)
+    .catch((error: unknown) => error);
+  return { result, sent: host.sent };
+};
+
+describe("slackClient's file download", () => {
+  it("fetches a file from Slack's file host with the bot token, following no redirect itself", async () => {
+    const { result, sent } = download({ [FILE]: () => bytes(4) });
+    expect(await result).toEqual(new Uint8Array(4));
+    expect(sent).toEqual([{ url: FILE, authorization: `Bearer ${TOKEN}`, redirect: "manual" }]);
+  });
+
+  it("sends the token to no host but Slack's, over https alone, and first to its file host", async () => {
+    for (const url of [
+      "https://slack.com/x",
+      "https://files-edge.slack.com/x",
+      "https://files.slack.com.evil.example/x",
+      "http://files.slack.com/x",
+      "https://user:pass@files.slack.com/x",
+      "https://files.slack.com:8443/x",
+      "https://example.com/x",
+      `${E2E_BASE.replace("/api/", "")}/files/x`,
+    ]) {
+      const { result, sent } = download({ [url]: () => bytes(1) }, url);
+      expect(await result).toMatchObject({ code: "file_host", passing: false });
+      expect(sent).toEqual([]);
+    }
+  });
+
+  it("follows a redirect that stays on Slack and stops at one that leaves it", async () => {
+    const moved = "https://files-edge.slack.com/x";
+    const { result, sent } = download({
+      [FILE]: () => new Response(null, { status: 302, headers: { location: moved } }),
+      [moved]: () => bytes(3),
+    });
+    expect(await result).toEqual(new Uint8Array(3));
+    expect(sent.map((each) => each.url)).toEqual([FILE, moved]);
+    const away = download({
+      [FILE]: () =>
+        new Response(null, { status: 302, headers: { location: "https://evil.example/x" } }),
+      "https://evil.example/x": () => bytes(3),
+    });
+    expect(await away.result).toMatchObject({ code: "file_host", passing: false });
+    expect(away.sent.map((each) => each.url)).toEqual([FILE]);
+  });
+
+  it("takes a sign-in page for a failure, not for the file", async () => {
+    const { result } = download({
+      [FILE]: () =>
+        new Response("<html>Sign in</html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    });
+    expect(await result).toMatchObject({ code: "html_answer", passing: false });
+  });
+
+  it("stops at the limit, by the size Slack names or by the bytes that come", async () => {
+    const named = download({
+      [FILE]: () => new Response(new Uint8Array(5), { headers: { "content-length": "11" } }),
+    });
+    expect(await named.result).toBe("too_large");
+    const streamed = download({ [FILE]: () => bytes(11) });
+    expect(await streamed.result).toBe("too_large");
+  });
+
+  it("leaves a busy or unreachable host to the retry and takes a refusal as lasting", async () => {
+    for (const [status, passing] of [
+      [429, true],
+      [503, true],
+      [404, false],
+      [403, false],
+    ] as const) {
+      const { result } = download({ [FILE]: () => new Response("no", { status }) });
+      const error = await result;
+      expect(error).toBeInstanceOf(SlackApiError);
+      expect(error).toMatchObject({ passing });
+      expect(String(error)).not.toContain("MARKER");
+    }
+    const { result } = download({});
+    expect(await result).toMatchObject({ code: null, passing: true });
+  });
+
+  it("takes the tests' fake Slack on loopback only when the API is there too", async () => {
+    const local = `${E2E_BASE.replace("/api/", "")}/files/F1`;
+    const { result, sent } = download({ [local]: () => bytes(2) }, local, 10, E2E_BASE);
+    expect(await result).toEqual(new Uint8Array(2));
+    expect(sent).toHaveLength(1);
+    const other = download({ [local]: () => bytes(2) }, local, 10, BASE);
+    expect(await other.result).toMatchObject({ code: "file_host" });
+  });
+});
+
 describe("slackClient's Socket Mode connection", () => {
   let server: Server | null = null;
   // Every accepted connection, also one upgraded after its test ended: an HTTP
