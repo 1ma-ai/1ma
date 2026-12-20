@@ -292,6 +292,9 @@ function defaultsFrom(request: Record<string, unknown>): ChatDefaults {
 
 // A folder or a branch is bb's host form, which resolves the project's folder
 // on that machine.
+// A start its caller withdrew before the task was created.
+class Withdrawn extends Error {}
+
 const HOST_WORKSPACES: Record<string, HostWorkspace | undefined> = {
   [WORKPLACE_PROVIDERS.folder]: { type: "unmanaged", path: null },
   [WORKPLACE_PROVIDERS.branch]: { type: "managed-worktree", baseBranch: { kind: "default" } },
@@ -1930,9 +1933,12 @@ export default function botsPlugin(
   const uploads = reusedUploads(() => Date.now());
   // Files a message brought from Telegram or Slack, and what the task hears
   // when 1ma refuses one.
+  // `proceed` turning false while the files upload or the start is decided
+  // starts nothing (Withdrawn): the sender may have lost access meanwhile.
   interface Inbound {
     files: readonly ChatFile[];
     refused: (name: string) => string;
+    proceed?: () => boolean;
   }
   const attach = (projectId: string, { files, refused }: Inbound) =>
     attachFiles(
@@ -1983,16 +1989,17 @@ export default function botsPlugin(
       (reads) => mainThread(botId, reads),
       (main) => store.addPendingStart(botId, main === undefined ? [] : [main.threadId]),
     );
-    const started = await startWith(token, (startToken) =>
-      bb.sdk.threads.spawn({
+    const started = await startWith(token, (startToken) => {
+      if (inbound?.proceed?.() === false) throw new Withdrawn();
+      return bb.sdk.threads.spawn({
         ...spawnArgs,
         ...(title !== undefined && { title }),
         pluginMetadata: {
           [START_TOKEN]: startToken,
           ...(routine?.runId !== undefined && { [ROUTINE_RUN]: routine.runId }),
         },
-      }),
-    );
+      });
+    });
     store.record({ botId, kind: "thread.launched", actor, detail: started });
     return started;
   };
@@ -2460,15 +2467,21 @@ export default function botsPlugin(
     },
     missingStart: (botId) => unattendedStart(botId).missing,
     // Nobody watches a Slack task start, so it starts like a routine's.
-    startThread: async (botId, message, title, files) => {
+    startThread: async (botId, message, title, files, proceed) => {
       const { start, missing } = unattendedStart(botId);
       if (missing.length > 0) throw new BotsError("invalid", slackAgentText.notConfigured(missing));
-      return (
-        await launch(botId, message, { kind: "owner", id: null }, { start, title }, title, {
-          files,
-          refused: slackAgentText.fileRefused,
-        })
-      ).threadId;
+      try {
+        return (
+          await launch(botId, message, { kind: "owner", id: null }, { start, title }, title, {
+            files,
+            refused: slackAgentText.fileRefused,
+            proceed,
+          })
+        ).threadId;
+      } catch (error) {
+        if (error instanceof Withdrawn) return null;
+        throw error;
+      }
     },
     turnRequests: (threadId, pick) => turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), pick),
     ...interactions,

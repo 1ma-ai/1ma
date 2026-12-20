@@ -268,6 +268,8 @@ function setup(options: { db?: Database.Database } = {}) {
     // The bot was removed from 1ma.
     removed: false,
     beforeStart: () => {},
+    // What a new task's files wait on while they upload.
+    uploading: (): Promise<void> => Promise.resolve(),
     // What task storage and file reads wait on.
     storageWait: (): Promise<void> => Promise.resolve(),
     readWait: (): Promise<void> => Promise.resolve(),
@@ -343,7 +345,10 @@ function setup(options: { db?: Database.Database } = {}) {
         sentAttachments.push({ threadId, paths: attached.map((each) => each.path) });
     },
     missingStart: () => state.missing,
-    startThread: async (botId, message, title, files) => {
+    // As the server does: the files upload, then `proceed` is asked right before the start.
+    startThread: async (botId, message, title, files, proceed) => {
+      if (files.length > 0) await state.uploading();
+      if (!proceed()) return null;
       state.beforeStart();
       const threadId = `thr_s${started.length + 1}`;
       started.push({ botId, message, title, threadId });
@@ -2148,6 +2153,44 @@ describe("people in Slack", () => {
     expect(turns()).toBe(before);
   });
 
+  it("starts nothing for a person removed while their file uploads, and goes on once they are added again", async () => {
+    const t = await people();
+    await t.people({ action: "add", user: OTHER });
+    const url = `https://files.slack.com/files-pri/${TEAM}-F0P1/download/plan.pdf`;
+    t.slack.files.set("F0P1", {
+      id: "F0P1",
+      name: "plan.pdf",
+      mimetype: "application/pdf",
+      size: 3,
+      url_private_download: url,
+    });
+    t.slack.fileBodies.set(url, new Uint8Array([1, 2, 3]));
+    const send = async () => {
+      t.state.now += 1000;
+      await t.socket.deliver(
+        t.message({
+          user: OTHER,
+          channel: EVE_DM,
+          subtype: "file_share",
+          text: "see the plan",
+          files: [{ id: "F0P1", name: "plan.pdf" }],
+        }),
+      );
+      await t.drained();
+    };
+    t.state.uploading = async () => {
+      t.store.removePerson("bot_a", TEAM, OTHER);
+    };
+    await send();
+    expect(t.started).toEqual([]);
+    expect(t.sentToThreads).toEqual([]);
+    t.state.uploading = () => Promise.resolve();
+    await t.people({ action: "add", user: OTHER });
+    await send();
+    expect(t.started).toHaveLength(1);
+    expect(t.startedFiles[0]!.files.map((file) => file.name)).toEqual(["plan.pdf"]);
+  });
+
   it("sends the owner's approvals to the owner even when the person row is gone", async () => {
     const t = await people();
     await t.people({ action: "add", user: OTHER });
@@ -3070,16 +3113,19 @@ describe("files from Slack", () => {
     const socket = await t.installed();
     const big = withFile(t, "F0BIG", "video.mov", five(), { size: FILE_MAX_BYTES + 1 });
     let starts = 0;
+    // The first start fails after the notice went; the retry comes over an hour later.
     t.state.beforeStart = () => {
       starts += 1;
-      if (starts === 1) throw new SlackApiError("chat.postMessage", null, "no answer");
+      if (starts > 1) return;
+      t.state.now += 61 * 60 * 1000;
+      throw new SlackApiError("chat.postMessage", null, "no answer");
     };
     await socket.deliver(t.message({ subtype: "file_share", text: "big one", files: [big.ref] }));
     await vi.waitFor(() => expect(t.started).toHaveLength(1));
     expect(starts).toBe(2);
     expect(t.slack.downloads).toEqual([]);
     expect(t.startedFiles).toEqual([]);
-    expect(t.started[0]!.message).toContain(slackAgentText.tooLarge("video.mov"));
+    expect(t.started[0]!.message).toContain(slackAgentText.tooLarge("video.mov", true));
     expect(
       posts(t, "chat.postMessage").filter((post) => post.text === slackText.ru.fileTooLarge),
     ).toEqual([{ channel: DM, text: slackText.ru.fileTooLarge }]);
@@ -3138,13 +3184,69 @@ describe("files from Slack", () => {
       [
         slackAgentText.fromOwnerInChannel("Kira", "channel", CH, ts),
         slackAgentText.attached("chart.png", "image/png", 5),
-        slackAgentText.tooLarge("dump.zip"),
+        slackAgentText.tooLarge("dump.zip", true),
         slackAgentText.mentioned,
       ].join("\n"),
     );
     expect(t.startedFiles[0]!.files.map((file) => file.name)).toEqual(["chart.png"]);
     expect(posts(t, "chat.postEphemeral")).toEqual([
       { channel: CH, user: OWNER, text: slackText.ru.fileTooLarge, thread_ts: ts },
+    ]);
+  });
+
+  it("hands over the text and good file of a channel message when Slack refuses the notice for good", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const good = withFile(t, "F0A1", "chart.png", five(), { mimetype: "image/png" });
+    const gone = { id: "F0GONE", name: "gone.pdf" };
+    t.slack.failures.set("chat.postEphemeral", [
+      new SlackApiError("chat.postEphemeral", "user_not_in_channel", "x"),
+    ]);
+    await socket.deliver(
+      t.message({
+        channel_type: "channel",
+        channel: CH,
+        subtype: "file_share",
+        text: `<@${BOT_USER}> look`,
+        files: [good.ref, gone],
+      }),
+    );
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    expect(t.startedFiles[0]!.files.map((file) => file.name)).toEqual(["chart.png"]);
+    expect(t.started[0]!.message).toContain("look");
+    expect(t.started[0]!.message).toContain(slackAgentText.notFetched("gone.pdf", false));
+  });
+
+  it("takes the files of a mention from its message event, whichever is handled first", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const file = withFile(t, "F0A1", "chart.png", five(), { mimetype: "image/png" });
+    for (const [index, first] of (["mention", "message"] as const).entries()) {
+      const ts = `${t.state.now / 1000}.600${index}`;
+      const text = `<@${BOT_USER}> chart ${index}`;
+      const typed = t.message({
+        channel_type: "channel",
+        channel: CH,
+        subtype: "file_share",
+        text,
+        ts,
+        files: [file.ref],
+      });
+      const mention = t.message({ channel: CH, text, ts });
+      (mention.body.event as Record<string, unknown>).type = "app_mention";
+      delete (mention.body.event as Record<string, unknown>).channel_type;
+      // Both kept before either is handled, as Slack sends them together.
+      await Promise.all(
+        (first === "mention" ? [mention, typed] : [typed, mention]).map((each) =>
+          socket.deliver(each),
+        ),
+      );
+      await drained(t);
+    }
+    expect(t.started).toHaveLength(2);
+    expect(t.startedFiles.map((each) => each.files.map((one) => one.name))).toEqual([
+      ["chart.png"],
+      ["chart.png"],
     ]);
   });
 });

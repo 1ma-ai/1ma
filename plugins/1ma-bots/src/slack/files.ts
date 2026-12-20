@@ -38,7 +38,7 @@ export const filesOf = (event: unknown): SlackFileRef[] => {
 
 // Slack refusing this file for good. A revoked token and a passing failure
 // are thrown on: the first stops the app, the second retries the event.
-const refused = (error: unknown) =>
+export const refused = (error: unknown) =>
   error instanceof SlackApiError &&
   !error.passing &&
   (error.code === null || !REVOKED.has(error.code));

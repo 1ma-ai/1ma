@@ -1293,10 +1293,10 @@ export const slackAgentText = {
   // Files the message carried; their names are the sender's.
   attached: (name: string, mimeType: string, bytes: number) =>
     `[Attached from Slack: ${name} (${mimeType}, ${bytes} bytes).]`,
-  tooLarge: (name: string) =>
-    `[Not attached: ${name}. It is over 30 MB, the most 1ma takes from Slack. The sender was told.]`,
-  notFetched: (name: string) =>
-    `[Not attached: ${name}. Slack did not give the file. The sender was told.]`,
+  tooLarge: (name: string, told: boolean) =>
+    `[Not attached: ${name}. It is over 30 MB, the most 1ma takes from Slack. ${told ? "The sender was told." : "Slack did not take the notice to the sender."}]`,
+  notFetched: (name: string, told: boolean) =>
+    `[Not attached: ${name}. Slack did not give the file. ${told ? "The sender was told." : "Slack did not take the notice to the sender."}]`,
   fileRefused: (name: string) => `1ma did not take the file ${name} from Slack.`,
   title: (text: string) => `Slack: ${text}`,
   peopleNeedQuery: "Give query: a name or part of one to search for.",
