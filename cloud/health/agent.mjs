@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, readFileSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { homeOwner } from "./polls.mjs";
 import defaults from "./config.json" with { type: "json" };
 
 function publish(file, record, mode) {
@@ -38,33 +39,25 @@ const options = {
   maxBuffer: 65536,
 };
 
-function readPolls(config, command) {
-  const user = config.serviceUser;
-  return command(
-    "/usr/bin/setpriv",
-    [
-      "--no-new-privs",
-      "--regid=" + user,
-      "--clear-groups",
-      process.execPath,
-      join(import.meta.dirname, "polls.mjs"),
-    ],
-    {
-      ...options,
-      env: {
-        HOME: config.home,
-        BB_DATA_DIR: join(config.home, "data"),
-        BB_SERVER_URL: config.server,
-        PATH: "/usr/bin:/bin",
-      },
+function readPolls(config, command, stat) {
+  const { uid, gid } = homeOwner(config.home, stat);
+  return command(process.execPath, [join(import.meta.dirname, "polls.mjs")], {
+    ...options,
+    uid,
+    gid,
+    env: {
+      HOME: config.home,
+      BB_DATA_DIR: join(config.home, "data"),
+      BB_SERVER_URL: config.server,
+      PATH: "/usr/bin:/bin",
     },
-  );
+  });
 }
 
-function telegram(config, command) {
+function telegram(config, command, stat) {
   let output;
   try {
-    output = readPolls(config, command);
+    output = readPolls(config, command, stat);
   } catch (error) {
     return { ...unavailable, reason: error?.code === "ETIMEDOUT" ? "timeout" : "exit" };
   }
@@ -162,7 +155,7 @@ function previous(path) {
 export async function run(
   config,
   time,
-  { request = fetch, command = execFileSync, disk = statfsSync } = {},
+  { request = fetch, command = execFileSync, disk = statfsSync, stat } = {},
 ) {
   const path = join(config.directory, "state.json");
   const state = previous(path);
@@ -174,7 +167,7 @@ export async function run(
   const checks = {
     server,
     proxy,
-    telegram: server.code === "ok" ? telegram(config, command) : unavailable,
+    telegram: server.code === "ok" ? telegram(config, command, stat) : unavailable,
     key: costs.key ?? unavailable,
     budget: costs.budget ?? unavailable,
     memory: check(() => {

@@ -1,22 +1,34 @@
+import { lstatSync } from "node:fs";
 import config from "./config.json" with { type: "json" };
 
-// Drop groups first, UID last. setpriv --reuid needs to reactivate
-// capabilities after changing UID to be able to change groups.
-process.setuid(config.serviceUser);
-if (
-  process.getuid() === 0 ||
-  process.getgid() === 0 ||
-  process.getgroups().some((gid) => gid !== process.getgid())
-)
-  throw Error("Unexpected reader privileges");
+export function homeOwner(home, stat = lstatSync) {
+  const entry = stat(home);
+  const { uid, gid } = entry;
+  if (!entry.isDirectory() || !(uid > 0 && gid > 0)) throw Error("Unsafe service home");
+  return { uid, gid };
+}
 
-const { BBSdk } = await import("bb-app");
+export function verifyReader({ uid, gid }, identity = process) {
+  if (
+    identity.getuid() !== uid ||
+    identity.geteuid() !== uid ||
+    identity.getgid() !== gid ||
+    identity.getegid() !== gid ||
+    identity.getgroups().some((group) => group !== gid)
+  )
+    throw Error("Unexpected reader privileges");
+}
 
-const sdk = new BBSdk({ baseUrl: process.env.BB_SERVER_URL });
-const polls = await sdk.plugins.callRpc({
-  pluginId: "1ma-bots",
-  method: "bots.v2.telegramHealth",
-  input: {},
-  outputSchema: { parse: (value) => value },
-});
-process.stdout.write(JSON.stringify(polls));
+if (import.meta.main) {
+  verifyReader(homeOwner(config.home));
+  const { BBSdk } = await import("bb-app");
+
+  const sdk = new BBSdk({ baseUrl: process.env.BB_SERVER_URL });
+  const polls = await sdk.plugins.callRpc({
+    pluginId: "1ma-bots",
+    method: "bots.v2.telegramHealth",
+    input: {},
+    outputSchema: { parse: (value) => value },
+  });
+  process.stdout.write(JSON.stringify(polls));
+}

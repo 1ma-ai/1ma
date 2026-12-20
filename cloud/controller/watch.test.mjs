@@ -171,9 +171,10 @@ for (const state of ["paused", "network"])
     let server = 503;
     const tick = async (time) => {
       await run(config, time, {
+        stat: () => ({ uid: 271, gid: 272, isDirectory: () => true }),
         request: async (url) => new Response("", { status: url.endsWith("health") ? server : 405 }),
         command: (cmd, args) =>
-          cmd.endsWith("setpriv")
+          cmd === process.execPath
             ? JSON.stringify([{ ageSeconds: 601, state }])
             : restarts.push(args),
         disk: () => ({ bavail: 50, blocks: 100 }),
@@ -211,6 +212,7 @@ for (const reason of ["timeout", "exit", "json", "row"])
   test("Telegram reports only the classified failure: " + reason, async () => {
     const directory = mkdtempSync(join(tmpdir(), "health-"));
     await run({ ...defaults, directory }, 1, {
+      stat: () => ({ uid: 271, gid: 272, isDirectory: () => true }),
       request: async (url) => new Response("", { status: url.endsWith("health") ? 200 : 405 }),
       command: () => {
         if (reason === "json") return "sentinel";
