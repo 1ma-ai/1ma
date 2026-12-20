@@ -66,6 +66,12 @@ export function projectHealth(value) {
       const check = checks[name];
       assert(check.code === "unavailable" || allowed.includes(check.code));
       const entry = { code: check.code };
+      if (
+        name === "telegram" &&
+        check.code === "unavailable" &&
+        ["timeout", "exit", "json", "row"].includes(check.reason)
+      )
+        entry.reason = check.reason;
       for (const key of ["count", "ageSeconds", "freePercent"]) {
         if (check[key] !== undefined) {
           assert(count(check[key]) && (key !== "freePercent" || check[key] <= 100));

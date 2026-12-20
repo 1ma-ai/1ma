@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { Controller } from "./controller.mjs";
 import { desired } from "../provision/fake.mjs";
+import { projectHealth } from "../provision/operations.mjs";
 import { run } from "../health/agent.mjs";
 import defaults from "../health/config.json" with { type: "json" };
 import { DatabaseSync } from "node:sqlite";
@@ -205,3 +206,27 @@ test("background enrollment cannot starve the minute watch on an unreachable VM"
   await polling;
   assert.equal((await f.alerts()).length, 1);
 });
+
+for (const reason of ["timeout", "exit", "json", "row"])
+  test("Telegram reports only the classified failure: " + reason, async () => {
+    const directory = mkdtempSync(join(tmpdir(), "health-"));
+    await run({ ...defaults, directory }, 1, {
+      request: async (url) => new Response("", { status: url.endsWith("health") ? 200 : 405 }),
+      command: () => {
+        if (reason === "json") return "sentinel";
+        if (reason === "row") return JSON.stringify([{ state: "sentinel", ageSeconds: 0 }]);
+        throw Object.assign(Error("sentinel"), {
+          code: reason === "timeout" ? "ETIMEDOUT" : "sentinel",
+          stderr: "sentinel",
+        });
+      },
+    });
+    const text = readFileSync(join(directory, "status.json"), "utf8");
+    assert.doesNotMatch(text, /sentinel/);
+    const status = JSON.parse(text);
+    assert.equal(status.overall, "red");
+    assert.deepEqual(status.checks.telegram, { code: "unavailable", reason });
+    assert.deepEqual(projectHealth(status).checks.telegram, status.checks.telegram);
+    status.checks.telegram.reason = "sentinel";
+    assert.deepEqual(projectHealth(status).checks.telegram, { code: "unavailable" });
+  });

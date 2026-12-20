@@ -38,9 +38,9 @@ const options = {
   maxBuffer: 65536,
 };
 
-function telegram(config, command) {
+function readPolls(config, command) {
   const user = config.serviceUser;
-  const output = command(
+  return command(
     "/usr/bin/setpriv",
     [
       "--reuid=" + user,
@@ -59,17 +59,32 @@ function telegram(config, command) {
       },
     },
   );
-  const polls = JSON.parse(output);
-  if (!Array.isArray(polls)) return unavailable;
+}
+
+function telegram(config, command) {
+  let output;
+  try {
+    output = readPolls(config, command);
+  } catch (error) {
+    return { ...unavailable, reason: error?.code === "ETIMEDOUT" ? "timeout" : "exit" };
+  }
+  let polls;
+  try {
+    polls = JSON.parse(output);
+  } catch {
+    return { ...unavailable, reason: "json" };
+  }
+  const invalid = { ...unavailable, reason: "row" };
+  if (!Array.isArray(polls)) return invalid;
   let ageSeconds = 0;
   let code = "ok";
   for (const poll of polls) {
     if (
-      !Number.isSafeInteger(poll.ageSeconds) ||
+      !Number.isSafeInteger(poll?.ageSeconds) ||
       poll.ageSeconds < 0 ||
       !["polling", "starting", "stopped", "paused", "network"].includes(poll.state)
     )
-      return unavailable;
+      return invalid;
     if (poll.state === "paused") {
       if (code === "ok") code = "paused";
       continue;
@@ -159,7 +174,7 @@ export async function run(
   const checks = {
     server,
     proxy,
-    telegram: server.code === "ok" ? check(() => telegram(config, command)) : unavailable,
+    telegram: server.code === "ok" ? telegram(config, command) : unavailable,
     key: costs.key ?? unavailable,
     budget: costs.budget ?? unavailable,
     memory: check(() => {

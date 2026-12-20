@@ -7,7 +7,12 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=*.setup.example' \
  -keyout "$TMPDIR/model-key.pem" -out "$TMPDIR/cert.pem" 2>/dev/null
 sudo install -m 644 "$TMPDIR/cert.pem" /opt/cert.pem
 sudo install -m 644 "$TMPDIR/model-key.pem" /opt/test-key.pem
-sudo install -d /run/systemd/system/{1ma-proxy,company,1ma-setup}.service.d
+sudo install -d /run/systemd/system/{1ma-proxy,company,1ma-setup,1ma-health}.service.d
+sudo install -m 644 cloud/provision/check-polls.mjs /opt/check-polls.mjs
+sudo tee /run/systemd/system/1ma-health.service.d/test.conf >/dev/null <<'UNIT'
+[Service]
+Environment=NODE_OPTIONS=--import=/opt/check-polls.mjs
+UNIT
 sudo tee /opt/test-api.mjs >/dev/null <<'JS'
 const original = globalThis.fetch;
 globalThis.fetch = (url, options) => {

@@ -15,7 +15,21 @@ export async function exerciseWatch(controller, fake, request) {
   assert.equal(sudo("stat", "-c", "%U", "/opt/company/service/cloud/health/agent.mjs"), "root");
   const status = async () => (await request("status")).health;
   const first = await status();
-  if (first.checks?.telegram.code === "unavailable") await import("./check-polls.mjs");
+  console.log(
+    sudo(
+      "journalctl",
+      "--no-pager",
+      "-u",
+      service,
+      "-n",
+      "10",
+      "-g",
+      "^PollTrace ",
+      "-o",
+      "short-iso",
+    ),
+  );
+  console.log("Timer sample", first.checks?.telegram);
   assert.equal(first.overall, "ok", JSON.stringify(first));
   assert.equal(first.checks.telegram.count, 1);
   assert.equal(first.checks.budget.code, "ok");
