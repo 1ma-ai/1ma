@@ -7,7 +7,12 @@ import { provision } from "../../proxy/provision.mjs";
 
 test("opaque DNS record and separate VM-scoped keys", () => {
   const host = "a".repeat(32) + ".setup.example";
-  const input = { host, bot: "42:fixture", company: "Lipa", policy: { provider: "Example", context: 8192 } };
+  const input = {
+    host,
+    bot: "42:fixture",
+    company: "Lipa",
+    policy: { provider: "Example", context: 8192 },
+  };
   const first = provision(input);
   assert.equal(first.config.host, host);
   assert.notEqual(first.worker.key, provision(input).worker.key);

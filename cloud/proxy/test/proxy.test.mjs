@@ -84,7 +84,11 @@ test("reject other routes, models and credentials and strip routing and billing 
   assert.equal(url, policy.endpoint);
   assert.equal(opts.redirect, "manual");
   assert.equal(opts.headers.authorization, "Bearer " + vendor);
-  assert.deepEqual(JSON.parse(opts.body), { model: "fixture", messages: request.messages, max_tokens: 50 });
+  assert.deepEqual(JSON.parse(opts.body), {
+    model: "fixture",
+    messages: request.messages,
+    max_tokens: 50,
+  });
 });
 test("setup rejects an invalid key and records only the refusal", async () => {
   const { gateway, db } = setup(async () => new Response(vendor, { status: 401 }));
@@ -176,28 +180,42 @@ test("a 95-second completion settles once before the worker deadline", async (t)
     setTimeout(() => controller.abort(), ms);
     return controller.signal;
   });
-  const { call, db, gateway } = setup((_, { signal }) => new Promise((resolve, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason));
-    setTimeout(() => resolve(Response.json(response)), 95000);
-  }));
+  const { call, db, gateway } = setup(
+    (_, { signal }) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+        setTimeout(() => resolve(Response.json(response)), 95000);
+      }),
+  );
   const pending = call();
   t.mock.timers.tick(95000);
   assert.equal((await pending).status, 200);
-  assert.deepEqual(db.prepare("select outcome from usage").all().map(row=>row.outcome), ["ok"]);
+  assert.deepEqual(
+    db
+      .prepare("select outcome from usage")
+      .all()
+      .map((row) => row.outcome),
+    ["ok"],
+  );
   const [timeout] = deadline.mock.calls[0].arguments;
   assert.ok(timeout < 300000 && model(gateway).timeout > timeout);
 });
 
 test("worker limits and vendor requests use the same output cap, independent of price", async () => {
   const { worker: config } = provision({
-    host: "a".repeat(32) + ".setup.example", company: "Fixture", bot: "42:fixture",
+    host: "a".repeat(32) + ".setup.example",
+    company: "Fixture",
+    bot: "42:fixture",
     policy: { ...policy, provider: "Example", context: 32768 },
   });
-  assert.deepEqual(config.limit, {context: 32768, output: 8192});
+  assert.deepEqual(config.limit, { context: 32768, output: 8192 });
   const { call, upstream } = setup();
   await call({ ...request, max_tokens: 32000 });
   await call({ ...request, max_tokens: 4 });
-  assert.deepEqual(upstream.mock.calls.map(({arguments: [,opts]}) => JSON.parse(opts.body).max_tokens), [50,4]);
+  assert.deepEqual(
+    upstream.mock.calls.map(({ arguments: [, opts] }) => JSON.parse(opts.body).max_tokens),
+    [50, 4],
+  );
 });
 
 test("the ledger waits for a concurrent health read to finish", async (t) => {
@@ -206,16 +224,22 @@ test("the ledger waits for a concurrent health read to finish", async (t) => {
   t.after(() => db.close());
   const gateway = new Gateway(db, policy, worker, async () => Response.json(response));
   gateway.save(vendor);
-  const reader = new Worker(`
+  const reader = new Worker(
+    `
     const {parentPort,workerData} = require("node:worker_threads");
     const db = new (require("node:sqlite").DatabaseSync)(workerData, {readOnly: true});
     db.exec("BEGIN; SELECT sum(cost) FROM usage");
     parentPort.postMessage("locked");
     parentPort.once("message", () => setTimeout(() => db.close(), 80));
-  `, {eval: true, workerData: file});
+  `,
+    { eval: true, workerData: file },
+  );
   t.after(() => reader.terminate());
   await once(reader, "message");
   reader.postMessage("release");
-  assert.equal((await gateway.chat("/v1/chat/completions", "Bearer " + worker, request)).status, 200);
+  assert.equal(
+    (await gateway.chat("/v1/chat/completions", "Bearer " + worker, request)).status,
+    200,
+  );
   assert.equal(db.prepare("select outcome from usage").get().outcome, "ok");
 });

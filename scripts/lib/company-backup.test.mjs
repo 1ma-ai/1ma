@@ -412,25 +412,28 @@ test("recovery keeps post-snapshot spend including the live WAL", (t) => {
   run("backup");
   spend.run(now, 42);
   run("recover", ["latest"]);
-  const live = new DatabaseSync(file, {readOnly: true});
+  const live = new DatabaseSync(file, { readOnly: true });
   t.after(() => live.close());
-  assert.equal(live.prepare("SELECT sum(cost) AS total FROM usage WHERE time >= ?").get(now.slice(0,7)).total,52);
-  assert.equal(live.prepare("SELECT count(*) AS n FROM usage WHERE cost = 42").get().n,1);
+  assert.equal(
+    live.prepare("SELECT sum(cost) AS total FROM usage WHERE time >= ?").get(now.slice(0, 7)).total,
+    52,
+  );
+  assert.equal(live.prepare("SELECT count(*) AS n FROM usage WHERE cost = 42").get().n, 1);
 });
 
 test("failed restic restore returns to live data and a retry succeeds", (t) => {
-  const {root,dir,run} = fixture(t);
+  const { root, dir, run } = fixture(t);
   intake(root);
   run("backup");
   writeFileSync(join(root, proxy, "vendor"), "new");
-  writeFileSync(join(dir,"fail-restore"),"");
+  writeFileSync(join(dir, "fail-restore"), "");
   run("recover", ["latest"], "recovery-failed");
-  assert.equal(readFileSync(join(root,proxy,"vendor"),"utf8"),"new");
-  assert.ok(!existsSync(join(root,state,"blocked")));
-  assert.match(readFileSync(join(dir,"units"),"utf8"), /start 1ma-proxy.service company.service/);
-  rmSync(join(dir,"fail-restore"));
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), "new");
+  assert.ok(!existsSync(join(root, state, "blocked")));
+  assert.match(readFileSync(join(dir, "units"), "utf8"), /start 1ma-proxy.service company.service/);
+  rmSync(join(dir, "fail-restore"));
   run("recover", ["latest"]);
-  assert.equal(readFileSync(join(root,proxy,"vendor"),"utf8"),sentinel);
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), sentinel);
 });
 
 test("retry into empty roots keeps migrated candidate data private", (t) => {
@@ -441,18 +444,18 @@ test("retry into empty roots keeps migrated candidate data private", (t) => {
   mkdirSync(saved);
   writeFileSync(join(root, state, "blocked"), "1");
   writeFileSync(join(root, proxy, "vendor"), "candidate");
-  for (const [tree, path] of Object.entries({service, proxy, worker:"var/lib/1ma-worker"}))
+  for (const [tree, path] of Object.entries({ service, proxy, worker: "var/lib/1ma-worker" }))
     renameSync(join(root, path), join(saved, tree));
-  mkdirSync(join(root,service));
-  writeFileSync(join(dir,"fail-restore"),"");
+  mkdirSync(join(root, service));
+  writeFileSync(join(dir, "fail-restore"), "");
   run("recover", ["latest"], "recovery-failed");
-  assert.ok(existsSync(join(root,state,"blocked")));
+  assert.ok(existsSync(join(root, state, "blocked")));
   assert.ok(!existsSync(join(root, proxy)));
-  rmSync(join(dir,"fail-restore"));
+  rmSync(join(dir, "fail-restore"));
   run("recover", ["latest"]);
-  assert.equal(readFileSync(join(saved,"proxy/vendor"), "utf8"), "candidate");
-  assert.equal(readFileSync(join(root,proxy,"vendor"), "utf8"), sentinel);
-  assert.ok(!existsSync(join(root,state,"blocked")));
+  assert.equal(readFileSync(join(saved, "proxy/vendor"), "utf8"), "candidate");
+  assert.equal(readFileSync(join(root, proxy, "vendor"), "utf8"), sentinel);
+  assert.ok(!existsSync(join(root, state, "blocked")));
 });
 
 test("before the first service start a restored database is held and all pending actions have expired", (t) => {
@@ -740,9 +743,9 @@ test("checkpoint cleanup retains the exact rollback snapshot even with a newer o
 test("rollback keeps spend recorded after the matching checkpoint", (t) => {
   const result = applyFixture(t, "rollback");
   assert.equal(result.result, "rolled_back");
-  const ledger = new DatabaseSync(join(result.root, proxy, "usage.db"), {readOnly: true});
+  const ledger = new DatabaseSync(join(result.root, proxy, "usage.db"), { readOnly: true });
   t.after(() => ledger.close());
-  assert.equal(ledger.prepare("select sum(cost) as total from usage").get().total,42);
+  assert.equal(ledger.prepare("select sum(cost) as total from usage").get().total, 42);
 });
 
 test("rollback restore failure before publication restarts the live release", (t) => {
@@ -751,7 +754,7 @@ test("rollback restore failure before publication restarts the live release", (t
   assert.equal(result.running, true);
   assert.equal(result.current, "b".repeat(64));
   assert.ok(existsSync(join(result.root, proxy, "usage.db")));
-  assert.ok(!existsSync(join(result.root,state,"blocked")));
+  assert.ok(!existsSync(join(result.root, state, "blocked")));
 });
 
 test("failed update fallback fences candidate data and allows a nightly recovery on the old release", (t) => {
@@ -759,11 +762,11 @@ test("failed update fallback fences candidate data and allows a nightly recovery
   assert.equal(result.result, "recovery_failed");
   assert.equal(result.running, false);
   assert.equal(result.current, "a".repeat(64));
-  assert.ok(existsSync(join(result.root,state,"blocked")));
-  rmSync(join(result.dir,"fail-restore"));
+  assert.ok(existsSync(join(result.root, state, "blocked")));
+  rmSync(join(result.dir, "fail-restore"));
   result.run("recover", ["latest"]);
-  assert.ok(existsSync(join(result.root,state,"previous/service/migrated")));
-  assert.ok(!existsSync(join(result.root,service,"migrated")));
+  assert.ok(existsSync(join(result.root, state, "previous/service/migrated")));
+  assert.ok(!existsSync(join(result.root, service, "migrated")));
 });
 
 test("failed hold after publication stays fenced, even on a retry", (t) => {

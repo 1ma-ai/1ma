@@ -80,13 +80,16 @@ def start(paused, *, candidate=False):
 def recover(backup, env, roots, snapshot, path, manual, paused):
     # Keep the replaced data private until readiness has been proved.
     previous = STATE / "previous"
-    previous.mkdir(mode=0o700)
-    for name, source in roots.items():
-        source.rename(previous / name)
-    backup["restore"](env, roots, STATE, snapshot, backup["PRE_UPDATE"])
+    backup["save_trees"](roots, previous)
+    if not manual:
+        # A later nightly retry must boot the known-good release too.
+        select(path)
+    if not backup["restore_saved"](env, roots, STATE, snapshot, backup["PRE_UPDATE"],
+                                   can_revert=manual):
+        raise ValueError()
     if manual:
         backup["hold"](roots["service"])
-    select(path)
+        select(path)
     start(manual or paused)
     shutil.rmtree(previous)
 

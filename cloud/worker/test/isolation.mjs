@@ -66,13 +66,15 @@ async function smoke(task) {
         prompt: [
           { type: "text", text: "smoke" },
           ...[file, outside, link].map((name) => ({
-            type: "resource_link", uri: "file://" + name, name: path.basename(name),
+            type: "resource_link",
+            uri: "file://" + name,
+            name: path.basename(name),
           })),
         ],
       });
       assert.equal(result.stopReason, "end_turn");
       assert.deepEqual(result.documents, ["invoice,42"]);
-      assert.deepEqual(result.limit, {context: 32768, output: 8192});
+      assert.deepEqual(result.limit, { context: 32768, output: 8192 });
     }
   } finally {
     child.stdin.end();

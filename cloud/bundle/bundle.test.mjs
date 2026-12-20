@@ -37,7 +37,11 @@ const settings = {
   experiments: { serverRoutes: true, pluginUpdates: false, mcpGateway: false },
   requireSignIn: true,
   routes: [],
-  generalSettings: { localNetworkEnabled: false, machineServerUrl: null, idleProviderSessionTimeoutMinutes: 5 },
+  generalSettings: {
+    localNetworkEnabled: false,
+    machineServerUrl: null,
+    idleProviderSessionTimeoutMinutes: 5,
+  },
 };
 const app = {
   support: { kind: "unsupported", reason: "unmanaged" },

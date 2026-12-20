@@ -1,1 +1,6 @@
-{ "port": 18443, "key": "replace-with-vm-proxy-key", "model": "company", "limit": {"context": 32768, "output": 8192} }
+{
+  "port": 18443,
+  "key": "replace-with-vm-proxy-key",
+  "model": "company",
+  "limit": { "context": 32768, "output": 8192 }
+}

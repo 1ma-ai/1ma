@@ -280,7 +280,24 @@ def ensure_parent(path):
         path.parent.chmod(0o755)
 
 
-def restore(env, roots, state, requested, tag=TAG):
+def keep_ledger(source, target):
+    # Writers are stopped. Keep committed WAL pages and any hot rollback journal
+    # with their database. SQLite rebuilds the shared-memory index on open.
+    if not (source / "usage.db").exists():
+        return
+    for name in ("usage.db", "usage.db-wal", "usage.db-journal"):
+        path = source / name
+        dest = target / name
+        dest.unlink(missing_ok=True)
+        if path.exists():
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError()
+            shutil.copy2(path, dest)
+            os.chown(dest, info.st_uid, info.st_gid)
+
+
+def restore(env, roots, state, requested, tag=TAG, *, live_proxy=None):
     for dest in roots.values():
         if dest.resolve() != dest or dest.is_symlink() or (dest.exists() and any(dest.iterdir())):
             sys.exit("target-not-empty")
@@ -300,6 +317,8 @@ def restore(env, roots, state, requested, tag=TAG):
         if entries != owners["entries"]:
             sys.exit("restore-failed")
         require_stopped()
+        if live_proxy is not None:
+            keep_ledger(live_proxy, Path(folder) / "proxy")
         for name, dest in roots.items():
             ensure_parent(dest)
             (Path(folder) / name).rename(dest)
@@ -321,23 +340,48 @@ def hold(home):
         db.execute("UPDATE outward_cards SET status='expired',dirty=1 WHERE status='pending'")
 
 
+def save_trees(roots, previous):
+    previous.mkdir(mode=0o700)
+    for name, path in roots.items():
+        if path.exists():
+            path.rename(previous / name)
+
+
+def restore_saved(env, roots, state, requested, tag=TAG, *, can_revert):
+    previous = state / "previous"
+    try:
+        restore(env, roots, state, requested, tag, live_proxy=previous / "proxy")
+    except (Exception, SystemExit):
+        # Only undo this attempt's moves, and only before the first publication.
+        # A failed candidate may have migrated its data beyond the old release.
+        if not can_revert or any(path.exists() for path in roots.values()):
+            raise
+        if not all((previous / name).is_dir() for name in roots):
+            raise
+        for name, path in roots.items():
+            (previous / name).rename(path)
+        previous.rmdir()
+        return False
+    return True
+
+
 def recover(env, roots, state, requested):
     previous = state / "previous"
     blocked = state / "blocked"
     timer = "1ma-health.timer"
+    retry = previous.exists()
+    if retry and not blocked.exists():
+        sys.exit("recovery-failed")
     try:
         system("stop", timer)
         system("stop", "1ma-health.service")
-        if previous.exists():
-            raise ValueError()
         mark(blocked, 1)
         stop_writers()
-        previous.mkdir(mode=0o700)
-        for name, path in roots.items():
-            if path.exists():
-                path.rename(previous / name)
-        restore(env, roots, state, requested)
-        hold(roots["service"])
+        if not retry:
+            save_trees(roots, previous)
+        restored = restore_saved(env, roots, state, requested, can_revert=not retry)
+        if restored:
+            hold(roots["service"])
         blocked.unlink()
         system("start", *reversed(SERVICES))
         system("is-active", "--quiet", "company.service")
@@ -348,7 +392,10 @@ def recover(env, roots, state, requested):
         sys.exit("recovery-failed")
     finally:
         system("start", timer)
-    shutil.rmtree(previous)
+    if not restored:
+        sys.exit("recovery-failed")
+    if not retry:
+        shutil.rmtree(previous)
 
 
 def run(action, args, root):

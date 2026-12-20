@@ -28,13 +28,6 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Verify the rollback fixture against the original recovery code
-        run: node scripts/lib/test-temp-dir.mjs node --test --test-concurrency=2 cloud/proxy/test/proxy.test.mjs scripts/lib/company-{backup,bundle}.test.mjs scripts/lib/worker.test.mjs
-      - name: Show formatting differences for the regression fixtures
-        if: failure()
-        run: |
-          pnpm exec oxfmt cloud/{proxy,worker,bundle} cloud/setup/test/page.test.mjs scripts/lib/company-backup.test.mjs
-          git diff
       - run: pnpm run check:marketplace
       - run: pnpm run check:brand
       - run: pnpm run lint

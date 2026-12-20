@@ -15,10 +15,16 @@ export async function smoke(release, home, launch, providerFile) {
     const { sdk, stop } = await launch("start", home, providerFile);
     try {
       const { plugins } = await sdk.plugins.list();
-      const agentsOnly = plugins.filter(({ id, enabled }) =>
-        enabled && (id === "bb--harness" || (id.startsWith("provider-") && !["provider-retry", "provider-usage"].includes(id))),
+      const agentsOnly = plugins.filter(
+        ({ id, enabled }) =>
+          enabled &&
+          (id === "bb--harness" ||
+            (id.startsWith("provider-") && !["provider-retry", "provider-usage"].includes(id))),
       );
-      assert.deepEqual(agentsOnly.map(({ id }) => id), ["provider-acp"]);
+      assert.deepEqual(
+        agentsOnly.map(({ id }) => id),
+        ["provider-acp"],
+      );
       const log = join(home, "agent.log");
       const server = new Server({ name: "company", root: home, port: 38886, packageDir: release });
       server.home = home;

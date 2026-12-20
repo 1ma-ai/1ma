@@ -45,7 +45,8 @@ function payload(policy, body) {
     model: policy.model,
     messages: body.messages,
     tools: body.tools,
-    max_tokens: count(body.max_tokens) && body.max_tokens > 0 ? Math.min(body.max_tokens, cap) : cap,
+    max_tokens:
+      count(body.max_tokens) && body.max_tokens > 0 ? Math.min(body.max_tokens, cap) : cap,
   };
   for (const k of ["temperature", "top_p", "frequency_penalty", "presence_penalty"]) {
     if (Number.isFinite(body[k])) result[k] = body[k];
