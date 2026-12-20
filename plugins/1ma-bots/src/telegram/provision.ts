@@ -23,7 +23,7 @@ export const provisionRpc = {
     output: z.array(
       z.strictObject({
         botId: target.shape.botId,
-        state: z.enum(["starting", "polling", "stopped"]),
+        state: z.enum(["starting", "polling", "stopped", "paused", "network"]),
         ageSeconds: z.number().int().nonnegative(),
       }),
     ),

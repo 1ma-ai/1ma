@@ -40,7 +40,7 @@ export function readHealth(path) {
 }
 
 export function diagnostics(lines, run = execFileSync) {
-  const components = units.slice(0, 4);
+  const components = units.filter((unit) => unit !== "1ma-gate@.service");
   const states = components.map((unit) => {
     const text = run("systemctl", ["show", unit, "-p", "ActiveState", "-p", "NRestarts"], options);
     return {
@@ -190,7 +190,13 @@ function restoreUnits() {
       root +
       (unit === "company.service"
         ? unit
-        : "service/cloud/" + (unit === "1ma-proxy.service" ? "proxy/" : "setup/") + unit);
+        : "service/cloud/" +
+          (unit === "1ma-proxy.service"
+            ? "proxy/"
+            : unit.startsWith("1ma-health.")
+              ? "health/"
+              : "setup/") +
+          unit);
     const dest = "/etc/systemd/system/" + unit;
     const desired = readFileSync(source);
     try {
@@ -203,6 +209,15 @@ function restoreUnits() {
   }
   if (changed.length) {
     execFileSync("systemctl", ["daemon-reload"], options);
+  }
+  const timer = "1ma-health.timer";
+  if (changed.includes(timer)) execFileSync("systemctl", ["restart", timer], options);
+  try {
+    execFileSync("systemctl", ["is-enabled", "--quiet", timer], options);
+    execFileSync("systemctl", ["is-active", "--quiet", timer], options);
+  } catch {
+    execFileSync("systemctl", ["enable", "--now", timer], options);
+    if (!changed.includes(timer)) changed.push(timer);
   }
   return changed;
 }

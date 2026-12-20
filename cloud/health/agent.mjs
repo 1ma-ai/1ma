@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, readFileSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { homeOwner } from "./polls.mjs";
 import defaults from "./config.json" with { type: "json" };
 
 function publish(file, record, mode) {
@@ -38,43 +39,59 @@ const options = {
   maxBuffer: 65536,
 };
 
-function telegram(config, command) {
-  const user = config.serviceUser;
-  const output = command(
-    "/usr/bin/setpriv",
-    [
-      "--reuid=" + user,
-      "--regid=" + user,
-      "--clear-groups",
-      process.execPath,
-      join(import.meta.dirname, "polls.mjs"),
-    ],
-    {
-      ...options,
-      env: {
-        HOME: config.home,
-        BB_DATA_DIR: join(config.home, "data"),
-        BB_SERVER_URL: config.server,
-        PATH: "/usr/bin:/bin",
-      },
+function readPolls(config, command, stat) {
+  const { uid, gid } = homeOwner(config.home, stat);
+  return command(process.execPath, [join(import.meta.dirname, "polls.mjs")], {
+    ...options,
+    uid,
+    gid,
+    env: {
+      HOME: config.home,
+      BB_DATA_DIR: join(config.home, "data"),
+      BB_SERVER_URL: config.server,
+      PATH: "/usr/bin:/bin",
     },
-  );
-  const polls = JSON.parse(output);
-  if (!Array.isArray(polls)) return unavailable;
+  });
+}
+
+function telegram(config, command, stat) {
+  let output;
+  try {
+    output = readPolls(config, command, stat);
+  } catch (error) {
+    return { ...unavailable, reason: error?.code === "ETIMEDOUT" ? "timeout" : "exit" };
+  }
+  let polls;
+  try {
+    polls = JSON.parse(output);
+  } catch {
+    return { ...unavailable, reason: "json" };
+  }
+  const invalid = { ...unavailable, reason: "row" };
+  if (!Array.isArray(polls)) return invalid;
   let ageSeconds = 0;
   let code = "ok";
   for (const poll of polls) {
     if (
-      !Number.isSafeInteger(poll.ageSeconds) ||
+      !Number.isSafeInteger(poll?.ageSeconds) ||
       poll.ageSeconds < 0 ||
-      !["polling", "starting", "stopped"].includes(poll.state)
+      !["polling", "starting", "stopped", "paused", "network"].includes(poll.state)
     )
-      return unavailable;
+      return invalid;
+    if (poll.state === "paused") {
+      if (code === "ok") code = "paused";
+      continue;
+    }
     ageSeconds = Math.max(ageSeconds, poll.ageSeconds);
-    if (poll.state === "stopped") code = "stopped";
-    else if (poll.state === "starting" && code === "ok") code = "starting";
+    if (code === "stale") continue;
+    if (poll.ageSeconds > 300 && poll.state !== "network" && poll.state !== "stopped")
+      code = "stale";
+    else if (poll.state === "stopped") code = "stopped";
+    else if (poll.state === "network" && poll.ageSeconds > 300 && code !== "stopped")
+      code = "network";
+    else if (["network", "starting"].includes(poll.state) && code === "ok") code = "starting";
   }
-  return { code: ageSeconds > 300 ? "stale" : code, count: polls.length, ageSeconds };
+  return { code, count: polls.length, ageSeconds };
 }
 
 function spending(config, time) {
@@ -138,7 +155,7 @@ function previous(path) {
 export async function run(
   config,
   time,
-  { request = fetch, command = execFileSync, disk = statfsSync } = {},
+  { request = fetch, command = execFileSync, disk = statfsSync, stat } = {},
 ) {
   const path = join(config.directory, "state.json");
   const state = previous(path);
@@ -150,7 +167,7 @@ export async function run(
   const checks = {
     server,
     proxy,
-    telegram: server.code === "ok" ? check(() => telegram(config, command)) : unavailable,
+    telegram: server.code === "ok" ? telegram(config, command, stat) : unavailable,
     key: costs.key ?? unavailable,
     budget: costs.budget ?? unavailable,
     memory: check(() => {
@@ -203,7 +220,7 @@ export async function run(
   if (proxy.code === "down") restart("proxy", config.proxyUnit, true);
   publish(path, state, 0o600);
   const green = Object.values(checks).every(({ code }) =>
-    ["ok", "unknown", "starting"].includes(code),
+    ["ok", "unknown", "starting", "paused"].includes(code),
   );
   publish(
     join(config.directory, "status.json"),

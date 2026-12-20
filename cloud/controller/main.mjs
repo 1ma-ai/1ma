@@ -85,6 +85,9 @@ async function configure() {
   api(read("token"), controller).listen(18442, "127.0.0.1", () => {
     const reconcile = () =>
       controller.tick().catch(() => console.error("Company reconciliation failed"));
+    const watch = () => controller.watch().catch(() => console.error("Company health read failed"));
+    setInterval(watch, 60000);
+    void watch();
     setInterval(reconcile, 10000);
     void reconcile();
   });

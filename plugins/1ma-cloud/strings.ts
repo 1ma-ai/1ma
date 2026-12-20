@@ -16,6 +16,8 @@ export const usage = {
   access: " <company>",
 };
 export const strings = {
+  address: "On-call routine event address",
+  deliveryFailed: "Cloud alert delivery failed.",
   url: "Controller URL",
   token: "Controller token",
   description:
@@ -67,4 +69,25 @@ export const strings = {
     Object.entries(usage)
       .map(([name, args]) => name.replaceAll("_", "-") + args)
       .join(" | "),
+};
+
+const title = (company: string) => "1ma Cloud: " + company;
+export const notices = {
+  en: {
+    title,
+    open: (checks: string, routine: boolean) =>
+      "Server needs attention: " + checks + "." + (routine ? " The on-call agent is on it." : ""),
+    closed: "Fixed: all checks are green again.",
+    down: { title: "1ma Cloud", body: "Company server control is unavailable." },
+  },
+  ru: {
+    title,
+    open: (checks: string, routine: boolean) =>
+      "Сервер требует внимания: " +
+      checks +
+      "." +
+      (routine ? " Дежурный агент уже разбирается." : ""),
+    closed: "Починено: все проверки снова в норме.",
+    down: { title: "1ma Cloud", body: "Управление серверами компаний недоступно." },
+  },
 };

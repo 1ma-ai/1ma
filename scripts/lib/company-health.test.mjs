@@ -40,6 +40,7 @@ function fixture(t) {
     proxy: 405,
     free: 10,
     restarts,
+    home: { uid: 271, gid: 272, isDirectory: () => true },
     status,
     oom,
     polls: [{ botId: marker, state: "polling", ageSeconds: 30, name: marker, chat: marker }],
@@ -58,8 +59,10 @@ function fixture(t) {
           assert.equal(url, config.proxy + "/");
           return new Response(marker, { status: vm.proxy });
         },
-        command(file, args) {
-          if (file === "/usr/bin/setpriv") {
+        stat: () => vm.home,
+        command(file, args, options) {
+          if (file !== "/usr/bin/systemctl") {
+            vm.child = { file, args, options };
             if (vm.polls === null) throw Error(marker);
             return JSON.stringify(vm.polls);
           }
@@ -286,4 +289,40 @@ test("private state fields cannot spill into a public repair record", async (t) 
     time: now,
     fixed: true,
   });
+});
+
+test("the poll reader starts directly as the service home owner", async (t) => {
+  const v = fixture(t);
+  await v.tick();
+  assert.equal(v.child.file, process.execPath);
+  assert.equal(v.child.options.uid, v.home.uid);
+  assert.equal(v.child.options.gid, v.home.gid);
+  assert.equal(v.child.args.length, 1);
+  assert.ok(v.child.args[0].endsWith("/polls.mjs"));
+});
+
+for (const field of ["uid", "gid", "isDirectory"])
+  test("unsafe home " + field + " prevents spawning the reader", async (t) => {
+    const v = fixture(t);
+    v.home[field] = field === "isDirectory" ? () => false : 0;
+    const result = await v.tick();
+    assert.equal(result.checks.telegram.code, "unavailable");
+    assert.equal(v.child, undefined);
+    assert.deepEqual(v.restarts, []);
+  });
+
+test("the reader rejects mismatched credentials or extra groups before SDK access", async () => {
+  const { verifyReader } = await import("../../cloud/health/polls.mjs");
+  const home = { uid: 271, gid: 272 };
+  const expected = {
+    getuid: () => 271,
+    geteuid: () => 271,
+    getgid: () => 272,
+    getegid: () => 272,
+    getgroups: () => [272],
+  };
+  verifyReader(home, expected);
+  for (const field of ["getuid", "geteuid", "getgid", "getegid"])
+    assert.throws(() => verifyReader(home, { ...expected, [field]: () => 273 }));
+  assert.throws(() => verifyReader(home, { ...expected, getgroups: () => [272, 273] }));
 });

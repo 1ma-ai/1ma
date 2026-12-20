@@ -6,6 +6,8 @@ export const units = [
   "1ma-gate.socket",
   "1ma-setup.service",
   "1ma-gate@.service",
+  "1ma-health.service",
+  "1ma-health.timer",
 ];
 export const managed = ["template", "1ma-bots", "1ma-auto-updates", "provider-acp", ...units];
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
@@ -48,7 +50,7 @@ export function forced(input) {
 const codes = {
   server: ["ok", "down", "restart-loop", "restart-failed"],
   proxy: ["ok", "down", "restart-loop", "restart-failed"],
-  telegram: ["ok", "stopped", "starting", "stale", "paused"],
+  telegram: ["ok", "stopped", "starting", "stale", "paused", "network"],
   key: ["ok", "key-refused"],
   budget: ["ok", "exhausted"],
   memory: ["ok", "oom-kill"],
@@ -64,6 +66,12 @@ export function projectHealth(value) {
       const check = checks[name];
       assert(check.code === "unavailable" || allowed.includes(check.code));
       const entry = { code: check.code };
+      if (
+        name === "telegram" &&
+        check.code === "unavailable" &&
+        ["timeout", "exit", "json", "row"].includes(check.reason)
+      )
+        entry.reason = check.reason;
       for (const key of ["count", "ageSeconds", "freePercent"]) {
         if (check[key] !== undefined) {
           assert(count(check[key]) && (key !== "freePercent" || check[key] <= 100));

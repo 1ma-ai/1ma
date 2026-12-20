@@ -1,3 +1,4 @@
+import { Watcher } from "./watch.mjs";
 import { chmodSync } from "node:fs";
 import { lifetime } from "../setup/links.mjs";
 import { addToken, tokenFormat, validateProfile } from "./pool.mjs";
@@ -12,6 +13,8 @@ export function operation(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error();
   const { op, company, requestId, cents } = input;
   const fields = Object.keys(input).length;
+  if (op === "alerts" && fields === 2 && Number.isSafeInteger(input.after) && input.after >= 0)
+    return { op, after: input.after };
   if (op === "list" && fields === 1) return { op };
   if (
     op === "add_token" &&
@@ -90,6 +93,10 @@ export class Controller {
  CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,company TEXT NOT NULL,record TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS audit(actor TEXT,at INTEGER,company TEXT,op TEXT,result TEXT);
  CREATE INDEX IF NOT EXISTS by_company ON orders(company);`);
+    this.watcher = new Watcher(this);
+  }
+  async watch() {
+    await Promise.all(this.fleet().map((order) => this.watcher.read(order)));
   }
   transaction(run) {
     this.db.exec("BEGIN IMMEDIATE");
@@ -132,7 +139,7 @@ export class Controller {
       .filter((o) => !available(o));
   }
   sessions = new Map();
-  busy = new Set();
+  busy = new Map();
   async request(input) {
     let args;
     try {
@@ -211,7 +218,8 @@ export class Controller {
     const { company, generation } = order;
     if (order.state !== "active") return status(order, "inactive");
     if (this.busy.has(company)) return status(order, "busy");
-    this.busy.add(company);
+    if (input.op !== "enrollment") this.watcher.pending.delete(company);
+    this.busy.set(company, input.op);
     const state = input.op === "status" ? { vm: "unknown" } : {};
     try {
       if (input.op === "enrollment" && order.until <= this.now()) {
@@ -240,6 +248,10 @@ export class Controller {
           : input,
       );
       const response = receipt(body, await this.execute(order, body));
+      if (body.op === "pause" || body.op === "resume") {
+        order.paused = body.op === "pause";
+        this.save(order);
+      }
       if (body.op === "change_responsible") {
         order.pairCode = response.pairCode;
         order.pollAt = this.now() + 60000;
@@ -260,6 +272,7 @@ export class Controller {
   }
   async dispatch({ company, ...input }) {
     const { op } = input;
+    if (op === "alerts") return { alerts: this.watcher.alerts(input.after) };
     if (op === "list")
       return { companies: this.fleet().map((o) => status(o)), freeTokens: this.free() };
     if (op === "add_token") {
@@ -278,6 +291,7 @@ export class Controller {
     if (op === "delete" && ["active", "failed"].includes(order.state)) {
       this.sessions.get(order.generation)?.close();
       this.sessions.delete(order.generation);
+      this.watcher.pending.delete(company);
       order.beforeStop = order.state;
       order.state = "stopping";
       this.save(order);

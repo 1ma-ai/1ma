@@ -3,7 +3,6 @@
   "proxyUnit": "1ma-proxy.service",
   "server": "http://127.0.0.1:38886",
   "proxy": "http://127.0.0.1:18443",
-  "serviceUser": "cloud-service",
   "home": "/var/lib/1ma",
   "proxyConfig": "/etc/1ma-proxy.json",
   "ledger": "/var/lib/1ma-proxy/usage.db",

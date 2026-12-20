@@ -1,3 +1,6 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { pollAlerts } from "./alerts.js";
+import { query } from "./controller.js";
 import { prepare, take } from "./forms.js";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
@@ -36,6 +39,8 @@ const unit = z.enum([
   "1ma-gate.socket",
   "1ma-gate@.service",
   "1ma-setup.service",
+  "1ma-health.timer",
+  "1ma-health.service",
 ]);
 const count = z.int().nonnegative();
 const check = z.object({
@@ -49,6 +54,7 @@ const check = z.object({
     "stopped",
     "starting",
     "paused",
+    "network",
     "key-refused",
     "exhausted",
     "oom-kill",
@@ -65,7 +71,7 @@ const health = z.object({
   checks: z.object({
     server: check,
     proxy: check,
-    telegram: check,
+    telegram: check.extend({ reason: z.enum(["timeout", "exit", "json", "row"]).optional() }),
     key: check,
     budget: check,
     memory: check,
@@ -116,7 +122,7 @@ const row = z.object({
         restarts: count,
       }),
     )
-    .max(5)
+    .max(7)
     .optional(),
   errors: z
     .array(z.object({ unit, code: z.enum(["emergency", "alert", "critical", "error"]) }))
@@ -124,7 +130,7 @@ const row = z.object({
     .optional(),
   changed: z
     .array(z.union([unit, z.enum(["1ma-bots", "1ma-auto-updates", "provider-acp", "template"])]))
-    .max(9)
+    .max(11)
     .optional(),
   port: z.int().positive().max(65535).optional(),
   expiresAt: count.optional(),
@@ -149,6 +155,7 @@ const row = z.object({
 
 export default function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
+    address: { type: "string", label: strings.address, secret: true, default: "" },
     url: { type: "string", label: strings.url, default: "" },
     token: {
       type: "string",
@@ -156,6 +163,18 @@ export default function plugin(bb: BbPluginApi) {
       description: strings.description,
       secret: true,
       default: "",
+    },
+  });
+  bb.background.service("cloud-alerts", {
+    async start(signal) {
+      while (!signal.aborted) {
+        try {
+          await pollAlerts(bb, await settings.get(), signal);
+        } catch {
+          if (!signal.aborted) bb.log.warn(strings.deliveryFailed);
+        }
+        await sleep(20000, undefined, { signal }).catch(() => {});
+      }
     },
   });
   async function request(op: Operation, input: unknown, signal?: AbortSignal) {
@@ -168,32 +187,14 @@ export default function plugin(bb: BbPluginApi) {
           ? { op: "add_token", token: take(bb.storage.experimental_directory(), args.ticket) }
           : { op, ...args };
       const { url, token } = await settings.get();
-      if (url !== "http://127.0.0.1:18442" || !token) throw Error();
-      const response = await fetch(url + "/v1", {
-        method: "POST",
-        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-        body: JSON.stringify(payload),
-        redirect: "error",
-        signal: AbortSignal.any([
+      const data = await query(
+        { url, token },
+        payload,
+        AbortSignal.any([
           ...(signal ? [signal] : []),
           AbortSignal.timeout(op === "restart" || op === "key_link" ? 330000 : 90000),
         ]),
-      });
-      if (!response.ok || !response.body) throw Error();
-      const reader = response.body.getReader();
-      const bytes = new Uint8Array(32768);
-      let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (size + value.length > bytes.length) {
-          await reader.cancel();
-          throw Error();
-        }
-        bytes.set(value, size);
-        size += value.length;
-      }
-      const data: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
+      );
       if (op === "list" || op === "token_add") {
         const pool = z.object({ freeTokens: count });
         const schema = op === "list" ? pool.extend({ companies: row.array().max(500) }) : pool;

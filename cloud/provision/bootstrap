@@ -49,6 +49,7 @@ unshare --net -- bash -ec '
   exec setpriv --reuid=cloud-service --regid=cloud-service --clear-groups env -i HOME=/var/lib/1ma PATH=/usr/bin:/bin \
     /opt/company/service/bin/node /opt/company/service/service.mjs bootstrap /var/lib/1ma
 '
+install -m 644 service/cloud/health/1ma-health.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now company.service
+systemctl enable --now company.service 1ma-health.timer
 touch installed

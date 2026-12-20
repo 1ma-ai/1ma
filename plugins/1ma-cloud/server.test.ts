@@ -172,3 +172,42 @@ it("takes a protected form once and never returns the token or vendor key", asyn
     await harness.lifecycle.dispose();
   }
 });
+
+it("cloud_status keeps the Telegram failure category and drops command output", async () => {
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "1ma-cloud",
+    settings: { url: "http://127.0.0.1:18442", token: "scope" },
+  });
+  const ok = { code: "ok" };
+  const telegram = { code: "unavailable", reason: "timeout", stderr: "SENTINEL" };
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      company: "lipa",
+      size: "CX33",
+      state: "active",
+      health: {
+        time: 1,
+        overall: "red",
+        lastRepair: null,
+        checks: {
+          telegram,
+          server: ok,
+          proxy: ok,
+          disk: ok,
+          memory: ok,
+          key: ok,
+          budget: ok,
+          backup: ok,
+        },
+      },
+    }),
+  );
+  plugin(bb);
+  try {
+    const status = await harness.behavior.callAgentTool("cloud_status", { company: "lipa" });
+    expect(JSON.stringify(status)).toContain("timeout");
+    expect(JSON.stringify(status)).not.toContain("SENTINEL");
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
