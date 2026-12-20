@@ -68,13 +68,7 @@ import { carriesFiles, fetchFiles, type FileNote, type InboundFile } from "./med
 import { promptOf, type PromptResolution } from "./prompts.js";
 import type { TaskAttachment } from "../chat/attach.js";
 import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
-import {
-  inputHash,
-  chatConversationOf,
-  pluginInputsOf,
-  type TurnPick,
-  type TurnRequest,
-} from "../chat/turns.js";
+import { inputHash, chatConversationOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
 
 export const TELEGRAM_TOOLS = [
   "bot_telegram_connect",
@@ -1696,15 +1690,8 @@ export function createTelegram(host: TelegramHost) {
     async target(threadId, botId): Promise<FileTarget> {
       const bot = store.bot(botId);
       if (bot === null) return { kind: "absent" };
+      if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
       const requests = await host.turnRequests(threadId, { ended: false });
-      // A chat turn whose link is gone (/new, the person removed) is refused,
-      // never sent to the owner instead.
-      if (store.conversationOfThread(threadId, botId) === null)
-        return pluginInputsOf(requests, host.pluginId).some(
-          (hash) => store.conversationOfInput(hash, botId) !== null,
-        )
-          ? { kind: "refused" }
-          : { kind: "unlinked" };
       const people = new Map<number, Person>();
       const key = chatConversationOf(requests, host.pluginId, (hash) => {
         const person = store.requesterOfInput(hash, botId);
@@ -1750,8 +1737,6 @@ export function createTelegram(host: TelegramHost) {
         },
       };
     },
-    sentThisHour: (botId) => counted(botId, "file"),
-    noteSent: (botId) => count(botId, "file"),
   };
 
   const ownerTurn = async (threadId: string, action: string) => {

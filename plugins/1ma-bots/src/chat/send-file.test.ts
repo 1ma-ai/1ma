@@ -1,6 +1,10 @@
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { fileAgentText as text } from "../../strings.js";
 import { BotsError } from "../errors.js";
+import { HOUR_MS } from "../limits.js";
+import { MIGRATIONS } from "../store.js";
+import { ChatLedger } from "./ledger.js";
 import {
   DOCUMENT_MAX,
   FILES_PER_HOUR,
@@ -22,7 +26,6 @@ interface Fake {
   ownerWhere?: string;
   sent: OutFile[];
   toOwner: OutFile[];
-  count: number;
 }
 
 function setup(
@@ -33,8 +36,14 @@ function setup(
   const reads: string[] = [];
   let duringRead = () => {};
   let bot = "bot_1";
+  let chatTurn = false;
+  let clock = 1_000_000;
+  const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
+  const db = bb.storage.database();
+  bb.storage.migrate(db, [...MIGRATIONS]);
+  const ledger = new ChatLedger(db);
   const list: FileChannel[] = Object.entries(channels).map(([name, given]) => {
-    const fake: Fake = { target: "chat", sent: [], toOwner: [], count: 0, owner: true, ...given };
+    const fake: Fake = { target: "chat", sent: [], toOwner: [], owner: true, ...given };
     fakes.set(name as ChannelName, fake);
     return {
       name: name as ChannelName,
@@ -57,15 +66,14 @@ function setup(
               },
             }
           : null,
-      sentThisHour: () => fake.count,
-      noteSent: () => {
-        fake.count += 1;
-      },
     } as FileChannel;
   });
   const tool = sendFileTool({
     channels: list,
     requireBot: () => bot,
+    chatTurn: async () => chatTurn,
+    filesThisHour: (botId) => ledger.filesThisHour(botId, clock),
+    noteFile: (botId) => ledger.noteFile(botId, clock),
     folderOf: async () => ({ hostId: "host_1", root: ROOT }),
     read: async (_folder, file) => {
       reads.push(file);
@@ -98,6 +106,11 @@ function setup(
     sent,
     onRead: (work: () => void) => (duringRead = work),
     reassign: (to: string) => (bot = to),
+    fromChat: (yes: boolean) => (chatTurn = yes),
+    sentBefore: (count: number) => {
+      for (let each = 0; each < count; each += 1) ledger.noteFile(bot, clock);
+    },
+    later: (ms: number) => (clock += ms),
   };
 }
 
@@ -174,6 +187,18 @@ describe("bot_send_file", () => {
     expect(t.sent()).toEqual([]);
   });
 
+  it("sends a chat turn whose link is gone to no owner, on either channel", async () => {
+    const t = setup({ telegram: { target: "unlinked" }, slack: { target: "unlinked" } });
+    t.put(`${ROOT}/x.pdf`, bytes(3));
+    t.fromChat(true);
+    expect(await t.refusal({ path: `${ROOT}/x.pdf` })).toBe(text.notThisTurn);
+    expect(await t.refusal({ path: `${ROOT}/x.pdf`, channel: "telegram" })).toBe(text.notThisTurn);
+    expect(t.sent()).toEqual([]);
+    t.fromChat(false);
+    await t.run({ path: `${ROOT}/x.pdf`, channel: "telegram" });
+    expect(t.fakes.get("telegram")!.toOwner).toHaveLength(1);
+  });
+
   it("sends an unlinked task's file to the owner, asking which channel when both are connected", async () => {
     const one = setup({ telegram: { target: "unlinked" }, slack: { target: "absent" } });
     one.put(`${ROOT}/x.pdf`, bytes(3));
@@ -238,16 +263,19 @@ describe("bot_send_file", () => {
   it("sends at most 20 files an hour across Telegram and Slack", async () => {
     const t = setup({ telegram: { target: "chat" }, slack: { target: "absent" } });
     t.put(`${ROOT}/x.pdf`, bytes(3));
-    t.fakes.get("slack")!.count = FILES_PER_HOUR - 1;
+    t.sentBefore(FILES_PER_HOUR - 1);
     await t.run({ path: `${ROOT}/x.pdf` });
     expect(await t.refusal({ path: `${ROOT}/x.pdf` })).toBe(text.overLimit);
     expect(t.sent()).toHaveLength(1);
+    t.later(HOUR_MS);
+    await t.run({ path: `${ROOT}/x.pdf` });
+    expect(t.sent()).toHaveLength(2);
   });
 
   it("takes the last slot of the hour once when two sends run at once", async () => {
     const t = setup();
     t.put(`${ROOT}/x.pdf`, bytes(3));
-    t.fakes.get("telegram")!.count = FILES_PER_HOUR - 1;
+    t.sentBefore(FILES_PER_HOUR - 1);
     const results = await Promise.allSettled([
       t.run({ path: `${ROOT}/x.pdf` }),
       t.run({ path: `${ROOT}/x.pdf` }),

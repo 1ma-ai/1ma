@@ -14,13 +14,7 @@ import type { ChatFile, TaskAttachment } from "../chat/attach.js";
 import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
-import {
-  chatConversationOf,
-  inputHash,
-  pluginInputsOf,
-  type TurnPick,
-  type TurnRequest,
-} from "../chat/turns.js";
+import { chatConversationOf, inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
 import { buildReplyDocumentSummary } from "../telegram/orca/main/telegram/telegram-format.js";
 import {
   REVOKED,
@@ -1324,16 +1318,7 @@ export function createSlack(host: SlackHost) {
     async target(threadId, botId): Promise<FileTarget> {
       const app = store.app(botId);
       if (app === null) return { kind: "absent" };
-      // A chat turn whose link is gone (the person removed) is refused, never
-      // sent to the owner instead.
-      if (store.conversationOfThread(threadId, botId) === null) {
-        const requests = await host.turnRequests(threadId, { ended: false });
-        return pluginInputsOf(requests, host.pluginId).some(
-          (hash) => store.conversationOfInput(hash, botId) !== null,
-        )
-          ? { kind: "refused" }
-          : { kind: "unlinked" };
-      }
+      if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
       const turn = await answering(threadId, { ended: false });
       if (turn === null) return { kind: "refused" };
       const writers = new Set(
@@ -1383,8 +1368,6 @@ export function createSlack(host: SlackHost) {
         },
       };
     },
-    sentThisHour: (botId) => counted(botId, "file"),
-    noteSent: (botId) => count(botId, "file"),
   };
 
   const reported = (threadId: string, work: () => Promise<void>) =>

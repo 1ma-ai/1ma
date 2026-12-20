@@ -42,8 +42,6 @@ export interface FileChannel {
   // The owner's direct messages, who that owner is, and the send that checks
   // again before uploading; null when not connected.
   toOwner(threadId: string, botId: string): Destination | null;
-  sentThisHour(botId: string): number;
-  noteSent(botId: string): void;
 }
 
 export interface Destination {
@@ -59,6 +57,12 @@ export interface FileFolder {
 export interface SendFileHost {
   channels: readonly FileChannel[];
   requireBot(threadId: string): string;
+  // Whether the current turn holds a message that came from a chat, through
+  // any channel, even one disconnected since.
+  chatTurn(threadId: string): Promise<boolean>;
+  // Files sent this hour, kept apart from the channels a disconnect clears.
+  filesThisHour(botId: string): number;
+  noteFile(botId: string): void;
   // The task's working folder; null without one.
   folderOf(threadId: string, signal?: AbortSignal): Promise<FileFolder | null>;
   read(
@@ -130,6 +134,9 @@ export function sendFileTool(host: SendFileHost) {
     );
     if (chats.length === 1) return chats[0]!;
     if (chats.length > 1) throw refusedBy(text.notThisTurn);
+    // A chat turn whose link is gone (/new, a removal, a disconnect) goes to
+    // no owner instead.
+    if (await host.chatTurn(threadId)) throw refusedBy(text.notThisTurn);
     const connected = targets.flatMap(({ each, target }) => {
       const owner = target.kind === "unlinked" ? each.toOwner(threadId, botId) : null;
       return owner === null ? [] : [{ each, owner }];
@@ -160,8 +167,7 @@ export function sendFileTool(host: SendFileHost) {
     ): Promise<string> => {
       const botId = host.requireBot(ctx.threadId);
       const before = await destination(ctx.threadId, botId, input.channel);
-      const overLimit = () =>
-        host.channels.reduce((sum, each) => sum + each.sentThisHour(botId), 0) >= FILES_PER_HOUR;
+      const overLimit = () => host.filesThisHour(botId) >= FILES_PER_HOUR;
       if (overLimit()) throw new BotsError("conflict", text.overLimit);
       const folder = await host.folderOf(ctx.threadId, ctx.signal);
       if (folder === null) throw new BotsError("conflict", text.noFolder);
@@ -193,7 +199,7 @@ export function sendFileTool(host: SendFileHost) {
       // Counted with nothing awaited since the check: two calls at once take
       // one slot each.
       if (overLimit()) throw new BotsError("conflict", text.overLimit);
-      after.channel.noteSent(botId);
+      host.noteFile(botId);
       await after.send({ name, mimeType, bytes, caption: input.caption ?? null });
       return JSON.stringify({ sent: true, name, bytes: bytes.byteLength, to: after.channel.name });
     },

@@ -2,7 +2,8 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileAgentText, telegramAgentText, telegramText } from "../../strings.js";
-import { sendFileTool, type FileChannel } from "../chat/send-file.js";
+import { ChatLedger } from "../chat/ledger.js";
+import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { handoffStore } from "../integration-keys.js";
@@ -31,7 +32,7 @@ import {
 import type { InboundFile } from "./media.js";
 import { DETAIL_MAX } from "./prompts.js";
 import { MESSAGES_KEPT_MS, TelegramStore } from "./store.js";
-import { inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
+import { inputHash, pluginInputsOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
 
 const PLUGIN = "1ma-bots";
 const ROOT = "/storage/thr_a";
@@ -175,10 +176,21 @@ function botApi() {
 
 // The real bot_send_file over these channels; `during.read` runs while the
 // file is being read.
-const fileTool = (files: FileChannel, during: { read: () => unknown } = { read: () => {} }) => {
+// The file tool as the server builds it: the chat record and the hourly count
+// live in the plugin's database, beside the channels.
+const fileTool = (
+  t: { db: Database.Database; turns: Map<string, TurnRequest[] | null> },
+  channels: FileChannel | FileChannel[],
+  during: { read: () => unknown } = { read: () => {} },
+) => {
+  const ledger = new ChatLedger(t.db);
   const tool = sendFileTool({
-    channels: [files],
+    channels: Array.isArray(channels) ? channels : [channels],
     requireBot: () => "bot_a",
+    chatTurn: async (threadId) =>
+      ledger.anyChatInput(pluginInputsOf(t.turns.get(threadId) ?? null, PLUGIN)),
+    filesThisHour: (botId) => ledger.filesThisHour(botId, Date.now()),
+    noteFile: (botId) => ledger.noteFile(botId, Date.now()),
     folderOf: async () => ({ hostId: "host_1", root: "/work" }),
     read: async () => {
       await during.read();
@@ -190,6 +202,22 @@ const fileTool = (files: FileChannel, during: { read: () => unknown } = { read: 
       () => "sent",
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
+};
+
+// The other channel, connected with its owner ready and linked to nothing.
+const pairedOwner = () => {
+  const got: OutFile[] = [];
+  const channel: FileChannel = {
+    name: "slack",
+    target: async () => ({ kind: "unlinked" }),
+    toOwner: () => ({
+      where: "owner:7",
+      send: async (file) => {
+        got.push(file);
+      },
+    }),
+  };
+  return { channel, got };
 };
 
 function database() {
@@ -2490,7 +2518,7 @@ describe("people the owner lets write", () => {
   it("refuses a DM task's file once /new or a removal took its link, sending none to the owner", async () => {
     const t = await withIvan();
     const during = { read: (): unknown => undefined };
-    const send = fileTool(t.telegram.files, during);
+    const send = fileTool(t, t.telegram.files, during);
     await t.deliver(t.message(IVAN, "make the offer"));
     const first = t.started[0]!.threadId;
     t.turns.set(first, t.telegramTurn(first, t.started[0]!.message));
@@ -2509,6 +2537,23 @@ describe("people the owner lets write", () => {
     ]);
   });
 
+  it("sends a Telegram chat's file to no one once Telegram is disconnected, and keeps the hour's count", async () => {
+    const t = await withIvan();
+    await t.deliver(t.message(IVAN, "make the offer"));
+    const thread = t.started[0]!.threadId;
+    t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+    const slack = pairedOwner();
+    const send = fileTool(t, [t.telegram.files, slack.channel]);
+    for (let sent = 1; sent < FILES_PER_HOUR; sent += 1) expect(await send(thread)).toBe("sent");
+    await t.call("bot_telegram_disconnect");
+    expect(await send(thread)).toBe(fileAgentText.notThisTurn);
+    expect(slack.got).toEqual([]);
+    expect(t.api.sent("sendDocument")).toHaveLength(FILES_PER_HOUR - 1);
+    expect(await send("thr_1ma")).toBe("sent");
+    expect(await send("thr_1ma")).toBe(fileAgentText.overLimit);
+    expect(slack.got).toHaveLength(1);
+  });
+
   it("names Telegram's error code when it refuses a file", async () => {
     const t = await withIvan();
     await t.deliver(t.message(IVAN, "make the offer"));
@@ -2518,7 +2563,7 @@ describe("people the owner lets write", () => {
       status: 403,
       description: "Forbidden: bot was blocked by the user",
     });
-    expect(await fileTool(t.telegram.files)(thread)).toBe(
+    expect(await fileTool(t, t.telegram.files)(thread)).toBe(
       telegramAgentText.sendFailed("403 Forbidden: bot was blocked by the user"),
     );
   });

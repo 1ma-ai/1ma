@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
+import { keepChatInput } from "../chat/ledger.js";
 import type { PromptChoice } from "../chat/prompts.js";
 
 // Slack keeps its own copies of what Telegram keeps; the tokens and the
@@ -1248,6 +1249,7 @@ export class SlackStore {
       )
       .run(botId, hash, key, at, requester === null ? null : JSON.stringify(requester));
     this.db.prepare("DELETE FROM slack_inputs WHERE created_at < ?").run(at - INPUTS_KEPT_MS);
+    keepChatInput(this.db, botId, hash, at);
   }
 
   delivered(hash: string, botId: string): void {

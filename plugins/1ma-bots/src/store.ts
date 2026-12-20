@@ -27,6 +27,7 @@ import {
 } from "./contract.js";
 import { randomLook } from "./appearance.js";
 import { avatarDataUrl, legacyOf, lookOf, lookOfBot } from "./avatar.js";
+import { CHAT_LEDGER_BOT_TABLES, CHAT_LEDGER_TABLES } from "./chat/ledger.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
 import {
@@ -251,6 +252,7 @@ export const MIGRATIONS = [
   INSERT INTO company_intake VALUES(0);`,
   SLACK_CHANNEL_TABLES,
   SLACK_INPUT_REQUESTER,
+  CHAT_LEDGER_TABLES,
 ];
 
 interface SummaryRow {
@@ -748,7 +750,7 @@ export class BotStore {
           )
           .all(this.owner, botId, botId),
       ];
-      for (const table of [...TELEGRAM_BOT_TABLES, ...SLACK_BOT_TABLES])
+      for (const table of [...TELEGRAM_BOT_TABLES, ...SLACK_BOT_TABLES, ...CHAT_LEDGER_BOT_TABLES])
         this.db
           .prepare(
             `DELETE FROM ${table} WHERE bot_id IN (SELECT id FROM bots WHERE owner_id = ? AND id = ?)`,
