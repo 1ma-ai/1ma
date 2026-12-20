@@ -86,6 +86,7 @@ export async function fixtures() {
   model.listen(18444, "127.0.0.1");
   await once(model, "listening");
   return {
+    telegram,
     async stop() {
       model.close();
       await telegram.stop();

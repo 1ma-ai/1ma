@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
+import { BOT_USER } from "../../e2e/bots/telegram.mjs";
+
+const sudo = (...args) => execFileSync("sudo", args, { encoding: "utf8" }).trim();
+const system = (...args) => sudo("systemctl", ...args);
+const table = (op, port = 0) =>
+  JSON.parse(
+    sudo(
+      "-u",
+      "cloud-service",
+      "python3",
+      "-I",
+      "-c",
+      `
+import base64, hashlib, json, sqlite3, sys, time
+db = sqlite3.connect("file:/var/lib/1ma/data/plugins/1ma-bots/data.db?mode=rw", uri=True)
+bot, thread = db.execute("SELECT bot_id,thread_id FROM telegram_conversations WHERE chat_id=-555").fetchone()
+if sys.argv[1] == "seed":
+    # The stock package disables connectors. Grant only the local test sink.
+    state = json.loads(db.execute("SELECT package_state FROM bots WHERE id=?", (bot,)).fetchone()[0])
+    state["base"].update(timezone="Europe/Berlin",approvalRules={"outward":"requester-or-responsible"})
+    state["base"]["toolGrants"].append("bot_propose_webhook")
+    db.execute("UPDATE bots SET package_state=? WHERE id=?", (json.dumps(state),bot))
+    url = "http://127.0.0.1:" + sys.argv[2]
+    config = dict(kind="webhook",url=url,token="fixture")
+    db.execute("INSERT INTO outward_connectors VALUES(?,?,?,?)",(bot,"webhook",json.dumps(config),"test"))
+    expires = int(time.time()*1000)+86400000
+    payload = json.dumps(dict(botId=bot,threadId=thread,chatId=5005,nonce="fixture",revision="test",
+        language="en",timezone="Europe/Berlin",requester=None,expires=expires,
+        action=dict(kind="webhook",url=url,body="{}")))
+    card = base64.urlsafe_b64encode(hashlib.sha256(payload.encode()).digest()).decode().rstrip("=")
+    db.execute("INSERT INTO outward_cards(id,bot_id,chat_id,thread_id,message_id,snapshot,expires_at) VALUES(?,?,5005,?,9999,?,?)",
+        (card,bot,thread,payload,expires))
+    db.commit()
+card, status = db.execute("SELECT id,status FROM outward_cards WHERE message_id=9999").fetchone()
+print(json.dumps(dict(thread=thread,id=card,status=status)))
+`,
+      op,
+      String(port),
+    ),
+  );
+
+async function until(check) {
+  for (let n = 0; n < 360; n++) {
+    if (check()) return;
+    await sleep(250);
+  }
+  throw Error("Telegram did not process the update");
+}
+
+export async function exerciseBackup(controller, fake, request, telegram) {
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assert.equal(system("is-enabled", "1ma-backup.timer"), "enabled");
+  assert.equal(system("is-active", "1ma-backup.timer"), "active");
+  assert.equal(sudo("stat", "-c", "%U:%a", "/etc/1ma-backup.env"), "root:600");
+  assert.equal(fake.accounts.size, 1);
+  const poll = async (code) => {
+    system("start", "1ma-health.service");
+    const { checks } = (await request("status")).health;
+    assert.equal(checks.telegram.count, 1);
+    assert.equal(checks.telegram.code, code);
+    assert.equal(checks.backup.code, "ok");
+  };
+  let deliveries = 0;
+  const sink = createServer((req, res) => {
+    deliveries++;
+    res.end();
+  });
+  sink.listen(0, "127.0.0.1");
+  await once(sink, "listening");
+  try {
+    const owner = { id: 5005, is_bot: false, first_name: "Owner", language_code: "en" };
+    const card = table("seed", sink.address().port);
+    assert.equal(card.status, "pending");
+    sudo("-u", "1ma-worker", "touch", "/var/lib/1ma-worker/retained");
+    assert.equal((await request("backup_now")).ok, true);
+    await poll("ok");
+    const { snapshots } = await request("snapshots");
+    const { id, time } = snapshots[0];
+    assert.match(id, /^[a-f0-9]{64}$/);
+    assert.ok(time > 0);
+    assert.deepEqual(snapshots[0], { id, time });
+    sudo("bash", "cloud/provision/storage-fixture", "isolation");
+    const confirm = () => telegram.press(owner, 9999, "oa:" + card.id);
+    confirm();
+    await until(() => deliveries === 1 && table("check").status === "sent");
+    await poll("ok");
+
+    system("start", "1ma-health.service");
+    system("stop", "company.service", "1ma-proxy.service");
+    sudo("rm", "-rf", "/var/lib/1ma", "/var/lib/1ma-proxy", "/var/lib/1ma-worker");
+    const polls = () => telegram.sent("getUpdates").length;
+    const before = polls();
+    const restored = await controller.request({
+      company: "lipa",
+      op: "recover_data",
+      snapshot: id,
+    });
+    assert.equal(restored.ok, true, JSON.stringify(restored));
+    assert.equal(system("is-active", "1ma-health.timer"), "active");
+    assert.equal(sudo("cat", "/run/restore-observed"), "inactive");
+    assert.deepEqual(table("check"), { ...card, status: "expired" });
+    sudo("-u", "1ma-worker", "test", "-f", "/var/lib/1ma-worker/retained");
+    await poll("paused");
+    const answers = () =>
+      telegram
+        .sent()
+        .filter((c) => c.params.chat_id === -555 && c.params.text.includes("120 minutes")).length;
+    const callbacks = () => telegram.sent("answerCallbackQuery").length;
+    const initial = answers(),
+      clicks = callbacks();
+    confirm();
+    const message = () =>
+      telegram.sendIn(
+        { id: -555, type: "group", title: "Team" },
+        { ...owner, id: 5006, first_name: "Staff" },
+        "@" + BOT_USER.username + " How many minutes in two hours?",
+      );
+    message();
+    await sleep(5500);
+    assert.equal(polls(), before);
+    assert.equal(answers(), initial);
+    assert.equal(callbacks(), clicks);
+    assert.equal((await request("resume")).ok, true);
+    await until(() => polls() > before && callbacks() > clicks);
+    message();
+    await until(() => answers() > initial);
+    assert.equal(table("check").thread, card.thread);
+    assert.equal(table("check").status, "expired");
+    assert.equal(deliveries, 1);
+    await poll("ok");
+    console.log(
+      "Restored conversation and worker state, paused poller and expired approval verified",
+    );
+  } finally {
+    sink.close();
+  }
+  await request("delete");
+  await controller.tick();
+  assert.equal(fake.accounts.size, 1);
+  controller.now = () => Date.now() + 8 * 86400000;
+  await controller.tick();
+  await controller.tick();
+  assert.equal(controller.get("lipa").state, "deleted");
+  assert.equal(fake.accounts.size, 0);
+  sudo("bash", "cloud/provision/storage-fixture", "removed");
+}

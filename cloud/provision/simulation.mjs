@@ -1,3 +1,4 @@
+import { exerciseBackup } from "./backup-smoke.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, writeFileSync, symlinkSync } from "node:fs";
@@ -70,6 +71,10 @@ try {
   await controller.tick();
   assert.ok(controller.get("lipa").hostKey);
   assert.equal(controller.get("lipa").state, "active");
+  assert.equal(
+    execFileSync("systemctl", ["is-enabled", "1ma-backup.timer"], { encoding: "utf8" }).trim(),
+    "enabled",
+  );
   await test.onboard(controller, fake, start);
   const request = async (op) => clean(await controller.request({ company: "lipa", op }));
   const order = controller.get("lipa");
@@ -101,6 +106,7 @@ try {
   assert.notEqual(before, pid());
   assert.equal((await request("resume")).ok, true);
   assert.equal((await request("diagnostics")).units[0].state, "active");
+  await exerciseBackup(controller, fake, request, test.telegram);
 } finally {
   controller.close();
   await test.stop();
