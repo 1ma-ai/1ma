@@ -71,7 +71,7 @@ const health = z.object({
   checks: z.object({
     server: check,
     proxy: check,
-    telegram: check,
+    telegram: check.extend({ reason: z.enum(["timeout", "exit", "json", "row"]).optional() }),
     key: check,
     budget: check,
     memory: check,

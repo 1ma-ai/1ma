@@ -43,7 +43,7 @@ function readPolls(config, command) {
   return command(
     "/usr/bin/setpriv",
     [
-      "--reuid=" + user,
+      "--no-new-privs",
       "--regid=" + user,
       "--clear-groups",
       process.execPath,
