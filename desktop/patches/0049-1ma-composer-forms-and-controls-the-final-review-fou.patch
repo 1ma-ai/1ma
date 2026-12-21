@@ -6,6 +6,7 @@ Subject: [PATCH] 1ma: composer, forms and controls the final review found
 
 ---
  .../AppCommandProvider.typeAnywhere.test.tsx  | 34 +++++++-
+ .../commands/CommandPalette.test.tsx          |  2 +-
  .../pickers/ModelReasoningPicker.test.tsx     | 18 ++++
  .../PluginPendingInteractionComposer.test.tsx | 82 ++++++++++++++++---
  .../promptbox/ComposerFileDropZone.test.tsx   | 33 ++++++++
@@ -13,7 +14,7 @@ Subject: [PATCH] 1ma: composer, forms and controls the final review found
  ...omptContextBanner.child-questions.test.tsx |  2 +-
  .../user-questions/QuestionForm.test.tsx      | 29 +++++++
  .../src/components/ui/unframed-field.test.tsx | 53 ++++++++++++
- 8 files changed, 268 insertions(+), 14 deletions(-)
+ 9 files changed, 269 insertions(+), 15 deletions(-)
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.test.tsx
 
 diff --git a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
@@ -67,6 +68,20 @@ index 1a80954..6f6d4d3 100644
    it("never types into the next split pane when the pane the key was pressed in has no composer", () => {
      renderProvider(
        <div>
+diff --git a/apps/app/src/components/commands/CommandPalette.test.tsx b/apps/app/src/components/commands/CommandPalette.test.tsx
+index 6bef4b3..82c5e92 100644
+--- a/apps/app/src/components/commands/CommandPalette.test.tsx
++++ b/apps/app/src/components/commands/CommandPalette.test.tsx
+@@ -842,8 +842,8 @@ describe("CommandPalette", () => {
+       searchField(),
+       "placeholder:text-subtle-foreground",
+       "placeholder:font-light",
+-      "placeholder:opacity-70",
+     );
++    expectNoClasses(searchField(), "placeholder:opacity-70");
+     expectClasses(commandList().parentElement, "bg-background");
+     expect(
+       commandList().querySelectorAll("[data-palette-scroll-sentinel]"),
 diff --git a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
 index 28ec8b5..aa91e88 100644
 --- a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx

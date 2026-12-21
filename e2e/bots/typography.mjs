@@ -305,11 +305,25 @@ async function inSight(page, locator) {
   );
 }
 
-// The composer's own popups on the sample thread: the suggestions typed "@"
+// Whether quiet text takes the palette's quiet colour whole, as in t3, and not
+// faded on top of it.
+const quietness = (locator, pseudo = null) =>
+  locator.evaluate((node, part) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--subtle-foreground)";
+    document.body.append(probe);
+    const quiet = getComputedStyle(probe).color;
+    probe.remove();
+    const { color, opacity } = getComputedStyle(node, part);
+    return color === quiet && opacity === "1" ? "whole" : `${color} at ${opacity}`;
+  }, pseudo);
+
+// The composer's hint and its own popups on the sample thread: the suggestions typed "@"
 // opens and, on desktops, the model picker's popover and the pane
 // arrangement menu (phones show both in drawers).
 export async function measureComposer(page, { device, name, threadId, splitThreadId }) {
   const editor = page.locator("[data-promptbox-editor-content] .ProseMirror").first();
+  const hint = await quietness(editor.locator("p.is-editor-empty").first(), "::before");
   await editor.click();
   await page.keyboard.type("@");
   // The popup host only positions the menu; its child paints.
@@ -323,7 +337,7 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   await page.keyboard.press("Backspace");
   await blurActive(page);
   if (device !== "desktop") {
-    return { suggestions, popover: null, paneMenu: null, moveTile: null, modelTone: null };
+    return { hint, suggestions, popover: null, paneMenu: null, moveTile: null, modelTone: null };
   }
 
   // The model name is grey at rest and takes the text colour under the
@@ -384,7 +398,7 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   await arrange.waitFor({ state: "detached", timeout: 10_000 });
   await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
   await waitDrawn(page, page.locator(`${ANSWER} h2`).first(), `${name}-after-split`);
-  return { suggestions, popover: popoverShape, paneMenu, moveTile, modelTone };
+  return { hint, suggestions, popover: popoverShape, paneMenu, moveTile, modelTone };
 }
 
 // A dialog of the 1ma-bots plugin: removing a bot asks first; Escape
@@ -703,6 +717,9 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await waitEnabled(page, trigger);
   const input = await ownShape(field);
   const selectTrigger = { ...(await ownShape(trigger)), line: await lineOf(trigger) };
+  const help = await quietness(
+    page.locator("[data-control-placement] > div:first-child > div + p").first(),
+  );
   const settingsTitle = await fontSize(section);
   const settingsLabel = {
     size: await fontSize(label),
@@ -759,6 +776,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
       fillPressed,
       tooltip,
       settingsGroup,
+      help,
       input,
       selectTrigger,
       badge,

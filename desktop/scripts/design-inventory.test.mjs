@@ -160,6 +160,18 @@ describe("the inventory of corners and shadows in the prepared bb tree", () => {
     ]);
   });
 
+  test("lists quiet text faded once more, and no other text", () => {
+    const faded = '<p className="mt-0.5 text-xs text-subtle-foreground/75">';
+    assert.deepEqual(
+      scanDesign(
+        tree({
+          "apps/app/src/a.tsx": `${faded}\n<p className="text-xs text-subtle-foreground">\n<i className="text-muted-foreground/70">`,
+        }),
+      ),
+      [row("apps/app/src/a.tsx", faded)],
+    );
+  });
+
   test("counts a line each time it appears, so a second identical site is new", () => {
     const line = 'className="rounded-md border"';
     const once = scanDesign(tree({ "apps/app/src/a.tsx": line }));
