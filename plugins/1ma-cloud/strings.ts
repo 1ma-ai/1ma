@@ -24,6 +24,11 @@ export const usage = {
   change_responsible: " <company> <phone>",
   access: " <company>",
 };
+const afterRecovery =
+  "If the responsible person changed since the copy, run cloud_change_responsible while paused. Get the owner's approval and run cloud_resume. Then have the current responsible person check /people and group membership.";
+const retryPurchase =
+  "CX33 may be sold out. Tell the owner once and retry every few minutes with a fresh request ID at the approved price. Ask again if the price changes.";
+
 export const strings = {
   address: "On-call routine event address",
   ownerOnly:
@@ -46,8 +51,7 @@ export const strings = {
       "Read unit states, restart counts and the last 1 to 50 error codes. Defaults to 10.",
     update:
       "Apply the owner-promoted release to this company. A failed readiness check restores the previous release and data.",
-    rollback:
-      "First ask the owner in 1ma to approve discarding all changes since the named company's last update. Restore the previous release and matched snapshot. Keep intake paused until access has been checked and the owner authorizes resume.",
+    rollback: `First ask the owner in 1ma to approve discarding all changes since the named company's last update. Restore the previous release and matched snapshot. ${afterRecovery}`,
     rollout:
       "Apply the owner-promoted release to active companies. Start with the configured test company and stop at the first failure.",
     restart: "Stop the company service and start it again.",
@@ -57,7 +61,7 @@ export const strings = {
       "Restore the managed template, plugin settings and service files. Return changed components.",
     change_responsible:
       "Use only if the owner explicitly requested the change in this conversation and specified both the company and the new phone number. This revokes the current responsible person's approvals and issues a new pairing code for the specified number (international format starting with +). Give the pairing code only to the owner.",
-    access: "Open a five-minute loopback forward. Company sign-in is required.",
+    access: "Access cannot be used yet. No operation issues the required company sign-in.",
     list: "List company servers and the number of free bot tokens.",
     token_prepare:
       "Ask the owner first. For a fresh BotFather bot run `1ma secret request TELEGRAM_BOT_TOKEN --write-env <file>` with the returned file. Never read the file or ask for the token in chat. Call cloud_token_add with the ticket.",
@@ -66,15 +70,13 @@ export const strings = {
       "Send a new model key link to the enrolled responsible person after the previous link expires.",
     status:
       "Check a company server or get a quote for a new one. Give the pairing code only to the owner. Prices are monthly euro cents including IPv4, excluding VAT.",
-    create:
-      "First use cloud_status and ask the owner in 1ma to approve the purchase. Name the company, Hetzner CX33 size and monthly price including IPv4, excluding VAT. Only after approval, send that price in euro cents and a fresh request ID. Supply the international phone number (starting with +) the owner gave for the responsible person. Reuse the same ID on retries.",
+    create: `First use cloud_status and ask the owner in 1ma to approve the purchase. Name the company, Hetzner CX33 size and monthly price including IPv4, excluding VAT. Only after approval, send that price in euro cents and a fresh request ID. Supply the international phone number (starting with +) the owner gave for the responsible person. Reuse that ID if the outcome is uncertain. Only on provider_refused, follow these steps. ${retryPurchase}`,
     delete:
       "First ask the owner in 1ma to approve deletion. Name the company, server size and monthly price from cloud_status. The server powers off and billing continues until permanent removal after 7 days.",
     restore: "Power a deleted company server back on within 7 days.",
     backup_now: "Run the nightly encrypted company backup now.",
     snapshots: "List company backup IDs and Unix times, newest first.",
-    recover_data:
-      "First ask the owner in 1ma to approve replacing the named company's current data. State the backup time and that later data will be lost. Prefer a full ID from cloud_snapshots. Defaults to latest. Keep intake paused until the responsible person checks the staff list and the owner authorizes resume.",
+    recover_data: `First ask the owner in 1ma to approve replacing the named company's current data. State the backup time and that later data will be lost. Prefer a full ID from cloud_snapshots. Defaults to latest. ${afterRecovery}`,
   },
   reasons: {
     recovery_failed: "recovery_failed",
@@ -86,8 +88,7 @@ export const strings = {
     inactive: "inactive",
     cap: "The controller's server limit has been reached. No server was purchased.",
     price_changed: "The price changed. Check the new monthly price and ask the owner again.",
-    provider_refused:
-      "The provider refused the purchase. No server was created. Use a new request ID after checking the price and asking the owner again.",
+    provider_refused: `The provider refused the purchase. ${retryPurchase}`,
     request_conflict: "This request ID belongs to another order.",
     expired: "The 7-day restore window has closed.",
     no_release: "No verified server release is configured.",

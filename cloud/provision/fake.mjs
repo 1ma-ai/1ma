@@ -72,7 +72,8 @@ export class FakeHosting {
     }
     switch (path.split("?")[0]) {
       case "/pricing": {
-        const price = (net) => [{ location: "nbg1", price_monthly: { net } }];
+        const price = (net) =>
+          ["nbg1", "fsn1"].map((location) => ({ location, price_monthly: { net } }));
         return {
           pricing: {
             currency: "EUR",

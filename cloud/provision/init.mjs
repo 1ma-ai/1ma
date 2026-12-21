@@ -38,8 +38,8 @@ export function cloudInit(
   return `#!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y --no-install-recommends nftables openssh-server restic sudo curl ca-certificates openssl git iproute2 apparmor bubblewrap socat python3-seccomp unattended-upgrades
+apt-get -o DPkg::Lock::Timeout=600 update -qq
+apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends nftables openssh-server restic sudo curl ca-certificates openssl git iproute2 apparmor bubblewrap socat python3-seccomp unattended-upgrades poppler-utils
 cat >/etc/nftables.conf <<'NFT'
 table inet company {
  set setup_ports { type inet_service; flags timeout; }

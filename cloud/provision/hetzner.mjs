@@ -2,9 +2,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isIPv4 } from "node:net";
 import { cloudInit } from "./init.mjs";
 
-const location = "nbg1";
+const primary = "nbg1";
+const fallback = "fsn1";
 const type = "cx33";
-function cents(item) {
+function cents(item, location) {
   const net = item.prices.find((p) => p.location === location).price_monthly.net;
   if (!/^\d{1,4}(?:\.\d{1,2}0*)?$/.test(net)) throw Error("Unexpected price");
   return Math.round(Number(net) * 100);
@@ -39,6 +40,7 @@ export class Hetzner {
           method === "POST" &&
           path === "/servers" &&
           response.status >= 400 &&
+          response.status !== 408 &&
           response.status < 500
         )
           throw new PurchaseRefused();
@@ -105,10 +107,12 @@ export class Hetzner {
   async price() {
     const { pricing } = await this.call("/pricing");
     if (pricing.currency !== "EUR") throw Error();
-    return (
-      cents(pricing.server_types.find((s) => s.name === type)) +
-      cents(pricing.primary_ips.find((s) => s.type === "ipv4"))
-    );
+    const server = pricing.server_types.find((s) => s.name === type);
+    const ipv4 = pricing.primary_ips.find((s) => s.type === "ipv4");
+    const total = (location) => cents(server, location) + cents(ipv4, location);
+    const quote = total(primary);
+    if (total(fallback) !== quote) throw Error("German prices differ");
+    return quote;
   }
   async find({ generation }) {
     const { servers } = await this.call("/servers?label_selector=generation%3D" + generation);
@@ -156,7 +160,7 @@ export class Hetzner {
     return {
       name: "company-" + order.generation,
       server_type: type,
-      location,
+      location: primary,
       image: "ubuntu-24.04",
       labels: { generation: order.generation },
       firewalls: [{ firewall: firewall.id }],
@@ -175,7 +179,11 @@ export class Hetzner {
         throw new PurchaseRefused();
       }
     }
-    const { server } = await this.call("/servers", request);
-    return identity(server);
+    try {
+      return identity((await this.call("/servers", request)).server);
+    } catch (error) {
+      if (!(error instanceof PurchaseRefused) || request.location !== primary) throw error;
+      return identity((await this.call("/servers", { ...request, location: fallback })).server);
+    }
   }
 }

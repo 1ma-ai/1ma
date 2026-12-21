@@ -33,7 +33,7 @@ Ask the owner first. For each unused BotFather bot, run token-prepare and open t
 
 For an outward connector, ask the owner first. Run `connector-prepare` and use the returned file in `1ma secret request SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASSWORD --write-env <file>` for email or `1ma secret request WEBHOOK_URL WEBHOOK_TOKEN --write-env <file>` for a webhook. Use HTTPS with the credential only in the token. Submit the company, kind (`email` or `webhook`) and single-use ticket to `connector-add`. This replaces that connector on the company's single bot. It does not grant outward tools. Never read or log the form. The controller and VM pass its contents through the generation-bound forced operation over SSH stdin. The VM uses its local Bots operator CLI as the service user.
 
-For a purchase, check status first. Ask the owner in 1ma before creating or deleting. Name the company, size and monthly price. Use the actual quoted euro cents including IPv4 and excluding VAT. The example price is illustrative. Generate one request ID (8–64 letters, digits, hyphens or underscores) per purchase and reuse it for retries. The create tool takes `{ "company":"lipa", "requestId":"request-lipa", "cents":899, "phone":"<phone>" }`. Diagnostics accepts an optional lines count from 1 through 50, default 10. Creation and change of responsible person require a phone number in international format with a leading plus. Recovery also accepts an optional snapshot. Use an opaque ID of up to 32 lowercase letters, digits or hyphens starting with a letter.
+For a purchase, check status first. Ask the owner in 1ma before creating or deleting. Name the company, size and monthly price. Use the actual quoted euro cents including IPv4 and excluding VAT. The example price is illustrative. Generate a request ID (8–64 letters, digits, hyphens or underscores). Reuse it if the outcome is uncertain. Only on `provider_refused`, tell the owner once that the size may be sold out. Retry every few minutes with a fresh ID under the same approval while the price stays the same. Ask again for a changed price. The create tool takes `{ "company":"lipa", "requestId":"request-lipa", "cents":899, "phone":"<phone>" }`. Diagnostics accepts an optional lines count from 1 through 50, default 10. Creation and change of responsible person require a phone number in international format with a leading plus. Recovery also accepts an optional snapshot. Use an opaque ID of up to 32 lowercase letters, digits or hyphens starting with a letter.
 
 Bot tasks may only list, check status (without pairing codes), read diagnostics, restart, restore settings, pause and resume. The plugin checks membership with Bots on both tool and CLI calls carrying a task ID and refuses if lookup fails. A local CLI without a task ID has operator access. The caller can omit or replace the ID. Keep untrusted workers away from the owner CLI, local API, form files and controller token.
 
@@ -43,13 +43,19 @@ Use `cloud_change_responsible` or `1ma cloud change-responsible` only if the own
 
 After creation, check status for the bot username and current pairing code. Give the code only to the owner to pass to the responsible person. They send the code privately to the bot and share their own Telegram contact. The bot sends them a private model setup link. If it expires, key-link requests another one. The model key belongs only on that page.
 
-Status includes the running release and a bounded health record for active VMs. Diagnostics reports restart counts, states and error priorities without journal text. Restore-settings returns only changed components. Pause and resume control new work and preserve active turns. Access returns a local port and expiry in Unix milliseconds. Use the company sign-in on that connection.
+Status includes the running release and a bounded health record for active VMs. Diagnostics reports restart counts, states and error priorities without journal text. Restore-settings returns only changed components. Pause and resume control new work and preserve active turns. `access` opens a local port for five minutes. It cannot be used yet because no operation issues a company sign-in.
 
 ## Backup and recovery
 
 Use `backup-now` for an extra nightly copy and `snapshots` for full IDs and Unix times, newest first. `restore` powers a deleted server back on during its seven-day window. `recover-data` replaces data on the current server. First ask the owner in 1ma to approve the company and backup time, explaining that later data will be lost. Prefer the approved full ID in `snapshot`. Omitting it or choosing `latest` uses the newest copy at execution time.
 
-Tell the owner when recovery completes and that intake is paused. Have the responsible person recheck the staff list, including group membership, and correct any access changes since the copy. Reconcile later spending and external actions. Pending approvals in the copy have expired. Keep intake paused until the owner authorizes `resume`. If recovery reports `recovery_failed` or the connection is lost, check status and follow the [recovery instructions](../../cloud/backup/README.md) before any restart or retry.
+Tell the owner when recovery completes and that intake is paused. Pending approvals in the copy have expired. Reconcile later spending and external actions.
+
+1. If the responsible person changed since the copy, get the owner's instruction and current number, then run `change-responsible` while paused. This immediately revokes the former person's authority. Give the new code only to the owner.
+2. Get the owner's approval and run `resume`.
+3. Have the current responsible person pair again if needed, check `/people`, remove former staff, add missing staff with `/add` and check group membership.
+
+If recovery reports `recovery_failed` or the connection is lost, check status and follow the [recovery instructions](../../cloud/backup/README.md) before any restart or retry.
 
 ## Release changes
 
@@ -61,7 +67,7 @@ An update requires the bot to be polling or intentionally paused. For `telegram_
 
 A failed candidate returns `update_failed` after the old release and its matched data are back. A busy company or active turn can delay the operation. For `release_invalid`, have the administrator check the promotion, retained artifacts and local release files. For `recovery_failed`, keep intake blocked and preserve both copies for manual repair. On an uncertain transport result, inspect status on the VM before requesting any other change.
 
-For `1ma cloud rollback <company>`, first ask the owner in 1ma to approve discarding **all** data written since the previous update. The previous release starts from its matched pre-update snapshot, with intake paused and pending outward approvals expired. Follow the same access and spending checks as for data recovery before the owner authorizes resume.
+For `1ma cloud rollback <company>`, first ask the owner in 1ma to approve discarding **all** data written since the previous update. The previous release starts from its matched pre-update snapshot, with intake paused and pending outward approvals expired. Follow the [recovery steps](#backup-and-recovery) in order. If the responsible person changed since that snapshot, run `change-responsible` before the owner-approved `resume`. Then have the current responsible person check staff and groups.
 
 ## Watch and repair
 
