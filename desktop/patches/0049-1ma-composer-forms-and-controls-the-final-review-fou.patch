@@ -1,0 +1,428 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Mon, 21 Dec 2026 23:20:10 +0100
+Subject: [PATCH] 1ma: composer, forms and controls the final review found
+ (tests)
+
+---
+ .../AppCommandProvider.typeAnywhere.test.tsx  | 34 +++++++-
+ .../pickers/ModelReasoningPicker.test.tsx     | 18 ++++
+ .../PluginPendingInteractionComposer.test.tsx | 82 ++++++++++++++++---
+ .../promptbox/ComposerFileDropZone.test.tsx   | 33 ++++++++
+ .../promptbox/PromptBoxInternal.test.tsx      | 31 +++++++
+ ...omptContextBanner.child-questions.test.tsx |  2 +-
+ .../user-questions/QuestionForm.test.tsx      | 29 +++++++
+ .../src/components/ui/unframed-field.test.tsx | 53 ++++++++++++
+ 8 files changed, 268 insertions(+), 14 deletions(-)
+ create mode 100644 packages/shared-ui/src/components/ui/unframed-field.test.tsx
+
+diff --git a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
+index 1a80954..6f6d4d3 100644
+--- a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
++++ b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ 
+-import { cleanup, render, screen } from "@testing-library/react";
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+ import { MemoryRouter } from "react-router-dom";
+ import { useEffect, useRef, type ReactNode } from "react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+@@ -126,6 +126,38 @@ describe("typing anywhere", () => {
+     expect(focused.names).toEqual(["side chat", "main"]);
+   });
+ 
++  it("keeps typing in the pane last used once nothing holds the focus", () => {
++    renderProvider(
++      <div>
++        <div data-composer-file-drop-zone="" data-testid="main window">
++          <p>Main answer</p>
++          <Composer name="main" />
++        </div>
++        <div data-composer-file-drop-zone="" data-testid="side window">
++          <Composer name="side chat">
++            <input aria-label="Side chat field" />
++          </Composer>
++        </div>
++      </div>,
++    );
++    active.shell = screen.getByTestId("main shell");
++    const field = screen.getByLabelText("Side chat field");
++    field.focus();
++    field.blur();
++    press(document.body, { key: "s" });
++    fireEvent.pointerDown(screen.getByText("Main answer"));
++    press(document.body, { key: "m" });
++    field.focus();
++    field.blur();
++    screen.getByTestId("main window").inert = true;
++    press(document.body, { key: "s" });
++    screen.getByTestId("side window").hidden = true;
++    press(document.body, { key: "n" });
++    screen.getByTestId("main window").inert = false;
++    press(document.body, { key: "m" });
++    expect(focused.names).toEqual(["side chat", "main", "side chat", "main"]);
++  });
++
+   it("never types into the next split pane when the pane the key was pressed in has no composer", () => {
+     renderProvider(
+       <div>
+diff --git a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
+index 28ec8b5..aa91e88 100644
+--- a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
++++ b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
+@@ -330,6 +330,12 @@ afterEach(() => {
+ 
+ await ModelReasoningMenu.preload();
+ 
++function framed(field: Element): string[] {
++  return [...field.classList].filter((token) =>
++    /^(?:dark:)?(?:inset-)?shadow-(?!none)/u.test(token),
++  );
++}
++
+ describe("ModelReasoningPicker", () => {
+   it.each([
+     ["ArrowRight", "medium", "high"],
+@@ -377,6 +383,18 @@ describe("ModelReasoningPicker", () => {
+     );
+   });
+ 
++  it("draws no line around the search and a ring on the focused provider tab", () => {
++    renderPicker();
++    fireEvent.click(
++      screen.getByRole("button", { name: "Provider, model and reasoning" }),
++    );
++    const search = screen.getByRole("combobox", { name: "Search models" });
++    expect(framed(search)).toEqual([]);
++    expect(screen.getByTitle("Codex").classList).toContain(
++      "focus-visible:ring-1",
++    );
++  });
++
+   it("keeps the page interactive and closes when focus leaves", async () => {
+     renderPicker();
+     const trigger = screen.getByRole("button", {
+diff --git a/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx b/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx
+index 3cb3f25..2031089 100644
+--- a/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx
++++ b/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx
+@@ -11,7 +11,7 @@ import {
+ } from "@testing-library/react";
+ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+-import type { PluginPendingInteraction } from "@bb/domain";
++import type { JsonValue, PluginPendingInteraction } from "@bb/domain";
+ import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk";
+ import { experimental_useQuestionFormHost } from "@get-bb/plugin-sdk/app";
+ import {
+@@ -46,20 +46,18 @@ vi.mock("@/views/thread-detail/PaneContext", () => ({
+   useOptionalPaneContext: () => pane,
+ }));
+ 
+-const PI_APP_MODULE = resolve(
+-  __dirname,
+-  "../../../../../plugins/provider-pi/app.tsx",
+-);
+-
+-async function loadPiPendingInteractions(): Promise<
+-  NonNullable<PluginRegistrationSet["pendingInteractions"]>
+-> {
++async function loadPendingInteractions(
++  pluginId: "provider-pi" | "provider-claude-code",
++): Promise<NonNullable<PluginRegistrationSet["pendingInteractions"]>> {
+   installPluginRuntime();
+   const module: { default?: unknown } = await import(
+-    /* @vite-ignore */ PI_APP_MODULE
++    /* @vite-ignore */ resolve(
++      __dirname,
++      `../../../../../plugins/${pluginId}/app.tsx`,
++    )
+   );
+   if (!isPluginAppDefinition(module.default)) {
+-    throw new Error("provider-pi's app.tsx exports no plugin app definition");
++    throw new Error(`${pluginId}'s app.tsx exports no plugin app definition`);
+   }
+   return collectPluginAppRegistrations(module.default).pendingInteractions;
+ }
+@@ -229,7 +227,7 @@ describe("PluginPendingInteractionComposer", () => {
+   it("submits a numbered pi selection through the shared question form", async () => {
+     setPluginSlotRegistrations(
+       "provider-pi",
+-      registrations(await loadPiPendingInteractions()),
++      registrations(await loadPendingInteractions("provider-pi")),
+     );
+     const data = {
+       requestId: "ui-1",
+@@ -274,6 +272,66 @@ describe("PluginPendingInteractionComposer", () => {
+     );
+   });
+ 
++  describe("a request longer than the card's title limit", () => {
++    const whole =
++      "The extension wants to move the old sign-in files of removed plugins into the archive folder of this machine and clear the folder they were in. Should it go on with it now?";
++    const cut = `${whole.slice(0, 150).trimEnd()}…`;
++    const showRequest = (
++      pluginId: string,
++      rendererId: string,
++      title: string,
++      data: JsonValue,
++    ) =>
++      renderComposer(
++        <PluginPendingInteractionComposer
++          collapsedByDefault={false}
++          interaction={{
++            id: "pint_long",
++            threadId: "thr_test",
++            createdAt: 1,
++            expiresAt: 2,
++          }}
++          request={{ pluginId, rendererId, title, data }}
++          origin="provider"
++        />,
++      );
++
++    it.each(["confirm", "input", "editor"] as const)(
++      "shows a Pi %s request's title once, whole, in the card's header",
++      async (method) => {
++        setPluginSlotRegistrations(
++          "provider-pi",
++          registrations(await loadPendingInteractions("provider-pi")),
++        );
++        showRequest("provider-pi", "extension-ui", cut, {
++          requestId: "ui-1",
++          method,
++          fullTitle: whole,
++        });
++        expect(screen.getAllByText(whole)).toHaveLength(1);
++        expect(screen.getByTitle(whole).textContent).toBe(whole);
++        expect(screen.queryByText(cut)).toBeNull();
++        if (method !== "confirm") {
++          expect(screen.getByRole("textbox", { name: whole })).toBeTruthy();
++        }
++      },
++    );
++
++    it("shows an MCP server's message once, whole, in the card's header", async () => {
++      const [form] = await loadPendingInteractions("provider-claude-code");
++      if (!form) throw new Error("Claude Code registers no MCP request form");
++      setPluginSlotRegistrations("provider-claude-code", registrations([form]));
++      showRequest("provider-claude-code", form.id, cut, {
++        kind: "form",
++        serverName: "files",
++        message: whole,
++        fields: [],
++      });
++      expect(screen.getAllByText(whole)).toHaveLength(1);
++      expect(screen.getByTitle(whole).textContent).toBe(whole);
++    });
++  });
++
+   it.each([
+     ["submit", "respond"],
+     ["cancel", "cancel"],
+diff --git a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+index b8d3b9b..b99101d 100644
+--- a/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
++++ b/apps/app/src/components/promptbox/ComposerFileDropZone.test.tsx
+@@ -248,6 +248,39 @@ describe("ComposerFileDropZone", () => {
+     expect(reply).toHaveBeenCalledTimes(1);
+   });
+ 
++  it("leaves a drag over a pane inside it to that pane", () => {
++    const outer = vi.fn();
++    const inner = vi.fn();
++    render(
++      <ComposerFileDropZone data-testid="outer">
++        <div data-testid="outer composer" />
++        <ComposerFileDropZone data-testid="inner">
++          <p>Inner timeline</p>
++          <div data-testid="inner composer" />
++        </ComposerFileDropZone>
++      </ComposerFileDropZone>,
++    );
++    registerComposerFileDrop(screen.getByTestId("outer composer"), {
++      accepts: () => true,
++      attach: outer,
++    });
++    const unregister = registerComposerFileDrop(
++      screen.getByTestId("inner composer"),
++      { accepts: () => true, attach: inner },
++    );
++    const timeline = screen.getByText("Inner timeline");
++    const outlines = () => [
++      ...document.querySelectorAll("[data-composer-file-drop-overlay]"),
++    ];
++    fireEvent.dragEnter(timeline, { dataTransfer: transfer(["Files"]) });
++    expect(outlines().map((node) => node.parentElement)).toEqual([
++      screen.getByTestId("inner"),
++    ]);
++    unregister();
++    fireEvent.drop(timeline, { dataTransfer: transfer(["Files"], [file]) });
++    expect(outer).not.toHaveBeenCalled();
++  });
++
+   it("gives a drop on one pane's timeline to that pane's composer", () => {
+     const main = vi.fn();
+     const side = vi.fn();
+diff --git a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+index 3918819..1066dcc 100644
+--- a/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
++++ b/apps/app/src/components/promptbox/PromptBoxInternal.test.tsx
+@@ -18,6 +18,7 @@ import type { PromptTextMention } from "@bb/domain";
+ import { createDeferredPromise } from "@bb/test-helpers";
+ import type { TiptapEditorHTMLElement } from "@tiptap/core";
+ import { TextSelection } from "@tiptap/pm/state";
++import { buttonVariants } from "@bb/shared-ui/button";
+ import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
+ import { EditorView } from "@tiptap/pm/view";
+ import {
+@@ -2628,6 +2629,36 @@ describe("ComposerBox send and stop shape", () => {
+     expect(options.classList).toContain("rounded-l-none");
+   });
+ 
++  it("raises the joined send and its menu arrow as one button", () => {
++    const boxProps = (value: string) =>
++      createPromptBoxProps({
++        value,
++        submission: {
++          onModifierSubmit: vi.fn(),
++          showModifierSubmitAction: true,
++        },
++      });
++    const elevation = buttonVariants()
++      .split(" ")
++      .filter((token) => /shadow-/u.test(token));
++    expect(elevation).not.toEqual([]);
++    const box = render(<ControlledComposerBox {...boxProps("Follow up")} />);
++    const group = () =>
++      document.querySelector<HTMLElement>("[data-promptbox-send-menu]");
++    expect([...(group()?.classList ?? [])]).toEqual(
++      expect.arrayContaining([
++        ...elevation,
++        "[&_button]:!shadow-none",
++        "[&_button]:!inset-shadow-none",
++      ]),
++    );
++    box.unmount();
++    render(<ControlledComposerBox {...boxProps("")} />);
++    for (const token of elevation) {
++      expect(group()?.classList).not.toContain(token);
++    }
++  });
++
+   it.each([false, true])(
+     "draws stop and the empty composer's primary action round, and leaves the other actions on their step (coarse pointer: %s)",
+     (isCoarse) => {
+diff --git a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx
+index d3accf9..bac93ef 100644
+--- a/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx
++++ b/apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.child-questions.test.tsx
+@@ -217,7 +217,7 @@ describe("ThreadPromptContextBanner child questions", () => {
+     for (const name of ["Previous question", "Next question"]) {
+       const step = screen.getByRole("button", { name });
+       expect(
+-        [...step.classList].filter((token) => token.startsWith("rounded")),
++        [...step.classList].filter((token) => /(^|:)rounded/u.test(token)),
+       ).toEqual(["rounded-full"]);
+     }
+     const cancel = screen.getByRole("button", { name: "Cancel" });
+diff --git a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
+index 88bbcfc..7728d3d 100644
+--- a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
++++ b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
+@@ -449,6 +449,35 @@ describe("answering a single-select question", () => {
+     });
+   });
+ 
++  it.each([
++    "Raise the budget from $50 to $80?",
++    "Clear ~/.cache [optional] when usage > 90% | keep {logs}?",
++    "Is 3 < 5 & C:\\Temp fine?",
++  ])("shows a question with ordinary signs once: %s", (prompt) => {
++    const question = singleSelect.questions.map((item) => ({
++      ...item,
++      prompt,
++    }));
++    const slot = render({ questions: question }, { promptShownAbove: prompt });
++    expect(slot.getAllByText(prompt)).toHaveLength(1);
++  });
++
++  it.each([
++    "Keep ~~both~~ one?",
++    "Is $$x^2$$ right?",
++    "Is a \\* b meant?",
++    "> Quoted: go on?",
++    "Use a<br>b?",
++  ])("keeps a prompt whose signs are formatting: %s", (prompt) => {
++    const question = singleSelect.questions.map((item) => ({
++      ...item,
++      prompt,
++    }));
++    const slot = render({ questions: question }, { promptShownAbove: prompt });
++    const legend = slot.container.querySelector("legend");
++    expect(legend?.nextElementSibling?.className).toContain("font-medium");
++  });
++
+   it("keeps a formatted prompt the header can only show as plain text", () => {
+     const withPrompt = (prompt: string): InteractionPayload => ({
+       questions: singleSelect.questions.map((question) => ({
+diff --git a/packages/shared-ui/src/components/ui/unframed-field.test.tsx b/packages/shared-ui/src/components/ui/unframed-field.test.tsx
+new file mode 100644
+index 0000000..dc8db38
+--- /dev/null
++++ b/packages/shared-ui/src/components/ui/unframed-field.test.tsx
+@@ -0,0 +1,53 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { Input } from "./input";
++import { Select, SelectTrigger } from "./select";
++import { SETTINGS_INLINE_SELECT_CLASS } from "./settings-section";
++import { Textarea } from "./textarea";
++import { UNFRAMED_FIELD_CLASS } from "./unframed-field";
++
++afterEach(cleanup);
++
++function restingShadows(field: Element): string[] {
++  return [...field.classList].filter((token) =>
++    /^(?:dark:)?(?:inset-)?shadow-(?!none)/u.test(token),
++  );
++}
++
++describe("UNFRAMED_FIELD_CLASS", () => {
++  it("takes the frame, the shadow and the inner line off a field", () => {
++    render(
++      <>
++        <Input aria-label="Search" className={UNFRAMED_FIELD_CLASS} />
++        <Textarea aria-label="Prompt" className={UNFRAMED_FIELD_CLASS} />
++        <Input aria-label="Name" />
++      </>,
++    );
++    for (const name of ["Search", "Prompt"]) {
++      const field = screen.getByRole("textbox", { name });
++      expect(restingShadows(field)).toEqual([]);
++      expect(field.classList).toContain("border-transparent");
++      expect(field.classList).not.toContain("border-input");
++    }
++    expect(
++      restingShadows(screen.getByRole("textbox", { name: "Name" })),
++    ).not.toEqual([]);
++  });
++
++  it("covers the inline select of the settings, whose line is a pseudo-element", () => {
++    render(
++      <Select>
++        <SelectTrigger
++          aria-label="Machine type"
++          className={SETTINGS_INLINE_SELECT_CLASS}
++        />
++      </Select>,
++    );
++    const trigger = screen.getByRole("combobox", { name: "Machine type" });
++    expect(restingShadows(trigger)).toEqual([]);
++    expect(trigger.classList).toContain("before:hidden");
++    expect(trigger.classList).toContain("border-transparent");
++  });
++});

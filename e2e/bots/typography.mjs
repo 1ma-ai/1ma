@@ -286,6 +286,25 @@ const roundness = (locator) =>
     return parseFloat(radius) >= node.getBoundingClientRect().height / 2 ? "round" : radius;
   });
 
+// The phone composer unfolds after the first key and cuts off what sticks out
+// of it until then: a box in the page is not yet a box on the screen. Waits
+// until the element's centre is what a finger there would touch, at rest.
+async function inSight(page, locator) {
+  const node = await locator.elementHandle();
+  await page.waitForFunction(
+    (element) => {
+      const box = element.getBoundingClientRect();
+      const last = element.dataset.lastSeen;
+      element.dataset.lastSeen = [box.x, box.y, box.width, box.height].join();
+      if (box.width === 0 || last !== element.dataset.lastSeen) return false;
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return element.contains(hit);
+    },
+    node,
+    { polling: 100, timeout: 10_000 },
+  );
+}
+
 // The composer's own popups on the sample thread: the suggestions typed "@"
 // opens and, on desktops, the model picker's popover and the pane
 // arrangement menu (phones show both in drawers).
@@ -296,6 +315,7 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   // The popup host only positions the menu; its child paints.
   const panel = page.locator("[data-promptbox-typeahead-menu] > div").first();
   await panel.waitFor({ timeout: 10_000 });
+  await inSight(page, panel);
   await shoot(page, `${name}-suggestions`);
   const suggestions = await ownShape(panel);
   await page.keyboard.press("Escape");
