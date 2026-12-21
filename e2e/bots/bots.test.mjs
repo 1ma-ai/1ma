@@ -2859,9 +2859,11 @@ describe("1ma theme typography", () => {
     settingsGroup: "12px",
     dialog: "16px",
     composer: "16px",
-    userBubble: "16px",
     banner: "16px",
   };
+  // The person's message, as in t3: a filled bubble without a border, 12px
+  // inside, at most 80% of the column on a computer and on a phone.
+  const BUBBLE = { radius: "16px", border: "0px", inset: "12px", filled: true, widest: "80%" };
   // Send and stop are round (D4): every corner reaches half the height.
   const ROUND = ["round", "round", "round", "round"];
   // A 28px field with small text takes the compact step; on a phone the
@@ -3115,7 +3117,7 @@ describe("1ma theme typography", () => {
               const desktop = device === "desktop";
               const roleShapes = {
                 codeFrame: seen.codeFrame.radius,
-                userBubble: seen.userBubble.radius,
+                userBubble: seen.userBubble,
                 row: shapes.row,
                 botRow: shapes.botRow,
                 menuRadius: menu?.radius ?? null,
@@ -3180,7 +3182,7 @@ describe("1ma theme typography", () => {
               };
               const roleWant = {
                 codeFrame: SHAPE.codeFrame,
-                userBubble: SHAPE.userBubble,
+                userBubble: BUBBLE,
                 row: { link: SHAPE.row, row: SHAPE.row },
                 botRow: SHAPE.row,
                 menuRadius: desktop ? SHAPE.menu : null,

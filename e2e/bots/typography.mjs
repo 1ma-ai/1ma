@@ -134,9 +134,25 @@ export async function measure(page) {
   return {
     ...seen,
     codeFrame: await shapeOf(page.locator(`${ANSWER} pre`).first()),
-    userBubble: await shapeOf(
-      page.getByText("Why does the widget stop answering at night?").first(),
-    ),
+    userBubble: await page
+      .getByText("Why does the widget stop answering at night?")
+      .first()
+      .evaluate(bubbleOf),
+  };
+}
+
+// The person's message: its bubble, and how much of the column it may take.
+function bubbleOf(node) {
+  const bubble = node.closest("[data-message-column] .rounded-xl");
+  const message = node.closest("[data-message-column] > *");
+  if (bubble === null || message === null) throw new Error("no message bubble");
+  const style = getComputedStyle(bubble);
+  return {
+    radius: style.borderTopLeftRadius,
+    border: style.borderTopWidth,
+    inset: style.padding,
+    filled: !/^rgba\(0, 0, 0, 0\)$|^transparent$|\/ 0\)$/.test(style.backgroundColor),
+    widest: getComputedStyle(message).maxWidth,
   };
 }
 

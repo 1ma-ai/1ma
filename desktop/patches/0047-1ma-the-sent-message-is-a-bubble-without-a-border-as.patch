@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Mon, 21 Dec 2026 22:04:42 +0100
+Subject: [PATCH] 1ma: the sent message is a bubble without a border, as in t3
+
+---
+ .../ThreadTimelineRows.sent-message.test.tsx  | 43 ++++++++++++++++++-
+ plugins/side-chat/app.test.tsx                | 12 ++++++
+ 2 files changed, 54 insertions(+), 1 deletion(-)
+
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineRows.sent-message.test.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineRows.sent-message.test.tsx
+index d92dd0c..a6c019e 100644
+--- a/apps/app/src/components/thread/timeline/ThreadTimelineRows.sent-message.test.tsx
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineRows.sent-message.test.tsx
+@@ -8,6 +8,7 @@ import type { ThreadRuntimeDisplayStatus } from "@bb/domain";
+ import { appToast } from "@/components/ui/app-toast";
+ import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
+ import { ThreadTimelineRows } from "./ThreadTimelineRows";
++import type { ThreadTimelineInlineMessageEditor } from "./types";
+ import { SearchMessageLocationProvider } from "./useScrollToSearchedMessage";
+ 
+ afterEach(() => {
+@@ -26,9 +27,14 @@ const reply = conversationRow({
+ function timeline(
+   timelineRows: ReturnType<typeof conversationRow>[],
+   {
++    editor,
+     entry = "/projects/p/threads/thr_main",
+     status = "idle",
+-  }: { entry?: string; status?: ThreadRuntimeDisplayStatus } = {},
++  }: {
++    editor?: ThreadTimelineInlineMessageEditor;
++    entry?: string;
++    status?: ThreadRuntimeDisplayStatus;
++  } = {},
+ ) {
+   return (
+     <MemoryRouter initialEntries={[entry]}>
+@@ -38,6 +44,7 @@ function timeline(
+             threadId="thr_main"
+             timelineRows={timelineRows}
+             threadRuntimeDisplayStatus={status}
++            inlineMessageEditor={editor}
+           />
+         </QueryClientProvider>
+       </SearchMessageLocationProvider>
+@@ -89,6 +96,40 @@ describe("ThreadTimelineRows sent messages", () => {
+       "optimistic-user-123",
+     );
+   });
++
++  it("gives a sent message and its editor the same width", () => {
++    const sent = conversationRow({
++      id: "user_1",
++      role: "user",
++      text: "Fix the login form.",
++      seq: 2,
++      startedAt: 200,
++    });
++    const widthOf = (element: Element | null | undefined) =>
++      [...(element?.classList ?? [])].filter((token) =>
++        token.startsWith("max-w-"),
++      );
++    const view = render(timeline([reply, sent]));
++    expect(
++      widthOf(
++        view
++          .getByText("Fix the login form.")
++          .closest("[data-message-column] > *"),
++      ),
++    ).toEqual(["max-w-[80%]"]);
++
++    view.rerender(
++      timeline([reply, sent], {
++        editor: { messageId: "user_1", onHostElementChange: () => {} },
++      }),
++    );
++    expect(
++      widthOf(
++        view.container.querySelector("[data-sent-message-inline-editor-host]")
++          ?.parentElement,
++      ),
++    ).toEqual(["max-w-[80%]"]);
++  });
+ });
+ 
+ describe("ThreadTimelineRows rows as they arrive", () => {
+diff --git a/plugins/side-chat/app.test.tsx b/plugins/side-chat/app.test.tsx
+index e790499..207dbbe 100644
+--- a/plugins/side-chat/app.test.tsx
++++ b/plugins/side-chat/app.test.tsx
+@@ -38,6 +38,18 @@ describe("SideChatPanel", () => {
+     expect(slot.rpcCalls).toEqual([]);
+   });
+ 
++  it("draws the quoted message with the message bubble's corners and inset", () => {
++    const slot = renderSlot(
++      app.threadPanelActions[0]!,
++      { threadId: "thr_src", environment: null, params },
++      { rpc: {} },
++    );
++    const quote = slot.getByText("Replying to").nextElementSibling!;
++    expect(
++      [...quote.classList].filter((token) => /^(rounded|p[xy]?-)/.test(token)),
++    ).toEqual(["rounded-xl", "p-3"]);
++  });
++
+   it("reports a missing thread reference for malformed params", () => {
+     const slot = renderSlot(
+       app.threadPanelActions[0]!,
