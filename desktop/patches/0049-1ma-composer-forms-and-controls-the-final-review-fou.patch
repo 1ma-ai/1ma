@@ -16,8 +16,8 @@ the quiet colour whole, as in t3: faded once more they were about 3:1 on white.
  .../AppCommandProvider.typeAnywhere.test.tsx  | 34 ++++++++++-
  .../commands/CommandPalette.test.tsx          |  2 +-
  .../components/commands/PaletteInputBand.tsx  |  2 +-
- .../pickers/ModelReasoningPicker.test.tsx     | 18 ++++++
- .../pickers/ModelReasoningPicker.tsx          |  8 ++-
+ .../pickers/ModelReasoningPicker.test.tsx     | 27 +++++++++
+ .../pickers/ModelReasoningPicker.tsx          | 15 ++++-
  .../PluginPendingInteractionComposer.test.tsx | 48 ++++++++++++++-
  .../plugin/PluginSettingsSections.tsx         |  2 +-
  .../promptbox/ComposerFileDropZone.test.tsx   | 33 +++++++++++
@@ -65,7 +65,7 @@ the quiet colour whole, as in t3: faded once more they were about 3:1 on white.
  plugins/provider-pi/app.tsx                   | 20 +++++--
  plugins/provider-usage/settings.tsx           |  2 +-
  plugins/storage-retention/app.tsx             | 38 ++++++------
- 53 files changed, 521 insertions(+), 111 deletions(-)
+ 53 files changed, 537 insertions(+), 111 deletions(-)
  create mode 100644 packages/plugin-registry/r/unframed-field.json
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.test.tsx
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.ts
@@ -209,7 +209,7 @@ index d4d0d25..d2c2482 100644
  export function PaletteInputBand({ children }: { children: ReactNode }) {
    return (
 diff --git a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
-index 28ec8b5..af601e0 100644
+index 28ec8b5..bfb21ab 100644
 --- a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
 +++ b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
 @@ -330,6 +330,12 @@ afterEach(() => {
@@ -225,7 +225,7 @@ index 28ec8b5..af601e0 100644
  describe("ModelReasoningPicker", () => {
    it.each([
      ["ArrowRight", "medium", "high"],
-@@ -377,6 +383,18 @@ describe("ModelReasoningPicker", () => {
+@@ -377,6 +383,27 @@ describe("ModelReasoningPicker", () => {
      );
    });
  
@@ -241,11 +241,20 @@ index 28ec8b5..af601e0 100644
 +    );
 +  });
 +
++  it("opens a short list with the focus on the picker, not on the first provider", () => {
++    renderPicker();
++    fireEvent.click(
++      screen.getByRole("button", { name: "Provider, model and reasoning" }),
++    );
++    expect(screen.queryByPlaceholderText("Search models")).toBeNull();
++    expect(document.activeElement).toBe(screen.getByRole("dialog"));
++  });
++
    it("keeps the page interactive and closes when focus leaves", async () => {
      renderPicker();
      const trigger = screen.getByRole("button", {
 diff --git a/apps/app/src/components/pickers/ModelReasoningPicker.tsx b/apps/app/src/components/pickers/ModelReasoningPicker.tsx
-index f479e56..ceb8662 100644
+index f479e56..314620c 100644
 --- a/apps/app/src/components/pickers/ModelReasoningPicker.tsx
 +++ b/apps/app/src/components/pickers/ModelReasoningPicker.tsx
 @@ -87,6 +87,7 @@ import type {
@@ -256,7 +265,21 @@ index f479e56..ceb8662 100644
  
  const NO_AGENT_SECTIONS: readonly SessionOptionMenuSection[] = [];
  const NO_SERVICE_TIER_OPTIONS: readonly ProviderOptionDescriptor[] = [];
-@@ -1148,7 +1149,7 @@ export function ModelReasoningPicker({
+@@ -1105,6 +1106,13 @@ export function ModelReasoningPicker({
+         onKeyDown={handleReasoningArrowKeyDown}
+         onMobileContentAnimationEnd={handleMobileContentAnimationEnd}
+         autoFocusRef={showSearchInput ? searchInputRef : undefined}
++        onOpenAutoFocus={(event) => {
++          if (showSearchInput) return;
++          event.preventDefault();
++          if (event.currentTarget instanceof HTMLElement) {
++            event.currentTarget.focus();
++          }
++        }}
+         className={cn(
+           "flex min-h-0 flex-col p-0",
+           MODEL_PICKER_MENU_WIDTH_CLASS_NAME,
+@@ -1148,7 +1156,7 @@ export function ModelReasoningPicker({
                      handleProviderSelect(provider.value);
                    }}
                    className={cn(
@@ -265,7 +288,7 @@ index f479e56..ceb8662 100644
                      LIST_HOVER_TRANSITION,
                      COARSE_POINTER_PROVIDER_TAB_SIZE_CLASS,
                      isActive
-@@ -1304,7 +1305,10 @@ function ModelSearchInput({
+@@ -1304,7 +1312,10 @@ function ModelSearchInput({
            aria-controls={listboxId}
            aria-autocomplete="list"
            aria-activedescendant={activeOptionId}
