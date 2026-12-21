@@ -114,6 +114,12 @@ placeholder its role's step, never a radius of its own, and never draw one
 by hand. bb's `skeleton-shapes.test.ts` holds two of these rules: a square
 placeholder names an icon or control step, and only `Skeleton` pulses.
 
+A message the person sent is a filled bubble without a border, as in t3:
+`rounded-xl bg-surface-recessed p-3`, up to 80% of the column wide. Its
+editor takes the same width (the whole column on a phone), and the message
+quoted at the top of a side chat takes the same corners and inset (owner's
+decision, 12.12.2026).
+
 ## Shadows by role
 
 | Step     | Role                                                                                                          | Light                              | Dark                                                                |
