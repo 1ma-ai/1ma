@@ -25,8 +25,9 @@ describe("outward connectors", () => {
     });
     expect(transport).toHaveBeenCalledWith(
       expect.objectContaining({
-        port: 465,
-        secure: true,
+        port: 587,
+        secure: false,
+        requireTLS: true,
         disableFileAccess: true,
         disableUrlAccess: true,
         auth: { user: "sender", pass: "sentinel-password" },

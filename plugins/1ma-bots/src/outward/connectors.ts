@@ -99,8 +99,9 @@ export async function send(
   if (action.kind === "email" && config.kind === "email" && action.from === config.from) {
     const transport = createTransport({
       host: config.host,
-      port: 465,
-      secure: true,
+      port: 587,
+      secure: false,
+      requireTLS: true,
       auth: { user: config.user, pass: config.password },
       disableFileAccess: true,
       disableUrlAccess: true,

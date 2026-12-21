@@ -836,6 +836,7 @@ export const telegramText = {
       "To become the bot owner, share your phone number through Telegram. I’ll check it against the number your company provided.",
     sharePhone: "Share my phone number",
     mismatch: "I couldn’t verify your number. Use the button to share your own phone number.",
+    companyFailed: "That didn’t work. Please try again.",
     taskFailed: "Something went wrong: the task stopped with an error. Check it in 1ma.",
     startFailed: "I couldn't start a task. Check this bot in 1ma.",
     help: (bot: string, role: string) =>
@@ -916,6 +917,7 @@ export const telegramText = {
       "Чтобы стать владельцем бота, поделитесь своим номером через Telegram. Я сверю его с номером, который указала компания.",
     sharePhone: "Поделиться номером",
     mismatch: "Не удалось подтвердить номер. Поделитесь своим номером через кнопку.",
+    companyFailed: "Не получилось. Попробуйте ещё раз.",
     taskFailed: "Не получилось: задача остановилась с ошибкой. Посмотрите её в 1ma.",
     startFailed: "Не получилось начать задачу. Проверьте этого бота в 1ma.",
     help: (bot: string, role: string) =>
@@ -1344,6 +1346,37 @@ export const slackAgentText = {
     `${who} can no longer write to the bot in Slack; their conversation ended.`,
 } as const;
 
+export const companyText = {
+  ru: {
+    propose: "Включить задачу по расписанию?",
+    change: "Изменить задачу по расписанию?",
+    requested: (who: string) => `Запрос от ${who}`,
+    group: (title: string) => `Результат в группу «${title}»`,
+    destination: (who: string) => `Результат в чат с ${who}`,
+    enable: "Включить",
+    decline: "Отклонить",
+    on: "Задача включена",
+    declined: "Отклонено",
+    stopped: "Задача остановлена",
+    stop: "Остановить",
+    confirm: "Подтвердить",
+  },
+  en: {
+    propose: "Turn on this scheduled task?",
+    change: "Change this scheduled task?",
+    requested: (who: string) => `Requested by ${who}`,
+    group: (title: string) => `Result goes to “${title}”`,
+    destination: (who: string) => `Result goes to ${who}`,
+    enable: "Turn on",
+    decline: "Decline",
+    on: "Task is on",
+    declined: "Declined",
+    stopped: "Task stopped",
+    stop: "Stop",
+    confirm: "Confirm",
+  },
+} as const;
+
 export const packageText = {
   team: {
     name: "Team assistant",
@@ -1354,7 +1387,7 @@ export const packageText = {
     memorySeed: "Shared team notes. Record confirmed updates with their date and source.",
   },
   taskTool:
-    "Propose a scheduled task at the request of a Telegram user. Give a name, five-field cron in company local time (at least 15 minutes apart) and self-contained instructions. The result goes to the requesting chat. Only the responsible person can turn it on.",
+    "Propose a scheduled task at the request of a Telegram user. Give a name, five-field cron in company local time (at least 15 minutes apart) and self-contained instructions. The result goes to the requesting chat. To change it use the same name and the complete revised schedule and instructions. To request a stop use the same name with cron and instructions both set to 'stop'. Only the responsible person can approve or stop it, privately.",
   taskUnavailable:
     "A proposal requires a single Telegram requester and a company bot with scheduled tasks enabled.",
   noPackage: "This bot has no installed package.",

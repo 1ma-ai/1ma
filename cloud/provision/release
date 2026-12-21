@@ -87,8 +87,8 @@ def recover(backup, env, roots, snapshot, path, manual, paused):
     if not backup["restore_saved"](env, roots, STATE, snapshot, backup["PRE_UPDATE"],
                                    can_revert=manual):
         raise ValueError()
-    backup["hold"](roots["service"])
     if manual:
+        backup["hold"](roots["service"])
         select(path)
     start(manual or paused)
     shutil.rmtree(previous)

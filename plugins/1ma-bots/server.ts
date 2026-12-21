@@ -2050,9 +2050,7 @@ export default function botsPlugin(
     z
       .boolean()
       .catch(false)
-      .parse((await settings.get()).pauseRoutines) ||
-    telegram.intakePaused() ||
-    telegram.staffHeld();
+      .parse((await settings.get()).pauseRoutines) || telegram.intakePaused();
 
   const routineKeyFiles = routineKeys(() => bb.storage.experimental_directory());
   const gitHub = gitHubHooks({

@@ -253,7 +253,7 @@ export const MIGRATIONS = [
   SLACK_CHANNEL_TABLES,
   SLACK_INPUT_REQUESTER,
   CHAT_LEDGER_TABLES,
-  `CREATE TABLE IF NOT EXISTS company_staff_hold(nonce TEXT PRIMARY KEY NOT NULL);
+  `ALTER TABLE routine_runs ADD COLUMN telegram_claimed INTEGER NOT NULL DEFAULT 0;
   CREATE TABLE telegram_schedules (
     owner_id TEXT NOT NULL,
     routine_id TEXT NOT NULL,
@@ -261,6 +261,8 @@ export const MIGRATIONS = [
     conversation_key TEXT NOT NULL,
     requester_id INTEGER NOT NULL,
     requester_name TEXT NOT NULL,
+    pending TEXT,
+    active TEXT,
     PRIMARY KEY (owner_id, routine_id),
     FOREIGN KEY (owner_id, routine_id) REFERENCES routines(owner_id, id) ON DELETE CASCADE
   );`,

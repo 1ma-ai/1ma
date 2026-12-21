@@ -45,7 +45,8 @@ const unavailable = () => new BotsError("forbidden", text.unavailable);
 // requester (a routine), only the owner's direct chat.
 export const chatAllowed =
   (host: Pick<TelegramHost, "allGroupMembers">, store: TelegramStore) =>
-  (bot: TelegramBot, chatId: number, requester: number | null) => canReply(host,store,bot,chatId,requester);
+  (bot: TelegramBot, chatId: number, requester: number | null) =>
+    canReply(host, store, bot, chatId, requester);
 
 export function outwardActions(
   host: TelegramHost,

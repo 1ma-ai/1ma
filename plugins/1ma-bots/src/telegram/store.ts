@@ -343,10 +343,6 @@ export const MESSAGES_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 export class TelegramStore {
   constructor(private readonly db: Database.Database) {}
 
-  staffHeld(): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM company_staff_hold").get());
-  }
-
   bot(botId: string): TelegramBot | null {
     return botOf(
       this.db.prepare<[string], BotRow>("SELECT * FROM telegram_bots WHERE bot_id = ?").get(botId),
