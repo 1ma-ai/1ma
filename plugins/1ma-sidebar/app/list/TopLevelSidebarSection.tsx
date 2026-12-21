@@ -40,7 +40,10 @@ import {
   useThreadGroupSplitIndicator,
 } from "./groupRollups.js";
 import { SplitPaneMiniMap } from "@/components/ui/split-pane-mini-map";
-import { COARSE_POINTER_ROW_ACTION_SIZE_CLASS } from "@/components/ui/coarse-pointer-sizing";
+import {
+  COARSE_POINTER_INLINE_ICON_ACTION_CLASS,
+  COARSE_POINTER_ROW_ACTION_SIZE_CLASS,
+} from "@/components/ui/coarse-pointer-sizing";
 import { isNonImeKey } from "@/lib/ime-keyboard";
 
 function stopActionsClick(event: MouseEvent<HTMLSpanElement>) {
@@ -233,6 +236,7 @@ export function TopLevelSidebarSection({
               className={cn(
                 !collapseControl.isCollapsed && SIDEBAR_HOVER_ACTIONS_CLASS,
                 "relative z-20 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none ring-sidebar-ring focus-visible:ring-2",
+                COARSE_POINTER_INLINE_ICON_ACTION_CLASS,
                 SIDEBAR_CONTROL_STATE_CLASS,
                 LIST_HOVER_TRANSITION,
                 labelEditor && "hidden",

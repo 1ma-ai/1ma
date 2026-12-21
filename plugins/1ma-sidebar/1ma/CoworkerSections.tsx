@@ -32,6 +32,7 @@ import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
 import { RenameDialog, useNameValidation } from "@/components/ui/rename-dialog";
 import {
   SIDEBAR_HOVER_ACTIONS_CLASS,
+  SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
   SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE,
   SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
 } from "@/components/ui/sidebar-hover-actions";
@@ -269,6 +270,7 @@ function CoworkerSection({
     pluginStatus,
   );
   const showRollup = collapsed && (rollup.indicator !== "none" || rollup.rowStatus !== null);
+  const status = <ThreadStatusGlyph indicator={rollup.indicator} rowStatus={rollup.rowStatus} />;
   return (
     <div
       ref={setNodeRef}
@@ -313,46 +315,63 @@ function CoworkerSection({
             />
           </span>
         </span>
+        {/* As in bb's section row: on hover the menu takes the status's place;
+            without hover a folded section shows its status alone. */}
         {showRollup ? (
-          <span className="pointer-events-none relative inline-flex shrink-0 items-center text-subtle-foreground">
-            <ThreadStatusGlyph indicator={rollup.indicator} rowStatus={rollup.rowStatus} />
+          <span
+            data-sidebar-collapsed-activity-edge=""
+            data-sidebar-hover-actions-open={menuOpen ? "true" : undefined}
+            className={cn(
+              "pointer-events-none absolute right-0 top-1/2 z-20 inline-flex -translate-y-1/2 items-center text-subtle-foreground [@media(hover:none)]:hidden",
+              SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
+            )}
+          >
+            {status}
           </span>
         ) : null}
-        <div
-          data-sidebar-hover-actions-open={menuOpen ? "true" : undefined}
-          data-sidebar-hover-actions-mobile={SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE}
-          className={cn(
-            SIDEBAR_HOVER_ACTIONS_CLASS,
-            "absolute inset-y-0 right-0 z-10 flex items-center justify-end",
-          )}
-        >
-          <SidebarRowControls primaryAction={null}>
-            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={strings.sectionActions(section.name)}
-                  className={SIDEBAR_CONTROL_BUTTON_CLASS}
-                >
-                  <Icon name="MoreHorizontal" className={COARSE_POINTER_ICON_SIZE_CLASS} />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="right" align="start" sideOffset={8}>
-                <DropdownMenuItem onSelect={() => setRenaming(true)}>
-                  <Icon name="Edit" />
-                  {strings.renameSection}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
-                  <Icon name="Trash2" />
-                  {strings.removeSection}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </SidebarRowControls>
-        </div>
+        <span className="relative z-10 inline-flex shrink-0 items-center">
+          {showRollup ? (
+            <span className="pointer-events-none hidden shrink-0 items-center text-subtle-foreground [@media(hover:none)]:inline-flex">
+              {status}
+            </span>
+          ) : null}
+          <span
+            data-sidebar-hover-actions-open={menuOpen ? "true" : undefined}
+            data-sidebar-hover-actions-mobile={SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE}
+            className={cn(
+              SIDEBAR_HOVER_ACTIONS_CLASS,
+              "inline-flex shrink-0 items-center",
+              collapsed && "[@media(hover:none)]:hidden",
+            )}
+          >
+            <SidebarRowControls primaryAction={null}>
+              <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={strings.sectionActions(section.name)}
+                    className={SIDEBAR_CONTROL_BUTTON_CLASS}
+                  >
+                    <Icon name="MoreHorizontal" className={COARSE_POINTER_ICON_SIZE_CLASS} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="right" align="start" sideOffset={8}>
+                  <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                    <Icon name="Edit" />
+                    {strings.renameSection}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+                    <Icon name="Trash2" />
+                    {strings.removeSection}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </SidebarRowControls>
+          </span>
+        </span>
       </div>
       {collapsed ? null : children}
       <SectionNameDialog
@@ -519,7 +538,7 @@ function SectionNameForm({
               clearMessage();
             }}
           />
-          {message ? <p className="text-sm text-destructive">{message}</p> : null}
+          {message ? <p className="text-sm text-destructive-text">{message}</p> : null}
         </div>
         <DialogFooter>
           <Button type="submit" disabled={pending}>

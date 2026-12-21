@@ -156,14 +156,14 @@ index 57174b1..9e3d360 100644
                  </span>
                </div>
 diff --git a/plugins/side-chat/app.test.tsx b/plugins/side-chat/app.test.tsx
-index e790499..207dbbe 100644
+index e790499..a1ea688 100644
 --- a/plugins/side-chat/app.test.tsx
 +++ b/plugins/side-chat/app.test.tsx
 @@ -38,6 +38,18 @@ describe("SideChatPanel", () => {
      expect(slot.rpcCalls).toEqual([]);
    });
  
-+  it("draws the quoted message with the message bubble's corners and inset", () => {
++  it("draws the quoted message with the message bubble's corners", () => {
 +    const slot = renderSlot(
 +      app.threadPanelActions[0]!,
 +      { threadId: "thr_src", environment: null, params },
@@ -172,14 +172,14 @@ index e790499..207dbbe 100644
 +    const quote = slot.getByText("Replying to").nextElementSibling!;
 +    expect(
 +      [...quote.classList].filter((token) => /^(rounded|p[xy]?-)/.test(token)),
-+    ).toEqual(["rounded-xl", "p-3"]);
++    ).toEqual(["rounded-xl", "p-1.5"]);
 +  });
 +
    it("reports a missing thread reference for malformed params", () => {
      const slot = renderSlot(
        app.threadPanelActions[0]!,
 diff --git a/plugins/side-chat/app.tsx b/plugins/side-chat/app.tsx
-index 43365da..0aa8875 100644
+index 43365da..4569223 100644
 --- a/plugins/side-chat/app.tsx
 +++ b/plugins/side-chat/app.tsx
 @@ -207,7 +207,7 @@ function ReplyingTo({ anchorText }: { anchorText: string }) {
@@ -187,7 +187,7 @@ index 43365da..0aa8875 100644
        </span>
        <div
 -        className={`max-w-full rounded-md bg-surface-recessed p-1.5 text-xs leading-5 text-foreground ${
-+        className={`max-w-full rounded-xl bg-surface-recessed p-3 text-xs leading-5 text-foreground ${
++        className={`max-w-full rounded-xl bg-surface-recessed p-1.5 text-xs leading-5 text-foreground ${
            overflows ? "cursor-pointer" : ""
          }`}
          role={overflows ? "button" : undefined}

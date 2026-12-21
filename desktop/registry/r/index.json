@@ -470,6 +470,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "unframed-field",
+      "type": "registry:ui"
+    },
+    {
       "name": "use-browser-dimming-modal",
       "type": "registry:hook"
     },

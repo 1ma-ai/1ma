@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
@@ -241,6 +241,21 @@ describe("the inventory of corners and shadows in 1ma's own plugins", () => {
         /1 new or changed, 1 gone/.test(error.message) &&
         error.message.includes("pnpm run design:update"),
     );
+  });
+
+  test("1ma's own plugins write errors in the red meant for text", () => {
+    const root = path.resolve(DESIGN_DIR, "../../plugins");
+    const own = globSync("**/*.tsx", {
+      cwd: root,
+      exclude: (name) =>
+        /(^|\/)(node_modules|dist)$|^1ma-sidebar\/app$|components\/ui$/.test(name) ||
+        name.endsWith(".test.tsx"),
+    });
+    assert.ok(own.includes("1ma-superagent/app.tsx"));
+    const wrong = own.filter((file) =>
+      /(?<![\w-])text-destructive(?![\w-])/.test(readFileSync(path.join(root, file), "utf8")),
+    );
+    assert.deepEqual(wrong, []);
   });
 
   test("the plugins in this repository match desktop/design/plugins.json", () => {

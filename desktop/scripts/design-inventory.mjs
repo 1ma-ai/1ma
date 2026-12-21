@@ -14,6 +14,8 @@ const SITE = [
   /\b(border\w*Radius|boxShadow)\b/,
   /(?<![\w-])(border(-[a-z]+)*-radius|box-shadow)\s*:/,
   /^--(radius|shadow)[\w-]*\s*:/,
+  // bb's fade on quiet text, too pale in 1ma's palette.
+  /(?<![\w-])text-subtle-foreground\/75(?!\d)/,
 ];
 // A declaration whose value goes on to the next lines.
 const OPEN_CSS = /^(--(radius|shadow)[\w-]*|(border(-[a-z]+)*-radius|box-shadow))\s*:[^;{]*$/;
@@ -114,7 +116,7 @@ export function checkDesignInventory(
     lockPath,
     update,
     mismatch: (added, removed, lines) =>
-      `bb's corners and shadows no longer match desktop/design/inventory.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (docs/design-system.md), in a patch where bb's step is wrong, and rerun prepare with --update-design-lock.`,
+      `bb's corners, shadows and faded quiet text no longer match desktop/design/inventory.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (docs/design-system.md), in a patch where bb's step is wrong, and rerun prepare with --update-design-lock.`,
   });
 }
 
@@ -126,7 +128,7 @@ export function checkPluginsDesign(repo, { lockPath = PLUGINS_LOCK, update = fal
     lockPath,
     update,
     mismatch: (added, removed, lines) =>
-      `The corners and shadows of 1ma's plugins no longer match desktop/design/plugins.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (docs/design-system.md) and run pnpm run design:update.`,
+      `The corners, shadows and faded quiet text of 1ma's plugins no longer match desktop/design/plugins.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (docs/design-system.md) and run pnpm run design:update.`,
   });
 }
 
@@ -136,6 +138,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     update
       ? "wrote desktop/design/plugins.json; review its diff before committing"
-      : "the corners and shadows of 1ma's plugins match desktop/design/plugins.json",
+      : "the corners, shadows and faded quiet text of 1ma's plugins match desktop/design/plugins.json",
   );
 }

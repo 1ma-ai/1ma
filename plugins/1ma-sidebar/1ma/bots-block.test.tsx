@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -33,7 +34,18 @@ import type { BotDrop, BotDropTarget } from "./thread-drop.js";
 
 const app = await loadPluginApp(() => import("../app"));
 const { useBotConversations, useMainThread } = await import("./BotsBlock.js");
-const registration = app.threadLists[0]!;
+const threadList = app.threadLists[0]!;
+// What an opened conversation unfolds lives in the window's store, so every
+// test gets a window of its own.
+let store = createStore();
+const registration: typeof threadList = {
+  ...threadList,
+  component: (props) => (
+    <Provider store={store}>
+      <threadList.component {...props} />
+    </Provider>
+  ),
+};
 const scrollElement = document.createElement("div");
 
 const PROJECTS = [makePluginProject({ id: "proj_app", name: "App" })];
@@ -226,6 +238,7 @@ function branchOf(row: Element | null | undefined): string | null {
 afterEach(() => {
   cleanup();
   resetPreferencesSyncForTest();
+  store = createStore();
 });
 
 describe("the bots block", () => {

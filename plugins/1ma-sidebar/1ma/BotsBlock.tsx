@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
   UrlLink,
   experimental_PluginRpcCallError as PluginRpcCallError,
@@ -54,6 +54,8 @@ import {
   sidebarThreadLifecyclesAtom,
   sidebarThreadsPerProjectAtom,
 } from "../app/preferences/atoms.js";
+import { usePreferencesReady } from "../app/preferences/PreferencesSync.js";
+import { createRevealableCollapsedAtoms } from "../app/preferences/revealable-collapsed-atom.js";
 import { createSyncedPreferenceAtom } from "../app/preferences/synced-preference-atom.js";
 import { SidebarChildToggleChevron } from "../app/rows/SidebarChildToggleChevron.js";
 import { SidebarControlButton, SidebarRowControls } from "../app/rows/SidebarRowControls.js";
@@ -65,14 +67,22 @@ import { botBranches, type Members } from "./bot-threads.js";
 import { strings } from "./strings.js";
 import type { BotDropHandler } from "./thread-drop.js";
 import { BOTS_PLUGIN_ID, useSidebarBots } from "./use-bots.js";
-import { CoworkerList, CoworkersAddMenu, type CoworkerSortable } from "./CoworkerSections.js";
+import {
+  CoworkerList,
+  CoworkersAddMenu,
+  sectionCollapseKey,
+  type CoworkerSortable,
+} from "./CoworkerSections.js";
 import { CoworkerFace } from "./CoworkerFace.js";
 import { activeAt, useCoworkerExpression } from "./coworker-mood.js";
 import { toast } from "sonner";
 import { getMutationErrorMessage } from "../app/ui/mutation-errors.js";
 
-// Collapsed bots are kept like bb's collapsed threads: a synced preference.
-const collapsedBotsAtom = createSyncedPreferenceAtom("collapsedBots");
+// Collapsed bots are kept like bb's collapsed threads: a synced preference,
+// and what an opened conversation unfolds is unfolded in this window only.
+const { collapsed: collapsedBotsAtom, reveal: revealBotsAtom } = createRevealableCollapsedAtoms(
+  createSyncedPreferenceAtom("collapsedBots"),
+);
 const BLOCK_KEY = "bots";
 // The stock row's new-thread icon, the one project headers use.
 const NEW_ICON = "MessageSquarePlus";
@@ -120,6 +130,7 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
   const visible = useMemo(() => state.bots.filter((bot) => !bot.hidden), [state.bots]);
   const hidden = useMemo(() => state.bots.filter((bot) => bot.hidden), [state.bots]);
   const conversations = useBotConversations(state.members, threads);
+  const openedByRow = useRevealedBot(selectedThreadId, visible, conversations.of);
   const setHidden = useRpcMutation({
     contract: botsRpc,
     pluginId: BOTS_PLUGIN_ID,
@@ -282,6 +293,9 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
       conversations={conversations.of(bot)}
       collapsed={collapsed.includes(bot.id)}
       onToggle={() => toggle(bot.id)}
+      onOpenByRow={(threadId) => {
+        openedByRow.current = threadId;
+      }}
       onOpenBotsPage={openBotsPage}
       onSetHidden={(next) => void setHidden.mutate({ botId: bot.id, hidden: next })}
       selectedThreadId={selectedThreadId}
@@ -348,6 +362,7 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
                 data-1ma-hidden-bots=""
                 className={cn(
                   SIDEBAR_ROW_BASE_CLASS,
+                  LIST_HOVER_TRANSITION,
                   COARSE_POINTER_ROW_HEIGHT_CLASS,
                   SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
                   "w-full gap-1 text-xs",
@@ -372,6 +387,42 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
       </TopLevelSidebarSection>
     </div>
   );
+}
+
+// Like bb's thread reveal: opening a conversation unfolds the block, its bot's
+// section and the bot. The bot stays folded for a conversation opened by a
+// click on its row (the caller names it in the returned ref) or already open
+// on load: the row stands for it, as a parent thread's row does, and bb does
+// not unfold a parent opened that way.
+function useRevealedBot(
+  selectedThreadId: string | undefined,
+  bots: readonly BotSummary[],
+  conversationsOf: (bot: BotSummary) => BotConversations,
+) {
+  const preferencesReady = usePreferencesReady();
+  const reveal = useSetAtom(revealBotsAtom);
+  const openedByRow = useRef<string | null>(null);
+  const opened = useRef({ threadId: selectedThreadId, foldedBot: true, shown: false });
+  useEffect(() => {
+    if (opened.current.threadId !== selectedThreadId) {
+      const foldedBot = selectedThreadId === openedByRow.current;
+      opened.current = { threadId: selectedThreadId, foldedBot, shown: false };
+      openedByRow.current = null;
+    }
+    if (opened.current.shown || !preferencesReady) return;
+    const isOpened = ({ id }: PluginSidebarThread) => id === selectedThreadId;
+    const bot = bots.find((item) => {
+      const { open, done } = conversationsOf(item);
+      return open.some(isOpened) || done.some(isOpened);
+    });
+    if (bot === undefined) return;
+    opened.current.shown = true;
+    const keys = [BLOCK_KEY];
+    if (bot.sectionId) keys.push(sectionCollapseKey(bot.sectionId));
+    if (!opened.current.foldedBot && conversationsOf(bot).open.some(isOpened)) keys.push(bot.id);
+    reveal(new Set(keys));
+  }, [bots, conversationsOf, preferencesReady, reveal, selectedThreadId]);
+  return openedByRow;
 }
 
 interface BotConversations {
@@ -625,6 +676,7 @@ function BotRow({
   conversations,
   collapsed,
   onToggle,
+  onOpenByRow,
   onOpenBotsPage,
   onSetHidden,
   selectedThreadId,
@@ -639,6 +691,7 @@ function BotRow({
   conversations: BotConversations;
   collapsed: boolean;
   onToggle: () => void;
+  onOpenByRow: (threadId: string) => void;
   onOpenBotsPage: () => void;
   onSetHidden: (hidden: boolean) => void;
   selectedThreadId?: string;
@@ -678,21 +731,6 @@ function BotRow({
   const current =
     !bot.hidden && [...open, ...done].some((thread) => thread.id === selectedThreadId);
 
-  // Like bb's thread reveal: opening a conversation of a collapsed bot shows it,
-  // except the one a click on the bot opens: the bot's row stands for it, as a
-  // parent thread's row does, and bb does not unfold a parent opened that way.
-  const lastSelected = useRef(selectedThreadId);
-  const openedByClick = useRef<string | null>(null);
-  useEffect(() => {
-    if (lastSelected.current === selectedThreadId) return;
-    lastSelected.current = selectedThreadId;
-    const byClick = selectedThreadId !== undefined && selectedThreadId === openedByClick.current;
-    openedByClick.current = null;
-    if (byClick) return;
-    const inside = [...open, ...(showDone ? done : [])];
-    if (collapsed && inside.some((thread) => thread.id === selectedThreadId)) onToggle();
-  }, [collapsed, done, onToggle, open, selectedThreadId, showDone]);
-
   // Asked at the click, so it opens what a letter sent now would reach.
   const openBot = async () => {
     try {
@@ -701,7 +739,7 @@ function BotRow({
         startControl.current?.click();
         return;
       }
-      openedByClick.current = threadId;
+      onOpenByRow(threadId);
       navigate.toThread(threadId);
       onProjectSelect?.();
     } catch (error) {
@@ -755,7 +793,7 @@ function BotRow({
           type="button"
           aria-label={strings.openBot(bot.name)}
           aria-current={current ? "true" : undefined}
-          className="absolute inset-0 rounded-compact outline-none"
+          className="absolute inset-0 rounded-compact outline-none ring-inset ring-sidebar-ring focus-visible:ring-2"
           onClick={() => void openBot()}
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 self-stretch py-1">
@@ -889,6 +927,7 @@ function BotRow({
               type="button"
               className={cn(
                 SIDEBAR_ROW_BASE_CLASS,
+                LIST_HOVER_TRANSITION,
                 COARSE_POINTER_ROW_HEIGHT_CLASS,
                 SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
                 "relative gap-1 text-xs",

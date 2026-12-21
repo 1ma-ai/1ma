@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "unframed-field",
+  "type": "registry:ui",
+  "title": "unframed-field",
+  "description": "1ma ui \"unframed-field\" — vendored from the 1ma app's own source (version-matched to this 1ma release).",
+  "files": [
+    {
+      "path": "registry/components/ui/unframed-field.ts",
+      "content": "export const UNFRAMED_FIELD_CLASS =\n  \"border-transparent shadow-none inset-shadow-none before:hidden dark:inset-shadow-none\";\n",
+      "type": "registry:ui",
+      "target": "components/ui/unframed-field.ts"
+    }
+  ]
+}
