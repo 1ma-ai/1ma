@@ -12,17 +12,17 @@ no inner line (UNFRAMED_FIELD_CLASS). The model picker's provider tabs show
 keyboard focus. Help text and the hints of the composer and the palettes take
 the quiet colour whole, as in t3: faded once more they were about 3:1 on white.
 ---
- .../commands/AppCommandProvider.tsx           | 24 +++++-
- .../AppCommandProvider.typeAnywhere.test.tsx  | 34 +++++++-
+ .../commands/AppCommandProvider.tsx           | 24 +++++++-
+ .../AppCommandProvider.typeAnywhere.test.tsx  | 34 ++++++++++-
  .../commands/CommandPalette.test.tsx          |  2 +-
  .../components/commands/PaletteInputBand.tsx  |  2 +-
- .../pickers/ModelReasoningPicker.test.tsx     | 18 ++++
- .../pickers/ModelReasoningPicker.tsx          |  8 +-
- .../PluginPendingInteractionComposer.test.tsx | 82 ++++++++++++++++---
+ .../pickers/ModelReasoningPicker.test.tsx     | 18 ++++++
+ .../pickers/ModelReasoningPicker.tsx          |  8 ++-
+ .../PluginPendingInteractionComposer.test.tsx | 48 ++++++++++++++-
  .../plugin/PluginSettingsSections.tsx         |  2 +-
- .../promptbox/ComposerFileDropZone.test.tsx   | 33 ++++++++
+ .../promptbox/ComposerFileDropZone.test.tsx   | 33 +++++++++++
  .../promptbox/ComposerFileDropZone.tsx        |  4 +-
- .../promptbox/PromptBoxInternal.test.tsx      | 31 +++++++
+ .../promptbox/PromptBoxInternal.test.tsx      | 31 ++++++++++
  ...omptContextBanner.child-questions.test.tsx |  2 +-
  .../settings/BrowserSettingsSection.tsx       |  4 +-
  .../settings/DevicesSettingsSection.tsx       |  2 +-
@@ -30,44 +30,46 @@ the quiet colour whole, as in t3: faded once more they were about 3:1 on white.
  .../settings/MachinesSettingsSection.tsx      |  2 +-
  .../settings/ProjectsSettingsSection.tsx      |  2 +-
  .../settings/ProvidersSettingsSection.tsx     |  2 +-
- .../user-questions/QuestionForm.test.tsx      | 29 +++++++
- .../src/components/ui/markdown-preview.tsx    |  7 +-
- apps/app/src/lib/pane-composer-focus.ts       | 11 ++-
+ .../user-questions/QuestionForm.test.tsx      | 29 +++++++++
+ .../src/components/ui/markdown-preview.tsx    |  7 ++-
+ apps/app/src/lib/pane-composer-focus.ts       | 11 +++-
  apps/app/src/views/MachineSettingsView.tsx    |  2 +-
  .../r/branch-picker-primitives.json           |  3 +-
  packages/plugin-registry/r/button.json        |  2 +-
  .../r/coarse-pointer-sizing.json              |  2 +-
- packages/plugin-registry/r/index.json         |  4 +
+ packages/plugin-registry/r/index.json         |  4 ++
  .../r/mcp-elicitation-form.json               |  3 +-
  .../plugin-registry/r/question-form-host.json |  2 +-
  packages/plugin-registry/r/question-form.json |  2 +-
  .../plugin-registry/r/settings-section.json   |  3 +-
- .../plugin-registry/r/unframed-field.json     | 15 ++++
+ .../plugin-registry/r/unframed-field.json     | 15 +++++
  packages/shared-ui/package.json               |  5 ++
  .../ui/branch-picker-primitives.tsx           |  6 +-
- .../shared-ui/src/components/ui/button.tsx    |  8 +-
+ .../shared-ui/src/components/ui/button.tsx    |  8 ++-
  .../components/ui/coarse-pointer-sizing.ts    |  2 +-
- .../components/ui/mcp-elicitation-form.tsx    |  7 +-
- .../src/components/ui/question-form-host.tsx  | 23 ++++++
- .../src/components/ui/question-form.tsx       | 34 ++------
- .../src/components/ui/settings-section.tsx    | 15 ++--
- .../src/components/ui/unframed-field.test.tsx | 53 ++++++++++++
+ .../components/ui/mcp-elicitation-form.tsx    |  7 ++-
+ .../src/components/ui/question-form-host.tsx  | 23 ++++++++
+ .../src/components/ui/question-form.tsx       | 34 +++--------
+ .../src/components/ui/settings-section.tsx    | 15 +++--
+ .../src/components/ui/unframed-field.test.tsx | 53 +++++++++++++++++
  .../src/components/ui/unframed-field.ts       |  2 +
- plugins/account-pool/settings-section.tsx     | 12 +--
+ plugins/account-pool/settings-section.tsx     | 12 ++--
  plugins/automations/detail-view.tsx           |  6 +-
  plugins/composer/src/ComposerEditorSlot.tsx   |  1 -
- plugins/composer/src/ComposerSendMenu.tsx     |  9 +-
+ plugins/composer/src/ComposerSendMenu.tsx     |  9 ++-
  plugins/connect/sections.tsx                  |  6 +-
  plugins/docs/app.tsx                          |  6 +-
- plugins/mcp-gateway/src/project-access.tsx    |  7 +-
+ plugins/mcp-gateway/src/project-access.tsx    |  7 ++-
  plugins/plugin-api-docs/src/product-map.tsx   |  2 +-
- plugins/provider-pi/app.tsx                   | 20 +++--
+ .../src/mcp-elicitation-message.test.tsx      | 59 +++++++++++++++++++
+ plugins/provider-pi/app.tsx                   | 20 +++++--
  plugins/provider-usage/settings.tsx           |  2 +-
- plugins/storage-retention/app.tsx             | 38 ++++-----
- 52 files changed, 485 insertions(+), 122 deletions(-)
+ plugins/storage-retention/app.tsx             | 38 ++++++------
+ 53 files changed, 521 insertions(+), 111 deletions(-)
  create mode 100644 packages/plugin-registry/r/unframed-field.json
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.test.tsx
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.ts
+ create mode 100644 plugins/provider-codex/src/mcp-elicitation-message.test.tsx
 
 diff --git a/apps/app/src/components/commands/AppCommandProvider.tsx b/apps/app/src/components/commands/AppCommandProvider.tsx
 index 188381a..4f521ed 100644
@@ -129,7 +131,7 @@ index 188381a..4f521ed 100644
      const handleKeyDown = (event: KeyboardEvent) => {
        if (handleKeyboardEvent(event)) return;
 diff --git a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
-index 1a80954..6f6d4d3 100644
+index 1a80954..1959b5a 100644
 --- a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
 +++ b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
 @@ -1,6 +1,6 @@
@@ -167,11 +169,11 @@ index 1a80954..6f6d4d3 100644
 +    press(document.body, { key: "m" });
 +    field.focus();
 +    field.blur();
-+    screen.getByTestId("main window").inert = true;
++    screen.getByTestId("main window").setAttribute("inert", "");
 +    press(document.body, { key: "s" });
 +    screen.getByTestId("side window").hidden = true;
 +    press(document.body, { key: "n" });
-+    screen.getByTestId("main window").inert = false;
++    screen.getByTestId("main window").removeAttribute("inert");
 +    press(document.body, { key: "m" });
 +    expect(focused.names).toEqual(["side chat", "main", "side chat", "main"]);
 +  });
@@ -207,7 +209,7 @@ index d4d0d25..d2c2482 100644
  export function PaletteInputBand({ children }: { children: ReactNode }) {
    return (
 diff --git a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
-index 28ec8b5..aa91e88 100644
+index 28ec8b5..af601e0 100644
 --- a/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
 +++ b/apps/app/src/components/pickers/ModelReasoningPicker.test.tsx
 @@ -330,6 +330,12 @@ afterEach(() => {
@@ -228,7 +230,7 @@ index 28ec8b5..aa91e88 100644
    });
  
 +  it("draws no line around the search and a ring on the focused provider tab", () => {
-+    renderPicker();
++    renderPicker({ modelOptions: manyCodexModels });
 +    fireEvent.click(
 +      screen.getByRole("button", { name: "Provider, model and reasoning" }),
 +    );
@@ -276,7 +278,7 @@ index f479e56..ceb8662 100644
        </div>
      </div>
 diff --git a/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx b/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx
-index 3cb3f25..2031089 100644
+index 3cb3f25..788cdbe 100644
 --- a/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx
 +++ b/apps/app/src/components/plugin/PluginPendingInteractionComposer.test.tsx
 @@ -11,7 +11,7 @@ import {
@@ -288,45 +290,7 @@ index 3cb3f25..2031089 100644
  import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk";
  import { experimental_useQuestionFormHost } from "@get-bb/plugin-sdk/app";
  import {
-@@ -46,20 +46,18 @@ vi.mock("@/views/thread-detail/PaneContext", () => ({
-   useOptionalPaneContext: () => pane,
- }));
- 
--const PI_APP_MODULE = resolve(
--  __dirname,
--  "../../../../../plugins/provider-pi/app.tsx",
--);
--
--async function loadPiPendingInteractions(): Promise<
--  NonNullable<PluginRegistrationSet["pendingInteractions"]>
--> {
-+async function loadPendingInteractions(
-+  pluginId: "provider-pi" | "provider-claude-code",
-+): Promise<NonNullable<PluginRegistrationSet["pendingInteractions"]>> {
-   installPluginRuntime();
-   const module: { default?: unknown } = await import(
--    /* @vite-ignore */ PI_APP_MODULE
-+    /* @vite-ignore */ resolve(
-+      __dirname,
-+      `../../../../../plugins/${pluginId}/app.tsx`,
-+    )
-   );
-   if (!isPluginAppDefinition(module.default)) {
--    throw new Error("provider-pi's app.tsx exports no plugin app definition");
-+    throw new Error(`${pluginId}'s app.tsx exports no plugin app definition`);
-   }
-   return collectPluginAppRegistrations(module.default).pendingInteractions;
- }
-@@ -229,7 +227,7 @@ describe("PluginPendingInteractionComposer", () => {
-   it("submits a numbered pi selection through the shared question form", async () => {
-     setPluginSlotRegistrations(
-       "provider-pi",
--      registrations(await loadPiPendingInteractions()),
-+      registrations(await loadPendingInteractions("provider-pi")),
-     );
-     const data = {
-       requestId: "ui-1",
-@@ -274,6 +272,66 @@ describe("PluginPendingInteractionComposer", () => {
+@@ -274,6 +274,52 @@ describe("PluginPendingInteractionComposer", () => {
      );
    });
  
@@ -334,12 +298,7 @@ index 3cb3f25..2031089 100644
 +    const whole =
 +      "The extension wants to move the old sign-in files of removed plugins into the archive folder of this machine and clear the folder they were in. Should it go on with it now?";
 +    const cut = `${whole.slice(0, 150).trimEnd()}…`;
-+    const showRequest = (
-+      pluginId: string,
-+      rendererId: string,
-+      title: string,
-+      data: JsonValue,
-+    ) =>
++    const showRequest = (data: JsonValue) =>
 +      renderComposer(
 +        <PluginPendingInteractionComposer
 +          collapsedByDefault={false}
@@ -349,7 +308,12 @@ index 3cb3f25..2031089 100644
 +            createdAt: 1,
 +            expiresAt: 2,
 +          }}
-+          request={{ pluginId, rendererId, title, data }}
++          request={{
++            pluginId: "provider-pi",
++            rendererId: "extension-ui",
++            title: cut,
++            data,
++          }}
 +          origin="provider"
 +        />,
 +      );
@@ -359,9 +323,9 @@ index 3cb3f25..2031089 100644
 +      async (method) => {
 +        setPluginSlotRegistrations(
 +          "provider-pi",
-+          registrations(await loadPendingInteractions("provider-pi")),
++          registrations(await loadPiPendingInteractions()),
 +        );
-+        showRequest("provider-pi", "extension-ui", cut, {
++        showRequest({
 +          requestId: "ui-1",
 +          method,
 +          fullTitle: whole,
@@ -374,20 +338,6 @@ index 3cb3f25..2031089 100644
 +        }
 +      },
 +    );
-+
-+    it("shows an MCP server's message once, whole, in the card's header", async () => {
-+      const [form] = await loadPendingInteractions("provider-claude-code");
-+      if (!form) throw new Error("Claude Code registers no MCP request form");
-+      setPluginSlotRegistrations("provider-claude-code", registrations([form]));
-+      showRequest("provider-claude-code", form.id, cut, {
-+        kind: "form",
-+        serverName: "files",
-+        message: whole,
-+        fields: [],
-+      });
-+      expect(screen.getAllByText(whole)).toHaveLength(1);
-+      expect(screen.getByTitle(whole).textContent).toBe(whole);
-+    });
 +  });
 +
    it.each([
@@ -1438,6 +1388,71 @@ index 4a58acc..d0d86ca 100644
                    {slides[index].blurb}
                  </p>
                </div>
+diff --git a/plugins/provider-codex/src/mcp-elicitation-message.test.tsx b/plugins/provider-codex/src/mcp-elicitation-message.test.tsx
+new file mode 100644
+index 0000000..3750858
+--- /dev/null
++++ b/plugins/provider-codex/src/mcp-elicitation-message.test.tsx
+@@ -0,0 +1,59 @@
++// @vitest-environment jsdom
++import { cleanup } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
++import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
++
++const card = vi.hoisted(() => {
++  const whole =
++    "The server wants to move the old sign-in files of removed plugins into the archive folder of this machine and clear the folder they were in. Should it go on with it now?";
++  return {
++    whole,
++    cut: `${whole.slice(0, 150).trimEnd()}…`,
++    registerPromptAbove: vi.fn<(prompt: string) => () => void>(() => () => {}),
++  };
++});
++
++vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@get-bb/plugin-sdk/app")>()),
++  experimental_useQuestionFormHost: () => ({
++    density: "default",
++    promptShownAbove: card.cut,
++    registerPromptAbove: card.registerPromptAbove,
++    shortcuts: new Map(),
++    actionShortcuts: new Map(),
++    registerChoiceHandler: () => () => {},
++    registerActionHandler: () => () => {},
++  }),
++}));
++
++const app = await loadPluginApp(() => import("../app.js"));
++
++afterEach(cleanup);
++
++it("hands an MCP server's long message whole to the card's header and does not repeat it", () => {
++  const registration = app.pendingInteractions.find(
++    (interaction) => interaction.id === "mcp-elicitation",
++  );
++  if (!registration) throw new Error("Missing Codex MCP elicitation renderer");
++  const slot = renderSlot(registration, {
++    interaction: {
++      id: "pint_long_message",
++      threadId: "thr_test",
++      title: card.cut,
++      payload: {
++        kind: "form",
++        serverName: "files",
++        message: card.whole,
++        fields: [],
++      },
++      createdAt: 0,
++      expiresAt: null,
++    },
++    submit: vi.fn<PluginPendingInteractionProps["submit"]>(async () => {}),
++    cancel: vi.fn<PluginPendingInteractionProps["cancel"]>(async () => {}),
++  });
++  expect(slot.getByText("files")).toBeTruthy();
++  expect(slot.queryByText(card.whole)).toBeNull();
++  expect(card.registerPromptAbove).toHaveBeenCalledExactlyOnceWith(card.whole);
++});
 diff --git a/plugins/provider-pi/app.tsx b/plugins/provider-pi/app.tsx
 index 61ac8a5..3a2a345 100644
 --- a/plugins/provider-pi/app.tsx
