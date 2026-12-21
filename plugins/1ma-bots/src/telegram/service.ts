@@ -13,6 +13,7 @@ import {
   tools as proposalTools,
   type ProposalTool,
 } from "../outward/connectors.js";
+import { telegramSource, schedules, proposedTask, type Company } from "./proposals.js";
 import { PHONE_NAME, phoneHash } from "./provision.js";
 import {
   outwardAgentText,
@@ -137,6 +138,7 @@ export interface TelegramHost {
   botRole(botId: string): string;
   // A turn the owner opened by writing in 1ma, in a task no routine started.
   mayConfirm(threadId: string): Promise<boolean>;
+  company?: Company;
   outward?: OutwardHost;
   allGroupMembers?(botId: string): boolean;
   storage(threadId: string): Promise<{ hostId: string; root: string }>;
@@ -187,7 +189,7 @@ export interface WaitingRequest {
 }
 
 export interface TelegramTool<Schema extends z.ZodType = z.ZodType> {
-  name: (typeof TELEGRAM_TOOLS)[number] | ProposalTool;
+  name: (typeof TELEGRAM_TOOLS)[number] | ProposalTool | "bot_propose_task";
   description: string;
   parameters: Schema;
   execute(params: z.output<Schema>, ctx: { threadId: string }): Promise<string>;
@@ -295,6 +297,8 @@ export function createTelegram(host: TelegramHost) {
   let serving: AbortSignal | null = null;
 
   const apiOf = (bot: TelegramBot): TelegramApi => telegramApi(bot.token, host.fetch, host.apiBase);
+  const tasks = schedules(host, store, apiOf);
+  const isCompany = (bot: TelegramBot) => host.company?.policy(bot.botId)?.id === "team-assistant";
   // An album's messages, kept with the one that stands for it (the one with
   // the caption) while it is handled.
   const albums = new WeakMap<TelegramMessage, readonly TelegramMessage[]>();
@@ -315,8 +319,11 @@ export function createTelegram(host: TelegramHost) {
     markdown: string,
     place: Place | null = null,
     sent: (messageId: number) => void = () => {},
+    title?: string,
   ): Promise<void> => {
-    const chunks = chunkTelegramHtml(markdownToTelegramHtml(markdown));
+    const heading = title === undefined ? "" : `<b>${escapeTelegramHtml(title)}</b>\n`;
+    const chunks = chunkTelegramHtml(heading + markdownToTelegramHtml(markdown));
+    if (title !== undefined) markdown = title + "\n" + markdown;
     if (chunks.length === 0) return;
     const where = placed(place);
     if (shouldAttachReplyDocument(markdown, chunks)) {
@@ -420,6 +427,10 @@ export function createTelegram(host: TelegramHost) {
     // The title is the members' text: on a line of its own, never in the
     // line that says who wrote.
     const where = group === null ? [] : [text.groupTitle(inlineUntrusted(group.title))];
+    if (isCompany(bot)) {
+      const names = tasks.activeNames(bot.botId, message.chat.id);
+      if (names.length) where.push(text.activeTasks(names.map((name) => inlineUntrusted(name))));
+    }
     const full = [
       ...(person === null
         ? [
@@ -1246,6 +1257,19 @@ export function createTelegram(host: TelegramHost) {
       );
     if (bot.owner === null) return answer();
     const owned = { ...bot, owner: bot.owner };
+    const data = query.data ?? "";
+    const task = /^t([ads]):([a-f0-9]{32})$/u.exec(data);
+    if (task) {
+      if (
+        query.from.id !== bot.owner.tgId ||
+        query.message?.chat.type !== "private" ||
+        query.message.chat.id !== bot.owner.tgId
+      )
+        return answer();
+      const answered = answer();
+      await tasks.press(bot, query.message.message_id, task[1]!, task[2]!);
+      return answered;
+    }
     const action = OUTWARD_PRESS.exec(query.data ?? "");
     if (action) {
       const answered = answer();
@@ -1493,8 +1517,10 @@ export function createTelegram(host: TelegramHost) {
               store.person(botId, from.id) !== null ||
               (groupTypes.has(message.chat.type) && host.allGroupMembers?.(botId)))
           ) {
-            const language = languageOfChat(current, from.id);
-            await bestEffort(sayIn(apiOf(current), message, language.startFailed));
+            const line = isCompany(current)
+              ? telegramText[telegramLanguage(from.language_code)].companyFailed
+              : languageOfChat(current, from.id).startFailed;
+            await bestEffort(sayIn(apiOf(current), message, line));
           }
         }
         failing.delete(update.update_id);
@@ -1561,15 +1587,17 @@ export function createTelegram(host: TelegramHost) {
     if (bot?.owner == null || bot.state !== "connected") return null;
     if (store.conversationOfThread(threadId, botId) === null) return null;
     const requests = await host.turnRequests(threadId, pick);
-    const key = chatConversationOf(requests, host.pluginId, (hash) =>
-      store.conversationOfInput(hash, botId),
-    );
+    let requesterLanguage: string | undefined;
+    const key = chatConversationOf(requests, host.pluginId, (hash) => {
+      requesterLanguage ??= store.requesterOfInput(hash, botId)?.language;
+      return store.conversationOfInput(hash, botId);
+    });
     if (key === null) return null;
     const conversation = store.conversation(key);
     if (conversation?.threadId !== threadId || host.botOfThread(threadId) !== botId) return null;
     const current = store.bot(botId);
     if (current === null || current.token !== bot.token) return null;
-    return { bot: current, conversation };
+    return { bot: current, conversation, requesterLanguage };
   };
 
   const reported = (threadId: string, work: () => Promise<void>) =>
@@ -1694,6 +1722,19 @@ export function createTelegram(host: TelegramHost) {
     reported(threadId, async () => {
       await settle(threadId);
       if (lastText === null || lastText.trim() === "") return;
+      const result = intakePaused() ? null : tasks.result(threadId);
+      if (result) {
+        const { bot, chatId, key, title } = result;
+        await deliver(
+          apiOf(bot),
+          chatId,
+          lastText,
+          { replyTo: null, topic: topicOf(key) },
+          (id) => noteSent(bot, { botId: bot.botId, chatId, key, threadId }, [id]),
+          title,
+        );
+        return;
+      }
       const found = await answering(threadId, { ended: true });
       if (found === null) return;
       const { bot, conversation } = found;
@@ -1711,7 +1752,10 @@ export function createTelegram(host: TelegramHost) {
       const language = languageOfChat(bot, conversation.chatId);
       const sent = await apiOf(bot).call<TelegramMessage>("sendMessage", {
         chat_id: conversation.chatId,
-        text: language.taskFailed,
+        text: isCompany(bot)
+          ? telegramText[telegramLanguage(found.requesterLanguage || bot.owner?.language)]
+              .companyFailed
+          : language.taskFailed,
         ...placed(placeOf(bot, conversation)),
       });
       noteSent(bot, conversation, [sent.message_id]);
@@ -1779,28 +1823,16 @@ export function createTelegram(host: TelegramHost) {
   // The conversation of the task's current turn and its one writer, while
   // that writer may still write there; null otherwise.
   const turnWriter = async (threadId: string, botId: string, pick: TurnPick = { ended: false }) => {
-    const requests = await host.turnRequests(threadId, pick);
-    const people = new Map<number, Person>();
-    const key = chatConversationOf(requests, host.pluginId, (hash) => {
-      const person = store.requesterOfInput(hash, botId);
-      if (person === null) return null;
-      people.set(person.tgId, person);
-      return store.conversationOfInput(hash, botId);
-    });
-    const conversation = key === null ? null : store.conversation(key);
-    const requester = [...people.values()][0];
+    const source = await telegramSource(host, store, threadId, botId, pick);
     const current = store.bot(botId);
     if (
-      people.size !== 1 ||
-      requester === undefined ||
-      conversation?.botId !== botId ||
-      conversation.threadId !== threadId ||
+      !source ||
       host.botOfThread(threadId) !== botId ||
-      current === null ||
-      !allowedHere(current, conversation.chatId, requester.tgId)
+      !current ||
+      !allowedHere(current, source.conversation.chatId, source.requester.tgId)
     )
       return null;
-    return { bot: current, conversation, requester, requests };
+    return { bot: current, ...source };
   };
 
   const files: FileChannel = {
@@ -1955,6 +1987,12 @@ export function createTelegram(host: TelegramHost) {
   };
 
   const tools: TelegramTool[] = [
+    tool({
+      name: "bot_propose_task",
+      description: packageText.taskTool,
+      parameters: proposedTask,
+      execute: (input, ctx) => tasks.propose(ctx.threadId, proposedTask.parse(input)),
+    }),
     tool({
       name: proposalTools.email,
       description: outwardAgentText.email,
@@ -2155,7 +2193,7 @@ export function createTelegram(host: TelegramHost) {
       });
       const when = (at: number) => `${date.format(at)}, ${time.format(at)}`;
       const name =
-        teamAssistant && alert.name === packageText.daily.name ? words.daily : alert.name;
+        teamAssistant && alert.name === scheduleAlertText.en.daily ? words.daily : alert.name;
       const [title, detail] = words[alert.outcome](name, when(alert.scheduledFor));
       await apiOf(bot).call("sendMessage", {
         chat_id: bot.owner.tgId,

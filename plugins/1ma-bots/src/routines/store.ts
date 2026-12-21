@@ -9,6 +9,7 @@ import { WEBHOOK_WHERE_OPS } from "./orca/webhook-matcher.js";
 import { nextRunAfter, validateTrigger, type RoutineTrigger } from "./schedule.js";
 
 export const ROUTINES_PER_BOT_MAX = 20;
+export const PROPOSALS_PER_BOT_MAX = 5;
 export const RUNS_KEPT = 200;
 
 export const ROUTINE_TABLES = `

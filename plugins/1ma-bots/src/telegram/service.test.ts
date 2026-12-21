@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileAgentText, telegramAgentText, telegramText } from "../../strings.js";
 import { ChatLedger } from "../chat/ledger.js";
 import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
+import { createRoutineScheduler } from "../routines/scheduler.js";
+import { routinesOf, runsOf } from "../routines/store.js";
+import { packages } from "../packages.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
 import { handoffStore } from "../integration-keys.js";
@@ -286,7 +289,15 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     resolveCalls: 0,
   };
   const handoffs = handoffStore(db);
+  const bots = new BotStore(
+    db,
+    () => state.now,
+    INSTALLATION_OWNER,
+    () => {},
+  );
+  const templates = packages(bots, () => state.now);
   const telegram = createTelegram({
+    company: { store: bots, policy: templates.policy },
     db,
     pluginId: PLUGIN,
     now: () => state.now,
@@ -307,9 +318,17 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     botName: (botId) => (botId === "bot_a" ? "Notifier" : "Writer"),
     botRole: () => "sends reports",
     mayConfirm: async () => state.owner,
-    allGroupMembers: () => state.allGroupMembers,
+    allGroupMembers: (botId) => templates.policy(botId)?.allGroupMembers ?? state.allGroupMembers,
     outward: {
-      timezone: () => (state.allowOutward ? "Europe/Berlin" : null),
+      timezone: (botId, tool) => {
+        const policy = templates.policy(botId);
+        if (policy)
+          return policy.approvalRules.outward === "requester-or-responsible" &&
+            policy.toolGrants.includes(tool)
+            ? (policy.timezone ?? null)
+            : null;
+        return state.allowOutward ? "Europe/Berlin" : null;
+      },
       routine: (threadId) => state.routine === threadId,
       send: async (action, config) => {
         writes.push(action);
@@ -490,6 +509,8 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     api,
     files,
     warnings,
+    bots,
+    templates,
     said,
     writes,
     sleeps,
@@ -3469,6 +3490,337 @@ describe("groups", () => {
   };
   const groups = (t: Setup) =>
     t.db.prepare("SELECT chat_id AS id, title FROM telegram_groups").all();
+
+  const controls = (call: Call) =>
+    (
+      call.params.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }
+    ).inline_keyboard.flat();
+  const tap = (
+    t: Setup,
+    card: Call,
+    index: number,
+    message_id: number,
+    from = OWNER,
+    chat: TelegramChat = { id: from.id, type: "private" },
+  ) =>
+    t.deliver({
+      update_id: t.message(from, "").update_id,
+      callback_query: {
+        id: String(t.api.calls.length),
+        from,
+        message: { message_id, chat },
+        data: controls(card)[index]!.callback_data,
+      },
+    });
+
+  it.each([
+    ["ru", "Не получилось. Попробуйте ещё раз."],
+    ["en", "That didn’t work. Please try again."],
+  ])(
+    "uses company failure messages for both start and turn errors in %s",
+    async (language_code, expected) => {
+      const t = setup();
+      const { botId } = t.templates.install(
+        { package: "team-assistant" },
+        { kind: "owner", id: null },
+      );
+      t.owners.set("thr_x", botId);
+      await t.pair("thr_x");
+      const user = { ...IVAN, language_code };
+      t.state.startRefusal = new BotsError("invalid", "unavailable");
+      await t.deliver(membership(t, OWNER, "member"), say(t, user, "@notifier_bot cannot start"));
+      expect(t.api.sent().at(-1)?.params.text).toBe(expected);
+      t.state.startRefusal = null;
+      await t.deliver(say(t, user, "@notifier_bot turn fails"));
+      const { threadId, message } = t.started[0]!;
+      t.turns.set(threadId, t.telegramTurn(threadId, message));
+      await t.telegram.onFailed(threadId);
+      expect(t.api.sent().at(-1)?.params.text).toBe(expected);
+    },
+  );
+
+  it("declines the private proposal without leaving a runnable task", async () => {
+    const t = setup();
+    const { botId } = t.templates.install(
+      { package: "team-assistant" },
+      { kind: "owner", id: null },
+    );
+    t.owners.set("thr_x", botId);
+    await t.pair("thr_x");
+    t.api.results.set("sendMessage", () => ({ message_id: 500 }));
+    const owner = { ...OWNER, language_code: "en" };
+    await t.deliver(t.message(owner, "daily replies"));
+    const { threadId, message } = t.started[0]!;
+    t.turns.set(threadId, t.telegramTurn(threadId, message));
+    await t.call(
+      "bot_propose_task",
+      { name: "Replies", cron: "0 9 * * 1-5", instructions: "Check replies" },
+      threadId,
+    );
+    const card = t.api.sent().at(-1)!;
+    expect(card.params.text).toBe(
+      "<b>Turn on this scheduled task?</b>\n<b>Replies</b>\nWeekdays at 09:00\nCheck replies",
+    );
+    expect(controls(card).map((b) => b.text)).toEqual(["Turn on", "Decline"]);
+    await tap(t, card, 1, 500, owner);
+    await tap(t, card, 0, 500, owner);
+    expect(routinesOf(t.bots, botId)).toHaveLength(0);
+    expect(t.api.sent("editMessageText").at(-1)?.params.text).toContain("<b>Declined</b>");
+  });
+
+  it("gives a fresh company turn only the active task names of this chat", async () => {
+    const t = setup();
+    const { botId } = t.templates.install(
+      { package: "team-assistant" },
+      { kind: "owner", id: null },
+    );
+    t.owners.set("thr_x", botId);
+    await t.pair("thr_x");
+    const other = { ...GROUP, id: -100501 };
+    await t.deliver(
+      membership(t, OWNER, "member"),
+      membership(t, OWNER, "member", other),
+      t.message(OWNER, "schedule private"),
+      say(t, IVAN, "@notifier_bot schedule sales"),
+    );
+    let next = 500;
+    t.api.results.set("sendMessage", () => ({ message_id: next++ }));
+    const propose = async (index: number, name: string) => {
+      const { threadId, message } = t.started[index]!;
+      t.turns.set(threadId, t.telegramTurn(threadId, message));
+      await t.call(
+        "bot_propose_task",
+        { name, cron: "0 9 * * *", instructions: "Report" },
+        threadId,
+      );
+      return t.api.sent().at(-1)!;
+    };
+    await tap(t, await propose(0, "Private [notes]"), 0, 500);
+    await tap(t, await propose(1, "Sales summary"), 0, 501);
+    await propose(1, "Pending");
+    await t.deliver(
+      say(t, IVAN, "@notifier_bot stop the summary"),
+      say(t, IVAN, "@notifier_bot list tasks", { chat: other }),
+      t.message(OWNER, "list tasks"),
+    );
+    const group = t.started[2]!.message;
+    expect(group.split("\n")).toContain(
+      '[Active tasks in this chat. Use the exact name to change or stop a task. Names: "Sales summary"]',
+    );
+    expect(group).not.toMatch(/Private|Pending/u);
+    expect(t.started[3]!.message).not.toMatch(/Active tasks|Private|Sales summary|Pending/u);
+    const dm = t.sentToThreads[0]!.message;
+    expect(dm).toContain('Names: "Private notes"]');
+    expect(dm).not.toMatch(/Sales summary|Pending/u);
+    const { threadId } = t.started[2]!;
+    t.turns.set(threadId, t.telegramTurn(threadId, group));
+    await t.call(
+      "bot_propose_task",
+      { name: "Sales summary", cron: "stop", instructions: "stop" },
+      threadId,
+    );
+    expect(controls(t.api.sent().at(-1)!).map((b) => b.text)).toEqual(["Остановить"]);
+  });
+
+  it("only lets the responsible person activate, change or stop a company task and sends one result to its group", async () => {
+    const t = setup();
+    const { botId } = t.templates.install(
+      { package: "team-assistant" },
+      { kind: "owner", id: null },
+    );
+    t.owners.set("thr_x", botId);
+    await t.pair("thr_x");
+    await t.deliver(membership(t, OWNER, "member"));
+    let next = 500;
+    t.api.results.set("sendMessage", () => ({ message_id: next++ }));
+    await t.deliver(say(t, IVAN, "@notifier_bot schedule replies"));
+    const { threadId, message } = t.started[0]!;
+    t.turns.set(threadId, t.telegramTurn(threadId, message));
+    const propose = async (cron: string) => {
+      await t.call(
+        "bot_propose_task",
+        { name: "Replies", cron, instructions: cron === "stop" ? "stop" : "Check <replies>" },
+        threadId,
+      );
+      return t.api.sent().at(-1)!;
+    };
+    const first = await propose("0 9 * * 1-5");
+    expect(first.params).toMatchObject({
+      chat_id: OWNER.id,
+      parse_mode: "HTML",
+      text: "<b>Включить задачу по расписанию?</b>\nЗапрос от @ivan\n<b>Replies</b>\nПо будням в 09:00\nРезультат в группу «Team»\nCheck &lt;replies&gt;",
+    });
+    expect(controls(first).map((b) => b.text)).toEqual(["Включить", "Отклонить"]);
+    const routine = () => routinesOf(t.bots, botId)[0]!;
+    await tap(t, first, 0, 500, IVAN);
+    await tap(t, first, 0, 500, OWNER, GROUP);
+    await tap(t, first, 0, 501);
+    expect(routine().enabled).toBe(false);
+    await tap(t, first, 0, 500);
+    expect(routine().enabled).toBe(true);
+    const on = t.api.sent("editMessageText").at(-1)!;
+    expect(on.params.text).toContain("<b>Задача включена</b>");
+    expect(controls(on).map((b) => b.text)).toEqual(["Остановить"]);
+    const runs: string[] = [];
+    const scheduler = createRoutineScheduler({
+      store: t.bots,
+      now: () => t.state.now,
+      pausedAll: async () => false,
+      start: async (task) => {
+        runs.push(task.message);
+        const threadId = `thr_run${runs.length}`;
+        t.owners.set(threadId, task.botId);
+        t.turns.set(threadId, t.telegramTurn(threadId, task.message));
+        return {
+          threadId,
+          settings: {
+            projectId: "proj_a",
+            providerId: null,
+            model: "test",
+            permissionMode: "auto",
+          },
+        };
+      },
+      sleep: async () => {},
+      findStarted: async () => null,
+      task: async (threadId) => ({
+        row: {
+          threadId,
+          status: "idle",
+          queuedWork: "none",
+          hasPendingInteraction: false,
+          archivedAt: null,
+        },
+        below: [],
+      }),
+      stop: async () => {},
+      retryHandoff: async () => ({ kind: "re-run" }),
+      alert: async () => {},
+      notify: async () => {},
+      markDone: () => {},
+      tidy: () => {},
+      warn: (message) => t.warnings.push(message),
+    });
+    t.state.now = routine().nextRunAt!;
+    await scheduler.sweep();
+    expect(runs).toEqual(["Check <replies>"]);
+    await t.telegram.onIdle("thr_run1", "Three replies");
+    await t.telegram.onIdle("thr_run1", "Duplicate");
+    await scheduler.noteChange("thr_run1");
+    expect(
+      t.api
+        .sent()
+        .filter((c) => c.params.chat_id === GROUP.id)
+        .slice(1),
+    ).toMatchObject([{ params: { text: "<b>Replies</b>\nThree replies" } }]);
+    const edit = await propose("0 10 * * 1-5");
+    expect(edit.params.text).toContain("<b>Изменить задачу по расписанию?</b>");
+    expect(controls(edit).map((b) => b.text)).toEqual(["Подтвердить", "Отклонить"]);
+    await tap(t, edit, 1, 502);
+    expect(t.api.sent("editMessageText").at(-1)?.params.text).toContain("<b>Отклонено</b>");
+    await tap(t, edit, 0, 502);
+    expect(routine().trigger).toMatchObject({ cron: "0 9 * * 1-5" });
+    const change = await propose("0 11 * * 1-5");
+    expect(routine().trigger).toMatchObject({ cron: "0 9 * * 1-5" });
+    await tap(t, change, 0, 503);
+    expect(routine().trigger).toMatchObject({ cron: "0 11 * * 1-5" });
+    expect(routinesOf(t.bots, botId)).toHaveLength(1);
+    await tap(t, on, 0, 500);
+    expect(routine().enabled).toBe(true);
+    const id = routine().id;
+    t.state.now = routine().nextRunAt!;
+    await scheduler.sweep();
+    expect(runsOf(t.bots, id).at(-1)).toMatchObject({ threadId: "thr_run2", status: "running" });
+    const stop = await propose("stop");
+    expect(controls(stop).map((b) => b.text)).toEqual(["Остановить"]);
+    await tap(t, stop, 0, 504, IVAN);
+    expect(routine().enabled).toBe(true);
+    await tap(t, stop, 0, 504);
+    expect(t.api.sent("editMessageText").at(-1)?.params.text).toContain(
+      "<b>Задача остановлена</b>",
+    );
+    const sent = t.api.sent().length;
+    await scheduler.noteChange("thr_run2");
+    await t.telegram.onIdle("thr_run2", "Late result");
+    expect(runsOf(t.bots, id).at(-1)?.status).toBe("succeeded");
+    expect(t.api.sent()).toHaveLength(sent);
+    expect(routinesOf(t.bots, botId)).toHaveLength(0);
+    await tap(t, first, 0, 500);
+    expect(routinesOf(t.bots, botId)).toHaveLength(0);
+  });
+
+  it("takes a company task only from a real Telegram turn and leaves it off in the company zone", async () => {
+    const t = setup();
+    const { botId: id } = t.templates.install(
+      { package: "team-assistant" },
+      { kind: "owner", id: null },
+    );
+    t.owners.set("thr_x", id);
+    await t.pair("thr_x");
+    t.api.results.set("sendMessage", () => ({ message_id: 500 }));
+    const input = { name: "Replies", cron: "0 9 * * 1-5", instructions: "Check replies" };
+    await expect(t.call("bot_propose_task", input, "thr_x")).rejects.toThrow();
+    await t.deliver(t.message(OWNER, "Please schedule this"));
+    const thread = t.started[0]!.threadId;
+    t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+    for (const extra of [
+      { enabled: true },
+      { timezone: "UTC" },
+      { chatId: 42 },
+      { cron: "* * * * *" },
+      { instructions: "x".repeat(2401) },
+    ])
+      await expect(t.call("bot_propose_task", { ...input, ...extra }, thread)).rejects.toThrow();
+    await t.call("bot_propose_task", input, thread);
+    expect(routinesOf(t.bots, id)).toMatchObject([
+      {
+        name: input.name,
+        message: input.instructions,
+        enabled: false,
+        nextRunAt: null,
+        proposedByThreadId: thread,
+        trigger: { cron: input.cron, timezone: "Europe/Berlin" },
+      },
+    ]);
+  });
+
+  it("the bundled company bot posts a webhook once for its requester and never for another member", async () => {
+    const t = setup();
+    const actor = { kind: "owner", id: null } as const;
+    const { botId } = t.templates.install({ package: "team-assistant" }, actor);
+    t.owners.set("thr_x", botId);
+    await t.pair("thr_x");
+    await t.deliver(membership(t, OWNER, "member"));
+    t.api.results.set("sendMessage", () => ({ message_id: 500 }));
+    t.telegram.configureConnector(
+      botId,
+      "webhook",
+      "WEBHOOK_URL='https://example.org/orders'\nWEBHOOK_TOKEN='sentinel-token'",
+    );
+    await t.deliver(say(t, STRANGER, "@notifier_bot send"));
+    const thread = t.started[0]!.threadId;
+    t.turns.set(thread, t.telegramTurn(thread, t.started[0]!.message));
+    await t.call("bot_propose_webhook", { body: "{}" }, thread);
+    const card = t.api.sent().at(-1)!.params;
+    const button = (card.reply_markup as { inline_keyboard: { callback_data: string }[][] })
+      .inline_keyboard[0]![0]!;
+    const press = (from: TelegramUser) =>
+      t.deliver({
+        update_id: t.message(from, "").update_id,
+        callback_query: {
+          id: "click",
+          from,
+          message: { message_id: 500, chat: GROUP },
+          data: button.callback_data,
+        },
+      });
+    t.templates.install({ package: "team-assistant" }, actor);
+    await press(IVAN);
+    expect(t.writes).toEqual([]);
+    await press(STRANGER);
+    await press(STRANGER);
+    expect(t.writes).toEqual([{ kind: "webhook", url: "https://example.org/orders", body: "{}" }]);
+  });
 
   describe("outward actions", () => {
     const mail = {

@@ -8072,7 +8072,10 @@ describe("ready bot packages", () => {
       () => {},
     );
   describe("private schedule alerts", () => {
-    async function fixture(language: string, definition: unknown = "team-assistant") {
+    async function fixture(
+      language: string,
+      definition: unknown = { ...pkg, id: "team-assistant" },
+    ) {
       const messages: unknown[] = [];
       let stop: () => void;
       const t = setup(
@@ -8329,8 +8332,15 @@ describe("ready bot packages", () => {
     expect(definition).toMatchObject({
       name: "Team assistant",
       allGroupMembers: true,
-      approvalRules: pkg.approvalRules,
-      routines: [{ name: "Daily summary", cron: "0 17 * * *" }],
+      version: 2,
+      timezone: "Europe/Berlin",
+      approvalRules: { outward: "requester-or-responsible" },
+      toolGrants: expect.arrayContaining([
+        "bot_propose_email",
+        "bot_propose_webhook",
+        "bot_propose_task",
+      ]),
+      routines: [],
     });
     const empty = setup();
     const copy = await install(empty, definition);
@@ -8340,9 +8350,34 @@ describe("ready bot packages", () => {
       instructions: definition.instructions,
       memory: definition.memorySeed,
     });
-    expect(routinesOf(storeOf(empty), copy.botId)).toMatchObject([
-      { enabled: false, message: definition.routines[0]!.message },
-    ]);
+    expect(routinesOf(storeOf(empty), copy.botId)).toEqual([]);
+  });
+  it("upgrades the company assistant and keeps staff and pending approvals on re-import", async () => {
+    const t = setup();
+    const { botId } = await install(t, { ...pkg, id: "team-assistant" });
+    const store = storeOf(t);
+    const tg = new TelegramStore(store.database);
+    tg.connect({
+      botId,
+      token: "sentinel",
+      username: "test_bot",
+      tgBotId: 91,
+      offset: 1,
+      at: START,
+    });
+    tg.claim(botId, { tgId: 42, name: "Owner", language: "en" });
+    tg.addPerson(botId, 42, { tgId: 43, name: "Member", username: null }, START);
+    expect(await install(t, "team-assistant")).toEqual({ botId, version: 2, conflicts: [] });
+    store.database
+      .prepare(
+        "INSERT INTO outward_cards(id,bot_id,chat_id,thread_id,snapshot,expires_at) VALUES(?,?,43,'thr_chat','{}',?)",
+      )
+      .run("card", botId, START + DAY);
+    await install(t, "team-assistant");
+    expect(tg.person(botId, 43)?.name).toBe("Member");
+    expect(
+      store.database.prepare("SELECT status FROM outward_cards WHERE id='card'").get(),
+    ).toEqual({ status: "pending" });
   });
   it("updates managed fields and rules in place without exporting company data or losing access decisions", async () => {
     const t = setup();

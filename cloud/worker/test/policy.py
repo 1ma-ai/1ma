@@ -187,6 +187,18 @@ class Policy(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.request(params), self.result)
                 self.assertEqual(self.calls.pop(), params)
 
+    async def test_scheduled_task_bound_to_current_chat(self):
+        args = {"name": "Replies", "cron": "0 9 * * *", "instructions": "Check replies"}
+        self.tools.append({"name": "bot_propose_task", "description": "from host",
+                           "inputSchema": {"type": "object", "properties": {k: {} for k in args}}})
+        for extra in ({"enabled": True}, {"timezone": "UTC"}, {"chatId": 1},
+                      {"name": []}, {"instructions": "x" * 2401}, {"cron": ""}):
+            self.assertIsNone(await self.request({"name": "bot_propose_task", "arguments": {**args, **extra}}))
+        self.assertFalse(self.calls)
+        params = {"name": "bot_propose_task", "arguments": args}
+        self.assertEqual(await self.request(params), self.result)
+        self.assertEqual(self.calls, [params])
+
     async def test_argument_boundary(self):
         for args in (None, [], "{}", 1):
             with self.subTest(kind=type(args).__name__):

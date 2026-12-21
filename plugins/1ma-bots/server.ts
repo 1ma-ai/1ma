@@ -2372,6 +2372,7 @@ export default function botsPlugin(
   };
 
   const telegram = createTelegram({
+    company: { store, policy: templates.policy },
     outward: {
       timezone: (botId, tool) => {
         const policy = templates.policy(botId);

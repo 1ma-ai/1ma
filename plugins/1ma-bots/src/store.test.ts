@@ -160,6 +160,7 @@ describe("a database of an earlier version", () => {
       "routine_run_threads",
       "routine_runs",
       "routines",
+      "telegram_schedules",
       "thread_assignment_decisions",
       "thread_chains",
     ]);

@@ -54,6 +54,39 @@ function visit(url, body) {
     req.end(JSON.stringify(body));
   });
 }
+function webhookReply({ messages, tools }) {
+  const request = messages.findLast((m) => m.role === "user");
+  if (!JSON.stringify(request ?? "").includes("WEBHOOK_TURN")) return;
+  const result = messages.find((m) => m.role === "tool" && m.tool_call_id === "call_webhook");
+  if (result) {
+    const reply = JSON.stringify(result.content);
+    console.log("Webhook proposal result", {
+      pending: reply.includes("pending"),
+      refused: reply.includes("No approval card"),
+      denied: reply.includes("Denied by worker policy"),
+      missing: reply.includes("not a function") || reply.includes("undefined"),
+    });
+    return "Proposal complete";
+  }
+  // OpenCode 2.6.4 exposes the conversation MCP server through Code Mode.
+  if (!tools?.some((t) => t.function.name === "execute")) {
+    if (tools?.length) console.log("Webhook proposal missing Code Mode");
+    return "Webhook tool unavailable";
+  }
+  const code = 'return await tools.conversation.bot_propose_webhook({ body: "{}" })';
+  return {
+    role: "assistant",
+    content: null,
+    tool_calls: [
+      {
+        id: "call_webhook",
+        type: "function",
+        function: { name: "execute", arguments: JSON.stringify({ code }) },
+      },
+    ],
+  };
+}
+
 export async function fixtures() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   const telegram = fakeTelegram();
@@ -69,7 +102,7 @@ export async function fixtures() {
       assert.equal(req.url, "/v1/chat/completions");
       const input = JSON.parse(body);
       assert.equal(input.model, "fixture");
-      const media = mediaReply(input);
+      const media = webhookReply(input) ?? mediaReply(input);
       asked ||= body.includes("How many minutes in two hours");
       res.setHeader("content-type", "application/json");
       res.end(
