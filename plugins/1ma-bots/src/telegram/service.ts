@@ -427,6 +427,10 @@ export function createTelegram(host: TelegramHost) {
     // The title is the members' text: on a line of its own, never in the
     // line that says who wrote.
     const where = group === null ? [] : [text.groupTitle(inlineUntrusted(group.title))];
+    if (isCompany(bot)) {
+      const names = tasks.activeNames(bot.botId, message.chat.id);
+      if (names.length) where.push(text.activeTasks(names.map((name) => inlineUntrusted(name))));
+    }
     const full = [
       ...(person === null
         ? [

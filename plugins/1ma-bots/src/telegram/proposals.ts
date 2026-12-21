@@ -172,6 +172,20 @@ export function schedules(
   telegram: TelegramStore,
   apiOf: (bot: TelegramBot) => TelegramApi,
 ) {
+  function activeNames(botId: string, chatId: number) {
+    const store = host.company?.store;
+    if (!store) return [];
+    return store.database
+      .prepare<[string, string, number], { name: string }>(
+        `SELECT r.name FROM routines r JOIN telegram_schedules s
+         ON s.owner_id = r.owner_id AND s.routine_id = r.id
+         WHERE r.owner_id = ? AND r.bot_id = ? AND s.chat_id = ? AND r.enabled = 1
+         ORDER BY r.name`,
+      )
+      .all(store.owner, botId, chatId)
+      .map((row) => row.name);
+  }
+
   async function propose(threadId: string, input: Task) {
     const botId = host.requireBot(threadId);
     const source = await telegramSource(host, telegram, threadId, botId);
@@ -304,8 +318,8 @@ export function schedules(
         return;
       const state = stop ? "stopped" : action === "a" ? "on" : "declined";
       store.transaction(() => {
-        if (state === "declined") {
-          if (routine.proposedByThreadId !== null) deleteRoutine(store, routine.id);
+        if (state !== "on") {
+          if (stop || routine.proposedByThreadId !== null) deleteRoutine(store, routine.id);
           else
             store.database
               .prepare(
@@ -314,25 +328,23 @@ export function schedules(
               .run(store.owner, routine.id);
           return;
         }
-        if (state === "on") {
-          updateRoutine(
-            store,
-            routine.id,
-            {
-              trigger: { type: "schedule", cron: card.task.cron, timezone: card.timezone },
-              message: card.task.instructions,
-            },
-            host.now(),
-          );
-        }
-        const updated = setRoutineEnabled(store, routine.id, state === "on", host.now());
+        updateRoutine(
+          store,
+          routine.id,
+          {
+            trigger: { type: "schedule", cron: card.task.cron, timezone: card.timezone },
+            message: card.task.instructions,
+          },
+          host.now(),
+        );
+        const updated = setRoutineEnabled(store, routine.id, true, host.now());
         card.revision = revision(updated);
         card.token = token();
         store.database
           .prepare(
             "UPDATE telegram_schedules SET pending=NULL,active=? WHERE owner_id=? AND routine_id=?",
           )
-          .run(stop ? null : JSON.stringify(card), store.owner, routine.id);
+          .run(JSON.stringify(card), store.owner, routine.id);
       });
       return apiOf(bot).call<void>("editMessageText", {
         ...render(bot, telegram, row, card, state),
@@ -368,5 +380,5 @@ export function schedules(
     if (!claimed.changes) return null;
     return { bot, title: routine.name, chatId: row.chat_id, key: row.conversation_key };
   }
-  return { propose, press, result };
+  return { activeNames, propose, press, result };
 }
