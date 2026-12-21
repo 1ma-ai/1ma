@@ -34,7 +34,7 @@ Have the environment's startup run `/opt/1ma-control/start` once as root at boot
 
 ## Release
 
-A fresh installation cannot buy until a release is promoted. Once, configure the GitHub CLI under the controller account with read access to workflow runs and artifacts. Set up storage, a whole domain as a primary DNS zone in the same project, policy and canary in private config.json and restart the controller. Example fields with illustrative prices and an inert endpoint follow.
+A fresh installation cannot buy until a release is promoted. Configure the GitHub CLI under the controller account with a fine-grained token for `1ma-ai/1ma` only. Grant **Actions → Read-only** for workflow runs and artifacts. Set up storage, a whole domain as a primary DNS zone in the same project, policy and canary in private config.json and restart the controller. Example fields with illustrative prices and an inert endpoint follow.
 
 ```json
 {

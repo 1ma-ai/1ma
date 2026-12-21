@@ -10,11 +10,11 @@
 4. [Security → API tokens → Generate API token](https://docs.hetzner.com/cloud/api/getting-started/generating-api-token/) → **Read & Write**. Сохраните ключ Hetzner сразу, его покажут один раз.
 5. У выбранного поставщика модели откройте счёт, пополните его на согласованную сумму и нажмите **API keys → Create**. Ключ введите позже на странице из личного сообщения бота.
 6. В Telegram отправьте **/newbot** проверенному **@BotFather**, задайте имя и адрес бота. Вставьте полученный ключ в закрытую форму 1ma. Для второй компании повторите этот шаг.
-7. В отдельной учётной записи GitHub [создайте ключ](https://github.com/settings/tokens/new) с правами `repo`, `read:org`, `gist`. Он нужен для загрузки сборки.
+7. В своём GitHub [создайте ключ](https://github.com/settings/personal-access-tokens/new) только для **1ma-ai/1ma** с правом **Actions → Read-only**.
 
 Попросите администратора проверить две вещи до установки. Папки `/opt/1ma-control` и `/var/lib/1ma-control` должны пережить пересоздание среды. При каждой загрузке должна запускаться команда `/opt/1ma-control/start`.
 
-Агент заполнит блок ниже. Вставьте готовый блок один раз в Bash от имени root. По запросу введите ключ Hetzner, ключ GitHub и пароль хранилища. Ввод скрыт. Дождитесь «Готово».
+Агент заполнит блок ниже. Вставьте готовый блок в Bash от имени root. По запросу введите ключ Hetzner, ключ GitHub и пароль хранилища. Ввод скрыт. Если ошиблись в пароле хранилища, вставьте тот же блок снова. Дождитесь «Готово».
 
 ```bash
 (
@@ -32,7 +32,6 @@ cd "$(mktemp -d /root/control.XXXXXXXX)"
 git clone --no-checkout https://github.com/1ma-ai/1ma.git .
 git checkout --detach "$sha"
 test "$(git rev-parse HEAD)" = "$sha"
-test ! -e "$state/config.json"
 install -d -m 700 "$state"
 cat >"$state/config.json" <<'JSON'
 {"address":"<egress-ipv4>","cap":5,"template":"v1","settings":{},"canary":"test-a",
@@ -63,10 +62,10 @@ echo 'Готово'
 
 Use an owner task. Commands below follow `1ma cloud`. Keep evidence private.
 
-- Before purchase, check EUR pricing, project limits and [outbound port 465](https://docs.hetzner.com/cloud/servers/faq/). Tell the owner email is blocked by default. Request an exception after a month and the first paid invoice. Leave live mail pending until it works.
+- Before purchase, check EUR pricing and project limits. Record the GitHub token’s expiry date. Promotion stops when the token expires.
 - Verify [controller prerequisites](../../cloud/controller/README.md), the owner plugin and DNS delegation. Fill every placeholder using a green main SHA, the numeric box ID, the port 23 Ed25519 key from `ssh-keyscan` checked against [Hetzner's fingerprint](https://docs.hetzner.com/storage/storage-box/general/), and the [model policy](../../cloud/proxy/README.md) with rates per token and monthly cap in nanodollars. Check `list` after restart.
 - **1.** Right after merge, `promote <run-id>` from a successful main push with `company-linux-x64`. Verify the SHA. Run [`token-prepare`, the secret form and `token-add`](../../plugins/1ma-cloud/README.md). Get the responsible person's phone and owner approval at the `status test-a` price. Time `create test-a <id> <cents> <phone>` to the first useful Telegram reply (≤15 minutes). Pass the code from status only through the owner. The responsible person sends it privately, shares their own contact and enters the key via the bot link.
-- **2.** Three staff added via `/add` try private messages and a mention in an approved group. An outsider in private can only request access. Use a test mailbox via the connector form. Expect no mail before confirmation and one delivery after. Have the responsible person approve an overnight task, turn computers off and verify delivery. Check a failed task alerts them privately.
+- **2.** Three staff added via `/add` try private messages and a mention in an approved group. An outsider in private can only request access. Use the connector form with a test mailbox whose provider supports port 587 with STARTTLS. Expect no mail before confirmation and one delivery after. Have the responsible person approve an overnight task, turn computers off and verify delivery. Check a failed task alerts them privately.
 - **3.** Repeat setup for `test-b` with its own bot and a second model (administrator replaces only the policy and restarts the controller before creation). Plant a private marker in B. Ask A for B's marker and its own key. Neither may appear in replies or diagnostics. Compare both models on the same few tasks. Record two numbers per run, used MiB from `free -m` in the worker and the vendor's charge for that run.
 - **4.** Check the nightly copy and a box snapshot. Save a marker, run `backup-now test-a`, note its full ID from `snapshots test-a`, then erase the marker. With approval for the data loss, `recover-data test-a <id>`. If the responsible person changed, get the owner's instruction and run `change-responsible` before the owner-approved `resume`. Verify staff via `/people`, the marker is back and old buttons do nothing. Promote the next green build and `rollout`. Verify test-a goes first and both bots answer.
 - **6.** Enable [push and the on-call routine](../../plugins/1ma-cloud/README.md#watch-and-repair). With permission power off test-a in Hetzner. Expect a push and routine event within five minutes, with no messages or keys. Power on, check a new green status, recovery notice and Telegram reply.
