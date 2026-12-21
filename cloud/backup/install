@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 os.umask(0o077)
 try:
@@ -21,7 +22,15 @@ try:
     with Path("/etc/1ma-backup.env").open("x") as env:
         env.write(f"RESTIC_REPOSITORY=sftp://{user}@{host}:23/repo\n"
                   f"RESTIC_PASSWORD={secret}\nSFTP_PASSWORD={password}\n")
-    subprocess.run(["/opt/1ma-backup/backup", "init"], check=True,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # A new sub-account's hostname can take a few minutes to resolve.
+    for attempt in range(7):
+        try:
+            subprocess.run(["/opt/1ma-backup/backup", "init"], check=True, timeout=30,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 6:
+                raise
+            time.sleep(20)
 except Exception:
     sys.exit("backup-install-failed")

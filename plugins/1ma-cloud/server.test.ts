@@ -92,6 +92,8 @@ it("only forwards typed calls and returns no controller credentials", async () =
     ]);
     expect(rejected.exitCode).toBe(1);
     expect(rejected.stderr).toContain("provider refused");
+    expect(rejected.stderr).toContain("fresh request ID");
+    expect(rejected.stderr).toContain("every few minutes");
     fetcher.mockRejectedValueOnce(Error(secrets.join(" ")));
     expect(JSON.stringify(await harness.behavior.callAgentTool("cloud_list", {}))).not.toContain(
       "SENTINEL",

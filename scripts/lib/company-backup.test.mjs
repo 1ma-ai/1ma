@@ -780,3 +780,55 @@ test("failed hold after publication stays fenced, even on a retry", (t) => {
   assert.ok(existsSync(join(root, state, "blocked")));
   assert.doesNotMatch(readFileSync(join(dir, "units"), "utf8"), /start 1ma-proxy.service/);
 });
+
+for (const available of [true, false]) {
+  test(
+    "backup installation waits for storage and " + (available ? "recovers" : "fails closed"),
+    () => {
+      const result = spawnSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          `
+import runpy, subprocess, sys
+from unittest.mock import patch, mock_open
+available = sys.argv[1] == "true"
+attempts = []
+def init(cmd, **kwargs):
+    assert cmd == ["/opt/1ma-backup/backup", "init"]
+    attempts.append(kwargs.get("timeout"))
+    if len(attempts) < 3 or not available:
+        raise subprocess.CalledProcessError(1, cmd)
+with patch("pathlib.Path.open", mock_open()), patch("subprocess.run", init), patch("time.sleep") as sleep:
+    try:
+        runpy.run_path("cloud/backup/install")
+    except SystemExit as error:
+        assert not available and str(error) == "backup-install-failed"
+    else:
+        assert available and len(attempts) == 3
+    assert len(attempts) >= 3 and sleep.call_count == len(attempts) - 1
+    pauses = sum(call.args[0] for call in sleep.call_args_list)
+    assert 0 < pauses and pauses + sum(attempts) < 600
+    assert available or pauses >= 120
+`,
+          String(available),
+        ],
+        {
+          encoding: "utf8",
+          input: JSON.stringify({
+            backup: {
+              username: "u123-sub1",
+              server: "u123-sub1.your-storagebox.de",
+              hostKey: "ssh-ed25519 " + "A".repeat(68),
+              password: "a".repeat(48) + "Aa1!",
+              resticPassword: "b".repeat(64),
+            },
+          }),
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "");
+    },
+  );
+}
