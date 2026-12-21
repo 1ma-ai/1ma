@@ -18,6 +18,10 @@ import type {
   PluginSidebarThreadRowStatus,
 } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import {
+  SIDEBAR_HOVER_ACTIONS_CLASS,
+  SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
+} from "@/components/ui/sidebar-hover-actions";
 import { makePluginProject, makeSidebarThread } from "../app/model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../app/preferences/preferences-sync.js";
 import { defaultPreferences } from "../shared/preferences.js";
@@ -681,6 +685,56 @@ describe("a click on a bot", () => {
     await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_bot"));
   });
 
+  // Opening a task shows where it is in this window only, as bb's groups do.
+  it.each([
+    ["a folded bot", ["bot_m"]],
+    ["a folded section", ["section:sec_dev"]],
+    ["the folded block", ["bots"]],
+    ["all three", ["bots", "section:sec_dev", "bot_m"]],
+  ])("shows a conversation opened elsewhere inside %s and saves no fold", async (_name, folded) => {
+    const props = (activeThreadId: string | null) => ({
+      activeThreadId,
+      activeProjectId: null,
+      isCompactViewport: false,
+      onNavigate: vi.fn(),
+      experimental_scrollElement: scrollElement,
+    });
+    const writes: unknown[] = [];
+    const view = render({
+      bots: () => ({
+        bots: [{ ...marketer(), sectionId: "sec_dev" }],
+        sections: [{ id: "sec_dev", name: "Dev" }],
+      }),
+      activeThreadId: "thr_plain",
+      preferences: { collapsedBots: folded },
+      setPreference: (input) => {
+        writes.push(input);
+        return input;
+      },
+    });
+    await waitFor(() => expect(document.querySelector("[data-1ma-bots-block]")).not.toBeNull());
+    await screen.findByText("Plain chat");
+    expect(threadIdsInList()).not.toContain("thr_bot");
+    view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
+    await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_bot"));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(writes).toEqual([]);
+  });
+
+  it("on load it shows the bot of the open conversation, still folded", async () => {
+    render({
+      bots: () => ({
+        bots: [{ ...marketer(), sectionId: "sec_dev" }],
+        sections: [{ id: "sec_dev", name: "Dev" }],
+      }),
+      activeThreadId: "thr_bot",
+      preferences: { collapsedBots: ["bots", "section:sec_dev", "bot_m"] },
+    });
+    await screen.findByText("Marketer");
+    expect(botElement("bot_m").querySelector("[data-1ma-bot-current]")).not.toBeNull();
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+  });
+
   it("says why it could not open", async () => {
     const view = render({
       bots: () => ({ bots: [marketer()] }),
@@ -966,6 +1020,35 @@ describe("the owner's review of the bots block: a bot is drawn like a parent thr
     );
     fireEvent.click(screen.getByRole("button", { name: strings.expand("Marketer") }));
     expect(threadIdsIn(botElement("bot_m"))).toEqual(["thr_bot", "thr_bot_child"]);
+  });
+
+  it("shows where the keyboard is, also on the bot whose conversation is open", async () => {
+    render({ bots: () => ({ bots: [marketer()] }), activeThreadId: "thr_bot" });
+    await screen.findByText("Marketer");
+    const classes = screen.getByRole("button", { name: strings.openBot("Marketer") }).classList;
+    expect(classes).toContain("focus-visible:ring-2");
+    expect(classes).toContain("ring-sidebar-ring");
+    expect(classes).toContain("ring-inset");
+  });
+
+  it("changes Done and the hidden bots on hover as fast as the rows", async () => {
+    render({
+      bots: () => ({
+        bots: [
+          { ...marketer(), threads: [chat("thr_bot"), chat("thr_plain", true)] },
+          { ...marketer(true), id: "bot_h", name: "Hidden", threads: [] },
+        ],
+      }),
+    });
+    await screen.findByText("Marketer");
+    const summaries = [
+      (await screen.findByText(strings.done(1))).closest("button")!,
+      screen.getByText(strings.hiddenBots(1)).closest("button")!,
+    ];
+    for (const { classList } of summaries) {
+      expect(classList).toContain("transition-none");
+      expect(classList).not.toContain("transition-colors");
+    }
   });
 
   it("under the name it shows the bot's role, as Bots Sidebar does", async () => {
@@ -1753,6 +1836,41 @@ describe("bot sections", () => {
         expect.objectContaining({ key: "collapsedBots", value: ["section:sec_dev"] }),
       ),
     );
+  });
+
+  // As in a task section: the menu takes the status's place on hover, and
+  // without hover the status stands alone.
+  it("folded, its status gives way to its menu instead of lying under it", async () => {
+    render({
+      bots: withDev,
+      threads: THREADS.map((thread) =>
+        thread.id === "thr_plain"
+          ? makeSidebarThread({ ...thread, hasPendingInteraction: true } as Parameters<
+              typeof makeSidebarThread
+            >[0])
+          : thread,
+      ),
+      preferences: { collapsedBots: ["section:sec_dev"] },
+    });
+    await screen.findByText("Marketer");
+    const status = await waitFor(() => {
+      const found = sectionElement()?.querySelector("[data-sidebar-collapsed-activity-edge]");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(status.querySelector('[data-thread-status-glyph="waiting-for-input"]')).not.toBeNull();
+    expect(status.classList).toContain(SIDEBAR_HOVER_ACTIONS_FADE_CLASS);
+    const menu = screen
+      .getByRole("button", { name: strings.sectionActions("Dev") })
+      .closest(`.${SIDEBAR_HOVER_ACTIONS_CLASS}`)!;
+    expect(menu.classList).toContain("[@media(hover:none)]:hidden");
+    // In the row's flow, so a long name ends before it.
+    expect(menu.classList).not.toContain("absolute");
+    expect(
+      menu.parentElement!.querySelector(
+        ':scope > .hidden [data-thread-status-glyph="waiting-for-input"]',
+      ),
+    ).not.toBeNull();
   });
 
   it("shows a section that has no bots yet", async () => {

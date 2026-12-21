@@ -1,0 +1,182 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Mon, 21 Dec 2026 22:52:10 +0100
+Subject: [PATCH] 1ma: settings rows, loading rows and the context popup keep
+ shared sizes
+
+A row of Settings > Appearance > Sidebar navigation switches where it is
+clicked, not only on its small switch, and its line no longer runs under
+the group's rounded frame. Its drag handle and a project's chevron take
+the shared 40px touch area. Loading rows are as tall as the threads that
+replace them. The context popup in a narrow window has the popovers'
+shadow.
+---
+ .../plugin/PluginThreadContextCard.test.tsx   |  3 +-
+ .../settings/SidebarSettingsList.test.tsx     | 84 +++++++++++++++++++
+ .../sidebar/ThreadListPlaceholder.test.tsx    | 25 ++++++
+ .../list/ProjectListSectionHeader.test.tsx    | 15 ++++
+ 4 files changed, 126 insertions(+), 1 deletion(-)
+ create mode 100644 apps/app/src/components/settings/SidebarSettingsList.test.tsx
+ create mode 100644 apps/app/src/components/sidebar/ThreadListPlaceholder.test.tsx
+
+diff --git a/apps/app/src/components/plugin/PluginThreadContextCard.test.tsx b/apps/app/src/components/plugin/PluginThreadContextCard.test.tsx
+index af8bf55..76ac2a8 100644
+--- a/apps/app/src/components/plugin/PluginThreadContextCard.test.tsx
++++ b/apps/app/src/components/plugin/PluginThreadContextCard.test.tsx
+@@ -541,7 +541,8 @@ describe("thread context card", () => {
+     expect(screen.queryByRole("group", { name: "Thread context" })).toBeNull();
+ 
+     fireEvent.click(screen.getByRole("button", { name: "Thread context" }));
+-    expect(screen.getByRole("group", { name: "Thread context" })).toBeTruthy();
++    const opened = screen.getByRole("group", { name: "Thread context" });
++    expect(opened.parentElement?.classList).toContain("shadow-md");
+     expect(
+       screen.getAllByTestId("section").map((node) => node.textContent),
+     ).toEqual(["Core environment for thr_1", "Core children for thr_1"]);
+diff --git a/apps/app/src/components/settings/SidebarSettingsList.test.tsx b/apps/app/src/components/settings/SidebarSettingsList.test.tsx
+new file mode 100644
+index 0000000..b31be98
+--- /dev/null
++++ b/apps/app/src/components/settings/SidebarSettingsList.test.tsx
+@@ -0,0 +1,84 @@
++// @vitest-environment jsdom
++
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { SidebarSettingsList, SidebarSettingsRow } from "./SidebarSettingsList";
++
++afterEach(() => {
++  cleanup();
++});
++
++function renderRows(options: { disabled?: boolean } = {}) {
++  const onCheckedChange = vi.fn();
++  render(
++    <SidebarSettingsList ids={["skills", "docs"]} onMove={() => {}}>
++      <SidebarSettingsRow
++        id="skills"
++        icon={null}
++        label="Skills"
++        checked={false}
++        disabled={options.disabled}
++        switchLabel="Show Skills in sidebar"
++        onCheckedChange={onCheckedChange}
++      />
++      <SidebarSettingsRow
++        id="docs"
++        icon={null}
++        label="Docs"
++        checked
++        switchLabel="Show Docs in sidebar"
++        onCheckedChange={() => {}}
++      />
++    </SidebarSettingsList>,
++  );
++  return onCheckedChange;
++}
++
++describe("SidebarSettingsRow", () => {
++  it("switches once when its name is clicked", () => {
++    const onCheckedChange = renderRows();
++    fireEvent.click(screen.getByText("Skills"));
++    expect(onCheckedChange.mock.calls).toEqual([[true]]);
++  });
++
++  it("switches once when its switch is clicked", () => {
++    const onCheckedChange = renderRows();
++    fireEvent.click(
++      screen.getByRole("switch", { name: "Show Skills in sidebar" }),
++    );
++    expect(onCheckedChange.mock.calls).toEqual([[true]]);
++  });
++
++  it("stays as it is when it is disabled or its handle is clicked", () => {
++    const disabled = renderRows({ disabled: true });
++    fireEvent.click(screen.getByText("Skills"));
++    expect(disabled).not.toHaveBeenCalled();
++    cleanup();
++
++    const enabled = renderRows();
++    fireEvent.click(screen.getByRole("button", { name: "Reorder Skills" }));
++    expect(enabled).not.toHaveBeenCalled();
++  });
++
++  it("gives the reorder handle a 40px target on touch", () => {
++    renderRows();
++    expect(
++      screen.getByRole("button", { name: "Reorder Skills" }).classList,
++    ).toContain("max-md:pointer-coarse:after:size-10");
++  });
++
++  // dnd-kit adds its hidden nodes after the rows, so no row is a last child.
++  it("draws lines between the rows and none under the last one", () => {
++    renderRows();
++    const rows = [
++      ...document.querySelectorAll<HTMLElement>("[data-sidebar-setting]"),
++    ];
++    expect(rows[0]?.matches(":first-child")).toBe(true);
++    expect(rows[1]?.matches(":last-child")).toBe(false);
++    for (const { classList } of rows) {
++      expect(classList).toContain("border-t");
++      expect(classList).toContain("first:border-t-0");
++      expect(classList).not.toContain("border-b");
++    }
++  });
++});
+diff --git a/apps/app/src/components/sidebar/ThreadListPlaceholder.test.tsx b/apps/app/src/components/sidebar/ThreadListPlaceholder.test.tsx
+new file mode 100644
+index 0000000..d64ab38
+--- /dev/null
++++ b/apps/app/src/components/sidebar/ThreadListPlaceholder.test.tsx
+@@ -0,0 +1,25 @@
++// @vitest-environment jsdom
++
++import { cleanup, render } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { COARSE_POINTER_ROW_HEIGHT_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
++import { ThreadListPlaceholder } from "./ThreadListPlaceholder";
++
++afterEach(() => {
++  cleanup();
++});
++
++it("loads in rows as tall as the threads that replace them", () => {
++  const { container } = render(
++    <ThreadListPlaceholder state={{ kind: "loading" }} />,
++  );
++  const rows = container.querySelectorAll(
++    '[data-sidebar="navigation-loading-row"]',
++  );
++  expect(rows).toHaveLength(2);
++  for (const { classList } of rows) {
++    expect([...classList]).toEqual(
++      expect.arrayContaining(COARSE_POINTER_ROW_HEIGHT_CLASS.split(" ")),
++    );
++  }
++});
+diff --git a/plugins/thread-list/app/list/ProjectListSectionHeader.test.tsx b/plugins/thread-list/app/list/ProjectListSectionHeader.test.tsx
+index b8262cb..bace938 100644
+--- a/plugins/thread-list/app/list/ProjectListSectionHeader.test.tsx
++++ b/plugins/thread-list/app/list/ProjectListSectionHeader.test.tsx
+@@ -86,6 +86,21 @@ afterEach(() => {
+ });
+ 
+ describe("TopLevelSidebarSection", () => {
++  it("gives the section's chevron a 40px target on touch", () => {
++    renderTree(
++      <TopLevelSidebarSection
++        label="Design"
++        collapseControl={{ isCollapsed: false, onToggleCollapsed: vi.fn() }}
++      >
++        <div>Row</div>
++      </TopLevelSidebarSection>,
++    );
++    const chevron = screen.getByRole("button", {
++      name: "Collapse Design section",
++    });
++    expect(chevron.classList).toContain("max-md:pointer-coarse:after:size-10");
++  });
++
+   it("lets shortcuts escape a focused disclosure while keeping activation local", () => {
+     const onShortcut = vi.fn();
+     const onToggleCollapsed = vi.fn();
