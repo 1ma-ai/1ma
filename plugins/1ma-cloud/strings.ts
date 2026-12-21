@@ -51,8 +51,7 @@ export const strings = {
       "Read unit states, restart counts and the last 1 to 50 error codes. Defaults to 10.",
     update:
       "Apply the owner-promoted release to this company. A failed readiness check restores the previous release and data.",
-    rollback:
-      `First ask the owner in 1ma to approve discarding all changes since the named company's last update. Restore the previous release and matched snapshot. ${afterRecovery}`,
+    rollback: `First ask the owner in 1ma to approve discarding all changes since the named company's last update. Restore the previous release and matched snapshot. ${afterRecovery}`,
     rollout:
       "Apply the owner-promoted release to active companies. Start with the configured test company and stop at the first failure.",
     restart: "Stop the company service and start it again.",
@@ -71,15 +70,13 @@ export const strings = {
       "Send a new model key link to the enrolled responsible person after the previous link expires.",
     status:
       "Check a company server or get a quote for a new one. Give the pairing code only to the owner. Prices are monthly euro cents including IPv4, excluding VAT.",
-    create:
-      `First use cloud_status and ask the owner in 1ma to approve the purchase. Name the company, Hetzner CX33 size and monthly price including IPv4, excluding VAT. Only after approval, send that price in euro cents and a fresh request ID. Supply the international phone number (starting with +) the owner gave for the responsible person. Reuse that ID if the outcome is uncertain. Only on provider_refused, follow these steps. ${retryPurchase}`,
+    create: `First use cloud_status and ask the owner in 1ma to approve the purchase. Name the company, Hetzner CX33 size and monthly price including IPv4, excluding VAT. Only after approval, send that price in euro cents and a fresh request ID. Supply the international phone number (starting with +) the owner gave for the responsible person. Reuse that ID if the outcome is uncertain. Only on provider_refused, follow these steps. ${retryPurchase}`,
     delete:
       "First ask the owner in 1ma to approve deletion. Name the company, server size and monthly price from cloud_status. The server powers off and billing continues until permanent removal after 7 days.",
     restore: "Power a deleted company server back on within 7 days.",
     backup_now: "Run the nightly encrypted company backup now.",
     snapshots: "List company backup IDs and Unix times, newest first.",
-    recover_data:
-      `First ask the owner in 1ma to approve replacing the named company's current data. State the backup time and that later data will be lost. Prefer a full ID from cloud_snapshots. Defaults to latest. ${afterRecovery}`,
+    recover_data: `First ask the owner in 1ma to approve replacing the named company's current data. State the backup time and that later data will be lost. Prefer a full ID from cloud_snapshots. Defaults to latest. ${afterRecovery}`,
   },
   reasons: {
     recovery_failed: "recovery_failed",
