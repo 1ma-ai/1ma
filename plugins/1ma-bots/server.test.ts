@@ -8614,6 +8614,20 @@ describe("ready bot packages", () => {
     expect(JSON.stringify(failed)).not.toContain(phone);
     expect(JSON.stringify(failed)).not.toContain("sentinel-invalid");
   });
+  it("documents connector setup in the order the commands need, with commands that exist", () => {
+    const readme = readFileSync(new URL("./README.md", import.meta.url), "utf8");
+    const start = readme.indexOf("Владелец подключает канал из своей 1ma.");
+    const steps = readme.slice(start, readme.indexOf("Данные подключения хранятся", start));
+    const commands = [...steps.matchAll(/`1ma (\S+ \S+)(?: (provision|prepare))?/gu)].map((m) =>
+      [m[1], m[2]].filter(Boolean).join(" "),
+    );
+    expect(commands).toEqual([
+      "bot connector prepare",
+      "secret request",
+      "secret request",
+      "bot connector provision",
+    ]);
+  });
   it("uses a private one-use connector form and grants proposals only to enabled packages", async () => {
     const messages: unknown[] = [];
     const t = setup({}, async (_url, request) => {
