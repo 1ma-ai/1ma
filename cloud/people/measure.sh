@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 artifact="$RUNNER_TEMP/bundle"
-trap 'sudo journalctl -u "bench*" -u "init[0-9]*" -u fixture -o cat --no-pager | grep -E "^(stream |Bad reply|[A-Za-z]*Error|Failed at step|.*: (Failed with result|Main process exited|A process of this unit has been killed))" | tail -40 >&2' ERR
+trap 'sudo journalctl -u "bench*" -u "init[0-9]*" -u fixture -o cat --no-pager | grep -E "^(stream |Bad reply|.*EADDRINUSE|.*ENOSPC|[A-Za-z]*Error|Failed at step|.*: (Failed with result|Main process exited|A process of this unit has been killed))" | tail -40 >&2' ERR
 root="$RUNNER_TEMP/release"
 bash cloud/bundle/install.sh service "$artifact" "$root" "$SOURCE" "$(sha256sum "$artifact/company.tgz" | cut -d' ' -f1)" >&2
 bash cloud/bundle/install.sh worker "$artifact" "$RUNNER_TEMP/worker" "$SOURCE" "$(jq -er .opencodeSha256 "$artifact/manifest.json")" >&2
@@ -106,7 +106,7 @@ source = (release/'service.mjs').read_text()
 for i in ids:
     run('useradd','-m','-s','/bin/bash',f'sample{i}')
     home(i).chmod(0o700)
-    (release/f'service{i}.mjs').write_text(source.replace('38886',str(38000+i)).replace('38896',str(38100+i)))
+    (release/f'service{i}.mjs').write_text(source.replace('38886',str(21000+i)).replace('38896',str(21100+i)))
 with ThreadPoolExecutor(min(N,3)) as pool:
     list(pool.map(lambda i:launch(i,'bootstrap'),ids))
 baseline = mem()[1]
@@ -114,6 +114,8 @@ t, ready = start()
 startup = {i:round(ready[i]-t,2) for i in ids}
 print('Ready',startup,file=os.sys.stderr,flush=True)
 disk = {i:[size(home(i)/'data'),size(home(i))] for i in ids}
+print('Largest directories in the first home:', sorted(
+    [(size(p),str(p.relative_to(home(1)))) for p in home(1).glob('*') if p.is_dir()],reverse=True)[:4])
 time.sleep(max(0,max(ready.values())+180-time.time()))
 _,idle,swap = mem()
 rest = {i:snapshot(i) for i in ids}

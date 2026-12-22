@@ -40,7 +40,7 @@ async function model(req, res) {
   }
   if (call) send({tool_calls: [{
     index: 0, id: "call_read" + count, type: "function",
-    function: {name: "read", arguments: JSON.stringify({filePath: "/home/sample" + fixture[1] + "/project/sample" + count + ".txt"})}
+    function: {name: "read", arguments: JSON.stringify({path: "/home/sample" + fixture[1] + "/project/sample" + count + ".txt"})}
   }]});
   else send({content});
   send({}, call ? "tool_calls" : "stop");
@@ -81,7 +81,7 @@ async function serve() {
   }
   if (!events.some(e => e.type === "turn/completed") ||
       !JSON.stringify(events).includes(quick ? "QUICK_OK" : "READ_THREE_OK")) {
-    console.error("Bad reply", events.map(e => e.type).join(","),
+    console.error("Bad reply", events.slice(-4).map(e => e.type).join(","),
       JSON.stringify(events).match(/READ_FAILED|QUICK_OK|timeout|permission|session\/\w+|not found|Invalid model/gi));
     mark("error");
     process.exit(1);
