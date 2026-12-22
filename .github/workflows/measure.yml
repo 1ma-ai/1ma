@@ -1,0 +1,33 @@
+name: Measure several servers
+on:
+  push:
+    branches: [measure/several-servers]
+  pull_request:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    if: github.event_name == 'push' || github.head_ref == 'measure/several-servers'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        servers: [1, 5, 10]
+    env:
+      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE: f54ccd1d3d58d8ebc6af3105f840eadf02562525
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ env.REVISION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: company-linux-x64
+          path: ${{ runner.temp }}/bundle
+          github-token: ${{ github.token }}
+          run-id: 51036124261
+      - run: bash cloud/people/measure.sh ${{ matrix.servers }} | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

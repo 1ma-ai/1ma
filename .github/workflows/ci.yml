@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    paths-ignore: [".github/workflows/ci.yml", ".github/workflows/measure.yml", "cloud/people/measure.*"]
   schedule:
     # Weekly drift check against the newest bb release.
     - cron: "0 6 * * 1"
