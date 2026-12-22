@@ -1142,7 +1142,7 @@ function routineContext(routine: RoutineSummary): string {
         : text.lastEvent(RUN_TIME.format(new Date(routine.lastEventAt)))
       : routine.nextRunAt === null
         ? null
-        : RUN_TIME.format(new Date(routine.nextRunAt)));
+        : text.nextAt(RUN_TIME.format(new Date(routine.nextRunAt))));
   return then === null ? when : `${when} · ${then}`;
 }
 

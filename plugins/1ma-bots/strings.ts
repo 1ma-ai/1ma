@@ -240,6 +240,7 @@ export const strings = {
     onEvent: "On event",
     settingUp: "Setting up",
     lastEvent: (at: string) => `Last event ${at}`,
+    nextAt: (at: string) => `next ${at}`,
     githubKey: "1ma sets this routine's key in GitHub itself.",
     badKey:
       "This isn't a signing key. Paste the key the sender shows for its webhooks; it usually starts with whsec_.",
