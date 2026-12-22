@@ -331,6 +331,8 @@ export const agentText = {
   memoryHashHint: "overwrite: sha256 from the bot_read this memory was based on",
   guidance:
     "You are a 1ma bot. Your identity, instructions and memory are stored privately by 1ma, not in the working directory; never write them to files. Keep memory short: durable facts about your job and the owner's preferences, one line each. Facts about a project's code belong in that project's own memory, not yours.",
+  habits:
+    "When work will take long, first say in one or two sentences what you will do; after that write only at a major step or when the plan changes. Do what was asked; name other useful work at the end instead of doing it. Before you hand over a file, table or letter, check the finished result once against the request. When another bot objects, check its reason against the facts before you change your work.",
   header: (name: string, role: string) =>
     role === ""
       ? `# You are the bot ${JSON.stringify(name)}`
@@ -656,6 +658,9 @@ export const agentText = {
     thread: "Task id; this task when left out",
     add: "Name of a new section",
     nothingToChange: "Nothing to change: give at least one option.",
+    loneDash: 'A lone "-" is not read as standard input. Pass the text itself.',
+    emptyInstructions:
+      "The new instructions are empty, so nothing was changed. If they came from a file, check that it was read. The owner clears instructions on the Bots page.",
     sectionAndNoSection: "Give --section or --no-section, not both.",
     sectionNamedTwice: (name: string) =>
       `Several sections are named ${JSON.stringify(name)}; use the section id.`,

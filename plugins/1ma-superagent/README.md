@@ -249,7 +249,7 @@
 
 ## Запуск чата через бота
 
-- `sa_start_chat({ server, projectId, providerId, model, prompt, title? })`
+- `sa_start_chat({ server, projectId, providerId, model, reasoningLevel?, prompt, title? })`
   только предлагает: пишет действие `proposed` с неизменяемыми параметрами и
   ставит вопрос с текстом поручения дословно. Вызов возвращается сразу.
   Проект из исключённых — отказ.

@@ -163,6 +163,7 @@ export interface SpawnRequest {
   readonly projectId: string;
   readonly providerId: string;
   readonly model: string;
+  readonly reasoningLevel?: string | undefined;
   readonly prompt: string;
   readonly title: string;
   readonly label: { readonly nonce: string };

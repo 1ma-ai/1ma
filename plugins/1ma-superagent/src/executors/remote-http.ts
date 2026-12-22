@@ -233,6 +233,7 @@ export function createRemoteHttpExecutor(options: RemoteHttpOptions): Executor {
           projectId: request.projectId,
           providerId: request.providerId,
           model: request.model,
+          reasoningLevel: request.reasoningLevel,
           title: request.title,
           origin: "plugin",
           originPluginId: PLUGIN_ID,

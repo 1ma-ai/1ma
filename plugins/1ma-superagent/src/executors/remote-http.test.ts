@@ -242,6 +242,32 @@ describe("remote-http time limits", () => {
     await expect(executor.clearQueueAndStop("thr_t", () => true, signal)).rejects.toBeDefined();
   });
 
+  it("sends the asked reasoning level with a spawn request", async () => {
+    const bodies: unknown[] = [];
+    const executor = createRemoteHttpExecutor({
+      serverId: "linux",
+      baseUrl: "http://linux.test",
+      fetch: async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ id: "thr_new" });
+      },
+      limits,
+    });
+    const request = {
+      projectId: "p",
+      providerId: "claude-code",
+      model: "m",
+      prompt: "go",
+      title: "t",
+      label: { nonce: "lbl_x" },
+    };
+    const signal = new AbortController().signal;
+    await executor.spawn({ ...request, reasoningLevel: "high" }, signal);
+    await executor.spawn(request, signal);
+    expect(bodies[0]).toMatchObject({ reasoningLevel: "high" });
+    expect(bodies[1]).not.toHaveProperty("reasoningLevel");
+  });
+
   it("treats every answer to a started spawn request as an unknown outcome", async () => {
     const statuses = [400, 401, 403, 404, 408, 409, 422, 425, 429, 500, 502];
     expect(await Promise.all(statuses.map((status) => outcomeOf(status)))).toEqual(

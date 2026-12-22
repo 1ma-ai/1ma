@@ -74,15 +74,16 @@ function chatRef(serverId: ServerId, threadId: string): string {
   return `${serverId}:${threadId}`;
 }
 
+function modelLabel({ providerId, model, reasoningLevel }: ActionRow["params"]): string {
+  const name = `${providerId}/${model}`;
+  return reasoningLevel === undefined ? name : `${name} (${reasoningLevel})`;
+}
+
 export function startCard(action: ActionRow, projectName: string, strings: CardStrings): Card {
   const server = action.serverId;
   return {
     title: strings.startTitle(server),
-    observed: strings.startObserved(
-      server,
-      projectName,
-      `${action.params.providerId}/${action.params.model}`,
-    ),
+    observed: strings.startObserved(server, projectName, modelLabel(action.params)),
     affected: strings.startAffected,
     recommendation: strings.startRecommendation,
     quote: action.params.prompt,

@@ -2869,6 +2869,12 @@ export default function botsPlugin(
       throw new BotsError("forbidden", agentText.terminal.notFromBot);
     return { kind: "agent", id: threadId } satisfies Actor;
   };
+  // Agents pass "-" for standard input out of habit; stored as text it would
+  // silently replace what the bot had.
+  const textOption = (value: string | undefined): string | undefined => {
+    if (value?.trim() === "-") throw new BotsError("invalid", agentText.terminal.loneDash);
+    return value;
+  };
   const parsed = <Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> => {
     const result = schema.safeParse(value);
     if (!result.success) throw new BotsError("invalid", z.prettifyError(result.error));
@@ -3248,8 +3254,8 @@ export default function botsPlugin(
               name: input.positionals.name,
               role: input.options.role,
               capabilities: areasOf(input.options.areas),
-              goal: input.options.goal,
-              instructions: input.options.instructions,
+              goal: textOption(input.options.goal),
+              instructions: textOption(input.options.instructions),
             });
             const sectionId =
               input.options.section === undefined ? undefined : sectionOf(input.options.section);
@@ -3302,13 +3308,16 @@ export default function botsPlugin(
             const { section, "no-section": noSection } = input.options;
             if (section !== undefined && noSection)
               throw new BotsError("invalid", agentText.terminal.sectionAndNoSection);
+            // A file that could not be read arrives as empty text.
+            if (input.options.instructions?.trim() === "")
+              throw new BotsError("invalid", agentText.terminal.emptyInstructions);
             const botId = resolveBot(store, input.positionals.bot);
             const changes = {
               name: input.options.name,
               role: input.options.role,
               capabilities: areasOf(input.options.areas),
-              goal: input.options.goal,
-              instructions: input.options.instructions,
+              goal: textOption(input.options.goal),
+              instructions: textOption(input.options.instructions),
               sectionId: noSection ? null : section === undefined ? undefined : sectionOf(section),
             };
             if (Object.values(changes).every((value) => value === undefined))
@@ -3400,7 +3409,7 @@ export default function botsPlugin(
             }
             const started = await launch(
               resolveBot(store, input.positionals.bot),
-              input.options.message?.trim() || undefined,
+              textOption(input.options.message)?.trim() || undefined,
               ctx.threadId === undefined
                 ? { kind: "system", id: "bb 1ma-bots start" }
                 : { kind: "agent", id: ctx.threadId },
