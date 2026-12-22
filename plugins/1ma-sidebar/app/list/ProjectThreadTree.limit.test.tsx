@@ -280,8 +280,9 @@ describe("tasks per project", () => {
     });
     const more = await screen.findByRole("button", { name: "Show 6 more" });
     expect(shownIn1ma()).toEqual([...FIRST_FIVE, OPEN]);
-    expect(more.querySelector("[data-row-status]")).not.toBeNull();
-    expect(within(more).getByLabelText("Plugin running")).toBeTruthy();
+    expect(more.querySelector("[data-row-status]")?.getAttribute("data-row-status")).toBe(
+      "Plugin running",
+    );
     fireEvent.click(more);
     const less = await screen.findByRole("button", { name: "Show less" });
     expect(less.querySelector("[data-row-status]")).toBeNull();
