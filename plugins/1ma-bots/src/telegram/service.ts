@@ -1724,13 +1724,13 @@ export function createTelegram(host: TelegramHost) {
       if (lastText === null || lastText.trim() === "") return;
       const result = intakePaused() ? null : tasks.result(threadId);
       if (result) {
-        const { bot, chatId, key, title } = result;
+        const { bot, conversation, title } = result;
         await deliver(
           apiOf(bot),
-          chatId,
+          conversation.chatId,
           lastText,
-          { replyTo: null, topic: topicOf(key) },
-          (id) => noteSent(bot, { botId: bot.botId, chatId, key, threadId }, [id]),
+          { replyTo: null, topic: topicOf(conversation.key) },
+          (id) => noteSent(bot, conversation, [id]),
           title,
         );
         return;
@@ -1840,7 +1840,22 @@ export function createTelegram(host: TelegramHost) {
     async target(threadId, botId): Promise<FileTarget> {
       const bot = store.bot(botId);
       if (bot === null) return { kind: "absent" };
-      if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
+      if (store.conversationOfThread(threadId, botId) === null) {
+        const task = tasks.destination(threadId);
+        if (task === undefined) return { kind: "unlinked" };
+        if (task === null || task.run.status !== "running" || intakePaused())
+          return { kind: "refused" };
+        const { bot: current, conversation } = task;
+        return {
+          kind: "chat",
+          where: `telegram:${conversation.key}`,
+          send: async (file) => {
+            const topic = topicOf(conversation.key);
+            const id = await sendFile(current, conversation.chatId, { replyTo: null, topic }, file);
+            noteSent(current, conversation, [id]);
+          },
+        };
+      }
       const writer = await turnWriter(threadId, botId);
       if (writer === null) return { kind: "refused" };
       const { bot: current, conversation, requester } = writer;

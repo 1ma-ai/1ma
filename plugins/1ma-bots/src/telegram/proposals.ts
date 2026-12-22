@@ -353,32 +353,48 @@ export function schedules(
     }
   }
 
-  function result(threadId: string) {
+  // The chat that asked for this scheduled run: undefined when no chat did,
+  // null when that chat gets nothing from it now.
+  function destination(threadId: string) {
     const store = host.company?.store;
-    if (!store) return null;
-    const id = runOfLineage(store, threadId);
-    if (!id) return null;
-    const run = getRun(store, id);
+    const id = store && runOfLineage(store, threadId);
+    const run = store && id ? getRun(store, id) : null;
+    if (!store || run?.trigger !== "schedule") return undefined;
+    const row = scheduleOf(store, run.routineId);
+    const routine = getRoutine(store, run.routineId);
+    if (routine && !row) return undefined;
     if (
-      !run ||
       run.threadId !== threadId ||
-      run.trigger !== "schedule" ||
       (run.status !== "running" && run.status !== "succeeded") ||
       run.timedOutAt !== null
     )
       return null;
-    const row = scheduleOf(store, run.routineId);
-    const routine = getRoutine(store, run.routineId);
     if (!row || !routine?.enabled || host.botOfThread(threadId) !== routine.botId) return null;
     const bot = telegram.bot(routine.botId);
     if (!bot || !canReply(host, telegram, bot, row.chat_id, row.requester_id)) return null;
+    return {
+      bot,
+      title: routine.name,
+      conversation: {
+        botId: bot.botId,
+        chatId: row.chat_id,
+        key: row.conversation_key,
+        threadId,
+      },
+      run,
+    };
+  }
+
+  function result(threadId: string) {
+    const store = host.company?.store;
+    const found = destination(threadId);
+    if (!store || !found) return null;
     const claimed = store.database
       .prepare(
         "UPDATE routine_runs SET telegram_claimed=1 WHERE owner_id=? AND id=? AND telegram_claimed=0",
       )
-      .run(store.owner, id);
-    if (!claimed.changes) return null;
-    return { bot, title: routine.name, chatId: row.chat_id, key: row.conversation_key };
+      .run(store.owner, found.run.id);
+    return claimed.changes ? found : null;
   }
-  return { activeNames, propose, press, result };
+  return { activeNames, propose, press, destination, result };
 }
