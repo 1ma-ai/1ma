@@ -14,7 +14,7 @@
 
 - Один публичный репозиторий `1ma-ai/1ma` (MIT): `plugins/<id>/` по плагину,
   `.bb/plugins.json` как индекс, `marketplace/marketplace.json` как витрина,
-  `docs/{adr,plan,research}`, `scripts/` для служебных задач.
+  `docs/`, `scripts/` для служебных задач.
 - Каждый плагин самодостаточен: свой `package.json`, зависимости только из
   npm (без `workspace:`), свой `tsconfig.json` от `tsconfig.base.json`, свои
   тесты на `@get-bb/plugin-sdk/testing`, свой `README.md`.

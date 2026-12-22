@@ -304,7 +304,7 @@ export const startThreadInput = z.object({
 });
 
 // What the window showed when the owner acted. Anything else by the time of the
-// write is a conflict (the table in docs/plan/2026-11-14-1ma-bots-and-sidebar-design.md).
+// write is a conflict (the table in plugins/1ma-bots/docs/writes.md).
 const seenAssignment = z.object({ botId: z.string(), assignment: z.string() });
 export type Assignment = z.infer<typeof seenAssignment>;
 
@@ -589,7 +589,7 @@ export const botsWrites = {
 } as const satisfies Record<string, PluginRpcMethodContract>;
 
 // The owner's own acts on a routine, without a card; each reads the routine
-// again on the server (docs/plan/2026-12-08-coworker-routines-and-events.md).
+// again on the server.
 export const routineWrites = {
   "bots.v2.setRoutineEnabled": {
     input: routineId.extend({ enabled: z.boolean() }),

@@ -21,8 +21,7 @@ import {
   writeRecord,
 } from "./lib/linux-launcher.mjs";
 
-const USAGE = `Checks around replacing the launcher build of the Linux server
-(docs/runbooks/linux-enable-self-update.md).
+const USAGE = `Checks around replacing the launcher build of the Linux server.
 
 Before a new launcher is started on the data folder, nothing of the stopped
 server may still run (it would work on the same data), and bb must not take the

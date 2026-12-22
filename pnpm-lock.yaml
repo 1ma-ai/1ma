@@ -342,25 +342,6 @@ importers:
         specifier: ^4.1.0
         version: 4.1.12(@types/node@24.19.2)(jsdom@29.1.1)(vite@8.4.4(@types/node@24.19.2)(yaml@2.9.1))
 
-  plugins/1ma-cloud:
-    dependencies:
-      '@get-bb/plugin-sdk':
-        specifier: 0.6.216
-        version: 0.6.216(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/better-sqlite3@7.6.13)(@types/react@19.3.4)(better-sqlite3@13.0.3)(cron-parser@5.10.7)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      zod:
-        specifier: ^4.3.6
-        version: 4.6.7
-    devDependencies:
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.19.2
-      typescript:
-        specifier: ^5.9.0
-        version: 5.9.3
-      vitest:
-        specifier: ^4.1.0
-        version: 4.1.12(@types/node@24.19.2)(jsdom@29.1.1)(vite@8.4.4(@types/node@24.19.2)(yaml@2.9.1))
-
   plugins/1ma-gateway:
     dependencies:
       '@get-bb/plugin-sdk':
@@ -562,49 +543,6 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.5)(jsdom@29.1.1)(vite@8.4.4(@types/node@22.20.5)(yaml@2.9.1))
-
-  plugins/1ma-superagent:
-    dependencies:
-      '@get-bb/plugin-sdk':
-        specifier: 0.6.132
-        version: 0.6.132(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/better-sqlite3@7.6.13)(@types/react@19.3.0)(better-sqlite3@12.11.1)(cron-parser@5.10.5)(hono@4.13.18)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@radix-ui/react-slot':
-        specifier: ^1.2.4
-        version: 1.5.3(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      zod:
-        specifier: ^4.3.6
-        version: 4.6.7
-    devDependencies:
-      '@types/better-sqlite3':
-        specifier: ^7.6.13
-        version: 7.6.13
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.19.2
-      '@types/react':
-        specifier: ^19.0.0
-        version: 19.3.0
-      better-sqlite3:
-        specifier: 12.11.1
-        version: 12.11.1
-      class-variance-authority:
-        specifier: ^0.7.1
-        version: 0.7.1
-      clsx:
-        specifier: ^2.1.1
-        version: 2.1.1
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
-      tailwind-merge:
-        specifier: ^3.4.0
-        version: 3.7.0
-      typescript:
-        specifier: ^5.9.0
-        version: 5.9.3
-      vitest:
-        specifier: ^4.1.0
-        version: 4.1.12(@types/node@24.19.2)(jsdom@29.1.1)(vite@8.4.4(@types/node@24.19.2)(yaml@2.9.1))
 
   plugins/1ma-theme:
     devDependencies:
@@ -3515,21 +3453,6 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
-  '@get-bb/plugin-sdk@0.6.132(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/better-sqlite3@7.6.13)(@types/react@19.3.0)(better-sqlite3@12.11.1)(cron-parser@5.10.5)(hono@4.13.18)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@tanstack/react-query': 5.107.1(@types/react@19.3.0)(react@19.3.1)
-      cross-spawn: 7.0.6
-      zod: 4.6.7
-    optionalDependencies:
-      '@testing-library/react': 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/better-sqlite3': 7.6.13
-      '@types/react': 19.3.0
-      better-sqlite3: 12.11.1
-      cron-parser: 5.10.5
-      hono: 4.13.18
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-
   '@get-bb/plugin-sdk@0.6.132(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/better-sqlite3@7.6.13)(@types/react@19.3.0)(better-sqlite3@13.0.3)(cron-parser@5.10.5)(hono@4.13.18)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@tanstack/react-query': 5.107.1(@types/react@19.3.0)(react@19.3.1)
@@ -3587,21 +3510,6 @@ snapshots:
       better-sqlite3: 13.0.3
       cron-parser: 5.10.5
       hono: 4.13.18
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-
-  '@get-bb/plugin-sdk@0.6.216(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/better-sqlite3@7.6.13)(@types/react@19.3.4)(better-sqlite3@13.0.3)(cron-parser@5.10.7)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@tanstack/react-query': 5.107.1(@types/react@19.3.4)(react@19.3.1)
-      cross-spawn: 7.0.6
-      zod: 4.6.7
-    optionalDependencies:
-      '@testing-library/react': 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/better-sqlite3': 7.6.13
-      '@types/react': 19.3.4
-      better-sqlite3: 13.0.3
-      cron-parser: 5.10.7
-      hono: 4.13.27
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
@@ -3991,12 +3899,6 @@ snapshots:
   '@radix-ui/react-compose-refs@1.1.7(@types/react@19.3.0)(react@19.2.8)':
     dependencies:
       react: 19.2.8
-    optionalDependencies:
-      '@types/react': 19.3.0
-
-  '@radix-ui/react-compose-refs@1.1.7(@types/react@19.3.0)(react@19.3.1)':
-    dependencies:
-      react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.0
 
@@ -4446,17 +4348,6 @@ snapshots:
       - '@types/react-dom'
       - react-dom
 
-  '@radix-ui/react-slot@1.5.3(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@radix-ui/react-compose-refs': 1.1.7(@types/react@19.3.0)(react@19.3.1)
-      '@radix-ui/utils': 0.0.5(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      react: 19.3.1
-    optionalDependencies:
-      '@types/react': 19.3.0
-    transitivePeerDependencies:
-      - '@types/react-dom'
-      - react-dom
-
   '@radix-ui/react-slot@1.5.3(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@radix-ui/react-compose-refs': 1.1.7(@types/react@19.3.4)(react@19.3.1)
@@ -4646,13 +4537,6 @@ snapshots:
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
 
-  '@radix-ui/utils@0.0.5(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    optionalDependencies:
-      '@types/react': 19.3.0
-      '@types/react-dom': 19.3.0(@types/react@19.3.0)
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-
   '@radix-ui/utils@0.0.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     optionalDependencies:
       '@types/react': 19.3.4
@@ -4756,13 +4640,6 @@ snapshots:
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.0
-
-  '@tanstack/react-query@5.107.1(@types/react@19.3.4)(react@19.3.1)':
-    dependencies:
-      '@tanstack/query-core': 5.107.1
-      react: 19.3.1
-    optionalDependencies:
-      '@types/react': 19.3.4
 
   '@tanstack/react-query@5.108.7(@types/react@19.3.0)(react@19.3.1)':
     dependencies:

@@ -1,8 +1,0 @@
-abi <abi/4.0>,
-include <tunables/global>
-
-# Ubuntu restricts capabilities in newly created unprivileged user namespaces.
-# Only this root-installed worker executable needs to set up private loopback.
-profile 1ma-worker-bwrap /opt/1ma-worker/bwrap flags=(unconfined) {
-  userns,
-}

@@ -24,10 +24,6 @@
       "source": "./plugins/1ma-auto-updates"
     },
     {
-      "name": "1ma-superagent",
-      "source": "./plugins/1ma-superagent"
-    },
-    {
       "name": "1ma-bots",
       "source": "./plugins/1ma-bots"
     },
@@ -38,10 +34,6 @@
     {
       "name": "1ma-memory-gate",
       "source": "./plugins/1ma-memory-gate"
-    },
-    {
-      "name": "1ma-cloud",
-      "source": "./plugins/1ma-cloud"
     },
     {
       "name": "1ma-gateway",
