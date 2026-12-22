@@ -77,6 +77,31 @@ test("a missing token stops before any purchase or provider preparation", async 
   assert.equal((await s.create()).reason, "no_token");
   assert.equal(s.fake.calls.length, 0);
 });
+test("the original company time zone reaches connect after a retry and restart", async (t) => {
+  const s = setup(t);
+  await s.add();
+  const timezone = "America/New_York";
+  const order = { requestId: "request-lipa", cents: 899, phone };
+  await s.request("create", { ...order, timezone });
+  s.restart();
+  await s.request("create", { ...order, timezone: "Asia/Tokyo" });
+  await s.tick();
+  assert.equal(s.fake.servers.length, 1);
+  assert.deepEqual(
+    s.calls.find((c) => c.op === "connect"),
+    { op: "connect", phone, timezone },
+  );
+});
+test("an invalid company time zone never reaches hosting or reserves a token", async (t) => {
+  const s = setup(t);
+  await s.add();
+  for (const timezone of ["Europe/Unknown", "+02:00", "", null, ["UTC"]])
+    await assert.rejects(
+      s.request("create", { requestId: "request-lipa", cents: 899, phone, timezone }),
+    );
+  assert.equal(s.fake.calls.length, 0);
+  assert.equal((await s.list()).freeTokens, 1);
+});
 test("getMe, unique bot identity, private storage and projected responses", async (t) => {
   const s = setup(t);
   await assert.rejects(s.add("bad"));

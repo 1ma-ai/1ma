@@ -8352,6 +8352,18 @@ describe("ready bot packages", () => {
     });
     expect(routinesOf(storeOf(empty), copy.botId)).toEqual([]);
   });
+  it("stores the company time zone without changing the next company's default", async () => {
+    const t = setup();
+    const timezone = "America/New_York";
+    const { botId } = await t.rpc<{ botId: string }>("bots.v2.importPackage", {
+      package: "team-assistant",
+      timezone,
+    });
+    expect(await exportOf(t, botId)).toMatchObject({ timezone });
+    const other = setup();
+    const installed = await install(other, "team-assistant");
+    expect(await exportOf(other, installed.botId)).toMatchObject({ timezone: "Europe/Berlin" });
+  });
   it("upgrades the company assistant and keeps staff and pending approvals on re-import", async () => {
     const t = setup();
     const { botId } = await install(t, { ...pkg, id: "team-assistant" });
@@ -8368,6 +8380,7 @@ describe("ready bot packages", () => {
     tg.claim(botId, { tgId: 42, name: "Owner", language: "en" });
     tg.addPerson(botId, 42, { tgId: 43, name: "Member", username: null }, START);
     expect(await install(t, "team-assistant")).toEqual({ botId, version: 2, conflicts: [] });
+    expect(await exportOf(t, botId)).toMatchObject({ timezone: "Europe/Berlin" });
     store.database
       .prepare(
         "INSERT INTO outward_cards(id,bot_id,chat_id,thread_id,snapshot,expires_at) VALUES(?,?,43,'thr_chat','{}',?)",

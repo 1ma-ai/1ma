@@ -13,6 +13,19 @@ const purchase = target.extend({
   requestId: z.string().regex(/^[a-zA-Z0-9_-]{8,64}$/),
   cents: z.int().positive(),
   phone,
+  timezone: z
+    .string()
+    .max(80)
+    .regex(/^[a-z]/i)
+    .refine((timeZone) => {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone });
+        return true;
+      } catch {
+        return false;
+      }
+    })
+    .optional(),
 });
 const ticket = z.string().regex(/^[a-f0-9]{32}$/);
 const operations = {
@@ -181,7 +194,7 @@ const row = z.object({
 });
 
 function cliArgs(op: Operation, args: string[]) {
-  const [company, extra, third, phone] = args;
+  const [company, extra, third, phone, timezone] = args;
   switch (op) {
     case "list":
     case "rollout":
@@ -195,7 +208,9 @@ function cliArgs(op: Operation, args: string[]) {
     case "connector_add":
       return args.length === 3 ? { company, kind: extra, ticket: third } : null;
     case "create":
-      return args.length === 4 ? { company, requestId: extra, cents: Number(third), phone } : null;
+      return args.length === 4 || args.length === 5
+        ? { company, requestId: extra, cents: Number(third), phone, timezone }
+        : null;
     case "change_responsible":
       return args.length === 2 ? { company, phone: extra } : null;
     case "recover_data":

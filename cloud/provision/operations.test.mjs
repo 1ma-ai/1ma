@@ -56,6 +56,7 @@ test("typed fleet operations reject unknown fields on both sides, including mana
     { op: "exec" },
     { op: "restart", unit: "other" },
     { op: "change_responsible", phone: "bad" },
+    { op: "change_responsible", phone: "+10000000000", timezone: "UTC" },
     { op: "access", port: 80 },
     { op: "diagnostics", lines: 51 },
     { op: "pause", paused: false },
@@ -66,6 +67,7 @@ test("typed fleet operations reject unknown fields on both sides, including mana
   const { forced } = await import("./operations.mjs");
   for (const body of [
     ...bodies.slice(0, -1),
+    { op: "connect", phone: "+10000000000", timezone: "Europe/Unknown" },
     { op: "restore_settings", settings: { shell: true }, template: "v1" },
   ])
     assert.throws(() => forced(body));
@@ -196,14 +198,16 @@ test("managed restore applies only pinned values and detects actual changes", as
     "provider-acp": {},
   };
   let version = null;
+  const timezone = "America/New_York";
   const sdk = {
     plugins: {
       getSettings: ({ pluginId }) => ({ values: settings[pluginId] }),
       updateSettings: ({ pluginId, values }) => Object.assign(settings[pluginId], values),
-      callRpc: ({ method }) => {
+      callRpc: ({ method, input }) => {
         if (method === "bots.v2.list") return { bots: version ? [{ id: "fixture" }] : [] };
-        if (method === "bots.v2.exportPackage") return { id: "team-assistant", version };
+        if (method === "bots.v2.exportPackage") return { id: "team-assistant", version, timezone };
         assert.equal(method, "bots.v2.importPackage");
+        if (version === 1) assert.deepEqual(input, { package: "team-assistant", timezone });
         version = 2;
         return { version, conflicts: [] };
       },
@@ -226,6 +230,39 @@ test("managed restore applies only pinned values and detects actual changes", as
   await assert.rejects(manage(current, sdk, []));
   version = 2;
   assert.deepEqual(await manage(input, sdk, []), { changed: [] });
+});
+test("connect imports the new company's time zone alongside the bundled template", async () => {
+  const { manage } = await import("./vm.mjs");
+  const file = join(tmpdir(), "connect.env");
+  let installed;
+  const sdk = {
+    hosts: { list: () => [{ id: "host", status: "connected" }] },
+    projects: {
+      list: () => [{ id: "team", sources: [{ hostId: "host", path: "/var/lib/1ma/team" }] }],
+    },
+    plugins: {
+      callRpc: ({ method, input }) => {
+        if (method === "bots.v2.list") return { bots: installed ? [{ id: "fixture" }] : [] };
+        if (method === "bots.v2.importPackage") {
+          installed = input;
+          return { version: 2, conflicts: [] };
+        }
+        if (method === "bots.v2.telegramPrepare") return { file, ticket: "fixture" };
+        assert.equal(method, "bots.v2.telegramProvision");
+        return { pairCode: "pair 123456" };
+      },
+    },
+  };
+  const timezone = "America/New_York";
+  await manage(
+    { op: "connect", phone: "+10000000000", timezone },
+    sdk,
+    [],
+    "12345678:" + "a".repeat(32),
+  );
+  assert.equal(installed.package, "team-assistant");
+  assert.equal(installed.timezone, timezone);
+  assert.equal(installed.newChat.projectId, "team");
 });
 test("connect upgrades the previous company template before handing over the token", async () => {
   const { manage } = await import("./vm.mjs");

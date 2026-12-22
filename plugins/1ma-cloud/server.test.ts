@@ -30,6 +30,30 @@ function ownerHost({
 }
 
 afterEach(() => vi.unstubAllGlobals());
+it("accepts an optional IANA time zone on both create paths", async () => {
+  const settings = { url: "http://127.0.0.1:18442", token: "scope" };
+  const { bb, harness } = ownerHost({ pluginId: "1ma-cloud", settings });
+  const bodies: unknown[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json({ company: "lipa", size: "CX33", state: "installing" });
+  });
+  plugin(bb);
+  try {
+    const order = { company: "lipa", requestId: "request-lipa", cents: 899, phone: "+10000000000" };
+    const args = ["create", order.company, order.requestId, "899", order.phone];
+    const timezone = "America/New_York";
+    await harness.behavior.callAgentTool("cloud_create", { ...order, timezone });
+    expect((await harness.behavior.runCli([...args, timezone])).exitCode).toBe(0);
+    expect((await harness.behavior.runCli(args)).exitCode).toBe(0);
+    for (const invalid of ["Europe/Unknown", "+02:00", ""])
+      expect((await harness.behavior.runCli([...args, invalid])).exitCode).toBe(1);
+    const create = { op: "create", ...order };
+    expect(bodies).toEqual([{ ...create, timezone }, { ...create, timezone }, create]);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
 it("only forwards typed calls and returns no controller credentials", async () => {
   const settings = { url: "http://127.0.0.1:18442", token: "scope" };
   const { bb, harness } = ownerHost({ pluginId: "1ma-cloud", settings });

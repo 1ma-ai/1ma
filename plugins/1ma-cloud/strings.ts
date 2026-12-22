@@ -10,7 +10,7 @@ export const usage = {
   token_add: " <ticket>",
   key_link: " <company>",
   status: " <company>",
-  create: " <company> <request-id> <monthly-cents> <phone>",
+  create: " <company> <request-id> <monthly-cents> <phone> [time-zone]",
   delete: " <company>",
   restore: " <company>",
   backup_now: " <company>",
@@ -70,7 +70,7 @@ export const strings = {
       "Send a new model key link to the enrolled responsible person after the previous link expires.",
     status:
       "Check a company server or get a quote for a new one. Give the pairing code only to the owner. Prices are monthly euro cents including IPv4, excluding VAT.",
-    create: `First use cloud_status and ask the owner in 1ma to approve the purchase. Name the company, Hetzner CX33 size and monthly price including IPv4, excluding VAT. Only after approval, send that price in euro cents and a fresh request ID. Supply the international phone number (starting with +) the owner gave for the responsible person. Reuse that ID if the outcome is uncertain. Only on provider_refused, follow these steps. ${retryPurchase}`,
+    create: `First use cloud_status and ask the owner in 1ma to approve the purchase. Name the company, Hetzner CX33 size and monthly price including IPv4, excluding VAT. Only after approval, send that price in euro cents and a fresh request ID. Supply the international phone number (starting with +) the owner gave for the responsible person. Give the IANA time zone of the company’s country in timezone (defaults to Europe/Berlin). Reuse that ID if the outcome is uncertain. Only on provider_refused, follow these steps. ${retryPurchase}`,
     delete:
       "First ask the owner in 1ma to approve deletion. Name the company, server size and monthly price from cloud_status. The server powers off and billing continues until permanent removal after 7 days.",
     restore: "Power a deleted company server back on within 7 days.",
