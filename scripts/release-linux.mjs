@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,33 @@ const heavy = process.env.ONEMA_HEAVY ?? path.join(homedir(), ".claude/bin/heavy
 const bb = process.env.BB_CLI ?? "bb";
 const github = process.env.ONEMA_REPO ?? "1ma-ai/1ma";
 const { ref, replaceManaged, add } = parseArgs(process.argv.slice(2));
+
+// One release at a time on this server, whichever repository it comes from:
+// between reading where the plugins are installed from and installing them,
+// another one could move them. The lock goes away with the process.
+const lock =
+  process.env.ONEMA_RELEASE_LOCK ?? path.join(homedir(), ".local/share/1ma/release.lock");
+if (process.env.ONEMA_RELEASE_LOCKED !== lock) {
+  mkdirSync(path.dirname(lock), { recursive: true });
+  const held = spawnSync(
+    "flock",
+    [
+      "--close",
+      "--nonblock",
+      "--conflict-exit-code",
+      "75",
+      lock,
+      process.execPath,
+      ...process.argv.slice(1),
+    ],
+    { stdio: "inherit", env: { ...process.env, ONEMA_RELEASE_LOCKED: lock } },
+  );
+  if (held.error) throw held.error;
+  if (held.status === 75)
+    console.error("another release is running on this server; try again later");
+  process.exit(held.status ?? 1);
+}
+
 const env = { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}` };
 
 function run(command, commandArgs, options = {}) {
@@ -79,8 +106,13 @@ if (refusal !== null) throw new Error(`not deploying ${ref}: ${refusal}`);
 const stranded = strandedPlugins({
   installed: JSON.parse(run(bb, ["plugin", "list", "--json"])).plugins,
   worktree,
-  holds: (directory) =>
-    succeeds("git", ["-C", repo, "cat-file", "-e", `${sha}:${directory}/package.json`]),
+  pluginAt: (directory) => {
+    const manifest = spawnSync("git", ["-C", repo, "show", `${sha}:${directory}/package.json`], {
+      encoding: "utf8",
+      env,
+    });
+    return manifest.status === 0 ? pluginId(JSON.parse(manifest.stdout).name) : null;
+  },
 });
 if (stranded.length > 0)
   throw new Error(
