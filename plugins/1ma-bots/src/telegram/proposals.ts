@@ -358,8 +358,11 @@ export function schedules(
   function destination(threadId: string) {
     const store = host.company?.store;
     const id = store && runOfLineage(store, threadId);
-    const run = store && id ? getRun(store, id) : null;
-    if (!store || run?.trigger !== "schedule") return undefined;
+    if (!store || !id) return undefined;
+    const run = getRun(store, id);
+    // Old runs are pruned: who asked is unknown then.
+    if (!run) return null;
+    if (run.trigger !== "schedule") return undefined;
     const row = scheduleOf(store, run.routineId);
     const routine = getRoutine(store, run.routineId);
     if (routine && !row) return undefined;
