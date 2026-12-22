@@ -80,7 +80,6 @@
 ["plugins/1ma-server-switcher/app.tsx","\"flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-sm text-foreground transition-colors duration-150 hover:duration-0 hover:bg-state-hover aria-pressed:bg-state-active focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\";"],
 ["plugins/1ma-server-switcher/app.tsx","\"inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-sm h-5 px-2 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:duration-0 hover:bg-state-hover hover:text-foreground aria-pressed:bg-state-active aria-pressed:text-foreground aria-pressed:hover:bg-state-active focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring\";"],
 ["plugins/1ma-server-switcher/app.tsx","const groupClass = \"inline-flex items-center gap-0.5 rounded-md border border-border p-0.5\";"],
-["plugins/1ma-sidebar/1ma/BotsBlock.tsx","className=\"absolute -right-1.5 -bottom-1 flex size-4 items-center justify-center rounded-full bg-sidebar\""],
 ["plugins/1ma-sidebar/1ma/BotsBlock.tsx","className=\"absolute inset-0 rounded-compact outline-none ring-inset ring-sidebar-ring focus-visible:ring-2\""],
 ["plugins/1ma-sidebar/1ma/CoworkerSections.tsx","className=\"absolute inset-0 rounded-compact outline-none\""],
 ["plugins/1ma-sidebar/app/dnd/sidebarThreadDragChip.tsx","\"pointer-events-none w-fit max-w-56 bg-sidebar-accent pr-2 text-sidebar-accent-foreground shadow-md ring-1 ring-sidebar-border\","],

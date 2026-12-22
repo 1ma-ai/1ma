@@ -557,6 +557,13 @@ export function useMainThread(
   return rows.find((thread) => thread.id === data[bot.id]) ?? null;
 }
 
+// The state at the corner of a bot's face stands in a notch cut out of the face,
+// so the row shows around it at rest, hovered, selected and under a drop. The
+// notch is a circle of the state's size around its middle.
+const FACE_STATE_CLASS = "absolute -right-1.5 -bottom-1 flex size-4 items-center justify-center";
+const FACE_NOTCH_CLASS =
+  "[mask-image:radial-gradient(circle_calc(var(--spacing)*2)_at_calc(var(--spacing)*7.5)_calc(var(--spacing)*7),transparent_97%,black)]";
+
 // The bot's face, its expression following its work. Folded, its corner
 // carries the glyph of its most urgent task's row; an idle draft stays on the
 // row.
@@ -635,13 +642,10 @@ function BotAvatar({
         look={look}
         expression={main === undefined ? "neutral" : expression}
         working={main !== undefined && working}
-        className="size-8"
+        className={cn("size-8", badge && FACE_NOTCH_CLASS)}
       />
       {badge ? (
-        <span
-          data-1ma-bot-status-badge=""
-          className="absolute -right-1.5 -bottom-1 flex size-4 items-center justify-center rounded-full bg-sidebar"
-        >
+        <span data-1ma-bot-status-badge="" className={FACE_STATE_CLASS}>
           <ThreadStatusGlyph indicator={badge.indicator} rowStatus={badge.rowStatus} />
         </span>
       ) : null}
