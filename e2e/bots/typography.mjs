@@ -318,6 +318,71 @@ const quietness = (locator, pseudo = null) =>
     return color === quiet && opacity === "1" ? "whole" : `${color} at ${opacity}`;
   }, pseudo);
 
+// The steps the sample's agent ran before it answered: finished rows keep
+// their grey whole, a failed one is red in its icon and its text, and the
+// folded group shows its count of errors in red.
+export async function measureSteps(page, name) {
+  const rows = page.locator("[data-timeline-row-id]");
+  const step = (command) =>
+    rows.filter({ hasText: new RegExp(`^\\s*Ran( command)?\\s*${command}`) }).last();
+  const failed = step("pnpm test");
+  // An ended turn folds its steps: open what stands above them.
+  const fold = rows.getByRole("button", { name: /^(Worked|Ran \d)/, expanded: false }).first();
+  await failed.or(fold).first().waitFor({ timeout: 10_000 });
+  for (let depth = 0; depth < 3 && (await failed.count()) === 0; depth += 1) {
+    await fold.click();
+    await failed.or(fold).first().waitFor({ timeout: 10_000 });
+  }
+  await failed.scrollIntoViewIfNeeded();
+  await page.mouse.move(1, 1);
+  const toneOf = (locator) =>
+    locator.evaluate(async (node) => {
+      const running = document.getAnimations().filter((run) => {
+        const { iterations } = run.effect.getComputedTiming();
+        return iterations !== Infinity;
+      });
+      await Promise.all(running.map((run) => run.finished.catch(() => undefined)));
+      const colorOf = (value) => {
+        const probe = document.createElement("span");
+        probe.style.color = value;
+        document.body.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      };
+      const { color } = getComputedStyle(node);
+      const tone =
+        color === colorOf("var(--destructive-text)")
+          ? "red"
+          : [colorOf("var(--muted-foreground)"), colorOf("var(--subtle-foreground)")].includes(
+                color,
+              )
+            ? "grey"
+            : color;
+      let opacity = 1;
+      for (let part = node; part !== null; part = part.parentElement) {
+        opacity *= Number(getComputedStyle(part).opacity);
+      }
+      return opacity === 1 ? tone : `${tone} at ${opacity}`;
+    });
+  const verb = (row) => row.getByText(/^Ran/).first();
+  const icon = (row) => row.locator("svg").first();
+  const done = step("pnpm build");
+  const errors = rows.getByText("1 error", { exact: true }).first();
+  const tones = {
+    done: [await toneOf(icon(done)), await toneOf(verb(done))],
+    failed: [
+      await toneOf(icon(failed)),
+      await toneOf(verb(failed)),
+      await toneOf(failed.getByText("pnpm test", { exact: true }).first()),
+      await toneOf(failed.getByText("error", { exact: true }).first()),
+    ],
+    groupErrors: await toneOf(errors),
+  };
+  await shoot(page, `${name}-steps`);
+  return tones;
+}
+
 // The composer's hint and its own popups on the sample thread: the suggestions typed "@"
 // opens and, on desktops, the model picker's popover and the pane
 // arrangement menu (phones show both in drawers).

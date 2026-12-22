@@ -1,0 +1,975 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Tue, 22 Dec 2026 08:19:02 +0100
+Subject: [PATCH] 1ma: finished steps stay readable and a failed one is red
+
+Finished rows of a chat were faded to 40%, a failed step included. They keep
+their grey whole now. A row that failed has the title tone "error", which
+draws its icon and its text in the red meant for text; a folded group shows
+only its count of errors in that red. Interrupted and denied steps stay grey.
+The tone replaces the status decoration's emphasis flag.
+
+A row, the count of its group and the titles of a folded exploration take
+their outcome from one place: a failed background script counts as an error
+of its group, a denied step does not. A failed read or search keeps its own
+row next to another one of the same path.
+---
+ .../thread/timeline/ExpandableTimelineRow.tsx |   9 +-
+ .../timeline/ProminenceRamp.stories.tsx       |  12 +-
+ .../timeline/ThreadTimelineRows.dim.test.ts   |  45 ------
+ .../ThreadTimelineRows.finished-rows.test.tsx | 128 ++++++++++++++++++
+ .../thread/timeline/ThreadTimelineRows.tsx    |  75 +++-------
+ .../thread/timeline/TimelineRowHeader.tsx     |  15 +-
+ .../thread/timeline/TimelineTitleView.tsx     |  67 +++++----
+ .../timeline/rows/BundleSummary.stories.tsx   |   2 +-
+ .../thread-view/src/timeline-row-title.ts     |  56 +++++---
+ packages/thread-view/src/timeline-view.ts     |   6 +
+ .../test/timeline-row-title.test.ts           |  81 +++++++++++
+ .../thread-view/test/timeline-view.test.ts    |  21 +++
+ 12 files changed, 334 insertions(+), 183 deletions(-)
+ delete mode 100644 apps/app/src/components/thread/timeline/ThreadTimelineRows.dim.test.ts
+ create mode 100644 apps/app/src/components/thread/timeline/ThreadTimelineRows.finished-rows.test.tsx
+
+diff --git a/apps/app/src/components/thread/timeline/ExpandableTimelineRow.tsx b/apps/app/src/components/thread/timeline/ExpandableTimelineRow.tsx
+index ad8ac93..01a73e4 100644
+--- a/apps/app/src/components/thread/timeline/ExpandableTimelineRow.tsx
++++ b/apps/app/src/components/thread/timeline/ExpandableTimelineRow.tsx
+@@ -49,7 +49,6 @@ interface ExpandableTimelineRowProps {
+   leadingIconUrl?: string;
+   leadingIconStyle?: CSSProperties;
+   headerClassName?: string;
+-  summaryClassName?: string;
+   onTitleAction?: TimelineTitleActionResolver;
+   onIntent?: () => void;
+ }
+@@ -138,7 +137,6 @@ function ExpandableTimelineRowComponent({
+   onTitleAction,
+   renderBody,
+   reasoningExpansionKey,
+-  summaryClassName,
+   terminalAutoExpanded = false,
+   title,
+   titleContent,
+@@ -249,12 +247,7 @@ function ExpandableTimelineRowComponent({
+         ) : null
+       }
+       summaryContent={
+-        <span
+-          className={cn(
+-            "inline-flex min-w-0 max-w-full items-center gap-1.5",
+-            summaryClassName,
+-          )}
+-        >
++        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+           <TimelineLeadingIcon
+             icon={leadingIcon}
+             fallback={leadingIconFallback}
+diff --git a/apps/app/src/components/thread/timeline/ProminenceRamp.stories.tsx b/apps/app/src/components/thread/timeline/ProminenceRamp.stories.tsx
+index 313b7c4..39e432d 100644
+--- a/apps/app/src/components/thread/timeline/ProminenceRamp.stories.tsx
++++ b/apps/app/src/components/thread/timeline/ProminenceRamp.stories.tsx
+@@ -247,7 +247,7 @@ export function Overview() {
+       </StoryRow>
+       <StoryRow
+         label="tool calls · active vs done"
+-        hint="running tool stays full strength; finished tool / command / file-change recede"
++        hint="running tool shimmers; finished tool / command / file-change stay readable grey"
+       >
+         <TimelineStage>
+           <ThreadTimelineRows {...baseProps} timelineRows={leafRampRows} />
+@@ -255,7 +255,7 @@ export function Overview() {
+       </StoryRow>
+       <StoryRow
+         label="bundle summary · finished"
+-        hint="idle scope — the rolled-up bundle recedes with the rest of the past layer"
++        hint="idle scope — the rolled-up bundle is as grey as the rest of the past layer"
+       >
+         <TimelineStage>
+           <ThreadTimelineRows {...baseProps} timelineRows={commandBundleRows} />
+@@ -263,7 +263,7 @@ export function Overview() {
+       </StoryRow>
+       <StoryRow
+         label="bundle summary · active-latest"
+-        hint="active scope, last command still running — the live frontier bundle stays full strength (shimmering verb), not receded"
++        hint="active scope, last command still running — the live frontier bundle has the shimmering verb"
+       >
+         <TimelineStage>
+           <ThreadTimelineRows
+@@ -275,7 +275,7 @@ export function Overview() {
+       </StoryRow>
+       <StoryRow
+         label="step summary · finished"
+-        hint="an assistant boundary collapses the step into a receded recap"
++        hint="an assistant boundary collapses the step into a grey recap"
+       >
+         <TimelineStage>
+           <ThreadTimelineRows {...baseProps} timelineRows={stepSummaryRows} />
+@@ -283,7 +283,7 @@ export function Overview() {
+       </StoryRow>
+       <StoryRow
+         label="system · active vs done"
+-        hint="a pending operation stays prominent; the completed one recedes"
++        hint="a pending operation shimmers; the completed one stays readable grey"
+       >
+         <TimelineStage>
+           <ThreadTimelineRows {...baseProps} timelineRows={systemRampRows} />
+@@ -291,7 +291,7 @@ export function Overview() {
+       </StoryRow>
+       <StoryRow
+         label="full stack · live turn"
+-        hint="prose on top, the finished commands bundle receded, the trailing exploration bundle as the active-latest frontier"
++        hint="prose on top, the finished commands bundle grey, the trailing exploration bundle as the active-latest frontier"
+       >
+         <TimelineStage>
+           <ThreadTimelineRows
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineRows.dim.test.ts b/apps/app/src/components/thread/timeline/ThreadTimelineRows.dim.test.ts
+deleted file mode 100644
+index 124c1b0..0000000
+--- a/apps/app/src/components/thread/timeline/ThreadTimelineRows.dim.test.ts
++++ /dev/null
+@@ -1,45 +0,0 @@
+-import type { ThreadTimelineViewRow } from "@bb/thread-view";
+-import { buildTimelineViewRows } from "@bb/thread-view";
+-import { describe, expect, it } from "vitest";
+-import { commandRow } from "@/test/fixtures/thread-timeline-rows";
+-import {
+-  PAST_ROW_DIM_CLASS_NAME,
+-  pastRowDimClassName,
+-} from "./ThreadTimelineRows";
+-
+-function viewRow(
+-  rows: Parameters<typeof buildTimelineViewRows>[0],
+-): ThreadTimelineViewRow {
+-  const built = buildTimelineViewRows(rows);
+-  const first = built[0];
+-  if (!first) {
+-    throw new Error("expected at least one view row");
+-  }
+-  return first;
+-}
+-
+-describe("pastRowDimClassName", () => {
+-  it("keeps the active-latest bundle prominent but recedes it once scope is idle", () => {
+-    const bundle = viewRow([
+-      commandRow({ id: "cmd-1", command: "pnpm build", sourceSeqStart: 1 }),
+-      commandRow({ id: "cmd-2", command: "pnpm test", sourceSeqStart: 2 }),
+-    ]);
+-    expect(bundle.kind).toBe("bundle-summary");
+-
+-    expect(
+-      pastRowDimClassName({
+-        activeLatestBundleId: bundle.id,
+-        scopeActive: true,
+-        row: bundle,
+-      }),
+-    ).toBeUndefined();
+-
+-    expect(
+-      pastRowDimClassName({
+-        activeLatestBundleId: bundle.id,
+-        scopeActive: false,
+-        row: bundle,
+-      }),
+-    ).toBe(PAST_ROW_DIM_CLASS_NAME);
+-  });
+-});
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineRows.finished-rows.test.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineRows.finished-rows.test.tsx
+new file mode 100644
+index 0000000..e40bac3
+--- /dev/null
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineRows.finished-rows.test.tsx
+@@ -0,0 +1,128 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { MemoryRouter } from "react-router-dom";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import type { TimelineRow } from "@bb/server-contract";
++import {
++  commandRow,
++  delegationRow,
++  systemRow,
++  turnRow,
++} from "@/test/fixtures/thread-timeline-rows";
++import { ThreadTimelineRows } from "./ThreadTimelineRows";
++
++const RED = "text-destructive-text";
++
++function renderRows(timelineRows: TimelineRow[]) {
++  return render(
++    <QueryClientProvider client={new QueryClient()}>
++      <MemoryRouter>
++        <ThreadTimelineRows
++          timelineRows={timelineRows}
++          threadRuntimeDisplayStatus="idle"
++        />
++      </MemoryRouter>
++    </QueryClientProvider>,
++  );
++}
++
++function classesUpTo(element: Element, root: Element): string[] {
++  const classes: string[] = [];
++  for (
++    let current: Element | null = element;
++    current !== null && current !== root;
++    current = current.parentElement
++  ) {
++    classes.push(...current.classList);
++  }
++  return classes;
++}
++
++function rowIconColor(text: HTMLElement): string | undefined {
++  const row = text.closest("[data-timeline-row-id]");
++  const icon = row?.querySelector<SVGElement>("svg[data-icon]");
++  return icon?.style.color;
++}
++
++beforeEach(() => {
++  vi.stubGlobal("ResizeObserver", undefined);
++});
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++describe("finished activity rows", () => {
++  it("keeps finished work, groups, turns and operations at full strength", () => {
++    const view = renderRows([
++      turnRow({ id: "turn-1", seq: 1 }),
++      systemRow({ id: "system-1", title: "Provisioned thread", seq: 2 }),
++      commandRow({ id: "cmd-1", command: "pnpm build", seq: 3 }),
++      commandRow({ id: "cmd-2", command: "pnpm test", seq: 4 }),
++    ]);
++
++    for (const text of [/^Worked/u, /^Provisioned thread$/u, /^Ran$/u]) {
++      expect(
++        classesUpTo(screen.getByText(text), view.container).filter((name) =>
++          name.startsWith("opacity-"),
++        ),
++      ).toEqual([]);
++    }
++  });
++
++  it("draws a failed step's icon, title and status word in the error red", () => {
++    renderRows([
++      commandRow({ id: "cmd-1", command: "pnpm test", status: "error" }),
++    ]);
++
++    for (const text of ["Ran", "pnpm test", "error"]) {
++      const part = screen.getByText(text);
++      expect([...part.classList]).toContain(RED);
++      expect(
++        [...part.classList].filter((name) => name.startsWith("opacity-")),
++      ).toEqual([]);
++    }
++    expect(rowIconColor(screen.getByText("Ran"))).toBe(
++      "var(--destructive-text)",
++    );
++  });
++
++  it("draws a failed subagent red, though its row has no status word", () => {
++    renderRows([
++      delegationRow({
++        childRows: [],
++        description: "Review renderer",
++        status: "error",
++      }),
++    ]);
++
++    expect([...screen.getByText("Failed subagent:").classList]).toContain(RED);
++    expect([...screen.getByText("Review renderer").classList]).toContain(RED);
++  });
++
++  it("leaves finished and interrupted steps grey", () => {
++    renderRows([
++      commandRow({ id: "cmd-1", command: "pnpm build", status: "interrupted" }),
++    ]);
++
++    for (const text of ["Ran", "pnpm build", "interrupted"]) {
++      expect([...screen.getByText(text).classList]).not.toContain(RED);
++    }
++    expect(rowIconColor(screen.getByText("Ran"))).toBe("");
++  });
++
++  it("shows in red how many steps of a folded group failed, and nothing else", () => {
++    renderRows([
++      commandRow({ id: "cmd-1", command: "a", seq: 1 }),
++      commandRow({ id: "cmd-2", command: "b", seq: 2, status: "error" }),
++      commandRow({ id: "cmd-3", command: "c", seq: 3, status: "interrupted" }),
++    ]);
++
++    expect([...screen.getByText("1 error").classList]).toContain(RED);
++    expect([...screen.getByText("1 interrupted").classList]).not.toContain(RED);
++    expect([...screen.getByText("3 commands").classList]).not.toContain(RED);
++  });
++});
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx
+index 7d66c95..dc1077d 100644
+--- a/apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx
+@@ -1282,11 +1282,7 @@ function LoadEarlierTimelineDetailRow({
+   onClick: () => void;
+ }) {
+   return (
+-    <TimelineActionRowHeader
+-      disabled={isLoading}
+-      onClick={onClick}
+-      summaryClassName={PAST_ROW_DIM_CLASS_NAME}
+-    >
++    <TimelineActionRowHeader disabled={isLoading} onClick={onClick}>
+       {isLoading ? "Loading earlier activity..." : "Load earlier activity"}
+     </TimelineActionRowHeader>
+   );
+@@ -1339,9 +1335,7 @@ function LazyTurnRowBody({
+         />
+       ) : (
+         <TimelineStaticRowHeader>
+-          <span className={PAST_ROW_DIM_CLASS_NAME}>
+-            Loading turn details...
+-          </span>
++          Loading turn details...
+         </TimelineStaticRowHeader>
+       )}
+     </div>
+@@ -1396,9 +1390,7 @@ function DeferredDelegationChildRows({
+   if (rows === null) {
+     return (
+       <TimelineStaticRowHeader>
+-        <span className={PAST_ROW_DIM_CLASS_NAME}>
+-          Loading subagent activity...
+-        </span>
++        Loading subagent activity...
+       </TimelineStaticRowHeader>
+     );
+   }
+@@ -1488,9 +1480,10 @@ function DelegationRowBody({ row }: { row: TimelineViewDelegationWorkRow }) {
+   );
+ }
+ 
+-export const PAST_ROW_DIM_CLASS_NAME = "opacity-40";
+-
+ const WARNING_ROW_ICON_STYLE: CSSProperties = { color: "var(--warning-text)" };
++const ERROR_ROW_ICON_STYLE: CSSProperties = {
++  color: "var(--destructive-text)",
++};
+ 
+ function isWarningRow(row: ThreadTimelineViewRow): boolean {
+   return (
+@@ -1500,31 +1493,6 @@ function isWarningRow(row: ThreadTimelineViewRow): boolean {
+   );
+ }
+ 
+-export function pastRowDimClassName({
+-  activeLatestBundleId,
+-  row,
+-  scopeActive,
+-}: ActiveSummaryTreatmentArgs): string | undefined {
+-  if (isActiveLatestBundleSummary({ activeLatestBundleId, row, scopeActive })) {
+-    return undefined;
+-  }
+-  switch (row.kind) {
+-    case "system":
+-      if (isWarningRow(row)) return undefined;
+-      return row.status === "completed" ? PAST_ROW_DIM_CLASS_NAME : undefined;
+-    case "work":
+-      return row.status === "completed" || row.status === "error"
+-        ? PAST_ROW_DIM_CLASS_NAME
+-        : undefined;
+-    case "turn":
+-    case "bundle-summary":
+-    case "step-summary":
+-      return row.status === "completed" ? PAST_ROW_DIM_CLASS_NAME : undefined;
+-    case "conversation":
+-      return undefined;
+-  }
+-}
+-
+ function leadingIconForWorkRow(
+   row: ThreadTimelineViewRow,
+ ): IconName | undefined {
+@@ -1580,7 +1548,11 @@ function leadingIconForRow(row: ThreadTimelineViewRow): IconName | undefined {
+ 
+ function leadingIconStyleForRow(
+   row: ThreadTimelineViewRow,
++  title: TimelineTitle,
+ ): CSSProperties | undefined {
++  if (title.tone === "error") {
++    return ERROR_ROW_ICON_STYLE;
++  }
+   if (isWarningRow(row)) {
+     return WARNING_ROW_ICON_STYLE;
+   }
+@@ -1701,16 +1673,12 @@ function TimelineRowView({
+           <TimelineStaticRowHeader
+             key={entry.id}
+             horizontalPadding={horizontalPadding}
+-            className={pastRowDimClassName({
+-              activeLatestBundleId,
+-              row,
+-              scopeActive,
+-            })}
+           >
+             <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+               <Icon
+                 name={activityIntentTitleGlyph(entry)}
+                 className="size-3.5 shrink-0 text-muted-foreground"
++                style={leadingIconStyleForRow(row, entry.title)}
+                 aria-hidden
+               />
+               <TimelineTitleView
+@@ -1726,18 +1694,14 @@ function TimelineRowView({
+ 
+   if (!isRowExpandable(row) && pluginRendererSlot === null) {
+     const staticLeadingIcon = leadingIconForRow(row);
+-    const staticLeadingIconStyle = leadingIconStyleForRow(row);
++    const staticLeadingIconStyle = leadingIconStyleForRow(
++      row,
++      titleState.title,
++    );
+     const TitleView =
+       row.kind === "system" ? ExpandableTimelineTitle : TimelineTitleView;
+     return (
+-      <TimelineStaticRowHeader
+-        horizontalPadding={horizontalPadding}
+-        className={pastRowDimClassName({
+-          activeLatestBundleId,
+-          row,
+-          scopeActive,
+-        })}
+-      >
++      <TimelineStaticRowHeader horizontalPadding={horizontalPadding}>
+         <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+           <TimelineLeadingIcon
+             icon={staticLeadingIcon}
+@@ -1804,7 +1768,7 @@ function TimelineExpandableRowView({
+ 
+   const leadingIcon = leadingIconForRow(row);
+   const leadingIconUrl = useLeadingIconUrlForRow(row);
+-  const leadingIconStyle = leadingIconStyleForRow(row);
++  const leadingIconStyle = leadingIconStyleForRow(row, title);
+ 
+   return (
+     <ExpandableTimelineRow
+@@ -1816,11 +1780,6 @@ function TimelineExpandableRowView({
+           : undefined
+       }
+       title={title}
+-      summaryClassName={pastRowDimClassName({
+-        activeLatestBundleId,
+-        row,
+-        scopeActive,
+-      })}
+       horizontalPadding={horizontalPadding}
+       leadingIcon={leadingIcon}
+       leadingIconFallback={
+diff --git a/apps/app/src/components/thread/timeline/TimelineRowHeader.tsx b/apps/app/src/components/thread/timeline/TimelineRowHeader.tsx
+index 512ede9..769730e 100644
+--- a/apps/app/src/components/thread/timeline/TimelineRowHeader.tsx
++++ b/apps/app/src/components/thread/timeline/TimelineRowHeader.tsx
+@@ -17,7 +17,6 @@ const TIMELINE_ROW_HEADER_CONTROL_CLASS_NAME =
+ 
+ interface TimelineStaticRowHeaderProps {
+   children: ReactNode;
+-  className?: string;
+   horizontalPadding?: TimelineRowHorizontalPadding;
+ }
+ 
+@@ -79,13 +78,10 @@ export function timelineRowHeaderClassName(
+ 
+ export function TimelineStaticRowHeader({
+   children,
+-  className,
+   horizontalPadding = "default",
+ }: TimelineStaticRowHeaderProps) {
+   return (
+-    <div
+-      className={cn("w-full rounded-compact text-muted-foreground", className)}
+-    >
++    <div className="w-full rounded-compact text-muted-foreground">
+       <CollapsibleHeader
+         toneClassName={COLLAPSIBLE_HEADER_STATIC_TONE_CLASS}
+         className={timelineRowHeaderClassName(horizontalPadding)}
+@@ -100,14 +96,12 @@ interface TimelineActionRowHeaderProps {
+   children: ReactNode;
+   disabled: boolean;
+   onClick: () => void;
+-  summaryClassName: string;
+ }
+ 
+ export function TimelineActionRowHeader({
+   children,
+   disabled,
+   onClick,
+-  summaryClassName,
+ }: TimelineActionRowHeaderProps) {
+   return (
+     <div className="w-full rounded-compact">
+@@ -123,12 +117,7 @@ export function TimelineActionRowHeader({
+             : cn(COLLAPSIBLE_HEADER_COLLAPSED_TONE_CLASS, "cursor-pointer"),
+         )}
+       >
+-        <span
+-          className={cn(
+-            TIMELINE_ROW_HEADER_CONTENT_CLASS_NAME,
+-            summaryClassName,
+-          )}
+-        >
++        <span className={TIMELINE_ROW_HEADER_CONTENT_CLASS_NAME}>
+           {children}
+         </span>
+       </button>
+diff --git a/apps/app/src/components/thread/timeline/TimelineTitleView.tsx b/apps/app/src/components/thread/timeline/TimelineTitleView.tsx
+index bded3ab..d227509 100644
+--- a/apps/app/src/components/thread/timeline/TimelineTitleView.tsx
++++ b/apps/app/src/components/thread/timeline/TimelineTitleView.tsx
+@@ -52,6 +52,8 @@ function emToneClass(tone: TimelineTitleTone): string {
+       return "text-subtle-foreground";
+     case "warning":
+       return "font-medium text-foreground";
++    case "error":
++      return "font-medium text-destructive-text";
+     default:
+       return assertNever(tone);
+   }
+@@ -81,6 +83,8 @@ function plainToneClass(tone: TimelineTitleTone): string {
+       return "text-subtle-foreground";
+     case "warning":
+       return "text-foreground";
++    case "error":
++      return "text-destructive-text";
+     default:
+       return assertNever(tone);
+   }
+@@ -92,22 +96,16 @@ function badgeToneClass(tone: "neutral" | "destructive"): string {
+     : "text-muted-foreground";
+ }
+ 
+-const STATUS_DECORATION_TONE_CLASS = "text-subtle-foreground";
+-const STATUS_DECORATION_TEXT_CLASS = cn(
+-  "font-mono text-xs font-normal leading-none",
+-  STATUS_DECORATION_TONE_CLASS,
+-);
++function statusToneClass(isError: boolean): string {
++  return isError ? "text-destructive-text" : "text-subtle-foreground";
++}
+ 
+-function renderStatusDecorationText(
+-  text: string,
+-  className?: string,
+-): ReactNode {
++function renderStatusDecorationText(text: string, isError: boolean): ReactNode {
+   return (
+     <span
+       className={cn(
+-        STATUS_DECORATION_TEXT_CLASS,
+-        "ml-px opacity-75",
+-        className,
++        "ml-px font-mono text-xs font-normal leading-none",
++        statusToneClass(isError),
+       )}
+     >
+       {text}
+@@ -148,7 +146,7 @@ function TimelineTitleSegmentView({
+       ? "min-w-0 truncate whitespace-pre"
+       : "shrink-0 whitespace-pre";
+   const toneClass =
+-    segment.accent !== undefined
++    segment.accent !== undefined && tone !== "error"
+       ? accentToneClass(segment.accent, segment.em)
+       : segment.em
+         ? emToneClass(tone)
+@@ -252,39 +250,38 @@ function renderDecoration(
+             key={index}
+             className={cn(
+               "shrink-0 whitespace-pre",
+-              STATUS_DECORATION_TONE_CLASS,
++              statusToneClass(tone === "error"),
+               "inline-flex items-baseline gap-1",
+             )}
+           >
+             {durationText ? (
+               <span className="tabular-nums">{durationText}</span>
+             ) : null}
+-            {renderStatusDecorationText(
+-              decoration.status,
+-              decoration.status === "error" && decoration.emphasis
+-                ? "text-destructive-text"
+-                : undefined,
+-            )}
++            {renderStatusDecorationText(decoration.status, tone === "error")}
+           </span>
+         );
+       }
+ 
+-      const parts: string[] = [];
+-      if (decoration.errorCount > 0) {
+-        parts.push(
+-          `${decoration.errorCount} ${
+-            decoration.errorCount === 1 ? "error" : "errors"
+-          }`,
+-        );
+-      }
+-      if (decoration.interruptedCount > 0) {
+-        parts.push(`${decoration.interruptedCount} interrupted`);
+-      }
+-      const text = parts.join(", ");
+-      if (text.length === 0) return null;
++      const { errorCount, interruptedCount } = decoration;
++      if (errorCount === 0 && interruptedCount === 0) return null;
+       return (
+-        <span key={index} className="shrink-0 whitespace-pre">
+-          {renderStatusDecorationText(text)}
++        <span
++          key={index}
++          className="shrink-0 whitespace-pre text-subtle-foreground"
++        >
++          {errorCount > 0
++            ? renderStatusDecorationText(
++                `${errorCount} ${errorCount === 1 ? "error" : "errors"}`,
++                true,
++              )
++            : null}
++          {errorCount > 0 && interruptedCount > 0 ? ", " : null}
++          {interruptedCount > 0
++            ? renderStatusDecorationText(
++                `${interruptedCount} interrupted`,
++                false,
++              )
++            : null}
+         </span>
+       );
+     }
+diff --git a/apps/app/src/components/thread/timeline/rows/BundleSummary.stories.tsx b/apps/app/src/components/thread/timeline/rows/BundleSummary.stories.tsx
+index ac2271f..78c6940 100644
+--- a/apps/app/src/components/thread/timeline/rows/BundleSummary.stories.tsx
++++ b/apps/app/src/components/thread/timeline/rows/BundleSummary.stories.tsx
+@@ -725,7 +725,7 @@ export function Conversation() {
+     <StoryCard>
+       <StoryRow
+         label="interleaved thread"
+-        hint="user + agent messages at full strength; finished work rolled up and receded; errored/interrupted clusters and the live frontier kept prominent"
++        hint="user + agent messages at full strength; finished work rolled up in grey; the count of failed steps in red"
+       >
+         <TimelineStage>
+           <PluginComposerHostProvider value={promptDraft.composerHost}>
+diff --git a/packages/thread-view/src/timeline-row-title.ts b/packages/thread-view/src/timeline-row-title.ts
+index d7a37e6..5392504 100644
+--- a/packages/thread-view/src/timeline-row-title.ts
++++ b/packages/thread-view/src/timeline-row-title.ts
+@@ -61,7 +61,7 @@ import {
+   type TimelineViewWorkflowWorkRow,
+ } from "./timeline-view.js";
+ 
+-export type TimelineTitleTone = "default" | "summary" | "warning";
++export type TimelineTitleTone = "default" | "summary" | "warning" | "error";
+ type TimelineStatusDecorationStatus = "denied" | "error" | "interrupted";
+ 
+ export type TimelineTitleLink = { kind: "thread"; threadId: string };
+@@ -89,7 +89,6 @@ export type TimelineTitleDecoration =
+       kind: "status";
+       status: TimelineStatusDecorationStatus;
+       durationMs: number | null;
+-      emphasis: boolean;
+     }
+   | {
+       kind: "summary-status";
+@@ -144,10 +143,12 @@ export interface TimelineActivityIntentTitle {
+ interface BuildTimelineActivityIntentTitleArgs {
+   intent: TimelineActivityIntent;
+   pending: boolean;
+-  failureStatus?: "error" | "interrupted";
++  failureStatus?: TimelineStatusDecorationStatus;
+   badges: readonly TimelineTitleDecoration[];
+ }
+ 
++type TimelineDisplayStatus = "waiting" | "denied" | TimelineRowStatus;
++
+ interface DisplayStatusArgs {
+   approvalStatus: TimelineApprovalStatus;
+   status: TimelineRowStatus;
+@@ -265,13 +266,11 @@ function badgeDecorations(row: {
+ function statusDecoration(
+   status: TimelineStatusDecorationStatus,
+   durationMs: number | null,
+-  options: { emphasis?: boolean } = {},
+ ): TimelineTitleDecoration {
+   return {
+     kind: "status",
+     status,
+     durationMs: visibleDurationMs(durationMs),
+-    emphasis: options.emphasis ?? false,
+   };
+ }
+ 
+@@ -281,8 +280,9 @@ function summaryStatusDecoration(
+   let errorCount = 0;
+   let interruptedCount = 0;
+   for (const child of row.children) {
+-    if (child.status === "error") errorCount += 1;
+-    if (child.status === "interrupted") interruptedCount += 1;
++    const status = child.kind === "work" ? workRowStatus(child) : child.status;
++    if (status === "error") errorCount += 1;
++    if (status === "interrupted") interruptedCount += 1;
+   }
+   if (errorCount === 0 && interruptedCount === 0) {
+     return null;
+@@ -377,7 +377,7 @@ function makeTitle({
+ function displayStatus({
+   approvalStatus,
+   status,
+-}: DisplayStatusArgs): "waiting" | "denied" | TimelineRowStatus {
++}: DisplayStatusArgs): TimelineDisplayStatus {
+   if (approvalStatus === "waiting_for_approval") {
+     return "waiting";
+   }
+@@ -387,6 +387,21 @@ function displayStatus({
+   return status;
+ }
+ 
++function workRowStatus(row: TimelineViewWorkRow): TimelineDisplayStatus {
++  switch (row.workKind) {
++    case "command":
++    case "tool":
++    case "file-change":
++      return displayStatus(row);
++    case "approval":
++      return row.lifecycle === "denied" ? "denied" : row.status;
++    case "delegation":
++      return (row.backgroundScript ?? row).status;
++    default:
++      return row.status;
++  }
++}
++
+ function presentationLabel(
+   presentation: TimelineRowPresentation,
+   status: TimelineRowStatus,
+@@ -1548,6 +1563,9 @@ function mapWorkTitle(
+         return assertNever(row);
+     }
+   })();
++  if (workRowStatus(row) === "error") {
++    return { ...title, tone: "error" };
++  }
+   if (options.workStyle === "default") {
+     return title;
+   }
+@@ -1716,7 +1734,7 @@ function mapParentChangeSystemTitle(
+   const decorations: TimelineTitleDecoration[] = (() => {
+     switch (row.status) {
+       case "error":
+-        return [statusDecoration("error", null, { emphasis: true })];
++        return [statusDecoration("error", null)];
+       case "interrupted":
+         return [statusDecoration("interrupted", null)];
+       case "pending":
+@@ -1730,6 +1748,7 @@ function mapParentChangeSystemTitle(
+   return makeTitle({
+     segments,
+     decorations,
++    tone: row.status === "error" ? "error" : "default",
+   });
+ }
+ 
+@@ -1750,7 +1769,7 @@ function mapSystemTitle(row: TimelineSystemViewRow): TimelineTitle {
+       ? `${row.title}…`
+       : row.title;
+   const decorations: TimelineTitleDecoration[] = hasError
+-    ? [statusDecoration("error", null, { emphasis: true })]
++    ? [statusDecoration("error", null)]
+     : isReasoning ||
+         (isCompaction &&
+           (row.status === "pending" || row.status === "completed"))
+@@ -1763,7 +1782,7 @@ function mapSystemTitle(row: TimelineSystemViewRow): TimelineTitle {
+   return makeTitle({
+     segments: [segment(titleText, { shimmer, truncate: true })],
+     decorations,
+-    tone: isWarning ? "warning" : "default",
++    tone: hasError ? "error" : isWarning ? "warning" : "default",
+   });
+ }
+ 
+@@ -1806,7 +1825,11 @@ function mapTimelineActivityIntentTitle({
+     ...badges,
+     ...(failureStatus ? [statusDecoration(failureStatus, null)] : []),
+   ];
+-  return makeTitle({ segments, decorations });
++  return makeTitle({
++    segments,
++    decorations,
++    tone: failureStatus === "error" ? "error" : "default",
++  });
+ }
+ 
+ export function buildTimelineActivityIntentTitles(
+@@ -1819,12 +1842,11 @@ export function buildTimelineActivityIntentTitles(
+   let lastEmittedKey: string | null = null;
+   const titles: TimelineActivityIntentTitle[] = [];
+   const badges = badgeDecorations(row);
++  const status = workRowStatus(row);
+   const failureStatus =
+-    row.status === "error"
+-      ? "error"
+-      : row.status === "interrupted"
+-        ? "interrupted"
+-        : undefined;
++    status === "error" || status === "interrupted" || status === "denied"
++      ? status
++      : undefined;
+ 
+   timelineRowActivityIntents(row).forEach((intent, index) => {
+     if (intent.type === "unknown") {
+diff --git a/packages/thread-view/src/timeline-view.ts b/packages/thread-view/src/timeline-view.ts
+index cfcff6b..e5518d3 100644
+--- a/packages/thread-view/src/timeline-view.ts
++++ b/packages/thread-view/src/timeline-view.ts
+@@ -850,8 +850,14 @@ function dedupeBundleChildIntents(
+   children: TimelineWorkSummaryChild[],
+ ): TimelineWorkSummaryChild[] {
+   let lastEmittedKey: string | null = null;
++  let isAfterError = false;
+   const out: TimelineWorkSummaryChild[] = [];
+   for (const child of children) {
++    const isError = child.status === "error";
++    if (isError || isAfterError) {
++      lastEmittedKey = null;
++    }
++    isAfterError = isError;
+     if (child.kind === "system") {
+       lastEmittedKey = null;
+       out.push(child);
+diff --git a/packages/thread-view/test/timeline-row-title.test.ts b/packages/thread-view/test/timeline-row-title.test.ts
+index 82c742f..6eaf1db 100644
+--- a/packages/thread-view/test/timeline-row-title.test.ts
++++ b/packages/thread-view/test/timeline-row-title.test.ts
+@@ -108,6 +108,31 @@ describe("the title of a call that went on as a background script", () => {
+     ).toMatchObject([{ kind: "status", status: "error", durationMs: 151_000 }]);
+   });
+ 
++  it("takes the error tone from the script's own end, not from the call that started it", () => {
++    const toneOf = (status: "completed" | "error") =>
++      buildTimelineRowTitle(
++        callRow({ itemId: "job-1", jobId: "j_1", status, completedAt: 9_000 }),
++        DEFAULT_OPTIONS,
++      ).tone;
++    expect(toneOf("completed")).toBe("default");
++    expect(toneOf("error")).toBe("error");
++  });
++
++  it("counts a failed script as an error of its group", () => {
++    const failed = callRow({
++      itemId: "job-1",
++      jobId: "j_1",
++      status: "error",
++      completedAt: 9_000,
++    });
++    expect(
++      buildTimelineRowTitle(
++        workSummaryRow([failed, webSearchRow()]),
++        DEFAULT_OPTIONS,
++      ).decorations,
++    ).toEqual([{ kind: "summary-status", errorCount: 1, interruptedCount: 0 }]);
++  });
++
+   it("names the script by its presenter's label when the presenter gives no title", () => {
+     const labelled = (status: "pending" | "completed"): CallRow => ({
+       ...callRow({
+@@ -697,6 +722,62 @@ describe("buildTimelineRowTitle", () => {
+     expect(title.tone).toBe("summary");
+   });
+ 
++  it("gives a failed step the error tone whatever its title says, and a denied one never", () => {
++    const failed = { ...commandRow(), status: "error" } as const;
++    const tone = (
++      row: Parameters<typeof buildTimelineRowTitle>[0],
++      options = DEFAULT_OPTIONS,
++    ) => buildTimelineRowTitle(row, options).tone;
++
++    expect(tone(commandRow())).toBe("default");
++    expect(tone({ ...commandRow(), status: "interrupted" })).toBe("default");
++    expect(tone(failed)).toBe("error");
++    expect(tone(failed, { ...DEFAULT_OPTIONS, workStyle: "summary" })).toBe(
++      "error",
++    );
++    expect(tone({ ...webSearchRow(), status: "error" })).toBe("error");
++    expect(tone({ ...failed, approvalStatus: "denied" })).toBe("default");
++  });
++
++  it("does not count a denied step as an error of its group", () => {
++    const denied = {
++      ...commandRow(),
++      status: "error",
++      approvalStatus: "denied",
++    } as const;
++    expect(
++      buildTimelineRowTitle(
++        workSummaryRow([denied, webSearchRow()]),
++        DEFAULT_OPTIONS,
++      ).decorations,
++    ).toEqual([]);
++  });
++
++  it("marks every read of a denied exploration command as denied, not as failed", () => {
++    const titles = buildTimelineActivityIntentTitles({
++      ...commandRow(),
++      status: "error",
++      approvalStatus: "denied",
++      activityIntents: [readIntent("src/app.ts"), searchIntent("TODO", "src")],
++    });
++    expect(titles.map(({ title }) => [title.tone, title.decorations])).toEqual([
++      ["default", [{ kind: "status", status: "denied", durationMs: null }]],
++      ["default", [{ kind: "status", status: "denied", durationMs: null }]],
++    ]);
++  });
++
++  it("gives every read of a failed exploration command the error tone", () => {
++    const row = {
++      ...commandRow(),
++      status: "error",
++      activityIntents: [readIntent("src/app.ts"), searchIntent("TODO", "src")],
++    } satisfies TimelineCommandWorkRow;
++
++    expect(
++      buildTimelineActivityIntentTitles(row).map((entry) => entry.title.tone),
++    ).toEqual(["error", "error"]);
++  });
++
+   it("uses semantic active wording for mixed bundle summaries", () => {
+     const row = {
+       ...workSummaryRow(
+diff --git a/packages/thread-view/test/timeline-view.test.ts b/packages/thread-view/test/timeline-view.test.ts
+index dfdfdf4..71fa26b 100644
+--- a/packages/thread-view/test/timeline-view.test.ts
++++ b/packages/thread-view/test/timeline-view.test.ts
+@@ -640,6 +640,27 @@ describe("bundle activity intent dedupe", () => {
+     expect(flatPaths).toEqual(["a/b/c", "a/b/d", "a/b/c"]);
+   });
+ 
++  it("keeps a failed read next to another read of the same path", () => {
++    const statuses = [
++      "completed",
++      "completed",
++      "error",
++      "error",
++      "completed",
++      "completed",
++    ] as const;
++    const rows = buildTimelineViewRows(
++      statuses.map((status, index) => ({
++        ...commandRowReadingPaths(["a/b/c"], index + 1),
++        status,
++      })),
++    );
++
++    expect(
++      expectBundleSummaryRow(rows[0]).children.map((child) => child.status),
++    ).toEqual(["completed", "error", "error", "completed"]);
++  });
++
+   it("collapses consecutive duplicate list_files and search intents too", () => {
+     const rows = buildTimelineViewRows([
+       commandRow({
