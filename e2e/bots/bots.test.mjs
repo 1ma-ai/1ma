@@ -80,6 +80,7 @@ import {
   measureComposer,
   measureCompactChip,
   measureSend,
+  measureSteps,
   measurePluginDialog,
   shadowsOf,
   STOCK_PLUGIN_THEME,
@@ -2952,7 +2953,7 @@ describe("1ma theme typography", () => {
     sample = regularThread(
       projects.alpha,
       THREAD_TITLE,
-      `Why does the widget stop answering at night? [stub:reply ${SAMPLE_ANSWER}]`,
+      `Why does the widget stop answering at night? [stub:steps pnpm build;!pnpm test;pnpm lint] [stub:reply ${SAMPLE_ANSWER}]`,
     );
     await waitTurns(sample, 1);
     approvalThread = regularThread(projects.alpha, "Approval card", "[stub:ask Run the build]", [
@@ -3067,6 +3068,15 @@ describe("1ma theme typography", () => {
               "a plugin built against stock bb does not change the body text's size",
             );
             await stockPlugin.evaluate((node) => node.remove());
+            assert.deepEqual(
+              await measureSteps(page, name),
+              {
+                done: ["grey", "grey"],
+                failed: ["red", "red", "red", "red"],
+                groupErrors: "red",
+              },
+              "finished steps are readable and a failed one is red",
+            );
             const composer = await measureComposer(page, {
               device,
               name,

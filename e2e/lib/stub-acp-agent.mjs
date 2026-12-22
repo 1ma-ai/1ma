@@ -156,6 +156,26 @@ function say(sessionId, text) {
   });
 }
 
+// Commands the agent ran, as steps in the chat; "!" before one makes it fail.
+let nextStep = 1;
+function runSteps(sessionId, commands) {
+  for (const entry of commands) {
+    const failed = entry.startsWith("!");
+    const command = failed ? entry.slice(1) : entry;
+    const toolCallId = `stub-step-${nextStep++}`;
+    const update = (fields) =>
+      send({ method: "session/update", params: { sessionId, update: { toolCallId, ...fields } } });
+    update({
+      sessionUpdate: "tool_call",
+      title: command,
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command },
+    });
+    update({ sessionUpdate: "tool_call_update", status: failed ? "failed" : "completed" });
+  }
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function handlePrompt(message) {
@@ -174,12 +194,14 @@ async function handlePrompt(message) {
   const fail = /\[stub:fail ([^\]]*)\]/.exec(text);
   const ask = /\[stub:ask ([^\]]*)\]/.exec(text);
   const question = /\[stub:question ([^\]]*)\]/.exec(text);
+  const steps = /\[stub:steps ([^\]]*)\]/.exec(text);
   if (wait !== null) await sleep(Number(wait[1]) * 1000);
   if (until !== null) await untilSignal(until[1]);
   if (fail !== null) {
     send({ id: message.id, error: { code: -32603, message: fail[1] } });
     return;
   }
+  if (steps !== null) runSteps(sessionId, steps[1].split(";"));
   if (ask !== null) {
     const outcome = await askPermission(sessionId, ask[1]);
     record({ kind: "asked", title: ask[1], outcome });
