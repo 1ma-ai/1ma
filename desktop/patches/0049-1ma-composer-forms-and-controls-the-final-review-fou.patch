@@ -59,7 +59,7 @@ the quiet colour whole, as in t3: faded once more they were about 3:1 on white.
  .../src/components/ui/unframed-field.ts       |  2 +
  plugins/account-pool/settings-section.tsx     | 12 +--
  plugins/automations/detail-view.tsx           |  6 +-
- .../references/frontend-hooks-and-ui.md       |  5 +-
+ .../references/frontend-hooks-and-ui.md       |  8 +-
  plugins/composer/src/ComposerEditorSlot.tsx   |  1 -
  plugins/composer/src/ComposerSendMenu.tsx     |  9 ++-
  plugins/connect/sections.tsx                  |  6 +-
@@ -70,7 +70,7 @@ the quiet colour whole, as in t3: faded once more they were about 3:1 on white.
  plugins/provider-pi/app.tsx                   | 20 +++--
  plugins/provider-usage/settings.tsx           |  2 +-
  plugins/storage-retention/app.tsx             | 38 +++++-----
- 58 files changed, 667 insertions(+), 130 deletions(-)
+ 58 files changed, 668 insertions(+), 132 deletions(-)
  create mode 100644 packages/plugin-registry/r/unframed-field.json
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.test.tsx
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.ts
@@ -1526,10 +1526,10 @@ index e88dbf4..d2d7d51 100644
        <div
          data-automation-prompt-action-row=""
 diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
-index ff03f93..c6c6e30 100644
+index ff03f93..5b4019d 100644
 --- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
 +++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
-@@ -43,11 +43,12 @@ Hooks:
+@@ -43,13 +43,13 @@ Hooks:
    package name does not share the original's state. `renderSlot` returns its
    `pluginId` option, `test-plugin` by default.
  - `experimental_useQuestionFormHost()` → `{ density, promptShownAbove, registerPromptAbove?,
@@ -1539,11 +1539,14 @@ index ff03f93..c6c6e30 100644
    card, else `"default"`; `promptShownAbove` is the text above the form so single-question
    forms can avoid repetition; if it ends in a cut `…`, `registerPromptAbove(whole)` shows it
 -  all and returns an undo. Answer shortcuts by option index, `submit`/`previous`/`next`/`cancel`
-+  all and returns an undo; `isPlainText(text)` says whether bb's Markdown shows a text as is,
-+  so a formatted question is kept. Answer shortcuts by option index, `submit`/`previous`/`next`/`cancel`
-   action shortcuts (they also fire in text fields inside `data-question-form`), and handlers for both.
-   bb's own and the registry's `question-form` use it.
+-  action shortcuts (they also fire in text fields inside `data-question-form`), and handlers for both.
+-  bb's own and the registry's `question-form` use it.
++  all and returns an undo; `isPlainText(text)`: bb's Markdown shows the text as is. Answer
++  shortcuts by option index, `submit`/`previous`/`next`/`cancel` action shortcuts (they also fire in text
++  fields inside `data-question-form`), and handlers for both. bb's own and the registry's `question-form` use it.
  - `useBbNavigate()` → `{ toThread(id, options?), toProject(id), toPluginPanel(path, { subPath?, replace?, experimental_search? }?),
+   toCompose({ initialPrompt?, focusPrompt?, split? }?), openUrl(url), experimental_openFilePreview(options),
+   experimental_openFileExternally(options), experimental_openTerminal({ terminalId }), experimental_toSettings(target?),
 diff --git a/plugins/composer/src/ComposerEditorSlot.tsx b/plugins/composer/src/ComposerEditorSlot.tsx
 index c6428fc..f08b526 100644
 --- a/plugins/composer/src/ComposerEditorSlot.tsx
