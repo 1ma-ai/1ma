@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Tue, 22 Dec 2026 19:45:31 +0100
+Subject: [PATCH] 1ma: the browser preview test checks the first frame before
+ the second
+
+The second frame arrived as soon as the component asked for it, so a busy
+machine could already show it when the test looked at the first one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ plugins/browser-automation/app.test.tsx | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/plugins/browser-automation/app.test.tsx b/plugins/browser-automation/app.test.tsx
+index 0f5da38..37f8cf3 100644
+--- a/plugins/browser-automation/app.test.tsx
++++ b/plugins/browser-automation/app.test.tsx
+@@ -57,6 +57,10 @@ describe("inline browser preview", () => {
+     const firstRequested = new Promise<void>((resolve) => {
+       deliverFirst = resolve;
+     });
++    let deliverSecond!: () => void;
++    const firstChecked = new Promise<void>((resolve) => {
++      deliverSecond = resolve;
++    });
+     const slot = renderSlot(directive, props(), {
+       rpc: {
+         preview: async () => {
+@@ -65,7 +69,10 @@ describe("inline browser preview", () => {
+             await firstRequested;
+             return { session, frame: frame(4) };
+           }
+-          if (polls === 2) return { session, frame: frame(5, "Checkout") };
++          if (polls === 2) {
++            await firstChecked;
++            return { session, frame: frame(5, "Checkout") };
++          }
+           return hang();
+         },
+       },
+@@ -77,6 +84,7 @@ describe("inline browser preview", () => {
+     expect(first.getAttribute("src")).toBe("data:image/jpeg;base64,bytes4");
+     expect(slot.getByText("shop.test/cart")).toBeTruthy();
+     expect(slot.getByText("Live")).toBeTruthy();
++    deliverSecond();
+     const second = await slot.findByAltText(
+       "Live view of Checkout",
+       {},
