@@ -104,12 +104,12 @@ provider ids have no icon.
 
 Organize → Tasks per project (By project only) picks 5, 10 or All:
 `threadsPerProject` defaults to `5`, and `0` shows every task. A project
-shows that many top-level tasks and a Show N more row that opens the rest;
-the open task and tasks that are working or need an answer take rows first
-and the newest others fill the rest, and when they alone pass the limit
-they all stay; a dot on the Show N more row marks an unread reply among the
-hidden tasks. Folding the project folds the list back. A bot's open
-tasks follow the same limit.
+shows its first tasks in the list's order and a Show N more row that opens
+the rest below them. The open task is added after the first ones when it is
+further down. The Show N more row carries the most urgent state among the
+hidden tasks: failed, waiting for an answer, working, unread, a draft.
+Folding the project folds the list back. A bot's open tasks follow the same
+limit.
 
 Organize → Rows → Metadata adds a line under each task's title where plugins
 draw metadata, such as GitHub PR Status's pull request number. Rows grow to

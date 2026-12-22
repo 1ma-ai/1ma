@@ -44,7 +44,6 @@ import { createPortal } from "react-dom";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import { toast } from "sonner";
 import {
-  experimental_resolveThreadStatus,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_useArchiveEnvironmentThreads,
   useBbNavigate,
@@ -141,7 +140,6 @@ import {
   sidebarThreadsPerProjectAtom,
 } from "../preferences/atoms.js";
 import { limitItems } from "../model/thread-limit.js";
-import { useDraftThreadIds } from "./sidebarDraftPresence.js";
 import {
   SIDEBAR_ROW_BASE_CLASS,
   getSidebarTreeRowStyle,
@@ -1868,28 +1866,6 @@ export function SectionThreadTreeItems({
   );
 }
 
-// Working, holding a draft, or waiting on the owner for more than a read: an
-// unread reply alone folds away and marks the Show more row.
-function itemNeedsAttention(
-  item: ProjectThreadItem,
-  draftThreadIds: ReadonlySet<string>,
-  rowStatuses: ReadonlyMap<string, PluginSidebarThreadRowStatus>,
-): boolean {
-  return getProjectThreadItemDescendants([item]).some((thread) => {
-    const { indicator, isWorking } = experimental_resolveThreadStatus({
-      thread,
-      hiddenThreads: NO_HIDDEN_THREADS,
-      hasUnsubmittedDraft: draftThreadIds.has(thread.id),
-      rowStatus: rowStatuses.get(thread.id) ?? null,
-    });
-    return (
-      isWorking ||
-      draftThreadIds.has(thread.id) ||
-      (indicator !== "none" && indicator !== "unread-success")
-    );
-  });
-}
-
 function ShowMoreThreadsRow({
   hiddenThreads,
   hiddenCount,
@@ -1905,11 +1881,20 @@ function ShowMoreThreadsRow({
   treeBranch?: SidebarTreeBranchKind;
   onToggle: () => void;
 }) {
-  // Only the hidden threads' own status: a plugin's row badge belongs to its
-  // thread's row, not to this one.
+  const threads = expanded ? NO_HIDDEN_THREADS : hiddenThreads;
+  const rowStatuses = useSidebarThreadRowStatuses();
+  // A plugin's row badge belongs to its thread's row, not to this one, unless
+  // it says that the thread works.
+  const running = threads
+    .map(({ id }) => rowStatuses.get(id))
+    .find((status) => status?.tone === "running");
+  const withQueuedWork =
+    threads.find(({ queuedWork }) => queuedWork === "failed") ??
+    threads.find(({ queuedWork }) => queuedWork === "waiting");
   const rollup = useHiddenThreadsStatus(
-    expanded ? NO_HIDDEN_THREADS : hiddenThreads,
-    null,
+    threads,
+    running ?? null,
+    withQueuedWork ?? null,
   );
   return (
     <button
@@ -1953,9 +1938,8 @@ function ShowMoreThreadsRow({
 }
 
 /**
- * At most `limit` top-level items and a Show more row for the rest; the
- * open thread and threads that are working or need attention take rows
- * first.
+ * The first `limit` top-level items, the one with the open thread after them,
+ * and a Show more row for the rest, which carries their most urgent status.
  * The list folds back when the tree unmounts, as its project or bot
  * folds.
  */
@@ -1974,19 +1958,16 @@ export function useLimitedThreadItems({
   treeEnd?: SidebarTreeBranchKind;
 }): { items: readonly ProjectThreadItem[]; footer: ReactNode } {
   const [expanded, setExpanded] = useState(false);
-  const draftThreadIds = useDraftThreadIds();
-  const rowStatuses = useSidebarThreadRowStatuses();
   const limited = useMemo(
     () =>
       limitItems(
         items,
         limit,
         (item) =>
-          (selectedThreadId !== undefined &&
-            projectThreadItemContainsThread(item, selectedThreadId)) ||
-          itemNeedsAttention(item, draftThreadIds, rowStatuses),
+          selectedThreadId !== undefined &&
+          projectThreadItemContainsThread(item, selectedThreadId),
       ),
-    [items, limit, selectedThreadId, draftThreadIds, rowStatuses],
+    [items, limit, selectedThreadId],
   );
   const hiddenThreads = useMemo(() => {
     const shown = new Set(limited.items);
