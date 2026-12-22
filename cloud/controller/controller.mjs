@@ -13,7 +13,7 @@ const available = (order) => ["absent", "deleted", "rejected"].includes(order.st
 const week = 7 * 86400000;
 export function operation(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error();
-  const { op, company, requestId, cents } = input;
+  const { op, company, requestId, cents, ...contact } = input;
   const fields = Object.keys(input).length;
   if (
     op === "promote" &&
@@ -37,7 +37,6 @@ export function operation(input) {
   if (fields === 2 && ["status", "delete", "restore", "update", "rollback"].includes(op))
     return { op, company };
   if (
-    fields === 5 &&
     op === "create" &&
     typeof requestId === "string" &&
     /^[a-zA-Z0-9_-]{8,64}$/.test(requestId) &&
@@ -45,11 +44,11 @@ export function operation(input) {
     cents > 0
   )
     return {
+      ...forced({ op: "connect", ...contact }),
       op,
       company,
       requestId,
       cents,
-      phone: forced({ op: "connect", phone: input.phone }).phone,
     };
   if (op === "restore_settings") {
     if (fields !== 2) throw Error();
@@ -443,7 +442,7 @@ export class Controller {
     }
     return status(this.get(company));
   }
-  async create({ company, requestId, cents, phone }) {
+  async create({ company, requestId, cents, phone, timezone }) {
     const initial = this.get(company);
     const prior = this.db.prepare("SELECT record FROM orders WHERE id=?").get(requestId);
     if (prior) {
@@ -459,6 +458,7 @@ export class Controller {
     const order = {
       ...this.desired,
       phone,
+      timezone,
       company,
       requestId,
       cents,
@@ -584,7 +584,11 @@ export class Controller {
               policy: order.policy,
               bot,
             });
-            const connect = forced({ op: "connect", phone: order.phone });
+            const connect = forced({
+              op: "connect",
+              phone: order.phone,
+              ...(order.timezone !== undefined && { timezone: order.timezone }),
+            });
             const pairing = receipt(connect, await this.execute(order, connect));
             Object.assign(order, pairing, { pollAt: this.now() + 60000 });
             order.state = "active";

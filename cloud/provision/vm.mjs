@@ -148,6 +148,7 @@ export async function manage(input, sdk, agents, token, connector = connectorCli
     return owner ? { enrolled: true } : { enrolled: false, ...(await rpc("telegramCode", target)) };
   }
   const installAssistant = async (connect) => {
+    let timezone = input.timezone;
     const { bots } = await rpc("list", {});
     if (bots.length > 1) throw Error();
     if (bots.length) {
@@ -155,9 +156,11 @@ export async function manage(input, sdk, agents, token, connector = connectorCli
       if (current.id !== "team-assistant") throw Error();
       if (current.version === assistantVersion) return false;
       if (current.version !== 1) throw Error();
+      timezone = current.timezone;
     }
     const result = await rpc("importPackage", {
       package: "team-assistant",
+      ...(timezone !== undefined && { timezone }),
       ...(connect &&
         !bots.length && {
           newChat: {

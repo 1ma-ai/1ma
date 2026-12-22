@@ -139,6 +139,7 @@ export async function fixtures() {
         requestId: "request-lipa",
         cents: 899,
         phone,
+        timezone: "America/New_York",
       });
       assert.equal(clean(created).state, "installing");
       return start;

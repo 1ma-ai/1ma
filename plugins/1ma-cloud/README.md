@@ -12,7 +12,7 @@ Install only on the owner's server. The [controller installer](../../cloud/contr
 | `1ma cloud key-link lipa`                        | `cloud_key_link`           |
 | `1ma cloud list`                                 | `cloud_list`               |
 | `1ma cloud status lipa`                          | `cloud_status`             |
-| `1ma cloud create lipa request-lipa 899 <phone>` | `cloud_create`             |
+| `1ma cloud create x req-1234 899 <phone> [zone]` | `cloud_create`             |
 | `1ma cloud delete lipa`                          | `cloud_delete`             |
 | `1ma cloud restore lipa`                         | `cloud_restore`            |
 | `1ma cloud backup-now lipa`                      | `cloud_backup_now`         |
@@ -28,6 +28,8 @@ Install only on the owner's server. The [controller installer](../../cloud/contr
 | `1ma cloud restore-settings lipa`                | `cloud_restore_settings`   |
 | `1ma cloud change-responsible lipa <phone>`      | `cloud_change_responsible` |
 | `1ma cloud access lipa`                          | `cloud_access`             |
+
+At creation, pass the company's IANA time zone after the phone number or as `timezone` in `cloud_create` (for example, `America/New_York`). Scheduled tasks use that zone through daylight saving changes and template upgrades. The default is `Europe/Berlin`.
 
 Ask the owner first. For each unused BotFather bot, run token-prepare and open the 1ma secret form with `1ma secret request TELEGRAM_BOT_TOKEN --write-env <file>` using the returned file. Never request a token in chat, read the form file or pass the token as an argument. Submit just the ticket to token-add. List and status report how many tokens remain free.
 

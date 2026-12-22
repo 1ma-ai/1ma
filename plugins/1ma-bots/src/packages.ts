@@ -101,6 +101,9 @@ export const importInput = z.strictObject({
   package: z.union([z.literal("team-assistant"), definition]),
   newChat: newChatSchema.strict().optional(),
 });
+const rpcImport = importInput
+  .extend({ timezone: timezone.regex(/^[a-z]/i).optional() })
+  .refine((value) => value.timezone === undefined || value.package === "team-assistant");
 export const packageTool = z.strictObject({
   action: z.enum(["import", "export"]),
   botId: target.shape.botId.optional(),
@@ -109,7 +112,7 @@ export const packageTool = z.strictObject({
 });
 export const packageRpc = {
   "bots.v2.importPackage": {
-    input: importInput,
+    input: rpcImport,
     output: z.object({ botId: z.string(), version: z.number(), conflicts: z.array(z.string()) }),
   },
   "bots.v2.exportPackage": { input: target, output: definition },
@@ -140,9 +143,13 @@ export function packages(store: BotStore, now: () => number) {
     if (!data) throw new BotsError("not_found", text.noPackage);
     return data.base;
   };
-  const install = (input: z.infer<typeof importInput>, actor: Actor) =>
+  const install = (input: z.infer<typeof rpcImport>, actor: Actor) =>
     store.transaction(() => {
-      const next = definition.parse(input.package === "team-assistant" ? team : input.package);
+      const next = definition.parse(
+        input.package === "team-assistant"
+          ? { ...team, timezone: input.timezone ?? team.timezone }
+          : input.package,
+      );
       const at = now();
       for (const r of next.routines) validateTrigger(schedule(r), at);
       const row = store.database

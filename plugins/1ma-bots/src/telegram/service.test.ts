@@ -3624,8 +3624,9 @@ describe("groups", () => {
 
   it("only lets the responsible person activate, change or stop a company task and sends one result to its group", async () => {
     const t = setup();
+    t.state.now = Date.parse("2026-03-06T12:00:00Z");
     const { botId } = t.templates.install(
-      { package: "team-assistant" },
+      { package: "team-assistant", timezone: "America/New_York" },
       { kind: "owner", id: null },
     );
     t.owners.set("thr_x", botId);
@@ -3658,6 +3659,7 @@ describe("groups", () => {
     expect(routine().enabled).toBe(false);
     await tap(t, first, 0, 500);
     expect(routine().enabled).toBe(true);
+    expect(routine().nextRunAt).toBe(Date.parse("2026-03-06T14:00:00Z"));
     const on = t.api.sent("editMessageText").at(-1)!;
     expect(on.params.text).toContain("<b>Задача включена</b>");
     expect(controls(on).map((b) => b.text)).toEqual(["Остановить"]);
@@ -3704,6 +3706,8 @@ describe("groups", () => {
     t.state.now = routine().nextRunAt!;
     await scheduler.sweep();
     expect(runs).toEqual(["Check <replies>"]);
+    // The following Monday is still 09:00 in New York after Sunday's clock change.
+    expect(routine().nextRunAt).toBe(Date.parse("2026-03-09T13:00:00Z"));
     await t.telegram.onIdle("thr_run1", "Three replies");
     await t.telegram.onIdle("thr_run1", "Duplicate");
     await scheduler.noteChange("thr_run1");

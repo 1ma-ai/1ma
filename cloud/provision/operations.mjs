@@ -51,9 +51,14 @@ export function forced(input) {
     return { op, lines };
   }
   if (op === "change_responsible" || op === "connect") {
-    assert(
-      keys(input, "op", "phone") && typeof phone === "string" && /^\+[1-9]\d{6,14}$/.test(phone),
-    );
+    assert(typeof phone === "string" && /^\+[1-9]\d{6,14}$/.test(phone));
+    if (op === "connect" && keys(input, "op", "phone", "timezone")) {
+      const { timezone } = input;
+      assert(typeof timezone === "string" && timezone.length <= 80 && /^[a-z]/i.test(timezone));
+      new Intl.DateTimeFormat("en", { timeZone: timezone });
+      return { op, phone, timezone };
+    }
+    assert(keys(input, "op", "phone"));
     return { op, phone };
   }
   if (op === "restore_settings") {
