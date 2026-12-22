@@ -1845,6 +1845,54 @@ describe("1ma-sidebar with the bots block", () => {
     });
   }
 
+  // Owner, 22.12.2026: the state on a folded bot's face stood on a white disc
+  // while the row was hovered or selected. It stands in a notch of the face, so
+  // the row shows around it, whatever colour the row has.
+  for (const theme of ["light", "dark"]) {
+    it(`shows the row around a folded bot's state in the ${theme} theme`, async () => {
+      const { context, page, problems } = await openApp(browser, theme);
+      try {
+        await waitDrawn(page, threadLink(page, fixture.plain), "plain-thread");
+        await expandBot(page, "Visual Bot");
+        const row = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-bot-row]`);
+        await row.hover();
+        await row.getByRole("button", { name: "Collapse Visual Bot tasks", exact: true }).click();
+        await row.locator("[data-1ma-bot-status-badge]").waitFor({ timeout: 10 * SECOND });
+        const [rowBox, face] = await Promise.all([
+          row.boundingBox(),
+          row.locator("[data-1ma-bot-avatar]").boundingBox(),
+        ]);
+        const x = Math.round(face.x);
+        const y = Math.round(face.y);
+        const look = async (state) => {
+          await page.screenshot({
+            path: `${screenshotDir}/bot-state-${state}-${theme}.png`,
+            clip: { x: rowBox.x, y: rowBox.y - 8, width: rowBox.width, height: rowBox.height + 16 },
+          });
+          return {
+            row: await pixelAt(page, Math.round(rowBox.x) + 3, y + 16),
+            // Beside the state's dot, where the round face would be.
+            notch: await pixelAt(page, x + 25, y + 24),
+            face: await pixelAt(page, x + 16, y + 27),
+          };
+        };
+        await page.mouse.move(VIEWPORT.width - 10, 10);
+        const rest = await look("rest");
+        await row.hover();
+        const hover = await look("hover");
+        await expandBot(page, "Visual Bot");
+
+        assert.notDeepEqual(hover.row, rest.row, "a hovered row has its own colour");
+        assert.deepEqual(rest.notch, rest.row, "at rest the row shows around the state");
+        assert.deepEqual(hover.notch, hover.row, "hovered, the row shows around the state");
+        assert.notDeepEqual(hover.face, hover.row, "the rest of the face is drawn");
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
   // Owner, 11.12.2026: tree rows hang from their parent's line as in t3. A
   // child row starts right of the line, each child joins it with a rounded
   // branch at its middle, and the line stops at the last child. The selected
