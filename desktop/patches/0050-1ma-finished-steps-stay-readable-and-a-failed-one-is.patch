@@ -8,6 +8,11 @@ their grey whole now. A row that failed has the title tone "error", which
 draws its icon and its text in the red meant for text; a folded group shows
 only its count of errors in that red. Interrupted and denied steps stay grey.
 The tone replaces the status decoration's emphasis flag.
+
+A row, the count of its group and the titles of a folded exploration take
+their outcome from one place: a failed background script counts as an error
+of its group, a denied step does not. A failed read or search keeps its own
+row next to another one of the same path.
 ---
  .../thread/timeline/ExpandableTimelineRow.tsx |   9 +-
  .../timeline/ProminenceRamp.stories.tsx       |  12 +-
@@ -17,9 +22,11 @@ The tone replaces the status decoration's emphasis flag.
  .../thread/timeline/TimelineRowHeader.tsx     |  15 +-
  .../thread/timeline/TimelineTitleView.tsx     |  67 +++++----
  .../timeline/rows/BundleSummary.stories.tsx   |   2 +-
- .../thread-view/src/timeline-row-title.ts     |  37 +++--
- .../test/timeline-row-title.test.ts           |  39 ++++++
- 10 files changed, 255 insertions(+), 174 deletions(-)
+ .../thread-view/src/timeline-row-title.ts     |  56 +++++---
+ packages/thread-view/src/timeline-view.ts     |   6 +
+ .../test/timeline-row-title.test.ts           |  81 +++++++++++
+ .../thread-view/test/timeline-view.test.ts    |  21 +++
+ 12 files changed, 334 insertions(+), 183 deletions(-)
  delete mode 100644 apps/app/src/components/thread/timeline/ThreadTimelineRows.dim.test.ts
  create mode 100644 apps/app/src/components/thread/timeline/ThreadTimelineRows.finished-rows.test.tsx
 
@@ -650,7 +657,7 @@ index ac2271f..78c6940 100644
          <TimelineStage>
            <PluginComposerHostProvider value={promptDraft.composerHost}>
 diff --git a/packages/thread-view/src/timeline-row-title.ts b/packages/thread-view/src/timeline-row-title.ts
-index d7a37e6..6fdd113 100644
+index d7a37e6..5392504 100644
 --- a/packages/thread-view/src/timeline-row-title.ts
 +++ b/packages/thread-view/src/timeline-row-title.ts
 @@ -61,7 +61,7 @@ import {
@@ -670,7 +677,21 @@ index d7a37e6..6fdd113 100644
      }
    | {
        kind: "summary-status";
-@@ -265,13 +264,11 @@ function badgeDecorations(row: {
+@@ -144,10 +143,12 @@ export interface TimelineActivityIntentTitle {
+ interface BuildTimelineActivityIntentTitleArgs {
+   intent: TimelineActivityIntent;
+   pending: boolean;
+-  failureStatus?: "error" | "interrupted";
++  failureStatus?: TimelineStatusDecorationStatus;
+   badges: readonly TimelineTitleDecoration[];
+ }
+ 
++type TimelineDisplayStatus = "waiting" | "denied" | TimelineRowStatus;
++
+ interface DisplayStatusArgs {
+   approvalStatus: TimelineApprovalStatus;
+   status: TimelineRowStatus;
+@@ -265,13 +266,11 @@ function badgeDecorations(row: {
  function statusDecoration(
    status: TimelineStatusDecorationStatus,
    durationMs: number | null,
@@ -684,40 +705,60 @@ index d7a37e6..6fdd113 100644
    };
  }
  
-@@ -1507,6 +1504,22 @@ function mapExtensionTitle(row: TimelineExtensionWorkRow): TimelineTitle {
-   });
+@@ -281,8 +280,9 @@ function summaryStatusDecoration(
+   let errorCount = 0;
+   let interruptedCount = 0;
+   for (const child of row.children) {
+-    if (child.status === "error") errorCount += 1;
+-    if (child.status === "interrupted") interruptedCount += 1;
++    const status = child.kind === "work" ? workRowStatus(child) : child.status;
++    if (status === "error") errorCount += 1;
++    if (status === "interrupted") interruptedCount += 1;
+   }
+   if (errorCount === 0 && interruptedCount === 0) {
+     return null;
+@@ -377,7 +377,7 @@ function makeTitle({
+ function displayStatus({
+   approvalStatus,
+   status,
+-}: DisplayStatusArgs): "waiting" | "denied" | TimelineRowStatus {
++}: DisplayStatusArgs): TimelineDisplayStatus {
+   if (approvalStatus === "waiting_for_approval") {
+     return "waiting";
+   }
+@@ -387,6 +387,21 @@ function displayStatus({
+   return status;
  }
  
-+function isFailedWorkRow(row: TimelineViewWorkRow): boolean {
++function workRowStatus(row: TimelineViewWorkRow): TimelineDisplayStatus {
 +  switch (row.workKind) {
-+    case "approval":
-+    case "question":
-+    case "form":
-+      return false;
 +    case "command":
++    case "tool":
 +    case "file-change":
-+      return displayStatus(row) === "error";
++      return displayStatus(row);
++    case "approval":
++      return row.lifecycle === "denied" ? "denied" : row.status;
 +    case "delegation":
-+      return (row.backgroundScript ?? row).status === "error";
++      return (row.backgroundScript ?? row).status;
 +    default:
-+      return row.status === "error";
++      return row.status;
 +  }
 +}
 +
- function mapWorkTitle(
-   row: TimelineViewWorkRow,
-   options: BuildTimelineRowTitleOptions,
-@@ -1548,6 +1561,9 @@ function mapWorkTitle(
+ function presentationLabel(
+   presentation: TimelineRowPresentation,
+   status: TimelineRowStatus,
+@@ -1548,6 +1563,9 @@ function mapWorkTitle(
          return assertNever(row);
      }
    })();
-+  if (isFailedWorkRow(row)) {
++  if (workRowStatus(row) === "error") {
 +    return { ...title, tone: "error" };
 +  }
    if (options.workStyle === "default") {
      return title;
    }
-@@ -1716,7 +1732,7 @@ function mapParentChangeSystemTitle(
+@@ -1716,7 +1734,7 @@ function mapParentChangeSystemTitle(
    const decorations: TimelineTitleDecoration[] = (() => {
      switch (row.status) {
        case "error":
@@ -726,7 +767,7 @@ index d7a37e6..6fdd113 100644
        case "interrupted":
          return [statusDecoration("interrupted", null)];
        case "pending":
-@@ -1730,6 +1746,7 @@ function mapParentChangeSystemTitle(
+@@ -1730,6 +1748,7 @@ function mapParentChangeSystemTitle(
    return makeTitle({
      segments,
      decorations,
@@ -734,7 +775,7 @@ index d7a37e6..6fdd113 100644
    });
  }
  
-@@ -1750,7 +1767,7 @@ function mapSystemTitle(row: TimelineSystemViewRow): TimelineTitle {
+@@ -1750,7 +1769,7 @@ function mapSystemTitle(row: TimelineSystemViewRow): TimelineTitle {
        ? `${row.title}…`
        : row.title;
    const decorations: TimelineTitleDecoration[] = hasError
@@ -743,7 +784,7 @@ index d7a37e6..6fdd113 100644
      : isReasoning ||
          (isCompaction &&
            (row.status === "pending" || row.status === "completed"))
-@@ -1763,7 +1780,7 @@ function mapSystemTitle(row: TimelineSystemViewRow): TimelineTitle {
+@@ -1763,7 +1782,7 @@ function mapSystemTitle(row: TimelineSystemViewRow): TimelineTitle {
    return makeTitle({
      segments: [segment(titleText, { shimmer, truncate: true })],
      decorations,
@@ -752,7 +793,7 @@ index d7a37e6..6fdd113 100644
    });
  }
  
-@@ -1806,7 +1823,11 @@ function mapTimelineActivityIntentTitle({
+@@ -1806,7 +1825,11 @@ function mapTimelineActivityIntentTitle({
      ...badges,
      ...(failureStatus ? [statusDecoration(failureStatus, null)] : []),
    ];
@@ -765,11 +806,47 @@ index d7a37e6..6fdd113 100644
  }
  
  export function buildTimelineActivityIntentTitles(
+@@ -1819,12 +1842,11 @@ export function buildTimelineActivityIntentTitles(
+   let lastEmittedKey: string | null = null;
+   const titles: TimelineActivityIntentTitle[] = [];
+   const badges = badgeDecorations(row);
++  const status = workRowStatus(row);
+   const failureStatus =
+-    row.status === "error"
+-      ? "error"
+-      : row.status === "interrupted"
+-        ? "interrupted"
+-        : undefined;
++    status === "error" || status === "interrupted" || status === "denied"
++      ? status
++      : undefined;
+ 
+   timelineRowActivityIntents(row).forEach((intent, index) => {
+     if (intent.type === "unknown") {
+diff --git a/packages/thread-view/src/timeline-view.ts b/packages/thread-view/src/timeline-view.ts
+index cfcff6b..e5518d3 100644
+--- a/packages/thread-view/src/timeline-view.ts
++++ b/packages/thread-view/src/timeline-view.ts
+@@ -850,8 +850,14 @@ function dedupeBundleChildIntents(
+   children: TimelineWorkSummaryChild[],
+ ): TimelineWorkSummaryChild[] {
+   let lastEmittedKey: string | null = null;
++  let isAfterError = false;
+   const out: TimelineWorkSummaryChild[] = [];
+   for (const child of children) {
++    const isError = child.status === "error";
++    if (isError || isAfterError) {
++      lastEmittedKey = null;
++    }
++    isAfterError = isError;
+     if (child.kind === "system") {
+       lastEmittedKey = null;
+       out.push(child);
 diff --git a/packages/thread-view/test/timeline-row-title.test.ts b/packages/thread-view/test/timeline-row-title.test.ts
-index 82c742f..e24a154 100644
+index 82c742f..6eaf1db 100644
 --- a/packages/thread-view/test/timeline-row-title.test.ts
 +++ b/packages/thread-view/test/timeline-row-title.test.ts
-@@ -108,6 +108,16 @@ describe("the title of a call that went on as a background script", () => {
+@@ -108,6 +108,31 @@ describe("the title of a call that went on as a background script", () => {
      ).toMatchObject([{ kind: "status", status: "error", durationMs: 151_000 }]);
    });
  
@@ -783,10 +860,25 @@ index 82c742f..e24a154 100644
 +    expect(toneOf("error")).toBe("error");
 +  });
 +
++  it("counts a failed script as an error of its group", () => {
++    const failed = callRow({
++      itemId: "job-1",
++      jobId: "j_1",
++      status: "error",
++      completedAt: 9_000,
++    });
++    expect(
++      buildTimelineRowTitle(
++        workSummaryRow([failed, webSearchRow()]),
++        DEFAULT_OPTIONS,
++      ).decorations,
++    ).toEqual([{ kind: "summary-status", errorCount: 1, interruptedCount: 0 }]);
++  });
++
    it("names the script by its presenter's label when the presenter gives no title", () => {
      const labelled = (status: "pending" | "completed"): CallRow => ({
        ...callRow({
-@@ -697,6 +707,35 @@ describe("buildTimelineRowTitle", () => {
+@@ -697,6 +722,62 @@ describe("buildTimelineRowTitle", () => {
      expect(title.tone).toBe("summary");
    });
  
@@ -807,6 +899,33 @@ index 82c742f..e24a154 100644
 +    expect(tone({ ...failed, approvalStatus: "denied" })).toBe("default");
 +  });
 +
++  it("does not count a denied step as an error of its group", () => {
++    const denied = {
++      ...commandRow(),
++      status: "error",
++      approvalStatus: "denied",
++    } as const;
++    expect(
++      buildTimelineRowTitle(
++        workSummaryRow([denied, webSearchRow()]),
++        DEFAULT_OPTIONS,
++      ).decorations,
++    ).toEqual([]);
++  });
++
++  it("marks every read of a denied exploration command as denied, not as failed", () => {
++    const titles = buildTimelineActivityIntentTitles({
++      ...commandRow(),
++      status: "error",
++      approvalStatus: "denied",
++      activityIntents: [readIntent("src/app.ts"), searchIntent("TODO", "src")],
++    });
++    expect(titles.map(({ title }) => [title.tone, title.decorations])).toEqual([
++      ["default", [{ kind: "status", status: "denied", durationMs: null }]],
++      ["default", [{ kind: "status", status: "denied", durationMs: null }]],
++    ]);
++  });
++
 +  it("gives every read of a failed exploration command the error tone", () => {
 +    const row = {
 +      ...commandRow(),
@@ -822,3 +941,35 @@ index 82c742f..e24a154 100644
    it("uses semantic active wording for mixed bundle summaries", () => {
      const row = {
        ...workSummaryRow(
+diff --git a/packages/thread-view/test/timeline-view.test.ts b/packages/thread-view/test/timeline-view.test.ts
+index dfdfdf4..71fa26b 100644
+--- a/packages/thread-view/test/timeline-view.test.ts
++++ b/packages/thread-view/test/timeline-view.test.ts
+@@ -640,6 +640,27 @@ describe("bundle activity intent dedupe", () => {
+     expect(flatPaths).toEqual(["a/b/c", "a/b/d", "a/b/c"]);
+   });
+ 
++  it("keeps a failed read next to another read of the same path", () => {
++    const statuses = [
++      "completed",
++      "completed",
++      "error",
++      "error",
++      "completed",
++      "completed",
++    ] as const;
++    const rows = buildTimelineViewRows(
++      statuses.map((status, index) => ({
++        ...commandRowReadingPaths(["a/b/c"], index + 1),
++        status,
++      })),
++    );
++
++    expect(
++      expectBundleSummaryRow(rows[0]).children.map((child) => child.status),
++    ).toEqual(["completed", "error", "error", "completed"]);
++  });
++
+   it("collapses consecutive duplicate list_files and search intents too", () => {
+     const rows = buildTimelineViewRows([
+       commandRow({
