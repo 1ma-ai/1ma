@@ -13,8 +13,8 @@ Co-Authored-By: GPT-6 <noreply@openai.com>
  .../components/onboarding/OnboardingViews.tsx |  64 +++--
  .../components/onboarding/useAgentSignIns.ts  |  38 +--
  .../ProvidersSettingsSection.test.tsx         | 136 ++++++++++-
- .../settings/ProvidersSettingsSection.tsx     |  50 +++-
- 6 files changed, 424 insertions(+), 105 deletions(-)
+ .../settings/ProvidersSettingsSection.tsx     |  52 +++-
+ 6 files changed, 426 insertions(+), 105 deletions(-)
 
 diff --git a/apps/app/.ladle/settings-story-fixtures.tsx b/apps/app/.ladle/settings-story-fixtures.tsx
 index 9fdc9b6..69b043c 100644
@@ -679,7 +679,7 @@ index fdd253d..98e269e 100644
 +  });
 +});
 diff --git a/apps/app/src/components/settings/ProvidersSettingsSection.tsx b/apps/app/src/components/settings/ProvidersSettingsSection.tsx
-index 06b5ae3..293e675 100644
+index 06b5ae3..f0e9fc3 100644
 --- a/apps/app/src/components/settings/ProvidersSettingsSection.tsx
 +++ b/apps/app/src/components/settings/ProvidersSettingsSection.tsx
 @@ -1,4 +1,4 @@
@@ -757,7 +757,7 @@ index 06b5ae3..293e675 100644
    const catalogQuery = useSystemProviderCatalog();
    const setEnabled = useSetProviderEnabled();
    const catalog = catalogQuery.data ?? [];
-@@ -293,6 +311,33 @@ export function ProvidersSettingsSection({
+@@ -293,6 +311,35 @@ export function ProvidersSettingsSection({
    const providers = applyProviderOrder(serverProviders, optimisticOrder);
    const ids = providers.map((provider) => provider.id);
  
@@ -781,7 +781,9 @@ index 06b5ae3..293e675 100644
 +          health={health}
 +          hostId={hostId}
 +          settledAt={Math.max(states.dataUpdatedAt, states.errorUpdatedAt)}
-+          refetch={states.refetch}
++          refetch={(options) => {
++            void states.refetch(options);
++          }}
 +          disabled={controlsDisabled}
 +        />
 +      </Suspense>
@@ -791,7 +793,7 @@ index 06b5ae3..293e675 100644
    const handleReorder = (activeId: string, overId: string): void => {
      const next = reorderProviderIds(ids, activeId, overId);
      if (next === null) return;
-@@ -329,6 +374,7 @@ export function ProvidersSettingsSection({
+@@ -329,6 +376,7 @@ export function ProvidersSettingsSection({
            >
              {providers.map((provider, index) => (
                <SortableProviderRow
