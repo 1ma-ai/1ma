@@ -160,10 +160,7 @@ export function telegramSchedules(
     },
     canReply(place, requesterId) {
       const bot = connected(place.botId);
-      return (
-        bot !== null &&
-        canReply(host, store, bot, Number(place.chatId), Number(requesterId))
-      );
+      return bot !== null && canReply(host, store, bot, Number(place.chatId), Number(requesterId));
     },
     groupTitle: ({ botId, chatId }) =>
       Number(chatId) < 0 ? store.group(botId, Number(chatId))?.title || chatId : null,
