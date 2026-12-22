@@ -755,7 +755,7 @@ export const strings = {
   settingsChanged:
     "The superagent's settings changed while this was checked; nothing was proposed. Call the tool again.",
   startChatDescription:
-    "Propose to start a task for the owner's request on one of the 1ma servers in the work record, by its server name. Pass the owner's words verbatim as prompt. Nothing starts until the owner answers the card that appears in this task; this call returns at once.",
+    "Propose to start a task for the owner's request on one of the 1ma servers in the work record, by its server name. Pass the owner's words verbatim as prompt. Pass reasoningLevel as the model lists it: medium for ordinary work, high for hard or risky work. Nothing starts until the owner answers the card that appears in this task; this call returns at once.",
   startChatPending: "Proposing a task",
   startChatCompleted: "Proposed a task",
   serverNotConfigured: "That server is not configured on this superagent; nothing was proposed.",

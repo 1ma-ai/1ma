@@ -96,6 +96,7 @@ export function createLocalExecutor(
         projectId: request.projectId,
         providerId: request.providerId,
         model: request.model,
+        ...(request.reasoningLevel === undefined ? {} : { reasoningLevel: request.reasoningLevel }),
         title: request.title,
         prompt: request.prompt,
         environment: { type: "project-default" },

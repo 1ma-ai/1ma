@@ -4,11 +4,14 @@ import { z } from "zod";
 import type { ServerId } from "./observation.js";
 import { isServerName } from "./server-name.js";
 
+export const reasoningLevelSchema = z.string().min(1).max(20);
+
 export const spawnParamsSchema = z
   .object({
     projectId: z.string().min(1).max(100),
     providerId: z.string().min(1).max(100),
     model: z.string().min(1).max(100),
+    reasoningLevel: reasoningLevelSchema.optional(),
     prompt: z.string().min(1).max(4000),
     title: z.string().min(1).max(120),
     repo: z.string().max(200).nullable().optional(),

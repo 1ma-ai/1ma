@@ -3,7 +3,7 @@ import { z } from "zod";
 import { cardStrings, strings } from "../strings.js";
 import { START_KIND, startCard } from "./action-runner.js";
 import type { BotGate } from "./bot.js";
-import type { ActionStore } from "./actions.js";
+import { type ActionStore, reasoningLevelSchema } from "./actions.js";
 import { type Admission, admitted } from "./admission.js";
 import { describeError } from "./executors/paging.js";
 import { repoFromRemoteUrl } from "./github/names.js";
@@ -45,6 +45,7 @@ export function registerStartTool(deps: StartToolDeps): void {
         projectId: z.string().min(1).max(100),
         providerId: z.string().min(1).max(100),
         model: z.string().min(1).max(100),
+        reasoningLevel: reasoningLevelSchema.optional(),
         prompt: z.string().min(1).max(4000),
         title: z.string().min(1).max(120).optional(),
       })
@@ -75,6 +76,7 @@ export function registerStartTool(deps: StartToolDeps): void {
           projectId: input.projectId,
           providerId: input.providerId,
           model: input.model,
+          reasoningLevel: input.reasoningLevel,
           prompt: input.prompt,
           title: input.title ?? input.prompt.slice(0, 80),
           repo,

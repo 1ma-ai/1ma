@@ -75,7 +75,7 @@ async function setup(
     ],
     gh: () => async () => ({ status: "error", message: "unused" }),
   })(bb);
-  const propose = (threadId = BOT) =>
+  const propose = (threadId = BOT, extra: { reasoningLevel?: string } = {}) =>
     harness.behavior.callAgentTool(
       START_TOOL,
       {
@@ -84,6 +84,7 @@ async function setup(
         providerId: "claude-code",
         model: "claude-opus-5-5",
         prompt: PROMPT,
+        ...extra,
       },
       { threadId, projectId: "proj_bot" },
     );
@@ -138,6 +139,19 @@ describe("sa_start_chat", () => {
       projectId: "proj_app",
       label: { nonce: expect.stringMatching(/^lbl_[0-9a-f]{32}$/) },
     });
+    await harness.lifecycle.dispose();
+  });
+
+  it("starts the task at the reasoning level the card names", async () => {
+    const { harness, spawned, propose } = await setup();
+    await propose(BOT, { reasoningLevel: "high" });
+    const card = openCard(harness);
+    expect(JSON.stringify(card.payload)).toContain("claude-code/claude-opus-5-5 (high)");
+    await answerCard(harness, card, "start");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    await harness.behavior.runSchedule(PASS_SCHEDULE_NAME);
+    expect(spawned).toEqual([expect.objectContaining({ reasoningLevel: "high" })]);
     await harness.lifecycle.dispose();
   });
 

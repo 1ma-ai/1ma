@@ -21,7 +21,7 @@ bot changes only itself, with `bot_update_identity`):
    open, in one short message.
 2. Create it. Work areas are lowercase words. Pass the instructions as one
    argument; for several lines, quote a heredoc into it (`--instructions-stdin`
-   takes a single line only):
+   takes a single line only, and a lone `-` is refused):
 
    ```
    1ma bot create "Marketer" --role "Writes landing copy" \

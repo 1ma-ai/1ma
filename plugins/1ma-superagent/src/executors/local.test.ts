@@ -38,6 +38,35 @@ describe("local executor", () => {
     }
   });
 
+  it("starts a task at the asked reasoning level, or at the model's own when none is asked", async () => {
+    const asked: unknown[] = [];
+    const { sdk } = createFakeSdk({
+      pluginId: "1ma-superagent",
+      overrides: {
+        threads: {
+          spawn: async (args: unknown) => {
+            asked.push(args);
+            return makeThreadResponse({ id: "thr_new" });
+          },
+        },
+      },
+    });
+    const executor = createLocalExecutor(sdk, "mac");
+    const request = {
+      projectId: "p",
+      providerId: "claude-code",
+      model: "m",
+      prompt: "go",
+      title: "t",
+      label: { nonce: "lbl_x" },
+    };
+    const signal = new AbortController().signal;
+    await executor.spawn({ ...request, reasoningLevel: "high" }, signal);
+    await executor.spawn(request, signal);
+    expect(asked[0]).toMatchObject({ reasoningLevel: "high" });
+    expect(asked[1]).not.toHaveProperty("reasoningLevel");
+  });
+
   it("lists live chats with hidden ones and asks for the next page while pages are full", async () => {
     const { sdk, harness } = createFakeSdk({
       pluginId: "1ma-superagent",

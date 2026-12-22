@@ -5677,6 +5677,37 @@ describe("managing bots from the terminal, as the owner asked", () => {
     );
   });
 
+  it("refuses a lone dash as text, so it never replaces what the bot had", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer", { instructions: "Write copy.", goal: "100 leads" });
+    for (const argv of [
+      ["update", bot.id, "--instructions", "-"],
+      ["update", bot.id, "--goal", " - "],
+      ["create", "Editor", "--instructions", "-"],
+      ["create", "Editor", "--goal", "-"],
+      ["start", bot.id, "--message", "-"],
+    ]) {
+      const result = await cli(t, argv, "thr_free");
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(agentText.terminal.loneDash);
+    }
+    expect(await t.rpc("bots.v2.get", { botId: bot.id })).toMatchObject({
+      instructions: "Write copy.",
+      goal: "100 leads",
+    });
+    expect((await listed(t)).bots).toHaveLength(1);
+  });
+
+  it("gives every bot the working habits, whatever its own instructions say", async () => {
+    const t = setup();
+    const written = await t.create("Marketer", { instructions: "Write copy." });
+    const empty = await t.create("Editor");
+    await t.assign("thr_a", written.id);
+    await t.assign("thr_b", empty.id);
+    for (const threadId of ["thr_a", "thr_b"])
+      expect((await t.configure(threadId)).instructions).toContain(agentText.habits);
+  });
+
   it("is refused in a bot's own thread and outside any thread", async () => {
     const t = setup();
     const bot = await t.create("Marketer");
