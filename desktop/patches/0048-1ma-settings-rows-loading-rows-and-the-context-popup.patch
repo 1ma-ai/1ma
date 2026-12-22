@@ -1,0 +1,349 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Mon, 21 Dec 2026 22:52:11 +0100
+Subject: [PATCH] 1ma: settings rows, loading rows and the context popup keep
+ shared sizes
+
+A row of Settings > Appearance > Sidebar navigation switches where it is
+clicked, not only on its small switch, and its line no longer runs under
+the group's rounded frame. Its drag handle and a project's chevron take
+the shared 40px touch area. Loading rows are as tall as the threads that
+replace them. The context popup in a narrow window has the popovers'
+shadow.
+---
+ .../plugin/PluginThreadContextCard.test.tsx   |  3 +-
+ .../plugin/PluginThreadContextCard.tsx        |  2 +-
+ .../settings/SidebarSettingsList.test.tsx     | 83 +++++++++++++++++++
+ .../settings/SidebarSettingsList.tsx          | 32 ++++---
+ .../sidebar/ThreadListPlaceholder.test.tsx    | 25 ++++++
+ .../sidebar/ThreadListPlaceholder.tsx         |  8 +-
+ plugins/thread-list/app/list/ProjectList.tsx  |  8 +-
+ .../list/ProjectListSectionHeader.test.tsx    | 15 ++++
+ .../app/list/TopLevelSidebarSection.tsx       |  6 +-
+ 9 files changed, 165 insertions(+), 17 deletions(-)
+ create mode 100644 apps/app/src/components/settings/SidebarSettingsList.test.tsx
+ create mode 100644 apps/app/src/components/sidebar/ThreadListPlaceholder.test.tsx
+
+diff --git a/apps/app/src/components/plugin/PluginThreadContextCard.test.tsx b/apps/app/src/components/plugin/PluginThreadContextCard.test.tsx
+index af8bf55..76ac2a8 100644
+--- a/apps/app/src/components/plugin/PluginThreadContextCard.test.tsx
++++ b/apps/app/src/components/plugin/PluginThreadContextCard.test.tsx
+@@ -541,7 +541,8 @@ describe("thread context card", () => {
+     expect(screen.queryByRole("group", { name: "Thread context" })).toBeNull();
+ 
+     fireEvent.click(screen.getByRole("button", { name: "Thread context" }));
+-    expect(screen.getByRole("group", { name: "Thread context" })).toBeTruthy();
++    const opened = screen.getByRole("group", { name: "Thread context" });
++    expect(opened.parentElement?.classList).toContain("shadow-md");
+     expect(
+       screen.getAllByTestId("section").map((node) => node.textContent),
+     ).toEqual(["Core environment for thr_1", "Core children for thr_1"]);
+diff --git a/apps/app/src/components/plugin/PluginThreadContextCard.tsx b/apps/app/src/components/plugin/PluginThreadContextCard.tsx
+index f06dd64..1bb5f29 100644
+--- a/apps/app/src/components/plugin/PluginThreadContextCard.tsx
++++ b/apps/app/src/components/plugin/PluginThreadContextCard.tsx
+@@ -437,7 +437,7 @@ export function ThreadContextCardHeaderButton() {
+         align="end"
+         mobileTitle="Thread context"
+         onOpenAutoFocus={(event) => event.preventDefault()}
+-        className="max-h-[min(36rem,calc(100dvh-6rem))] w-72 overflow-y-auto p-0 shadow-none"
++        className="max-h-[min(36rem,calc(100dvh-6rem))] w-72 overflow-y-auto p-0"
+       >
+         <div
+           role="group"
+diff --git a/apps/app/src/components/settings/SidebarSettingsList.test.tsx b/apps/app/src/components/settings/SidebarSettingsList.test.tsx
+new file mode 100644
+index 0000000..e8f39b1
+--- /dev/null
++++ b/apps/app/src/components/settings/SidebarSettingsList.test.tsx
+@@ -0,0 +1,83 @@
++// @vitest-environment jsdom
++
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { SidebarSettingsList, SidebarSettingsRow } from "./SidebarSettingsList";
++
++afterEach(() => {
++  cleanup();
++});
++
++function renderRows(options: { disabled?: boolean } = {}) {
++  const onCheckedChange = vi.fn();
++  render(
++    <SidebarSettingsList ids={["skills", "docs"]} onMove={() => {}}>
++      <SidebarSettingsRow
++        id="skills"
++        icon={null}
++        label="Skills"
++        checked={false}
++        disabled={options.disabled}
++        switchLabel="Show Skills in sidebar"
++        onCheckedChange={onCheckedChange}
++      />
++      <SidebarSettingsRow
++        id="docs"
++        icon={null}
++        label="Docs"
++        checked
++        switchLabel="Show Docs in sidebar"
++        onCheckedChange={() => {}}
++      />
++    </SidebarSettingsList>,
++  );
++  return onCheckedChange;
++}
++
++describe("SidebarSettingsRow", () => {
++  it("switches once when its name is clicked", () => {
++    const onCheckedChange = renderRows();
++    fireEvent.click(screen.getByText("Skills"));
++    expect(onCheckedChange.mock.calls).toEqual([[true]]);
++  });
++
++  it("switches once when its switch is clicked", () => {
++    const onCheckedChange = renderRows();
++    fireEvent.click(
++      screen.getByRole("switch", { name: "Show Skills in sidebar" }),
++    );
++    expect(onCheckedChange.mock.calls).toEqual([[true]]);
++  });
++
++  it("stays as it is when it is disabled or its handle is clicked", () => {
++    const disabled = renderRows({ disabled: true });
++    fireEvent.click(screen.getByText("Skills"));
++    expect(disabled).not.toHaveBeenCalled();
++    cleanup();
++
++    const enabled = renderRows();
++    fireEvent.click(screen.getByRole("button", { name: "Reorder Skills" }));
++    expect(enabled).not.toHaveBeenCalled();
++  });
++
++  it("gives the reorder handle a 40px target on touch", () => {
++    renderRows();
++    expect(
++      screen.getByRole("button", { name: "Reorder Skills" }).classList,
++    ).toContain("max-md:pointer-coarse:after:size-10");
++  });
++
++  it("draws lines between the rows and none under the last one, which dnd-kit's nodes follow", () => {
++    renderRows();
++    const rows = [
++      ...document.querySelectorAll<HTMLElement>("[data-sidebar-setting]"),
++    ];
++    expect(rows[0]?.matches(":first-child")).toBe(true);
++    expect(rows[1]?.matches(":last-child")).toBe(false);
++    for (const { classList } of rows) {
++      expect(classList).toContain("border-t");
++      expect(classList).toContain("first:border-t-0");
++      expect(classList).not.toContain("border-b");
++    }
++  });
++});
+diff --git a/apps/app/src/components/settings/SidebarSettingsList.tsx b/apps/app/src/components/settings/SidebarSettingsList.tsx
+index 3bb9ab8..9cce1e3 100644
+--- a/apps/app/src/components/settings/SidebarSettingsList.tsx
++++ b/apps/app/src/components/settings/SidebarSettingsList.tsx
+@@ -6,6 +6,8 @@ import {
+ } from "@dnd-kit/sortable";
+ import { Icon } from "@bb/shared-ui/icon";
+ import { Button } from "@bb/shared-ui/button";
++import { COARSE_POINTER_INLINE_ICON_ACTION_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
++import { cn } from "@bb/shared-ui/lib/utils";
+ import { Switch } from "@bb/shared-ui/switch";
+ import { useReorderDnd } from "@bb/shared-ui/use-reorder-dnd";
+ import { useSidebarSortable } from "@bb/shared-ui/sortable-motion";
+@@ -68,13 +70,16 @@ export function SidebarSettingsRow({
+     <div
+       ref={setNodeRef}
+       style={style}
+-      className="flex items-center gap-2 border-b border-border px-2 py-2 last:border-b-0"
++      className="flex min-h-11 items-center gap-2 border-t border-border px-2 first:border-t-0"
+       data-sidebar-setting={id}
+     >
+       <Button
+         variant="ghost"
+         size="icon"
+-        className="size-7 touch-none text-muted-foreground"
++        className={cn(
++          "size-7 touch-none text-muted-foreground",
++          COARSE_POINTER_INLINE_ICON_ACTION_CLASS,
++        )}
+         ref={setActivatorNodeRef}
+         {...attributes}
+         {...listeners}
+@@ -82,14 +87,21 @@ export function SidebarSettingsRow({
+       >
+         <Icon name="DragDropVertical" className="size-4" />
+       </Button>
+-      {icon}
+-      <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+-      <Switch
+-        checked={checked}
+-        disabled={disabled}
+-        onCheckedChange={onCheckedChange}
+-        aria-label={switchLabel}
+-      />
++      <label
++        className={cn(
++          "flex min-w-0 flex-1 items-center gap-2 self-stretch",
++          !disabled && "cursor-pointer",
++        )}
++      >
++        {icon}
++        <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
++        <Switch
++          checked={checked}
++          disabled={disabled}
++          onCheckedChange={onCheckedChange}
++          aria-label={switchLabel}
++        />
++      </label>
+     </div>
+   );
+ }
+diff --git a/apps/app/src/components/sidebar/ThreadListPlaceholder.test.tsx b/apps/app/src/components/sidebar/ThreadListPlaceholder.test.tsx
+new file mode 100644
+index 0000000..d64ab38
+--- /dev/null
++++ b/apps/app/src/components/sidebar/ThreadListPlaceholder.test.tsx
+@@ -0,0 +1,25 @@
++// @vitest-environment jsdom
++
++import { cleanup, render } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { COARSE_POINTER_ROW_HEIGHT_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
++import { ThreadListPlaceholder } from "./ThreadListPlaceholder";
++
++afterEach(() => {
++  cleanup();
++});
++
++it("loads in rows as tall as the threads that replace them", () => {
++  const { container } = render(
++    <ThreadListPlaceholder state={{ kind: "loading" }} />,
++  );
++  const rows = container.querySelectorAll(
++    '[data-sidebar="navigation-loading-row"]',
++  );
++  expect(rows).toHaveLength(2);
++  for (const { classList } of rows) {
++    expect([...classList]).toEqual(
++      expect.arrayContaining(COARSE_POINTER_ROW_HEIGHT_CLASS.split(" ")),
++    );
++  }
++});
+diff --git a/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx b/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
+index 9a2622a..52e417e 100644
+--- a/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
++++ b/apps/app/src/components/sidebar/ThreadListPlaceholder.tsx
+@@ -1,4 +1,5 @@
+ import { Button } from "@bb/shared-ui/button";
++import { COARSE_POINTER_ROW_HEIGHT_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
+ import { Skeleton } from "@bb/shared-ui/skeleton";
+ import { cn } from "@bb/shared-ui/lib/utils";
+ 
+@@ -12,7 +13,10 @@ function LoadingRow({ textWidthClassName }: { textWidthClassName: string }) {
+   return (
+     <div
+       data-sidebar="navigation-loading-row"
+-      className="flex h-7 items-center gap-2 rounded-compact"
++      className={cn(
++        "flex items-center gap-2 rounded-compact",
++        COARSE_POINTER_ROW_HEIGHT_CLASS,
++      )}
+     >
+       <Skeleton className="size-4 shrink-0 rounded-full bg-sidebar-border/60" />
+       <Skeleton
+@@ -37,7 +41,7 @@ export function ThreadListPlaceholder({
+         data-thread-list-placeholder="loading"
+         className="p-2"
+       >
+-        <div className="space-y-1.5 px-2 pt-1">
++        <div className="space-y-px px-2 pt-1">
+           <LoadingRow textWidthClassName="w-2/3" />
+           <LoadingRow textWidthClassName="w-1/2" />
+         </div>
+diff --git a/plugins/thread-list/app/list/ProjectList.tsx b/plugins/thread-list/app/list/ProjectList.tsx
+index 225be55..be09bc5 100644
+--- a/plugins/thread-list/app/list/ProjectList.tsx
++++ b/plugins/thread-list/app/list/ProjectList.tsx
+@@ -52,6 +52,7 @@ import {
+   ConfirmDeleteDialogContent,
+ } from "@/components/ui/confirm-delete-dialog";
+ import { Button } from "@/components/ui/button";
++import { COARSE_POINTER_ROW_HEIGHT_CLASS } from "@/components/ui/coarse-pointer-sizing";
+ import { Skeleton } from "@/components/ui/skeleton";
+ import { SidebarGroupContent, SidebarStickyStack } from "../ui/sidebar.js";
+ import {
+@@ -342,7 +343,7 @@ export function ProjectListNavigationLoadingState() {
+   return (
+     <div
+       aria-label="Loading sidebar navigation"
+-      className="space-y-1.5 px-2 pt-1"
++      className="space-y-px px-2 pt-1"
+     >
+       <ProjectListNavigationLoadingRow textWidthClassName="w-2/3" />
+       <ProjectListNavigationLoadingRow textWidthClassName="w-1/2" />
+@@ -356,7 +357,10 @@ function ProjectListNavigationLoadingRow({
+   return (
+     <div
+       data-sidebar="navigation-loading-row"
+-      className="flex h-7 items-center gap-2 rounded-compact"
++      className={cn(
++        "flex items-center gap-2 rounded-compact",
++        COARSE_POINTER_ROW_HEIGHT_CLASS,
++      )}
+     >
+       <Skeleton className="size-4 shrink-0 rounded-full bg-sidebar-border/60" />
+       <Skeleton
+diff --git a/plugins/thread-list/app/list/ProjectListSectionHeader.test.tsx b/plugins/thread-list/app/list/ProjectListSectionHeader.test.tsx
+index b8262cb..bace938 100644
+--- a/plugins/thread-list/app/list/ProjectListSectionHeader.test.tsx
++++ b/plugins/thread-list/app/list/ProjectListSectionHeader.test.tsx
+@@ -86,6 +86,21 @@ afterEach(() => {
+ });
+ 
+ describe("TopLevelSidebarSection", () => {
++  it("gives the section's chevron a 40px target on touch", () => {
++    renderTree(
++      <TopLevelSidebarSection
++        label="Design"
++        collapseControl={{ isCollapsed: false, onToggleCollapsed: vi.fn() }}
++      >
++        <div>Row</div>
++      </TopLevelSidebarSection>,
++    );
++    const chevron = screen.getByRole("button", {
++      name: "Collapse Design section",
++    });
++    expect(chevron.classList).toContain("max-md:pointer-coarse:after:size-10");
++  });
++
+   it("lets shortcuts escape a focused disclosure while keeping activation local", () => {
+     const onShortcut = vi.fn();
+     const onToggleCollapsed = vi.fn();
+diff --git a/plugins/thread-list/app/list/TopLevelSidebarSection.tsx b/plugins/thread-list/app/list/TopLevelSidebarSection.tsx
+index 1ea6d1e..a1dcdce 100644
+--- a/plugins/thread-list/app/list/TopLevelSidebarSection.tsx
++++ b/plugins/thread-list/app/list/TopLevelSidebarSection.tsx
+@@ -39,7 +39,10 @@ import {
+   useThreadGroupSplitIndicator,
+ } from "./groupRollups.js";
+ import { SplitPaneMiniMap } from "@/components/ui/split-pane-mini-map";
+-import { COARSE_POINTER_ROW_ACTION_SIZE_CLASS } from "@/components/ui/coarse-pointer-sizing";
++import {
++  COARSE_POINTER_INLINE_ICON_ACTION_CLASS,
++  COARSE_POINTER_ROW_ACTION_SIZE_CLASS,
++} from "@/components/ui/coarse-pointer-sizing";
+ import { isNonImeKey } from "@/lib/ime-keyboard";
+ 
+ function stopActionsClick(event: MouseEvent<HTMLSpanElement>) {
+@@ -232,6 +235,7 @@ export function TopLevelSidebarSection({
+               className={cn(
+                 !collapseControl.isCollapsed && SIDEBAR_HOVER_ACTIONS_CLASS,
+                 "relative z-20 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none ring-sidebar-ring focus-visible:ring-2",
++                COARSE_POINTER_INLINE_ICON_ACTION_CLASS,
+                 SIDEBAR_CONTROL_STATE_CLASS,
+                 LIST_HOVER_TRANSITION,
+                 labelEditor && "hidden",

@@ -83,8 +83,9 @@ round, as in t3: the composer's send and stop (and its voice controls), the
 queue's Send now, Schedule send in the send-later dialog, the tasks comment
 arrow, and Next and Submit of an answer form (the question card, Pi's typed
 replies, an MCP form's Submit response). They all take one shared class,
-`SEND_SHAPE_CLASS` from `@bb/shared-ui/send-shape`, so a new sending action
-takes it too instead of its own `rounded-full`. The send button shows an up
+`SEND_SHAPE_CLASS` (bb code imports it from `@bb/shared-ui/send-shape`; for a
+plugin see "How a plugin gets this"), so a new sending action takes it too
+instead of its own `rounded-full`. The send button shows an up
 arrow (`ArrowUp`), as in t3.
 
 Every button in a card on or above the composer is round too, so one row
@@ -114,6 +115,13 @@ placeholder its role's step, never a radius of its own, and never draw one
 by hand. bb's `skeleton-shapes.test.ts` holds two of these rules: a square
 placeholder names an icon or control step, and only `Skeleton` pulses.
 
+A message the person sent is a filled bubble without a border, as in t3:
+`rounded-xl bg-surface-recessed p-3`, at most 80% of the column wide; a short
+message takes only the width of its text. Its editor takes the whole 80%, and
+the whole column on a phone. The message quoted at the top of a side chat
+takes the same corners and keeps its own 6px inset (owner's decision,
+12.12.2026).
+
 ## Shadows by role
 
 | Step     | Role                                                                                                          | Light                              | Dark                                                                |
@@ -137,6 +145,15 @@ Control states, as t3code draws them ("pressed" in bb is `:active`,
 | Checkbox                             | `xs` and the line of the outline button                                                                                        | checked: no shadow, no line                           | no shadow, no line | invalid: no shadow, no line |
 | Filled button (default, destructive) | `xs` in the button's own colour at 24% (`shadow-primary/24`) and a white 16% line at the top                                   | no shadow; a black 8% inner line at the top           | no shadow, no line | no change                   |
 
+Two cases built from these rows:
+
+- A field or trigger that shows no frame at rest (a value edited in place, a
+  search line inside a popover) takes `UNFRAMED_FIELD_CLASS`
+  (`@bb/shared-ui/unframed-field`): no border, no shadow, no inner line.
+  `border-transparent` alone leaves the line.
+- Filled buttons joined into one (send and its menu arrow) are raised as one:
+  the group carries `FILLED_BUTTON_ELEVATION_CLASS`, its parts carry nothing.
+
 ## Text
 
 | Role                  | Token or class                              | Desktop | Phone |
@@ -155,6 +172,11 @@ Text colour tiers, from strongest to quietest: `foreground`,
 `muted-foreground`, `subtle-foreground` (the 1ma palette gives the last two
 the same value). Assistant answers read at 90% of `foreground`.
 
+Help text (a setting's description, a note under a field) and the hint in an
+empty field take `subtle-foreground` whole, as in t3code. bb faded them once
+more (`/75`, `opacity-70`), which on white leaves about 3:1 where text needs
+4.5:1. The fade stays on carets, icons and section labels.
+
 Open item: the 90% tone is still a rule of the 1ma palette
 (`plugins/1ma-theme/themes/1ma.css`) aimed at bb's message markup, the one
 exception to principle 3. It holds only under the 1ma palette until bb's
@@ -170,6 +192,7 @@ Do not write colour literals; take a token.
 | Text                    | `foreground`, `muted-foreground`, `subtle-foreground`                        |
 | Lines and focus         | `border`, `input`, `ring`                                                    |
 | Actions                 | `primary`, `destructive`, each with its `-foreground`                        |
+| Errors and failures     | `text-destructive-text`; `destructive` is only a fill                        |
 | Hover and pressed fills | `bg-state-hover`, `bg-state-active`                                          |
 | Task status             | `text-status-working`, `text-status-input`, `text-status-unread` (bb's base) |
 
@@ -182,15 +205,15 @@ Sizes the shared components offer; pick one with the component's `size` prop.
 | Button         | `default` 36px (`px-4`); `sm` 32px (`px-3`, `text-xs`); `lg` 40px (`px-8`); `icon` 36×36 | `md`   |
 | Toggle         | `default` 36px; `sm` 32px; `lg` 40px                                                     | `md`   |
 | Input          | 36px; 40px on a phone                                                                    | `md`   |
-| Select trigger | 36px                                                                                     | `md`   |
+| Select trigger | 36px; 32px at the end of a settings row (`SETTINGS_INLINE_SELECT_CLASS`)                 | `md`   |
 | Send and stop  | 32px; 40px on a phone                                                                    | `full` |
 
 The shared controls have no 28px size. Where a dense form needs one (bb's
 remote folder and machine setup dialogs), the field is an `Input` given
 `h-7 rounded-compact text-xs max-md:pointer-coarse:rounded-md` at the call
 site: 28px with the `compact` corner on a desktop, the regular 40px field with
-`md` on a phone. This is the one supported override; selects and toggles keep
-their sizes.
+`md` on a phone. This is the one supported override at a call site; selects and
+toggles keep the sizes above.
 
 | State    | Rule                                                                                                                                   |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -244,7 +267,11 @@ Use the host's icon component by name (`experimental_Icon` from
   shadows and states. Edit the copies freely; they do not update by
   themselves. The registry URL resolves only once that commit is on GitHub:
   an app built from an unpushed commit still copies the starter components,
-  but `npx shadcn add` fails until the commit is pushed.
+  but `npx shadcn add` fails until the commit is pushed. The shared classes
+  come the same way: `npx shadcn add @bb/send-shape` and `@bb/unframed-field`,
+  then import `SEND_SHAPE_CLASS` from `@/components/ui/send-shape` and
+  `UNFRAMED_FIELD_CLASS` from `@/components/ui/unframed-field`. A plugin
+  cannot import `@bb/shared-ui`: only bb's own code sees that package.
 - **1ma's own plugins** take their bb copies from the prepared (patched) tree
   (`plugins/1ma-sidebar/UPSTREAM.md`, `plugins/1ma-bots/components/ui/REGISTRY.md`).
 

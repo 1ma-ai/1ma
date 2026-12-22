@@ -117,7 +117,7 @@ function Tasks({ projectId }: { projectId: string | null }) {
   );
 
   if (view.kind === "error") {
-    return <p className="text-sm text-destructive">{strings.threadsUnavailable}</p>;
+    return <p className="text-sm text-destructive-text">{strings.threadsUnavailable}</p>;
   }
   if (view.kind === "loading") {
     return <p className="text-sm text-muted-foreground">{strings.loading}</p>;
@@ -126,7 +126,7 @@ function Tasks({ projectId }: { projectId: string | null }) {
   return (
     <div className="space-y-3">
       {view.focusBoardMissing ? (
-        <p className="text-sm text-destructive">{strings.focusBoardUnavailable}</p>
+        <p className="text-sm text-destructive-text">{strings.focusBoardUnavailable}</p>
       ) : null}
       <div className="grid gap-3 md:grid-cols-3">
         {LANES.map(({ id, color }) => {

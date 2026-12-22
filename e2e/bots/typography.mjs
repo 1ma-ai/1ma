@@ -134,9 +134,25 @@ export async function measure(page) {
   return {
     ...seen,
     codeFrame: await shapeOf(page.locator(`${ANSWER} pre`).first()),
-    userBubble: await shapeOf(
-      page.getByText("Why does the widget stop answering at night?").first(),
-    ),
+    userBubble: await page
+      .getByText("Why does the widget stop answering at night?")
+      .first()
+      .evaluate(bubbleOf),
+  };
+}
+
+// The person's message: its bubble, and how much of the column it may take.
+function bubbleOf(node) {
+  const bubble = node.closest("[data-message-column] .rounded-xl");
+  const message = node.closest("[data-message-column] > *");
+  if (bubble === null || message === null) throw new Error("no message bubble");
+  const style = getComputedStyle(bubble);
+  return {
+    radius: style.borderTopLeftRadius,
+    border: style.borderTopWidth,
+    inset: style.padding,
+    filled: !/^rgba\(0, 0, 0, 0\)$|^transparent$|\/ 0\)$/.test(style.backgroundColor),
+    widest: getComputedStyle(message).maxWidth,
   };
 }
 
@@ -270,16 +286,50 @@ const roundness = (locator) =>
     return parseFloat(radius) >= node.getBoundingClientRect().height / 2 ? "round" : radius;
   });
 
-// The composer's own popups on the sample thread: the suggestions typed "@"
+// The phone composer unfolds after the first key and cuts off what sticks out
+// of it until then: a box in the page is not yet a box on the screen. Waits
+// until the element's centre is what a finger there would touch, at rest.
+async function inSight(page, locator) {
+  const node = await locator.elementHandle();
+  await page.waitForFunction(
+    (element) => {
+      const box = element.getBoundingClientRect();
+      const last = element.dataset.lastSeen;
+      element.dataset.lastSeen = [box.x, box.y, box.width, box.height].join();
+      if (box.width === 0 || last !== element.dataset.lastSeen) return false;
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return element.contains(hit);
+    },
+    node,
+    { polling: 100, timeout: 10_000 },
+  );
+}
+
+// Whether quiet text takes the palette's quiet colour whole, as in t3, and not
+// faded on top of it.
+const quietness = (locator, pseudo = null) =>
+  locator.evaluate((node, part) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--subtle-foreground)";
+    document.body.append(probe);
+    const quiet = getComputedStyle(probe).color;
+    probe.remove();
+    const { color, opacity } = getComputedStyle(node, part);
+    return color === quiet && opacity === "1" ? "whole" : `${color} at ${opacity}`;
+  }, pseudo);
+
+// The composer's hint and its own popups on the sample thread: the suggestions typed "@"
 // opens and, on desktops, the model picker's popover and the pane
 // arrangement menu (phones show both in drawers).
 export async function measureComposer(page, { device, name, threadId, splitThreadId }) {
   const editor = page.locator("[data-promptbox-editor-content] .ProseMirror").first();
+  const hint = await quietness(editor.locator("p.is-editor-empty").first(), "::before");
   await editor.click();
   await page.keyboard.type("@");
   // The popup host only positions the menu; its child paints.
   const panel = page.locator("[data-promptbox-typeahead-menu] > div").first();
   await panel.waitFor({ timeout: 10_000 });
+  await inSight(page, panel);
   await shoot(page, `${name}-suggestions`);
   const suggestions = await ownShape(panel);
   await page.keyboard.press("Escape");
@@ -287,7 +337,7 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   await page.keyboard.press("Backspace");
   await blurActive(page);
   if (device !== "desktop") {
-    return { suggestions, popover: null, paneMenu: null, moveTile: null, modelTone: null };
+    return { hint, suggestions, popover: null, paneMenu: null, moveTile: null, modelTone: null };
   }
 
   // The model name is grey at rest and takes the text colour under the
@@ -348,7 +398,7 @@ export async function measureComposer(page, { device, name, threadId, splitThrea
   await arrange.waitFor({ state: "detached", timeout: 10_000 });
   await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
   await waitDrawn(page, page.locator(`${ANSWER} h2`).first(), `${name}-after-split`);
-  return { suggestions, popover: popoverShape, paneMenu, moveTile, modelTone };
+  return { hint, suggestions, popover: popoverShape, paneMenu, moveTile, modelTone };
 }
 
 // A dialog of the 1ma-bots plugin: removing a bot asks first; Escape
@@ -667,6 +717,9 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
   await waitEnabled(page, trigger);
   const input = await ownShape(field);
   const selectTrigger = { ...(await ownShape(trigger)), line: await lineOf(trigger) };
+  const help = await quietness(
+    page.locator("[data-control-placement] > div:first-child > div + p").first(),
+  );
   const settingsTitle = await fontSize(section);
   const settingsLabel = {
     size: await fontSize(label),
@@ -723,6 +776,7 @@ export async function measureChrome(page, { device, name, threadId, threadTitle,
       fillPressed,
       tooltip,
       settingsGroup,
+      help,
       input,
       selectTrigger,
       badge,

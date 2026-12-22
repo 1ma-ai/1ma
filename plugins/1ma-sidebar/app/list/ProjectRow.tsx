@@ -50,6 +50,8 @@ import {
   useBbNavigate,
   useEnvironmentProviders,
   useSdk,
+  useSidebarThreadRowStatuses,
+  type PluginSidebarThreadRowStatus,
 } from "@get-bb/plugin-sdk/app";
 import { NO_HIDDEN_THREADS, useHiddenThreadsStatus } from "./groupRollups.js";
 import {
@@ -76,6 +78,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
+import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
 import { ThreadListEmptyState } from "@/components/ui/thread-list-empty-state";
 import {
   SidebarMenuSkeleton,
@@ -1870,13 +1873,14 @@ export function SectionThreadTreeItems({
 function itemNeedsAttention(
   item: ProjectThreadItem,
   draftThreadIds: ReadonlySet<string>,
+  rowStatuses: ReadonlyMap<string, PluginSidebarThreadRowStatus>,
 ): boolean {
   return getProjectThreadItemDescendants([item]).some((thread) => {
     const { indicator, isWorking } = experimental_resolveThreadStatus({
       thread,
       hiddenThreads: NO_HIDDEN_THREADS,
       hasUnsubmittedDraft: draftThreadIds.has(thread.id),
-      rowStatus: null,
+      rowStatus: rowStatuses.get(thread.id) ?? null,
     });
     return (
       isWorking ||
@@ -1915,6 +1919,7 @@ function ShowMoreThreadsRow({
       onClick={onToggle}
       className={cn(
         SIDEBAR_ROW_BASE_CLASS,
+        LIST_HOVER_TRANSITION,
         COARSE_POINTER_ROW_HEIGHT_CLASS,
         SIDEBAR_GROUP_TEXT_CLASS,
         "relative cursor-pointer text-left text-xs outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent",
@@ -1970,6 +1975,7 @@ export function useLimitedThreadItems({
 }): { items: readonly ProjectThreadItem[]; footer: ReactNode } {
   const [expanded, setExpanded] = useState(false);
   const draftThreadIds = useDraftThreadIds();
+  const rowStatuses = useSidebarThreadRowStatuses();
   const limited = useMemo(
     () =>
       limitItems(
@@ -1978,9 +1984,9 @@ export function useLimitedThreadItems({
         (item) =>
           (selectedThreadId !== undefined &&
             projectThreadItemContainsThread(item, selectedThreadId)) ||
-          itemNeedsAttention(item, draftThreadIds),
+          itemNeedsAttention(item, draftThreadIds, rowStatuses),
       ),
-    [items, limit, selectedThreadId, draftThreadIds],
+    [items, limit, selectedThreadId, draftThreadIds, rowStatuses],
   );
   const hiddenThreads = useMemo(() => {
     const shown = new Set(limited.items);

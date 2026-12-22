@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +19,10 @@ import type {
   PluginSidebarThreadRowStatus,
 } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import {
+  SIDEBAR_HOVER_ACTIONS_CLASS,
+  SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
+} from "@/components/ui/sidebar-hover-actions";
 import { makePluginProject, makeSidebarThread } from "../app/model/fixtures.js";
 import { resetPreferencesSyncForTest } from "../app/preferences/preferences-sync.js";
 import { defaultPreferences } from "../shared/preferences.js";
@@ -29,7 +34,18 @@ import type { BotDrop, BotDropTarget } from "./thread-drop.js";
 
 const app = await loadPluginApp(() => import("../app"));
 const { useBotConversations, useMainThread } = await import("./BotsBlock.js");
-const registration = app.threadLists[0]!;
+const threadList = app.threadLists[0]!;
+// What an opened conversation unfolds lives in the window's store, so every
+// test gets a window of its own.
+let store = createStore();
+const registration: typeof threadList = {
+  ...threadList,
+  component: (props) => (
+    <Provider store={store}>
+      <threadList.component {...props} />
+    </Provider>
+  ),
+};
 const scrollElement = document.createElement("div");
 
 const PROJECTS = [makePluginProject({ id: "proj_app", name: "App" })];
@@ -222,6 +238,7 @@ function branchOf(row: Element | null | undefined): string | null {
 afterEach(() => {
   cleanup();
   resetPreferencesSyncForTest();
+  store = createStore();
 });
 
 describe("the bots block", () => {
@@ -681,6 +698,88 @@ describe("a click on a bot", () => {
     await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_bot"));
   });
 
+  // Opening a task shows where it is in this window only, as bb's groups do.
+  const FOLDED = [
+    { name: "a folded bot", folded: ["bot_m"] },
+    { name: "a folded section", folded: ["section:sec_dev"] },
+    { name: "the folded block", folded: ["bots"] },
+    { name: "all three", folded: ["bots", "section:sec_dev", "bot_m"] },
+  ];
+  it.each([
+    ...FOLDED.map((fold) => ({ ...fold, what: "a conversation", completed: false })),
+    ...FOLDED.map((fold) => ({ ...fold, what: "a done conversation", completed: true })),
+    { what: "a done conversation", name: "an open bot", folded: [], completed: true },
+  ])(
+    "shows $what opened elsewhere inside $name and saves no fold",
+    async ({ folded, completed }) => {
+      const props = (activeThreadId: string | null) => ({
+        activeThreadId,
+        activeProjectId: null,
+        isCompactViewport: false,
+        onNavigate: vi.fn(),
+        experimental_scrollElement: scrollElement,
+      });
+      const writes: unknown[] = [];
+      const view = render({
+        bots: () => ({
+          bots: [{ ...marketer(), sectionId: "sec_dev", threads: [chat("thr_bot", completed)] }],
+          sections: [{ id: "sec_dev", name: "Dev" }],
+        }),
+        activeThreadId: "thr_plain",
+        preferences: { collapsedBots: folded },
+        setPreference: (input) => {
+          writes.push(input);
+          return input;
+        },
+      });
+      await waitFor(() => expect(document.querySelector("[data-1ma-bots-block]")).not.toBeNull());
+      await screen.findByText("Plain chat");
+      expect(threadIdsInList()).not.toContain("thr_bot");
+      view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
+      await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_bot"));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(writes).toEqual([]);
+    },
+  );
+
+  it("shows a done conversation opened elsewhere after its bot was folded with Done open", async () => {
+    const props = (activeThreadId: string | null) => ({
+      activeThreadId,
+      activeProjectId: null,
+      isCompactViewport: false,
+      onNavigate: vi.fn(),
+      experimental_scrollElement: scrollElement,
+    });
+    const view = render({
+      bots: () => ({ bots: [{ ...marketer(), threads: [chat("thr_bot", true)] }] }),
+      activeThreadId: "thr_plain",
+    });
+    fireEvent.click(await screen.findByText(strings.done(1)));
+    fireEvent.click(screen.getByRole("button", { name: strings.collapse("Marketer") }));
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+    view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
+    await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_bot"));
+    fireEvent.click(screen.getByText(strings.done(1)));
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+  });
+
+  it.each([
+    ["an open conversation", false],
+    ["a done conversation", true],
+  ])("on load it shows the bot of %s, still folded", async (_name, completed) => {
+    render({
+      bots: () => ({
+        bots: [{ ...marketer(), sectionId: "sec_dev", threads: [chat("thr_bot", completed)] }],
+        sections: [{ id: "sec_dev", name: "Dev" }],
+      }),
+      activeThreadId: "thr_bot",
+      preferences: { collapsedBots: ["bots", "section:sec_dev", "bot_m"] },
+    });
+    await screen.findByText("Marketer");
+    expect(botElement("bot_m").querySelector("[data-1ma-bot-current]")).not.toBeNull();
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
+  });
+
   it("says why it could not open", async () => {
     const view = render({
       bots: () => ({ bots: [marketer()] }),
@@ -966,6 +1065,35 @@ describe("the owner's review of the bots block: a bot is drawn like a parent thr
     );
     fireEvent.click(screen.getByRole("button", { name: strings.expand("Marketer") }));
     expect(threadIdsIn(botElement("bot_m"))).toEqual(["thr_bot", "thr_bot_child"]);
+  });
+
+  it("shows where the keyboard is, also on the bot whose conversation is open", async () => {
+    render({ bots: () => ({ bots: [marketer()] }), activeThreadId: "thr_bot" });
+    await screen.findByText("Marketer");
+    const classes = screen.getByRole("button", { name: strings.openBot("Marketer") }).classList;
+    expect(classes).toContain("focus-visible:ring-2");
+    expect(classes).toContain("ring-sidebar-ring");
+    expect(classes).toContain("ring-inset");
+  });
+
+  it("changes Done and the hidden bots on hover as fast as the rows", async () => {
+    render({
+      bots: () => ({
+        bots: [
+          { ...marketer(), threads: [chat("thr_bot"), chat("thr_plain", true)] },
+          { ...marketer(true), id: "bot_h", name: "Hidden", threads: [] },
+        ],
+      }),
+    });
+    await screen.findByText("Marketer");
+    const summaries = [
+      (await screen.findByText(strings.done(1))).closest("button")!,
+      screen.getByText(strings.hiddenBots(1)).closest("button")!,
+    ];
+    for (const { classList } of summaries) {
+      expect(classList).toContain("transition-none");
+      expect(classList).not.toContain("transition-colors");
+    }
   });
 
   it("under the name it shows the bot's role, as Bots Sidebar does", async () => {
@@ -1753,6 +1881,41 @@ describe("bot sections", () => {
         expect.objectContaining({ key: "collapsedBots", value: ["section:sec_dev"] }),
       ),
     );
+  });
+
+  // As in a task section: the menu takes the status's place on hover, and
+  // without hover the status stands alone.
+  it("folded, its status gives way to its menu instead of lying under it", async () => {
+    render({
+      bots: withDev,
+      threads: THREADS.map((thread) =>
+        thread.id === "thr_plain"
+          ? makeSidebarThread({ ...thread, hasPendingInteraction: true } as Parameters<
+              typeof makeSidebarThread
+            >[0])
+          : thread,
+      ),
+      preferences: { collapsedBots: ["section:sec_dev"] },
+    });
+    await screen.findByText("Marketer");
+    const status = await waitFor(() => {
+      const found = sectionElement()?.querySelector("[data-sidebar-collapsed-activity-edge]");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(status.querySelector('[data-thread-status-glyph="waiting-for-input"]')).not.toBeNull();
+    expect(status.classList).toContain(SIDEBAR_HOVER_ACTIONS_FADE_CLASS);
+    const menu = screen
+      .getByRole("button", { name: strings.sectionActions("Dev") })
+      .closest(`.${SIDEBAR_HOVER_ACTIONS_CLASS}`)!;
+    expect(menu.classList).toContain("[@media(hover:none)]:hidden");
+    // In the row's flow, so a long name ends before it.
+    expect(menu.classList).not.toContain("absolute");
+    expect(
+      menu.parentElement!.querySelector(
+        ':scope > .hidden [data-thread-status-glyph="waiting-for-input"]',
+      ),
+    ).not.toBeNull();
   });
 
   it("shows a section that has no bots yet", async () => {

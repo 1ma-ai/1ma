@@ -88,7 +88,7 @@ function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionP
     <div className="space-y-3 text-sm">
       {heading === null ? null : <p className="font-medium">{heading}</p>}
       {card.unrecorded ? (
-        <p className="text-xs text-destructive">{strings.cardAnswerNotTaken}</p>
+        <p className="text-xs text-destructive-text">{strings.cardAnswerNotTaken}</p>
       ) : null}
       <dl className="space-y-2">
         <div>
@@ -127,7 +127,9 @@ function QuestionCard({ interaction, submit, cancel }: PluginPendingInteractionP
         </div>
       )}
       {view.notice === null ? null : <p className="text-xs text-muted-foreground">{view.notice}</p>}
-      {view.problem === null ? null : <p className="text-xs text-destructive">{view.problem}</p>}
+      {view.problem === null ? null : (
+        <p className="text-xs text-destructive-text">{view.problem}</p>
+      )}
       {view.closeLabel === null ? null : (
         <Button
           type="button"

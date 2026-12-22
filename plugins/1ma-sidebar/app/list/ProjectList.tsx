@@ -53,6 +53,7 @@ import {
   ConfirmDeleteDialogContent,
 } from "@/components/ui/confirm-delete-dialog";
 import { Button } from "@/components/ui/button";
+import { COARSE_POINTER_ROW_HEIGHT_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SidebarGroupContent, SidebarStickyStack } from "../ui/sidebar.js";
 import {
@@ -345,7 +346,7 @@ export function ProjectListNavigationLoadingState() {
   return (
     <div
       aria-label="Loading sidebar navigation"
-      className="space-y-1.5 px-2 pt-1"
+      className="space-y-px px-2 pt-1"
     >
       <ProjectListNavigationLoadingRow textWidthClassName="w-2/3" />
       <ProjectListNavigationLoadingRow textWidthClassName="w-1/2" />
@@ -359,7 +360,10 @@ function ProjectListNavigationLoadingRow({
   return (
     <div
       data-sidebar="navigation-loading-row"
-      className="flex h-7 items-center gap-2 rounded-compact"
+      className={cn(
+        "flex items-center gap-2 rounded-compact",
+        COARSE_POINTER_ROW_HEIGHT_CLASS,
+      )}
     >
       <Skeleton className="size-4 shrink-0 rounded-full bg-sidebar-border/60" />
       <Skeleton

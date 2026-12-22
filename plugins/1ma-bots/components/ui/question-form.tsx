@@ -4,6 +4,7 @@ import type {
   QuestionAnswer,
 } from "./question-form-state";
 import {
+  usePromptShownAbove,
   useQuestionFormHost,
   type QuestionFormAction,
   type QuestionFormHost,
@@ -463,8 +464,7 @@ export function QuestionForm({
   const formRef = useRef<HTMLDivElement>(null);
   const {
     density,
-    promptShownAbove,
-    registerPromptAbove,
+    isPlainText,
     shortcuts,
     actionShortcuts,
     registerChoiceHandler,
@@ -473,18 +473,16 @@ export function QuestionForm({
 
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentIndex] ?? null;
-  const promptAbove =
-    registerPromptAbove &&
-    totalQuestions === 1 &&
-    currentQuestion &&
-    isPlainPrompt(currentQuestion.prompt) &&
-    isCutFrom(promptShownAbove, currentQuestion.prompt)
+  const onlyPrompt =
+    totalQuestions === 1 && currentQuestion !== null
       ? currentQuestion.prompt
       : null;
-  useLayoutEffect(() => {
-    if (promptAbove === null || !registerPromptAbove) return undefined;
-    return registerPromptAbove(promptAbove);
-  }, [promptAbove, registerPromptAbove]);
+  const plainPrompt = useMemo(
+    () =>
+      onlyPrompt !== null && isPlainText?.(onlyPrompt) ? onlyPrompt : null,
+    [isPlainText, onlyPrompt],
+  );
+  const promptIsAbove = usePromptShownAbove(plainPrompt);
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === totalQuestions - 1;
   const canSubmit = useMemo(
@@ -657,12 +655,7 @@ export function QuestionForm({
         <QuestionInputBlock
           key={currentQuestion.id}
           density={density}
-          showPrompt={
-            promptAbove === null &&
-            (totalQuestions > 1 ||
-              currentQuestion.prompt !== promptShownAbove ||
-              !isPlainPrompt(currentQuestion.prompt))
-          }
+          showPrompt={!promptIsAbove}
           disabled={disabled}
           question={currentQuestion}
           state={currentState}
@@ -736,18 +729,4 @@ export function QuestionForm({
       </div>
     </div>
   );
-}
-
-const MARKDOWN_SIGNIFICANT_PROMPT =
-  /[`*~[\]<>|\\$@{}\n]|&[#\w]+;|https?:\/\/|www\.|::|thr_|(?:^|[^\p{L}\p{N}])_|_(?:$|[^\p{L}\p{N}])|^\s*(?:#|[-+]\s|\d+[.)]\s)/u;
-
-function isPlainPrompt(prompt: string): boolean {
-  return !MARKDOWN_SIGNIFICANT_PROMPT.test(prompt);
-}
-
-function isCutFrom(shownAbove: string | null, prompt: string): boolean {
-  if (shownAbove === null || !shownAbove.endsWith("…")) return false;
-  const start = shownAbove.slice(0, -1).trimEnd();
-  const whole = prompt.trim();
-  return start.length > 0 && whole.length > start.length && whole.startsWith(start);
 }

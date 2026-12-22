@@ -1,0 +1,193 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Mon, 21 Dec 2026 22:04:42 +0100
+Subject: [PATCH] 1ma: the sent message is a bubble without a border, as in t3
+
+---
+ .../timeline/ConversationMessageContent.tsx   |  4 +-
+ .../ThreadTimelineRows.sent-message.test.tsx  | 43 ++++++++++++++++++-
+ .../thread/timeline/ThreadTimelineRows.tsx    |  2 +-
+ plugins/plugin-api-docs/src/wireframes.tsx    |  6 +--
+ plugins/side-chat/app.test.tsx                | 12 ++++++
+ plugins/side-chat/app.tsx                     |  2 +-
+ 6 files changed, 61 insertions(+), 8 deletions(-)
+
+diff --git a/apps/app/src/components/thread/timeline/ConversationMessageContent.tsx b/apps/app/src/components/thread/timeline/ConversationMessageContent.tsx
+index 1c17979..2c49c1c 100644
+--- a/apps/app/src/components/thread/timeline/ConversationMessageContent.tsx
++++ b/apps/app/src/components/thread/timeline/ConversationMessageContent.tsx
+@@ -398,7 +398,7 @@ function UserConversationMessage({
+ 
+   return (
+     <div className="w-full" data-message-column="">
+-      <div className="group/message ml-auto flex w-fit max-w-[70%] flex-col items-end">
++      <div className="group/message ml-auto flex w-fit max-w-[80%] flex-col items-end">
+         {requestLabel ? (
+           <div className="mb-1 flex items-center justify-end gap-2">
+             <TurnRequestLabel
+@@ -408,7 +408,7 @@ function UserConversationMessage({
+           </div>
+         ) : null}
+         <div className="flex w-fit max-w-full flex-col items-end">
+-          <div className="max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed text-foreground">
++          <div className="max-w-full rounded-xl bg-surface-recessed p-3 text-sm leading-relaxed text-foreground">
+             {messageText ? (
+               <CollapsibleMessageText
+                 mentions={mentions}
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineRows.sent-message.test.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineRows.sent-message.test.tsx
+index d92dd0c..a6c019e 100644
+--- a/apps/app/src/components/thread/timeline/ThreadTimelineRows.sent-message.test.tsx
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineRows.sent-message.test.tsx
+@@ -8,6 +8,7 @@ import type { ThreadRuntimeDisplayStatus } from "@bb/domain";
+ import { appToast } from "@/components/ui/app-toast";
+ import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
+ import { ThreadTimelineRows } from "./ThreadTimelineRows";
++import type { ThreadTimelineInlineMessageEditor } from "./types";
+ import { SearchMessageLocationProvider } from "./useScrollToSearchedMessage";
+ 
+ afterEach(() => {
+@@ -26,9 +27,14 @@ const reply = conversationRow({
+ function timeline(
+   timelineRows: ReturnType<typeof conversationRow>[],
+   {
++    editor,
+     entry = "/projects/p/threads/thr_main",
+     status = "idle",
+-  }: { entry?: string; status?: ThreadRuntimeDisplayStatus } = {},
++  }: {
++    editor?: ThreadTimelineInlineMessageEditor;
++    entry?: string;
++    status?: ThreadRuntimeDisplayStatus;
++  } = {},
+ ) {
+   return (
+     <MemoryRouter initialEntries={[entry]}>
+@@ -38,6 +44,7 @@ function timeline(
+             threadId="thr_main"
+             timelineRows={timelineRows}
+             threadRuntimeDisplayStatus={status}
++            inlineMessageEditor={editor}
+           />
+         </QueryClientProvider>
+       </SearchMessageLocationProvider>
+@@ -89,6 +96,40 @@ describe("ThreadTimelineRows sent messages", () => {
+       "optimistic-user-123",
+     );
+   });
++
++  it("gives a sent message and its editor the same width", () => {
++    const sent = conversationRow({
++      id: "user_1",
++      role: "user",
++      text: "Fix the login form.",
++      seq: 2,
++      startedAt: 200,
++    });
++    const widthOf = (element: Element | null | undefined) =>
++      [...(element?.classList ?? [])].filter((token) =>
++        token.startsWith("max-w-"),
++      );
++    const view = render(timeline([reply, sent]));
++    expect(
++      widthOf(
++        view
++          .getByText("Fix the login form.")
++          .closest("[data-message-column] > *"),
++      ),
++    ).toEqual(["max-w-[80%]"]);
++
++    view.rerender(
++      timeline([reply, sent], {
++        editor: { messageId: "user_1", onHostElementChange: () => {} },
++      }),
++    );
++    expect(
++      widthOf(
++        view.container.querySelector("[data-sent-message-inline-editor-host]")
++          ?.parentElement,
++      ),
++    ).toEqual(["max-w-[80%]"]);
++  });
+ });
+ 
+ describe("ThreadTimelineRows rows as they arrive", () => {
+diff --git a/apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx b/apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx
+index ae5fb1a..7d66c95 100644
+--- a/apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx
++++ b/apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx
+@@ -800,7 +800,7 @@ function InlineMessageEditorHost({
+ }) {
+   const { onHostElementChange } = editor;
+   return (
+-    <div className="ml-auto w-full max-w-[70%] max-md:max-w-full">
++    <div className="ml-auto w-full max-w-[80%] max-md:max-w-full">
+       <div ref={onHostElementChange} data-sent-message-inline-editor-host="" />
+     </div>
+   );
+diff --git a/plugins/plugin-api-docs/src/wireframes.tsx b/plugins/plugin-api-docs/src/wireframes.tsx
+index 57174b1..9e3d360 100644
+--- a/plugins/plugin-api-docs/src/wireframes.tsx
++++ b/plugins/plugin-api-docs/src/wireframes.tsx
+@@ -829,7 +829,7 @@ export function CommandPaletteWireframe({
+ 
+               <div className="flex-1 space-y-5 px-6 py-6">
+                 <div className="flex justify-end">
+-                  <span className="max-w-[76%] rounded-xl border border-border-seam bg-surface-recessed px-3 py-2 leading-relaxed text-foreground">
++                  <span className="max-w-[80%] rounded-xl bg-surface-recessed px-3 py-2 leading-relaxed text-foreground">
+                     Prepare this branch for the release candidate.
+                   </span>
+                 </div>
+@@ -1238,7 +1238,7 @@ function AppShellWireframeBody({
+             {mobile ? null : <ThreadContextCardMark compact={false} />}
+             {mobile ? null : <ThreadRailMark />}
+             <div className={cn("flex justify-end", !mobile && "mr-44")}>
+-              <span className="max-w-[70%] rounded-xl border border-border-seam bg-surface-recessed px-2.5 py-2 leading-snug text-foreground">
++              <span className="max-w-[80%] rounded-xl bg-surface-recessed px-2.5 py-2 leading-snug text-foreground">
+                 Fix the flaky checkout tests
+               </span>
+             </div>
+@@ -1910,7 +1910,7 @@ export function RealComposerAnnotated({
+               className="min-h-0 flex-1 space-y-4 overflow-hidden px-4 py-4 text-sm leading-relaxed"
+             >
+               <div className="flex justify-end">
+-                <span className="max-w-[70%] rounded-xl border border-border-seam bg-surface-recessed px-3 py-2 text-foreground">
++                <span className="max-w-[80%] rounded-xl bg-surface-recessed px-3 py-2 text-foreground">
+                   Draft the release notes
+                 </span>
+               </div>
+diff --git a/plugins/side-chat/app.test.tsx b/plugins/side-chat/app.test.tsx
+index e790499..a1ea688 100644
+--- a/plugins/side-chat/app.test.tsx
++++ b/plugins/side-chat/app.test.tsx
+@@ -38,6 +38,18 @@ describe("SideChatPanel", () => {
+     expect(slot.rpcCalls).toEqual([]);
+   });
+ 
++  it("draws the quoted message with the message bubble's corners", () => {
++    const slot = renderSlot(
++      app.threadPanelActions[0]!,
++      { threadId: "thr_src", environment: null, params },
++      { rpc: {} },
++    );
++    const quote = slot.getByText("Replying to").nextElementSibling!;
++    expect(
++      [...quote.classList].filter((token) => /^(rounded|p[xy]?-)/.test(token)),
++    ).toEqual(["rounded-xl", "p-1.5"]);
++  });
++
+   it("reports a missing thread reference for malformed params", () => {
+     const slot = renderSlot(
+       app.threadPanelActions[0]!,
+diff --git a/plugins/side-chat/app.tsx b/plugins/side-chat/app.tsx
+index 43365da..4569223 100644
+--- a/plugins/side-chat/app.tsx
++++ b/plugins/side-chat/app.tsx
+@@ -207,7 +207,7 @@ function ReplyingTo({ anchorText }: { anchorText: string }) {
+         Replying to
+       </span>
+       <div
+-        className={`max-w-full rounded-md bg-surface-recessed p-1.5 text-xs leading-5 text-foreground ${
++        className={`max-w-full rounded-xl bg-surface-recessed p-1.5 text-xs leading-5 text-foreground ${
+           overflows ? "cursor-pointer" : ""
+         }`}
+         role={overflows ? "button" : undefined}

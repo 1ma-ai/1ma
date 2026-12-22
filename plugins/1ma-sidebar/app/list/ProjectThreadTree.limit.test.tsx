@@ -151,6 +151,13 @@ describe("tasks per project", () => {
     expect(chevron?.getAttribute("class")).toMatch(/(^|\s)size-3(\s|$)/);
   });
 
+  it("changes Show N more on hover as fast as the task rows", async () => {
+    render();
+    const more = await screen.findByRole("button", { name: "Show 7 more" });
+    expect(more.classList).toContain("transition-none");
+    expect(more.classList).not.toContain("transition-colors");
+  });
+
   it("opens the rest and folds it back", async () => {
     render();
     fireEvent.click(await screen.findByRole("button", { name: "Show 7 more" }));
@@ -194,6 +201,19 @@ describe("tasks per project", () => {
 
   it("keeps a task with an unsent draft past the limit", async () => {
     render({ drafts: ["thr_11"] });
+    await screen.findByRole("button", { name: "Show 7 more" });
+    expect(shownIn1ma()).toEqual(
+      ["thr_0", "thr_1", RUNNING, OPEN, "thr_11"].sort(),
+    );
+  });
+
+  // The rows show a plugin's running status as work, so it may not fold away.
+  it("keeps a task a plugin reports as running past the limit", async () => {
+    render({
+      rowStatuses: {
+        thr_11: { icon: "AiContentGenerator01", label: "Plugin running", tone: "running" },
+      },
+    });
     await screen.findByRole("button", { name: "Show 7 more" });
     expect(shownIn1ma()).toEqual(
       ["thr_0", "thr_1", RUNNING, OPEN, "thr_11"].sort(),

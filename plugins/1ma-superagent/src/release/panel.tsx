@@ -38,7 +38,7 @@ function Target({
         <span className="text-xs text-muted-foreground">
           {target.id} · {target.mode === "live" ? text.live : text.shadow}
         </span>
-        {target.held ? <span className="text-xs text-destructive">{text.held}</span> : null}
+        {target.held ? <span className="text-xs text-destructive-text">{text.held}</span> : null}
         <span className="ml-auto flex gap-2">
           {target.held ? (
             <Button
@@ -64,10 +64,10 @@ function Target({
         </span>
       </header>
       {target.problem === null ? null : (
-        <p className="text-xs text-destructive">{target.problem}</p>
+        <p className="text-xs text-destructive-text">{target.problem}</p>
       )}
       {target.holdReason === null ? null : (
-        <p className="text-xs text-destructive">{target.holdReason}</p>
+        <p className="text-xs text-destructive-text">{target.holdReason}</p>
       )}
       {target.landing === "github" ? null : (
         <>
@@ -187,11 +187,11 @@ export function ReleasesPanel() {
   return (
     <div className="space-y-3 p-4 text-sm">
       <h1 className="text-base font-semibold">{text.title}</h1>
-      {problem === null ? null : <p className="text-xs text-destructive">{problem}</p>}
+      {problem === null ? null : <p className="text-xs text-destructive-text">{problem}</p>}
       {reply === null ? null : <p className="text-xs">{reply}</p>}
       {view === undefined ? (
         query.error ? (
-          <p className="text-xs text-destructive">{text.loadFailed}</p>
+          <p className="text-xs text-destructive-text">{text.loadFailed}</p>
         ) : null
       ) : (
         <>

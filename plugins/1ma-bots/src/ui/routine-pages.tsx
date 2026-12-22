@@ -568,8 +568,8 @@ export function NewRoutineButton({ bots }: { bots: readonly BotSummary[] }) {
 const RUN_VISUALS: Record<RoutineRunSummary["status"], { icon: IconName; className: string }> = {
   queued: { icon: "Clock", className: "text-muted-foreground" },
   running: { icon: "Loading", className: "animate-spin text-muted-foreground" },
-  failed: { icon: "CircleX", className: "text-destructive" },
-  timed_out: { icon: "CircleX", className: "text-destructive" },
+  failed: { icon: "CircleX", className: "text-destructive-text" },
+  timed_out: { icon: "CircleX", className: "text-destructive-text" },
   skipped: { icon: "ArrowTurnForward", className: "text-subtle-foreground" },
   succeeded: { icon: "CircleCheck", className: "text-success" },
 };

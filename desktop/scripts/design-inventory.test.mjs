@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
@@ -160,6 +160,18 @@ describe("the inventory of corners and shadows in the prepared bb tree", () => {
     ]);
   });
 
+  test("lists quiet text faded once more, and no other text", () => {
+    const faded = '<p className="mt-0.5 text-xs text-subtle-foreground/75">';
+    assert.deepEqual(
+      scanDesign(
+        tree({
+          "apps/app/src/a.tsx": `${faded}\n<p className="text-xs text-subtle-foreground">\n<i className="text-muted-foreground/70">`,
+        }),
+      ),
+      [row("apps/app/src/a.tsx", faded)],
+    );
+  });
+
   test("counts a line each time it appears, so a second identical site is new", () => {
     const line = 'className="rounded-md border"';
     const once = scanDesign(tree({ "apps/app/src/a.tsx": line }));
@@ -229,6 +241,21 @@ describe("the inventory of corners and shadows in 1ma's own plugins", () => {
         /1 new or changed, 1 gone/.test(error.message) &&
         error.message.includes("pnpm run design:update"),
     );
+  });
+
+  test("1ma's own plugins write errors in the red meant for text", () => {
+    const root = path.resolve(DESIGN_DIR, "../../plugins");
+    const own = globSync("**/*.tsx", {
+      cwd: root,
+      exclude: (name) =>
+        /(^|\/)(node_modules|dist)$|^1ma-sidebar\/app$|components\/ui$/.test(name) ||
+        name.endsWith(".test.tsx"),
+    });
+    assert.ok(own.includes("1ma-superagent/app.tsx"));
+    const wrong = own.filter((file) =>
+      /(?<![\w-])text-destructive(?![\w-])/.test(readFileSync(path.join(root, file), "utf8")),
+    );
+    assert.deepEqual(wrong, []);
   });
 
   test("the plugins in this repository match desktop/design/plugins.json", () => {

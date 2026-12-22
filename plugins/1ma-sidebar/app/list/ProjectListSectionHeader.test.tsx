@@ -86,6 +86,21 @@ afterEach(() => {
 });
 
 describe("TopLevelSidebarSection", () => {
+  it("gives the section's chevron a 40px target on touch", () => {
+    renderTree(
+      <TopLevelSidebarSection
+        label="Design"
+        collapseControl={{ isCollapsed: false, onToggleCollapsed: vi.fn() }}
+      >
+        <div>Row</div>
+      </TopLevelSidebarSection>,
+    );
+    const chevron = screen.getByRole("button", {
+      name: "Collapse Design section",
+    });
+    expect(chevron.classList).toContain("max-md:pointer-coarse:after:size-10");
+  });
+
   it("lets shortcuts escape a focused disclosure while keeping activation local", () => {
     const onShortcut = vi.fn();
     const onToggleCollapsed = vi.fn();
