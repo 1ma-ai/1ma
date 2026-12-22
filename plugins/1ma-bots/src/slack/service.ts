@@ -14,6 +14,7 @@ import type { ChatFile, TaskAttachment } from "../chat/attach.js";
 import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
+import { withoutQuiet } from "../chat/quiet.js";
 import { chatConversationOf, inputHash, type TurnPick, type TurnRequest } from "../chat/turns.js";
 import { isRunning, stopTurn, type StopHost } from "../chat/stop.js";
 import { buildReplyDocumentSummary } from "../telegram/orca/main/telegram/telegram-format.js";
@@ -569,7 +570,13 @@ export function createSlack(host: SlackHost) {
       ].join("\n");
     const full = compose(
       [],
-      bare ? text.bareMention : inChannel && message.mentioned ? text.mentioned : null,
+      bare
+        ? text.bareMention
+        : !inChannel
+          ? null
+          : message.mentioned
+            ? text.mentioned
+            : text.notMentioned,
     );
     const linked = store.conversation(key);
     // A person removed meanwhile gets no task: their DM stays unlinked. An app
@@ -617,7 +624,7 @@ export function createSlack(host: SlackHost) {
         const note = !bare
           ? message.mentioned
             ? text.mentioned
-            : null
+            : text.notMentioned
           : before.own
             ? text.earlierOwn
             : before.others
@@ -1379,13 +1386,17 @@ export function createSlack(host: SlackHost) {
     if (conversation?.threadId !== threadId || host.botOfThread(threadId) !== botId) return null;
     const current = store.app(botId);
     if (current?.state !== "installed" || current.botToken !== app.botToken) return null;
-    // The messages this turn took, by their inputs: only they are settled.
-    const inputs = requests.flatMap((request) =>
-      request.groups.flatMap(([words]) =>
-        words?.type === "text" ? [inputHash(words.text ?? "")] : [],
-      ),
+    const texts = requests.flatMap((request) =>
+      request.groups.flatMap(([words]) => (words?.type === "text" ? [words.text ?? ""] : [])),
     );
-    return { app: current, conversation, inputs };
+    return {
+      app: current,
+      conversation,
+      // The messages this turn took, by their inputs: only they are settled.
+      inputs: texts.map(inputHash),
+      // Every message closed with the note that lets the bot stay silent.
+      mayStayQuiet: texts.every((each) => each.endsWith(`\n${text.notMentioned}`)),
+    };
   };
 
   // A file the task made: to the conversation of its current turn when every
@@ -1606,15 +1617,34 @@ export function createSlack(host: SlackHost) {
       }
     });
 
+  const sayFailed = async ({
+    app,
+    conversation,
+    inputs,
+  }: NonNullable<Awaited<ReturnType<typeof answering>>>) => {
+    await watched(app, () =>
+      apiOf(app).call("chat.postMessage", {
+        channel: conversation.channel,
+        ...(conversation.threadTs !== null && { thread_ts: conversation.threadTs }),
+        text: languageOf(app, conversation).taskFailed,
+      }),
+    );
+    await answered(app, inputs, false);
+  };
+
   const onIdle = (threadId: string, lastText: string | null) =>
     reported(threadId, async () => {
       await settle(threadId);
       if (lastText === null || lastText.trim() === "") return;
       const found = await answering(threadId, { ended: true });
       if (found === null) return;
-      const { app, conversation, inputs } = found;
+      const { app, conversation, inputs, mayStayQuiet } = found;
+      const answer = withoutQuiet(lastText);
+      if (answer === null && mayStayQuiet) return answered(app, inputs, false);
+      // Silence is no answer to someone who addressed the bot.
+      if (answer === null) return sayFailed(found);
       await watched(app, () =>
-        deliver(apiOf(app), conversation.channel, lastText, conversation.threadTs),
+        deliver(apiOf(app), conversation.channel, answer, conversation.threadTs),
       );
       await answered(app, inputs, true);
     });
@@ -1623,16 +1653,7 @@ export function createSlack(host: SlackHost) {
     reported(threadId, async () => {
       await settle(threadId);
       const found = await answering(threadId, { ended: false });
-      if (found === null) return;
-      const { app, conversation, inputs } = found;
-      await watched(app, () =>
-        apiOf(app).call("chat.postMessage", {
-          channel: conversation.channel,
-          ...(conversation.threadTs !== null && { thread_ts: conversation.threadTs }),
-          text: languageOf(app, conversation).taskFailed,
-        }),
-      );
-      await answered(app, inputs, false);
+      if (found !== null) await sayFailed(found);
     });
 
   // A GET through the gateway to this server's own route: Slack's page after

@@ -2772,7 +2772,10 @@ describe("channels in Slack", () => {
     ]);
     const reply = await t.post("and the tests?", { thread_ts: root });
     expect(t.sentToThreads).toEqual([
-      { threadId: "thr_s1", message: `${owner(reply)}\nand the tests?` },
+      {
+        threadId: "thr_s1",
+        message: [owner(reply), "and the tests?", slackAgentText.notMentioned].join("\n"),
+      },
     ]);
     // Outside a thread it joined, only a mention reaches the bot.
     await t.post("unrelated");
@@ -2791,6 +2794,36 @@ describe("channels in Slack", () => {
     expect(t.calls("chat.postMessage").map((call) => call.args)).toEqual([
       { channel: CH, thread_ts: root, text: slackText.ru.taskFailed },
     ]);
+  });
+
+  it("stays silent in a thread only when nobody addressed the bot", async () => {
+    const t = await channels();
+    const root = await t.post(`<@${BOT_USER}> status of the build?`);
+    const asked = t.started[0]!.message;
+    const reply = await t.post("let's ask Eve about it", { thread_ts: root });
+    const between = t.sentToThreads[0]!.message;
+    t.slack.calls.splice(0);
+    t.turns.set("thr_s1", t.slackTurn(between));
+    await t.service.onIdle("thr_s1", "`[quiet]`");
+    // Nothing is left of the reading: no post, and 👀 goes without a ✅.
+    expect(t.slack.calls.map(({ method, args }) => ({ method, args }))).toEqual([
+      { method: "reactions.remove", args: { channel: CH, timestamp: reply, name: "eyes" } },
+    ]);
+    // The marker beside an answer is not shown.
+    t.slack.calls.splice(0);
+    await t.service.onIdle("thr_s1", "Eve is on holiday.\n\n[quiet]");
+    expect(t.calls("chat.postMessage").map((call) => call.args)).toEqual([
+      expect.objectContaining({ channel: CH, thread_ts: root, text: "Eve is on holiday." }),
+    ]);
+    // Taken together with a mention, silence is a failure the asker hears of.
+    for (const turn of [t.slackTurn(asked), t.slackTurn(between, asked)]) {
+      t.slack.calls.splice(0);
+      t.turns.set("thr_s1", turn);
+      await t.service.onIdle("thr_s1", "[quiet]");
+      expect(t.calls("chat.postMessage").map((call) => call.args)).toEqual([
+        { channel: CH, thread_ts: root, text: slackText.ru.taskFailed },
+      ]);
+    }
   });
 
   it("uploads a long answer into the thread", async () => {
@@ -2889,7 +2922,12 @@ describe("channels in Slack", () => {
     );
     // A follow-up goes to the task as it is, without the thread again.
     const reply = await t.post("thanks", { thread_ts: root });
-    expect(t.sentToThreads).toEqual([{ threadId: "thr_s1", message: `${owner(reply)}\nthanks` }]);
+    expect(t.sentToThreads).toEqual([
+      {
+        threadId: "thr_s1",
+        message: [owner(reply), "thanks", slackAgentText.notMentioned].join("\n"),
+      },
+    ]);
   });
 
   it("caps what came before at the last 20 messages of 8,000 characters", async () => {
@@ -3268,7 +3306,12 @@ describe("channels in Slack", () => {
     expect(t.store.marks("bot_a", `turn:${OTHER}`, 0)).toBe(0);
     t.state.openWait = () => Promise.resolve();
     const next = await t.post("from Kira", { thread_ts: root });
-    expect(t.sentToThreads).toEqual([{ threadId: "thr_s1", message: `${owner(next)}\nfrom Kira` }]);
+    expect(t.sentToThreads).toEqual([
+      {
+        threadId: "thr_s1",
+        message: [owner(next), "from Kira", slackAgentText.notMentioned].join("\n"),
+      },
+    ]);
     // While what came before in a new thread is read.
     t.store.removePerson("bot_a", TEAM, OTHER);
     await t.run("bot_slack_people", { action: "add", user: OTHER });
