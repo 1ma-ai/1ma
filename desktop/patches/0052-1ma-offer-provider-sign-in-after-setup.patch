@@ -1,0 +1,803 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Tue, 22 Dec 2026 12:03:20 +0100
+Subject: [PATCH] 1ma: offer provider sign-in after setup
+
+Reuse the setup controls and terminal session in Providers. Load the
+controls only for a provider that needs sign-in and has a login command.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+---
+ apps/app/.ladle/settings-story-fixtures.tsx   |  19 ++
+ .../components/onboarding/OnboardingFlow.tsx  | 222 +++++++++++++-----
+ .../components/onboarding/OnboardingViews.tsx |  64 +++--
+ .../components/onboarding/useAgentSignIns.ts  |  38 +--
+ .../ProvidersSettingsSection.test.tsx         | 136 ++++++++++-
+ .../settings/ProvidersSettingsSection.tsx     |  52 +++-
+ 6 files changed, 426 insertions(+), 105 deletions(-)
+
+diff --git a/apps/app/.ladle/settings-story-fixtures.tsx b/apps/app/.ladle/settings-story-fixtures.tsx
+index 9fdc9b6..69b043c 100644
+--- a/apps/app/.ladle/settings-story-fixtures.tsx
++++ b/apps/app/.ladle/settings-story-fixtures.tsx
+@@ -19,6 +19,7 @@ import {
+   systemAiServicesQueryKey,
+   systemConfigQueryKey,
+   systemProvidersQueryKey,
++  systemProviderStatesQueryKey,
+   systemVersionQueryKey,
+ } from "../src/hooks/queries/query-keys";
+ import {
+@@ -328,6 +329,24 @@ function createSettingsStoryQueryClient(hosts: Host[] = SETTINGS_STORY_HOSTS) {
+   queryClient.setQueryData(hostsQueryKey(true), hosts);
+   queryClient.setQueryData(systemConfigQueryKey(), systemConfig);
+   queryClient.setQueryData(systemProvidersQueryKey(), systemProviders);
++  queryClient.setQueryData(
++    systemProviderStatesQueryKey({
++      hostId: HOST_IDS.local,
++      environmentId: null,
++    }),
++    {
++      providers: [
++        {
++          providerId: "codex",
++          displayName: "Codex",
++          status: "expired",
++          loginCommand: "codex login",
++          localLoginCommand: null,
++          internal_DO_NOT_USE_guidedSignIn: true,
++        },
++      ],
++    },
++  );
+   queryClient.setQueryData(systemVersionQueryKey(), systemVersion);
+   queryClient.setQueryData(sidebarNavigationQueryKey(), sidebarNavigation);
+   queryClient.setQueryData(pluginMarketplacesQueryKey(), []);
+diff --git a/apps/app/src/components/onboarding/OnboardingFlow.tsx b/apps/app/src/components/onboarding/OnboardingFlow.tsx
+index d1bac9c..05ac37d 100644
+--- a/apps/app/src/components/onboarding/OnboardingFlow.tsx
++++ b/apps/app/src/components/onboarding/OnboardingFlow.tsx
+@@ -19,7 +19,11 @@ import {
+   isActiveTerminalSessionStatus,
+ } from "@bb/domain";
+ import type { ProviderCliStatusResponse } from "@bb/host-daemon-contract";
+-import type { TerminalOutputChunk, TerminalSession } from "@bb/server-contract";
++import type {
++  SystemProviderState,
++  TerminalOutputChunk,
++  TerminalSession,
++} from "@bb/server-contract";
+ import { useMediaQuery } from "@bb/shared-ui/hooks/use-media-query";
+ import { AddMachineInline } from "@/components/dialogs/AddMachineDialog";
+ import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
+@@ -75,6 +79,8 @@ import { sdk } from "@/lib/sdk";
+ import { formatRelativeTime } from "@/lib/relative-time";
+ import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
+ import {
++  agentSubline,
++  SignInAction,
+   AgentSignInInstruction,
+   AgentSignInPanel,
+   AgentStep,
+@@ -349,6 +355,151 @@ async function closeAbandonedSignInTerminals({
+   );
+ }
+ 
++function useProviderSignIns(
++  entry: OnboardingEntry | null,
++  hostId: string | null,
++  states: readonly SystemProviderState[] | undefined,
++  statesSettledAt: number,
++  refetchStates: RefetchProviderStates,
++) {
++  const { isLocalDaemonHost } = useHostDaemon();
++  const createTerminal = useCreateTerminal();
++  const closeTerminal = useCloseTerminal();
++  const { mutate: closeTerminalMutate } = closeTerminal;
++  const { mutateAsync: createTerminalAsync } = createTerminal;
++  const signInTerminals = useMemo<AgentSignInTerminals>(
++    () => ({
++      closeAbandoned: closeAbandonedSignInTerminals,
++      create: ({ hostId: targetHostId, title, command }) =>
++        createTerminalAsync({
++          cols: SIGN_IN_TERMINAL_COLS,
++          rows: SIGN_IN_TERMINAL_ROWS,
++          title,
++          start: { mode: "command", command },
++          target: { kind: "host_path", hostId: targetHostId, cwd: null },
++        }),
++      close: (terminalId) => closeTerminalMutate({ mode: "force", terminalId }),
++    }),
++    [closeTerminalMutate, createTerminalAsync],
++  );
++  return useAgentSignIns({
++    entry,
++    hostId,
++    states,
++    statesSettledAt,
++    isLocalHost: (targetHostId) =>
++      signInBrowserIsOnMachine({
++        agentOnLocalDaemonHost: isLocalDaemonHost(targetHostId),
++        hostname: window.location.hostname,
++        isDesktop: getBbDesktopInfo() !== null,
++      }),
++    terminals: signInTerminals,
++    refetchStates,
++  });
++}
++
++function signInDetails(
++  signIns: ReturnType<typeof useAgentSignIns>,
++  health: SystemProviderState,
++) {
++  const signIn = signIns.signIns.get(health.providerId) ?? null;
++  const connectFlow = terminalConnectFlow(health.providerId);
++  const parsed = health.internal_DO_NOT_USE_guidedSignIn;
++  const view = signIns.views.get(health.providerId) ?? null;
++  const instructionReady = view !== null && view.started;
++  return {
++    subline:
++      connectFlow === null &&
++      signIn !== null &&
++      view !== null &&
++      instructionReady ? (
++        <AgentSignInInstruction
++          agentName={health.displayName}
++          view={view}
++          onOpenUrl={openUrlInExternalBrowser}
++        />
++      ) : undefined,
++    expanded:
++      signIn === null ? undefined : (
++        <AgentSignInContainer
++          key={signIn.session.id}
++          parsed={parsed}
++          connectFlow={connectFlow}
++          agentName={health.displayName}
++          session={signIn.session}
++          onExit={(exitCode) => signIns.handleExit(health.providerId, exitCode)}
++          onFail={() => signIns.fail(health.providerId)}
++          onViewChange={(nextView) =>
++            signIns.setView(health.providerId, nextView)
++          }
++        />
++      ),
++  };
++}
++
++export function ProviderSignIn({
++  provider,
++  health,
++  hostId,
++  settledAt,
++  refetch,
++  disabled,
++}: {
++  provider: OnboardingAgent["provider"];
++  health: SystemProviderState;
++  hostId: string;
++  settledAt: number;
++  refetch: RefetchProviderStates;
++  disabled: boolean;
++}) {
++  const signIns = useProviderSignIns(
++    null,
++    hostId,
++    [health],
++    settledAt,
++    refetch,
++  );
++  const id = health.providerId;
++  const signingIn =
++    signIns.startingProviderIds.has(id) || signIns.signIns.has(id);
++  const { subline, expanded } = signInDetails(signIns, health);
++  const status =
++    subline ??
++    agentSubline(
++      resolveAgentSetupState({
++        health,
++        cliStatus: undefined,
++        installing: false,
++        installFailure: null,
++        signingIn,
++        signInFailed: signIns.failedProviderIds.has(id),
++        installInfoPending: false,
++      }),
++      agentRowSetup({
++        connect: terminalConnectFlow(id) !== null,
++        awaitingSession: signIns.startingProviderIds.has(id),
++      }),
++    );
++  return (
++    <>
++      <SignInAction
++        name={health.displayName}
++        provider={provider}
++        disabled={disabled}
++        signingIn={signingIn}
++        onSignIn={() => void signIns.start(id)}
++        onCancel={() => signIns.end(id)}
++      />
++      {status || expanded ? (
++        <div className="order-last w-full text-xs text-muted-foreground">
++          {status}
++          {expanded}
++        </div>
++      ) : null}
++    </>
++  );
++}
++
+ function AgentStepContainer({
+   chrome,
+   entry,
+@@ -378,12 +529,7 @@ function AgentStepContainer({
+   const cliStatusQuery = useHostProviderCliStatus({ hostId });
+   const queryClient = useQueryClient();
+   const installRunner = useProviderCliInstallRunner();
+-  const { isLocalDaemonHost } = useHostDaemon();
+-  const createTerminal = useCreateTerminal();
+-  const closeTerminal = useCloseTerminal();
+   const { refetch: refetchStates } = statesQuery;
+-  const { mutate: closeTerminalMutate } = closeTerminal;
+-  const { mutateAsync: createTerminalAsync } = createTerminal;
+   const states = statesQuery.data?.providers;
+   const statesLoading =
+     hostId !== null && states === undefined && !statesQuery.isError;
+@@ -482,40 +628,18 @@ function AgentStepContainer({
+     cliStatus: cliStatusQuery.data,
+     refetch: refetchCliStatusOnce,
+   });
+-  const signInTerminals = useMemo<AgentSignInTerminals>(
+-    () => ({
+-      closeAbandoned: closeAbandonedSignInTerminals,
+-      create: ({ hostId: targetHostId, title, command }) =>
+-        createTerminalAsync({
+-          cols: SIGN_IN_TERMINAL_COLS,
+-          rows: SIGN_IN_TERMINAL_ROWS,
+-          title,
+-          start: { mode: "command", command },
+-          target: { kind: "host_path", hostId: targetHostId, cwd: null },
+-        }),
+-      close: (terminalId) => closeTerminalMutate({ mode: "force", terminalId }),
+-    }),
+-    [closeTerminalMutate, createTerminalAsync],
+-  );
+   const statesRefresh = useRefetchAfterFirstLoad({
+     loaded: states !== undefined || statesQuery.isError,
+     settledAt: Math.max(statesQuery.dataUpdatedAt, statesQuery.errorUpdatedAt),
+     refetch: refetchProviderStates,
+   });
+-  const signIns = useAgentSignIns({
++  const signIns = useProviderSignIns(
+     entry,
+     hostId,
+-    states: shownStates,
+-    statesSettledAt: statesRefresh.settledAt,
+-    isLocalHost: (targetHostId) =>
+-      signInBrowserIsOnMachine({
+-        agentOnLocalDaemonHost: isLocalDaemonHost(targetHostId),
+-        hostname: window.location.hostname,
+-        isDesktop: getBbDesktopInfo() !== null,
+-      }),
+-    terminals: signInTerminals,
+-    refetchStates: statesRefresh.refetch,
+-  });
++    shownStates,
++    statesRefresh.settledAt,
++    statesRefresh.refetch,
++  );
+   const startSignIn = signIns.start;
+ 
+   const { runningJobKey } = installRunner;
+@@ -603,9 +727,6 @@ function AgentStepContainer({
+           const signingIn = signIn !== null || starting;
+           const installFailure = installRunner.failuresByJobKey.get(jobKey);
+           const connectFlow = terminalConnectFlow(health.providerId);
+-          const parsed = health.internal_DO_NOT_USE_guidedSignIn;
+-          const view = signIns.views.get(health.providerId) ?? null;
+-          const instructionReady = view !== null && view.started;
+           return {
+             id: health.providerId,
+             name: health.displayName,
+@@ -618,17 +739,7 @@ function AgentStepContainer({
+             ...(installFailure !== undefined
+               ? { installLog: installFailure.logDialogState.log }
+               : {}),
+-            subline:
+-              connectFlow === null &&
+-              signIn !== null &&
+-              view !== null &&
+-              instructionReady ? (
+-                <AgentSignInInstruction
+-                  agentName={health.displayName}
+-                  view={view}
+-                  onOpenUrl={openUrlInExternalBrowser}
+-                />
+-              ) : undefined,
++            ...signInDetails(signIns, health),
+             state: resolveAgentSetupState({
+               health: setupGuidePlanHealth(health),
+               cliStatus: cliStatusQuery.data?.[health.providerId],
+@@ -645,23 +756,6 @@ function AgentStepContainer({
+               signInFailed: signIns.failedProviderIds.has(health.providerId),
+               installInfoPending: cliStatusQuery.isPending,
+             }),
+-            expanded:
+-              signIn === null ? undefined : (
+-                <AgentSignInContainer
+-                  key={signIn.session.id}
+-                  parsed={parsed}
+-                  connectFlow={connectFlow}
+-                  agentName={health.displayName}
+-                  session={signIn.session}
+-                  onExit={(exitCode) =>
+-                    signIns.handleExit(health.providerId, exitCode)
+-                  }
+-                  onFail={() => signIns.fail(health.providerId)}
+-                  onViewChange={(nextView) =>
+-                    signIns.setView(health.providerId, nextView)
+-                  }
+-                />
+-              ),
+           };
+         });
+ 
+diff --git a/apps/app/src/components/onboarding/OnboardingViews.tsx b/apps/app/src/components/onboarding/OnboardingViews.tsx
+index 86df8e7..d7a73dc 100644
+--- a/apps/app/src/components/onboarding/OnboardingViews.tsx
++++ b/apps/app/src/components/onboarding/OnboardingViews.tsx
+@@ -248,7 +248,7 @@ function terminalToggleLabel(terminalVisible: boolean): string {
+   return terminalVisible ? "Hide terminal" : "Show terminal";
+ }
+ 
+-function agentSubline(
++export function agentSubline(
+   state: AgentSetupState,
+   setup: "signIn" | "connect",
+ ): string | null {
+@@ -369,6 +369,39 @@ function RetryButton({
+   );
+ }
+ 
++export function SignInAction({
++  name,
++  provider,
++  signingIn,
++  disabled,
++  onSignIn,
++  onCancel,
++}: {
++  name: string;
++  provider: OnboardingAgent["provider"];
++  signingIn: boolean;
++  disabled?: boolean;
++  onSignIn: () => void;
++  onCancel: () => void;
++}) {
++  return !signingIn ? (
++    <Button size="sm" variant="outline" disabled={disabled} onClick={onSignIn}>
++      <ProviderIcon
++        providerKind="agent"
++        provider={provider}
++        className="size-4"
++      />
++      Sign in
++    </Button>
++  ) : (
++    <RowDismissButton
++      label={`Cancel signing in to ${name}`}
++      tooltip="Cancel"
++      onClick={onCancel}
++    />
++  );
++}
++
+ function AgentRow({
+   agent,
+   onSignIn,
+@@ -445,19 +478,15 @@ function AgentRow({
+               Ready
+             </span>
+           ) : null}
+-          {state.status === "signIn" && state.canSignIn ? (
+-            <Button
+-              size="sm"
+-              variant="outline"
+-              onClick={() => onSignIn(agent.id)}
+-            >
+-              <ProviderIcon
+-                providerKind="agent"
+-                provider={agent.provider}
+-                className="size-4"
+-              />
+-              Sign in
+-            </Button>
++          {(state.status === "signIn" && state.canSignIn) ||
++          state.status === "signingIn" ? (
++            <SignInAction
++              name={agent.name}
++              provider={agent.provider}
++              signingIn={state.status === "signingIn"}
++              onSignIn={() => onSignIn(agent.id)}
++              onCancel={() => onCancelSignIn(agent.id)}
++            />
+           ) : null}
+           {state.status === "installing" ||
+           ((state.status === "install" ||
+@@ -484,13 +513,6 @@ function AgentRow({
+               onClick={() => onRetryCheck(agent.id)}
+             />
+           ) : null}
+-          {state.status === "signingIn" ? (
+-            <RowDismissButton
+-              label={`Cancel signing in to ${agent.name}`}
+-              tooltip="Cancel"
+-              onClick={() => onCancelSignIn(agent.id)}
+-            />
+-          ) : null}
+         </div>
+       </div>
+       {agent.expanded}
+diff --git a/apps/app/src/components/onboarding/useAgentSignIns.ts b/apps/app/src/components/onboarding/useAgentSignIns.ts
+index 344f485..6e926ee 100644
+--- a/apps/app/src/components/onboarding/useAgentSignIns.ts
++++ b/apps/app/src/components/onboarding/useAgentSignIns.ts
+@@ -107,7 +107,7 @@ export function useAgentSignIns({
+   terminals,
+   refetchStates,
+ }: {
+-  entry: OnboardingEntry;
++  entry: OnboardingEntry | null;
+   hostId: string | null;
+   states: readonly SystemProviderState[] | undefined;
+   statesSettledAt: number;
+@@ -145,21 +145,25 @@ export function useAgentSignIns({
+       failureReason?: SignInFailureReason,
+       failure?: SignInFailureDetail,
+     ) =>
+-      recordTelemetryEvent({
+-        name: "onboarding_sign_in",
+-        properties: {
+-          entry,
+-          outcome,
+-          resource_id: providerId,
+-          ...(failureReason === undefined
+-            ? {}
+-            : { failure_reason: failureReason }),
+-          ...(failure === undefined ? {} : { failure_detail: failure.detail }),
+-          ...(failure?.exitCode === undefined
+-            ? {}
+-            : { exit_code: failure.exitCode }),
+-        },
+-      }),
++      entry === null
++        ? undefined
++        : recordTelemetryEvent({
++            name: "onboarding_sign_in",
++            properties: {
++              entry,
++              outcome,
++              resource_id: providerId,
++              ...(failureReason === undefined
++                ? {}
++                : { failure_reason: failureReason }),
++              ...(failure === undefined
++                ? {}
++                : { failure_detail: failure.detail }),
++              ...(failure?.exitCode === undefined
++                ? {}
++                : { exit_code: failure.exitCode }),
++            },
++          }),
+     [entry],
+   );
+ 
+@@ -348,6 +352,8 @@ export function useAgentSignIns({
+     } catch (error) {
+       if (requestsRef.current.get(providerId) === request) {
+         setStartingProviderIds((ids) => withoutKey(ids, providerId));
++        if (entry === null)
++          setFailedProviderIds((ids) => withKey(ids, providerId));
+       }
+       record(providerId, "failed", operationFailureReason(error));
+       return;
+diff --git a/apps/app/src/components/settings/ProvidersSettingsSection.test.tsx b/apps/app/src/components/settings/ProvidersSettingsSection.test.tsx
+index fdd253d..98e269e 100644
+--- a/apps/app/src/components/settings/ProvidersSettingsSection.test.tsx
++++ b/apps/app/src/components/settings/ProvidersSettingsSection.test.tsx
+@@ -7,6 +7,10 @@ import {
+   screen,
+   within,
+ } from "@testing-library/react";
++import { TooltipProvider } from "@bb/shared-ui/tooltip";
++import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
++import { makeTerminalSession } from "@/test/fixtures/terminal-sessions";
++import "../onboarding/OnboardingFlow";
+ import { MemoryRouter } from "react-router-dom";
+ import type { ReactElement } from "react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+@@ -23,9 +27,27 @@ const mocks = vi.hoisted(() => ({
+   providers: [] as ProviderInfo[],
+   catalog: [] as SystemProviderCatalogEntry[],
+   setEnabled: vi.fn(),
++  states: [] as {
++    providerId: string;
++    status: string;
++    loginCommand: string | null;
++    displayName: string;
++    localLoginCommand: null;
++    internal_DO_NOT_USE_guidedSignIn: boolean;
++  }[],
++  create: vi.fn(),
++  close: vi.fn(),
++  output: vi.fn(),
++  refetch: vi.fn(),
+ }));
+ 
+ vi.mock("@/hooks/queries/system-queries", () => ({
++  useSystemProviderStates: () => ({
++    data: { providers: mocks.states },
++    dataUpdatedAt: Date.now(),
++    errorUpdatedAt: 0,
++    refetch: mocks.refetch,
++  }),
+   useSystemProviders: () => ({ data: mocks.providers, isPending: false }),
+ }));
+ 
+@@ -37,8 +59,32 @@ vi.mock("@/hooks/mutations/provider-mutations", () => ({
+   useSetProviderEnabled: () => ({ mutate: mocks.setEnabled, isPending: false }),
+ }));
+ 
++vi.mock("@/hooks/queries/host-queries", () => ({
++  usePrimaryHost: () => ({ id: "host" }),
++}));
++vi.mock("@/hooks/useHostDaemon", () => ({
++  useHostDaemon: () => ({ isLocalDaemonHost: () => false }),
++}));
++vi.mock("@/hooks/queries/thread-terminal-queries", () => ({
++  useCreateTerminal: () => ({ mutateAsync: mocks.create }),
++  useCloseTerminal: () => ({ mutate: mocks.close }),
++}));
++vi.mock("@/lib/sdk", () => ({
++  sdk: {
++    terminals: {
++      list: async () => ({ sessions: [] }),
++      output: mocks.output,
++    },
++  },
++}));
++
+ function render(ui: ReactElement) {
+-  return renderView(<MemoryRouter>{ui}</MemoryRouter>);
++  return renderView(
++    <MemoryRouter>
++      <TooltipProvider>{ui}</TooltipProvider>
++    </MemoryRouter>,
++    { wrapper: createQueryClientTestHarness().wrapper },
++  );
+ }
+ 
+ function openActions(name: string) {
+@@ -69,7 +115,8 @@ function provider(id: string, displayName: string): ProviderInfo {
+ afterEach(() => {
+   cleanup();
+   mocks.catalog = [];
+-  mocks.setEnabled.mockClear();
++  mocks.states = [];
++  vi.clearAllMocks();
+ });
+ 
+ describe("ProvidersSettingsSection", () => {
+@@ -213,3 +260,88 @@ describe("ProvidersSettingsSection", () => {
+     ).toBeNull();
+   });
+ });
++
++describe("provider sign-in", () => {
++  function show(
++    status: string,
++    loginCommand: string | null = "example login",
++    withClaude = false,
++  ) {
++    mocks.providers = [provider("codex", "Codex")];
++    if (withClaude)
++      mocks.providers.push(provider("claude-code", "Claude Code"));
++    mocks.states = mocks.providers.map(({ id, displayName }) => ({
++      providerId: id,
++      status: id === "codex" ? status : "unauthenticated",
++      loginCommand: id === "codex" ? loginCommand : "example login",
++      displayName,
++      localLoginCommand: null,
++      internal_DO_NOT_USE_guidedSignIn: true,
++    }));
++    render(
++      <ProvidersSettingsSection
++        disabled={false}
++        generalSettings={defaultAppSettings}
++        onGeneralSettingsChange={vi.fn()}
++      />,
++    );
++  }
++
++  it.each(["unauthenticated", "expired"])(
++    "offers sign-in for %s without launching it",
++    async (status) => {
++      show(status);
++      expect(
++        await screen.findByRole("button", { name: "Sign in" }),
++      ).toBeTruthy();
++      expect(mocks.create).not.toHaveBeenCalled();
++    },
++  );
++
++  it.each([
++    ["ready", "example login"],
++    ["unauthenticated", null],
++  ] as const)(
++    "only offers Claude Code when Codex is %s with command %s",
++    async (status, command) => {
++      show(status, command, true);
++      const buttons = await screen.findAllByRole("button", { name: "Sign in" });
++      expect(buttons).toHaveLength(1);
++      expect(buttons[0]?.parentElement?.textContent).toContain("Claude Code");
++      expect(mocks.create).not.toHaveBeenCalled();
++    },
++  );
++
++  it("shows the live panel until cancelled and closes the terminal", async () => {
++    mocks.create.mockResolvedValue(makeTerminalSession({ id: "term" }));
++    mocks.output.mockResolvedValue({
++      status: "running",
++      chunks: [{ dataBase64: btoa("https://example.test/device ABCD-1234") }],
++    });
++    show("expired");
++    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
++    await screen.findByText("Show terminal");
++    expect(mocks.create).toHaveBeenCalledWith(
++      expect.objectContaining({
++        start: { mode: "command", command: "example login" },
++      }),
++    );
++    fireEvent.click(
++      screen.getByRole("button", { name: "Cancel signing in to Codex" }),
++    );
++    expect(mocks.close).toHaveBeenCalledWith({
++      mode: "force",
++      terminalId: "term",
++    });
++    expect(screen.queryByText("Show terminal")).toBeNull();
++    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
++  });
++
++  it("offers a retry when starting the command fails", async () => {
++    mocks.create.mockRejectedValue(new Error("Cannot start"));
++    show("unauthenticated");
++    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
++    await screen.findByText("Sign-in didn't finish · try again");
++    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
++  });
++});
+diff --git a/apps/app/src/components/settings/ProvidersSettingsSection.tsx b/apps/app/src/components/settings/ProvidersSettingsSection.tsx
+index 06b5ae3..f0e9fc3 100644
+--- a/apps/app/src/components/settings/ProvidersSettingsSection.tsx
++++ b/apps/app/src/components/settings/ProvidersSettingsSection.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from "react";
++import { lazy, Suspense, useState, type ReactNode } from "react";
+ import { arrayMove } from "@dnd-kit/sortable";
+ import {
+   defaultAppSettings,
+@@ -28,7 +28,11 @@ import {
+ } from "@bb/shared-ui/settings-section";
+ import { ProviderIcon } from "@/components/plugin/ProviderIcon";
+ import { useSetProviderEnabled } from "@/hooks/mutations/provider-mutations";
+-import { useSystemProviders } from "@/hooks/queries/system-queries";
++import { usePrimaryHost } from "@/hooks/queries/host-queries";
++import {
++  useSystemProviderStates,
++  useSystemProviders,
++} from "@/hooks/queries/system-queries";
+ import { useSystemProviderCatalog } from "@/hooks/queries/system-settings-queries";
+ import {
+   SETTINGS_DROPDOWN_CONTENT_CLASS,
+@@ -39,6 +43,12 @@ import {
+   useSortableSettingsRow,
+ } from "./sortable-settings-rows";
+ 
++const ProviderSignIn = lazy(() =>
++  import("../onboarding/OnboardingFlow").then((module) => ({
++    default: module.ProviderSignIn,
++  })),
++);
++
+ function idleTimeoutLabel(minutes: number): string {
+   return minutes === 0 ? "ASAP" : `${minutes} minutes`;
+ }
+@@ -171,6 +181,7 @@ function ProviderActionsMenu({
+ }
+ 
+ interface SortableProviderRowProps {
++  signIn: ReactNode;
+   disabled: boolean;
+   generalSettings: AppSettings;
+   index: number;
+@@ -180,6 +191,7 @@ interface SortableProviderRowProps {
+ }
+ 
+ function SortableProviderRow({
++  signIn,
+   disabled,
+   generalSettings,
+   index,
+@@ -202,6 +214,7 @@ function SortableProviderRow({
+       style={style}
+       className={cn(
+         "group/provider-row",
++        signIn && "flex-wrap",
+         isDragging && "relative z-10 rounded-md bg-card shadow-md",
+       )}
+     >
+@@ -215,6 +228,7 @@ function SortableProviderRow({
+       ) : isDefault ? (
+         <SettingsBadge>Default</SettingsBadge>
+       ) : null}
++      {signIn}
+       <ProviderActionsMenu
+         provider={provider}
+         enabled
+@@ -281,6 +295,10 @@ export function ProvidersSettingsSection({
+   onGeneralSettingsChange,
+ }: ProvidersSettingsSectionProps) {
+   const providersQuery = useSystemProviders();
++  const hostId = usePrimaryHost()?.id ?? null;
++  const states = useSystemProviderStates(
++    hostId === null ? { enabled: false } : { hostId },
++  );
+   const catalogQuery = useSystemProviderCatalog();
+   const setEnabled = useSetProviderEnabled();
+   const catalog = catalogQuery.data ?? [];
+@@ -293,6 +311,35 @@ export function ProvidersSettingsSection({
+   const providers = applyProviderOrder(serverProviders, optimisticOrder);
+   const ids = providers.map((provider) => provider.id);
+ 
++  const signInFor = (provider: ProviderInfo) => {
++    const health = states.data?.providers.find(
++      (state) => state.providerId === provider.id,
++    );
++    if (
++      !provider.available ||
++      hostId === null ||
++      !health ||
++      health.loginCommand === null ||
++      (health.status !== "unauthenticated" && health.status !== "expired")
++    )
++      return null;
++    return (
++      <Suspense fallback={null}>
++        <ProviderSignIn
++          key={hostId}
++          provider={provider}
++          health={health}
++          hostId={hostId}
++          settledAt={Math.max(states.dataUpdatedAt, states.errorUpdatedAt)}
++          refetch={(options) => {
++            void states.refetch(options);
++          }}
++          disabled={controlsDisabled}
++        />
++      </Suspense>
++    );
++  };
++
+   const handleReorder = (activeId: string, overId: string): void => {
+     const next = reorderProviderIds(ids, activeId, overId);
+     if (next === null) return;
+@@ -329,6 +376,7 @@ export function ProvidersSettingsSection({
+           >
+             {providers.map((provider, index) => (
+               <SortableProviderRow
++                signIn={signInFor(provider)}
+                 key={provider.id}
+                 disabled={controlsDisabled}
+                 onDisable={() =>
