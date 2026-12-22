@@ -50,6 +50,7 @@ import {
 } from "./harness.mjs";
 import {
   expandBot,
+  foldedBots,
   fontOf,
   gapAbove,
   iconOf,
@@ -60,6 +61,7 @@ import {
   screenshot,
   groupsOf,
   selectSidebar,
+  setFoldedBots,
   sidebarChoice,
   threadLink,
   VIEWPORT,
@@ -1850,13 +1852,14 @@ describe("1ma-sidebar with the bots block", () => {
   // the row shows around it, whatever colour the row has.
   for (const theme of ["light", "dark"]) {
     it(`shows the row around a folded bot's state in the ${theme} theme`, async () => {
+      // Folded through the CLI: a click is saved a moment later, and closing the
+      // page before that would leave the bot folded for the tests after this one.
+      const foldedBefore = foldedBots();
+      setFoldedBots([...new Set([...foldedBefore, fixture.visible.id])]);
       const { context, page, problems } = await openApp(browser, theme);
       try {
         await waitDrawn(page, threadLink(page, fixture.plain), "plain-thread");
-        await expandBot(page, "Visual Bot");
         const row = page.locator(`[data-bot-id="${fixture.visible.id}"] [data-1ma-bot-row]`);
-        await row.hover();
-        await row.getByRole("button", { name: "Collapse Visual Bot tasks", exact: true }).click();
         await row.locator("[data-1ma-bot-status-badge]").waitFor({ timeout: 10 * SECOND });
         const [rowBox, face] = await Promise.all([
           row.boundingBox(),
@@ -1880,7 +1883,6 @@ describe("1ma-sidebar with the bots block", () => {
         const rest = await look("rest");
         await row.hover();
         const hover = await look("hover");
-        await expandBot(page, "Visual Bot");
 
         assert.notDeepEqual(hover.row, rest.row, "a hovered row has its own colour");
         assert.deepEqual(rest.notch, rest.row, "at rest the row shows around the state");
@@ -1889,7 +1891,9 @@ describe("1ma-sidebar with the bots block", () => {
         assert.deepEqual(problems, []);
       } finally {
         await context.close();
+        setFoldedBots(foldedBefore);
       }
+      assert.deepEqual(foldedBots(), foldedBefore, "the bot is left as it was found");
     });
   }
 
@@ -2788,9 +2792,7 @@ describe("1ma-sidebar with the bots block", () => {
       await inSection(side.id).waitFor({ state: "detached", timeout: 10 * SECOND });
       await screenshot(page, "bot-section-folded");
       await waitFor("the folded section is remembered", 10 * SECOND, () =>
-        JSON.parse(server.bb([SIDEBAR, "prefs", "get", "collapsedBots"])).includes(
-          `section:${sectionId}`,
-        ),
+        foldedBots().includes(`section:${sectionId}`),
       );
       assert.deepEqual(problems, []);
     } finally {

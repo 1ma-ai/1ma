@@ -38,6 +38,11 @@ export async function sidebarChoice() {
   };
 }
 
+// What the list keeps folded: bots by id, sections as `section:<id>`.
+export const foldedBots = () => JSON.parse(server.bb([SIDEBAR, "prefs", "get", "collapsedBots"]));
+export const setFoldedBots = (ids) =>
+  server.bb([SIDEBAR, "prefs", "set", "collapsedBots", JSON.stringify(ids)]);
+
 export async function launch() {
   mkdirSync(screenshotDir, { recursive: true });
   return chromium.launch();
