@@ -61,22 +61,19 @@ export function usePluginThreadRowStatusForThreads(
 
 export const NO_HIDDEN_THREADS: readonly SidebarThread[] = [];
 
-// The rule reads a queued message only from its own `thread`; the hidden ones
-// give the rest.
 export function useHiddenThreadsStatus(
   threads: readonly SidebarThread[],
   rowStatus: PluginSidebarThreadRowStatus | null,
-  thread: SidebarThread | null = null,
 ): PluginThreadStatus {
   const hasUnsubmittedDraft = useThreadsHaveDraft(threads);
   return useMemo(
     () =>
       experimental_resolveThreadStatus({
-        thread,
+        thread: null,
         hiddenThreads: threads,
         hasUnsubmittedDraft,
         rowStatus,
       }),
-    [hasUnsubmittedDraft, rowStatus, thread, threads],
+    [hasUnsubmittedDraft, rowStatus, threads],
   );
 }

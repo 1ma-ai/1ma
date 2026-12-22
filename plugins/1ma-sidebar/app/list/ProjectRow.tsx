@@ -44,6 +44,7 @@ import { createPortal } from "react-dom";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import { toast } from "sonner";
 import {
+  experimental_resolveThreadStatus,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_useArchiveEnvironmentThreads,
   useBbNavigate,
@@ -53,6 +54,7 @@ import {
   type PluginSidebarThreadRowStatus,
 } from "@get-bb/plugin-sdk/app";
 import { NO_HIDDEN_THREADS, useHiddenThreadsStatus } from "./groupRollups.js";
+import { useDraftThreadIds } from "./sidebarDraftPresence.js";
 import {
   findEnvironmentDisplayProvider,
   getEnvironmentLabelIconName,
@@ -175,6 +177,7 @@ import { useNestDropPreview } from "../dnd/useNestDropPreview.js";
 import { useChronologicalSectionThreadDnd } from "../dnd/SectionThreadDndContext.js";
 import { BotDropTargets } from "../../1ma/BotDrops.js";
 import { WorkflowRuns } from "../../1ma/WorkflowRuns.js";
+import { mostUrgentState } from "../../1ma/urgent-state.js";
 import {
   renderBuiltInSidebarSection,
   type BuiltInSidebarSectionOptions,
@@ -1881,21 +1884,24 @@ function ShowMoreThreadsRow({
   treeBranch?: SidebarTreeBranchKind;
   onToggle: () => void;
 }) {
-  const threads = expanded ? NO_HIDDEN_THREADS : hiddenThreads;
   const rowStatuses = useSidebarThreadRowStatuses();
+  const drafts = useDraftThreadIds();
   // A plugin's row badge belongs to its thread's row, not to this one, unless
   // it says that the thread works.
-  const running = threads
-    .map(({ id }) => rowStatuses.get(id))
-    .find((status) => status?.tone === "running");
-  const withQueuedWork =
-    threads.find(({ queuedWork }) => queuedWork === "failed") ??
-    threads.find(({ queuedWork }) => queuedWork === "waiting");
-  const rollup = useHiddenThreadsStatus(
-    threads,
-    running ?? null,
-    withQueuedWork ?? null,
-  );
+  const runningOf = (threadId: string) => {
+    const status = rowStatuses.get(threadId);
+    return status?.tone === "running" ? status : null;
+  };
+  const urgent = expanded
+    ? null
+    : mostUrgentState(hiddenThreads, (thread) =>
+        experimental_resolveThreadStatus({
+          thread,
+          hiddenThreads: NO_HIDDEN_THREADS,
+          hasUnsubmittedDraft: drafts.has(thread.id),
+          rowStatus: runningOf(thread.id),
+        }),
+      );
   return (
     <button
       type="button"
@@ -1929,8 +1935,8 @@ function ShowMoreThreadsRow({
         )}
       >
         <ThreadStatusGlyph
-          indicator={rollup.indicator}
-          rowStatus={rollup.rowStatus}
+          indicator={urgent?.indicator ?? "none"}
+          rowStatus={urgent?.rowStatus ?? null}
         />
       </span>
     </button>

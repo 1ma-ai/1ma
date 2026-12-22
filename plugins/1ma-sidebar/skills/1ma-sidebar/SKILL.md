@@ -107,9 +107,9 @@ Organize → Tasks per project (By project only) picks 5, 10 or All:
 shows its first tasks in the list's order and a Show N more row that opens
 the rest below them. The open task is added after the first ones when it is
 further down. The Show N more row carries the most urgent state among the
-hidden tasks: failed, waiting for an answer, working, unread, a draft.
-Folding the project folds the list back. A bot's open tasks follow the same
-limit.
+hidden tasks: waiting for an answer, failed, working, unread, a message
+waiting to be sent, a draft. Folding the project folds the list back. A bot's
+open tasks follow the same limit.
 
 Organize → Rows → Metadata adds a line under each task's title where plugins
 draw metadata, such as GitHub PR Status's pull request number. Rows grow to
