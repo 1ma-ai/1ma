@@ -2824,6 +2824,15 @@ describe("channels in Slack", () => {
         { channel: CH, thread_ts: root, text: slackText.ru.taskFailed },
       ]);
     }
+    // Nor is it in a direct message, even one that quotes the note.
+    await t.post(slackAgentText.notMentioned, { channel_type: "im", channel: DM });
+    expect(t.started).toHaveLength(2);
+    t.slack.calls.splice(0);
+    t.turns.set("thr_s2", t.slackTurn(t.started[1]!.message));
+    await t.service.onIdle("thr_s2", "[quiet]");
+    expect(t.calls("chat.postMessage").map((call) => call.args)).toEqual([
+      { channel: DM, text: slackText.ru.taskFailed },
+    ]);
   });
 
   it("uploads a long answer into the thread", async () => {

@@ -1394,8 +1394,11 @@ export function createSlack(host: SlackHost) {
       conversation,
       // The messages this turn took, by their inputs: only they are settled.
       inputs: texts.map(inputHash),
-      // Every message closed with the note that lets the bot stay silent.
-      mayStayQuiet: texts.every((each) => each.endsWith(`\n${text.notMentioned}`)),
+      // In a thread, when every message closed with the note that lets the bot
+      // stay silent. A direct message is always answered.
+      mayStayQuiet:
+        conversation.threadTs !== null &&
+        texts.every((each) => each.endsWith(`\n${text.notMentioned}`)),
     };
   };
 
