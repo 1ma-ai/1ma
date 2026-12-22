@@ -8378,10 +8378,11 @@ describe("ready bot packages", () => {
     expect(definition).toMatchObject({
       name: "Team assistant",
       allGroupMembers: true,
-      version: 2,
+      version: 3,
       timezone: "Europe/Berlin",
       approvalRules: { outward: "requester-or-responsible" },
       toolGrants: expect.arrayContaining([
+        "bot_send_file",
         "bot_propose_email",
         "bot_propose_webhook",
         "bot_propose_task",
@@ -8425,7 +8426,7 @@ describe("ready bot packages", () => {
     });
     tg.claim(botId, { tgId: 42, name: "Owner", language: "en" });
     tg.addPerson(botId, 42, { tgId: 43, name: "Member", username: null }, START);
-    expect(await install(t, "team-assistant")).toEqual({ botId, version: 2, conflicts: [] });
+    expect(await install(t, "team-assistant")).toEqual({ botId, version: 3, conflicts: [] });
     expect(await exportOf(t, botId)).toMatchObject({ timezone: "Europe/Berlin" });
     store.database
       .prepare(

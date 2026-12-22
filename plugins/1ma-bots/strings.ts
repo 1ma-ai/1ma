@@ -1486,7 +1486,7 @@ export const outwardText = {
 
 // bot_send_file: a file the task made, to the chat its turn came from.
 export const fileAgentText = {
-  tool: "Send a file from this task's working folder to the person you are answering, as a document in the Telegram or Slack conversation this turn came from, where your text answer goes. Use it when the result of the work is a file (a corrected contract, a proposal, a table). In a task no chat is linked to, the file goes to the owner's direct messages; pass channel when both Telegram and Slack are connected. Pass the file's absolute path inside the working folder; hidden files and folders and .env files are not sent. Documents up to 25 MiB, images up to 10 MiB, 20 files an hour. Then say in your reply what you sent.",
+  tool: "Send a file from this task's working folder to the person you are answering, as a document in the Telegram or Slack conversation this turn came from, where your text answer goes. Use it when the result of the work is a file (a corrected contract, a proposal, a table). A scheduled task a chat asked for sends its file to that chat. In a task no chat is linked to, the file goes to the owner's direct messages; pass channel when both Telegram and Slack are connected. Pass the file's absolute path inside the working folder; hidden files and folders and .env files are not sent. Documents up to 25 MiB, images up to 10 MiB, 20 files an hour. Then say in your reply what you sent.",
   notAbsolute: "Pass the file's absolute path, written plainly, without . or .. parts.",
   outside: (root: string) => `The file must be inside the task's working folder ${root}.`,
   hidden: "Hidden files and folders and .env files are not sent.",
