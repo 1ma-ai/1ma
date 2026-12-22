@@ -6,7 +6,7 @@ import { fileAgentText, telegramAgentText, telegramText } from "../../strings.js
 import { ChatLedger } from "../chat/ledger.js";
 import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
 import { createRoutineScheduler } from "../routines/scheduler.js";
-import { createRoutine, routinesOf, runsOf } from "../routines/store.js";
+import { createRoutine, pruneDeletedRuns, routinesOf, runsOf } from "../routines/store.js";
 import { packages } from "../packages.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
@@ -3762,6 +3762,13 @@ describe("groups", () => {
     expect(routinesOf(t.bots, botId)).toHaveLength(0);
     await tap(t, first, 0, 500);
     expect(routinesOf(t.bots, botId)).toHaveLength(0);
+    // A reopened task whose run history is gone still sends the owner nothing.
+    pruneDeletedRuns(t.bots, t.state.now + 2 * 24 * 60 * 60 * 1000);
+    expect(runsOf(t.bots, id)).toEqual([]);
+    expect(await fileTool(t, t.telegram.files, undefined, botId)("thr_run2")).toBe(
+      fileAgentText.notThisTurn,
+    );
+    expect(t.api.sent("sendDocument")).toHaveLength(1);
     // The owner's own task answers no chat, so its file still goes to them.
     const trigger = { type: "schedule", cron: "0 12 * * *", timezone: "UTC" } as const;
     createRoutine(
