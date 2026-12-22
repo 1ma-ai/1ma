@@ -6,7 +6,7 @@ import {
   ThreadListVisibilityMenuItems,
   type ThreadListVisibilityGroup,
 } from "./ThreadListVisibility.js";
-import { SidebarDraftPresenceSync } from "./sidebarDraftPresence.js";
+import { DraftPresence } from "../../1ma/DraftPresence.js";
 import {
   memo,
   useCallback,
@@ -1728,7 +1728,7 @@ function ProjectListComponent({
       }}
     >
       <ProjectListShell>
-        <SidebarDraftPresenceSync threads={threads} />
+        <DraftPresence />
         <BotsBlock
           selectedThreadId={selectedThreadId}
           onProjectSelect={onProjectSelect}

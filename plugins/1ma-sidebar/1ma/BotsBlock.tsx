@@ -73,6 +73,7 @@ import { lookOfBot } from "./bots/avatar.js";
 import { keepsOpen } from "./bots/branch.js";
 import { botsRpc, type BotSummary, type SeenRow } from "./bots/contract.js";
 import { botBranches, type Members } from "./bot-threads.js";
+import { mostUrgentState } from "./urgent-state.js";
 import { strings } from "./strings.js";
 import type { BotDropHandler } from "./thread-drop.js";
 import { BOTS_PLUGIN_ID, useSidebarBots } from "./use-bots.js";
@@ -595,19 +596,10 @@ function BotAvatar({
       rowStatus: rowStatuses.get(thread.id) ?? null,
     });
   // Owner, 10.12.2026: a folded bot shows the glyph its most urgent
-  // task's row would show; an unfolded one leaves the glyphs to the rows. An
-  // archived task's row shows no glyph.
+  // task's row would show; an unfolded one leaves the glyphs to the rows.
   const shown = main && !open.some((thread) => thread.id === main.id) ? [...open, main] : open;
-  const badge =
-    quiet || !folded
-      ? null
-      : shown
-          .filter((thread) => !thread.isArchived)
-          .map(own)
-          .reduce<ThreadState | null>(
-            (best, state) => (urgency(state) < urgency(best) ? state : best),
-            null,
-          );
+  const urgent = quiet || !folded ? null : mostUrgentState(shown, own);
+  const badge = urgent?.indicator === "draft" && urgent.rowStatus === null ? null : urgent;
   // The face counts every thread of the bot: one marked done can still
   // run a command, and bb reports an unread error by its indicator only for
   // top-level threads.
@@ -651,32 +643,6 @@ function BotAvatar({
       ) : null}
     </span>
   );
-}
-
-type ThreadState = ReturnType<typeof resolveThreadStatus>;
-
-// Owner, 10.12.2026: what needs the owner comes first, then what runs by
-// itself; a state with no glyph of its own never shows. A plugin's status
-// ranks where the row shows it in place of the indicator.
-function urgency(state: ThreadState | null): number {
-  if (state?.rowStatus) return state.rowStatus.tone === "running" ? 2 : 5;
-  switch (state?.indicator) {
-    case undefined:
-    case "none":
-    case "draft":
-      return Number.POSITIVE_INFINITY;
-    case "waiting-for-input":
-      return 0;
-    case "unread-error":
-    case "queued-failed":
-      return 1;
-    case "unread-success":
-      return 3;
-    case "queued-waiting":
-      return 4;
-    default:
-      return 2;
-  }
 }
 
 const NO_THREADS: readonly PluginSidebarThread[] = [];
