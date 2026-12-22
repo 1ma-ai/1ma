@@ -29,6 +29,7 @@ const grant = z.enum([
   "bot_propose_email",
   "bot_propose_webhook",
   "bot_propose_task",
+  "bot_send_file",
 ]);
 const timezone = z
   .string()
@@ -82,7 +83,7 @@ type Definition = z.infer<typeof definition>;
 const team: Definition = {
   format: 1,
   id: "team-assistant",
-  version: 2,
+  version: 3,
   ...text.team,
   allGroupMembers: true,
   timezone: "Europe/Berlin",
@@ -93,6 +94,7 @@ const team: Definition = {
     "bot_propose_email",
     "bot_propose_webhook",
     "bot_propose_task",
+    "bot_send_file",
   ],
   routines: [],
 };
