@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { globSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -128,8 +128,23 @@ export function checkPluginsDesign(repo, { lockPath = PLUGINS_LOCK, update = fal
     lockPath,
     update,
     mismatch: (added, removed, lines) =>
-      `The corners, shadows and faded quiet text of 1ma's plugins no longer match desktop/design/plugins.json (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (docs/design-system.md) and run pnpm run design:update.`,
+      `The corners, shadows and faded quiet text of 1ma's plugins no longer match ${path.relative(repo, lockPath)} (${added} new or changed, ${removed} gone):\n${lines}\nGive each new or changed site its role's step (docs/design-system.md) and run pnpm run design:update.`,
   });
+}
+
+// 1ma's own plugin files that write text in the red meant for fills.
+export function plainRedText(repo) {
+  const root = path.join(repo, "plugins");
+  const own = globSync("**/*.tsx", {
+    cwd: root,
+    exclude: (name) =>
+      /(^|\/)(node_modules|dist)$|^1ma-sidebar\/app$|components\/ui$/.test(name) ||
+      name.endsWith(".test.tsx"),
+  });
+  const wrong = own.filter((file) =>
+    /(?<![\w-])text-destructive(?![\w-])/.test(readFileSync(path.join(root, file), "utf8")),
+  );
+  return { own, wrong };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

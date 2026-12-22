@@ -1,6 +1,10 @@
 // The decisions of scripts/release-linux.mjs, kept free of process and network
 // access so they can be tested: which arguments are accepted, whether a commit
-// may be deployed, and the install loop with its rollback and theme restore.
+// may be deployed, which plugins it would strand, and the install loop with its
+// rollback and theme restore.
+
+import { realpathSync } from "node:fs";
+import path from "node:path";
 
 const FLAGS = new Set(["--replace-managed"]);
 const ADD = "--add=";
@@ -41,22 +45,72 @@ export function installedSource(json) {
   return typeof requested === "string" && requested.length > 0 ? requested : "unknown";
 }
 
+const PATH = "path:";
+
+// The forms bb installs a plugin from; it takes a web address for Git also
+// without the git: prefix.
+const knownSource = (source) =>
+  /^(?:path:|builtin:|git:|npm:)/.test(source) || /^https?:\/\//i.test(source);
+
+function requireSource(id, source) {
+  if (typeof source !== "string" || !knownSource(source))
+    throw new Error(`bb does not say where ${id} is installed from (${source})`);
+}
+
+// The path without links, also when its last parts do not exist.
+function physical(file) {
+  try {
+    return realpathSync(file);
+  } catch (error) {
+    const parent = path.dirname(file);
+    if (error.code !== "ENOENT" || parent === file) throw error;
+    return path.join(physical(parent), path.basename(file));
+  }
+}
+
+// Where in the release worktree a source points, or null when it points
+// elsewhere.
+function inRelease(source, worktree) {
+  if (!source.startsWith(PATH)) return null;
+  const root = physical(worktree) + path.sep;
+  const directory = physical(source.slice(PATH.length));
+  return directory.startsWith(root) ? directory.slice(root.length) : null;
+}
+
+// Plugins the server runs from the release worktree whose directory holds no
+// plugin of that id in the target commit. Checking that commit out would delete
+// or replace the code they run.
+export function strandedPlugins({ installed, worktree, pluginAt }) {
+  return installed
+    .filter(({ id, source }) => {
+      requireSource(id, source);
+      const directory = inRelease(source, worktree);
+      return directory !== null && pluginAt(directory) !== id;
+    })
+    .map(({ id }) => id);
+}
+
 // Installs each plugin from its directory in the release worktree. Only
 // plugins the server already has are updated: one the owner removed stays
-// removed, and a new one is installed only when named in `add`. A plugin
-// installed from git or npm is replaced only with replaceManaged; if its new
-// install fails, the previous install is put back so the plugin is not left
-// missing. A plugin built into the app comes with the app and is never touched
-// here. The active theme is restored whatever happens.
-export function deployPlugins({ entries, replaceManaged, add = [], bb, log }) {
+// removed, and a new one is installed only when named in `add`. The same goes
+// for a plugin installed from a directory outside the worktree: another release
+// owns it until `add` takes it over. A plugin installed from git or npm is
+// replaced only with replaceManaged; if its new install fails, the previous
+// install is put back so the plugin is not left missing. A plugin built into
+// the app comes with the app and is never touched here. A plugin whose source
+// bb does not say stops the release before anything changes. The active theme
+// is restored whatever happens.
+export function deployPlugins({ worktree, entries, replaceManaged, add = [], bb, log }) {
   const unknown = add.filter((id) => !entries.some((entry) => entry.id === id));
   if (unknown.length > 0)
     throw new Error(`--add names plugins this release does not have: ${unknown.join(", ")}`);
+  const sources = new Map(entries.map(({ id }) => [id, bb.source(id)]));
+  for (const [id, source] of sources) if (source !== null) requireSource(id, source);
   const blocked = [];
   const themeBefore = bb.activeTheme();
   try {
     for (const { id, directory, version } of entries) {
-      const current = bb.source(id);
+      const current = sources.get(id);
       if (current === null && !add.includes(id)) {
         log(`${id}: not on this server, left out; install it with --add=${id}`);
         continue;
@@ -65,7 +119,14 @@ export function deployPlugins({ entries, replaceManaged, add = [], bb, log }) {
         log(`${id}: built into the app, comes with its updates; left alone`);
         continue;
       }
-      const managed = current !== null && !current.startsWith("path:");
+      const local = current?.startsWith(PATH) ?? false;
+      if (local && inRelease(current, worktree) === null && !add.includes(id)) {
+        log(
+          `${id}: installed from ${current.slice(PATH.length)}, outside this release; left alone, take it over with --add=${id}`,
+        );
+        continue;
+      }
+      const managed = current !== null && !local;
       if (managed && !replaceManaged) {
         blocked.push(`${id} (installed from ${current})`);
         continue;
@@ -78,12 +139,6 @@ export function deployPlugins({ entries, replaceManaged, add = [], bb, log }) {
         bb.install(directory);
       } catch (error) {
         if (!managed) throw error;
-        if (current === "unknown") {
-          throw new Error(
-            `${id}: install from ${directory} failed and the previous source is unknown, so the plugin is not installed now: ${error.message}`,
-            { cause: error },
-          );
-        }
         try {
           bb.install(current);
           log(`${id}: install failed, put back ${current} (its settings were removed)`);
