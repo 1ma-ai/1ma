@@ -1,0 +1,682 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Tue, 22 Dec 2026 12:03:20 +0100
+Subject: [PATCH] 1ma: require sign-in on managed servers
+
+Read the administrator marker once at startup. Keep pairing available and
+show managed devices how to request a fresh link when their session ends.
+
+Co-Authored-By: GPT-6 <noreply@openai.com>
+---
+ .../src/components/access/AccessGate.test.tsx |  54 ++++++++++
+ .../src/components/access/PairingScreen.tsx   |  30 ++++--
+ .../settings/DevicesSettingsSection.tsx       |   5 +-
+ .../src/components/settings/settings-nav.tsx  |   4 +-
+ apps/app/src/lib/access-state.ts              |   7 ++
+ apps/app/src/views/SettingsView.tsx           |   2 +
+ .../src/lib/profiles/direct-pairing.test.ts   |  15 +++
+ .../mobile/src/lib/profiles/direct-pairing.ts |   8 +-
+ apps/mobile/src/lib/profiles/probe.ts         |  16 +++
+ .../src/screens/settings/AddServerScreen.tsx  |  23 +++-
+ apps/server/src/routes/access.ts              |  14 ++-
+ apps/server/src/server.ts                     |   6 +-
+ .../src/services/access/require-sign-in.ts    |  32 +++++-
+ apps/server/src/start-server.ts               |   8 +-
+ .../test/security/require-sign-in.test.ts     | 101 +++++++++++++++++-
+ packages/server-contract/src/api/access.ts    |   3 +-
+ 16 files changed, 305 insertions(+), 23 deletions(-)
+
+diff --git a/apps/app/src/components/access/AccessGate.test.tsx b/apps/app/src/components/access/AccessGate.test.tsx
+index 6385050..06f7d23 100644
+--- a/apps/app/src/components/access/AccessGate.test.tsx
++++ b/apps/app/src/components/access/AccessGate.test.tsx
+@@ -9,8 +9,13 @@ import {
+ } from "@testing-library/react";
+ import { useQuery } from "@tanstack/react-query";
+ import { afterEach, describe, expect, it, vi } from "vitest";
++import {
++  readAccessStateFromAppShell,
++  resetAccessStateForTest,
++} from "@/lib/access-state";
+ import { sdk } from "@/lib/sdk";
+ import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
++import { DevicesSettingsSection } from "../settings/DevicesSettingsSection";
+ import { AccessGate } from "./AccessGate";
+ import { PairingScreen } from "./PairingScreen";
+ 
+@@ -58,11 +63,60 @@ function SignedInApp() {
+ 
+ afterEach(() => {
+   cleanup();
++  resetAccessStateForTest();
+   vi.unstubAllGlobals();
+   window.history.replaceState(null, "", "/");
+ });
+ 
+ describe("AccessGate", () => {
++  it("locks the switch on for managed devices while config is loading", () => {
++    stubServer();
++    const script = document.createElement("script");
++    script.type = "application/json";
++    script.id = "bb-access";
++    script.textContent = JSON.stringify({
++      authenticated: true,
++      managedSignIn: true,
++    });
++    document.head.append(script);
++    readAccessStateFromAppShell(document);
++    const { wrapper } = createQueryClientTestHarness();
++    render(<DevicesSettingsSection />, { wrapper });
++    const control = screen.getByRole("switch", { name: "Require sign-in" });
++    expect(control.getAttribute("aria-checked")).toBe("true");
++    expect(control.hasAttribute("disabled")).toBe(true);
++  });
++
++  it.each([true, false])(
++    "keeps the code field and gives instructions for managed sign-in: %s",
++    async (managedSignIn) => {
++      stubServer();
++      const script = document.createElement("script");
++      script.type = "application/json";
++      script.id = "bb-access";
++      script.textContent = JSON.stringify({
++        authenticated: true,
++        ...(managedSignIn ? { managedSignIn } : {}),
++      });
++      document.head.append(script);
++      readAccessStateFromAppShell(document);
++      const { wrapper } = createQueryClientTestHarness();
++      render(
++        <AccessGate>
++          <SignedInApp />
++        </AccessGate>,
++        { wrapper },
++      );
++      await screen.findByPlaceholderText("XXXXX-XXXXX");
++      expect(
++        screen.queryByText("Ask your administrator for a new link.") !== null,
++      ).toBe(managedSignIn);
++      expect(screen.queryByText(/On the server machine run/u) !== null).toBe(
++        !managedSignIn,
++      );
++    },
++  );
++
+   it("drops to the pairing screen when the server refuses a request, and a wrong code keeps it there", async () => {
+     stubServer();
+     const { wrapper } = createQueryClientTestHarness();
+diff --git a/apps/app/src/components/access/PairingScreen.tsx b/apps/app/src/components/access/PairingScreen.tsx
+index a622f0b..c8ad3c4 100644
+--- a/apps/app/src/components/access/PairingScreen.tsx
++++ b/apps/app/src/components/access/PairingScreen.tsx
+@@ -2,7 +2,11 @@ import { Button } from "@bb/shared-ui/button";
+ import { Input } from "@bb/shared-ui/input";
+ import { useMutation } from "@tanstack/react-query";
+ import { useEffect, useRef, useState, type FormEvent } from "react";
+-import { PAIR_ROUTE_PATH, type AccessSignOutReason } from "@/lib/access-state";
++import {
++  isSignInManaged,
++  PAIR_ROUTE_PATH,
++  type AccessSignOutReason,
++} from "@/lib/access-state";
+ import { getBbDesktopInfo } from "@/lib/bb-desktop";
+ import { getNativeShell, type NativeShell } from "@/lib/native-shell";
+ import {
+@@ -17,6 +21,8 @@ import {
+ } from "./pairing-code";
+ import { pairingErrorMessage, redeemPairingCode } from "./redeem-pairing";
+ 
++const MANAGED_SIGN_IN_HELP = "Ask your administrator for a new link.";
++
+ interface PairingScreenProps {
+   reason: AccessSignOutReason;
+ }
+@@ -60,8 +66,14 @@ function NativeShellSignIn({ shell }: { shell: NativeShell }) {
+         </h1>
+         {renewFailed && (
+           <p className="text-sm text-subtle-foreground">
+-            This phone isn't signed in to this bb anymore. Open the app's
+-            Settings → Servers and choose Sign in again.
++            {isSignInManaged() ? (
++              MANAGED_SIGN_IN_HELP
++            ) : (
++              <>
++                This phone isn't signed in to this bb anymore. Open the app's
++                Settings → Servers and choose Sign in again.
++              </>
++            )}
+           </p>
+         )}
+       </div>
+@@ -120,9 +132,15 @@ function CodePairingScreen({ reason }: PairingScreenProps) {
+         <div className="space-y-1">
+           <h1 className="text-base font-semibold">Sign in to this bb</h1>
+           <p className="text-sm text-subtle-foreground">
+-            On the server machine run <code>bb access pair</code>, or open
+-            Settings → Devices on a device that is already signed in, then enter
+-            the code.
++            {isSignInManaged() ? (
++              MANAGED_SIGN_IN_HELP
++            ) : (
++              <>
++                On the server machine run <code>bb access pair</code>, or open
++                Settings → Devices on a device that is already signed in, then
++                enter the code.
++              </>
++            )}
+           </p>
+           {reason === "credential_requires_https" && (
+             <p className="text-sm text-subtle-foreground">
+diff --git a/apps/app/src/components/settings/DevicesSettingsSection.tsx b/apps/app/src/components/settings/DevicesSettingsSection.tsx
+index 9eec35c..f30e5cc 100644
+--- a/apps/app/src/components/settings/DevicesSettingsSection.tsx
++++ b/apps/app/src/components/settings/DevicesSettingsSection.tsx
+@@ -1,3 +1,4 @@
++import { isSignInManaged } from "@/lib/access-state";
+ import type {
+   AccessCredential,
+   AccessPairing,
+@@ -276,7 +277,8 @@ export function DevicesSettingsSection() {
+       invalidateAccessCredentials(queryClient);
+     },
+   });
+-  const checked = change.isPending ? change.variables : requireSignIn;
++  const checked =
++    isSignInManaged() || (change.isPending ? change.variables : requireSignIn);
+   const credentials = useQuery({
+     queryKey: accessCredentialsQueryKey,
+     queryFn: ({ signal }) =>
+@@ -319,6 +321,7 @@ export function DevicesSettingsSection() {
+               <Switch
+                 checked={checked}
+                 aria-label="Require sign-in"
++                disabled={isSignInManaged()}
+                 onCheckedChange={(enabled) => change.mutate(enabled)}
+               />
+             </SettingsWithControl>
+diff --git a/apps/app/src/components/settings/settings-nav.tsx b/apps/app/src/components/settings/settings-nav.tsx
+index 63c777e..8e34673 100644
+--- a/apps/app/src/components/settings/settings-nav.tsx
++++ b/apps/app/src/components/settings/settings-nav.tsx
+@@ -1,3 +1,4 @@
++import { isSignInManaged } from "@/lib/access-state";
+ import { useMemo } from "react";
+ import { matchPath, useLocation } from "react-router-dom";
+ import { useHostDaemon, useLocalHostDaemonAccess } from "@/hooks/useHostDaemon";
+@@ -105,7 +106,8 @@ export function useSettingsNavSections(
+   const { hasDaemon } = useHostDaemon();
+   const { accessState } = useLocalHostDaemonAccess();
+   const serverRoutes =
+-    useSystemConfig().data?.experiments.serverRoutes ?? false;
++    (useSystemConfig().data?.experiments.serverRoutes ?? false) ||
++    isSignInManaged();
+ 
+   return useMemo(
+     () =>
+diff --git a/apps/app/src/lib/access-state.ts b/apps/app/src/lib/access-state.ts
+index df61d1d..712636c 100644
+--- a/apps/app/src/lib/access-state.ts
++++ b/apps/app/src/lib/access-state.ts
+@@ -21,6 +21,11 @@ export type AccessState =
+ const INITIAL_ACCESS_STATE: AccessState = { signedIn: true };
+ 
+ let state: AccessState = INITIAL_ACCESS_STATE;
++let managedSignIn = false;
++
++export function isSignInManaged(): boolean {
++  return managedSignIn;
++}
+ const listeners = new Set<() => void>();
+ const signedOutListeners = new Set<() => void>();
+ 
+@@ -40,6 +45,7 @@ export function onSignedOut(listener: () => void): () => void {
+ 
+ export function resetAccessStateForTest(): void {
+   state = INITIAL_ACCESS_STATE;
++  managedSignIn = false;
+ }
+ 
+ export function getAccessState(): AccessState {
+@@ -62,6 +68,7 @@ export function readAccessStateFromAppShell(doc: Document): AppShellAccess {
+     return "unknown";
+   }
+   if (!parsed.success) return "unknown";
++  managedSignIn = parsed.data.managedSignIn === true;
+   if (parsed.data.authenticated) return "signed-in";
+   setAccessState({
+     signedIn: false,
+diff --git a/apps/app/src/views/SettingsView.tsx b/apps/app/src/views/SettingsView.tsx
+index 9dc50c0..5fec58f 100644
+--- a/apps/app/src/views/SettingsView.tsx
++++ b/apps/app/src/views/SettingsView.tsx
+@@ -1,3 +1,4 @@
++import { isSignInManaged } from "@/lib/access-state";
+ import { ApplicationLinkApprovalsSettings } from "@/components/settings/ApplicationLinkApprovalsSettings";
+ import { useOpenNewThread } from "@/hooks/useOpenNewThread";
+ import { MobileAppSection } from "@/components/settings/MobileAppSection";
+@@ -1329,6 +1330,7 @@ export function SettingsView() {
+   }
+   if (
+     activeSection === "devices" &&
++    !isSignInManaged() &&
+     systemConfigQuery.data?.experiments.serverRoutes === false
+   ) {
+     return <Navigate to={SETTINGS_ROUTE_PATH} replace />;
+diff --git a/apps/mobile/src/lib/profiles/direct-pairing.test.ts b/apps/mobile/src/lib/profiles/direct-pairing.test.ts
+index ed16ce8..bd88f0e 100644
+--- a/apps/mobile/src/lib/profiles/direct-pairing.test.ts
++++ b/apps/mobile/src/lib/profiles/direct-pairing.test.ts
+@@ -16,6 +16,21 @@ function server() {
+ }
+ 
+ describe("direct server sign-in", () => {
++  it("asks for an administrator link only on a managed server", async () => {
++    const fake = server();
++    const check = await checkDirectServer(FAKE_SERVER_URL, (url, init) =>
++      url.endsWith("/api/v1/access/session")
++        ? Promise.resolve(
++            Response.json({ authenticated: false, managedSignIn: true }),
++          )
++        : fake.fetch(url, init),
++    );
++    expect(check).toMatchObject({
++      kind: "needs-code",
++      message: "Ask your administrator for a new link.",
++    });
++  });
++
+   it("asks for a code when the server refuses an unsigned probe", async () => {
+     const fake = server();
+     expect(await checkDirectServer(FAKE_SERVER_URL, fake.fetch)).toMatchObject({
+diff --git a/apps/mobile/src/lib/profiles/direct-pairing.ts b/apps/mobile/src/lib/profiles/direct-pairing.ts
+index c4c2e43..c7d3139 100644
+--- a/apps/mobile/src/lib/profiles/direct-pairing.ts
++++ b/apps/mobile/src/lib/profiles/direct-pairing.ts
+@@ -5,7 +5,7 @@ import {
+   type DeviceAccessStore,
+   type DeviceCryptoDeps,
+ } from "../device-auth";
+-import { probeServer, type ProbeFetch } from "./probe";
++import { directSignInHelp, probeServer, type ProbeFetch } from "./probe";
+ 
+ export const DIRECT_SIGN_IN_HELP =
+   "This bb needs a sign-in code. On the server machine run “bb access pair”, or open Settings → Devices on a signed-in browser.";
+@@ -38,7 +38,11 @@ export async function checkDirectServer(
+     return {
+       kind: "needs-code",
+       serverUrl: probe.serverUrl,
+-      message: DIRECT_SIGN_IN_HELP,
++      message: await directSignInHelp(
++        probe.serverUrl,
++        fetchImpl,
++        DIRECT_SIGN_IN_HELP,
++      ),
+     };
+   }
+   return probeFailure(probe.stage, probe.error);
+diff --git a/apps/mobile/src/lib/profiles/probe.ts b/apps/mobile/src/lib/profiles/probe.ts
+index 6e6735f..a552023 100644
+--- a/apps/mobile/src/lib/profiles/probe.ts
++++ b/apps/mobile/src/lib/profiles/probe.ts
+@@ -39,6 +39,22 @@ export type ProbeFetch = (
+ 
+ const DEFAULT_PROBE_TIMEOUT_MS = 8000;
+ 
++export async function directSignInHelp(
++  serverUrl: string,
++  fetchImpl: ProbeFetch,
++  fallback: string,
++): Promise<string> {
++  const session = await getJson(
++    fetchImpl,
++    serverUrl.replace(/\/+$/u, "") + "/api/v1/access/session",
++    DEFAULT_PROBE_TIMEOUT_MS,
++  );
++  return session.ok &&
++    z.object({ managedSignIn: z.literal(true) }).safeParse(session.body).success
++    ? "Ask your administrator for a new link."
++    : fallback;
++}
++
+ function describeError(error: unknown): string {
+   if (error instanceof Error) {
+     if (error.name === "AbortError" || error.name === "TimeoutError") {
+diff --git a/apps/mobile/src/screens/settings/AddServerScreen.tsx b/apps/mobile/src/screens/settings/AddServerScreen.tsx
+index eb49283..91c6a09 100644
+--- a/apps/mobile/src/screens/settings/AddServerScreen.tsx
++++ b/apps/mobile/src/screens/settings/AddServerScreen.tsx
+@@ -1,6 +1,7 @@
+ import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+-import { useRef, useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ import { View, type TextInputInstance } from "react-native";
++import { directSignInHelp } from "@/lib/profiles/probe";
+ import { useProfiles } from "@/app-shell";
+ import {
+   PROFILE_LABEL_MAX_LENGTH,
+@@ -65,10 +66,26 @@ export function AddServerScreen() {
+       : {
+           phase: "needs-code",
+           serverUrl: repair.serverUrl,
+-          message:
+-            "Enter a new sign-in code. On the server machine run “bb access pair”, or open Settings → Devices on a signed-in browser.",
++          message: "",
+         },
+   );
++  const repairUrl = repair?.serverUrl;
++  useEffect(() => {
++    if (repairUrl === undefined) return;
++    void directSignInHelp(
++      repairUrl,
++      fetch,
++      "Enter a new sign-in code. On the server machine run “bb access pair”, or open Settings → Devices on a signed-in browser.",
++    ).then((message) => {
++      setSubmit((current) =>
++        current.phase === "needs-code" &&
++        current.serverUrl === repairUrl &&
++        current.message === ""
++          ? { ...current, message }
++          : current,
++      );
++    });
++  }, [repairUrl]);
+   const labelRef = useRef<TextInputInstance>(null);
+ 
+   const validation = validateDirectServerUrl(url);
+diff --git a/apps/server/src/routes/access.ts b/apps/server/src/routes/access.ts
+index dfbef52..22840fd 100644
+--- a/apps/server/src/routes/access.ts
++++ b/apps/server/src/routes/access.ts
+@@ -24,7 +24,10 @@ import {
+ } from "../request-access.js";
+ import { getRequestUser, getTrustedRemoteAddress } from "../request-context.js";
+ import type { AccessCredential } from "../services/access/access-service.js";
+-import { isSignInRequired } from "../services/access/require-sign-in.js";
++import {
++  isSignInManaged,
++  isSignInRequired,
++} from "../services/access/require-sign-in.js";
+ import type { ServerAppDeps } from "../types.js";
+ 
+ const ACCESS_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
+@@ -169,6 +172,7 @@ export function changeRequireSignIn(
+   if (access.kind !== "owner") {
+     throw new ApiError(401, "unauthenticated", "Sign in to this bb first");
+   }
++  if (isSignInManaged(deps.db)) return { requireSignIn: true };
+   if (enabled && !getExperiments(deps.db).serverRoutes) {
+     throw new ApiError(
+       409,
+@@ -197,6 +201,7 @@ export function turnSignInOffIfServerRoutesFlips(
+   deps.db.transaction(() => {
+     write();
+     if (
++      !isSignInManaged(deps.db) &&
+       getExperiments(deps.db).serverRoutes !== before &&
+       getRequireSignIn(deps.db)
+     ) {
+@@ -245,9 +250,10 @@ export function registerAccessRoutes(app: Hono, deps: AccessRouteDeps): void {
+ 
+   get(routes.session, (context) => {
+     context.header("cache-control", "no-store");
+-    return context.json(
+-      sessionResponse(getRequestAccess(context), isSignInRequired(deps.db)),
+-    );
++    return context.json({
++      ...sessionResponse(getRequestAccess(context), isSignInRequired(deps.db)),
++      ...(isSignInManaged(deps.db) ? { managedSignIn: true } : {}),
++    });
+   });
+ 
+   post(routes.createPairing, (context) => {
+diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
+index 33c6cac..ef0a37d 100644
+--- a/apps/server/src/server.ts
++++ b/apps/server/src/server.ts
+@@ -2,7 +2,10 @@ import {
+   getOrCreateServerId,
+   listThreadIdsWithProvisioningQueueWaitsForProvider,
+ } from "@bb/db";
+-import { isSignInRequired } from "./services/access/require-sign-in.js";
++import {
++  isSignInManaged,
++  isSignInRequired,
++} from "./services/access/require-sign-in.js";
+ import {
+   refreshServerAccessOrigins,
+   restoreServerAccessOrigins,
+@@ -1175,6 +1178,7 @@ export function createApp(
+       const authenticated = isAuthenticatedAccess(getRequestAccess(context));
+       const accessState = renderJsonScriptElement(APP_SHELL_ACCESS_ELEMENT_ID, {
+         authenticated,
++        ...(isSignInManaged(deps.db) ? { managedSignIn: true } : {}),
+       } satisfies AppShellAccessState);
+       return authenticated
+         ? `${accessState}${renderJsonScriptElement(
+diff --git a/apps/server/src/services/access/require-sign-in.ts b/apps/server/src/services/access/require-sign-in.ts
+index ece34bd..de9d4d3 100644
+--- a/apps/server/src/services/access/require-sign-in.ts
++++ b/apps/server/src/services/access/require-sign-in.ts
+@@ -1,5 +1,35 @@
+ import { getExperiments, getRequireSignIn, type DbConnection } from "@bb/db";
+ 
++const managed = new WeakSet<DbConnection>();
++
++export function initializeSignIn(
++  db: DbConnection,
++  lstat: (path: string) => void,
++  path = "/etc/1ma-managed-sign-in",
++): void {
++  try {
++    lstat(path);
++  } catch (error) {
++    if (
++      typeof error === "object" &&
++      error !== null &&
++      "code" in error &&
++      error.code === "ENOENT"
++    ) {
++      managed.delete(db);
++      return;
++    }
++  }
++  managed.add(db);
++}
++
++export function isSignInManaged(db: DbConnection): boolean {
++  return managed.has(db);
++}
++
+ export function isSignInRequired(db: DbConnection): boolean {
+-  return getExperiments(db).serverRoutes && getRequireSignIn(db);
++  return (
++    isSignInManaged(db) ||
++    (getExperiments(db).serverRoutes && getRequireSignIn(db))
++  );
+ }
+diff --git a/apps/server/src/start-server.ts b/apps/server/src/start-server.ts
+index bcf5eb6..40be213 100644
+--- a/apps/server/src/start-server.ts
++++ b/apps/server/src/start-server.ts
+@@ -1,5 +1,8 @@
+ import { createDesktopAppUpdateService } from "./services/system/desktop-app-update.js";
+-import { isSignInRequired } from "./services/access/require-sign-in.js";
++import {
++  initializeSignIn,
++  isSignInRequired,
++} from "./services/access/require-sign-in.js";
+ import {
+   AUTO_UPDATE_CHECK_MS,
+   createScheduledAppUpdateService,
+@@ -10,7 +13,7 @@ import {
+ } from "./services/system/app-update-send-hold.js";
+ import { createDesktopUpdateChannel } from "./services/system/desktop-update-channel.js";
+ import { serve } from "@hono/node-server";
+-import { existsSync } from "node:fs";
++import { existsSync, lstatSync } from "node:fs";
+ import { homedir } from "node:os";
+ import { dirname, join, resolve } from "node:path";
+ import { fileURLToPath } from "node:url";
+@@ -166,6 +169,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
+     dataDir: serverConfig.BB_DATA_DIR,
+     logger,
+   });
++  initializeSignIn(db, lstatSync);
+   const serverImport = await applyServerImportAtBoot({
+     dataDir: serverConfig.BB_DATA_DIR,
+     db,
+diff --git a/apps/server/test/security/require-sign-in.test.ts b/apps/server/test/security/require-sign-in.test.ts
+index 7528ae4..5c41965 100644
+--- a/apps/server/test/security/require-sign-in.test.ts
++++ b/apps/server/test/security/require-sign-in.test.ts
+@@ -1,3 +1,4 @@
++import { lstatSync } from "node:fs";
+ import { mkdtemp, rm, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+@@ -11,6 +12,7 @@ import {
+ } from "@bb/db";
+ import { afterEach, describe, expect, it } from "vitest";
+ import { createApp } from "../../src/server.js";
++import { initializeSignIn } from "../../src/services/access/require-sign-in.js";
+ import { isLocalNetworkOn } from "../../src/services/machines/server-access.js";
+ import {
+   createTestAppHarness,
+@@ -33,14 +35,24 @@ afterEach(async () => {
+   while (cleanups.length > 0) await cleanups.pop()!();
+ });
+ 
+-async function createHarness(): Promise<Harness> {
++async function createHarness(
++  marker: "present" | "absent" | "error" = "absent",
++): Promise<Harness> {
+   const harness = await createTestAppHarness();
+   const staticDir = await mkdtemp(join(tmpdir(), "bb-require-sign-in-"));
+   await writeFile(
+     join(staticDir, "index.html"),
+     "<!doctype html><html><head></head><body></body></html>",
+   );
++  const path = join(harness.config.dataDir, "managed-sign-in");
++  if (marker !== "absent") await writeFile(path, "");
++  initializeSignIn(
++    harness.deps.db,
++    lstatSync,
++    marker === "error" ? join(path, "child") : path,
++  );
+   const { app } = createApp(harness.deps, { staticDir });
++  if (marker === "present") await rm(path);
+   cleanups.push(async () => {
+     await harness.cleanup();
+     await rm(staticDir, { recursive: true, force: true });
+@@ -347,3 +359,90 @@ describe("turning the serverRoutes experiment off", () => {
+     expect((await send(target, "/api/v1/projects")).status).toBe(401);
+   });
+ });
++
++describe("managed sign-in", () => {
++  it("keeps HTTP and WebSocket requests private after reload and settings writes, and accepts a pairing link", async () => {
++    const target = await createHarness("present");
++    const { db } = target.harness.deps;
++    const local = {
++      peer: "127.0.0.1",
++      headers: {
++        authorization: await localAuthorization(target.harness.config.dataDir),
++      },
++    };
++    expect(getExperiments(db).serverRoutes).toBe(false);
++    expect(getRequireSignIn(db)).toBe(false);
++    expect(
++      (
++        await send(target, "/api/v1/system/config/reload", {
++          ...local,
++          method: "POST",
++        })
++      ).status,
++    ).toBe(200);
++    expect(
++      (
++        await send(target, "/api/v1/settings/experiments", {
++          ...local,
++          method: "PUT",
++          body: { serverRoutes: false },
++        })
++      ).status,
++    ).toBe(200);
++    const setting = await send(target, "/api/v1/access/require-sign-in", {
++      ...local,
++      method: "PUT",
++      body: { enabled: false },
++    });
++    expect(setting.status).toBe(200);
++    expect.soft(await setting.json()).toEqual({ requireSignIn: true });
++    expect.soft((await send(target, "/api/v1/projects")).status).toBe(401);
++    expect
++      .soft(
++        (
++          await send(target, "/ws", {
++            headers: { connection: "Upgrade", upgrade: "websocket" },
++          })
++        ).status,
++      )
++      .toBe(401);
++    expect
++      .soft(await (await send(target, "/api/v1/access/session")).json())
++      .toMatchObject({
++        authenticated: false,
++        requireSignIn: true,
++        managedSignIn: true,
++      });
++    const shell = await (await send(target, "/pair")).text();
++    expect
++      .soft(shell)
++      .toContain('{"authenticated":false,"managedSignIn":true}');
++    const pairing = await send(target, "/api/v1/access/pairings", {
++      ...local,
++      method: "POST",
++    });
++    const { code }: { code: string } = await pairing.json();
++    const redeemed = await send(target, "/api/v1/access/pairings/redeem", {
++      method: "POST",
++      headers: { origin: `http://${LAN_HOST}` },
++      body: { kind: "browser", code },
++    });
++    expect(redeemed.status).toBe(200);
++    const headers = { cookie: cookieFrom(redeemed) };
++    const config = await send(target, "/api/v1/system/config", { headers });
++    expect
++      .soft(await config.json())
++      .toMatchObject({
++        requireSignIn: true,
++        experiments: { serverRoutes: false },
++      });
++    expect
++      .soft(await (await send(target, "/", { headers })).text())
++      .toContain('{"authenticated":true,"managedSignIn":true}');
++  });
++
++  it("fails closed when the marker cannot be checked (ENOTDIR)", async () => {
++    const target = await createHarness("error");
++    expect((await send(target, "/api/v1/projects")).status).toBe(401);
++  });
++});
+diff --git a/packages/server-contract/src/api/access.ts b/packages/server-contract/src/api/access.ts
+index 0dc1fe6..9197fbb 100644
+--- a/packages/server-contract/src/api/access.ts
++++ b/packages/server-contract/src/api/access.ts
+@@ -4,7 +4,7 @@ import { z } from "zod";
+ export const APP_SHELL_ACCESS_ELEMENT_ID = "bb-access";
+ 
+ export const appShellAccessStateSchema = z
+-  .object({ authenticated: z.boolean() })
++  .object({ authenticated: z.boolean(), managedSignIn: z.boolean().optional() })
+   .strict();
+ export type AppShellAccessState = z.infer<typeof appShellAccessStateSchema>;
+ 
+@@ -30,6 +30,7 @@ export const accessSessionResponseSchema = z
+     credentialId: z.string().nullable(),
+     problem: accessProblemSchema.nullable(),
+     requireSignIn: z.boolean(),
++    managedSignIn: z.boolean().optional(),
+   })
+   .strict();
+ export type AccessSessionResponse = z.infer<typeof accessSessionResponseSchema>;
