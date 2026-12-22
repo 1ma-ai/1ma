@@ -4,10 +4,15 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = "--root=";
+const argv = process.argv.slice(2);
+const root = path.resolve(
+  argv.find((arg) => arg.startsWith(ROOT))?.slice(ROOT.length) ??
+    path.join(path.dirname(fileURLToPath(import.meta.url)), ".."),
+);
 const collection = JSON.parse(readFileSync(path.join(root, ".bb/plugins.json"), "utf8"));
 const bbBin = path.join(root, "node_modules/.bin/bb");
-const only = process.argv.slice(2);
+const only = argv.filter((arg) => !arg.startsWith(ROOT));
 
 function run(command, args, cwd) {
   const result = spawnSync(command, args, { cwd, stdio: "pipe", encoding: "utf8", shell: false });

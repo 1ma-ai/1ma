@@ -86,3 +86,30 @@ export function checkPatchedRegistry(tree) {
     `The 1ma patches leave bb's ${GENERATED} stale:\n${`${result.stderr}${result.stdout}`.trim()}\nRun node ${GENERATOR} in the bb tree, amend the patch that changed the component, and export it again.`,
   );
 }
+
+// Files of a repository's plugins that are copies of a registry component and
+// no longer equal it. `compared` counts the copies found.
+export function stalePluginCopies(repo, { dir = REGISTRY_DIR } = {}) {
+  const plugins = path.join(repo, "plugins");
+  const items = listing(dir).map((name) => ({
+    name,
+    files: JSON.parse(readFileSync(path.join(dir, name), "utf8")).files ?? [],
+  }));
+  const stale = [];
+  let compared = 0;
+  for (const plugin of readdirSync(plugins).toSorted()) {
+    if (!existsSync(path.join(plugins, plugin, "components/ui/REGISTRY.md"))) continue;
+    for (const { name, files } of items) {
+      for (const file of files) {
+        if (typeof file.target !== "string") continue;
+        const copy = path.join(plugins, plugin, file.target);
+        if (!existsSync(copy)) continue;
+        compared += 1;
+        if (readFileSync(copy, "utf8") !== file.content) {
+          stale.push(`plugins/${plugin}/${file.target} (${name})`);
+        }
+      }
+    }
+  }
+  return { compared, stale };
+}

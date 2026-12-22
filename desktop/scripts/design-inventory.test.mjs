@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
@@ -7,6 +7,7 @@ import {
   DESIGN_DIR,
   checkDesignInventory,
   checkPluginsDesign,
+  plainRedText,
   scanDesign,
 } from "./design-inventory.mjs";
 
@@ -244,18 +245,18 @@ describe("the inventory of corners and shadows in 1ma's own plugins", () => {
   });
 
   test("1ma's own plugins write errors in the red meant for text", () => {
-    const root = path.resolve(DESIGN_DIR, "../../plugins");
-    const own = globSync("**/*.tsx", {
-      cwd: root,
-      exclude: (name) =>
-        /(^|\/)(node_modules|dist)$|^1ma-sidebar\/app$|components\/ui$/.test(name) ||
-        name.endsWith(".test.tsx"),
-    });
-    assert.ok(own.includes("1ma-superagent/app.tsx"));
-    const wrong = own.filter((file) =>
-      /(?<![\w-])text-destructive(?![\w-])/.test(readFileSync(path.join(root, file), "utf8")),
-    );
+    const { own, wrong } = plainRedText(path.resolve(DESIGN_DIR, "../.."));
+    assert.ok(own.includes("1ma-bots/app.tsx"));
     assert.deepEqual(wrong, []);
+  });
+
+  test("plain red text is named in another repository's plugins, a red fill is not", () => {
+    const root = tree({
+      "plugins/1ma-other/app.tsx": '<p className="text-destructive">no</p>',
+      "plugins/1ma-other/fill.tsx": '<p className="bg-destructive text-destructive-text">ok</p>',
+      "plugins/1ma-other/components/ui/button.tsx": '<b className="text-destructive" />',
+    });
+    assert.deepEqual(plainRedText(root).wrong, ["1ma-other/app.tsx"]);
   });
 
   test("the plugins in this repository match desktop/design/plugins.json", () => {

@@ -1,6 +1,9 @@
 // The decisions of scripts/release-linux.mjs, kept free of process and network
 // access so they can be tested: which arguments are accepted, whether a commit
-// may be deployed, and the install loop with its rollback and theme restore.
+// may be deployed, which plugins it would strand, and the install loop with its
+// rollback and theme restore.
+
+import path from "node:path";
 
 const FLAGS = new Set(["--replace-managed"]);
 const ADD = "--add=";
@@ -41,14 +44,38 @@ export function installedSource(json) {
   return typeof requested === "string" && requested.length > 0 ? requested : "unknown";
 }
 
+const PATH = "path:";
+
+// Where in the release worktree a source points, or null when it points
+// elsewhere.
+function inRelease(source, worktree) {
+  const root = path.resolve(worktree) + path.sep;
+  return source.startsWith(PATH + root) ? source.slice(PATH.length + root.length) : null;
+}
+
+// Plugins the server runs from the release worktree that the target commit no
+// longer has. Checking that commit out would delete the code they run.
+export function strandedPlugins({ installed, worktree, holds }) {
+  return installed
+    .filter(({ id, source }) => {
+      if (typeof source !== "string" || source.length === 0)
+        throw new Error(`bb does not say where ${id} is installed from`);
+      const directory = inRelease(source, worktree);
+      return directory !== null && !holds(directory);
+    })
+    .map(({ id }) => id);
+}
+
 // Installs each plugin from its directory in the release worktree. Only
 // plugins the server already has are updated: one the owner removed stays
-// removed, and a new one is installed only when named in `add`. A plugin
+// removed, and a new one is installed only when named in `add`. The same goes
+// for a plugin installed from a directory outside the worktree: another release
+// owns it until `add` takes it over. A plugin
 // installed from git or npm is replaced only with replaceManaged; if its new
 // install fails, the previous install is put back so the plugin is not left
 // missing. A plugin built into the app comes with the app and is never touched
 // here. The active theme is restored whatever happens.
-export function deployPlugins({ entries, replaceManaged, add = [], bb, log }) {
+export function deployPlugins({ worktree, entries, replaceManaged, add = [], bb, log }) {
   const unknown = add.filter((id) => !entries.some((entry) => entry.id === id));
   if (unknown.length > 0)
     throw new Error(`--add names plugins this release does not have: ${unknown.join(", ")}`);
@@ -65,7 +92,14 @@ export function deployPlugins({ entries, replaceManaged, add = [], bb, log }) {
         log(`${id}: built into the app, comes with its updates; left alone`);
         continue;
       }
-      const managed = current !== null && !current.startsWith("path:");
+      const local = current?.startsWith(PATH) ?? false;
+      if (local && inRelease(current, worktree) === null && !add.includes(id)) {
+        log(
+          `${id}: installed from ${current.slice(PATH.length)}, outside this release; left alone, take it over with --add=${id}`,
+        );
+        continue;
+      }
+      const managed = current !== null && !local;
       if (managed && !replaceManaged) {
         blocked.push(`${id} (installed from ${current})`);
         continue;

@@ -18,6 +18,7 @@ import {
   checkPatchedRegistry,
   checkRegistry,
   pinRegistry,
+  stalePluginCopies,
 } from "./registry.mjs";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "1ma-registry-"));
@@ -190,26 +191,30 @@ describe("bb's registry after the 1ma patches", () => {
 
 describe("1ma's plugin copies of the registry", () => {
   test("equal the committed registry, so a patch that changes a component reaches them", () => {
-    const repo = path.resolve(REGISTRY_DIR, "../../..");
-    const plugins = path.join(repo, "plugins");
-    const stale = [];
-    let compared = 0;
-    for (const plugin of readdirSync(plugins).toSorted()) {
-      if (!existsSync(path.join(plugins, plugin, "components/ui/REGISTRY.md"))) continue;
-      for (const name of readdirSync(REGISTRY_DIR).toSorted()) {
-        const item = JSON.parse(readFileSync(path.join(REGISTRY_DIR, name), "utf8"));
-        for (const file of item.files ?? []) {
-          if (typeof file.target !== "string") continue;
-          const copy = path.join(plugins, plugin, file.target);
-          if (!existsSync(copy)) continue;
-          compared += 1;
-          if (readFileSync(copy, "utf8") !== file.content) {
-            stale.push(`plugins/${plugin}/${file.target} (${name})`);
-          }
-        }
-      }
-    }
+    const { compared, stale } = stalePluginCopies(path.resolve(REGISTRY_DIR, "../../.."));
     assert.ok(compared > 0);
     assert.deepEqual(stale, []);
+  });
+
+  test("names the stale copy in another repository's plugins", () => {
+    const [name] = readdirSync(REGISTRY_DIR)
+      .toSorted()
+      .filter((item) =>
+        JSON.parse(readFileSync(path.join(REGISTRY_DIR, item), "utf8")).files?.some(
+          (file) => typeof file.target === "string",
+        ),
+      );
+    const file = JSON.parse(readFileSync(path.join(REGISTRY_DIR, name), "utf8")).files.find(
+      (item) => typeof item.target === "string",
+    );
+    const repo = (content) =>
+      tree({
+        "plugins/1ma-other/components/ui/REGISTRY.md": "",
+        [`plugins/1ma-other/${file.target}`]: content,
+      });
+    assert.deepEqual(stalePluginCopies(repo(file.content)).stale, []);
+    assert.deepEqual(stalePluginCopies(repo(`${file.content}// edited\n`)).stale, [
+      `plugins/1ma-other/${file.target} (${name})`,
+    ]);
   });
 });

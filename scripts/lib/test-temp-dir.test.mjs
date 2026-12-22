@@ -1,21 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { after, describe, test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { parse } from "yaml";
+import { fileURLToPath } from "node:url";
+import { testCommands, withoutOwnTempDir } from "./test-commands.mjs";
 import { MARKER, RUN_PREFIX, STALE_AFTER_MS, removeStaleRuns } from "./test-temp-dir.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -162,56 +153,36 @@ test("a later run removes only folders of runs that are over a day old and gone"
 });
 
 describe("every test command of the repository runs with its own temporary folder", () => {
-  const workspace = parse(readFileSync(path.join(root, "pnpm-workspace.yaml"), "utf8"));
-  const packages = workspace.packages.flatMap((pattern) =>
-    pattern.endsWith("/*")
-      ? readdirSync(path.join(root, pattern.slice(0, -2))).map((name) =>
-          path.join(root, pattern.slice(0, -2), name),
-        )
-      : [path.join(root, pattern)],
-  );
-  const commands = [
-    ...packages
-      .filter((directory) => existsSync(path.join(directory, "package.json")))
-      .map((directory) => {
-        const manifest = JSON.parse(readFileSync(path.join(directory, "package.json"), "utf8"));
-        return {
-          directory,
-          name: `${path.relative(root, directory)} test`,
-          command: manifest.scripts?.test,
-        };
-      })
-      .filter(({ command }) => command !== undefined),
-    {
-      directory: root,
-      name: "test:scripts",
-      command: JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts[
-        "test:scripts"
-      ],
-    },
-  ];
+  const commands = testCommands(root);
 
   test("the workspace has test commands to check", () => {
     assert.ok(commands.length >= 10, commands.map(({ name }) => name).join(", "));
+    assert.ok(commands.some(({ name }) => name === "test:scripts"));
   });
 
-  for (const { directory, name, command } of commands) {
-    test(name, async () => {
-      if (command.startsWith("vitest ")) {
-        const configName = /--config\s+(\S+)/u.exec(command)?.[1] ?? "vitest.config.ts";
-        const { default: config } = await import(
-          pathToFileURL(path.join(directory, configName)).href
-        );
-        const setups = [config.test?.globalSetup ?? []].flat();
-        assert.ok(
-          setups.some((entry) => path.resolve(directory, entry) === helper),
-          `${configName} must list ${path.relative(directory, helper)} in test.globalSetup`,
-        );
-      } else {
-        const [node, wrapper] = command.split(/\s+/u);
-        assert.equal(node, "node", command);
-        assert.equal(path.resolve(directory, wrapper), helper, command);
-      }
-    });
+  for (const item of commands) {
+    test(item.name, async () => assert.equal(await withoutOwnTempDir(item), null));
   }
+
+  test("a command that does not use the helper is named, also in another repository", async () => {
+    const other = mkdtempSync(path.join(scratch, "other-"));
+    const write = (file, text) => {
+      mkdirSync(path.dirname(path.join(other, file)), { recursive: true });
+      writeFileSync(path.join(other, file), text);
+    };
+    write("pnpm-workspace.yaml", 'packages: ["plugins/*"]\n');
+    write(
+      "package.json",
+      JSON.stringify({ scripts: { "test:scripts": `node ${helper} node --test` } }),
+    );
+    write("plugins/bare/package.json", JSON.stringify({ scripts: { test: "node --test" } }));
+    write("plugins/plain/package.json", JSON.stringify({ scripts: { test: "vitest run" } }));
+    write("plugins/plain/vitest.config.ts", "export default { test: {} };\n");
+    write("plugins/quiet/package.json", "{}");
+    const wrong = [];
+    for (const item of testCommands(other)) {
+      if ((await withoutOwnTempDir(item)) !== null) wrong.push(item.name);
+    }
+    assert.deepEqual(wrong.toSorted(), ["plugins/bare test", "plugins/plain test"]);
+  });
 });

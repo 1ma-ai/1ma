@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { deployPlugins, deployable, installedSource, parseArgs } from "./release-linux.mjs";
+import {
+  deployPlugins,
+  deployable,
+  installedSource,
+  parseArgs,
+  strandedPlugins,
+} from "./release-linux.mjs";
 
 const SHA = "8887e030c929493074c2eccd71e0242e209eaa70";
 
@@ -38,6 +44,7 @@ function fakeBb({
   };
 }
 
+const worktree = "/release";
 const entries = [
   { id: "1ma-theme", directory: "/release/plugins/1ma-theme", version: "0.1.0" },
   { id: "1ma-brand", directory: "/release/plugins/1ma-brand", version: "0.3.0" },
@@ -114,7 +121,13 @@ describe("deploying", () => {
   test("a plugin the server does not have stays off it unless named with --add", () => {
     const lines = [];
     const fake = fakeBb({ sources: { "1ma-theme": onServer["1ma-theme"] } });
-    deployPlugins({ entries, replaceManaged: false, bb: fake.bb, log: (line) => lines.push(line) });
+    deployPlugins({
+      worktree,
+      entries,
+      replaceManaged: false,
+      bb: fake.bb,
+      log: (line) => lines.push(line),
+    });
     assert.deepEqual(fake.calls, ["install /release/plugins/1ma-theme"]);
     assert.equal(fake.installed["1ma-brand"], undefined);
     assert.ok(
@@ -123,6 +136,7 @@ describe("deploying", () => {
 
     const added = fakeBb({ sources: { "1ma-theme": onServer["1ma-theme"] } });
     deployPlugins({
+      worktree,
       entries,
       replaceManaged: false,
       add: ["1ma-brand"],
@@ -140,6 +154,7 @@ describe("deploying", () => {
     assert.throws(
       () =>
         deployPlugins({
+          worktree,
           entries,
           replaceManaged: false,
           add: ["1ma-home-dashboard"],
@@ -157,6 +172,7 @@ describe("deploying", () => {
       sources: { "1ma-theme": "builtin:1ma-theme", "1ma-brand": onServer["1ma-brand"] },
     });
     const blocked = deployPlugins({
+      worktree,
       entries,
       replaceManaged: true,
       bb: fake.bb,
@@ -174,7 +190,13 @@ describe("deploying", () => {
         "1ma-brand": "git+https://github.com/1ma-ai/1ma#1ma-brand/v0.3.0",
       },
     });
-    const blocked = deployPlugins({ entries, replaceManaged: false, bb: fake.bb, log: () => {} });
+    const blocked = deployPlugins({
+      worktree,
+      entries,
+      replaceManaged: false,
+      bb: fake.bb,
+      log: () => {},
+    });
     assert.deepEqual(blocked, [
       "1ma-brand (installed from git+https://github.com/1ma-ai/1ma#1ma-brand/v0.3.0)",
     ]);
@@ -188,7 +210,7 @@ describe("deploying", () => {
       failInstall: new Set(["/release/plugins/1ma-brand"]),
     });
     assert.throws(
-      () => deployPlugins({ entries, replaceManaged: true, bb: fake.bb, log: () => {} }),
+      () => deployPlugins({ worktree, entries, replaceManaged: true, bb: fake.bb, log: () => {} }),
       /cannot build \/release\/plugins\/1ma-brand/,
     );
     assert.deepEqual(fake.calls.slice(-3), [
@@ -205,7 +227,7 @@ describe("deploying", () => {
       failInstall: new Set(["/release/plugins/1ma-brand"]),
     });
     assert.throws(
-      () => deployPlugins({ entries, replaceManaged: true, bb: fake.bb, log: () => {} }),
+      () => deployPlugins({ worktree, entries, replaceManaged: true, bb: fake.bb, log: () => {} }),
       /previous source is unknown, so the plugin is not installed now/,
     );
   });
@@ -218,9 +240,83 @@ describe("deploying", () => {
       failInstall: new Set(["/release/plugins/1ma-brand"]),
     });
     assert.throws(() =>
-      deployPlugins({ entries, replaceManaged: false, bb: fake.bb, log: () => {} }),
+      deployPlugins({ worktree, entries, replaceManaged: false, bb: fake.bb, log: () => {} }),
     );
     assert.equal(fake.bb.activeTheme(), "1ma");
     assert.equal(fake.calls.at(-1), "theme 1ma");
+  });
+});
+
+describe("two releases on one server", () => {
+  const moved = { id: "1ma-closed", version: "0.2.0" };
+  const older = [...entries, { ...moved, directory: "/release/plugins/1ma-closed" }];
+  const other = [{ ...moved, directory: "/release-other/plugins/1ma-closed" }];
+  const start = {
+    "1ma-theme": "path:/release/plugins/1ma-theme",
+    "1ma-closed": "path:/release/plugins/1ma-closed",
+  };
+  const listed = (installed) => Object.entries(installed).map(([id, source]) => ({ id, source }));
+  const holds = (release) => (directory) =>
+    release.some((entry) => entry.directory === `/release/${directory}`);
+
+  test("a plugin moved to another release is not taken back by an older commit of this one", () => {
+    const lines = [];
+    const log = (line) => lines.push(line);
+    const { bb, installed } = fakeBb({ sources: start });
+    deployPlugins({
+      worktree: "/release-other",
+      entries: other,
+      replaceManaged: false,
+      add: ["1ma-closed"],
+      bb,
+      log,
+    });
+    assert.equal(installed["1ma-closed"], "path:/release-other/plugins/1ma-closed");
+    deployPlugins({ worktree, entries: older, replaceManaged: true, bb, log });
+    assert.equal(installed["1ma-closed"], "path:/release-other/plugins/1ma-closed");
+    assert.ok(
+      lines.includes(
+        "1ma-closed: installed from /release-other/plugins/1ma-closed, outside this release; left alone, take it over with --add=1ma-closed",
+      ),
+    );
+    assert.deepEqual(
+      strandedPlugins({ installed: listed(installed), worktree, holds: holds(entries) }),
+      [],
+    );
+  });
+
+  test("a directory that only starts like this release's belongs to another one", () => {
+    const { bb, calls } = fakeBb({
+      sources: { "1ma-theme": "path:/release-other/plugins/1ma-theme" },
+    });
+    deployPlugins({ worktree, entries, replaceManaged: false, bb, log: () => {} });
+    assert.deepEqual(calls, []);
+  });
+
+  test("a commit without a plugin that still runs from this release is refused", () => {
+    assert.deepEqual(
+      strandedPlugins({ installed: listed(start), worktree, holds: holds(entries) }),
+      ["1ma-closed"],
+    );
+    assert.deepEqual(
+      strandedPlugins({ installed: listed(start), worktree, holds: holds(older) }),
+      [],
+    );
+  });
+
+  test("plugins from the app, git and npm do not depend on this release", () => {
+    const installed = [
+      { id: "1ma-bots", source: "builtin:1ma-bots" },
+      { id: "one", source: "git:https://example.test/one" },
+      { id: "two", source: "npm:two@1.0.0" },
+    ];
+    assert.deepEqual(strandedPlugins({ installed, worktree, holds: () => false }), []);
+  });
+
+  test("a plugin without a source stops the release instead of being guessed", () => {
+    assert.throws(
+      () => strandedPlugins({ installed: [{ id: "1ma-closed" }], worktree, holds: () => true }),
+      /does not say where 1ma-closed is installed from/,
+    );
   });
 });
