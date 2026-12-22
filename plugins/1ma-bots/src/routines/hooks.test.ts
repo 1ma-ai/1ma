@@ -2,6 +2,7 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { Webhook } from "standardwebhooks";
 import { describe, expect, it } from "vitest";
 import { agentText } from "../../strings.js";
+import { chatSchedules } from "../chat/schedules.js";
 import { DAY_MS } from "../limits.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import {
@@ -659,6 +660,15 @@ describe("an event filter tried on samples", () => {
       ask: () => new Promise(() => {}),
       botOfThread: () => t.bot.id,
       keys: t.keys,
+      chats: chatSchedules({
+        store: t.store,
+        now: () => t.clock.now,
+        policy: () => undefined,
+        timezone: "UTC",
+        lastAnswer: async () => null,
+        paused: () => false,
+        warn: () => {},
+      }),
       warn: () => {},
       github: gitHubHooks({
         store: t.store,

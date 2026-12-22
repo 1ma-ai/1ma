@@ -7,6 +7,7 @@ import { ChatLedger } from "../chat/ledger.js";
 import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
 import { createRoutineScheduler } from "../routines/scheduler.js";
 import { createRoutine, pruneDeletedRuns, routinesOf, runsOf } from "../routines/store.js";
+import { chatSchedules } from "../chat/schedules.js";
 import { packages } from "../packages.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
@@ -297,8 +298,20 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     () => {},
   );
   const templates = packages(bots, () => state.now);
+  // The last answer of each task.
+  const answers = new Map<string, string>();
+  const chats = chatSchedules({
+    store: bots,
+    now: () => state.now,
+    policy: templates.policy,
+    timezone: "Europe/Warsaw",
+    lastAnswer: async (threadId) => answers.get(threadId) ?? null,
+    paused: () => telegram.intakePaused(),
+    warn: (message) => warnings.push(message),
+  });
   const telegram = createTelegram({
     company: { store: bots, policy: templates.policy },
+    schedules: chats,
     db,
     pluginId: PLUGIN,
     now: () => state.now,
@@ -512,6 +525,8 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     warnings,
     bots,
     templates,
+    answers,
+    chats,
     said,
     writes,
     sleeps,
@@ -1416,8 +1431,8 @@ describe("polling", () => {
     const t = setup();
     const store = new TelegramStore(t.db);
     const hash = inputHash("the same words");
-    store.noteInput(hash, "bot_a", "bot_a:1001:dm", t.state.now);
-    store.noteInput(hash, "bot_b", "bot_b:1001:dm", t.state.now);
+    store.noteInput(hash, "bot_a", "bot_a:1001:dm", t.state.now, true);
+    store.noteInput(hash, "bot_b", "bot_b:1001:dm", t.state.now, true);
     expect(
       t.db.prepare("SELECT bot_id, conversation_key FROM telegram_inputs ORDER BY bot_id").all(),
     ).toEqual([
@@ -3623,6 +3638,52 @@ describe("groups", () => {
     expect(controls(t.api.sent().at(-1)!).map((b) => b.text)).toEqual(["Остановить"]);
   });
 
+  // The real scheduler; a started task is idle at once, its answer in `t.answers`.
+  const runner = (t: Setup) => {
+    const runs: string[] = [];
+    const scheduler = createRoutineScheduler({
+      store: t.bots,
+      now: () => t.state.now,
+      pausedAll: async () => false,
+      start: async (task) => {
+        runs.push(task.message);
+        const threadId = `thr_run${runs.length}`;
+        t.owners.set(threadId, task.botId);
+        t.turns.set(threadId, t.telegramTurn(threadId, task.message));
+        return {
+          threadId,
+          settings: {
+            projectId: "proj_a",
+            providerId: null,
+            model: "test",
+            permissionMode: "auto",
+          },
+        };
+      },
+      sleep: async () => {},
+      findStarted: async () => null,
+      task: async (threadId) => ({
+        row: {
+          threadId,
+          status: "idle",
+          queuedWork: "none",
+          hasPendingInteraction: false,
+          archivedAt: null,
+        },
+        below: [],
+      }),
+      stop: async () => {},
+      retryHandoff: async () => ({ kind: "re-run" }),
+      alert: async () => {},
+      notify: async () => {},
+      markDone: () => {},
+      tellChats: () => void t.chats.deliver(),
+      tidy: () => {},
+      warn: (message) => t.warnings.push(message),
+    });
+    return { scheduler, runs };
+  };
+
   it("only lets the responsible person activate, change or stop a company task and sends one result to its group", async () => {
     const t = setup();
     t.state.now = Date.parse("2026-03-06T12:00:00Z");
@@ -3664,46 +3725,7 @@ describe("groups", () => {
     const on = t.api.sent("editMessageText").at(-1)!;
     expect(on.params.text).toContain("<b>Задача включена</b>");
     expect(controls(on).map((b) => b.text)).toEqual(["Остановить"]);
-    const runs: string[] = [];
-    const scheduler = createRoutineScheduler({
-      store: t.bots,
-      now: () => t.state.now,
-      pausedAll: async () => false,
-      start: async (task) => {
-        runs.push(task.message);
-        const threadId = `thr_run${runs.length}`;
-        t.owners.set(threadId, task.botId);
-        t.turns.set(threadId, t.telegramTurn(threadId, task.message));
-        return {
-          threadId,
-          settings: {
-            projectId: "proj_a",
-            providerId: null,
-            model: "test",
-            permissionMode: "auto",
-          },
-        };
-      },
-      sleep: async () => {},
-      findStarted: async () => null,
-      task: async (threadId) => ({
-        row: {
-          threadId,
-          status: "idle",
-          queuedWork: "none",
-          hasPendingInteraction: false,
-          archivedAt: null,
-        },
-        below: [],
-      }),
-      stop: async () => {},
-      retryHandoff: async () => ({ kind: "re-run" }),
-      alert: async () => {},
-      notify: async () => {},
-      markDone: () => {},
-      tidy: () => {},
-      warn: (message) => t.warnings.push(message),
-    });
+    const { scheduler, runs } = runner(t);
     t.state.now = routine().nextRunAt!;
     await scheduler.sweep();
     expect(runs).toEqual(["Check <replies>"]);
@@ -3714,9 +3736,11 @@ describe("groups", () => {
     expect(await sendFile("thr_run1")).toBe("sent");
     // The following Monday is still 09:00 in New York after Sunday's clock change.
     expect(routine().nextRunAt).toBe(Date.parse("2026-03-09T13:00:00Z"));
+    t.answers.set("thr_run1", "Three replies");
     await t.telegram.onIdle("thr_run1", "Three replies");
-    await t.telegram.onIdle("thr_run1", "Duplicate");
     await scheduler.noteChange("thr_run1");
+    await scheduler.noteChange("thr_run1");
+    await t.chats.deliver();
     expect(await sendFile("thr_run1")).toBe(fileAgentText.notThisTurn);
     expect(
       t.api
@@ -3756,7 +3780,8 @@ describe("groups", () => {
     expect(slack.got).toEqual([]);
     const sent = t.api.sent().length;
     await scheduler.noteChange("thr_run2");
-    await t.telegram.onIdle("thr_run2", "Late result");
+    t.answers.set("thr_run2", "Late result");
+    await t.chats.deliver();
     expect(runsOf(t.bots, id).at(-1)?.status).toBe("succeeded");
     expect(t.api.sent()).toHaveLength(sent);
     expect(routinesOf(t.bots, botId)).toHaveLength(0);
@@ -3780,6 +3805,82 @@ describe("groups", () => {
     await scheduler.sweep();
     expect(await fileTool(t, t.telegram.files, undefined, botId)("thr_run3")).toBe("sent");
     expect(t.api.sent("sendDocument").at(-1)?.params.chat_id).toBe(String(OWNER.id));
+  });
+
+  const daily = {
+    name: "Digest",
+    trigger: { type: "schedule", cron: "0 9 * * *", timezone: "Europe/Warsaw" },
+    instructions: "Write the digest",
+  } as const;
+  const withBot = (t: Setup) => {
+    t.bots.create({ name: "Notifier" });
+    t.db.prepare("UPDATE bots SET id = 'bot_a'").run();
+    // The message the routine's card is in.
+    const cardId = (id: string, field: "pending" | "active") =>
+      t.db
+        .prepare<[string], { at: string }>(
+          `SELECT json_extract(${field}, '$.messageId') AS at FROM chat_schedules WHERE routine_id = ?`,
+        )
+        .all(id)
+        .map(({ at }) => Number(at))[0]!;
+    return { routines: () => routinesOf(t.bots, "bot_a"), cardId };
+  };
+
+  it("turns the owner's own request on at once in the group and lets only them stop it", async () => {
+    const t = await inGroup();
+    const { routines, cardId } = withBot(t);
+    await t.deliver(say(t, OWNER, "@notifier_bot a digest every day at nine"));
+    const { threadId, message } = t.started[0]!;
+    t.turns.set(threadId, t.telegramTurn(threadId, message));
+    t.api.calls.splice(0);
+    expect(await t.chats.request(threadId, "bot_a", daily)).toMatchObject({ on: true });
+    const [card] = t.api.sent();
+    expect(card!.params).toMatchObject({
+      chat_id: String(GROUP.id),
+      text: "<b>Задача включена</b>\n<b>Digest</b>\nКаждый день в 09:00",
+    });
+    expect(controls(card!).map((b) => b.text)).toEqual(["Остановить"]);
+    const message_id = cardId(routines()[0]!.id, "active");
+    await tap(t, card!, 0, message_id, IVAN, GROUP);
+    expect(routines()).toMatchObject([{ enabled: true }]);
+    await tap(t, card!, 0, message_id, OWNER, GROUP);
+    expect(routines()).toEqual([]);
+  });
+
+  it("asks the owner in private about another person's request and answers in the group", async () => {
+    const t = await inGroup();
+    const { routines, cardId } = withBot(t);
+    await t.deliver(say(t, IVAN, "@notifier_bot a digest every day at nine"));
+    const { threadId, message } = t.started[0]!;
+    t.turns.set(threadId, t.telegramTurn(threadId, message));
+    t.api.calls.splice(0);
+    expect(await t.chats.request(threadId, "bot_a", daily)).toMatchObject({ on: false });
+    const [card] = t.api.sent();
+    expect(String(card!.params.chat_id)).toBe(String(OWNER.id));
+    expect(card!.params.text).toContain("Запрос от @ivan");
+    const message_id = cardId(routines()[0]!.id, "pending");
+    await tap(t, card!, 0, message_id, IVAN);
+    expect(routines()).toMatchObject([{ enabled: false }]);
+    await tap(t, card!, 0, message_id);
+    expect(routines()).toMatchObject([{ enabled: true }]);
+
+    const { scheduler } = runner(t);
+    t.state.now = routines()[0]!.nextRunAt!;
+    await scheduler.sweep();
+    t.bots.bind("thr_run1", "bot_a", { startedFromBot: false, place: "last" });
+    t.answers.set("thr_run1", "Three news");
+    t.api.calls.splice(0);
+    await scheduler.noteChange("thr_run1");
+    await scheduler.noteChange("thr_run1");
+    await t.chats.deliver();
+    expect(t.api.sent().map((c) => [String(c.params.chat_id), c.params.text])).toEqual([
+      [String(GROUP.id), "<b>Digest</b>\nThree news"],
+    ]);
+    // The group's own task learns of it with the next message, once.
+    await t.deliver(say(t, IVAN, "@notifier_bot and the second?"));
+    await t.deliver(say(t, IVAN, "@notifier_bot thanks"));
+    const later = [...t.started.slice(1), ...t.sentToThreads].map((each) => each.message);
+    expect(later.map((each) => each.includes("Three news"))).toEqual([true, false]);
   });
 
   it("takes a company task only from a real Telegram turn and leaves it off in the company zone", async () => {

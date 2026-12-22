@@ -594,6 +594,19 @@ export function queueManualRun(store: BotStore, routineId: string, now: number):
   });
 }
 
+// The conversation that asked for the routine hears how this run ended
+// (src/chat/schedules.ts).
+function tellChat(store: BotStore, runId: string): void {
+  store.database
+    .prepare(
+      `UPDATE routine_runs SET chat_state = 'to_post'
+       WHERE owner_id = ? AND id = ? AND trigger = 'schedule' AND EXISTS (
+         SELECT 1 FROM chat_schedules s
+         WHERE s.owner_id = routine_runs.owner_id AND s.routine_id = routine_runs.routine_id)`,
+    )
+    .run(store.owner, runId);
+}
+
 export function skipSlot(
   store: BotStore,
   routine: Routine,
@@ -603,7 +616,14 @@ export function skipSlot(
 ): boolean {
   return store.transaction(() => {
     if (!moveOn(store, routine, slot.next, null, now)) return false;
-    insertRun(store, routine.id, { status: "skipped", skipReason: reason, ...slot }, now);
+    const id = insertRun(
+      store,
+      routine.id,
+      { status: "skipped", skipReason: reason, ...slot },
+      now,
+    );
+    // After a slot skipped for an earlier run, that run still speaks.
+    if (reason === "missed" || reason === "daily-cap") tellChat(store, id);
     return true;
   });
 }
@@ -936,6 +956,7 @@ export function finishRun(
       )
       .get(outcome, options.error ?? null, now, store.owner, runId);
     if (ended === undefined) return null;
+    if (outcome !== "skipped") tellChat(store, runId);
     const failures =
       outcome === "succeeded"
         ? "0"

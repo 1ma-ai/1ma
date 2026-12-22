@@ -62,6 +62,7 @@ import { slackApiBase, slackClient, type SlackClient } from "./src/slack/client.
 import { createSlack, SLACK_PATH, SLACK_TOOLS, slackAllowBase } from "./src/slack/service.js";
 import { FILE_TOOLS, sendFileTool } from "./src/chat/send-file.js";
 import { ChatLedger } from "./src/chat/ledger.js";
+import { chatSchedules } from "./src/chat/schedules.js";
 import type { StopHost } from "./src/chat/stop.js";
 import { pluginInputsOf, turnRequests, TURN_EVENT_TYPES } from "./src/chat/turns.js";
 import type { PromptResolution } from "./src/chat/prompts.js";
@@ -2072,6 +2073,15 @@ export default function botsPlugin(
   bb.http.route("POST", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
   bb.http.route("GET", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
 
+  const chats = chatSchedules({
+    store,
+    now,
+    policy: templates.policy,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    lastAnswer: async (threadId) => (await bb.sdk.threads.output({ threadId })).output,
+    paused: () => telegram.intakePaused(),
+    warn: (message) => bb.log.warn(message),
+  });
   const routines = createRoutineScheduler({
     store,
     now,
@@ -2090,7 +2100,7 @@ export default function botsPlugin(
               event: agentText.routines.event,
               noFields: agentText.routines.eventNoFields,
             })
-          : routine.message;
+          : [routine.message, chats.note(routine)].filter((part) => part !== null).join("\n\n");
       try {
         const { threadId } = await launch(
           routine.botId,
@@ -2150,6 +2160,7 @@ export default function botsPlugin(
       });
     },
     markDone: (threadId) => store.complete(threadId),
+    tellChats: () => void chats.deliver(),
     // Old events and runs go by time, and a key no event routine signs with goes.
     tidy: () => {
       pruneEvents(store, now());
@@ -2250,6 +2261,7 @@ export default function botsPlugin(
     botOfThread: requireBot,
     keys: routineKeyFiles,
     github: gitHub,
+    chats,
     warn: (message: string) => bb.log.warn(message),
   };
   for (const tool of [...routineTools(routineHost), coworkerRoutinesTool(routineHost)])
@@ -2373,6 +2385,7 @@ export default function botsPlugin(
 
   const telegram = createTelegram({
     company: { store, policy: templates.policy },
+    schedules: chats,
     outward: {
       timezone: (botId, tool) => {
         const policy = templates.policy(botId);
@@ -2461,6 +2474,7 @@ export default function botsPlugin(
   const slackWarn = (message: string) => bb.log.warn(message);
   const slack = createSlack({
     db,
+    schedules: chats,
     pluginId: bb.pluginId,
     now,
     sleep,

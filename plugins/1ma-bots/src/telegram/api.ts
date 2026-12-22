@@ -188,6 +188,8 @@ export interface TelegramMessage {
   // The owner picked people in Telegram's contact picker (KeyboardButtonRequestUsers).
   contact?: { user_id?: number; phone_number: string };
   users_shared?: { request_id: number; users: TelegramSharedUser[] };
+  // Someone else wrote it: the sender only passed it on.
+  forward_origin?: { type: string };
   // In groups (step 4).
   reply_to_message?: TelegramMessage;
   message_thread_id?: number;

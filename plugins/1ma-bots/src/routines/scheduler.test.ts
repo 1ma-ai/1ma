@@ -126,6 +126,7 @@ function setup() {
       calls.pushes.push(push);
     },
     markDone: (threadId) => calls.done.push(threadId),
+    tellChats: () => {},
     tidy: () => pruneEvents(store, clock.now),
     warn: () => {},
   };

@@ -28,6 +28,7 @@ import {
 import { randomLook } from "./appearance.js";
 import { avatarDataUrl, legacyOf, lookOf, lookOfBot } from "./avatar.js";
 import { CHAT_LEDGER_BOT_TABLES, CHAT_LEDGER_TABLES } from "./chat/ledger.js";
+import { CHAT_SCHEDULE_TABLES } from "./chat/schedule-tables.js";
 import { BotsError } from "./errors.js";
 import { HOUR_MS, SECTIONS_MAX } from "./limits.js";
 import {
@@ -266,6 +267,7 @@ export const MIGRATIONS = [
     PRIMARY KEY (owner_id, routine_id),
     FOREIGN KEY (owner_id, routine_id) REFERENCES routines(owner_id, id) ON DELETE CASCADE
   );`,
+  CHAT_SCHEDULE_TABLES,
 ];
 
 interface SummaryRow {

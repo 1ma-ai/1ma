@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import {
+  agentText,
   fileAgentText as fileText,
   slackAgentText as text,
   slackLanguage,
@@ -11,6 +12,7 @@ import {
 import { BotsError } from "../errors.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
 import type { ChatFile, TaskAttachment } from "../chat/attach.js";
+import type { CardAction, ChatSchedules } from "../chat/schedules.js";
 import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
@@ -42,10 +44,13 @@ import {
   PRESS,
   promptButtons,
   promptMessage,
+  resultTitle,
   strangerNote,
+  TASK_PRESS,
   withoutButtons,
   type PromptMessage,
 } from "./prompts.js";
+import { slackSchedules } from "./schedules.js";
 import {
   allowPage,
   createdApp,
@@ -54,6 +59,7 @@ import {
   personOf,
   rotateConfigToken,
   slackManifest,
+  timezoneOf,
 } from "./setup.js";
 import {
   accessHold,
@@ -178,6 +184,7 @@ export interface SlackHost {
   // The request's status, or null when it is gone.
   interactionStatus(threadId: string, interactionId: string): Promise<string | null>;
   stops: StopHost;
+  schedules: ChatSchedules;
 }
 
 // What the plugin reads of a request a task waits on.
@@ -279,6 +286,9 @@ const languageOfRequest = (request: Request) =>
 
 export function createSlack(host: SlackHost) {
   const store = new SlackStore(host.db);
+  const tasks = host.schedules;
+  // People's zones in Slack, looked up once an hour.
+  const zones = new Map<string, { zone: string | null; at: number }>();
   const loops = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const live = new Set<string>();
   // Nonces of gateway checks in flight, with the app address each went to.
@@ -304,12 +314,15 @@ export function createSlack(host: SlackHost) {
   };
 
   // Markdown in markdown blocks, or one file when that would be many messages.
-  // In a channel, always inside the conversation's thread.
+  // In a channel, always inside the conversation's thread. A scheduled task's
+  // result has its name above it; `sent` is called once a part went.
   const deliver = async (
     api: SlackApi,
     channel: string,
     markdown: string,
     threadTs: string | null = null,
+    title: string | null = null,
+    sent: () => void = () => {},
   ) => {
     const shown = redactLocalPaths(markdown);
     const parts = chunkMarkdown(shown);
@@ -320,19 +333,25 @@ export function createSlack(host: SlackHost) {
         threadTs,
         name: "reply.md",
         content: shown,
-        comment: buildReplyDocumentSummary(shown),
+        comment: [...(title === null ? [] : [title]), buildReplyDocumentSummary(shown)].join("\n"),
       });
+      sent();
       return;
     }
-    for (const part of parts)
+    for (const [index, part] of parts.entries()) {
       await api.call("chat.postMessage", {
         channel,
         ...(threadTs !== null && { thread_ts: threadTs }),
         text: part,
-        blocks: [{ type: "markdown", text: part }],
+        blocks: [
+          ...(title === null || index > 0 ? [] : [resultTitle(title)]),
+          { type: "markdown", text: part },
+        ],
         unfurl_links: false,
         unfurl_media: false,
       });
+      sent();
+    }
   };
 
   // One message is handed over once, whichever event or delivery brings it.
@@ -493,7 +512,7 @@ export function createSlack(host: SlackHost) {
       throw error;
     }
     host.db.transaction(() => {
-      store.noteInput(sent, app.botId, key, host.now());
+      store.noteInput(sent, app.botId, key, host.now(), false);
       store.delivered(sent, app.botId);
     })();
     return true;
@@ -517,7 +536,7 @@ export function createSlack(host: SlackHost) {
       : dmKey(app.botId, app.teamId, channel);
     const identity = messageId(channel, ts);
     if (store.wasDelivered(identity, app.botId)) return false;
-    store.noteInput(identity, app.botId, key, host.now());
+    store.noteInput(identity, app.botId, key, host.now(), false);
     const language = person === null ? owner.language : person.language;
     const requester: InputRequester = person === null ? { owner: true } : { userId: person.userId };
     const notes =
@@ -559,13 +578,17 @@ export function createSlack(host: SlackHost) {
           : text.fromPerson(inlineUntrusted(whoOf(person)), person.kind, channel, ts);
     const body = kept === "" ? [] : [person === null ? kept : fenceQuotedText(kept)];
     const bare = bareOf(message);
+    const zone = await zoneOf(app, message.user);
+    const results = tasks.results({ botId: app.botId, key });
     const compose = (context: string[], note: string | null) =>
       [
         header,
+        ...(zone === null || zone === tasks.timezone ? [] : [text.timezone(zone)]),
         ...context,
         ...body,
         ...(cut ? [text.cut(TEXT_MAX)] : []),
         ...notes.map((note) => fileLine(note, told, heard)),
+        ...(results === null ? [] : [results.text]),
         ...(note === null ? [] : [note]),
       ].join("\n");
     const full = compose(
@@ -591,6 +614,8 @@ export function createSlack(host: SlackHost) {
       host.botOfThread(linked.threadId) === app.botId &&
       store.conversation(key)?.threadId === linked.threadId;
     let sent = full;
+    // The owner's own words and nothing quoted from others.
+    const owned = person === null && !bare;
     // What the task now holds and the message's claim are kept together, so a
     // stop between them cannot hand the message over again after a restart.
     const claimed = (keep: () => void) =>
@@ -608,9 +633,12 @@ export function createSlack(host: SlackHost) {
       const attached = files.length === 0 ? [] : await host.attachTo(linked.threadId, files);
       if (!stillLinked()) return "gone";
       if (!allowed()) return "denied";
-      store.noteInput(inputHash(full), app.botId, key, host.now(), requester);
+      store.noteInput(inputHash(full), app.botId, key, host.now(), owned, requester);
       await host.sendToThread(linked.threadId, full, attached);
-      claimed(() => store.touch(key, linked.threadId, host.now(), language));
+      claimed(() => {
+        store.touch(key, linked.threadId, host.now(), language);
+        results?.handed();
+      });
       return "sent";
     };
     const into = await intoLinked();
@@ -632,7 +660,8 @@ export function createSlack(host: SlackHost) {
               : text.bareMention;
         sent = compose(before.lines, note);
       }
-      store.noteInput(inputHash(sent), app.botId, key, host.now(), requester);
+      const alone = owned && (before === null || before.lines.length === 0);
+      store.noteInput(inputHash(sent), app.botId, key, host.now(), alone, requester);
       const named = [kept, before?.first ?? "", files[0]?.name ?? ""].find((each) => each !== "");
       const title = text.title((named ?? "").replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
       const threadId = await host.startThread(app.botId, sent, title, files, allowed);
@@ -640,7 +669,7 @@ export function createSlack(host: SlackHost) {
         store.delivered(identity, app.botId);
         return false;
       }
-      claimed(() =>
+      claimed(() => {
         store.link(
           {
             key,
@@ -651,8 +680,9 @@ export function createSlack(host: SlackHost) {
             language,
           },
           host.now(),
-        ),
-      );
+        );
+        results?.handed();
+      });
     }
     // Orca's working sign: 👀 until the answer, then ✅.
     store.working(app.botId, inputHash(sent), channel, ts);
@@ -675,6 +705,23 @@ export function createSlack(host: SlackHost) {
       user,
       app.teamId,
     );
+
+  // Where a writer's clock is, for a reminder they ask for; a look that fails
+  // leaves the message as it is.
+  const zoneOf = async (app: SlackApp, user: string) => {
+    const key = `${app.teamId}:${user}`;
+    const known = zones.get(key);
+    if (known !== undefined && host.now() - known.at < HOUR_MS) return known.zone;
+    try {
+      const zone = timezoneOf(
+        await watched(app, () => apiOf(app).call("users.info", { user, include_locale: true })),
+      );
+      zones.set(key, { zone, at: host.now() });
+      return zone;
+    } catch {
+      return known?.zone ?? null;
+    }
+  };
 
   // The bot's DM with someone, opened when it is not yet.
   const dmOf = async (app: SlackApp, user: string) => {
@@ -759,7 +806,7 @@ export function createSlack(host: SlackHost) {
     const language = slackText[slackLanguage((person ?? app.owner!).language)];
     const identity = messageId(message.channel, message.ts);
     const done = () => {
-      store.noteInput(identity, app.botId, key, host.now());
+      store.noteInput(identity, app.botId, key, host.now(), false);
       store.delivered(identity, app.botId);
     };
     const reply = (line: string) =>
@@ -1065,6 +1112,22 @@ export function createSlack(host: SlackHost) {
     if (decide !== null) {
       if (user !== app.owner.userId) return;
       return onDecide(owned, body, { channel, ts }, decide[1] === "allow", decide[2]!);
+    }
+    const task = TASK_PRESS.exec(action);
+    if (task !== null) {
+      if (user !== app.owner.userId) return;
+      const at = { chatId: channel, messageId: ts };
+      if (await tasks.press("slack", app.botId, at, task[1] as CardAction, task[2]!)) return;
+      const thread = textOf(field(field(body, "message"), "thread_ts"));
+      await bestEffort(app, () =>
+        apiOf(app).call("chat.postEphemeral", {
+          channel,
+          user,
+          text: slackText[slackLanguage(owned.owner.language)].closed,
+          ...(thread !== null && { thread_ts: thread }),
+        }),
+      );
+      return;
     }
     const press = PRESS.exec(action);
     if (press === null) return;
@@ -1445,12 +1508,43 @@ export function createSlack(host: SlackHost) {
     return { ...turn, writer, requester };
   };
 
+  const sendRefusal = (error: SlackApiError) =>
+    new BotsError("conflict", text.sendFailed(error.reason));
+  tasks.use(
+    slackSchedules(host, store, {
+      api: apiOf,
+      watched,
+      answering,
+      deliver: (api, place, title, markdown, sent) =>
+        deliver(api, place.chatId, markdown, place.threadTs, title, sent),
+      refusal: sendRefusal,
+      whoOf,
+      failedLine: (app, { key, chatId }) => {
+        const conversation = store.conversation(key);
+        return (
+          conversation === null ? languageOfChannel(app, chatId) : languageOf(app, conversation)
+        ).taskFailed;
+      },
+    }),
+  );
+
   const files: FileChannel = {
     name: "slack",
     async target(threadId, botId): Promise<FileTarget> {
       const app = store.app(botId);
       if (app === null) return { kind: "absent" };
-      if (store.conversationOfThread(threadId, botId) === null) return { kind: "unlinked" };
+      if (store.conversationOfThread(threadId, botId) === null) {
+        const task = tasks.destination(threadId);
+        if (task === undefined) return { kind: "unlinked" };
+        if (task === null) return { kind: "refused" };
+        if (task.channel !== "slack") return { kind: "unlinked" };
+        const { key, chatId, threadTs } = task.place;
+        return {
+          kind: "chat",
+          where: `slack:${key}:${app.botToken}`,
+          send: (file) => sendFile(app, chatId, threadTs, file),
+        };
+      }
       const turn = await turnWriter(threadId, botId);
       if (turn === null) return { kind: "refused" };
       const { app: current, conversation, writer } = turn;
@@ -2019,6 +2113,7 @@ export function createSlack(host: SlackHost) {
         if (store.app(botId) === null) throw new BotsError("not_found", text.notConnected);
         await stopLoop(botId);
         store.forget(botId);
+        tasks.forget("slack", botId);
         return JSON.stringify({ disconnected: true, next: text.disconnected });
       },
     }),
@@ -2043,6 +2138,8 @@ export function createSlack(host: SlackHost) {
       parameters: z.object({ text: z.string().trim().min(1).max(TEXT_MAX) }),
       execute: async ({ text: message }, ctx) => {
         const botId = host.requireBot(ctx.threadId);
+        if (tasks.postsItself(ctx.threadId))
+          throw new BotsError("conflict", agentText.routines.postedToChat);
         const app = store.app(botId);
         if (app === null) throw new BotsError("not_found", text.notConnected);
         if (app.state === "token_revoked") throw new BotsError("conflict", text.stopped);
@@ -2165,6 +2262,7 @@ export function createSlack(host: SlackHost) {
           }
           const removed = store.removePerson(botId, app.teamId, user);
           if (removed === null) throw new BotsError("not_found", text.notAPerson);
+          tasks.forget("slack", botId, { requesterId: user });
           const closed = slackText[slackLanguage(removed.person.language)].closed;
           for (const prompt of removed.prompts) await closeMessage(app, prompt, closed);
           return JSON.stringify({

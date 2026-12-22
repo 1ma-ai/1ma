@@ -1239,6 +1239,7 @@ export class SlackStore {
     botId: string,
     key: string,
     at: number,
+    ownWords: boolean,
     requester: InputRequester | null = null,
   ): void {
     this.db
@@ -1249,7 +1250,7 @@ export class SlackStore {
       )
       .run(botId, hash, key, at, requester === null ? null : JSON.stringify(requester));
     this.db.prepare("DELETE FROM slack_inputs WHERE created_at < ?").run(at - INPUTS_KEPT_MS);
-    keepChatInput(this.db, botId, hash, at);
+    keepChatInput(this.db, botId, hash, at, ownWords);
   }
 
   delivered(hash: string, botId: string): void {

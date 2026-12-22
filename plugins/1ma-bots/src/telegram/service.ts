@@ -13,9 +13,11 @@ import {
   tools as proposalTools,
   type ProposalTool,
 } from "../outward/connectors.js";
-import { telegramSource, schedules, proposedTask, type Company } from "./proposals.js";
+import { proposedTask, type CardAction, type ChatSchedules } from "../chat/schedules.js";
+import { telegramSchedules, telegramSource, type Company } from "./schedules.js";
 import { PHONE_NAME, phoneHash } from "./provision.js";
 import {
+  agentText,
   outwardAgentText,
   packageText,
   scheduleAlertText,
@@ -139,6 +141,7 @@ export interface TelegramHost {
   // A turn the owner opened by writing in 1ma, in a task no routine started.
   mayConfirm(threadId: string): Promise<boolean>;
   company?: Company;
+  schedules: ChatSchedules;
   outward?: OutwardHost;
   allGroupMembers?(botId: string): boolean;
   storage(threadId: string): Promise<{ hostId: string; root: string }>;
@@ -297,7 +300,7 @@ export function createTelegram(host: TelegramHost) {
   let serving: AbortSignal | null = null;
 
   const apiOf = (bot: TelegramBot): TelegramApi => telegramApi(bot.token, host.fetch, host.apiBase);
-  const tasks = schedules(host, store, apiOf);
+  const tasks = host.schedules;
   const isCompany = (bot: TelegramBot) => host.company?.policy(bot.botId)?.id === "team-assistant";
   // An album's messages, kept with the one that stands for it (the one with
   // the caption) while it is handled.
@@ -428,7 +431,7 @@ export function createTelegram(host: TelegramHost) {
     // line that says who wrote.
     const where = group === null ? [] : [text.groupTitle(inlineUntrusted(group.title))];
     if (isCompany(bot)) {
-      const names = tasks.activeNames(bot.botId, message.chat.id);
+      const names = tasks.activeNames("telegram", bot.botId, String(message.chat.id));
       if (names.length) where.push(text.activeTasks(names.map((name) => inlineUntrusted(name))));
     }
     const full = [
@@ -461,7 +464,18 @@ export function createTelegram(host: TelegramHost) {
     // The same message again (under a new update id, or after a restart that
     // came before the update was marked handled) is not handed over twice.
     if (store.wasDelivered(hash, bot.botId)) return;
-    store.noteInput(hash, bot.botId, key, host.now(), message.from && personOf(message.from));
+    const results = tasks.results({ botId: bot.botId, key });
+    const given = results === null ? full : `${full}\n\n${results.text}`;
+    const ownWords = person === null && !parts.some((part) => part.forward_origin !== undefined);
+    for (const input of new Set([hash, inputHash(given)]))
+      store.noteInput(
+        input,
+        bot.botId,
+        key,
+        host.now(),
+        ownWords,
+        message.from && personOf(message.from),
+      );
     const linked = store.conversation(key);
     const stillLinked = () =>
       linked !== null &&
@@ -474,7 +488,7 @@ export function createTelegram(host: TelegramHost) {
       if (!stillLinked()) return false;
       const attached = files.length === 0 ? [] : await host.attachTo(linked.threadId, files);
       if (!stillLinked()) return false;
-      await host.sendToThread(linked.threadId, full, attached);
+      await host.sendToThread(linked.threadId, given, attached);
       store.touch(key, linked.threadId, host.now());
       return true;
     };
@@ -482,10 +496,11 @@ export function createTelegram(host: TelegramHost) {
       if (linked !== null) store.unlink(key);
       const named = kept === "" ? (files[0]?.name ?? "") : kept;
       const title = text.title(named.replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
-      const threadId = await host.startThread(bot.botId, full, title, files);
+      const threadId = await host.startThread(bot.botId, given, title, files);
       store.link({ key, botId: bot.botId, chatId: message.chat.id, threadId }, host.now());
     }
     store.delivered(hash, bot.botId);
+    results?.handed();
     if (group !== null) {
       for (const part of parts)
         store.noteMessage(bot.botId, message.chat.id, part.message_id, key, host.now());
@@ -789,6 +804,7 @@ export function createTelegram(host: TelegramHost) {
       const language = languageOfChat(bot, from);
       for (const prompt of store.moveGroup(bot.botId, from, to))
         await closeMessage(bot, prompt, language.closed);
+      tasks.moveChat("telegram", bot.botId, String(from), String(to));
     };
     if (message.migrate_from_chat_id !== undefined)
       await move(message.migrate_from_chat_id, chatId);
@@ -922,6 +938,7 @@ export function createTelegram(host: TelegramHost) {
       const language = languageOfChat(bot, chatId);
       for (const prompt of store.leaveGroup(bot.botId, chatId))
         await closeMessage(bot, prompt, language.closed);
+      tasks.forget("telegram", bot.botId, { chatId: String(chatId) });
       if (!joined) return;
     }
     if (store.group(bot.botId, chatId) !== null) return;
@@ -1070,6 +1087,7 @@ export function createTelegram(host: TelegramHost) {
     const language = languageOfChat(bot, query.from.id);
     const removed = store.removePerson(bot.botId, tgId);
     if (removed !== null) {
+      tasks.forget("telegram", bot.botId, { requesterId: String(tgId) });
       const theirs = telegramText[telegramLanguage(removed.person.language || bot.owner?.language)];
       for (const prompt of removed.prompts) await closeMessage(bot, prompt, theirs.closed);
     }
@@ -1260,15 +1278,18 @@ export function createTelegram(host: TelegramHost) {
     const data = query.data ?? "";
     const task = /^t([ads]):([a-f0-9]{32})$/u.exec(data);
     if (task) {
-      if (
-        query.from.id !== bot.owner.tgId ||
-        query.message?.chat.type !== "private" ||
-        query.message.chat.id !== bot.owner.tgId
-      )
-        return answer();
-      const answered = answer();
-      await tasks.press(bot, query.message.message_id, task[1]!, task[2]!);
-      return answered;
+      if (query.from.id !== bot.owner.tgId || query.message === undefined) return answer();
+      const at = {
+        chatId: String(query.message.chat.id),
+        messageId: String(query.message.message_id),
+      };
+      let stands = true;
+      try {
+        stands = await tasks.press("telegram", bot.botId, at, task[1] as CardAction, task[2]!);
+      } finally {
+        await answer(stands ? undefined : languageOfChat(bot, query.from.id).closed);
+      }
+      return;
     }
     const action = OUTWARD_PRESS.exec(query.data ?? "");
     if (action) {
@@ -1722,19 +1743,6 @@ export function createTelegram(host: TelegramHost) {
     reported(threadId, async () => {
       await settle(threadId);
       if (lastText === null || lastText.trim() === "") return;
-      const result = intakePaused() ? null : tasks.result(threadId);
-      if (result) {
-        const { bot, conversation, title } = result;
-        await deliver(
-          apiOf(bot),
-          conversation.chatId,
-          lastText,
-          { replyTo: null, topic: topicOf(conversation.key) },
-          (id) => noteSent(bot, conversation, [id]),
-          title,
-        );
-        return;
-      }
       const found = await answering(threadId, { ended: true });
       if (found === null) return;
       const { bot, conversation } = found;
@@ -1792,6 +1800,27 @@ export function createTelegram(host: TelegramHost) {
         error.status === null ? error.description : `${error.status} ${error.description}`,
       ),
     );
+  tasks.use(
+    telegramSchedules(host, store, {
+      apiOf,
+      placed: (key) => placed({ replyTo: null, topic: topicOf(key) }),
+      deliver: (bot, conversation, title, markdown, sent) =>
+        deliver(
+          apiOf(bot),
+          conversation.chatId,
+          markdown,
+          { replyTo: null, topic: topicOf(conversation.key) },
+          (id) => {
+            sent();
+            noteSent(bot, conversation, [id]);
+          },
+          title,
+        ),
+      noteSent,
+      refusal,
+      failedLine: (bot, chatId) => languageOfChat(bot, chatId).taskFailed,
+    }),
+  );
   // A caption as Telegram HTML, like a reply; plain when the HTML is too long.
   const captionOf = (caption: string | null): Record<string, string> => {
     if (caption === null) return {};
@@ -1843,16 +1872,17 @@ export function createTelegram(host: TelegramHost) {
       if (store.conversationOfThread(threadId, botId) === null) {
         const task = tasks.destination(threadId);
         if (task === undefined) return { kind: "unlinked" };
-        if (task === null || task.run.status !== "running" || intakePaused())
-          return { kind: "refused" };
-        const { bot: current, conversation } = task;
+        if (task === null) return { kind: "refused" };
+        if (task.channel !== "telegram") return { kind: "unlinked" };
+        const { key } = task.place;
+        const conversation = { botId, key, chatId: Number(task.place.chatId), threadId };
         return {
           kind: "chat",
           where: `telegram:${conversation.key}`,
           send: async (file) => {
-            const topic = topicOf(conversation.key);
-            const id = await sendFile(current, conversation.chatId, { replyTo: null, topic }, file);
-            noteSent(current, conversation, [id]);
+            const place = { replyTo: null, topic: topicOf(key) };
+            const id = await sendFile(bot, conversation.chatId, place, file);
+            noteSent(bot, conversation, [id]);
           },
         };
       }
@@ -2006,7 +2036,8 @@ export function createTelegram(host: TelegramHost) {
       name: "bot_propose_task",
       description: packageText.taskTool,
       parameters: proposedTask,
-      execute: (input, ctx) => tasks.propose(ctx.threadId, proposedTask.parse(input)),
+      execute: (input, ctx) =>
+        tasks.propose(ctx.threadId, host.requireBot(ctx.threadId), proposedTask.parse(input)),
     }),
     tool({
       name: proposalTools.email,
@@ -2097,6 +2128,7 @@ export function createTelegram(host: TelegramHost) {
             }),
           );
         store.forget(botId);
+        tasks.forget("telegram", botId);
         clearPairing(botId);
         return JSON.stringify({
           disconnected: bot.username,
@@ -2110,6 +2142,8 @@ export function createTelegram(host: TelegramHost) {
       parameters: z.object({ text: z.string().trim().min(1).max(TEXT_MAX) }),
       execute: async ({ text: message }, ctx) => {
         const botId = host.requireBot(ctx.threadId);
+        if (tasks.postsItself(ctx.threadId))
+          throw new BotsError("conflict", agentText.routines.postedToChat);
         const bot = connectedBot(botId);
         if (bot.owner === null) throw new BotsError("conflict", text.noOwner);
         if (bot.state !== "connected") throw new BotsError("conflict", text.stopped(bot.state));

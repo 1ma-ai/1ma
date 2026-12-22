@@ -61,6 +61,8 @@ export interface RoutineHost {
   alert(alert: ScheduleAlert): Promise<void>;
   notify(push: { title: string; body: string; threadId?: string }): Promise<void>;
   markDone(threadId: string): void;
+  // Posts the results waiting for the chats that asked for them.
+  tellChats(): void;
   // Drops what outlived its time, whatever else runs or is paused.
   tidy(): void;
   warn(message: string): void;
@@ -174,6 +176,7 @@ export function createRoutineScheduler(host: RoutineHost) {
     const failures = data.finishRun(store, run.id, outcome, host.now(), { error });
     seen.delete(run.id);
     if (failures === null) return;
+    host.tellChats();
     if (failures >= FAILURES_TO_PAUSE) {
       const routine = data.getRoutine(store, run.routineId);
       if (routine === null) return;
@@ -195,6 +198,7 @@ export function createRoutineScheduler(host: RoutineHost) {
       }) === null
     )
       return;
+    host.tellChats();
     const push = pushFor(routine);
     await pause(
       routine,
@@ -326,12 +330,17 @@ export function createRoutineScheduler(host: RoutineHost) {
         if (
           data.finishRun(store, run.id, "failed", now, { error: "task-gone", uncounted: true }) !==
           null
-        )
+        ) {
+          host.tellChats();
           await alertRun(run, "failed");
+        }
         seen.delete(run.id);
         return;
       case "done":
-        if (data.finishRun(store, run.id, "succeeded", now) !== null) host.markDone(threadId);
+        if (data.finishRun(store, run.id, "succeeded", now) !== null) {
+          host.markDone(threadId);
+          host.tellChats();
+        }
         seen.delete(run.id);
         return;
       case "pending":
@@ -382,6 +391,8 @@ export function createRoutineScheduler(host: RoutineHost) {
     } catch (error) {
       host.warn(`routine events not tidied: ${messageOf(error)}`);
     }
+    // Also what a restart or a refusing chat app left.
+    host.tellChats();
     const pausedAll = await host.pausedAll();
     track();
     for (const run of data.openRuns(store)) {
@@ -409,8 +420,10 @@ export function createRoutineScheduler(host: RoutineHost) {
         continue;
       }
       if (slot.missed) {
-        if (data.skipSlot(store, routine, slot, "missed", now))
+        if (data.skipSlot(store, routine, slot, "missed", now)) {
+          host.tellChats();
           await alert({ ...routine, nextRunAt: slot.next }, "missed", slot.scheduledFor);
+        }
         continue;
       }
       if (started > 0 && data.activeRunCount(store) < data.RUNNING_MAX) {
@@ -420,7 +433,7 @@ export function createRoutineScheduler(host: RoutineHost) {
       // Read after the pause between starts: a run the owner started meanwhile counts.
       const at = host.now();
       if (data.runsInLastDay(store, at) >= data.DAILY_RUNS_MAX) {
-        data.skipSlot(store, routine, slot, "daily-cap", at);
+        if (data.skipSlot(store, routine, slot, "daily-cap", at)) host.tellChats();
         continue;
       }
       if (data.activeRunCount(store) >= data.RUNNING_MAX) continue;

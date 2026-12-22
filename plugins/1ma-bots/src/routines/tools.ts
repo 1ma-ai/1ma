@@ -52,6 +52,7 @@ import {
 } from "./schedule.js";
 import { languageOf, type RoutineScheduler } from "./scheduler.js";
 import * as data from "./store.js";
+import type { ChatSchedules } from "../chat/schedules.js";
 import type { Routine, StartSettings } from "./store.js";
 
 export const PROPOSALS_PER_BOT_MAX = data.PROPOSALS_PER_BOT_MAX;
@@ -92,6 +93,8 @@ export interface RoutineToolHost {
   botOfThread(threadId: string): string;
   keys: RoutineKeys;
   github: GitHubHooks;
+  // Routines asked for in Telegram and Slack.
+  chats: ChatSchedules;
   warn(message: string): void;
 }
 
@@ -108,6 +111,14 @@ export interface RoutineTool<Schema extends z.ZodType = z.ZodType> {
 
 const tool = <Schema extends z.ZodType>(definition: RoutineTool<Schema>) =>
   definition as unknown as RoutineTool;
+
+// In a turn from a chat: the bot and its routines that chat may see, so one
+// person's requests stay out of another's conversation. Null elsewhere.
+const inChat = async ({ store, chats }: RoutineToolHost, threadId: string) => {
+  const botId = store.botOfThread(threadId);
+  const routines = botId === null ? null : await chats.visible(threadId, botId);
+  return botId === null || routines === null ? null : { botId, routines };
+};
 
 const OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/iu;
 
@@ -722,7 +733,15 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       parameters: z.object({
         bot: z.string().trim().min(1).optional().describe("A bot's id or name."),
       }),
-      execute: ({ bot }) => {
+      execute: async ({ bot }, ctx) => {
+        const seen = await inChat(host, ctx.threadId);
+        if (seen !== null)
+          return JSON.stringify({
+            routines: data
+              .routinesOf(store, seen.botId)
+              .filter(({ id }) => seen.routines.has(id))
+              .map((routine) => listed(routine, true)),
+          });
         if (bot !== undefined) {
           const botId = resolveBot(store, bot);
           return JSON.stringify({
@@ -739,7 +758,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
     }),
     tool({
       name: "routine_create",
-      description: agentText.tools.routineCreate,
+      description: `${agentText.tools.routineCreate} ${agentText.tools.routineCreateInChat(host.chats.timezone)}`,
       parameters: z.object({
         bot: z.string().trim().min(1).describe("The bot's id or name."),
         name: botNameSchema.describe("A short name the owner recognises."),
@@ -769,6 +788,22 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
           throw new BotsError("invalid", agentText.routines.noFilterFields);
         const trigger = input.onEvent === true ? eventTriggerOf(input) : triggerOf(input);
         settingsOf(botId);
+        const branchNote =
+          store.get(botId).newChat.workplace === "branch"
+            ? `\n${agentText.routines.branchWorkplace}`
+            : "";
+        if (trigger.type !== "event" && botId === store.botOfThread(ctx.threadId)) {
+          const { name, message: instructions } = input;
+          const asked = await host.chats.request(ctx.threadId, botId, {
+            name,
+            trigger,
+            instructions,
+          });
+          if (asked !== null) {
+            const say = asked.on ? agentText.routines.chatOn : agentText.routines.chatAsked;
+            return say(name, asked.routine.id) + branchNote;
+          }
+        }
         const mayConfirm = await host.mayConfirm(ctx.threadId);
         if (!mayConfirm && data.openProposalsOf(store, botId) >= PROPOSALS_PER_BOT_MAX)
           throw new BotsError(
@@ -787,10 +822,7 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
           },
           host.now(),
         );
-        const note =
-          store.get(botId).newChat.workplace === "branch"
-            ? `\n${agentText.routines.branchWorkplace}`
-            : "";
+        const note = branchNote;
         if (isEvent(routine)) {
           if (routine.trigger.signature.scheme === "github")
             return mayConfirm
@@ -903,8 +935,12 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
       name: "routine_pause",
       description: agentText.tools.routinePause,
       parameters: z.object({ routine: routineId }),
-      execute: ({ routine: id }) => {
+      execute: async ({ routine: id }, ctx) => {
+        const seen = await inChat(host, ctx.threadId);
+        if (seen !== null && !seen.routines.has(id))
+          throw new BotsError("not_found", agentText.routines.noRoutine(id));
         const routine = actions.turnOff(id, "agent");
+        await host.chats.pausedByAgent(id);
         return agentText.routines.paused(routine.name, routine.id);
       },
     }),
@@ -1065,10 +1101,14 @@ export function coworkerRoutinesTool(host: RoutineToolHost): RoutineTool {
     name: "bot_routines",
     description: agentText.tools.coworkerRoutines,
     parameters: z.object({}),
-    execute: (_input, ctx) => {
+    execute: async (_input, ctx) => {
       const botId = host.botOfThread(ctx.threadId);
+      const seen = await inChat(host, ctx.threadId);
+      const routines = data
+        .routinesOf(store, botId)
+        .filter(({ id }) => seen === null || seen.routines.has(id));
       return JSON.stringify({
-        routines: data.routinesOf(store, botId).map((routine) => ({
+        routines: routines.map((routine) => ({
           id: routine.id,
           name: routine.name,
           enabled: routine.enabled,

@@ -1,0 +1,815 @@
+// Reminders and schedules asked for in a chat (Telegram, Slack): who asked and
+// where, the card with its buttons, and the result back to that conversation.
+// A channel only reads its turns and posts; every decision is made here.
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import { agentText, companyText, packageText } from "../../strings.js";
+import { botNameSchema } from "../contract.js";
+import { BotsError } from "../errors.js";
+import { HOUR_MS } from "../limits.js";
+import type { packages } from "../packages.js";
+import { scheduleInWords, type Language } from "../routines/describe.js";
+import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
+import { validateTrigger, type RoutineTrigger } from "../routines/schedule.js";
+import {
+  createRoutine,
+  deleteRoutine,
+  getRoutine,
+  getRun,
+  openProposalsOf,
+  PROPOSALS_PER_BOT_MAX,
+  type Routine,
+  ROUTINES_PER_BOT_MAX,
+  routinesOf,
+  runOfLineage,
+  setRoutineEnabled,
+  updateRoutine,
+} from "../routines/store.js";
+import type { BotStore } from "../store.js";
+import { withoutQuiet } from "./quiet.js";
+import type { ChannelName } from "./send-file.js";
+import type { TurnPick } from "./turns.js";
+
+// A result the chat app refused is tried again this long after the run ended.
+export const POST_WITHIN_MS = HOUR_MS;
+const RESULTS_HANDED_MAX = 3;
+const RESULT_MAX = 4_000;
+
+const INSTRUCTIONS_MAX = 2_400;
+
+export const proposedTask = z.strictObject({
+  name: botNameSchema.refine((value) => !/[\p{Bidi_Control}\p{Zl}\p{Zp}\p{Cs}]/u.test(value)),
+  cron: z.string().trim().min(1).max(128),
+  instructions: z
+    .string()
+    .trim()
+    .min(1)
+    .max(INSTRUCTIONS_MAX)
+    .refine((value) => !/[\p{Bidi_Control}\p{Cc}\p{Cs}]/u.test(value.replaceAll("\n", ""))),
+});
+
+export interface ChatPlace {
+  botId: string;
+  // The conversation's key in its channel.
+  key: string;
+  chatId: string;
+  // A Slack thread; null elsewhere.
+  threadTs: string | null;
+}
+
+export interface ChatWriter {
+  id: string;
+  name: string;
+  owner: boolean;
+}
+
+// What the current turn of a task came from.
+export interface ChatTurn {
+  place: ChatPlace;
+  // The owner's own private chat with the bot.
+  ownerChat: boolean;
+  // Null when several people wrote it.
+  writer: ChatWriter | null;
+  // Every message holds only its writer's words, nothing quoted from others.
+  ownWords: boolean;
+}
+
+export type CardAction = "a" | "d" | "s";
+export interface CardView {
+  title: string;
+  lines: readonly { text: string; bold?: true }[];
+  buttons: readonly { text: string; action: CardAction; token: string }[];
+}
+export interface CardAt {
+  chatId: string;
+  messageId: string;
+}
+
+export interface ScheduleChannel {
+  name: ChannelName;
+  // Null when the turn is not one conversation of this channel.
+  turn(threadId: string, botId: string, pick: TurnPick): Promise<ChatTurn | null>;
+  // The connected bot's owner there.
+  owner(botId: string): { id: string; language: Language } | null;
+  // Whether what this person asked for may still go there.
+  canReply(place: ChatPlace, requesterId: string): boolean;
+  // The group's or channel's title; null in a private chat.
+  groupTitle(place: ChatPlace): string | null;
+  // To the conversation, or to the owner's private chat.
+  post(botId: string, to: ChatPlace | "owner", view: CardView): Promise<CardAt>;
+  edit(botId: string, at: CardAt, view: CardView): Promise<void>;
+  // `sent` is called once a part went.
+  deliver(place: ChatPlace, title: string, text: string, sent: () => void): Promise<void>;
+  // The app said no, so nothing was posted; anything else is unknown.
+  refused(error: unknown): boolean;
+  // The line for a run that failed, in the conversation's language.
+  failedLine(place: ChatPlace): string;
+}
+
+export interface ChatSchedulesHost {
+  store: BotStore;
+  now(): number;
+  policy: ReturnType<typeof packages>["policy"];
+  // The server's own time zone: a card names only another one.
+  timezone: string;
+  // The last answer in a task.
+  lastAnswer(threadId: string): Promise<string | null>;
+  // Nothing is posted meanwhile.
+  paused(): boolean;
+  warn(message: string): void;
+}
+
+type TimedTrigger = Exclude<RoutineTrigger, { type: "event" }>;
+export interface ChatTask {
+  name: string;
+  trigger: TimedTrigger;
+  instructions: string;
+}
+
+interface Card extends CardAt {
+  token: string;
+  owner: string;
+  // The routine this card was made for: a changed one needs a new card.
+  revision: string;
+  by: string;
+  who: string;
+  task: ChatTask;
+  // The owner's own request: their words need no repeating.
+  brief?: true;
+}
+
+interface Row {
+  routine_id: string;
+  channel: ChannelName;
+  bot_id: string;
+  conversation_key: string;
+  chat_id: string;
+  thread_ts: string | null;
+  requester_id: string;
+  requester_name: string;
+  pending: string | null;
+  active: string | null;
+}
+
+type CardState = "propose" | "change" | "on" | "replaced" | "declined" | "stopped";
+
+const unavailable = () => new BotsError("forbidden", packageText.taskUnavailable);
+const revision = (routine: Routine) =>
+  JSON.stringify([routine.name, routine.enabled, routine.trigger, routine.message]);
+const newToken = () => randomBytes(16).toString("hex");
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const placeOf = (row: Row): ChatPlace => ({
+  botId: row.bot_id,
+  key: row.conversation_key,
+  chatId: row.chat_id,
+  threadTs: row.thread_ts,
+});
+const samePlace = (a: ChatPlace, b: ChatPlace) =>
+  a.botId === b.botId && a.chatId === b.chatId && a.threadTs === b.threadTs;
+const isTimed = (trigger: RoutineTrigger): trigger is TimedTrigger => trigger.type !== "event";
+// A reminder that already ran: it is no longer the one a new request changes.
+const isOver = (routine: Routine) =>
+  routine.trigger.type === "once" &&
+  routine.enabled &&
+  routine.pausedReason === null &&
+  routine.nextRunAt === null;
+// Saved off for the owner and never turned on.
+const isRequest = (routine: Routine) => !routine.enabled && routine.proposedByThreadId !== null;
+
+export function chatSchedules(host: ChatSchedulesHost) {
+  const { store } = host;
+  const db = store.database;
+  const channels = new Map<ChannelName, ScheduleChannel>();
+
+  const rowOf = (routineId: string) =>
+    db
+      .prepare<[string, string], Row>(
+        "SELECT * FROM chat_schedules WHERE owner_id = ? AND routine_id = ?",
+      )
+      .get(store.owner, routineId);
+
+  // A bot's routines with what each chat asked, in one channel or all.
+  const scheduled = (botId: string, channel?: ChannelName) =>
+    routinesOf(store, botId).flatMap((routine) => {
+      const row = rowOf(routine.id);
+      return row === undefined || (channel !== undefined && row.channel !== channel)
+        ? []
+        : [{ routine, row }];
+    });
+
+  const setCard = (routineId: string, field: "pending" | "active", card: Card | null) =>
+    db
+      .prepare(`UPDATE chat_schedules SET ${field} = ? WHERE owner_id = ? AND routine_id = ?`)
+      .run(card === null ? null : JSON.stringify(card), store.owner, routineId);
+
+  const languageOf = (channel: ScheduleChannel, botId: string) =>
+    channel.owner(botId)?.language ?? "en";
+
+  function view(channel: ScheduleChannel, row: Row, card: Card, state: CardState): CardView {
+    const language = languageOf(channel, row.bot_id);
+    const words = companyText[language];
+    const { name, trigger, instructions } = card.task;
+    // A package's tasks all run in its company's zone.
+    const zone = trigger.timezone ?? "UTC";
+    const plain = host.policy(row.bot_id) !== undefined || zone === host.timezone;
+    const when = scheduleInWords(trigger, language)
+      .replace(plain ? ` (${zone})` : "", "")
+      .replace(/^on weekdays/u, "weekdays")
+      .replace(/^./u, (c) => c.toUpperCase());
+    const place = placeOf(row);
+    const title = channel.groupTitle(place);
+    const destination =
+      title !== null
+        ? words.group(title)
+        : row.requester_id === card.owner
+          ? null
+          : words.destination(row.requester_name);
+    const button = (text: string, action: CardAction) => ({ text, action, token: card.token });
+    return {
+      title: words[state === "replaced" ? "on" : state],
+      lines: [
+        ...(card.by === card.owner ? [] : [{ text: words.requested(card.who) }]),
+        { text: name, bold: true as const },
+        { text: when },
+        ...(card.brief || destination === null ? [] : [{ text: destination }]),
+        ...(card.brief ? [] : [{ text: instructions }]),
+      ],
+      buttons:
+        state === "on"
+          ? [button(words.stop, "s")]
+          : state === "propose" || state === "change"
+            ? [
+                button(state === "change" ? words.confirm : words.enable, "a"),
+                button(words.decline, "d"),
+              ]
+            : [],
+    };
+  }
+
+  // A card that no longer stands loses its buttons; the routine is what counts.
+  const retire = async (row: Row, value: string | null, state: CardState) => {
+    const channel = channels.get(row.channel);
+    if (value === null || channel === undefined) return;
+    const card = JSON.parse(value) as Card;
+    try {
+      await channel.edit(row.bot_id, card, view(channel, row, card, state));
+    } catch (error) {
+      host.warn(`A scheduled task's card was not updated: ${messageOf(error)}`);
+    }
+  };
+
+  const created = (
+    turn: ChatTurn & { writer: ChatWriter },
+    channel: ScheduleChannel,
+    task: ChatTask,
+    threadId: string,
+  ) => {
+    const { botId } = turn.place;
+    const routine = createRoutine(
+      store,
+      {
+        botId,
+        name: task.name,
+        message: task.instructions,
+        trigger: task.trigger,
+        enabled: false,
+        proposedByThreadId: threadId,
+      },
+      host.now(),
+    );
+    db.prepare(
+      `INSERT INTO chat_schedules (owner_id, routine_id, channel, bot_id, conversation_key,
+         chat_id, thread_ts, requester_id, requester_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      store.owner,
+      routine.id,
+      channel.name,
+      botId,
+      turn.place.key,
+      turn.place.chatId,
+      turn.place.threadTs,
+      turn.writer.id,
+      turn.writer.name,
+    );
+    return { routine, row: rowOf(routine.id)! };
+  };
+
+  const checkProposals = (botId: string) => {
+    if (openProposalsOf(store, botId) >= PROPOSALS_PER_BOT_MAX)
+      throw new BotsError("conflict", agentText.routines.tooManyProposals(PROPOSALS_PER_BOT_MAX));
+  };
+
+  const cardFor = (owner: string, writer: ChatWriter, task: ChatTask, routine: Routine): Card => ({
+    token: newToken(),
+    chatId: "",
+    messageId: "",
+    owner,
+    revision: revision(routine),
+    by: writer.id,
+    who: writer.name,
+    task,
+  });
+
+  // The request on a card in the owner's private chat. A new routine without
+  // its card would wait for nobody, so it goes; a changed one stays as it was.
+  const askOwner = async (
+    channel: ScheduleChannel,
+    { routine, row }: { routine: Routine; row: Row },
+    card: Card,
+    state: "propose" | "change" | "on",
+    isNew: boolean,
+  ) => {
+    try {
+      Object.assign(card, await channel.post(row.bot_id, "owner", view(channel, row, card, state)));
+      setCard(routine.id, state === "on" ? "active" : "pending", card);
+    } catch (error) {
+      if (isNew && rowOf(routine.id)?.pending === null) deleteRoutine(store, routine.id);
+      throw error;
+    }
+  };
+
+  // The card's version of the routine, on; the caller holds the transaction.
+  const turnOn = (row: Row, card: Card) => {
+    updateRoutine(
+      store,
+      row.routine_id,
+      { trigger: card.task.trigger, message: card.task.instructions },
+      host.now(),
+    );
+    const routine = setRoutineEnabled(store, row.routine_id, true, host.now());
+    card.revision = revision(routine);
+    // Someone else's request for a routine whose asker is gone makes it theirs.
+    if (!channels.get(row.channel)?.canReply(placeOf(row), row.requester_id))
+      db.prepare(
+        "UPDATE chat_schedules SET requester_id = ?, requester_name = ? WHERE owner_id = ? AND routine_id = ?",
+      ).run(card.by, card.who, store.owner, row.routine_id);
+    setCard(row.routine_id, "pending", null);
+    setCard(row.routine_id, "active", card);
+  };
+
+  const turnOf = async (threadId: string, botId: string) => {
+    for (const channel of channels.values()) {
+      const turn = await channel.turn(threadId, botId, { ended: false });
+      if (turn !== null) return { channel, turn };
+    }
+    return null;
+  };
+
+  // The turn still runs on this person's own words alone.
+  const stillTheirs = async (threadId: string, channel: ScheduleChannel, turn: ChatTurn) => {
+    const now = await channel.turn(threadId, turn.place.botId, { open: true });
+    return (
+      now?.writer != null &&
+      now.writer.owner &&
+      now.ownWords &&
+      now.writer.id === turn.writer?.id &&
+      now.place.key === turn.place.key &&
+      channel.canReply(now.place, now.writer.id)
+    );
+  };
+
+  // Reminders that already ran make room for a new one, the oldest first.
+  const makeRoom = (botId: string) => {
+    const all = routinesOf(store, botId);
+    if (all.length < ROUTINES_PER_BOT_MAX) return;
+    const over = all.find(
+      (routine) =>
+        isOver(routine) &&
+        rowOf(routine.id) !== undefined &&
+        db
+          .prepare(
+            `SELECT 1 FROM routine_runs WHERE owner_id = ? AND routine_id = ?
+               AND (status IN ('queued', 'running') OR chat_state = 'to_post') LIMIT 1`,
+          )
+          .get(store.owner, routine.id) === undefined,
+    );
+    if (over !== undefined) deleteRoutine(store, over.id);
+  };
+
+  // A request made in a chat: on at once when the owner asked in their own
+  // words, on a card for the owner otherwise. Null when the turn is no
+  // person's chat request; the caller then saves an ordinary proposal.
+  async function request(threadId: string, botId: string, task: ChatTask) {
+    if (host.policy(botId) !== undefined) return null;
+    const found = await turnOf(threadId, botId);
+    const writer = found?.turn.writer;
+    if (!found || !writer) return null;
+    const { channel } = found;
+    const turn = { ...found.turn, writer };
+    const owner = channel.owner(botId);
+    if (owner === null || !channel.canReply(turn.place, writer.id)) return null;
+    validateTrigger(task.trigger, host.now());
+    // A card shows all of what it asks about.
+    const shown = proposedTask.shape;
+    if (!shown.name.safeParse(task.name).success)
+      throw new BotsError("invalid", agentText.routines.plainName);
+    const atOnce = writer.owner && turn.ownWords && (await stillTheirs(threadId, channel, turn));
+    if (!atOnce && !shown.instructions.safeParse(task.instructions).success)
+      throw new BotsError("invalid", agentText.routines.cardInstructions(INSTRUCTIONS_MAX));
+    const same = scheduled(botId, channel.name).filter(
+      ({ routine, row }) =>
+        routine.name === task.name &&
+        samePlace(placeOf(row), turn.place) &&
+        isTimed(routine.trigger) &&
+        !isOver(routine),
+    );
+    const current = same.find(({ routine }) => routine.enabled) ?? same[0];
+    const target =
+      current ??
+      store.transaction(() => {
+        if (!atOnce) checkProposals(botId);
+        makeRoom(botId);
+        return created(turn, channel, task, threadId);
+      });
+    const { routine, row } = target;
+    const card = cardFor(owner.id, writer, task, routine);
+    if (!atOnce) {
+      const state = routine.enabled ? "change" : "propose";
+      await askOwner(channel, target, card, state, current === undefined);
+      // The request before it no longer counts.
+      await retire(row, row.pending, "declined");
+      return { on: false, routine };
+    }
+
+    card.brief = true;
+    const undo = () => {
+      if (current === undefined) deleteRoutine(store, routine.id);
+    };
+    try {
+      Object.assign(card, await channel.post(botId, turn.place, view(channel, row, card, "on")));
+    } catch (error) {
+      undo();
+      throw error;
+    }
+    try {
+      if (!(await stillTheirs(threadId, channel, turn)))
+        throw new BotsError("conflict", agentText.routines.chatMovedOn);
+      store.transaction(() => {
+        const now = getRoutine(store, routine.id);
+        if (now === null || revision(now) !== revision(routine))
+          throw new BotsError("conflict", agentText.routines.chatMovedOn);
+        turnOn(row, card);
+      });
+    } catch (error) {
+      undo();
+      await retire(row, JSON.stringify(card), "stopped");
+      throw error;
+    }
+    await retire(row, row.active, "replaced");
+    await retire(row, row.pending, "declined");
+    return { on: true, routine: getRoutine(store, routine.id) ?? routine };
+  }
+
+  // bot_propose_task of a package's bot: every request waits for the
+  // responsible person in their private chat.
+  async function propose(threadId: string, botId: string, input: z.infer<typeof proposedTask>) {
+    const policy = host.policy(botId);
+    const channel = channels.get("telegram");
+    const turn = await channel?.turn(threadId, botId, { ended: false });
+    const owner = channel?.owner(botId);
+    if (
+      !policy?.timezone ||
+      !policy.toolGrants.includes("bot_propose_task") ||
+      !channel ||
+      !turn?.writer ||
+      !owner ||
+      !channel.canReply(turn.place, turn.writer.id)
+    )
+      throw unavailable();
+    const { writer } = turn;
+    const stop = input.cron === "stop";
+    const matches = scheduled(botId, "telegram").filter(
+      ({ routine, row }) => routine.name === input.name && samePlace(placeOf(row), turn.place),
+    );
+    if (matches.length > 1) throw unavailable();
+    const current = matches[0];
+    if (stop && !current?.routine.enabled) throw unavailable();
+    if (current && !channel.canReply(placeOf(current.row), current.row.requester_id))
+      throw unavailable();
+    const task: ChatTask = {
+      name: input.name,
+      trigger: { type: "schedule", cron: input.cron, timezone: policy.timezone },
+      instructions: input.instructions,
+    };
+    if (!stop) validateTrigger(task.trigger, host.now());
+    const target =
+      current ??
+      store.transaction(() => {
+        checkProposals(botId);
+        return created({ ...turn, writer }, channel, task, threadId);
+      });
+    const { routine } = target;
+    if (!isTimed(routine.trigger)) throw unavailable();
+    const card = cardFor(
+      owner.id,
+      writer,
+      stop ? { name: routine.name, trigger: routine.trigger, instructions: routine.message } : task,
+      routine,
+    );
+    const state = stop ? "on" : routine.enabled ? "change" : "propose";
+    await askOwner(channel, target, card, state, current === undefined);
+    return JSON.stringify({ pending: true });
+  }
+
+  // The owner pressed a card's button; the channel has checked that it was
+  // them. False when that card no longer stands.
+  async function press(
+    name: ChannelName,
+    botId: string,
+    at: CardAt,
+    action: CardAction,
+    token: string,
+  ): Promise<boolean> {
+    const channel = channels.get(name);
+    const owner = channel?.owner(botId);
+    if (!channel || !owner) return false;
+    const stop = action === "s";
+    for (const { routine, row } of scheduled(botId, name)) {
+      const value = stop ? row.active : row.pending;
+      if (value === null) continue;
+      const card = JSON.parse(value) as Card;
+      if (
+        card.token !== token ||
+        card.chatId !== at.chatId ||
+        card.messageId !== at.messageId ||
+        card.owner !== owner.id ||
+        card.revision !== revision(routine)
+      )
+        continue;
+      const { trigger } = card.task;
+      const late = action === "a" && trigger.type === "once" && trigger.runAt <= host.now();
+      if (action === "a" && !late) {
+        const policy = host.policy(botId);
+        const allowed =
+          policy === undefined
+            ? channel.canReply(placeOf(row), card.by)
+            : policy.toolGrants.includes("bot_propose_task") &&
+              policy.timezone === trigger.timezone &&
+              channel.canReply(placeOf(row), row.requester_id);
+        if (!allowed) return false;
+      }
+      const state = stop ? "stopped" : action === "a" && !late ? "on" : "declined";
+      store.transaction(() => {
+        if (state === "on") {
+          card.token = newToken();
+          turnOn(row, card);
+        } else if (stop || isRequest(routine)) deleteRoutine(store, routine.id);
+        else setCard(routine.id, "pending", null);
+      });
+      await retire(row, JSON.stringify(card), state);
+      if (state === "on") await retire(row, row.active, "replaced");
+      return !late;
+    }
+    return false;
+  }
+
+  // Its own agent turned the routine off: the cards say so.
+  async function pausedByAgent(routineId: string) {
+    const row = rowOf(routineId);
+    if (row === undefined) return;
+    setCard(routineId, "active", null);
+    setCard(routineId, "pending", null);
+    await retire(row, row.active, "stopped");
+    await retire(row, row.pending, "declined");
+  }
+
+  // What a chat turn may list and pause: its conversation's routines, all of
+  // the bot's in the owner's private chat. Null outside a chat.
+  async function visible(threadId: string, botId: string): Promise<ReadonlySet<string> | null> {
+    if (host.policy(botId) !== undefined) return null;
+    const found = await turnOf(threadId, botId);
+    if (found === null) return null;
+    const { channel, turn } = found;
+    return new Set(
+      turn.ownerChat
+        ? routinesOf(store, botId).map((routine) => routine.id)
+        : scheduled(botId, channel.name)
+            .filter(({ row }) => samePlace(placeOf(row), turn.place))
+            .map(({ routine }) => routine.id),
+    );
+  }
+
+  const activeNames = (channel: ChannelName, botId: string, chatId: string) =>
+    scheduled(botId, channel)
+      .filter(({ routine, row }) => routine.enabled && row.chat_id === chatId)
+      .map(({ routine }) => routine.name)
+      .sort();
+
+  // The chat a scheduled run answers: undefined when no chat asked for it,
+  // null when that chat gets nothing from this task now.
+  function destination(threadId: string) {
+    const runId = runOfLineage(store, threadId);
+    if (runId === null) return undefined;
+    const run = getRun(store, runId);
+    // Old runs are pruned: who asked is unknown then.
+    if (run === null) return null;
+    if (run.trigger !== "schedule") return undefined;
+    const row = rowOf(run.routineId);
+    const routine = getRoutine(store, run.routineId);
+    if (routine !== null && row === undefined) return undefined;
+    if (run.threadId !== threadId || run.status !== "running" || run.timedOutAt !== null)
+      return null;
+    if (row === undefined || !routine?.enabled || host.paused()) return null;
+    if (store.botOfThread(threadId) !== routine.botId) return null;
+    if (!channels.get(row.channel)?.canReply(placeOf(row), row.requester_id)) return null;
+    return { channel: row.channel, place: placeOf(row) };
+  }
+
+  // This run's answer goes to a chat by itself: its task sends none.
+  const postsItself = (threadId: string) => {
+    const runId = runOfLineage(store, threadId);
+    const run = runId === null ? null : getRun(store, runId);
+    if (run?.trigger !== "schedule" || run.status !== "running") return false;
+    const row = rowOf(run.routineId);
+    return row !== undefined && host.policy(row.bot_id) === undefined;
+  };
+
+  interface Waiting extends Row {
+    run_id: string;
+    thread_id: string | null;
+    status: string;
+    finished_at: number;
+    chat_answer: string | null;
+  }
+  const mark = (runId: string, state: "to_post" | "closed" | "posted" | "handed") =>
+    db
+      .prepare("UPDATE routine_runs SET chat_state = ? WHERE owner_id = ? AND id = ?")
+      .run(state, store.owner, runId);
+
+  const postOne = async (run: Waiting) => {
+    const channel = channels.get(run.channel);
+    const routine = getRoutine(store, run.routine_id);
+    const place = placeOf(run);
+    const succeeded = run.status === "succeeded";
+    if (
+      channel === undefined ||
+      routine === null ||
+      host.now() - run.finished_at >= POST_WITHIN_MS ||
+      // Turned off meanwhile; one 1ma paused after failures still says so.
+      !routine.enabled ||
+      // A package's failures go to its responsible person instead.
+      (!succeeded && host.policy(run.bot_id) !== undefined) ||
+      !channel.canReply(place, run.requester_id)
+    ) {
+      mark(run.run_id, "closed");
+      return;
+    }
+    let text = run.chat_answer;
+    if (text === null) {
+      const answer = !succeeded
+        ? channel.failedLine(place)
+        : run.thread_id === null
+          ? null
+          : await host.lastAnswer(run.thread_id);
+      text = answer === null || answer.trim() === "" ? null : withoutQuiet(answer);
+      if (text === null) {
+        mark(run.run_id, "closed");
+        return;
+      }
+      db.prepare(
+        "UPDATE routine_runs SET chat_answer = ?, chat_key = ? WHERE owner_id = ? AND id = ?",
+      ).run(text, place.key, store.owner, run.run_id);
+    }
+    // Closed before the first part goes: a crash in between posts nothing twice.
+    mark(run.run_id, "closed");
+    let went = false;
+    try {
+      await channel.deliver(place, routine.name, text, () => {
+        went = true;
+      });
+      mark(run.run_id, "posted");
+    } catch (error) {
+      if (went) mark(run.run_id, "posted");
+      else if (channel.refused(error)) mark(run.run_id, "to_post");
+      host.warn(`A scheduled task's result was not posted in full: ${messageOf(error)}`);
+    }
+  };
+
+  let posting = Promise.resolve();
+  // Posts what ended runs left to post, one at a time.
+  const deliver = (): Promise<void> => {
+    posting = posting.then(async () => {
+      try {
+        if (host.paused()) return;
+        const waiting = db
+          .prepare<[string], Waiting>(
+            `SELECT s.*, r.id AS run_id, r.thread_id, r.status, r.finished_at, r.chat_answer
+             FROM routine_runs r JOIN chat_schedules s
+               ON s.owner_id = r.owner_id AND s.routine_id = r.routine_id
+             WHERE r.owner_id = ? AND r.chat_state = 'to_post' ORDER BY r.finished_at, r.rowid`,
+          )
+          .all(store.owner);
+        for (const run of waiting) await postOne(run);
+      } catch (error) {
+        host.warn(`A scheduled task's result was not posted: ${messageOf(error)}`);
+      }
+    });
+    return posting;
+  };
+
+  // What was posted in this conversation since its last message: its own task
+  // did not see it. `handed` is called once the message reached the task.
+  function results(place: Pick<ChatPlace, "botId" | "key">) {
+    if (host.policy(place.botId) !== undefined) return null;
+    const rows = db
+      .prepare<[string, string], { id: string; text: string; name: string }>(
+        `SELECT r.id, r.chat_answer AS text, q.name FROM routine_runs r
+         JOIN routines q ON q.owner_id = r.owner_id AND q.id = r.routine_id
+         WHERE r.owner_id = ? AND r.chat_state = 'posted' AND r.chat_key = ?
+         ORDER BY r.finished_at DESC, r.rowid DESC`,
+      )
+      .all(store.owner, place.key);
+    if (rows.length === 0) return null;
+    return {
+      text: [
+        agentText.chatResults.heading,
+        ...rows
+          .slice(0, RESULTS_HANDED_MAX)
+          .reverse()
+          .flatMap(({ name, text }) => [
+            agentText.chatResults.of(inlineUntrusted(name)),
+            fenceQuotedText(
+              text.length > RESULT_MAX
+                ? `${text.slice(0, RESULT_MAX).replace(/[\uD800-\uDBFF]$/u, "")}…`
+                : text,
+            ),
+          ]),
+        agentText.chatResults.end,
+      ].join("\n"),
+      handed: () =>
+        store.transaction(() => {
+          for (const { id } of rows) mark(id, "handed");
+        }),
+    };
+  }
+
+  // People and chats that are gone: their routines stop and their requests go.
+  // A package's bot answers its group whoever asked, so its tasks stay.
+  function forget(
+    channel: ChannelName,
+    botId: string,
+    gone: { requesterId?: string; chatId?: string } = {},
+  ) {
+    if (host.policy(botId) !== undefined) return;
+    store.transaction(() => {
+      for (const { routine, row } of scheduled(botId, channel)) {
+        const theirs =
+          (gone.requesterId === undefined || row.requester_id === gone.requesterId) &&
+          (gone.chatId === undefined || row.chat_id === gone.chatId);
+        if (theirs && isRequest(routine)) deleteRoutine(store, routine.id);
+        else if (theirs) {
+          if (routine.enabled) setRoutineEnabled(store, routine.id, false, host.now());
+          setCard(routine.id, "pending", null);
+        } else if (
+          gone.requesterId !== undefined &&
+          row.pending !== null &&
+          (JSON.parse(row.pending) as Card).by === gone.requesterId
+        )
+          setCard(routine.id, "pending", null);
+      }
+    });
+  }
+
+  // Telegram gave the group a new id.
+  function moveChat(channel: ChannelName, botId: string, from: string, to: string) {
+    const prefix = `${botId}:${from}:`;
+    const moved = `${botId}:${to}:`;
+    store.transaction(() => {
+      db.prepare(
+        `UPDATE chat_schedules SET chat_id = ?,
+           conversation_key = CASE WHEN substr(conversation_key, 1, length(?)) = ?
+             THEN ? || substr(conversation_key, length(?) + 1) ELSE conversation_key END
+         WHERE owner_id = ? AND channel = ? AND bot_id = ? AND chat_id = ?`,
+      ).run(to, prefix, prefix, moved, prefix, store.owner, channel, botId, from);
+      db.prepare(
+        `UPDATE routine_runs SET chat_key = ? || substr(chat_key, length(?) + 1)
+         WHERE owner_id = ? AND substr(chat_key, 1, length(?)) = ?`,
+      ).run(moved, prefix, store.owner, prefix, prefix);
+    });
+  }
+
+  return {
+    timezone: host.timezone,
+    use: (channel: ScheduleChannel) => void channels.set(channel.name, channel),
+    request,
+    propose,
+    press,
+    pausedByAgent,
+    visible,
+    activeNames,
+    destination,
+    postsItself,
+    deliver,
+    results,
+    forget,
+    moveChat,
+    // What a run's task is told besides the routine's message.
+    note: (routine: Routine) =>
+      rowOf(routine.id) === undefined || host.policy(routine.botId) !== undefined
+        ? null
+        : agentText.routines.chatRun,
+  };
+}
+
+export type ChatSchedules = ReturnType<typeof chatSchedules>;
