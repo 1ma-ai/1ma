@@ -1230,8 +1230,10 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     expect(glyphs()).toEqual([]);
   });
 
-  // Owner, 02.12: the spinner sat in a white oval.
-  it("draws the task's state alone in a round badge", async () => {
+  // Owner, 02.12: the spinner sat in a white oval. Owner, 22.12: a disc painted
+  // like the sidebar shows as a white circle on a hovered or selected row, so
+  // the face makes room for the state instead.
+  it("draws the task's state alone in a notch of the face, on no colour of its own", async () => {
     show({
       items: [item("thr_main", { status: "active", runtimeStatus: "active" })],
       chats: [chat("thr_main")],
@@ -1240,8 +1242,17 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
     await screen.findByText("Marketer");
     await waitFor(() => expect(glyphs()).toEqual(["runtime"]));
     const badge = avatar().querySelector<HTMLElement>("[data-1ma-bot-status-badge]")!;
-    expect(badge.className.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "size-4"]));
-    expect(badge.className).not.toMatch(/\b(pl|pr|px)-/);
+    expect(badge.classList.contains("size-4")).toBe(true);
+    expect(badge.className).not.toMatch(/\b(pl|pr|px|bg)-/);
+    expect(avatar().querySelector("svg")!.getAttribute("class")).toContain("mask-image");
+  });
+
+  it("leaves the face whole while it shows no state", async () => {
+    show({ items: [item("thr_main", read)], chats: [chat("thr_main")], folded: true });
+    await screen.findByText("Marketer");
+    await mainRead();
+    expect(glyphs()).toEqual([]);
+    expect(avatar().querySelector("svg")!.getAttribute("class")).not.toContain("mask-image");
   });
 
   // Owner, 02.12: the new-thread button sat over the role line.

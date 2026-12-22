@@ -115,6 +115,11 @@ placeholder its role's step, never a radius of its own, and never draw one
 by hand. bb's `skeleton-shapes.test.ts` holds two of these rules: a square
 placeholder names an icon or control step, and only `Skeleton` pulses.
 
+A mark at the corner of an avatar, such as the state on a folded bot's face,
+stands in a notch cut out of the avatar (a mask), never on a disc painted in
+the background's colour: the row under it changes colour when it is hovered,
+selected or takes a drop, and the disc would show (owner, 22.12.2026).
+
 A message the person sent is a filled bubble without a border, as in t3:
 `rounded-xl bg-surface-recessed p-3`, at most 80% of the column wide; a short
 message takes only the width of its text. Its editor takes the whole 80%, and
