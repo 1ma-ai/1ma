@@ -61,6 +61,9 @@ export interface RoutineHost {
   alert(alert: ScheduleAlert): Promise<void>;
   notify(push: { title: string; body: string; threadId?: string }): Promise<void>;
   markDone(threadId: string): void;
+  // What the chat that asked for the run hears from its ended task; null when
+  // no chat asked or there is nothing to say.
+  answer(run: RoutineRun): Promise<string | null>;
   // Posts the results waiting for the chats that asked for them.
   tellChats(): void;
   // Drops what outlived its time, whatever else runs or is paused.
@@ -336,13 +339,15 @@ export function createRoutineScheduler(host: RoutineHost) {
         }
         seen.delete(run.id);
         return;
-      case "done":
-        if (data.finishRun(store, run.id, "succeeded", now) !== null) {
+      case "done": {
+        const answer = await host.answer(run);
+        if (data.finishRun(store, run.id, "succeeded", now, { answer }) !== null) {
           host.markDone(threadId);
           host.tellChats();
         }
         seen.delete(run.id);
         return;
+      }
       case "pending":
         return;
       case "failed":

@@ -12,7 +12,12 @@ import {
 import { BotsError } from "../errors.js";
 import { parseHandoff, type HandoffStore, type HostFile } from "../integration-keys.js";
 import type { ChatFile, TaskAttachment } from "../chat/attach.js";
-import type { CardAction, ChatSchedules } from "../chat/schedules.js";
+import {
+  FREE_SENDS,
+  type CardAction,
+  type ChatSchedules,
+  type PartSends,
+} from "../chat/schedules.js";
 import type { FileChannel, FileTarget, OutFile } from "../chat/send-file.js";
 import { chatPromptOf, type PromptResolution } from "../chat/prompts.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
@@ -315,19 +320,20 @@ export function createSlack(host: SlackHost) {
 
   // Markdown in markdown blocks, or one file when that would be many messages.
   // In a channel, always inside the conversation's thread. A scheduled task's
-  // result has its name above it; `sent` is called once a part went.
+  // result has its name above it.
   const deliver = async (
     api: SlackApi,
     channel: string,
     markdown: string,
     threadTs: string | null = null,
     title: string | null = null,
-    sent: () => void = () => {},
+    sends: PartSends = FREE_SENDS,
   ) => {
     const shown = redactLocalPaths(markdown);
     const parts = chunkMarkdown(shown);
     if (parts?.length === 0) return;
     if (parts === null || parts.length > PARTS_MAX) {
+      sends.before();
       await api.upload({
         channel,
         threadTs,
@@ -335,10 +341,11 @@ export function createSlack(host: SlackHost) {
         content: shown,
         comment: [...(title === null ? [] : [title]), buildReplyDocumentSummary(shown)].join("\n"),
       });
-      sent();
+      sends.sent();
       return;
     }
     for (const [index, part] of parts.entries()) {
+      sends.before();
       await api.call("chat.postMessage", {
         channel,
         ...(threadTs !== null && { thread_ts: threadTs }),
@@ -350,7 +357,7 @@ export function createSlack(host: SlackHost) {
         unfurl_links: false,
         unfurl_media: false,
       });
-      sent();
+      sends.sent();
     }
   };
 
@@ -365,6 +372,7 @@ export function createSlack(host: SlackHost) {
 
   const stopped = async (app: SlackApp) => {
     if (app.botToken === null || !store.revoked(app.botId, app.botToken)) return;
+    tasks.forget("slack", app.botId);
     host.warn(`The Slack app of bot ${app.botId} stopped: its token was revoked`);
     loops.get(app.botId)?.controller.abort();
   };
@@ -614,8 +622,9 @@ export function createSlack(host: SlackHost) {
       host.botOfThread(linked.threadId) === app.botId &&
       store.conversation(key)?.threadId === linked.threadId;
     let sent = full;
-    // The owner's own words and nothing quoted from others.
-    const owned = person === null && !bare;
+    // The owner's own words and nothing quoted from others; a result posted in
+    // a channel may quote anyone there.
+    const owned = person === null && !bare && (results === null || !inChannel);
     // What the task now holds and the message's claim are kept together, so a
     // stop between them cannot hand the message over again after a restart.
     const claimed = (keep: () => void) =>
@@ -1515,8 +1524,8 @@ export function createSlack(host: SlackHost) {
       api: apiOf,
       watched,
       answering,
-      deliver: (api, place, title, markdown, sent) =>
-        deliver(api, place.chatId, markdown, place.threadTs, title, sent),
+      deliver: (api, place, title, markdown, sends) =>
+        deliver(api, place.chatId, markdown, place.threadTs, title, sends),
       refusal: sendRefusal,
       whoOf,
       failedLine: (app, { key, chatId }) => {

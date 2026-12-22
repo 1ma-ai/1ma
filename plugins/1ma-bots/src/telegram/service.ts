@@ -323,6 +323,7 @@ export function createTelegram(host: TelegramHost) {
     place: Place | null = null,
     sent: (messageId: number) => void = () => {},
     title?: string,
+    before: () => void = () => {},
   ): Promise<void> => {
     const heading = title === undefined ? "" : `<b>${escapeTelegramHtml(title)}</b>\n`;
     const chunks = chunkTelegramHtml(heading + markdownToTelegramHtml(markdown));
@@ -330,6 +331,7 @@ export function createTelegram(host: TelegramHost) {
     if (chunks.length === 0) return;
     const where = placed(place);
     if (shouldAttachReplyDocument(markdown, chunks)) {
+      before();
       const document = await api.upload<TelegramMessage>(
         "sendDocument",
         {
@@ -351,6 +353,7 @@ export function createTelegram(host: TelegramHost) {
     for (const chunk of chunks) {
       const params = { chat_id: chatId, ...where };
       let part: TelegramMessage;
+      before();
       try {
         part = await api.call<TelegramMessage>("sendMessage", {
           ...params,
@@ -360,6 +363,7 @@ export function createTelegram(host: TelegramHost) {
         });
       } catch (error) {
         if (!(error instanceof TelegramApiError) || error.status !== 400) throw error;
+        before();
         part = await api.call<TelegramMessage>("sendMessage", {
           ...params,
           text: stripTelegramHtml(chunk),
@@ -466,7 +470,11 @@ export function createTelegram(host: TelegramHost) {
     if (store.wasDelivered(hash, bot.botId)) return;
     const results = tasks.results({ botId: bot.botId, key });
     const given = results === null ? full : `${full}\n\n${results.text}`;
-    const ownWords = person === null && !parts.some((part) => part.forward_origin !== undefined);
+    // A result posted in a group may quote anyone there.
+    const ownWords =
+      person === null &&
+      !parts.some((part) => part.forward_origin !== undefined) &&
+      (results === null || group === null);
     for (const input of new Set([hash, inputHash(given)]))
       store.noteInput(
         input,
@@ -1409,8 +1417,9 @@ export function createTelegram(host: TelegramHost) {
   };
 
   const stopped = (botId: string, token: string, state: "token_revoked" | "token_in_use") => {
-    if (store.setState(botId, token, state))
-      host.warn(`The Telegram bot of bot ${botId} stopped: ${state}`);
+    if (!store.setState(botId, token, state)) return;
+    tasks.forget("telegram", botId);
+    host.warn(`The Telegram bot of bot ${botId} stopped: ${state}`);
   };
 
   // Long polling for one bot until it is disconnected, its token stops
@@ -1804,17 +1813,18 @@ export function createTelegram(host: TelegramHost) {
     telegramSchedules(host, store, {
       apiOf,
       placed: (key) => placed({ replyTo: null, topic: topicOf(key) }),
-      deliver: (bot, conversation, title, markdown, sent) =>
+      deliver: (bot, conversation, title, markdown, sends) =>
         deliver(
           apiOf(bot),
           conversation.chatId,
           markdown,
           { replyTo: null, topic: topicOf(conversation.key) },
           (id) => {
-            sent();
+            sends.sent();
             noteSent(bot, conversation, [id]);
           },
           title,
+          sends.before,
         ),
       noteSent,
       refusal,
@@ -1989,6 +1999,7 @@ export function createTelegram(host: TelegramHost) {
         offset: 0,
         at: host.now(),
       });
+      tasks.forget("telegram", botId);
       clearPairing(botId);
       const code = codes.current(botId);
       startLoop(botId);

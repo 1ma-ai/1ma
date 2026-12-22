@@ -21,6 +21,7 @@ import {
   type Routine,
   ROUTINES_PER_BOT_MAX,
   routinesOf,
+  type RoutineRun,
   runOfLineage,
   setRoutineEnabled,
   updateRoutine,
@@ -65,6 +66,8 @@ export interface ChatWriter {
 
 // What the current turn of a task came from.
 export interface ChatTurn {
+  // The messages it took: a turn with another one is another request.
+  id: string;
   place: ChatPlace;
   // The owner's own private chat with the bot.
   ownerChat: boolean;
@@ -85,6 +88,14 @@ export interface CardAt {
   messageId: string;
 }
 
+// Around each message a result is posted in: `before` throws when nothing more
+// may go there, `sent` is called once the message went.
+export interface PartSends {
+  before(): void;
+  sent(): void;
+}
+export const FREE_SENDS: PartSends = { before: () => {}, sent: () => {} };
+
 export interface ScheduleChannel {
   name: ChannelName;
   // Null when the turn is not one conversation of this channel.
@@ -98,8 +109,7 @@ export interface ScheduleChannel {
   // To the conversation, or to the owner's private chat.
   post(botId: string, to: ChatPlace | "owner", view: CardView): Promise<CardAt>;
   edit(botId: string, at: CardAt, view: CardView): Promise<void>;
-  // `sent` is called once a part went.
-  deliver(place: ChatPlace, title: string, text: string, sent: () => void): Promise<void>;
+  deliver(place: ChatPlace, title: string, text: string, sends: PartSends): Promise<void>;
   // The app said no, so nothing was posted; anything else is unknown.
   refused(error: unknown): boolean;
   // The line for a run that failed, in the conversation's language.
@@ -112,6 +122,9 @@ export interface ChatSchedulesHost {
   policy: ReturnType<typeof packages>["policy"];
   // The server's own time zone: a card names only another one.
   timezone: string;
+  // Whether a chat message is in the task's current turn, also once its
+  // conversation is no longer linked to the task.
+  chatTurn(threadId: string): Promise<boolean>;
   // The last answer in a task.
   lastAnswer(threadId: string): Promise<string | null>;
   // Nothing is posted meanwhile.
@@ -149,15 +162,21 @@ interface Row {
   requester_name: string;
   pending: string | null;
   active: string | null;
+  staged: string | null;
 }
 
 type CardState = "propose" | "change" | "on" | "replaced" | "declined" | "stopped";
 
+// Access, the schedule or the pause changed while a result was going out.
+class Withdrawn extends Error {}
+
+const movedOn = () => new BotsError("conflict", agentText.routines.chatMovedOn);
 const unavailable = () => new BotsError("forbidden", packageText.taskUnavailable);
 const revision = (routine: Routine) =>
   JSON.stringify([routine.name, routine.enabled, routine.trigger, routine.message]);
 const newToken = () => randomBytes(16).toString("hex");
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const cardOf = (value: string | null) => (value === null ? null : (JSON.parse(value) as Card));
 const placeOf = (row: Row): ChatPlace => ({
   botId: row.bot_id,
   key: row.conversation_key,
@@ -197,7 +216,7 @@ export function chatSchedules(host: ChatSchedulesHost) {
         : [{ routine, row }];
     });
 
-  const setCard = (routineId: string, field: "pending" | "active", card: Card | null) =>
+  const setCard = (routineId: string, field: "pending" | "active" | "staged", card: Card | null) =>
     db
       .prepare(`UPDATE chat_schedules SET ${field} = ? WHERE owner_id = ? AND routine_id = ?`)
       .run(card === null ? null : JSON.stringify(card), store.owner, routineId);
@@ -311,21 +330,67 @@ export function chatSchedules(host: ChatSchedulesHost) {
     task,
   });
 
-  // The request on a card in the owner's private chat. A new routine without
-  // its card would wait for nobody, so it goes; a changed one stays as it was.
-  const askOwner = async (
+  // A card that did not come to stand takes its new routine with it; a changed
+  // routine, and one a later card is for, stay as they are.
+  const unstage = (routineId: string, card: Card) =>
+    store.transaction(() => {
+      const row = rowOf(routineId);
+      if (cardOf(row?.staged ?? null)?.token !== card.token) return;
+      setCard(routineId, "staged", null);
+      const routine = getRoutine(store, routineId);
+      if (routine !== null && isRequest(routine) && row?.pending === null && row.active === null)
+        deleteRoutine(store, routineId);
+    });
+
+  // A button pressed on a card still on its way waits until it stands.
+  const settling = new Map<string, Promise<unknown>>();
+
+  // Posts a card and only then gives it its effect, in one step: a card that a
+  // later one, a removed person or a changed routine overtook has none. Returns
+  // the cards that stood before.
+  const publish = async (
     channel: ScheduleChannel,
     { routine, row }: { routine: Routine; row: Row },
     card: Card,
     state: "propose" | "change" | "on",
-    isNew: boolean,
-  ) => {
+    to: ChatPlace | "owner",
+    effect: (row: Row) => void,
+    stands: () => Promise<boolean> = async () => true,
+  ): Promise<Row> => {
+    setCard(routine.id, "staged", card);
+    const posted = Promise.resolve().then(async () => {
+      try {
+        Object.assign(card, await channel.post(row.bot_id, to, view(channel, row, card, state)));
+        if (!(await stands())) throw movedOn();
+        return store.transaction(() => {
+          const before = rowOf(routine.id);
+          const now = getRoutine(store, routine.id);
+          if (
+            before === undefined ||
+            now === null ||
+            cardOf(before.staged)?.token !== card.token ||
+            card.revision !== revision(now)
+          )
+            throw movedOn();
+          setCard(routine.id, "staged", null);
+          effect(before);
+          return before;
+        });
+      } catch (error) {
+        unstage(routine.id, card);
+        if (card.messageId !== "")
+          await retire(row, JSON.stringify(card), state === "on" ? "stopped" : "declined");
+        throw error;
+      }
+    });
+    settling.set(
+      card.token,
+      posted.catch(() => {}),
+    );
     try {
-      Object.assign(card, await channel.post(row.bot_id, "owner", view(channel, row, card, state)));
-      setCard(routine.id, state === "on" ? "active" : "pending", card);
-    } catch (error) {
-      if (isNew && rowOf(routine.id)?.pending === null) deleteRoutine(store, routine.id);
-      throw error;
+      return await posted;
+    } finally {
+      settling.delete(card.token);
     }
   };
 
@@ -364,6 +429,7 @@ export function chatSchedules(host: ChatSchedulesHost) {
       now.writer.owner &&
       now.ownWords &&
       now.writer.id === turn.writer?.id &&
+      now.id === turn.id &&
       now.place.key === turn.place.key &&
       channel.canReply(now.place, now.writer.id)
     );
@@ -426,38 +492,26 @@ export function chatSchedules(host: ChatSchedulesHost) {
     const card = cardFor(owner.id, writer, task, routine);
     if (!atOnce) {
       const state = routine.enabled ? "change" : "propose";
-      await askOwner(channel, target, card, state, current === undefined);
+      const before = await publish(channel, target, card, state, "owner", () =>
+        setCard(routine.id, "pending", card),
+      );
       // The request before it no longer counts.
-      await retire(row, row.pending, "declined");
+      await retire(row, before.pending, "declined");
       return { on: false, routine };
     }
 
     card.brief = true;
-    const undo = () => {
-      if (current === undefined) deleteRoutine(store, routine.id);
-    };
-    try {
-      Object.assign(card, await channel.post(botId, turn.place, view(channel, row, card, "on")));
-    } catch (error) {
-      undo();
-      throw error;
-    }
-    try {
-      if (!(await stillTheirs(threadId, channel, turn)))
-        throw new BotsError("conflict", agentText.routines.chatMovedOn);
-      store.transaction(() => {
-        const now = getRoutine(store, routine.id);
-        if (now === null || revision(now) !== revision(routine))
-          throw new BotsError("conflict", agentText.routines.chatMovedOn);
-        turnOn(row, card);
-      });
-    } catch (error) {
-      undo();
-      await retire(row, JSON.stringify(card), "stopped");
-      throw error;
-    }
-    await retire(row, row.active, "replaced");
-    await retire(row, row.pending, "declined");
+    const before = await publish(
+      channel,
+      target,
+      card,
+      "on",
+      turn.place,
+      (now) => turnOn(now, card),
+      () => stillTheirs(threadId, channel, turn),
+    );
+    await retire(row, before.active, "replaced");
+    await retire(row, before.pending, "declined");
     return { on: true, routine: getRoutine(store, routine.id) ?? routine };
   }
 
@@ -508,7 +562,9 @@ export function chatSchedules(host: ChatSchedulesHost) {
       routine,
     );
     const state = stop ? "on" : routine.enabled ? "change" : "propose";
-    await askOwner(channel, target, card, state, current === undefined);
+    await publish(channel, target, card, state, "owner", () =>
+      setCard(routine.id, state === "on" ? "active" : "pending", card),
+    );
     return JSON.stringify({ pending: true });
   }
 
@@ -524,12 +580,15 @@ export function chatSchedules(host: ChatSchedulesHost) {
     const channel = channels.get(name);
     const owner = channel?.owner(botId);
     if (!channel || !owner) return false;
+    await settling.get(token);
     const stop = action === "s";
     for (const { routine, row } of scheduled(botId, name)) {
-      const value = stop ? row.active : row.pending;
-      if (value === null) continue;
-      const card = JSON.parse(value) as Card;
+      // A stop of 1ma can leave a card that went without its place noted.
+      const staged = cardOf(row.staged);
+      const cut = staged?.token === token;
+      const card = cut ? { ...staged, ...at } : cardOf(stop ? row.active : row.pending);
       if (
+        card === null ||
         card.token !== token ||
         card.chatId !== at.chatId ||
         card.messageId !== at.messageId ||
@@ -551,11 +610,12 @@ export function chatSchedules(host: ChatSchedulesHost) {
       }
       const state = stop ? "stopped" : action === "a" && !late ? "on" : "declined";
       store.transaction(() => {
+        if (cut) setCard(routine.id, "staged", null);
         if (state === "on") {
           card.token = newToken();
           turnOn(row, card);
         } else if (stop || isRequest(routine)) deleteRoutine(store, routine.id);
-        else setCard(routine.id, "pending", null);
+        else if (!cut) setCard(routine.id, "pending", null);
       });
       await retire(row, JSON.stringify(card), state);
       if (state === "on") await retire(row, row.active, "replaced");
@@ -568,25 +628,38 @@ export function chatSchedules(host: ChatSchedulesHost) {
   async function pausedByAgent(routineId: string) {
     const row = rowOf(routineId);
     if (row === undefined) return;
-    setCard(routineId, "active", null);
-    setCard(routineId, "pending", null);
+    for (const field of ["active", "pending", "staged"] as const) setCard(routineId, field, null);
     await retire(row, row.active, "stopped");
     await retire(row, row.pending, "declined");
   }
 
   // What a chat turn may list and pause: its conversation's routines, all of
-  // the bot's in the owner's private chat. Null outside a chat.
+  // the bot's in the owner's private chat; the same for a run a chat asked for.
+  // Null outside a chat.
   async function visible(threadId: string, botId: string): Promise<ReadonlySet<string> | null> {
     if (host.policy(botId) !== undefined) return null;
+    const seen = (name: ChannelName, place: ChatPlace, ownerChat: boolean) =>
+      new Set(
+        ownerChat
+          ? routinesOf(store, botId).map((routine) => routine.id)
+          : scheduled(botId, name)
+              .filter(({ row }) => samePlace(placeOf(row), place))
+              .map(({ routine }) => routine.id),
+      );
     const found = await turnOf(threadId, botId);
-    if (found === null) return null;
-    const { channel, turn } = found;
-    return new Set(
-      turn.ownerChat
-        ? routinesOf(store, botId).map((routine) => routine.id)
-        : scheduled(botId, channel.name)
-            .filter(({ row }) => samePlace(placeOf(row), turn.place))
-            .map(({ routine }) => routine.id),
+    if (found !== null) return seen(found.channel.name, found.turn.place, found.turn.ownerChat);
+    if (await host.chatTurn(threadId))
+      throw new BotsError("forbidden", agentText.routines.chatUnknown);
+    const run = runOf(threadId);
+    if (!run || run.chatKey === null || run.status !== "running") return null;
+    const row = rowOf(run.routineId);
+    const channel = row && channels.get(row.channel);
+    if (!row || !channel) return new Set();
+    const place = placeOf(row);
+    return seen(
+      row.channel,
+      place,
+      channel.groupTitle(place) === null && channel.owner(botId)?.id === row.requester_id,
     );
   }
 
@@ -596,38 +669,60 @@ export function chatSchedules(host: ChatSchedulesHost) {
       .map(({ routine }) => routine.name)
       .sort();
 
-  // The chat a scheduled run answers: undefined when no chat asked for it,
-  // null when that chat gets nothing from this task now.
-  function destination(threadId: string) {
+  const runOf = (threadId: string) => {
     const runId = runOfLineage(store, threadId);
-    if (runId === null) return undefined;
-    const run = getRun(store, runId);
+    return runId === null ? undefined : getRun(store, runId);
+  };
+  // A package's own tasks answer by its rules, except on schedule.
+  const byPackage = (botId: string, trigger: string) =>
+    trigger !== "schedule" && host.policy(botId) !== undefined;
+
+  // The chat a run answers: undefined when no chat asked for it, null when
+  // that chat gets nothing from this task now.
+  function destination(threadId: string) {
+    const run = runOf(threadId);
+    if (run === undefined) return undefined;
     // Old runs are pruned: who asked is unknown then.
     if (run === null) return null;
-    if (run.trigger !== "schedule") return undefined;
-    const row = rowOf(run.routineId);
     const routine = getRoutine(store, run.routineId);
-    if (routine !== null && row === undefined) return undefined;
+    if (run.chatKey === null) return routine === null ? null : undefined;
+    const botId = store.botOfThread(threadId);
+    if (botId !== null && byPackage(botId, run.trigger)) return undefined;
     if (run.threadId !== threadId || run.status !== "running" || run.timedOutAt !== null)
       return null;
+    const row = rowOf(run.routineId);
     if (row === undefined || !routine?.enabled || host.paused()) return null;
-    if (store.botOfThread(threadId) !== routine.botId) return null;
+    if (botId !== routine.botId) return null;
     if (!channels.get(row.channel)?.canReply(placeOf(row), row.requester_id)) return null;
     return { channel: row.channel, place: placeOf(row) };
   }
 
-  // This run's answer goes to a chat by itself: its task sends none.
+  // This run's answer goes to a chat by itself, or nowhere once it was
+  // stopped: its task sends none.
   const postsItself = (threadId: string) => {
-    const runId = runOfLineage(store, threadId);
-    const run = runId === null ? null : getRun(store, runId);
-    if (run?.trigger !== "schedule" || run.status !== "running") return false;
-    const row = rowOf(run.routineId);
-    return row !== undefined && host.policy(row.bot_id) === undefined;
+    const run = runOf(threadId);
+    const botId = store.botOfThread(threadId);
+    return (
+      run != null &&
+      run.chatKey !== null &&
+      run.status === "running" &&
+      botId !== null &&
+      host.policy(botId) === undefined
+    );
   };
+
+  // What an ended run's task said, for the chat that asked; null when there is
+  // no news or no chat.
+  async function answer(run: RoutineRun): Promise<string | null> {
+    if (run.chatKey === null || run.threadId === null || rowOf(run.routineId) === undefined)
+      return null;
+    const text = await host.lastAnswer(run.threadId);
+    return text === null || text.trim() === "" ? null : withoutQuiet(text);
+  }
 
   interface Waiting extends Row {
     run_id: string;
-    thread_id: string | null;
+    trigger: string;
     status: string;
     finished_at: number;
     chat_answer: string | null;
@@ -637,51 +732,59 @@ export function chatSchedules(host: ChatSchedulesHost) {
       .prepare("UPDATE routine_runs SET chat_state = ? WHERE owner_id = ? AND id = ?")
       .run(state, store.owner, runId);
 
+  // Whether the result may still go, as things are now.
+  const stillAsked = (run: Waiting) => {
+    const row = rowOf(run.routine_id);
+    return (
+      row !== undefined &&
+      // Turned off meanwhile; one 1ma paused after failures still says so.
+      getRoutine(store, run.routine_id)?.enabled === true &&
+      !byPackage(run.bot_id, run.trigger) &&
+      channels.get(row.channel)?.canReply(placeOf(row), row.requester_id) === true
+    );
+  };
+
   const postOne = async (run: Waiting) => {
     const channel = channels.get(run.channel);
     const routine = getRoutine(store, run.routine_id);
     const place = placeOf(run);
     const succeeded = run.status === "succeeded";
+    const text = succeeded ? run.chat_answer : (channel?.failedLine(place) ?? null);
     if (
       channel === undefined ||
       routine === null ||
+      text === null ||
       host.now() - run.finished_at >= POST_WITHIN_MS ||
-      // Turned off meanwhile; one 1ma paused after failures still says so.
-      !routine.enabled ||
       // A package's failures go to its responsible person instead.
       (!succeeded && host.policy(run.bot_id) !== undefined) ||
-      !channel.canReply(place, run.requester_id)
+      !stillAsked(run)
     ) {
       mark(run.run_id, "closed");
       return;
     }
-    let text = run.chat_answer;
-    if (text === null) {
-      const answer = !succeeded
-        ? channel.failedLine(place)
-        : run.thread_id === null
-          ? null
-          : await host.lastAnswer(run.thread_id);
-      text = answer === null || answer.trim() === "" ? null : withoutQuiet(answer);
-      if (text === null) {
-        mark(run.run_id, "closed");
-        return;
-      }
-      db.prepare(
-        "UPDATE routine_runs SET chat_answer = ?, chat_key = ? WHERE owner_id = ? AND id = ?",
-      ).run(text, place.key, store.owner, run.run_id);
-    }
     // Closed before the first part goes: a crash in between posts nothing twice.
-    mark(run.run_id, "closed");
+    db.prepare(
+      `UPDATE routine_runs SET chat_state = 'closed', chat_answer = ?, chat_title = ?
+       WHERE owner_id = ? AND id = ?`,
+    ).run(text, routine.name, store.owner, run.run_id);
     let went = false;
+    // A package's bot is not told what was posted: nothing waits for its chat.
+    const done = host.policy(run.bot_id) === undefined ? "posted" : "closed";
     try {
-      await channel.deliver(place, routine.name, text, () => {
-        went = true;
+      await channel.deliver(place, routine.name, text, {
+        before: () => {
+          if (host.paused() || !stillAsked(run)) throw new Withdrawn("it is no longer asked for");
+        },
+        sent: () => {
+          went = true;
+        },
       });
-      mark(run.run_id, "posted");
+      mark(run.run_id, done);
     } catch (error) {
-      if (went) mark(run.run_id, "posted");
-      else if (channel.refused(error)) mark(run.run_id, "to_post");
+      // One the pause held waits for its end.
+      const again = error instanceof Withdrawn ? host.paused() : channel.refused(error);
+      if (went) mark(run.run_id, done);
+      else if (again) mark(run.run_id, "to_post");
       host.warn(`A scheduled task's result was not posted in full: ${messageOf(error)}`);
     }
   };
@@ -694,13 +797,20 @@ export function chatSchedules(host: ChatSchedulesHost) {
         if (host.paused()) return;
         const waiting = db
           .prepare<[string], Waiting>(
-            `SELECT s.*, r.id AS run_id, r.thread_id, r.status, r.finished_at, r.chat_answer
+            `SELECT s.*, r.id AS run_id, r.trigger, r.status, r.finished_at, r.chat_answer
              FROM routine_runs r JOIN chat_schedules s
                ON s.owner_id = r.owner_id AND s.routine_id = r.routine_id
              WHERE r.owner_id = ? AND r.chat_state = 'to_post' ORDER BY r.finished_at, r.rowid`,
           )
           .all(store.owner);
-        for (const run of waiting) await postOne(run);
+        for (const run of waiting) {
+          if (host.paused()) return;
+          try {
+            await postOne(run);
+          } catch (error) {
+            host.warn(`A scheduled task's result was not posted: ${messageOf(error)}`);
+          }
+        }
       } catch (error) {
         host.warn(`A scheduled task's result was not posted: ${messageOf(error)}`);
       }
@@ -714,10 +824,9 @@ export function chatSchedules(host: ChatSchedulesHost) {
     if (host.policy(place.botId) !== undefined) return null;
     const rows = db
       .prepare<[string, string], { id: string; text: string; name: string }>(
-        `SELECT r.id, r.chat_answer AS text, q.name FROM routine_runs r
-         JOIN routines q ON q.owner_id = r.owner_id AND q.id = r.routine_id
-         WHERE r.owner_id = ? AND r.chat_state = 'posted' AND r.chat_key = ?
-         ORDER BY r.finished_at DESC, r.rowid DESC`,
+        `SELECT id, chat_answer AS text, chat_title AS name FROM routine_runs
+         WHERE owner_id = ? AND chat_state = 'posted' AND chat_key = ?
+         ORDER BY finished_at DESC, rowid DESC`,
       )
       .all(store.owner, place.key);
     if (rows.length === 0) return null;
@@ -761,12 +870,10 @@ export function chatSchedules(host: ChatSchedulesHost) {
         else if (theirs) {
           if (routine.enabled) setRoutineEnabled(store, routine.id, false, host.now());
           setCard(routine.id, "pending", null);
-        } else if (
-          gone.requesterId !== undefined &&
-          row.pending !== null &&
-          (JSON.parse(row.pending) as Card).by === gone.requesterId
-        )
-          setCard(routine.id, "pending", null);
+          setCard(routine.id, "staged", null);
+        } else if (gone.requesterId !== undefined)
+          for (const field of ["pending", "staged"] as const)
+            if (cardOf(row[field])?.by === gone.requesterId) setCard(routine.id, field, null);
       }
     });
   }
@@ -800,6 +907,7 @@ export function chatSchedules(host: ChatSchedulesHost) {
     activeNames,
     destination,
     postsItself,
+    answer,
     deliver,
     results,
     forget,

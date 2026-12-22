@@ -44,6 +44,7 @@ function setup(mayConfirm: RoutineToolHost["mayConfirm"]) {
       now: () => NOW,
       policy: () => undefined,
       timezone: "UTC",
+      chatTurn: async () => false,
       lastAnswer: async () => null,
       paused: () => false,
       warn: () => {},
@@ -104,6 +105,7 @@ describe("routine tools in a chat turn", () => {
     chats.use({
       name: "telegram",
       turn: async () => ({
+        id: "message 1",
         place: { botId: bot.id, key: "k", chatId: "-1", threadTs: null },
         ownerChat: false,
         writer,

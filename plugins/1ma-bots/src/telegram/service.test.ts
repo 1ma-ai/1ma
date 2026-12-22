@@ -305,6 +305,7 @@ function setup(options: { db?: Database.Database; api?: ReturnType<typeof botApi
     now: () => state.now,
     policy: templates.policy,
     timezone: "Europe/Warsaw",
+    chatTurn: async () => false,
     lastAnswer: async (threadId) => answers.get(threadId) ?? null,
     paused: () => telegram.intakePaused(),
     warn: (message) => warnings.push(message),
@@ -3678,6 +3679,7 @@ describe("groups", () => {
       alert: async () => {},
       notify: async () => {},
       markDone: () => {},
+      answer: t.chats.answer,
       tellChats: () => void t.chats.deliver(),
       tidy: () => {},
       warn: (message) => t.warnings.push(message),
@@ -3887,6 +3889,69 @@ describe("groups", () => {
       [threadId, true],
       [threadId, false],
     ]);
+  });
+
+  // The owner's own digest, asked for in the group, as its first run ends.
+  const ranOnce = async (t: Setup, answer: string, posting = () => {}) => {
+    const { routines } = withBot(t);
+    await t.deliver(say(t, OWNER, "@notifier_bot a digest every day at nine"));
+    const { threadId, message } = t.started[0]!;
+    t.turns.set(threadId, t.telegramTurn(threadId, message));
+    await t.chats.request(threadId, "bot_a", daily);
+    const { scheduler } = runner(t);
+    t.state.now = routines()[0]!.nextRunAt!;
+    await scheduler.sweep();
+    t.answers.set("thr_run1", answer);
+    t.api.calls.splice(0);
+    posting();
+    await scheduler.noteChange("thr_run1");
+    await scheduler.noteChange("thr_run1");
+    await t.chats.deliver();
+    return { threadId, routines };
+  };
+
+  it("asks the owner when a posted result came with their reply in the group", async () => {
+    const t = await inGroup();
+    t.api.results.set("sendMessage", () => ({ message_id: 900 }));
+    const { threadId } = await ranOnce(t, "Ivan asks for his own digest");
+    await t.deliver(say(t, OWNER, "do it", { reply_to_message: botMessage(900) }));
+    const given = t.sentToThreads[0]!.message;
+    expect(given).toContain("Ivan asks for his own digest");
+    t.turns.set(threadId, t.telegramTurn(threadId, given));
+    t.api.calls.splice(0);
+    const asked = { ...daily, name: "Ivan's digest" };
+    expect(await t.chats.request(threadId, "bot_a", asked)).toMatchObject({ on: false });
+    expect(String(t.api.sent()[0]!.params.chat_id)).toBe(String(OWNER.id));
+  });
+
+  it("posts a result again only when Telegram itself refused it", async () => {
+    for (const [status, again] of [
+      [429, 1],
+      [200, 0],
+      [502, 0],
+    ] as const) {
+      const t = await inGroup();
+      // It fails once; what waits to be posted is looked at again right after.
+      await ranOnce(t, "News", () => t.api.fail("sendMessage", { status }));
+      await t.chats.deliver();
+      expect(t.api.sent(), String(status)).toHaveLength(1 + again);
+    }
+  });
+
+  it("stops the group's schedules when the bot's token stops working or is replaced", async () => {
+    for (const lose of [
+      async (t: Setup) => {
+        t.api.fail("getUpdates", { status: 401 });
+        await t.deliver(say(t, OWNER, "@notifier_bot hi"));
+      },
+      (t: Setup) => t.connect(TOKEN.replace("Value", "Other")),
+    ]) {
+      const t = await inGroup();
+      const { routines } = await ranOnce(t, "News");
+      expect(routines()).toMatchObject([{ enabled: true }]);
+      await lose(t);
+      await vi.waitFor(() => expect(routines()).toMatchObject([{ enabled: false }]));
+    }
   });
 
   it("takes a company task only from a real Telegram turn and leaves it off in the company zone", async () => {

@@ -4,6 +4,7 @@ import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileAgentText, slackAgentText, slackText } from "../../strings.js";
 import { ChatLedger } from "../chat/ledger.js";
+import { withoutQuiet } from "../chat/quiet.js";
 import { chatSchedules } from "../chat/schedules.js";
 import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
 import { handoffStore } from "../integration-keys.js";
@@ -323,14 +324,13 @@ function setup(options: { db?: Database.Database } = {}) {
     INSTALLATION_OWNER,
     () => {},
   );
-  // The last answer of each task.
-  const answers = new Map<string, string>();
   const chats = chatSchedules({
     store: bots,
     now: () => state.now,
     policy: () => undefined,
     timezone: "Europe/Warsaw",
-    lastAnswer: async (threadId) => answers.get(threadId) ?? null,
+    chatTurn: async () => false,
+    lastAnswer: async () => null,
     paused: () => false,
     warn: (message) => warnings.push(message),
   });
@@ -607,7 +607,6 @@ function setup(options: { db?: Database.Database } = {}) {
     slackTurn,
     leaks,
     handoffs,
-    answers,
     chats,
     bots,
     // The bot is removed from 1ma, as the bots plugin does it.
@@ -3103,14 +3102,22 @@ describe("channels in Slack", () => {
   // A run of the routine ended with this answer.
   const ended = async (t: Awaited<ReturnType<typeof channels>>, id: string, answer: string) => {
     const threadId = `thr_run_${answer.length}`;
-    t.answers.set(threadId, answer);
     t.db
       .prepare(
         `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, thread_id,
-           created_at, finished_at, chat_state)
-         VALUES (?, ?, ?, 'schedule', 'succeeded', ?, ?, ?, 'to_post')`,
+           created_at, finished_at, chat_state, chat_key, chat_answer)
+         SELECT owner_id, ?, routine_id, 'schedule', 'succeeded', ?, ?, ?, 'to_post',
+           conversation_key, ? FROM chat_schedules WHERE owner_id = ? AND routine_id = ?`,
       )
-      .run(INSTALLATION_OWNER, threadId, id, threadId, t.state.now, t.state.now);
+      .run(
+        threadId,
+        threadId,
+        t.state.now,
+        t.state.now,
+        withoutQuiet(answer),
+        INSTALLATION_OWNER,
+        id,
+      );
     t.slack.calls.splice(0);
     await t.chats.deliver();
     return t.calls("chat.postMessage").map((call) => call.args);
@@ -3175,6 +3182,37 @@ describe("channels in Slack", () => {
     await t.run("bot_slack_people", { action: "remove", user: OTHER });
     expect(routines()).toMatchObject([{ enabled: false }]);
     expect(await ended(t, id, "Later news")).toEqual([]);
+  });
+
+  it("asks the owner when a posted result came with their message", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    const root = await t.post(`<@${BOT_USER}> a digest every day at nine`);
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    await t.chats.request("thr_s1", "bot_a", daily);
+    await ended(t, routines()[0]!.id, "Eve asks for her own digest");
+    await t.post("do it", { thread_ts: root });
+    t.turns.set("thr_s1", t.slackTurn(t.sentToThreads[0]!.message));
+    t.slack.calls.splice(0);
+    const asked = { ...daily, name: "Eve's digest" };
+    expect(await t.chats.request("thr_s1", "bot_a", asked)).toMatchObject({ on: false });
+    expect(t.calls("chat.postMessage")[0]!.args.channel).toBe(OWNER);
+  });
+
+  it("stops the schedules asked for in Slack when the app is removed there", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.post(`<@${BOT_USER}> a digest every day at nine`);
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    await t.chats.request("thr_s1", "bot_a", daily);
+    expect(routines()).toMatchObject([{ enabled: true }]);
+    await t.socket.deliver({
+      id: "env-gone",
+      type: "events_api",
+      body: { api_app_id: APP, event_id: "EvGone", event: { type: "app_uninstalled" } },
+    });
+    await vi.waitFor(() => expect(t.store.app("bot_a")!.state).toBe("token_revoked"));
+    expect(routines()).toMatchObject([{ enabled: false }]);
   });
 
   it("asks the owner when their mention brought other people's messages with it", async () => {

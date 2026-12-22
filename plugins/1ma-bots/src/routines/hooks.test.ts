@@ -665,6 +665,7 @@ describe("an event filter tried on samples", () => {
         now: () => t.clock.now,
         policy: () => undefined,
         timezone: "UTC",
+        chatTurn: async () => false,
         lastAnswer: async () => null,
         paused: () => false,
         warn: () => {},

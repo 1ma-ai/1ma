@@ -127,6 +127,7 @@ import {
   getRun,
   runOfLineage,
   pruneDeletedRuns,
+  type Routine,
   routinesOf,
   type StartSettings,
 } from "./src/routines/store.js";
@@ -2073,11 +2074,20 @@ export default function botsPlugin(
   bb.http.route("POST", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
   bb.http.route("GET", HOOKS_PATH, (c) => intake(c.req.raw), { auth: "none" });
 
+  const chatInputs = new ChatLedger(db);
+  const chatTurn = async (threadId: string) =>
+    chatInputs.anyChatInput(
+      pluginInputsOf(
+        await turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), { ended: false }),
+        bb.pluginId,
+      ),
+    );
   const chats = chatSchedules({
     store,
     now,
     policy: templates.policy,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    chatTurn,
     lastAnswer: async (threadId) => (await bb.sdk.threads.output({ threadId })).output,
     paused: () => telegram.intakePaused(),
     warn: (message) => bb.log.warn(message),
@@ -2160,6 +2170,7 @@ export default function botsPlugin(
       });
     },
     markDone: (threadId) => store.complete(threadId),
+    answer: chats.answer,
     tellChats: () => void chats.deliver(),
     // Old events and runs go by time, and a key no event routine signs with goes.
     tidy: () => {
@@ -2551,20 +2562,13 @@ export default function botsPlugin(
     ...interactions,
   });
   for (const tool of slack.tools) registerTool(tool);
-  const ledger = new ChatLedger(db);
   registerTool(
     sendFileTool({
       channels: [telegram.files, slack.files],
       requireBot,
-      chatTurn: async (threadId) =>
-        ledger.anyChatInput(
-          pluginInputsOf(
-            await turnRequests(eventsOf(threadId, TURN_EVENT_TYPES), { ended: false }),
-            bb.pluginId,
-          ),
-        ),
-      filesThisHour: (botId) => ledger.filesThisHour(botId, now()),
-      noteFile: (botId) => ledger.noteFile(botId, now()),
+      chatTurn,
+      filesThisHour: (botId) => chatInputs.filesThisHour(botId, now()),
+      noteFile: (botId) => chatInputs.noteFile(botId, now()),
       folderOf: async (threadId, signal) => {
         const thread = await bb.sdk.threads.get({ threadId, ...(signal && { signal }) });
         if (thread.environmentId === null) return null;
@@ -3152,15 +3156,18 @@ export default function botsPlugin(
           summary: agentText.terminal.routines(CLI_ROWS_MAX),
           positionals: [{ name: "bot", description: agentText.terminal.routinesOf }],
           options: { json: { type: "boolean", description: "Emit machine-readable JSON" } },
-          async run(input) {
+          async run(input, ctx) {
             const reference = input.positionals.bot;
+            // A chat's task sees here what its tools show it.
+            const self = ctx.threadId === undefined ? null : store.botOfThread(ctx.threadId);
+            const seen = self === null ? null : await chats.visible(ctx.threadId!, self);
+            const listed = (own: Routine[]) => ({ routines: own, total: own.length });
             const found =
-              reference === undefined
-                ? allRoutines(store, CLI_ROWS_MAX)
-                : (() => {
-                    const own = routinesOf(store, resolveBot(store, reference));
-                    return { routines: own, total: own.length };
-                  })();
+              self !== null && seen !== null
+                ? listed(routinesOf(store, self).filter(({ id }) => seen.has(id)))
+                : reference === undefined
+                  ? allRoutines(store, CLI_ROWS_MAX)
+                  : listed(routinesOf(store, resolveBot(store, reference)));
             const { summary } = await views();
             const shown = found.routines.map(summary);
             if (input.options.json)

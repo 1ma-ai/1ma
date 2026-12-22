@@ -1,6 +1,6 @@
 import { slackLanguage } from "../../strings.js";
 import { ChatLedger } from "../chat/ledger.js";
-import type { ChatPlace, ScheduleChannel } from "../chat/schedules.js";
+import type { ChatPlace, PartSends, ScheduleChannel } from "../chat/schedules.js";
 import type { TurnPick } from "../chat/turns.js";
 import { SlackApiError, type SlackApi } from "./client.js";
 import { taskMessage } from "./prompts.js";
@@ -25,7 +25,7 @@ export function slackSchedules(
       place: ChatPlace,
       title: string,
       markdown: string,
-      sent: () => void,
+      sends: PartSends,
     ): Promise<void>;
     refusal(error: SlackApiError): Error;
     whoOf(person: SlackPerson): string;
@@ -64,6 +64,7 @@ export function slackSchedules(
       );
       const [requester = null] = requesters.values();
       return {
+        id: inputs.join(),
         place: {
           botId,
           key: conversation.key,
@@ -126,9 +127,9 @@ export function slackSchedules(
         }),
       );
     },
-    deliver(place, title, text, sent) {
+    deliver(place, title, text, sends) {
       const app = required(place.botId);
-      return use.watched(app, () => use.deliver(use.api(app), place, title, text, sent));
+      return use.watched(app, () => use.deliver(use.api(app), place, title, text, sends));
     },
     refused: (error) =>
       error instanceof SlackApiError && (!error.passing || error.code === "ratelimited"),

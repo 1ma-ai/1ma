@@ -1,18 +1,27 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { agentText } from "../../strings.js";
 import { HOUR_MS } from "../limits.js";
 import { createRoutineScheduler, type TaskRow } from "../routines/scheduler.js";
-import { createRoutine, getRoutine, routinesOf, ROUTINES_PER_BOT_MAX } from "../routines/store.js";
+import {
+  createRoutine,
+  getRoutine,
+  pruneDeletedRuns,
+  routinesOf,
+  ROUTINES_PER_BOT_MAX,
+} from "../routines/store.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import {
   chatSchedules,
   type CardAction,
   type CardAt,
   type CardView,
+  type ChatSchedulesHost,
   type ChatPlace,
   type ChatTask,
   type ChatTurn,
+  type PartSends,
+  type ScheduleChannel,
 } from "./schedules.js";
 
 const START = Date.parse("2026-12-22T10:00:00Z");
@@ -21,6 +30,10 @@ const IVAN = { id: "U_IVAN", name: "Ivan", owner: false };
 const OWNER_CHAT = "D_ANN";
 
 class Refused extends Error {}
+const goes = ({ before, sent }: PartSends) => {
+  before();
+  sent();
+};
 
 function setup() {
   const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
@@ -46,19 +59,22 @@ function setup() {
     paused: false,
     // The task's newest turn still runs.
     open: true,
-    duringPost: () => {},
-    deliver: (sent: () => void) => sent(),
+    // The turn holds a chat message, whether or not it still leads to its chat.
+    chatTurn: false,
+    duringPost: (): void | Promise<void> => {},
+    deliver: goes as (sends: PartSends) => void | Promise<void>,
   };
-  const chats = chatSchedules({
+  const host: ChatSchedulesHost = {
     store,
     now: () => clock.now,
     policy: () => undefined,
     timezone: "Europe/Warsaw",
+    chatTurn: async () => state.chatTurn,
     lastAnswer: async (threadId) => answers.get(threadId) ?? null,
     paused: () => state.paused,
     warn: (message) => warnings.push(message),
-  });
-  chats.use({
+  };
+  const channel: ScheduleChannel = {
     name: "slack",
     turn: async (threadId, _botId, pick) =>
       "open" in pick && !state.open ? null : (turns.get(threadId) ?? null),
@@ -66,22 +82,34 @@ function setup() {
     canReply: (_place, requesterId) => known.has(requesterId),
     groupTitle: ({ threadTs }) => (threadTs === null ? null : "team"),
     post: async (_botId, to, view) => {
-      state.duringPost();
       const at = {
         chatId: to === "owner" ? OWNER_CHAT : to.chatId,
         messageId: String(posts.length + 1),
       };
-      posts.push({ to: to === "owner" ? to : to.chatId, view, at });
+      const post = { to: to === "owner" ? to : to.chatId, view, at };
+      posts.push(post);
+      try {
+        await state.duringPost();
+      } catch (error) {
+        posts.splice(posts.indexOf(post), 1);
+        throw error;
+      }
       return at;
     },
     edit: async (_botId, at, view) => void edits.push({ at, view }),
-    deliver: async (place, title, text, sent) => {
-      state.deliver(sent);
+    deliver: async (place, title, text, sends) => {
+      await state.deliver(sends);
       delivered.push({ chatId: place.chatId, title, text });
     },
     refused: (error) => error instanceof Refused,
     failedLine: () => "It failed.",
-  });
+  };
+  const started = () => {
+    const made = chatSchedules(host);
+    made.use(channel);
+    return made;
+  };
+  const chats = started();
   const thread: ChatPlace = {
     botId: bot.id,
     key: "thread",
@@ -91,6 +119,7 @@ function setup() {
   const dm: ChatPlace = { botId: bot.id, key: "dm", chatId: OWNER_CHAT, threadTs: null };
   const says = (threadId: string, turn: Partial<ChatTurn>) =>
     turns.set(threadId, {
+      id: "message 1",
       place: thread,
       ownerChat: false,
       writer: ANN,
@@ -127,6 +156,7 @@ function setup() {
     alert: async () => {},
     notify: async () => {},
     markDone: () => {},
+    answer: chats.answer,
     tellChats: () => void chats.deliver(),
     tidy: () => {},
     warn: (message) => warnings.push(message),
@@ -158,8 +188,13 @@ function setup() {
     store,
     bot,
     chats,
+    restarted: started,
+    warnings,
     turns,
     known,
+    answers,
+    statuses,
+    scheduler,
     posts,
     edits,
     delivered,
@@ -334,11 +369,198 @@ describe("a schedule asked for in a chat", () => {
     expect(t.routines()).toHaveLength(ROUTINES_PER_BOT_MAX);
     await t.request("thr_1", once(t.clock.now + HOUR_MS, "Next"));
     expect(t.routines().map((routine) => routine.id)).not.toContain(first);
+    // What it said still reaches its conversation, past the daily clean-up.
+    pruneDeletedRuns(t.store, t.clock.now + 2 * 24 * HOUR_MS);
+    expect(t.chats.results(t.thread)?.text).toContain("Call Ivan now");
     await expect(t.request("thr_1", once(t.clock.now + HOUR_MS, "One more"))).rejects.toThrow();
   });
 });
 
+// A post that lands in the chat app at once and answers when told to.
+const slowPost = (t: ReturnType<typeof setup>) => {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  t.state.duringPost = () => {
+    t.state.duringPost = () => {};
+    return promise;
+  };
+  return resolve;
+};
+const until = (done: () => boolean) => vi.waitFor(() => expect(done()).toBe(true));
+
+describe("a request that something overtakes", () => {
+  it("shows and pauses nothing once its message leads to no conversation", async () => {
+    const t = setup();
+    t.state.chatTurn = true;
+    await expect(t.chats.visible("thr_old", t.bot.id)).rejects.toThrow(
+      agentText.routines.chatUnknown,
+    );
+  });
+
+  it("does not turn on once the same person wrote again meanwhile", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    t.state.duringPost = () => void t.says("thr_1", { id: "message 2" });
+    await expect(t.request("thr_1", daily())).rejects.toThrow(agentText.routines.chatMovedOn);
+    expect(t.routines()).toEqual([]);
+  });
+
+  it("leaves the later request for the same task on", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    const land = slowPost(t);
+    const first = t.request("thr_1", daily());
+    await until(() => t.posts.length === 1);
+    expect(await t.request("thr_1", daily())).toMatchObject({ on: true });
+    land();
+    await expect(first).rejects.toThrow(agentText.routines.chatMovedOn);
+    expect(t.routines()).toMatchObject([{ enabled: true }]);
+    expect(t.button(0, "s").token).toBe("none");
+    expect(await t.press(1, "s")).toBe(true);
+    expect(t.routines()).toEqual([]);
+  });
+
+  it("stops a task whose button was pressed before its card was noted", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    const land = slowPost(t);
+    const asked = t.request("thr_1", daily());
+    await until(() => t.posts.length === 1);
+    const pressed = t.press(0, "s");
+    land();
+    await asked;
+    expect(await pressed).toBe(true);
+    expect(t.routines()).toEqual([]);
+    expect(t.edits.at(-1)?.view).toMatchObject({ title: "Task stopped", buttons: [] });
+  });
+
+  it("keeps the button of a card that went out just before 1ma stopped", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    slowPost(t);
+    void t.request("thr_1", daily());
+    await until(() => t.posts.length === 1);
+    const { at, token } = t.button(0, "s");
+    const again = t.restarted();
+    expect(await again.press("slack", t.bot.id, at, "s", "other")).toBe(false);
+    expect(await again.press("slack", t.bot.id, at, "s", token)).toBe(true);
+    expect(t.routines()).toEqual([]);
+    expect(t.edits.at(-1)).toMatchObject({ at, view: { title: "Task stopped", buttons: [] } });
+  });
+
+  it("goes with the person removed while its card was on its way", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    await t.request("thr_1", daily());
+    t.says("thr_1", { writer: IVAN });
+    const land = slowPost(t);
+    const asked = t.request("thr_1", daily({ instructions: "Write to Ivan" }));
+    await until(() => t.posts.length === 2);
+    t.known.delete(IVAN.id);
+    t.chats.forget("slack", t.bot.id, { requesterId: IVAN.id });
+    land();
+    await expect(asked).rejects.toThrow(agentText.routines.chatMovedOn);
+    t.known.add(IVAN.id);
+    const { at } = t.posts[1]!;
+    const { token } = t.posts[1]!.view.buttons[0]!;
+    expect(await t.chats.press("slack", t.bot.id, at, "a", token)).toBe(false);
+    expect(t.routines()).toMatchObject([{ enabled: true, message: "Write the digest" }]);
+  });
+});
+
 describe("the result of a schedule asked for in a chat", () => {
+  it("is what the task said when it ended, not what it said later", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    const { id } = (await t.request("thr_1", daily()))!.routine;
+    t.state.paused = true;
+    const run = await t.runNext(id, "News");
+    t.answers.set(run, "A private answer");
+    t.state.paused = false;
+    await t.chats.deliver();
+    expect(t.delivered.map((each) => each.text)).toEqual(["News"]);
+  });
+
+  it("stops at the part before which it was stopped, and waits at one before a pause", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    const { id } = (await t.request("thr_1", daily()))!.routine;
+    let parts = 0;
+    const part = ({ before, sent }: PartSends) => {
+      before();
+      parts += 1;
+      sent();
+    };
+    t.state.deliver = (sends) => {
+      t.state.paused = true;
+      part(sends);
+    };
+    await t.runNext(id, "News");
+    expect(parts).toBe(0);
+    t.state.paused = false;
+    t.state.deliver = async (sends) => {
+      part(sends);
+      await t.press(0, "s");
+      part(sends);
+    };
+    await t.chats.deliver();
+    expect(parts).toBe(1);
+    t.state.deliver = part;
+    await t.chats.deliver();
+    expect(parts).toBe(1);
+  });
+
+  it("does not hold back the results after one that cannot be posted", async () => {
+    const t = setup();
+    t.says("thr_1", { writer: IVAN });
+    await t.request("thr_1", daily());
+    await t.press(0, "a");
+    const { id } = t.routines()[0]!;
+    t.says("thr_1", {});
+    const later = { type: "schedule", cron: "30 9 * * *", timezone: "Europe/Warsaw" } as const;
+    const own = (await t.request("thr_1", daily({ name: "Own", trigger: later })))!.routine.id;
+    t.state.paused = true;
+    await t.runNext(id, "Broken");
+    await t.runNext(own, "News");
+    t.state.paused = false;
+    const { has } = t.known;
+    t.known.has = (person) => {
+      if (person === IVAN.id) throw new Error("no such chat");
+      return has.call(t.known, person);
+    };
+    await t.chats.deliver();
+    expect(t.delivered.map((each) => each.text)).toEqual(["News"]);
+    expect(t.warnings).toEqual(["A scheduled task's result was not posted: no such chat"]);
+  });
+
+  it("keeps its run in its conversation, also when it was started by hand or stopped", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    const { routine } = (await t.request("thr_1", daily()))!;
+    const other = { ...t.thread, key: "other", threadTs: "2.0" };
+    t.says("thr_2", { place: other });
+    await t.request("thr_2", daily());
+    const byHand = (await t.scheduler.runNow(getRoutine(t.store, routine.id)!))!.threadId!;
+    expect(t.chats.postsItself(byHand)).toBe(true);
+    expect(t.chats.destination(byHand)).toMatchObject({ place: { chatId: "C_TEAM" } });
+    expect(await t.chats.visible(byHand, t.bot.id)).toEqual(new Set([routine.id]));
+    t.answers.set(byHand, "By hand");
+    t.statuses.set(byHand, "idle");
+    await t.scheduler.noteChange(byHand);
+    await t.scheduler.noteChange(byHand);
+    await t.chats.deliver();
+    expect(t.delivered.map((each) => each.text)).toEqual(["By hand"]);
+    expect(t.chats.postsItself(byHand)).toBe(false);
+
+    const stopped = (await t.scheduler.runNow(getRoutine(t.store, routine.id)!))!.threadId!;
+    await t.press(0, "s");
+    expect(t.chats.destination(stopped)).toBeNull();
+    expect(t.chats.postsItself(stopped)).toBe(true);
+    expect(await t.chats.visible(stopped, t.bot.id)).toEqual(new Set());
+  });
+
   it("goes to that conversation once, and to its task with the next message", async () => {
     const t = setup();
     t.says("thr_1", {});
@@ -394,11 +616,11 @@ describe("the result of a schedule asked for in a chat", () => {
       throw new Refused("later");
     };
     await t.runNext(id, "First");
-    t.state.deliver = (sent) => sent();
+    t.state.deliver = goes;
     await t.chats.deliver();
     expect(t.delivered.map((each) => each.text)).toEqual(["First"]);
-    t.state.deliver = (sent) => {
-      sent();
+    t.state.deliver = (sends) => {
+      goes(sends);
       throw new Refused("cut");
     };
     await t.runNext(id, "Second");
@@ -411,7 +633,7 @@ describe("the result of a schedule asked for in a chat", () => {
     };
     await t.runNext(id, "Fourth");
     t.clock.now += HOUR_MS;
-    t.state.deliver = (sent) => sent();
+    t.state.deliver = goes;
     await t.chats.deliver();
     expect(t.delivered.map((each) => each.text)).toEqual(["First"]);
   });

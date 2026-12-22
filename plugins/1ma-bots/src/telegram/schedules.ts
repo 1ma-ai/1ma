@@ -1,6 +1,6 @@
 import { telegramLanguage } from "../../strings.js";
 import { ChatLedger } from "../chat/ledger.js";
-import type { CardView, ScheduleChannel } from "../chat/schedules.js";
+import type { CardView, PartSends, ScheduleChannel } from "../chat/schedules.js";
 import { chatConversationOf, type TurnPick } from "../chat/turns.js";
 import { nameOf } from "../outward/card.js";
 import type { packages } from "../packages.js";
@@ -101,7 +101,7 @@ export function telegramSchedules(
       conversation: Conversation,
       title: string,
       text: string,
-      sent: () => void,
+      sends: PartSends,
     ): Promise<void>;
     noteSent(bot: TelegramBot, conversation: Conversation, ids: number[]): void;
     refusal(error: TelegramApiError): Error;
@@ -134,6 +134,7 @@ export function telegramSchedules(
       const { conversation, people, hashes } = turn;
       const [writer] = people;
       return {
+        id: hashes.join(),
         place: {
           botId,
           key: conversation.key,
@@ -188,9 +189,14 @@ export function telegramSchedules(
         ...cardMessage(view),
       });
     },
-    deliver: (place, title, text, sent) =>
-      use.deliver(required(place.botId), conversationAt(place), title, text, sent),
-    refused: (error) => error instanceof TelegramApiError && error.status !== null,
+    deliver: (place, title, text, sends) =>
+      use.deliver(required(place.botId), conversationAt(place), title, text, sends),
+    // An answer nobody could read, or a gateway's, may follow a message that went.
+    refused: (error) =>
+      error instanceof TelegramApiError &&
+      error.status !== null &&
+      error.status >= 400 &&
+      error.status < 500,
     failedLine: (place) => use.failedLine(required(place.botId), Number(place.chatId)),
   };
 }

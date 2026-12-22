@@ -195,9 +195,17 @@ describe("routine runs open when events came", () => {
     const bot = store.create({ name: "Ops" });
     const waiting = hourly(store, bot.id, "Waiting");
     const working = hourly(store, bot.id, "Working");
-    const queued = claimRun(store, waiting, { scheduledFor: NEXT, next: NEXT + HOUR_MS }, NEXT)!;
-    const running = claimRun(store, working, { scheduledFor: NEXT, next: NEXT + HOUR_MS }, NEXT)!;
-    attachThread(store, running.id, "thr_working", null);
+    // As the released version wrote them.
+    const claimed = (id: string, routineId: string) =>
+      db
+        .prepare(
+          `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, scheduled_for, created_at)
+           VALUES (?, ?, ?, 'schedule', 'queued', ?, ?)`,
+        )
+        .run(INSTALLATION_OWNER, id, routineId, NEXT, NEXT);
+    claimed("run_queued", waiting.id);
+    claimed("run_running", working.id);
+    attachThread(store, "run_running", "thr_working", null);
 
     bb.storage.migrate(db, [...MIGRATIONS]);
 
@@ -205,8 +213,8 @@ describe("routine runs open when events came", () => {
     expect(
       acceptEvent(store, working.id, { key: "id:1", keptMs: HOUR_MS, data: [] }, NEXT),
     ).toMatchObject({ status: "queued" });
-    expect(sealRun(store, queued.id, getRoutine(store, waiting.id)!, NEXT)).toBe("sealed");
-    expect(runOfLineage(store, "thr_working")).toBe(running.id);
+    expect(sealRun(store, "run_queued", getRoutine(store, waiting.id)!, NEXT)).toBe("sealed");
+    expect(runOfLineage(store, "thr_working")).toBe("run_running");
     expect(
       runsOf(store, working.id)
         .map(({ status }) => status)

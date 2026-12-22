@@ -246,6 +246,8 @@ export interface RoutineRun {
   createdAt: number;
   startedAt: number | null;
   finishedAt: number | null;
+  // The conversation that asked for the routine, also once the routine is gone.
+  chatKey: string | null;
 }
 
 export type RunTrigger = "schedule" | "manual" | "event";
@@ -262,7 +264,7 @@ const RUN_COLUMNS = `id, routine_id AS routineId, trigger, status, skip_reason A
   retry_at AS retryAt, active_at AS activeAt, failed_request_id AS failedRequestId,
   failed_at AS failedAt, notified_at AS notifiedAt, timed_out_at AS timedOutAt,
   created_at AS createdAt,
-  started_at AS startedAt, finished_at AS finishedAt`;
+  started_at AS startedAt, finished_at AS finishedAt, chat_key AS chatKey`;
 
 const toRoutine = (row: RoutineRow): Routine => ({
   id: row.id,
@@ -482,6 +484,13 @@ export function holdRoutinesOf(store: BotStore, botId: string, hidden: boolean, 
 
 // Their runs and events go with them (routines_removed, routine_events_removed).
 export function removeRoutinesOf(store: BotStore, botId: string): void {
+  const chats = `${botId}:`;
+  store.database
+    .prepare(
+      `UPDATE routine_runs SET chat_state = 'closed'
+       WHERE owner_id = ? AND chat_state = 'posted' AND substr(chat_key, 1, length(?)) = ?`,
+    )
+    .run(store.owner, chats, chats);
   const removed = store.database
     .prepare("DELETE FROM routines WHERE owner_id = ? AND bot_id = ?")
     .run(store.owner, botId).changes;
@@ -549,8 +558,9 @@ export function insertRun(
   store.database
     .prepare(
       `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, skip_reason,
-         scheduled_for, created_at, finished_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         scheduled_for, created_at, finished_at, chat_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT conversation_key FROM chat_schedules
+         WHERE owner_id = ? AND routine_id = ?))`,
     )
     .run(
       store.owner,
@@ -562,6 +572,9 @@ export function insertRun(
       fields.scheduledFor,
       now,
       fields.status === "skipped" ? now : null,
+      store.owner,
+      // An event is not what the chat asked for.
+      fields.trigger === "event" ? null : routineId,
     );
   pruneRuns(store, routineId);
   changed(store);
@@ -594,17 +607,17 @@ export function queueManualRun(store: BotStore, routineId: string, now: number):
   });
 }
 
-// The conversation that asked for the routine hears how this run ended
-// (src/chat/schedules.ts).
-function tellChat(store: BotStore, runId: string): void {
+// The conversation that asked for the routine hears how this run ended, once
+// (src/chat/schedules.ts): what it says is kept now, as the task may go on.
+function tellChat(store: BotStore, runId: string, answer: string | null): void {
   store.database
     .prepare(
-      `UPDATE routine_runs SET chat_state = 'to_post'
-       WHERE owner_id = ? AND id = ? AND trigger = 'schedule' AND EXISTS (
+      `UPDATE routine_runs SET chat_state = 'to_post', chat_answer = ?
+       WHERE owner_id = ? AND id = ? AND chat_key IS NOT NULL AND chat_state IS NULL AND EXISTS (
          SELECT 1 FROM chat_schedules s
          WHERE s.owner_id = routine_runs.owner_id AND s.routine_id = routine_runs.routine_id)`,
     )
-    .run(store.owner, runId);
+    .run(answer, store.owner, runId);
 }
 
 export function skipSlot(
@@ -623,7 +636,7 @@ export function skipSlot(
       now,
     );
     // After a slot skipped for an earlier run, that run still speaks.
-    if (reason === "missed" || reason === "daily-cap") tellChat(store, id);
+    if (reason === "missed" || reason === "daily-cap") tellChat(store, id, null);
     return true;
   });
 }
@@ -636,15 +649,18 @@ export function runHasEvents(store: BotStore, runId: string): boolean {
   );
 }
 
+// What was posted in a chat waits this long for the chat's next message.
+const POSTED_KEPT_MS = 30 * DAY_MS;
+
 // Finished runs of deleted routines, once the limits no longer count them.
 export function pruneDeletedRuns(store: BotStore, now: number): void {
   const removed = store.database
     .prepare(
       `DELETE FROM routine_runs WHERE owner_id = ? AND NOT (${OPEN})
-         AND COALESCE(started_at, created_at) <= ?
+         AND COALESCE(started_at, created_at) <= CASE chat_state WHEN 'posted' THEN ? ELSE ? END
          AND routine_id NOT IN (SELECT id FROM routines WHERE owner_id = ?)`,
     )
-    .run(store.owner, now - DAY_MS, store.owner).changes;
+    .run(store.owner, now - POSTED_KEPT_MS, now - DAY_MS, store.owner).changes;
   if (removed > 0) changed(store);
 }
 
@@ -946,7 +962,7 @@ export function finishRun(
   runId: string,
   outcome: Outcome,
   now: number,
-  options: { error?: string; uncounted?: boolean } = {},
+  options: { error?: string; uncounted?: boolean; answer?: string | null } = {},
 ): number | null {
   return store.transaction(() => {
     const ended = store.database
@@ -956,7 +972,7 @@ export function finishRun(
       )
       .get(outcome, options.error ?? null, now, store.owner, runId);
     if (ended === undefined) return null;
-    if (outcome !== "skipped") tellChat(store, runId);
+    if (outcome !== "skipped") tellChat(store, runId, options.answer ?? null);
     const failures =
       outcome === "succeeded"
         ? "0"

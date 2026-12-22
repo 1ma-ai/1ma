@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { avatarDataUrl, eyeColor, legacyOf } from "./avatar.js";
 import { appearanceSchema, type Look } from "./contract.js";
 import { acceptDelivery, routeLetter } from "./letters.js";
+import { finishRun } from "./routines/store.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS, broughtBack } from "./store.js";
 
 const START = Date.parse("2026-11-14T10:00:00Z");
@@ -198,7 +199,23 @@ describe("the schedules a Telegram chat asked for before Slack could", () => {
          VALUES (?, 'r_1', -100500, ?, 3003, '@ivan', NULL, ?)`,
       )
       .run(INSTALLATION_OWNER, `${bot.id}:-100500:0`, JSON.stringify(card));
+    // It posted this run's answer already and waits for what the run started.
+    const run = t.db.prepare(
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, telegram_claimed, created_at)
+       VALUES (?, ?, 'r_1', 'schedule', ?, ?, 1)`,
+    );
+    run.run(INSTALLATION_OWNER, "run_posted", "running", 1);
+    run.run(INSTALLATION_OWNER, "run_open", "queued", 0);
     t.migrate();
+    const stateOf = () =>
+      t.db.prepare("SELECT id, chat_state, chat_key FROM routine_runs ORDER BY id DESC").all();
+    const chat_key = `${bot.id}:-100500:0`;
+    expect(stateOf()).toEqual([
+      { id: "run_posted", chat_state: "closed", chat_key },
+      { id: "run_open", chat_state: null, chat_key },
+    ]);
+    for (const id of ["run_posted", "run_open"]) finishRun(t.store, id, "succeeded", START);
+    expect(stateOf()).toMatchObject([{ chat_state: "closed" }, { chat_state: "to_post" }]);
     const [kept] = t.rows("chat_schedules") as Record<string, unknown>[];
     expect(kept).toEqual({
       owner_id: INSTALLATION_OWNER,
@@ -212,6 +229,7 @@ describe("the schedules a Telegram chat asked for before Slack could", () => {
       requester_name: "@ivan",
       pending: null,
       active: expect.any(String),
+      staged: null,
     });
     expect(JSON.parse(String(kept!.active))).toEqual({
       token: "ab",

@@ -495,6 +495,8 @@ export const agentText = {
       `The routine «${name}» (${id}) waits for the owner, who got a card with it in their private chat with the bot. Nothing changes until they agree. Tell the person you passed the request on; the results come to this conversation by themselves.`,
     chatMovedOn:
       "The conversation or the routine changed meanwhile, so the routine was not turned on. Read the newest messages and create it again only if it is still wanted.",
+    chatUnknown:
+      "This task no longer answers one chat conversation, so its routines are not shown or changed here. Tell the person to write to the bot again.",
     chatRun:
       "[1ma: a person asked for this in a chat. Your final answer is posted there by itself: write only the result for that person, without sending it with a tool. A file goes with bot_send_file. Only when the task says to write just when there is news and there is none, answer [quiet].]",
     postedToChat:
@@ -1036,7 +1038,7 @@ export const telegramAgentText = {
       "Show this bot's Telegram bot: its @username, its state (waiting_for_pair, connected, token_revoked, token_in_use) and the owner's Telegram name. In a turn the owner wrote in 1ma it also gets the pair code while the bot waits for it, and the people the owner let write to the bot. The owner adds people in Telegram with /add and removes them with /people.",
     disconnect:
       "Disconnect this bot's Telegram bot when the owner asks: 1ma stops it and forgets its token, its owner and which chats go to which task; the tasks stay. Only in a turn the owner wrote themselves in 1ma.",
-    send: "Send a message to the owner in Telegram, through this bot's Telegram bot. Use it when the owner asked to be told something in Telegram (a routine's report, a reminder); an answer to a message the owner sent from Telegram goes there by itself. Markdown is kept. At most 20 messages an hour.",
+    send: "Send a message to the owner in Telegram, through this bot's Telegram bot. Use it when the owner asked in 1ma to be told something in Telegram (a routine's report). An answer to a message sent from Telegram, and the result of a reminder or schedule asked for there, go there by themselves. Markdown is kept. At most 20 messages an hour.",
   },
   ownerOnly: (action: string) =>
     `Only the owner can ${action}, in a turn they wrote themselves in 1ma in a task no routine started; this turn is not one. Nothing was done.`,
@@ -1247,7 +1249,7 @@ export const slackAgentText = {
       "Disconnect this bot from Slack when the owner asks: 1ma closes the connection and forgets the app's tokens, its secret, its owner and which conversations go to which task; the tasks stay. The app stays in Slack: tell the owner to delete it at https://api.slack.com/apps if they no longer need it. Also clears a connection that stopped halfway (uncertain). Only in a turn the owner wrote themselves in 1ma.",
     forgetWorkspace:
       "Forget the Slack configuration token 1ma keeps for a workspace (all of them when no workspace is given), when the owner asks. Connected apps keep working; connecting another bot there then needs a new token. Only in a turn the owner wrote themselves in 1ma.",
-    send: "Send a message to the owner in Slack, in their direct messages with this bot's app. Use it when the owner asked to be told something in Slack (a routine's report, a reminder); an answer to a message the owner sent from Slack goes there by itself. Markdown is kept. At most 20 messages an hour.",
+    send: "Send a message to the owner in Slack, in their direct messages with this bot's app. Use it when the owner asked in 1ma to be told something in Slack (a routine's report). An answer to a message sent from Slack, and the result of a reminder or schedule asked for there, go there by themselves. Markdown is kept. At most 20 messages an hour.",
     people:
       "Choose who besides the owner may write to this bot in Slack, when the owner asks. Only in a turn the owner wrote themselves in 1ma. action search with query: find people of the workspace by name (guests and people of other organisations are labelled); list: the people added, a page at a time (offset for the next page); add with user (a user id from search): before adding, show the owner who it is and tell them that this person will be able to give the bot tasks and that the bot works with all its access (files, keys, internet), and add only after the owner agrees; remove with user: the person can no longer write, their conversation ends and the buttons of their open questions go. People without access can also ask from Slack; the owner allows or declines there.",
     leaveThread:

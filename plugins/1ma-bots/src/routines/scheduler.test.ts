@@ -126,6 +126,7 @@ function setup() {
       calls.pushes.push(push);
     },
     markDone: (threadId) => calls.done.push(threadId),
+    answer: async () => null,
     tellChats: () => {},
     tidy: () => pruneEvents(store, clock.now),
     warn: () => {},
@@ -312,6 +313,22 @@ describe("a run's task", () => {
         .slice(1)
         .map((each) => [each.status, each.skipReason]),
     ).toEqual(Array(3).fill(["skipped", "previous-waiting"]));
+  });
+
+  it("whose answer could not be read ends at a later sweep, with what it says then", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.set(run.threadId!, row("idle"));
+    t.host.answer = async () => {
+      throw new Error("server unreachable");
+    };
+    await t.scheduler.sweep();
+    expect(getRun(t.store, run.id)!.status).toBe("running");
+    expect(t.calls.done).toEqual([]);
+    t.host.answer = async () => "All good";
+    await t.scheduler.sweep();
+    expect(getRun(t.store, run.id)!.status).toBe("succeeded");
+    expect(t.calls.done).toEqual([run.threadId]);
   });
 
   it("times out 60 minutes after it became active, and ends only once its task has stopped", async () => {

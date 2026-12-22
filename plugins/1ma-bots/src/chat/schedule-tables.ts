@@ -18,8 +18,10 @@ const OLD_CARD = (
     END`;
 
 // The routines a chat asked for: where, by whom, and their cards (a waiting
-// request and the one with Stop). They were Telegram's alone before.
-// A run's `chat_state`: 'to_post', 'closed' (nothing more goes), 'posted',
+// request and the one with Stop; `staged` is on its way to the chat app and
+// has no effect yet). They were Telegram's alone before.
+// A run a chat asked for keeps that conversation's key, also after its routine
+// is gone. Its `chat_state`: 'to_post', 'closed' (nothing more goes), 'posted',
 // 'handed' (the next message carried it to the conversation's task).
 export const CHAT_SCHEDULE_TABLES = `CREATE TABLE chat_schedules (
     owner_id TEXT NOT NULL,
@@ -33,19 +35,31 @@ export const CHAT_SCHEDULE_TABLES = `CREATE TABLE chat_schedules (
     requester_name TEXT NOT NULL,
     pending TEXT,
     active TEXT,
+    staged TEXT,
     PRIMARY KEY (owner_id, routine_id),
     FOREIGN KEY (owner_id, routine_id) REFERENCES routines(owner_id, id) ON DELETE CASCADE
   );
   INSERT INTO chat_schedules
     SELECT s.owner_id, s.routine_id, 'telegram', r.bot_id, s.conversation_key,
       CAST(s.chat_id AS TEXT), NULL, CAST(s.requester_id AS TEXT), s.requester_name,
-      ${OLD_CARD("pending")}, ${OLD_CARD("active")}
+      ${OLD_CARD("pending")}, ${OLD_CARD("active")}, NULL
     FROM telegram_schedules s
     JOIN routines r ON r.owner_id = s.owner_id AND r.id = s.routine_id;
   DROP TABLE telegram_schedules;
-  ALTER TABLE routine_runs DROP COLUMN telegram_claimed;
   ALTER TABLE routine_runs ADD COLUMN chat_state TEXT;
   ALTER TABLE routine_runs ADD COLUMN chat_key TEXT;
+  ALTER TABLE routine_runs ADD COLUMN chat_title TEXT;
   ALTER TABLE routine_runs ADD COLUMN chat_answer TEXT;
+  UPDATE routine_runs SET chat_key = (SELECT s.conversation_key FROM chat_schedules s
+    WHERE s.owner_id = routine_runs.owner_id AND s.routine_id = routine_runs.routine_id)
+    WHERE trigger <> 'event';
+  UPDATE routine_runs SET chat_state = 'closed'
+    WHERE telegram_claimed = 1 AND status IN ('queued', 'running');
+  ALTER TABLE routine_runs DROP COLUMN telegram_claimed;
+  DROP TRIGGER routines_removed;
+  CREATE TRIGGER routines_removed AFTER DELETE ON routines BEGIN
+    DELETE FROM routine_runs WHERE owner_id = OLD.owner_id AND routine_id = OLD.id
+      AND start_attempts = 0 AND status <> 'running' AND chat_state IS NOT 'posted';
+  END;
   CREATE INDEX routine_runs_by_chat ON routine_runs(owner_id, chat_state) WHERE chat_state IS NOT NULL;
   ALTER TABLE chat_inputs ADD COLUMN own_words INTEGER NOT NULL DEFAULT 0;`;
