@@ -238,6 +238,8 @@ export async function release(context) {
     end("not_run", { cause: "install_pending", reason });
     return EXIT.busy;
   }
+  // Also when this run is refused below: nothing else ends what a killed one left.
+  if (record !== null && endLeftovers()) save(record);
   const builtIn = first.filter((p) => add.includes(p.id) && p.source === "builtin");
   if (builtIn.length > 0)
     throw new Stop(
@@ -288,9 +290,9 @@ export async function release(context) {
     return commits.find((sha) => commits.every((other) => isAncestor(other, sha))) ?? null;
   }
 
-  function begin() {
-    record.attempts ??= [];
-    for (const left of record.attempts.filter((entry) => entry.phase !== "ended")) {
+  function endLeftovers() {
+    const leftovers = (record.attempts ?? []).filter((entry) => entry.phase !== "ended");
+    for (const left of leftovers) {
       const changed = left.phase === "installing";
       Object.assign(left, {
         phase: "ended",
@@ -300,6 +302,12 @@ export async function release(context) {
         reason: "the release stopped before it ended",
       });
     }
+    return leftovers.length > 0;
+  }
+
+  function begin() {
+    endLeftovers();
+    record.attempts ??= [];
     record.attempts.push({
       id,
       commit,

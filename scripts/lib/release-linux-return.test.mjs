@@ -205,7 +205,9 @@ test("after a cut install the plugin belongs to the release that takes it, in bo
   server((s) => (s.killed = "b"));
   assert.equal(await killedRelease("other", "--add=b"), "SIGKILL");
   exits(release("open", "--add=b"), 0);
+  assert.equal(last("other").phase, "installing");
   exits(release("other", `--retry-of=${last("other").id}`), 64, /no plugin of this release/);
+  assert.deepEqual([last("other").phase, last("other").outcome], ["ended", "interrupted"]);
   assert.equal(running().b, folder("open", open, "b"));
 });
 
