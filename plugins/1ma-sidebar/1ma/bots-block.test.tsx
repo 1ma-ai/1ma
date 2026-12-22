@@ -2181,6 +2181,28 @@ describe("a bot's open conversations", () => {
     expect(threadIdsIn(botElement("bot_m"))).toEqual(ids);
   });
 
+  it("open below the ones already shown when a lower one works", async () => {
+    const lowest = ids[6]!;
+    render({
+      bots: () => ({ bots: [bot] }),
+      threads: threads.map((thread) =>
+        thread.id === lowest
+          ? { ...thread, status: "active" as const, runtimeStatus: "active" as const }
+          : thread,
+      ),
+      preferences: { chronologicalSort: "created" },
+    });
+    await screen.findByText("Marketer");
+    const more = await within(botElement("bot_m")).findByRole("button", {
+      name: "Show 2 more",
+    });
+    expect(threadIdsIn(botElement("bot_m"))).toEqual(ids.slice(0, 5));
+    expect(more.querySelector('[data-thread-status-glyph="runtime"]')).not.toBeNull();
+    fireEvent.click(more);
+    await within(botElement("bot_m")).findByRole("button", { name: "Show less" });
+    expect(threadIdsIn(botElement("bot_m"))).toEqual(ids);
+  });
+
   it("hang from the bot's line down to Done, which ends it", async () => {
     render({ bots: () => ({ bots: [bot] }), threads });
     await screen.findByText("Marketer");
