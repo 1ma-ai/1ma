@@ -263,6 +263,62 @@ describe("tasks per project", () => {
     },
   );
 
+  // The states of several hidden tasks: the row shows the one that a folded
+  // bot would show, not a mix of them.
+  const lower = (
+    states: Record<string, Partial<Parameters<typeof makeSidebarThread>[0]>>,
+  ) =>
+    THREADS.map((thread) =>
+      makeSidebarThread({
+        ...thread,
+        isUnread: false,
+        lastReadAt: thread.latestAttentionAt,
+        ...states[thread.id],
+      } as Parameters<typeof makeSidebarThread>[0]),
+    );
+  const unread = { isUnread: true, lastReadAt: 0 };
+  const inBackground = { activity: { backgroundCommands: 1 } } as Partial<
+    Parameters<typeof makeSidebarThread>[0]
+  >;
+  it.each<[string, Parameters<typeof render>[0], string]>([
+    [
+      "work over an unread reply",
+      { threads: lower({ thr_10: unread, thr_11: inBackground }) },
+      "background-command",
+    ],
+    [
+      "a question over a failure",
+      {
+        threads: lower({
+          thr_10: { ...unread, status: "error" },
+          thr_11: { hasPendingInteraction: true },
+        }),
+      },
+      "waiting-for-input",
+    ],
+    [
+      "one task's work without another one's draft",
+      { threads: lower({ thr_10: inBackground }), drafts: ["thr_11"] },
+      "background-command",
+    ],
+    [
+      "nothing for an archived task",
+      {
+        threads: lower({ thr_11: { ...unread, archivedAt: 5, isArchived: true } }),
+        preferences: { threadLifecycles: ["active", "archived"] },
+      },
+      "none",
+    ],
+  ])("shows %s", async (_, options, indicator) => {
+    render({ ...options, activeThreadId: "thr_0" });
+    const more = await screen.findByRole("button", { name: "Show 7 more" });
+    expect(
+      more
+        .querySelector("[data-thread-status-glyph]")
+        ?.getAttribute("data-thread-status-glyph") ?? "none",
+    ).toBe(indicator);
+  });
+
   it("keeps a running task in its place in creation order and marks the row", async () => {
     render({ preferences: { chronologicalSort: "created" }, activeThreadId: "thr_0" });
     const more = await screen.findByRole("button", { name: "Show 7 more" });
