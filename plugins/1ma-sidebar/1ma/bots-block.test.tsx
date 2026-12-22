@@ -699,12 +699,50 @@ describe("a click on a bot", () => {
   });
 
   // Opening a task shows where it is in this window only, as bb's groups do.
+  const FOLDED = [
+    { name: "a folded bot", folded: ["bot_m"] },
+    { name: "a folded section", folded: ["section:sec_dev"] },
+    { name: "the folded block", folded: ["bots"] },
+    { name: "all three", folded: ["bots", "section:sec_dev", "bot_m"] },
+  ];
   it.each([
-    ["a folded bot", ["bot_m"]],
-    ["a folded section", ["section:sec_dev"]],
-    ["the folded block", ["bots"]],
-    ["all three", ["bots", "section:sec_dev", "bot_m"]],
-  ])("shows a conversation opened elsewhere inside %s and saves no fold", async (_name, folded) => {
+    ...FOLDED.map((fold) => ({ ...fold, what: "a conversation", completed: false })),
+    ...FOLDED.map((fold) => ({ ...fold, what: "a done conversation", completed: true })),
+    { what: "a done conversation", name: "an open bot", folded: [], completed: true },
+  ])(
+    "shows $what opened elsewhere inside $name and saves no fold",
+    async ({ folded, completed }) => {
+      const props = (activeThreadId: string | null) => ({
+        activeThreadId,
+        activeProjectId: null,
+        isCompactViewport: false,
+        onNavigate: vi.fn(),
+        experimental_scrollElement: scrollElement,
+      });
+      const writes: unknown[] = [];
+      const view = render({
+        bots: () => ({
+          bots: [{ ...marketer(), sectionId: "sec_dev", threads: [chat("thr_bot", completed)] }],
+          sections: [{ id: "sec_dev", name: "Dev" }],
+        }),
+        activeThreadId: "thr_plain",
+        preferences: { collapsedBots: folded },
+        setPreference: (input) => {
+          writes.push(input);
+          return input;
+        },
+      });
+      await waitFor(() => expect(document.querySelector("[data-1ma-bots-block]")).not.toBeNull());
+      await screen.findByText("Plain chat");
+      expect(threadIdsInList()).not.toContain("thr_bot");
+      view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
+      await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_bot"));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(writes).toEqual([]);
+    },
+  );
+
+  it("shows a done conversation opened elsewhere after its bot was folded with Done open", async () => {
     const props = (activeThreadId: string | null) => ({
       activeThreadId,
       activeProjectId: null,
@@ -712,32 +750,26 @@ describe("a click on a bot", () => {
       onNavigate: vi.fn(),
       experimental_scrollElement: scrollElement,
     });
-    const writes: unknown[] = [];
     const view = render({
-      bots: () => ({
-        bots: [{ ...marketer(), sectionId: "sec_dev" }],
-        sections: [{ id: "sec_dev", name: "Dev" }],
-      }),
+      bots: () => ({ bots: [{ ...marketer(), threads: [chat("thr_bot", true)] }] }),
       activeThreadId: "thr_plain",
-      preferences: { collapsedBots: folded },
-      setPreference: (input) => {
-        writes.push(input);
-        return input;
-      },
     });
-    await waitFor(() => expect(document.querySelector("[data-1ma-bots-block]")).not.toBeNull());
-    await screen.findByText("Plain chat");
-    expect(threadIdsInList()).not.toContain("thr_bot");
+    fireEvent.click(await screen.findByText(strings.done(1)));
+    fireEvent.click(screen.getByRole("button", { name: strings.collapse("Marketer") }));
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
     view.lifecycle.rerender(<registration.component {...props("thr_bot")} />);
     await waitFor(() => expect(threadIdsIn(botElement("bot_m"))).toContain("thr_bot"));
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(writes).toEqual([]);
+    fireEvent.click(screen.getByText(strings.done(1)));
+    expect(threadIdsIn(botElement("bot_m"))).toEqual([]);
   });
 
-  it("on load it shows the bot of the open conversation, still folded", async () => {
+  it.each([
+    ["an open conversation", false],
+    ["a done conversation", true],
+  ])("on load it shows the bot of %s, still folded", async (_name, completed) => {
     render({
       bots: () => ({
-        bots: [{ ...marketer(), sectionId: "sec_dev" }],
+        bots: [{ ...marketer(), sectionId: "sec_dev", threads: [chat("thr_bot", completed)] }],
         sections: [{ id: "sec_dev", name: "Dev" }],
       }),
       activeThreadId: "thr_bot",

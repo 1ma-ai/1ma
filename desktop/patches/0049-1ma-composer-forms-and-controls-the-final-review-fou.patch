@@ -12,17 +12,17 @@ no inner line (UNFRAMED_FIELD_CLASS). The model picker's provider tabs show
 keyboard focus. Help text and the hints of the composer and the palettes take
 the quiet colour whole, as in t3: faded once more they were about 3:1 on white.
 ---
- .../commands/AppCommandProvider.tsx           | 24 +++++++-
- .../AppCommandProvider.typeAnywhere.test.tsx  | 34 ++++++++++-
+ .../commands/AppCommandProvider.tsx           | 24 +++++-
+ .../AppCommandProvider.typeAnywhere.test.tsx  | 76 ++++++++++++++++++-
  .../commands/CommandPalette.test.tsx          |  2 +-
  .../components/commands/PaletteInputBand.tsx  |  2 +-
- .../pickers/ModelReasoningPicker.test.tsx     | 27 +++++++++
- .../pickers/ModelReasoningPicker.tsx          | 15 ++++-
- .../PluginPendingInteractionComposer.test.tsx | 48 ++++++++++++++-
+ .../pickers/ModelReasoningPicker.test.tsx     | 27 +++++++
+ .../pickers/ModelReasoningPicker.tsx          | 15 +++-
+ .../PluginPendingInteractionComposer.test.tsx | 48 +++++++++++-
  .../plugin/PluginSettingsSections.tsx         |  2 +-
- .../promptbox/ComposerFileDropZone.test.tsx   | 33 +++++++++++
+ .../promptbox/ComposerFileDropZone.test.tsx   | 33 ++++++++
  .../promptbox/ComposerFileDropZone.tsx        |  4 +-
- .../promptbox/PromptBoxInternal.test.tsx      | 31 ++++++++++
+ .../promptbox/PromptBoxInternal.test.tsx      | 31 ++++++++
  ...omptContextBanner.child-questions.test.tsx |  2 +-
  .../settings/BrowserSettingsSection.tsx       |  4 +-
  .../settings/DevicesSettingsSection.tsx       |  2 +-
@@ -30,85 +30,84 @@ the quiet colour whole, as in t3: faded once more they were about 3:1 on white.
  .../settings/MachinesSettingsSection.tsx      |  2 +-
  .../settings/ProjectsSettingsSection.tsx      |  2 +-
  .../settings/ProvidersSettingsSection.tsx     |  2 +-
- .../user-questions/QuestionForm.test.tsx      | 29 +++++++++
- .../src/components/ui/markdown-preview.tsx    |  7 ++-
- apps/app/src/lib/pane-composer-focus.ts       | 11 +++-
+ .../user-questions/QuestionForm.test.tsx      | 67 +++++++++++++++-
+ .../user-questions/ThreadQuestionFormHost.tsx |  2 +
+ .../ui/markdown-incremental-pieces.ts         |  4 +-
+ .../src/components/ui/markdown-preview.tsx    | 29 ++++++-
+ apps/app/src/lib/pane-composer-focus.ts       | 17 ++++-
  apps/app/src/views/MachineSettingsView.tsx    |  2 +-
+ docs/api_to_audit.md                          |  8 +-
  .../r/branch-picker-primitives.json           |  3 +-
  packages/plugin-registry/r/button.json        |  2 +-
  .../r/coarse-pointer-sizing.json              |  2 +-
- packages/plugin-registry/r/index.json         |  4 ++
+ packages/plugin-registry/r/index.json         |  4 +
  .../r/mcp-elicitation-form.json               |  3 +-
  .../plugin-registry/r/question-form-host.json |  2 +-
  packages/plugin-registry/r/question-form.json |  2 +-
  .../plugin-registry/r/settings-section.json   |  3 +-
- .../plugin-registry/r/unframed-field.json     | 15 +++++
+ .../plugin-registry/r/unframed-field.json     | 15 ++++
+ packages/plugin-sdk/src/app-contract.ts       | 12 ++-
  packages/shared-ui/package.json               |  5 ++
  .../ui/branch-picker-primitives.tsx           |  6 +-
- .../shared-ui/src/components/ui/button.tsx    |  8 ++-
+ .../shared-ui/src/components/ui/button.tsx    |  8 +-
  .../components/ui/coarse-pointer-sizing.ts    |  2 +-
- .../components/ui/mcp-elicitation-form.tsx    |  7 ++-
- .../src/components/ui/question-form-host.tsx  | 23 ++++++++
- .../src/components/ui/question-form.tsx       | 34 +++--------
- .../src/components/ui/settings-section.tsx    | 15 +++--
- .../src/components/ui/unframed-field.test.tsx | 53 +++++++++++++++++
+ .../components/ui/mcp-elicitation-form.tsx    |  7 +-
+ .../src/components/ui/question-form-host.tsx  | 24 ++++++
+ .../src/components/ui/question-form.tsx       | 43 +++--------
+ .../src/components/ui/settings-section.tsx    | 15 ++--
+ .../src/components/ui/unframed-field.test.tsx | 53 +++++++++++++
  .../src/components/ui/unframed-field.ts       |  2 +
- plugins/account-pool/settings-section.tsx     | 12 ++--
+ plugins/account-pool/settings-section.tsx     | 12 +--
  plugins/automations/detail-view.tsx           |  6 +-
+ .../references/frontend-hooks-and-ui.md       |  5 +-
  plugins/composer/src/ComposerEditorSlot.tsx   |  1 -
  plugins/composer/src/ComposerSendMenu.tsx     |  9 ++-
  plugins/connect/sections.tsx                  |  6 +-
  plugins/docs/app.tsx                          |  6 +-
- plugins/mcp-gateway/src/project-access.tsx    |  7 ++-
+ plugins/mcp-gateway/src/project-access.tsx    |  7 +-
  plugins/plugin-api-docs/src/product-map.tsx   |  2 +-
- .../src/mcp-elicitation-message.test.tsx      | 59 +++++++++++++++++++
- plugins/provider-pi/app.tsx                   | 20 +++++--
+ .../src/mcp-elicitation-message.test.tsx      | 59 ++++++++++++++
+ plugins/provider-pi/app.tsx                   | 20 +++--
  plugins/provider-usage/settings.tsx           |  2 +-
- plugins/storage-retention/app.tsx             | 38 ++++++------
- 53 files changed, 537 insertions(+), 111 deletions(-)
+ plugins/storage-retention/app.tsx             | 38 +++++-----
+ 58 files changed, 667 insertions(+), 130 deletions(-)
  create mode 100644 packages/plugin-registry/r/unframed-field.json
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.test.tsx
  create mode 100644 packages/shared-ui/src/components/ui/unframed-field.ts
  create mode 100644 plugins/provider-codex/src/mcp-elicitation-message.test.tsx
 
 diff --git a/apps/app/src/components/commands/AppCommandProvider.tsx b/apps/app/src/components/commands/AppCommandProvider.tsx
-index 188381a..4f521ed 100644
+index 188381a..be4d581 100644
 --- a/apps/app/src/components/commands/AppCommandProvider.tsx
 +++ b/apps/app/src/components/commands/AppCommandProvider.tsx
-@@ -27,7 +27,10 @@ import { usePluginCommandBindings } from "@/hooks/usePluginCommandBindings";
+@@ -27,7 +27,11 @@ import { usePluginCommandBindings } from "@/hooks/usePluginCommandBindings";
  import { useSystemConfig } from "@/hooks/queries/system-queries";
  import { getActiveComposer } from "@/lib/active-composer";
  import { getBbDesktopInfo } from "@/lib/bb-desktop";
 -import { focusComposerNear } from "@/lib/pane-composer-focus";
 +import {
++  composerPaneOf,
 +  focusComposerNear,
 +  isInShownComposerPane,
 +} from "@/lib/pane-composer-focus";
  import {
    browserPlatform,
    isAppCommandWhenSatisfied,
-@@ -141,6 +144,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
+@@ -141,6 +145,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
    const sequenceRef = useRef(0);
    const availabilityListenersRef = useRef(new Set<() => void>());
    const attemptedEventsRef = useRef(new WeakSet<KeyboardEvent>());
-+  const lastTouchedRef = useRef<Element | null>(null);
++  const lastTouchedRef = useRef<readonly Element[]>([]);
  
    useEffect(() => {
      if (!showKeyboardHints) return;
-@@ -488,17 +492,33 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
-         return;
-       }
-       const target = event.target;
-+      const lastTouched = lastTouchedRef.current;
-       const start =
-         target instanceof Element &&
+@@ -493,12 +498,27 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
          target !== document.body &&
          target !== document.documentElement
            ? target
 -          : getActiveComposer()?.shell();
-+          : lastTouched !== null && isInShownComposerPane(lastTouched)
-+            ? lastTouched
-+            : getActiveComposer()?.shell();
++          : (lastTouchedRef.current.find(isInShownComposerPane) ??
++            getActiveComposer()?.shell());
        if (start) focusComposerNear(start);
      },
      [currentContext, focusedPluginPageId],
@@ -116,8 +115,9 @@ index 188381a..4f521ed 100644
  
 +  useEffect(() => {
 +    const noteTouched = (event: Event) => {
-+      if (event.target instanceof Element)
-+        lastTouchedRef.current = event.target;
++      if (!(event.target instanceof Element)) return;
++      const pane = composerPaneOf(event.target);
++      lastTouchedRef.current = pane === null ? [] : [event.target, pane];
 +    };
 +    document.addEventListener("focusin", noteTouched, true);
 +    document.addEventListener("pointerdown", noteTouched, true);
@@ -131,18 +131,21 @@ index 188381a..4f521ed 100644
      const handleKeyDown = (event: KeyboardEvent) => {
        if (handleKeyboardEvent(event)) return;
 diff --git a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
-index 1a80954..1959b5a 100644
+index 1a80954..2e3881b 100644
 --- a/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
 +++ b/apps/app/src/components/commands/AppCommandProvider.typeAnywhere.test.tsx
-@@ -1,6 +1,6 @@
+@@ -1,8 +1,8 @@
  // @vitest-environment jsdom
  
 -import { cleanup, render, screen } from "@testing-library/react";
 +import { cleanup, fireEvent, render, screen } from "@testing-library/react";
  import { MemoryRouter } from "react-router-dom";
- import { useEffect, useRef, type ReactNode } from "react";
+-import { useEffect, useRef, type ReactNode } from "react";
++import { useEffect, useRef, useState, type ReactNode } from "react";
  import { afterEach, describe, expect, it, vi } from "vitest";
-@@ -126,6 +126,38 @@ describe("typing anywhere", () => {
+ import { defaultAppSettings } from "@bb/domain";
+ import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
+@@ -126,6 +126,78 @@ describe("typing anywhere", () => {
      expect(focused.names).toEqual(["side chat", "main"]);
    });
  
@@ -177,6 +180,46 @@ index 1a80954..1959b5a 100644
 +    press(document.body, { key: "m" });
 +    expect(focused.names).toEqual(["side chat", "main", "side chat", "main"]);
 +  });
++
++  it.each([
++    ["with the main window shown", false],
++    ["with the main window put away", true],
++  ])(
++    "keeps typing in the pane last used when the control used there is gone, %s",
++    (_name, mainIsInert) => {
++      function Attachment() {
++        const [attached, setAttached] = useState(true);
++        return attached ? (
++          <button type="button" onClick={() => setAttached(false)}>
++            Remove notes.txt
++          </button>
++        ) : null;
++      }
++      renderProvider(
++        <div>
++          <div
++            data-composer-file-drop-zone=""
++            inert={mainIsInert ? true : undefined}
++          >
++            <Composer name="main" />
++          </div>
++          <div data-composer-file-drop-zone="">
++            <Composer name="side chat">
++              <Attachment />
++            </Composer>
++          </div>
++        </div>,
++      );
++      active.shell = screen.getByTestId("main shell");
++      const remove = screen.getByRole("button", { name: "Remove notes.txt" });
++      fireEvent.pointerDown(remove);
++      remove.focus();
++      fireEvent.click(remove);
++      expect(remove.isConnected).toBe(false);
++      press(document.body, { key: "s" });
++      expect(focused.names).toEqual(["side chat"]);
++    },
++  );
 +
    it("never types into the next split pane when the pane the key was pressed in has no composer", () => {
      renderProvider(
@@ -597,10 +640,63 @@ index 041dc62..06b5ae3 100644
                  keep the final answer visible. Turn off collapsing to keep every
                  step of a finished turn visible.
 diff --git a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
-index 88bbcfc..7728d3d 100644
+index 88bbcfc..9ab1c8a 100644
 --- a/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
 +++ b/apps/app/src/components/thread/user-questions/QuestionForm.test.tsx
-@@ -449,6 +449,35 @@ describe("answering a single-select question", () => {
+@@ -383,15 +383,16 @@ describe("answering a single-select question", () => {
+         prompt,
+       })),
+     };
+-    const form = () => (
++    const formFor = (questions: Question[]) => () => (
+       <QuestionForm
+-        questions={longQuestion.questions}
++        questions={questions}
+         disabled={false}
+         cancelDisabled={false}
+         onSubmit={() => undefined}
+         onCancel={() => undefined}
+       />
+     );
++    const form = formFor(longQuestion.questions);
+     const visibleTexts = (slot: ReturnType<typeof renderReact>, text: string) =>
+       slot.queryAllByText(text).filter((node) => !node.closest(".sr-only"));
+ 
+@@ -409,6 +410,33 @@ describe("answering a single-select question", () => {
+       expect(slot.queryByText(cut)).toBeNull();
+     });
+ 
++    it.each([
++      ["every *.log file older than a week", 0],
++      ["every **debug** log older than a week", 1],
++      ["the $2^n$ copies older than a week", 1],
++    ])("repeats a long question only for its formatting: %s", (what, times) => {
++      const whole = `Delete ${what}, along with the reports that nobody opened since the last release of the shop?`;
++      const slot = renderReact(
++        <AppCommandProvider>
++          <PendingInteractionShell
++            label={`${whole.slice(0, 70)}…`}
++            expandedByDefault
++            testId="card"
++          >
++            {formFor(
++              singleSelect.questions.map((question) => ({
++                ...question,
++                prompt: whole,
++              })),
++            )}
++          </PendingInteractionShell>
++        </AppCommandProvider>,
++      );
++      expect(
++        slot.container.querySelectorAll("legend + .font-medium"),
++      ).toHaveLength(times);
++    });
++
+     it("keeps the answers reachable when the whole question is long", () => {
+       const slot = renderReact(
+         <AppCommandProvider>
+@@ -449,6 +477,41 @@ describe("answering a single-select question", () => {
      });
    });
  
@@ -608,6 +704,10 @@ index 88bbcfc..7728d3d 100644
 +    "Raise the budget from $50 to $80?",
 +    "Clear ~/.cache [optional] when usage > 90% | keep {logs}?",
 +    "Is 3 < 5 & C:\\Temp fine?",
++    "Delete the old *.log files?",
++    "Is 2 * 3 the size?",
++    "Email ann@example or wait for user@host?",
++    "Use Foo::bar and [a][0]?",
 +  ])("shows a question with ordinary signs once: %s", (prompt) => {
 +    const question = singleSelect.questions.map((item) => ({
 +      ...item,
@@ -620,6 +720,8 @@ index 88bbcfc..7728d3d 100644
 +  it.each([
 +    "Keep ~~both~~ one?",
 +    "Is $$x^2$$ right?",
++    "Is $2^n$ right?",
++    "Merge &amp; ship?",
 +    "Is a \\* b meant?",
 +    "> Quoted: go on?",
 +    "Use a<br>b?",
@@ -636,11 +738,80 @@ index 88bbcfc..7728d3d 100644
    it("keeps a formatted prompt the header can only show as plain text", () => {
      const withPrompt = (prompt: string): InteractionPayload => ({
        questions: singleSelect.questions.map((question) => ({
+diff --git a/apps/app/src/components/thread/user-questions/ThreadQuestionFormHost.tsx b/apps/app/src/components/thread/user-questions/ThreadQuestionFormHost.tsx
+index 4e204b6..63b8760 100644
+--- a/apps/app/src/components/thread/user-questions/ThreadQuestionFormHost.tsx
++++ b/apps/app/src/components/thread/user-questions/ThreadQuestionFormHost.tsx
+@@ -1,4 +1,5 @@
+ import { VoiceInputTextarea } from "@/components/promptbox/VoiceInputTextarea";
++import { isPlainMarkdown } from "@/components/ui/markdown-preview";
+ import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
+ import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+ import {
+@@ -74,6 +75,7 @@ export function ThreadQuestionFormHost({
+       density,
+       promptShownAbove,
+       registerPromptAbove,
++      isPlainText: isPlainMarkdown,
+       shortcuts: new Map(
+         QUESTION_SELECT_APP_COMMAND_IDS.flatMap((command, index) => {
+           const binding = bindings.get(command);
+diff --git a/apps/app/src/components/ui/markdown-incremental-pieces.ts b/apps/app/src/components/ui/markdown-incremental-pieces.ts
+index eb9ce45..27b660f 100644
+--- a/apps/app/src/components/ui/markdown-incremental-pieces.ts
++++ b/apps/app/src/components/ui/markdown-incremental-pieces.ts
+@@ -397,7 +397,9 @@ function rehypeMarkdownImageOffsets(sourceOffset: number) {
+   };
+ }
+ 
+-function markdownRootChildren(element: ReactElement): readonly ReactNode[] {
++export function markdownRootChildren(
++  element: ReactElement,
++): readonly ReactNode[] {
+   if (element.type !== Fragment) {
+     return [element];
+   }
 diff --git a/apps/app/src/components/ui/markdown-preview.tsx b/apps/app/src/components/ui/markdown-preview.tsx
-index ac2ba91..dd5098e 100644
+index ac2ba91..41940bf 100644
 --- a/apps/app/src/components/ui/markdown-preview.tsx
 +++ b/apps/app/src/components/ui/markdown-preview.tsx
-@@ -850,7 +850,7 @@ function MarkdownCodeBlock({
+@@ -129,6 +129,7 @@ import {
+ } from "./markdown-code-fence-renderers.js";
+ import {
+   createMarkdownPieceCache,
++  markdownRootChildren,
+   resolveMarkdownPieces,
+   type MarkdownPieceRenderConfig,
+ } from "./markdown-incremental-pieces.js";
+@@ -177,6 +178,27 @@ export const AUTHORED_MARKDOWN_THREAD_MENTIONS: MarkdownThreadMentions = {
+   preserveSoftBreaks: false,
+ };
+ 
++export function isPlainMarkdown(content: string): boolean {
++  const [block, ...otherBlocks] = markdownRootChildren(
++    ReactMarkdown({
++      children: content,
++      remarkPlugins: resolveMarkdownRemarkPlugins({
++        breaks: AUTHORED_MARKDOWN_THREAD_MENTIONS.preserveSoftBreaks,
++        headingIds: false,
++        messageDirectives: false,
++        promptMentions: false,
++        threadMentions: true,
++      }),
++    }),
++  );
++  return (
++    otherBlocks.length === 0 &&
++    isValidElement<{ children?: ReactNode }>(block) &&
++    block.type === "p" &&
++    block.props.children === content.trim()
++  );
++}
++
+ interface MarkdownAnchorProps
+   extends ComponentPropsWithoutRef<"a">, ExtraProps {
+   linkRouting?: MarkdownLinkRouting;
+@@ -850,7 +872,7 @@ function MarkdownCodeBlock({
                      setSoftWrap((value) => !value);
                    }}
                    className={cn(
@@ -649,7 +820,7 @@ index ac2ba91..dd5098e 100644
                      COARSE_POINTER_INLINE_ICON_ACTION_CLASS,
                    )}
                  >
-@@ -863,7 +863,10 @@ function MarkdownCodeBlock({
+@@ -863,7 +885,10 @@ function MarkdownCodeBlock({
            <CopyButton
              text={codeText}
              label="Copy code"
@@ -662,10 +833,10 @@ index ac2ba91..dd5098e 100644
          </div>
        </div>
 diff --git a/apps/app/src/lib/pane-composer-focus.ts b/apps/app/src/lib/pane-composer-focus.ts
-index 05e0748..ed38e99 100644
+index 05e0748..24bbd93 100644
 --- a/apps/app/src/lib/pane-composer-focus.ts
 +++ b/apps/app/src/lib/pane-composer-focus.ts
-@@ -48,11 +48,20 @@ export function composerRootsNear(
+@@ -48,14 +48,27 @@ export function composerRootsNear(
  }
  
  export function isComposerRootHidden(root: HTMLElement): boolean {
@@ -676,17 +847,25 @@ index 05e0748..ed38e99 100644
 +const HIDDEN = "[hidden], [inert]";
  const COMPOSER_SCOPE = "[data-composer-file-drop-zone], [data-split-pane-id]";
  
++export function composerPaneOf(element: Element): Element | null {
++  return element.closest(COMPOSER_SCOPE);
++}
++
 +export function isInShownComposerPane(element: Element): boolean {
 +  return (
 +    element.isConnected &&
 +    element.closest(HIDDEN) === null &&
-+    element.closest(COMPOSER_SCOPE) !== null
++    composerPaneOf(element) !== null
 +  );
 +}
 +
  export function focusComposerNear(start: Node): boolean {
    const element = start instanceof Element ? start : start.parentElement;
-   const scope = element?.closest(COMPOSER_SCOPE) ?? null;
+-  const scope = element?.closest(COMPOSER_SCOPE) ?? null;
++  const scope = element === null ? null : composerPaneOf(element);
+   const roots = [...composerFocusTargets.keys()].filter(
+     (root) => scope === null || scope.contains(root),
+   );
 diff --git a/apps/app/src/views/MachineSettingsView.tsx b/apps/app/src/views/MachineSettingsView.tsx
 index 164673f..eab9c9f 100644
 --- a/apps/app/src/views/MachineSettingsView.tsx
@@ -700,6 +879,32 @@ index 164673f..eab9c9f 100644
                        {option.description}
                      </span>
                    ) : null}
+diff --git a/docs/api_to_audit.md b/docs/api_to_audit.md
+index 73416da..58381af 100644
+--- a/docs/api_to_audit.md
++++ b/docs/api_to_audit.md
+@@ -3611,8 +3611,9 @@ shortcuts bb binds while it is open. `density` is `"compact"` in a parent
+ thread's Active child threads card, and `promptShownAbove` is the text
+ already shown above the form: the card's header, or the question in the
+ Active child threads card. Core's form skips a single question's prompt only
+-when it is this text and has no Markdown, link or thread reference, because the header shows
+-plain text. Providers cut a long header to the interaction title limit and
++when it is this text and `isPlainText(prompt)` finds no formatting in it,
++because the header shows plain text; the host asks the parser that draws the
++prompt. Providers cut a long header to the interaction title limit and
+ end it in `…`; when a single plain prompt starts with that cut text,
+ `registerPromptAbove(prompt)` shows the whole prompt above in its place and
+ core's form skips the prompt too. It is missing where the text above cannot
+@@ -3624,7 +3625,8 @@ is keyed by option index, with `registerChoiceHandler` for a chosen index.
+ fire from text fields inside an element marked `data-question-form`. Core's
+ card uses `actionShortcuts` only for `aria-keyshortcuts` and shows no action
+ shortcut labels. Outside a pending interaction the maps are empty, handlers
+-never run, `density` is `"default"`, and `promptShownAbove` is null.
++never run, `density` is `"default"`, `promptShownAbove` is null, and
++`isPlainText` is missing.
+ 
+ Core callers on the same path: `@bb/shared-ui/question-form`, which is also
+ the registry's `question-form` item, reads the host through this hook. In the
 diff --git a/packages/plugin-registry/r/branch-picker-primitives.json b/packages/plugin-registry/r/branch-picker-primitives.json
 index 16120e1..7fb9c8a 100644
 --- a/packages/plugin-registry/r/branch-picker-primitives.json
@@ -780,7 +985,7 @@ index 1f17e60..6d8bfdb 100644
        "target": "components/ui/mcp-elicitation-form.tsx"
      }
 diff --git a/packages/plugin-registry/r/question-form-host.json b/packages/plugin-registry/r/question-form-host.json
-index c906433..c68eaab 100644
+index c906433..f6cf502 100644
 --- a/packages/plugin-registry/r/question-form-host.json
 +++ b/packages/plugin-registry/r/question-form-host.json
 @@ -7,7 +7,7 @@
@@ -788,12 +993,12 @@ index c906433..c68eaab 100644
      {
        "path": "registry/components/ui/question-form-host.tsx",
 -      "content": "import {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormAction,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@get-bb/plugin-sdk/app\";\n\nexport type QuestionFormHost = ExperimentalQuestionFormHost & {\n  registerPromptAbove?: (prompt: string) => () => void;\n};\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\nexport type QuestionFormAction = ExperimentalQuestionFormAction;\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n",
-+      "content": "import { useLayoutEffect } from \"react\";\nimport {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormAction,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@get-bb/plugin-sdk/app\";\n\nexport type QuestionFormHost = ExperimentalQuestionFormHost & {\n  registerPromptAbove?: (prompt: string) => () => void;\n};\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\nexport type QuestionFormAction = ExperimentalQuestionFormAction;\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n\nfunction isCutFrom(shownAbove: string | null, prompt: string): boolean {\n  if (shownAbove === null || !shownAbove.endsWith(\"…\")) return false;\n  const start = shownAbove.slice(0, -1).trimEnd();\n  const whole = prompt.trim();\n  return (\n    start.length > 0 && whole.length > start.length && whole.startsWith(start)\n  );\n}\n\nexport function usePromptShownAbove(prompt: string | null): boolean {\n  const { promptShownAbove, registerPromptAbove } = useQuestionFormHost();\n  const oneLine = prompt === null || prompt.includes(\"\\n\") ? null : prompt;\n  const cutPrompt =\n    oneLine !== null && isCutFrom(promptShownAbove, oneLine) ? oneLine : null;\n  useLayoutEffect(() => {\n    if (cutPrompt === null || !registerPromptAbove) return undefined;\n    return registerPromptAbove(cutPrompt);\n  }, [cutPrompt, registerPromptAbove]);\n  if (cutPrompt !== null) return registerPromptAbove !== undefined;\n  return oneLine !== null && oneLine === promptShownAbove;\n}\n",
++      "content": "import { useLayoutEffect } from \"react\";\nimport {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormAction,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@get-bb/plugin-sdk/app\";\n\nexport type QuestionFormHost = ExperimentalQuestionFormHost & {\n  registerPromptAbove?: (prompt: string) => () => void;\n  isPlainText?: (text: string) => boolean;\n};\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\nexport type QuestionFormAction = ExperimentalQuestionFormAction;\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n\nfunction isCutFrom(shownAbove: string | null, prompt: string): boolean {\n  if (shownAbove === null || !shownAbove.endsWith(\"…\")) return false;\n  const start = shownAbove.slice(0, -1).trimEnd();\n  const whole = prompt.trim();\n  return (\n    start.length > 0 && whole.length > start.length && whole.startsWith(start)\n  );\n}\n\nexport function usePromptShownAbove(prompt: string | null): boolean {\n  const { promptShownAbove, registerPromptAbove } = useQuestionFormHost();\n  const oneLine = prompt === null || prompt.includes(\"\\n\") ? null : prompt;\n  const cutPrompt =\n    oneLine !== null && isCutFrom(promptShownAbove, oneLine) ? oneLine : null;\n  useLayoutEffect(() => {\n    if (cutPrompt === null || !registerPromptAbove) return undefined;\n    return registerPromptAbove(cutPrompt);\n  }, [cutPrompt, registerPromptAbove]);\n  if (cutPrompt !== null) return registerPromptAbove !== undefined;\n  return oneLine !== null && oneLine === promptShownAbove;\n}\n",
        "type": "registry:ui",
        "target": "components/ui/question-form-host.tsx"
      }
 diff --git a/packages/plugin-registry/r/question-form.json b/packages/plugin-registry/r/question-form.json
-index 7eb250a..aafc0dc 100644
+index 7eb250a..abae86b 100644
 --- a/packages/plugin-registry/r/question-form.json
 +++ b/packages/plugin-registry/r/question-form.json
 @@ -23,7 +23,7 @@
@@ -801,7 +1006,7 @@ index 7eb250a..aafc0dc 100644
      {
        "path": "registry/components/ui/question-form.tsx",
 -      "content": "import type {\n  Question,\n  QuestionOption,\n  QuestionAnswer,\n} from \"./question-form-state\";\nimport {\n  useQuestionFormHost,\n  type QuestionFormAction,\n  type QuestionFormHost,\n  type QuestionShortcut,\n} from \"./question-form-host\";\nimport {\n  useCallback,\n  useEffect,\n  useLayoutEffect,\n  useMemo,\n  useRef,\n  useState,\n  type KeyboardEvent,\n  type RefObject,\n} from \"react\";\nimport { Button } from \"./button\";\nimport { ActivityMotion } from \"./activity-motion\";\nimport { Icon } from \"./icon\";\nimport { SEND_SHAPE_CLASS } from \"./send-shape\";\nimport { OverflowFade } from \"./overflow-fade\";\nimport { TEXTAREA_CLASS } from \"./textarea\";\nimport { VoiceInputTextarea } from \"./voice-input-textarea\";\nimport { usePointerCoarse } from \"./hooks/use-pointer-coarse\";\nimport { observeSharedResize } from \"../../lib/shared-resize-observer\";\nimport { cn } from \"../../lib/utils\";\nimport {\n  answerStateFor,\n  areRequiredQuestionsAnswered,\n  buildQuestionAnswers,\n  isQuestionAnswered,\n  resolveQuestionShortcutChoice,\n  type QuestionAnswerState,\n  type QuestionFormState,\n} from \"./question-form-state\";\nimport { useQuestionFormDraft } from \"./question-form-draft\";\nimport { isNonImeKey } from \"../../lib/ime-keyboard\";\nimport { Markdown } from \"@get-bb/plugin-sdk/app\";\n\nconst OTHER_OPTION_LABEL = \"Other…\";\nconst FREE_TEXT_MIN_HEIGHT = 84;\nconst FREE_TEXT_MAX_HEIGHT = 158;\nconst PREVIEW_MAX_HEIGHT = 220;\nconst TAB_EDGE_EPSILON_PX = 1;\nconst TAB_FADE_WIDTH_PX = 24;\n\ninterface QuestionOptionRowProps {\n  checked: boolean;\n  density: QuestionFormHost[\"density\"];\n  label: string;\n  description?: string;\n  multiSelect: boolean;\n  onSelect: () => void;\n  shortcut?: QuestionShortcut;\n}\n\nfunction autoGrowTextarea(\n  element: HTMLTextAreaElement,\n  minHeight: number,\n  maxHeight: number,\n): void {\n  element.style.height = \"auto\";\n  element.style.height = `${Math.min(\n    Math.max(element.scrollHeight, minHeight),\n    maxHeight,\n  )}px`;\n}\n\nfunction useAutoGrow(\n  ref: RefObject<HTMLTextAreaElement | null>,\n  { minHeight, maxHeight }: { minHeight: number; maxHeight: number },\n) {\n  return useCallback(\n    (textarea?: HTMLTextAreaElement | null) => {\n      const element = textarea ?? ref.current;\n      if (!element) return;\n      autoGrowTextarea(element, minHeight, maxHeight);\n    },\n    [maxHeight, minHeight, ref],\n  );\n}\n\nfunction QuestionOptionRow({\n  checked,\n  density,\n  label,\n  description,\n  multiSelect,\n  onSelect,\n  shortcut,\n}: QuestionOptionRowProps) {\n  return (\n    <button\n      type=\"button\"\n      aria-pressed={checked}\n      aria-keyshortcuts={shortcut?.ariaKeyshortcuts}\n      onClick={onSelect}\n      className={cn(\n        \"flex w-full items-start gap-2.5 rounded-compact px-2.5 py-1.5 text-left transition-colors\",\n        checked ? \"bg-surface-selected\" : \"hover:bg-state-hover\",\n      )}\n    >\n      <span\n        className={cn(\n          \"flex size-4 shrink-0 items-center justify-center border\",\n          multiSelect ? \"rounded-sm\" : \"rounded-full\",\n          checked\n            ? \"border-primary bg-primary text-primary-foreground\"\n            : \"border-input\",\n        )}\n      >\n        {checked ? <Icon name=\"Check\" className=\"size-3\" aria-hidden /> : null}\n      </span>\n      {density === \"compact\" ? (\n        <span className=\"flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2\">\n          <span className=\"min-w-0 break-words text-xs text-foreground\">\n            {label}\n          </span>\n          {description ? (\n            <span\n              title={description}\n              className=\"min-w-0 grow basis-24 truncate text-xs text-muted-foreground\"\n            >\n              {description}\n            </span>\n          ) : null}\n        </span>\n      ) : (\n        <span className=\"min-w-0 flex-1\">\n          <span className=\"block text-xs text-foreground\">{label}</span>\n          {description ? (\n            <span className=\"mt-0.5 block text-xs leading-snug text-muted-foreground\">\n              {description}\n            </span>\n          ) : null}\n        </span>\n      )}\n      {shortcut ? (\n        <kbd\n          aria-hidden=\"true\"\n          className=\"shrink-0 text-xs font-normal text-subtle-foreground\"\n        >\n          {shortcut.label}\n        </kbd>\n      ) : null}\n    </button>\n  );\n}\n\nfunction QuestionOptionPreview({ preview }: { preview: string }) {\n  return (\n    <pre\n      className=\"mx-2.5 mb-1 mt-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground\"\n      style={{ maxHeight: `${PREVIEW_MAX_HEIGHT}px` }}\n    >\n      {preview}\n    </pre>\n  );\n}\n\ninterface QuestionTabsProps {\n  disabled: boolean;\n  currentIndex: number;\n  formState: QuestionFormState;\n  onSelect: (index: number) => void;\n  questions: readonly Question[];\n}\n\ninterface TabOverflow {\n  start: boolean;\n  end: boolean;\n}\n\nfunction readTabOverflow(viewport: HTMLElement): TabOverflow {\n  const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth;\n  return {\n    start: viewport.scrollLeft > TAB_EDGE_EPSILON_PX,\n    end: viewport.scrollLeft < maxScrollLeft - TAB_EDGE_EPSILON_PX,\n  };\n}\n\nfunction QuestionTabs({\n  disabled,\n  currentIndex,\n  formState,\n  onSelect,\n  questions,\n}: QuestionTabsProps) {\n  const viewportRef = useRef<HTMLDivElement>(null);\n  const tabRefs = useRef<(HTMLDivElement | null)[]>([]);\n  const [overflow, setOverflow] = useState<TabOverflow>({\n    start: false,\n    end: false,\n  });\n\n  const applyOverflow = useCallback((next: TabOverflow) => {\n    setOverflow((previous) =>\n      previous.start === next.start && previous.end === next.end\n        ? previous\n        : next,\n    );\n  }, []);\n\n  const measure = useCallback(() => {\n    const viewport = viewportRef.current;\n    if (!viewport) return;\n    applyOverflow(readTabOverflow(viewport));\n  }, [applyOverflow]);\n\n  useEffect(() => {\n    const viewport = viewportRef.current;\n    if (!viewport || typeof ResizeObserver === \"undefined\") return;\n    return observeSharedResize(viewport, {\n      read: () => readTabOverflow(viewport),\n      write: applyOverflow,\n    });\n  }, [applyOverflow]);\n\n  useLayoutEffect(() => {\n    const viewport = viewportRef.current;\n    const tab = tabRefs.current[currentIndex];\n    if (viewport && tab) {\n      const tabStart = tab.offsetLeft - TAB_FADE_WIDTH_PX;\n      const tabEnd = tab.offsetLeft + tab.offsetWidth + TAB_FADE_WIDTH_PX;\n      if (tabStart < viewport.scrollLeft) {\n        viewport.scrollLeft = Math.max(0, tabStart);\n      } else if (tabEnd > viewport.scrollLeft + viewport.clientWidth) {\n        viewport.scrollLeft = tabEnd - viewport.clientWidth;\n      }\n    }\n    measure();\n  }, [currentIndex, measure, questions.length]);\n\n  return (\n    <div className=\"mb-2 flex shrink-0 items-center gap-2\">\n      <div className=\"relative min-w-0 flex-1\">\n        <OverflowFade\n          placement=\"left\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.start ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <OverflowFade\n          placement=\"right\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.end ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <div\n          ref={viewportRef}\n          onScroll={measure}\n          data-question-tabs\n          className=\"relative flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden\"\n        >\n          {questions.map((question, index) => {\n            const answered = isQuestionAnswered(\n              question,\n              answerStateFor(formState, question),\n            );\n            const isActive = index === currentIndex;\n            return (\n              <div\n                key={question.id}\n                ref={(element) => {\n                  tabRefs.current[index] = element;\n                }}\n                className={cn(\n                  \"relative inline-flex h-7 shrink-0 items-center rounded-compact\",\n                  isActive\n                    ? \"bg-muted text-foreground\"\n                    : \"text-muted-foreground hover:bg-state-hover\",\n                )}\n              >\n                <button\n                  type=\"button\"\n                  disabled={disabled}\n                  onClick={() => onSelect(index)}\n                  aria-pressed={isActive}\n                  title={question.prompt}\n                  className=\"flex h-full min-w-0 items-center rounded-compact px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n                >\n                  <span\n                    className={cn(\n                      \"truncate text-xs\",\n                      answered ? \"line-through\" : undefined,\n                    )}\n                    style={{ maxWidth: \"180px\" }}\n                  >\n                    {question.shortLabel}\n                  </span>\n                </button>\n              </div>\n            );\n          })}\n        </div>\n      </div>\n      <span className=\"shrink-0 text-xs text-muted-foreground\">\n        {currentIndex + 1} of {questions.length}\n      </span>\n    </div>\n  );\n}\n\ninterface QuestionInputBlockProps {\n  density: QuestionFormHost[\"density\"];\n  showPrompt: boolean;\n  disabled: boolean;\n  question: Question;\n  state: QuestionAnswerState;\n  onToggleOption: (optionValue: string) => void;\n  onSelectOther: () => void;\n  onFreeTextChange: (value: string) => void;\n  onFreeTextSubmit: () => void;\n  onVoiceInputActiveChange: (active: boolean) => void;\n  shortcuts: ReadonlyMap<string, QuestionShortcut>;\n}\n\nfunction QuestionInputBlock({\n  density,\n  showPrompt,\n  disabled,\n  question,\n  state,\n  onToggleOption,\n  onSelectOther,\n  onFreeTextChange,\n  onFreeTextSubmit,\n  onVoiceInputActiveChange,\n  shortcuts,\n}: QuestionInputBlockProps) {\n  const freeTextRef = useRef<HTMLTextAreaElement>(null);\n  const isPointerCoarse = usePointerCoarse();\n  const resizeFreeTextArea = useAutoGrow(freeTextRef, {\n    minHeight: FREE_TEXT_MIN_HEIGHT,\n    maxHeight: FREE_TEXT_MAX_HEIGHT,\n  });\n  const options = question.options;\n  const freeTextLabel = `${question.shortLabel} answer`;\n\n  useLayoutEffect(() => {\n    if (!state.otherSelected) return;\n    resizeFreeTextArea();\n  }, [question.id, resizeFreeTextArea, state.otherSelected, state.otherText]);\n\n  const handleFreeTextKeyDown = (\n    event: KeyboardEvent<HTMLTextAreaElement>,\n  ): void => {\n    if (\n      isPointerCoarse ||\n      !isNonImeKey(event, \"Enter\") ||\n      event.shiftKey ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.altKey\n    ) {\n      return;\n    }\n    event.preventDefault();\n    onFreeTextSubmit();\n  };\n\n  return (\n    <fieldset disabled={disabled} className=\"min-w-0\">\n      <legend className=\"sr-only\">{question.prompt}</legend>\n      {showPrompt && question.prompt ? (\n        <Markdown\n          content={question.prompt}\n          className=\"text-xs font-medium text-foreground\"\n        />\n      ) : null}\n      {question.required ? null : (\n        <div className=\"text-xs text-muted-foreground\">Optional</div>\n      )}\n      <div\n        className={cn(\n          \"space-y-0.5\",\n          showPrompt || !question.required ? \"mt-1\" : undefined,\n        )}\n      >\n        {options.map((option: QuestionOption, index) => {\n          const checked = state.selected.includes(option.value);\n          return (\n            <div key={option.value}>\n              <QuestionOptionRow\n                checked={checked}\n                density={density}\n                label={option.label}\n                description={option.description}\n                multiSelect={question.multiSelect}\n                onSelect={() => onToggleOption(option.value)}\n                shortcut={shortcuts.get(String(index))}\n              />\n              {checked && option.preview ? (\n                <QuestionOptionPreview preview={option.preview} />\n              ) : null}\n            </div>\n          );\n        })}\n        {question.allowFreeText && options.length > 0 ? (\n          <QuestionOptionRow\n            checked={state.otherSelected}\n            density={density}\n            label={OTHER_OPTION_LABEL}\n            multiSelect={question.multiSelect}\n            onSelect={onSelectOther}\n            shortcut={shortcuts.get(String(options.length))}\n          />\n        ) : null}\n      </div>\n      {state.otherSelected ? (\n        <VoiceInputTextarea\n          ref={freeTextRef}\n          aria-label={freeTextLabel}\n          value={state.otherText}\n          rows={1}\n          autoFocus={!isPointerCoarse}\n          autoComplete=\"off\"\n          onValueChange={onFreeTextChange}\n          onVoiceInputActiveChange={onVoiceInputActiveChange}\n          onKeyDown={handleFreeTextKeyDown}\n          placeholder=\"Type your own answer…\"\n          className={cn(\n            TEXTAREA_CLASS,\n            \"mt-2 block resize-none overflow-y-auto text-xs leading-relaxed text-foreground\",\n          )}\n          style={{\n            minHeight: `${FREE_TEXT_MIN_HEIGHT}px`,\n            maxHeight: `${FREE_TEXT_MAX_HEIGHT}px`,\n          }}\n        />\n      ) : null}\n    </fieldset>\n  );\n}\n\nexport interface QuestionFormProps {\n  draftKey?: string;\n  questions: readonly Question[];\n  disabled: boolean;\n  cancelDisabled: boolean;\n  onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;\n  onCancel: () => void | Promise<void>;\n}\n\nexport function QuestionForm({\n  draftKey,\n  questions,\n  disabled: inputDisabled,\n  cancelDisabled,\n  onSubmit,\n  onCancel,\n}: QuestionFormProps) {\n  const { formState, setFormState, currentIndex, setCurrentIndex, clearDraft } =\n    useQuestionFormDraft(draftKey, questions);\n  const [settledAction, setSettledAction] = useState<\n    \"submit\" | \"cancel\" | null\n  >(null);\n  const disabled = inputDisabled || settledAction !== null;\n  const [voiceBusy, setVoiceBusy] = useState(false);\n  const formRef = useRef<HTMLDivElement>(null);\n  const {\n    density,\n    promptShownAbove,\n    registerPromptAbove,\n    shortcuts,\n    actionShortcuts,\n    registerChoiceHandler,\n    registerActionHandler,\n  } = useQuestionFormHost();\n\n  const totalQuestions = questions.length;\n  const currentQuestion = questions[currentIndex] ?? null;\n  const promptAbove =\n    registerPromptAbove &&\n    totalQuestions === 1 &&\n    currentQuestion &&\n    isPlainPrompt(currentQuestion.prompt) &&\n    isCutFrom(promptShownAbove, currentQuestion.prompt)\n      ? currentQuestion.prompt\n      : null;\n  useLayoutEffect(() => {\n    if (promptAbove === null || !registerPromptAbove) return undefined;\n    return registerPromptAbove(promptAbove);\n  }, [promptAbove, registerPromptAbove]);\n  const isFirst = currentIndex === 0;\n  const isLast = currentIndex === totalQuestions - 1;\n  const canSubmit = useMemo(\n    () => areRequiredQuestionsAnswered(questions, formState),\n    [formState, questions],\n  );\n  const navigationDisabled = disabled || voiceBusy;\n  const cancelBlocked = cancelDisabled || settledAction !== null;\n\n  const updateQuestionState = useCallback(\n    (\n      question: Question,\n      update: (state: QuestionAnswerState) => QuestionAnswerState,\n    ): void => {\n      setFormState((current) => ({\n        ...current,\n        [question.id]: update(answerStateFor(current, question)),\n      }));\n    },\n    [setFormState],\n  );\n\n  const handleToggleOption = useCallback(\n    (question: Question, optionValue: string): void => {\n      updateQuestionState(question, (state) => {\n        if (question.multiSelect) {\n          const selected = state.selected.includes(optionValue)\n            ? state.selected.filter((value) => value !== optionValue)\n            : [...state.selected, optionValue];\n          return { ...state, selected };\n        }\n        return { ...state, selected: [optionValue], otherSelected: false };\n      });\n    },\n    [updateQuestionState],\n  );\n\n  const handleSelectOther = useCallback(\n    (question: Question): void => {\n      updateQuestionState(question, (state) =>\n        question.multiSelect\n          ? { ...state, otherSelected: !state.otherSelected }\n          : { ...state, selected: [], otherSelected: true },\n      );\n    },\n    [updateQuestionState],\n  );\n\n  const handleFreeTextChange = (question: Question, value: string): void => {\n    updateQuestionState(question, (state) => ({ ...state, otherText: value }));\n  };\n\n  const submitAnswer = async (): Promise<void> => {\n    if (disabled || voiceBusy || !canSubmit) return;\n    try {\n      await onSubmit(buildQuestionAnswers(questions, formState));\n      setSettledAction(\"submit\");\n      clearDraft();\n    } catch {}\n  };\n\n  const handleAdvance = (): void => {\n    if (navigationDisabled) return;\n    if (isLast) {\n      void submitAnswer();\n      return;\n    }\n    setCurrentIndex((index) => Math.min(index + 1, totalQuestions - 1));\n  };\n\n  const handleBack = (): void => {\n    setCurrentIndex((index) => Math.max(index - 1, 0));\n  };\n\n  const handleCancel = async (): Promise<void> => {\n    try {\n      await onCancel();\n      setSettledAction(\"cancel\");\n      clearDraft();\n    } catch {}\n  };\n\n  const runAction = (action: QuestionFormAction): boolean => {\n    if (action === \"cancel\") {\n      if (cancelBlocked) return false;\n      void handleCancel();\n      return true;\n    }\n    if (navigationDisabled) return false;\n    if (action === \"submit\") {\n      if (isLast && !canSubmit) return false;\n      handleAdvance();\n    } else if (action === \"previous\") {\n      if (isFirst) return false;\n      handleBack();\n    } else {\n      if (isLast) return false;\n      setCurrentIndex(currentIndex + 1);\n    }\n    formRef.current?.focus();\n    return true;\n  };\n  const runActionRef = useRef(runAction);\n  useLayoutEffect(() => {\n    runActionRef.current = runAction;\n  });\n\n  useEffect(\n    () => registerActionHandler((action) => runActionRef.current(action)),\n    [registerActionHandler],\n  );\n\n  useEffect(() => {\n    if (disabled || voiceBusy || currentQuestion === null) return;\n    return registerChoiceHandler((index) => {\n      const choice = resolveQuestionShortcutChoice(currentQuestion, index);\n      if (!choice) return false;\n      if (choice.kind === \"option\") {\n        handleToggleOption(currentQuestion, choice.value);\n        formRef.current?.focus();\n      } else handleSelectOther(currentQuestion);\n      return true;\n    });\n  }, [\n    disabled,\n    voiceBusy,\n    currentQuestion,\n    registerChoiceHandler,\n    handleToggleOption,\n    handleSelectOther,\n  ]);\n\n  if (!currentQuestion) return null;\n\n  const currentState = answerStateFor(formState, currentQuestion);\n  const compactButtonClass = density === \"compact\" ? \"font-normal\" : undefined;\n\n  return (\n    <div\n      ref={formRef}\n      tabIndex={-1}\n      data-question-form\n      onKeyDown={(event) => {\n        if (\n          event.target !== event.currentTarget ||\n          event.defaultPrevented ||\n          !isNonImeKey(event, \"Enter\") ||\n          event.shiftKey ||\n          event.metaKey ||\n          event.ctrlKey ||\n          event.altKey ||\n          disabled\n        )\n          return;\n        event.preventDefault();\n        handleAdvance();\n      }}\n      className=\"-m-1 flex min-h-0 flex-col rounded-md p-1 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n    >\n      {totalQuestions > 1 ? (\n        <QuestionTabs\n          disabled={navigationDisabled}\n          currentIndex={currentIndex}\n          formState={formState}\n          onSelect={setCurrentIndex}\n          questions={questions}\n        />\n      ) : null}\n      <div>\n        <QuestionInputBlock\n          key={currentQuestion.id}\n          density={density}\n          showPrompt={\n            promptAbove === null &&\n            (totalQuestions > 1 ||\n              currentQuestion.prompt !== promptShownAbove ||\n              !isPlainPrompt(currentQuestion.prompt))\n          }\n          disabled={disabled}\n          question={currentQuestion}\n          state={currentState}\n          onToggleOption={(optionValue) =>\n            handleToggleOption(currentQuestion, optionValue)\n          }\n          onSelectOther={() => handleSelectOther(currentQuestion)}\n          onFreeTextChange={(value) =>\n            handleFreeTextChange(currentQuestion, value)\n          }\n          onVoiceInputActiveChange={setVoiceBusy}\n          onFreeTextSubmit={() => runAction(\"submit\")}\n          shortcuts={shortcuts}\n        />\n      </div>\n      <div\n        className={cn(\n          \"flex shrink-0 items-center justify-between gap-2\",\n          density === \"compact\" ? \"mt-1.5\" : \"mt-3\",\n        )}\n      >\n        <Button\n          type=\"button\"\n          size=\"sm\"\n          variant=\"ghost\"\n          className={compactButtonClass}\n          aria-keyshortcuts={actionShortcuts.get(\"cancel\")?.ariaKeyshortcuts}\n          disabled={cancelBlocked}\n          onClick={() => void handleCancel()}\n        >\n          Cancel\n        </Button>\n        <div className=\"flex items-center gap-2\">\n          {!isFirst ? (\n            <Button\n              type=\"button\"\n              size=\"sm\"\n              variant=\"outline\"\n              className={compactButtonClass}\n              aria-keyshortcuts={\n                actionShortcuts.get(\"previous\")?.ariaKeyshortcuts\n              }\n              disabled={navigationDisabled}\n              onClick={handleBack}\n            >\n              Back\n            </Button>\n          ) : null}\n          <Button\n            type=\"button\"\n            size=\"sm\"\n            className={cn(compactButtonClass, SEND_SHAPE_CLASS)}\n            aria-keyshortcuts={actionShortcuts.get(\"submit\")?.ariaKeyshortcuts}\n            disabled={navigationDisabled || (isLast && !canSubmit)}\n            onClick={handleAdvance}\n          >\n            {inputDisabled || settledAction === \"submit\" ? (\n              <ActivityMotion\n                motion=\"spin\"\n                icon=\"Spinner\"\n                iconClassName=\"size-3\"\n              />\n            ) : null}\n            {isLast\n              ? density === \"compact\"\n                ? \"Submit\"\n                : \"Submit answer\"\n              : \"Next\"}\n          </Button>\n        </div>\n      </div>\n    </div>\n  );\n}\n\nconst MARKDOWN_SIGNIFICANT_PROMPT =\n  /[`*~[\\]<>|\\\\$@{}\\n]|&[#\\w]+;|https?:\\/\\/|www\\.|::|thr_|(?:^|[^\\p{L}\\p{N}])_|_(?:$|[^\\p{L}\\p{N}])|^\\s*(?:#|[-+]\\s|\\d+[.)]\\s)/u;\n\nfunction isPlainPrompt(prompt: string): boolean {\n  return !MARKDOWN_SIGNIFICANT_PROMPT.test(prompt);\n}\n\nfunction isCutFrom(shownAbove: string | null, prompt: string): boolean {\n  if (shownAbove === null || !shownAbove.endsWith(\"…\")) return false;\n  const start = shownAbove.slice(0, -1).trimEnd();\n  const whole = prompt.trim();\n  return start.length > 0 && whole.length > start.length && whole.startsWith(start);\n}\n",
-+      "content": "import type {\n  Question,\n  QuestionOption,\n  QuestionAnswer,\n} from \"./question-form-state\";\nimport {\n  usePromptShownAbove,\n  useQuestionFormHost,\n  type QuestionFormAction,\n  type QuestionFormHost,\n  type QuestionShortcut,\n} from \"./question-form-host\";\nimport {\n  useCallback,\n  useEffect,\n  useLayoutEffect,\n  useMemo,\n  useRef,\n  useState,\n  type KeyboardEvent,\n  type RefObject,\n} from \"react\";\nimport { Button } from \"./button\";\nimport { ActivityMotion } from \"./activity-motion\";\nimport { Icon } from \"./icon\";\nimport { SEND_SHAPE_CLASS } from \"./send-shape\";\nimport { OverflowFade } from \"./overflow-fade\";\nimport { TEXTAREA_CLASS } from \"./textarea\";\nimport { VoiceInputTextarea } from \"./voice-input-textarea\";\nimport { usePointerCoarse } from \"./hooks/use-pointer-coarse\";\nimport { observeSharedResize } from \"../../lib/shared-resize-observer\";\nimport { cn } from \"../../lib/utils\";\nimport {\n  answerStateFor,\n  areRequiredQuestionsAnswered,\n  buildQuestionAnswers,\n  isQuestionAnswered,\n  resolveQuestionShortcutChoice,\n  type QuestionAnswerState,\n  type QuestionFormState,\n} from \"./question-form-state\";\nimport { useQuestionFormDraft } from \"./question-form-draft\";\nimport { isNonImeKey } from \"../../lib/ime-keyboard\";\nimport { Markdown } from \"@get-bb/plugin-sdk/app\";\n\nconst OTHER_OPTION_LABEL = \"Other…\";\nconst FREE_TEXT_MIN_HEIGHT = 84;\nconst FREE_TEXT_MAX_HEIGHT = 158;\nconst PREVIEW_MAX_HEIGHT = 220;\nconst TAB_EDGE_EPSILON_PX = 1;\nconst TAB_FADE_WIDTH_PX = 24;\n\ninterface QuestionOptionRowProps {\n  checked: boolean;\n  density: QuestionFormHost[\"density\"];\n  label: string;\n  description?: string;\n  multiSelect: boolean;\n  onSelect: () => void;\n  shortcut?: QuestionShortcut;\n}\n\nfunction autoGrowTextarea(\n  element: HTMLTextAreaElement,\n  minHeight: number,\n  maxHeight: number,\n): void {\n  element.style.height = \"auto\";\n  element.style.height = `${Math.min(\n    Math.max(element.scrollHeight, minHeight),\n    maxHeight,\n  )}px`;\n}\n\nfunction useAutoGrow(\n  ref: RefObject<HTMLTextAreaElement | null>,\n  { minHeight, maxHeight }: { minHeight: number; maxHeight: number },\n) {\n  return useCallback(\n    (textarea?: HTMLTextAreaElement | null) => {\n      const element = textarea ?? ref.current;\n      if (!element) return;\n      autoGrowTextarea(element, minHeight, maxHeight);\n    },\n    [maxHeight, minHeight, ref],\n  );\n}\n\nfunction QuestionOptionRow({\n  checked,\n  density,\n  label,\n  description,\n  multiSelect,\n  onSelect,\n  shortcut,\n}: QuestionOptionRowProps) {\n  return (\n    <button\n      type=\"button\"\n      aria-pressed={checked}\n      aria-keyshortcuts={shortcut?.ariaKeyshortcuts}\n      onClick={onSelect}\n      className={cn(\n        \"flex w-full items-start gap-2.5 rounded-compact px-2.5 py-1.5 text-left transition-colors\",\n        checked ? \"bg-surface-selected\" : \"hover:bg-state-hover\",\n      )}\n    >\n      <span\n        className={cn(\n          \"flex size-4 shrink-0 items-center justify-center border\",\n          multiSelect ? \"rounded-sm\" : \"rounded-full\",\n          checked\n            ? \"border-primary bg-primary text-primary-foreground\"\n            : \"border-input\",\n        )}\n      >\n        {checked ? <Icon name=\"Check\" className=\"size-3\" aria-hidden /> : null}\n      </span>\n      {density === \"compact\" ? (\n        <span className=\"flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2\">\n          <span className=\"min-w-0 break-words text-xs text-foreground\">\n            {label}\n          </span>\n          {description ? (\n            <span\n              title={description}\n              className=\"min-w-0 grow basis-24 truncate text-xs text-muted-foreground\"\n            >\n              {description}\n            </span>\n          ) : null}\n        </span>\n      ) : (\n        <span className=\"min-w-0 flex-1\">\n          <span className=\"block text-xs text-foreground\">{label}</span>\n          {description ? (\n            <span className=\"mt-0.5 block text-xs leading-snug text-muted-foreground\">\n              {description}\n            </span>\n          ) : null}\n        </span>\n      )}\n      {shortcut ? (\n        <kbd\n          aria-hidden=\"true\"\n          className=\"shrink-0 text-xs font-normal text-subtle-foreground\"\n        >\n          {shortcut.label}\n        </kbd>\n      ) : null}\n    </button>\n  );\n}\n\nfunction QuestionOptionPreview({ preview }: { preview: string }) {\n  return (\n    <pre\n      className=\"mx-2.5 mb-1 mt-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground\"\n      style={{ maxHeight: `${PREVIEW_MAX_HEIGHT}px` }}\n    >\n      {preview}\n    </pre>\n  );\n}\n\ninterface QuestionTabsProps {\n  disabled: boolean;\n  currentIndex: number;\n  formState: QuestionFormState;\n  onSelect: (index: number) => void;\n  questions: readonly Question[];\n}\n\ninterface TabOverflow {\n  start: boolean;\n  end: boolean;\n}\n\nfunction readTabOverflow(viewport: HTMLElement): TabOverflow {\n  const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth;\n  return {\n    start: viewport.scrollLeft > TAB_EDGE_EPSILON_PX,\n    end: viewport.scrollLeft < maxScrollLeft - TAB_EDGE_EPSILON_PX,\n  };\n}\n\nfunction QuestionTabs({\n  disabled,\n  currentIndex,\n  formState,\n  onSelect,\n  questions,\n}: QuestionTabsProps) {\n  const viewportRef = useRef<HTMLDivElement>(null);\n  const tabRefs = useRef<(HTMLDivElement | null)[]>([]);\n  const [overflow, setOverflow] = useState<TabOverflow>({\n    start: false,\n    end: false,\n  });\n\n  const applyOverflow = useCallback((next: TabOverflow) => {\n    setOverflow((previous) =>\n      previous.start === next.start && previous.end === next.end\n        ? previous\n        : next,\n    );\n  }, []);\n\n  const measure = useCallback(() => {\n    const viewport = viewportRef.current;\n    if (!viewport) return;\n    applyOverflow(readTabOverflow(viewport));\n  }, [applyOverflow]);\n\n  useEffect(() => {\n    const viewport = viewportRef.current;\n    if (!viewport || typeof ResizeObserver === \"undefined\") return;\n    return observeSharedResize(viewport, {\n      read: () => readTabOverflow(viewport),\n      write: applyOverflow,\n    });\n  }, [applyOverflow]);\n\n  useLayoutEffect(() => {\n    const viewport = viewportRef.current;\n    const tab = tabRefs.current[currentIndex];\n    if (viewport && tab) {\n      const tabStart = tab.offsetLeft - TAB_FADE_WIDTH_PX;\n      const tabEnd = tab.offsetLeft + tab.offsetWidth + TAB_FADE_WIDTH_PX;\n      if (tabStart < viewport.scrollLeft) {\n        viewport.scrollLeft = Math.max(0, tabStart);\n      } else if (tabEnd > viewport.scrollLeft + viewport.clientWidth) {\n        viewport.scrollLeft = tabEnd - viewport.clientWidth;\n      }\n    }\n    measure();\n  }, [currentIndex, measure, questions.length]);\n\n  return (\n    <div className=\"mb-2 flex shrink-0 items-center gap-2\">\n      <div className=\"relative min-w-0 flex-1\">\n        <OverflowFade\n          placement=\"left\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.start ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <OverflowFade\n          placement=\"right\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.end ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <div\n          ref={viewportRef}\n          onScroll={measure}\n          data-question-tabs\n          className=\"relative flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden\"\n        >\n          {questions.map((question, index) => {\n            const answered = isQuestionAnswered(\n              question,\n              answerStateFor(formState, question),\n            );\n            const isActive = index === currentIndex;\n            return (\n              <div\n                key={question.id}\n                ref={(element) => {\n                  tabRefs.current[index] = element;\n                }}\n                className={cn(\n                  \"relative inline-flex h-7 shrink-0 items-center rounded-compact\",\n                  isActive\n                    ? \"bg-muted text-foreground\"\n                    : \"text-muted-foreground hover:bg-state-hover\",\n                )}\n              >\n                <button\n                  type=\"button\"\n                  disabled={disabled}\n                  onClick={() => onSelect(index)}\n                  aria-pressed={isActive}\n                  title={question.prompt}\n                  className=\"flex h-full min-w-0 items-center rounded-compact px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n                >\n                  <span\n                    className={cn(\n                      \"truncate text-xs\",\n                      answered ? \"line-through\" : undefined,\n                    )}\n                    style={{ maxWidth: \"180px\" }}\n                  >\n                    {question.shortLabel}\n                  </span>\n                </button>\n              </div>\n            );\n          })}\n        </div>\n      </div>\n      <span className=\"shrink-0 text-xs text-muted-foreground\">\n        {currentIndex + 1} of {questions.length}\n      </span>\n    </div>\n  );\n}\n\ninterface QuestionInputBlockProps {\n  density: QuestionFormHost[\"density\"];\n  showPrompt: boolean;\n  disabled: boolean;\n  question: Question;\n  state: QuestionAnswerState;\n  onToggleOption: (optionValue: string) => void;\n  onSelectOther: () => void;\n  onFreeTextChange: (value: string) => void;\n  onFreeTextSubmit: () => void;\n  onVoiceInputActiveChange: (active: boolean) => void;\n  shortcuts: ReadonlyMap<string, QuestionShortcut>;\n}\n\nfunction QuestionInputBlock({\n  density,\n  showPrompt,\n  disabled,\n  question,\n  state,\n  onToggleOption,\n  onSelectOther,\n  onFreeTextChange,\n  onFreeTextSubmit,\n  onVoiceInputActiveChange,\n  shortcuts,\n}: QuestionInputBlockProps) {\n  const freeTextRef = useRef<HTMLTextAreaElement>(null);\n  const isPointerCoarse = usePointerCoarse();\n  const resizeFreeTextArea = useAutoGrow(freeTextRef, {\n    minHeight: FREE_TEXT_MIN_HEIGHT,\n    maxHeight: FREE_TEXT_MAX_HEIGHT,\n  });\n  const options = question.options;\n  const freeTextLabel = `${question.shortLabel} answer`;\n\n  useLayoutEffect(() => {\n    if (!state.otherSelected) return;\n    resizeFreeTextArea();\n  }, [question.id, resizeFreeTextArea, state.otherSelected, state.otherText]);\n\n  const handleFreeTextKeyDown = (\n    event: KeyboardEvent<HTMLTextAreaElement>,\n  ): void => {\n    if (\n      isPointerCoarse ||\n      !isNonImeKey(event, \"Enter\") ||\n      event.shiftKey ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.altKey\n    ) {\n      return;\n    }\n    event.preventDefault();\n    onFreeTextSubmit();\n  };\n\n  return (\n    <fieldset disabled={disabled} className=\"min-w-0\">\n      <legend className=\"sr-only\">{question.prompt}</legend>\n      {showPrompt && question.prompt ? (\n        <Markdown\n          content={question.prompt}\n          className=\"text-xs font-medium text-foreground\"\n        />\n      ) : null}\n      {question.required ? null : (\n        <div className=\"text-xs text-muted-foreground\">Optional</div>\n      )}\n      <div\n        className={cn(\n          \"space-y-0.5\",\n          showPrompt || !question.required ? \"mt-1\" : undefined,\n        )}\n      >\n        {options.map((option: QuestionOption, index) => {\n          const checked = state.selected.includes(option.value);\n          return (\n            <div key={option.value}>\n              <QuestionOptionRow\n                checked={checked}\n                density={density}\n                label={option.label}\n                description={option.description}\n                multiSelect={question.multiSelect}\n                onSelect={() => onToggleOption(option.value)}\n                shortcut={shortcuts.get(String(index))}\n              />\n              {checked && option.preview ? (\n                <QuestionOptionPreview preview={option.preview} />\n              ) : null}\n            </div>\n          );\n        })}\n        {question.allowFreeText && options.length > 0 ? (\n          <QuestionOptionRow\n            checked={state.otherSelected}\n            density={density}\n            label={OTHER_OPTION_LABEL}\n            multiSelect={question.multiSelect}\n            onSelect={onSelectOther}\n            shortcut={shortcuts.get(String(options.length))}\n          />\n        ) : null}\n      </div>\n      {state.otherSelected ? (\n        <VoiceInputTextarea\n          ref={freeTextRef}\n          aria-label={freeTextLabel}\n          value={state.otherText}\n          rows={1}\n          autoFocus={!isPointerCoarse}\n          autoComplete=\"off\"\n          onValueChange={onFreeTextChange}\n          onVoiceInputActiveChange={onVoiceInputActiveChange}\n          onKeyDown={handleFreeTextKeyDown}\n          placeholder=\"Type your own answer…\"\n          className={cn(\n            TEXTAREA_CLASS,\n            \"mt-2 block resize-none overflow-y-auto text-xs leading-relaxed text-foreground\",\n          )}\n          style={{\n            minHeight: `${FREE_TEXT_MIN_HEIGHT}px`,\n            maxHeight: `${FREE_TEXT_MAX_HEIGHT}px`,\n          }}\n        />\n      ) : null}\n    </fieldset>\n  );\n}\n\nexport interface QuestionFormProps {\n  draftKey?: string;\n  questions: readonly Question[];\n  disabled: boolean;\n  cancelDisabled: boolean;\n  onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;\n  onCancel: () => void | Promise<void>;\n}\n\nexport function QuestionForm({\n  draftKey,\n  questions,\n  disabled: inputDisabled,\n  cancelDisabled,\n  onSubmit,\n  onCancel,\n}: QuestionFormProps) {\n  const { formState, setFormState, currentIndex, setCurrentIndex, clearDraft } =\n    useQuestionFormDraft(draftKey, questions);\n  const [settledAction, setSettledAction] = useState<\n    \"submit\" | \"cancel\" | null\n  >(null);\n  const disabled = inputDisabled || settledAction !== null;\n  const [voiceBusy, setVoiceBusy] = useState(false);\n  const formRef = useRef<HTMLDivElement>(null);\n  const {\n    density,\n    shortcuts,\n    actionShortcuts,\n    registerChoiceHandler,\n    registerActionHandler,\n  } = useQuestionFormHost();\n\n  const totalQuestions = questions.length;\n  const currentQuestion = questions[currentIndex] ?? null;\n  const promptIsAbove = usePromptShownAbove(\n    totalQuestions === 1 &&\n      currentQuestion !== null &&\n      isPlainPrompt(currentQuestion.prompt)\n      ? currentQuestion.prompt\n      : null,\n  );\n  const isFirst = currentIndex === 0;\n  const isLast = currentIndex === totalQuestions - 1;\n  const canSubmit = useMemo(\n    () => areRequiredQuestionsAnswered(questions, formState),\n    [formState, questions],\n  );\n  const navigationDisabled = disabled || voiceBusy;\n  const cancelBlocked = cancelDisabled || settledAction !== null;\n\n  const updateQuestionState = useCallback(\n    (\n      question: Question,\n      update: (state: QuestionAnswerState) => QuestionAnswerState,\n    ): void => {\n      setFormState((current) => ({\n        ...current,\n        [question.id]: update(answerStateFor(current, question)),\n      }));\n    },\n    [setFormState],\n  );\n\n  const handleToggleOption = useCallback(\n    (question: Question, optionValue: string): void => {\n      updateQuestionState(question, (state) => {\n        if (question.multiSelect) {\n          const selected = state.selected.includes(optionValue)\n            ? state.selected.filter((value) => value !== optionValue)\n            : [...state.selected, optionValue];\n          return { ...state, selected };\n        }\n        return { ...state, selected: [optionValue], otherSelected: false };\n      });\n    },\n    [updateQuestionState],\n  );\n\n  const handleSelectOther = useCallback(\n    (question: Question): void => {\n      updateQuestionState(question, (state) =>\n        question.multiSelect\n          ? { ...state, otherSelected: !state.otherSelected }\n          : { ...state, selected: [], otherSelected: true },\n      );\n    },\n    [updateQuestionState],\n  );\n\n  const handleFreeTextChange = (question: Question, value: string): void => {\n    updateQuestionState(question, (state) => ({ ...state, otherText: value }));\n  };\n\n  const submitAnswer = async (): Promise<void> => {\n    if (disabled || voiceBusy || !canSubmit) return;\n    try {\n      await onSubmit(buildQuestionAnswers(questions, formState));\n      setSettledAction(\"submit\");\n      clearDraft();\n    } catch {}\n  };\n\n  const handleAdvance = (): void => {\n    if (navigationDisabled) return;\n    if (isLast) {\n      void submitAnswer();\n      return;\n    }\n    setCurrentIndex((index) => Math.min(index + 1, totalQuestions - 1));\n  };\n\n  const handleBack = (): void => {\n    setCurrentIndex((index) => Math.max(index - 1, 0));\n  };\n\n  const handleCancel = async (): Promise<void> => {\n    try {\n      await onCancel();\n      setSettledAction(\"cancel\");\n      clearDraft();\n    } catch {}\n  };\n\n  const runAction = (action: QuestionFormAction): boolean => {\n    if (action === \"cancel\") {\n      if (cancelBlocked) return false;\n      void handleCancel();\n      return true;\n    }\n    if (navigationDisabled) return false;\n    if (action === \"submit\") {\n      if (isLast && !canSubmit) return false;\n      handleAdvance();\n    } else if (action === \"previous\") {\n      if (isFirst) return false;\n      handleBack();\n    } else {\n      if (isLast) return false;\n      setCurrentIndex(currentIndex + 1);\n    }\n    formRef.current?.focus();\n    return true;\n  };\n  const runActionRef = useRef(runAction);\n  useLayoutEffect(() => {\n    runActionRef.current = runAction;\n  });\n\n  useEffect(\n    () => registerActionHandler((action) => runActionRef.current(action)),\n    [registerActionHandler],\n  );\n\n  useEffect(() => {\n    if (disabled || voiceBusy || currentQuestion === null) return;\n    return registerChoiceHandler((index) => {\n      const choice = resolveQuestionShortcutChoice(currentQuestion, index);\n      if (!choice) return false;\n      if (choice.kind === \"option\") {\n        handleToggleOption(currentQuestion, choice.value);\n        formRef.current?.focus();\n      } else handleSelectOther(currentQuestion);\n      return true;\n    });\n  }, [\n    disabled,\n    voiceBusy,\n    currentQuestion,\n    registerChoiceHandler,\n    handleToggleOption,\n    handleSelectOther,\n  ]);\n\n  if (!currentQuestion) return null;\n\n  const currentState = answerStateFor(formState, currentQuestion);\n  const compactButtonClass = density === \"compact\" ? \"font-normal\" : undefined;\n\n  return (\n    <div\n      ref={formRef}\n      tabIndex={-1}\n      data-question-form\n      onKeyDown={(event) => {\n        if (\n          event.target !== event.currentTarget ||\n          event.defaultPrevented ||\n          !isNonImeKey(event, \"Enter\") ||\n          event.shiftKey ||\n          event.metaKey ||\n          event.ctrlKey ||\n          event.altKey ||\n          disabled\n        )\n          return;\n        event.preventDefault();\n        handleAdvance();\n      }}\n      className=\"-m-1 flex min-h-0 flex-col rounded-md p-1 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n    >\n      {totalQuestions > 1 ? (\n        <QuestionTabs\n          disabled={navigationDisabled}\n          currentIndex={currentIndex}\n          formState={formState}\n          onSelect={setCurrentIndex}\n          questions={questions}\n        />\n      ) : null}\n      <div>\n        <QuestionInputBlock\n          key={currentQuestion.id}\n          density={density}\n          showPrompt={!promptIsAbove}\n          disabled={disabled}\n          question={currentQuestion}\n          state={currentState}\n          onToggleOption={(optionValue) =>\n            handleToggleOption(currentQuestion, optionValue)\n          }\n          onSelectOther={() => handleSelectOther(currentQuestion)}\n          onFreeTextChange={(value) =>\n            handleFreeTextChange(currentQuestion, value)\n          }\n          onVoiceInputActiveChange={setVoiceBusy}\n          onFreeTextSubmit={() => runAction(\"submit\")}\n          shortcuts={shortcuts}\n        />\n      </div>\n      <div\n        className={cn(\n          \"flex shrink-0 items-center justify-between gap-2\",\n          density === \"compact\" ? \"mt-1.5\" : \"mt-3\",\n        )}\n      >\n        <Button\n          type=\"button\"\n          size=\"sm\"\n          variant=\"ghost\"\n          className={compactButtonClass}\n          aria-keyshortcuts={actionShortcuts.get(\"cancel\")?.ariaKeyshortcuts}\n          disabled={cancelBlocked}\n          onClick={() => void handleCancel()}\n        >\n          Cancel\n        </Button>\n        <div className=\"flex items-center gap-2\">\n          {!isFirst ? (\n            <Button\n              type=\"button\"\n              size=\"sm\"\n              variant=\"outline\"\n              className={compactButtonClass}\n              aria-keyshortcuts={\n                actionShortcuts.get(\"previous\")?.ariaKeyshortcuts\n              }\n              disabled={navigationDisabled}\n              onClick={handleBack}\n            >\n              Back\n            </Button>\n          ) : null}\n          <Button\n            type=\"button\"\n            size=\"sm\"\n            className={cn(compactButtonClass, SEND_SHAPE_CLASS)}\n            aria-keyshortcuts={actionShortcuts.get(\"submit\")?.ariaKeyshortcuts}\n            disabled={navigationDisabled || (isLast && !canSubmit)}\n            onClick={handleAdvance}\n          >\n            {inputDisabled || settledAction === \"submit\" ? (\n              <ActivityMotion\n                motion=\"spin\"\n                icon=\"Spinner\"\n                iconClassName=\"size-3\"\n              />\n            ) : null}\n            {isLast\n              ? density === \"compact\"\n                ? \"Submit\"\n                : \"Submit answer\"\n              : \"Next\"}\n          </Button>\n        </div>\n      </div>\n    </div>\n  );\n}\n\nconst MARKDOWN_SIGNIFICANT_PROMPT =\n  /[`*@\\n]|~~|\\$\\$|\\][([:]|\\[\\^|<[\\w/!?]|\\\\[^\\w\\s]|&[#\\w]+;|https?:\\/\\/|www\\.|::|thr_|(?:^|[^\\p{L}\\p{N}])_|_(?:$|[^\\p{L}\\p{N}])|^\\s*(?:#|>|[-+]\\s|\\d+[.)]\\s)/u;\n\nfunction isPlainPrompt(prompt: string): boolean {\n  return !MARKDOWN_SIGNIFICANT_PROMPT.test(prompt);\n}\n",
++      "content": "import type {\n  Question,\n  QuestionOption,\n  QuestionAnswer,\n} from \"./question-form-state\";\nimport {\n  usePromptShownAbove,\n  useQuestionFormHost,\n  type QuestionFormAction,\n  type QuestionFormHost,\n  type QuestionShortcut,\n} from \"./question-form-host\";\nimport {\n  useCallback,\n  useEffect,\n  useLayoutEffect,\n  useMemo,\n  useRef,\n  useState,\n  type KeyboardEvent,\n  type RefObject,\n} from \"react\";\nimport { Button } from \"./button\";\nimport { ActivityMotion } from \"./activity-motion\";\nimport { Icon } from \"./icon\";\nimport { SEND_SHAPE_CLASS } from \"./send-shape\";\nimport { OverflowFade } from \"./overflow-fade\";\nimport { TEXTAREA_CLASS } from \"./textarea\";\nimport { VoiceInputTextarea } from \"./voice-input-textarea\";\nimport { usePointerCoarse } from \"./hooks/use-pointer-coarse\";\nimport { observeSharedResize } from \"../../lib/shared-resize-observer\";\nimport { cn } from \"../../lib/utils\";\nimport {\n  answerStateFor,\n  areRequiredQuestionsAnswered,\n  buildQuestionAnswers,\n  isQuestionAnswered,\n  resolveQuestionShortcutChoice,\n  type QuestionAnswerState,\n  type QuestionFormState,\n} from \"./question-form-state\";\nimport { useQuestionFormDraft } from \"./question-form-draft\";\nimport { isNonImeKey } from \"../../lib/ime-keyboard\";\nimport { Markdown } from \"@get-bb/plugin-sdk/app\";\n\nconst OTHER_OPTION_LABEL = \"Other…\";\nconst FREE_TEXT_MIN_HEIGHT = 84;\nconst FREE_TEXT_MAX_HEIGHT = 158;\nconst PREVIEW_MAX_HEIGHT = 220;\nconst TAB_EDGE_EPSILON_PX = 1;\nconst TAB_FADE_WIDTH_PX = 24;\n\ninterface QuestionOptionRowProps {\n  checked: boolean;\n  density: QuestionFormHost[\"density\"];\n  label: string;\n  description?: string;\n  multiSelect: boolean;\n  onSelect: () => void;\n  shortcut?: QuestionShortcut;\n}\n\nfunction autoGrowTextarea(\n  element: HTMLTextAreaElement,\n  minHeight: number,\n  maxHeight: number,\n): void {\n  element.style.height = \"auto\";\n  element.style.height = `${Math.min(\n    Math.max(element.scrollHeight, minHeight),\n    maxHeight,\n  )}px`;\n}\n\nfunction useAutoGrow(\n  ref: RefObject<HTMLTextAreaElement | null>,\n  { minHeight, maxHeight }: { minHeight: number; maxHeight: number },\n) {\n  return useCallback(\n    (textarea?: HTMLTextAreaElement | null) => {\n      const element = textarea ?? ref.current;\n      if (!element) return;\n      autoGrowTextarea(element, minHeight, maxHeight);\n    },\n    [maxHeight, minHeight, ref],\n  );\n}\n\nfunction QuestionOptionRow({\n  checked,\n  density,\n  label,\n  description,\n  multiSelect,\n  onSelect,\n  shortcut,\n}: QuestionOptionRowProps) {\n  return (\n    <button\n      type=\"button\"\n      aria-pressed={checked}\n      aria-keyshortcuts={shortcut?.ariaKeyshortcuts}\n      onClick={onSelect}\n      className={cn(\n        \"flex w-full items-start gap-2.5 rounded-compact px-2.5 py-1.5 text-left transition-colors\",\n        checked ? \"bg-surface-selected\" : \"hover:bg-state-hover\",\n      )}\n    >\n      <span\n        className={cn(\n          \"flex size-4 shrink-0 items-center justify-center border\",\n          multiSelect ? \"rounded-sm\" : \"rounded-full\",\n          checked\n            ? \"border-primary bg-primary text-primary-foreground\"\n            : \"border-input\",\n        )}\n      >\n        {checked ? <Icon name=\"Check\" className=\"size-3\" aria-hidden /> : null}\n      </span>\n      {density === \"compact\" ? (\n        <span className=\"flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2\">\n          <span className=\"min-w-0 break-words text-xs text-foreground\">\n            {label}\n          </span>\n          {description ? (\n            <span\n              title={description}\n              className=\"min-w-0 grow basis-24 truncate text-xs text-muted-foreground\"\n            >\n              {description}\n            </span>\n          ) : null}\n        </span>\n      ) : (\n        <span className=\"min-w-0 flex-1\">\n          <span className=\"block text-xs text-foreground\">{label}</span>\n          {description ? (\n            <span className=\"mt-0.5 block text-xs leading-snug text-muted-foreground\">\n              {description}\n            </span>\n          ) : null}\n        </span>\n      )}\n      {shortcut ? (\n        <kbd\n          aria-hidden=\"true\"\n          className=\"shrink-0 text-xs font-normal text-subtle-foreground\"\n        >\n          {shortcut.label}\n        </kbd>\n      ) : null}\n    </button>\n  );\n}\n\nfunction QuestionOptionPreview({ preview }: { preview: string }) {\n  return (\n    <pre\n      className=\"mx-2.5 mb-1 mt-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground\"\n      style={{ maxHeight: `${PREVIEW_MAX_HEIGHT}px` }}\n    >\n      {preview}\n    </pre>\n  );\n}\n\ninterface QuestionTabsProps {\n  disabled: boolean;\n  currentIndex: number;\n  formState: QuestionFormState;\n  onSelect: (index: number) => void;\n  questions: readonly Question[];\n}\n\ninterface TabOverflow {\n  start: boolean;\n  end: boolean;\n}\n\nfunction readTabOverflow(viewport: HTMLElement): TabOverflow {\n  const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth;\n  return {\n    start: viewport.scrollLeft > TAB_EDGE_EPSILON_PX,\n    end: viewport.scrollLeft < maxScrollLeft - TAB_EDGE_EPSILON_PX,\n  };\n}\n\nfunction QuestionTabs({\n  disabled,\n  currentIndex,\n  formState,\n  onSelect,\n  questions,\n}: QuestionTabsProps) {\n  const viewportRef = useRef<HTMLDivElement>(null);\n  const tabRefs = useRef<(HTMLDivElement | null)[]>([]);\n  const [overflow, setOverflow] = useState<TabOverflow>({\n    start: false,\n    end: false,\n  });\n\n  const applyOverflow = useCallback((next: TabOverflow) => {\n    setOverflow((previous) =>\n      previous.start === next.start && previous.end === next.end\n        ? previous\n        : next,\n    );\n  }, []);\n\n  const measure = useCallback(() => {\n    const viewport = viewportRef.current;\n    if (!viewport) return;\n    applyOverflow(readTabOverflow(viewport));\n  }, [applyOverflow]);\n\n  useEffect(() => {\n    const viewport = viewportRef.current;\n    if (!viewport || typeof ResizeObserver === \"undefined\") return;\n    return observeSharedResize(viewport, {\n      read: () => readTabOverflow(viewport),\n      write: applyOverflow,\n    });\n  }, [applyOverflow]);\n\n  useLayoutEffect(() => {\n    const viewport = viewportRef.current;\n    const tab = tabRefs.current[currentIndex];\n    if (viewport && tab) {\n      const tabStart = tab.offsetLeft - TAB_FADE_WIDTH_PX;\n      const tabEnd = tab.offsetLeft + tab.offsetWidth + TAB_FADE_WIDTH_PX;\n      if (tabStart < viewport.scrollLeft) {\n        viewport.scrollLeft = Math.max(0, tabStart);\n      } else if (tabEnd > viewport.scrollLeft + viewport.clientWidth) {\n        viewport.scrollLeft = tabEnd - viewport.clientWidth;\n      }\n    }\n    measure();\n  }, [currentIndex, measure, questions.length]);\n\n  return (\n    <div className=\"mb-2 flex shrink-0 items-center gap-2\">\n      <div className=\"relative min-w-0 flex-1\">\n        <OverflowFade\n          placement=\"left\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.start ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <OverflowFade\n          placement=\"right\"\n          tone=\"surface-recessed\"\n          className={cn(\"z-10\", overflow.end ? \"opacity-100\" : \"opacity-0\")}\n        />\n        <div\n          ref={viewportRef}\n          onScroll={measure}\n          data-question-tabs\n          className=\"relative flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden\"\n        >\n          {questions.map((question, index) => {\n            const answered = isQuestionAnswered(\n              question,\n              answerStateFor(formState, question),\n            );\n            const isActive = index === currentIndex;\n            return (\n              <div\n                key={question.id}\n                ref={(element) => {\n                  tabRefs.current[index] = element;\n                }}\n                className={cn(\n                  \"relative inline-flex h-7 shrink-0 items-center rounded-compact\",\n                  isActive\n                    ? \"bg-muted text-foreground\"\n                    : \"text-muted-foreground hover:bg-state-hover\",\n                )}\n              >\n                <button\n                  type=\"button\"\n                  disabled={disabled}\n                  onClick={() => onSelect(index)}\n                  aria-pressed={isActive}\n                  title={question.prompt}\n                  className=\"flex h-full min-w-0 items-center rounded-compact px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n                >\n                  <span\n                    className={cn(\n                      \"truncate text-xs\",\n                      answered ? \"line-through\" : undefined,\n                    )}\n                    style={{ maxWidth: \"180px\" }}\n                  >\n                    {question.shortLabel}\n                  </span>\n                </button>\n              </div>\n            );\n          })}\n        </div>\n      </div>\n      <span className=\"shrink-0 text-xs text-muted-foreground\">\n        {currentIndex + 1} of {questions.length}\n      </span>\n    </div>\n  );\n}\n\ninterface QuestionInputBlockProps {\n  density: QuestionFormHost[\"density\"];\n  showPrompt: boolean;\n  disabled: boolean;\n  question: Question;\n  state: QuestionAnswerState;\n  onToggleOption: (optionValue: string) => void;\n  onSelectOther: () => void;\n  onFreeTextChange: (value: string) => void;\n  onFreeTextSubmit: () => void;\n  onVoiceInputActiveChange: (active: boolean) => void;\n  shortcuts: ReadonlyMap<string, QuestionShortcut>;\n}\n\nfunction QuestionInputBlock({\n  density,\n  showPrompt,\n  disabled,\n  question,\n  state,\n  onToggleOption,\n  onSelectOther,\n  onFreeTextChange,\n  onFreeTextSubmit,\n  onVoiceInputActiveChange,\n  shortcuts,\n}: QuestionInputBlockProps) {\n  const freeTextRef = useRef<HTMLTextAreaElement>(null);\n  const isPointerCoarse = usePointerCoarse();\n  const resizeFreeTextArea = useAutoGrow(freeTextRef, {\n    minHeight: FREE_TEXT_MIN_HEIGHT,\n    maxHeight: FREE_TEXT_MAX_HEIGHT,\n  });\n  const options = question.options;\n  const freeTextLabel = `${question.shortLabel} answer`;\n\n  useLayoutEffect(() => {\n    if (!state.otherSelected) return;\n    resizeFreeTextArea();\n  }, [question.id, resizeFreeTextArea, state.otherSelected, state.otherText]);\n\n  const handleFreeTextKeyDown = (\n    event: KeyboardEvent<HTMLTextAreaElement>,\n  ): void => {\n    if (\n      isPointerCoarse ||\n      !isNonImeKey(event, \"Enter\") ||\n      event.shiftKey ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.altKey\n    ) {\n      return;\n    }\n    event.preventDefault();\n    onFreeTextSubmit();\n  };\n\n  return (\n    <fieldset disabled={disabled} className=\"min-w-0\">\n      <legend className=\"sr-only\">{question.prompt}</legend>\n      {showPrompt && question.prompt ? (\n        <Markdown\n          content={question.prompt}\n          className=\"text-xs font-medium text-foreground\"\n        />\n      ) : null}\n      {question.required ? null : (\n        <div className=\"text-xs text-muted-foreground\">Optional</div>\n      )}\n      <div\n        className={cn(\n          \"space-y-0.5\",\n          showPrompt || !question.required ? \"mt-1\" : undefined,\n        )}\n      >\n        {options.map((option: QuestionOption, index) => {\n          const checked = state.selected.includes(option.value);\n          return (\n            <div key={option.value}>\n              <QuestionOptionRow\n                checked={checked}\n                density={density}\n                label={option.label}\n                description={option.description}\n                multiSelect={question.multiSelect}\n                onSelect={() => onToggleOption(option.value)}\n                shortcut={shortcuts.get(String(index))}\n              />\n              {checked && option.preview ? (\n                <QuestionOptionPreview preview={option.preview} />\n              ) : null}\n            </div>\n          );\n        })}\n        {question.allowFreeText && options.length > 0 ? (\n          <QuestionOptionRow\n            checked={state.otherSelected}\n            density={density}\n            label={OTHER_OPTION_LABEL}\n            multiSelect={question.multiSelect}\n            onSelect={onSelectOther}\n            shortcut={shortcuts.get(String(options.length))}\n          />\n        ) : null}\n      </div>\n      {state.otherSelected ? (\n        <VoiceInputTextarea\n          ref={freeTextRef}\n          aria-label={freeTextLabel}\n          value={state.otherText}\n          rows={1}\n          autoFocus={!isPointerCoarse}\n          autoComplete=\"off\"\n          onValueChange={onFreeTextChange}\n          onVoiceInputActiveChange={onVoiceInputActiveChange}\n          onKeyDown={handleFreeTextKeyDown}\n          placeholder=\"Type your own answer…\"\n          className={cn(\n            TEXTAREA_CLASS,\n            \"mt-2 block resize-none overflow-y-auto text-xs leading-relaxed text-foreground\",\n          )}\n          style={{\n            minHeight: `${FREE_TEXT_MIN_HEIGHT}px`,\n            maxHeight: `${FREE_TEXT_MAX_HEIGHT}px`,\n          }}\n        />\n      ) : null}\n    </fieldset>\n  );\n}\n\nexport interface QuestionFormProps {\n  draftKey?: string;\n  questions: readonly Question[];\n  disabled: boolean;\n  cancelDisabled: boolean;\n  onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;\n  onCancel: () => void | Promise<void>;\n}\n\nexport function QuestionForm({\n  draftKey,\n  questions,\n  disabled: inputDisabled,\n  cancelDisabled,\n  onSubmit,\n  onCancel,\n}: QuestionFormProps) {\n  const { formState, setFormState, currentIndex, setCurrentIndex, clearDraft } =\n    useQuestionFormDraft(draftKey, questions);\n  const [settledAction, setSettledAction] = useState<\n    \"submit\" | \"cancel\" | null\n  >(null);\n  const disabled = inputDisabled || settledAction !== null;\n  const [voiceBusy, setVoiceBusy] = useState(false);\n  const formRef = useRef<HTMLDivElement>(null);\n  const {\n    density,\n    isPlainText,\n    shortcuts,\n    actionShortcuts,\n    registerChoiceHandler,\n    registerActionHandler,\n  } = useQuestionFormHost();\n\n  const totalQuestions = questions.length;\n  const currentQuestion = questions[currentIndex] ?? null;\n  const onlyPrompt =\n    totalQuestions === 1 && currentQuestion !== null\n      ? currentQuestion.prompt\n      : null;\n  const plainPrompt = useMemo(\n    () =>\n      onlyPrompt !== null && isPlainText?.(onlyPrompt) ? onlyPrompt : null,\n    [isPlainText, onlyPrompt],\n  );\n  const promptIsAbove = usePromptShownAbove(plainPrompt);\n  const isFirst = currentIndex === 0;\n  const isLast = currentIndex === totalQuestions - 1;\n  const canSubmit = useMemo(\n    () => areRequiredQuestionsAnswered(questions, formState),\n    [formState, questions],\n  );\n  const navigationDisabled = disabled || voiceBusy;\n  const cancelBlocked = cancelDisabled || settledAction !== null;\n\n  const updateQuestionState = useCallback(\n    (\n      question: Question,\n      update: (state: QuestionAnswerState) => QuestionAnswerState,\n    ): void => {\n      setFormState((current) => ({\n        ...current,\n        [question.id]: update(answerStateFor(current, question)),\n      }));\n    },\n    [setFormState],\n  );\n\n  const handleToggleOption = useCallback(\n    (question: Question, optionValue: string): void => {\n      updateQuestionState(question, (state) => {\n        if (question.multiSelect) {\n          const selected = state.selected.includes(optionValue)\n            ? state.selected.filter((value) => value !== optionValue)\n            : [...state.selected, optionValue];\n          return { ...state, selected };\n        }\n        return { ...state, selected: [optionValue], otherSelected: false };\n      });\n    },\n    [updateQuestionState],\n  );\n\n  const handleSelectOther = useCallback(\n    (question: Question): void => {\n      updateQuestionState(question, (state) =>\n        question.multiSelect\n          ? { ...state, otherSelected: !state.otherSelected }\n          : { ...state, selected: [], otherSelected: true },\n      );\n    },\n    [updateQuestionState],\n  );\n\n  const handleFreeTextChange = (question: Question, value: string): void => {\n    updateQuestionState(question, (state) => ({ ...state, otherText: value }));\n  };\n\n  const submitAnswer = async (): Promise<void> => {\n    if (disabled || voiceBusy || !canSubmit) return;\n    try {\n      await onSubmit(buildQuestionAnswers(questions, formState));\n      setSettledAction(\"submit\");\n      clearDraft();\n    } catch {}\n  };\n\n  const handleAdvance = (): void => {\n    if (navigationDisabled) return;\n    if (isLast) {\n      void submitAnswer();\n      return;\n    }\n    setCurrentIndex((index) => Math.min(index + 1, totalQuestions - 1));\n  };\n\n  const handleBack = (): void => {\n    setCurrentIndex((index) => Math.max(index - 1, 0));\n  };\n\n  const handleCancel = async (): Promise<void> => {\n    try {\n      await onCancel();\n      setSettledAction(\"cancel\");\n      clearDraft();\n    } catch {}\n  };\n\n  const runAction = (action: QuestionFormAction): boolean => {\n    if (action === \"cancel\") {\n      if (cancelBlocked) return false;\n      void handleCancel();\n      return true;\n    }\n    if (navigationDisabled) return false;\n    if (action === \"submit\") {\n      if (isLast && !canSubmit) return false;\n      handleAdvance();\n    } else if (action === \"previous\") {\n      if (isFirst) return false;\n      handleBack();\n    } else {\n      if (isLast) return false;\n      setCurrentIndex(currentIndex + 1);\n    }\n    formRef.current?.focus();\n    return true;\n  };\n  const runActionRef = useRef(runAction);\n  useLayoutEffect(() => {\n    runActionRef.current = runAction;\n  });\n\n  useEffect(\n    () => registerActionHandler((action) => runActionRef.current(action)),\n    [registerActionHandler],\n  );\n\n  useEffect(() => {\n    if (disabled || voiceBusy || currentQuestion === null) return;\n    return registerChoiceHandler((index) => {\n      const choice = resolveQuestionShortcutChoice(currentQuestion, index);\n      if (!choice) return false;\n      if (choice.kind === \"option\") {\n        handleToggleOption(currentQuestion, choice.value);\n        formRef.current?.focus();\n      } else handleSelectOther(currentQuestion);\n      return true;\n    });\n  }, [\n    disabled,\n    voiceBusy,\n    currentQuestion,\n    registerChoiceHandler,\n    handleToggleOption,\n    handleSelectOther,\n  ]);\n\n  if (!currentQuestion) return null;\n\n  const currentState = answerStateFor(formState, currentQuestion);\n  const compactButtonClass = density === \"compact\" ? \"font-normal\" : undefined;\n\n  return (\n    <div\n      ref={formRef}\n      tabIndex={-1}\n      data-question-form\n      onKeyDown={(event) => {\n        if (\n          event.target !== event.currentTarget ||\n          event.defaultPrevented ||\n          !isNonImeKey(event, \"Enter\") ||\n          event.shiftKey ||\n          event.metaKey ||\n          event.ctrlKey ||\n          event.altKey ||\n          disabled\n        )\n          return;\n        event.preventDefault();\n        handleAdvance();\n      }}\n      className=\"-m-1 flex min-h-0 flex-col rounded-md p-1 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring\"\n    >\n      {totalQuestions > 1 ? (\n        <QuestionTabs\n          disabled={navigationDisabled}\n          currentIndex={currentIndex}\n          formState={formState}\n          onSelect={setCurrentIndex}\n          questions={questions}\n        />\n      ) : null}\n      <div>\n        <QuestionInputBlock\n          key={currentQuestion.id}\n          density={density}\n          showPrompt={!promptIsAbove}\n          disabled={disabled}\n          question={currentQuestion}\n          state={currentState}\n          onToggleOption={(optionValue) =>\n            handleToggleOption(currentQuestion, optionValue)\n          }\n          onSelectOther={() => handleSelectOther(currentQuestion)}\n          onFreeTextChange={(value) =>\n            handleFreeTextChange(currentQuestion, value)\n          }\n          onVoiceInputActiveChange={setVoiceBusy}\n          onFreeTextSubmit={() => runAction(\"submit\")}\n          shortcuts={shortcuts}\n        />\n      </div>\n      <div\n        className={cn(\n          \"flex shrink-0 items-center justify-between gap-2\",\n          density === \"compact\" ? \"mt-1.5\" : \"mt-3\",\n        )}\n      >\n        <Button\n          type=\"button\"\n          size=\"sm\"\n          variant=\"ghost\"\n          className={compactButtonClass}\n          aria-keyshortcuts={actionShortcuts.get(\"cancel\")?.ariaKeyshortcuts}\n          disabled={cancelBlocked}\n          onClick={() => void handleCancel()}\n        >\n          Cancel\n        </Button>\n        <div className=\"flex items-center gap-2\">\n          {!isFirst ? (\n            <Button\n              type=\"button\"\n              size=\"sm\"\n              variant=\"outline\"\n              className={compactButtonClass}\n              aria-keyshortcuts={\n                actionShortcuts.get(\"previous\")?.ariaKeyshortcuts\n              }\n              disabled={navigationDisabled}\n              onClick={handleBack}\n            >\n              Back\n            </Button>\n          ) : null}\n          <Button\n            type=\"button\"\n            size=\"sm\"\n            className={cn(compactButtonClass, SEND_SHAPE_CLASS)}\n            aria-keyshortcuts={actionShortcuts.get(\"submit\")?.ariaKeyshortcuts}\n            disabled={navigationDisabled || (isLast && !canSubmit)}\n            onClick={handleAdvance}\n          >\n            {inputDisabled || settledAction === \"submit\" ? (\n              <ActivityMotion\n                motion=\"spin\"\n                icon=\"Spinner\"\n                iconClassName=\"size-3\"\n              />\n            ) : null}\n            {isLast\n              ? density === \"compact\"\n                ? \"Submit\"\n                : \"Submit answer\"\n              : \"Next\"}\n          </Button>\n        </div>\n      </div>\n    </div>\n  );\n}\n",
        "type": "registry:ui",
        "target": "components/ui/question-form.tsx"
      }
@@ -845,6 +1050,36 @@ index 0000000..5b054f2
 +    }
 +  ]
 +}
+diff --git a/packages/plugin-sdk/src/app-contract.ts b/packages/plugin-sdk/src/app-contract.ts
+index e9fbf40..c6d8d07 100644
+--- a/packages/plugin-sdk/src/app-contract.ts
++++ b/packages/plugin-sdk/src/app-contract.ts
+@@ -282,9 +282,9 @@ export interface ExperimentalQuestionFormHost {
+   /**
+    * The text already shown above the form: the pending interaction card's
+    * header, or the question in a parent thread's Active child threads card.
+-   * A single-question form skips its prompt when it is this text and has no
+-   * Markdown, link or thread reference, because the header shows plain text. Null outside a
+-   * pending interaction. A header longer than the title limit ends in `…`;
++   * A single-question form skips its prompt when it is this text and
++   * `isPlainText` finds no formatting in it, because the header shows plain
++   * text. Null outside a pending interaction. A header longer than the title limit ends in `…`;
+    * a form whose prompt starts with the text before it hands the whole
+    * prompt to `registerPromptAbove` and skips it too.
+    */
+@@ -295,6 +295,12 @@ export interface ExperimentalQuestionFormHost {
+    * above cannot change.
+    */
+   registerPromptAbove?(prompt: string): () => void;
++  /**
++   * Whether bb's Markdown shows `text` as the same characters: no formatting,
++   * link, formula or thread reference in it. Missing outside a pending
++   * interaction.
++   */
++  isPlainText?(text: string): boolean;
+   /**
+    * Shortcut per zero-based option index, as a string (`"0"` is the first
+    * option). Missing entries have no binding.
 diff --git a/packages/shared-ui/package.json b/packages/shared-ui/package.json
 index 8967e32..c22f67b 100644
 --- a/packages/shared-ui/package.json
@@ -959,7 +1194,7 @@ index dba42fe..cef06e8 100644
              <fieldset
                disabled={busy}
 diff --git a/packages/shared-ui/src/components/ui/question-form-host.tsx b/packages/shared-ui/src/components/ui/question-form-host.tsx
-index 557cc53..dc391f5 100644
+index 557cc53..7a41ac5 100644
 --- a/packages/shared-ui/src/components/ui/question-form-host.tsx
 +++ b/packages/shared-ui/src/components/ui/question-form-host.tsx
 @@ -1,3 +1,4 @@
@@ -967,7 +1202,13 @@ index 557cc53..dc391f5 100644
  import {
    experimental_useQuestionFormHost,
    type ExperimentalQuestionFormAction,
-@@ -12,3 +13,25 @@ export type QuestionShortcut = ExperimentalQuestionShortcut;
+@@ -7,8 +8,31 @@ import {
+ 
+ export type QuestionFormHost = ExperimentalQuestionFormHost & {
+   registerPromptAbove?: (prompt: string) => () => void;
++  isPlainText?: (text: string) => boolean;
+ };
+ export type QuestionShortcut = ExperimentalQuestionShortcut;
  export type QuestionFormAction = ExperimentalQuestionFormAction;
  export const useQuestionFormHost: () => QuestionFormHost =
    experimental_useQuestionFormHost;
@@ -994,7 +1235,7 @@ index 557cc53..dc391f5 100644
 +  return oneLine !== null && oneLine === promptShownAbove;
 +}
 diff --git a/packages/shared-ui/src/components/ui/question-form.tsx b/packages/shared-ui/src/components/ui/question-form.tsx
-index 6cda49c..a093120 100644
+index 6cda49c..e26d0bc 100644
 --- a/packages/shared-ui/src/components/ui/question-form.tsx
 +++ b/packages/shared-ui/src/components/ui/question-form.tsx
 @@ -4,6 +4,7 @@ import type {
@@ -1005,40 +1246,44 @@ index 6cda49c..a093120 100644
    useQuestionFormHost,
    type QuestionFormAction,
    type QuestionFormHost,
-@@ -463,8 +464,6 @@ export function QuestionForm({
+@@ -463,8 +464,7 @@ export function QuestionForm({
    const formRef = useRef<HTMLDivElement>(null);
    const {
      density,
 -    promptShownAbove,
 -    registerPromptAbove,
++    isPlainText,
      shortcuts,
      actionShortcuts,
      registerChoiceHandler,
-@@ -473,18 +472,13 @@ export function QuestionForm({
+@@ -473,18 +473,16 @@ export function QuestionForm({
  
    const totalQuestions = questions.length;
    const currentQuestion = questions[currentIndex] ?? null;
 -  const promptAbove =
 -    registerPromptAbove &&
-+  const promptIsAbove = usePromptShownAbove(
-     totalQuestions === 1 &&
+-    totalQuestions === 1 &&
 -    currentQuestion &&
 -    isPlainPrompt(currentQuestion.prompt) &&
 -    isCutFrom(promptShownAbove, currentQuestion.prompt)
-+      currentQuestion !== null &&
-+      isPlainPrompt(currentQuestion.prompt)
++  const onlyPrompt =
++    totalQuestions === 1 && currentQuestion !== null
        ? currentQuestion.prompt
--      : null;
+       : null;
 -  useLayoutEffect(() => {
 -    if (promptAbove === null || !registerPromptAbove) return undefined;
 -    return registerPromptAbove(promptAbove);
 -  }, [promptAbove, registerPromptAbove]);
-+      : null,
++  const plainPrompt = useMemo(
++    () =>
++      onlyPrompt !== null && isPlainText?.(onlyPrompt) ? onlyPrompt : null,
++    [isPlainText, onlyPrompt],
 +  );
++  const promptIsAbove = usePromptShownAbove(plainPrompt);
    const isFirst = currentIndex === 0;
    const isLast = currentIndex === totalQuestions - 1;
    const canSubmit = useMemo(
-@@ -657,12 +651,7 @@ export function QuestionForm({
+@@ -657,12 +655,7 @@ export function QuestionForm({
          <QuestionInputBlock
            key={currentQuestion.id}
            density={density}
@@ -1052,16 +1297,17 @@ index 6cda49c..a093120 100644
            disabled={disabled}
            question={currentQuestion}
            state={currentState}
-@@ -739,15 +728,8 @@ export function QuestionForm({
+@@ -737,17 +730,3 @@ export function QuestionForm({
+     </div>
+   );
  }
- 
- const MARKDOWN_SIGNIFICANT_PROMPT =
+-
+-const MARKDOWN_SIGNIFICANT_PROMPT =
 -  /[`*~[\]<>|\\$@{}\n]|&[#\w]+;|https?:\/\/|www\.|::|thr_|(?:^|[^\p{L}\p{N}])_|_(?:$|[^\p{L}\p{N}])|^\s*(?:#|[-+]\s|\d+[.)]\s)/u;
-+  /[`*@\n]|~~|\$\$|\][([:]|\[\^|<[\w/!?]|\\[^\w\s]|&[#\w]+;|https?:\/\/|www\.|::|thr_|(?:^|[^\p{L}\p{N}])_|_(?:$|[^\p{L}\p{N}])|^\s*(?:#|>|[-+]\s|\d+[.)]\s)/u;
- 
- function isPlainPrompt(prompt: string): boolean {
-   return !MARKDOWN_SIGNIFICANT_PROMPT.test(prompt);
- }
+-
+-function isPlainPrompt(prompt: string): boolean {
+-  return !MARKDOWN_SIGNIFICANT_PROMPT.test(prompt);
+-}
 -
 -function isCutFrom(shownAbove: string | null, prompt: string): boolean {
 -  if (shownAbove === null || !shownAbove.endsWith("…")) return false;
@@ -1279,6 +1525,25 @@ index e88dbf4..d2d7d51 100644
        />
        <div
          data-automation-prompt-action-row=""
+diff --git a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
+index ff03f93..c6c6e30 100644
+--- a/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
++++ b/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-hooks-and-ui.md
+@@ -43,11 +43,12 @@ Hooks:
+   package name does not share the original's state. `renderSlot` returns its
+   `pluginId` option, `test-plugin` by default.
+ - `experimental_useQuestionFormHost()` → `{ density, promptShownAbove, registerPromptAbove?,
+-  shortcuts, actionShortcuts, registerChoiceHandler, registerActionHandler }` in a
++  isPlainText?, shortcuts, actionShortcuts, registerChoiceHandler, registerActionHandler }` in a
+   `pendingInteraction` component. `density` is `"compact"` in a parent's Active child threads
+   card, else `"default"`; `promptShownAbove` is the text above the form so single-question
+   forms can avoid repetition; if it ends in a cut `…`, `registerPromptAbove(whole)` shows it
+-  all and returns an undo. Answer shortcuts by option index, `submit`/`previous`/`next`/`cancel`
++  all and returns an undo; `isPlainText(text)` says whether bb's Markdown shows a text as is,
++  so a formatted question is kept. Answer shortcuts by option index, `submit`/`previous`/`next`/`cancel`
+   action shortcuts (they also fire in text fields inside `data-question-form`), and handlers for both.
+   bb's own and the registry's `question-form` use it.
+ - `useBbNavigate()` → `{ toThread(id, options?), toProject(id), toPluginPanel(path, { subPath?, replace?, experimental_search? }?),
 diff --git a/plugins/composer/src/ComposerEditorSlot.tsx b/plugins/composer/src/ComposerEditorSlot.tsx
 index c6428fc..f08b526 100644
 --- a/plugins/composer/src/ComposerEditorSlot.tsx

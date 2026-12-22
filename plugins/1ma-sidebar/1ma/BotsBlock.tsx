@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
   UrlLink,
@@ -115,6 +124,10 @@ function isRefusal(error: unknown): boolean {
   return error instanceof PluginRpcCallError && REFUSALS.has(error.code);
 }
 
+function toggled(keys: string[], key: string): string[] {
+  return keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key];
+}
+
 export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBlockProps) {
   const lifecycles = useAtomValue(sidebarThreadLifecyclesAtom);
   const { threads } = useSidebarThreads({ experimental_lifecycles: lifecycles });
@@ -122,15 +135,14 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
   const botDrop = useBotDrop();
   const navigation = useSidebarNavigation();
   const [collapsed, setCollapsed] = useAtom(collapsedBotsAtom);
-  const toggle = (key: string) =>
-    setCollapsed((current) =>
-      current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
-    );
+  const toggle = (key: string) => setCollapsed((current) => toggled(current, key));
+  // Bots whose Done list is open, in this window only.
+  const [openDone, setOpenDone] = useState<string[]>([]);
   const [showHidden, setShowHidden] = useState(false);
   const visible = useMemo(() => state.bots.filter((bot) => !bot.hidden), [state.bots]);
   const hidden = useMemo(() => state.bots.filter((bot) => bot.hidden), [state.bots]);
   const conversations = useBotConversations(state.members, threads);
-  const openedByRow = useRevealedBot(selectedThreadId, visible, conversations.of);
+  const openedByRow = useRevealedBot(selectedThreadId, visible, conversations.of, setOpenDone);
   const setHidden = useRpcMutation({
     contract: botsRpc,
     pluginId: BOTS_PLUGIN_ID,
@@ -293,6 +305,8 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
       conversations={conversations.of(bot)}
       collapsed={collapsed.includes(bot.id)}
       onToggle={() => toggle(bot.id)}
+      showDone={openDone.includes(bot.id)}
+      onToggleDone={() => setOpenDone((current) => toggled(current, bot.id))}
       onOpenByRow={(threadId) => {
         openedByRow.current = threadId;
       }}
@@ -390,14 +404,15 @@ export function BotsBlock({ selectedThreadId, onProjectSelect, ...tree }: BotsBl
 }
 
 // Like bb's thread reveal: opening a conversation unfolds the block, its bot's
-// section and the bot. The bot stays folded for a conversation opened by a
-// click on its row (the caller names it in the returned ref) or already open
-// on load: the row stands for it, as a parent thread's row does, and bb does
-// not unfold a parent opened that way.
+// section and the bot, and Done when it stands there. The bot stays folded for
+// a conversation opened by a click on its row (the caller names it in the
+// returned ref) or already open on load: the row stands for it, as a parent
+// thread's row does, and bb does not unfold a parent opened that way.
 function useRevealedBot(
   selectedThreadId: string | undefined,
   bots: readonly BotSummary[],
   conversationsOf: (bot: BotSummary) => BotConversations,
+  setOpenDone: Dispatch<SetStateAction<string[]>>,
 ) {
   const preferencesReady = usePreferencesReady();
   const reveal = useSetAtom(revealBotsAtom);
@@ -419,9 +434,14 @@ function useRevealedBot(
     opened.current.shown = true;
     const keys = [BLOCK_KEY];
     if (bot.sectionId) keys.push(sectionCollapseKey(bot.sectionId));
-    if (!opened.current.foldedBot && conversationsOf(bot).open.some(isOpened)) keys.push(bot.id);
+    if (!opened.current.foldedBot) {
+      keys.push(bot.id);
+      if (conversationsOf(bot).done.some(isOpened)) {
+        setOpenDone((current) => (current.includes(bot.id) ? current : [...current, bot.id]));
+      }
+    }
     reveal(new Set(keys));
-  }, [bots, conversationsOf, preferencesReady, reveal, selectedThreadId]);
+  }, [bots, conversationsOf, preferencesReady, reveal, selectedThreadId, setOpenDone]);
   return openedByRow;
 }
 
@@ -676,6 +696,8 @@ function BotRow({
   conversations,
   collapsed,
   onToggle,
+  showDone,
+  onToggleDone,
   onOpenByRow,
   onOpenBotsPage,
   onSetHidden,
@@ -691,6 +713,8 @@ function BotRow({
   conversations: BotConversations;
   collapsed: boolean;
   onToggle: () => void;
+  showDone: boolean;
+  onToggleDone: () => void;
   onOpenByRow: (threadId: string) => void;
   onOpenBotsPage: () => void;
   onSetHidden: (hidden: boolean) => void;
@@ -699,7 +723,6 @@ function BotRow({
   tree: TreeState;
 }) {
   const navigate = useBbNavigate();
-  const [showDone, setShowDone] = useState(false);
   const chatHref = `/plugins/${BOTS_PLUGIN_ID}/bots/${encodeURIComponent(bot.id)}/chat`;
   const startControl = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -935,7 +958,7 @@ function BotRow({
               )}
               style={getSidebarTreeRowStyle(1)}
               aria-expanded={showDone}
-              onClick={() => setShowDone(!showDone)}
+              onClick={onToggleDone}
             >
               <SidebarTreeBranch kind={showDone ? "through" : "last"} />
               {strings.done(doneCount)}

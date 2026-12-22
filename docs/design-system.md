@@ -205,15 +205,15 @@ Sizes the shared components offer; pick one with the component's `size` prop.
 | Button         | `default` 36px (`px-4`); `sm` 32px (`px-3`, `text-xs`); `lg` 40px (`px-8`); `icon` 36×36 | `md`   |
 | Toggle         | `default` 36px; `sm` 32px; `lg` 40px                                                     | `md`   |
 | Input          | 36px; 40px on a phone                                                                    | `md`   |
-| Select trigger | 36px                                                                                     | `md`   |
+| Select trigger | 36px; 32px at the end of a settings row (`SETTINGS_INLINE_SELECT_CLASS`)                 | `md`   |
 | Send and stop  | 32px; 40px on a phone                                                                    | `full` |
 
 The shared controls have no 28px size. Where a dense form needs one (bb's
 remote folder and machine setup dialogs), the field is an `Input` given
 `h-7 rounded-compact text-xs max-md:pointer-coarse:rounded-md` at the call
 site: 28px with the `compact` corner on a desktop, the regular 40px field with
-`md` on a phone. This is the one supported override; selects and toggles keep
-their sizes.
+`md` on a phone. This is the one supported override at a call site; selects and
+toggles keep the sizes above.
 
 | State    | Rule                                                                                                                                   |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |

@@ -8,6 +8,7 @@ import {
 
 export type QuestionFormHost = ExperimentalQuestionFormHost & {
   registerPromptAbove?: (prompt: string) => () => void;
+  isPlainText?: (text: string) => boolean;
 };
 export type QuestionShortcut = ExperimentalQuestionShortcut;
 export type QuestionFormAction = ExperimentalQuestionFormAction;

@@ -464,6 +464,7 @@ export function QuestionForm({
   const formRef = useRef<HTMLDivElement>(null);
   const {
     density,
+    isPlainText,
     shortcuts,
     actionShortcuts,
     registerChoiceHandler,
@@ -472,13 +473,16 @@ export function QuestionForm({
 
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentIndex] ?? null;
-  const promptIsAbove = usePromptShownAbove(
-    totalQuestions === 1 &&
-      currentQuestion !== null &&
-      isPlainPrompt(currentQuestion.prompt)
+  const onlyPrompt =
+    totalQuestions === 1 && currentQuestion !== null
       ? currentQuestion.prompt
-      : null,
+      : null;
+  const plainPrompt = useMemo(
+    () =>
+      onlyPrompt !== null && isPlainText?.(onlyPrompt) ? onlyPrompt : null,
+    [isPlainText, onlyPrompt],
   );
+  const promptIsAbove = usePromptShownAbove(plainPrompt);
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === totalQuestions - 1;
   const canSubmit = useMemo(
@@ -725,11 +729,4 @@ export function QuestionForm({
       </div>
     </div>
   );
-}
-
-const MARKDOWN_SIGNIFICANT_PROMPT =
-  /[`*@\n]|~~|\$\$|\][([:]|\[\^|<[\w/!?]|\\[^\w\s]|&[#\w]+;|https?:\/\/|www\.|::|thr_|(?:^|[^\p{L}\p{N}])_|_(?:$|[^\p{L}\p{N}])|^\s*(?:#|>|[-+]\s|\d+[.)]\s)/u;
-
-function isPlainPrompt(prompt: string): boolean {
-  return !MARKDOWN_SIGNIFICANT_PROMPT.test(prompt);
 }

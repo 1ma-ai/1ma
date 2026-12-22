@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
+import type * as PluginSdkApp from "@get-bb/plugin-sdk/app";
 import { installTestPluginRuntime } from "@get-bb/plugin-sdk/testing/app";
 import type { QuestionFormHost } from "@/components/ui/question-form-host";
 import { RoutineCard } from "./routine-card.js";
@@ -12,10 +12,11 @@ const host = vi.hoisted(() => ({
 }));
 // Only bb's host is a stand-in: the rule that shows a question once is the real one.
 vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@get-bb/plugin-sdk/app")>()),
+  ...(await importOriginal<typeof PluginSdkApp>()),
   experimental_useQuestionFormHost: (): QuestionFormHost => ({
     density: host.density,
     promptShownAbove: host.promptShownAbove,
+    isPlainText: () => true,
     shortcuts: new Map(),
     actionShortcuts: new Map() as never,
     registerChoiceHandler: () => () => {},
@@ -47,7 +48,7 @@ function card() {
     },
     submit: vi.fn(async () => {}),
     cancel: vi.fn(async () => {}),
-  } as unknown as PluginPendingInteractionProps;
+  } as unknown as PluginSdkApp.PluginPendingInteractionProps;
   render(<RoutineCard {...props} />);
 }
 
