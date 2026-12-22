@@ -50,8 +50,9 @@ result: pass it with `--goal "…"` when the owner names one. Only the owner
 changes a goal; a bot that sees a better one suggests it.
 
 `1ma bot update <bot> --role … --instructions "…"` changes only
-the fields given; `--no-section` moves the bot out of its section. Find
-a bot with `1ma bot find <text>`. Looks, whom a bot may write
+the fields given; `--no-section` moves the bot out of its section. Empty
+instructions are refused, so a file that could not be read never wipes
+them. Find a bot with `1ma bot find <text>`. Looks, whom a bot may write
 to, new-task settings and deleting a bot stay on the Bots page.
 
 ## A task handed to a bot

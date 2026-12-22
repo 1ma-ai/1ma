@@ -658,8 +658,9 @@ export const agentText = {
     thread: "Task id; this task when left out",
     add: "Name of a new section",
     nothingToChange: "Nothing to change: give at least one option.",
-    loneDash:
-      'A lone "-" is not read as standard input. Pass the text itself, for a file "$(cat file)".',
+    loneDash: 'A lone "-" is not read as standard input. Pass the text itself.',
+    emptyInstructions:
+      "The new instructions are empty, so nothing was changed. If they came from a file, check that it was read. The owner clears instructions on the Bots page.",
     sectionAndNoSection: "Give --section or --no-section, not both.",
     sectionNamedTwice: (name: string) =>
       `Several sections are named ${JSON.stringify(name)}; use the section id.`,

@@ -5698,6 +5698,24 @@ describe("managing bots from the terminal, as the owner asked", () => {
     expect((await listed(t)).bots).toHaveLength(1);
   });
 
+  it("refuses empty instructions, so a file that was not read never wipes them", async () => {
+    const t = setup();
+    const bot = await t.create("Marketer", { instructions: "Write copy.", goal: "100 leads" });
+    for (const text of ["", " \n"]) {
+      const result = await cli(
+        t,
+        ["update", bot.id, "--instructions", text, "--goal", "200 leads"],
+        "thr_free",
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(agentText.terminal.emptyInstructions);
+    }
+    expect(await t.rpc("bots.v2.get", { botId: bot.id })).toMatchObject({
+      instructions: "Write copy.",
+      goal: "100 leads",
+    });
+  });
+
   it("gives every bot the working habits, whatever its own instructions say", async () => {
     const t = setup();
     const written = await t.create("Marketer", { instructions: "Write copy." });

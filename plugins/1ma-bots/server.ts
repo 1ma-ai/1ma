@@ -3308,6 +3308,9 @@ export default function botsPlugin(
             const { section, "no-section": noSection } = input.options;
             if (section !== undefined && noSection)
               throw new BotsError("invalid", agentText.terminal.sectionAndNoSection);
+            // A file that could not be read arrives as empty text.
+            if (input.options.instructions?.trim() === "")
+              throw new BotsError("invalid", agentText.terminal.emptyInstructions);
             const botId = resolveBot(store, input.positionals.bot);
             const changes = {
               name: input.options.name,
