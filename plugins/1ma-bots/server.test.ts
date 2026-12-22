@@ -656,7 +656,7 @@ it("reports only bot ids, poll state and seconds since a successful Telegram pol
   }
 });
 
-describe("the superagent seam", () => {
+describe("the seam for other plugins", () => {
   it("forThread returns exactly the bot id and work areas, or null", async () => {
     const t = setup();
     const bot = await t.create("Main", { capabilities: ["dev", "marketing"] });
@@ -1703,7 +1703,7 @@ describe("whom a bot may write to and what it did", () => {
     await t.harness.behavior.callRpc(
       "bots.v1.assign",
       { threadId: "thr_1", botId: bot.id },
-      { experimental_caller: { kind: "plugin", pluginId: "1ma-superagent" } },
+      { experimental_caller: { kind: "plugin", pluginId: "other-plugin" } },
     );
     const { events } = await t.rpc<{ events: Array<{ kind: string; actor: unknown }> }>(
       "bots.v1.events",
@@ -1713,7 +1713,7 @@ describe("whom a bot may write to and what it did", () => {
     );
     expect(events[0]).toMatchObject({
       kind: "thread.assigned",
-      actor: { kind: "plugin", id: "1ma-superagent" },
+      actor: { kind: "plugin", id: "other-plugin" },
     });
   });
 });
@@ -5017,11 +5017,8 @@ describe("nested conversations", () => {
       };
     };
 
-    it("has a row for every method that changes something, and so has the plan", () => {
-      const plan = readFileSync(
-        new URL("../../docs/plan/2026-11-14-1ma-bots-and-sidebar-design.md", import.meta.url),
-        "utf8",
-      );
+    it("has a row for every method that changes something, and so has its description", () => {
+      const plan = readFileSync(new URL("./docs/writes.md", import.meta.url), "utf8");
       const planned = [...plan.matchAll(/^\| `(bots\.[^`]+)`/gm)].map((match) => match[1]);
       const methods = Object.keys(botsWrites).sort();
       expect([...new Set(rows.map((row) => row.method))].sort()).toEqual(methods);
@@ -7706,7 +7703,7 @@ describe("routines that run on events", () => {
         t.harness.behavior.callRpc(
           "bots.v1.remove",
           { botId: t.bot.id },
-          { experimental_caller: { kind: "plugin", pluginId: "1ma-superagent" } },
+          { experimental_caller: { kind: "plugin", pluginId: "other-plugin" } },
         ),
       ).rejects.toThrow(strings.routines.ownerOnly);
       expect(t.store.get(t.bot.id).id).toBe(t.bot.id);
@@ -7993,7 +7990,7 @@ describe("routines on the owner's pages and in the terminal", () => {
         t.harness.behavior.callRpc(
           method,
           { routineId: routine.id, ...input },
-          { experimental_caller: { kind: "plugin", pluginId: "1ma-superagent" } },
+          { experimental_caller: { kind: "plugin", pluginId: "other-plugin" } },
         ),
         method,
       ).rejects.toThrow(strings.routines.ownerOnly);

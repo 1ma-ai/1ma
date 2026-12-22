@@ -18,7 +18,7 @@
     "plugins/connect/"
   ],
   "excludeSegments": [],
-  "$excludeReason": "The machine install scripts stay bb after phase 3: they set up remote machines, which 1ma has none of yet, and their bb shim would contend with a bb on the same machine as it does now (docs/plan/2026-11-29-rebrand-stage-3.md); phase 2 replaces the bb cloud plugins (account, AI, connect).",
+  "$excludeReason": "The machine install scripts stay bb after phase 3: they set up remote machines, which 1ma has none of yet, and their bb shim would contend with a bb on the same machine as it does now; phase 2 replaces the bb cloud plugins (account, AI, connect).",
   "markdown": {
     "names": ["PLUGIN_OVERVIEW.md"],
     "prefixes": ["packages/templates/src/templates/"],

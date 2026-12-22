@@ -1,8 +1,0 @@
-[Socket]
-ListenStream=/run/1ma-gate.sock
-SocketUser=1ma-proxy
-SocketMode=0600
-Accept=yes
-MaxConnections=1
-[Install]
-WantedBy=sockets.target

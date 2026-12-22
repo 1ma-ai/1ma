@@ -1,8 +1,0 @@
-[
-  {
-    "id": "opencode",
-    "displayName": "Blocked test launcher",
-    "command": "/usr/bin/false",
-    "args": []
-  }
-]

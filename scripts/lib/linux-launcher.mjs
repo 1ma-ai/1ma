@@ -4,8 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 /**
- * The checks around replacing the launcher build of the Linux server
- * (docs/runbooks/linux-enable-self-update.md, «Опорная сборка»).
+ * The checks around replacing the launcher build of the Linux server.
  *
  * Before a new launcher is started on the data folder, two things must be
  * true: nothing of the stopped server still runs (it would work on the same

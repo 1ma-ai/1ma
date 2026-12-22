@@ -18,7 +18,7 @@
     "design:update": "node desktop/scripts/design-inventory.mjs --update",
     "check:brand": "python3 -I scripts/brand/make-icons.py --check",
     "release:linux": "node scripts/release-linux.mjs",
-    "test:scripts": "node scripts/lib/test-temp-dir.mjs node --test --test-concurrency=2 cloud/proxy/test/*.test.mjs cloud/setup/test/*.test.mjs scripts/lib/*.test.mjs e2e/lib/*.test.mjs"
+    "test:scripts": "node scripts/lib/test-temp-dir.mjs node --test --test-concurrency=2 scripts/lib/*.test.mjs"
   },
   "devDependencies": {
     "bb-app": "0.52.0",

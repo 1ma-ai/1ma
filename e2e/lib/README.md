@@ -3,10 +3,10 @@
 Helpers for end-to-end suites that run real 1ma servers in GitHub Actions only.
 Never start a server, a browser or these tests on the workstation.
 
-Used by `e2e/bots` and `e2e/superagent`; a change here runs both suites. A
-helper one suite needs goes here, not into a copy inside the suite.
+Used by `e2e/bots`; a change here runs that suite. A helper goes here, not into
+a copy inside a suite.
 
-- `server-version.txt`: the one pinned 1ma server release both suites install;
+- `server-version.txt`: the one pinned 1ma server release the suites install;
   `e2e/bots` updates it to the package built from the commit under test.
 - `install-server.mjs`: downloads that release, checks it against `SHA256SUMS`,
   installs it under `$E2E_ROOT/server-package`.
@@ -25,18 +25,6 @@ helper one suite needs goes here, not into a copy inside the suite.
   result as JSON lines in `$E2E_STUB_LOG`.
   `Server.registerStubAgent(log)` registers it as provider `acp-stub`; name the
   model `acp-default` explicitly.
-- `fault-proxy.mjs`: `FaultProxy`, an HTTP proxy in front of one server. It
-  passes every request and logs it; the thread create request
-  (`POST /api/v1/threads`) is logged with its body and faulted by the mode the
-  test sets: `swallow`, `drop-response`, `forward-later`, `delay` (each
-  optionally `once`), or `refuse` for every connection.
-- `fake-gh/gh`: an optional `gh` for the plugin host's `PATH`, answering
-  read-only `gh api` calls from the JSON file in `E2E_GH_FIXTURES`. It accepts
-  only `gh api [--method GET] [-H "Accept: …"] <path>` with exactly one path;
-  any other flag or spelling (`--method=POST`, `-XPOST`, fields, `--input`,
-  `--paginate`) exits 2. `E2E_GH_ALLOW` (a regular expression) narrows the
-  allowed paths. `fake-gh.test.mjs` checks this and runs in `test:scripts`. With `E2E_GH_LOG` set it logs every answered path and every refused
-  call as `REJECTED [args]` or `NOT-API [args]`.
 
 A suite needs `E2E_ROOT` (a scratch directory) and `node e2e/lib/install-server.mjs`
 with `GH_TOKEN` set before its tests start.
