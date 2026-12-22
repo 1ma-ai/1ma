@@ -1145,7 +1145,7 @@ describe("routines", () => {
     expect(within(section).getByRole("heading").textContent).toBe(`${strings.routines.tab}3`);
     const line = (name: string) =>
       within(section).getByRole("button", { name }).nextElementSibling?.textContent;
-    expect(line("Weekly report")).toBe(`every Monday at 09:00 (Europe/Warsaw) · ${nextRun}`);
+    expect(line("Weekly report")).toBe(`every Monday at 09:00 (Europe/Warsaw) · next ${nextRun}`);
     expect(line("New lead")).toBe(
       `${strings.routines.onEvent} · ${strings.routines.lastEvent(
         new Intl.DateTimeFormat(undefined, {
