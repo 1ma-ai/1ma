@@ -1,163 +1,149 @@
 // The decisions of scripts/release-linux.mjs, kept free of process and network
-// access so they can be tested: which arguments are accepted, whether a commit
-// may be deployed, which plugins it would strand, and the install loop with its
-// rollback and theme restore.
+// access so they can be tested.
 
-import { realpathSync } from "node:fs";
 import path from "node:path";
 
-const FLAGS = new Set(["--replace-managed"]);
-const ADD = "--add=";
+export const EXIT = Object.freeze({
+  done: 0,
+  refused: 2,
+  returned: 10,
+  notRestored: 11,
+  notPrepared: 12,
+  usage: 64,
+  recordUnreadable: 65,
+  recordIo: 74,
+  busy: 75,
+});
+
+// Ends the run with this exit code and message; nothing is undone or written.
+export class Stop extends Error {
+  constructor(code, message, options) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+const usage = (message) => new Stop(EXIT.usage, message);
+
+const SHA = /^[0-9a-f]{40}$/;
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const WORKFLOW = /^[A-Za-z0-9._-]+\.ya?ml$/;
+
+const ONE = { commit: SHA, attempt: ID, "retry-of": ID, workflow: WORKFLOW, record: /^\/.+$/ };
+const MANY = { add: ID, "build-job": /\S/ };
 
 export function parseArgs(argv) {
-  const unknown = argv.filter(
-    (arg) => arg.startsWith("-") && !FLAGS.has(arg) && !arg.startsWith(ADD),
-  );
-  if (unknown.length > 0) throw new Error(`unknown option ${unknown.join(", ")}`);
-  const add = argv.filter((arg) => arg.startsWith(ADD)).map((arg) => arg.slice(ADD.length));
-  if (add.some((id) => id.length === 0)) throw new Error("--add= needs a plugin id");
-  const refs = argv.filter((arg) => !arg.startsWith("-"));
-  if (refs.length > 1) throw new Error(`expected at most one ref, got ${refs.join(", ")}`);
+  const one = {};
+  const many = { add: [], "build-job": [] };
+  const refs = [];
+  let allowOlder = false;
+  for (const arg of argv) {
+    if (!arg.startsWith("-")) {
+      refs.push(arg);
+      continue;
+    }
+    if (arg === "--allow-older") {
+      allowOlder = true;
+      continue;
+    }
+    const [, name, value] = /^--([a-z-]+)=(.*)$/s.exec(arg) ?? [];
+    const pattern = Object.hasOwn(ONE, name ?? "") ? ONE[name] : MANY[name];
+    if (!(pattern instanceof RegExp)) throw usage(`unknown option ${arg}`);
+    if (!pattern.test(value)) throw usage(`--${name} does not take ${JSON.stringify(value)}`);
+    if (Object.hasOwn(MANY, name)) many[name].push(value);
+    else if (Object.hasOwn(one, name)) throw usage(`--${name} is given twice`);
+    else one[name] = value;
+  }
+  if (refs.length + (one.commit === undefined ? 0 : 1) > 1)
+    throw usage("expected at most one commit");
+  // Another workflow that succeeded as a whole says nothing about the tests.
+  if (one.workflow !== undefined && many["build-job"].length === 0)
+    throw usage("--workflow needs --build-job");
   return {
-    ref: refs[0] ?? "origin/main",
-    replaceManaged: argv.includes("--replace-managed"),
-    add,
+    ref: one.commit ?? refs[0] ?? "origin/main",
+    attempt: one.attempt ?? null,
+    retryOf: one["retry-of"] ?? null,
+    workflow: one.workflow ?? "ci.yml",
+    record: one.record ?? null,
+    buildJobs: many["build-job"].length === 0 ? null : many["build-job"],
+    add: [...new Set(many.add)],
+    allowOlder,
   };
 }
 
-// A commit may be deployed only if it is on main and the newest CI run of
-// that commit on main succeeded.
-export function deployable({ sha, onMain, latestCiRun }) {
-  if (!/^[0-9a-f]{40}$/.test(sha)) return `cannot resolve the ref to a commit (${sha})`;
-  if (!onMain) return `${sha} is not on origin/main`;
-  if (latestCiRun === null) return `no CI run on main for ${sha} yet`;
-  if (latestCiRun.status !== "completed") return `CI for ${sha} is still ${latestCiRun.status}`;
-  if (latestCiRun.conclusion !== "success")
-    return `CI for ${sha} finished with ${latestCiRun.conclusion}`;
-  return null;
+// What a running plugin never reads. Any other path outside plugins/ counts as a change of every
+// plugin. `.bb` lists the plugins of the repository: a new one there is not a change of the others.
+const APART = new Set([
+  ".bb",
+  ".github",
+  "design",
+  "desktop",
+  "docs",
+  "e2e",
+  "marketplace",
+  "scripts",
+]);
+
+export function changesPlugin(directory, changedPaths) {
+  return changedPaths.some((file) => {
+    if (file.startsWith(`${directory}/`)) return true;
+    const [first, ...rest] = file.split("/");
+    if (first === "plugins" || APART.has(first)) return false;
+    return rest.length > 0 || !/\.md$|^LICENSE/.test(first);
+  });
 }
 
-// The source a plugin is installed from, as `bb plugin source --json` reports
-// it: null when the plugin is not installed, "unknown" when bb does not say.
-export function installedSource(json) {
-  if (json === null) return null;
-  const requested = JSON.parse(json).requested;
-  return typeof requested === "string" && requested.length > 0 ? requested : "unknown";
+// `<root>/<commit>/<directory>`, or null for a folder this release did not make.
+export function releaseFolder(rootDir, root) {
+  const [commit, ...rest] = path.relative(root, rootDir ?? "/").split("/");
+  return SHA.test(commit) && rest.length > 0 ? { commit, directory: rest.join("/") } : null;
 }
 
-const PATH = "path:";
-
-// The forms bb installs a plugin from; it takes a web address for Git also
-// without the git: prefix.
-const knownSource = (source) =>
-  /^(?:path:|builtin:|git:|npm:)/.test(source) || /^https?:\/\//i.test(source);
-
-function requireSource(id, source) {
-  if (typeof source !== "string" || !knownSource(source))
-    throw new Error(`bb does not say where ${id} is installed from (${source})`);
+// Every reason not to install, the deciding one first. `flag` lets the run pass it.
+export function refusals({ verdict, contains, failure, managed, options }) {
+  const found = [];
+  if (verdict !== "green")
+    found.push({ cause: "refused", reason: `its build on main is ${verdict}, not green` });
+  if (!contains && !options.allowOlder)
+    found.push({
+      cause: "superseded",
+      reason: "it does not contain the installed commit",
+      flag: "--allow-older",
+    });
+  if (failure !== null && options.retryOf !== failure.id)
+    found.push({
+      cause: "already_failed",
+      reason: `attempt ${failure.id} of it ended ${failure.outcome ?? failure.phase}`,
+      flag: `--retry-of=${failure.id}`,
+    });
+  if (managed.length > 0)
+    found.push({
+      cause: "blocked",
+      reason: `${managed.join(", ")} installed from git or npm; remove it with \`1ma plugin remove <id>\` (its settings are deleted), then pass --add=<id>`,
+    });
+  return found;
 }
 
-// The path without links, also when its last parts do not exist.
-function physical(file) {
-  try {
-    return realpathSync(file);
-  } catch (error) {
-    const parent = path.dirname(file);
-    if (error.code !== "ENOENT" || parent === file) throw error;
-    return path.join(physical(parent), path.basename(file));
-  }
+// Where a changed plugin goes when the attempt fails: the folder of the last verified release,
+// else the one it ran from, else nowhere (this attempt brought it).
+export function returnFolder(id, verified, before) {
+  return verified?.plugins[id] ?? before[id] ?? null;
 }
 
-// Where in the release worktree a source points, or null when it points
-// elsewhere.
-function inRelease(source, worktree) {
-  if (!source.startsWith(PATH)) return null;
-  const root = physical(worktree) + path.sep;
-  const directory = physical(source.slice(PATH.length));
-  return directory.startsWith(root) ? directory.slice(root.length) : null;
+// Release folders nothing refers to, beyond the newest three.
+export function foldersToDelete({ folders, used, root }) {
+  const kept = new Set(used.map((dir) => releaseFolder(dir, root)?.commit));
+  const newest = folders.toSorted((a, b) => b.madeAt - a.madeAt).slice(0, 3);
+  for (const folder of newest) kept.add(folder.commit);
+  return folders.map(({ commit }) => commit).filter((commit) => !kept.has(commit));
 }
 
-// Plugins the server runs from the release worktree whose directory holds no
-// plugin of that id in the target commit. Checking that commit out would delete
-// or replace the code they run.
-export function strandedPlugins({ installed, worktree, pluginAt }) {
-  return installed
-    .filter(({ id, source }) => {
-      requireSource(id, source);
-      const directory = inRelease(source, worktree);
-      return directory !== null && pluginAt(directory) !== id;
-    })
-    .map(({ id }) => id);
-}
-
-// Installs each plugin from its directory in the release worktree. Only
-// plugins the server already has are updated: one the owner removed stays
-// removed, and a new one is installed only when named in `add`. The same goes
-// for a plugin installed from a directory outside the worktree: another release
-// owns it until `add` takes it over. A plugin installed from git or npm is
-// replaced only with replaceManaged; if its new install fails, the previous
-// install is put back so the plugin is not left missing. A plugin built into
-// the app comes with the app and is never touched here. A plugin whose source
-// bb does not say stops the release before anything changes. The active theme
-// is restored whatever happens.
-export function deployPlugins({ worktree, entries, replaceManaged, add = [], bb, log }) {
-  const unknown = add.filter((id) => !entries.some((entry) => entry.id === id));
-  if (unknown.length > 0)
-    throw new Error(`--add names plugins this release does not have: ${unknown.join(", ")}`);
-  const sources = new Map(entries.map(({ id }) => [id, bb.source(id)]));
-  for (const [id, source] of sources) if (source !== null) requireSource(id, source);
-  const blocked = [];
-  const themeBefore = bb.activeTheme();
-  try {
-    for (const { id, directory, version } of entries) {
-      const current = sources.get(id);
-      if (current === null && !add.includes(id)) {
-        log(`${id}: not on this server, left out; install it with --add=${id}`);
-        continue;
-      }
-      if (current?.startsWith("builtin:")) {
-        log(`${id}: built into the app, comes with its updates; left alone`);
-        continue;
-      }
-      const local = current?.startsWith(PATH) ?? false;
-      if (local && inRelease(current, worktree) === null && !add.includes(id)) {
-        log(
-          `${id}: installed from ${current.slice(PATH.length)}, outside this release; left alone, take it over with --add=${id}`,
-        );
-        continue;
-      }
-      const managed = current !== null && !local;
-      if (managed && !replaceManaged) {
-        blocked.push(`${id} (installed from ${current})`);
-        continue;
-      }
-      if (managed) {
-        bb.remove(id);
-        log(`${id}: removed managed install ${current}`);
-      }
-      try {
-        bb.install(directory);
-      } catch (error) {
-        if (!managed) throw error;
-        try {
-          bb.install(current);
-          log(`${id}: install failed, put back ${current} (its settings were removed)`);
-        } catch (restoreError) {
-          throw new Error(
-            `${id}: install from ${directory} failed (${error.message}) and putting back ${current} failed too (${restoreError.message})`,
-            { cause: restoreError },
-          );
-        }
-        throw error;
-      }
-      log(`${id}@${version}: installed from ${directory}`);
-    }
-  } finally {
-    const themeAfter = bb.activeTheme();
-    if (themeBefore !== null && themeAfter !== themeBefore) {
-      bb.setTheme(themeBefore);
-      log(`theme restored to ${themeBefore}`);
-    }
-  }
-  return blocked;
+export function outputTail(output) {
+  return output
+    .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1")
+    .trim()
+    .split("\n")
+    .slice(-40)
+    .join("\n")
+    .slice(-4000);
 }
