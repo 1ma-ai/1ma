@@ -3649,6 +3649,7 @@ describe("groups", () => {
         runs.push(task.message);
         const threadId = `thr_run${runs.length}`;
         t.owners.set(threadId, task.botId);
+        t.bots.bind(threadId, task.botId, { startedFromBot: false, place: "last" });
         t.turns.set(threadId, t.telegramTurn(threadId, task.message));
         return {
           threadId,
@@ -3836,7 +3837,7 @@ describe("groups", () => {
     expect(await t.chats.request(threadId, "bot_a", daily)).toMatchObject({ on: true });
     const [card] = t.api.sent();
     expect(card!.params).toMatchObject({
-      chat_id: String(GROUP.id),
+      chat_id: GROUP.id,
       text: "<b>Задача включена</b>\n<b>Digest</b>\nКаждый день в 09:00",
     });
     expect(controls(card!).map((b) => b.text)).toEqual(["Остановить"]);
@@ -3867,8 +3868,8 @@ describe("groups", () => {
     const { scheduler } = runner(t);
     t.state.now = routines()[0]!.nextRunAt!;
     await scheduler.sweep();
-    t.bots.bind("thr_run1", "bot_a", { startedFromBot: false, place: "last" });
     t.answers.set("thr_run1", "Three news");
+    t.api.results.set("sendMessage", () => ({ message_id: 900 }));
     t.api.calls.splice(0);
     await scheduler.noteChange("thr_run1");
     await scheduler.noteChange("thr_run1");
@@ -3876,11 +3877,16 @@ describe("groups", () => {
     expect(t.api.sent().map((c) => [String(c.params.chat_id), c.params.text])).toEqual([
       [String(GROUP.id), "<b>Digest</b>\nThree news"],
     ]);
-    // The group's own task learns of it with the next message, once.
-    await t.deliver(say(t, IVAN, "@notifier_bot and the second?"));
-    await t.deliver(say(t, IVAN, "@notifier_bot thanks"));
-    const later = [...t.started.slice(1), ...t.sentToThreads].map((each) => each.message);
-    expect(later.map((each) => each.includes("Three news"))).toEqual([true, false]);
+    // The conversation's own task learns of it with the first reply, once.
+    const reply_to_message = botMessage(900);
+    await t.deliver(say(t, IVAN, "and the second?", { reply_to_message }));
+    await t.deliver(say(t, IVAN, "thanks", { reply_to_message }));
+    expect(
+      t.sentToThreads.map((each) => [each.threadId, each.message.includes("Three news")]),
+    ).toEqual([
+      [threadId, true],
+      [threadId, false],
+    ]);
   });
 
   it("takes a company task only from a real Telegram turn and leaves it off in the company zone", async () => {

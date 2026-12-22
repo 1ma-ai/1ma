@@ -327,8 +327,10 @@ describe("a schedule asked for in a chat", () => {
     t.says("thr_1", {});
     const first = (await t.request("thr_1", once(START + HOUR_MS)))!.routine.id;
     await t.runNext(first, "Call Ivan now");
-    for (let index = 1; index < ROUTINES_PER_BOT_MAX; index += 1)
-      await t.request("thr_1", daily({ name: `Task ${index}` }));
+    for (let index = 1; index < ROUTINES_PER_BOT_MAX; index += 1) {
+      const { name, trigger, instructions: message } = daily({ name: `Task ${index}` });
+      createRoutine(t.store, { botId: t.bot.id, name, trigger, message, enabled: true }, START);
+    }
     expect(t.routines()).toHaveLength(ROUTINES_PER_BOT_MAX);
     await t.request("thr_1", once(t.clock.now + HOUR_MS, "Next"));
     expect(t.routines().map((routine) => routine.id)).not.toContain(first);
