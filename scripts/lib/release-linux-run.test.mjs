@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { exits, setup, test } from "./release-linux-harness.mjs";
 
 test("a release installs its plugins from a folder of the commit and records it", (t) => {
@@ -45,6 +45,7 @@ test("the plugin's call: its attempt id, its record and its jobs", (t) => {
   ci({ jobs: { Tests: "failure", Files: "success" } });
   commit("open", { a: "2" }, jobs);
   exits(release("open", "--build-job=Files", "--build-job=Tests"), 2, /is red/);
+  exits(release("open", "--workflow=other.yml"), 64, /--workflow needs --build-job/);
   commit("bare", { b: "1" });
   exits(release("bare", "--add=b", "--build-job=Tests"), 64, /release-jobs\.json/);
 });
@@ -97,6 +98,65 @@ test("the first release takes the plugins over from the old tree", (t) => {
   assert.deepEqual(running(), { a: folder("open", second, "a"), b: folder("open", second, "b") });
 });
 
+test("a plugin the owner removes after a first release that only waited stays removed", (t) => {
+  const { at, commit, git, last, record, release, running, server, tool } = setup(t);
+  const first = commit("open", { a: "1", b: "1" });
+  git("open-checkout", "worktree", "add", "--detach", at("open-old"), first);
+  const old = (id) => ({ source: `path:${at("open-old/plugins", id)}` });
+  server((s) => (s.plugins = { a: old("a"), b: old("b") }));
+  tool("heavy", "#!/bin/sh\nexit 75\n");
+  exits(release("open"), 75);
+  assert.equal(last("open").cause, "resources");
+  assert.equal(record("open").plugins.b.commit, null);
+  server((s) => delete s.plugins.b);
+  tool("heavy", "#!/bin/sh\nexit 0\n");
+  exits(release("open"), 0);
+  assert.deepEqual(Object.keys(running()), ["a"]);
+});
+
+test("without its record a release goes on from the folders the plugins run from", (t) => {
+  const { commit, file, folder, record, release, running, server } = setup(t);
+  const first = commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  rmSync(file("open"));
+  const second = commit("open", { a: "2" });
+  exits(release("open"), 0);
+  assert.equal(running().a, folder("open", second, "a"));
+  assert.equal(record("open").attempts.at(-1).from, first);
+
+  rmSync(file("open"));
+  server((s) => (s.plugins.a = { source: "git:https://example.test/a" }));
+  exits(release("open"), 2, /a installed from git or npm/);
+  assert.equal(record("open").attempts.at(-1).cause, "blocked");
+});
+
+test("an attempt that finds the server still installing is recorded", (t) => {
+  const { commit, env, last, release, server } = setup(t);
+  commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  commit("open", { a: "2" });
+  server((s) => (s.jobs = Array.from({ length: 1000 }, () => ({ state: "running" }))));
+  const { log } = server();
+  env.ONEMA_RELEASE_SETTLE_MS = "1500";
+  exits(release("open", "--attempt=t-1"), 75);
+  const { id, outcome, cause } = last("open");
+  assert.deepEqual([id, outcome, cause], ["t-1", "not_run", "install_pending"]);
+  assert.deepEqual(server().log, log);
+});
+
+test("a record that cannot be written whole stops the release and leaves the last one", (t) => {
+  const { commit, file, record, release, releaseWithFullDisk, server } = setup(t);
+  commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  writeFileSync(file("open"), JSON.stringify({ ...record("open"), later: "x".repeat(400_000) }));
+  const before = readFileSync(file("open"), "utf8");
+  const { log } = server();
+  commit("open", { a: "2" });
+  exits(releaseWithFullDisk(300, "open"), 74, /cannot write/);
+  assert.equal(readFileSync(file("open"), "utf8"), before);
+  assert.deepEqual(server().log, log);
+});
+
 test("a fresh server keeps a readable record while it waits, and needs --add again", (t) => {
   const { commit, last, release, running, tool } = setup(t);
   commit("open", { a: "1" });
@@ -145,10 +205,18 @@ test("a record it cannot read stops the release and is kept; fields it does not 
   const { commit, file, record, release, server } = setup(t);
   commit("open", { a: "1" });
   exits(release("open", "--add=a"), 0);
-  writeFileSync(file("open"), JSON.stringify({ ...record("open"), later: { x: 1 } }));
-  commit("open", { a: "2" });
-  exits(release("open"), 0);
-  assert.deepEqual(record("open").later, { x: 1 });
+  const known = record("open");
+  known.later = { x: 1 };
+  known.plugins.a.later = 2;
+  known.verified.later = 3;
+  writeFileSync(file("open"), JSON.stringify(known));
+  const second = commit("open", { a: "2" });
+  server((s) => (s.broken = [second]));
+  exits(release("open"), 10);
+  server((s) => (s.broken = []));
+  exits(release("open", `--retry-of=${record("open").attempts.at(-1).id}`), 0);
+  const { later, plugins, verified } = record("open");
+  assert.deepEqual([later, plugins.a.later, verified.later], [{ x: 1 }, 2, 3]);
 
   const { log } = server();
   writeFileSync(file("open"), '{"attempts": null}');

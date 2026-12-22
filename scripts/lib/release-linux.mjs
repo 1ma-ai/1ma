@@ -56,6 +56,9 @@ export function parseArgs(argv) {
   }
   if (refs.length + (one.commit === undefined ? 0 : 1) > 1)
     throw usage("expected at most one commit");
+  // Another workflow that succeeded as a whole says nothing about the tests.
+  if (one.workflow !== undefined && many["build-job"].length === 0)
+    throw usage("--workflow needs --build-job");
   return {
     ref: one.commit ?? refs[0] ?? "origin/main",
     attempt: one.attempt ?? null,
@@ -69,7 +72,7 @@ export function parseArgs(argv) {
 }
 
 // What a running plugin never reads. Any other path outside plugins/ counts as a change of every
-// plugin.
+// plugin. `.bb` lists the plugins of the repository: a new one there is not a change of the others.
 const APART = new Set([
   ".bb",
   ".github",

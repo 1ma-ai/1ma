@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,8 +13,10 @@ export const test = (name, run) => base(name, { skip: process.platform !== "linu
 const pluginIdModule = new URL("./plugin-id.mjs", import.meta.url).href;
 
 // bb keeps its plugins in a JSON file: { plugins: {id: {source, status, enabled}}, jobs, broken,
-// stuck, deaf, log }. `broken` are folders whose plugin does not start: a move to one is undone, as bb does.
-export const BB = `#!/usr/bin/env node
+// stuck, deaf, killed, unread, log }. `broken` are folders whose plugin does not start: a move to one is
+// undone, as bb does. `killed` ends the release in the middle of installing that plugin. `unread` lists after
+// such a failed move work, and the next one fails once.
+const BB = `#!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
 import { pluginId } from ${JSON.stringify(pluginIdModule)};
 const file = process.env.FAKE_SERVER;
@@ -27,6 +29,12 @@ if (action === "install-jobs") {
   say({ jobs: server.jobs ?? [] });
   if (server.jobs?.length) { server.jobs.pop(); save(); }
 } else if (action === "list") {
+  if (server.failed && server.unread !== undefined) {
+    const fails = server.unread-- === 0;
+    if (fails) delete server.unread;
+    save();
+    if (fails) process.exit(1);
+  }
   say({
     plugins: Object.entries(server.plugins).map(([id, plugin]) => ({
       id, status: "running", statusDetail: null, enabled: true,
@@ -37,8 +45,16 @@ if (action === "install-jobs") {
   (server.log ??= []).push(action + " " + name);
   const folder = action === "install" ? name : server.plugins[name].source.slice(5);
   const id = pluginId(JSON.parse(readFileSync(folder + "/package.json", "utf8")).name);
+  if (server.killed === id) {
+    delete server.killed;
+    delete server.plugins[id];
+    server.jobs = [{ state: "running" }];
+    save();
+    process.kill(0, "SIGKILL");
+  }
   if ((server.deaf ?? []).includes(id)) { save(); process.exit(0); }
   if (broken(folder)) {
+    server.failed = true;
     if (!server.plugins[id]) server.plugins[id] = { source: "path:" + folder, status: "error" };
     save();
     console.error(id + " failed to start");
@@ -162,6 +178,22 @@ await import(${JSON.stringify(script)});
   const command = (name) => at(`${name}-checkout`, "scripts/release-linux.mjs");
   const release = (name, ...args) =>
     spawnSync(process.execPath, [command(name), ...args], { encoding: "utf8", env });
+  // No file the run writes may grow beyond this many KiB: a disk that fills up in the middle of a write.
+  const releaseWithFullDisk = (kib, name, ...args) =>
+    spawnSync(
+      "bash",
+      ["-c", 'ulimit -f "$0" && exec "$@"', String(kib), process.execPath, command(name), ...args],
+      { encoding: "utf8", env },
+    );
+  // In a process group of its own, so that a stand-in can kill the whole run.
+  const killedRelease = (name, ...args) =>
+    new Promise((resolve) =>
+      spawn(process.execPath, [command(name), ...args], {
+        env,
+        detached: true,
+        stdio: "ignore",
+      }).on("exit", (_code, signal) => resolve(signal)),
+    );
   const server = (change) => {
     const value = JSON.parse(readFileSync(at("server.json"), "utf8"));
     if (change === undefined) return value;
@@ -190,9 +222,11 @@ await import(${JSON.stringify(script)});
     file,
     folder,
     git,
+    killedRelease,
     last,
     record,
     release,
+    releaseWithFullDisk,
     running,
     server,
     tool,

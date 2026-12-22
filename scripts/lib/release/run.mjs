@@ -15,7 +15,7 @@ import {
   renameSync,
   rmSync,
   statSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { pluginId } from "../plugin-id.mjs";
@@ -125,7 +125,7 @@ export async function release(context) {
     try {
       const handle = openSync(next, "w", 0o600);
       try {
-        writeSync(handle, json);
+        writeFileSync(handle, json);
         fsyncSync(handle);
       } finally {
         closeSync(handle);
@@ -162,11 +162,12 @@ export async function release(context) {
     for (;;) {
       const listed = run(bb, ["plugin", "list", "--json"]);
       const live = listed.status === 0 ? livePlugins(listed.stdout, owned) : null;
-      if (live === null) return null;
-      const starting = JSON.parse(listed.stdout).plugins.some(
-        ({ id, enabled, status }) => enabled && status === "starting" && ids.includes(id),
-      );
-      if (!starting || Date.now() >= until) return live;
+      const starting =
+        live !== null &&
+        JSON.parse(listed.stdout).plugins.some(
+          ({ id, enabled, status }) => enabled && status === "starting" && ids.includes(id),
+        );
+      if ((live !== null && !starting) || Date.now() >= until) return live;
       sleep(Math.min(500, settleMs));
     }
   }
@@ -221,9 +222,22 @@ export async function release(context) {
   }
 
   let record = readRecord();
+  const id =
+    options.attempt ??
+    `manual-${now()
+      .replace(/[^0-9]/g, "")
+      .slice(0, 14)}-${process.pid.toString(36)}`;
+  const same = record?.attempts?.find((attempt) => attempt.id === id);
+  if (same !== undefined)
+    throw new Stop(EXIT.usage, `attempt ${id} already ${same.outcome ?? same.phase}`);
   const first = readServer();
-  if (first === null)
-    throw new Stop(EXIT.busy, "the server does not list its plugins or is still installing one");
+  if (first === null) {
+    const reason = "the server does not list its plugins or is still installing one";
+    if (record === null) throw new Stop(EXIT.busy, reason);
+    begin();
+    end("not_run", { cause: "install_pending", reason });
+    return EXIT.busy;
+  }
   const builtIn = first.filter((p) => add.includes(p.id) && p.source === "builtin");
   if (builtIn.length > 0)
     throw new Stop(
@@ -233,7 +247,7 @@ export async function release(context) {
   const isOurs = (plugin) =>
     ids.includes(plugin.id) && plugin.source !== "builtin" && plugin.source !== "outside";
   const cut = Object.keys(record?.plugins ?? {}).some(
-    (id) => ids.includes(id) && record.plugins[id].cut === true,
+    (plugin) => ids.includes(plugin) && record.plugins[plugin].cut === true && !find(first, plugin),
   );
   if (!first.some(isOurs) && add.length === 0 && !cut)
     throw new Stop(
@@ -243,72 +257,86 @@ export async function release(context) {
   if (record === null) record = bootstrap(first.filter(isOurs));
 
   // Without a record: plugins of the old shared tree are of an unknown commit, because that tree
-  // was checked out before they were installed. Its commit is only the oldest one to go on from.
+  // was checked out before they were installed. The newest commit known is the one to go on from,
+  // and it stays known while the plugins move.
   function bootstrap(listed) {
     const plugins = {};
-    for (const { id, rootDir } of listed) {
-      const folder = releaseFolder(rootDir, root);
-      plugins[id] =
-        folder === null ? { commit: null, rootDir: null } : { commit: folder.commit, rootDir };
+    for (const plugin of listed) {
+      const folder = releaseFolder(plugin.rootDir, root);
+      plugins[plugin.id] =
+        folder === null
+          ? { commit: null, rootDir: null }
+          : { commit: folder.commit, rootDir: plugin.rootDir };
     }
-    if (listed.length === 0) {
-      for (const id of add) plugins[id] = { commit: null, rootDir: null };
-      return { plugins, baseline: commit, verified: null, attempts: [] };
-    }
+    if (listed.length === 0)
+      for (const plugin of add) plugins[plugin] = { commit: null, rootDir: null };
     const head = existsSync(legacy) ? git(legacy, "rev-parse", "HEAD").stdout.trim() : "";
-    const baseline = head !== "" && isAncestor(head, "origin/main") ? head : null;
-    if (baseline === null && Object.values(plugins).every((entry) => entry.commit === null))
-      throw new Stop(
-        EXIT.recordUnreadable,
-        `there is no record, and ${legacy} has no commit of main to start from`,
-      );
-    return { plugins, baseline, verified: null, attempts: [] };
+    const known = Object.values(plugins).flatMap((entry) => entry.commit ?? []);
+    if (head !== "" && isAncestor(head, "origin/main")) known.push(head);
+    return {
+      plugins,
+      baseline: newest(known) ?? known[0] ?? commit,
+      verified: null,
+      attempts: [],
+    };
   }
-
-  const id =
-    options.attempt ??
-    `manual-${now()
-      .replace(/[^0-9]/g, "")
-      .slice(0, 14)}-${process.pid.toString(36)}`;
-  record.attempts ??= [];
-  const same = record.attempts.find((attempt) => attempt.id === id);
-  if (same !== undefined)
-    throw new Stop(EXIT.usage, `attempt ${id} already ${same.outcome ?? same.phase}`);
 
   // ---- the attempt
 
-  for (const left of record.attempts.filter((attempt) => attempt.phase !== "ended")) {
-    const changed = left.phase === "installing";
-    Object.assign(left, {
-      phase: "ended",
-      endedAt: now(),
-      outcome: changed ? "interrupted" : "not_run",
-      cause: changed ? null : "interrupted",
-      reason: "the release stopped before it ended",
-    });
+  // The commit that contains all the others.
+  function newest(commits) {
+    return commits.find((sha) => commits.every((other) => isAncestor(other, sha))) ?? null;
   }
+
+  function begin() {
+    record.attempts ??= [];
+    for (const left of record.attempts.filter((entry) => entry.phase !== "ended")) {
+      const changed = left.phase === "installing";
+      Object.assign(left, {
+        phase: "ended",
+        endedAt: now(),
+        outcome: changed ? "interrupted" : "not_run",
+        cause: changed ? null : "interrupted",
+        reason: "the release stopped before it ended",
+      });
+    }
+    record.attempts.push({
+      id,
+      commit,
+      from: newest(installedCommits(parseRecord(JSON.stringify(record)))),
+      startedAt: now(),
+      endedAt: null,
+      phase: "preparing",
+      outcome: null,
+      cause: null,
+      plugins: [],
+      reason: null,
+      restoredTo: null,
+    });
+    save(record);
+  }
+
+  // An entry or a receipt is changed field by field, so those of a newer release stay in it.
+  function setEntry(plugin, value) {
+    record.plugins[plugin] = { ...record.plugins[plugin], cut: undefined, ...value };
+  }
+
+  begin();
+  const attempt = record.attempts.at(-1);
   const installed = installedCommits(parseRecord(JSON.stringify(record)));
   const failure = blockingFailure(parseRecord(JSON.stringify(record)), commit);
-  const attempt = {
-    id,
-    commit,
-    from: installed.find((sha) => installed.every((other) => isAncestor(other, sha))) ?? null,
-    startedAt: now(),
-    endedAt: null,
-    phase: "preparing",
-    outcome: null,
-    cause: null,
-    plugins: [],
-    reason: null,
-    restoredTo: null,
-  };
-  record.attempts.push(attempt);
-  save(record);
   for (const name of readdirSync(root).filter((entry) => entry.startsWith(TMP)))
     rmSync(path.join(root, name), { recursive: true, force: true });
 
   function end(outcome, { cause = null, reason = null, restoredTo = null } = {}) {
-    Object.assign(attempt, { phase: "ended", endedAt: now(), outcome, cause, reason, restoredTo });
+    Object.assign(record.attempts.at(-1), {
+      phase: "ended",
+      endedAt: now(),
+      outcome,
+      cause,
+      reason,
+      restoredTo,
+    });
     const kept = new Set(
       retainedAttempts(parseRecord(JSON.stringify(record)), {
         now: Date.now(),
@@ -386,7 +414,8 @@ export async function release(context) {
   let live = first;
   let selected = select(live);
   if (selected.length > 0 && !existsSync(path.join(root, commit))) {
-    const making = path.join(root, `${TMP}${commit}`);
+    // A killed run can leave its install working in its own folder.
+    const making = path.join(root, `${TMP}${commit}-${id}`);
     const step = (command, args, more) => {
       const result = run(command, args, more);
       if (result.status !== 0)
@@ -444,7 +473,7 @@ export async function release(context) {
   function move(plugin, folder) {
     const listed = readServer();
     if (listed === null) return "the server's plugins cannot be read";
-    record.plugins[plugin] = { commit: null, rootDir: null, cut: true };
+    setEntry(plugin, { commit: null, rootDir: null, cut: true });
     save(record);
     const current = find(listed, plugin);
     const result =
@@ -470,7 +499,7 @@ export async function release(context) {
       moved.push(plugin);
       const problem = move(plugin, folderOf(plugin));
       if (problem !== null) throw new Failure("install", `${plugin}: ${problem}`);
-      record.plugins[plugin] = { commit, rootDir: folderOf(plugin) };
+      setEntry(plugin, { commit, rootDir: folderOf(plugin) });
       save(record);
       log(`${plugin}: installed from ${folderOf(plugin)}`);
     }
@@ -486,10 +515,11 @@ export async function release(context) {
           ? "the server's plugins cannot be read"
           : `the plugins do not all run from ${short(commit)}: ${describe(after.filter(isOurs))}`,
       );
-    record.plugins = Object.fromEntries(
-      Object.entries(expected).map(([plugin, rootDir]) => [plugin, { commit, rootDir }]),
-    );
+    for (const plugin of Object.keys(record.plugins))
+      if (expected[plugin] === undefined) delete record.plugins[plugin];
+    for (const [plugin, rootDir] of Object.entries(expected)) setEntry(plugin, { commit, rootDir });
     record.verified = {
+      ...record.verified,
       commit,
       plugins: expected,
       repository: ids,
@@ -546,7 +576,7 @@ export async function release(context) {
     const current = readServer();
     if (current === null) {
       problems.push(`${plugin}: the server's plugins cannot be read`);
-      break;
+      continue;
     }
     const there = find(current, plugin);
     if (folder === null) {
@@ -564,7 +594,7 @@ export async function release(context) {
         continue;
       }
       if (verified?.plugins[plugin] === folder)
-        record.plugins[plugin] = { commit: verified.commit, rootDir: folder };
+        setEntry(plugin, { commit: verified.commit, rootDir: folder });
       else if (entriesBefore[plugin] === undefined) delete record.plugins[plugin];
       else record.plugins[plugin] = entriesBefore[plugin];
     }
