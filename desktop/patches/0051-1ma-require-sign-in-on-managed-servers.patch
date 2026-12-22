@@ -8,23 +8,23 @@ show managed devices how to request a fresh link when their session ends.
 
 Co-Authored-By: GPT-6 <noreply@openai.com>
 ---
- .../src/components/access/AccessGate.test.tsx |  54 ++++++++++
- .../src/components/access/PairingScreen.tsx   |  30 ++++--
- .../settings/DevicesSettingsSection.tsx       |   5 +-
- .../src/components/settings/settings-nav.tsx  |   4 +-
- apps/app/src/lib/access-state.ts              |   7 ++
- apps/app/src/views/SettingsView.tsx           |   2 +
- .../src/lib/profiles/direct-pairing.test.ts   |  15 +++
- .../mobile/src/lib/profiles/direct-pairing.ts |   8 +-
- apps/mobile/src/lib/profiles/probe.ts         |  16 +++
- .../src/screens/settings/AddServerScreen.tsx  |  23 +++-
- apps/server/src/routes/access.ts              |  14 ++-
- apps/server/src/server.ts                     |   6 +-
- .../src/services/access/require-sign-in.ts    |  32 +++++-
- apps/server/src/start-server.ts               |   8 +-
- .../test/security/require-sign-in.test.ts     | 101 +++++++++++++++++-
- packages/server-contract/src/api/access.ts    |   3 +-
- 16 files changed, 305 insertions(+), 23 deletions(-)
+ .../src/components/access/AccessGate.test.tsx | 54 ++++++++++
+ .../src/components/access/PairingScreen.tsx   | 30 ++++--
+ .../settings/DevicesSettingsSection.tsx       |  5 +-
+ .../src/components/settings/settings-nav.tsx  |  4 +-
+ apps/app/src/lib/access-state.ts              |  7 ++
+ apps/app/src/views/SettingsView.tsx           |  2 +
+ .../src/lib/profiles/direct-pairing.test.ts   | 15 +++
+ .../mobile/src/lib/profiles/direct-pairing.ts |  8 +-
+ apps/mobile/src/lib/profiles/probe.ts         | 16 +++
+ .../src/screens/settings/AddServerScreen.tsx  | 23 ++++-
+ apps/server/src/routes/access.ts              | 14 ++-
+ apps/server/src/server.ts                     |  6 +-
+ .../src/services/access/require-sign-in.ts    | 32 +++++-
+ apps/server/src/start-server.ts               |  8 +-
+ .../test/security/require-sign-in.test.ts     | 99 ++++++++++++++++++-
+ packages/server-contract/src/api/access.ts    |  3 +-
+ 16 files changed, 303 insertions(+), 23 deletions(-)
 
 diff --git a/apps/app/src/components/access/AccessGate.test.tsx b/apps/app/src/components/access/AccessGate.test.tsx
 index 6385050..06f7d23 100644
@@ -526,7 +526,7 @@ index bcf5eb6..40be213 100644
      dataDir: serverConfig.BB_DATA_DIR,
      db,
 diff --git a/apps/server/test/security/require-sign-in.test.ts b/apps/server/test/security/require-sign-in.test.ts
-index 7528ae4..5c41965 100644
+index 7528ae4..53cdedf 100644
 --- a/apps/server/test/security/require-sign-in.test.ts
 +++ b/apps/server/test/security/require-sign-in.test.ts
 @@ -1,3 +1,4 @@
@@ -568,7 +568,7 @@ index 7528ae4..5c41965 100644
    cleanups.push(async () => {
      await harness.cleanup();
      await rm(staticDir, { recursive: true, force: true });
-@@ -347,3 +359,90 @@ describe("turning the serverRoutes experiment off", () => {
+@@ -347,3 +359,88 @@ describe("turning the serverRoutes experiment off", () => {
      expect((await send(target, "/api/v1/projects")).status).toBe(401);
    });
  });
@@ -643,12 +643,10 @@ index 7528ae4..5c41965 100644
 +    expect(redeemed.status).toBe(200);
 +    const headers = { cookie: cookieFrom(redeemed) };
 +    const config = await send(target, "/api/v1/system/config", { headers });
-+    expect
-+      .soft(await config.json())
-+      .toMatchObject({
-+        requireSignIn: true,
-+        experiments: { serverRoutes: false },
-+      });
++    expect.soft(await config.json()).toMatchObject({
++      requireSignIn: true,
++      experiments: { serverRoutes: false },
++    });
 +    expect
 +      .soft(await (await send(target, "/", { headers })).text())
 +      .toContain('{"authenticated":true,"managedSignIn":true}');
