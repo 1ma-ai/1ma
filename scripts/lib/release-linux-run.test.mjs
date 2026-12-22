@@ -149,7 +149,7 @@ test("a release does not start while another one is between its checks and its i
   tool(
     "heavy",
     `#!/bin/sh
-env -u ONEMA_RELEASE_LOCKED ONEMA_RELEASE_SOURCE='${ONEMA_RELEASE_SOURCE}' ONEMA_RELEASE_WORKTREE='${ONEMA_RELEASE_WORKTREE}' ONEMA_HEAVY=/bin/true \\
+ONEMA_RELEASE_SOURCE='${ONEMA_RELEASE_SOURCE}' ONEMA_RELEASE_WORKTREE='${ONEMA_RELEASE_WORKTREE}' ONEMA_HEAVY=/bin/true \\
   '${process.execPath}' '${script}' --add=b 2> '${at("second.log")}'
 echo $? > '${at("second.status")}'
 `,

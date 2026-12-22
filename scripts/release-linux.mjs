@@ -51,6 +51,9 @@ if (process.env.ONEMA_RELEASE_LOCKED !== lock) {
     console.error("another release is running on this server; try again later");
   process.exit(held.status ?? 1);
 }
+// Only this process holds the lock: a release started by one of its commands
+// has to ask for it.
+delete process.env.ONEMA_RELEASE_LOCKED;
 
 const env = { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}` };
 

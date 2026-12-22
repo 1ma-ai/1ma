@@ -190,7 +190,7 @@ describe("deploying", () => {
     const fake = fakeBb({
       sources: {
         "1ma-theme": onServer["1ma-theme"],
-        "1ma-brand": "git+https://github.com/1ma-ai/1ma#1ma-brand/v0.3.0",
+        "1ma-brand": "git:https://github.com/1ma-ai/1ma#1ma-brand/v0.3.0",
       },
     });
     const blocked = deployPlugins({
@@ -201,13 +201,13 @@ describe("deploying", () => {
       log: () => {},
     });
     assert.deepEqual(blocked, [
-      "1ma-brand (installed from git+https://github.com/1ma-ai/1ma#1ma-brand/v0.3.0)",
+      "1ma-brand (installed from git:https://github.com/1ma-ai/1ma#1ma-brand/v0.3.0)",
     ]);
     assert.deepEqual(fake.calls, ["install /release/plugins/1ma-theme"]);
   });
 
   test("a failed replacement puts the previous install back", () => {
-    const previous = "git+https://github.com/1ma-ai/1ma#1ma-brand/v0.3.0";
+    const previous = "https://github.com/1ma-ai/1ma#1ma-brand/v0.3.0";
     const fake = fakeBb({
       sources: { "1ma-brand": previous },
       failInstall: new Set(["/release/plugins/1ma-brand"]),
@@ -350,6 +350,8 @@ describe("two releases on one server", () => {
       { id: "1ma-bots", source: "builtin:1ma-bots" },
       { id: "one", source: "git:https://example.test/one" },
       { id: "two", source: "npm:two@1.0.0" },
+      { id: "three", source: "https://example.test/team/three.git" },
+      { id: "four", source: "HTTP://example.test/four" },
     ];
     assert.deepEqual(strandedPlugins({ installed, worktree, pluginAt: () => null }), []);
   });

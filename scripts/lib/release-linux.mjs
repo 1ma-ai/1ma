@@ -47,8 +47,13 @@ export function installedSource(json) {
 
 const PATH = "path:";
 
+// The forms bb installs a plugin from; it takes a web address for Git also
+// without the git: prefix.
+const knownSource = (source) =>
+  /^(?:path:|builtin:|git:|npm:)/.test(source) || /^https?:\/\//i.test(source);
+
 function requireSource(id, source) {
-  if (typeof source !== "string" || !/^(?:path:|builtin:|git[:+]|npm:)/.test(source))
+  if (typeof source !== "string" || !knownSource(source))
     throw new Error(`bb does not say where ${id} is installed from (${source})`);
 }
 
