@@ -6,7 +6,7 @@ import { fileAgentText, telegramAgentText, telegramText } from "../../strings.js
 import { ChatLedger } from "../chat/ledger.js";
 import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
 import { createRoutineScheduler } from "../routines/scheduler.js";
-import { routinesOf, runsOf } from "../routines/store.js";
+import { createRoutine, routinesOf, runsOf } from "../routines/store.js";
 import { packages } from "../packages.js";
 import { BotsError } from "../errors.js";
 import { fenceQuotedText, inlineUntrusted } from "../routines/orca/quoted-text-fence.js";
@@ -187,11 +187,12 @@ const fileTool = (
   t: { db: Database.Database; turns: Map<string, TurnRequest[] | null> },
   channels: FileChannel | FileChannel[],
   during: { read: () => unknown } = { read: () => {} },
+  botId = "bot_a",
 ) => {
   const ledger = new ChatLedger(t.db);
   const tool = sendFileTool({
     channels: Array.isArray(channels) ? channels : [channels],
-    requireBot: () => "bot_a",
+    requireBot: () => botId,
     chatTurn: async (threadId) =>
       ledger.anyChatInput(pluginInputsOf(t.turns.get(threadId) ?? null, PLUGIN)),
     filesThisHour: (botId) => ledger.filesThisHour(botId, Date.now()),
@@ -3706,11 +3707,17 @@ describe("groups", () => {
     t.state.now = routine().nextRunAt!;
     await scheduler.sweep();
     expect(runs).toEqual(["Check <replies>"]);
+    // A file goes where the result goes, never to the person who approved it.
+    t.api.results.set("sendDocument", () => ({ message_id: 900, date: 0, chat: GROUP }));
+    const slack = pairedOwner();
+    const sendFile = fileTool(t, [t.telegram.files, slack.channel], undefined, botId);
+    expect(await sendFile("thr_run1")).toBe("sent");
     // The following Monday is still 09:00 in New York after Sunday's clock change.
     expect(routine().nextRunAt).toBe(Date.parse("2026-03-09T13:00:00Z"));
     await t.telegram.onIdle("thr_run1", "Three replies");
     await t.telegram.onIdle("thr_run1", "Duplicate");
     await scheduler.noteChange("thr_run1");
+    expect(await sendFile("thr_run1")).toBe(fileAgentText.notThisTurn);
     expect(
       t.api
         .sent()
@@ -3743,6 +3750,10 @@ describe("groups", () => {
     expect(t.api.sent("editMessageText").at(-1)?.params.text).toContain(
       "<b>Задача остановлена</b>",
     );
+    expect(await sendFile("thr_run2")).toBe(fileAgentText.notThisTurn);
+    const documents = t.api.sent("sendDocument").map((each) => each.params.chat_id);
+    expect(documents).toEqual([String(GROUP.id)]);
+    expect(slack.got).toEqual([]);
     const sent = t.api.sent().length;
     await scheduler.noteChange("thr_run2");
     await t.telegram.onIdle("thr_run2", "Late result");
@@ -3751,6 +3762,17 @@ describe("groups", () => {
     expect(routinesOf(t.bots, botId)).toHaveLength(0);
     await tap(t, first, 0, 500);
     expect(routinesOf(t.bots, botId)).toHaveLength(0);
+    // The owner's own task answers no chat, so its file still goes to them.
+    const trigger = { type: "schedule", cron: "0 12 * * *", timezone: "UTC" } as const;
+    createRoutine(
+      t.bots,
+      { botId, name: "Own", trigger, message: "Own", enabled: true },
+      t.state.now,
+    );
+    t.state.now = routine().nextRunAt!;
+    await scheduler.sweep();
+    expect(await fileTool(t, t.telegram.files, undefined, botId)("thr_run3")).toBe("sent");
+    expect(t.api.sent("sendDocument").at(-1)?.params.chat_id).toBe(String(OWNER.id));
   });
 
   it("takes a company task only from a real Telegram turn and leaves it off in the company zone", async () => {
