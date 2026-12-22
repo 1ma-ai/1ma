@@ -104,8 +104,8 @@ run('systemd-run','--quiet','-p','NetworkNamespacePath=/run/netns/loop','-p','Dy
     '--unit','fixture',release/'bin/node',release/'measure.mjs','model')
 source = (release/'service.mjs').read_text()
 for i in ids:
-    run('useradd','-m','-s','/bin/bash',f'sample{i}')
-    home(i).chmod(0o700)
+    run('useradd','-M','-s','/bin/bash',f'sample{i}')
+    run('install','-d','-m700','-o',f'sample{i}','-g',f'sample{i}',home(i))
     (release/f'service{i}.mjs').write_text(source.replace('38886',str(21000+i)).replace('38896',str(21100+i)))
 with ThreadPoolExecutor(min(N,3)) as pool:
     list(pool.map(lambda i:launch(i,'bootstrap'),ids))
@@ -114,8 +114,6 @@ t, ready = start()
 startup = {i:round(ready[i]-t,2) for i in ids}
 print('Ready',startup,file=os.sys.stderr,flush=True)
 disk = {i:[size(home(i)/'data'),size(home(i))] for i in ids}
-print('Largest directories in the first home:', sorted(
-    [(size(p),str(p.relative_to(home(1)))) for p in home(1).glob('*') if p.is_dir()],reverse=True)[:4])
 time.sleep(max(0,max(ready.values())+180-time.time()))
 _,idle,swap = mem()
 rest = {i:snapshot(i) for i in ids}

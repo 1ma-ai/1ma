@@ -51,9 +51,14 @@ async function serve() {
   const { launch } = await import("./service" + n + ".mjs");
   const { sdk, done } = await launch(mode, home, "/opt/provider.json");
   if (mode === "bootstrap") return;
+  let stopped = false;
+  done.then(() => { stopped = true; });
   mark("ready");
   const quick = existsSync("/run/quick");
-  while (!quick && !existsSync("/run/work" + n)) await sleep(100);
+  while (!quick && !existsSync("/run/work" + n)) {
+    if (stopped) return;
+    await sleep(100);
+  }
   const path = home + "/project";
   mkdirSync(path, {recursive: true});
   for (let i=0; i<3; i++) writeFileSync(path + "/sample" + i + ".txt", "SAMPLE_" + i + "\n");
