@@ -177,6 +177,11 @@ empty field take `subtle-foreground` whole, as in t3code. bb faded them once
 more (`/75`, `opacity-70`), which on white leaves about 3:1 where text needs
 4.5:1. The fade stays on carets, icons and section labels.
 
+What the agent did in a chat (a command, a read, a folded group, a turn) stays
+in its grey after it ends; bb faded finished rows to 40%. A failed step is red
+whole, icon and text, set by the row's title tone `error`; a folded group shows
+only its count of errors in red. Interrupted and denied steps stay grey.
+
 Open item: the 90% tone is still a rule of the 1ma palette
 (`plugins/1ma-theme/themes/1ma.css`) aimed at bb's message markup, the one
 exception to principle 3. It holds only under the 1ma palette until bb's
