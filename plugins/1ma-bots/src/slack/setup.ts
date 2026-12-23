@@ -190,6 +190,17 @@ export function personOf(answer: unknown, userId: string, teamId: string): Slack
   };
 }
 
+// The zone set in someone's Slack profile, or null.
+export function timezoneOf(answer: unknown): string | null {
+  const zone = text(field(field(answer, "user"), "tz"));
+  if (zone === null) return null;
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    return null;
+  }
+}
+
 const escapeHtml = (value: string) =>
   value.replace(
     /[&<>"']/gu,

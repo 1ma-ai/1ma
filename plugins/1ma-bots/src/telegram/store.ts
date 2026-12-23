@@ -961,7 +961,14 @@ export class TelegramStore {
 
   // Kept before the text goes to the task, so its answer is known even when the
   // turn ends at once; marked delivered once the task has it.
-  noteInput(hash: string, botId: string, key: string, at: number, requester?: Person): void {
+  noteInput(
+    hash: string,
+    botId: string,
+    key: string,
+    at: number,
+    ownWords: boolean,
+    requester?: Person,
+  ): void {
     this.db
       .prepare(
         `INSERT INTO telegram_inputs (bot_id, hash, conversation_key, created_at, requester) VALUES (?, ?, ?, ?, ?)
@@ -969,7 +976,7 @@ export class TelegramStore {
       )
       .run(botId, hash, key, at, requester ? JSON.stringify(requester) : null);
     this.db.prepare("DELETE FROM telegram_inputs WHERE created_at < ?").run(at - INPUTS_KEPT_MS);
-    keepChatInput(this.db, botId, hash, at);
+    keepChatInput(this.db, botId, hash, at, ownWords);
   }
 
   delivered(hash: string, botId: string): void {

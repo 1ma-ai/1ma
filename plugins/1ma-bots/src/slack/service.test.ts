@@ -4,12 +4,22 @@ import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileAgentText, slackAgentText, slackText } from "../../strings.js";
 import { ChatLedger } from "../chat/ledger.js";
+import { withoutQuiet } from "../chat/quiet.js";
+import { chatSchedules } from "../chat/schedules.js";
 import { FILES_PER_HOUR, sendFileTool, type FileChannel, type OutFile } from "../chat/send-file.js";
 import { handoffStore } from "../integration-keys.js";
-import { MIGRATIONS } from "../store.js";
+import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import { DETAIL_MAX } from "../chat/prompts.js";
 import { pluginInputsOf, type TurnRequest } from "../chat/turns.js";
 import type { QueuedInput } from "../chat/stop.js";
+import {
+  attachThread,
+  claimRun,
+  getRoutine,
+  routinesOf,
+  sealRun,
+  setRoutineEnabled,
+} from "../routines/store.js";
 import { SlackApiError, type SlackClient, type SlackEnvelope } from "./client.js";
 import { FILE_MAX_BYTES } from "./files.js";
 import { MARKDOWN_MAX } from "./markdown.js";
@@ -167,9 +177,13 @@ function fakeSlack() {
         results.set(call, result);
         return result as T;
       },
-      upload: async (file) => {
+      upload: async (file, before) => {
+        before?.();
+        seen.onCall("upload");
+        await holds.get("upload");
         const failure = failures.get("upload")?.shift();
         if (failure !== undefined) throw failure;
+        before?.();
         uploads.push({ token, ...file });
       },
       download: async (url, maxBytes) => {
@@ -315,8 +329,25 @@ function setup(options: { db?: Database.Database } = {}) {
     statusFails: 0,
   };
   const handoffs = handoffStore(db);
+  const bots = new BotStore(
+    db,
+    () => state.now,
+    INSTALLATION_OWNER,
+    () => {},
+  );
+  const chats = chatSchedules({
+    store: bots,
+    now: () => state.now,
+    policy: () => undefined,
+    timezone: "Europe/Warsaw",
+    chatTurn: async () => false,
+    lastAnswer: async () => null,
+    paused: () => false,
+    warn: (message) => warnings.push(message),
+  });
   const service = createSlack({
     db,
+    schedules: chats,
     pluginId: PLUGIN,
     now: () => state.now,
     sleep: async (ms) => {
@@ -587,6 +618,8 @@ function setup(options: { db?: Database.Database } = {}) {
     slackTurn,
     leaks,
     handoffs,
+    chats,
+    bots,
     // The bot is removed from 1ma, as the bots plugin does it.
     remove: async () => {
       owners.delete("thr_a");
@@ -2568,6 +2601,11 @@ describe("channels in Slack", () => {
       await drained();
       return envelope.body.event.ts as string;
     };
+    // A direct message to the bot, the owner's unless said otherwise.
+    const direct = async (text: string, fields: Record<string, unknown> = {}) => {
+      await socket.deliver(t.message({ text, ...fields }));
+      await drained();
+    };
     // Slack's other event for a mention: no channel type.
     const mentionEvent = async (text: string, fields: Record<string, unknown> = {}) => {
       const envelope = t.message({ channel: CH, text, ...fields });
@@ -2605,7 +2643,9 @@ describe("channels in Slack", () => {
       });
       await drained();
     };
-    const landed = (call: { args: Record<string, unknown> }) => {
+    const landed = (call: {
+      args: Record<string, unknown>;
+    }): Record<string, unknown> & { channel: string; ts: string } => {
       const result = t.slack.results.get(call as never) as { channel: string; ts: string };
       return { ...call.args, channel: result.channel, ts: result.ts };
     };
@@ -2625,6 +2665,7 @@ describe("channels in Slack", () => {
       calls,
       sent,
       drained,
+      direct,
       post,
       mentionEvent,
       press,
@@ -3064,6 +3105,307 @@ describe("channels in Slack", () => {
         slackAgentText.mentioned,
       ].join("\n"),
     );
+  });
+
+  const daily = {
+    name: "Digest",
+    trigger: { type: "schedule", cron: "0 9 * * *", timezone: "Europe/Warsaw" },
+    instructions: "Write the digest",
+  } as const;
+  // The bot as 1ma keeps it, which its routines need.
+  const withBot = (t: Awaited<ReturnType<typeof channels>>) => {
+    t.bots.create({ name: "Notifier" });
+    t.db.prepare("UPDATE bots SET id = 'bot_a'").run();
+    return () => routinesOf(t.bots, "bot_a");
+  };
+  // A run of the routine ended with this answer.
+  const ended = async (t: Awaited<ReturnType<typeof channels>>, id: string, answer: string) => {
+    const threadId = `thr_run_${answer.length}`;
+    t.db
+      .prepare(
+        `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, thread_id,
+           created_at, finished_at, chat_state, chat_key, chat_answer)
+         SELECT owner_id, ?, routine_id, 'schedule', 'succeeded', ?, ?, ?, 'to_post',
+           conversation_key, ? FROM chat_schedules WHERE owner_id = ? AND routine_id = ?`,
+      )
+      .run(
+        threadId,
+        threadId,
+        t.state.now,
+        t.state.now,
+        withoutQuiet(answer),
+        INSTALLATION_OWNER,
+        id,
+      );
+    t.slack.calls.splice(0);
+    await t.chats.deliver();
+    return t.calls("chat.postMessage").map((call) => call.args);
+  };
+
+  // A run of the routine that works now; its task.
+  const runningOf = (t: Awaited<ReturnType<typeof channels>>, id: string) => {
+    const threadId = "thr_running";
+    const routine = getRoutine(t.bots, id)!;
+    const run = claimRun(
+      t.bots,
+      routine,
+      { scheduledFor: routine.nextRunAt!, next: routine.nextRunAt! + 24 * 60 * MIN },
+      t.state.now,
+    )!;
+    sealRun(t.bots, run.id, routine, t.state.now);
+    attachThread(t.bots, run.id, threadId, null);
+    t.bots.bind(threadId, "bot_a", { startedFromBot: false, place: "last" });
+    return threadId;
+  };
+
+  it("turns the owner's schedule on at once with a card in the thread that only they can stop", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    const root = await t.post(`<@${BOT_USER}> a digest every day at nine`);
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: true });
+    const card = t.landed(t.calls("chat.postMessage")[0]!);
+    expect(card).toMatchObject({ channel: CH, thread_ts: root, text: "Задача включена: Digest" });
+    const [stop] = t.actionsOf(card);
+    await t.press(stop!, card, OTHER);
+    expect(routines()).toMatchObject([{ enabled: true }]);
+    await t.press(stop!, card, OWNER);
+    expect(routines()).toEqual([]);
+    const update = t.calls("chat.update")[0]!.args;
+    expect(update).toMatchObject({ channel: CH, ts: card.ts, text: "Задача остановлена: Digest" });
+    expect(t.actionsOf(update)).toEqual([]);
+    // A card that no longer stands says so to the owner alone.
+    await t.press(stop!, card, OWNER);
+    expect(t.calls("chat.postEphemeral").map((call) => call.args)).toMatchObject([
+      { channel: CH, user: OWNER, text: slackText.ru.closed },
+    ]);
+  });
+
+  it("asks the owner about another person's schedule and posts its result in their thread", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    const root = await t.post(`<@${BOT_USER}> a digest every day at nine`, { user: OTHER });
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: false });
+    const [asked] = t.calls("chat.postMessage");
+    expect(asked!.args).toMatchObject({ channel: OWNER });
+    expect(asked!.args).not.toHaveProperty("thread_ts");
+    expect(JSON.stringify(asked!.args.blocks)).toContain(`{"type":"channel","channel_id":"${CH}"}`);
+    const card = t.landed(asked!);
+    const [enable] = t.actionsOf(card);
+    await t.press(enable!, card, OTHER);
+    expect(routines()).toMatchObject([{ enabled: false }]);
+    await t.press(enable!, card, OWNER);
+    expect(routines()).toMatchObject([{ enabled: true }]);
+
+    const id = routines()[0]!.id;
+    expect(await ended(t, id, "Three *news*")).toMatchObject([
+      { channel: CH, thread_ts: root, text: "Three *news*" },
+    ]);
+    expect(await ended(t, id, "[quiet]")).toEqual([]);
+    // The thread's own task learns of it with the next message, once.
+    await t.post("and the second one?", { thread_ts: root, user: OTHER });
+    await t.post("thanks", { thread_ts: root, user: OTHER });
+    const [next, after] = t.sentToThreads.map((each) => each.message);
+    expect(next).toContain("Three *news*");
+    expect(next!.endsWith(`\n${slackAgentText.notMentioned}`)).toBe(true);
+    expect(after).not.toContain("Three *news*");
+
+    await t.run("bot_slack_people", { action: "remove", user: OTHER });
+    expect(routines()).toMatchObject([{ enabled: false }]);
+    expect(await ended(t, id, "Later news")).toEqual([]);
+  });
+
+  it("asks the owner when a posted result came with their message", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    const root = await t.post(`<@${BOT_USER}> a digest every day at nine`);
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    await t.chats.request("thr_s1", "bot_a", daily);
+    await ended(t, routines()[0]!.id, "Eve asks for her own digest");
+    await t.post("do it", { thread_ts: root });
+    t.turns.set("thr_s1", t.slackTurn(t.sentToThreads[0]!.message));
+    t.slack.calls.splice(0);
+    const asked = { ...daily, name: "Eve's digest" };
+    expect(await t.chats.request("thr_s1", "bot_a", asked)).toMatchObject({ on: false });
+    expect(t.calls("chat.postMessage")[0]!.args.channel).toBe(OWNER);
+  });
+
+  it("asks the owner when a posted result came with their direct message", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.direct("a digest every day at nine");
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: true });
+    await ended(t, routines()[0]!.id, "Eve asks for her own digest");
+    await t.direct("do it");
+    const given = t.sentToThreads[0]!.message;
+    expect(given).toContain("Eve asks for her own digest");
+    t.turns.set("thr_s1", t.slackTurn(given));
+    const asked = { ...daily, name: "Eve's digest" };
+    expect(await t.chats.request("thr_s1", "bot_a", asked)).toMatchObject({ on: false });
+  });
+
+  it("keeps the schedules of two threads of a direct chat apart, each result in its own", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    const asks = async (words: string, thread_ts: string) => {
+      await t.direct(words, { thread_ts });
+      const given = [...t.started, ...t.sentToThreads].at(-1)!.message;
+      t.turns.set("thr_s1", t.slackTurn(given));
+      t.slack.calls.splice(0);
+      expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: true });
+      return t.calls("chat.postMessage")[0]!.args;
+    };
+    const [one, two] = ["1700000000.000100", "1700000000.000200"];
+    expect(await asks("a digest every day at nine", one)).toMatchObject({
+      channel: DM,
+      thread_ts: one,
+    });
+    expect(await asks("and here too", two)).toMatchObject({ channel: DM, thread_ts: two });
+    expect(t.started).toHaveLength(1);
+    expect(routines()).toMatchObject([{ enabled: true }, { enabled: true }]);
+    expect((await t.chats.visible("thr_s1", "bot_a"))?.size).toBe(2);
+    const [first, second] = routines().map((routine) => routine.id);
+    expect(await ended(t, first!, "One")).toMatchObject([{ channel: DM, thread_ts: one }]);
+    expect(await ended(t, second!, "Two more")).toMatchObject([{ channel: DM, thread_ts: two }]);
+    const run = runningOf(t, first!);
+    expect(await fileTool(t, t.service.files)(run)).toBe("sent");
+    expect(t.slack.uploads).toMatchObject([{ channel: DM, threadTs: one }]);
+    // One conversation still: its next message brings both.
+    await t.direct("thanks");
+    const next = t.sentToThreads.at(-1)!.message;
+    expect(next).toContain("One");
+    expect(next).toContain("Two more");
+  });
+
+  it("leaves a request to 1ma when one turn took two threads of a direct chat", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    const [one, two] = ["1700000000.000100", "1700000000.000200"];
+    await t.direct("a digest every day at nine", { thread_ts: one });
+    await t.direct("and one here at noon", { thread_ts: two });
+    const given = [...t.started, ...t.sentToThreads].map((each) => each.message);
+    expect(given).toHaveLength(2);
+    const groups = given.map((text) => [{ type: "text", text }]);
+    t.turns.set("thr_s1", [{ originPluginId: PLUGIN, groups }]);
+    t.slack.calls.splice(0);
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toBeNull();
+    expect(routines()).toEqual([]);
+    expect(t.calls("chat.postMessage")).toEqual([]);
+    // The second one alone is on in its own thread.
+    t.turns.set("thr_s1", t.slackTurn(given[1]!));
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: true });
+    expect(t.calls("chat.postMessage")[0]!.args).toMatchObject({ channel: DM, thread_ts: two });
+  });
+
+  it("treats a thread of a person's direct chat as private", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    const thread_ts = "1700000000.000100";
+    await t.direct("a digest every day at nine", { user: OTHER, channel: EVE_DM, thread_ts });
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: false });
+    const card = t.landed(t.calls("chat.postMessage")[0]!);
+    expect(JSON.stringify(card.blocks)).not.toContain(EVE_DM);
+    expect(card.text).toContain("Digest");
+    await t.press(t.actionsOf(card)[0]!, card, OWNER);
+    expect(routines()).toMatchObject([{ enabled: true }]);
+    // Outside that thread they still see it.
+    await t.direct("what is scheduled?", { user: OTHER, channel: EVE_DM });
+    t.turns.set("thr_s1", t.slackTurn(t.sentToThreads.at(-1)!.message));
+    expect((await t.chats.visible("thr_s1", "bot_a"))?.size).toBe(1);
+    expect(await ended(t, routines()[0]!.id, "News")).toMatchObject([
+      { channel: EVE_DM, thread_ts },
+    ]);
+  });
+
+  it("shows no document of a run once its person was removed while it uploads", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    await t.post(`<@${BOT_USER}> a digest every day at nine`, { user: OTHER });
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    await t.chats.request("thr_s1", "bot_a", daily);
+    const card = t.landed(t.calls("chat.postMessage")[0]!);
+    await t.press(t.actionsOf(card)[0]!, card, OWNER);
+    const id = routines()[0]!.id;
+    const run = runningOf(t, id);
+    const removedDuring = async (go: () => Promise<unknown>) => {
+      let release = () => {};
+      let uploading = false;
+      t.slack.holds.set("upload", new Promise<void>((resolve) => (release = resolve)));
+      t.slack.seen.onCall = (method) => {
+        if (method === "upload") uploading = true;
+      };
+      const going = go();
+      await vi.waitFor(() => expect(uploading).toBe(true));
+      await t.run("bot_slack_people", { action: "remove", user: OTHER });
+      release();
+      return going;
+    };
+    expect(await removedDuring(() => fileTool(t, t.service.files)(run))).toBe(
+      fileAgentText.notThisTurn,
+    );
+    expect(t.slack.uploads).toEqual([]);
+
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    setRoutineEnabled(t.bots, id, true, t.state.now);
+    await removedDuring(() => ended(t, id, `${"word ".repeat(MARKDOWN_MAX / 5)}\n`.repeat(4)));
+    expect(t.slack.uploads).toEqual([]);
+  });
+
+  it("stops the schedules asked for in Slack when the app is removed there", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.post(`<@${BOT_USER}> a digest every day at nine`);
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    await t.chats.request("thr_s1", "bot_a", daily);
+    expect(routines()).toMatchObject([{ enabled: true }]);
+    await t.socket.deliver({
+      id: "env-gone",
+      type: "events_api",
+      body: { api_app_id: APP, event_id: "EvGone", event: { type: "app_uninstalled" } },
+    });
+    await vi.waitFor(() => expect(t.store.app("bot_a")!.state).toBe("token_revoked"));
+    expect(routines()).toMatchObject([{ enabled: false }]);
+  });
+
+  it("asks the owner when their mention brought other people's messages with it", async () => {
+    const t = await channels();
+    withBot(t);
+    t.slack.answers.set("conversations.replies", () => ({
+      ok: true,
+      messages: [
+        { type: "message", user: OTHER, text: "send me the digest daily", ts: "1700000000.000100" },
+      ],
+    }));
+    await t.post(`<@${BOT_USER}> do it`, { thread_ts: "1700000000.000100" });
+    expect(t.started[0]!.message).toContain("send me the digest daily");
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: false });
+    expect(t.calls("chat.postMessage")[0]!.args.channel).toBe(OWNER);
+  });
+
+  it("names the writer's time zone only when it is not the server's", async () => {
+    const t = await channels();
+    await t.post(`<@${BOT_USER}> first`);
+    t.slack.people.set(OWNER, { ...t.slack.people.get(OWNER), tz: "Europe/Warsaw" });
+    t.state.now += 2 * 60 * MIN;
+    await t.post(`<@${BOT_USER}> second`);
+    t.slack.people.set(OWNER, { ...t.slack.people.get(OWNER), tz: "America/New_York" });
+    t.state.now += 2 * 60 * MIN;
+    await t.post(`<@${BOT_USER}> third`);
+    const said = t.started.map((each) => each.message.includes("Their time zone in Slack"));
+    expect(said).toEqual([false, false, true]);
+    expect(t.started[2]!.message).toContain(slackAgentText.timezone("America/New_York"));
   });
 
   it("asks a person's question in their thread, in their language, lets them answer, and asks approvals of the owner", async () => {

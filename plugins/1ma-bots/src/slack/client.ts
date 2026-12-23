@@ -166,13 +166,17 @@ export interface SlackApi {
   // past maxBytes. Each redirect is followed by hand and must stay on Slack.
   download(url: string, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | "too_large">;
   // A file in a conversation, with a comment above it when there is one.
-  upload(file: {
-    channel: string;
-    threadTs?: string | null;
-    name: string;
-    content: string | Uint8Array<ArrayBuffer>;
-    comment: string | null;
-  }): Promise<void>;
+  // `before` runs ahead of each request it takes; what it throws ends the upload.
+  upload(
+    file: {
+      channel: string;
+      threadTs?: string | null;
+      name: string;
+      content: string | Uint8Array<ArrayBuffer>;
+      comment: string | null;
+    },
+    before?: () => void,
+  ): Promise<void>;
 }
 
 // One delivery from Slack over Socket Mode. It is acknowledged once kept:
@@ -319,7 +323,21 @@ export function slackClient(options: {
           }
         },
         download: (url, maxBytes) => downloadWith(fetchFile, allowed, token, url, maxBytes),
-        upload: async (file) => {
+        upload: async (file, before = () => {}) => {
+          // The library makes several requests of it, the last one shows the file.
+          const held: { error?: unknown } = {};
+          const uploads = new WebClient(token ?? undefined, {
+            ...webOptions,
+            fetch: async (url, init) => {
+              try {
+                before();
+              } catch (error) {
+                held.error = error;
+                throw error;
+              }
+              return fetch(url, init);
+            },
+          });
           try {
             const content = {
               filename: file.name,
@@ -329,13 +347,13 @@ export function slackClient(options: {
                   : Buffer.from(file.content),
               ...(file.comment !== null && { initial_comment: file.comment }),
             };
-            await web.filesUploadV2(
+            await uploads.filesUploadV2(
               file.threadTs == null
                 ? { channel_id: file.channel, ...content }
                 : { channel_id: file.channel, thread_ts: file.threadTs, ...content },
             );
           } catch (error) {
-            throw errorOf("files.uploadV2", error);
+            throw "error" in held ? held.error : errorOf("files.uploadV2", error);
           }
         },
       };

@@ -24,10 +24,18 @@ export const CHAT_LEDGER_BOT_TABLES = ["chat_inputs", "file_sends"] as const;
 const INPUTS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 // Called by each channel with the input it hands to a task.
-export function keepChatInput(db: Database.Database, botId: string, hash: string, at: number) {
+// `ownWords`: it holds what its writer wrote and nothing they quoted from others.
+export function keepChatInput(
+  db: Database.Database,
+  botId: string,
+  hash: string,
+  at: number,
+  ownWords: boolean,
+) {
   db.prepare(
-    "INSERT INTO chat_inputs (bot_id, hash, at) VALUES (?, ?, ?) ON CONFLICT (bot_id, hash) DO UPDATE SET at = excluded.at",
-  ).run(botId, hash, at);
+    `INSERT INTO chat_inputs (bot_id, hash, at, own_words) VALUES (?, ?, ?, ?)
+     ON CONFLICT (bot_id, hash) DO UPDATE SET at = excluded.at, own_words = excluded.own_words`,
+  ).run(botId, hash, at, Number(ownWords));
   db.prepare("DELETE FROM chat_inputs WHERE at < ?").run(at - INPUTS_KEPT_MS);
 }
 
@@ -38,6 +46,13 @@ export class ChatLedger {
   anyChatInput(hashes: readonly string[]): boolean {
     const ask = this.db.prepare("SELECT 1 FROM chat_inputs WHERE hash = ? LIMIT 1");
     return hashes.some((hash) => ask.get(hash) !== undefined);
+  }
+
+  allOwnWords(botId: string, hashes: readonly string[]): boolean {
+    const ask = this.db.prepare(
+      "SELECT 1 FROM chat_inputs WHERE bot_id = ? AND hash = ? AND own_words = 1",
+    );
+    return hashes.length > 0 && hashes.every((hash) => ask.get(botId, hash) !== undefined);
   }
 
   filesThisHour(botId: string, now: number): number {

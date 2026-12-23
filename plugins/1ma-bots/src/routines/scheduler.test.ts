@@ -126,6 +126,8 @@ function setup() {
       calls.pushes.push(push);
     },
     markDone: (threadId) => calls.done.push(threadId),
+    answer: async () => null,
+    tellChats: () => {},
     tidy: () => pruneEvents(store, clock.now),
     warn: () => {},
   };
@@ -311,6 +313,45 @@ describe("a run's task", () => {
         .slice(1)
         .map((each) => [each.status, each.skipReason]),
     ).toEqual(Array(3).fill(["skipped", "previous-waiting"]));
+  });
+
+  it("whose answer could not be read ends as failed at once: what it says later is not read", async () => {
+    const t = setup();
+    const run = await working(t);
+    t.set(run.threadId!, row("idle"));
+    let reads = 0;
+    t.host.answer = async () => {
+      reads += 1;
+      if (reads === 1) throw new Error("server unreachable");
+      return "A private answer";
+    };
+    let told = 0;
+    t.host.tellChats = () => void (told += 1);
+    await t.scheduler.noteChange(run.threadId!);
+    await t.scheduler.noteChange(run.threadId!);
+    expect(told).toBe(1);
+    await t.scheduler.sweep();
+    expect(getRun(t.store, run.id)).toMatchObject({ status: "failed", error: "answer-unread" });
+    expect(getRoutine(t.store, t.routineId())!.consecutiveFailures).toBe(0);
+    expect(reads).toBe(1);
+    expect(t.calls.done).toEqual([]);
+    expect(t.calls.alerts).toHaveLength(1);
+  });
+
+  it("whose answer cannot be read holds no slot from other routines", async () => {
+    const t = setup();
+    for (const name of ["One", "Two"]) t.routine("0 * * * *", name);
+    t.host.answer = async () => {
+      throw new Error("server unreachable");
+    };
+    t.reachNext();
+    await t.scheduler.sweep();
+    expect(t.calls.starts).toHaveLength(2);
+    for (const threadId of ["thr_1", "thr_2"]) t.set(threadId, row("idle"));
+    const third = t.routine("30 * * * *", "Three");
+    t.reachNext(third.id);
+    for (let sweep = 0; sweep < 3; sweep += 1) await t.scheduler.sweep();
+    expect(t.runs(third.id)).toMatchObject([{ status: "running" }]);
   });
 
   it("times out 60 minutes after it became active, and ends only once its task has stopped", async () => {

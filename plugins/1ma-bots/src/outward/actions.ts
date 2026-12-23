@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { outwardAgentText as text, outwardText, telegramLanguage } from "../../strings.js";
 import { BotsError } from "../errors.js";
-import { canReply, telegramSource } from "../telegram/proposals.js";
+import { canReply, telegramSource } from "../telegram/schedules.js";
 import { TelegramApiError, type TelegramApi, type TelegramCallbackQuery } from "../telegram/api.js";
 import type { TelegramHost } from "../telegram/service.js";
 import type { Conversation, Person, TelegramBot, TelegramStore } from "../telegram/store.js";

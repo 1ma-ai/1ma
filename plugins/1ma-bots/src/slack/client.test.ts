@@ -134,6 +134,21 @@ describe("slackClient", () => {
     ]);
   });
 
+  it("stops an upload before the request ahead of which it was called off", async () => {
+    const { fetch, sent } = fakeFetch(() =>
+      json({ ok: true, upload_url: "https://files.slack.com/upload/v1/x", file_id: "F1" }),
+    );
+    const off = new Error("called off");
+    const error = await slackClient({ apiBase: BASE, warn: () => {}, fetch })
+      .api(TOKEN)
+      .upload({ channel: "C1", name: "reply.md", content: "hello", comment: null }, () => {
+        if (sent.length === 1) throw off;
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBe(off);
+    expect(sent.map((each) => each.url)).toEqual([`${BASE}files.getUploadURLExternal`]);
+  });
+
   it("names no upload address when Slack's file host refuses without a retry time", async () => {
     const { fetch } = fakeFetch(({ url }) => {
       if (url.endsWith("files.getUploadURLExternal"))

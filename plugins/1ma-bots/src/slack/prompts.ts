@@ -1,5 +1,6 @@
 import { slackText } from "../../strings.js";
 import type { ChatPrompt, PromptChoice } from "../chat/prompts.js";
+import type { CardView } from "../chat/schedules.js";
 
 type Language = keyof typeof slackText;
 type Buttons = Extract<ChatPrompt, { kind: "buttons" }>;
@@ -125,6 +126,53 @@ export const accessButtons = (id: string, language: Language) => ({
     button(`a:decline:${id}`, slackText[language].declineAccess, "danger"),
   ],
 });
+
+// A scheduled task's card: Stop, or the owner's decision on a request.
+export const TASK_PRESS = /^t:([ads]):([0-9a-f]{32})$/u;
+
+const CHANNEL = /(<#[CG][A-Z0-9]+>)/u;
+const withChannels = (text: string) =>
+  text
+    .split(CHANNEL)
+    .filter((part) => part !== "")
+    .map((part) =>
+      CHANNEL.test(part) ? { type: "channel", channel_id: part.slice(2, -1) } : run(part),
+    );
+const escaped = (text: string) =>
+  text.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
+
+export function taskMessage({ title, lines, buttons }: CardView): PromptMessage {
+  const name = lines.find((each) => each.bold)?.text ?? "";
+  return {
+    // What a notification shows.
+    text: escaped(name === "" ? title : `${title}: ${name}`),
+    blocks: [
+      rich(
+        line(
+          run(title, { bold: true }),
+          ...lines.flatMap(({ text, bold }) => [
+            run("\n"),
+            ...(bold ? [run(text, { bold: true })] : withChannels(text)),
+          ]),
+        ),
+      ),
+      ...(buttons.length === 0
+        ? []
+        : [
+            {
+              type: "actions",
+              block_id: `t:${buttons[0]!.token}`,
+              elements: buttons.map(({ text, action, token }) =>
+                button(`t:${action}:${token}`, text, action === "a" ? "primary" : undefined),
+              ),
+            },
+          ]),
+    ],
+  };
+}
+
+// A scheduled task's name above its result, as plain text.
+export const resultTitle = (title: string) => rich(line(run(title, { bold: true })));
 
 // A message as Slack sent it with a press, without its buttons.
 export const withoutButtons = (message: unknown): PromptMessage | null => {

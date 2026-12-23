@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { avatarDataUrl, eyeColor, legacyOf } from "./avatar.js";
 import { appearanceSchema, type Look } from "./contract.js";
 import { acceptDelivery, routeLetter } from "./letters.js";
+import { finishRun } from "./routines/store.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS, broughtBack } from "./store.js";
 
 const START = Date.parse("2026-11-14T10:00:00Z");
@@ -149,6 +150,7 @@ describe("a database of an earlier version", () => {
       "bot_threads",
       "bots",
       "chains",
+      "chat_schedules",
       "letter_spend",
       "letters",
       "pending_letters",
@@ -160,12 +162,85 @@ describe("a database of an earlier version", () => {
       "routine_run_threads",
       "routine_runs",
       "routines",
-      "telegram_schedules",
       "thread_assignment_decisions",
       "thread_chains",
     ]);
     for (const table of t.tables())
       for (const row of t.rows(table)) expect(row).toMatchObject({ owner_id: INSTALLATION_OWNER });
+  });
+});
+
+describe("the schedules a Telegram chat asked for before Slack could", () => {
+  it("keep their chat, their person and the buttons of their cards", () => {
+    const t = open(MIGRATIONS.slice(0, -1));
+    const bot = botWith(t.store, "Bot", []);
+    const trigger = { type: "schedule", cron: "0 9 * * 1-5", timezone: "Europe/Berlin" };
+    t.db
+      .prepare(
+        `INSERT INTO routines (owner_id, id, bot_id, name, enabled, trigger, message, created_at, updated_at)
+         VALUES (?, 'r_1', ?, 'Replies', 1, ?, 'Check', 1, 1)`,
+      )
+      .run(INSTALLATION_OWNER, bot.id, JSON.stringify(trigger));
+    // As the released version wrote it.
+    const card = {
+      token: "ab",
+      owner: 1001,
+      messageId: 500,
+      timezone: "Europe/Berlin",
+      revision: "rev",
+      by: 3003,
+      who: "@ivan",
+      task: { name: "Replies", cron: "0 9 * * 1-5", instructions: "Check" },
+    };
+    t.db
+      .prepare(
+        `INSERT INTO telegram_schedules (owner_id, routine_id, chat_id, conversation_key,
+           requester_id, requester_name, pending, active)
+         VALUES (?, 'r_1', -100500, ?, 3003, '@ivan', NULL, ?)`,
+      )
+      .run(INSTALLATION_OWNER, `${bot.id}:-100500:0`, JSON.stringify(card));
+    // It posted this run's answer already and waits for what the run started.
+    const run = t.db.prepare(
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, telegram_claimed, created_at)
+       VALUES (?, ?, 'r_1', 'schedule', ?, ?, 1)`,
+    );
+    run.run(INSTALLATION_OWNER, "run_posted", "running", 1);
+    run.run(INSTALLATION_OWNER, "run_open", "queued", 0);
+    t.migrate();
+    const stateOf = () =>
+      t.db.prepare("SELECT id, chat_state, chat_key FROM routine_runs ORDER BY id DESC").all();
+    const chat_key = `${bot.id}:-100500:0`;
+    expect(stateOf()).toEqual([
+      { id: "run_posted", chat_state: "closed", chat_key },
+      { id: "run_open", chat_state: null, chat_key },
+    ]);
+    for (const id of ["run_posted", "run_open"]) finishRun(t.store, id, "succeeded", START);
+    expect(stateOf()).toMatchObject([{ chat_state: "closed" }, { chat_state: "to_post" }]);
+    const [kept] = t.rows("chat_schedules") as Record<string, unknown>[];
+    expect(kept).toEqual({
+      owner_id: INSTALLATION_OWNER,
+      routine_id: "r_1",
+      channel: "telegram",
+      bot_id: bot.id,
+      conversation_key: `${bot.id}:-100500:0`,
+      chat_id: "-100500",
+      thread_ts: null,
+      requester_id: "3003",
+      requester_name: "@ivan",
+      pending: null,
+      active: expect.any(String),
+      staged: null,
+    });
+    expect(JSON.parse(String(kept!.active))).toEqual({
+      token: "ab",
+      chatId: "1001",
+      messageId: "500",
+      owner: "1001",
+      revision: "rev",
+      by: "3003",
+      who: "@ivan",
+      task: { name: "Replies", trigger, instructions: "Check" },
+    });
   });
 });
 

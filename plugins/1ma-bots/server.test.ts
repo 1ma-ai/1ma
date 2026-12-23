@@ -12,6 +12,8 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import { keepsOpen } from "./src/branch.js";
+import { keepChatInput } from "./src/chat/ledger.js";
+import { inputHash } from "./src/chat/turns.js";
 import {
   botsReads,
   botsWrites,
@@ -6723,6 +6725,32 @@ describe("routines set up from chat", () => {
       { enabled: false, trigger: WEEKLY_TRIGGER, nextRunAt: null },
     ]);
     expect(runsOf(t.store, routine!.id)).toEqual([]);
+  });
+
+  it("a chat message that no longer leads to its chat lists and pauses nothing, in the terminal too", async () => {
+    const t = await chat();
+    await t.assign("thr_other", t.bot.id);
+    t.recordTurn("thr_other", "user", null, "start", { originPluginId: "someone-else" });
+    await t.make(WEEKLY, "thr_other");
+    const [routine] = t.routines();
+    const terminal = () =>
+      t.harness.behavior.runCli(["routines", t.bot.id], { threadId: "thr_other" });
+    expect((await terminal()).stdout).toContain(routine!.id);
+    const text = "A person's message from a chat since unlinked";
+    keepChatInput(t.bb.storage.database(), t.bot.id, inputHash(text), 1, true);
+    t.recordTurn("thr_other", "user", null, "start", {
+      originPluginId: "1ma-bots",
+      input: [{ type: "text", text, mentions: [] }],
+    });
+    const refused = agentText.routines.chatUnknown;
+    await expect(t.call("routine_list", {}, "thr_other")).rejects.toThrow(refused);
+    await expect(t.call("routine_pause", { routine: routine!.id }, "thr_other")).rejects.toThrow(
+      refused,
+    );
+    const listed = await terminal();
+    expect(listed.stdout).not.toContain(routine!.id);
+    expect(listed.stderr).toContain(refused);
+    expect((await t.harness.behavior.runCli(["routines"])).stdout).toContain(routine!.id);
   });
 
   it("key tools refuse outside the owner's turn, through the tool and the terminal", async () => {

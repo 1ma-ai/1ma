@@ -457,6 +457,7 @@ const conversationOf = (row: ConversationRow): Conversation => ({
 // of Slack ids alone.
 export const dmKey = (botId: string, teamId: string, channel: string) =>
   `${botId}:${teamId}:${channel}:dm`;
+export const isDmKey = (key: string) => key.endsWith(":dm");
 export const threadKey = (botId: string, teamId: string, channel: string, rootTs: string) =>
   `${botId}:${teamId}:${channel}:thread:${rootTs}`;
 
@@ -1239,17 +1240,21 @@ export class SlackStore {
     botId: string,
     key: string,
     at: number,
+    ownWords: boolean,
     requester: InputRequester | null = null,
+    // The thread of a direct chat it was written in.
+    threadTs: string | null = null,
   ): void {
     this.db
       .prepare(
-        `INSERT INTO slack_inputs (bot_id, hash, conversation_key, created_at, requester) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO slack_inputs (bot_id, hash, conversation_key, created_at, requester, thread_ts)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (bot_id, hash) DO UPDATE SET conversation_key = excluded.conversation_key,
-           requester = excluded.requester`,
+           requester = excluded.requester, thread_ts = excluded.thread_ts`,
       )
-      .run(botId, hash, key, at, requester === null ? null : JSON.stringify(requester));
+      .run(botId, hash, key, at, requester === null ? null : JSON.stringify(requester), threadTs);
     this.db.prepare("DELETE FROM slack_inputs WHERE created_at < ?").run(at - INPUTS_KEPT_MS);
-    keepChatInput(this.db, botId, hash, at);
+    keepChatInput(this.db, botId, hash, at, ownWords);
   }
 
   delivered(hash: string, botId: string): void {
@@ -1273,6 +1278,16 @@ export class SlackStore {
       )
       .get(hash, botId);
     return row?.requester == null ? null : (JSON.parse(row.requester) as InputRequester);
+  }
+
+  threadOfInput(hash: string, botId: string): string | null {
+    return (
+      this.db
+        .prepare<[string, string], { thread_ts: string | null }>(
+          "SELECT thread_ts FROM slack_inputs WHERE hash = ? AND bot_id = ?",
+        )
+        .get(hash, botId)?.thread_ts ?? null
+    );
   }
 
   conversationOfInput(hash: string, botId: string): string | null {
