@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StrictMode } from "react";
 import { toast } from "sonner";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useComposer } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot, type RenderSlotOptions } from "@get-bb/plugin-sdk/testing/app";
@@ -969,10 +969,16 @@ describe("a bot left in the New task field", () => {
   it("stays when another window moves between tasks and opens Settings", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     const Overlay = app.appOverlays[0]!.component;
-    let field!: ReturnType<typeof useComposer>;
     const App = () => {
-      field = useComposer();
-      return <Overlay />;
+      const field = useComposer();
+      return (
+        <>
+          <Overlay />
+          <button onClick={() => field.replace({ text: "@Marketer ", mentions: [picked] })}>
+            Pick a bot
+          </button>
+        </>
+      );
     };
     const view = renderSlot(
       { ...app.appOverlays[0]!, component: App },
@@ -981,7 +987,7 @@ describe("a bot left in the New task field", () => {
     );
     await view.behavior.setComposerScope(task);
     // The windows of one server share the New task draft: the first one picks a bot now.
-    act(() => field.replace({ text: "@Marketer ", mentions: [picked] }));
+    fireEvent.click(screen.getByRole("button", { name: "Pick a bot" }));
     await view.behavior.setComposerScope({ ...task, threadId: "thr_y" });
     await view.behavior.setComposerScope(startPage);
     expect(view.inspection.composer.draft).toMatchObject({
