@@ -3316,6 +3316,10 @@ describe("channels in Slack", () => {
     expect(card.text).toContain("Digest");
     await t.press(t.actionsOf(card)[0]!, card, OWNER);
     expect(routines()).toMatchObject([{ enabled: true }]);
+    // Outside that thread they still see it.
+    await t.direct("what is scheduled?", { user: OTHER, channel: EVE_DM });
+    t.turns.set("thr_s1", t.slackTurn(t.sentToThreads.at(-1)!.message));
+    expect((await t.chats.visible("thr_s1", "bot_a"))?.size).toBe(1);
     expect(await ended(t, routines()[0]!.id, "News")).toMatchObject([
       { channel: EVE_DM, thread_ts },
     ]);
