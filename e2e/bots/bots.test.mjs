@@ -2251,11 +2251,10 @@ describe("1ma-sidebar with the bots block", () => {
         );
       for (const [where, leave] of [
         [
-          "on the way back from a task",
+          "once a task opens",
           async () => {
             await threadLink(page, fixture.plain).click();
             await page.waitForURL(new RegExp(fixture.plain));
-            await newThread.click();
           },
         ],
         ["when the app opens again", () => page.reload()],
@@ -2265,6 +2264,7 @@ describe("1ma-sidebar with the bots block", () => {
         await waitFor("the bot in the stored draft", 30000, kept);
         await leave();
         await waitFor("no bot in the stored draft " + where, 30000, async () => !(await kept()));
+        await newThread.click();
         await root.waitFor();
         assert.equal(await pill.count(), 0, "the field is empty " + where);
       }
