@@ -213,14 +213,23 @@ describe("desktop", () => {
     await waitFor(() => expect(frame().style.visibility).toBe(""));
   });
 
-  // Back's icon stands 6px inside its button, so the two may almost touch.
-  it("shows right up to the history buttons, but not over them", async () => {
+  // The buttons on both sides have their icons 6px inside them, so 2px is enough there.
+  it("moves closer to the sidebar button before it hides from the history buttons", async () => {
     const back = plainHeader().querySelector("button")!;
-    setRect(back, 260, 8);
+    const move = (x: number) => {
+      setRect(back, x, 8);
+      back.className = `at-${x}`;
+    };
+    move(260);
     await mountDesktop();
+    expect(frame().style.left).toBe("178px");
+    move(259);
+    await waitFor(() => expect(frame().style.left).toBe("170px"));
     expect(frame().style.visibility).toBe("");
-    setRect(back, 259, 8);
-    back.className = "moved";
+    move(252);
+    await settle();
+    expect(frame().style.visibility).toBe("");
+    move(251);
     await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
   });
 

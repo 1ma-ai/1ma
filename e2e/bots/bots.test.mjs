@@ -1719,8 +1719,10 @@ describe("1ma-sidebar with the bots block", () => {
         const rowEnd = Math.max(...row.map(([, box]) => box.y + box.height));
         assert.ok((await boxOf(newTask)).y >= rowEnd, "New task has its own row below");
 
-        // As narrow as it could be with the frame before the servers went away.
-        const narrow = Math.ceil((await boxOf(servers)).width) + 200;
+        // As narrow as it could be with the frame before the servers went away:
+        // the frame put the list, not the rail, 8px to the right.
+        const narrow =
+          Math.ceil((await boxOf(servers)).width) + (navigation === "rail" ? 200 : 192);
         await page.evaluate((newValue) => {
           const key = "bb.sidebar.width";
           localStorage.setItem(key, newValue);
