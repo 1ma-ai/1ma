@@ -104,6 +104,7 @@ function macApp({ x, y }) {
   }
   for (const name of [
     "focusWindow",
+    "selectServer",
     "setAttentionThreads",
     "setSplitNavigationEnabled",
     "setTheme",
