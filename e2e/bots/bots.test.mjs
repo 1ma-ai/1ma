@@ -49,16 +49,20 @@ import {
   waitTurns,
 } from "./harness.mjs";
 import {
+  boxOf,
   expandBot,
   foldedBots,
   fontOf,
   gapAbove,
   iconOf,
   launch,
+  MAC_WINDOW_BUTTONS,
+  pageTitleLeft,
   parentRowGeometry,
   openApp,
   pixelAt,
   screenshot,
+  selectNavigation,
   groupsOf,
   selectSidebar,
   setFoldedBots,
@@ -1671,6 +1675,72 @@ describe("1ma-sidebar with the bots block", () => {
       await context.close();
     }
   });
+
+  // Owner, 23.12.2026: no strips of window around the app on a Mac, in either
+  // form of the navigation.
+  for (const navigation of ["top-list", "rail"]) {
+    it(`fills the Mac app's window to its edges, its controls in one row (${navigation})`, async () => {
+      await selectNavigation(navigation);
+      const { context, page, problems } = await openApp(browser, "dark", { inMacApp: true });
+      try {
+        await waitDrawn(page, threadLink(page, fixture.plain), `mac-${navigation}`);
+        const sidebar = page.locator('[data-side="left"] [data-sidebar="panel"]');
+        const toggle = page.getByTestId("app-desktop-sidebar-trigger");
+        const servers = page.getByRole("group", { name: "1ma server" });
+        const newTask =
+          navigation === "rail"
+            ? page.getByTestId("sidebar-header-slot").getByRole("button").first()
+            : page.locator('[data-sidebar-navigation-item="__bb__/new-thread"]');
+        await waitDrawn(page, servers, `mac-${navigation}-servers`);
+        await screenshot(page, `mac-${navigation}`);
+
+        const { x, y, height } = await boxOf(sidebar);
+        assert.deepEqual(
+          { x, y, height },
+          { x: 0, y: 0, height: VIEWPORT.height },
+          "the sidebar runs from edge to edge",
+        );
+        const row = [
+          ["window buttons", MAC_WINDOW_BUTTONS],
+          ["sidebar button", await boxOf(toggle)],
+          ["servers", await boxOf(servers)],
+          ["back", await boxOf(sidebar.getByRole("button", { name: /^Go back/ }))],
+          ["forward", await boxOf(sidebar.getByRole("button", { name: /^Go forward/ }))],
+        ];
+        for (const [index, [name, box]] of row.entries()) {
+          if (index === 0) continue;
+          const [before, left] = row[index - 1];
+          assert.ok(left.x + left.width <= box.x, `${name} starts after ${before}`);
+          assert.ok(
+            Math.abs(left.y + left.height / 2 - (box.y + box.height / 2)) <= 1,
+            `${name} is level with ${before}`,
+          );
+        }
+        const rowEnd = Math.max(...row.map(([, box]) => box.y + box.height));
+        assert.ok((await boxOf(newTask)).y >= rowEnd, "New task has its own row below");
+
+        await threadLink(page, fixture.plain).click();
+        await page.waitForURL(new RegExp(fixture.plain), { timeout: 10 * SECOND });
+        await toggle.click();
+        await servers.waitFor({ state: "hidden", timeout: 10 * SECOND });
+        await waitFor(
+          `the page title right of the sidebar button (${navigation})`,
+          10 * SECOND,
+          async () => {
+            const button = await boxOf(toggle);
+            const gap = (await pageTitleLeft(page)) - (button.x + button.width);
+            return gap >= 0 && gap <= 48;
+          },
+          250,
+        );
+        await screenshot(page, `mac-${navigation}-collapsed`);
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+        await selectNavigation("top-list");
+      }
+    });
+  }
 
   it("draws a bot like bb's parent thread and the block header like a project header", async () => {
     const { context, page, problems } = await openApp(browser, "dark");

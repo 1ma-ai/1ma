@@ -17,14 +17,22 @@ const PROVIDER_PREFERENCE = "sidebar.threadListProvider";
 
 const preferences = async () => (await server.api("GET", "/preferences/ui")).preferences ?? {};
 
+async function setPreference(name, value) {
+  const current = (await preferences())[name];
+  await server.api("PUT", `/preferences/ui/${name}`, {
+    expectedRevision: current?.revision ?? 0,
+    value,
+  });
+}
+
+// "top-list" (1ma's default) or "rail", the strip of icons.
+export const selectNavigation = (name) =>
+  setPreference("sidebar.navigationProvider", `navigation/${name}`);
+
 // The copy keeps its list preferences in its own storage, so the grouping is
 // set through its CLI; only the choice of the list itself is a UI preference.
 export async function selectSidebar() {
-  const current = (await preferences())[PROVIDER_PREFERENCE];
-  await server.api("PUT", `/preferences/ui/${PROVIDER_PREFERENCE}`, {
-    expectedRevision: current?.revision ?? 0,
-    value: PROVIDER_KEY,
-  });
+  await setPreference(PROVIDER_PREFERENCE, PROVIDER_KEY);
   server.bb([SIDEBAR, "prefs", "set", "organizationMode", "project"]);
   return sidebarChoice();
 }
@@ -48,8 +56,65 @@ export async function launch() {
   return chromium.launch();
 }
 
-export async function openApp(browser, theme) {
+// Where macOS draws the window's buttons in 1ma's Mac app; a browser has none.
+export const MAC_WINDOW_BUTTONS = { x: 17, y: 15, width: 60, height: 14 };
+
+// What 1ma's Mac app hands its page, with two servers to switch between.
+function macApp({ x, y }) {
+  const nothing = () => () => {};
+  const info = {
+    platform: "macos",
+    version: "0.0.0",
+    latestVersion: null,
+    pendingVersion: null,
+    updateAvailable: false,
+    updateDownloaded: false,
+    macosTrafficLightInset: x,
+    macosTrafficLightTopInset: y,
+  };
+  const servers = [
+    { id: "mac", name: "This Mac", kind: "local", active: false, status: "connected" },
+    { id: "linux", name: "Linux", kind: "remote", active: true, status: "connected" },
+  ];
+  const known = {
+    ...info,
+    browser: new Proxy(
+      {},
+      { get: (_, name) => (String(name).startsWith("on") ? nothing : async () => []) },
+    ),
+    getInfo: async () => info,
+    checkForUpdates: async () => info,
+    getWindowState: async () => ({ isFullScreen: false }),
+    getServerChoices: async () => servers,
+    listServerChoices: async () => servers,
+    getServerList: async () => ({ servers, connectServersSkipReason: null }),
+  };
+  window.bbDesktop = known;
+  for (const name of [
+    "onAppCommand",
+    "onChange",
+    "onCloseWindowRequest",
+    "onOpenNewTab",
+    "onServerChoicesChange",
+    "onServerListChange",
+    "onWindowStateChange",
+    "onZoomChange",
+  ]) {
+    known[name] = nothing;
+  }
+  for (const name of [
+    "focusWindow",
+    "setAttentionThreads",
+    "setSplitNavigationEnabled",
+    "setTheme",
+  ]) {
+    known[name] = () => {};
+  }
+}
+
+export async function openApp(browser, theme, { inMacApp = false } = {}) {
   const context = await browser.newContext({ viewport: VIEWPORT, colorScheme: theme });
+  if (inMacApp) await context.addInitScript(macApp, MAC_WINDOW_BUTTONS);
   const page = await context.newPage();
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
@@ -73,7 +138,7 @@ export async function expandBot(page, botName, label = `Expand ${botName} tasks`
   if ((await expand.count()) > 0) await expand.click();
 }
 
-const boxOf = async (locator) => {
+export const boxOf = async (locator) => {
   const box = await locator.first().boundingBox();
   if (box === null) throw new Error(`not drawn: ${locator}`);
   return box;
@@ -109,6 +174,23 @@ export async function parentRowGeometry(page, { row, title, chevron, child }) {
     guide,
   };
 }
+
+// Where the page's own title starts in its header row.
+export const pageTitleLeft = (page) =>
+  page
+    .locator("header:visible")
+    .first()
+    .evaluate((header) => {
+      const texts = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+      const lefts = [];
+      while (texts.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(texts.currentNode);
+        const { left, width } = range.getBoundingClientRect();
+        if (width > 1) lefts.push(left);
+      }
+      return Math.min(...lefts);
+    });
 
 export const iconOf = (button) =>
   button.first().evaluate((element) => element.querySelector("svg")?.outerHTML ?? null);
