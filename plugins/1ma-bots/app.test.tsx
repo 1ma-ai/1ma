@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { toast } from "sonner";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useComposer } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot, type RenderSlotOptions } from "@get-bb/plugin-sdk/testing/app";
 import { lookOf } from "./src/avatar.js";
 import {
@@ -904,6 +905,137 @@ describe("opening a bot draft", () => {
       text: "@Existing work",
       mentions: [mention],
     });
+  });
+});
+
+describe("a bot left in the New task field", () => {
+  const picked = {
+    kind: "plugin" as const,
+    pluginId: "1ma-bots",
+    provider: "coworkers",
+    id: "bot_1",
+    label: "Marketer",
+    icon: null,
+    from: 0,
+    to: 9,
+  };
+  const startPage = { kind: "new-thread" as const, projectId: null };
+  const task = {
+    kind: "thread" as const,
+    threadId: "thr_x",
+    projectId: "proj_1",
+    environmentId: null,
+  };
+  async function open(composer: NonNullable<RenderSlotOptions["composer"]>) {
+    const app = await loadPluginApp(() => import("./app.js"));
+    return renderSlot(app.appOverlays[0]!, {}, { pluginId: "1ma-bots", composer });
+  }
+  it("is gone when the app opens again", async () => {
+    const view = await open({ scope: startPage, text: "@Marketer ", mentions: [picked] });
+    expect(view.inspection.composer.draft).toMatchObject({ text: "", mentions: [] });
+  });
+  it("stays after the click and is gone once a task opens", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const Overlay = app.appOverlays[0]!.component;
+    const App = ({ subPath }: { subPath: string }) => (
+      <>
+        <Overlay />
+        <StrictPanel subPath={subPath} />
+      </>
+    );
+    const panel = app.navPanels.find((item) => item.id === "bots")!;
+    const view = renderSlot(
+      { ...panel, component: App },
+      { subPath: "bot_1/chat" },
+      {
+        pluginId: "1ma-bots",
+        composer: { scope: startPage },
+        rpc: {
+          "bots.v2.get": () => detailOf(null),
+          "bots.v2.list": () => ({ bots: [] }),
+          "bots.v1.events": () => ({ events: [] }),
+        },
+      },
+    );
+    await waitFor(() => expect(view.inspection.navigateCalls).toHaveLength(1));
+    view.rerender(<App subPath="bot_1" />);
+    await waitFor(() => expect(view.inspection.navigateCalls.at(-1)?.method).toBe("toCompose"));
+    expect(view.inspection.composer.draft.text).toBe("@Marketer ");
+    await view.behavior.setComposerScope({ kind: "new-thread", projectId: "proj_1" });
+    expect(view.inspection.composer.draft.text).toBe("@Marketer ");
+    await view.behavior.setComposerScope(task);
+    expect(view.inspection.composer.draft).toMatchObject({ text: "", mentions: [] });
+  });
+  it("stays when another window moves between tasks and opens Settings", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const Overlay = app.appOverlays[0]!.component;
+    const App = () => {
+      const field = useComposer();
+      return (
+        <>
+          <Overlay />
+          <button onClick={() => field.replace({ text: "@Marketer ", mentions: [picked] })}>
+            Pick a bot
+          </button>
+        </>
+      );
+    };
+    const view = renderSlot(
+      { ...app.appOverlays[0]!, component: App },
+      {},
+      { pluginId: "1ma-bots", composer: { scope: startPage } },
+    );
+    await view.behavior.setComposerScope(task);
+    // The windows of one server share the New task draft: the first one picks a bot now.
+    fireEvent.click(screen.getByRole("button", { name: "Pick a bot" }));
+    await view.behavior.setComposerScope({ ...task, threadId: "thr_y" });
+    await view.behavior.setComposerScope(startPage);
+    expect(view.inspection.composer.draft).toMatchObject({
+      text: "@Marketer ",
+      mentions: [picked],
+    });
+  });
+  it.each([
+    ["words", { text: "@Marketer write a post", mentions: [picked] }],
+    [
+      "a file",
+      {
+        text: "@Marketer ",
+        mentions: [picked],
+        attachments: [{ type: "localImage" as const, name: "a.png", path: "/tmp/a.png" }],
+      },
+    ],
+    [
+      "another mention",
+      {
+        text: "@Marketer @Brief ",
+        mentions: [
+          picked,
+          { kind: "thread" as const, threadId: "thr_y", from: 10, to: 16, label: "Brief" },
+        ],
+      },
+    ],
+    [
+      "no bot",
+      {
+        text: "@Brief ",
+        mentions: [{ kind: "thread" as const, threadId: "thr_y", from: 0, to: 6, label: "Brief" }],
+      },
+    ],
+  ])("keeps a draft with %s", async (_, draft) => {
+    const view = await open({ scope: startPage, ...draft });
+    expect(view.inspection.composer.draft).toMatchObject(draft);
+    await view.behavior.setComposerScope(task);
+    expect(view.inspection.composer.draft).toMatchObject(draft);
+  });
+  it("is gone from the first New task page when the app opens on a task", async () => {
+    const view = await open({ scope: task, text: "@Marketer ", mentions: [picked] });
+    await view.behavior.setComposerScope(startPage);
+    expect(view.inspection.composer.draft).toMatchObject({ text: "", mentions: [] });
+  });
+  it("leaves a task's own draft alone", async () => {
+    const view = await open({ scope: task, text: "@Marketer ", mentions: [picked] });
+    expect(view.inspection.composer.draft.text).toBe("@Marketer ");
   });
 });
 

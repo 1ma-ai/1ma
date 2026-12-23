@@ -2228,15 +2228,46 @@ describe("1ma-sidebar with the bots block", () => {
       // This button belongs to the 1ma server package, which says task for thread.
       const newThread = page.getByRole("button", { name: /^New task(?: \([^)]+\))?$/ });
       await newThread.click();
-      await root.click();
-      await root.pressSequentially("@Mention");
-      await page.getByRole("button", { name: "Mention Specialist", exact: true }).click();
-      await pill.waitFor();
-      assert.equal(await pill.count(), 1);
+      const pick = async () => {
+        await root.click();
+        await root.pressSequentially("@Mention");
+        await page.getByRole("button", { name: "Mention Specialist", exact: true }).click();
+        await pill.waitFor();
+        assert.equal(await pill.count(), 1);
+      };
+      await pick();
       await send("menu", true);
       await newThread.click();
       await root.fill("Reference in plain text: @Mention Specialist ");
       await send("text", false);
+      // bb keeps the field's draft in the browser; a bot left there alone would take the next task.
+      const kept = () =>
+        page.evaluate(
+          (id) =>
+            Object.entries(localStorage).some(
+              ([key, value]) => key.startsWith("bb.promptbox.contents-draft") && value.includes(id),
+            ),
+          assigned.id,
+        );
+      for (const [where, leave] of [
+        [
+          "once a task opens",
+          async () => {
+            await threadLink(page, fixture.plain).click();
+            await page.waitForURL(new RegExp(fixture.plain));
+          },
+        ],
+        ["when the app opens again", () => page.reload()],
+      ]) {
+        await newThread.click();
+        await pick();
+        await waitFor("the bot in the stored draft", 30000, kept);
+        await leave();
+        await waitFor("no bot in the stored draft " + where, 30000, async () => !(await kept()));
+        await newThread.click();
+        await root.waitFor();
+        assert.equal(await pill.count(), 0, "the field is empty " + where);
+      }
       assert.deepEqual(problems, []);
     } finally {
       await cleanup.disposeAsync();

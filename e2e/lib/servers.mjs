@@ -237,11 +237,13 @@ export class Server {
 }
 
 // Servers of one test run, each with its own port, data directory and log.
+// The ports lie below 32768: from there on Linux hands them out to any program
+// that asks for a free one, and a server started late can find its own taken.
 export class Fleet {
   constructor({
     root,
     packageDir = path.join(root, "server-package"),
-    firstPort = 39886,
+    firstPort = 18_440,
     env = {},
   }) {
     this.root = root;
