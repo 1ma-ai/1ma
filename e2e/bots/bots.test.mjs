@@ -1685,7 +1685,7 @@ describe("1ma-sidebar with the bots block", () => {
       try {
         await waitDrawn(page, threadLink(page, fixture.plain), `mac-${navigation}`);
         const sidebar = page.locator('[data-side="left"] [data-sidebar="panel"]');
-        const toggle = page.getByTestId("app-desktop-sidebar-trigger");
+        const toggle = page.getByTestId("app-desktop-sidebar-trigger").getByRole("button");
         const servers = page.getByRole("group", { name: "1ma server" });
         const newTask =
           navigation === "rail"
@@ -1723,17 +1723,21 @@ describe("1ma-sidebar with the bots block", () => {
         // the frame put the list, not the rail, 8px to the right.
         const narrow =
           Math.ceil((await boxOf(servers)).width) + (navigation === "rail" ? 200 : 192);
-        await page.evaluate((newValue) => {
-          const key = "bb.sidebar.width";
-          localStorage.setItem(key, newValue);
-          dispatchEvent(new StorageEvent("storage", { key, newValue, storageArea: localStorage }));
-        }, String(narrow));
+        const edge = page.getByTestId("app-sidebar-resize-handle");
+        await edge.hover();
+        const grip = await boxOf(edge);
+        const { width } = await boxOf(sidebar);
+        await page.mouse.down();
+        await page.mouse.move(grip.x + grip.width / 2 + narrow - width, grip.y + grip.height / 2, {
+          steps: 4,
+        });
         await waitFor(
           `the ${narrow}px sidebar (${navigation})`,
           10 * SECOND,
           async () => Math.abs((await boxOf(sidebar)).width - narrow) <= 1,
           250,
         );
+        await page.mouse.up();
         await servers.waitFor({ timeout: 10 * SECOND });
         await screenshot(page, `mac-${navigation}-narrow`);
         const switchBox = await boxOf(servers);
@@ -1762,14 +1766,14 @@ describe("1ma-sidebar with the bots block", () => {
         const panel = page.getByTestId("thread-secondary-panel-top-chrome");
         const firstTab = panel.getByRole("button", { name: "Show task info panel" });
         await page.getByRole("button", { name: /^Show right panel/ }).click();
-        await panel.getByRole("button", { name: "Maximize pane" }).click();
+        await panel.getByRole("button", { name: /^Full Screen/ }).click();
         for (const size of ["window", "full-screen"]) {
           if (size === "full-screen") {
             await page.evaluate(() => window.enterFullScreen());
             await waitFor(
               `the sidebar button in the corner (${navigation})`,
               10 * SECOND,
-              async () => (await boxOf(toggle)).x === 0,
+              async () => (await boxOf(toggle)).x < MAC_WINDOW_BUTTONS.x,
               250,
             );
           }
