@@ -62,4 +62,5 @@ export const CHAT_SCHEDULE_TABLES = `CREATE TABLE chat_schedules (
       AND start_attempts = 0 AND status <> 'running' AND chat_state IS NOT 'posted';
   END;
   CREATE INDEX routine_runs_by_chat ON routine_runs(owner_id, chat_state) WHERE chat_state IS NOT NULL;
-  ALTER TABLE chat_inputs ADD COLUMN own_words INTEGER NOT NULL DEFAULT 0;`;
+  ALTER TABLE chat_inputs ADD COLUMN own_words INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE slack_inputs ADD COLUMN thread_ts TEXT;`;

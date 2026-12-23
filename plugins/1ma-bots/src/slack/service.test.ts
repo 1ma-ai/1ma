@@ -12,7 +12,14 @@ import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import { DETAIL_MAX } from "../chat/prompts.js";
 import { pluginInputsOf, type TurnRequest } from "../chat/turns.js";
 import type { QueuedInput } from "../chat/stop.js";
-import { routinesOf } from "../routines/store.js";
+import {
+  attachThread,
+  claimRun,
+  getRoutine,
+  routinesOf,
+  sealRun,
+  setRoutineEnabled,
+} from "../routines/store.js";
 import { SlackApiError, type SlackClient, type SlackEnvelope } from "./client.js";
 import { FILE_MAX_BYTES } from "./files.js";
 import { MARKDOWN_MAX } from "./markdown.js";
@@ -170,9 +177,13 @@ function fakeSlack() {
         results.set(call, result);
         return result as T;
       },
-      upload: async (file) => {
+      upload: async (file, before) => {
+        before?.();
+        seen.onCall("upload");
+        await holds.get("upload");
         const failure = failures.get("upload")?.shift();
         if (failure !== undefined) throw failure;
+        before?.();
         uploads.push({ token, ...file });
       },
       download: async (url, maxBytes) => {
@@ -2590,6 +2601,11 @@ describe("channels in Slack", () => {
       await drained();
       return envelope.body.event.ts as string;
     };
+    // A direct message to the bot, the owner's unless said otherwise.
+    const direct = async (text: string, fields: Record<string, unknown> = {}) => {
+      await socket.deliver(t.message({ text, ...fields }));
+      await drained();
+    };
     // Slack's other event for a mention: no channel type.
     const mentionEvent = async (text: string, fields: Record<string, unknown> = {}) => {
       const envelope = t.message({ channel: CH, text, ...fields });
@@ -2627,7 +2643,9 @@ describe("channels in Slack", () => {
       });
       await drained();
     };
-    const landed = (call: { args: Record<string, unknown> }) => {
+    const landed = (call: {
+      args: Record<string, unknown>;
+    }): Record<string, unknown> & { channel: string; ts: string } => {
       const result = t.slack.results.get(call as never) as { channel: string; ts: string };
       return { ...call.args, channel: result.channel, ts: result.ts };
     };
@@ -2647,6 +2665,7 @@ describe("channels in Slack", () => {
       calls,
       sent,
       drained,
+      direct,
       post,
       mentionEvent,
       press,
@@ -3123,6 +3142,22 @@ describe("channels in Slack", () => {
     return t.calls("chat.postMessage").map((call) => call.args);
   };
 
+  // A run of the routine that works now; its task.
+  const runningOf = (t: Awaited<ReturnType<typeof channels>>, id: string) => {
+    const threadId = "thr_running";
+    const routine = getRoutine(t.bots, id)!;
+    const run = claimRun(
+      t.bots,
+      routine,
+      { scheduledFor: routine.nextRunAt!, next: routine.nextRunAt! + 24 * 60 * MIN },
+      t.state.now,
+    )!;
+    sealRun(t.bots, run.id, routine, t.state.now);
+    attachThread(t.bots, run.id, threadId, null);
+    t.bots.bind(threadId, "bot_a", { startedFromBot: false, place: "last" });
+    return threadId;
+  };
+
   it("turns the owner's schedule on at once with a card in the thread that only they can stop", async () => {
     const t = await channels();
     const routines = withBot(t);
@@ -3197,6 +3232,109 @@ describe("channels in Slack", () => {
     const asked = { ...daily, name: "Eve's digest" };
     expect(await t.chats.request("thr_s1", "bot_a", asked)).toMatchObject({ on: false });
     expect(t.calls("chat.postMessage")[0]!.args.channel).toBe(OWNER);
+  });
+
+  it("asks the owner when a posted result came with their direct message", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.direct("a digest every day at nine");
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: true });
+    await ended(t, routines()[0]!.id, "Eve asks for her own digest");
+    await t.direct("do it");
+    const given = t.sentToThreads[0]!.message;
+    expect(given).toContain("Eve asks for her own digest");
+    t.turns.set("thr_s1", t.slackTurn(given));
+    const asked = { ...daily, name: "Eve's digest" };
+    expect(await t.chats.request("thr_s1", "bot_a", asked)).toMatchObject({ on: false });
+  });
+
+  it("keeps the schedules of two threads of a direct chat apart, each result in its own", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    const asks = async (words: string, thread_ts: string) => {
+      await t.direct(words, { thread_ts });
+      const given = [...t.started, ...t.sentToThreads].at(-1)!.message;
+      t.turns.set("thr_s1", t.slackTurn(given));
+      t.slack.calls.splice(0);
+      expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: true });
+      return t.calls("chat.postMessage")[0]!.args;
+    };
+    const [one, two] = ["1700000000.000100", "1700000000.000200"];
+    expect(await asks("a digest every day at nine", one)).toMatchObject({
+      channel: DM,
+      thread_ts: one,
+    });
+    expect(await asks("and here too", two)).toMatchObject({ channel: DM, thread_ts: two });
+    expect(t.started).toHaveLength(1);
+    expect(routines()).toMatchObject([{ enabled: true }, { enabled: true }]);
+    expect((await t.chats.visible("thr_s1", "bot_a"))?.size).toBe(2);
+    const [first, second] = routines().map((routine) => routine.id);
+    expect(await ended(t, first!, "One")).toMatchObject([{ channel: DM, thread_ts: one }]);
+    expect(await ended(t, second!, "Two more")).toMatchObject([{ channel: DM, thread_ts: two }]);
+    const run = runningOf(t, first!);
+    expect(await fileTool(t, t.service.files)(run)).toBe("sent");
+    expect(t.slack.uploads).toMatchObject([{ channel: DM, threadTs: one }]);
+    // One conversation still: its next message brings both.
+    await t.direct("thanks");
+    const next = t.sentToThreads.at(-1)!.message;
+    expect(next).toContain("One");
+    expect(next).toContain("Two more");
+  });
+
+  it("treats a thread of a person's direct chat as private", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    const thread_ts = "1700000000.000100";
+    await t.direct("a digest every day at nine", { user: OTHER, channel: EVE_DM, thread_ts });
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: false });
+    const card = t.landed(t.calls("chat.postMessage")[0]!);
+    expect(JSON.stringify(card.blocks)).not.toContain(EVE_DM);
+    expect(card.text).toContain("Digest");
+    await t.press(t.actionsOf(card)[0]!, card, OWNER);
+    expect(routines()).toMatchObject([{ enabled: true }]);
+    expect(await ended(t, routines()[0]!.id, "News")).toMatchObject([
+      { channel: EVE_DM, thread_ts },
+    ]);
+  });
+
+  it("shows no document of a run once its person was removed while it uploads", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    await t.post(`<@${BOT_USER}> a digest every day at nine`, { user: OTHER });
+    t.turns.set("thr_s1", t.slackTurn(t.started[0]!.message));
+    t.slack.calls.splice(0);
+    await t.chats.request("thr_s1", "bot_a", daily);
+    const card = t.landed(t.calls("chat.postMessage")[0]!);
+    await t.press(t.actionsOf(card)[0]!, card, OWNER);
+    const id = routines()[0]!.id;
+    const run = runningOf(t, id);
+    const removedDuring = async (go: () => Promise<unknown>) => {
+      let release = () => {};
+      let uploading = false;
+      t.slack.holds.set("upload", new Promise<void>((resolve) => (release = resolve)));
+      t.slack.seen.onCall = (method) => {
+        if (method === "upload") uploading = true;
+      };
+      const going = go();
+      await vi.waitFor(() => expect(uploading).toBe(true));
+      await t.run("bot_slack_people", { action: "remove", user: OTHER });
+      release();
+      return going;
+    };
+    expect(await removedDuring(() => fileTool(t, t.service.files)(run))).toBe(
+      fileAgentText.notThisTurn,
+    );
+    expect(t.slack.uploads).toEqual([]);
+
+    await t.run("bot_slack_people", { action: "add", user: OTHER });
+    setRoutineEnabled(t.bots, id, true, t.state.now);
+    await removedDuring(() => ended(t, id, `${"word ".repeat(MARKDOWN_MAX / 5)}\n`.repeat(4)));
+    expect(t.slack.uploads).toEqual([]);
   });
 
   it("stops the schedules asked for in Slack when the app is removed there", async () => {

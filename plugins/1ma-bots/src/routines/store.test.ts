@@ -163,6 +163,22 @@ describe("runs of a routine", () => {
     expect(runs[0]!.scheduledFor).toBe(NEXT + 5 * HOUR_MS);
   });
 
+  it("stay while what they posted in a chat waits for its next message", () => {
+    const { store } = open();
+    let routine = hourly(store, store.create({ name: "Ops" }).id);
+    const skip = () => {
+      const slot = routine.nextRunAt!;
+      skipSlot(store, routine, { scheduledFor: slot, next: slot + HOUR_MS }, "missed", slot);
+      routine = getRoutine(store, routine.id)!;
+    };
+    skip();
+    store.database.prepare("UPDATE routine_runs SET chat_state = 'posted'").run();
+    for (let index = 0; index < RUNS_KEPT + 5; index += 1) skip();
+    const runs = runsOf(store, routine.id);
+    expect(runs).toHaveLength(RUNS_KEPT + 1);
+    expect(runs[0]).toMatchObject({ scheduledFor: NEXT, chatState: "posted" });
+  });
+
   it("end once and count failures in a row", () => {
     const { store } = open();
     let routine = hourly(store, store.create({ name: "Ops" }).id);

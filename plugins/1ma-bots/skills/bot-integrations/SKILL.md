@@ -89,8 +89,8 @@ and the answer goes back to Slack by itself; write nothing extra for it.
 `bot_slack_forget_workspace` forgets a kept token. Connect, finish,
 disconnect and forget work only in a turn the owner wrote themselves in 1ma.
 
-Reminders and schedules asked for in Slack work as in Telegram (2a); in a
-channel the results come to the thread that asked.
+Reminders and schedules asked for in Slack work as in Telegram (2a); the
+results come to the thread that asked, also in a direct message.
 
 Other people of the workspace write to the bot in direct messages once the
 owner lets them. When the owner asks, use `bot_slack_people`: `search` by

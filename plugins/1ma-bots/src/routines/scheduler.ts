@@ -328,19 +328,28 @@ export function createRoutineScheduler(host: RoutineHost) {
       else await stopAll(task);
       return;
     }
+    // Its result is lost, through no fault of the routine.
+    const lose = async (error: string) => {
+      if (data.finishRun(store, run.id, "failed", now, { error, uncounted: true }) !== null) {
+        host.tellChats();
+        await alertRun(run, "failed");
+      }
+      seen.delete(run.id);
+    };
     switch (state) {
       case "gone":
-        if (
-          data.finishRun(store, run.id, "failed", now, { error: "task-gone", uncounted: true }) !==
-          null
-        ) {
-          host.tellChats();
-          await alertRun(run, "failed");
-        }
-        seen.delete(run.id);
+        await lose("task-gone");
         return;
       case "done": {
-        const answer = await host.answer(run);
+        let answer: string | null;
+        try {
+          answer = await host.answer(run);
+        } catch (error) {
+          // Read once: later the task may have said something to the owner alone.
+          host.warn(`routine run ${run.id}: its answer was not read: ${messageOf(error)}`);
+          await lose("answer-unread");
+          return;
+        }
         if (data.finishRun(store, run.id, "succeeded", now, { answer }) !== null) {
           host.markDone(threadId);
           host.tellChats();

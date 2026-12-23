@@ -370,7 +370,7 @@ describe("a schedule asked for in a chat", () => {
     await t.request("thr_1", once(t.clock.now + HOUR_MS, "Next"));
     expect(t.routines().map((routine) => routine.id)).not.toContain(first);
     // What it said still reaches its conversation, past the daily clean-up.
-    pruneDeletedRuns(t.store, t.clock.now + 2 * 24 * HOUR_MS);
+    pruneDeletedRuns(t.store, t.clock.now + 31 * 24 * HOUR_MS);
     expect(t.chats.results(t.thread)?.text).toContain("Call Ivan now");
     await expect(t.request("thr_1", once(t.clock.now + HOUR_MS, "One more"))).rejects.toThrow();
   });
@@ -436,18 +436,85 @@ describe("a request that something overtakes", () => {
     expect(t.edits.at(-1)?.view).toMatchObject({ title: "Task stopped", buttons: [] });
   });
 
-  it("keeps the button of a card that went out just before 1ma stopped", async () => {
+  // The card is out, and 1ma stops before it is noted.
+  const cutOff = async (t: ReturnType<typeof setup>, task = daily()) => {
+    slowPost(t);
+    void t.request("thr_1", task);
+    await until(() => t.posts.length === 1);
+    const { at, view } = t.posts[0]!;
+    const [first] = view.buttons;
+    const again = t.restarted();
+    const press = (where: Partial<CardAt>, action: CardAction, token: string) =>
+      again.press("slack", t.bot.id, { ...at, ...where }, action, token);
+    return { again, press, action: first!.action, token: first!.token };
+  };
+  const shownTo = (t: ReturnType<typeof setup>, index: number) => {
+    const { at, view } = t.posts[index]!;
+    return { at, token: view.buttons[0]!.token };
+  };
+
+  it.each([
+    ["the owner's own", ANN, "Task is on"],
+    ["someone else's", IVAN, "Turn on this scheduled task?"],
+  ])(
+    "asks the owner again about %s when 1ma stopped as its card went",
+    async (_, writer, title) => {
+      const t = setup();
+      t.says("thr_1", { writer });
+      const { again, press, action, token } = await cutOff(t);
+      expect(t.posts[0]!.view.title).toBe(title);
+      for (const where of [{}, { chatId: "C_ELSE" }, { messageId: "77" }])
+        expect(await press(where, action, token)).toBe(false);
+      expect(t.routines()).toMatchObject([{ enabled: false }]);
+      await again.deliver();
+      await again.deliver();
+      expect(t.posts.slice(1)).toMatchObject([
+        { to: "owner", view: { title: "Turn on this scheduled task?" } },
+      ]);
+      expect(t.posts[1]!.view.lines.map((line) => line.text)).toContain("Digest");
+      expect(await press({}, action, token)).toBe(false);
+      const asked = shownTo(t, 1);
+      expect(await again.press("slack", t.bot.id, asked.at, "a", asked.token)).toBe(true);
+      expect(t.routines()).toMatchObject([{ enabled: true }]);
+    },
+  );
+
+  it("asks again until its card stands, an hour long, and then keeps the request in 1ma", async () => {
     const t = setup();
     t.says("thr_1", {});
-    slowPost(t);
-    void t.request("thr_1", daily());
-    await until(() => t.posts.length === 1);
-    const { at, token } = t.button(0, "s");
-    const again = t.restarted();
-    expect(await again.press("slack", t.bot.id, at, "s", "other")).toBe(false);
-    expect(await again.press("slack", t.bot.id, at, "s", token)).toBe(true);
+    const { again } = await cutOff(t);
+    t.state.duringPost = () => {
+      throw new Error("no answer");
+    };
+    await again.deliver();
+    expect(t.posts).toHaveLength(1);
+    t.state.duringPost = () => {};
+    await again.deliver();
+    expect(t.posts).toHaveLength(2);
+
+    const late = setup();
+    late.says("thr_1", {});
+    const cut = await cutOff(late);
+    late.state.duringPost = () => {
+      throw new Error("no answer");
+    };
+    await cut.again.deliver();
+    late.clock.now += HOUR_MS;
+    await cut.again.deliver();
+    late.state.duringPost = () => {};
+    await cut.again.deliver();
+    expect(late.posts).toHaveLength(1);
+    expect(late.routines()).toMatchObject([{ enabled: false }]);
+  });
+
+  it("asks nothing again for a person removed meanwhile", async () => {
+    const t = setup();
+    t.says("thr_1", { writer: IVAN });
+    const { again } = await cutOff(t);
+    t.known.delete(IVAN.id);
+    await again.deliver();
+    expect(t.posts).toHaveLength(1);
     expect(t.routines()).toEqual([]);
-    expect(t.edits.at(-1)).toMatchObject({ at, view: { title: "Task stopped", buttons: [] } });
   });
 
   it("goes with the person removed while its card was on its way", async () => {
@@ -574,6 +641,45 @@ describe("the result of a schedule asked for in a chat", () => {
     expect(results.text).toContain("Call Ivan now");
     results.handed();
     expect(t.chats.results(t.thread)).toBeNull();
+  });
+
+  it("keeps the last three for that message", async () => {
+    const t = setup();
+    t.says("thr_1", {});
+    const { id } = (await t.request("thr_1", daily()))!.routine;
+    for (const text of ["First", "Second", "Third", "Fourth"]) await t.runNext(id, text);
+    const { text } = t.chats.results(t.thread)!;
+    expect(["First", "Second", "Third", "Fourth"].filter((each) => text.includes(each))).toEqual([
+      "Second",
+      "Third",
+      "Fourth",
+    ]);
+    expect(
+      t.db.prepare("SELECT count(*) AS n FROM routine_runs WHERE chat_state = 'posted'").get(),
+    ).toEqual({ n: 3 });
+  });
+
+  it("of a removed person's run goes nowhere once someone else asks for the same task", async () => {
+    const t = setup();
+    t.says("thr_1", { writer: IVAN });
+    await t.request("thr_1", daily());
+    await t.press(0, "a");
+    const { id } = t.routines()[0]!;
+    const run = await t.runNext(id, "Ivan's news", "active");
+    expect(t.chats.destination(run)).toMatchObject({ place: { chatId: "C_TEAM" } });
+    t.known.delete(IVAN.id);
+    t.chats.forget("slack", t.bot.id, { requesterId: IVAN.id });
+    t.says("thr_1", {});
+    expect(await t.request("thr_1", daily())).toMatchObject({ on: true, routine: { id } });
+    expect(t.chats.destination(run)).toBeNull();
+    expect(await t.chats.visible(run, t.bot.id)).toEqual(new Set());
+    t.statuses.set(run, "idle");
+    await t.scheduler.noteChange(run);
+    await t.scheduler.noteChange(run);
+    await t.chats.deliver();
+    expect(t.delivered).toEqual([]);
+    await t.runNext(id, "News");
+    expect(t.delivered.map((each) => each.text)).toEqual(["News"]);
   });
 
   it("says when a run failed and says nothing when there is no news", async () => {

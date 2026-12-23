@@ -3924,6 +3924,28 @@ describe("groups", () => {
     expect(String(t.api.sent()[0]!.params.chat_id)).toBe(String(OWNER.id));
   });
 
+  it("asks the owner when a posted result came with their private message", async () => {
+    const t = await inGroup();
+    const { routines } = withBot(t);
+    await t.deliver(t.message(OWNER, "a digest every day at nine"));
+    const { threadId, message } = t.started[0]!;
+    t.turns.set(threadId, t.telegramTurn(threadId, message));
+    expect(await t.chats.request(threadId, "bot_a", daily)).toMatchObject({ on: true });
+    const { scheduler } = runner(t);
+    t.state.now = routines()[0]!.nextRunAt!;
+    await scheduler.sweep();
+    t.answers.set("thr_run1", "Ivan asks for his own digest");
+    await scheduler.noteChange("thr_run1");
+    await scheduler.noteChange("thr_run1");
+    await t.chats.deliver();
+    await t.deliver(t.message(OWNER, "do it"));
+    const given = t.sentToThreads[0]!.message;
+    expect(given).toContain("Ivan asks for his own digest");
+    t.turns.set(threadId, t.telegramTurn(threadId, given));
+    const asked = { ...daily, name: "Ivan's digest" };
+    expect(await t.chats.request(threadId, "bot_a", asked)).toMatchObject({ on: false });
+  });
+
   it("posts a result again only when Telegram itself refused it", async () => {
     for (const [status, again] of [
       [429, 1],

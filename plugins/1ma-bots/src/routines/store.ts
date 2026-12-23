@@ -248,6 +248,8 @@ export interface RoutineRun {
   finishedAt: number | null;
   // The conversation that asked for the routine, also once the routine is gone.
   chatKey: string | null;
+  // Null until it has something to tell that conversation, or may tell nothing.
+  chatState: "to_post" | "closed" | "posted" | "handed" | null;
 }
 
 export type RunTrigger = "schedule" | "manual" | "event";
@@ -264,7 +266,7 @@ const RUN_COLUMNS = `id, routine_id AS routineId, trigger, status, skip_reason A
   retry_at AS retryAt, active_at AS activeAt, failed_request_id AS failedRequestId,
   failed_at AS failedAt, notified_at AS notifiedAt, timed_out_at AS timedOutAt,
   created_at AS createdAt,
-  started_at AS startedAt, finished_at AS finishedAt, chat_key AS chatKey`;
+  started_at AS startedAt, finished_at AS finishedAt, chat_key AS chatKey, chat_state AS chatState`;
 
 const toRoutine = (row: RoutineRow): Routine => ({
   id: row.id,
@@ -649,18 +651,16 @@ export function runHasEvents(store: BotStore, runId: string): boolean {
   );
 }
 
-// What was posted in a chat waits this long for the chat's next message.
-const POSTED_KEPT_MS = 30 * DAY_MS;
-
 // Finished runs of deleted routines, once the limits no longer count them.
+// What was posted in a chat waits for the chat's next message.
 export function pruneDeletedRuns(store: BotStore, now: number): void {
   const removed = store.database
     .prepare(
       `DELETE FROM routine_runs WHERE owner_id = ? AND NOT (${OPEN})
-         AND COALESCE(started_at, created_at) <= CASE chat_state WHEN 'posted' THEN ? ELSE ? END
+         AND COALESCE(started_at, created_at) <= ? AND chat_state IS NOT 'posted'
          AND routine_id NOT IN (SELECT id FROM routines WHERE owner_id = ?)`,
     )
-    .run(store.owner, now - POSTED_KEPT_MS, now - DAY_MS, store.owner).changes;
+    .run(store.owner, now - DAY_MS, store.owner).changes;
   if (removed > 0) changed(store);
 }
 
@@ -669,6 +669,7 @@ function pruneRuns(store: BotStore, routineId: string): void {
     .prepare(
       `DELETE FROM routine_runs WHERE owner_id = ? AND id IN (
          SELECT id FROM routine_runs WHERE owner_id = ? AND routine_id = ? AND NOT (${OPEN})
+           AND chat_state IS NOT 'posted'
          ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ${RUNS_KEPT})`,
     )
     .run(store.owner, store.owner, routineId);

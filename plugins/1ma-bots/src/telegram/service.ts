@@ -470,11 +470,11 @@ export function createTelegram(host: TelegramHost) {
     if (store.wasDelivered(hash, bot.botId)) return;
     const results = tasks.results({ botId: bot.botId, key });
     const given = results === null ? full : `${full}\n\n${results.text}`;
-    // A result posted in a group may quote anyone there.
+    // A posted result may quote anyone.
     const ownWords =
       person === null &&
       !parts.some((part) => part.forward_origin !== undefined) &&
-      (results === null || group === null);
+      results === null;
     for (const input of new Set([hash, inputHash(given)]))
       store.noteInput(
         input,

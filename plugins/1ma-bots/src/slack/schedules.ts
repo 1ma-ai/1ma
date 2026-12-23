@@ -5,7 +5,14 @@ import type { TurnPick } from "../chat/turns.js";
 import { SlackApiError, type SlackApi } from "./client.js";
 import { taskMessage } from "./prompts.js";
 import type { SlackHost } from "./service.js";
-import type { Conversation, InputRequester, SlackApp, SlackPerson, SlackStore } from "./store.js";
+import {
+  isDmKey,
+  type Conversation,
+  type InputRequester,
+  type SlackApp,
+  type SlackPerson,
+  type SlackStore,
+} from "./store.js";
 
 type Owned = SlackApp & { owner: NonNullable<SlackApp["owner"]> };
 
@@ -69,7 +76,9 @@ export function slackSchedules(
           botId,
           key: conversation.key,
           chatId: conversation.channel,
-          threadTs: conversation.threadTs,
+          // A direct chat is one conversation; its schedule keeps to the
+          // thread there that asked.
+          threadTs: conversation.threadTs ?? store.threadOfInput(inputs.at(-1) ?? "", botId),
         },
         ownerChat:
           conversation.threadTs === null &&
@@ -84,11 +93,11 @@ export function slackSchedules(
         ? null
         : { id: owner.userId, language: slackLanguage(owner.language) };
     },
-    canReply({ botId, key, chatId, threadTs }, requesterId) {
+    canReply({ botId, key, chatId }, requesterId) {
       const app = installed(botId);
       // Installed in another workspace since: that conversation is not there.
       if (app === null || !key.startsWith(`${botId}:${app.teamId}:`)) return false;
-      const inChannel = threadTs !== null;
+      const inChannel = !isDmKey(key);
       if (requesterId === app.owner.userId)
         return inChannel || store.personByChannel(botId, chatId) === null;
       return (
@@ -97,7 +106,7 @@ export function slackSchedules(
       );
     },
     // Slack shows the channel's current name in place of this.
-    groupTitle: ({ chatId, threadTs }) => (threadTs === null ? null : `<#${chatId}>`),
+    groupTitle: ({ key, chatId }) => (isDmKey(key) ? null : `<#${chatId}>`),
     async post(botId, to, view) {
       const app = required(botId);
       try {

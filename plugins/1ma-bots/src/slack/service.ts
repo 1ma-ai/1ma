@@ -333,14 +333,18 @@ export function createSlack(host: SlackHost) {
     const parts = chunkMarkdown(shown);
     if (parts?.length === 0) return;
     if (parts === null || parts.length > PARTS_MAX) {
-      sends.before();
-      await api.upload({
-        channel,
-        threadTs,
-        name: "reply.md",
-        content: shown,
-        comment: [...(title === null ? [] : [title]), buildReplyDocumentSummary(shown)].join("\n"),
-      });
+      await api.upload(
+        {
+          channel,
+          threadTs,
+          name: "reply.md",
+          content: shown,
+          comment: [...(title === null ? [] : [title]), buildReplyDocumentSummary(shown)].join(
+            "\n",
+          ),
+        },
+        () => sends.before(),
+      );
       sends.sent();
       return;
     }
@@ -622,9 +626,10 @@ export function createSlack(host: SlackHost) {
       host.botOfThread(linked.threadId) === app.botId &&
       store.conversation(key)?.threadId === linked.threadId;
     let sent = full;
-    // The owner's own words and nothing quoted from others; a result posted in
-    // a channel may quote anyone there.
-    const owned = person === null && !bare && (results === null || !inChannel);
+    // The owner's own words and nothing quoted from others; a posted result
+    // may quote anyone.
+    const owned = person === null && !bare && results === null;
+    const dmThread = !inChannel && message.root !== ts ? message.root : null;
     // What the task now holds and the message's claim are kept together, so a
     // stop between them cannot hand the message over again after a restart.
     const claimed = (keep: () => void) =>
@@ -642,7 +647,7 @@ export function createSlack(host: SlackHost) {
       const attached = files.length === 0 ? [] : await host.attachTo(linked.threadId, files);
       if (!stillLinked()) return "gone";
       if (!allowed()) return "denied";
-      store.noteInput(inputHash(full), app.botId, key, host.now(), owned, requester);
+      store.noteInput(inputHash(full), app.botId, key, host.now(), owned, requester, dmThread);
       await host.sendToThread(linked.threadId, full, attached);
       claimed(() => {
         store.touch(key, linked.threadId, host.now(), language);
@@ -670,7 +675,7 @@ export function createSlack(host: SlackHost) {
         sent = compose(before.lines, note);
       }
       const alone = owned && (before === null || before.lines.length === 0);
-      store.noteInput(inputHash(sent), app.botId, key, host.now(), alone, requester);
+      store.noteInput(inputHash(sent), app.botId, key, host.now(), alone, requester, dmThread);
       const named = [kept, before?.first ?? "", files[0]?.name ?? ""].find((each) => each !== "");
       const title = text.title((named ?? "").replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX));
       const threadId = await host.startThread(app.botId, sent, title, files, allowed);
@@ -907,7 +912,7 @@ export function createSlack(host: SlackHost) {
     const mentioned = place !== null && (mention || new RegExp(own, "u").test(raw));
     const cleaned = place === null ? raw : raw.replace(new RegExp(own, "gu"), " ");
     const words = (slackMarkupShownText(cleaned)?.text ?? cleaned).trim();
-    const root = place === null ? ts : (textOf(field(event, "thread_ts")) ?? ts);
+    const root = textOf(field(event, "thread_ts")) ?? ts;
     const files = filesOf(event);
     const message: Incoming = { user, channel, ts, root, place, words, files, mentioned };
     const empty = words === "" && files.length === 0;
@@ -1482,16 +1487,20 @@ export function createSlack(host: SlackHost) {
     channel: string,
     threadTs: string | null,
     file: OutFile,
+    before = () => {},
   ) => {
     try {
       await watched(app, () =>
-        apiOf(app).upload({
-          channel,
-          threadTs,
-          name: file.name,
-          content: file.bytes,
-          comment: file.caption === null ? null : redactLocalPaths(file.caption),
-        }),
+        apiOf(app).upload(
+          {
+            channel,
+            threadTs,
+            name: file.name,
+            content: file.bytes,
+            comment: file.caption === null ? null : redactLocalPaths(file.caption),
+          },
+          before,
+        ),
       );
     } catch (error) {
       if (error instanceof SlackApiError)
@@ -1551,7 +1560,11 @@ export function createSlack(host: SlackHost) {
         return {
           kind: "chat",
           where: `slack:${key}:${app.botToken}`,
-          send: (file) => sendFile(app, chatId, threadTs, file),
+          send: (file) =>
+            sendFile(app, chatId, threadTs, file, () => {
+              if (tasks.destination(threadId) == null)
+                throw new BotsError("forbidden", fileText.notThisTurn);
+            }),
         };
       }
       const turn = await turnWriter(threadId, botId);
