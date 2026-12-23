@@ -71,7 +71,8 @@ export interface ChatTurn {
   place: ChatPlace;
   // The owner's own private chat with the bot.
   ownerChat: boolean;
-  // Null when several people wrote it.
+  // Null when several people wrote it, or it came from several threads of a
+  // direct chat: nobody knows which of them asked.
   writer: ChatWriter | null;
   // Every message holds only its writer's words, nothing quoted from others.
   ownWords: boolean;

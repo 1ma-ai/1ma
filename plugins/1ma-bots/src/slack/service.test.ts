@@ -3282,6 +3282,26 @@ describe("channels in Slack", () => {
     expect(next).toContain("Two more");
   });
 
+  it("leaves a request to 1ma when one turn took two threads of a direct chat", async () => {
+    const t = await channels();
+    const routines = withBot(t);
+    const [one, two] = ["1700000000.000100", "1700000000.000200"];
+    await t.direct("a digest every day at nine", { thread_ts: one });
+    await t.direct("and one here at noon", { thread_ts: two });
+    const given = [...t.started, ...t.sentToThreads].map((each) => each.message);
+    expect(given).toHaveLength(2);
+    const groups = given.map((text) => [{ type: "text", text }]);
+    t.turns.set("thr_s1", [{ originPluginId: PLUGIN, groups }]);
+    t.slack.calls.splice(0);
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toBeNull();
+    expect(routines()).toEqual([]);
+    expect(t.calls("chat.postMessage")).toEqual([]);
+    // The second one alone is on in its own thread.
+    t.turns.set("thr_s1", t.slackTurn(given[1]!));
+    expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: true });
+    expect(t.calls("chat.postMessage")[0]!.args).toMatchObject({ channel: DM, thread_ts: two });
+  });
+
   it("treats a thread of a person's direct chat as private", async () => {
     const t = await channels();
     const routines = withBot(t);

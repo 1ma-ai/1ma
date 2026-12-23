@@ -70,6 +70,8 @@ export function slackSchedules(
         }),
       );
       const [requester = null] = requesters.values();
+      const threads = new Set(inputs.map((hash) => store.threadOfInput(hash, botId)));
+      const [thread = null] = threads;
       return {
         id: inputs.join(),
         place: {
@@ -78,12 +80,12 @@ export function slackSchedules(
           chatId: conversation.channel,
           // A direct chat is one conversation; its schedule keeps to the
           // thread there that asked.
-          threadTs: conversation.threadTs ?? store.threadOfInput(inputs.at(-1) ?? "", botId),
+          threadTs: conversation.threadTs ?? thread,
         },
         ownerChat:
           conversation.threadTs === null &&
           store.personByChannel(botId, conversation.channel) === null,
-        writer: requesters.size === 1 ? writerOf(app, requester) : null,
+        writer: requesters.size === 1 && threads.size === 1 ? writerOf(app, requester) : null,
         ownWords: ledger.allOwnWords(botId, inputs),
       };
     },
