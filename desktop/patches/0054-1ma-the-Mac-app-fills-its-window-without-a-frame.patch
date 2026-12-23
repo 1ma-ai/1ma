@@ -16,12 +16,12 @@ after the sidebar button.
  apps/app/src/components/layout/AppLayout.tsx  |  9 +-
  .../layout/windowTopLeftReserve.test.ts       |  5 +-
  .../components/layout/windowTopLeftReserve.ts |  5 +-
- .../ThreadSecondaryPanel.test.ts              |  5 +-
+ .../ThreadSecondaryPanel.test.ts              | 20 ++++-
  .../secondary-panel/ThreadSecondaryPanel.tsx  |  6 +-
  .../components/sidebar/SidebarChrome.test.tsx | 86 +++++++++++++++++++
  .../src/components/sidebar/SidebarChrome.tsx  | 21 ++++-
  apps/app/src/lib/bb-desktop.ts                |  2 +
- 9 files changed, 134 insertions(+), 16 deletions(-)
+ 9 files changed, 150 insertions(+), 15 deletions(-)
  create mode 100644 apps/app/src/components/sidebar/SidebarChrome.test.tsx
 
 diff --git a/apps/app/src/components/layout/AppLayout.plugin-panel-header.test.tsx b/apps/app/src/components/layout/AppLayout.plugin-panel-header.test.tsx
@@ -137,18 +137,19 @@ index dd3fef8..56fc9a3 100644
    return reserveMacosTrafficLights
      ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
 diff --git a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.test.ts b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.test.ts
-index 423e337..46f7760 100644
+index 423e337..74226bc 100644
 --- a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.test.ts
 +++ b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.test.ts
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  import { describe, expect, it } from "vitest";
  import { resolveCollapsedPanelTrafficLightReserveClassName } from "./ThreadSecondaryPanel";
  import {
++  BROWSER_COLLAPSED_HEADER_RESERVE_CLASS,
 +  MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS,
    MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
    MACOS_TITLE_BAR_COLLAPSED_SIDEBAR_RESERVE_CLASS,
  } from "@/lib/bb-desktop";
-@@ -21,13 +22,13 @@ describe("resolveCollapsedPanelTrafficLightReserveClassName", () => {
+@@ -21,12 +23,28 @@ describe("resolveCollapsedPanelTrafficLightReserveClassName", () => {
      );
    });
  
@@ -159,11 +160,25 @@ index 423e337..46f7760 100644
          ...base,
          sidebarKeepsCollapsedRail: true,
        }),
--    ).toBe(false);
 +    ).toBe(MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS);
++  });
++
++  it("clears the sidebar button where no window buttons show", () => {
++    expect(
++      resolveCollapsedPanelTrafficLightReserveClassName({
++        ...base,
++        reserveMacosTrafficLights: false,
++      }),
++    ).toBe(BROWSER_COLLAPSED_HEADER_RESERVE_CLASS);
++    expect(
++      resolveCollapsedPanelTrafficLightReserveClassName({
++        ...base,
++        reserveMacosTrafficLights: false,
++        sidebarKeepsCollapsedRail: true,
++      }),
+     ).toBe(false);
    });
  
-   it("clears the title bar controls when a full-width framed panel sits beside a collapsed rail", () => {
 diff --git a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx
 index 24c96a1..81b2cc7 100644
 --- a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx

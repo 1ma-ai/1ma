@@ -1719,6 +1719,28 @@ describe("1ma-sidebar with the bots block", () => {
         const rowEnd = Math.max(...row.map(([, box]) => box.y + box.height));
         assert.ok((await boxOf(newTask)).y >= rowEnd, "New task has its own row below");
 
+        // As narrow as it could be with the frame before the servers went away.
+        const narrow = Math.ceil((await boxOf(servers)).width) + 200;
+        await page.evaluate((newValue) => {
+          const key = "bb.sidebar.width";
+          localStorage.setItem(key, newValue);
+          dispatchEvent(new StorageEvent("storage", { key, newValue, storageArea: localStorage }));
+        }, String(narrow));
+        await waitFor(
+          `the ${narrow}px sidebar (${navigation})`,
+          10 * SECOND,
+          async () => Math.abs((await boxOf(sidebar)).width - narrow) <= 1,
+          250,
+        );
+        await servers.waitFor({ timeout: 10 * SECOND });
+        await screenshot(page, `mac-${navigation}-narrow`);
+        const switchBox = await boxOf(servers);
+        assert.ok(
+          switchBox.x + switchBox.width <=
+            (await boxOf(sidebar.getByRole("button", { name: /^Go back/ }))).x,
+          "back starts after the servers in a narrow sidebar",
+        );
+
         await threadLink(page, fixture.plain).click();
         await page.waitForURL(new RegExp(fixture.plain), { timeout: 10 * SECOND });
         await toggle.click();
@@ -1734,6 +1756,28 @@ describe("1ma-sidebar with the bots block", () => {
           250,
         );
         await screenshot(page, `mac-${navigation}-collapsed`);
+
+        const panel = page.getByTestId("thread-secondary-panel-top-chrome");
+        const firstTab = panel.getByRole("button", { name: "Show task info panel" });
+        await page.getByRole("button", { name: /^Show right panel/ }).click();
+        await panel.getByRole("button", { name: "Maximize pane" }).click();
+        for (const size of ["window", "full-screen"]) {
+          if (size === "full-screen") {
+            await page.evaluate(() => window.enterFullScreen());
+            await waitFor(
+              `the sidebar button in the corner (${navigation})`,
+              10 * SECOND,
+              async () => (await boxOf(toggle)).x === 0,
+              250,
+            );
+          }
+          // A trial click waits until the tab stands still and nothing covers it.
+          await firstTab.click({ trial: true, timeout: 10 * SECOND });
+          const button = await boxOf(toggle);
+          const gap = (await boxOf(firstTab)).x - (button.x + button.width);
+          assert.ok(gap >= 0 && gap <= 48, `the first panel tab starts ${gap}px after (${size})`);
+          await screenshot(page, `mac-${navigation}-panel-${size}`);
+        }
         assert.deepEqual(problems, []);
       } finally {
         await context.close();

@@ -213,6 +213,17 @@ describe("desktop", () => {
     await waitFor(() => expect(frame().style.visibility).toBe(""));
   });
 
+  // Back's icon stands 6px inside its button, so the two may almost touch.
+  it("shows right up to the history buttons, but not over them", async () => {
+    const back = plainHeader().querySelector("button")!;
+    setRect(back, 260, 8);
+    await mountDesktop();
+    expect(frame().style.visibility).toBe("");
+    setRect(back, 259, 8);
+    back.className = "moved";
+    await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
+  });
+
   it("reserves a populated provider slot only in the active sidebar header", async () => {
     const row = plainHeader();
     const hidden = row.cloneNode(true) as HTMLElement;
