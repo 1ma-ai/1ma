@@ -10,18 +10,20 @@ edge, as it does in a browser.
 Without the title strip the window's buttons share the first row with the
 sidebar button and the history buttons, so a navigation's header controls get
 their own row below, and beside a collapsed icon rail a page's title starts
-after the sidebar button.
+after the sidebar button. A right panel over the whole width follows the page
+title's rule, so its first tab clears the sidebar button in full screen too,
+and in a browser, where the button used to cover it.
 ---
  .../AppLayout.plugin-panel-header.test.tsx    | 11 +++
  apps/app/src/components/layout/AppLayout.tsx  |  9 +-
  .../layout/windowTopLeftReserve.test.ts       |  5 +-
  .../components/layout/windowTopLeftReserve.ts |  5 +-
  .../ThreadSecondaryPanel.test.ts              | 20 ++++-
- .../secondary-panel/ThreadSecondaryPanel.tsx  |  6 +-
+ .../secondary-panel/ThreadSecondaryPanel.tsx  | 17 ++--
  .../components/sidebar/SidebarChrome.test.tsx | 86 +++++++++++++++++++
  .../src/components/sidebar/SidebarChrome.tsx  | 21 ++++-
  apps/app/src/lib/bb-desktop.ts                |  2 +
- 9 files changed, 150 insertions(+), 15 deletions(-)
+ 9 files changed, 157 insertions(+), 19 deletions(-)
  create mode 100644 apps/app/src/components/sidebar/SidebarChrome.test.tsx
 
 diff --git a/apps/app/src/components/layout/AppLayout.plugin-panel-header.test.tsx b/apps/app/src/components/layout/AppLayout.plugin-panel-header.test.tsx
@@ -180,26 +182,38 @@ index 423e337..74226bc 100644
    });
  
 diff --git a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx
-index 24c96a1..81b2cc7 100644
+index 24c96a1..71100d8 100644
 --- a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx
 +++ b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx
-@@ -59,6 +59,7 @@ import {
-   CHROME_ROW_CLASS,
-   getBbDesktopInfo,
-   MACOS_CHROME_CONTROL_AXIS_CLASS,
-+  MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS,
-   MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
-   MACOS_TITLE_BAR_COLLAPSED_SIDEBAR_RESERVE_CLASS,
-   MACOS_TITLE_BAR_BAND_CLASS,
-@@ -161,8 +162,9 @@ export function resolveCollapsedPanelTrafficLightReserveClassName({
+@@ -19,6 +19,7 @@ import { TabVisibleContext } from "./tab-visibility";
+ import { Panel, PanelResizeHandle } from "react-resizable-panels";
+ import { Button } from "@bb/shared-ui/button";
+ import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
++import { resolveWindowTopLeftReserveClassName } from "@/components/layout/windowTopLeftReserve";
+ import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@bb/shared-ui/chrome-style-tokens";
+ import { COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
+ import { cn } from "@bb/shared-ui/lib/utils";
+@@ -156,13 +157,17 @@ export function resolveCollapsedPanelTrafficLightReserveClassName({
+       MACOS_TITLE_BAR_COLLAPSED_SIDEBAR_RESERVE_CLASS
+     );
+   }
+-  if (!reserveMacosTrafficLights) return false;
+-  if (renderAsDrawer) return MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS;
++  if (renderAsDrawer) {
++    return reserveMacosTrafficLights && MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS;
++  }
    return (
-     isConversationCollapsed &&
-     isSidebarShowing === false &&
+-    isConversationCollapsed &&
+-    isSidebarShowing === false &&
 -    !sidebarKeepsCollapsedRail &&
 -    MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
-+    (sidebarKeepsCollapsedRail
-+      ? MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS
-+      : MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS)
++    resolveWindowTopLeftReserveClassName({
++      isCompactViewport: false,
++      isSidebarShowing: isSidebarShowing !== false,
++      ownsWindowTopLeft: isConversationCollapsed,
++      reserveMacosTrafficLights,
++      sidebarKeepsCollapsedRail,
++    }) ?? false
    );
  }
  

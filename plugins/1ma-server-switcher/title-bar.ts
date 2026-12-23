@@ -12,6 +12,8 @@ const historySelectors = ['button[aria-label="Go back"]', 'button[aria-label="Go
 const anchors = [sidebarSelector, panelSelector, triggerSelector, rowSelector].join(",");
 const content = '[data-sidebar="content"], main';
 const gap = 10;
+// The history buttons bring their own space: their icons stand 6px inside them.
+const historyGap = 2;
 
 function findPlace(box: HTMLElement, tracked: Set<Element>): Place | null {
   const sidebar = document.querySelector(sidebarSelector);
@@ -29,8 +31,8 @@ function findPlace(box: HTMLElement, tracked: Set<Element>): Place | null {
   const left = toggle.right + gap;
   const top = toggle.top + toggle.height / 2;
   const size = box.getBoundingClientRect();
-  const end = left + size.width + gap;
-  if (end > panel.getBoundingClientRect().right) return null;
+  const right = left + size.width;
+  if (right + gap > panel.getBoundingClientRect().right) return null;
   if (sidebar.closest(framedSelector)) return { left, top };
 
   const row = Array.from(panel.querySelectorAll(rowSelector)).find((candidate) => {
@@ -40,13 +42,13 @@ function findPlace(box: HTMLElement, tracked: Set<Element>): Place | null {
   });
   if (!row) return null;
 
-  function overlaps(element: Element) {
+  function overlaps(element: Element, space: number) {
     tracked.add(element);
     const rect = element.getBoundingClientRect();
     return (
       rect.width > 0 &&
       rect.height > 0 &&
-      rect.left < end &&
+      rect.left < right + space &&
       rect.right > left - gap &&
       rect.top < top + size.height / 2 &&
       rect.bottom > top - size.height / 2
@@ -57,12 +59,12 @@ function findPlace(box: HTMLElement, tracked: Set<Element>): Place | null {
     const button = Array.from(row.querySelectorAll(selector)).find(
       (item) => !item.closest(slotSelector),
     );
-    if (!button || overlaps(button)) return null;
+    if (!button || overlaps(button, historyGap)) return null;
   }
   const slot = row.querySelector(slotSelector);
   if (slot) {
     const contentRoot = slot.querySelector(pluginMountSelector) ?? slot;
-    if (contentRoot.hasChildNodes() && overlaps(slot)) return null;
+    if (contentRoot.hasChildNodes() && overlaps(slot, gap)) return null;
   }
   return { left, top };
 }
