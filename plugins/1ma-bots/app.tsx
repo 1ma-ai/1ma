@@ -15,6 +15,7 @@ import { RoutineCard } from "./src/ui/routine-card.js";
 import { ThreadRoutinesSection } from "./src/ui/routine-pages.js";
 import { seenThread, topMove } from "./src/ui/seen.js";
 import { ThreadBotRow } from "./src/ui/thread-bot-row.js";
+import { ForgetUnusedBot } from "./src/ui/unused-bot.js";
 
 export default definePluginApp((app) => {
   app.slots.navPanel({
@@ -24,6 +25,7 @@ export default definePluginApp((app) => {
     path: PANEL_PATH,
     component: BotsPanel,
   });
+  app.slots.experimental_appOverlay({ id: "forget-unused-bot", component: ForgetUnusedBot });
   app.slots.pendingInteraction({ id: ROUTINE_CARD, component: RoutineCard });
   app.slots.experimental_threadInfoRow({
     id: "thread-bot",

@@ -15,7 +15,7 @@ Give recurring work a named AI bot with its own instructions, memory, work areas
 - A bot can have its own Slack app: ask it to connect Slack, paste the app configuration token from api.slack.com into the secure form and click Allow on the link it gives. Your direct messages to the app become the bot's tasks and its answers come back in Slack. The tokens stay with 1ma.
 - Bots archive their finished tasks themselves and can bring them back. A bot's task is deleted for good a month after its last change in the archive; until then you restore it in Settings → Archived tasks.
 
-Type `@` and the first letters of a bot’s name in New task to start with that bot’s memory, instructions and tools. The sidebar **+** and the bot page’s **New task** also select its project and seed an empty draft. Use the normal model and workplace pickers. In an existing task a mention supplies the bot’s name and role for that turn. Use **Assign** to transfer the task.
+Type `@` and the first letters of a bot’s name in New task to start with that bot’s memory, instructions and tools. The sidebar **+** and the bot page’s **New task** also select its project and seed an empty draft. A bot left there without a word is gone once you come back from a task or open the app again. Use the normal model and workplace pickers. In an existing task a mention supplies the bot’s name and role for that turn. Use **Assign** to transfer the task.
 
 ## How it works
 

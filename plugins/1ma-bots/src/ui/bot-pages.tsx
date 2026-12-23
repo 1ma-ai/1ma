@@ -36,6 +36,7 @@ import {
   RoutinePage,
   RoutinesToolbarAndList,
 } from "./routine-pages.js";
+import { isBotMention } from "./unused-bot.js";
 
 export { PANEL_PATH };
 
@@ -537,12 +538,7 @@ function useOpenCoworkerDraft() {
         toast.error(strings.unavailable);
         return;
       }
-      const coworkers = composer.draft.mentions.filter(
-        (mention) =>
-          mention.kind === "plugin" &&
-          mention.pluginId === "1ma-bots" &&
-          mention.provider === coworkerProvider,
-      );
+      const coworkers = composer.draft.mentions.filter(isBotMention);
       if (coworkers.some((mention) => mention.kind === "plugin" && mention.id !== bot.id)) {
         toast.error(strings.otherCoworker);
         navigate.toCompose({ focusPrompt: true });
