@@ -1,0 +1,237 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Wed, 23 Dec 2026 14:50:26 +0100
+Subject: [PATCH] 1ma: a queued message outlives its sender
+
+A message between tasks waits in the receiver's queue while the receiver is
+busy. bb checked the sender again on delivery, so once the sender was deleted
+the message could never leave: every automatic attempt and every "Send now"
+failed with "Sender thread is invalid", and its text never reached the agent.
+
+The sender is checked when the message is queued. Delivery from the queue now
+keeps the stored sender, whether its thread is marked deleted or already
+removed. A new message that names a deleted sender is still refused.
+---
+ .../src/services/threads/dispatch-attempt.ts  |  3 +
+ .../src/services/threads/thread-send.ts       |  6 ++
+ .../test/public/public-thread-data.test.ts    | 75 +++++++++++++++++++
+ .../test/threads/queue-drain-failure.test.ts  | 38 ++++++++++
+ 4 files changed, 122 insertions(+)
+
+diff --git a/apps/server/src/services/threads/dispatch-attempt.ts b/apps/server/src/services/threads/dispatch-attempt.ts
+index a0387da..f7a4d3e 100644
+--- a/apps/server/src/services/threads/dispatch-attempt.ts
++++ b/apps/server/src/services/threads/dispatch-attempt.ts
+@@ -435,7 +435,9 @@ async function runDispatchAttempt(
+     payload = { ...payload, input };
+     args = { ...args, payload };
+   }
++  const senderAcceptedWhenQueued = args.source.kind === "drain";
+   const senderThreadId = resolveMessageSenderThreadId(deps, {
++    acceptedWhenQueued: senderAcceptedWhenQueued,
+     ...(payload.senderThreadId !== undefined
+       ? { senderThreadId: payload.senderThreadId }
+       : {}),
+@@ -879,6 +881,7 @@ async function runDispatchAttempt(
+       environment,
+       originPluginId: args.originPluginId,
+       payload: resolvedPayload,
++      senderAcceptedWhenQueued,
+       senderUserId: args.senderUserId,
+       thread,
+       trigger: args.trigger,
+diff --git a/apps/server/src/services/threads/thread-send.ts b/apps/server/src/services/threads/thread-send.ts
+index ec7c7db..30a592b 100644
+--- a/apps/server/src/services/threads/thread-send.ts
++++ b/apps/server/src/services/threads/thread-send.ts
+@@ -110,6 +110,7 @@ interface SendThreadMessageArgs {
+   };
+   originPluginId: string | null;
+   payload: SendThreadMessagePayload;
++  senderAcceptedWhenQueued?: boolean;
+   senderUserId: string | null;
+   systemNotice?: QueuedMessageSystemNotice;
+   thread: Thread;
+@@ -117,6 +118,7 @@ interface SendThreadMessageArgs {
+ }
+ 
+ interface ResolveMessageSenderArgs {
++  acceptedWhenQueued?: boolean;
+   senderThreadId?: string;
+   targetThread: Thread;
+ }
+@@ -310,6 +312,9 @@ export function resolveMessageSenderThreadId(
+   if (!args.senderThreadId || args.senderThreadId === args.targetThread.id) {
+     return null;
+   }
++  if (args.acceptedWhenQueued === true) {
++    return args.senderThreadId;
++  }
+ 
+   const senderThread = getThread(deps.db, args.senderThreadId);
+   if (!senderThread) {
+@@ -553,6 +558,7 @@ async function sendThreadMessageWithoutContextClear(
+     ensureThreadCanStartRequest(thread);
+   }
+   const senderThreadId = resolveMessageSenderThreadId(deps, {
++    acceptedWhenQueued: args.senderAcceptedWhenQueued,
+     senderThreadId: payload.senderThreadId,
+     targetThread: thread,
+   });
+diff --git a/apps/server/test/public/public-thread-data.test.ts b/apps/server/test/public/public-thread-data.test.ts
+index af0da37..1a31f9e 100644
+--- a/apps/server/test/public/public-thread-data.test.ts
++++ b/apps/server/test/public/public-thread-data.test.ts
+@@ -4,6 +4,7 @@ import {
+   createQueuedThreadMessageId,
+   createThreadSection,
+   deleteQueuedThreadMessage,
++  deleteThread,
+   deleteThreadEventSuffixInTransaction,
+   environments,
+   events,
+@@ -14,6 +15,7 @@ import {
+   insertEvents,
+   listQueuedThreadMessages,
+   getThread,
++  markThreadDeleted,
+   queuedThreadMessages,
+   reorderQueuedThreadMessage,
+   setQueuedThreadMessageGroupBoundary,
+@@ -3037,6 +3039,79 @@ describe("public thread data routes", () => {
+     });
+   });
+ 
++  it.each(["marked deleted", "removed"] as const)(
++    "delivers a queued message whose sender was %s while it waited",
++    async (senderState) => {
++      await withTestHarness(async (harness) => {
++        const { project, thread } = seedThreadFixture(harness);
++        const senderThread = seedThread(harness.deps, {
++          projectId: project.id,
++        });
++        const send = () =>
++          harness.app.request(`/api/v1/threads/${thread.id}/send`, {
++            method: "POST",
++            headers: { "content-type": "application/json" },
++            body: JSON.stringify({
++              input: [{ type: "text", text: "Sent after the deletion" }],
++              mode: "queue-if-active",
++              senderThreadId: senderThread.id,
++            }),
++          });
++        const queuedMessage = seedQueuedMessage(harness.deps, {
++          threadId: thread.id,
++          content: textInput("The review is ready"),
++          senderThreadId: senderThread.id,
++          waitingOn: { kind: "thread-busy" },
++        });
++        if (senderState === "removed") {
++          deleteThread(harness.db, harness.deps.hub, senderThread.id);
++          expect(getThread(harness.db, senderThread.id)).toBeNull();
++        } else {
++          markThreadDeleted(harness.db, harness.deps.hub, {
++            threadId: senderThread.id,
++          });
++        }
++
++        expect((await send()).status).toBe(400);
++
++        const sendNow = await harness.app.request(
++          `/api/v1/threads/${thread.id}/queued-messages/${queuedMessage.id}/send`,
++          {
++            method: "POST",
++            headers: { "content-type": "application/json" },
++            body: JSON.stringify({ mode: "auto" }),
++          },
++        );
++        expect(sendNow.status).toBe(200);
++        expect(getQueuedThreadMessage(harness.db, queuedMessage.id)).toBeNull();
++        const requested = harness.db
++          .select({ data: events.data })
++          .from(events)
++          .where(
++            and(
++              eq(events.threadId, thread.id),
++              eq(events.type, "client/turn/requested"),
++            ),
++          )
++          .all()
++          .map((event) =>
++            clientTurnRequestedDataSchema.parse(JSON.parse(event.data)),
++          );
++        expect(requested).toHaveLength(1);
++        expect(requested[0]).toMatchObject({
++          initiator: "agent",
++          senderThreadId: senderThread.id,
++        });
++        expect(requested[0]!.input[0]?.text).toBe(
++          renderTemplate("agentThreadMessage", {
++            messageText: "The review is ready",
++            senderThreadId: senderThread.id,
++          }),
++        );
++      });
++    },
++  );
++
+   it("reorders thread queued messages", async () => {
+     await withTestHarness(async (harness) => {
+       const { host } = seedHostSession(harness.deps, {
+diff --git a/apps/server/test/threads/queue-drain-failure.test.ts b/apps/server/test/threads/queue-drain-failure.test.ts
+index d5a41c0..32f3759 100644
+--- a/apps/server/test/threads/queue-drain-failure.test.ts
++++ b/apps/server/test/threads/queue-drain-failure.test.ts
+@@ -1,7 +1,9 @@
+ import {
+   claimQueuedThreadMessageGroup,
++  deleteQueuedThreadMessage,
+   getQueuedThreadMessage,
+   listQueuedThreadMessages,
++  markThreadDeleted,
+   setQueuedThreadMessageFailureReason,
+ } from "@bb/db";
+ import { turnRequestEventDataSchema } from "@bb/domain";
+@@ -372,6 +374,42 @@ describe("host-connected queue dispatch", () => {
+   });
+ });
+ 
++describe("a queued message whose sender is gone", () => {
++  it("is delivered by the automatic drain", async () => {
++    await withTestHarness(async (harness) => {
++      const { row: ownRow, thread } = seedQueuedRow(harness, {
++        hostConnected: true,
++        hostName: "M4",
++      });
++      deleteQueuedThreadMessage(harness.db, harness.deps.hub, ownRow.id);
++      seedThreadRuntimeState(harness.deps, {
++        environmentId: thread.environmentId,
++        providerThreadId: "receiving-thread",
++        threadId: thread.id,
++      });
++      const sender = seedThread(harness.deps, { projectId: thread.projectId });
++      const row = seedQueuedMessage(harness.deps, {
++        threadId: thread.id,
++        content: textInput("The review is ready"),
++        senderThreadId: sender.id,
++        waitingOn: { kind: "thread-busy" },
++      });
++      markThreadDeleted(harness.db, harness.deps.hub, { threadId: sender.id });
++
++      await runQueuedMessageDispatch(harness.deps, {
++        kind: "thread-ready",
++        threadId: thread.id,
++      });
++
++      expect(getQueuedThreadMessage(harness.db, row.id)).toBeNull();
++      expect(turnRequests(harness, thread.id).at(-1)).toMatchObject({
++        initiator: "agent",
++        senderThreadId: sender.id,
++      });
++    });
++  });
++});
++
+ describe("recordQueuedMessageDrainFailure", () => {
+   it("hides a failed row from the wakes that are not its booked retry", async () => {
+     await withTestHarness(async (harness) => {
