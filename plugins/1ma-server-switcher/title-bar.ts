@@ -12,6 +12,8 @@ const historySelectors = ['button[aria-label="Go back"]', 'button[aria-label="Go
 const anchors = [sidebarSelector, panelSelector, triggerSelector, rowSelector].join(",");
 const content = '[data-sidebar="content"], main';
 const gap = 10;
+// Enough beside a button when the row is short: its icon stands 6px inside it.
+const tightGap = 2;
 
 function findPlace(box: HTMLElement, tracked: Set<Element>): Place | null {
   const sidebar = document.querySelector(sidebarSelector);
@@ -26,12 +28,10 @@ function findPlace(box: HTMLElement, tracked: Set<Element>): Place | null {
   if (!trigger || !panel || sidebar?.getAttribute("data-state") !== "expanded") return null;
 
   const toggle = trigger.getBoundingClientRect();
-  const left = toggle.right + gap;
   const top = toggle.top + toggle.height / 2;
   const size = box.getBoundingClientRect();
-  const end = left + size.width + gap;
-  if (end > panel.getBoundingClientRect().right) return null;
-  if (sidebar.closest(framedSelector)) return { left, top };
+  if (toggle.right + gap + size.width + gap > panel.getBoundingClientRect().right) return null;
+  if (sidebar.closest(framedSelector)) return { left: toggle.right + gap, top };
 
   const row = Array.from(panel.querySelectorAll(rowSelector)).find((candidate) => {
     if (candidate.closest(content)) return false;
@@ -40,31 +40,37 @@ function findPlace(box: HTMLElement, tracked: Set<Element>): Place | null {
   });
   if (!row) return null;
 
-  function overlaps(element: Element) {
+  const obstacles: Array<{ rect: DOMRect; space: number }> = [];
+  function avoid(element: Element, space: number) {
     tracked.add(element);
     const rect = element.getBoundingClientRect();
-    return (
+    if (
       rect.width > 0 &&
       rect.height > 0 &&
-      rect.left < end &&
-      rect.right > left - gap &&
+      rect.right > toggle.right &&
       rect.top < top + size.height / 2 &&
       rect.bottom > top - size.height / 2
-    );
+    ) {
+      obstacles.push({ rect, space });
+    }
   }
   for (const selector of historySelectors) {
     // A provider can render similarly labelled controls inside its own slot.
     const button = Array.from(row.querySelectorAll(selector)).find(
       (item) => !item.closest(slotSelector),
     );
-    if (!button || overlaps(button)) return null;
+    if (!button) return null;
+    avoid(button, tightGap);
   }
   const slot = row.querySelector(slotSelector);
   if (slot) {
     const contentRoot = slot.querySelector(pluginMountSelector) ?? slot;
-    if (contentRoot.hasChildNodes() && overlaps(slot)) return null;
+    if (contentRoot.hasChildNodes()) avoid(slot, gap);
   }
-  return { left, top };
+  const left = [toggle.right + gap, toggle.right + tightGap].find((start) =>
+    obstacles.every(({ rect, space }) => start + size.width + space <= rect.left),
+  );
+  return left === undefined ? null : { left, top };
 }
 
 export function observeTitleBar(box: HTMLElement, place: (next: Place | null) => void) {

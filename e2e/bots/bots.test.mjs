@@ -49,16 +49,20 @@ import {
   waitTurns,
 } from "./harness.mjs";
 import {
+  boxOf,
   expandBot,
   foldedBots,
   fontOf,
   gapAbove,
   iconOf,
   launch,
+  MAC_WINDOW_BUTTONS,
+  pageTitleLeft,
   parentRowGeometry,
   openApp,
   pixelAt,
   screenshot,
+  selectNavigation,
   groupsOf,
   selectSidebar,
   setFoldedBots,
@@ -1671,6 +1675,122 @@ describe("1ma-sidebar with the bots block", () => {
       await context.close();
     }
   });
+
+  // Owner, 23.12.2026: no strips of window around the app on a Mac, in either
+  // form of the navigation.
+  for (const navigation of ["top-list", "rail"]) {
+    it(`fills the Mac app's window to its edges, its controls in one row (${navigation})`, async () => {
+      await selectNavigation(navigation);
+      const { context, page, problems } = await openApp(browser, "dark", { inMacApp: true });
+      try {
+        await waitDrawn(page, threadLink(page, fixture.plain), `mac-${navigation}`);
+        const sidebar = page.locator('[data-side="left"] [data-sidebar="panel"]');
+        const toggle = page.getByTestId("app-desktop-sidebar-trigger").getByRole("button");
+        const servers = page.getByRole("group", { name: "1ma server" });
+        const newTask =
+          navigation === "rail"
+            ? page.getByTestId("sidebar-header-slot").getByRole("button").first()
+            : page.locator('[data-sidebar-navigation-item="__bb__/new-thread"]');
+        await waitDrawn(page, servers, `mac-${navigation}-servers`);
+        await screenshot(page, `mac-${navigation}`);
+
+        const { x, y, height } = await boxOf(sidebar);
+        assert.deepEqual(
+          { x, y, height },
+          { x: 0, y: 0, height: VIEWPORT.height },
+          "the sidebar runs from edge to edge",
+        );
+        const row = [
+          ["window buttons", MAC_WINDOW_BUTTONS],
+          ["sidebar button", await boxOf(toggle)],
+          ["servers", await boxOf(servers)],
+          ["back", await boxOf(sidebar.getByRole("button", { name: /^Go back/ }))],
+          ["forward", await boxOf(sidebar.getByRole("button", { name: /^Go forward/ }))],
+        ];
+        for (const [index, [name, box]] of row.entries()) {
+          if (index === 0) continue;
+          const [before, left] = row[index - 1];
+          assert.ok(left.x + left.width <= box.x, `${name} starts after ${before}`);
+          assert.ok(
+            Math.abs(left.y + left.height / 2 - (box.y + box.height / 2)) <= 1,
+            `${name} is level with ${before}`,
+          );
+        }
+        const rowEnd = Math.max(...row.map(([, box]) => box.y + box.height));
+        assert.ok((await boxOf(newTask)).y >= rowEnd, "New task has its own row below");
+
+        // As narrow as it could be with the frame before the servers went away:
+        // the frame put the list, not the rail, 8px to the right.
+        const narrow =
+          Math.ceil((await boxOf(servers)).width) + (navigation === "rail" ? 200 : 192);
+        const edge = page.getByTestId("app-sidebar-resize-handle");
+        await edge.hover();
+        const grip = await boxOf(edge);
+        const { width } = await boxOf(sidebar);
+        await page.mouse.down();
+        await page.mouse.move(grip.x + grip.width / 2 + narrow - width, grip.y + grip.height / 2, {
+          steps: 4,
+        });
+        await waitFor(
+          `the ${narrow}px sidebar (${navigation})`,
+          10 * SECOND,
+          async () => Math.abs((await boxOf(sidebar)).width - narrow) <= 1,
+          250,
+        );
+        await page.mouse.up();
+        await servers.waitFor({ timeout: 10 * SECOND });
+        await screenshot(page, `mac-${navigation}-narrow`);
+        const switchBox = await boxOf(servers);
+        assert.ok(
+          switchBox.x + switchBox.width <=
+            (await boxOf(sidebar.getByRole("button", { name: /^Go back/ }))).x,
+          "back starts after the servers in a narrow sidebar",
+        );
+
+        await threadLink(page, fixture.plain).click();
+        await page.waitForURL(new RegExp(fixture.plain), { timeout: 10 * SECOND });
+        await toggle.click();
+        await servers.waitFor({ state: "hidden", timeout: 10 * SECOND });
+        await waitFor(
+          `the page title right of the sidebar button (${navigation})`,
+          10 * SECOND,
+          async () => {
+            const button = await boxOf(toggle);
+            const gap = (await pageTitleLeft(page)) - (button.x + button.width);
+            return gap >= 0 && gap <= 48;
+          },
+          250,
+        );
+        await screenshot(page, `mac-${navigation}-collapsed`);
+
+        const panel = page.getByTestId("thread-secondary-panel-top-chrome");
+        const firstTab = panel.getByRole("button", { name: "Show task info panel" });
+        await page.getByRole("button", { name: /^Show right panel/ }).click();
+        await panel.getByRole("button", { name: /^Full Screen/ }).click();
+        for (const size of ["window", "full-screen"]) {
+          if (size === "full-screen") {
+            await page.evaluate(() => window.enterFullScreen());
+            await waitFor(
+              `the sidebar button in the corner (${navigation})`,
+              10 * SECOND,
+              async () => (await boxOf(toggle)).x < MAC_WINDOW_BUTTONS.x,
+              250,
+            );
+          }
+          // A trial click waits until the tab stands still and nothing covers it.
+          await firstTab.click({ trial: true, timeout: 10 * SECOND });
+          const button = await boxOf(toggle);
+          const gap = (await boxOf(firstTab)).x - (button.x + button.width);
+          assert.ok(gap >= 0 && gap <= 48, `the first panel tab starts ${gap}px after (${size})`);
+          await screenshot(page, `mac-${navigation}-panel-${size}`);
+        }
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+        await selectNavigation("top-list");
+      }
+    });
+  }
 
   it("draws a bot like bb's parent thread and the block header like a project header", async () => {
     const { context, page, problems } = await openApp(browser, "dark");

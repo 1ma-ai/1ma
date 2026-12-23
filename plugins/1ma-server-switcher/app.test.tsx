@@ -213,6 +213,26 @@ describe("desktop", () => {
     await waitFor(() => expect(frame().style.visibility).toBe(""));
   });
 
+  // The buttons on both sides have their icons 6px inside them, so 2px is enough there.
+  it("moves closer to the sidebar button before it hides from the history buttons", async () => {
+    const back = plainHeader().querySelector("button")!;
+    const move = (x: number) => {
+      setRect(back, x, 8);
+      back.className = `at-${x}`;
+    };
+    move(260);
+    await mountDesktop();
+    expect(frame().style.left).toBe("178px");
+    move(259);
+    await waitFor(() => expect(frame().style.left).toBe("170px"));
+    expect(frame().style.visibility).toBe("");
+    move(252);
+    await settle();
+    expect(frame().style.visibility).toBe("");
+    move(251);
+    await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
+  });
+
   it("reserves a populated provider slot only in the active sidebar header", async () => {
     const row = plainHeader();
     const hidden = row.cloneNode(true) as HTMLElement;

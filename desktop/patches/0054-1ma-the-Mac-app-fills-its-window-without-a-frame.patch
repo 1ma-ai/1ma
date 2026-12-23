@@ -1,0 +1,378 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1ma <noreply@1ma.invalid>
+Date: Wed, 23 Dec 2026 10:47:03 +0100
+Subject: [PATCH] 1ma: the Mac app fills its window, without a frame
+
+On macOS bb draws the app as a card inside a window frame: a strip on every
+side and a title strip on top. 1ma's Mac app fills the window from edge to
+edge, as it does in a browser.
+
+Without the title strip the window's buttons share the first row with the
+sidebar button and the history buttons, so a navigation's header controls get
+their own row below, and beside a collapsed icon rail a page's title starts
+after the sidebar button. A right panel over the whole width follows the page
+title's rule, so its first tab clears the sidebar button in full screen too,
+and in a browser, where the button used to cover it.
+---
+ .../AppLayout.plugin-panel-header.test.tsx    | 11 +++
+ apps/app/src/components/layout/AppLayout.tsx  |  9 +-
+ .../layout/windowTopLeftReserve.test.ts       |  5 +-
+ .../components/layout/windowTopLeftReserve.ts |  5 +-
+ .../ThreadSecondaryPanel.test.ts              | 20 ++++-
+ .../secondary-panel/ThreadSecondaryPanel.tsx  | 17 ++--
+ .../components/sidebar/SidebarChrome.test.tsx | 86 +++++++++++++++++++
+ .../src/components/sidebar/SidebarChrome.tsx  | 21 ++++-
+ apps/app/src/lib/bb-desktop.ts                |  2 +
+ 9 files changed, 157 insertions(+), 19 deletions(-)
+ create mode 100644 apps/app/src/components/sidebar/SidebarChrome.test.tsx
+
+diff --git a/apps/app/src/components/layout/AppLayout.plugin-panel-header.test.tsx b/apps/app/src/components/layout/AppLayout.plugin-panel-header.test.tsx
+index f1c58e7..fe38325 100644
+--- a/apps/app/src/components/layout/AppLayout.plugin-panel-header.test.tsx
++++ b/apps/app/src/components/layout/AppLayout.plugin-panel-header.test.tsx
+@@ -255,6 +255,17 @@ describe("AppLayout plugin panel header", () => {
+     vi.clearAllMocks();
+   });
+ 
++  it("fills the macOS window to its edges, without a frame or a title strip", () => {
++    viewportState.macosChrome = true;
++    renderPluginPanelRoute();
++
++    expect(
++      screen.getByTestId("app-layout-root").hasAttribute("data-framed"),
++    ).toBe(false);
++    expect(screen.queryByTestId("app-window-title-bar")).toBeNull();
++    expect(screen.getByTestId("app-desktop-sidebar-trigger")).not.toBeNull();
++  });
++
+   it("hides the fixed left trigger while the compact panel is open", () => {
+     viewportState.compact = true;
+     renderPluginPanelRoute();
+diff --git a/apps/app/src/components/layout/AppLayout.tsx b/apps/app/src/components/layout/AppLayout.tsx
+index 19ef40d..425ae6e 100644
+--- a/apps/app/src/components/layout/AppLayout.tsx
++++ b/apps/app/src/components/layout/AppLayout.tsx
+@@ -200,17 +200,13 @@ const sidebarOpenAtom = atomWithStorage<boolean>(
+ );
+ 
+ interface SidebarStateBridgeProps {
+-  usesDesktopChrome: boolean;
+   children: ReactNode;
+ }
+ 
+ type SidebarResizeMouseEvent = ReactMouseEvent<HTMLDivElement>;
+ type SidebarOpenChangeHandler = (open: boolean) => void;
+ 
+-function SidebarStateBridge({
+-  usesDesktopChrome,
+-  children,
+-}: SidebarStateBridgeProps) {
++function SidebarStateBridge({ children }: SidebarStateBridgeProps) {
+   const [open, setOpen] = useAtom(sidebarOpenAtom);
+   const hasRail = useSidebarNavigationPlacement() === "rail";
+   const sidebarWidth = useAtomValue(sidebarWidthAtom);
+@@ -232,7 +228,6 @@ function SidebarStateBridge({
+       collapsedRailWidth={
+         hasRail ? NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH : undefined
+       }
+-      framed={usesDesktopChrome}
+       data-testid="app-layout-root"
+       data-app-shell=""
+       open={open}
+@@ -838,7 +833,7 @@ function AppLayoutContent({ children }: AppLayoutProps) {
+       <ProjectActionsProvider>
+         <ThreadTitleMentionResourcesProvider {...titleMentionResources}>
+           <ThreadActionsProvider>
+-            <SidebarStateBridge usesDesktopChrome={usesDesktopChrome}>
++            <SidebarStateBridge>
+               {canonicalThreadRoutePath !== null ? (
+                 <Navigate
+                   to={{
+diff --git a/apps/app/src/components/layout/windowTopLeftReserve.test.ts b/apps/app/src/components/layout/windowTopLeftReserve.test.ts
+index 0670e25..ddf20f8 100644
+--- a/apps/app/src/components/layout/windowTopLeftReserve.test.ts
++++ b/apps/app/src/components/layout/windowTopLeftReserve.test.ts
+@@ -1,6 +1,7 @@
+ import { describe, expect, it } from "vitest";
+ import {
+   BROWSER_COLLAPSED_HEADER_RESERVE_CLASS,
++  MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS,
+   MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
+ } from "@/lib/bb-desktop";
+ import { resolveWindowTopLeftReserveClassName } from "./windowTopLeftReserve";
+@@ -26,13 +27,13 @@ describe("resolveWindowTopLeftReserveClassName", () => {
+       expected: null,
+     },
+     {
+-      name: "reserves nothing beside a collapsed rail on macOS, where the title bar hosts the lights",
++      name: "reserves what the lights and the trigger take past a collapsed rail on macOS",
+       input: {
+         ...desktopHidden,
+         reserveMacosTrafficLights: true,
+         sidebarKeepsCollapsedRail: true,
+       },
+-      expected: null,
++      expected: MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS,
+     },
+     {
+       name: "keeps the full macOS reserve when no rail stays behind",
+diff --git a/apps/app/src/components/layout/windowTopLeftReserve.ts b/apps/app/src/components/layout/windowTopLeftReserve.ts
+index dd3fef8..56fc9a3 100644
+--- a/apps/app/src/components/layout/windowTopLeftReserve.ts
++++ b/apps/app/src/components/layout/windowTopLeftReserve.ts
+@@ -1,5 +1,6 @@
+ import {
+   BROWSER_COLLAPSED_HEADER_RESERVE_CLASS,
++  MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS,
+   MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
+ } from "@/lib/bb-desktop";
+ 
+@@ -20,7 +21,9 @@ export function resolveWindowTopLeftReserveClassName({
+     return null;
+   }
+   if (sidebarKeepsCollapsedRail) {
+-    return null;
++    return reserveMacosTrafficLights
++      ? MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS
++      : null;
+   }
+   return reserveMacosTrafficLights
+     ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
+diff --git a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.test.ts b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.test.ts
+index 423e337..74226bc 100644
+--- a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.test.ts
++++ b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.test.ts
+@@ -1,6 +1,8 @@
+ import { describe, expect, it } from "vitest";
+ import { resolveCollapsedPanelTrafficLightReserveClassName } from "./ThreadSecondaryPanel";
+ import {
++  BROWSER_COLLAPSED_HEADER_RESERVE_CLASS,
++  MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS,
+   MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
+   MACOS_TITLE_BAR_COLLAPSED_SIDEBAR_RESERVE_CLASS,
+ } from "@/lib/bb-desktop";
+@@ -21,12 +23,28 @@ describe("resolveCollapsedPanelTrafficLightReserveClassName", () => {
+     );
+   });
+ 
+-  it("does not reserve beside a collapsed nav rail, where the title bar hosts the lights", () => {
++  it("reserves only what the lights take past a collapsed nav rail", () => {
+     expect(
+       resolveCollapsedPanelTrafficLightReserveClassName({
+         ...base,
+         sidebarKeepsCollapsedRail: true,
+       }),
++    ).toBe(MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS);
++  });
++
++  it("clears the sidebar button where no window buttons show", () => {
++    expect(
++      resolveCollapsedPanelTrafficLightReserveClassName({
++        ...base,
++        reserveMacosTrafficLights: false,
++      }),
++    ).toBe(BROWSER_COLLAPSED_HEADER_RESERVE_CLASS);
++    expect(
++      resolveCollapsedPanelTrafficLightReserveClassName({
++        ...base,
++        reserveMacosTrafficLights: false,
++        sidebarKeepsCollapsedRail: true,
++      }),
+     ).toBe(false);
+   });
+ 
+diff --git a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx
+index 24c96a1..71100d8 100644
+--- a/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx
++++ b/apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx
+@@ -19,6 +19,7 @@ import { TabVisibleContext } from "./tab-visibility";
+ import { Panel, PanelResizeHandle } from "react-resizable-panels";
+ import { Button } from "@bb/shared-ui/button";
+ import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
++import { resolveWindowTopLeftReserveClassName } from "@/components/layout/windowTopLeftReserve";
+ import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@bb/shared-ui/chrome-style-tokens";
+ import { COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
+ import { cn } from "@bb/shared-ui/lib/utils";
+@@ -156,13 +157,17 @@ export function resolveCollapsedPanelTrafficLightReserveClassName({
+       MACOS_TITLE_BAR_COLLAPSED_SIDEBAR_RESERVE_CLASS
+     );
+   }
+-  if (!reserveMacosTrafficLights) return false;
+-  if (renderAsDrawer) return MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS;
++  if (renderAsDrawer) {
++    return reserveMacosTrafficLights && MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS;
++  }
+   return (
+-    isConversationCollapsed &&
+-    isSidebarShowing === false &&
+-    !sidebarKeepsCollapsedRail &&
+-    MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
++    resolveWindowTopLeftReserveClassName({
++      isCompactViewport: false,
++      isSidebarShowing: isSidebarShowing !== false,
++      ownsWindowTopLeft: isConversationCollapsed,
++      reserveMacosTrafficLights,
++      sidebarKeepsCollapsedRail,
++    }) ?? false
+   );
+ }
+ 
+diff --git a/apps/app/src/components/sidebar/SidebarChrome.test.tsx b/apps/app/src/components/sidebar/SidebarChrome.test.tsx
+new file mode 100644
+index 0000000..08ecfdc
+--- /dev/null
++++ b/apps/app/src/components/sidebar/SidebarChrome.test.tsx
+@@ -0,0 +1,86 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from "@testing-library/react";
++import { MemoryRouter } from "react-router-dom";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
++import { TooltipProvider } from "@bb/shared-ui/tooltip";
++import { SidebarProvider } from "@/components/ui/sidebar.js";
++import {
++  SidebarTopReserveRow,
++  useSidebarHeaderControlAxisClass,
++} from "./SidebarChrome";
++
++vi.mock("./sidebarNavigationProvider", () => ({
++  useSidebarNavigationPlacement: () => "rail",
++}));
++
++function HeaderControl() {
++  return (
++    <button type="button" className={useSidebarHeaderControlAxisClass()}>
++      New task
++    </button>
++  );
++}
++
++function renderTopRow({ isCompactViewport }: { isCompactViewport: boolean }) {
++  render(
++    <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
++      <TooltipProvider>
++        <MemoryRouter>
++          <SidebarProvider>
++            <SidebarTopReserveRow
++              testId="top-reserve-row"
++              headerSlot={<HeaderControl />}
++            />
++          </SidebarProvider>
++        </MemoryRouter>
++      </TooltipProvider>
++    </CompactViewportOverrideProvider>,
++  );
++  return {
++    row: screen.getByTestId("top-reserve-row"),
++    control: screen.getByRole("button", { name: "New task" }),
++    back: screen.getByRole("button", { name: /^Go back/ }),
++  };
++}
++
++function stubMacosWindow() {
++  vi.stubGlobal("bbDesktop", { platform: "macos" });
++}
++
++describe("SidebarTopReserveRow", () => {
++  afterEach(() => {
++    cleanup();
++    vi.unstubAllGlobals();
++  });
++
++  it("gives header controls their own row below a wide macOS window's controls", () => {
++    stubMacosWindow();
++    const { row, control, back } = renderTopRow({ isCompactViewport: false });
++
++    expect(row.contains(back)).toBe(true);
++    expect(row.contains(control)).toBe(false);
++    expect(
++      row.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING,
++    ).toBeTruthy();
++    expect(control.className).toBe("");
++  });
++
++  it("keeps header controls beside the window's controls in a compact macOS window", () => {
++    stubMacosWindow();
++    const { row, control, back } = renderTopRow({ isCompactViewport: true });
++
++    expect(row.contains(back)).toBe(true);
++    expect(row.contains(control)).toBe(true);
++    expect(control.className).toContain("translateY");
++  });
++
++  it("keeps header controls in the one top row outside macOS", () => {
++    const { row, control, back } = renderTopRow({ isCompactViewport: false });
++
++    expect(row.contains(back)).toBe(true);
++    expect(row.contains(control)).toBe(true);
++    expect(control.className).toBe("");
++  });
++});
+diff --git a/apps/app/src/components/sidebar/SidebarChrome.tsx b/apps/app/src/components/sidebar/SidebarChrome.tsx
+index f8be310..22d335d 100644
+--- a/apps/app/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/app/src/components/sidebar/SidebarChrome.tsx
+@@ -3,6 +3,7 @@ import {
+   type MouseEvent as ReactMouseEvent,
+   type ReactNode,
+ } from "react";
++import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
+ import { cn } from "@bb/shared-ui/lib/utils";
+ import {
+   useCloseMobileSidebar,
+@@ -24,9 +25,9 @@ import { useSidebarNavigationPlacement } from "./sidebarNavigationProvider";
+ const FRAMED_CARD_TOP_BORDER_OFFSET_CLASS = "-mt-px";
+ 
+ export function useSidebarHeaderControlAxisClass(): string | undefined {
+-  const isFramed = useIsSidebarFramed();
++  const isCompactViewport = useIsCompactViewport();
+   const [desktopInfo] = useState(getBbDesktopInfo);
+-  return shouldUseMacosDesktopChrome(desktopInfo) && !isFramed
++  return shouldUseMacosDesktopChrome(desktopInfo) && isCompactViewport
+     ? MACOS_CHROME_CONTROL_AXIS_CLASS
+     : undefined;
+ }
+@@ -48,6 +49,7 @@ export function SidebarTopReserveRow({
+ }) {
+   const closeOnMobile = useCloseMobileSidebar();
+   const isFramed = useIsSidebarFramed();
++  const isCompactViewport = useIsCompactViewport();
+   const [desktopInfo] = useState(getBbDesktopInfo);
+   const desktopWindowState = useDesktopWindowState();
+   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
+@@ -60,6 +62,21 @@ export function SidebarTopReserveRow({
+   if (isFramed && headerSlot === undefined) {
+     return <div data-testid={testId} className="h-2 shrink-0" />;
+   }
++  if (
++    usesDesktopChrome &&
++    !isCompactViewport &&
++    !isFramed &&
++    headerSlot !== undefined
++  ) {
++    return (
++      <>
++        <SidebarTopReserveRow testId={testId} />
++        <div className={cn(CHROME_ROW_CLASS, "shrink-0 px-2")}>
++          {headerSlot}
++        </div>
++      </>
++    );
++  }
+ 
+   return (
+     <div
+diff --git a/apps/app/src/lib/bb-desktop.ts b/apps/app/src/lib/bb-desktop.ts
+index 05f98de..f513c46 100644
+--- a/apps/app/src/lib/bb-desktop.ts
++++ b/apps/app/src/lib/bb-desktop.ts
+@@ -22,6 +22,8 @@ export const MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS =
+   "pl-(--bb-macos-traffic-light-reserve)";
+ export const MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS =
+   "pl-(--bb-macos-collapsed-top-left-reserve)";
++export const MACOS_COLLAPSED_RAIL_TOP_LEFT_RESERVE_CLASS =
++  "pl-[calc(var(--bb-macos-collapsed-top-left-reserve)_-_var(--bb-sidebar-control-size)_-_2_*_var(--bb-sidebar-rail-padding)_-_1px)]";
+ 
+ export const BROWSER_SIDEBAR_TRIGGER_INSET_CLASS =
+   "pl-[calc(var(--bb-sidebar-rail-padding)-2px)] max-md:pointer-coarse:pl-(--bb-sidebar-rail-padding)";
