@@ -3252,12 +3252,15 @@ describe("channels in Slack", () => {
   it("keeps the schedules of two threads of a direct chat apart, each result in its own", async () => {
     const t = await channels();
     const routines = withBot(t);
+    // Two made in the same millisecond are listed in either order.
+    const ids: string[] = [];
     const asks = async (words: string, thread_ts: string) => {
       await t.direct(words, { thread_ts });
       const given = [...t.started, ...t.sentToThreads].at(-1)!.message;
       t.turns.set("thr_s1", t.slackTurn(given));
       t.slack.calls.splice(0);
       expect(await t.chats.request("thr_s1", "bot_a", daily)).toMatchObject({ on: true });
+      ids.push(...routines().flatMap(({ id }) => (ids.includes(id) ? [] : [id])));
       return t.calls("chat.postMessage")[0]!.args;
     };
     const [one, two] = ["1700000000.000100", "1700000000.000200"];
@@ -3269,7 +3272,7 @@ describe("channels in Slack", () => {
     expect(t.started).toHaveLength(1);
     expect(routines()).toMatchObject([{ enabled: true }, { enabled: true }]);
     expect((await t.chats.visible("thr_s1", "bot_a"))?.size).toBe(2);
-    const [first, second] = routines().map((routine) => routine.id);
+    const [first, second] = ids;
     expect(await ended(t, first!, "One")).toMatchObject([{ channel: DM, thread_ts: one }]);
     expect(await ended(t, second!, "Two more")).toMatchObject([{ channel: DM, thread_ts: two }]);
     const run = runningOf(t, first!);
