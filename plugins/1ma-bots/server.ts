@@ -2495,6 +2495,7 @@ export default function botsPlugin(
         apiBase: slackApiBase(process.env.E2E_SLACK_API_BASE, slackWarn),
         warn: slackWarn,
       }),
+    intakePaused: () => telegram.intakePaused(),
     allowBase: slackAllowBase(process.env.E2E_SLACK_ALLOW_BASE, slackWarn),
     // No redirect is followed: the answer comes from this server or not at all.
     probe: async (url) => {
@@ -2659,9 +2660,11 @@ export default function botsPlugin(
       asOwner(ctx);
       return telegram.health();
     },
-    "bots.v2.setIntake": ({ paused }, ctx) => {
+    "bots.v2.setIntake": async ({ paused }, ctx) => {
       asOwner(ctx);
-      return telegram.setIntake(paused);
+      const intake = await telegram.setIntake(paused);
+      await slack.applyIntake();
+      return intake;
     },
     "bots.v2.telegramReenroll": ({ botId, ticket }, ctx) => {
       asOwner(ctx);

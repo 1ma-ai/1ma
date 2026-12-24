@@ -148,6 +148,8 @@ export interface SlackHost {
   // The body of a GET through the gateway, or null when it does not answer.
   probe(url: string): Promise<string | null>;
   warn(message: string): void;
+  // The operator's stored pause of taking messages, one for every service.
+  intakePaused(): boolean;
   botOfThread(threadId: string): string | null;
   requireBot(threadId: string): string;
   botName(botId: string): string;
@@ -299,14 +301,20 @@ export function createSlack(host: SlackHost) {
   // Nonces of gateway checks in flight, with the app address each went to.
   const probes = new Map<string, string>();
   let serving: AbortSignal | null = null;
+  const oneAtATime = () => {
+    let last: Promise<unknown> = Promise.resolve();
+    return <T>(work: () => Promise<T>): Promise<T> => {
+      const run = last.then(work);
+      last = run.catch(() => {});
+      return run;
+    };
+  };
   // Setting up rotates a workspace's token pair: one setup at a time, so two
   // never spend the same refresh token.
-  let setups: Promise<unknown> = Promise.resolve();
-  const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = setups.then(work, work);
-    setups = run.catch(() => {});
-    return run;
-  };
+  const exclusive = oneAtATime();
+  // The pause and a disconnect: opening intake never opens a connection that
+  // another change is still closing.
+  const connectionChange = oneAtATime();
 
   const apiOf = (app: SlackApp): SlackApi => host.client.api(app.botToken);
 
@@ -1400,7 +1408,7 @@ export function createSlack(host: SlackHost) {
   };
 
   const startLoop = (botId: string) => {
-    if (serving === null || serving.aborted || loops.has(botId)) return;
+    if (serving === null || serving.aborted || loops.has(botId) || host.intakePaused()) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([serving, controller.signal]);
     let chain: Promise<void> = Promise.resolve();
@@ -1434,6 +1442,15 @@ export function createSlack(host: SlackHost) {
     loops.delete(botId);
     await loop.done;
   };
+
+  // Brings the connections in line with the stored pause. While they are
+  // closed nothing is acknowledged, so Slack sends a message again for some
+  // minutes.
+  const applyIntake = () =>
+    connectionChange(async () => {
+      if (host.intakePaused()) await Promise.all([...loops.keys()].map(stopLoop));
+      else for (const app of store.installed()) startLoop(app.botId);
+    });
 
   const serve = async (signal: AbortSignal) => {
     serving = signal;
@@ -2133,9 +2150,11 @@ export function createSlack(host: SlackHost) {
         const botId = host.requireBot(ctx.threadId);
         await ownerTurn(ctx.threadId, text.actions.disconnect);
         if (store.app(botId) === null) throw new BotsError("not_found", text.notConnected);
-        await stopLoop(botId);
-        store.forget(botId);
-        tasks.forget("slack", botId);
+        await connectionChange(async () => {
+          await stopLoop(botId);
+          store.forget(botId);
+          tasks.forget("slack", botId);
+        });
         return JSON.stringify({ disconnected: true, next: text.disconnected });
       },
     }),
@@ -2304,6 +2323,7 @@ export function createSlack(host: SlackHost) {
     tools,
     files,
     serve,
+    applyIntake,
     allow,
     onIdle,
     onFailed,
