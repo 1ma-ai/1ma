@@ -306,6 +306,44 @@ test("a plugin a person installs over the one a release brought is not removed e
   assert.ok(!server().log.includes("remove b"), "its settings are kept");
 });
 
+for (const outcome of ["failed", "done"])
+  test(`a commit without the cut plugin that is ${outcome} does not lose where it was`, async (t) => {
+    const { commit, folder, killedRelease, last, release, running, server } = setup(t);
+    commit("open", { a: "1" });
+    exits(release("open", "--add=a"), 0);
+    const other = commit("other", { b: "1" });
+    exits(release("other", "--add=b"), 0);
+    commit("open", { a: "1", b: "2" });
+    server((s) => (s.killed = "b"));
+    assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
+    const without = commit("open", { a: "3" });
+    server((s) => (s.broken = outcome === "failed" ? [without] : []));
+    exits(release("open"), outcome === "failed" ? 10 : 0);
+    assert.equal(last("open").outcome, outcome);
+
+    const next = commit("open", { a: "3", b: "4" });
+    server((s) => Object.assign(s, { broken: [], unset: [`${next}/plugins/b`], log: [] }));
+    exits(release("open", "--add=b"), 10, /b: it ran before/);
+    assert.equal(running().b, folder("other", other, "b"));
+    assert.ok(!server().log.includes("remove b"), "its settings are kept");
+  });
+
+test("a plugin a person starts during the release must run after it", (t) => {
+  const { at, commit, release, running, server } = setup(t);
+  commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  commit("other", { b: "1" });
+  const own = at("other/plugins/b");
+  const second = commit("open", { a: "2", b: "2" });
+  server((s) => {
+    s.arrives = { [`${second}/plugins/a`]: { id: "b", source: `path:${own}` } };
+    s.unset = [`${second}/plugins/b`];
+  });
+  exits(release("open", "--add=b"), 10, /b: it ran before/);
+  assert.equal(running().b, own);
+  assert.equal(server().plugins.b.status, "running");
+});
+
 test("a takeover that brought no plugin back is not finished by a retry while it is down", (t) => {
   const { commit, folder, last, release, running, server } = setup(t);
   commit("open", { a: "1" });

@@ -35,7 +35,6 @@ import {
   blockingFailure,
   installedCommits,
   isAccepted,
-  lastChange,
   livePlugins,
   matchesServer,
   parseRecord,
@@ -478,36 +477,49 @@ export async function release(context) {
     }
     selected = select(live);
   }
-  // A cut move leaves the plugin unlisted or in the folder it was moving to. The attempt that did
-  // not finish holds the folder each plugin was in (null: it was not installed) and which ones ran.
-  // A new plugin listed by now may already have settings a person entered: it counts as installed.
-  const change = lastChange(record);
-  const unfinished = ["interrupted", "not_restored"].includes(change?.outcome) ? change : null;
-  const wasCut = (plugin) =>
-    record.plugins[plugin]?.cut === true && find(live, plugin)?.source !== "outside";
-  const folderBefore = (plugin) => {
-    const saved = wasCut(plugin) ? unfinished?.before?.[plugin] : undefined;
-    return saved ?? find(live, plugin)?.rootDir ?? null;
+  // A cut move leaves the plugin unlisted or in the folder it was moving to. The newest attempt
+  // that knew the plugin says, if it did not finish, which folder the plugin was in (null: it was
+  // not installed) and whether it ran. Attempts of commits without the plugin do not know it.
+  function unfinished(plugin) {
+    const knew = record.attempts.findLast(
+      (entry) => entry.before?.[plugin] !== undefined || entry.ran?.[plugin] !== undefined,
+    );
+    return ["interrupted", "not_restored"].includes(knew?.outcome) ? knew : undefined;
+  }
+  const wasCut = (plugin) => {
+    const there = find(live, plugin);
+    return (
+      there === undefined || (record.plugins[plugin]?.cut === true && there.source !== "outside")
+    );
   };
+  // A new plugin listed by now may already have settings a person entered: it counts as installed.
+  const folderBefore = (plugin) =>
+    (wasCut(plugin) ? unfinished(plugin)?.before?.[plugin] : undefined) ??
+    find(live, plugin)?.rootDir ??
+    null;
   const before = Object.fromEntries(selected.map((p) => [p, folderBefore(p)]));
-  const ran = ids.filter((p) => {
-    const plugin = find(live, p);
-    if (!selected.includes(p) && (plugin === undefined || !isOurs(plugin))) return false;
-    return plugin?.state === "running" || unfinished?.ran?.includes(p) === true;
-  });
+  const ranBefore = (plugin) => {
+    const there = find(live, plugin);
+    if (!selected.includes(plugin) && (there === undefined || !isOurs(there))) return false;
+    return there?.state === "running" || unfinished(plugin)?.ran?.[plugin] === true;
+  };
+  const ran = Object.fromEntries(ids.map((p) => [p, ranBefore(p)]));
   const entriesBefore = structuredClone(record.plugins);
   // The return also covers what a cut move left, when this run fails before it gets there. A new
   // plugin has nowhere to return to: its install stays cut, for the next run to finish.
   const moved = new Set(selected.filter((p) => wasCut(p) && before[p] !== null));
 
   // Moves a plugin to a folder, or loads it again where it is. What bb then lists is the result.
-  function move(plugin, folder) {
+  function move(plugin, folder, { returning = false } = {}) {
     const listed = readServer();
     if (listed === null) return "the server's plugins cannot be read";
-    const stays = ran.includes(plugin);
     const current = find(listed, plugin);
-    // A person can install it while this run works.
-    before[plugin] ??= current?.rootDir ?? null;
+    if (!returning) {
+      // A person can install or start it while this run works.
+      before[plugin] ??= current?.rootDir ?? null;
+      ran[plugin] ||= current?.state === "running";
+    }
+    const stays = ran[plugin];
     setEntry(plugin, { commit: null, rootDir: null, cut: true });
     save(record);
     const result =
@@ -546,7 +558,13 @@ export async function release(context) {
     const expected =
       after === null
         ? null
-        : serverAt({ repository: ids, live: after, atTarget, installed: selected, ran });
+        : serverAt({
+            repository: ids,
+            live: after,
+            atTarget,
+            installed: selected,
+            ran: ids.filter((p) => ran[p]),
+          });
     if (expected === null)
       throw new Failure(
         "check",
@@ -625,8 +643,8 @@ export async function release(context) {
       problems.push(`${plugin}: no longer installed, not brought back`);
       continue;
     } else {
-      const back = there.rootDir === folder && isAccepted(there, ran.includes(plugin));
-      const problem = back ? null : move(plugin, folder);
+      const back = there.rootDir === folder && isAccepted(there, ran[plugin]);
+      const problem = back ? null : move(plugin, folder, { returning: true });
       if (problem !== null) {
         problems.push(`${plugin}: not back in ${folder}, ${problem}`);
         continue;
@@ -647,11 +665,11 @@ export async function release(context) {
     const there = find(last, plugin);
     const back =
       (there?.rootDir ?? null) === folder &&
-      (there === undefined || isAccepted(there, ran.includes(plugin)));
+      (there === undefined || isAccepted(there, ran[plugin]));
     if (!back && !problems.some((p) => p.startsWith(`${plugin}:`)))
       problems.push(`${plugin}: ${describe([there].filter(Boolean))}, expected ${folder}`);
   }
-  for (const plugin of ran.filter((p) => !moved.has(p))) {
+  for (const plugin of ids.filter((p) => ran[p] && !moved.has(p))) {
     const there = last === null ? undefined : find(last, plugin);
     if (there !== undefined && !isAccepted(there, true))
       problems.push(`${plugin}: it ran before and is ${there.state} in ${there.rootDir}`);
