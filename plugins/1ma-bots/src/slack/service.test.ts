@@ -227,6 +227,7 @@ function fakeSlack() {
       return {
         closed,
         close: async () => {
+          await holds.get("close");
           socket.open = false;
           end();
         },
@@ -363,6 +364,8 @@ function setup(options: { db?: Database.Database } = {}) {
       return response.ok ? await response.text() : null;
     },
     warn: (message) => warnings.push(message),
+    intakePaused: () =>
+      db.prepare("SELECT 1 FROM company_intake WHERE paused = 1").get() !== undefined,
     botOfThread: (threadId) => owners.get(threadId) ?? null,
     requireBot: (threadId) => {
       const botId = owners.get(threadId);
@@ -516,6 +519,10 @@ function setup(options: { db?: Database.Database } = {}) {
     const served = service.serve(controller.signal);
     return { stop: () => controller.abort(), served };
   };
+  const setIntake = (paused: boolean) => {
+    db.prepare("UPDATE company_intake SET paused = ?").run(Number(paused));
+    return service.applyIntake();
+  };
   // Slack answers the method once released.
   const hold = (method: string) => {
     let release = () => {};
@@ -613,6 +620,7 @@ function setup(options: { db?: Database.Database } = {}) {
     rows,
     request,
     serve,
+    setIntake,
     installed,
     message,
     slackTurn,
@@ -1271,6 +1279,60 @@ describe("Slack messages to the bot", () => {
     again.serve();
     await vi.waitFor(() => expect(again.started).toHaveLength(1));
     expect(again.started[0]!.message).toContain("kept");
+  });
+
+  it("holds the connection over a paused restart and takes a message kept while it closed", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const release = t.hold("close");
+    let paused = false;
+    const pausing = t.setIntake(true).then(() => (paused = true));
+    // Slack still delivers until the connection is closed: the message is kept
+    // before the pause is reported, and no task starts on it.
+    expect(await socket.deliver(t.message({ text: "while closing" }))).toBe(true);
+    expect(paused).toBe(false);
+    release();
+    await pausing;
+    expect(socket.open).toBe(false);
+    expect(t.store.nextEvent("bot_a")).not.toBeNull();
+
+    const again = setup({ db: t.db });
+    again.serve();
+    await again.setIntake(true);
+    expect(again.slack.sockets).toEqual([]);
+    expect([...t.started, ...again.started]).toEqual([]);
+
+    await Promise.all([again.setIntake(false), again.setIntake(false)]);
+    await vi.waitFor(() => expect(again.started).toHaveLength(1));
+    expect(again.started[0]!.message).toContain("while closing");
+    expect(again.slack.sockets.map((each) => each.open)).toEqual([true]);
+  });
+
+  it("opens one connection when intake is opened while the pause still closes the last one", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    const release = t.hold("close");
+    const pausing = t.setIntake(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const opening = t.setIntake(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(t.slack.sockets.filter((each) => each.open)).toEqual([socket]);
+    release();
+    await Promise.all([pausing, opening]);
+    await vi.waitFor(() => expect(t.slack.sockets.map((each) => each.open)).toEqual([false, true]));
+  });
+
+  it("connects an app allowed during a pause once intake opens", async () => {
+    const t = setup();
+    t.serve();
+    await t.setIntake(true);
+    await t.paste(REFRESH);
+    const { link } = await t.run("bot_slack_finish");
+    expect((await t.allow(String(link))).status).toBe(200);
+    expect(t.store.app("bot_a")?.state).toBe("installed");
+    expect(t.slack.sockets).toEqual([]);
+    await t.setIntake(false);
+    await vi.waitFor(() => expect(t.slack.sockets.map((each) => each.open)).toEqual([true]));
   });
 
   it("keeps nothing of a delivery that arrives after the bot was removed", async () => {

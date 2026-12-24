@@ -56,6 +56,7 @@ import botsPlugin, {
   AUTO_COMPLETE_SCHEDULE,
   RECONCILE_SERVICE,
   ROUTINES_SERVICE,
+  SLACK_SERVICE,
   TELEGRAM_SERVICE,
   UPKEEP_SCHEDULE,
 } from "./server.js";
@@ -99,6 +100,7 @@ function setup(
   settings: Record<string, number> = {},
   telegramFetch?: Parameters<typeof botsPlugin>[4],
   sleep?: Parameters<typeof botsPlugin>[2],
+  slackClientOf?: Parameters<typeof botsPlugin>[5],
 ) {
   const delivery = { immediate: true, queued: [] as SentLetter[] };
   const inQueue = new Set<SentLetter>();
@@ -459,7 +461,7 @@ function setup(
     },
   });
   const gh = fakeGh();
-  botsPlugin(host.bb, () => clock, sleep, gh.run, telegramFetch);
+  botsPlugin(host.bb, () => clock, sleep, gh.run, telegramFetch, slackClientOf);
   const { harness } = host;
   hosts.push(harness);
   const rpc = <T>(method: string, input: unknown = {}) =>
@@ -652,6 +654,48 @@ it("reports only bot ids, poll state and seconds since a successful Telegram pol
         },
       ),
     ).rejects.toThrow(strings.routines.ownerOnly);
+  } finally {
+    run.controller.abort();
+    await run.done;
+  }
+});
+
+it("the operator's pause closes a Slack bot's connection and opens it again", async () => {
+  const open = new Set<string>();
+  const t = setup({}, undefined, undefined, () => ({
+    api: () => {
+      throw new Error("no Slack call expected");
+    },
+    socket: async (appToken) => {
+      open.add(appToken);
+      let end = () => {};
+      const closed = new Promise<void>((resolve) => (end = resolve));
+      return {
+        closed,
+        close: async () => {
+          open.delete(appToken);
+          end();
+        },
+      };
+    },
+  }));
+  const { id: botId } = await t.create("Slack bot");
+  t.bb.storage
+    .database()
+    .prepare(
+      `INSERT INTO slack_apps
+         (bot_id, slk_id, team_id, app_name, state, app_id, app_token, bot_token, bot_user_id,
+          expected_user, manifest_revision, created_at)
+       VALUES (?, 'slk_1', 'T1', 'Slack bot', 'installed', 'A1', 'app-token', 'bot-token', 'U1', 'U2', 1, 0)`,
+    )
+    .run(botId);
+  const run = t.harness.behavior.runService(SLACK_SERVICE);
+  try {
+    await vi.waitFor(() => expect([...open]).toEqual(["app-token"]));
+    expect(await t.rpc("bots.v2.setIntake", { paused: true })).toEqual({ paused: true });
+    expect([...open]).toEqual([]);
+    expect(await t.rpc("bots.v2.setIntake", { paused: false })).toEqual({ paused: false });
+    await vi.waitFor(() => expect([...open]).toEqual(["app-token"]));
   } finally {
     run.controller.abort();
     await run.done;
