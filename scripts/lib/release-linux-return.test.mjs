@@ -104,6 +104,24 @@ test("a run killed while it moved a running plugin still knows that it ran", asy
   assert.equal(record("open").plugins.a.ran, undefined);
 });
 
+test("a plugin whose takeover was killed goes back to the release it ran from", async (t) => {
+  const { commit, folder, killedRelease, last, record, release, running, server } = setup(t);
+  commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  const other = commit("other", { b: "1" });
+  exits(release("other", "--add=b"), 0);
+  const second = commit("open", { a: "1", b: "2" });
+  server((s) => (s.killed = "b"));
+  assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
+  assert.equal(running().b, undefined);
+
+  server((s) => Object.assign(s, { unset: [`${second}/plugins/b`], log: [] }));
+  exits(release("open", `--retry-of=${last("open").id}`), 10, /b: it ran before/);
+  assert.equal(running().b, folder("other", other, "b"));
+  assert.ok(!server().log.includes("remove b"), "its settings are kept");
+  assert.equal(record("open").plugins.b, undefined, "it belongs to the other release again");
+});
+
 test("an install that did not register fails", (t) => {
   const { commit, last, release, server } = setup(t);
   commit("open", { a: "1" });

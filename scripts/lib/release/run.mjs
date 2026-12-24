@@ -329,6 +329,7 @@ export async function release(context) {
     record.plugins[plugin] = {
       ...record.plugins[plugin],
       cut: undefined,
+      from: undefined,
       ran: undefined,
       ...value,
     };
@@ -478,10 +479,17 @@ export async function release(context) {
     }
     selected = select(live);
   }
-  const before = Object.fromEntries(selected.map((p) => [p, find(live, p)?.rootDir ?? null]));
-  // Kept in the entry of a cut move, so that the run after a killed one knows it too.
+  // A cut move leaves the plugin unlisted or in the folder it was moving to. Where it was and
+  // whether it ran stay in its entry, for the run after a killed one.
+  const leftByCut = (plugin) => {
+    const entry = record.plugins[plugin];
+    return entry?.cut === true && find(live, plugin)?.source !== "outside" ? entry : undefined;
+  };
+  const before = Object.fromEntries(
+    selected.map((p) => [p, leftByCut(p)?.from ?? find(live, p)?.rootDir ?? null]),
+  );
   const ran = selected.filter(
-    (p) => find(live, p)?.state === "running" || record.plugins[p]?.ran === true,
+    (p) => find(live, p)?.state === "running" || leftByCut(p)?.ran === true,
   );
   const entriesBefore = structuredClone(record.plugins);
   const moved = [];
@@ -491,7 +499,13 @@ export async function release(context) {
     const listed = readServer();
     if (listed === null) return "the server's plugins cannot be read";
     const stays = ran.includes(plugin);
-    setEntry(plugin, { commit: null, rootDir: null, cut: true, ...(stays && { ran: true }) });
+    setEntry(plugin, {
+      commit: null,
+      rootDir: null,
+      cut: true,
+      ...(before[plugin] !== null && { from: before[plugin] }),
+      ...(stays && { ran: true }),
+    });
     save(record);
     const current = find(listed, plugin);
     const result =
@@ -604,8 +618,6 @@ export async function release(context) {
     if (folder === null) {
       if (there !== undefined) run(bb, ["plugin", "remove", plugin, "--yes"]);
       delete record.plugins[plugin];
-      if (Object.keys(record.plugins).length === 0)
-        record.plugins[plugin] = { commit: null, rootDir: null };
     } else if (there === undefined) {
       problems.push(`${plugin}: no longer installed, not brought back`);
       continue;
@@ -618,9 +630,12 @@ export async function release(context) {
       }
       if (verified?.plugins[plugin] === folder)
         setEntry(plugin, { commit: verified.commit, rootDir: folder });
-      else if (entriesBefore[plugin] === undefined) delete record.plugins[plugin];
+      else if (entriesBefore[plugin] === undefined || entriesBefore[plugin].cut === true)
+        delete record.plugins[plugin];
       else record.plugins[plugin] = entriesBefore[plugin];
     }
+    if (Object.keys(record.plugins).length === 0)
+      record.plugins[plugin] = { commit: null, rootDir: null };
     save(record);
   }
   const last = readServer();
