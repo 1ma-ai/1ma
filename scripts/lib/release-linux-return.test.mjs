@@ -188,7 +188,45 @@ test("a run killed after its last install is not finished by a retry while a plu
   exits(retry(), 0);
 });
 
-test("a new plugin whose killed install went on is removed by a return", async (t) => {
+test("a retry that fails before it reaches a cut plugin still knows where that plugin was", async (t) => {
+  const { commit, folder, killedRelease, last, record, release, running, server } = setup(t);
+  const first = commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  const other = commit("other", { b: "1" });
+  exits(release("other", "--add=b"), 0);
+  commit("open", { a: "2", b: "2" });
+  server((s) => (s.killed = "b"));
+  assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
+  const third = commit("open", { a: "3", b: "3" });
+  server((s) => (s.broken = [`${third}/plugins/a`]));
+  exits(release("open"), 11, /b: no longer installed/);
+
+  server((s) => Object.assign(s, { broken: [`${third}/plugins/b`], log: [] }));
+  exits(release("open", `--retry-of=${last("open").id}`), 10);
+  assert.deepEqual(running(), { a: folder("open", first, "a"), b: folder("other", other, "b") });
+  assert.ok(!server().log.includes("remove b"), "its settings are kept");
+  assert.equal(record("open").plugins.b, undefined);
+});
+
+test("a cut plugin that arrived goes back also when the retry fails before it", async (t) => {
+  const { commit, folder, killedRelease, release, running, server } = setup(t);
+  const first = commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  const other = commit("other", { b: "1" });
+  exits(release("other", "--add=b"), 0);
+  const second = commit("open", { a: "2", b: "2" });
+  server((s) => (s.killed = "b"));
+  assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
+  const third = commit("open", { a: "3", b: "3" });
+  server((s) => {
+    s.plugins.b = { source: `path:${folder("open", second, "b")}`, status: "running" };
+    s.broken = [`${third}/plugins/a`];
+  });
+  exits(release("open"), 10, /a: /);
+  assert.deepEqual(running(), { a: folder("open", first, "a"), b: folder("other", other, "b") });
+});
+
+test("a new plugin whose killed install went on may be in use: no return removes it", async (t) => {
   const { commit, folder, killedRelease, last, release, running, server } = setup(t);
   const first = commit("open", { a: "1" });
   exits(release("open", "--add=a"), 0);
@@ -197,10 +235,31 @@ test("a new plugin whose killed install went on is removed by a return", async (
   assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
   server((s) => {
     s.plugins.b = { source: `path:${folder("open", second, "b")}`, status: "running" };
-    s.broken = [`${second}/plugins/a`];
+    s.log = [];
   });
-  exits(release("open", `--retry-of=${last("open").id}`), 10, /a: /);
+  const third = commit("open", { b: "3", a: "3" });
+  server((s) => (s.broken = [`${third}/plugins/a`]));
+  exits(release("open"), 10, /a: /);
+  assert.deepEqual(running(), { a: folder("open", first, "a"), b: folder("open", second, "b") });
+  assert.ok(!server().log.includes("remove b"), "its settings are kept");
+
+  server((s) => (s.broken = []));
+  exits(release("open", `--retry-of=${last("open").id}`), 0);
+  assert.equal(running().b, folder("open", third, "b"));
+});
+
+test("a new plugin whose killed install did not arrive leaves nothing to return", async (t) => {
+  const { commit, folder, killedRelease, record, release, running, server } = setup(t);
+  const first = commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  commit("open", { a: "2", b: "2" });
+  server((s) => (s.killed = "b"));
+  assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
+  const third = commit("open", { a: "3", b: "3" });
+  server((s) => (s.broken = [`${third}/plugins/a`]));
+  exits(release("open"), 10);
   assert.deepEqual(running(), { a: folder("open", first, "a") });
+  assert.equal(record("open").plugins.b, undefined);
 });
 
 test("an install that did not register fails", (t) => {

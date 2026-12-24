@@ -480,13 +480,14 @@ export async function release(context) {
   }
   // A cut move leaves the plugin unlisted or in the folder it was moving to. The attempt that did
   // not finish holds the folder each plugin was in (null: it was not installed) and which ones ran.
+  // A new plugin listed by now may already have settings a person entered: it counts as installed.
   const change = lastChange(record);
   const unfinished = ["interrupted", "not_restored"].includes(change?.outcome) ? change : null;
   const wasCut = (plugin) =>
     record.plugins[plugin]?.cut === true && find(live, plugin)?.source !== "outside";
   const folderBefore = (plugin) => {
     const saved = wasCut(plugin) ? unfinished?.before?.[plugin] : undefined;
-    return saved === undefined ? (find(live, plugin)?.rootDir ?? null) : saved;
+    return saved ?? find(live, plugin)?.rootDir ?? null;
   };
   const before = Object.fromEntries(selected.map((p) => [p, folderBefore(p)]));
   const ran = ids.filter((p) => {
@@ -496,7 +497,8 @@ export async function release(context) {
     return plugin?.source !== "outside" && unfinished?.ran?.includes(p) === true;
   });
   const entriesBefore = structuredClone(record.plugins);
-  const moved = [];
+  // The return also covers what a cut move left, when this run fails before it gets there.
+  const moved = new Set(selected.filter(wasCut));
 
   // Moves a plugin to a folder, or loads it again where it is. What bb then lists is the result.
   function move(plugin, folder) {
@@ -531,7 +533,7 @@ export async function release(context) {
       save(record);
     }
     for (const plugin of selected) {
-      moved.push(plugin);
+      moved.add(plugin);
       const problem = move(plugin, folderOf(plugin));
       if (problem !== null) throw new Failure("install", `${plugin}: ${problem}`);
       setEntry(plugin, { commit, rootDir: folderOf(plugin) });
@@ -606,7 +608,7 @@ export async function release(context) {
 
   const { verified } = record;
   const problems = [];
-  for (const plugin of moved.toReversed()) {
+  for (const plugin of [...moved].toReversed()) {
     const folder = returnFolder(plugin, verified, before);
     const current = readServer();
     if (current === null) {
@@ -647,7 +649,7 @@ export async function release(context) {
     if (!back && !problems.some((p) => p.startsWith(`${plugin}:`)))
       problems.push(`${plugin}: ${describe([there].filter(Boolean))}, expected ${folder}`);
   }
-  for (const plugin of ran.filter((p) => !moved.includes(p))) {
+  for (const plugin of ran.filter((p) => !moved.has(p))) {
     const there = last === null ? undefined : find(last, plugin);
     if (there !== undefined && !isAccepted(there, true))
       problems.push(`${plugin}: it ran before and is ${there.state} in ${there.rootDir}`);
