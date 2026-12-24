@@ -208,6 +208,35 @@ test("a retry that fails before it reaches a cut plugin still knows where that p
   assert.equal(record("open").plugins.b, undefined);
 });
 
+test("a return leaves a cut plugin in the folder a person installed it from during the retry", async (t) => {
+  const { at, commit, folder, killedRelease, last, release, running, server } = setup(t);
+  const first = commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  commit("other", { b: "1" });
+  exits(release("other", "--add=b"), 0);
+  commit("open", { a: "2", b: "2" });
+  server((s) => (s.killed = "b"));
+  assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
+  assert.equal(running().b, undefined);
+
+  commit("other", { b: "owner" });
+  const own = at("other/plugins/b");
+  const third = commit("open", { a: "3", b: "3" });
+  server((s) => {
+    s.log = [];
+    s.arrives = { [`${third}/plugins/a`]: { id: "b", source: `path:${own}` } };
+    s.broken = [`${third}/plugins/a`];
+  });
+  const result = release("open");
+  assert.deepEqual(running(), { a: folder("open", first, "a"), b: own });
+  assert.deepEqual(server().log, [
+    `install ${folder("open", third, "a")}`,
+    `install ${folder("open", first, "a")}`,
+  ]);
+  exits(result, 11, /b: .*other\/plugins\/b/);
+  assert.equal(last("open").outcome, "not_restored");
+});
+
 test("a cut plugin that arrived goes back also when the retry fails before it", async (t) => {
   const { commit, folder, killedRelease, release, running, server } = setup(t);
   const first = commit("open", { a: "1" });

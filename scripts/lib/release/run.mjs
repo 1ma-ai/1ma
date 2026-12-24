@@ -514,6 +514,9 @@ export async function release(context) {
     const listed = readServer();
     if (listed === null) return "the server's plugins cannot be read";
     const current = find(listed, plugin);
+    // A person may have installed a cut plugin before the retry reached it.
+    if (returning && current?.source === "outside" && current.rootDir !== folder)
+      return describe([current]);
     if (!returning) {
       // A person can install or start it while this run works.
       before[plugin] ??= current?.rootDir ?? null;
