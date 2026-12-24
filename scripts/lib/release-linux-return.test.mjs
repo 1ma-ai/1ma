@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { exits, setup, test } from "./release-linux-harness.mjs";
 
@@ -120,6 +120,36 @@ test("a plugin whose takeover was killed goes back to the release it ran from", 
   assert.equal(running().b, folder("other", other, "b"));
   assert.ok(!server().log.includes("remove b"), "its settings are kept");
   assert.equal(record("open").plugins.b, undefined, "it belongs to the other release again");
+});
+
+test("a takeover killed under an older release script goes back too", async (t) => {
+  const { commit, file, folder, killedRelease, last, record, release, running, server } = setup(t);
+  commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  const other = commit("other", { b: "1" });
+  exits(release("other", "--add=b"), 0);
+  const second = commit("open", { a: "1", b: "2" });
+  server((s) => (s.killed = "b"));
+  assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
+  const older = record("open");
+  older.plugins.b = { commit: null, rootDir: null, cut: true };
+  writeFileSync(file("open"), JSON.stringify(older));
+
+  server((s) => Object.assign(s, { broken: [`${second}/plugins/b`], log: [] }));
+  exits(release("open", `--retry-of=${last("open").id}`), 10);
+  assert.equal(running().b, folder("other", other, "b"));
+  assert.ok(!server().log.includes("remove b"), "its settings are kept");
+});
+
+test("a running plugin that the release does not move must run after it too", (t) => {
+  const { commit, folder, last, release, running, server } = setup(t);
+  const first = commit("open", { a: "1", b: "1" });
+  exits(release("open", "--add=a", "--add=b"), 0);
+  const second = commit("open", { a: "2", b: "1" });
+  server((s) => (s.upsets = { [`${second}/plugins/a`]: "b" }));
+  exits(release("open"), 11, /b: it ran before and is needs-configuration/);
+  assert.equal(last("open").outcome, "not_restored");
+  assert.deepEqual(running(), { a: folder("open", first, "a"), b: folder("open", first, "b") });
 });
 
 test("an install that did not register fails", (t) => {

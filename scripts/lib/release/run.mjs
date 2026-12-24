@@ -329,7 +329,6 @@ export async function release(context) {
     record.plugins[plugin] = {
       ...record.plugins[plugin],
       cut: undefined,
-      from: undefined,
       ran: undefined,
       ...value,
     };
@@ -479,18 +478,23 @@ export async function release(context) {
     }
     selected = select(live);
   }
-  // A cut move leaves the plugin unlisted or in the folder it was moving to. Where it was and
-  // whether it ran stay in its entry, for the run after a killed one.
-  const leftByCut = (plugin) => {
-    const entry = record.plugins[plugin];
-    return entry?.cut === true && find(live, plugin)?.source !== "outside" ? entry : undefined;
-  };
+  // A cut move leaves the plugin unlisted or in the folder it was moving to. The attempt that
+  // moved it holds the folder it was in, and its entry whether it ran.
+  const wasCut = (plugin) =>
+    record.plugins[plugin]?.cut === true && find(live, plugin)?.source !== "outside";
+  const folderBeforeCut = (plugin) =>
+    record.attempts.findLast((entry) => entry.before?.[plugin] !== undefined)?.before[plugin];
   const before = Object.fromEntries(
-    selected.map((p) => [p, leftByCut(p)?.from ?? find(live, p)?.rootDir ?? null]),
+    selected.map((p) => [
+      p,
+      (wasCut(p) ? folderBeforeCut(p) : null) ?? find(live, p)?.rootDir ?? null,
+    ]),
   );
-  const ran = selected.filter(
-    (p) => find(live, p)?.state === "running" || leftByCut(p)?.ran === true,
-  );
+  const ran = ids.filter((p) => {
+    const plugin = find(live, p);
+    if (wasCut(p) && record.plugins[p].ran === true) return true;
+    return plugin?.state === "running" && (isOurs(plugin) || selected.includes(p));
+  });
   const entriesBefore = structuredClone(record.plugins);
   const moved = [];
 
@@ -503,7 +507,6 @@ export async function release(context) {
       commit: null,
       rootDir: null,
       cut: true,
-      ...(before[plugin] !== null && { from: before[plugin] }),
       ...(stays && { ran: true }),
     });
     save(record);
@@ -647,6 +650,11 @@ export async function release(context) {
       (there === undefined || isAccepted(there, ran.includes(plugin)));
     if (!back && !problems.some((p) => p.startsWith(`${plugin}:`)))
       problems.push(`${plugin}: ${describe([there].filter(Boolean))}, expected ${folder}`);
+  }
+  for (const plugin of ran.filter((p) => !moved.includes(p))) {
+    const there = last === null ? undefined : find(last, plugin);
+    if (there !== undefined && !isAccepted(there, true))
+      problems.push(`${plugin}: it ran before and is ${there.state} in ${there.rootDir}`);
   }
   if (last === null) problems.push("the server's plugins cannot be read");
   else if (verified === null) problems.push("there is no verified release to return to yet");
