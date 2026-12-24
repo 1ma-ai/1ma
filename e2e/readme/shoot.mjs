@@ -20,6 +20,7 @@ const rpc = (method, input) => server.rpc("1ma-bots", method, input);
 const ids = {};
 const threads = {};
 const projects = {};
+const environments = {};
 
 const providerOf = (name) => `acp-${name}`;
 const folderOf = (project) => path.join(root, "projects", project);
@@ -52,11 +53,15 @@ async function seed() {
       projectId: projects[task.project],
       providerId: providerOf(task.provider),
       model: STUB_MODEL,
-      environment: {
-        type: "host",
-        hostId: await server.hostId(),
-        workspace: { type: "unmanaged", path: null },
-      },
+      // A second task in the same folder starts without a "Provisioned" line.
+      environment: environments[task.project]
+        ? { type: "reuse", environmentId: environments[task.project] }
+        : {
+            type: "host",
+            hostId: await server.hostId(),
+            workspace: { type: "unmanaged", path: null },
+          },
+      ...(task.parent === undefined ? {} : { parentThreadId: threads[task.parent] }),
       ...(task.ask === undefined ? {} : { permissionMode: "accept-edits" }),
       input: [{ type: "text", text: task.task, mentions: [] }],
     };
@@ -73,10 +78,10 @@ async function seed() {
         120_000,
         async () => (await events(threads[key], "turn/completed")).length > 0,
       );
-    await server.api("PATCH", `/threads/${threads[key]}`, {
-      title: task.title,
-      ...(task.parent === undefined ? {} : { parentThreadId: threads[task.parent] }),
-    });
+    await server.api("PATCH", `/threads/${threads[key]}`, { title: task.title });
+    environments[task.project] ??= (
+      await server.api("GET", `/threads/${threads[key]}`)
+    ).environmentId;
   }
 }
 
@@ -120,6 +125,10 @@ async function open(browser, { inMacApp = false, ...options }, threadId, project
     if (!type.includes("json")) return route.fulfill({ response });
     return route.fulfill({ response, body: answer(route.request().url(), await response.text()) });
   });
+  // The runner's own editors would show up as a button of the page.
+  await page.route("**/workspace-open-targets*", (route) =>
+    route.fulfill({ json: { targets: [] }, headers: { "access-control-allow-origin": "*" } }),
+  );
   await page.goto(`${server.url}/projects/${projectId}/threads/${threadId}`);
   await page
     .getByRole("button", { name: "Skip setup" })
@@ -147,6 +156,8 @@ try {
   const providers = await server.api("GET", "/system/providers").catch((error) => error.message);
   writeFileSync(path.join(out, "providers.json"), JSON.stringify(providers, null, 1));
 
+  await server.api("POST", `/threads/${threads.agreement}/read`);
+
   const browser = await chromium.launch();
   const legal = await open(
     browser,
@@ -154,10 +165,6 @@ try {
     threads.agreement,
     projects.Procurement,
   );
-  await legal.page.getByText("The redline is ready").first().waitFor({ timeout: 60_000 });
-  // The first visit marks the answer as read.
-  await legal.page.waitForTimeout(3_000);
-  await legal.page.reload();
   await legal.page.getByText("The redline is ready").first().waitFor({ timeout: 60_000 });
   await shoot(legal.page, "desktop-chat");
   await legal.page

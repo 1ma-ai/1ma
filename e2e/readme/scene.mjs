@@ -56,6 +56,21 @@ export const DOCUMENT = "Supply agreement.html";
 
 // `task` is how the scene finds the answer in the prompt it is sent.
 export const TASKS = {
+  prices: {
+    project: "Procurement",
+    provider: "claude",
+    title: "Compare supplier prices",
+    task: "Compare the prices of our five suppliers for the next quarter.",
+    reply: "The comparison is ready.",
+  },
+  delivery: {
+    parent: "prices",
+    project: "Procurement",
+    provider: "codex",
+    title: "Delivery times by region",
+    task: "Collect the delivery times by region.",
+    hold: true,
+  },
   agreement: {
     bot: "legal",
     project: "Procurement",
@@ -83,21 +98,6 @@ export const TASKS = {
     provider: "codex",
     title: "Check the payment terms",
     task: "Check the payment terms against our last three supply agreements.",
-    hold: true,
-  },
-  prices: {
-    project: "Procurement",
-    provider: "claude",
-    title: "Compare supplier prices",
-    task: "Compare the prices of our five suppliers for the next quarter.",
-    reply: "The comparison is ready.",
-  },
-  delivery: {
-    parent: "prices",
-    project: "Procurement",
-    provider: "codex",
-    title: "Delivery times by region",
-    task: "Collect the delivery times by region.",
     hold: true,
   },
   report: {
@@ -128,7 +128,10 @@ export const TASKS = {
       "- **Harbor Foods**: $6,100, 8 days",
       "- **Lumen Dental**: $3,100, 5 days",
       "",
-      "The reminders are written. Shall I send them?",
+      "The reminders are written.",
+      // The page holds back an unfinished last line while the agent works.
+      "",
+      "",
     ].join("\n"),
     ask: "Send 3 reminders",
   },
