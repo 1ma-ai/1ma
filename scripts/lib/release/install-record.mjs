@@ -334,6 +334,7 @@ export function trusted(record, commit, live) {
 
 // `installed` are the plugins this attempt installed: each must be listed afterwards, or the
 // install did not register and the attempt fails its check. `ran` are those that ran before it.
+// One a person removed or turned off meanwhile stays so: no release does that to a plugin.
 export function serverAt({ repository, live, atTarget, installed = [], ran = [] }) {
   const listed = listedFrom(repository, live);
   if (listed.length === 0) return null;

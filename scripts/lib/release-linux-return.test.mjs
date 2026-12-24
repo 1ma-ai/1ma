@@ -92,7 +92,7 @@ test("a plugin that ran must run after the release, one that waited for its sett
 });
 
 test("a run killed while it moved a running plugin still knows that it ran", async (t) => {
-  const { commit, folder, killedRelease, last, record, release, running, server } = setup(t);
+  const { commit, folder, killedRelease, last, release, running, server } = setup(t);
   const first = commit("open", { a: "1" });
   exits(release("open", "--add=a"), 0);
   const second = commit("open", { a: "2" });
@@ -101,7 +101,6 @@ test("a run killed while it moved a running plugin still knows that it ran", asy
   server((s) => (s.unset = [second]));
   exits(release("open", `--retry-of=${last("open").id}`), 10, /a: it ran before/);
   assert.equal(running().a, folder("open", first, "a"));
-  assert.equal(record("open").plugins.a.ran, undefined);
 });
 
 test("a plugin whose takeover was killed goes back to the release it ran from", async (t) => {
@@ -132,7 +131,7 @@ test("a takeover killed under an older release script goes back too", async (t) 
   server((s) => (s.killed = "b"));
   assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
   const older = record("open");
-  older.plugins.b = { commit: null, rootDir: null, cut: true };
+  delete older.attempts.at(-1).ran;
   writeFileSync(file("open"), JSON.stringify(older));
 
   server((s) => Object.assign(s, { broken: [`${second}/plugins/b`], log: [] }));
@@ -150,6 +149,35 @@ test("a running plugin that the release does not move must run after it too", (t
   exits(release("open"), 11, /b: it ran before and is needs-configuration/);
   assert.equal(last("open").outcome, "not_restored");
   assert.deepEqual(running(), { a: folder("open", first, "a"), b: folder("open", first, "b") });
+});
+
+test("the run after a killed one knows every plugin that ran, also one already moved", async (t) => {
+  const { commit, killedRelease, last, release, server } = setup(t);
+  commit("open", { a: "1", b: "1", c: "1" });
+  exits(release("open", "--add=a", "--add=b", "--add=c"), 0);
+  const second = commit("open", { a: "2", b: "2", c: "2" });
+  server((s) => Object.assign(s, { upsets: { [`${second}/plugins/b`]: "a" }, killed: "c" }));
+  assert.equal(await killedRelease("open"), "SIGKILL");
+  exits(
+    release("open", `--retry-of=${last("open").id}`),
+    11,
+    /a: it ran before and is needs-configuration/,
+  );
+});
+
+test("a new plugin whose killed install went on is removed by a return", async (t) => {
+  const { commit, folder, killedRelease, last, release, running, server } = setup(t);
+  const first = commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  const second = commit("open", { b: "2", a: "2" });
+  server((s) => (s.killed = "b"));
+  assert.equal(await killedRelease("open", "--add=b"), "SIGKILL");
+  server((s) => {
+    s.plugins.b = { source: `path:${folder("open", second, "b")}`, status: "running" };
+    s.broken = [`${second}/plugins/a`];
+  });
+  exits(release("open", `--retry-of=${last("open").id}`), 10, /a: /);
+  assert.deepEqual(running(), { a: folder("open", first, "a") });
 });
 
 test("an install that did not register fails", (t) => {

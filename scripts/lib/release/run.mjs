@@ -35,6 +35,7 @@ import {
   blockingFailure,
   installedCommits,
   isAccepted,
+  lastChange,
   livePlugins,
   matchesServer,
   parseRecord,
@@ -329,7 +330,6 @@ export async function release(context) {
     record.plugins[plugin] = {
       ...record.plugins[plugin],
       cut: undefined,
-      ran: undefined,
       ...value,
     };
   }
@@ -478,22 +478,23 @@ export async function release(context) {
     }
     selected = select(live);
   }
-  // A cut move leaves the plugin unlisted or in the folder it was moving to. The attempt that
-  // moved it holds the folder it was in, and its entry whether it ran.
+  // A cut move leaves the plugin unlisted or in the folder it was moving to. The attempt that was
+  // cut holds the folder each plugin was in (null: it was not installed) and which of them ran.
+  const cutAttempt = lastChange(record);
   const wasCut = (plugin) =>
     record.plugins[plugin]?.cut === true && find(live, plugin)?.source !== "outside";
-  const folderBeforeCut = (plugin) =>
-    record.attempts.findLast((entry) => entry.before?.[plugin] !== undefined)?.before[plugin];
-  const before = Object.fromEntries(
-    selected.map((p) => [
-      p,
-      (wasCut(p) ? folderBeforeCut(p) : null) ?? find(live, p)?.rootDir ?? null,
-    ]),
-  );
+  const folderBefore = (plugin) => {
+    const saved = wasCut(plugin) ? cutAttempt?.before?.[plugin] : undefined;
+    return saved === undefined ? (find(live, plugin)?.rootDir ?? null) : saved;
+  };
+  const ranBefore = (plugin) =>
+    (cutAttempt?.outcome === "interrupted" || wasCut(plugin)) &&
+    cutAttempt?.ran?.includes(plugin) === true;
+  const before = Object.fromEntries(selected.map((p) => [p, folderBefore(p)]));
   const ran = ids.filter((p) => {
     const plugin = find(live, p);
-    if (wasCut(p) && record.plugins[p].ran === true) return true;
-    return plugin?.state === "running" && (isOurs(plugin) || selected.includes(p));
+    if (!selected.includes(p) && (plugin === undefined || !isOurs(plugin))) return false;
+    return plugin?.state === "running" || (plugin?.source !== "outside" && ranBefore(p));
   });
   const entriesBefore = structuredClone(record.plugins);
   const moved = [];
@@ -503,12 +504,7 @@ export async function release(context) {
     const listed = readServer();
     if (listed === null) return "the server's plugins cannot be read";
     const stays = ran.includes(plugin);
-    setEntry(plugin, {
-      commit: null,
-      rootDir: null,
-      cut: true,
-      ...(stays && { ran: true }),
-    });
+    setEntry(plugin, { commit: null, rootDir: null, cut: true });
     save(record);
     const current = find(listed, plugin);
     const result =
@@ -531,7 +527,7 @@ export async function release(context) {
   let failed;
   try {
     if (selected.length > 0) {
-      Object.assign(attempt, { phase: "installing", plugins: selected, before });
+      Object.assign(attempt, { phase: "installing", plugins: selected, before, ran });
       save(record);
     }
     for (const plugin of selected) {
