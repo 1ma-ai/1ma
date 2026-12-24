@@ -307,6 +307,8 @@ function setup(options: { db?: Database.Database } = {}) {
     // What the voice service hears; null when it has none or fails.
     transcript: "send the contract" as string | null,
     beforeStart: () => {},
+    // What bb's answer to a message into a task waits on.
+    duringSend: (): Promise<void> => Promise.resolve(),
     // What a new task's files wait on while they upload.
     uploading: (): Promise<void> => Promise.resolve(),
     // What task storage and file reads wait on.
@@ -412,6 +414,7 @@ function setup(options: { db?: Database.Database } = {}) {
     },
     sendToThread: async (threadId, message, attached) => {
       sentToThreads.push({ threadId, message });
+      await state.duringSend();
       if (attached.length > 0)
         sentAttachments.push({ threadId, paths: attached.map((each) => each.path) });
       // bb's next turn takes this message and what still waits in the queue.
@@ -1514,6 +1517,28 @@ describe("answers going back to Slack", () => {
     expect(socket.open).toBe(false);
     expect(t.store.app("bot_a")).toBeNull();
     expect((await t.run("bot_slack_status")).state).toBe("not_created");
+  });
+
+  it("opens no connection and hands nothing over twice when intake opens during a disconnect", async () => {
+    const t = setup();
+    const socket = await t.installed();
+    await socket.deliver(t.message({ text: "first" }));
+    await vi.waitFor(() => expect(t.started).toHaveLength(1));
+    let release = () => {};
+    t.state.duringSend = () => new Promise<void>((resolve) => (release = resolve));
+    await socket.deliver(t.message({ text: "pay the invoice" }));
+    await vi.waitFor(() => expect(t.sentToThreads).toHaveLength(1));
+
+    const disconnecting = t.run("bot_slack_disconnect");
+    await vi.waitFor(() => expect(socket.open).toBe(false));
+    const opening = t.setIntake(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(t.sentToThreads).toHaveLength(1);
+    release();
+    await Promise.all([disconnecting, opening]);
+    expect(t.slack.sockets.map((each) => each.open)).toEqual([false]);
+    expect(t.sentToThreads).toHaveLength(1);
+    expect(t.rows("bot_a")).toEqual([]);
   });
 });
 

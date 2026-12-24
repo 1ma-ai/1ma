@@ -301,14 +301,20 @@ export function createSlack(host: SlackHost) {
   // Nonces of gateway checks in flight, with the app address each went to.
   const probes = new Map<string, string>();
   let serving: AbortSignal | null = null;
+  const oneAtATime = () => {
+    let last: Promise<unknown> = Promise.resolve();
+    return <T>(work: () => Promise<T>): Promise<T> => {
+      const run = last.then(work);
+      last = run.catch(() => {});
+      return run;
+    };
+  };
   // Setting up rotates a workspace's token pair: one setup at a time, so two
   // never spend the same refresh token.
-  let setups: Promise<unknown> = Promise.resolve();
-  const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = setups.then(work, work);
-    setups = run.catch(() => {});
-    return run;
-  };
+  const exclusive = oneAtATime();
+  // The pause and a disconnect: opening intake never opens a connection that
+  // another change is still closing.
+  const connectionChange = oneAtATime();
 
   const apiOf = (app: SlackApp): SlackApi => host.client.api(app.botToken);
 
@@ -1439,16 +1445,12 @@ export function createSlack(host: SlackHost) {
 
   // Brings the connections in line with the stored pause. While they are
   // closed nothing is acknowledged, so Slack sends a message again for some
-  // minutes. One change at a time: opening waits for the closing before it.
-  let intakeChanges: Promise<void> = Promise.resolve();
-  const applyIntake = () => {
-    const change = intakeChanges.then(async () => {
+  // minutes.
+  const applyIntake = () =>
+    connectionChange(async () => {
       if (host.intakePaused()) await Promise.all([...loops.keys()].map(stopLoop));
       else for (const app of store.installed()) startLoop(app.botId);
     });
-    intakeChanges = change.catch(() => {});
-    return change;
-  };
 
   const serve = async (signal: AbortSignal) => {
     serving = signal;
@@ -2148,9 +2150,11 @@ export function createSlack(host: SlackHost) {
         const botId = host.requireBot(ctx.threadId);
         await ownerTurn(ctx.threadId, text.actions.disconnect);
         if (store.app(botId) === null) throw new BotsError("not_found", text.notConnected);
-        await stopLoop(botId);
-        store.forget(botId);
-        tasks.forget("slack", botId);
+        await connectionChange(async () => {
+          await stopLoop(botId);
+          store.forget(botId);
+          tasks.forget("slack", botId);
+        });
         return JSON.stringify({ disconnected: true, next: text.disconnected });
       },
     }),
