@@ -72,6 +72,38 @@ test("a return that does not work is named and is not called a return", (t) => {
   assert.equal(running().b, folder("open", second, "b"));
 });
 
+test("a plugin that ran must run after the release, one that waited for its settings need not", (t) => {
+  const { commit, folder, last, release, running, server } = setup(t);
+  const first = commit("open", { a: "1", b: "1" });
+  server((s) => (s.unset = ["plugins/b"]));
+  exits(release("open", "--add=a", "--add=b"), 0);
+  const second = commit("open", { a: "2", b: "2" });
+  server((s) => (s.unset = ["plugins/b", second]));
+  exits(release("open"), 10, /a: it ran before and is needs-configuration/);
+  assert.deepEqual([last("open").cause, last("open").restoredTo], ["install", first]);
+  assert.equal(running().a, folder("open", first, "a"));
+  server((s) => (s.unset = ["plugins/b"]));
+  exits(release("open", `--retry-of=${last("open").id}`), 0);
+  assert.equal(running().b, folder("open", second, "b"));
+
+  const third = commit("open", { a: "3", b: "3" });
+  server((s) => (s.unset = [second, third]));
+  exits(release("open"), 11, /a: not back in .*, it ran before and is needs-configuration/);
+});
+
+test("a run killed while it moved a running plugin still knows that it ran", async (t) => {
+  const { commit, folder, killedRelease, last, record, release, running, server } = setup(t);
+  const first = commit("open", { a: "1" });
+  exits(release("open", "--add=a"), 0);
+  const second = commit("open", { a: "2" });
+  server((s) => (s.killed = "a"));
+  assert.equal(await killedRelease("open"), "SIGKILL");
+  server((s) => (s.unset = [second]));
+  exits(release("open", `--retry-of=${last("open").id}`), 10, /a: it ran before/);
+  assert.equal(running().a, folder("open", first, "a"));
+  assert.equal(record("open").plugins.a.ran, undefined);
+});
+
 test("an install that did not register fails", (t) => {
   const { commit, last, release, server } = setup(t);
   commit("open", { a: "1" });

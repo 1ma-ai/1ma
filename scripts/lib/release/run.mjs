@@ -326,7 +326,12 @@ export async function release(context) {
 
   // An entry or a receipt is changed field by field, so those of a newer release stay in it.
   function setEntry(plugin, value) {
-    record.plugins[plugin] = { ...record.plugins[plugin], cut: undefined, ...value };
+    record.plugins[plugin] = {
+      ...record.plugins[plugin],
+      cut: undefined,
+      ran: undefined,
+      ...value,
+    };
   }
 
   begin();
@@ -474,6 +479,10 @@ export async function release(context) {
     selected = select(live);
   }
   const before = Object.fromEntries(selected.map((p) => [p, find(live, p)?.rootDir ?? null]));
+  // Kept in the entry of a cut move, so that the run after a killed one knows it too.
+  const ran = selected.filter(
+    (p) => find(live, p)?.state === "running" || record.plugins[p]?.ran === true,
+  );
   const entriesBefore = structuredClone(record.plugins);
   const moved = [];
 
@@ -481,7 +490,8 @@ export async function release(context) {
   function move(plugin, folder) {
     const listed = readServer();
     if (listed === null) return "the server's plugins cannot be read";
-    setEntry(plugin, { commit: null, rootDir: null, cut: true });
+    const stays = ran.includes(plugin);
+    setEntry(plugin, { commit: null, rootDir: null, cut: true, ...(stays && { ran: true }) });
     save(record);
     const current = find(listed, plugin);
     const result =
@@ -491,9 +501,13 @@ export async function release(context) {
     const after = readServer();
     if (after === null) return "the server did not finish installing it";
     const there = find(after, plugin);
-    if (there?.rootDir === folder && isAccepted(there)) return null;
+    if (there?.rootDir === folder && isAccepted(there, stays)) return null;
     const seen =
-      there === undefined ? "it is not listed" : `it is ${there.state} in ${there.rootDir}`;
+      there === undefined
+        ? "it is not listed"
+        : isAccepted(there) && !isAccepted(there, stays)
+          ? `it ran before and is ${there.state} in ${there.rootDir}`
+          : `it is ${there.state} in ${there.rootDir}`;
     return `${seen}\n${outputTail(result.output)}`.trim();
   }
 
@@ -515,7 +529,7 @@ export async function release(context) {
     const expected =
       after === null
         ? null
-        : serverAt({ repository: ids, live: after, atTarget, installed: selected });
+        : serverAt({ repository: ids, live: after, atTarget, installed: selected, ran });
     if (expected === null)
       throw new Failure(
         "check",
@@ -596,7 +610,8 @@ export async function release(context) {
       problems.push(`${plugin}: no longer installed, not brought back`);
       continue;
     } else {
-      const problem = there.rootDir === folder && isAccepted(there) ? null : move(plugin, folder);
+      const back = there.rootDir === folder && isAccepted(there, ran.includes(plugin));
+      const problem = back ? null : move(plugin, folder);
       if (problem !== null) {
         problems.push(`${plugin}: not back in ${folder}, ${problem}`);
         continue;
@@ -612,7 +627,10 @@ export async function release(context) {
   for (const plugin of last === null ? [] : moved) {
     const folder = returnFolder(plugin, verified, before);
     const there = find(last, plugin);
-    if ((there?.rootDir ?? null) !== folder && !problems.some((p) => p.startsWith(`${plugin}:`)))
+    const back =
+      (there?.rootDir ?? null) === folder &&
+      (there === undefined || isAccepted(there, ran.includes(plugin)));
+    if (!back && !problems.some((p) => p.startsWith(`${plugin}:`)))
       problems.push(`${plugin}: ${describe([there].filter(Boolean))}, expected ${folder}`);
   }
   if (last === null) problems.push("the server's plugins cannot be read");

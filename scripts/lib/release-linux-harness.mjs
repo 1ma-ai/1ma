@@ -13,8 +13,8 @@ export const test = (name, run) => base(name, { skip: process.platform !== "linu
 const pluginIdModule = new URL("./plugin-id.mjs", import.meta.url).href;
 
 // bb keeps its plugins in a JSON file: { plugins: {id: {source, status, enabled}}, jobs, broken,
-// stuck, deaf, killed, unread, log }. `broken` are folders whose plugin does not start: a move to one is
-// undone, as bb does. `killed` ends the release in the middle of installing that plugin. `unread` lists after
+// stuck, unset, deaf, killed, unread, log }. `broken` are folders whose plugin does not start: a move to one is
+// undone, as bb does. `unset` are folders whose plugin starts only after a person configures it. `killed` ends the release in the middle of installing that plugin. `unread` lists after
 // such a failed move work, and the next one fails once.
 const BB = `#!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
@@ -25,6 +25,7 @@ const [, action, name] = process.argv.slice(2);
 const save = () => writeFileSync(file, JSON.stringify(server));
 const say = (value) => console.log(JSON.stringify(value));
 const broken = (folder) => (server.broken ?? []).some((part) => folder.includes(part));
+const unset = (folder) => (server.unset ?? []).some((part) => folder.includes(part));
 if (action === "install-jobs") {
   say({ jobs: server.jobs ?? [] });
   if (server.jobs?.length) { server.jobs.pop(); save(); }
@@ -60,7 +61,7 @@ if (action === "install-jobs") {
     console.error(id + " failed to start");
     process.exit(1);
   }
-  server.plugins[id] = { source: "path:" + folder, status: "running", enabled: server.plugins[id]?.enabled ?? true };
+  server.plugins[id] = { source: "path:" + folder, status: unset(folder) ? "needs-configuration" : "running", enabled: server.plugins[id]?.enabled ?? true };
   save();
 } else if (action === "remove") {
   (server.log ??= []).push("remove " + name);
