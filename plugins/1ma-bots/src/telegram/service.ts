@@ -2273,7 +2273,11 @@ export function createTelegram(host: TelegramHost) {
     enrolledOwner(botId: string) {
       const bot = connectedBot(botId);
       return bot.state === "connected" && bot.owner
-        ? { user: bot.owner.tgId, language: telegramLanguage(bot.owner.language) }
+        ? {
+            user: bot.owner.tgId,
+            name: bot.owner.name,
+            language: telegramLanguage(bot.owner.language),
+          }
         : null;
     },
     enrollmentCode: (botId: string) => {
