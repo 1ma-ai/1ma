@@ -22,9 +22,10 @@ function step(sessionId, title) {
     sessionUpdate: "tool_call",
     toolCallId,
     title,
-    kind: "execute",
+    ...(title.startsWith("Read ")
+      ? { kind: "read", locations: [{ path: title.slice(5) }] }
+      : { kind: "execute", rawInput: { command: title } }),
     status: "in_progress",
-    rawInput: { command: title },
   });
   update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
 }
@@ -50,22 +51,25 @@ async function play(id, { sessionId, prompt }) {
   // A held turn stays open, so the task is shown at work until the server stops.
   if (scene.hold === true) return undefined;
   if (scene.ask === undefined) return done();
+  // The turn waits for the answer nobody gives, so the card stays on the page.
   return send({
     id: `ask-${++calls}`,
-    method: "session/request_permission",
+    method: "elicitation/create",
     params: {
       sessionId,
-      toolCall: {
-        toolCallId: `ask-call-${calls}`,
-        title: scene.ask,
-        kind: "execute",
-        status: "pending",
-        rawInput: { command: scene.ask },
+      mode: "form",
+      message: scene.ask.question,
+      requestedSchema: {
+        type: "object",
+        properties: {
+          answer: {
+            type: "string",
+            title: scene.ask.question,
+            oneOf: scene.ask.answers.map((title) => ({ const: title, title })),
+          },
+        },
+        required: ["answer"],
       },
-      options: [
-        { optionId: "allow", name: "Allow", kind: "allow_once" },
-        { optionId: "reject", name: "Reject", kind: "reject_once" },
-      ],
     },
   });
 }

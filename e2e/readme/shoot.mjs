@@ -64,7 +64,6 @@ async function seed() {
       ...(task.parent === undefined
         ? {}
         : { parentThreadId: threads[task.parent], parentNotifications: "off" }),
-      ...(task.ask === undefined ? {} : { permissionMode: "accept-edits" }),
       input: [{ type: "text", text: task.task, mentions: [] }],
     };
     if (task.bot !== undefined) {
@@ -187,10 +186,9 @@ try {
   );
   await phone.page.getByText("Three clients are late").first().waitFor({ timeout: 60_000 });
   await phone.page
-    .getByRole("button", { name: /^(Allow|Approve)/ })
+    .getByText(TASKS.invoices.ask.answers[0])
     .first()
-    .waitFor({ timeout: 20_000 })
-    .catch((error) => console.log("approval", error.message));
+    .waitFor({ timeout: 20_000 });
   await shoot(phone.page, "phone");
   await browser.close();
 } finally {

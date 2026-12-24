@@ -106,7 +106,7 @@ export const TASKS = {
     provider: "claude",
     title: "Overdue invoices",
     task: "Who still owes us for May? Get the reminders ready.",
-    steps: ["Read invoices.csv", "Match payments"],
+    steps: ["Read invoices.csv", "Read payments.csv"],
     reply: [
       "Three clients are late, **$18,400** in total:",
       "",
@@ -119,7 +119,10 @@ export const TASKS = {
       "",
       "",
     ].join("\n"),
-    ask: "node send-reminders.mjs",
+    ask: {
+      question: "How should I remind them?",
+      answers: ["Send all three today", "Call Birch Studio, email the rest", "Let me read them first"],
+    },
   },
   landing: {
     project: "Website",
