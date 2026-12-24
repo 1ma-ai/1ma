@@ -75,7 +75,11 @@ export const TASKS = {
     ].join("\n"),
     ask: {
       question: "How should I remind them?",
-      answers: ["Send all three today", "Call Birch Studio, email the rest", "Let me read them first"],
+      answers: [
+        "Send all three today",
+        "Call Birch Studio, email the rest",
+        "Let me read them first",
+      ],
     },
   },
   landing: {

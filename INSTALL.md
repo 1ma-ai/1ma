@@ -39,13 +39,13 @@ a web fetch tool may leave out rules that matter.
 
 1. **Where should 1ma run?** On this computer or on a server?
 
-   |                                    | This computer                | A server                             |
-   | ---------------------------------- | ---------------------------- | ------------------------------------ |
-   | Good for                           | trying 1ma, working at a desk | agents that work day and night       |
-   | When the computer sleeps           | the agents stop              | they keep working                    |
-   | Open it from a phone               | while the computer is on     | always                               |
-   | Costs                              | nothing                      | a small monthly fee to the provider  |
-   | Works with                         | a Mac with an Apple chip, or Linux | any computer, also Windows     |
+   |                          | This computer                      | A server                            |
+   | ------------------------ | ---------------------------------- | ----------------------------------- |
+   | Good for                 | trying 1ma, working at a desk      | agents that work day and night      |
+   | When the computer sleeps | the agents stop                    | they keep working                   |
+   | Open it from a phone     | while the computer is on           | always                              |
+   | Costs                    | nothing                            | a small monthly fee to the provider |
+   | Works with               | a Mac with an Apple chip, or Linux | any computer, also Windows          |
 
    Recommend the computer for a first try and a server for daily work. On Windows
    or a Mac with an Intel chip, recommend a server: there is no 1ma app for them

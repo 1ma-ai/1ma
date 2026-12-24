@@ -67,9 +67,7 @@ async function seed() {
       input: [{ type: "text", text: task.task, mentions: [] }],
     };
     if (task.bot !== undefined) {
-      threads[key] = (
-        await rpc("bots.v1.startThread", { botId: ids[task.bot], request })
-      ).threadId;
+      threads[key] = (await rpc("bots.v1.startThread", { botId: ids[task.bot], request })).threadId;
     } else {
       threads[key] = (await server.api("POST", "/threads", { ...request, origin: "app" })).id;
     }
@@ -166,7 +164,10 @@ try {
     threads.agreement,
     projects.Procurement,
   );
-  await legal.page.getByText(TASKS.agreement.reply.split("\n")[0]).first().waitFor({ timeout: 60_000 });
+  await legal.page
+    .getByText(TASKS.agreement.reply.split("\n")[0])
+    .first()
+    .waitFor({ timeout: 60_000 });
   await shoot(legal.page, "desktop-chat");
   await legal.page
     .getByText(DOCUMENT, { exact: false })
@@ -185,10 +186,7 @@ try {
     projects.Procurement,
   );
   await phone.page.getByText(TASKS.invoices.ask.question).first().waitFor({ timeout: 60_000 });
-  await phone.page
-    .getByText(TASKS.invoices.ask.answers[0])
-    .first()
-    .waitFor({ timeout: 20_000 });
+  await phone.page.getByText(TASKS.invoices.ask.answers[0]).first().waitFor({ timeout: 20_000 });
   await shoot(phone.page, "phone");
   await browser.close();
 } finally {
