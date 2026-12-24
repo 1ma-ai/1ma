@@ -1,5 +1,11 @@
-// The invented work the README picture shows. The agents' answers are written
-// here and played by agent.mjs; no real task, person or company is used.
+// The invented work the README pictures show, in the language given on the command
+// line. The agents' answers are written in scene.<language>.mjs and played by
+// agent.mjs; no real task, person or company is used.
+export const LANGUAGE = process.argv[2] === "ru" ? "ru" : "en";
+
+const work = await import(`./scene.${LANGUAGE}.mjs`);
+export const { DOCUMENT, PROJECTS, TASKS } = work;
+
 export const MODEL = {
   id: "claude-opus-5-6",
   model: "claude-opus-5-6",
@@ -19,130 +25,22 @@ export const PROVIDERS = {
   codex: "codex",
 };
 
-export const BOTS = [
-  {
-    key: "assistant",
-    name: "Chief of Staff",
-    role: "Briefings and follow-ups",
-    look: { shape: "hexagon", expression: "curious", color: "#3b93f0", motion: "still" },
-  },
-  {
-    key: "legal",
-    name: "Legal",
-    role: "Contracts and claims",
-    look: { shape: "squircle", expression: "neutral", color: "#7c6cf0", motion: "still" },
-  },
-  {
-    key: "accountant",
-    name: "Accountant",
-    role: "Invoices and closings",
-    look: { shape: "pebble", expression: "happy", color: "#3ecf8e", motion: "still" },
-  },
-  {
-    key: "sales",
-    name: "Sales",
-    role: "Leads and proposals",
-    look: { shape: "circle", expression: "curious", color: "#f08a24", motion: "still" },
-  },
-  {
-    key: "marketing",
-    name: "Marketing",
-    role: "Ads and analytics",
-    look: { shape: "droplet", expression: "surprised", color: "#e152b0", motion: "still" },
-  },
-];
-
-export const DOCUMENT = "Supply agreement.html";
-
-// `task` is how the scene finds the answer in the prompt it is sent.
-export const TASKS = {
-  prices: {
-    project: "Procurement",
-    provider: "claude",
-    title: "Compare supplier prices",
-    task: "Compare the prices of our five suppliers for the next quarter.",
-    reply: "The comparison is ready.",
-  },
-  delivery: {
-    parent: "prices",
-    project: "Procurement",
-    provider: "codex",
-    title: "Delivery times by region",
-    task: "Collect the delivery times by region.",
-    hold: true,
-  },
-  agreement: {
-    bot: "legal",
-    project: "Procurement",
-    provider: "claude",
-    title: "Alder supply agreement",
-    task: "Review the supply agreement with Alder from the buyer's side. Mark up the changes we should ask for.",
-    steps: ["Read Supply agreement.docx", "Compare with our standard terms", `Write ${DOCUMENT}`],
-    // Seconds after each step: the page says how long the agent worked.
-    pause: 24,
-    reply: [
-      "The redline is ready. I suggest three changes.",
-      "",
-      "**3.1. Delivery date.** Alder can move the date only with your consent.",
-      "",
-      "**4.2. Late delivery.** Raise the penalty from 0.01% to 0.1% for each day.",
-      "",
-      "**5.1. Disputes.** Settle them in the buyer's courts, not the supplier's.",
-      "",
-      `[${DOCUMENT}](<./${DOCUMENT}>)`,
-    ].join("\n"),
-  },
-  terms: {
-    parent: "agreement",
-    project: "Procurement",
-    provider: "codex",
-    title: "Check the payment terms",
-    task: "Check the payment terms against our last three supply agreements.",
-    reply: "The payment terms match.",
-  },
-  invoices: {
-    bot: "accountant",
-    project: "Procurement",
-    provider: "claude",
-    title: "Overdue invoices",
-    task: "Who still owes us for May? Get the reminders ready.",
-    steps: ["Read invoices.csv", "Read payments.csv"],
-    reply: [
-      "Three clients are late, **$18,400** in total:",
-      "",
-      "- **Birch Studio**: $9,200, 12 days",
-      "- **Harbor Foods**: $6,100, 8 days",
-      "- **Lumen Dental**: $3,100, 5 days",
-      "",
-      "The reminders are written.",
-      // The page holds back an unfinished last line while the agent works.
-      "",
-      "",
-    ].join("\n"),
-    ask: {
-      question: "How should I remind them?",
-      answers: ["Send all three today", "Call Birch Studio, email the rest", "Let me read them first"],
-    },
-  },
-  landing: {
-    project: "Website",
-    provider: "claude",
-    title: "New pricing page",
-    task: "Build the new pricing page.",
-    hold: true,
-  },
-  tests: {
-    project: "Website",
-    provider: "codex",
-    title: "Fix the checkout tests",
-    task: "Fix the checkout tests.",
-    reply: "All tests pass.",
-  },
+const LOOKS = {
+  assistant: { shape: "hexagon", expression: "curious", color: "#3b93f0", motion: "still" },
+  legal: { shape: "squircle", expression: "neutral", color: "#7c6cf0", motion: "still" },
+  accountant: { shape: "pebble", expression: "happy", color: "#3ecf8e", motion: "still" },
+  sales: { shape: "circle", expression: "curious", color: "#f08a24", motion: "still" },
+  marketing: { shape: "droplet", expression: "surprised", color: "#e152b0", motion: "still" },
 };
-export const PROJECTS = ["Procurement", "Website"];
+
+export const BOTS = Object.entries(work.BOTS).map(([key, bot]) => ({
+  key,
+  ...bot,
+  look: LOOKS[key],
+}));
 
 export const DOCUMENT_HTML = `<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>Supply agreement</title>
+<html lang="${LANGUAGE}"><meta charset="utf-8"><title>${DOCUMENT}</title>
 <style>
 :root{color-scheme:light dark}
 body{margin:0;padding:28px 30px;font:14px/1.62 Inter,ui-sans-serif,system-ui,sans-serif;color:light-dark(#2a2a2c,#c9c9cd);background:transparent}
@@ -151,14 +49,6 @@ h1{font-size:20px;line-height:1.3;margin:0 0 8px;color:light-dark(#111,#f1f1f3)}
 p{margin:0 0 13px}b{color:light-dark(#111,#ececef)}
 del{color:light-dark(#c4323a,#f2777c)}ins{color:light-dark(#157f4b,#58c98f);text-decoration:none}
 </style>
-<h1>Supply Agreement No. 14</h1>
-<div class="meta"><span>Version 2 · redline by Legal</span><span>June 2, 2026</span></div>
-<p>Supplier: Alder Supply Ltd.<br>Buyer: Vector Goods Inc.</p>
-<p><b>1. Subject.</b> The Supplier delivers the goods listed in Schedule 1 to the Buyer.</p>
-<p><b>2. Payment.</b> The Buyer pays for the goods within five business days of delivery.</p>
-<p><b>3. Delivery</b><br>3.1. The Supplier may change the delivery date <del>at its own discretion</del> <ins>with the Buyer's written consent</ins>.</p>
-<p><b>4. Liability</b><br>4.1. If delivery is late, the Supplier pays the Buyer a penalty on the value of the goods not delivered.</p>
-<p>4.2. The penalty for late delivery is <del>0.01%</del> <ins>0.1%</ins> per day.</p>
-<p><b>5. Disputes</b><br>5.1. Disputes are settled by the courts at the place of the <del>Supplier</del> <ins>Buyer</ins>.</p>
+${work.DOCUMENT_BODY}
 </html>
 `;

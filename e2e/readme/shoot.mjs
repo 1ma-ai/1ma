@@ -5,9 +5,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { MAC_WINDOW_BUTTONS, macApp } from "../lib/mac-app.mjs";
 import { Fleet, STUB_MODEL, requireEnv, waitFor } from "../lib/servers.mjs";
-import { BOTS, DOCUMENT, MODEL, PROJECTS, PROVIDERS, TASKS } from "./scene.mjs";
+import { BOTS, DOCUMENT, LANGUAGE, MODEL, PROJECTS, PROVIDERS, TASKS } from "./scene.mjs";
 
-const root = path.join(requireEnv("E2E_ROOT"), "readme");
+const root = path.join(requireEnv("E2E_ROOT"), LANGUAGE);
 const out = path.join(root, "pictures");
 mkdirSync(out, { recursive: true });
 const { chromium } = createRequire(path.join(requireEnv("E2E_PLAYWRIGHT_DIR"), "noop.js"))(
@@ -38,7 +38,7 @@ async function seed() {
         id,
         displayName: id,
         command: process.execPath,
-        args: [path.join(import.meta.dirname, "agent.mjs")],
+        args: [path.join(import.meta.dirname, "agent.mjs"), LANGUAGE],
       })),
     ),
   );
@@ -166,7 +166,7 @@ try {
     threads.agreement,
     projects.Procurement,
   );
-  await legal.page.getByText("The redline is ready").first().waitFor({ timeout: 60_000 });
+  await legal.page.getByText(TASKS.agreement.reply.split("\n")[0]).first().waitFor({ timeout: 60_000 });
   await shoot(legal.page, "desktop-chat");
   await legal.page
     .getByText(DOCUMENT, { exact: false })
@@ -184,7 +184,7 @@ try {
     threads.invoices,
     projects.Procurement,
   );
-  await phone.page.getByText("Three clients are late").first().waitFor({ timeout: 60_000 });
+  await phone.page.getByText(TASKS.invoices.ask.question).first().waitFor({ timeout: 60_000 });
   await phone.page
     .getByText(TASKS.invoices.ask.answers[0])
     .first()
