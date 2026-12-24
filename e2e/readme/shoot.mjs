@@ -61,7 +61,9 @@ async function seed() {
             hostId: await server.hostId(),
             workspace: { type: "unmanaged", path: null },
           },
-      ...(task.parent === undefined ? {} : { parentThreadId: threads[task.parent] }),
+      ...(task.parent === undefined
+        ? {}
+        : { parentThreadId: threads[task.parent], parentNotifications: "off" }),
       ...(task.ask === undefined ? {} : { permissionMode: "accept-edits" }),
       input: [{ type: "text", text: task.task, mentions: [] }],
     };

@@ -119,7 +119,7 @@ export const TASKS = {
       "",
       "",
     ].join("\n"),
-    ask: "node send-reminders.mjs --month may",
+    ask: "node send-reminders.mjs",
   },
   landing: {
     project: "Website",
