@@ -3,6 +3,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as pause } from "node:timers/promises";
 import { DOCUMENT, DOCUMENT_HTML, TASKS } from "./scene.mjs";
 
 const send = (message) =>
@@ -28,12 +29,15 @@ function step(sessionId, title) {
   update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
 }
 
-function play(id, { sessionId, prompt }) {
+async function play(id, { sessionId, prompt }) {
   const text = prompt.map((part) => part.text ?? "").join("\n");
   const scene = Object.values(TASKS).find((entry) => text.includes(entry.task));
   const done = () => send({ id, result: { stopReason: "end_turn" } });
   if (scene === undefined) return done();
-  for (const title of scene.steps ?? []) step(sessionId, title);
+  for (const title of scene.steps ?? []) {
+    step(sessionId, title);
+    await pause((scene.pause ?? 0) * 1000);
+  }
   if (scene.reply?.includes(DOCUMENT)) {
     const file = path.join(folders.get(sessionId), DOCUMENT);
     if (!existsSync(file)) writeFileSync(file, DOCUMENT_HTML);

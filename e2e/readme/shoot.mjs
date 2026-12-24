@@ -1,11 +1,11 @@
 // Takes the pictures of the README from a real 1ma server with the invented
 // work of scene.mjs. Runs in GitHub Actions only (e2e/lib/README.md).
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { MAC_WINDOW_BUTTONS, macApp } from "../lib/mac-app.mjs";
 import { Fleet, STUB_MODEL, requireEnv, waitFor } from "../lib/servers.mjs";
-import { BOTS, DOCUMENT, PROJECTS, PROVIDERS, TASKS } from "./scene.mjs";
+import { BOTS, DOCUMENT, MODEL, PROJECTS, PROVIDERS, TASKS } from "./scene.mjs";
 
 const root = path.join(requireEnv("E2E_ROOT"), "readme");
 const out = path.join(root, "pictures");
@@ -22,6 +22,7 @@ const threads = {};
 const projects = {};
 
 const providerOf = (name) => `acp-${name}`;
+const folderOf = (project) => path.join(root, "projects", project);
 const events = (threadId, type) =>
   server.api("GET", `/threads/${threadId}/events?types=${type}&limit=20`);
 
@@ -40,15 +41,23 @@ async function seed() {
       })),
     ),
   );
-  for (const name of PROJECTS)
-    projects[name] = await server.createProject(name, path.join(root, "projects", name));
+  for (const name of PROJECTS) {
+    projects[name] = await server.createProject(name, folderOf(name));
+    // The marked-up contract is a document here, not a change to the code.
+    appendFileSync(path.join(folderOf(name), ".git/info/exclude"), "*.html\n");
+  }
   for (const { key, ...bot } of BOTS) ids[key] = (await rpc("bots.v1.create", bot)).id;
   for (const [key, task] of Object.entries(TASKS)) {
     const request = {
       projectId: projects[task.project],
       providerId: providerOf(task.provider),
       model: STUB_MODEL,
-      environment: { type: "project-default" },
+      environment: {
+        type: "host",
+        hostId: await server.hostId(),
+        workspace: { type: "unmanaged", path: null },
+      },
+      ...(task.ask === undefined ? {} : { permissionMode: "accept-edits" }),
       input: [{ type: "text", text: task.task, mentions: [] }],
     };
     if (task.bot !== undefined) {
@@ -65,6 +74,8 @@ async function seed() {
         request.providerId,
         "--model",
         STUB_MODEL,
+        "--environment",
+        folderOf(task.project),
         "--prompt",
         task.task,
         ...(task.parent === undefined ? [] : ["--parent-thread", threads[task.parent]]),
@@ -92,9 +103,16 @@ async function setPreference(name, value) {
 // offline stand-ins that play them here.
 const disguise = (text) =>
   Object.entries(PROVIDERS).reduce(
-    (current, [name, { real }]) => current.replaceAll(`"${providerOf(name)}"`, `"${real}"`),
-    text,
+    (current, [name, real]) => current.replaceAll(`"${providerOf(name)}"`, `"${real}"`),
+    text.replaceAll(`"${STUB_MODEL}"`, `"${MODEL.id}"`),
   );
+
+// Nobody is signed in to Claude on the runner, so its list of models is empty.
+function answer(url, text) {
+  const body = disguise(text);
+  if (!url.includes("/system/execution-options")) return body;
+  return JSON.stringify({ ...JSON.parse(body), models: [MODEL], modelLoadError: null });
+}
 
 async function open(browser, { inMacApp = false, ...options }, threadId, projectId) {
   const context = await browser.newContext({
@@ -111,7 +129,7 @@ async function open(browser, { inMacApp = false, ...options }, threadId, project
     if (response === null) return route.abort();
     const type = response.headers()["content-type"] ?? "";
     if (!type.includes("json")) return route.fulfill({ response });
-    return route.fulfill({ response, body: disguise(await response.text()) });
+    return route.fulfill({ response, body: answer(route.request().url(), await response.text()) });
   });
   await page.goto(`${server.url}/projects/${projectId}/threads/${threadId}`);
   await page
@@ -148,6 +166,10 @@ try {
     projects.Procurement,
   );
   await legal.page.getByText("The redline is ready").first().waitFor({ timeout: 60_000 });
+  // The first visit marks the answer as read.
+  await legal.page.waitForTimeout(3_000);
+  await legal.page.reload();
+  await legal.page.getByText("The redline is ready").first().waitFor({ timeout: 60_000 });
   await shoot(legal.page, "desktop-chat");
   await legal.page
     .getByText(DOCUMENT, { exact: false })
@@ -160,11 +182,17 @@ try {
 
   const phone = await open(
     browser,
-    { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
+    // 844 minus the phone's own status bar and home bar.
+    { viewport: { width: 390, height: 763 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
     threads.invoices,
     projects.Sales,
   );
   await phone.page.getByText("Three clients are late").first().waitFor({ timeout: 60_000 });
+  await phone.page
+    .getByRole("button", { name: /^(Allow|Approve)/ })
+    .first()
+    .waitFor({ timeout: 20_000 })
+    .catch((error) => console.log("approval", error.message));
   await shoot(phone.page, "phone");
   await browser.close();
 } finally {

@@ -1,8 +1,22 @@
 // The invented work the README picture shows. The agents' answers are written
 // here and played by agent.mjs; no real task, person or company is used.
+export const MODEL = {
+  id: "claude-opus-5-6",
+  model: "claude-opus-5-6",
+  displayName: "Opus 5.6",
+  description: "For complex work and everyday tasks",
+  reasoningDiscovery: "known",
+  supportedReasoningEfforts: ["low", "medium", "high"].map((reasoningEffort) => ({
+    reasoningEffort,
+    description: `${reasoningEffort} reasoning effort`,
+  })),
+  defaultReasoningEffort: "high",
+  isDefault: true,
+};
+
 export const PROVIDERS = {
-  claude: { real: "claude-code", model: "claude-opus-5-6" },
-  codex: { real: "codex", model: "gpt-6.3-astra" },
+  claude: "claude-code",
+  codex: "codex",
 };
 
 export const BOTS = [
@@ -49,6 +63,8 @@ export const TASKS = {
     title: "Alder supply agreement",
     task: "Review the supply agreement with Alder from the buyer's side. Mark up the changes we should ask for.",
     steps: ["Read Supply agreement.docx", "Compare with our standard terms", `Write ${DOCUMENT}`],
+    // Seconds after each step: the page says how long the agent worked.
+    pause: 24,
     reply: [
       "The redline is ready. I suggest three changes.",
       "",
@@ -75,7 +91,6 @@ export const TASKS = {
     title: "Compare supplier prices",
     task: "Compare the prices of our five suppliers for the next quarter.",
     reply: "The comparison is ready.",
-    unread: true,
   },
   delivery: {
     parent: "prices",
@@ -91,7 +106,6 @@ export const TASKS = {
     title: "Weekly sales report",
     task: "Prepare the weekly sales report.",
     reply: "The report is ready.",
-    unread: true,
   },
   unanswered: {
     project: "Sales",
