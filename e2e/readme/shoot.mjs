@@ -3,6 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { MAC_WINDOW_BUTTONS, macApp } from "../lib/mac-app.mjs";
 import { Fleet, STUB_MODEL, requireEnv, waitFor } from "../lib/servers.mjs";
 import { BOTS, DOCUMENT, PROJECTS, PROVIDERS, TASKS } from "./scene.mjs";
 
@@ -25,6 +26,8 @@ const events = (threadId, type) =>
   server.api("GET", `/threads/${threadId}/events?types=${type}&limit=20`);
 
 async function seed() {
+  // Tasks that stay at work would otherwise take every place on a small runner.
+  server.bb(["concurrency-limit", "host", await server.hostId(), "20"]);
   server.configurePlugin(
     "provider-acp",
     "customAgents",
@@ -93,13 +96,14 @@ const disguise = (text) =>
     text,
   );
 
-async function open(browser, options, threadId, projectId) {
+async function open(browser, { inMacApp = false, ...options }, threadId, projectId) {
   const context = await browser.newContext({
     colorScheme: "dark",
     deviceScaleFactor: 2,
     locale: "en-US",
     ...options,
   });
+  if (inMacApp) await context.addInitScript(macApp, MAC_WINDOW_BUTTONS);
   const page = await context.newPage();
   page.on("pageerror", (error) => console.log("pageerror", error.message));
   await page.route("**/api/v1/**", async (route) => {
@@ -139,7 +143,7 @@ try {
   const browser = await chromium.launch();
   const legal = await open(
     browser,
-    { viewport: { width: 1440, height: 900 } },
+    { inMacApp: true, viewport: { width: 1440, height: 900 } },
     threads.agreement,
     projects.Procurement,
   );

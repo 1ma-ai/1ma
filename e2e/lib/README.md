@@ -15,6 +15,8 @@ a copy inside a suite.
   connection per call, plugin RPC, local plugin install and config, project
   creation), `Fleet` (several servers with their own ports, data directories and
   logs, started, stopped and restarted by name), `waitFor`.
+- `mac-app.mjs`: what 1ma's Mac app hands its page, for a browser that shows the
+  app as a Mac window.
 - `stub-acp-agent.mjs`: an ACP agent driven by commands in the message text:
   `[stub:reply text]`, `[stub:wait seconds]`, `[stub:fail text]`,
   `[stub:call tool {json}]` (calls a tool through bb's MCP bridge), `[stub:ask title]` (asks for approval and waits for the owner),
