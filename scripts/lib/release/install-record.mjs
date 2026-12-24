@@ -242,11 +242,13 @@ export function blockingFailure(record, commit) {
   return attempt === null || attempt.outcome === "done" ? null : attempt;
 }
 
-export function isAccepted(plugin) {
+// `ran`: the plugin ran before the release touched it, so one that now waits for its settings
+// was broken by the release.
+export function isAccepted(plugin, ran = false) {
   return (
     (plugin.state === "running" && !plugin.reloadFailed) ||
     plugin.state === "disabled" ||
-    plugin.state === "needs-configuration"
+    (plugin.state === "needs-configuration" && !ran)
   );
 }
 
@@ -331,12 +333,14 @@ export function trusted(record, commit, live) {
 }
 
 // `installed` are the plugins this attempt installed: each must be listed afterwards, or the
-// install did not register and the attempt fails its check.
-export function serverAt({ repository, live, atTarget, installed = [] }) {
+// install did not register and the attempt fails its check. `ran` are those that ran before it.
+// One a person removed or turned off meanwhile stays so: no release does that to a plugin.
+export function serverAt({ repository, live, atTarget, installed = [], ran = [] }) {
   const listed = listedFrom(repository, live);
   if (listed.length === 0) return null;
   if (!installed.every((id) => listed.some((plugin) => plugin.id === id))) return null;
-  if (!listed.every((plugin) => isAccepted(plugin) && atTarget(plugin))) return null;
+  if (!listed.every((plugin) => isAccepted(plugin, ran.includes(plugin.id)) && atTarget(plugin)))
+    return null;
   return Object.fromEntries(listed.map((plugin) => [plugin.id, plugin.rootDir]));
 }
 
