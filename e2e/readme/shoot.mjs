@@ -65,21 +65,7 @@ async function seed() {
         await rpc("bots.v1.startThread", { botId: ids[task.bot], request })
       ).threadId;
     } else {
-      threads[key] = server.bbJson([
-        "thread",
-        "spawn",
-        "--project",
-        request.projectId,
-        "--provider",
-        request.providerId,
-        "--model",
-        STUB_MODEL,
-        "--environment",
-        folderOf(task.project),
-        "--prompt",
-        task.task,
-        ...(task.parent === undefined ? [] : ["--parent-thread", threads[task.parent]]),
-      ]).id;
+      threads[key] = (await server.api("POST", "/threads", { ...request, origin: "app" })).id;
     }
     if (task.hold !== true && task.ask === undefined)
       await waitFor(
@@ -87,7 +73,10 @@ async function seed() {
         120_000,
         async () => (await events(threads[key], "turn/completed")).length > 0,
       );
-    await server.api("PATCH", `/threads/${threads[key]}`, { title: task.title });
+    await server.api("PATCH", `/threads/${threads[key]}`, {
+      title: task.title,
+      ...(task.parent === undefined ? {} : { parentThreadId: threads[task.parent] }),
+    });
   }
 }
 
