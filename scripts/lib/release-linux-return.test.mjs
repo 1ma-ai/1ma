@@ -149,6 +149,11 @@ test("a running plugin that the release does not move must run after it too", (t
   exits(release("open"), 11, /b: it ran before and is needs-configuration/);
   assert.equal(last("open").outcome, "not_restored");
   assert.deepEqual(running(), { a: folder("open", first, "a"), b: folder("open", first, "b") });
+
+  server((s) => Object.assign(s, { upsets: {}, unset: ["plugins/b"] }));
+  exits(release("open", `--retry-of=${last("open").id}`), 11, /b: it ran before/);
+  server((s) => (s.unset = []));
+  exits(release("open", `--retry-of=${last("open").id}`), 0);
 });
 
 test("the run after a killed one knows every plugin that ran, also one already moved", async (t) => {
@@ -163,6 +168,24 @@ test("the run after a killed one knows every plugin that ran, also one already m
     11,
     /a: it ran before and is needs-configuration/,
   );
+});
+
+test("a run killed after its last install is not finished by a retry while a plugin is down", (t) => {
+  const { commit, file, last, record, release, server } = setup(t);
+  commit("open", { a: "1", b: "1" });
+  exits(release("open", "--add=a", "--add=b"), 0);
+  const { verified, baseline } = record("open");
+  commit("open", { a: "2", b: "2" });
+  exits(release("open"), 0);
+  const cut = Object.assign(record("open"), { verified, baseline });
+  Object.assign(cut.attempts.at(-1), { outcome: "interrupted" });
+  writeFileSync(file("open"), JSON.stringify(cut));
+  server((s) => (s.plugins.a.status = "needs-configuration"));
+  const retry = () => release("open", `--retry-of=${last("open").id}`);
+  exits(retry(), 11, /a: it ran before/);
+  exits(retry(), 11, /a: it ran before/);
+  server((s) => (s.plugins.a.status = "running"));
+  exits(retry(), 0);
 });
 
 test("a new plugin whose killed install went on is removed by a return", async (t) => {

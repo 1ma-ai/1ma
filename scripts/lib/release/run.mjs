@@ -478,23 +478,22 @@ export async function release(context) {
     }
     selected = select(live);
   }
-  // A cut move leaves the plugin unlisted or in the folder it was moving to. The attempt that was
-  // cut holds the folder each plugin was in (null: it was not installed) and which of them ran.
-  const cutAttempt = lastChange(record);
+  // A cut move leaves the plugin unlisted or in the folder it was moving to. The attempt that did
+  // not finish holds the folder each plugin was in (null: it was not installed) and which ones ran.
+  const change = lastChange(record);
+  const unfinished = ["interrupted", "not_restored"].includes(change?.outcome) ? change : null;
   const wasCut = (plugin) =>
     record.plugins[plugin]?.cut === true && find(live, plugin)?.source !== "outside";
   const folderBefore = (plugin) => {
-    const saved = wasCut(plugin) ? cutAttempt?.before?.[plugin] : undefined;
+    const saved = wasCut(plugin) ? unfinished?.before?.[plugin] : undefined;
     return saved === undefined ? (find(live, plugin)?.rootDir ?? null) : saved;
   };
-  const ranBefore = (plugin) =>
-    (cutAttempt?.outcome === "interrupted" || wasCut(plugin)) &&
-    cutAttempt?.ran?.includes(plugin) === true;
   const before = Object.fromEntries(selected.map((p) => [p, folderBefore(p)]));
   const ran = ids.filter((p) => {
     const plugin = find(live, p);
     if (!selected.includes(p) && (plugin === undefined || !isOurs(plugin))) return false;
-    return plugin?.state === "running" || (plugin?.source !== "outside" && ranBefore(p));
+    if (plugin?.state === "running") return true;
+    return plugin?.source !== "outside" && unfinished?.ran?.includes(p) === true;
   });
   const entriesBefore = structuredClone(record.plugins);
   const moved = [];
@@ -526,8 +525,9 @@ export async function release(context) {
 
   let failed;
   try {
+    attempt.ran = ran;
     if (selected.length > 0) {
-      Object.assign(attempt, { phase: "installing", plugins: selected, before, ran });
+      Object.assign(attempt, { phase: "installing", plugins: selected, before });
       save(record);
     }
     for (const plugin of selected) {
