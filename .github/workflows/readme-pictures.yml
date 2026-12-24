@@ -2,9 +2,6 @@ name: README pictures
 
 on:
   workflow_dispatch:
-  push:
-    branches: [readme/page]
-    paths: ["e2e/readme/**", ".github/workflows/readme-pictures.yml"]
 
 concurrency:
   group: readme-pictures-${{ github.ref }}
