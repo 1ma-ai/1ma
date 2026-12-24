@@ -493,21 +493,23 @@ export async function release(context) {
   const ran = ids.filter((p) => {
     const plugin = find(live, p);
     if (!selected.includes(p) && (plugin === undefined || !isOurs(plugin))) return false;
-    if (plugin?.state === "running") return true;
-    return plugin?.source !== "outside" && unfinished?.ran?.includes(p) === true;
+    return plugin?.state === "running" || unfinished?.ran?.includes(p) === true;
   });
   const entriesBefore = structuredClone(record.plugins);
-  // The return also covers what a cut move left, when this run fails before it gets there.
-  const moved = new Set(selected.filter(wasCut));
+  // The return also covers what a cut move left, when this run fails before it gets there. A new
+  // plugin has nowhere to return to: its install stays cut, for the next run to finish.
+  const moved = new Set(selected.filter((p) => wasCut(p) && before[p] !== null));
 
   // Moves a plugin to a folder, or loads it again where it is. What bb then lists is the result.
   function move(plugin, folder) {
     const listed = readServer();
     if (listed === null) return "the server's plugins cannot be read";
     const stays = ran.includes(plugin);
+    const current = find(listed, plugin);
+    // A person can install it while this run works.
+    before[plugin] ??= current?.rootDir ?? null;
     setEntry(plugin, { commit: null, rootDir: null, cut: true });
     save(record);
-    const current = find(listed, plugin);
     const result =
       current?.rootDir === folder
         ? run(bb, ["plugin", "reload", plugin], { timeout: settleMs })
@@ -617,7 +619,7 @@ export async function release(context) {
     }
     const there = find(current, plugin);
     if (folder === null) {
-      if (there !== undefined) run(bb, ["plugin", "remove", plugin, "--yes"]);
+      if (there?.rootDir === folderOf(plugin)) run(bb, ["plugin", "remove", plugin, "--yes"]);
       delete record.plugins[plugin];
     } else if (there === undefined) {
       problems.push(`${plugin}: no longer installed, not brought back`);
