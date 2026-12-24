@@ -36,6 +36,7 @@ import {
 } from "./service.js";
 import type { InboundFile } from "./media.js";
 import { DETAIL_MAX } from "./prompts.js";
+import { provisionRpc } from "./provision.js";
 import { chainKey, MESSAGES_KEPT_MS, TelegramStore } from "./store.js";
 import { inputHash, pluginInputsOf, type TurnPick, type TurnRequest } from "../chat/turns.js";
 import type { QueuedInput } from "../chat/stop.js";
@@ -1630,7 +1631,10 @@ describe("approvals and questions in Telegram", () => {
     expect(t.started).toEqual([]);
     expect(t.telegram.enrolledOwner("bot_a")).toBeNull();
     await t.deliver(t.message(OWNER, result.pairCode), contact(OWNER, OWNER.id, phone.slice(1)));
-    expect(t.telegram.enrolledOwner("bot_a")).toEqual({ user: OWNER.id, language: "ru" });
+    const enrolled = provisionRpc["bots.v2.telegramOwner"].output.parse(
+      t.telegram.enrolledOwner("bot_a"),
+    );
+    expect(enrolled).toEqual({ user: OWNER.id, name: OWNER.first_name, language: "ru" });
     expect(botRow(t.db)).toMatchObject({
       owner_tg_id: OWNER.id,
       state: "connected",
