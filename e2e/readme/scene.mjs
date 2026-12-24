@@ -83,11 +83,11 @@ export const TASKS = {
     reply: [
       "The redline is ready. I suggest three changes.",
       "",
-      "**4.1. Delivery date.** Alder can move the date only with your consent.",
+      "**3.1. Delivery date.** Alder can move the date only with your consent.",
       "",
-      "**6.2. Late delivery.** Raise the penalty from 0.01% to 0.1% for each day.",
+      "**4.2. Late delivery.** Raise the penalty from 0.01% to 0.1% for each day.",
       "",
-      "**9.1. Disputes.** Settle them in the buyer's courts, not the supplier's.",
+      "**5.1. Disputes.** Settle them in the buyer's courts, not the supplier's.",
       "",
       `[${DOCUMENT}](<./${DOCUMENT}>)`,
     ].join("\n"),
@@ -98,25 +98,11 @@ export const TASKS = {
     provider: "codex",
     title: "Check the payment terms",
     task: "Check the payment terms against our last three supply agreements.",
-    hold: true,
-  },
-  report: {
-    project: "Sales",
-    provider: "claude",
-    title: "Weekly sales report",
-    task: "Prepare the weekly sales report.",
-    reply: "The report is ready.",
-  },
-  unanswered: {
-    project: "Sales",
-    provider: "codex",
-    title: "Orders without a reply",
-    task: "Find the orders nobody has answered yet.",
-    hold: true,
+    reply: "The payment terms match.",
   },
   invoices: {
     bot: "accountant",
-    project: "Sales",
+    project: "Procurement",
     provider: "claude",
     title: "Overdue invoices",
     task: "Who still owes us for May? Get the reminders ready.",
@@ -133,7 +119,7 @@ export const TASKS = {
       "",
       "",
     ].join("\n"),
-    ask: "Send 3 reminders",
+    ask: "node send-reminders.mjs --month may",
   },
   landing: {
     project: "Website",
@@ -150,7 +136,7 @@ export const TASKS = {
     reply: "All tests pass.",
   },
 };
-export const PROJECTS = ["Procurement", "Sales", "Website"];
+export const PROJECTS = ["Procurement", "Website"];
 
 export const DOCUMENT_HTML = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Supply agreement</title>
@@ -167,13 +153,9 @@ del{color:light-dark(#c4323a,#f2777c)}ins{color:light-dark(#157f4b,#58c98f);text
 <p>Supplier: Alder Supply Ltd.<br>Buyer: Vector Goods Inc.</p>
 <p><b>1. Subject.</b> The Supplier delivers the goods listed in Schedule 1 to the Buyer.</p>
 <p><b>2. Payment.</b> The Buyer pays for the goods within five business days of delivery.</p>
-<p><b>3. Acceptance.</b> The parties sign a delivery note when the goods are handed over.</p>
-<p><b>4. Delivery</b><br>4.1. The Supplier may change the delivery date <del>at its own discretion</del> <ins>with the Buyer's written consent</ins>.</p>
-<p><b>5. Quality.</b> The goods must meet the requirements of the specification.</p>
-<p><b>6. Liability</b><br>6.1. If delivery is late, the Supplier pays the Buyer a penalty on the value of the goods not delivered.</p>
-<p>6.2. The penalty for late delivery is <del>0.01%</del> <ins>0.1%</ins> per day.</p>
-<p><b>7. Notices.</b> The parties send notices by email.</p>
-<p><b>8. Term.</b> The agreement stays in force until both parties have met their obligations.</p>
-<p><b>9. Disputes</b><br>9.1. Disputes are settled by the courts at the place of the <del>Supplier</del> <ins>Buyer</ins>.</p>
+<p><b>3. Delivery</b><br>3.1. The Supplier may change the delivery date <del>at its own discretion</del> <ins>with the Buyer's written consent</ins>.</p>
+<p><b>4. Liability</b><br>4.1. If delivery is late, the Supplier pays the Buyer a penalty on the value of the goods not delivered.</p>
+<p>4.2. The penalty for late delivery is <del>0.01%</del> <ins>0.1%</ins> per day.</p>
+<p><b>5. Disputes</b><br>5.1. Disputes are settled by the courts at the place of the <del>Supplier</del> <ins>Buyer</ins>.</p>
 </html>
 `;

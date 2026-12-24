@@ -161,7 +161,7 @@ try {
   const browser = await chromium.launch();
   const legal = await open(
     browser,
-    { inMacApp: true, viewport: { width: 1440, height: 900 } },
+    { inMacApp: true, viewport: { width: 1180, height: 738 } },
     threads.agreement,
     projects.Procurement,
   );
@@ -178,10 +178,10 @@ try {
 
   const phone = await open(
     browser,
-    // 844 minus the phone's own status bar and home bar.
-    { viewport: { width: 390, height: 763 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
+    // Without the phone's own status bar and home bar, which the picture adds.
+    { viewport: { width: 360, height: 704 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
     threads.invoices,
-    projects.Sales,
+    projects.Procurement,
   );
   await phone.page.getByText("Three clients are late").first().waitFor({ timeout: 60_000 });
   await phone.page
