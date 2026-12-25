@@ -190,6 +190,7 @@ function server() {
   const block = shellBlock("docs/uninstall.md", "## Server")
     .replaceAll("/home/agent", agentHome)
     .replaceAll("/etc/systemd/system", units)
+    .replaceAll("/etc/needrestart/conf.d", units)
     .replaceAll("/etc/1ma-managed-sign-in", path.join(units, "sign-in"));
   return {
     ...machine,
@@ -210,10 +211,13 @@ test("removing 1ma from a server deletes its folder", () => {
   const machine = server();
   installOnServer(path.join(machine.agentHome, "1ma-server"));
 
+  writeFileSync(path.join(machine.home, "units", "1ma.conf"), "");
+
   const result = machine.uninstall();
 
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readdirSync(machine.agentHome), []);
+  assert.deepEqual(readdirSync(path.join(machine.home, "units")), []);
 });
 
 test("removing 1ma from a server keeps sign-in required for another 1ma there", () => {
@@ -265,6 +269,58 @@ for (const linked of [false, true]) {
     assertProjectUntouched(project);
   });
 }
+
+// Ubuntu 24.04 blocks the sandbox until the profile is loaded, bubblewrap alone is not enough.
+for (const [system, restricted, shipped, expected] of [
+  ["Ubuntu 24.04", "echo 1", false, ["bubblewrap", "apparmor-profiles", "loaded"]],
+  ["Ubuntu with the profile in place", "echo 1", true, ["bubblewrap"]],
+  ["Debian", "exit 1", false, ["bubblewrap"]],
+]) {
+  test(`Codex gets a working sandbox on ${system}`, () => {
+    const machine = computer({
+      sudo: 'exec "$@"',
+      sysctl: restricted,
+      "apt-get": 'for last; do :; done; echo "$last" >> "$HOME/log"',
+      apparmor_parser: '[ -s "$2" ] && echo loaded >> "$HOME/log"',
+    });
+    const active = path.join(machine.home, "active");
+    const extra = path.join(machine.home, "extra");
+    for (const folder of [active, extra]) mkdirSync(folder);
+    writeFileSync(path.join(extra, "bwrap-userns-restrict"), "profile");
+    if (shipped) writeFileSync(path.join(active, "bwrap-userns-restrict"), "theirs");
+
+    const result = machine.run(
+      shellBlock("INSTALL.md", "### Let Codex run commands")
+        .replaceAll("/etc/apparmor.d", active)
+        .replaceAll("/usr/share/apparmor/extra-profiles", extra),
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    const log = readFileSync(path.join(machine.home, "log"), "utf8").trim().split("\n");
+    assert.deepEqual(log, expected);
+  });
+}
+
+test("a system update does not restart 1ma, and installing packages restarts nothing", () => {
+  const machine = computer({ ...STUBS, sudo: 'exec "$@"' });
+  const etc = path.join(machine.home, "etc");
+  for (const folder of ["systemd/system", "needrestart/conf.d"]) {
+    mkdirSync(path.join(etc, folder), { recursive: true });
+  }
+
+  const result = machine.run(
+    shellBlock("INSTALL.md", "### Keep it running").replaceAll("/etc/", `${etc}/`),
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    readFileSync(path.join(etc, "needrestart/conf.d/1ma.conf"), "utf8"),
+    "$nrconf{override_rc}{qr(^1ma\\.service$)} = 0;\n",
+  );
+  for (const heading of ["### Prepare it", "### Let Codex run commands"]) {
+    assert.match(shellBlock("INSTALL.md", heading), /^export .*NEEDRESTART_MODE=l$/mu);
+  }
+});
 
 test("the person never has to log in to the server", () => {
   const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");

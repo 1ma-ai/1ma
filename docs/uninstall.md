@@ -30,6 +30,7 @@ For an installation made with [INSTALL.md](../INSTALL.md). As an administrator:
 ```sh
 sudo systemctl disable --now 1ma
 sudo rm /etc/systemd/system/1ma.service
+sudo rm -f /etc/needrestart/conf.d/1ma.conf
 sudo systemctl daemon-reload
 sudo -u agent sh <<'EOF'
 cd /home/agent/1ma-server || exit 1
@@ -43,6 +44,10 @@ The folder is deleted as `agent`, not as root, so nothing that belongs to someon
 deleted with it.
 
 If `rmdir` says that the folder is not empty, look at what is left in it first.
+
+If you opened 1ma through SSH, also remove `1ma-server` on your own computer: the LaunchAgent on
+a Mac, the systemd user service on Linux or the Scheduled Task on Windows that keeps the
+connection.
 
 ## Linux computer
 
