@@ -3,6 +3,16 @@
 Your project folders are not touched. Conversations and settings stay until you delete
 them in the last step.
 
+## First: the Tailscale address
+
+Only if you opened 1ma to your phone or other computers through Tailscale. The address
+stays on after 1ma is gone, and would lead to whatever uses the same port next. While 1ma
+still runs, choose Settings → Tailscale → **Remove**, or run `1ma tailscale teardown` on a
+server as the user `agent`.
+
+If 1ma is already gone, `tailscale serve status` shows the address, and
+`tailscale serve --https=443 off` turns it off. Use the port from the address if it has one.
+
 ## Mac
 
 1. If you installed the command line tool, open Settings → General and choose **Remove**
@@ -14,15 +24,17 @@ They are in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or `~/bin`.
 
 ## Server
 
-For an installation made with [INSTALL.md](../INSTALL.md). If you use Tailscale, first run
-`1ma tailscale teardown` as the user `agent`. Then, as an administrator:
+For an installation made with [INSTALL.md](../INSTALL.md). As an administrator:
 
 ```sh
 sudo systemctl disable --now 1ma
 sudo rm /etc/systemd/system/1ma.service
 sudo systemctl daemon-reload
-sudo rm -r /home/agent/1ma
+sudo sh -c 'cd /home/agent/1ma-server && rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz'
+sudo rmdir /home/agent/1ma-server
 ```
+
+If `rmdir` says that the folder is not empty, look at what is left in it first.
 
 ## Linux computer
 
@@ -30,8 +42,11 @@ sudo rm -r /home/agent/1ma
 systemctl --user disable --now 1ma
 rm ~/.config/systemd/user/1ma.service
 systemctl --user daemon-reload
-rm -r ~/1ma
+cd ~/1ma-server && rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz
+cd ~ && rmdir ~/1ma-server
 ```
+
+If `rmdir` says that the folder is not empty, look at what is left in it first.
 
 ## Your data
 

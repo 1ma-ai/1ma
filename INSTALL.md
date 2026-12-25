@@ -98,8 +98,8 @@ Everything runs under the person's own account.
    Description=1ma
 
    [Service]
-   Environment=PATH=$HOME/.local/bin:$HOME/1ma/node_modules/.bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin
-   ExecStart=$HOME/1ma/node_modules/.bin/bb-app
+   Environment=PATH=$HOME/.local/bin:$HOME/1ma-server/node_modules/.bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin
+   ExecStart=$HOME/1ma-server/node_modules/.bin/bb-app
    Restart=always
    RestartSec=5
 
@@ -196,7 +196,7 @@ prints `v24…` and the Git version.
 As `agent`. Only the ones the person named in step 1:
 
 ```sh
-echo 'export PATH="$HOME/.local/bin:$HOME/1ma/node_modules/.bin:$PATH"' >> ~/.profile
+echo 'export PATH="$HOME/.local/bin:$HOME/1ma-server/node_modules/.bin:$PATH"' >> ~/.profile
 curl -fsSL https://claude.ai/install.sh | bash                                      # Claude Code
 curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=true sh   # Codex
 ```
@@ -209,7 +209,7 @@ As `agent`:
 
 ```sh
 set -e
-mkdir -p ~/1ma && cd ~/1ma
+mkdir -p ~/1ma-server && cd ~/1ma-server
 [ -f package.json ] || npm init -y > /dev/null
 releases=https://github.com/1ma-ai/1ma/releases/download
 version=$(curl -fsSL $releases/desktop-latest/server-version.json | sed -n 's/.*"version": "\(.*\)".*/\1/p')
@@ -221,7 +221,7 @@ npm install --no-audit --no-fund "./1ma-server-$version.tgz"
 With npm 12 or newer add
 `--allow-scripts=better-sqlite3,node-pty,@parcel/watcher` to the last command.
 
-Check: `sha256sum` printed `OK`, and `~/1ma/node_modules/.bin/bb-app --help` works.
+Check: `sha256sum` printed `OK`, and `~/1ma-server/node_modules/.bin/bb-app --help` works.
 
 ### Keep it running
 
@@ -237,8 +237,8 @@ After=network-online.target
 [Service]
 User=agent
 WorkingDirectory=/home/agent
-Environment=PATH=/home/agent/.local/bin:/home/agent/1ma/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/home/agent/1ma/node_modules/.bin/bb-app
+Environment=PATH=/home/agent/.local/bin:/home/agent/1ma-server/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/agent/1ma-server/node_modules/.bin/bb-app
 Restart=always
 RestartSec=5
 
@@ -290,13 +290,35 @@ Then, for both:
    list of certificates, so it should not say anything private.
 2. **Person:** install Tailscale on the phone and the other computers and sign in with the
    same account.
-3. Connect 1ma. On a server, as `agent`: `1ma plugin install tailscale`, then
-   `1ma tailscale setup`. On a computer, **Person:** in 1ma's settings add the Tailscale
-   plugin, then choose Settings → Tailscale → **Set up**.
+3. Require sign-in in 1ma. Whoever opens 1ma can read files and run commands, and
+   Tailscale by default lets in everyone in its network, so do this before the next step.
+   - On a server, as `agent`:
 
-Check: `1ma tailscale status`, or the same settings page, shows an address like
-`https://name.something.ts.net`. **Person:** open it on the phone and add it to the home
-screen.
+     ```sh
+     1ma settings experiment serverRoutes true
+     1ma access require-sign-in on
+     ```
+
+   - On a computer, **Person:** in Settings → Experiments turn on **Multiple server routes
+     and device sign-in**, then in Settings → Devices turn on **Require sign-in**.
+
+   Check: `1ma access require-sign-in`, or the switch in Settings → Devices, says it is on.
+   If it is not, stop here.
+
+4. Connect 1ma to Tailscale.
+   - On a server, as `agent`: `1ma plugin install tailscale --yes`, then
+     `1ma tailscale setup`.
+   - On a computer, **Person:** on Linux first run `sudo tailscale set --operator=$USER`.
+     Then add the Tailscale plugin in 1ma's settings and choose Settings → Tailscale →
+     **Set up**.
+
+   Check: `1ma tailscale status`, or the same settings page, shows an address like
+   `https://name.something.ts.net`.
+
+5. **Person:** open the address on the phone, add it to the home screen, open 1ma from
+   there and enter a one-time code. Every device needs its own code, once. It comes from
+   `1ma access pair` on a server, as `agent`, or from Settings → Devices → **Get a code** on
+   a computer, and works for 10 minutes.
 
 ### One computer to a server: SSH
 
@@ -308,7 +330,8 @@ ssh -N -L 38886:127.0.0.1:38886 agent@SERVER_IP
 ```
 
 If 1ma also runs on that computer, use `-L 38887:127.0.0.1:38886` and
-<http://localhost:38887>.
+<http://localhost:38887>. If 1ma asks to sign in, get a code with `1ma access pair` on the
+server, as `agent`.
 
 ## 6. First task
 
