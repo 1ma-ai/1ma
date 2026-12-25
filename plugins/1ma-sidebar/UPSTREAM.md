@@ -1,41 +1,42 @@
-# Источник
+# Source
 
-Копия встроенного плагина `plugins/thread-list` репозитория bb
-(https://github.com/get-bb/bb, MIT, Copyright (c) 2026 Michael Yong), тег
-`desktop-v0.52.0`, коммит `d7a3c5d715c00f32decdbaf309e9b74e1ae89de7`
-(«Prepare bb-app 0.52.0 (#9294)»), перенесена
-16.12.2026 (первая копия — `desktop-v0.49.0`, 14.11.2026).
+A copy of the built-in plugin `plugins/thread-list` of the bb repository
+(https://github.com/get-bb/bb, MIT, Copyright (c) 2026 Michael Yong), tag
+`desktop-v0.52.0`, commit `d7a3c5d715c00f32decdbaf309e9b74e1ae89de7`
+(«Prepare bb-app 0.52.0 (#9294)»), ported
+16.12.2026 (first copy: `desktop-v0.49.0`, 14.11.2026).
 
-С 11.12.2026 копия снимается не с чистого тега, а с дерева, подготовленного
-1ma (`desktop/scripts/prepare.mjs`): тот же тег с серией правок 1ma
-`desktop/patches/`, до переименования bb в 1ma. Так правки дизайна 1ma
-(скругления и тени по ролям, правка `0029`) приходят вместе с копией, а не
-повторяются в ней второй раз. Текущая копия соответствует серии до правки `0050` включительно.
+Since 11.12.2026 the copy is taken not from the clean tag but from a tree
+prepared by 1ma (`desktop/scripts/prepare.mjs`): the same tag with the series of
+1ma patches `desktop/patches/`, before the renaming of bb to 1ma. This way the
+1ma design patches (rounding and shadows by role, patch `0029`) arrive with the
+copy instead of being repeated in it a second time. The current copy matches the
+series up to patch `0050` inclusive.
 
-Копия сделана процедурой bb для копируемых встроенных плагинов
-(`docs/forkable-plugins.md`, `scripts/lib/plugin-fork.mjs` того же
-коммита) командой
+The copy was made by the bb procedure for copyable built-in plugins
+(`docs/forkable-plugins.md`, `scripts/lib/plugin-fork.mjs` of the same
+commit) with the command
 
 ```sh
-node scripts/fork-bb-plugin.mjs --bb <подготовленное дерево> --plugin thread-list --out <пустой каталог>
+node scripts/fork-bb-plugin.mjs --bb <prepared tree> --plugin thread-list --out <empty directory>
 ```
 
-Она копирует каталог плагина, кладёт рядом компоненты реестра bb, которые
-он импортирует (`components/`, `lib/`, `hooks/`), направляет `@/*` на
-`./*` и заменяет пакеты рабочего пространства bb пакетами npm.
+It copies the plugin directory, puts next to it the bb registry components that
+it imports (`components/`, `lib/`, `hooks/`), points `@/*` to `./*` and
+replaces bb workspace packages with npm packages.
 
-Правки 1ma лежат отдельными коммитами после коммита копии. Свой код —
-в каталоге `1ma/`; в файлах bb только точки подключения.
+The 1ma patches are in separate commits after the copy commit. Our own code is
+in the `1ma/` directory; in the bb files there are only connection points.
 
-## Обновление на новый выпуск bb или новую серию правок
+## Updating to a new bb release or a new patch series
 
-1. Снять копию той же командой с нового подготовленного дерева (новый тег
-   или новая серия правок) в пустой каталог.
-2. Заменить ею файлы bb в этом каталоге одним коммитом «перенос апстрима»,
-   не трогая `1ma/` и этот файл.
-3. Отдельным коммитом вернуть точки подключения 1ma трёхсторонним слиянием
-   каждого файла bb: основа — копия прежнего подготовленного дерева той же
-   командой, наша сторона — файл до шага 2, их сторона — новая копия
-   (`git merge-file <наш> <основа> <новый>`). Список точек в `1ma/README.md`
-   нужен, чтобы проверить результат и разрешить конфликты, а не чтобы
-   переносить правки по нему. Прогнать тесты копии и свои.
+1. Take a copy with the same command from the new prepared tree (a new tag or a
+   new patch series) into an empty directory.
+2. Replace the bb files in this directory with it in one "upstream port" commit,
+   without touching `1ma/` or this file.
+3. In a separate commit, bring back the 1ma connection points with a three-way
+   merge of each bb file: the base is a copy of the previous prepared tree made
+   by the same command, our side is the file before step 2, their side is the
+   new copy (`git merge-file <ours> <base> <new>`). The list of points in
+   `1ma/README.md` is there to check the result and resolve conflicts, not to
+   port the patches by it. Run the copy's tests and our own.

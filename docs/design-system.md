@@ -8,8 +8,7 @@ card, a row, a button.
 (`plugins/1ma-theme`). The patches put 1ma's corners, shadows and status
 colours into bb's base tokens and shared components, so they hold under every
 palette a user can pick. Corners and shadows are copied whole from t3code; text
-sizes and weights are bb's; text colours are t3code's (owner's decisions, 11
-December 2026).
+sizes and weights are bb's; text colours are t3code's.
 
 ## The scale in 1ma differs from Tailwind's
 
@@ -89,8 +88,7 @@ instead of its own `rounded-full`. The send button shows an up
 arrow (`ArrowUp`), as in t3.
 
 Every button in a card on or above the composer is round too, so one row
-never mixes two shapes; the main action is marked by its fill, not its shape
-(owner's decision, 12.12.2026). That covers Back, Cancel and a form's Stop
+never mixes two shapes; the main action is marked by its fill, not its shape. That covers Back, Cancel and a form's Stop
 turn, approvals (Allow, Deny, Decline, Accept, Yes and No), the queue's Edit
 and Delete, a card's details chevron, banner actions, a background
 command's Stop and the pull request merge group. The card shells
@@ -118,14 +116,13 @@ placeholder names an icon or control step, and only `Skeleton` pulses.
 A mark at the corner of an avatar, such as the state on a folded bot's face,
 stands in a notch cut out of the avatar (a mask), never on a disc painted in
 the background's colour: the row under it changes colour when it is hovered,
-selected or takes a drop, and the disc would show (owner, 22.12.2026).
+selected or takes a drop, and the disc would show.
 
 A message the person sent is a filled bubble without a border, as in t3:
 `rounded-xl bg-surface-recessed p-3`, at most 80% of the column wide; a short
 message takes only the width of its text. Its editor takes the whole 80%, and
 the whole column on a phone. The message quoted at the top of a side chat
-takes the same corners and keeps its own 6px inset (owner's decision,
-12.12.2026).
+takes the same corners and keeps its own 6px inset.
 
 ## Shadows by role
 

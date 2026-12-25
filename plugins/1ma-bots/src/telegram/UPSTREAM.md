@@ -1,12 +1,13 @@
 # Orca
 
-Файлы в `orca/` скопированы без изменений из [Orca](https://github.com/stablyai/orca)
-(MIT, Copyright (c) 2026 Lovecast Inc., текст лицензии в `THIRD_PARTY_NOTICES.md`
-плагина), коммит `bd2acd9024a37b54623b134eb1a31a331964da86` (2026-12-13),
-сняты 13.12.2026. Каталоги внутри `orca/` повторяют пути Orca, чтобы
-относительные импорты остались прежними:
+The files in `orca/` are copied without changes from
+[Orca](https://github.com/stablyai/orca) (MIT, Copyright (c) 2026 Lovecast Inc.,
+the license text is in the plugin's `THIRD_PARTY_NOTICES.md`), commit
+`bd2acd9024a37b54623b134eb1a31a331964da86` (2026-12-13), taken on 13.12.2026. The
+directories inside `orca/` repeat the Orca paths, so that relative imports stay the
+same:
 
-| Здесь                                                | В Orca                                              |
+| Here                                                 | In Orca                                             |
 | ---------------------------------------------------- | --------------------------------------------------- |
 | `orca/main/telegram/telegram-format.ts`              | `src/main/telegram/telegram-format.ts`              |
 | `orca/main/telegram/telegram-format.test.ts`         | `src/main/telegram/telegram-format.test.ts`         |
@@ -18,19 +19,20 @@
 | `orca/shared/markdown/markdown-code-span-scanner.ts` | `src/shared/markdown/markdown-code-span-scanner.ts` |
 | `orca/shared/markdown/markdown-fence-scanner.ts`     | `src/shared/markdown/markdown-fence-scanner.ts`     |
 
-Внешних зависимостей нет (только `node:crypto`). Оформление Orca сохранено,
-поэтому каталог исключён из `oxfmt` и `oxlint`. Свой код 1ma — в остальных
-файлах `src/telegram/`.
+There are no external dependencies (only `node:crypto`). Orca's formatting is kept,
+so the directory is excluded from `oxfmt` and `oxlint`. 1ma's own code is in the
+other files of `src/telegram/`.
 
-## Правки 1ma
+## 1ma edits
 
-Одна правка, отдельным коммитом после копии: в `markdown-code-span-runs.ts` и
-`markdown-fence-scanner.ts` к обращениям по индексу добавлены утверждения `!`
-(11 мест), потому что `tsconfig` 1ma включает `noUncheckedIndexedAccess`, а
-Orca нет. Поведение не меняется. В `telegram-claim-codes.ts` проверка с `consume = false` оставляет код действующим до проверки контакта компании.
+One edit, in a separate commit after the copy: `!` assertions were added to index
+accesses in `markdown-code-span-runs.ts` and `markdown-fence-scanner.ts`
+(11 places), because the 1ma `tsconfig` turns on `noUncheckedIndexedAccess` and
+Orca's does not. Behaviour does not change. In `telegram-claim-codes.ts` a check
+with `consume = false` leaves the code valid until the company contact is checked.
 
-## Обновление
+## Updating
 
-Сравнить файлы с новым коммитом Orca и перенести одним коммитом «перенос
-апстрима», затем снова добавить утверждения `!` там, где их потребует `tsc`,
-отдельным коммитом и сохранить проверку кода без погашения.
+Compare the files with the new Orca commit and port them in one "upstream port"
+commit, then add the `!` assertions again where `tsc` requires them, in a separate
+commit, and keep the check of a code without consuming it.

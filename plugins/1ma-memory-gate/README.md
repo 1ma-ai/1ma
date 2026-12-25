@@ -1,272 +1,273 @@
 # 1ma Memory Gate
 
-Плагин 1ma: новый ход задачи ждёт в очереди, пока на её машине не хватает
-памяти. Если память свободна — ход стартует, если нет — ждёт. Встроенный
-лимит числа задач (`concurrency-limit`) остаётся потолком; этот плагин
-добавляет условие по памяти в ту же точку допуска (хук `message.dispatch`).
+A 1ma plugin: a new turn of a task waits in the queue while its machine does not
+have enough memory. If memory is free, the turn starts; if not, it waits. The
+built-in limit on the number of tasks (`concurrency-limit`) remains the ceiling;
+this plugin adds a memory condition at the same admission point (the
+`message.dispatch` hook).
 
-## Правило
+## Rule
 
-Для хода `start-turn` задачи, которая ещё не работает, на машине H правила
-проверяются по порядку:
+For a `start-turn` turn of a task that is not working yet, on machine H, the rules
+are checked in order:
 
-1. Плагин выключен, у задачи нет машины или это `join-turn` — ход идёт.
-2. H ответила, что она не Linux, — ход идёт. Это решает хост-часть по
-   платформе машины, а не по тому, удалось ли прочитать файлы. До первого
-   такого ответа действует правило 5, как для любой машины без показания.
-3. На H меньше задач, чем **Always allow this many tasks** (по умолчанию 1),
-   — ход идёт без проверки памяти, даже если показаний ещё нет. Считаются
-   задачи, которые сервер называет работающими (`sdk.threads.listRunning()`), и
-   задачи, которые держат долю (см. «Доли»). Задача, для которой идёт проверка, себя не считает,
-   каждая задача считается один раз.
-4. Сборщик показаний остановлен (см. «Ходы без проверки») — ход идёт сразу.
-5. Свежего показания со свободной памятью нет (нет вовсе, старше 15 секунд,
-   без единой цифры свободной памяти или с недоступным внешним бюджетом, см.
-   «Внешний бюджет») — ход ждёт, сборщик читает память сразу. Машина считается
-   нечитаемой с самого позднего из моментов: 15 секунд после снятия её
-   последнего пригодного показания; первая попытка прочитать её или первый
-   вопрос о ней, если пригодного показания не было никогда; её последнее
-   переподключение. Когда H нечитаема 30 секунд, её ходы идут без проверки.
-   Сломанное чтение памяти не держит задачи вечно: лимит числа задач
-   продолжает стеречь машину.
-6. `free` — меньшее из `лимит cgroup − рабочий набор cgroup`, `MemAvailable`
-   машины и свободного внешнего бюджета, по тем значениям, что есть. Ход идёт,
-   когда `free ≥ доля × (задачи с долей + 1)` и давление памяти (`full avg10`)
-   ниже **Memory pressure limit**; иначе ждёт с причиной вроде
-   `Waiting for free memory on <машина>`. Цифр в причине нет: ждущий ход не
-   спрашивается заново, пока ничего не меняется, и цифры на его карточке
-   устарели бы. Живые цифры показывает `bb memory-gate status`.
-7. Любая неожиданная ошибка пишется в журнал, и ход идёт: лимит числа задач
-   всё равно стережёт. Если не удалось получить настройки или список
-   работающих задач, в журнал идёт одно предупреждение на всё время сбоя,
-   общее с проверкой придержанных сообщений. Список работающих задач ждётся
-   не дольше 2 секунд по собственному таймеру плагина.
+1. The plugin is off, the task has no machine, or this is a `join-turn`: the turn
+   goes.
+2. H answered that it is not Linux: the turn goes. The host part decides this by
+   the machine's platform, not by whether the files could be read. Until the first
+   such answer, rule 5 applies, as for any machine without a reading.
+3. H has fewer tasks than **Always allow this many tasks** (default 1): the turn
+   goes without a memory check, even if there are no readings yet. The tasks
+   counted are those that the server calls working (`sdk.threads.listRunning()`)
+   and those that hold a share (see "Shares"). The task being checked does not count
+   itself, and every task is counted once.
+4. The reading collector is stopped (see "Turns without a check"): the turn goes
+   at once.
+5. There is no fresh reading with free memory (none at all, older than 15 seconds,
+   without a single free memory figure, or with an unavailable outer budget, see
+   "Outer budget"): the turn waits, and the collector reads memory at once. A
+   machine counts as unreadable from the latest of these moments: 15 seconds after
+   its last usable reading was taken; the first attempt to read it or the first
+   question about it, if there never was a usable reading; its last reconnection.
+   When H has been unreadable for 30 seconds, its turns go without a check.
+   Broken memory reading does not hold tasks forever: the task number limit still
+   guards the machine.
+6. `free` is the smallest of `cgroup limit − cgroup working set`, the machine's
+   `MemAvailable` and the free outer budget, over the values that exist. The turn
+   goes when `free ≥ share × (tasks with a share + 1)` and memory pressure
+   (`full avg10`) is below **Memory pressure limit**; otherwise it waits with a
+   reason like `Waiting for free memory on <machine>`. The reason has no figures: a
+   waiting turn is not asked again while nothing changes, and the figures on its
+   card would become stale. `bb memory-gate status` shows live figures.
+7. Any unexpected error is written to the log, and the turn goes: the task number
+   limit still guards. If the settings or the list of working tasks cannot be
+   obtained, the log gets one warning for the whole duration of the failure, shared
+   with the check of held messages. The list of working tasks is awaited for no
+   longer than 2 seconds by the plugin's own timer.
 
-Время плагин отсчитывает по монотонным часам; перевод системных часов не
-делает показание устаревшим и не открывает проход без проверки.
+The plugin measures time by a monotonic clock; changing the system clock does not
+make a reading stale and does not open a pass without a check.
 
-## Доли
+## Shares
 
-Память пропущенной задачи видна в показаниях не сразу, поэтому каждая задача на
-H, которую пропустил плагин, держит долю **Memory per task** сверх своей.
-Доля принадлежит попытке, которой плагин ответил «идти», и запоминает её
-строки очереди (`context.queuedMessages`; у отправки напрямую их нет):
+The memory of an admitted task does not show in readings at once, so every task on
+H that the plugin admitted holds a **Memory per task** share on top of its own use.
+A share belongs to the attempt to which the plugin answered "go", and remembers its
+queue rows (`context.queuedMessages`; a direct send has none):
 
-- Пока ход не начался (нет `thread.active`), задача держит долю и считается
-  задачей на H, пока сервер называет её работающей или, если не называет, —
-  не дольше 2 минут после пропуска. Предел в 2 минуты нужен только потому, что
-  bb ничего не сообщает, когда пропущенный ход падает во время подготовки.
-- `message.queued` освобождает долю, только если это одна из строк той самой
-  попытки: её придержал другой плагин или ядро, и плагин спросят заново,
-  когда её попробуют снова. Любая другая строка той же задачи (другое
-  сообщение, отложенная отправка) долю не трогает.
-- С первого `thread.active` задача держит долю 45 секунд от начала хода,
-  даже если список работающих задач, прочитанный до начала, её не
-  показывает.
-- `thread.idle`, `thread.failed`, `thread.archived` и `thread.deleted`
-  снимают долю задачи сразу.
-- Новый пропуск той же задачи заменяет запись, но сохраняет время начала хода.
+- Until the turn has started (no `thread.active`), the task holds a share and counts
+  as a task on H while the server calls it working, or, if it does not, for no more
+  than 2 minutes after admission. The 2 minute limit is needed only because bb
+  reports nothing when an admitted turn fails during preparation.
+- `message.queued` releases a share only if this is one of the rows of that same
+  attempt: another plugin or the core held it, and the plugin will be asked again
+  when it is retried. Any other row of the same task (another message, a delayed
+  send) does not touch the share.
+- From the first `thread.active`, the task holds a share for 45 seconds from the
+  start of the turn, even if the list of working tasks read before the start does
+  not show it.
+- `thread.idle`, `thread.failed`, `thread.archived` and `thread.deleted` remove the
+  task's share at once.
+- A new admission of the same task replaces the record but keeps the turn start
+  time.
 
-Так три задачи из очереди, перепроверенные одним проходом, не видят одну и ту
-же свободную память, а ход существующей задачи держит долю и пока ядро готовит
-его команду (вложения, подготовка машины), то есть до того, как сервер назовёт
-задачу работающей.
+So three tasks from the queue, rechecked in one pass, do not all see the same free
+memory, and a turn of an existing task holds a share also while the core prepares
+its command (attachments, machine preparation), that is, before the server calls the
+task working.
 
-## Перепроверка
+## Recheck
 
-Ждущий ход сам по себе не перепроверяется: плагин не назначает `sendAt` и не
-держит своего таймера. Ядро bb владеет часами и очередью, а плагин просит его
-перепроверить придержанные сообщения (`experimental_hooks.recheck`), когда
-одно из них прошло бы сейчас.
+A waiting turn is not rechecked by itself: the plugin does not set `sendAt` and
+keeps no timer of its own. The bb core owns the clock and the queue, and the plugin
+asks it to recheck held messages (`experimental_hooks.recheck`) when one of them
+would pass now.
 
-Какие сообщения придержаны от имени плагина, плагин не помнит, а каждый раз
-читает у bb: `sdk.threads.queue.list({ waitHolder: "plugin:<id плагина>" })`
-(не дольше 2 секунд). Строка, которую ядро как раз сейчас отправляет, в
-список не входит. Машину задачи плагин знает из своего хука: хук запоминает её
-при каждом вызове, запись снимается при архивации и удалении задачи и после
-каждого чтения списка остаётся только для задач с придержанными строками.
+The plugin does not remember which messages are held in its name; each time it reads
+them from bb: `sdk.threads.queue.list({ waitHolder: "plugin:<plugin id>" })`
+(no longer than 2 seconds). A row that the core is sending right now is not in the
+list. The plugin learns the task's machine from its hook: the hook remembers it on
+every call, the record is removed when the task is archived or deleted, and after
+each read of the list it remains only for tasks with held rows.
 
-Проверка: прочитать список; если он пуст — всё, больше ничего не
-спрашивается. Иначе один раз прочитать настройки и список работающих задач и
-примерить ответ к каждой задаче с придержанной строкой. Если какая-то из них
-прошла бы сейчас или её машина плагину ещё не известна (тогда повтор спросит
-хук, и тот её запомнит), плагин один раз вызывает `recheck`. Если список,
-настройки или работающие задачи получить не удалось, плагин тоже вызывает
-`recheck` (хук в этом случае пропускает ходы) и пишет одно предупреждение на
-всё время сбоя. Что стало с повтором, плагин не запоминает: строку, которую
-ядро пропустило (пауза ядра в 1 секунду после повторной постановки в
-очередь) или записало позже, следующая проверка просто снова увидит в списке.
-Неудачный вызов `recheck` пишется в журнал один раз, пока вызов не заработает
-снова. Проверки не идут параллельно: одна выполняется, ещё одна может ждать за
-ней, после выгрузки плагина новых нет.
+The check: read the list; if it is empty, that is all, and nothing more is asked.
+Otherwise read the settings and the list of working tasks once and try the answer on
+every task with a held row. If any of them would pass now, or its machine is not yet
+known to the plugin (then the retry will ask the hook, and the hook will remember
+it), the plugin calls `recheck` once. If the list, the settings or the working tasks
+could not be obtained, the plugin also calls `recheck` (in this case the hook admits
+turns) and writes one warning for the whole duration of the failure. The plugin does
+not remember what happened to the retry: a row that the core skipped (the core's 1
+second pause after re-queueing) or recorded later will simply be seen in the list by
+the next check. A failed `recheck` call is written to the log once until the call
+works again. Checks do not run in parallel: one is running, one more may wait behind
+it, and after the plugin is unloaded there are no new ones.
 
-Проверка запускается:
+A check starts:
 
-- после каждого сохранённого показания и в конце каждого обхода сборщика (так
-  наступает и граница в 30 секунд из правила 5: обходы кончаются, даже когда
-  чтения не удаются);
-- после изменения настроек;
-- после завершения, сбоя, архивации или удаления любой задачи; если в
-  последнем списке были строки, сборщик сразу читает память, чтобы
-  освобождённая память была видна в новом показании;
-- на `message.queued` строки, придержанной от имени плагина, которой не было в
-  последнем прочитанном списке (например, записанной после медленных
-  следующих хуков). Строка, которая там уже была, — это повтор, вернувшийся в
-  очередь, и новой проверки он не запускает: повтор не вызывает следующий
-  повтор;
-- при остановке сборщика.
+- after every saved reading and at the end of every collector round (this is also
+  how the 30 second boundary of rule 5 arrives: rounds end even when reads fail);
+- after a settings change;
+- after any task completes, fails, is archived or deleted; if the last list had
+  rows, the collector reads memory at once, so that the freed memory is visible in a
+  new reading;
+- on `message.queued` of a row held in the plugin's name that was not in the last
+  list read (for example, one recorded after slow following hooks). A row that was
+  already there is a retry that returned to the queue, and it starts no new check: a
+  retry does not cause the next retry;
+- when the collector stops.
 
-## Ходы без проверки
+## Turns without a check
 
-Когда на H ход впервые пропущен без проверки по правилу 5, в журнал пишется
-одно предупреждение. Этот период кончается, когда у H появляется пригодное
-показание, снятое после его начала; это видно и при ответе хука для H, и при
-проверке после обхода сборщика, так что запись о возвращении показаний
-появляется, даже если ни один ход не спрашивал. Каждая запись делается один
-раз за период. Машина, пропавшая из списка, выбывает из учёта без записи.
+When a turn on H is first admitted without a check by rule 5, one warning is written
+to the log. This period ends when H gets a usable reading taken after its start;
+this is seen both when the hook answers for H and in the check after a collector
+round, so the record about readings returning appears even if no turn asked. Each
+record is made once per period. A machine that disappeared from the list drops out
+of tracking without a record.
 
-Сборщик — фоновая служба плагина. bb не перезапускает службу, чей `start`
-завершился, а упавшую перезапускает только после паузы, хук же при этом
-продолжает работать. Пока сборщик остановлен, никто не читает память и не
-будит придержанные сообщения, поэтому каждый проверяемый ход идёт сразу
-(правило 4). Остановка пишется в журнал один раз и сама запускает проверку,
-чтобы придержанные сообщения ушли. До первого запуска сборщика действует
-обычное правило 5.
-Выгрузка плагина для него выглядит так же: bb останавливает службы раньше, чем
-сообщает плагину о выгрузке, поэтому при каждой выгрузке в журнале появляется
-одна такая запись и проходит одна проверка.
+The collector is a background service of the plugin. bb does not restart a service
+whose `start` has finished, and restarts a crashed one only after a pause, while the
+hook keeps working. While the collector is stopped, nobody reads memory or wakes
+held messages, so every checked turn goes at once (rule 4). The stop is written to
+the log once and itself starts a check, so that held messages leave. Until the
+collector starts for the first time, the usual rule 5 applies.
+Unloading the plugin looks the same to it: bb stops services before it tells the
+plugin about the unload, so every unload puts one such record in the log and runs
+one check.
 
-## Как читается память
+## How memory is read
 
-Хост-часть (`host.ts`) на каждой машине Linux читает файлы ядра, каждый не
-больше 64 КБ (`/proc/self/mountinfo` — не больше 1 МБ):
+The host part (`host.ts`) on every Linux machine reads kernel files, each no larger
+than 64 KB (`/proc/self/mountinfo` no larger than 1 MB):
 
-- группа cgroup v2 процесса: путь из строки `0::` в `/proc/self/cgroup`,
-  точка и корень монтирования cgroup2 из `/proc/self/mountinfo`; каталог
-  группы — точка монтирования плюс путь без корня монтирования;
-- на каждом уровне от этой группы вверх до точки монтирования (не больше 64
-  уровней): `memory.max`, `memory.high`, `memory.current`, `memory.stat`
+- the cgroup v2 group of the process: the path from the `0::` line in
+  `/proc/self/cgroup`, the cgroup2 mount point and root from
+  `/proc/self/mountinfo`; the group directory is the mount point plus the path
+  without the mount root;
+- at every level from this group up to the mount point (no more than 64 levels):
+  `memory.max`, `memory.high`, `memory.current`, `memory.stat`
   (`inactive_file`);
-- машина: `/proc/meminfo` (`MemAvailable`), `/proc/pressure/memory`.
+- the machine: `/proc/meminfo` (`MemAvailable`), `/proc/pressure/memory`.
 
-Лимит уровня — меньшее из `memory.high` и `memory.max` (литерал `max` значит
-«нет лимита»), рабочий набор — `memory.current − inactive_file`, как в
-Kubernetes. Уровень с конечным лимитом и читаемым `memory.current` даёт запас
-`лимит − рабочий набор`; в показание идёт уровень с наименьшим запасом. Так
-лимит, поставленный на предка, виден и процессу в дочерней группе без своего
-лимита. Если `mountinfo` нет, он слишком велик, путь процесса лежит вне корня
-монтирования или файлы группы не читаются, читается только `/sys/fs/cgroup`.
+The limit of a level is the smaller of `memory.high` and `memory.max` (the literal
+`max` means "no limit"), the working set is `memory.current − inactive_file`, as in
+Kubernetes. A level with a finite limit and a readable `memory.current` gives the
+headroom `limit − working set`; the reading takes the level with the smallest
+headroom. So a limit set on an ancestor is visible also to a process in a child
+group without its own limit. If there is no `mountinfo`, it is too large, the
+process path lies outside the mount root, or the group files cannot be read, only
+`/sys/fs/cgroup` is read.
 
-Давление берётся из `memory.pressure` уровня с наименьшим запасом, без него —
-из группы процесса, а без неё — из файла машины. Отсутствующий или
-испорченный файл обнуляет только то, что от него зависит; строка без
-завершающего перевода строки считается обрезанной и не читается. Без
-`memory.stat` рабочим набором считается весь `memory.current`. Если на Linux
-не читается ничего, показание приходит без цифр, и действует правило 5, а не
-правило 2.
+Pressure is taken from `memory.pressure` of the level with the smallest headroom,
+without it from the process's group, and without that from the machine file. A
+missing or damaged file zeroes only what depends on it; a line without a final line
+break counts as truncated and is not read. Without `memory.stat` the whole
+`memory.current` counts as the working set. If nothing can be read on Linux, the
+reading arrives without figures, and rule 5 applies, not rule 2.
 
-Сервер (`server.ts`) опрашивает каждую подключённую машину примерно каждые 5
-секунд (`bb.hosts.experimental_client`); насколько часто на деле, зависит от
-того, отвечает ли список машин, и от паузы после неудачных чтений. Машины
-опрашиваются независимо: на каждую не больше одного запроса за подключение, у
-запроса и у списка машин свой срок 8 секунд. Не уложившийся запрос считается сбоем; сбой чтения машины пишется в
-журнал, повторы реже (до раза в минуту), старое показание просто стареет.
-Подключившаяся заново машина читается сразу, её прежняя пауза сбрасывается, а
-ответ на запрос до переподключения отбрасывается. Машина, пропавшая из
-списка, теряет своё показание. Пока не удаётся получить сам список машин,
-показания стареют; список запрашивается в прежнем темпе, а в журнал идёт одно
-предупреждение на всё время сбоя.
+The server (`server.ts`) polls every connected machine about every 5 seconds
+(`bb.hosts.experimental_client`); how often in fact depends on whether the machine
+list responds and on the pause after failed reads. Machines are polled
+independently: at most one request per connection for each, and the request and the
+machine list each have an 8 second deadline. A request that does not meet it counts
+as a failure; a failed machine read is written to the log, retries become rarer (up
+to once a minute), and the old reading simply ages. A reconnected machine is read at
+once, its previous pause is reset, and the answer to a request made before the
+reconnection is discarded. A machine that disappeared from the list loses its
+reading. While the machine list itself cannot be obtained, readings age; the list is
+requested at the previous pace, and the log gets one warning for the whole duration
+of the failure.
 
-## Внешний бюджет
+## Outer budget
 
-На некоторых машинах контейнер, в котором работает процесс машины, лежит
-внутри внешней группы памяти, общей с другими задачами, и изнутри эта группа
-не видна. То, что запускает контейнер, может публиковать её бюджет в файле
-`.1ma-host-resources/status.json` в домашнем каталоге пользователя процесса
-машины; плагин этот файл только читает (не больше 64 КБ). В файле:
+On some machines the container in which the machine process runs lies inside an
+outer memory group shared with other tasks, and this group is not visible from
+inside. Whatever starts the container can publish its budget in the file
+`.1ma-host-resources/status.json` in the home directory of the machine process
+user; the plugin only reads this file (no larger than 64 KB). The file holds:
 `version` (1), `updated_at_unix_ms`, `parent_free_bytes`,
 `check_budget_bytes`, `active_check_budget_bytes`,
-`active_check_working_set_bytes`, `host_available_bytes`. Свободно во внешнем
-бюджете
-`min(host_available_bytes, parent_free_bytes)` — то, что свободно сейчас.
-Неиспользованная часть резерва работающей проверки не вычитается: резерв в
-несколько раз больше того, что проверка занимает, и новые ходы ждали бы всю
-проверку при свободной памяти. Если проверка позже вырастет и внешней группе
-не хватит памяти, решает тот, кто запускает контейнер. Исходов три:
+`active_check_working_set_bytes`, `host_available_bytes`. Free space in the outer
+budget is `min(host_available_bytes, parent_free_bytes)`: what is free now.
+The unused part of the reserve of a running check is not subtracted: the reserve is
+several times larger than what a check occupies, and new turns would wait for the
+whole check while memory is free. If the check grows later and the outer group runs
+out of memory, whoever starts the container decides. There are three outcomes:
 
-- файла нет — внешнего бюджета у машины нет, всё работает как без него;
-- файл годен (объект JSON, `version` 1, все поля — неотрицательные целые, а
-  `updated_at_unix_ms` отличается от часов машины не больше чем на 5 секунд) —
-  внешний бюджет входит в `free` правила 6;
-- файл есть, но что-то другое (не читается, слишком велик, не JSON, другая
-  версия, нет поля или оно неверно, старше или новее 5 секунд) — бюджет
-  недоступен, показание непригодно, и действует правило 5. Свободной памятью
-  такой файл не считается никогда.
+- no file: the machine has no outer budget, and everything works as without it;
+- the file is valid (a JSON object, `version` 1, all fields are non-negative
+  integers, and `updated_at_unix_ms` differs from the machine clock by no more than
+  5 seconds): the outer budget is part of `free` in rule 6;
+- the file exists but is something else (cannot be read, too large, not JSON,
+  another version, a field is missing or wrong, older or newer by 5 seconds): the
+  budget is unavailable, the reading is unusable, and rule 5 applies. Such a file is
+  never counted as free memory.
 
-## Настройки
+## Settings
 
-Меняются в настройках плагина в приложении или `bb plugin config`:
+Changed in the plugin settings in the app or with `bb plugin config`:
 
-- **Wait for free memory** (`enabled`) — по умолчанию включено.
-- **Memory per task (MB)** (`reserveMb`) — 600, от 64 до 65536.
-- **Memory pressure limit (%)** (`pressurePercent`) — 10, от 1 до 100.
-- **Always allow this many tasks** (`minRunning`) — 1, от 0 до 100.
+- **Wait for free memory** (`enabled`): on by default.
+- **Memory per task (MB)** (`reserveMb`): 600, from 64 to 65536.
+- **Memory pressure limit (%)** (`pressurePercent`): 10, from 1 to 100.
+- **Always allow this many tasks** (`minRunning`): 1, from 0 to 100.
 
-Сохранённые значения проверяются при чтении; значение вне диапазона
-заменяется значением по умолчанию.
+Saved values are checked when read; a value out of range is replaced by the default.
 
-## Команда
+## Command
 
-`bb memory-gate status [--json]` — для каждой машины: показание, его возраст,
-внешний бюджет, если он у машины есть (свободно или недоступен), сколько
-памяти нужно новой задаче, давление, ответ для нового хода сейчас (стартует /
-ждёт и почему) и сколько сообщений на ней придержано от имени плагина, а также
-настройки. Число придержанных сообщений считается по тому же списку bb, что и
-в проверке, — это сообщения, а не задачи; сообщения на машине, которую плагин
-ещё не знает, считаются отдельно. Если список получить не удалось, команда так
-и говорит вместо нуля.
+`bb memory-gate status [--json]`: for every machine, the reading, its age, the outer
+budget if the machine has one (free or unavailable), how much memory a new task
+needs, the pressure, the answer for a new turn now (starts / waits and why) and how
+many messages on it are held in the plugin's name, and also the settings. The number
+of held messages is counted from the same bb list as in the check: these are
+messages, not tasks; messages on a machine that the plugin does not know yet are
+counted separately. If the list cannot be obtained, the command says so instead of
+zero.
 
-В JSON: `hosts[].reading` (вместе с `outer` — внешним бюджетом:
-`absent`, `unavailable` или `ok` с `freeBytes`), `hosts[].neededBytes`,
-`hosts[].heldMessages`, `heldMessages`, `heldMessagesMachineUnknown`,
-`heldMessagesError` и `hiddenHosts` — число машин сверх показанных.
-`neededBytes` — порог проверки памяти; когда задача пропускается по
-**Always allow this many tasks** или плагин выключен, он не применяется.
+In JSON: `hosts[].reading` (with `outer`, the outer budget: `absent`, `unavailable`
+or `ok` with `freeBytes`), `hosts[].neededBytes`, `hosts[].heldMessages`,
+`heldMessages`, `heldMessagesMachineUnknown`, `heldMessagesError` and `hiddenHosts`,
+the number of machines beyond those shown. `neededBytes` is the threshold of the
+memory check; when a task is admitted by **Always allow this many tasks** or the
+plugin is off, it is not applied.
 
-## Чего плагин не может
+## What the plugin cannot do
 
-- Работает только на Linux; на macOS и Windows ходы идут, как только машина
-  ответила, что она не Linux.
-- Работающая задача никогда не останавливается.
-- Кнопка **Send now** пропускает ожидание этого плагина, но ядро всё ещё может
-  придержать сообщение (например, у задачи на паузе).
-- Память вне контейнера видна только через `MemAvailable` и внешний бюджет,
-  если его публикуют.
-- Пока машина 30 секунд нечитаема, новые ходы на ней идут без проверки;
-  `bb memory-gate status` показывает это как
+- It works only on Linux; on macOS and Windows turns go as soon as the machine has
+  answered that it is not Linux.
+- A working task is never stopped.
+- The **Send now** button skips this plugin's wait, but the core can still hold the
+  message (for example, for a paused task).
+- Memory outside the container is visible only through `MemAvailable` and the outer
+  budget, if it is published.
+- While a machine has been unreadable for 30 seconds, new turns on it go without a
+  check; `bb memory-gate status` shows this as
   `a new task turn starts unchecked: no memory reading`.
-- Пропущенный ход, который так и не начался, держит долю не дольше 2 минут:
-  bb не сообщает о сбое во время подготовки хода.
-- Отправка напрямую, которую этот плагин пропустил, а следующая проверка
-  придержала в очереди, держит долю, пока это сообщение не попробуют снова,
-  но не дольше 2 минут: bb ничего не сообщает, что связало бы новую строку
-  очереди с этой попыткой.
-- `bb memory-gate status` показывает не больше 50 машин и число остальных.
+- An admitted turn that never started holds a share for no more than 2 minutes:
+  bb does not report a failure during turn preparation.
+- A direct send that this plugin admitted and a following check held in the queue
+  holds a share until that message is retried, but no more than 2 minutes: bb
+  reports nothing that would link the new queue row to that attempt.
+- `bb memory-gate status` shows no more than 50 machines and the number of the
+  others.
 
-## Разработка
+## Development
 
 ```sh
-pnpm install            # из корня репозитория
+pnpm install            # from the repository root
 pnpm --filter bb-plugin-1ma-memory-gate run typecheck
 pnpm --filter bb-plugin-1ma-memory-gate run test
 pnpm --filter bb-plugin-1ma-memory-gate run build   # bb plugin build → dist/
 ```
 
-Разбор файлов (`memory.ts`) и решение (`gate.ts`) — чистые функции с
-тестами; связка с bb (`server.ts`) проверяется на `createFakePluginHost` из
-`@get-bb/plugin-sdk/testing`, хост-часть — на
-`experimental_createHostEntryHarness` из `@get-bb/plugin-sdk/testing/host`.
-Все тексты плагина — настройки, причины ожидания, вывод команды и записи
-журнала — собраны в `strings.ts`.
+File parsing (`memory.ts`) and the decision (`gate.ts`) are pure functions with
+tests; the link with bb (`server.ts`) is checked on `createFakePluginHost` from
+`@get-bb/plugin-sdk/testing`, the host part on
+`experimental_createHostEntryHarness` from `@get-bb/plugin-sdk/testing/host`.
+All plugin texts (settings, waiting reasons, command output and log records) are
+collected in `strings.ts`.
 
-0.1.2 (02.12.2026) — разговор с агентом в интерфейсе и справке называется задачей.
+0.1.2 (02.12.2026): a conversation with an agent is called a task in the interface
+and in the help.

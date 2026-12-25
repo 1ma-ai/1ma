@@ -1,959 +1,959 @@
 # 1ma Desktop
 
-1ma Desktop — приложение bb Desktop, собранное под брендом 1ma. Код bb здесь не
-хранится: сборка берёт точный выпуск bb, накладывает короткую серию правок из
-`patches/`, подменяет иконки на ассеты 1ma и переименовывает bb в 1ma в видимых
-строках (`rebrand/`, ADR-0005). Так устроены, например,
-ungoogled-chromium и сборки Linux-дистрибутивов: видно ровно то, что мы
-изменили, а переход на новый выпуск bb сводится к смене тега.
+1ma Desktop is the bb Desktop application built under the 1ma brand. The bb
+code is not stored here: the build takes an exact bb release, applies a short
+series of patches from `patches/`, replaces the icons with 1ma assets and
+renames bb to 1ma in visible strings (`rebrand/`, ADR-0005).
+ungoogled-chromium and Linux distribution builds work this way, for example:
+you see exactly what we changed, and the move to a new bb release comes down to
+changing the tag.
 
-## Файлы
+## Files
 
-- `upstream.json` — репозиторий bb, тег выпуска и коммит, на который он
-  указывает. Скрипт откажется собирать, если тег сдвинули. Необязательное
-  `seriesBase` — коммит bb, на котором выгружена серия, если дерево
-  готовится на другом выпуске (пробная сборка): подготовка скачивает и его,
-  чтобы правка с изменившимся окружением легла трёхсторонним слиянием.
-- `patches/` — правки 1ma в формате `git format-patch`, по одной теме на
-  файл. Каждая правка держит тесты bb зелёными.
-- `scripts/prepare.mjs` — готовит дерево для сборки: скачивает выпуск bb,
-  применяет правки (`scripts/series.mjs`; не легшие правки пропускает, пробует
-  остальные и перечисляет все с файлами), подменяет иконки, переименовывает bb в 1ma и сверяет
-  результат с описью, пишет `1ma-provenance.json`. `--no-rebrand` готовит
-  дерево без переименования, `--update-rebrand-lock` перезаписывает опись.
-  Сразу после правок запускает генератор bb
-  (`packages/plugin-registry/scripts/build-registry.mjs --check`) и
-  останавливается, если правка изменила компонент, а пересобранный
-  `packages/plugin-registry/r` в неё не вошёл: генератор надо запустить в
-  дереве bb и дополнить этой сборкой ту правку.
-  После правок, до переименования, сверяет углы и тени bb с описью
-  `design/inventory.json`; `--update-design-lock` перезаписывает её. При
-  переименовании направляет реестр компонентов новых плагинов
-  (`plugin-scaffold.ts` bb, `scripts/registry.mjs`; ожидание его теста — запись
-  `testReplace` с `<oneMaCommit>`) на `registry/r/` коммита 1ma, из которого
-  готовится дерево, и сверяет `registry/r/` с реестром, собранным из
-  исправленных исходников; `--update-registry-lock` перезаписывает его. Ссылка
-  открывается, только когда этот коммит есть на GitHub: сборка из
-  неотправленного коммита копирует стартовые компоненты, но `npx shadcn add`
-  в ней не работает.
-- `rebrand/` — правила переименования и опись строк, см. `rebrand/README.md`.
-- `design/` — опись углов и теней, см. `design/README.md`; сами шаги по
-  ролям — в `docs/design-system.md`.
-- `registry/r/` — реестр компонентов для плагинов, сделанных в 1ma: копия
-  `packages/plugin-registry/r` подготовленного дерева, руками не правится.
-- `package.json` — инструменты подготовки (TypeScript для разбора исходников
-  bb) и тесты правил: `pnpm --filter 1ma-desktop-tooling run test`.
+- `upstream.json`: the bb repository, the release tag and the commit that it
+  points to. The script refuses to build if the tag was moved. The optional
+  `seriesBase` is the bb commit on which the series was exported, if the tree is
+  prepared on another release (a trial build): preparation downloads it too, so
+  that a patch with a changed context applies with a three-way merge.
+- `patches/`: the 1ma patches in the `git format-patch` format, one topic per
+  file. Every patch keeps the bb tests green.
+- `scripts/prepare.mjs`: prepares the tree for the build. It downloads the bb
+  release, applies the patches (`scripts/series.mjs`; it skips the patches that
+  do not apply, tries the rest and lists all of them with their files),
+  replaces the icons, renames bb to 1ma, checks the result against the
+  inventory and writes `1ma-provenance.json`. `--no-rebrand` prepares a tree
+  without the rename, `--update-rebrand-lock` rewrites the inventory.
+  Right after the patches it runs the bb generator
+  (`packages/plugin-registry/scripts/build-registry.mjs --check`) and stops if a
+  patch changed a component, but the rebuilt `packages/plugin-registry/r` was
+  not included in it: run the generator in the bb tree and add this build to
+  that patch.
+  After the patches, before the rename, it checks the bb corners and shadows
+  against the inventory `design/inventory.json`; `--update-design-lock` rewrites
+  it. During the rename it points the component registry of new plugins
+  (bb `plugin-scaffold.ts`, `scripts/registry.mjs`; the expectation of its test
+  is a `testReplace` entry with `<oneMaCommit>`) to `registry/r/` of the 1ma
+  commit from which the tree is prepared, and checks `registry/r/` against the
+  registry built from the patched sources; `--update-registry-lock` rewrites it.
+  The link opens only when this commit is on GitHub: a build from a commit that
+  was not pushed copies the starting components, but `npx shadcn add` does not
+  work in it.
+- `rebrand/`: the rename rules and the inventory of lines, see
+  `rebrand/README.md`.
+- `design/`: the inventory of corners and shadows, see `design/README.md`; the
+  steps by role themselves are in `docs/design-system.md`.
+- `registry/r/`: the component registry for plugins made in 1ma: a copy of
+  `packages/plugin-registry/r` of the prepared tree, not edited by hand.
+- `package.json`: preparation tools (TypeScript to parse the bb sources) and
+  tests of the rules: `pnpm --filter 1ma-desktop-tooling run test`.
 
-## Что меняют правки сейчас
+## What the patches change now
 
-1. Имя приложения 1ma, идентификатор `ai.1ma.desktop`, имена установщиков и
-   исполняемых файлов, канал обновлений `1ma-ai/1ma`.
-2. Данные в `~/.1ma`, чтобы 1ma и bb жили рядом; телеметрия выключена.
-3. Неподписанная сборка для Mac обновления не ставит сама, только проверяет,
-   есть ли новая версия (`desktop-version.json` в выпуске `desktop-latest`):
-   установить обновление без подписи Apple macOS не даст.
-4. Заголовок окна и имя веб-приложения 1ma.
-5. Сборка без сертификата Developer ID подписывается ad-hoc: без подписи
-   вовсе Mac на Apple Silicon называет скачанное приложение повреждённым.
-6. Просьба поставить звезду на GitHub (плагин GitHub Star, появился в bb
-   0.49) выключена по умолчанию, а включённая просит звезду для репозитория
-   1ma (правило переименования, решение владельца 19.12.2026).
-7. У встроенных плагинов значок приложения, а не аватар bb на GitHub.
-8. Сервер обновляет себя из выпусков 1ma, а не пакетом `bb-app` из npm (там
-   это пакет самого bb): версию берёт из `server-version.json` в выпуске
-   `desktop-latest`, пакет `1ma-server-<версия>.tgz` — из выпуска
-   `desktop/v<версия>`, сверив с его `SHA256SUMS`. Переменная
-   `ONEMA_UPDATE_COMMAND_PREFIX` запускает `npm install` обновления через
-   обёртку, например через лимит ресурсов. Код выхода 75 от обёртки значит,
-   что установка не запускалась (очередь занята): обновление откладывается
-   без записи о неудаче, и автоматическое обновление повторяет его при
-   следующей проверке.
-9. Codex, обновлённый между запросами, продолжает тот же тред в новом
-   процессе. bb держит на тред один процесс `codex app-server`; Homebrew на
-   Mac при обновлении подменяет ссылку на папку новой версии и удаляет
-   старую, npm на Linux кладёт новый файл по тому же пути. Перед ходом, если
-   в треде нет открытого хода, мост сверяет файл, из которого запущен
-   процесс, и при замене открывает тред через `thread/resume` с тем же ID,
-   историей, `CODEX_HOME` и подключением к пулу аккаунтов. Исчезнувший файл
-   (обновление удалило версию, из которой запущен процесс) тоже считается
-   заменой. Идущий ход не прерывается и не повторяется. Правка пришла из
-   PR №3 (Codex на Mac), тест расширен на обновление через npm и на
-   удалённый файл (ревью Codex, 13.11.2026). Сборки для Windows 1ma не
-   выпускает; там мост файл не сверяет.
-10. Когда Codex идёт через Account Pooler, его собственные повторы запроса
-    выключены (`request_max_retries=0`): запрос повторяет и переводит на
-    другой аккаунт только пул, а целый ход — Provider Retry. Раньше на сетевых
-    таймаутах три слоя повторов перемножались примерно в двадцать минут.
-    Повторы оборванного потока Codex остаются: пул поток не возобновляет.
-11. Карточка расхода открывается на месте «All locations»: все подписки из
-    общих источников (Account Pooler) и с подключённых машин одним списком,
-    подписка с известным идентификатором аккаунта — один раз (как и внутри
-    места, побеждает запись общего источника). Раньше пул и машина были
-    разными местами, и подписка, которая есть только в пуле, не была видна
-    рядом с остальными. Ключ запомненного места стал `v2`, чтобы после
-    обновления карточка один раз открылась на «All locations».
-12. Встроенные плагины (среди них провайдеры Codex и Claude Code)
-    загружаются раньше установленных. bb грузит плагины по одному; раньше по
-    алфавиту, и установленный из папки плагин, который bb пересобирает при
-    первом запуске каждой новой версии, держал всех следующих: на Mac после
-    обновления Codex и ещё 13 плагинов ждали минуты (13.11.2026). Внутри
-    каждой группы порядок прежний, по алфавиту.
-13. Плагины 1ma (Brand, Theme, Server Switcher, Auto Updates, Bots,
-    Sidebar) встроены в приложение: стоят сразу после установки и
-    обновляются вместе с ним.
-    Они живут в репозитории 1ma, а не в рабочей области bb:
-    `scripts/embed-plugins.mjs` после установки зависимостей bb собирает
-    каждый штатным `prepare-bundled` этого дерева и кладёт в
-    `.1ma-plugins/<имя>/.bundled-runtime` (вне `plugins/`, где только
-    исходники bb) вместе с файлами из поля `files`
-    (значки бренда, CSS темы); список — `embedded-plugins.json`, он
-    сверяется со списком правки.
-    Установленную раньше копию плагина с тем же id (из git или из папки)
-    встроенный плагин не заменяет: bb оставляет копию и пишет об этом в
-    журнал. Поэтому плагин, который станет встроенным, на сервер папкой
-    заранее не ставят (`scripts/release-linux.mjs --add`): удаление копии
-    стирает её настройки.
-14. Облачные плагины bb (`bb-account`, `bb-ai`, `connect`; `connect-next`
-    bb убрал в 0.51.0) в 1ma не ставятся, чтобы данные не уходили в облако
-    bb (решение владельца, 16.11.2026; вернутся службами 1ma). Список один —
-    `BB_CLOUD_PLUGIN_NAMES` в `@bb/domain`, его читают сервер и Desktop.
-    Код плагинов остаётся в дереве: список встроенных для генератора
-    каталога bb не меняется, меняется только список, который ставит 1ma
-    (`SHIPPED_PLUGINS`), поэтому состояние этих плагинов по умолчанию 1ma не
-    правит. Когда папка данных пришла из bb (переезд ниже), bb сам удаляет
-    строки этих плагинов при запуске (`removeUnbundledBuiltins`); для этих
-    четырёх удаляется и хранилище плагина, и папка `<данные>/plugins/<id>`,
-    где лежат входы в облако bb (решение владельца, 17.11.2026); облачный
-    плагин, удалённый пользователем раньше, стирается так же. Desktop без
-    connect не запускает синхронизацию серверов аккаунта, обновление сессии,
-    регистрацию машины и окно входа, поэтому пункта «Sign in to bb Connect…»
-    нет и код connect в getbb.app не обращается; сохранённый сервер connect
-    отбрасывается при загрузке файла выбора сервера и выбрать его нельзя.
-    Сервер, перенесённый через connect, не открывается: страница переноса
-    объясняет это и предлагает только выбрать другой сервер. В настройках ИИ
-    нет упоминания облака bb. Здесь же защита файла выбора сервера: bb любую
-    ошибку чтения считает отсутствием файла и следующей правкой записывает
-    пустой список поверх сохранённых серверов; файл, который есть, но не
-    прочитался, до следующего запуска не перезаписывается (правки живут в
-    памяти, перенос на прямой сервер повторится).
-15. Ссылки помощи ведут на страницы 1ma: «Как удалить» — на
-    `docs/uninstall.md` в репозитории 1ma, «Что нового» — на выпуск 1ma на
-    GitHub (`desktop/v<версия>`). Встроенная панель журнала изменений bb
-    убрана: она читала журнал bb. Разделы настроек «Community» и «Mobile» и
-    кнопка мобильного приложения в подвале боковой панели скрыты, пока у 1ma
-    их нет; прямой адрес раздела открывает General. Кнопка «Report a bug» в
-    подвале открывает новый issue в репозитории 1ma, где его встречают формы
-    `.github/ISSUE_TEMPLATE/` и памятка `docs/filing-issues.md`.
-    Остальные ссылки, которые вели пользователя 1ma к bb, меняют правила
-    `rebrand/rules.json` (решение владельца 19.12.2026): «View License» в
-    меню Help открывает `desktop/LICENSE` с лицензиями 1ma и bb, «Setup
-    guide» у Local editor integration — `docs/local-editor-integration.md`,
-    кнопка установки при ненайденной программе bb-harness — новый issue
-    1ma, а шаблон плагина и подсказка в типах SDK называют bb основой 1ma
-    рядом с адресом его исходников. Ссылки на bb, которые остаются, и
-    причины перечислены в разделе «Ссылки на bb, которые остаются».
-16. «Continue in new chat» передаёт серверу id исходного чата: новый чат
-    хранит `sourceThreadId` с пустым `originKind`. Раньше связь была только
-    упоминанием в черновике, которое пользователь может стереть, и плагины
-    не отличали продолжение от нового чата (ботам 1ma это нужно, чтобы
-    продолжение осталось у того же бота). Ничего не копируется: история,
-    сессия провайдера и точка ответвления по-прежнему только у `fork`;
-    скрытый чат архивируется вместе с источником, только если он `fork`.
-17. Codex на macOS и Linux ставится его собственным установщиком, а
-    обновляется командой `codex update` той самой копии, которую 1ma
-    проверила. bb ставил и обновлял Codex командой `npm install -g` через
-    тот npm, который нашёлся на машине («Update» показывался, когда вышла
-    новая версия или установленная старше минимальной): без Node Codex не
-    ставился вовсе, а копию, которую этот npm заменить не вправе, обновление
-    заканчивало ошибкой `EACCES` (так было на Linux владельца). Пакет Codex
-    в npm — скрипт на Node, поэтому свой npm внутри 1ma этого не решал бы.
-    Теперь:
-    - установка скачивает установщик Codex с его сайта найденным `curl` и
-      запускает его без вопросов (`CODEX_NON_INTERACTIVE=1`); оборванное
-      скачивание ничего не запускает. Node и права администратора не нужны:
-      Codex кладётся в `~/.codex` (или `CODEX_HOME`), команда — в
-      `~/.local/bin` (или `CODEX_INSTALL_DIR`), и установщик дописывает эту
-      папку в `PATH` профиля оболочки;
-    - установка не начинается и называет причину, когда она не оставила бы
-      рабочий Codex: нет `curl`; `CODEX_HOME` задан относительным путём;
-      найденный Codex не отвечает на `codex --version` и лежит не там, куда
-      установщик кладёт команду (новая копия его не заменит);
-    - установленным считается Codex, который ответил на `codex --version`
-      (bb считал установленным любой найденный файл);
-    - «Update» запускает `update` по полному пути проверенного файла: способ
-      обновления (своя установка, npm, bun, Homebrew) выбирает и при неудаче
-      объясняет сам Codex. Команда `update` появилась в Codex 0.126.0; более
-      старому обновление не предлагается, и страница настроек показывает, что
-      обновить его нужно вручную;
-    - на Windows установка и обновление остались как в bb (npm).
+1. The application name 1ma, the identifier `ai.1ma.desktop`, the names of
+   installers and executables, the update channel `1ma-ai/1ma`.
+2. Data in `~/.1ma`, so that 1ma and bb can live side by side; telemetry is off.
+3. An unsigned Mac build does not install updates itself, it only checks whether
+   there is a new version (`desktop-version.json` in the `desktop-latest`
+   release): macOS does not let you install an update without an Apple
+   signature.
+4. The window title and the web application name are 1ma.
+5. A build without a Developer ID certificate is signed ad hoc: without any
+   signature, a Mac on Apple Silicon calls the downloaded application damaged.
+6. The request to star the repository on GitHub (the GitHub Star plugin, added
+   in bb 0.49) is off by default, and when turned on it asks for a star for the
+   1ma repository (a rename rule).
+7. Built-in plugins have the application icon, not the bb avatar on GitHub.
+8. The server updates itself from 1ma releases, not from the `bb-app` npm
+   package (there it is the package of bb itself): it takes the version from
+   `server-version.json` in the `desktop-latest` release, and the package
+   `1ma-server-<version>.tgz` from the `desktop/v<version>` release, after
+   checking it against that release's `SHA256SUMS`. The variable
+   `ONEMA_UPDATE_COMMAND_PREFIX` runs the update's `npm install` through a
+   wrapper, for example through a resource limit. Exit code 75 from the wrapper
+   means that the installation did not run (the queue is busy): the update is
+   postponed without a failure record, and the automatic update repeats it at
+   the next check.
+9. A Codex that was updated between requests continues the same thread in a new
+   process. bb keeps one `codex app-server` process per thread; on a Mac,
+   Homebrew replaces the link to the folder of the new version during an update
+   and removes the old one, and npm on Linux puts a new file at the same path.
+   Before a turn, if the thread has no open turn, the bridge checks the file
+   from which the process was started, and if it was replaced, opens the thread
+   through `thread/resume` with the same ID, history, `CODEX_HOME` and
+   connection to the account pool. A vanished file (the update removed the
+   version from which the process was started) also counts as a replacement. A
+   running turn is not interrupted and not repeated. The patch came from PR #3
+   (Codex on a Mac); the test was extended to an update through npm and to a
+   removed file. 1ma does not release Windows builds; there the bridge does not
+   check the file.
+10. When Codex goes through Account Pooler, its own request retries are off
+    (`request_max_retries=0`): only the pool repeats a request and moves it to
+    another account, and Provider Retry repeats a whole turn. Before, on network
+    timeouts, three layers of retries multiplied to about twenty minutes. The
+    Codex retries of a broken stream remain: the pool does not resume a stream.
+11. The usage card opens on the "All locations" place: all subscriptions from
+    shared sources (Account Pooler) and from connected machines in one list, a
+    subscription with a known account identifier once (as inside a place, the
+    entry of the shared source wins). Before, the pool and a machine were
+    different places, and a subscription that exists only in the pool was not
+    visible next to the others. The key of the remembered place became `v2`, so
+    that after the update the card opens once on "All locations".
+12. Built-in plugins (among them the Codex and Claude Code providers) load
+    before the installed ones. bb loads plugins one by one; before, the order
+    was alphabetical, and a plugin installed from a folder, which bb rebuilds at
+    the first start of every new version, held all the following ones: on a Mac,
+    after an update, Codex and 13 more plugins waited for minutes. Inside each
+    group the order is as before, alphabetical.
+13. The 1ma plugins (Brand, Theme, Server Switcher, Auto Updates, Bots,
+    Sidebar) are built into the application: they are present right after
+    installation and update together with it.
+    They live in the 1ma repository, not in the bb workspace:
+    `scripts/embed-plugins.mjs` builds each one, after the bb dependencies are
+    installed, with the standard `prepare-bundled` of this tree and puts it into
+    `.1ma-plugins/<name>/.bundled-runtime` (outside `plugins/`, which holds only
+    bb sources) together with the files from the `files` field (brand icons,
+    theme CSS); the list is `embedded-plugins.json`, it is checked against the
+    patch list.
+    A built-in plugin does not replace a previously installed copy of a plugin
+    with the same id (from git or from a folder): bb keeps the copy and writes
+    about it to the log. So a plugin that is going to become built-in is not
+    installed on a server from a folder in advance
+    (`scripts/release-linux.mjs --add`): removing the copy erases its settings.
+14. The bb cloud plugins (`bb-account`, `bb-ai`, `connect`; bb removed
+    `connect-next` in 0.51.0) are not installed in 1ma, so that data does not go to the bb cloud. There is one list,
+    `BB_CLOUD_PLUGIN_NAMES` in `@bb/domain`, read by the server and by Desktop.
+    The plugin code stays in the tree: the list of built-in plugins for the bb
+    catalog generator does not change, only the list that 1ma installs changes
+    (`SHIPPED_PLUGINS`), so 1ma does not edit the default state of these
+    plugins. When the data folder came from bb (the move below), bb itself
+    removes the rows of these plugins at startup (`removeUnbundledBuiltins`);
+    for these four, the plugin storage and the folder `<data>/plugins/<id>`,
+    which holds the sign-ins to the bb cloud, are also removed; a cloud plugin
+    that the user removed earlier is erased the same way. Desktop without
+    connect does not start account server synchronisation, session refresh,
+    machine registration and the sign-in window, so there is no "Sign in to bb
+    Connect…" item and the connect code does not contact getbb.app; a saved
+    connect server is dropped when the server selection file is loaded and
+    cannot be selected. A server that was transferred through connect does not
+    open: the transfer page explains this and offers only to choose another
+    server. The AI settings do not mention the bb cloud. The protection of the
+    server selection file is here too: bb treats any read error as a missing
+    file and, at the next edit, writes an empty list over the saved servers; a
+    file that exists but could not be read is not overwritten until the next
+    start (edits live in memory, the transfer to a direct server will repeat).
+15. Help links lead to 1ma pages: "How to uninstall" to `docs/uninstall.md` in
+    the 1ma repository, "What's new" to the 1ma release on GitHub
+    (`desktop/v<version>`). The built-in bb changelog panel is removed: it read
+    the bb changelog. The "Community" and "Mobile" settings sections and the
+    mobile application button in the sidebar footer are hidden while 1ma does
+    not have them; the direct address of a section opens General. The "Report a
+    bug" button in the footer opens a new issue in the 1ma repository, where the
+    forms in `.github/ISSUE_TEMPLATE/` and the note `docs/filing-issues.md`
+    meet it.
+    The other links that led a 1ma user to bb are changed by the rules in
+    `rebrand/rules.json`: "View License" in the Help menu opens
+    `desktop/LICENSE` with the 1ma and bb licenses, "Setup guide" at Local
+    editor integration opens `docs/local-editor-integration.md`, the install
+    button for a missing bb-harness program opens a new 1ma issue, and the
+    plugin template and the hint in the SDK types call bb the base of 1ma next
+    to the address of its sources. The links to bb that remain, and the reasons,
+    are listed in the section "Links to bb that remain".
+16. "Continue in new chat" passes the id of the source chat to the server: the
+    new chat stores `sourceThreadId` with an empty `originKind`. Before, the
+    link was only a mention in the draft, which the user can erase, and plugins
+    could not tell a continuation from a new chat (1ma bots need this so that a
+    continuation stays with the same bot). Nothing is copied: the history, the
+    provider session and the branch point are still only in `fork`; a hidden
+    chat is archived together with its source only if it is a `fork`.
+17. Codex on macOS and Linux is installed by its own installer, and updated with
+    the `codex update` command of the very copy that 1ma checked. bb installed
+    and updated Codex with `npm install -g` through whatever npm was found on
+    the machine ("Update" was shown when a new version came out or the installed
+    one was older than the minimum): without Node, Codex could not be installed
+    at all, and for a copy that this npm has no right to replace, the update
+    ended with an `EACCES` error (this happened on a Linux server). The Codex
+    npm package is a Node script, so an own npm inside 1ma would not solve this.
+    Now:
+    - the installation downloads the Codex installer from its site with the
+      `curl` that was found and runs it without questions
+      (`CODEX_NON_INTERACTIVE=1`); an interrupted download runs nothing. Node and
+      administrator rights are not needed: Codex goes into `~/.codex` (or
+      `CODEX_HOME`), the command into `~/.local/bin` (or `CODEX_INSTALL_DIR`),
+      and the installer adds this folder to `PATH` in the shell profile;
+    - the installation does not start, and names the reason, when it would not
+      leave a working Codex: there is no `curl`; `CODEX_HOME` is set to a
+      relative path; the found Codex does not answer `codex --version` and is
+      not where the installer puts the command (a new copy will not replace it);
+    - an installed Codex is one that answered `codex --version` (bb considered
+      any found file installed);
+    - "Update" runs `update` by the full path of the checked file: Codex itself
+      chooses the update method (own installation, npm, bun, Homebrew) and
+      explains a failure. The `update` command appeared in Codex 0.126.0; an
+      older one is not offered an update, and the settings page shows that it
+      must be updated by hand;
+    - on Windows, installation and update stay as in bb (npm).
 
-    Известные границы: номер последней версии по-прежнему спрашивается у npm
-    машины, поэтому без npm «Update» появляется только у версии старше
-    минимальной; страница настроек подписывает способ обновления первым
-    словом команды.
+    Known limits: the number of the latest version is still asked from the
+    machine's npm, so without npm "Update" appears only for a version older
+    than the minimum; the settings page labels the update method with the first
+    word of the command.
 
-18. Выключенная автоустановка останавливает и то обновление, которое сервер
-    начал сам. В bb проверка обновлений читала настройку один раз, до
-    запроса адреса выпусков (он ждёт ответа до 5 секунд), и найденное
-    назначала, даже если за это время автоустановку выключили; выключение
-    снимало только установку, которая ещё ждала простоя, а начавшая
-    скачиваться перезапускала сервер, когда была готова. Теперь настройка
-    читается заново перед тем, как назначить автоматическую установку, а
-    выключение отпускает и автоматическую установку, которая уже
-    начинается: перед перезапуском сервера она останавливается и больше не
-    назначена, сервер не перезапускается. С установкой, которую попросил
-    человек (из настроек или командой), всё как в bb: начавшую скачиваться
-    выключение не трогает, а ждущую простоя снимает.
-19. Сборка старше той, что уже работала на папке данных, не стирает данные
-    встроенных плагинов, которых не знает. Сервер записывает в папке данных
-    самую новую версию приложения, которая её открывала. bb при запуске
-    удалял встроенный плагин, которого нет в его сборке, вместе с записью,
-    настройками, расписаниями и секретами, поэтому откат сервера на сборку
-    до выпуска, встроившего плагин, стирал его данные. Теперь более старая сборка оставляет всё для новой: такой плагин
-    не загружается и показан выключенным с причиной. Облачные плагины bb
-    удаляются, как и раньше (пункт 14). Защищает только сборка, в которой
-    эта правка уже есть: выпуски до неё по-прежнему стирают такие данные.
-20. Запускающая программа сервера (`bb-app` из npm, ею сервер запускают на
-    Linux) не теряет сигнал остановки, пришедший, пока она ждёт. bb
-    смотрел на сигнал только перед чтением файла состояния после кода 75;
-    остановка, пришедшая, пока программа брала папку данных, читала файл
-    состояния перед первым запуском или записанную версию после кода 75,
-    не учитывалась, и сервер запускался. Теперь сигнал проверяется после
-    последнего ожидания перед каждым запуском. Запуск из исходников bb
-    (`source-shim.ts`) устроен так же, но 1ma его не поставляет, и он не
-    тронут.
-21. Команда терминала называется `1ma` (этап 3 переименования): программа
-    CLI, файл команды у службы машины, ярлык в папке данных и `BB_CLI` дают
-    `1ma`, а `bb` месяц остаётся рядом вторым именем (один список имён на
-    модуль). Кнопка «Install CLI» ставит только `1ma`, поэтому 1ma и обычный
-    bb на одном компьютере команду не делят. Поиск команды
-    (`hostToolchain.resolve`) находит оба имени. Ветки новых тредов по
-    умолчанию `1ma/` (выставленный в настройках префикс остаётся). Сообщения
-    между тредами помечены `[1ma message from thread:…]`; разбор метки и
-    лента принимают и старую `[bb message …`, а вызов `1ma thread tell`
-    показывается как сообщение. Тексты о команде меняют правила
-    переименования, а не эта правка.
-22. Свёрнутый завершённый ход показан как в Claude и ChatGPT: всё, что
-    агент говорит человеку, остаётся на виду, сворачиваются только шаги
-    работы. bb прятал в свёртку промежуточные тексты главного агента (с
-    картинками и макетами), отвеченные карточки вопросов и, у Claude Code с
-    фоновыми помощниками, все ответы хода, кроме последнего. Теперь
-    отдельными строками по порядку видны каждый текст главного агента,
-    каждая карточка вопроса с ответами человека, каждая форма плагина и
-    каждая созданная картинка, а также всё, что bb показывал и раньше
-    (сообщения человека, последний ответ и то, что после него). Команды,
-    вызовы инструментов, чтение и правка файлов, поиск, помощники,
-    сообщения агентов и системы, промежуточные ошибки, предупреждения,
-    выданные разрешения и шаги плана между двумя видимыми сообщениями
-    сворачиваются в одну свёртку. Ход, в котором до последнего ответа нет
-    ничего видимого, остаётся одной свёрткой, как в bb. Тексты помощников
-    в ход главного агента не входят и остаются внутри их шага. Идущие ходы
-    и режим `flat` не меняются; ходы, сохранённые раньше, показываются по
-    новому правилу при чтении. Раскрытая свёртка показывает ровно свои
-    шаги: сервер читает для неё завершённый ход целиком и находит свёртку
-    по обеим её границам, поэтому шаг, начатый до текста и законченный
-    после него (фоновый помощник), не попадает в соседнюю свёртку; ход
-    делится на свёртки и по сообщениям, поставленным в очередь на
-    следующий ход, так же, как в ленте. Цена:
-    в ходе, чьи события больше 4 МиБ, раскрытая свёртка показывает
-    укороченные выводы шагов, даже если её собственные шаги поместились
-    бы. Свёртка, которая идёт за концом прогона Claude Code (событие
-    `turn/mainRun/updated` в состоянии `idle`), начинается с этого конца,
-    если между ними нет сообщения, поставленного в очередь на следующий
-    ход, поэтому свёртки одной пачки сообщений (отчёт помощника, сообщение
-    человека, отчёт другого помощника) обычно не совпадают по границам, а
-    работа после такого сообщения остаётся под ним. Остаётся редкий случай:
-    между концом прогона и такой пачкой уже есть видимая строка, или у
-    провайдера нет события конца прогона; тогда свёртки пачки получают
-    одинаковые границы, и раскрытая свёртка второго отчёта показывает
-    шаги первой. Полное исправление (приложение запрашивает свёртку по её
-    номеру) меняет контракт приложения и отложено (решение владельца,
-    9.12.2026). Запрос с границами, которые не совпадают ни с одной свёрткой,
-    отвечается по запрошенному промежутку, как раньше.
-23. В задаче OpenCode, начатой в режиме полного доступа, шаги помощника
-    (субагента) не попадают в чат главного агента. Без этого OpenCode
-    передаёт обновления помощника в основную сессию ACP, и bb вклеивал текст
-    помощника в ответ главного агента: ответ обрывался, внутри оказывался
-    текст помощника, а остаток ответа становился вторым сообщением. Теперь
-    такая сессия при подключении просит OpenCode присылать шаги помощника
-    отдельным уведомлением (`opencode/child-session-updates`), которое bb не
-    показывает; отчёт помощника главный агент получает от самого OpenCode,
-    как и раньше. Запрос разрешения от помощника приходит в основную сессию
-    с его пометкой и разрешается один раз, как в полном доступе любой
-    запрос, но без привязки к действию главного агента (иначе он переписал
-    бы строку открытого действия главного агента того же вида); запрос с
-    чужой сессией или пришедший, когда режим уже сменился, отменяется. В
-    другом режиме, у других агентов и при опросе моделей всё как в bb,
-    поэтому там ответ по-прежнему обрывается. Если OpenCode понадобится не в
-    полном доступе, это заменит отдельная работа: шаги помощника отдельными
-    строками и его карточки разрешений.
-24. Дизайн-токены лежат в основе bb, а не в палитре, поэтому они одинаковы при
-    любой палитре и их получают плагины, собранные на этом дереве. Скругления —
-    шкала t3code под именами ступеней bb при `--radius` 8px: sm 4, новая
-    ступень compact 6, md 8, lg 12, xl 16. Тени — значения t3code по ролям:
-    контролы xs, всплывающие меню md, диалоги lg, уведомления xl, поле ввода
-    lift и новая ступень banner для того, что лежит на поле ввода и над ним.
-    Размеры текста остаются как в bb. Помощник `cn`, который сливает
-    классы, знает ступени compact, lift и banner, поэтому класс, переданный
-    компоненту, заменяет его ступень, а не проигрывает ей. Theme Preview
-    показывает ступени скруглений по тем же формулам, что и приложение.
-    Зеркало скруглений приложения для телефона (`apps/mobile`) и созданная
-    из `theme.css` тема следуют за ним, чтобы тесты bb оставались зелёными.
-25. Каждый элемент приложения, общих компонентов и встроенных плагинов берёт
-    ступень скругления и тени своей роли по таблицам `design/README.md`:
-    пункты меню, бейджи и мелкие контролы sm; строки боковой панели и
-    списков, подсказки и компактные переключатели compact; контролы, меню,
-    блоки кода и диффа md; карточки и группы настроек lg; диалоги, поле
-    ввода и карточки на нём и над ним xl. Обводные контролы получают
-    внутреннюю линию t3 и теряют тень, когда нажаты, открыты или выключены;
-    кнопки с заливкой — тень своего цвета под светлым бликом. Каталог
-    компонентов для плагинов (`packages/plugin-registry/r`) собран заново из
-    этих исходников.
-26. Цвета состояний задач — токены основы bb (`--status-working`,
-    `--status-input`, `--status-unread`, светлый и тёмный режимы), одинаковые
-    при любой палитре и приглушённые рядом с текстом (насыщенность не выше
-    0.16 в светлом режиме и 0.12 в тёмном): работающая задача синяя, ждущая
-    ответа — янтарная, непрочитанный ответ — зелёная точка 6px; очередь и
-    ошибка остаются как в bb. Их берут значки состояния задач везде, где bb
-    их рисует, в том числе строки дочерних задач над полем ввода. Телефон
-    получает те же утилиты.
-27. Закреплённая строка боковой панели (родительская задача, пока листаются
-    её дочерние; проект; заголовок раздела) закрывает всё, что листается под
-    ней, вместе со скруглёнными углами: за строкой лежит один слой цвета
-    боковой панели, который повторяет её скругление и захватывает полосы над
-    и под ней вместо прежних `::before` и `::after`. Без него выделенная
-    дочерняя задача просвечивала в углах и под строкой полоской. Копия строки
-    в плагине `1ma-sidebar` получает тот же слой.
-28. Кнопки отправки и остановки в поле ввода круглые, как у t3: одна общая
-    форма `SEND_SHAPE_CLASS` (`@bb/shared-ui/send-shape`) у
-    отправки, голосового ввода, когда он главное действие, и остановки. Когда
-    в поле есть текст, стрелка меню прилегает к отправке, и вместе они
-    становятся одной капсулой; отправка с подписью тоже капсула. На телефоне
-    стрелки нет, кнопка остаётся кругом 40px, меню открывается долгим
-    нажатием. Кнопки записи голоса (отмена, остановка с вставкой текста и
-    отправка голосом) тоже круглые, в поле ввода и в поле ответа на вопрос
-    агента: у них одна общая форма `VOICE_CONTROL_CLASS`
-    (`apps/app/src/components/promptbox/voice-control.ts`). Остальные кнопки
-    поля сохраняют свой шаг скругления.
-29. Приглушённые переключатели в поле ввода и под ним (модель, окружение,
-    машина, ветка, проект, настройки сессии и такие же у плагинов окружений)
-    серые в покое и берут цвет текста под указателем и пока их список открыт,
-    как у t3. Правило одно — общий класс `OPTION_MUTED_CLASS_NAME`; надпись,
-    которую нельзя нажать (`OptionDisplay`), остаётся серой. Надпись внутри
-    такого переключателя (ветка, «Current (main)», «Branch from:») своего
-    цвета не задаёт и целиком берёт цвет переключателя. Каталог компонентов
-    для плагинов собран заново.
-30. Строки дерева в боковой панели висят на линии родителя, как у t3:
-    дочерняя строка начинается правее линии (отступ строки — шаг глубины,
-    общее правило `getSidebarTreeRowStyle`), каждая дочерняя строка входит в
-    линию своим скруглённым изгибом на середине высоты, линия не пересекает
-    строки и кончается на последней дочерней. Изгиб и линию рисует сама
-    строка (`SidebarTreeBranch`), поэтому они верны и у закреплённой строки,
-    и у окружения, раздела и строки предпросмотра вложения. Копия списка в
-    плагине `1ma-sidebar` получает то же, вместе с разговорами ботов, «Done»,
-    «Show more», запусками рабочих процессов (первые дочерние строки задачи)
-    и их агентами.
-31. Ввод и перетаскивание файлов как у t3. Буква, цифра или знак,
-    набранные, когда фокус не в поле, не в терминале, браузере, карточке
-    вопроса, диалоге или странице плагина, ещё во время нажатия переводят
-    фокус в ближайшее к месту нажатия поле ввода (в боковом чате — в его
-    поле) и печатаются там; сочетания клавиш не меняются. Файлы,
-    перетаскиваемые над задачей, над домашней страницей новой задачи или над
-    страницей плагина, обводят всю панель пунктирной рамкой цвета `primary`
-    с плашкой «Drop files to attach» посередине (`ComposerFileDropZone`, см.
-    пункт 37) и прикрепляются к ближайшему полю ввода, куда бы их ни
-    бросили. Из двух черновиков одной панели (правка сообщения в
-    очереди и ответ) берёт тот, где курсор был последним; поле, скрытое
-    карточкой вопроса, файлов не берёт. Бросок идёт через `fileDrop`
-    редактора поля ввода (новый член контракта
-    `ExperimentalComposerEditor`), поэтому отменяется одним шагом, как
-    бросок на само поле. Патч несёт свои тесты.
-32. Строки команд в задачах Claude Code по умолчанию подписаны коротким
-    описанием, которое Claude сам даёт команде («List files in current
-    directory»), а не текстом команды. Это готовая настройка bb «Command
-    descriptions» плагина Claude Code; правка меняет только её значение по
-    умолчанию на «включено». Выключенная настройка возвращает текст команды;
-    запрос разрешения всегда показывает саму команду.
-33. Всё, что отправляет агенту сообщение или набранный ответ, круглое
-    везде, как у t3: кроме отправки и остановки в поле ввода это «Next» и
-    «Submit» в карточке вопроса, «Send now» в очереди, «Schedule send» в
-    окне отложенной отправки, стрелка комментария в задачах, «Submit» в
-    текстовых ответах Pi и «Submit response» в форме MCP. Форма одна —
-    `SEND_SHAPE_CLASS`, она переехала из плагина поля ввода в общие
-    компоненты (`@bb/shared-ui/send-shape`), и копии форм в каталоге
-    компонентов для плагинов берут её оттуда. Остальные кнопки в карточках
-    над полем ввода тоже круглые (пункт 36), вкладки вопросов — на шаге
-    `compact`, как велит дизайн-система.
-34. Карточки в разговоре на шаге карточек (12 px), как у t3: превью
-    браузера, карточки документов и задач (вместе с их заглушкой загрузки,
-    карточкой «не найдено» и рамкой фокуса), уведомления встроенных страниц
-    и ссылок на документы, карточка рабочего процесса. Страница внутри
-    превью браузера получила обычную рамку и угол 4 px: угол карточки минус
-    её отступ 8 px. Блоки кода, правок, терминала и диаграмм остаются на
-    шаге кода (8 px). Заглушки загрузки повторяют то, что заменяют, и
-    рисуются только общим `Skeleton` (заглушки первого запуска и списка
-    чатов Conductor переведены на него): строка текста 4 px (его угол по
-    умолчанию, как у t3), пузырь сообщения 16 px, значки круглые, кнопка и
-    поле — шаг кнопок, карточка — шаг карточек, строка боковой панели —
-    `compact`. Тест bb сканирует исходники: квадратная заглушка всегда
-    задаёт форму значка или кнопки, а пульсирует только `Skeleton`.
-35. Остальные углы bb взяли шаг своей роли по дизайн-системе. Карточки и
-    уведомления везде на шаге карточек (12 px): ошибки и предупреждения в
-    карточках над полем ввода, в диалогах, настройках и плагинах, группы
-    настроек, панели в диалогах подключения машины и плагина, пустые
-    состояния, панели ресурсов (`ResourceDetailPanel`). Рабочие строки
-    (`activityRowClass`), варианты ответа формы MCP, строки списков и
-    вкладки-пилюли — на шаге `compact`; значки-бейджи — `sm`. Рамка фокуса
-    карточки ресурса повторяет угол карточки (`rounded-[inherit]`).
-    Размеры вне шкалы (`rounded-[Npx]`, голый `rounded`) убраны: мелкие
-    метки до 12 px (квадраты легенды графика и счётчика правок, части
-    нарисованного значка) получили новый шаг `xs` (`--radius` − 6px, 2 px),
-    он, как и остальные, следует за `--radius` темы; превью темы показывает
-    его вместе с остальными. Тосты остаются на шаге кнопок (8 px), как у
-    t3. Карточки доски задач и их заглушки, миниатюры сцен в обзоре
-    плагинов, плашка неудачной голосовой записи и группа настроек в
-    справочнике плагинов — на шаге карточек; аватар проекта Conductor
-    круглый; цветные квадраты проектов в задачах (10–12 px) — `xs`. Шаги
-    шкалы теперь есть и как переменные во время работы (`--radius-md` и
-    другие, статический блок темы), поэтому встроенные стили и CSS плагинов
-    берут шаг, а не число: превью темы, код, картинки и упоминания в
-    редакторах заметок и задач, окно комментариев к странице в браузере
-    (его поле и кнопки — 8 px, ярлыки — 4 px, метки — круглые). Вкладка
-    внутри списка вкладок остаётся 8 px (угол списка 12 минус отступ 4),
-    пустая рамка «нет правок» — 8 px, как рамка правок, которую она
-    заменяет. Тест bb сканирует исходники: угол всегда шаг шкалы из
-    `theme.css` (или `none`, `inherit`, угол окна приложения) в любой записи
-    класса и во встроенных стилях и CSS, метка до 12 px — `xs` или круг, а
-    тонированное уведомление не скруглено как кнопка.
-36. Все кнопки в карточках на поле ввода и над ним круглые, главная
-    выделена заливкой, а не формой (решение владельца, 12.12.2026): «Back»,
-    «Cancel», «Stop turn», согласия («Allow», «Deny», «Decline», «Accept»,
-    «Yes», «No»), правка и удаление в очереди, раскрытие карточки,
-    действия баннера, «Stop» у фоновых команд и кнопка слияния PR. Правило
-    одно: оболочки карточек (`PendingInteractionShell`, `PromptStackCard`)
-    помечены `data-composer-card`, а общая кнопка `Button` внутри такой
-    метки круглая (`in-data-composer-card:rounded-full`), поэтому новая
-    кнопка в карточке, в том числе в карточке плагина с копией кнопки из
-    каталога компонентов, круглая без своего класса. Карточка, собранная
-    вручную без этих оболочек (карточки плагина Workflows), ставит метку
-    сама. Нарисованные вручную кнопки в этих карточках получили
-    `rounded-full`. Меню карточки контекста остаётся на шаге кнопок: та же
-    кнопка стоит в шапке разговора. Строки и сегменты
-    (раскрывающиеся строки, строки списков, варианты ответа, краевые
-    сегменты во всю высоту) остаются на шаге строки. Остальное приложение
-    не меняется: кнопки на шаге кнопок (8 px).
-37. Перетаскивание файлов и отправка как у t3, в стиле 1ma (решения
-    владельца, 12.12.2026). Посередине пунктирной рамки панели стоит
-    плашка «Drop files to attach» со скрепкой: круглая, с рамкой `border`,
-    фоном поля и тенью меню (`shadow-md`), скрепка приглушённая. Само поле
-    ввода под файлами больше не подсвечивается: подсказка одна, у панели, а
-    бросок на поле по-прежнему прикрепляет файлы. Поле ввода, которое не
-    стоит ни в какой такой панели (например, на странице нового плагина),
-    показывает ту же рамку с плашкой поверх себя (`ComposerOwnFileDropHint`
-    в `ComposerRoot`), так что подсказка есть у любого поля. Кнопка отправки
-    показывает стрелку вверх (`ArrowUp`) вместо стрелки возврата: в поле
-    ввода, в записи голоса, в превью темы и в справочнике плагинов, где
-    кнопка отправки теперь тоже круглая, как настоящая.
-38. Боковая панель без полосы значков (решение владельца, 13.12.2026).
-    Автоматический выбор навигации рисует встроенный «Top list»
-    (`navigation/top-list`, он регистрируется раньше «Rail»): над списком
-    задач только строки New task и Search tasks, остальное (Plugins,
-    Skills, Automations и панели плагинов, например Bots и Releases)
-    скрыто, пока его не включат в Settings (см. правку о боковой панели
-    без More); панель плагина, появившаяся позже, тоже скрыта. Settings
-    стоит внизу боковой панели. Сохранённый список строк остаётся как
-    был, новые строки сами в него не добавляются; выбранная раньше «Rail»
-    тоже остаётся. Вернуть полосу можно в Settings →
-    Appearance → Navigation или командой
+18. Turned-off automatic installation also stops an update that the server
+    started itself. In bb, the update check read the setting once, before the
+    request for the release address (it waits up to 5 seconds for an answer),
+    and scheduled what it found even if automatic installation was turned off in
+    that time; turning it off removed only an installation that was still
+    waiting for idle, and one that had started to download restarted the server
+    when it was ready. Now the setting is read again before an automatic
+    installation is scheduled, and turning it off also releases an automatic
+    installation that is already starting: it stops before the server restart,
+    is no longer scheduled, and the server is not restarted. With an
+    installation that a person asked for (from the settings or with a command),
+    everything is as in bb: turning off does not touch one that started to
+    download, and removes one that is waiting for idle.
+19. A build older than the one that already ran on a data folder does not erase
+    the data of built-in plugins that it does not know. The server records in
+    the data folder the newest application version that opened it. At startup bb
+    removed a built-in plugin that is not in its build together with the record,
+    settings, schedules and secrets, so rolling the server back to a build from
+    before the release that built a plugin in erased its data. Now the older
+    build leaves everything for the newer one: such a plugin does not load and
+    is shown as disabled with a reason. The bb cloud plugins are removed as
+    before (item 14). Only a build that already has this patch gives the
+    protection: releases before it still erase such data.
+20. The server launcher program (`bb-app` from npm, it starts the server on
+    Linux) does not lose a stop signal that arrives while it waits. bb looked at
+    the signal only before reading the state file after code 75; a stop that
+    arrived while the program was taking the data folder, was reading the state
+    file before the first start, or was reading the recorded version after code
+    75, was not taken into account, and the server started. Now the signal is
+    checked after the last wait before every start. The start from bb sources
+    (`source-shim.ts`) works the same way, but 1ma does not ship it, and it is
+    not touched.
+21. The terminal command is called `1ma` (stage 3 of the rename): the CLI
+    program, the command file of the machine service, the shortcut in the data
+    folder and `BB_CLI` give `1ma`, and `bb` stays next to it as a second name
+    for a month (one list of names per module). The "Install CLI" button
+    installs only `1ma`, so 1ma and a regular bb on one computer do not share a
+    command. The command lookup (`hostToolchain.resolve`) finds both names.
+    Branches of new threads are `1ma/` by default (a prefix set in the settings
+    stays). Messages between threads are marked `[1ma message from thread:…]`;
+    the parsing of the mark and the feed also accept the old `[bb message …`,
+    and a `1ma thread tell` call is shown as a message. The texts about the
+    command are changed by the rename rules, not by this patch.
+22. A collapsed finished turn is shown as in Claude and ChatGPT: everything that
+    the agent says to the person stays visible, only the work steps are
+    collapsed. bb hid in the collapsed block the intermediate texts of the main
+    agent (with pictures and mockups), answered question cards and, in Claude
+    Code with background helpers, all answers of a turn except the last one. Now
+    these are visible as separate rows in order: every text of the main agent,
+    every question card with the person's answers, every plugin form and every
+    created picture, and also everything that bb showed before (the person's
+    messages, the last answer and what comes after it). Commands, tool calls,
+    file reads and edits, search, helpers, agent and system messages,
+    intermediate errors, warnings, granted permissions and plan steps between
+    two visible messages collapse into one block. A turn that has nothing
+    visible before the last answer stays one collapsed block, as in bb. Helper
+    texts do not belong to the main agent's turn and stay inside their step.
+    Running turns and the `flat` mode do not change; turns saved earlier are
+    shown by the new rule when read. An expanded block shows exactly its steps:
+    the server reads the whole finished turn for it and finds the block by both
+    of its boundaries, so a step that started before a text and ended after it
+    (a background helper) does not get into the neighbouring block; a turn is
+    also divided into blocks by the messages queued for the next turn, in the
+    same way as in the feed. The price: in a turn whose events are larger than
+    4 MiB, an expanded block shows shortened step outputs, even if its own steps
+    would fit. A block that comes after the end of a Claude Code run (the
+    `turn/mainRun/updated` event in the `idle` state) starts from this end, if
+    there is no message queued for the next turn between them, so the blocks of
+    one batch of messages (a helper's report, a person's message, a report of
+    another helper) usually do not coincide in boundaries, and the work after
+    such a message stays under it. A rare case remains: there is already a
+    visible row between the end of the run and such a batch, or the provider has
+    no end-of-run event; then the blocks of the batch get the same boundaries,
+    and the expanded block of the second report shows the steps of the first
+    one. A full fix (the application requests a block by its number) changes the
+    application contract and is postponed. A request with boundaries that match
+    no block is answered for the requested interval, as before.
+23. In an OpenCode task started in full access mode, the steps of a helper
+    (subagent) do not get into the main agent's chat. Without this, OpenCode
+    passes the helper's updates into the main ACP session, and bb glued the
+    helper's text into the main agent's answer: the answer broke off, the
+    helper's text appeared inside, and the rest of the answer became a second
+    message. Now such a session, when it connects, asks OpenCode to send the
+    helper's steps as a separate notification
+    (`opencode/child-session-updates`), which bb does not show; the main agent
+    gets the helper's report from OpenCode itself, as before. A permission
+    request from a helper comes into the main session with its mark and is
+    allowed once, like any request in full access, but without a link to an
+    action of the main agent (otherwise it would rewrite the row of an open
+    action of the main agent of the same kind); a request from another session,
+    or one that arrived when the mode had already changed, is cancelled. In
+    another mode, with other agents and during the model probe, everything is as
+    in bb, so there the answer still breaks off. If OpenCode is needed not in
+    full access, a separate piece of work will replace this: helper steps as
+    separate rows and its permission cards.
+24. The design tokens are in the bb base, not in a palette, so they are the same
+    with any palette, and plugins built on this tree get them. The roundings are
+    the t3code scale under the bb step names at `--radius` 8px: sm 4, the new
+    step compact 6, md 8, lg 12, xl 16. The shadows are the t3code values by
+    role: controls xs, popup menus md, dialogs lg, notifications xl, the input
+    field lift and the new step banner for what lies on the input field and
+    above it. Text sizes stay as in bb. The `cn` helper, which merges classes,
+    knows the compact, lift and banner steps, so a class passed to a component
+    replaces its step instead of losing to it. Theme Preview shows the rounding
+    steps by the same formulas as the application. The copy of the application
+    roundings for the phone (`apps/mobile`) and the theme created from
+    `theme.css` follow it, so that the bb tests stay green.
+25. Every element of the application, the shared components and the built-in
+    plugins takes the rounding and shadow step of its role according to the
+    tables in `design/README.md`: menu items, badges and small controls sm;
+    sidebar and list rows, tooltips and compact switches compact; controls,
+    menus, code and diff blocks md; cards and settings groups lg; dialogs, the
+    input field and the cards on it and above it xl. Outlined controls get the
+    inner line of t3 and lose the shadow when pressed, open or disabled; filled
+    buttons get a shadow of their own color under a light highlight. The
+    component catalog for plugins (`packages/plugin-registry/r`) was rebuilt
+    from these sources.
+26. The colors of task states are tokens of the bb base (`--status-working`,
+    `--status-input`, `--status-unread`, light and dark modes), the same with
+    any palette and muted next to text (saturation not higher than 0.16 in light
+    mode and 0.12 in dark mode): a working task is blue, one waiting for an
+    answer is amber, an unread answer is a green 6px dot; the queue and an error
+    stay as in bb. The task state icons take them wherever bb draws them,
+    including the rows of child tasks above the input field. The phone gets the
+    same utilities.
+27. A pinned sidebar row (a parent task while its child tasks are scrolled; a
+    project; a section header) covers everything that scrolls under it, together
+    with the rounded corners: behind the row lies one layer of the sidebar color
+    that repeats its rounding and covers the strips above and below it instead
+    of the former `::before` and `::after`. Without it, a highlighted child task
+    showed through in the corners and as a strip under the row. The copy of the
+    row in the `1ma-sidebar` plugin gets the same layer.
+28. The send and stop buttons in the input field are round, as in t3: one shared
+    shape `SEND_SHAPE_CLASS` (`@bb/shared-ui/send-shape`) for send, for voice
+    input when it is the main action, and for stop. When the field has text, the
+    menu arrow joins the send button, and together they become one capsule; a
+    send button with a label is also a capsule. On a phone there is no arrow,
+    the button stays a 40px circle, and the menu opens with a long press. The
+    voice recording buttons (cancel, stop with text insertion and send by voice)
+    are also round, in the input field and in the field of an answer to an
+    agent's question: they have one shared shape `VOICE_CONTROL_CLASS`
+    (`apps/app/src/components/promptbox/voice-control.ts`). The other buttons of
+    the field keep their own rounding step.
+29. The muted switches in the input field and below it (model, environment,
+    machine, branch, project, session settings and the same ones in environment
+    plugins) are gray at rest and take the text color under the pointer and
+    while their list is open, as in t3. There is one rule, the shared class
+    `OPTION_MUTED_CLASS_NAME`; a label that cannot be clicked (`OptionDisplay`)
+    stays gray. A label inside such a switch (branch, "Current (main)", "Branch
+    from:") does not set its own color and takes the color of the switch as a
+    whole. The component catalog for plugins was rebuilt.
+30. Tree rows in the sidebar hang on the parent's line, as in t3: a child row
+    starts to the right of the line (the row indent is the depth step, the
+    shared rule `getSidebarTreeRowStyle`), every child row enters the line with
+    its rounded bend at the middle of its height, the line does not cross rows
+    and ends at the last child. The row itself draws the bend and the line
+    (`SidebarTreeBranch`), so they are correct also for a pinned row, and for an
+    environment, a section and an attachment preview row. The copy of the list
+    in the `1ma-sidebar` plugin gets the same, together with bot conversations,
+    "Done", "Show more", workflow runs (the first child rows of a task) and
+    their agents.
+31. Typing and file dragging as in t3. A letter, digit or sign typed when the
+    focus is not in a field, not in the terminal, browser, question card, dialog
+    or plugin page moves the focus, still during the key press, to the input
+    field nearest to the place of the click (in a side chat, to its field) and
+    is typed there; keyboard shortcuts do not change. Files dragged over a task,
+    over the home page of a new task or over a plugin page outline the whole
+    panel with a dashed frame of the `primary` color with the badge "Drop files
+    to attach" in the middle (`ComposerFileDropZone`, see item 37) and are
+    attached to the nearest input field, wherever they are dropped. Of two
+    drafts of one panel (editing a queued message and a reply), it takes the one
+    where the cursor was last; a field hidden by a question card takes no files.
+    The drop goes through `fileDrop` of the input field editor (a new member of
+    the `ExperimentalComposerEditor` contract), so it is undone in one step,
+    like a drop on the field itself. The patch carries its own tests.
+32. Command rows in Claude Code tasks are labelled by default with the short
+    description that Claude itself gives to a command ("List files in current
+    directory"), not with the command text. This is the ready bb setting
+    "Command descriptions" of the Claude Code plugin; the patch changes only its
+    default value to "on". The turned-off setting brings back the command text;
+    a permission request always shows the command itself.
+33. Everything that sends a message or a typed answer to the agent is round
+    everywhere, as in t3: besides send and stop in the input field, these are
+    "Next" and "Submit" in a question card, "Send now" in the queue, "Schedule
+    send" in the delayed send window, the comment arrow in tasks, "Submit" in Pi
+    text answers and "Submit response" in an MCP form. There is one shape,
+    `SEND_SHAPE_CLASS`; it moved from the input field plugin into the shared
+    components (`@bb/shared-ui/send-shape`), and the copies of forms in the
+    component catalog for plugins take it from there. The other buttons in the
+    cards above the input field are also round (item 36), question tabs are on
+    the `compact` step, as the design system says.
+34. Cards in a conversation are on the card step (12 px), as in t3: the browser
+    preview, document and task cards (together with their loading placeholder,
+    the "not found" card and the focus frame), notifications of embedded pages
+    and document links, the workflow card. The page inside the browser preview
+    got a regular frame and a 4 px corner: the card corner minus its 8 px
+    padding. Code, edit, terminal and diagram blocks stay on the code step
+    (8 px). Loading placeholders repeat what they replace and are drawn only by
+    the shared `Skeleton` (the placeholders of the first run and of the
+    Conductor chat list were moved to it): a text line 4 px (its default corner,
+    as in t3), a message bubble 16 px, icons round, a button and a field the
+    button step, a card the card step, a sidebar row `compact`. A bb test scans
+    the sources: a square placeholder always sets the shape of an icon or a
+    button, and only `Skeleton` pulses.
+35. The other bb corners took the step of their role by the design system. Cards
+    and notifications are on the card step (12 px) everywhere: errors and
+    warnings in the cards above the input field, in dialogs, settings and
+    plugins, settings groups, panels in the dialogs for connecting a machine and
+    a plugin, empty states, resource panels (`ResourceDetailPanel`). Activity
+    rows (`activityRowClass`), MCP form answer options, list rows and pill tabs
+    are on the `compact` step; badge icons are `sm`. The focus frame of a
+    resource card repeats the card corner (`rounded-[inherit]`). Sizes outside
+    the scale (`rounded-[Npx]`, bare `rounded`) are removed: small marks up to
+    12 px (the legend squares of a chart and of the edit counter, parts of a
+    drawn icon) got the new step `xs` (`--radius` − 6px, 2 px), which, like the
+    others, follows the theme `--radius`; the theme preview shows it together
+    with the others. Toasts stay on the button step (8 px), as in t3. Task board
+    cards and their placeholders, scene thumbnails in the plugin overview, the
+    badge of a failed voice recording and the settings group in the plugin
+    reference are on the card step; the Conductor project avatar is round; the
+    colored project squares in tasks (10–12 px) are `xs`. The scale steps now
+    also exist as variables at run time (`--radius-md` and others, a static
+    theme block), so inline styles and plugin CSS take a step, not a number:
+    the theme preview, code, pictures and mentions in the note and task editors,
+    the window of comments on a page in the browser (its field and buttons 8 px,
+    labels 4 px, marks round). A tab inside a tab list stays 8 px (the list
+    corner 12 minus the padding 4), the empty "no edits" frame is 8 px, like the
+    edit frame that it replaces. A bb test scans the sources: a corner is always
+    a step of the scale from `theme.css` (or `none`, `inherit`, the corner of
+    the application window) in any class notation and in inline styles and CSS,
+    a mark up to 12 px is `xs` or a circle, and a tinted notification is not
+    rounded like a button.
+36. All buttons in cards on the input field and above it are round, the main one
+    is marked by fill, not by shape: "Back", "Cancel", "Stop turn", consents
+    ("Allow", "Deny", "Decline", "Accept", "Yes", "No"), edit and delete in the
+    queue, card expansion, banner actions, "Stop" for background commands and
+    the PR merge button. There is one rule: the card shells
+    (`PendingInteractionShell`, `PromptStackCard`) are marked with
+    `data-composer-card`, and the shared `Button` inside such a mark is round
+    (`in-data-composer-card:rounded-full`), so a new button in a card, also in a
+    plugin card with a copy of the button from the component catalog, is round
+    without its own class. A card assembled by hand without these shells (the
+    cards of the Workflows plugin) sets the mark itself. Hand-drawn buttons in
+    these cards got `rounded-full`. The context card menu stays on the button
+    step: the same button stands in the conversation header. Rows and segments
+    (expandable rows, list rows, answer options, full-height edge segments) stay
+    on the row step. The rest of the application does not change: buttons on the
+    button step (8 px).
+37. File dragging and sending as in t3, in the 1ma style. In the middle of the
+    dashed frame of a panel stands the badge "Drop files to attach" with a paper
+    clip: round, with a `border` frame, the field background and the menu shadow
+    (`shadow-md`), the clip muted. The input field itself is no longer
+    highlighted under files: there is one hint, at the panel, and a drop on the
+    field still attaches the files. An input field that is not in any such panel
+    (for example, on the new plugin page) shows the same frame with the badge
+    over itself (`ComposerOwnFileDropHint` in `ComposerRoot`), so every field has
+    a hint. The send button shows an up arrow (`ArrowUp`) instead of the return
+    arrow: in the input field, in voice recording, in the theme preview and in
+    the plugin reference, where the send button is now also round, like the real
+    one.
+38. A sidebar without the icon rail. The automatic choice of navigation draws the
+    built-in "Top list" (`navigation/top-list`, it registers before "Rail"):
+    above the task list there are only the New task and Search tasks rows, the
+    rest (Plugins, Skills, Automations and plugin panels, for example Bots and
+    Releases) is hidden until it is turned on in Settings (see the patch about
+    the sidebar without More); a plugin panel that appears later is also hidden.
+    Settings stands at the bottom of the sidebar. A saved list of rows stays as
+    it was, new rows are not added to it by themselves; a previously chosen
+    "Rail" also stays. You can bring the rail back in Settings →
+    Appearance → Navigation or with the command
     `1ma settings ui set sidebar.navigationProvider navigation/rail`.
-39. Текст карточки не прижимается к краям, когда переносится (решение
-    владельца, 13.12.2026). Шапка карточки над полем ввода (вопросы,
-    разрешения, формы плагинов) задаёт отступ самому заголовку, поэтому над
-    и под заголовком 12px и в одну строку, и в несколько. Форма под шапкой
-    не повторяет вопрос, который уже стоит в шапке, в любой плотности:
-    `promptShownAbove` теперь называет текст над формой везде, где она
-    стоит. Строки агентов в Settings → Updates так же дают отступ своему
-    тексту.
-40. Боковая панель без More (решение владельца, 13.12.2026, как у Orca).
-    Строки More и её меню больше нет. Скрытые разделы включаются и
-    переставляются в Settings → Appearance → Interface → Sidebar navigation:
-    у каждого раздела значок, название, переключатель и ручка перетаскивания,
-    как в соседнем блоке Sidebar footer (у обоих блоков одна общая строка).
-    Панель плагина, появившаяся позже, видна там выключенной. Правый клик по
-    строке предлагает Hide from sidebar и Sidebar settings…, который
-    открывает этот блок; всплывающее окно Customize navigation убрано.
-    Поиск в Settings находит блок по названию Sidebar navigation.
-    `actions.openCustomize()` в SDK открывает тот же блок. Значки скрытых
-    разделов не показываются, пока раздел не включат.
-41. Команда `1ma` у агентов запускается на той же среде, на которой работает
-    сам 1ma, а не на первом `node` в PATH (решение владельца, 19.12.2026).
-    Встроенная команда (`host-daemon/dist/1ma`) начинается с
-    `#!/usr/bin/env node`, а `BB_CLI`, `BB_CLI_DIR` и каталог в PATH агентов
-    указывали прямо на неё. Оболочки Claude Code и Codex при входе
-    перестраивают PATH через `/etc/profile`, и на сервере с системным
-    Node 20 команды `1ma task …` и `1ma provider models` падали с
-    `union is not a function`. Теперь запуск пишет в
-    `<каталог данных>/cli/<отпечаток>` обёртки `1ma` и `bb` того же вида, что
-    `<каталог данных>/bin/1ma`; отпечаток берётся из содержимого обёртки,
-    поэтому две установки с общим каталогом данных (фоновая служба и
-    приложение) не перезаписывают обёртки друг друга. Обёртки
-    запускают встроенную команду средой самого запуска (Electron как Node в
-    приложении, сам AppImage в AppImage), и этот каталог получают сервер,
-    демон и через него все агенты. Обёртки ставят `BB_CLI_REEXEC=1`: они и
-    есть та `BB_CLI`, на которую официальные входы перезапускаются. Windows
-    пока не меняется: там `BB_CLI` остаётся встроенным файлом.
-42. Длинный вопрос стоит в карточке один раз, целиком в шапке (решение
-    владельца, 19.12.2026). Провайдеры обрезают заголовок вопроса до 160
-    знаков и ставят «…», поэтому шапка и вопрос в форме различались и форма
-    повторяла вопрос под обрезанной шапкой. Если единственный вопрос формы
-    начинается с обрезанной шапки, форма передаёт его целиком через
-    `registerPromptAbove` хоста: шапка показывает весь вопрос, форма его
-    пропускает. Так же и в карточке дочерних задач у родителя.
-43. Знак 1ma там, где bb рисовал свой (решение владельца, 19.12.2026).
-    Компонент `bb-mark.tsx` общей библиотеки рисует квадраты значка 1ma
-    (`plugins/1ma-brand/assets/icon.svg`) вместо знака bb, поэтому знак bb не
-    появляется там, где bb рисует его кодом, а не файлом.
-44. Отправленное сообщение — заливка без рамки, как у t3 (решение владельца,
-    12.12.2026). Пузырь не шире 80% колонки, со всех сторон 12px; короткое
-    сообщение занимает ширину своего текста. Поле правки сообщения занимает
-    все 80%, а на телефоне всю колонку. Цитата вверху бокового чата получила
-    те же углы, её отступ прежний (6px). Нарисованные примеры в Plugin API
-    docs без рамки и той же ширины, с прежними компактными отступами.
-45. Общие размеры там, где их не держали (итоговое ревью дизайна,
-    21.12.2026). Строка в «Settings > Appearance > Sidebar navigation»
-    переключается щелчком по всей строке, а не только по переключателю, и под
-    последней строкой нет линии. Ручка перетаскивания и стрелка проекта на
-    телефоне нажимаются на 40px, строки загрузки той же высоты, что задачи.
-    Карточка сведений о задаче в узком окне с тенью всплывающих окон.
-46. Поле ввода, формы и кнопки (итоговое ревью дизайна, 21.12.2026). Буквы,
-    набранные вне поля, попадают в поле той области, где работали последней,
-    в том числе после Escape в боковом чате или когда нажатая там кнопка
-    исчезла. Вопрос, который уже целиком виден в заголовке карточки, не
-    повторяется под ним, если bb рисует его теми же буквами, без разметки
-    (форма узнаёт это у разбора Markdown самого bb, `isPlainText`); запросы Pi
-    и MCP, где текст всегда простой, тоже не повторяются. Подсказка «Drop
-    files» во вложенном чате одна. Кнопки карточек круглые и на телефоне. Кнопка
-    отправки с меню приподнята как одна кнопка. Поля без рамки
-    (`UNFRAMED_FIELD_CLASS`) не рисуют внутреннюю линию. У вкладок провайдеров
-    в выборе модели виден фокус с клавиатуры. Пояснения в настройках и
-    подсказки в пустых полях серые в полную силу, как в t3, без добавочного
-    приглушения bb. Ошибки в плагинах 1ma написаны красным для текста
-    (`text-destructive-text`), длинный пункт списка не шире страницы.
-47. Строки шагов в чате читаются (решение владельца, 22.12.2026). bb бледнил
-    законченные шаги, группы и ходы до 40%; теперь они остаются своего серого
-    цвета. Шаг с ошибкой красный целиком, значок и текст, а у свёрнутой группы
-    красное только число ошибок. Прерванные и отклонённые шаги серые.
-48. При запуске сервер проверяет `/etc/1ma-managed-sign-in`. Только если файла
-    нет, вход зависит от настроек. Если файл есть или проверка не удалась,
-    вход обязателен и выключить его в Devices нельзя.
-    Когда сеанс закончится, 1ma предложит попросить новую ссылку у администратора.
-49. В Settings → Providers можно войти в Claude Code или Codex и после первой
-    настройки. Кнопка Sign in и форма входа те же, что при первом запуске.
-50. 1ma на Mac занимает всё окно (решение владельца, 23.12.2026). bb рисует
-    там приложение карточкой внутри рамки окна: полосы слева, справа и снизу
-    и строка сверху. Теперь, как в браузере, sidebar идёт на всю высоту окна,
-    а от чата его отделяет одна линия. Кнопки окна стоят в одном ряду с
-    кнопкой sidebar и стрелками «назад» и «вперёд»; то, что навигация ставит
-    в верхнюю строку sidebar (New task у полосы значков), получает свою строку
-    ниже. Когда от sidebar осталась только полоса значков, заголовок страницы
-    начинается после кнопки sidebar. Вкладки правой панели, открытой на всю
-    ширину, тоже начинаются после неё: и в обычном окне, и в полноэкранном, и в
-    браузере. Код рамки в bb остаётся, он не включается.
-51. Сообщение из очереди доходит, даже если задачу-отправителя за это время
-    удалили (решение владельца, 23.12.2026). bb проверял отправителя второй раз
-    при доставке, поэтому такое сообщение не уходило ни само, ни по «Send now»,
-    и его текст терялся. Теперь отправитель проверяется, когда сообщение
-    ставится в очередь, а доставленное подписано номером удалённой задачи.
-    Новое сообщение от удалённой задачи сервер по-прежнему не принимает.
+39. The card text is not pressed against the edges when it wraps. The header of
+    a card above the input field (questions, permissions, plugin forms) gives
+    the padding to the title itself, so there are 12px above and below the title
+    both on one line and on several. The form under the header does not repeat a
+    question that already stands in the header, at any density:
+    `promptShownAbove` now names the text above the form everywhere it stands.
+    The agent rows in Settings → Updates give padding to their text the same
+    way.
+40. A sidebar without More, as in Orca. The More row and its menu are gone.
+    Hidden sections are turned on and reordered in Settings → Appearance →
+    Interface → Sidebar navigation: every section has an icon, a name, a switch
+    and a drag handle, as in the neighbouring Sidebar footer block (both blocks
+    have one shared row). A plugin panel that appears later is visible there
+    turned off. A right click on a row offers Hide from sidebar and Sidebar
+    settings…, which opens this block; the Customize navigation popup is
+    removed. Search in Settings finds the block by the name Sidebar navigation.
+    `actions.openCustomize()` in the SDK opens the same block. Badges of hidden
+    sections are not shown until the section is turned on.
+41. The `1ma` command for agents runs on the same runtime that 1ma itself runs
+    on, not on the first `node` in PATH. The built-in command
+    (`host-daemon/dist/1ma`) starts with `#!/usr/bin/env node`, and `BB_CLI`,
+    `BB_CLI_DIR` and the folder in the agents' PATH pointed straight at it. The
+    Claude Code and Codex shells rebuild PATH through `/etc/profile` when they
+    log in, and on a server with a system Node 20 the commands `1ma task …` and
+    `1ma provider models` failed with `union is not a function`. Now the launch
+    writes wrappers `1ma` and `bb` into `<data folder>/cli/<fingerprint>`, of the
+    same kind as `<data folder>/bin/1ma`; the fingerprint is taken from the
+    content of the wrapper, so two installations with a shared data folder (the
+    background service and the application) do not overwrite each other's
+    wrappers. The wrappers run the built-in command with the runtime of the
+    launch itself (Electron as Node in the application, the AppImage itself in
+    an AppImage), and the server, the daemon and through it all agents get this
+    folder. The wrappers set `BB_CLI_REEXEC=1`: they are the `BB_CLI` to which
+    the official entry points restart. Windows does not change for now: there
+    `BB_CLI` stays the built-in file.
+42. A long question stands in the card once, in full in the header. Providers
+    cut the question header to 160 characters and add "…", so the header and the
+    question in the form differed and the form repeated the question under the
+    cut header. If the only question of a form starts with the cut header, the
+    form passes it in full through the host's `registerPromptAbove`: the header
+    shows the whole question, the form skips it. The same applies in the card of
+    child tasks at the parent.
+43. The 1ma sign where bb drew its own. The `bb-mark.tsx` component of the
+    shared library draws the squares of the 1ma icon
+    (`plugins/1ma-brand/assets/icon.svg`) instead of the bb sign, so the bb sign
+    does not appear where bb draws it with code rather than with a file.
+44. A sent message is a fill without a frame, as in t3. The bubble is not wider
+    than 80% of the column, 12px on all sides; a short message takes the width
+    of its text. The field for editing a message takes all 80%, and on a phone
+    the whole column. The quote at the top of a side chat got the same corners,
+    its padding is the same as before (6px). The drawn examples in the Plugin
+    API docs have no frame and the same width, with the former compact padding.
+45. Shared sizes where they were not kept. A row in "Settings > Appearance >
+    Sidebar navigation" toggles with a click on the whole row, not only on the
+    switch, and there is no line under the last row. The drag handle and the
+    project arrow on a phone have a 40px tap target, loading rows are the same
+    height as tasks. The task details card in a narrow window has the shadow of
+    popup windows.
+46. The input field, forms and buttons. Letters typed outside a field go into
+    the field of the area where you worked last, also after Escape in a side
+    chat or when a button clicked there disappeared. A question that is already
+    fully visible in the card title is not repeated under it, if bb draws it
+    with the same letters, without markup (the form learns this from the
+    Markdown parsing of bb itself, `isPlainText`); Pi and MCP requests, where the
+    text is always plain, are not repeated either. There is one "Drop files"
+    hint in a nested chat. Card buttons are round on a phone too. The send button
+    with a menu is raised as one button. Fields without a frame
+    (`UNFRAMED_FIELD_CLASS`) do not draw the inner line. The provider tabs in
+    the model picker show keyboard focus. Explanations in settings and hints in
+    empty fields are gray at full strength, as in t3, without the extra muting
+    of bb. Errors in 1ma plugins are written in red for text
+    (`text-destructive-text`), a long list item is not wider than the page.
+47. Step rows in the chat are readable. bb faded finished steps, groups and
+    turns to 40%; now they keep their own gray color. A step with an error is
+    red as a whole, icon and text, and in a collapsed group only the error count
+    is red. Interrupted and rejected steps are gray.
+48. At startup the server checks `/etc/1ma-managed-sign-in`. Only if the file
+    does not exist, sign-in depends on the settings. If the file exists or the
+    check failed, sign-in is required and cannot be turned off in Devices.
+    When a session ends, 1ma offers to ask the administrator for a new link.
+49. In Settings → Providers you can sign in to Claude Code or Codex also after
+    the first setup. The Sign in button and the sign-in form are the same as at
+    the first run.
+50. 1ma on a Mac takes the whole window. There bb draws the application as a
+    card inside a window frame: strips on the left, right and bottom and a row at
+    the top. Now, as in a browser, the sidebar runs the full height of the
+    window, and one line separates it from the chat. The window buttons stand in
+    one row with the sidebar button and the "back" and "forward" arrows; what
+    navigation puts into the top row of the sidebar (New task in the icon rail)
+    gets its own row below. When only the icon rail is left of the sidebar, the
+    page title starts after the sidebar button. The tabs of a right panel opened
+    to full width also start after it: in a regular window, in full screen and
+    in the browser. The bb frame code stays, it is not turned on.
+51. A queued message arrives even if the sending task was deleted in the
+    meantime. bb checked the sender a second time at delivery, so such a message
+    did not leave on its own or by "Send now", and its text was lost. Now the
+    sender is checked when the message is put into the queue, and the delivered
+    message is signed with the number of the deleted task. The server still does
+    not accept a new message from a deleted task.
 
-Серия уменьшена 24.11.2026 (решение владельца): убраны переход с
-установленных копий плагинов 1ma и инструмент отката на версии до встроенных
-плагинов (обе машины владельца переход прошли), очистка сохранённого входа bb
-connect в Desktop и отдельная правка о состоянии облачных плагинов по
-умолчанию (её заменил список `SHIPPED_PLUGINS`). Номера правок после этого
-сдвинулись, поэтому в коде и текстах на правку ссылаются по теме, а не по
-номеру.
+The series was reduced: removed are the move from installed copies of 1ma
+plugins and the tool for rolling back to versions before the built-in plugins
+(the move is complete), the cleanup of the saved
+bb connect sign-in in Desktop and a separate patch about the default state of the
+cloud plugins (the `SHIPPED_PLUGINS` list replaced it). Patch numbers shifted
+after this, so code and texts refer to a patch by topic, not by number.
 
-Правки, которые выросли из настроек одной машины, в серию не берутся: их
-причину решаем в окружении (так убраны правки про расход Claude и про повтор
-обновления, 13.11.2026). Каждая правка дорожает при каждом
-выпуске bb, поэтому в серии только то, без чего 1ma не работает, что чинит
-ошибку bb или явно улучшает bb для 1ma, и каждая новая правка или её
-изменение — с согласия владельца (правило в `AGENTS.md`).
+Patches that grew out of the settings of one machine are not taken into the
+series: their cause is solved in the environment (this is how the patches about
+Claude usage and about update retry were removed). Every patch gets more
+expensive with every bb release, so the series holds only what 1ma does not work
+without, what fixes a bb bug or clearly improves bb for 1ma, and every new patch
+or change to one needs a maintainer's consent (the rule in `AGENTS.md`).
 
-Иконки берутся из `brand/` и `plugins/1ma-brand/assets/` (см.
-`scripts/prepare.mjs`). Знак bb рисуют и SVG-иконки, и компонент
-`bb-mark.tsx`: иконки заменяются через карту ассетов, компонент — своей
-правкой серии. `scripts/brand-marks.mjs` останавливает подготовку, если в
-поставляемом файле остался контур знака bb, компонент разошёлся с
-квадратами `plugins/1ma-brand/assets/icon.svg` или поставляемая картинка
-(PNG, ICNS, SVG и другие) появилась, изменилась или пропала по сравнению с
-описью `rebrand/images.json`: так знак, который принесёт новый выпуск bb,
-не уйдёт к пользователю.
+Icons are taken from `brand/` and `plugins/1ma-brand/assets/` (see
+`scripts/prepare.mjs`). The bb sign is drawn both by SVG icons and by the
+`bb-mark.tsx` component: the icons are replaced through the asset map, the
+component by its own patch in the series. `scripts/brand-marks.mjs` stops the
+preparation if a shipped file still contains the outline of the bb sign, if the
+component differs from the squares of `plugins/1ma-brand/assets/icon.svg`, or if a
+shipped picture (PNG, ICNS, SVG and others) appeared, changed or disappeared
+compared with the inventory `rebrand/images.json`: this way a sign that a new bb
+release brings does not get to the user.
 
-## Ссылки на bb, которые остаются
+## Links to bb that remain
 
-Эти адреса bb остаются сознательно (решение владельца 19.12.2026); при
-переходе на новый выпуск bb их не поднимают снова, пока не изменится
-причина:
+These bb addresses remain on purpose; when moving to a new bb release, do not
+raise them again until the reason changes:
 
-- мобильное приложение bb: раздел Mobile скрыт, а `1ma settings mobile-app`
-  и запрос сервера к `latest.json` Android-сборки bb срабатывают только по
-  прямой просьбе, пока у 1ma нет своего приложения;
-- журнал изменений bb (`ReleaseNotesPanel`, `changelog-preview.ts`,
-  `SOURCE_REPOSITORY_URL` в `release-notes.ts`): после правки 15 код никто не
-  вызывает, он ничего не загружает и не показывает;
-- исходники bb как основа: адрес `github.com/get-bb/bb` в шаблоне плагина,
-  в подсказке типов SDK и в справке bb-guide о распространении плагинов
-  (`git clone` bb для справки), поля `repository` в `package.json` пакетов
-  bb;
-- облачные службы bb на `getbb.app` (connect, bb-account, маркетплейс,
-  телеметрия, пример `you.getbb.app` в mcp-gateway) и ссылка «copy marketplace
-  link» на `getbb.app/marketplace/<id>`: это сами службы bb, а не
-  страницы о продукте (правило в `AGENTS.md`);
-- скрытый раздел Community и приложения `apps/web` и `apps/mobile`, которые
-  1ma не поставляет.
+- the bb mobile application: the Mobile section is hidden, and `1ma settings
+mobile-app` and the server's request to `latest.json` of the bb Android build
+  fire only on a direct request, while 1ma has no application of its own;
+- the bb changelog (`ReleaseNotesPanel`, `changelog-preview.ts`,
+  `SOURCE_REPOSITORY_URL` in `release-notes.ts`): after patch 15 nobody calls
+  this code, it loads and shows nothing;
+- the bb sources as a base: the address `github.com/get-bb/bb` in the plugin
+  template, in the SDK types hint and in the bb-guide help about plugin
+  distribution (`git clone` of bb for reference), the `repository` fields in the
+  `package.json` of the bb packages;
+- the bb cloud services on `getbb.app` (connect, bb-account, marketplace,
+  telemetry, the example `you.getbb.app` in mcp-gateway) and the "copy
+  marketplace link" link to `getbb.app/marketplace/<id>`: these are the bb
+  services themselves, not pages about the product (the rule in `AGENTS.md`);
+- the hidden Community section and the `apps/web` and `apps/mobile`
+  applications, which 1ma does not ship.
 
-## Собрать
+## Build
 
-Сборка идёт в GitHub Actions, файл `.github/workflows/desktop.yml`: на
-каждый пуш в `desktop/`, `brand/` и ассеты бренда, а также вручную. Готовую
-сборку публикует отдельный ручной запуск `.github/workflows/desktop-release.yml`
-с номером запуска сборки: он выкладывает установщик в пред-релиз без
-повторной сборки.
+The build runs in GitHub Actions, file `.github/workflows/desktop.yml`: on every
+push to `desktop/`, `brand/` and the brand assets, and also by hand. A separate
+manual run of `.github/workflows/desktop-release.yml` with the build run number
+publishes the finished build: it puts the installer into a pre-release without
+building again.
 
-Тот же запуск собирает сервер 1ma для Linux: пакет `bb-app` из того же
-дерева (правки, ассеты, переименование), проверенный проверкой
-`smoke:tarball`, которой bb проверяет свой пакет перед публикацией в npm.
-В выпуске это файл `1ma-server-<версия>.tgz`: его ставят
-`npm install <файл>` в пустой каталог и запускают
-`node_modules/.bin/bb-app` на Node 24. Команда пока называется `bb-app`
-(переименование CLI — этап 3), данные — в `~/.1ma`.
+The same run builds the 1ma server for Linux: the `bb-app` package from the same
+tree (patches, assets, rename), checked by the `smoke:tarball` check with which
+bb checks its own package before publishing it to npm. In the release this is
+the file `1ma-server-<version>.tgz`: install it with `npm install <file>` into an
+empty folder and run `node_modules/.bin/bb-app` on Node 24. The command is called `bb-app`, like the npm package, the data is in `~/.1ma`.
 
-Версия сборки — следующий патч выпуска bb с пометкой запуска, как у ночных
-сборок bb: bb 0.49.0 в запуске 123 (попытка 1) даёт `0.49.1-1ma.123.1`
-(`scripts/version.mjs`, ставит её `scripts/bump-version.mjs` самого bb). Она
-новее выпуска bb, на котором собрана, и всех прежних сборок 1ma и старше
-следующего выпуска bb, поэтому проверки версий в bb работают как есть. Выпуск
-называется `desktop/v<версия>`, а `desktop-release.yml` после публикации
-переписывает в выпуске `desktop-latest` файлы `desktop-version.json` (его
-смотрит приложение) и `server-version.json` (его смотрит сервер), только
-вперёд: старую сборку поверх новой он не объявит. Выпуск `desktop-latest`
-мейнтейнер создаёт один раз: `gh release create desktop-latest --prerelease`.
-Выпуски идут по одному, а уже опубликованный файл выпуска не заменяется:
-совпадающий пропускается, отличающийся или без контрольной суммы
-останавливает выпуск до первой записи. Файл, который GitHub не догрузил
-(состояние `starter` или `open`), опубликованным не считается: публикация
-удаляет его и загружает заново, а такая лента в `desktop-latest` считается
-потерянной, и нижней границей остаются опубликованные теги. Файл в
-состоянии, которого GitHub не называет, останавливает запуск до первой
-записи. Черновики других выпусков опубликованными не считаются.
+The build version is the next patch of the bb release with a run mark, as in bb
+nightly builds: bb 0.49.0 in run 123 (attempt 1) gives `0.49.1-1ma.123.1`
+(`scripts/version.mjs`, set by bb's own `scripts/bump-version.mjs`). It is newer
+than the bb release it was built on and than all earlier 1ma builds, and older
+than the next bb release, so the version checks in bb work as they are. The
+release is called `desktop/v<version>`, and `desktop-release.yml`, after
+publishing, rewrites in the `desktop-latest` release the files
+`desktop-version.json` (the application reads it) and `server-version.json` (the
+server reads it), only forward: it will not announce an old build over a new
+one. A maintainer creates the `desktop-latest` release once:
+`gh release create desktop-latest --prerelease`. Releases go one at a time, and
+an already published release file is not replaced: a matching one is skipped, a
+differing one or one without a checksum stops the release before the first
+write. A file that GitHub did not finish uploading (state `starter` or `open`)
+does not count as published: publication deletes it and uploads it again, and
+such a feed in `desktop-latest` counts as lost, and the lower bound stays the
+published tags. A file in a state that GitHub does not name stops the run before
+the first write. Drafts of other releases do not count as published.
 
-Транзакции на несколько вызовов GitHub не даёт, поэтому публикация держится
-трёх правил. Первое: каждая группа записей опирается на картину, прочитанную
-прямо перед ней. Тег и выпуск под ним перечитываются прямо перед первой
-записью в уже существующий выпуск (удалением недогруженного файла или
-загрузкой недостающих), а ленты `desktop-latest` с байтами, прочитанными по
-адресам файлов, и после них список опубликованных тегов — перед записью в
-ленты. Второе: удаляется только тот файл, который был оценён. Перед
-удалением его адрес читается снова, и номер, имя, состояние и контрольная
-сумма должны совпасть; ответ, в котором нет файла, останавливает запуск.
-Загрузка никогда не идёт поверх имени: ленту с другими байтами сначала
-удаляют по её адресу, потом загружают новую. Если файл за это время
-изменился или исчез либо имя кто-то занял, выпуск читается заново и план
-составляется по тем же правилам, один раз на выпуск; второе изменение
-останавливает запуск, а повторный запуск читает всё заново. Третье: то, что
-объявят ленты, проверяется целиком, одним чтением: выпуск тега — тот же
-выпуск (с тем же номером), с которым работал запуск, не черновик, пред-релиз,
-и все файлы сборки в нём загружены целиком и совпадают; тег на коммите
-сборки; опубликованного выпуска новее этой сборки нет. Так выпуск
-читается после записи в пред-релиз, ещё раз прямо перед первой записью в
-ленты (и перед первой записью после нового плана) и в последнем чтении, где
-к этому добавляются сами ленты: каждая должна лежать загруженной целиком с
-контрольной суммой того, что объявляет эта сборка. Об успехе говорится
-только после последнего чтения без замечаний. Замечание до записи в ленты
-останавливает запуск, и он говорит, что ленты не тронуты. Замечание после
-неё роняет запуск с перечнем: ленты, возможно, уже объявляют эту сборку, и
-поправит их повторный запуск этой сборки, если пропал или не догружен её
-файл, а в остальных случаях только запуск более новой сборки. Ленты, в
-которых уже лежит то же самое, заново не загружаются; «nothing uploaded»
-запуск пишет, только если сам не удалял и не загружал ни одной ленты.
+GitHub gives no transaction over several calls, so publication keeps three
+rules. First: every group of writes relies on the picture read right before it.
+The tag and the release under it are read again right before the first write to
+an already existing release (deletion of a partly uploaded file or upload of the
+missing ones), and the `desktop-latest` feeds with the bytes read by the file
+addresses, and after them the list of published tags, before writing to the
+feeds. Second: only the file that was evaluated is deleted. Before deletion its
+address is read again, and the number, name, state and checksum must match; an
+answer without the file stops the run. An upload never goes on top of a name: a
+feed with other bytes is first deleted by its address, then the new one is
+uploaded. If the file changed or disappeared in this time, or someone took the
+name, the release is read again and the plan is made by the same rules, once per
+release; a second change stops the run, and a repeated run reads everything
+again. Third: what the feeds will announce is checked as a whole, in one read:
+the release of the tag is the same release (with the same number) that the run
+worked with, not a draft, a pre-release, and all the build files in it are fully
+uploaded and match; the tag is on the build commit; there is no published release
+newer than this build. The release is read this way after writing to the
+pre-release, once more right before the first write to the feeds (and before the
+first write after a new plan) and in the last read, where the feeds themselves
+are added: each must lie there fully uploaded with the checksum of what this
+build announces. Success is reported only after the last read without remarks. A
+remark before writing to the feeds stops the run, and it says that the feeds are
+untouched. A remark after it fails the run with a list: the feeds may already
+announce this build, and a repeated run of this build will fix them if a file of
+it is missing or not fully uploaded, and in other cases only a run of a newer
+build will. Feeds that already hold the same content are not uploaded again; the
+run writes "nothing uploaded" only if it did not itself delete or upload any
+feed.
 
-Несколько окон так не закрыть, поэтому мейнтейнер не правит выпуски руками,
-пока идёт запуск. Правку после последнего ответа GitHub строка об успехе уже
-не учитывает. Между повторным чтением файла и его удалением файл можно
-переименовать под тем же номером: у удаления в GitHub нет условия на имя,
-состояние или контрольную сумму, и удалится переименованный файл.
-`gh release upload` сам находит выпуск по тегу, поэтому выпуск, созданный
-заново под тем же тегом между проверкой и загрузкой, может получить файлы;
-ленты тогда не тронет проверка номера выпуска. Номер выпуска, который запуск
-создал сам, берётся из первого чтения после создания: выпуск, созданный
-заново до этого чтения, проверка номера не отличит, но его файлы и тег
-проверяются как обычно. В остальном правка вызывает
-остановку или новый план, но публикация не удаляет файл, которого не
-оценивала, и не загружает поверх имени. Между удалением старой ленты и
-загрузкой новой её адрес отвечает 404: клиент в это время обновления не
-видит до следующей проверки.
+Several windows cannot be closed this way, so a maintainer does not edit
+releases by hand while a run is in progress. The success line does not take into
+account an edit made after the last GitHub answer. Between the repeated read of a
+file and its deletion, the file can be renamed under the same number: deletion in
+GitHub has no condition on name, state or checksum, and the renamed file will be
+deleted. `gh release upload` finds the release by the tag on its own, so a
+release created again under the same tag between the check and the upload can
+receive files; the release number check will then leave the feeds untouched. The
+number of a release that the run created itself is taken from the first read
+after creation: the number check cannot tell apart a release created again before
+this read, but its files and tag are checked as usual. Otherwise an edit causes a
+stop or a new plan, but publication does not delete a file that it did not
+evaluate and does not upload on top of a name. Between the deletion of an old
+feed and the upload of a new one, its address answers 404: during this time a
+client sees no update until the next check.
 
-Уже существующий тег `desktop/v<версия>` должен указывать
-на коммит сборки, с выпуском или без. Черновик под этим тегом оставляет
-прерванная публикация, публичным он не был; он останавливает запуск, пока
-его не удалят (`gh release delete <тег> --yes --repo 1ma-ai/1ma`) и не
-запустят снова. Обычный релиз под этим тегом тоже останавливает запуск до
-первой записи, пока мейнтейнер не сделает его пред-релизом
-(`gh release edit <тег> --prerelease --repo 1ma-ai/1ma`). Ленты
-переписываются, только когда объявление проверено целиком (третье правило).
-Не проверено на GitHub: если тег передвинут после последнего чтения, между
-ним и созданием выпуска или загрузкой недостающих файлов, в пред-релизе
-остаются файлы на другом коммите; чтение после записи тогда останавливает
-запуск до лент и называет этот коммит. Публикует `scripts/release.mjs`;
-пробный запуск (`dry_run`) идёт тем же путём без записей: до места первой
-записи он делает те же чтения в том же порядке и с теми же проверками —
-сверяет файлы с уже лежащими в выпуске тега, читает ленты по адресам,
-перечитывает по адресу каждый файл, который удалил бы, и проверяет
-объявление целиком там же, где публикация. Если публикация сначала писала бы
-в пред-релиз (создание или дозагрузка), выпуск после этой записи пробный
-запуск увидеть не может: он так и пишет и объявление перед лентами не
-проверяет. Он печатает `SHA256SUMS`, какие файлы удалил бы и заменил, и
-будущий `server-version.json`, если ленты пришлось бы переписать, а если в
-них уже то же самое — что они уже указывают на сборку. Публикация
-запускается с ветки `main`: с другой ветки `scripts/release.mjs` ничего не
-публикует, а пробный запуск с неё проверяет её копии файла запуска и
-скрипта. Публикация принимает только файлы той попытки запуска сборки, чей
-зелёный результат проверил первый шаг: версия в файлах должна оканчиваться
-на `-1ma.<запуск>.<попытка>`. Пробный запуск — проверка, а не одобрение
-байтов: публикация сама повторяет все проверки. Упавшую сборку
-перезапускать целиком (Re-run all jobs): у каждой попытки свой номер версии,
-и сборку, где у приложения и сервера разные версии, выпуск не опубликует.
-Если GitHub отдал файлы более ранней попытки, выпуск останавливается: снова
-перезапустить все задачи сборки или начать новую.
+An already existing tag `desktop/v<version>` must point to the build commit, with
+or without a release. An interrupted publication leaves a draft under this tag,
+which was never public; it stops the run until it is deleted
+(`gh release delete <tag> --yes --repo 1ma-ai/1ma`) and the run is started again.
+A regular release under this tag also stops the run before the first write, until
+a maintainer makes it a pre-release
+(`gh release edit <tag> --prerelease --repo 1ma-ai/1ma`). The feeds are rewritten
+only when the announcement has been checked as a whole (the third rule). Not
+checked on GitHub: if the tag is moved after the last read, between it and the
+creation of the release or the upload of the missing files, files stay in the
+pre-release on another commit; the read after the write then stops the run before
+the feeds and names that commit. `scripts/release.mjs` publishes; a trial run
+(`dry_run`) takes the same path without writes: up to the place of the first
+write it does the same reads in the same order and with the same checks. It
+compares the files with those already in the release of the tag, reads the feeds
+by their addresses, reads again by address every file that it would delete, and
+checks the announcement as a whole in the same place as publication does. If
+publication would first write to the pre-release (creation or additional upload),
+a trial run cannot see the release after this write: it says so and does not check
+the announcement before the feeds. It prints `SHA256SUMS`, which files it would
+delete and replace, and the future `server-version.json` if the feeds had to be
+rewritten, and if they already hold the same content, that they already point to
+the build. Publication runs from the `main` branch: from another branch
+`scripts/release.mjs` publishes nothing, and a trial run from it checks that
+branch's copies of the workflow file and the script. Publication accepts only the
+files of that attempt of the build run whose green result the first step checked:
+the version in the files must end with `-1ma.<run>.<attempt>`. A trial run is a
+check, not an approval of the bytes: publication repeats all checks itself. Rerun
+a failed build whole (Re-run all jobs): every attempt has its own version number,
+and the release will not publish a build where the application and the server
+have different versions. If GitHub returned the files of an earlier attempt, the
+release stops: rerun all build jobs again or start a new one.
 
-Для движка плагинов bb версия `0.49.1-1ma.*` выглядит как 0.49.1: плагин,
-которому нужен bb не ниже 0.49.1, поставится и на сборку из 0.49.0. От
-несовместимого API защищает отдельная проверка версии SDK плагина.
+For the bb plugin engine, version `0.49.1-1ma.*` looks like 0.49.1: a plugin
+that needs bb not lower than 0.49.1 will also install on a build from 0.49.0. A
+separate check of the plugin SDK version protects against an incompatible API.
 
-Если установка обновления сервера не удалась (очередь heavy занята дольше
-пяти минут, сбой сети), автоматически эту версию сервер больше не пробует до
-следующей сборки; поставить её можно вручную: `bb updates app apply`.
-Скачивание идёт через `fetch` Node: за прокси нужен `NODE_USE_ENV_PROXY=1`.
+If the installation of a server update failed (the heavy queue is busy for more
+than five minutes, a network failure), the server no longer tries this version
+automatically until the next build; you can install it by hand:
+`bb updates app apply`. The download goes through Node's `fetch`: behind a proxy
+you need `NODE_USE_ENV_PROXY=1`.
 
-Если коммит сборки меняет файлы `.github/workflows/`, GitHub не даёт
-встроенному токену создать на нём релиз (HTTP 403). Тогда пред-релиз создаёт
-мейнтейнер своим токеном: тег на коммит сборки
-(`git push origin <коммит>:refs/tags/desktop/v<версия>`) и либо
-`gh release create <тег> --verify-tag --prerelease`, либо сразу повторный
-запуск `desktop-release.yml`. Повторный запуск создаёт пред-релиз на этом
-теге или загружает файлы в созданный и переписывает `desktop-latest`.
+If the build commit changes files in `.github/workflows/`, GitHub does not let
+the built-in token create a release on it (HTTP 403). Then a maintainer creates
+the pre-release with their own token: a tag on the build commit
+(`git push origin <commit>:refs/tags/desktop/v<version>`) and either
+`gh release create <tag> --verify-tag --prerelease`, or right away a repeated run
+of `desktop-release.yml`. The repeated run creates a pre-release on this tag or
+uploads files into the created one and rewrites `desktop-latest`.
 
-Локально подготовить дерево:
+Prepare the tree locally:
 
 ```sh
 node desktop/scripts/prepare.mjs --out /tmp/1ma-desktop
 ```
 
-## Изменить правку или добавить новую
+## Change a patch or add a new one
 
-1. Подготовить дерево без переименования:
+1. Prepare a tree without the rename:
    `node desktop/scripts/prepare.mjs --out /tmp/1ma-desktop --no-rebrand`.
-   Ветка `1ma-patches` в нём указывает на последнюю правку серии. Поверх неё
-   лежат только подменённые иконки, они не закоммичены и в правки не входят:
-   добавлять в коммит только свои файлы (`git add <файлы>`, не `git add -A` и
-   не `git commit -a`).
-2. Работать как в обычном репозитории bb, один коммит на тему, сообщение
-   начинается с `1ma:`. Чтобы изменить существующую правку, собрать серию
-   заново от тега: `git cherry-pick` правок по порядку, нужную — с
-   `--no-commit`, поправить и закоммитить с её сообщением (`git commit -C`).
-3. Поправить тесты bb, которые проверяют изменённое поведение, в той же правке.
-4. Выгрузить серию заново (старые файлы серии предварительно удалить):
+   The `1ma-patches` branch in it points to the last patch of the series. Only
+   the replaced icons lie on top of it, they are not committed and are not part
+   of the patches: add only your own files to a commit (`git add <files>`, not
+   `git add -A` and not `git commit -a`).
+2. Work as in a normal bb repository, one commit per topic, the message starts
+   with `1ma:`. To change an existing patch, assemble the series again from the
+   tag: `git cherry-pick` the patches in order, the needed one with
+   `--no-commit`, edit it and commit with its message (`git commit -C`).
+3. Fix the bb tests that check the changed behaviour, in the same patch.
+4. Export the series again (delete the old series files first):
    `git -c core.abbrev=7 format-patch --no-numbered --no-signature --zero-commit -o desktop/patches <tag>..HEAD`.
-   Без номеров в теме письма и с одной длиной хешей (git сам удлиняет их в
-   дереве, где объектов больше) неизменённые правки выгружаются байт в байт.
-   Дерево с переименованием для этого не подходит: его последний коммит —
-   само переименование, и правки поверх него не применятся к bb.
-5. Запушить: сборка проверит, что правки применяются, и соберёт приложение.
+   Without numbers in the mail subject and with one hash length (git itself
+   lengthens hashes in a tree with more objects), unchanged patches are exported
+   byte for byte. A tree with the rename is not suitable for this: its last
+   commit is the rename itself, and patches on top of it will not apply to bb.
+5. Push: the build checks that the patches apply and builds the application.
 
-## Перейти на новый выпуск bb
+## Move to a new bb release
 
-Новый выпуск bb замечает ежедневная проверка (`.github/workflows/bb-release-watch.yml`).
-Она создаёт ветку `bb-trial/<тег>`, в которой изменён только `upstream.json`
-(новый тег и коммит, прежний коммит — в `seriesBase`), и запускает на ней
-обычные Desktop (правки, опись переименования, сборка) и Desktop bb tests
-(тесты bb с правками, без переименования), а в заявке даёт ссылку на эти
-запуски. Публикация принимает только сборки из `main`, поэтому пробная
-сборка не выходит. Проверить саму пробу можно ручным запуском проверки с
-`trial_tag`. После переноса серии ветку удалить.
+A daily check notices a new bb release
+(`.github/workflows/bb-release-watch.yml`). It creates a branch
+`bb-trial/<tag>` in which only `upstream.json` is changed (the new tag and
+commit, the previous commit in `seriesBase`), and runs on it the usual Desktop
+(patches, rename inventory, build) and Desktop bb tests (bb tests with the
+patches, without the rename), and in the issue it gives a link to these runs.
+Publication accepts only builds from `main`, so a trial build is not released.
+You can check the trial itself with a manual run of the check with `trial_tag`.
+After the series is moved, delete the branch.
 
-Перенос: обновить `tag` и `commit` в `upstream.json`, убрать `seriesBase`. Если правка не применяется,
-подготовить дерево на старом теге, перенести коммиты на новый тег
-(`git rebase`), решить конфликты и выгрузить серию заново.
+The move: update `tag` and `commit` in `upstream.json`, remove `seriesBase`. If a
+patch does not apply, prepare a tree on the old tag, move the commits to the new
+tag (`git rebase`), resolve the conflicts and export the series again.
 
-Что проверить после переноса, кроме конфликтов (так шли переходы с 0.48.1 на
-0.49.0, с 0.49.0 на 0.50.1 и с 0.50.1 на 0.51.0):
+What to check after the move, besides conflicts (the moves from 0.48.1 to
+0.49.0, from 0.49.0 to 0.50.1 and from 0.50.1 to 0.51.0 went this way):
 
-- новые места с каталогом данных `.bb`, идентификатором `dev.bb.desktop` и
-  адресами обновлений bb: правка применилась, а bb добавил то же самое в
-  новом файле. Надёжнее всего сравнить строки с `.bb` в старом и новом
-  дереве с правками и просмотреть только новые. Так в 0.50.1 нашёлся перенос
-  старых файлов Pi из `~/.bb/pi-bridge-sessions`: без правки 1ma подхватывал
-  бы файлы установленного рядом bb;
-- конфликт, решённый «как в bb», сверить с тем, зачем была правка: bb мог
-  переписать место так, что правка не применяется, но её причина осталась;
-- новые встроенные плагины
-  (`apps/server/src/services/plugins/builtin-registry.ts`): облачная служба
-  bb попадает в `BB_CLOUD_PLUGIN_NAMES`, реклама bb выключена по умолчанию;
-- дифф описи построчно: каждая новая строка должна читаться правильно, а
-  ошибки правил исправляются записями в `rules.json`, а не в правках.
-  Правило, текст которого bb убрал или переписал, подготовка называет сама и
-  останавливается: решение, записанное в правиле, иначе перестало бы
-  действовать молча;
-- дифф описи углов и теней построчно: каждое новое или изменённое место
-  получает шаг своей роли по `design/README.md`; неверный шаг bb
-  исправляется в правке, а не в описи;
-- знак bb: подготовка останавливается сама, если поставляемый файл рисует
-  его или картинка разошлась с описью `rebrand/images.json`
-  (`scripts/brand-marks.mjs`); каждую новую или изменённую картинку
-  открывают, иконка со знаком bb получает замену в карте ассетов
-  `scripts/prepare.mjs`, знак, нарисованный в коде, — правку серии; затем
-  опись перезаписывается флагом `--update-rebrand-lock`;
-- новые ссылки на bb: переименование оставляет адреса `getbb.app` и
-  `github.com/get-bb` как есть, поэтому их сравнивают в старом и новом дереве
-  с правками и просматривают только новые. Ссылка, которая ведёт
-  пользователя 1ma к bb (так в 0.52.0 появилась кнопка «Report a bug» с
-  трекером ошибок bb; теперь её адрес меняет правка 15), решается с
-  владельцем, а оставленная записывается в «Ссылки на bb, которые
-  остаются»;
-- новые экраны и элементы bb: опись видит только углы и тени, поэтому новое
-  место просматривается по `docs/design-system.md` целиком (общие
-  компоненты, токены, порядок действий); видимое изменение — с макетом
-  владельцу;
-- эксперименты bb (`packages/domain/src/experiments.ts`): какие исчезли или
-  стали постоянными. Копии встроенных плагинов bb в `plugins/` (их
-  `UPSTREAM.md` называет тег) и инструкции с командой
-  `bb settings experiment …` продолжают ссылаться на прежние; копия
-  переносится на новый тег отдельным коммитом;
-- проверки самого bb (`git diff <старый тег> <новый тег> -- .github/workflows`):
-  список тестов Desktop bb tests берёт у bb сам, а остальные шаги bb
-  повторены в `desktop.yml` и `desktop-tests.yml` вручную. Пропущенный новый
-  шаг ничего не роняет, поэтому каждый новый шаг или задание bb либо
-  добавляется, либо записывается в план с причиной, почему 1ma его не
-  запускает.
+- new places with the data folder `.bb`, the identifier `dev.bb.desktop` and the
+  bb update addresses: the patch applied, and bb added the same thing in a new
+  file. The most reliable way is to compare the lines with `.bb` in the old and
+  the new patched tree and look only at the new ones. This way the move of old
+  Pi files from `~/.bb/pi-bridge-sessions` was found in 0.50.1: without a patch,
+  1ma would pick up the files of a bb installed next to it;
+- check a conflict resolved "as in bb" against why the patch existed: bb could
+  rewrite the place so that the patch does not apply, but its reason remained;
+- new built-in plugins
+  (`apps/server/src/services/plugins/builtin-registry.ts`): a bb cloud service
+  goes into `BB_CLOUD_PLUGIN_NAMES`, bb advertising is off by default;
+- the inventory diff line by line: every new line must read correctly, and rule
+  errors are fixed with entries in `rules.json`, not in the patches. A rule whose
+  text bb removed or rewrote is named by the preparation itself, which stops:
+  otherwise the decision written in the rule would silently stop working;
+- the inventory diff of corners and shadows line by line: every new or changed
+  place gets the step of its role by `design/README.md`; a wrong bb step is fixed
+  in a patch, not in the inventory;
+- the bb sign: the preparation stops by itself if a shipped file draws it or a
+  picture differs from the inventory `rebrand/images.json`
+  (`scripts/brand-marks.mjs`); open every new or changed picture, an icon with
+  the bb sign gets a replacement in the asset map of `scripts/prepare.mjs`, a
+  sign drawn in code gets a patch in the series; then the inventory is rewritten
+  with the `--update-rebrand-lock` flag;
+- new links to bb: the rename leaves the addresses `getbb.app` and
+  `github.com/get-bb` as they are, so compare them in the old and the new patched
+  tree and look only at the new ones. A link that leads a 1ma user to bb (this
+  way the "Report a bug" button with the bb bug tracker appeared in 0.52.0; now
+  patch 15 changes its address) is decided with a maintainer, and one that is
+  left is written into "Links to bb that remain";
+- new bb screens and elements: the inventory sees only corners and shadows, so a
+  new place is reviewed by `docs/design-system.md` as a whole (shared components,
+  tokens, order of actions); a visible change is shown to a maintainer as a
+  mockup;
+- bb experiments (`packages/domain/src/experiments.ts`): which disappeared or
+  became permanent. The copies of bb built-in plugins in `plugins/` (their
+  `UPSTREAM.md` names the tag) and the instructions with the command
+  `bb settings experiment …` still refer to the former ones; a copy is moved to
+  the new tag in a separate commit;
+- the checks of bb itself (`git diff <old tag> <new tag> -- .github/workflows`):
+  Desktop bb tests takes the list of tests from bb itself, and the other bb steps
+  are repeated in `desktop.yml` and `desktop-tests.yml` by hand. A missed new
+  step fails nothing, so every new bb step or job is either added or written into an issue with the reason why 1ma does not run it.
 
-Импорт данных из bb в 1ma работает, только если версия 1ma не ниже версии bb,
-из которого сделан экспорт, поэтому 1ma не должен отставать от bb, которым
-пользуются на той же машине.
+Importing data from bb into 1ma works only if the 1ma version is not lower than
+the bb version from which the export was made, so 1ma must not fall behind the bb
+that is used on the same machine.
 
-## Переезд с bb на 1ma на одной машине
+## Moving from bb to 1ma on one machine
 
-bb и 1ma хранят базу и настройки отдельно (`~/.bb` и `~/.1ma`), поэтому переезд
-— это копия, и к bb можно вернуться. Делает её
-`desktop/scripts/migrate-from-bb.mjs`, штатными командами bb:
+bb and 1ma keep the database and settings separately (`~/.bb` and `~/.1ma`), so
+the move is a copy, and you can go back to bb.
+`desktop/scripts/migrate-from-bb.mjs` does it with the standard bb commands:
 
-1. bb запущен. Команда включает в bb эксперимент «Server move» (он только
-   разрешает экспорт и перенос) и пишет экспорт сервера командой
-   `bb server export`:
+1. bb is running. The command turns on the "Server move" experiment in bb (it
+   only allows export and transfer) and writes a server export with the
+   `bb server export` command:
 
    ```sh
    node desktop/scripts/migrate-from-bb.mjs export --out ~/1ma-migration/bb-server.tar
    ```
 
-   В экспорте есть секреты, он не зашифрован: хранить у себя и удалить,
-   когда 1ma заработает.
+   The export contains secrets and is not encrypted: keep it to yourself and
+   delete it when 1ma works.
 
-2. Сразу после экспорта полностью остановить bb (на Mac — выйти из
-   приложения, на Linux — остановить сервис). Всё, что сделано в bb после
-   экспорта, в 1ma не попадёт: если bb записал файлы тредов позже экспорта,
-   импорт откажет (`--archive-is-current`, если ничего важного не менялось).
-3. Команда ставит экспорт в `~/.1ma` командой `bb server import` самого 1ma и
-   докопирует то, чего в экспорте нет: личность машины (`host-id`,
-   `auth.json`), файлы тредов, локальные плагины, машинные данные плагинов и
-   разговоры Pi из bb до 0.50. Их bb держал не в папке данных, а в
-   `~/.bb/pi-bridge-sessions` (или в `BB_PI_BRIDGE_SESSION_DIR`, если она
-   задана), даже с другой папкой данных; другую папку называет
-   `--pi-sessions <папка>`. Скрипт кладёт их туда, где Pi в 1ma хранит
-   разговоры этой папки данных (`plugins/provider-pi/bridge-data/sessions`),
-   и не заменяет разговор, который там уже есть; план перед копированием
-   называет папку, откуда они взяты:
+2. Right after the export, stop bb completely (on a Mac, quit the application;
+   on Linux, stop the service). Everything done in bb after the export will not
+   get into 1ma: if bb wrote thread files later than the export, the import
+   refuses (`--archive-is-current` if nothing important changed).
+3. The command puts the export into `~/.1ma` with 1ma's own `bb server import`
+   command and copies in addition what the export does not contain: the machine
+   identity (`host-id`, `auth.json`), thread files, local plugins, plugin machine
+   data and Pi conversations from bb before 0.50. bb did not keep them in the
+   data folder but in `~/.bb/pi-bridge-sessions` (or in
+   `BB_PI_BRIDGE_SESSION_DIR` if it is set), even with another data folder;
+   `--pi-sessions <folder>` names another folder. The script puts them where Pi
+   in 1ma keeps the conversations of this data folder
+   (`plugins/provider-pi/bridge-data/sessions`) and does not replace a
+   conversation that is already there; the plan before copying names the folder
+   they were taken from:
 
    ```sh
-   node desktop/scripts/migrate-from-bb.mjs import --archive ~/1ma-migration/bb-server.tar --cli <bb.js из 1ma>
+   node desktop/scripts/migrate-from-bb.mjs import --archive ~/1ma-migration/bb-server.tar --cli <bb.js from 1ma>
    ```
 
-   Скрипт проверяет, что экспорт сделан этим же bb на этой же машине, что
-   bb и 1ma не запущены и ни один процесс не держит файлы в их папках.
-   Занятую папку `~/.1ma` он откладывает в сторону только с `--move-aside`;
-   если импорт не удался, он возвращает её на место, а написанное сохраняет
-   как `~/.1ma.failed-<время>`. `--dry-run` показывает план без изменений.
+   The script checks that the export was made by this same bb on this same
+   machine, that bb and 1ma are not running and that no process holds files in
+   their folders. It moves an occupied `~/.1ma` folder aside only with
+   `--move-aside`; if the import failed, it puts it back and keeps what was
+   written as `~/.1ma.failed-<time>`. `--dry-run` shows the plan without changes.
 
-4. Запустить 1ma. При первом запуске он завершает импорт и переписывает
-   пути плагинов с `~/.bb` на `~/.1ma`. Проверить `bb plugin list`: плагин,
-   установленный из рабочей папки треда внутри `~/.bb`, после импорта ищется
-   в `~/.1ma` и не загрузится — его надо поставить заново из его папки.
+4. Start 1ma. At the first start it finishes the import and rewrites the plugin
+   paths from `~/.bb` to `~/.1ma`. Check `bb plugin list`: a plugin installed
+   from a thread's working folder inside `~/.bb` is looked for in `~/.1ma` after
+   the import and will not load; install it again from its folder.
 
-С той же личностью машины треды остаются на этом компьютере, а не на
-выключенной «копии» в списке машин.
+With the same machine identity, the threads stay on this computer, not on a
+switched-off "copy" in the machine list.
 
-Рабочие папки не копируются, потому что база хранит их пути: рабочие деревья
-git, личные рабочие папки и проекты, которые bb клонировал сам
-(`~/.bb/checkouts`). 1ma работает в них на старом месте и, архивируя тред,
-удаляет его рабочее дерево там же. Поэтому `~/.bb` нельзя удалять, пока
-используется 1ma.
+Working folders are not copied, because the database stores their paths: git
+worktrees, personal working folders and projects that bb cloned itself
+(`~/.bb/checkouts`). 1ma works in them at the old place and, when archiving a
+thread, removes its worktree there too. So `~/.bb` must not be deleted while 1ma
+is used.
 
-Свои папки, которые кто-то положил в `~/.bb` (не bb), скрипт не копирует и не
-трогает. Пока их службы работают, он откажет; их надо штатно остановить на
-время импорта, а потом они работают на старом месте. Если плагин находит такую
-папку через папку данных или установлен из неё, перед первым запуском 1ma
-нужна ссылка `~/.1ma/<папка>` → `~/.bb/<папка>`: импорт переписывает пути
-плагинов внутри `~/.bb` на `~/.1ma`.
+Your own folders that someone put into `~/.bb` (not bb) are neither copied nor
+touched by the script. While their services run, it refuses; stop them normally
+for the time of the import, and after that they work at the old place. If a
+plugin finds such a folder through the data folder or was installed from it, a
+link `~/.1ma/<folder>` → `~/.bb/<folder>` is needed before the first start of 1ma:
+the import rewrites the plugin paths inside `~/.bb` to `~/.1ma`.
 
-bb connect в копии выключен, пока не выполнить `bb server allow-connect
---data-dir ~/.1ma`; это делается, только когда bb больше не запускается, иначе
-два сервера будут отбирать друг у друга туннель. Облачные плагины bb в 1ma по
-умолчанию выключены.
+bb connect is off in the copy until you run `bb server allow-connect
+--data-dir ~/.1ma`; do this only when bb is no longer started, otherwise the two
+servers will take the tunnel from each other. The bb cloud plugins are off in 1ma
+by default.
 
-Версия 1ma должна быть не ниже версии bb, из которого сделан экспорт. На
-Mac скрипт запускается без отдельного Node:
+The 1ma version must be not lower than the bb version from which the export was
+made. On a Mac the script runs without a separate Node:
 `ELECTRON_RUN_AS_NODE=1 /Applications/1ma.app/Contents/MacOS/1ma migrate-from-bb.mjs ...`,
-CLI 1ma лежит в
-`/Applications/1ma.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/dist/bb.js`. Сервер 1ma на Linux
-версии 0.49.0 и старше запускают с `--no-in-app-updates`: иначе обновление
-из приложения поставит вместо него bb из npm. Начиная с 0.49.1-1ma.* сервер
-обновляется из выпусков 1ma, и флаг не нужен.
+the 1ma CLI is at
+`/Applications/1ma.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/dist/bb.js`.
+Run a 1ma server on Linux of version 0.49.0 and older with
+`--no-in-app-updates`: otherwise an update from the application installs bb from
+npm instead of it. Starting with 0.49.1-1ma.* the server updates from 1ma
+releases, and the flag is not needed.
 
-Вернуться к bb: остановить 1ma и запустить bb. Его база такая, какой была при
-экспорте, а рабочие папки общие и выглядят так, как их оставил 1ma.
-Автоматизации bb при запуске могут догнать пропущенные запуски, а машины,
-подключённые к bb, подключаются к тому серверу, который сейчас запущен.
+To go back to bb: stop 1ma and start bb. Its database is as it was at the export,
+and the working folders are shared and look as 1ma left them. bb automations can
+catch up missed runs at start, and machines connected to bb connect to the server
+that is running now.
 
-Проверено на Linux: экспорт bb 0.47.1, импорт в 1ma 0.49.0 из сборки CI,
-проект, тред, его рабочее дерево и плагин из папки данных на месте, машина
-та же, bb после этого запускается на своих данных.
+Checked on Linux: export of bb 0.47.1, import into 1ma 0.49.0 from a CI build,
+the project, the thread, its worktree and a plugin from the data folder are in
+place, the machine is the same, and bb starts on its own data after this.
 
-## Тесты bb, которые падают не из-за 1ma
+## bb tests that fail not because of 1ma
 
-`Desktop bb tests` запускает тесты bb без изменений, с двумя исключениями,
-указанными ниже. Бывает, что тест выпуска bb падает на раннерах GitHub, а в
-CI самого bb проходит: там другой git и машины быстрее. Такой тест записывается в `known-test-failures.json` с
-причиной, только если он падает и в базовом прогоне без переименования
-(ручной запуск `desktop-tests.yml` с `rebrand=false`). Серия с таким тестом
-проходит, а сам тест по-прежнему запускается и виден в логе предупреждением;
-любое другое падение валит серию. В списке записан тег bb, для которого его
-проверили: после перехода на новый выпуск серия падает, пока каждую запись
-не пересмотрят (обычно bb к тому времени уже чинит тест, и запись
-удаляется) и не обновят тег.
+`Desktop bb tests` runs the bb tests without changes, with two exceptions listed
+below. Sometimes a test of a bb release fails on GitHub runners and passes in the
+CI of bb itself: the git there is different and the machines are faster. Such a
+test is written into `known-test-failures.json` with a reason only if it also
+fails in the baseline run without the rename (a manual run of
+`desktop-tests.yml` with `rebrand=false`). A series with such a test passes, and
+the test itself still runs and is visible in the log as a warning; any other
+failure fails the series. The list records the bb tag for which it was checked:
+after a move to a new release the series fails until every entry is reviewed
+(usually bb has fixed the test by then, and the entry is removed) and the tag is
+updated.
 
-Кроме тестов, `Desktop bb tests` запускает на том же дереве проверки стиля и
-типов bb (`lint`, `lint:type-aware`, `typecheck` по всем пакетам), как
-задание `static-checks` в CI bb. В пакетах с проверкой стиля bb запрещает
-комментарии в коде, поэтому причина правки пишется в сообщении её коммита, а
-не комментарием рядом со строкой.
+Besides tests, `Desktop bb tests` runs on the same tree the bb style and type
+checks (`lint`, `lint:type-aware`, `typecheck` over all packages), like the
+`static-checks` job in bb CI. In packages with the style check bb forbids
+comments in code, so the reason for a patch is written into its commit message,
+not as a comment next to the line.
 
-Тесты частей bb, которых нет в 1ma, не запускаются ни в обычном прогоне, ни
-в базовом с `rebrand=false` (решение владельца, 24.11.2026): облачный
-AI-шлюз bb (`@bb/ai-gateway`) и проверка правил одобрения PR в репозитории
-bb (`packages/scripts/test/pr-approval-workflows.test.ts`). Оба падали
-случайно: первый зависит от границы минуты на часах, второй не укладывается
-во время на загруженном раннере. Облачный шлюз подключений bb
-(`@bb/connect-next`) bb убрал в 0.51.0, и его исключение снято. Список с
-причинами — в шаге `Leave out the tests of bb parts 1ma does not ship` файла
-`desktop-tests.yml`; после перехода на новый выпуск bb шаг падает, если файл
-переехал, и запись пересматривается.
+Tests of bb parts that 1ma does not have are not run, neither in the normal run
+nor in the baseline with `rebrand=false`: the bb cloud AI gateway
+(`@bb/ai-gateway`) and the check of PR approval rules in the bb repository
+(`packages/scripts/test/pr-approval-workflows.test.ts`). Both failed randomly: the
+first depends on a minute boundary on the clock, the second does not finish in
+time on a loaded runner. bb removed the bb cloud connection gateway
+(`@bb/connect-next`) in 0.51.0, and its exception is lifted. The list with
+reasons is in the step `Leave out the tests of bb parts 1ma does not ship` of the
+`desktop-tests.yml` file; after a move to a new bb release the step fails if the
+file moved, and the entry is reviewed.

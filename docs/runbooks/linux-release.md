@@ -1,54 +1,56 @@
-# Выкладка плагинов на Linux-сервер
+# Rolling out plugins to a Linux server
 
-`node scripts/release-linux.mjs [коммит]` ставит на сервер плагины одного
-коммита `main` (без аргумента — последнего) и записывает, чем это кончилось.
-Команду можно запустить из любой копии репозитория: работает скрипт того
-коммита, который выкладывается, а сама копия не меняется.
+`node scripts/release-linux.mjs [commit]` installs on the server the plugins of
+one commit of `main` (without an argument, the latest one) and records how it
+ended. You can run the command from any copy of the repository: the script of
+the commit being rolled out does the work, and the copy itself does not change.
 
-## Что где лежит
+## Where things are
 
-- `~/.local/share/1ma/releases/<коммит>/` — папка выложенного коммита. Плагин
-  работает прямо из неё. Папки, из которых что-то работает, и три последние
-  остаются, остальные удаляет сама выкладка.
-- `~/.local/share/1ma/releases/record.json` — запись: что стоит, последняя
-  проверенная выкладка и попытки. Руками не правится.
-- `~/.local/share/1ma/release.lock` — одна выкладка на сервер за раз.
+- `~/.local/share/1ma/releases/<commit>/`: the folder of the rolled-out commit.
+  The plugin runs directly from it. Folders that something runs from, and the
+  last three, stay; the rollout itself deletes the others.
+- `~/.local/share/1ma/releases/record.json`: the record: what is installed, the
+  last verified rollout and the attempts. Do not edit it by hand.
+- `~/.local/share/1ma/release.lock`: one rollout per server at a time.
 
-Выкладка трогает только плагины, которые уже стоят из её папок. Новый плагин
-или плагин, который стоит из другого места, она берёт по `--add=<id>`.
-Плагины, встроенные в приложение, обновляются вместе с ним.
+A rollout touches only plugins that are already installed from its folders. It
+takes a new plugin, or a plugin installed from another place, with
+`--add=<id>`. Plugins built into the application are updated together with it.
 
-## Чем кончилась
+## How it ended
 
-| Код | Что это значит                                    | Что делать                                                       |
-| --- | ------------------------------------------------- | ---------------------------------------------------------------- |
-| 0   | выложено и проверено                              | ничего                                                           |
-| 2   | отказ, на сервере ничего не изменилось            | прочитать причину; флаг, который её снимает, назван в ответе     |
-| 10  | не заработало, сервер вернулся к прошлой выкладке | исправить причину, затем `--retry-of=<попытка>` или новый коммит |
-| 11  | не заработало и вернулось не всё                  | посмотреть названные плагины сейчас                              |
-| 12  | папка коммита не собралась, сервер не тронут      | исправить причину, затем `--retry-of=<попытка>`                  |
-| 64  | неверные аргументы                                | исправить команду                                                |
-| 65  | запись не читается                                | не удалять её; разобраться, кто её написал                       |
-| 74  | запись не читается или не пишется с диска         | проверить диск и права                                           |
-| 75  | сервер, очередь или GitHub заняты                 | повторить позже                                                  |
+| Code | What it means                                            | What to do                                                 |
+| ---- | -------------------------------------------------------- | ---------------------------------------------------------- |
+| 0    | rolled out and verified                                  | nothing                                                    |
+| 2    | refused, nothing changed on the server                   | read the reason; the reply names the flag that removes it  |
+| 10   | did not work, the server went back to the last rollout   | fix the cause, then `--retry-of=<attempt>` or a new commit |
+| 11   | did not work and not everything went back                | look at the named plugins now                              |
+| 12   | the commit folder did not build, the server is untouched | fix the cause, then `--retry-of=<attempt>`                 |
+| 64   | wrong arguments                                          | fix the command                                            |
+| 65   | the record cannot be read                                | do not delete it; find out who wrote it                    |
+| 74   | the record cannot be read from or written to disk        | check the disk and permissions                             |
+| 75   | the server, the queue or GitHub is busy                  | try again later                                            |
 
-Выложено и проверено — значит, каждый плагин, который работал до выкладки,
-работает и после неё, даже если выкладка его не меняла. Если он теперь ждёт
-настроек, это сбой: сервер возвращается к прошлой выкладке. Если плагин не
-заработал и после возврата, выкладки не проходят, пока его не настроят или не
-выключат. Плагин, который ждал настроек и до выкладки, ей не мешает.
+"Rolled out and verified" means that every plugin that worked before the rollout
+works after it too, even if the rollout did not change it. If it now waits for
+settings, that is a failure: the server goes back to the last rollout. If the
+plugin still does not work after going back, rollouts do not pass until it is
+configured or turned off. A plugin that was already waiting for settings before
+the rollout does not block it.
 
-`--allow-older` ставит коммит старше выложенного. Перед ним и перед
-`--retry-of` остановите автоматические выкладки, иначе следующая вернёт
-сервер вперёд.
+`--allow-older` installs a commit older than the rolled-out one. Before it and
+before `--retry-of`, stop automatic rollouts, otherwise the next one moves the
+server forward again.
 
-## Первая выкладка
+## The first rollout
 
-До этого скрипта плагины стояли из одного общего дерева
-`~/.local/share/1ma/release`. Первая выкладка находит их там и переводит в
-папку коммита. Проверенной выкладки до неё нет, поэтому сбой первой всегда
-кончается кодом 11, даже если плагины вернулись в старое дерево.
+Before this script the plugins ran from one shared tree
+`~/.local/share/1ma/release`. The first rollout finds them there and moves them
+to a commit folder. There is no verified rollout before it, so a failure of the
+first one always ends with code 11, even if the plugins went back to the old
+tree.
 
-Старое дерево удаляется руками, когда `1ma plugin list --json` больше не
-показывает ни одного плагина из него:
+Delete the old tree by hand when `1ma plugin list --json` no longer shows any
+plugin from it:
 `git worktree remove ~/.local/share/1ma/release`.
