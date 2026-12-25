@@ -339,12 +339,19 @@ reach the opened port. **Person:** keep this running while they work, then open
 <http://localhost:38886>:
 
 ```sh
-ssh -N -L 127.0.0.1:38886:127.0.0.1:38886 agent@SERVER_IP
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:38886:127.0.0.1:38886 agent@SERVER_IP
 ```
 
-If 1ma also runs on that computer, use `-L 127.0.0.1:38887:127.0.0.1:38886` and
-<http://127.0.0.1:38887>. On the first visit 1ma asks for a one-time code: `1ma access pair`
-on the server, as `agent`, prints it.
+If 1ma also runs on that computer, it already uses ports 38886 and 38887. Then use this and
+open <http://127.0.0.1:18886>:
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18886:127.0.0.1:38886 agent@SERVER_IP
+```
+
+If ssh stops with "cannot listen to port", another program uses that port: take another
+free one, in the command and in the address. On the first visit 1ma asks for a one-time
+code: `1ma access pair` on the server, as `agent`, prints it.
 
 ## 6. First task
 

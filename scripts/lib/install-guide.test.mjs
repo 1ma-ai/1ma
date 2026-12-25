@@ -251,3 +251,23 @@ test("the SSH port is opened for the person's own computer only", () => {
   assert.ok(forwards.length > 0);
   for (const forward of forwards) assert.match(forward, /^`?127\.0\.0\.1:\d+:127\.0\.0\.1:38886/u);
 });
+
+test("SSH next to a local 1ma avoids both of its ports and stops when a port is taken", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const section = text.slice(
+    text.indexOf("\n### One computer to a server: SSH"),
+    text.indexOf("\n## 6. "),
+  );
+  const [alone, besideLocal, ...rest] = [
+    ...section.matchAll(/-L 127\.0\.0\.1:(\d+):127\.0\.0\.1:38886/gu),
+  ].map((match) => match[1]);
+  assert.equal(rest.length, 0);
+  assert.equal(alone, "38886");
+  assert.ok(besideLocal);
+  assert.ok(!["38886", "38887"].includes(besideLocal));
+  assert.ok(section.includes(`<http://127.0.0.1:${besideLocal}>`));
+
+  const commands = section.split("\n").filter((line) => line.startsWith("ssh "));
+  assert.equal(commands.length, 2);
+  for (const command of commands) assert.match(command, / -o ExitOnForwardFailure=yes /u);
+});
