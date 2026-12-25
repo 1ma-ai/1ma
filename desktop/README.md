@@ -542,9 +542,8 @@ changing the tag.
     of bb. Errors in 1ma plugins are written in red for text
     (`text-destructive-text`), a long list item is not wider than the page.
 47. Step rows in the chat are readable. bb faded finished steps, groups and
-    turns to 40%; now they keep their own gray color. A step with an error is
-    red as a whole, icon and text, and in a collapsed group only the error count
-    is red. Interrupted and rejected steps are gray.
+    turns to 40%; now they keep their own gray color. Steps with an error, their
+    icons and the error count of a collapsed group are gray too, as in bb.
 48. At startup the server checks `/etc/1ma-managed-sign-in`. Only if the file
     does not exist, sign-in depends on the settings. If the file exists or the
     check failed, sign-in is required and cannot be turned off in Devices.
