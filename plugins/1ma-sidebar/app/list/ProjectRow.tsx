@@ -288,7 +288,7 @@ const PROJECT_THREAD_TREE_EMPTY_STATE_CLASS = "py-0.5 px-2";
 
 interface ProjectThreadTreeGroupProps {
   children: ReactNode;
-  nested?: boolean;
+  depthOffset: number;
   onClickCapture?: ProjectThreadListClickCaptureHandler;
 }
 
@@ -502,15 +502,25 @@ function getThreadNodeStickyLevel({
   return level < SIDEBAR_STICKY_PARENT_DEPTH_CAP ? level : undefined;
 }
 
+// The rows an indented tree hangs from are not pinned, so its first level pins
+// where theirs would.
+function getThreadTreeStickyStyle(depthOffset: number): CSSProperties {
+  return {
+    "--bb-sidebar-sticky-parent-base-top": `calc(var(--bb-sidebar-sticky-project-top) - ${depthOffset} * var(--bb-sidebar-sticky-parent-stride))`,
+  } as CSSProperties;
+}
+
 function ProjectThreadTreeGroup({
   children,
-  nested = false,
+  depthOffset,
   onClickCapture,
 }: ProjectThreadTreeGroupProps) {
+  const isIndented = depthOffset > 0;
   return (
     <div
       data-sidebar-sticky-section=""
-      className={nested ? "relative space-y-px" : "relative space-y-0.5"}
+      className={isIndented ? "relative space-y-px" : "relative space-y-0.5"}
+      style={isIndented ? getThreadTreeStickyStyle(depthOffset) : undefined}
       onClickCapture={onClickCapture}
     >
       {children}
@@ -1851,7 +1861,7 @@ export function SectionThreadTreeItems({
 
   return (
     <ProjectThreadTreeGroup
-      nested={depthOffset > 0}
+      depthOffset={depthOffset}
       onClickCapture={sectionDnd?.onClickCapture}
     >
       {sortableParentKey !== undefined ? (
