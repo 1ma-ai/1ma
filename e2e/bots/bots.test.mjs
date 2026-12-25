@@ -2954,6 +2954,103 @@ describe("1ma-sidebar with the bots block", () => {
     }
   });
 
+  // A task with open subtasks stays pinned while they scroll under it. The
+  // bot's own row scrolls away, so its tasks take the place right under the
+  // block's header, as a project's tasks do under the project's.
+  it("pins a bot's tasks where a project's are pinned, on a desktop and a phone", async () => {
+    const bot = await createBot("Pinned Bot", { role: "Scrolls away" });
+    const root = await startConversation(bot, "[stub:reply root]", projects.alpha);
+    await rename(root, "Bot tree root");
+    const under = (title, parent) =>
+      regularThread(projects.alpha, title, "[stub:reply under]", ["--parent-thread", parent]);
+    const mid = under("Bot tree mid", root);
+    const leaf = under("Bot tree leaf", mid);
+    await Promise.all([root, mid, leaf].map((id) => waitTurns(id, 1)));
+    const trees = {
+      project: [fixture.treeRoot, fixture.treeMids[0], fixture.treeLeaves[0]],
+      bot: [root, mid, leaf],
+    };
+    try {
+      for (const device of Object.keys(DEVICES)) {
+        const { viewport } = DEVICES[device];
+        const context = await browser.newContext({
+          ...DEVICES[device],
+          viewport: { ...viewport, height: 400 },
+          colorScheme: "light",
+        });
+        const page = await context.newPage();
+        const problems = [];
+        page.on("pageerror", (error) => problems.push(error.message));
+        const pinned = {};
+        try {
+          for (const [name, ids] of Object.entries(trees)) {
+            await page.goto(`${server.url}/projects/${projects.alpha}/threads/${ids[2]}`);
+            await page
+              .getByRole("button", { name: "Skip setup" })
+              .click({ timeout: (name === "project" ? 20 : 1) * SECOND })
+              .catch(() => {});
+            if (device === "phone") {
+              await page
+                .getByRole("button", { name: /^toggle sidebar/i })
+                .first()
+                .click();
+            }
+            await expandBot(page, "Pinned Bot");
+            await waitDrawn(page, threadLink(page, ids[2]), `pinned-${name}-${device}`);
+            await page.mouse.move(0, 0);
+            // Half of the leaf goes under the pinned task above it. The sidebar
+            // draws rows as they come near, so the place is found in steps.
+            pinned[name] = await page.evaluate(async (tree) => {
+              const link = (id) => document.querySelector(`a[data-sidebar-thread-id="${id}"]`);
+              const tier = (id) => link(id).closest('[data-sidebar-sticky-tier="parent"]');
+              const row = (id) => link(id).closest("[data-sidebar-rename-row]");
+              const [root, mid, leaf] = tree;
+              const labelOf = '[data-sidebar-sticky-tier="label"]';
+              let section = tier(root).parentElement;
+              while (section.querySelector(labelOf) === null) section = section.parentElement;
+              let scroller = section;
+              while (
+                scroller.scrollHeight <= scroller.clientHeight ||
+                !/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+              ) {
+                scroller = scroller.parentElement;
+              }
+              const box = (element) => element.getBoundingClientRect();
+              const offPlace = () => {
+                const midBottom =
+                  box(scroller).top +
+                  Number.parseFloat(getComputedStyle(tier(mid)).top) +
+                  box(tier(mid)).height;
+                return box(row(leaf)).top + box(row(leaf)).height / 2 - midBottom;
+              };
+              for (let step = 0; step < 20 && Math.abs(offPlace()) >= 1; step += 1) {
+                scroller.scrollBy({ top: offPlace(), behavior: "instant" });
+                await new Promise((resolve) => {
+                  requestAnimationFrame(() => requestAnimationFrame(resolve));
+                });
+              }
+              const gap = (upper, lower) => Math.round(box(lower).top - box(upper).bottom);
+              return {
+                rootUnderHeader: gap(section.querySelector(labelOf), tier(root)),
+                midUnderRoot: gap(tier(root), tier(mid)),
+                leafOffPlace: Math.round(offPlace()),
+              };
+            }, ids);
+            await screenshot(page, `pinned-${name}-${device}`);
+          }
+          assert.equal(pinned.project.leafOffPlace, 0, "the leaf scrolls under its parent");
+          assert.deepEqual(pinned.bot, pinned.project, `the same places on a ${device}`);
+          assert.deepEqual(problems, []);
+        } finally {
+          await context.close();
+        }
+      }
+    } finally {
+      server.bb(["thread", "archive", root]);
+      await rpc("bots.v1.remove", { botId: bot.id });
+    }
+  });
+
   it("draws no block and keeps every conversation in its project when 1ma-bots is disabled", async () => {
     server.bb(["plugin", "disable", BOTS]);
     const { context, page } = await openApp(browser, "light");
