@@ -1,40 +1,74 @@
 # Uninstall 1ma
 
-Remove the app, then delete 1ma's data folder if you don't want to keep your
-threads and settings. Your project folders are not touched.
+Your project folders are not touched. Conversations and settings stay until you delete
+them in the last step.
 
-1. **Quit 1ma.**
-2. **Remove the app.**
-   - Mac: drag **1ma** from Applications to the Trash.
-   - Linux server: stop the 1ma service, then delete the folder it was
-     installed in (the folder with `node_modules/bb-app`).
-3. **Remove the command line tool** (only if you installed it from Settings).
-   Before removing the app, open Settings → General and choose **Remove** next
-   to the command line tool. If the app is already gone, delete the `bb` link
-   1ma created: it is in `~/.local/bin`, `/opt/homebrew/bin`,
-   `/usr/local/bin` or `~/bin` and points into `~/.1ma/bin`. The command is
-   still called `bb`; it gets its own name in a later version of 1ma.
-4. **Delete your data (optional).** Delete `~/.1ma`. It holds your threads,
-   settings, plugins and the worktrees 1ma created, so push any work you want
-   to keep first.
+## First: the Tailscale address
 
-## Удалить 1ma
+Only if you opened 1ma to your phone or other computers through Tailscale. The address
+stays on after 1ma is gone, and would lead to whatever uses the same port next. While 1ma
+still runs, choose Settings → Tailscale → **Remove**, or run `1ma tailscale teardown` on a
+server as the user `agent`.
 
-Удалите приложение, затем папку данных 1ma, если не хотите сохранить треды и
-настройки. Папки ваших проектов не затрагиваются.
+If 1ma is already gone, find the address that leads to port 38886 in
+`tailscale serve status`. `tailscale serve --https=443 off` turns it off: instead of 443, use
+the port from the address if it has one. Leave the other addresses alone.
 
-1. **Выйдите из 1ma.**
-2. **Удалите приложение.**
-   - Mac: перетащите **1ma** из «Программ» в Корзину.
-   - Linux-сервер: остановите службу 1ma и удалите папку, в которую он был
-     установлен (папка с `node_modules/bb-app`).
-3. **Удалите инструмент командной строки** (только если ставили его из
-   настроек). До удаления приложения откройте Settings → General и нажмите
-   **Remove** рядом с инструментом командной строки. Если приложения уже нет,
-   удалите ссылку `bb`, которую создал 1ma: она лежит в `~/.local/bin`,
-   `/opt/homebrew/bin`, `/usr/local/bin` или `~/bin` и указывает в
-   `~/.1ma/bin`. Команда пока называется `bb`, своё имя она получит в одной из
-   следующих версий 1ma.
-4. **Удалите данные (по желанию).** Удалите `~/.1ma`. Там треды, настройки,
-   плагины и рабочие копии, созданные 1ma, поэтому сначала отправьте нужные
-   изменения в свои репозитории.
+## Mac
+
+1. If you installed the command line tool, open Settings → General and choose **Remove**
+   next to it.
+2. Quit 1ma and drag it from Applications to the Trash.
+
+If the app is already gone, delete the links `1ma` and `bb` that point into `~/.1ma/bin`.
+They are in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or `~/bin`.
+
+## Server
+
+For an installation made with [INSTALL.md](../INSTALL.md). As an administrator:
+
+```sh
+sudo systemctl disable --now 1ma
+sudo rm /etc/systemd/system/1ma.service
+sudo systemctl daemon-reload
+sudo -u agent sh <<'EOF'
+cd /home/agent/1ma-server || exit 1
+grep -q file:1ma-server- package.json || { echo "Not a 1ma installation, nothing deleted"; exit 1; }
+rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz
+cd .. && rmdir 1ma-server
+EOF
+```
+
+The folder is deleted as `agent`, not as root, so nothing that belongs to someone else can be
+deleted with it.
+
+If `rmdir` says that the folder is not empty, look at what is left in it first.
+
+## Linux computer
+
+```sh
+systemctl --user disable --now 1ma
+rm ~/.config/systemd/user/1ma.service
+systemctl --user daemon-reload
+sh <<'EOF'
+cd ~/1ma-server || exit 1
+grep -q file:1ma-server- package.json || { echo "Not a 1ma installation, nothing deleted"; exit 1; }
+rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz
+cd .. && rmdir 1ma-server
+EOF
+```
+
+If `rmdir` says that the folder is not empty, look at what is left in it first.
+
+## The sign-in file
+
+`/etc/1ma-managed-sign-in` makes every 1ma on this machine require sign-in, also one under
+another account. Without the file, that 1ma could open to anyone who can reach it. Delete the
+file only if you are sure that no other 1ma is left here: `sudo rm /etc/1ma-managed-sign-in`.
+If you are not sure, leave it: it does nothing else.
+
+## Your data
+
+`~/.1ma` holds your conversations, settings, plugins and the working copies 1ma created.
+On a server it is `/home/agent/.1ma`. Push any work you want to keep, then delete the
+folder, on a server as the user `agent`. This cannot be undone.

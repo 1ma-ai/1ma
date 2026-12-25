@@ -1,0 +1,307 @@
+// Runs the shell blocks of INSTALL.md and docs/uninstall.md in a temporary home,
+// with the network, npm, sudo and systemd replaced by stubs.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+function shellBlock(file, heading) {
+  const text = readFileSync(path.join(root, file), "utf8");
+  const start = text.indexOf(`\n${heading}\n`);
+  assert.notEqual(start, -1, `${file} has no "${heading}"`);
+  const block = /```sh\n([\s\S]*?)```/u.exec(text.slice(start));
+  assert.ok(block, `${file} has no shell block under "${heading}"`);
+  return block[1];
+}
+
+const STUBS = {
+  curl: `case "$*" in
+  *server-version.json) echo '  "version": "1.2.3"' ;;
+  *SHA256SUMS) echo "0  1ma-server-1.2.3.tgz" ;;
+  *.tgz) touch 1ma-server-1.2.3.tgz ;;
+  *) exit 1 ;;
+esac`,
+  npm: `case "$1" in
+  init) echo '{}' > package.json ;;
+  install)
+    printf '{\\n  "dependencies": {\\n    "bb-app": "file:1ma-server-1.2.3.tgz"\\n  }\\n}\\n' > package.json
+    mkdir -p node_modules/.bin && touch package-lock.json node_modules/.bin/bb-app ;;
+esac`,
+  sha256sum: "cat > /dev/null",
+  systemctl: "exit 0",
+};
+
+function computer(stubs = STUBS) {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "install-guide-")));
+  const bin = path.join(home, "stubs");
+  mkdirSync(bin);
+  for (const [name, body] of Object.entries(stubs)) {
+    writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(path.join(bin, name), 0o755);
+  }
+  const run = (script) =>
+    spawnSync("bash", ["-c", script], {
+      cwd: home,
+      encoding: "utf8",
+      env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+    });
+  return { home, run };
+}
+
+function install({ home, run }) {
+  const before = new Set(readdirSync(home));
+  const result = run(shellBlock("INSTALL.md", "### Install 1ma"));
+  assert.equal(result.status, 0, result.stderr);
+  const units = path.join(home, ".config/systemd/user");
+  mkdirSync(units, { recursive: true });
+  writeFileSync(path.join(units, "1ma.service"), "");
+  return readdirSync(home).filter((name) => !before.has(name) && name !== ".config");
+}
+
+const uninstall = ({ run }) => run(shellBlock("docs/uninstall.md", "## Linux computer"));
+
+test("the service block for a Linux computer works when copied from the raw file", () => {
+  const machine = computer({ ...STUBS, systemctl: 'echo "$*" >> "$HOME/systemctl.log"' });
+
+  const result = machine.run(shellBlock("INSTALL.md", "### Linux"));
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  const unit = readFileSync(path.join(machine.home, ".config/systemd/user/1ma.service"), "utf8");
+  assert.match(unit, /^\[Unit\]\n/u);
+  assert.match(unit, /\nWantedBy=default\.target\n$/u);
+  assert.equal(
+    readFileSync(path.join(machine.home, "systemctl.log"), "utf8"),
+    "--user daemon-reload\n--user enable --now 1ma\n",
+  );
+});
+
+test("no command block is indented, so it can be copied from the raw file", () => {
+  for (const file of ["INSTALL.md", "docs/uninstall.md"]) {
+    assert.doesNotMatch(readFileSync(path.join(root, file), "utf8"), /^[ \t]+```/mu, file);
+  }
+});
+
+test("installing and removing 1ma leaves the person's checkout in ~/1ma alone", () => {
+  const machine = computer();
+  const checkout = path.join(machine.home, "1ma");
+  mkdirSync(path.join(checkout, ".git"), { recursive: true });
+  writeFileSync(path.join(checkout, "package.json"), '{"name":"theirs"}');
+  writeFileSync(path.join(checkout, "unpushed.txt"), "work");
+
+  const created = install(machine);
+  uninstall(machine);
+
+  assert.deepEqual(readdirSync(checkout).sort(), [".git", "package.json", "unpushed.txt"]);
+  assert.equal(readFileSync(path.join(checkout, "package.json"), "utf8"), '{"name":"theirs"}');
+  assert.equal(created.length, 1);
+  assert.equal(existsSync(path.join(machine.home, created[0])), false);
+});
+
+test("removing 1ma keeps a file the person put into its folder", () => {
+  const machine = computer();
+  const [folder] = install(machine);
+  const notes = path.join(machine.home, folder, "notes.txt");
+  writeFileSync(notes, "work");
+
+  uninstall(machine);
+
+  assert.equal(readFileSync(notes, "utf8"), "work");
+  assert.deepEqual(readdirSync(path.dirname(notes)), ["notes.txt"]);
+});
+
+const PROJECT = {
+  "package.json": '{"name":"theirs"}',
+  "package-lock.json": "{}",
+  "node_modules/patched.js": "work",
+};
+
+function writeProject(folder) {
+  mkdirSync(path.join(folder, "node_modules"), { recursive: true });
+  for (const [name, text] of Object.entries(PROJECT)) writeFileSync(path.join(folder, name), text);
+}
+
+function assertProjectUntouched(folder) {
+  assert.deepEqual(readdirSync(folder).sort(), [
+    "node_modules",
+    "package-lock.json",
+    "package.json",
+  ]);
+  for (const [name, text] of Object.entries(PROJECT)) {
+    assert.equal(readFileSync(path.join(folder, name), "utf8"), text);
+  }
+}
+
+for (const linked of [false, true]) {
+  test(`installing stops at a project already in the 1ma folder${linked ? ", also behind a link" : ""}`, () => {
+    const machine = computer();
+    const [folder] = install(computer());
+    const project = path.join(machine.home, linked ? "project" : folder);
+    writeProject(project);
+    if (linked) symlinkSync(project, path.join(machine.home, folder));
+    const before = readdirSync(machine.home);
+
+    const result = machine.run(shellBlock("INSTALL.md", "### Install 1ma"));
+
+    assert.notEqual(result.status, 0);
+    assertProjectUntouched(project);
+    assert.deepEqual(readdirSync(machine.home), before);
+  });
+}
+
+// The stub sudo marks who runs a command, and only root may delete outside the agent's home.
+const asAgentOnlyAtHome = (command, changedFolder) => `if [ "$RUN_AS" = agent ]; then
+  case "$(cd "${changedFolder}" && pwd -P)/" in "$AGENT_HOME"/*) ;; *) echo "Permission denied" >&2; exit 1 ;; esac
+fi
+exec /usr/bin/${command} "$@"`;
+
+const SERVER_STUBS = {
+  ...STUBS,
+  sudo: `RUN_AS=root
+if [ "$1" = -u ]; then RUN_AS=$2; shift 2; fi
+export RUN_AS
+exec "$@"`,
+  rm: asAgentOnlyAtHome("rm", "."),
+  rmdir: asAgentOnlyAtHome("rmdir", '$(dirname "$1")'),
+};
+
+function server() {
+  const machine = computer(SERVER_STUBS);
+  const agentHome = path.join(machine.home, "agent");
+  const units = path.join(machine.home, "units");
+  mkdirSync(agentHome);
+  mkdirSync(units);
+  writeFileSync(path.join(units, "1ma.service"), "");
+  const block = shellBlock("docs/uninstall.md", "## Server")
+    .replaceAll("/home/agent", agentHome)
+    .replaceAll("/etc/systemd/system", units)
+    .replaceAll("/etc/1ma-managed-sign-in", path.join(units, "sign-in"));
+  return {
+    ...machine,
+    agentHome,
+    uninstall: () => machine.run(`export AGENT_HOME=${agentHome}\n${block}`),
+  };
+}
+
+function installOnServer(folder) {
+  writeProject(folder);
+  writeFileSync(
+    path.join(folder, "package.json"),
+    '{\n  "dependencies": {\n    "bb-app": "file:1ma-server-1.2.3.tgz"\n  }\n}\n',
+  );
+}
+
+test("removing 1ma from a server deletes its folder", () => {
+  const machine = server();
+  installOnServer(path.join(machine.agentHome, "1ma-server"));
+
+  const result = machine.uninstall();
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(machine.agentHome), []);
+});
+
+test("removing 1ma from a server keeps sign-in required for another 1ma there", () => {
+  const machine = server();
+  installOnServer(path.join(machine.agentHome, "1ma-server"));
+  const signIn = path.join(machine.home, "units", "sign-in");
+  writeFileSync(signIn, "");
+
+  const result = machine.uninstall();
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(signIn), true);
+});
+
+test("removing 1ma from a server cannot delete what the agent user may not", () => {
+  const machine = server();
+  const elsewhere = path.join(machine.home, "elsewhere");
+  installOnServer(elsewhere);
+  symlinkSync(elsewhere, path.join(machine.agentHome, "1ma-server"));
+  const before = readdirSync(elsewhere);
+
+  machine.uninstall();
+
+  assert.deepEqual(readdirSync(elsewhere), before);
+});
+
+for (const linked of [false, true]) {
+  const where = linked ? "behind a link at ~/1ma-server" : "in ~/1ma-server";
+
+  test(`removing 1ma leaves a project ${where} alone on a computer`, () => {
+    const machine = computer();
+    const project = path.join(machine.home, linked ? "project" : "1ma-server");
+    writeProject(project);
+    if (linked) symlinkSync(project, path.join(machine.home, "1ma-server"));
+
+    uninstall(machine);
+
+    assertProjectUntouched(project);
+  });
+
+  test(`removing 1ma leaves a project ${where} alone on a server`, () => {
+    const machine = server();
+    const project = path.join(machine.agentHome, linked ? "project" : "1ma-server");
+    writeProject(project);
+    if (linked) symlinkSync(project, path.join(machine.agentHome, "1ma-server"));
+
+    machine.uninstall();
+
+    assertProjectUntouched(project);
+  });
+}
+
+test("sign-in is required before 1ma first starts where others could reach it", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const marker = "sudo touch /etc/1ma-managed-sign-in";
+
+  const service = shellBlock("INSTALL.md", "### Keep it running");
+  assert.match(service, /^set -e\n/u);
+  assert.notEqual(service.indexOf(marker), -1);
+  assert.ok(service.indexOf(marker) < service.indexOf("systemctl enable --now 1ma"));
+
+  const computerSection = text.slice(text.indexOf("\n## 2. "), text.indexOf("\n### Mac "));
+  assert.ok(computerSection.includes(marker));
+});
+
+test("the SSH port is opened for the person's own computer only", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const forwards = [...text.matchAll(/-L (\S+)/gu)].map((match) => match[1]);
+  assert.ok(forwards.length > 0);
+  for (const forward of forwards) assert.match(forward, /^`?127\.0\.0\.1:\d+:127\.0\.0\.1:38886/u);
+});
+
+test("SSH next to a local 1ma avoids both of its ports and stops when a port is taken", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const section = text.slice(
+    text.indexOf("\n### One computer to a server: SSH"),
+    text.indexOf("\n## 6. "),
+  );
+  const [alone, besideLocal, ...rest] = [
+    ...section.matchAll(/-L 127\.0\.0\.1:(\d+):127\.0\.0\.1:38886/gu),
+  ].map((match) => match[1]);
+  assert.equal(rest.length, 0);
+  assert.equal(alone, "38886");
+  assert.ok(besideLocal);
+  assert.ok(!["38886", "38887"].includes(besideLocal));
+  assert.ok(section.includes(`<http://127.0.0.1:${besideLocal}>`));
+
+  const commands = section.split("\n").filter((line) => line.startsWith("ssh "));
+  assert.equal(commands.length, 2);
+  for (const command of commands) assert.match(command, / -o ExitOnForwardFailure=yes /u);
+});

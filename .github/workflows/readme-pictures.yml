@@ -1,0 +1,66 @@
+name: README pictures
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: readme-pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PLAYWRIGHT_VERSION: 1.55.0
+
+jobs:
+  pictures:
+    name: Pictures of the released 1ma with invented work
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Choose the scratch directories
+        run: |
+          {
+            echo "E2E_ROOT=$RUNNER_TEMP/readme"
+            echo "E2E_PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright"
+            echo "README_SERVER_DIR=$RUNNER_TEMP/server"
+          } >> "$GITHUB_ENV"
+      - name: Install the newest 1ma server and the agents' own programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --json tagName --jq '[.[].tagName | select(startswith("desktop/v"))][0]')"
+          mkdir -p "$README_SERVER_DIR" "$RUNNER_TEMP/download"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '1ma-server-*.tgz' --dir "$RUNNER_TEMP/download"
+          echo '{"name":"readme-server","private":true}' > "$README_SERVER_DIR/package.json"
+          npm install --prefix "$README_SERVER_DIR" --no-audit --no-fund "$RUNNER_TEMP"/download/1ma-server-*.tgz
+          npm install --global --no-audit --no-fund @anthropic-ai/claude-code @openai/codex
+      - name: Install Chromium for Playwright
+        run: |
+          mkdir -p "$E2E_PLAYWRIGHT_DIR"
+          cd "$E2E_PLAYWRIGHT_DIR"
+          npm init -y
+          npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y fonts-inter
+      - name: Take the pictures
+        run: |
+          node e2e/readme/shoot.mjs en
+          node e2e/readme/shoot.mjs ru
+      - name: Server log
+        if: failure()
+        run: tail -n 200 "$E2E_ROOT"/*/*.log "$E2E_ROOT"/*/scene/data/logs/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: readme-pictures
+          path: ${{ runner.temp }}/readme/*/pictures
+          retention-days: 3

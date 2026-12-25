@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
+import { MAC_WINDOW_BUTTONS } from "../lib/mac-app.mjs";
 import { STUB_MODEL, STUB_PROVIDER, waitFor } from "../lib/servers.mjs";
 import {
   BOTS,
@@ -56,7 +57,6 @@ import {
   gapAbove,
   iconOf,
   launch,
-  MAC_WINDOW_BUTTONS,
   pageTitleLeft,
   parentRowGeometry,
   openApp,
