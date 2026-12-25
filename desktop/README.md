@@ -552,16 +552,17 @@ changing the tag.
 49. In Settings → Providers you can sign in to Claude Code or Codex also after
     the first setup. The Sign in button and the sign-in form are the same as at
     the first run.
-50. 1ma on a Mac takes the whole window. There bb draws the application as a
-    card inside a window frame: strips on the left, right and bottom and a row at
-    the top. Now, as in a browser, the sidebar runs the full height of the
-    window, and one line separates it from the chat. The window buttons stand in
-    one row with the sidebar button and the "back" and "forward" arrows; what
-    navigation puts into the top row of the sidebar (New task in the icon rail)
-    gets its own row below. When only the icon rail is left of the sidebar, the
-    page title starts after the sidebar button. The tabs of a right panel opened
-    to full width also start after it: in a regular window, in full screen and
-    in the browser. The bb frame code stays, it is not turned on.
+50. Without the icon rail 1ma on a Mac takes the whole window. There bb draws the
+    application as a card inside a window frame: strips on the left, right and
+    bottom and a row at the top. When the navigation is a list, the sidebar now
+    runs the full height of the window, as in a browser, and one line separates
+    it from the chat. The window buttons stand in one row with the sidebar button
+    and the "back" and "forward" arrows; what a page puts into the top row of the
+    sidebar (the search in Settings) gets its own row below. With the icon rail
+    bb's frame stays: without its top row the edge of the rail ran up to the top
+    of the window, through the window buttons. The tabs of a right panel opened
+    to full width start after the sidebar button: in a regular window, in full
+    screen and in a browser.
 51. A queued message arrives even if the sending task was deleted in the
     meantime. bb checked the sender a second time at delivery, so such a message
     did not leave on its own or by "Send now", and its text was lost. Now the
