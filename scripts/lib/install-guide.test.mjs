@@ -266,6 +266,46 @@ for (const linked of [false, true]) {
   });
 }
 
+test("the person never has to log in to the server", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  assert.doesNotMatch(text, /\bssh -t\b/u);
+  assert.doesNotMatch(text, /claude auth login|codex login --/u);
+});
+
+// Without -N and -f the real ssh-keygen stops and asks for a passphrase and a file.
+const SSH_KEYGEN = `key=; asks=yes
+while [ $# -gt 0 ]; do
+  case "$1" in -N) asks=no; shift ;; -f) key=$2; shift ;; esac
+  shift
+done
+[ "$asks" = no ] && [ -n "$key" ] || { echo "Enter passphrase:" >&2; exit 1; }
+mkdir -p "$(dirname "$key")"; echo "private $$" > "$key"; echo "ssh-ed25519 AAAA" > "$key.pub"`;
+
+test("the agent makes the server key without questions and keeps a key that exists", () => {
+  const machine = computer({ ...STUBS, "ssh-keygen": SSH_KEYGEN });
+  const block = shellBlock("INSTALL.md", "## 3. Choose a server");
+  const key = path.join(machine.home, ".ssh/id_ed25519");
+
+  const first = machine.run(block);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /^ssh-ed25519 /mu);
+  const made = readFileSync(key, "utf8");
+
+  const second = machine.run(block);
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(readFileSync(key, "utf8"), made);
+});
+
+// Without -i, ssh-copy-id installs every key the person's SSH agent holds, not this one.
+test("only the key made for this computer is let into the server", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const commands = [...text.matchAll(/\bssh-copy-id\b[^`\n]*/gu)].map((match) => match[0]);
+  assert.ok(commands.length > 0);
+  for (const command of commands) {
+    assert.match(command, /^ssh-copy-id -i ~\/\.ssh\/id_ed25519\.pub root@SERVER_IP$/u);
+  }
+});
+
 test("sign-in is required before 1ma first starts where others could reach it", () => {
   const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
   const marker = "sudo touch /etc/1ma-managed-sign-in";
