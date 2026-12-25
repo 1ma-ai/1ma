@@ -61,8 +61,12 @@ On a computer go to step 2, on a server to step 3.
 
 ## 2. On a computer
 
-If other people have accounts on this computer, they can open 1ma too. Then turn on sign-in
-right after the installation, as in step 5, point 3.
+If other people have accounts on this computer, they could open 1ma too, read the person's
+files and run commands. Then, before the installation, **Person:** run
+`sudo touch /etc/1ma-managed-sign-in`. With this file 1ma requires sign-in from its first
+start.
+
+Check: `ls /etc/1ma-managed-sign-in` prints the name. If it does not, stop here.
 
 ### Mac with an Apple chip
 
@@ -113,7 +117,8 @@ Everything runs under the person's own account.
    ```
 
 Check, after a minute: `curl -fsS -o /dev/null http://127.0.0.1:38886 && echo OK`
-prints `OK`. **Person:** open <http://localhost:38886> in the browser. For a phone go to
+prints `OK`. **Person:** open <http://localhost:38886> in the browser. If it asks for a
+one-time code, `~/1ma-server/node_modules/.bin/1ma access pair` prints it. For a phone go to
 step 5, otherwise to step 6.
 
 ## 3. Choose a server
@@ -233,9 +238,12 @@ Check: `sha256sum` printed `OK`, and `~/1ma-server/node_modules/.bin/bb-app --he
 
 ### Keep it running
 
-As `ADMIN`:
+Whoever opens 1ma can read files and run commands. The file that the block creates first
+makes 1ma require sign-in from its first start. As `ADMIN`:
 
 ```sh
+set -e
+sudo touch /etc/1ma-managed-sign-in
 sudo tee /etc/systemd/system/1ma.service > /dev/null <<'EOF'
 [Unit]
 Description=1ma
@@ -257,19 +265,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now 1ma
 ```
 
 Check, after a minute: `curl -fsS -o /dev/null http://127.0.0.1:38886 && echo OK`
-prints `OK`, and `ss -ltn | grep 38886` shows `127.0.0.1`, not `0.0.0.0`.
-
-### Require sign-in
-
-Whoever opens 1ma can read files and run commands, so it must ask every device to sign in
-before anyone opens it from outside. As `agent`:
-
-```sh
-1ma settings experiment serverRoutes true
-1ma access require-sign-in on
-```
-
-Check: `1ma access require-sign-in` says it is on. If it is not, stop here.
+prints `OK`, `ss -ltn | grep 38886` shows `127.0.0.1`, not `0.0.0.0`, and
+`1ma access require-sign-in`, as `agent`, says it is on. If it is not, run
+`sudo systemctl disable --now 1ma` and stop here.
 
 ### Sign in to the agents
 
@@ -364,6 +362,8 @@ Check: the agent answers. Then tell the person, in a few lines:
 - **Update.** 1ma finds new versions itself: Settings → Updates.
 - **Add another computer.** Set up step 5 first, then Settings → Machines → **Add a
   machine**. Its agents then work from the same 1ma.
+- **A new device, or 1ma asks to sign in again.** `1ma access pair` on the server, as
+  `agent`, prints a new code.
 - **Restart on a server.** `sudo systemctl restart 1ma`. This stops the tasks that are
   running.
 - **Logs on a server.** `sudo journalctl -u 1ma -n 100`.

@@ -38,7 +38,9 @@ const STUBS = {
 esac`,
   npm: `case "$1" in
   init) echo '{}' > package.json ;;
-  install) mkdir -p node_modules/.bin && touch package-lock.json node_modules/.bin/bb-app ;;
+  install)
+    printf '{\\n  "dependencies": {\\n    "bb-app": "file:1ma-server-1.2.3.tgz"\\n  }\\n}\\n' > package.json
+    mkdir -p node_modules/.bin && touch package-lock.json node_modules/.bin/bb-app ;;
 esac`,
   sha256sum: "cat > /dev/null",
   systemctl: "exit 0",
@@ -165,7 +167,8 @@ function server() {
   writeFileSync(path.join(units, "1ma.service"), "");
   const block = shellBlock("docs/uninstall.md", "## Server")
     .replaceAll("/home/agent", agentHome)
-    .replaceAll("/etc/systemd/system", units);
+    .replaceAll("/etc/systemd/system", units)
+    .replaceAll("/etc/1ma-managed-sign-in", path.join(units, "sign-in"));
   return {
     ...machine,
     agentHome,
@@ -173,9 +176,17 @@ function server() {
   };
 }
 
+function installOnServer(folder) {
+  writeProject(folder);
+  writeFileSync(
+    path.join(folder, "package.json"),
+    '{\n  "dependencies": {\n    "bb-app": "file:1ma-server-1.2.3.tgz"\n  }\n}\n',
+  );
+}
+
 test("removing 1ma from a server deletes its folder", () => {
   const machine = server();
-  writeProject(path.join(machine.agentHome, "1ma-server"));
+  installOnServer(path.join(machine.agentHome, "1ma-server"));
 
   const result = machine.uninstall();
 
@@ -185,21 +196,57 @@ test("removing 1ma from a server deletes its folder", () => {
 
 test("removing 1ma from a server cannot delete what the agent user may not", () => {
   const machine = server();
-  const service = path.join(machine.home, "other-service");
-  writeProject(service);
-  symlinkSync(service, path.join(machine.agentHome, "1ma-server"));
+  const elsewhere = path.join(machine.home, "elsewhere");
+  installOnServer(elsewhere);
+  symlinkSync(elsewhere, path.join(machine.agentHome, "1ma-server"));
+  const before = readdirSync(elsewhere);
 
   machine.uninstall();
 
-  assertProjectUntouched(service);
+  assert.deepEqual(readdirSync(elsewhere), before);
 });
 
-test("a server asks for sign-in before the guide opens it from another device", () => {
-  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
-  const required = text.indexOf("1ma access require-sign-in on");
-  assert.notEqual(required, -1);
-  assert.ok(required < text.indexOf("\n## 5. "));
+for (const linked of [false, true]) {
+  const where = linked ? "behind a link at ~/1ma-server" : "in ~/1ma-server";
 
+  test(`removing 1ma leaves a project ${where} alone on a computer`, () => {
+    const machine = computer();
+    const project = path.join(machine.home, linked ? "project" : "1ma-server");
+    writeProject(project);
+    if (linked) symlinkSync(project, path.join(machine.home, "1ma-server"));
+
+    uninstall(machine);
+
+    assertProjectUntouched(project);
+  });
+
+  test(`removing 1ma leaves a project ${where} alone on a server`, () => {
+    const machine = server();
+    const project = path.join(machine.agentHome, linked ? "project" : "1ma-server");
+    writeProject(project);
+    if (linked) symlinkSync(project, path.join(machine.agentHome, "1ma-server"));
+
+    machine.uninstall();
+
+    assertProjectUntouched(project);
+  });
+}
+
+test("sign-in is required before 1ma first starts where others could reach it", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const marker = "sudo touch /etc/1ma-managed-sign-in";
+
+  const service = shellBlock("INSTALL.md", "### Keep it running");
+  assert.match(service, /^set -e\n/u);
+  assert.notEqual(service.indexOf(marker), -1);
+  assert.ok(service.indexOf(marker) < service.indexOf("systemctl enable --now 1ma"));
+
+  const computerSection = text.slice(text.indexOf("\n## 2. "), text.indexOf("\n### Mac "));
+  assert.ok(computerSection.includes(marker));
+});
+
+test("the SSH port is opened for the person's own computer only", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
   const forwards = [...text.matchAll(/-L (\S+)/gu)].map((match) => match[1]);
   assert.ok(forwards.length > 0);
   for (const forward of forwards) assert.match(forward, /^`?127\.0\.0\.1:\d+:127\.0\.0\.1:38886/u);

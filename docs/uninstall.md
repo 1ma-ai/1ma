@@ -30,12 +30,17 @@ For an installation made with [INSTALL.md](../INSTALL.md). As an administrator:
 sudo systemctl disable --now 1ma
 sudo rm /etc/systemd/system/1ma.service
 sudo systemctl daemon-reload
-sudo -u agent sh -c 'cd /home/agent/1ma-server && rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz'
-sudo -u agent rmdir /home/agent/1ma-server
+sudo rm -f /etc/1ma-managed-sign-in
+sudo -u agent sh <<'EOF'
+cd /home/agent/1ma-server || exit 1
+grep -q file:1ma-server- package.json || { echo "Not a 1ma installation, nothing deleted"; exit 1; }
+rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz
+cd .. && rmdir 1ma-server
+EOF
 ```
 
-The last two lines run as `agent`, not as root, so they cannot delete anything that belongs
-to someone else.
+The folder is deleted as `agent`, not as root, so nothing that belongs to someone else can be
+deleted with it.
 
 If `rmdir` says that the folder is not empty, look at what is left in it first.
 
@@ -45,11 +50,20 @@ If `rmdir` says that the folder is not empty, look at what is left in it first.
 systemctl --user disable --now 1ma
 rm ~/.config/systemd/user/1ma.service
 systemctl --user daemon-reload
-cd ~/1ma-server && rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz
-cd ~ && rmdir ~/1ma-server
+sh <<'EOF'
+cd ~/1ma-server || exit 1
+grep -q file:1ma-server- package.json || { echo "Not a 1ma installation, nothing deleted"; exit 1; }
+rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz
+cd .. && rmdir 1ma-server
+EOF
 ```
 
 If `rmdir` says that the folder is not empty, look at what is left in it first.
+
+## The sign-in file on a computer
+
+If you created `/etc/1ma-managed-sign-in` and nobody else uses 1ma on this computer, delete
+it: `sudo rm /etc/1ma-managed-sign-in`.
 
 ## Your data
 
