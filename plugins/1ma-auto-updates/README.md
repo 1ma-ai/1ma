@@ -1,62 +1,64 @@
 # 1ma Auto Updates
 
-Серверный плагин 1ma: ставит обновления CLI провайдеров (Codex, Claude Code и
-других, которыми управляет bb) и обновления плагинов, только когда ничего не
-работает. Заменяет автоматизации со скриптом обновлений на каждой машине.
+A 1ma server plugin: it installs updates of provider CLIs (Codex, Claude Code and
+others that bb manages) and plugin updates, only when nothing is running. It
+replaces automations with an update script on each machine.
 
-## Как работает
+## How it works
 
-- Раз в 15 минут (`*/15 * * * *`) проверяет, что 15 минут не было ни хода, ни
-  его завершения или сбоя (события `thread.active`, `thread.idle`,
-  `thread.failed`), и что сейчас ничего не работает: ни одна задача, включая
-  скрытые и архивные, не стартует и не работает, нет фоновых агентов, фоновых
-  команд и workflow. Список задач, который не удалось прочитать, считается
-  занятым. Фоновая команда может сама вызывать CLI провайдера, поэтому тоже
-  считается работой.
-- Собирает работу: для каждой подключённой постоянной машины — провайдеры, у
-  которых bb предлагает действие `update` (новые CLI не ставит), и плагины с
-  `updateState.outcome === "update-available"` по последней проверке bb.
-  Плагины из репозитория 1ma (`git:https://github.com/1ma-ai/1ma…`)
-  обновляются по настройке **Update 1ma plugins**, все остальные — только по
-  отдельной настройке **Update plugins from other sources**, выключенной по
-  умолчанию: их обновления приходят без проверки 1ma.
-- Ставит обновления по одному, себя — последним. Перед каждым открывает окно:
-  хук `message.dispatch` отвечает `wait` новым сообщениям (с `sendAt` через
-  30 секунд, в причине — что именно ставится), через 5 секунд ещё раз
-  проверяет задачи и, если что-то успело начаться, закрывает окно и оставляет
-  это и все следующие обновления до следующего прохода. Окно держится, пока
-  идёт установка, без собственного срока: установку CLI bb сам прерывает
-  через 15 минут. После каждой установки окно закрывается, и core сразу
-  отправляет придержанные сообщения (`experimental_hooks.recheck`).
-- Сбой одного обновления не мешает остальным; итог прохода (поставлено, не
-  удалось, отложено) пишется в журнал плагина.
+- Every 15 minutes (`*/15 * * * *`) it checks that for 15 minutes there was no
+  turn and no turn completion or failure (the `thread.active`, `thread.idle`,
+  `thread.failed` events), and that nothing is running now: no task, including
+  hidden and archived ones, is starting or working, and there are no background
+  agents, background commands or workflows. A task list that could not be read
+  counts as busy. A background command can call a provider CLI itself, so it
+  also counts as work.
+- It collects the work: for each connected permanent machine, the providers for
+  which bb offers the `update` action (it does not install new CLIs), and the
+  plugins with `updateState.outcome === "update-available"` from the last bb
+  check. Plugins from the 1ma repository (`git:https://github.com/1ma-ai/1ma…`)
+  are updated according to the **Update 1ma plugins** setting; all others only
+  by the separate **Update plugins from other sources** setting, off by default:
+  their updates arrive without a 1ma check.
+- It installs updates one at a time, itself last. Before each one it opens a
+  window: the `message.dispatch` hook answers `wait` to new messages (with
+  `sendAt` in 30 seconds; the reason says what exactly is being installed),
+  after 5 seconds it checks the tasks once more and, if something managed to
+  start, closes the window and leaves this and all following updates until the
+  next pass. The window is held while the installation runs, without a time
+  limit of its own: bb itself interrupts a CLI installation after 15 minutes.
+  After each installation the window closes, and the core immediately sends the
+  held messages (`experimental_hooks.recheck`).
+- A failure of one update does not stop the others; the result of the pass
+  (installed, failed, postponed) is written to the plugin log.
 
-## Чего плагин не может
+## What the plugin cannot do
 
-Кнопка **Send now** у придержанного сообщения по замыслу bb обходит хуки всех
-плагинов: так пользователь сам решает отправить сразу. Причина ожидания
-предупреждает, что такое сообщение может застать CLI недоустановленным. Все
-остальные пути запуска хода (обычная отправка, Provider Retry и его
-продолжение после перезапуска, сообщения между задачами) проходят через хук.
+By bb design, the **Send now** button on a held message bypasses the hooks of all
+plugins: this is how the user decides to send at once. The waiting reason warns
+that such a message may find the CLI half installed. All other ways to start a
+turn (ordinary sending, Provider Retry and its continuation after a restart,
+messages between tasks) go through the hook.
 
-## Настройки
+## Settings
 
-- **Update provider CLIs** — по умолчанию включено.
-- **Update 1ma plugins** — по умолчанию включено. На Linux-сервере владельца
-  выключено: плагины туда выкладывает `scripts/release-linux.mjs`, а установка
-  из git собирает их вне лимита heavy.
-- **Update plugins from other sources** — по умолчанию выключено.
+- **Update provider CLIs**: on by default.
+- **Update 1ma plugins**: on by default. It is off on a Linux server where
+  `scripts/release-linux.mjs` rolls out the plugins: installing from git builds
+  them outside the heavy limit.
+- **Update plugins from other sources**: off by default.
 
-## Разработка
+## Development
 
 ```sh
-pnpm install            # из корня репозитория
+pnpm install            # from the repository root
 pnpm --filter bb-plugin-1ma-auto-updates run typecheck
 pnpm --filter bb-plugin-1ma-auto-updates run test
 pnpm --filter bb-plugin-1ma-auto-updates run build   # bb plugin build → dist/
 ```
 
-Логика (`auto-updates.ts`) проверяется с поддельными зависимостями, связка с
-bb (`server.ts`) — на `createFakePluginHost` из `@get-bb/plugin-sdk/testing`.
+The logic (`auto-updates.ts`) is tested with fake dependencies, the wiring to bb
+(`server.ts`) on `createFakePluginHost` from `@get-bb/plugin-sdk/testing`.
 
-0.2.2 (02.12.2026) — разговор с агентом в интерфейсе и справке называется задачей.
+0.2.2 (02.12.2026): a conversation with an agent is called a task in the
+interface and help.

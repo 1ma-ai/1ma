@@ -1,20 +1,20 @@
 # 1ma Brand
 
-Плагин заменяет бренд bb на 1ma внутри окна: заголовок, favicon, иконку
-приложения в PWA-манифесте и apple-touch-icon, логотип. Решение и границы описаны в
-`docs/adr/0003-branding-as-plugin.md`.
+The plugin replaces the bb brand with 1ma inside the window: title, favicon, the
+app icon in the PWA manifest and apple-touch-icon, logo. The decision and its
+limits are described in `docs/adr/0003-branding-as-plugin.md`.
 
-## Файлы
+## Files
 
-- `brand.ts` — константы бренда, DOM-признаки bb, на которые опирается плагин,
-  и чистые функции (заголовок, распознавание логотипа, манифест).
-- `rebrand.ts` — content script: наблюдатели и замены в документе.
-- `server.ts` — HTTP-маршруты с ассетами и манифестом.
-- `assets/` — человечек в векторе, логотип «1ma», favicon, иконки приложения. Все файлы собирает
-  `scripts/brand/make-icons.py` из оригиналов в `brand/source/`; руками их
-  не правят (см. `brand/README.md`).
+- `brand.ts`: brand constants, the DOM features of bb that the plugin relies on,
+  and pure functions (title, logo recognition, manifest).
+- `rebrand.ts`: the content script: observers and replacements in the document.
+- `server.ts`: HTTP routes with the assets and the manifest.
+- `assets/`: the figure as a vector, the "1ma" logo, favicon, app icons.
+  `scripts/brand/make-icons.py` builds all files from the originals in
+  `brand/source/`; do not edit them by hand (see `brand/README.md`).
 
-## Разработка
+## Development
 
 ```sh
 pnpm --filter bb-plugin-1ma-brand run test
@@ -22,7 +22,7 @@ pnpm --filter bb-plugin-1ma-brand run build
 bb plugin install ./plugins/1ma-brand
 ```
 
-## История
+## History
 
-0.3.1 (01.11.2026): заголовок окна отслеживается только в `<head>`, а не на всей
-странице, где каждый токен ответа агента запускал проверку.
+0.3.1 (01.11.2026): the window title is watched only in `<head>`, not on the
+whole page, where every token of the agent's reply ran a check.

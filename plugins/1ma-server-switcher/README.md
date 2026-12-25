@@ -1,43 +1,47 @@
 # Mac / Linux server switcher
 
-На компьютере сервер меняется одним нажатием в верхней полосе, сразу за кнопкой
-«свернуть список задач» (как было до 0.3.0). На iPhone — значком внизу
-боковой панели, который открывает список серверов.
+On a computer you change the server with one click in the top bar, right after
+the "collapse task list" button (as it was before 0.3.0). On an iPhone, with an
+icon at the bottom of the sidebar that opens the server list.
 
-## Разработка
+## Development
 
 ```sh
-pnpm install            # из корня репозитория
+pnpm install            # from the repository root
 pnpm --filter 1ma-server-switcher run typecheck
 pnpm --filter 1ma-server-switcher run build   # bb plugin build → dist/
 ```
 
-Компонент получает подключения через публичный хук SDK `experimental_useServers`.
+The component gets the connections through the public SDK hook
+`experimental_useServers`.
 
-## История
+## History
 
-Написан владельцем 1ma (октябрь 2026), перенесён в монорепо без изменений
-поведения. Переименован в `1ma-server-switcher` при ребрендинге 30.10.2026.
+Written for 1ma (October 2026) and moved into the monorepo without changes in
+behaviour. Renamed to `1ma-server-switcher` during the rebranding on 30.10.2026.
 
-0.2.1 (01.11.2026): два сервера с одинаковым коротким именем («Linux prod» и
-«Linux staging») показываются полными именами; положение пересчитывается не чаще
-раза за кадр, а не на каждое изменение страницы; у списка видимая рамка фокуса
-с клавиатуры; тексты собраны в `strings.ts` без изменения формулировок.
+0.2.1 (01.11.2026): two servers with the same short name ("Linux prod" and
+"Linux staging") are shown with full names; the position is recalculated at most
+once per frame, not on every page change; the list has a visible keyboard focus
+ring; texts are collected in `strings.ts` without changing the wording.
 
-0.3.0 (30.11.2026): кнопки серверов внизу боковой панели в 1ma Desktop и на iPhone.
+0.3.0 (30.11.2026): server buttons at the bottom of the sidebar in 1ma Desktop
+and on iPhone.
 
-0.4.0 (01.12.2026): на компьютере переключатель вернулся на прежнее место в
-верхней полосе и прячется, пока список задач свёрнут; на iPhone он стал
-значком внизу боковой панели; надпись о подключении убрана. В обычной
-вкладке браузера плагин ничего не показывает.
+0.4.0 (01.12.2026): on a computer the switcher went back to its old place in the
+top bar and hides while the task list is collapsed; on iPhone it became an icon
+at the bottom of the sidebar; the connection label was removed. In an ordinary
+browser tab the plugin shows nothing.
 
-0.4.1 (02.12.2026): на компьютере переключатель не прячется из-за строк списка
-задач, прокрученных под верхнюю полосу, и не перемеряет весь список, пока агент
-пишет ответ; переименованный сервер сразу проверяется на ширину.
+0.4.1 (02.12.2026): on a computer the switcher does not hide because of task
+list rows scrolled under the top bar, and does not re-measure the whole list
+while an agent writes a reply; a renamed server is checked for width at once.
 
-0.4.2 (02.12.2026): свободное место в верхней полосе определяется по элементам заголовка; прокрутка списка и вывод ответа не меняют положение кнопок серверов. В Desktop без
-обрамлённой верхней полосы (Linux, Windows) с навигацией Rail верхнюю строку
-боковой панели занимает кнопка New thread, поэтому переключатель там не
-показывается, как и в 0.4.0–0.4.1.
+0.4.2 (02.12.2026): the free space in the top bar is determined from the header
+elements; scrolling the list and streaming a reply do not change the position of
+the server buttons. In Desktop without a framed top bar (Linux, Windows) with
+Rail navigation, the New thread button takes the top row of the sidebar, so the
+switcher is not shown there, as in 0.4.0–0.4.1.
 
-0.4.3 (02.12.2026): разговор с агентом в интерфейсе и справке называется задачей.
+0.4.3 (02.12.2026): a conversation with an agent is called a task in the
+interface and help.

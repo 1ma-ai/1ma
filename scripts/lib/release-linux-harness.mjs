@@ -13,8 +13,8 @@ export const test = (name, run) => base(name, { skip: process.platform !== "linu
 const pluginIdModule = new URL("./plugin-id.mjs", import.meta.url).href;
 
 // bb keeps its plugins in a JSON file: { plugins: {id: {source, status, enabled}}, jobs, broken,
-// stuck, deaf, killed, unread, log }. `broken` are folders whose plugin does not start: a move to one is
-// undone, as bb does. `killed` ends the release in the middle of installing that plugin. `unread` lists after
+// stuck, unset, upsets, arrives, deaf, killed, unread, log }. `broken` are folders whose plugin does not start: a move to one is
+// undone, as bb does. `unset` are folders whose plugin starts only after a person configures it. `upsets` maps such a folder to another plugin, which waits for its settings once the first is installed. `arrives` maps one to a plugin { id, source } that a person installs while the release moves the first. `killed` ends the release in the middle of installing that plugin. `unread` lists after
 // such a failed move work, and the next one fails once.
 const BB = `#!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
@@ -25,6 +25,7 @@ const [, action, name] = process.argv.slice(2);
 const save = () => writeFileSync(file, JSON.stringify(server));
 const say = (value) => console.log(JSON.stringify(value));
 const broken = (folder) => (server.broken ?? []).some((part) => folder.includes(part));
+const unset = (folder) => (server.unset ?? []).some((part) => folder.includes(part));
 if (action === "install-jobs") {
   say({ jobs: server.jobs ?? [] });
   if (server.jobs?.length) { server.jobs.pop(); save(); }
@@ -52,6 +53,8 @@ if (action === "install-jobs") {
     save();
     process.kill(0, "SIGKILL");
   }
+  for (const [part, { id: other, source }] of Object.entries(server.arrives ?? {}))
+    if (folder.includes(part)) server.plugins[other] = { source, status: "running" };
   if ((server.deaf ?? []).includes(id)) { save(); process.exit(0); }
   if (broken(folder)) {
     server.failed = true;
@@ -60,7 +63,9 @@ if (action === "install-jobs") {
     console.error(id + " failed to start");
     process.exit(1);
   }
-  server.plugins[id] = { source: "path:" + folder, status: "running", enabled: server.plugins[id]?.enabled ?? true };
+  server.plugins[id] = { source: "path:" + folder, status: unset(folder) ? "needs-configuration" : "running", enabled: server.plugins[id]?.enabled ?? true };
+  for (const [part, other] of Object.entries(server.upsets ?? {}))
+    if (folder.includes(part)) server.plugins[other].status = "needs-configuration";
   save();
 } else if (action === "remove") {
   (server.log ??= []).push("remove " + name);

@@ -1,192 +1,193 @@
-# Переименование bb в 1ma
+# Renaming bb to 1ma
 
-Решение и причины: `docs/adr/0005-desktop-rebrand-at-build-time.md`.
+The decision and the reasons: `docs/adr/0005-desktop-rebrand-at-build-time.md`.
 
-## Что здесь лежит
+## What is here
 
-- `rules.json` — правила: на что меняем (`replacement`), какие каталоги
-  обрабатываем и какие откладываем до следующих этапов (`exclude`,
-  `excludeSegments`), слова облачных служб bb, слова-признаки команды,
-  ручные решения для текстов (`keep` оставляет bb, `replace` заменяет текст,
-  `product` переименовывает каждый bb внутри текста; все действуют как
-  подстроки), точечные правки тестов `testReplace` и `testKeep`, файлы,
-  которые bb генерирует из переименованных исходников (`derived`: подготовка
-  дерева запускает их генератор заново), какие Markdown-файлы
-  переименовываются (`markdown`), какие запускатели npm-пакетов оставляют bb
-  (`packageRunners`), какие слова у одиночного `` `bb` `` называют
-  исполняемый файл (`bareCommand`) и какие имена меняются целиком
-  (`renames`: навыки и плагин навыков Claude); у каждой записи есть причина.
-- Ручное решение можно ограничить одним файлом (`file`) и строкой целиком
-  (`exact`: литерал после обрезки пробелов равен тексту). `${…}` в тексте
-  обозначает подставленное значение шаблона. Запись с `file` падает, если
-  файла нет или текст в нём больше не встречается: после обновления bb её
-  надо пересмотреть.
-- Запись без `file` проверяется по всему bb: подготовка дерева падает, если
-  она ни разу не сработала. В исходнике `keep` срабатывает, когда его текст
-  там встречается; в тесте — только когда без него строка теста или
-  проверка отрицательного утверждения решились бы иначе. `keep`, который
-  совпадает лишь с тестом, где bb и так остаётся (например, как команда),
-  называется лишним.
-- `inventory.json` — опись обработанных строк с названием продукта и словами
-  `thread` и `threads`. Для каждой строки записан результат (`["было"]` — без изменений, `["было", "стало"]` —
-  изменена). Файл генерируется, руками не правится.
-- `images.json` — опись поставляемых картинок (путь и SHA-256 после замены
-  иконок): новая, изменённая или пропавшая картинка останавливает
-  подготовку, пока её не откроют и не перезапишут опись тем же флагом
-  `--update-rebrand-lock`. Файл генерируется, руками не правится.
+- `rules.json`: the rules. What we change to (`replacement`), which folders we
+  process and which we leave for later stages (`exclude`, `excludeSegments`),
+  words of the bb cloud services, words that mark a command, manual decisions
+  for texts (`keep` keeps bb, `replace` replaces the text, `product` renames
+  every bb inside the text; all act as substrings), targeted test edits
+  `testReplace` and `testKeep`, files that bb generates from renamed sources
+  (`derived`: tree preparation runs their generator again), which Markdown
+  files are renamed (`markdown`), which npm package runners keep bb
+  (`packageRunners`), which words next to a single `` `bb` `` mean the
+  executable file (`bareCommand`) and which names change as a whole
+  (`renames`: skills and the Claude skills plugin). Every entry has a reason.
+- A manual decision can be limited to one file (`file`) and to a whole line
+  (`exact`: the literal after trimming spaces equals the text). `${…}` in a
+  text means the substituted value of a template. An entry with `file` fails if
+  the file does not exist or the text is no longer in it: review the entry
+  after a bb update.
+- An entry without `file` is checked against all of bb: tree preparation fails
+  if it never fired. In a source file, `keep` fires when its text occurs there.
+  In a test, it fires only when without it a test line or the check of a
+  negative assertion would be decided differently. A `keep` that matches only a
+  test where bb stays anyway (for example, as a command) is reported as
+  redundant.
+- `inventory.json`: an inventory of the processed lines that contain the
+  product name and the words `thread` and `threads`. The result is recorded for
+  every line (`["before"]` means unchanged, `["before", "after"]` means
+  changed). The file is generated. Do not edit it by hand.
+- `images.json`: an inventory of the shipped pictures (path and SHA-256 after
+  the icon replacement). A new, changed or missing picture stops the
+  preparation until someone opens it and rewrites the inventory with the same
+  `--update-rebrand-lock` flag. The file is generated. Do not edit it by hand.
 
-## Название задачи
+## The name of a task
 
-В интерфейсе, справке и инструкциях агентам один разговор называется
-`task`. Подготовка дерева меняет `thread` и `threads` в тексте с учётом
-регистра. Примеры команд используют `1ma task`. Имена в SDK, поля JSON,
-пути API и ссылки `@thread:…` сохраняют свой смысл. Тексты ошибок, которые
-клиент разбирает буквально, закрепляются правилом `keep` с причиной.
-Опись и проверка изменений при обновлении bb общие для обоих переименований.
+In the interface, the help and the instructions to agents, one conversation is
+called a `task`. Tree preparation changes `thread` and `threads` in text and
+respects letter case. Command examples use `1ma task`. Names in the SDK, JSON
+fields, API paths and `@thread:…` links keep their meaning. Error texts that a
+client parses literally are pinned by a `keep` rule with a reason. The
+inventory and the check of changes on a bb update are shared by both renames.
 
-## Как принимается решение для одного вхождения bb
+## How one occurrence of bb is decided
 
-Шаблонная строка решается целиком: подстановки `${…}` заменяются
-заполнителем.
+A template line is decided as a whole: the `${…}` substitutions are replaced by
+a placeholder.
 
-1. Внутри кода в обратных кавычках (и в строке блока кода Markdown) bb
-   решается по самому коду: команда (`` `bb thread list` ``, код,
-   начинающийся с bb и аргумента, в том числе облачная служба с подкомандой
-   `` `bb connect servers` ``, `` `bb` `` перед словом command или CLI)
-   становится 1ma, остальное остаётся (`` `bb.server` ``, `` `(bb) =>` ``,
-   `` `[bb message from thread:…]` ``). Одиночный `` `bb` `` — это объект API
-   плагина или исполняемый файл; файлом его делают слова вокруг
-   (`bareCommand`: «cannot find `` `bb` ``», «`` `bb` `` executable», «is not on
-   PATH»). Код в обратных кавычках может продолжаться на следующей строке
-   абзаца.
-2. Идентификатор или код: `[bb ...]`, `bb/...`, `bb:имя`, `bb.поле`, `"bb"`
-   в кавычках, `f(bb, ...)`, `(bb) =>`, `bb(`, `bb[`, оператор после bb
-   (`bb === null`, `bb = x`, `bb && y`), `const`/`return`/`typeof`/`await`
-   перед bb, значение флага (`-Namespace Bb`), смешанный регистр `Bb` —
-   остаётся.
-3. Облачная служба bb: дальше идёт account, connect, cloud или ai — остаётся
-   до этапа 2. Подкоманда CLI для неё в коде (`` `bb account login` ``) —
-   команда, правило 1.
-4. Перед bb стоит `usage:` или `command`, после bb идёт `CLI`, `command` —
-   команда терминала, с этапа 3 она 1ma, в том числе заглавное «BB CLI».
-   Но после `npx`, `pnpm exec` и других запускателей npm-пакетов
-   (`npx --package bb-app bb …`) bb — это файл пакета bb-app из npm, он
-   остаётся: пакета 1ma в npm нет.
-5. После bb идёт команда терминала bb, и дальше её подкоманда, флаг,
-   `<параметр>`, варианты через `|`, или перед bb стоит run, use, with, via и
-   похожие, или это строка быстрого старта — команда, становится 1ma. Но «the bb
-   server», «a bb thread» с артиклем впереди — это продукт.
-6. Иначе это название продукта: bb, BB, bb's становятся 1ma, 1ma's
-   («requires bb >=0.38» тоже: это версия самого приложения).
+1. Inside code in backticks (and in a line of a Markdown code block), bb is
+   decided by the code itself: a command (`` `bb thread list` ``, code that
+   starts with bb and an argument, including a cloud service with a subcommand
+   `` `bb connect servers` ``, `` `bb` `` before the word command or CLI)
+   becomes 1ma, the rest stays (`` `bb.server` ``, `` `(bb) =>` ``,
+   `` `[bb message from thread:…]` ``). A single `` `bb` `` is the plugin API
+   object or the executable file; the words around it make it a file
+   (`bareCommand`: "cannot find `` `bb` ``", "`` `bb` `` executable", "is not on
+   PATH"). Code in backticks can continue on the next line of a paragraph.
+2. An identifier or code stays: `[bb ...]`, `bb/...`, `bb:name`, `bb.field`,
+   `"bb"` in quotes, `f(bb, ...)`, `(bb) =>`, `bb(`, `bb[`, an operator after
+   bb (`bb === null`, `bb = x`, `bb && y`), `const`/`return`/`typeof`/`await`
+   before bb, a flag value (`-Namespace Bb`), the mixed case `Bb`.
+3. A bb cloud service: if account, connect, cloud or ai follows, bb stays until
+   stage 2. A CLI subcommand for it in code (`` `bb account login` ``) is a
+   command, rule 1.
+4. If `usage:` or `command` stands before bb, or `CLI` or `command` follows bb,
+   it is the terminal command. Since stage 3 it is 1ma, including the
+   capitalised "BB CLI". But after `npx`, `pnpm exec` and other npm package
+   runners (`npx --package bb-app bb …`), bb is a file of the bb-app package
+   from npm and stays: there is no 1ma package in npm.
+5. If a bb terminal command follows bb, and after it comes its subcommand, a
+   flag, a `<parameter>` or variants separated by `|`, or if run, use, with, via
+   and similar words stand before bb, or it is a quick start line, then it is a
+   command and becomes 1ma. But "the bb server" and "a bb thread" with an
+   article in front mean the product.
+6. Otherwise it is the product name: bb, BB, bb's become 1ma, 1ma's
+   ("requires bb >=0.38" too: this is the version of the application itself).
 
-С этапа 3 команда называется 1ma, и тексты о ней (CLI, введение и главы
-bb guide, документация API плагинов, шаблоны, навыки) переименовываются
-вместе с ней. Остаются bb скрипты установки удалённых машин
-(`apps/server/src/assets/`) и облачные плагины bb (этап 2). Markdown
-переименовывается в `PLUGIN_OVERVIEW.md`, в навыках с их `references/` и в
-главах и системных сообщениях `packages/templates/src/templates/`, из которых
-bb генерирует шаблоны при сборке.
+Since stage 3 the command is called 1ma, and the texts about it (CLI, the
+introduction and chapters of bb guide, the plugin API documentation, templates,
+skills) are renamed together with it. The install scripts for remote machines
+(`apps/server/src/assets/`) and the bb cloud plugins (stage 2) stay bb.
+Markdown is renamed in `PLUGIN_OVERVIEW.md`, in skills with their
+`references/`, and in the chapters and system messages of
+`packages/templates/src/templates/`, from which bb generates templates during
+the build.
 
-Имена из `renames` (навыки `bb-cli`, `bb-plugin-authoring`,
-`bb-theme-authoring` и плагин навыков Claude `bb-global-skills`) меняются
-везде, где имя стоит целиком: строка, равная имени, часть пути
-(`skills/bb-plugin-authoring/references`), `bb-global-skills:bb-cli`,
-упоминание в тексте, во всех JSON, включая `package.json`, и в тестах.
-`bb-cli-reexec` или `bb-global-skills-v1` — другие имена и не меняются.
-Папки навыков из `directories` подготовка дерева переносит последними, а
-пути к ним в файлах сборки вне папок пакетов (`renameFiles`: `turbo.json`,
-`.gitignore`) следуют за переносом.
+The names in `renames` (the skills `bb-cli`, `bb-plugin-authoring`,
+`bb-theme-authoring` and the Claude skills plugin `bb-global-skills`) change
+everywhere the name stands as a whole: a line equal to the name, a part of a
+path (`skills/bb-plugin-authoring/references`), `bb-global-skills:bb-cli`, a
+mention in text, in all JSON including `package.json`, and in tests.
+`bb-cli-reexec` or `bb-global-skills-v1` are other names and do not change.
+Tree preparation moves the skill folders from `directories` last, and the paths
+to them in build files outside the package folders (`renameFiles`:
+`turbo.json`, `.gitignore`) follow the move.
 
-Если меняется имя плагина в манифесте (`bb.name`), то же новое имя получает
-каждая строка, которая целиком равна старому имени, — и в коде, который
-переименование иначе не трогает, и в JSON, и в тестах. Такие строки —
-ссылки на плагин (таблица первых плагинов в Plugin Guide, списки «Used by»),
-они должны совпадать с манифестом.
+If a plugin name in a manifest (`bb.name`) changes, every line that is equal to
+the old name as a whole gets the same new name, also in code that the rename
+does not otherwise touch, in JSON and in tests. Such lines are references to the
+plugin (the table of first plugins in the Plugin Guide, the "Used by" lists).
+They must match the manifest.
 
-Строка из одного слова bb меняется, только если это видимая подпись: `title`,
-`label`, `alt`, `aria-label`, `placeholder`, `description`.
+A line that consists of the single word bb changes only if it is a visible
+label: `title`, `label`, `alt`, `aria-label`, `placeholder`, `description`.
 
-Правило «bb и подстановка в начале строки — команда» иногда ошибается: в
-заметках о выпуске `` `bb ${version} changelog` `` — это продукт и его
-версия. Такие места решаются записью `product` для своего файла.
+The rule "bb and a substitution at the start of a line is a command" is
+sometimes wrong: in the release notes `` `bb ${version} changelog` `` is the
+product and its version. A `product` entry for its file decides such places.
 
-Тесты правилами не переписываются, они следуют за исходниками по индексу:
+The rules do not rewrite tests. Tests follow the sources through an index:
 
-- тест видит только исходники своего пакета и пакетов, от которых тот
-  зависит (по `package.json` рабочего пространства). Копия той же фразы в
-  мобильном приложении или в CLI не мешает тесту десктопа, и наоборот;
-- строка теста и строка исходника выравниваются по общему bb; совпасть должен
-  весь общий кусок, без пробелов по краям не короче 8 символов и двух слов.
-  Так тест может повторить строку исходника, процитировать её часть или
-  оборвать её на подставленном значении (`Updating bb to 1.2.0` из
-  `` `Updating bb to ${version}` ``). Если ни одна строка не содержит другую
-  и они только сходятся краями, нужно три слова: «using bb» в начале тестовых
-  данных не связывается с концом чужой фразы «start using bb»;
-- шаблон исходника сравнивается и целиком: части вокруг подстановок должны
-  найтись в тесте по порядку (`Remove "github" from bb` из
-  `` `Remove "${id}" from bb and delete…` ``);
-- регистр не важен: компонент может сделать заглавной букву во фразе,
-  которую тест передал строчной;
-- регулярное выражение сравнивается по каждой альтернативе отдельно:
-  в `/Copy the command|Relaunch bb|Download/` вариант `Relaunch bb` следует за
-  исходником «Relaunch bb to finish updating»;
-- если одна и та же фраза где-то меняется, а где-то остаётся, решает самое
-  длинное совпадение; при равенстве фразы из трёх и более слов следуют
-  исходникам того же рода, что и пакет теста (переименованным или
-  оставленным); затем побеждает исходник, который тест повторяет целиком
-  (подпись «bb update» рядом с командной строкой «bb updates app apply …»,
-  в которой те же символы — только начало), а иначе bb остаётся;
-- bb, который по правилам в самом тесте — код, идентификатор, файл
-  npm-пакета или облачная служба, не меняется никогда (`window.bb`);
-  команда в тесте следует за исходником, как любая фраза;
-- всё, что переименование не трогает (скрипты установки, документы,
-  отложенные каталоги), считается оставшимся bb: тест, который читает вывод
-  такого скрипта, не меняется;
-- однословные строки вроде `"bb"` не распространяются: в тестах это данные
-  (имя проекта, фильтр провайдера, `window.bb`);
-- замены `replace` идут за исходниками своего пакета, в том числе в
-  URL-кодированном виде (`BB%20Official`);
-- что индекс связать не может, правится списками с причиной: `testReplace`
-  (короткие шаблоны вроде `/^BB/u`, числа, которые считают длину
-  переименованной строки) и `testKeep` (фраза, где bb — данные теста, например
-  проект с именем bb). Запись падает, если строка исчезла из теста, даже
-  если в файле не осталось bb. `find` и `replace` в `testReplace` берутся
-  буквально: `$&`, `$$` и другие знаки `$` записываются как есть; пустой
-  `find` не принимается.
-- отрицательные проверки (`not.toContain`, `expect.not…`, поиск `queryBy…`)
-  проверяются строже: если смягчённое сравнение (два слова на краю;
-  переименованная подпись, которую тест повторяет целиком, идёт раньше рода
-  пакета теста; при равенстве побеждает переименованный исходник) связало бы
-  строку с переименованной фразой, а обычное оставило bb, подготовка дерева
-  падает и перечисляет такие места. Иначе тест на отсутствие старого текста проходил
-  бы, ничего не проверяя. Каждое место решается записью `testReplace` или
-  `testKeep` с причиной. Проверка идёт по тексту, который остаётся после всех
-  правок, в том числе `testReplace`, и сравнивает значения строк, а не их
-  написание: правило, которое только пишет то же значение иначе (`\x62b`
-  вместо `bb`) или убирает bb и возвращает его обратно, место не решает.
-  Правило `keep` считается сработавшим, только если оно нужно этой проверке
-  на итоговом тексте.
+- a test sees only the sources of its own package and of the packages it
+  depends on (by the workspace `package.json`). A copy of the same phrase in
+  the mobile app or in the CLI does not disturb a desktop test, and the other
+  way round;
+- a test line and a source line are aligned on the shared bb. The whole shared
+  piece must match, at least 8 characters and two words without the spaces at
+  the edges. So a test can repeat a source line, quote a part of it or cut it at
+  a substituted value (`Updating bb to 1.2.0` from
+  `` `Updating bb to ${version}` ``). If neither line contains the other and
+  they only meet at the edges, three words are needed: "using bb" at the start
+  of test data is not linked to the end of someone else's phrase "start using
+  bb";
+- a source template is also compared as a whole: the parts around the
+  substitutions must be found in the test in order (`Remove "github" from bb`
+  from `` `Remove "${id}" from bb and delete…` ``);
+- letter case does not matter: a component can capitalise a letter in a phrase
+  that the test passed in lower case;
+- a regular expression is compared by each alternative separately: in
+  `/Copy the command|Relaunch bb|Download/` the variant `Relaunch bb` follows
+  the source "Relaunch bb to finish updating";
+- if the same phrase changes in one place and stays in another, the longest
+  match decides. On a tie, phrases of three or more words follow the sources of
+  the same kind as the package of the test (renamed or kept). Then the source
+  that the test repeats in full wins (the label "bb update" next to the command
+  line "bb updates app apply …", in which the same characters are only the
+  start). Otherwise bb stays;
+- a bb that by the rules is code, an identifier, a file of an npm package or a
+  cloud service in the test itself never changes (`window.bb`). A command in a
+  test follows the source, like any phrase;
+- everything that the rename does not touch (install scripts, documents,
+  postponed folders) counts as the remaining bb: a test that reads the output of
+  such a script does not change;
+- one-word lines such as `"bb"` do not spread: in tests they are data (a project
+  name, a provider filter, `window.bb`);
+- `replace` substitutions follow the sources of their own package, also in
+  URL-encoded form (`BB%20Official`);
+- what the index cannot link is fixed by lists with a reason: `testReplace`
+  (short patterns such as `/^BB/u`, numbers that count the length of a renamed
+  line) and `testKeep` (a phrase where bb is test data, for example a project
+  named bb). An entry fails if the line disappeared from the test, even if no bb
+  is left in the file. `find` and `replace` in `testReplace` are taken
+  literally: `$&`, `$$` and other `$` signs are written as they are; an empty
+  `find` is not accepted.
+- negative assertions (`not.toContain`, `expect.not…`, a `queryBy…` search) are
+  checked more strictly: if a relaxed comparison (two words at the edge; a
+  renamed label that the test repeats in full goes before the kind of the test
+  package; on a tie the renamed source wins) would link a line with a renamed
+  phrase, and the normal one would keep bb, tree preparation fails and lists
+  such places. Otherwise a test for the absence of old text would pass and check
+  nothing. Every place is decided by a `testReplace` or `testKeep` entry with a
+  reason. The check runs on the text that remains after all edits, including
+  `testReplace`, and compares the values of lines, not their spelling: a rule
+  that only writes the same value differently (`\x62b` instead of `bb`), or
+  removes bb and puts it back, does not decide the place. A `keep` rule counts
+  as fired only if this check needs it on the final text.
 
-## Когда сборка падает на описи
+## When the build fails on the inventory
 
-Значит, в новом выпуске bb строки поменялись. Подготовьте дерево с записью
-описи и посмотрите дифф:
+This means that the lines changed in a new bb release. Prepare a tree with the
+inventory write and look at the diff:
 
 ```sh
 node desktop/scripts/prepare.mjs --out /tmp/1ma-desktop --update-rebrand-lock
 git diff desktop/rebrand/inventory.json desktop/rebrand/images.json
 ```
 
-Для каждой новой или изменённой строки проверьте результат. Если правило
-ошиблось, поправьте `rules.json` (общим правилом или исключением с причиной),
-повторите команду и закоммитьте правила вместе с описью. Тесты правил:
-`pnpm --filter 1ma-desktop-tooling run test`.
+Check the result for every new or changed line. If a rule was wrong, fix
+`rules.json` (with a general rule or with an exception with a reason), repeat
+the command and commit the rules together with the inventory. Tests of the
+rules: `pnpm --filter 1ma-desktop-tooling run test`.
 
-## Проверки
+## Checks
 
-- `desktop/scripts/rebrand.test.mjs` — правила на реальных строках bb.
-- Сборка `Desktop` сохраняет дифф переименования (артефакт `rebrand-diff`).
-- `Desktop bb tests` прогоняет тесты bb сериями, как CI bb, на дереве с
-  переименованием, все пакеты до конца (`--continue`), чтобы один прогон
-  показывал все падения; ручной запуск с `rebrand=false` даёт базу для
-  сравнения.
+- `desktop/scripts/rebrand.test.mjs`: the rules on real bb lines.
+- The `Desktop` build keeps the diff of the rename (the `rebrand-diff`
+  artifact).
+- `Desktop bb tests` runs the bb tests in series, as bb CI does, on a tree with
+  the rename, all packages to the end (`--continue`), so that one run shows all
+  failures. A manual run with `rebrand=false` gives a baseline for comparison.

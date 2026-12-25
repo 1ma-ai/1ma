@@ -2,7 +2,7 @@
   "name": "1ma",
   "version": "0.0.0",
   "private": true,
-  "description": "1ma — операционная система бизнеса на ИИ, построенная как набор плагинов bb",
+  "description": "1ma: the AI operating system for companies, built on bb",
   "license": "MIT",
   "type": "module",
   "scripts": {
