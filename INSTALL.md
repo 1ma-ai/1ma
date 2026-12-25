@@ -170,7 +170,7 @@ IP address comes by email. Then let this computer in, once:
   send it again, so the person writes it down. They run this on their own computer, answer
   `yes` if it asks about a new host, and type the password:
 
-  `ssh-copy-id root@SERVER_IP`
+  `ssh-copy-id -i ~/.ssh/id_ed25519.pub root@SERVER_IP`
 
   On Windows, in PowerShell:
 

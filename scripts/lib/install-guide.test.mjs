@@ -296,6 +296,16 @@ test("the agent makes the server key without questions and keeps a key that exis
   assert.equal(readFileSync(key, "utf8"), made);
 });
 
+// Without -i, ssh-copy-id installs every key the person's SSH agent holds, not this one.
+test("only the key made for this computer is let into the server", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const commands = [...text.matchAll(/\bssh-copy-id\b[^`\n]*/gu)].map((match) => match[0]);
+  assert.ok(commands.length > 0);
+  for (const command of commands) {
+    assert.match(command, /^ssh-copy-id -i ~\/\.ssh\/id_ed25519\.pub root@SERVER_IP$/u);
+  }
+});
+
 test("sign-in is required before 1ma first starts where others could reach it", () => {
   const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
   const marker = "sudo touch /etc/1ma-managed-sign-in";
