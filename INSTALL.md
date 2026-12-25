@@ -24,7 +24,11 @@ a web fetch tool may leave out rules that matter.
 - Never ask for a password, a token or a card number. The person types those
   themselves, in the terminal or on the provider's site.
 - The person buys the server. You help them choose it and never pay for anything.
-- Steps marked **Person** are theirs: give the exact command or button, then wait.
+- You run every command yourself, also the ones on the server. The person answers
+  questions, opens links and enters codes. Only the steps marked **Person** are theirs:
+  give the exact link, button or command, then wait.
+- When a command prints a link and waits, keep it running in the background, read the link
+  from its output and give it to the person.
 - Every step ends with a check. Do not go on until it passes. If it fails twice,
   stop and show the person the error.
 - Every block may run in a new shell, so run each one whole. For a server, send the
@@ -55,7 +59,8 @@ a web fetch tool may leave out rules that matter.
    subscription, or an API key. One is enough.
 3. **For a server: how many tasks should run at the same time?** Suggest 3 if they
    do not know.
-4. **Do they want 1ma on their phone or another computer too?** This decides step 5.
+4. **Do they want 1ma on their phone or another computer too?** This decides which part of
+   step 5 you need. A server always needs one of them.
 
 On a computer go to step 2, on a server to step 3.
 
@@ -140,38 +145,52 @@ ourselves. [OVHcloud](https://www.ovhcloud.com/en/vps/) is a good second choice.
 Any other provider with Ubuntu works too. Open the provider's page, confirm that
 the size is still sold under this name, and tell the person today's price.
 
-**Person:** order the server with **Ubuntu 24.04** in the region closest to them. The
-IP address comes by email. The first login depends on the provider:
-
-- **Contabo:** the user is `root`, with the password chosen in the order or sent by email.
-- **OVHcloud:** the user is `ubuntu`, and the password comes through a link in the email.
-  Log in once with `ssh ubuntu@SERVER_IP` and set a new password. The server then closes
-  the connection: that is normal.
-
-Below, `ADMIN` is this user: `root` or `ubuntu`.
-
-**Person:** let this computer in. If there is no SSH key yet, press Enter at every
-question. The server asks for the password one last time:
+Make the key that lets this computer in. It keeps a key that is already there, and prints
+the public part, which is not a secret:
 
 ```sh
-[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519
-ssh-copy-id ADMIN@SERVER_IP
+[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+cat ~/.ssh/id_ed25519.pub
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-if (!(Test-Path ~\.ssh\id_ed25519)) { ssh-keygen -t ed25519 }
-Get-Content ~\.ssh\id_ed25519.pub | ssh ADMIN@SERVER_IP "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+if (!(Test-Path ~\.ssh\id_ed25519)) { cmd /c 'ssh-keygen -q -t ed25519 -N "" -f "%USERPROFILE%\.ssh\id_ed25519"' }
+Get-Content ~\.ssh\id_ed25519.pub
 ```
+
+**Person:** order the server with **Ubuntu 24.04** in the region closest to them. The
+IP address comes by email. Then let this computer in, once:
+
+- **OVHcloud:** the user is `ubuntu`. In the control panel open the VPS, choose **Reinstall
+  my VPS** and Ubuntu 24.04, and paste the public key into **Your Public SSH key**. This
+  erases the server, so only do it with a new one.
+- **Contabo:** the user is `root`, with the password chosen in the order. Contabo does not
+  send it again, so the person writes it down. They run this on their own computer, answer
+  `yes` if it asks about a new host, and type the password:
+
+  `ssh-copy-id root@SERVER_IP`
+
+  On Windows, in PowerShell:
+
+  `Get-Content ~\.ssh\id_ed25519.pub | ssh root@SERVER_IP "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"`
+
+- **Another provider:** paste the public key where the order form or the control panel asks
+  for an SSH key. If it does not, do the same as for Contabo.
+
+This is the only time the person types a command for the server. Below, `ADMIN` is this
+user: `root` or `ubuntu`.
 
 Check, and look at what the server already has:
 
 ```sh
-ssh -o BatchMode=yes ADMIN@SERVER_IP 'sudo -n true && echo ADMIN OK; nproc; free -h; ls /home; id agent; node --version; ss -ltn'
+ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new ADMIN@SERVER_IP 'sudo -n true && echo ADMIN OK; nproc; free -h; ls /home; id agent; node --version; ss -ltn'
 ```
 
-It prints `ADMIN OK` without asking for a password. On a new server there is no user
+It prints `ADMIN OK` without asking for a password. If it says "Permission denied" and the key
+was there before, the key may have a passphrase: **Person:** run `ssh-add ~/.ssh/id_ed25519`
+once and type it. On a new server there is no user
 `agent` and no `node`. If the server has either of them, or already runs something, stop:
 tell the person what you found and ask before you go on.
 
@@ -270,18 +289,8 @@ prints `OK`, `ss -ltn | grep 38886` shows `127.0.0.1`, not `0.0.0.0`, and
 `1ma access require-sign-in`, as `agent`, says it is on. If it is not, run
 `sudo systemctl disable --now 1ma` and stop here.
 
-### Sign in to the agents
-
-**Person:** for Codex, first allow sign-in with a device code in the security settings of
-ChatGPT (in a company workspace an admin allows it). Then run the lines for the agents
-they use and follow the link each prints:
-
-```sh
-ssh -t agent@SERVER_IP 'bash -lc "claude auth login"'
-ssh -t agent@SERVER_IP 'bash -lc "codex login --device-auth"'
-```
-
-Check: `claude auth status` and `codex login status` say they are signed in.
+The person signs in to the agents later, inside 1ma. Go to step 5: it opens 1ma on their
+computer.
 
 ## 5. Open it from other devices
 
@@ -292,12 +301,14 @@ Check: `claude auth status` and `codex login status` say they are signed in.
 [Tailscale](https://tailscale.com) joins the person's devices into one private network.
 It is free for personal use.
 
-**1ma on a server.** As `ADMIN`: `curl -fsSL https://tailscale.com/install.sh | sh`.
-**Person:** run this and sign in at the link it prints:
+**1ma on a server.** As `ADMIN`, run `curl -fsSL https://tailscale.com/install.sh | sh`.
+Then start this in the background: it prints a link and waits.
 
 ```sh
-ssh -t ADMIN@SERVER_IP 'sudo tailscale up --operator=agent'
+ssh ADMIN@SERVER_IP 'sudo tailscale up --operator=agent'
 ```
+
+**Person:** open the link and sign in. The command then ends by itself.
 
 **1ma on a computer.** **Person:** install Tailscale from its
 [download page](https://tailscale.com/download) and sign in.
@@ -328,36 +339,49 @@ Then, for both:
    `https://name.something.ts.net`.
 
 5. **Person:** open the address on the phone, add it to the home screen, open 1ma from
-   there and enter a one-time code. Every device needs its own code, once. It comes from
-   `1ma access pair` on a server, as `agent`, or from Settings → Devices → **Get a code** on
-   a computer, and works for 10 minutes.
+   there and enter a one-time code. Every device needs its own code, once, and it works for
+   10 minutes. On a server you get it with `1ma access pair`, as `agent`, and give it to the
+   person. On a computer it is in Settings → Devices → **Get a code**.
 
 ### One computer to a server: SSH
 
 Nothing to install and no new account. First check on the server, as `agent`, that
 `1ma access require-sign-in` says it is on: everyone with an account on that computer can
-reach the opened port. **Person:** keep this running while they work, then open
+reach the opened port. Then start this in the background on the person's computer. It must
+run while they work, so give them the command too, for the next time. The address is
 <http://localhost:38886>:
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:38886:127.0.0.1:38886 agent@SERVER_IP
 ```
 
-If 1ma also runs on that computer, it already uses ports 38886 and 38887. Then use this and
-open <http://127.0.0.1:18886>:
+If 1ma also runs on that computer, it already uses ports 38886 and 38887. Then use this,
+and the address <http://127.0.0.1:18886>:
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18886:127.0.0.1:38886 agent@SERVER_IP
 ```
 
 If ssh stops with "cannot listen to port", another program uses that port: take another
-free one, in the command and in the address. On the first visit 1ma asks for a one-time
-code: `1ma access pair` on the server, as `agent`, prints it.
+free one, in the command and in the address.
+
+Get a one-time code with `1ma access pair` on the server, as `agent`. **Person:** open the
+address and enter the code. It works for 10 minutes.
 
 ## 6. First task
 
-**Person:** open 1ma, add a project (a folder with their work), choose the agent
-and send a first message, for example: "Look around and tell me what is here."
+**Person:** open 1ma. Its first screen, **Connect a coding agent**, shows Codex and Claude
+Code. Choose **Sign in** next to the one they pay for:
+
+- **Codex:** open the link and enter the code that 1ma shows. The security settings of
+  ChatGPT must allow sign-in with a device code (in a company workspace an admin allows it).
+- **Claude Code:** open the link, sign in, and paste the code from the page into 1ma.
+
+If the screen is gone, the same buttons are in Settings → Providers.
+
+**Person:** then add a project (a folder with their work, on the machine where 1ma runs),
+choose the agent and send a first message, for example: "Look around and tell me what is
+here."
 
 Check: the agent answers. Then tell the person, in a few lines:
 
