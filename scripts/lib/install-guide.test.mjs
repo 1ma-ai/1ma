@@ -401,3 +401,31 @@ test("SSH next to a local 1ma avoids both of its ports and stops when a port is 
   assert.equal(commands.length, 2);
   for (const command of commands) assert.match(command, / -o ExitOnForwardFailure=yes /u);
 });
+
+// The person's own key may have a passphrase, which nobody types after a restart.
+test("the SSH connection has its own key, which opens 1ma only", () => {
+  const machine = computer({
+    ...STUBS,
+    "ssh-keygen": SSH_KEYGEN,
+    ssh: `[ "$1" = agent@SERVER_IP ] && HOME="$HOME/server" sh -c "$2"`,
+  });
+  const authorized = path.join(machine.home, "server/.ssh/authorized_keys");
+  mkdirSync(path.dirname(authorized), { recursive: true });
+  // A key pasted into a provider's form can end without a line break.
+  writeFileSync(authorized, "ssh-ed25519 PERSON");
+
+  const result = machine.run(shellBlock("INSTALL.md", "### One computer to a server: SSH"));
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(path.join(machine.home, ".ssh/1ma-server")));
+  assert.deepEqual(readFileSync(authorized, "utf8").split("\n").filter(Boolean), [
+    "ssh-ed25519 PERSON",
+    'restrict,command="false",port-forwarding,permitopen="127.0.0.1:38886" ssh-ed25519 AAAA',
+  ]);
+
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const connections = text.split("\n").filter((line) => line.startsWith("ssh -N "));
+  assert.equal(connections.length, 2);
+  for (const connection of connections) {
+    assert.match(connection, / -i ~\/\.ssh\/1ma-server -o IdentitiesOnly=yes /u);
+  }
+});

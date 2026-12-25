@@ -380,18 +380,37 @@ Then, for both:
 
 Nothing to install and no new account. First check on the server, as `agent`, that
 `1ma access require-sign-in` says it is on: everyone with an account on that computer can
-reach the opened port. Then start this in the background on the person's computer. The
-address is <http://localhost:38886>:
+reach the opened port.
+
+The connection has to come back after a restart, when nobody has typed a passphrase yet. So
+give it its own key, on the person's computer. This key opens 1ma and nothing else on the
+server:
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:38886:127.0.0.1:38886 agent@SERVER_IP
+[ -f ~/.ssh/1ma-server ] || ssh-keygen -q -t ed25519 -N "" -C 1ma-server -f ~/.ssh/1ma-server
+echo "restrict,command=\"false\",port-forwarding,permitopen=\"127.0.0.1:38886\" $(cat ~/.ssh/1ma-server.pub)" |
+  ssh agent@SERVER_IP '(echo; cat) >> ~/.ssh/authorized_keys'
+```
+
+On Windows, in PowerShell:
+
+```powershell
+if (!(Test-Path ~\.ssh\1ma-server)) { cmd /c 'ssh-keygen -q -t ed25519 -N "" -C 1ma-server -f "%USERPROFILE%\.ssh\1ma-server"' }
+'restrict,command="false",port-forwarding,permitopen="127.0.0.1:38886" ' + (Get-Content ~\.ssh\1ma-server.pub) | ssh agent@SERVER_IP "(echo; cat) >> ~/.ssh/authorized_keys"
+```
+
+Then start this in the background on the person's computer. The address is
+<http://localhost:38886>:
+
+```sh
+ssh -N -i ~/.ssh/1ma-server -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:38886:127.0.0.1:38886 agent@SERVER_IP
 ```
 
 If 1ma also runs on that computer, it already uses ports 38886 and 38887. Then use this,
 and the address <http://127.0.0.1:18886>:
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18886:127.0.0.1:38886 agent@SERVER_IP
+ssh -N -i ~/.ssh/1ma-server -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18886:127.0.0.1:38886 agent@SERVER_IP
 ```
 
 If ssh stops with "cannot listen to port", another program uses that port: take another
