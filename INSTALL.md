@@ -96,25 +96,26 @@ Everything runs under the person's own account.
 1. `node --version` must print 22.19 or newer in version 22, or 24, or 26. If it does
    not, stop: **Person** installs [Node.js 24](https://nodejs.org/en/download).
 2. Run the block from [Install 1ma](#install-1ma) in step 4.
-3. Keep it running:
 
-   ```sh
-   mkdir -p ~/.config/systemd/user
-   cat > ~/.config/systemd/user/1ma.service <<EOF
-   [Unit]
-   Description=1ma
+Then keep it running:
 
-   [Service]
-   Environment=PATH=$HOME/.local/bin:$HOME/1ma-server/node_modules/.bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin
-   ExecStart=$HOME/1ma-server/node_modules/.bin/bb-app
-   Restart=always
-   RestartSec=5
+```sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/1ma.service <<EOF
+[Unit]
+Description=1ma
 
-   [Install]
-   WantedBy=default.target
-   EOF
-   systemctl --user daemon-reload && systemctl --user enable --now 1ma
-   ```
+[Service]
+Environment=PATH=$HOME/.local/bin:$HOME/1ma-server/node_modules/.bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin
+ExecStart=$HOME/1ma-server/node_modules/.bin/bb-app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload && systemctl --user enable --now 1ma
+```
 
 Check, after a minute: `curl -fsS -o /dev/null http://127.0.0.1:38886 && echo OK`
 prints `OK`. **Person:** open <http://localhost:38886> in the browser. If it asks for a

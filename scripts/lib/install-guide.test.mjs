@@ -75,6 +75,28 @@ function install({ home, run }) {
 
 const uninstall = ({ run }) => run(shellBlock("docs/uninstall.md", "## Linux computer"));
 
+test("the service block for a Linux computer works when copied from the raw file", () => {
+  const machine = computer({ ...STUBS, systemctl: 'echo "$*" >> "$HOME/systemctl.log"' });
+
+  const result = machine.run(shellBlock("INSTALL.md", "### Linux"));
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  const unit = readFileSync(path.join(machine.home, ".config/systemd/user/1ma.service"), "utf8");
+  assert.match(unit, /^\[Unit\]\n/u);
+  assert.match(unit, /\nWantedBy=default\.target\n$/u);
+  assert.equal(
+    readFileSync(path.join(machine.home, "systemctl.log"), "utf8"),
+    "--user daemon-reload\n--user enable --now 1ma\n",
+  );
+});
+
+test("no command block is indented, so it can be copied from the raw file", () => {
+  for (const file of ["INSTALL.md", "docs/uninstall.md"]) {
+    assert.doesNotMatch(readFileSync(path.join(root, file), "utf8"), /^[ \t]+```/mu, file);
+  }
+});
+
 test("installing and removing 1ma leaves the person's checkout in ~/1ma alone", () => {
   const machine = computer();
   const checkout = path.join(machine.home, "1ma");
