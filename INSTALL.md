@@ -406,10 +406,10 @@ On the server, as `ADMIN`, with the printed line instead of `PUBLIC_KEY`:
 ```sh
 sudo bash <<'EOF'
 set -e
-id tunnel-1ma > /dev/null 2>&1 || useradd --system --shell /usr/sbin/nologin tunnel-1ma
-echo 'PUBLIC_KEY' >> /etc/ssh/tunnel-1ma.keys
-chmod 644 /etc/ssh/tunnel-1ma.keys
-cat > /etc/ssh/sshd_config.d/tunnel-1ma.conf <<'CONF'
+conf=/etc/ssh/sshd_config.d/tunnel-1ma.conf
+if [ ! -e $conf ]; then
+useradd --system --shell /usr/sbin/nologin tunnel-1ma
+cat > $conf <<'CONF'
 Match User tunnel-1ma
   AuthorizedKeysFile /etc/ssh/tunnel-1ma.keys
   MaxSessions 0
@@ -417,7 +417,10 @@ Match User tunnel-1ma
   AllowStreamLocalForwarding no
   PermitOpen 127.0.0.1:38886
 CONF
-sshd -t || { rm /etc/ssh/sshd_config.d/tunnel-1ma.conf; exit 1; }
+sshd -t || { rm $conf; userdel tunnel-1ma; exit 1; }
+fi
+echo 'PUBLIC_KEY' >> /etc/ssh/tunnel-1ma.keys
+chmod 644 /etc/ssh/tunnel-1ma.keys
 systemctl reload ssh
 EOF
 ```
@@ -442,7 +445,8 @@ free one, in the command and in the address.
 This connection ends when the computer sleeps or restarts. So stop it and set up the same
 command, with `-o BatchMode=yes -o ServerAliveInterval=15` added, to start at login and to
 start again whenever it ends: a LaunchAgent with `KeepAlive` on a Mac, a systemd user service
-with `Restart=always` on Linux, a Scheduled Task on Windows. Name it `1ma-server`.
+with `Restart=always` and `RestartSec=5` on Linux, a Scheduled Task that also repeats every
+minute on Windows. It must not give up while there is no network. Name it `1ma-server`.
 
 Check: end the `ssh` process. Within a minute the address answers again.
 

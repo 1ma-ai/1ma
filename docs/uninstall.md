@@ -45,6 +45,8 @@ deleted with it.
 
 If `rmdir` says that the folder is not empty, look at what is left in it first.
 
+### The SSH connection
+
 If you opened 1ma through SSH, first remove `1ma-server` on your own computer: the LaunchAgent
 on a Mac, the systemd user service on Linux or the Scheduled Task on Windows that keeps the
 connection. Then remove its user from the server with the block below, as an administrator.
@@ -52,10 +54,14 @@ Keep the key `~/.ssh/1ma-server`: it no longer opens this server, but another on
 
 ```sh
 sudo bash <<'EOF'
-rm -f /etc/ssh/sshd_config.d/tunnel-1ma.conf /etc/ssh/tunnel-1ma.keys
-systemctl reload ssh
+set -e
+conf=/etc/ssh/sshd_config.d/tunnel-1ma.conf
+[ -e $conf ] || { echo "Not a 1ma connection, nothing deleted"; exit 1; }
+rm -f /etc/ssh/tunnel-1ma.keys
 while pkill -KILL -u tunnel-1ma; do sleep 1; done
 userdel tunnel-1ma
+rm $conf
+systemctl reload ssh
 EOF
 ```
 

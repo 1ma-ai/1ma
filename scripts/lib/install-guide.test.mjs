@@ -428,46 +428,93 @@ test("the SSH connection has its own key and its own user", () => {
   }
 });
 
-// Limits on the key alone leave reverse forwarding and the user's own sockets open.
-for (const [name, valid] of [
-  ["the user of the SSH connection can only open 1ma", true],
-  ["a refused SSH setting is taken back before the service reads it", false],
-]) {
-  test(name, () => {
-    const machine = computer({
-      sudo: 'exec "$@"',
-      id: "exit 1",
-      useradd: 'echo "useradd $*" >> "$HOME/log"',
-      sshd: valid ? "exit 0" : "exit 1",
-      systemctl: 'echo "systemctl $*" >> "$HOME/log"',
-    });
-    const etc = path.join(machine.home, "etc");
-    const settings = path.join(etc, "ssh/sshd_config.d/tunnel-1ma.conf");
-    mkdirSync(path.dirname(settings), { recursive: true });
-
-    const result = machine.run(connectionBlocks()[1].replaceAll("/etc/", `${etc}/`));
-
-    const log = readFileSync(path.join(machine.home, "log"), "utf8").trim().split("\n");
-    const added = "useradd --system --shell /usr/sbin/nologin tunnel-1ma";
-    if (!valid) {
-      assert.notEqual(result.status, 0);
-      assert.ok(!existsSync(settings));
-      assert.deepEqual(log, [added]);
-      return;
-    }
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(log, [added, "systemctl reload ssh"]);
-    const [match, ...limits] = readFileSync(settings, "utf8").trim().split(/\n\s*/u);
-    assert.equal(match, "Match User tunnel-1ma");
-    assert.deepEqual(limits, [
-      `AuthorizedKeysFile ${etc}/ssh/tunnel-1ma.keys`,
-      "MaxSessions 0",
-      "AllowTcpForwarding local",
-      "AllowStreamLocalForwarding no",
-      "PermitOpen 127.0.0.1:38886",
-    ]);
+function sshServer({ accountExists = false, settingsValid = true } = {}) {
+  const machine = computer({
+    sudo: 'exec "$@"',
+    useradd: accountExists ? "exit 9" : 'echo "useradd $*" >> "$HOME/log"',
+    userdel: 'echo "userdel $*" >> "$HOME/log"',
+    pkill: 'echo "pkill $*" >> "$HOME/log"; exit 1',
+    sshd: settingsValid ? "exit 0" : "exit 1",
+    systemctl: 'echo "systemctl $*" >> "$HOME/log"',
   });
+  const etc = path.join(machine.home, "etc");
+  mkdirSync(path.join(etc, "ssh/sshd_config.d"), { recursive: true });
+  const logFile = path.join(machine.home, "log");
+  const run = (block) => {
+    writeFileSync(logFile, "");
+    const { status, stderr } = machine.run(block.replaceAll("/etc/", `${etc}/`));
+    return { status, stderr, log: readFileSync(logFile, "utf8").split("\n").filter(Boolean) };
+  };
+  return {
+    settings: path.join(etc, "ssh/sshd_config.d/tunnel-1ma.conf"),
+    keys: path.join(etc, "ssh/tunnel-1ma.keys"),
+    connect: (key) => run(connectionBlocks()[1].replace("PUBLIC_KEY", key)),
+    disconnect: () => run(shellBlock("docs/uninstall.md", "### The SSH connection")),
+  };
 }
+
+const ADDED = "useradd --system --shell /usr/sbin/nologin tunnel-1ma";
+
+// Limits on the key alone leave reverse forwarding and the user's own sockets open.
+test("the user of the SSH connection can only open 1ma, from every computer", () => {
+  const server = sshServer();
+
+  const first = server.connect("ssh-ed25519 ONE");
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(first.log, [ADDED, "systemctl reload ssh"]);
+  const [match, ...limits] = readFileSync(server.settings, "utf8").trim().split(/\n\s*/u);
+  assert.equal(match, "Match User tunnel-1ma");
+  assert.deepEqual(limits, [
+    `AuthorizedKeysFile ${server.keys}`,
+    "MaxSessions 0",
+    "AllowTcpForwarding local",
+    "AllowStreamLocalForwarding no",
+    "PermitOpen 127.0.0.1:38886",
+  ]);
+
+  const second = server.connect("ssh-ed25519 TWO");
+  assert.equal(second.status, 0, second.stderr);
+  assert.deepEqual(second.log, ["systemctl reload ssh"]);
+  assert.equal(readFileSync(server.keys, "utf8"), "ssh-ed25519 ONE\nssh-ed25519 TWO\n");
+
+  const removed = server.disconnect();
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.deepEqual(removed.log, [
+    "pkill -KILL -u tunnel-1ma",
+    "userdel tunnel-1ma",
+    "systemctl reload ssh",
+  ]);
+  assert.ok(!existsSync(server.settings));
+  assert.ok(!existsSync(server.keys));
+});
+
+test("a refused SSH setting is taken back before the service reads it", () => {
+  const server = sshServer({ settingsValid: false });
+  const result = server.connect("ssh-ed25519 ONE");
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(result.log, [ADDED, "userdel tunnel-1ma"]);
+  assert.ok(!existsSync(server.settings));
+});
+
+test("an account tunnel-1ma that 1ma did not make is left alone", () => {
+  const server = sshServer({ accountExists: true });
+
+  const connected = server.connect("ssh-ed25519 ONE");
+  assert.notEqual(connected.status, 0);
+  assert.deepEqual(connected.log, []);
+  assert.ok(!existsSync(server.settings));
+  assert.ok(!existsSync(server.keys));
+
+  const removed = server.disconnect();
+  assert.notEqual(removed.status, 0);
+  assert.deepEqual(removed.log, []);
+});
+
+// With systemd's own delay of 0.1 s the service fails for good after five tries offline.
+test("the SSH connection keeps trying while there is no network", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  assert.match(text, /`Restart=always` and `RestartSec=5` on Linux/u);
+});
 
 test("on a Linux computer the agents are installed before Codex is checked", () => {
   const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
