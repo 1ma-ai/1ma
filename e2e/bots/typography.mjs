@@ -319,8 +319,8 @@ const quietness = (locator, pseudo = null) =>
   }, pseudo);
 
 // The steps the sample's agent ran before it answered: finished rows keep
-// their grey whole, a failed one is red in its icon and its text, and the
-// folded group shows its count of errors in red.
+// their grey whole, a failed one too, and so does the folded group's count of
+// errors.
 export async function measureSteps(page, name) {
   const rows = page.locator("[data-timeline-row-id]");
   const step = (command) =>
@@ -358,7 +358,9 @@ export async function measureSteps(page, name) {
                 color,
               )
             ? "grey"
-            : color;
+            : color === colorOf("var(--foreground)")
+              ? "text"
+              : color;
       let opacity = 1;
       for (let part = node; part !== null; part = part.parentElement) {
         opacity *= Number(getComputedStyle(part).opacity);
@@ -367,17 +369,16 @@ export async function measureSteps(page, name) {
     });
   const verb = (row) => row.getByText(/^Ran/).first();
   const icon = (row) => row.locator("svg").first();
-  const done = step("pnpm build");
-  const errors = rows.getByText("1 error", { exact: true }).first();
+  const tonesOf = async (row, command) => ({
+    icon: await toneOf(icon(row)),
+    verb: await toneOf(verb(row)),
+    command: await toneOf(row.getByText(command, { exact: true }).first()),
+  });
   const tones = {
-    done: [await toneOf(icon(done)), await toneOf(verb(done))],
-    failed: [
-      await toneOf(icon(failed)),
-      await toneOf(verb(failed)),
-      await toneOf(failed.getByText("pnpm test", { exact: true }).first()),
-      await toneOf(failed.getByText("error", { exact: true }).first()),
-    ],
-    groupErrors: await toneOf(errors),
+    done: await tonesOf(step("pnpm build"), "pnpm build"),
+    failed: await tonesOf(failed, "pnpm test"),
+    failedStatus: await toneOf(failed.getByText("error", { exact: true }).first()),
+    groupErrors: await toneOf(rows.getByText("1 error", { exact: true }).first()),
   };
   await shoot(page, `${name}-steps`);
   return tones;

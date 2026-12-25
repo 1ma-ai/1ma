@@ -180,9 +180,10 @@ more (`/75`, `opacity-70`), which on white leaves about 3:1 where text needs
 4.5:1. The fade stays on carets, icons and section labels.
 
 What the agent did in a chat (a command, a read, a folded group, a turn) stays
-in its grey after it ends; bb faded finished rows to 40%. A failed step is red
-whole, icon and text, set by the row's title tone `error`; a folded group shows
-only its count of errors in red. Interrupted and denied steps stay grey.
+in its grey after it ends; bb faded finished rows to 40%. A failed, interrupted
+or denied step stays grey too and says so in words, and so does the count of
+errors on a folded group. Red is left to the word "error" on an operation of the
+app itself, as in bb.
 
 Open item: the 90% tone is still a rule of the 1ma palette
 (`plugins/1ma-theme/themes/1ma.css`) aimed at bb's message markup, the one

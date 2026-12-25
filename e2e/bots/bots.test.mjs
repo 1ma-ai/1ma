@@ -3418,14 +3418,16 @@ describe("1ma theme typography", () => {
               "a plugin built against stock bb does not change the body text's size",
             );
             await stockPlugin.evaluate((node) => node.remove());
+            const finishedStep = { icon: "grey", verb: "grey", command: "text at 0.7" };
             assert.deepEqual(
               await measureSteps(page, name),
               {
-                done: ["grey", "grey"],
-                failed: ["red", "red", "red", "red"],
-                groupErrors: "red",
+                done: finishedStep,
+                failed: finishedStep,
+                failedStatus: "grey",
+                groupErrors: "grey",
               },
-              "finished steps are readable and a failed one is red",
+              "finished steps are readable and a failed one is as grey as the others",
             );
             const composer = await measureComposer(page, {
               device,
