@@ -30,9 +30,12 @@ For an installation made with [INSTALL.md](../INSTALL.md). As an administrator:
 sudo systemctl disable --now 1ma
 sudo rm /etc/systemd/system/1ma.service
 sudo systemctl daemon-reload
-sudo sh -c 'cd /home/agent/1ma-server && rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz'
-sudo rmdir /home/agent/1ma-server
+sudo -u agent sh -c 'cd /home/agent/1ma-server && rm -rf node_modules package.json package-lock.json 1ma-server-*.tgz'
+sudo -u agent rmdir /home/agent/1ma-server
 ```
+
+The last two lines run as `agent`, not as root, so they cannot delete anything that belongs
+to someone else.
 
 If `rmdir` says that the folder is not empty, look at what is left in it first.
 
@@ -52,4 +55,4 @@ If `rmdir` says that the folder is not empty, look at what is left in it first.
 
 `~/.1ma` holds your conversations, settings, plugins and the working copies 1ma created.
 On a server it is `/home/agent/.1ma`. Push any work you want to keep, then delete the
-folder. This cannot be undone.
+folder, on a server as the user `agent`. This cannot be undone.

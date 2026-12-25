@@ -61,6 +61,9 @@ On a computer go to step 2, on a server to step 3.
 
 ## 2. On a computer
 
+If other people have accounts on this computer, they can open 1ma too. Then turn on sign-in
+right after the installation, as in step 5, point 3.
+
 ### Mac with an Apple chip
 
 Check: `uname -sm` prints `Darwin arm64`.
@@ -209,14 +212,19 @@ As `agent`:
 
 ```sh
 set -e
-mkdir -p ~/1ma-server && cd ~/1ma-server
-[ -f package.json ] || npm init -y > /dev/null
+mkdir ~/1ma-server
+cd ~/1ma-server
+npm init -y > /dev/null
 releases=https://github.com/1ma-ai/1ma/releases/download
 version=$(curl -fsSL $releases/desktop-latest/server-version.json | sed -n 's/.*"version": "\(.*\)".*/\1/p')
 curl -fLO "$releases/desktop/v$version/1ma-server-$version.tgz"
 curl -fsSL "$releases/desktop/v$version/SHA256SUMS" | grep "1ma-server" | sha256sum -c
 npm install --no-audit --no-fund "./1ma-server-$version.tgz"
 ```
+
+If `mkdir` says that `~/1ma-server` already exists, stop and look at what is in it. Never
+install into a folder with someone's work: ask the person first, also before you delete
+what an interrupted installation left there.
 
 With npm 12 or newer add
 `--allow-scripts=better-sqlite3,node-pty,@parcel/watcher` to the last command.
@@ -250,6 +258,18 @@ sudo systemctl daemon-reload && sudo systemctl enable --now 1ma
 
 Check, after a minute: `curl -fsS -o /dev/null http://127.0.0.1:38886 && echo OK`
 prints `OK`, and `ss -ltn | grep 38886` shows `127.0.0.1`, not `0.0.0.0`.
+
+### Require sign-in
+
+Whoever opens 1ma can read files and run commands, so it must ask every device to sign in
+before anyone opens it from outside. As `agent`:
+
+```sh
+1ma settings experiment serverRoutes true
+1ma access require-sign-in on
+```
+
+Check: `1ma access require-sign-in` says it is on. If it is not, stop here.
 
 ### Sign in to the agents
 
@@ -290,17 +310,10 @@ Then, for both:
    list of certificates, so it should not say anything private.
 2. **Person:** install Tailscale on the phone and the other computers and sign in with the
    same account.
-3. Require sign-in in 1ma. Whoever opens 1ma can read files and run commands, and
-   Tailscale by default lets in everyone in its network, so do this before the next step.
-   - On a server, as `agent`:
-
-     ```sh
-     1ma settings experiment serverRoutes true
-     1ma access require-sign-in on
-     ```
-
-   - On a computer, **Person:** in Settings → Experiments turn on **Multiple server routes
-     and device sign-in**, then in Settings → Devices turn on **Require sign-in**.
+3. Make sure 1ma requires sign-in: Tailscale by default lets in everyone in its network.
+   A server has it on since step 4. On a computer, **Person:** in Settings → Experiments
+   turn on **Multiple server routes and device sign-in**, then in Settings → Devices turn
+   on **Require sign-in**.
 
    Check: `1ma access require-sign-in`, or the switch in Settings → Devices, says it is on.
    If it is not, stop here.
@@ -322,16 +335,18 @@ Then, for both:
 
 ### One computer to a server: SSH
 
-Nothing to install and no new account. **Person:** keep this running while they
-work, then open <http://localhost:38886>:
+Nothing to install and no new account. First check on the server, as `agent`, that
+`1ma access require-sign-in` says it is on: everyone with an account on that computer can
+reach the opened port. **Person:** keep this running while they work, then open
+<http://localhost:38886>:
 
 ```sh
-ssh -N -L 38886:127.0.0.1:38886 agent@SERVER_IP
+ssh -N -L 127.0.0.1:38886:127.0.0.1:38886 agent@SERVER_IP
 ```
 
-If 1ma also runs on that computer, use `-L 38887:127.0.0.1:38886` and
-<http://localhost:38887>. If 1ma asks to sign in, get a code with `1ma access pair` on the
-server, as `agent`.
+If 1ma also runs on that computer, use `-L 127.0.0.1:38887:127.0.0.1:38886` and
+<http://127.0.0.1:38887>. On the first visit 1ma asks for a one-time code: `1ma access pair`
+on the server, as `agent`, prints it.
 
 ## 6. First task
 
