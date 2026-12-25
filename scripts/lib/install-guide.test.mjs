@@ -402,30 +402,82 @@ test("SSH next to a local 1ma avoids both of its ports and stops when a port is 
   for (const command of commands) assert.match(command, / -o ExitOnForwardFailure=yes /u);
 });
 
-// The person's own key may have a passphrase, which nobody types after a restart.
-test("the SSH connection has its own key, which opens 1ma only", () => {
-  const machine = computer({
-    ...STUBS,
-    "ssh-keygen": SSH_KEYGEN,
-    ssh: `[ "$1" = agent@SERVER_IP ] && HOME="$HOME/server" sh -c "$2"`,
-  });
-  const authorized = path.join(machine.home, "server/.ssh/authorized_keys");
-  mkdirSync(path.dirname(authorized), { recursive: true });
-  // A key pasted into a provider's form can end without a line break.
-  writeFileSync(authorized, "ssh-ed25519 PERSON");
-
-  const result = machine.run(shellBlock("INSTALL.md", "### One computer to a server: SSH"));
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(existsSync(path.join(machine.home, ".ssh/1ma-server")));
-  assert.deepEqual(readFileSync(authorized, "utf8").split("\n").filter(Boolean), [
-    "ssh-ed25519 PERSON",
-    'restrict,command="false",port-forwarding,permitopen="127.0.0.1:38886" ssh-ed25519 AAAA',
-  ]);
-
+function connectionBlocks() {
   const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
-  const connections = text.split("\n").filter((line) => line.startsWith("ssh -N "));
+  const section = text.slice(
+    text.indexOf("\n### One computer to a server: SSH"),
+    text.indexOf("\n## 6. "),
+  );
+  return [...section.matchAll(/```sh\n([\s\S]*?)```/gu)].map((match) => match[1]);
+}
+
+// The person's own key may have a passphrase, which nobody types after a restart.
+test("the SSH connection has its own key and its own user", () => {
+  const [makeKey, , ...connections] = connectionBlocks();
+  const machine = computer({ ...STUBS, "ssh-keygen": SSH_KEYGEN });
+
+  const result = machine.run(makeKey);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^ssh-ed25519 /mu);
+  assert.ok(existsSync(path.join(machine.home, ".ssh/1ma-server")));
+
   assert.equal(connections.length, 2);
   for (const connection of connections) {
     assert.match(connection, / -i ~\/\.ssh\/1ma-server -o IdentitiesOnly=yes /u);
+    assert.match(connection, / tunnel-1ma@SERVER_IP\n$/u);
   }
+});
+
+// Limits on the key alone leave reverse forwarding and the user's own sockets open.
+for (const [name, valid] of [
+  ["the user of the SSH connection can only open 1ma", true],
+  ["a refused SSH setting is taken back before the service reads it", false],
+]) {
+  test(name, () => {
+    const machine = computer({
+      sudo: 'exec "$@"',
+      id: "exit 1",
+      useradd: 'echo "useradd $*" >> "$HOME/log"',
+      sshd: valid ? "exit 0" : "exit 1",
+      systemctl: 'echo "systemctl $*" >> "$HOME/log"',
+    });
+    const etc = path.join(machine.home, "etc");
+    const settings = path.join(etc, "ssh/sshd_config.d/tunnel-1ma.conf");
+    mkdirSync(path.dirname(settings), { recursive: true });
+
+    const result = machine.run(connectionBlocks()[1].replaceAll("/etc/", `${etc}/`));
+
+    const log = readFileSync(path.join(machine.home, "log"), "utf8").trim().split("\n");
+    const added = "useradd --system --shell /usr/sbin/nologin tunnel-1ma";
+    if (!valid) {
+      assert.notEqual(result.status, 0);
+      assert.ok(!existsSync(settings));
+      assert.deepEqual(log, [added]);
+      return;
+    }
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(log, [added, "systemctl reload ssh"]);
+    const [match, ...limits] = readFileSync(settings, "utf8").trim().split(/\n\s*/u);
+    assert.equal(match, "Match User tunnel-1ma");
+    assert.deepEqual(limits, [
+      `AuthorizedKeysFile ${etc}/ssh/tunnel-1ma.keys`,
+      "MaxSessions 0",
+      "AllowTcpForwarding local",
+      "AllowStreamLocalForwarding no",
+      "PermitOpen 127.0.0.1:38886",
+    ]);
+  });
+}
+
+test("on a Linux computer the agents are installed before Codex is checked", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const section = text.slice(text.indexOf("\n### Linux\n"), text.indexOf("\n## 3. "));
+  const steps = ["#install-the-agents", "#let-codex-run-commands", "#install-1ma"].map((link) =>
+    section.indexOf(`(${link})`),
+  );
+  assert.ok(steps.every((position) => position !== -1));
+  assert.deepEqual(
+    steps,
+    steps.toSorted((a, b) => a - b),
+  );
 });

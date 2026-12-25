@@ -100,10 +100,12 @@ Everything runs under the person's own account.
 
 1. `node --version` must print 22.19 or newer in version 22, or 24, or 26. If it does
    not, stop: **Person** installs [Node.js 24](https://nodejs.org/en/download).
-2. If they use Codex on Ubuntu or Debian, run the block from
+2. If an agent they named is not here yet, run the block from
+   [Install the agents](#install-the-agents) in step 4.
+3. If they use Codex on Ubuntu or Debian, run the block from
    [Let Codex run commands](#let-codex-run-commands) in step 4. If `sudo` asks for a
    password, **Person** runs it.
-3. Run the block from [Install 1ma](#install-1ma) in step 4.
+4. Run the block from [Install 1ma](#install-1ma) in step 4.
 
 Then keep it running:
 
@@ -225,7 +227,7 @@ prints `v24…` and the Git version.
 
 ### Install the agents
 
-As `agent`. Only the ones the person named in step 1:
+As the user who runs 1ma, on a server `agent`. Only the ones the person named in step 1:
 
 ```sh
 echo 'export PATH="$HOME/.local/bin:$HOME/1ma-server/node_modules/.bin:$PATH"' >> ~/.profile
@@ -233,7 +235,7 @@ curl -fsSL https://claude.ai/install.sh | bash                                  
 curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=true sh   # Codex
 ```
 
-Check, in a new shell: `claude --version` and `codex --version` answer.
+Check: `bash -lc 'claude --version'` and `bash -lc 'codex --version'` answer.
 
 ### Let Codex run commands
 
@@ -257,7 +259,8 @@ fi
 EOF
 ```
 
-Check, as the user who runs 1ma: `codex sandbox -- true && echo OK` prints `OK`.
+Check, as the user who runs 1ma: `bash -lc 'codex sandbox -- true' && echo OK`
+prints `OK`.
 
 ### Install 1ma
 
@@ -383,34 +386,54 @@ Nothing to install and no new account. First check on the server, as `agent`, th
 reach the opened port.
 
 The connection has to come back after a restart, when nobody has typed a passphrase yet. So
-give it its own key, on the person's computer. This key opens 1ma and nothing else on the
-server:
+it gets its own key, and its own user on the server, who can open 1ma and do nothing else.
+Make the key on the person's computer:
 
 ```sh
 [ -f ~/.ssh/1ma-server ] || ssh-keygen -q -t ed25519 -N "" -C 1ma-server -f ~/.ssh/1ma-server
-echo "restrict,command=\"false\",port-forwarding,permitopen=\"127.0.0.1:38886\" $(cat ~/.ssh/1ma-server.pub)" |
-  ssh agent@SERVER_IP '(echo; cat) >> ~/.ssh/authorized_keys'
+cat ~/.ssh/1ma-server.pub
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
 if (!(Test-Path ~\.ssh\1ma-server)) { cmd /c 'ssh-keygen -q -t ed25519 -N "" -C 1ma-server -f "%USERPROFILE%\.ssh\1ma-server"' }
-'restrict,command="false",port-forwarding,permitopen="127.0.0.1:38886" ' + (Get-Content ~\.ssh\1ma-server.pub) | ssh agent@SERVER_IP "(echo; cat) >> ~/.ssh/authorized_keys"
+Get-Content ~\.ssh\1ma-server.pub
+```
+
+On the server, as `ADMIN`, with the printed line instead of `PUBLIC_KEY`:
+
+```sh
+sudo bash <<'EOF'
+set -e
+id tunnel-1ma > /dev/null 2>&1 || useradd --system --shell /usr/sbin/nologin tunnel-1ma
+echo 'PUBLIC_KEY' >> /etc/ssh/tunnel-1ma.keys
+chmod 644 /etc/ssh/tunnel-1ma.keys
+cat > /etc/ssh/sshd_config.d/tunnel-1ma.conf <<'CONF'
+Match User tunnel-1ma
+  AuthorizedKeysFile /etc/ssh/tunnel-1ma.keys
+  MaxSessions 0
+  AllowTcpForwarding local
+  AllowStreamLocalForwarding no
+  PermitOpen 127.0.0.1:38886
+CONF
+sshd -t || { rm /etc/ssh/sshd_config.d/tunnel-1ma.conf; exit 1; }
+systemctl reload ssh
+EOF
 ```
 
 Then start this in the background on the person's computer. The address is
 <http://localhost:38886>:
 
 ```sh
-ssh -N -i ~/.ssh/1ma-server -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:38886:127.0.0.1:38886 agent@SERVER_IP
+ssh -N -i ~/.ssh/1ma-server -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:38886:127.0.0.1:38886 tunnel-1ma@SERVER_IP
 ```
 
 If 1ma also runs on that computer, it already uses ports 38886 and 38887. Then use this,
 and the address <http://127.0.0.1:18886>:
 
 ```sh
-ssh -N -i ~/.ssh/1ma-server -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18886:127.0.0.1:38886 agent@SERVER_IP
+ssh -N -i ~/.ssh/1ma-server -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18886:127.0.0.1:38886 tunnel-1ma@SERVER_IP
 ```
 
 If ssh stops with "cannot listen to port", another program uses that port: take another
