@@ -1736,7 +1736,7 @@ describe("1ma-sidebar with the bots block", () => {
     }
   }
 
-  // Owner, 23.12.2026: no strips of window around the app on a Mac.
+  // No strips of window around the app on a Mac.
   it("fills the Mac app's window to its edges, its controls in one row", async () => {
     const { context, page, problems } = await openApp(browser, "dark", { inMacApp: true });
     try {
@@ -1799,7 +1799,7 @@ describe("1ma-sidebar with the bots block", () => {
     }
   });
 
-  // Owner, 24.12.2026: beside the icon rail bb's window frame stays. Without
+  // Beside the icon rail bb's window frame stays. Without
   // its title strip the rail's edge ran up through the window's buttons.
   it("keeps the window frame around the icon rail in the Mac app", async () => {
     await selectNavigation("rail");
