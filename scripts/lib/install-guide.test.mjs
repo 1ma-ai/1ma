@@ -194,6 +194,18 @@ test("removing 1ma from a server deletes its folder", () => {
   assert.deepEqual(readdirSync(machine.agentHome), []);
 });
 
+test("removing 1ma from a server keeps sign-in required for another 1ma there", () => {
+  const machine = server();
+  installOnServer(path.join(machine.agentHome, "1ma-server"));
+  const signIn = path.join(machine.home, "units", "sign-in");
+  writeFileSync(signIn, "");
+
+  const result = machine.uninstall();
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(signIn), true);
+});
+
 test("removing 1ma from a server cannot delete what the agent user may not", () => {
   const machine = server();
   const elsewhere = path.join(machine.home, "elsewhere");

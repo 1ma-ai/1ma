@@ -10,8 +10,9 @@ stays on after 1ma is gone, and would lead to whatever uses the same port next. 
 still runs, choose Settings → Tailscale → **Remove**, or run `1ma tailscale teardown` on a
 server as the user `agent`.
 
-If 1ma is already gone, `tailscale serve status` shows the address, and
-`tailscale serve --https=443 off` turns it off. Use the port from the address if it has one.
+If 1ma is already gone, find the address that leads to port 38886 in
+`tailscale serve status`. `tailscale serve --https=443 off` turns it off: instead of 443, use
+the port from the address if it has one. Leave the other addresses alone.
 
 ## Mac
 
@@ -30,7 +31,6 @@ For an installation made with [INSTALL.md](../INSTALL.md). As an administrator:
 sudo systemctl disable --now 1ma
 sudo rm /etc/systemd/system/1ma.service
 sudo systemctl daemon-reload
-sudo rm -f /etc/1ma-managed-sign-in
 sudo -u agent sh <<'EOF'
 cd /home/agent/1ma-server || exit 1
 grep -q file:1ma-server- package.json || { echo "Not a 1ma installation, nothing deleted"; exit 1; }
@@ -60,10 +60,12 @@ EOF
 
 If `rmdir` says that the folder is not empty, look at what is left in it first.
 
-## The sign-in file on a computer
+## The sign-in file
 
-If you created `/etc/1ma-managed-sign-in` and nobody else uses 1ma on this computer, delete
-it: `sudo rm /etc/1ma-managed-sign-in`.
+`/etc/1ma-managed-sign-in` makes every 1ma on this machine require sign-in, also one under
+another account. Without the file, that 1ma could open to anyone who can reach it. Delete the
+file only if you are sure that no other 1ma is left here: `sudo rm /etc/1ma-managed-sign-in`.
+If you are not sure, leave it: it does nothing else.
 
 ## Your data
 
