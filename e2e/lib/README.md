@@ -1,7 +1,7 @@
 # Shared end-to-end library
 
 Helpers for end-to-end suites that run real 1ma servers in GitHub Actions only.
-Never start a server, a browser or these tests on the workstation.
+Never start a server, a browser or these tests on your own machine.
 
 Used by `e2e/bots`; a change here runs that suite. A helper goes here, not into
 a copy inside a suite.

@@ -1,54 +1,55 @@
-# ADR-0002. Структура репозитория и инструменты
+# ADR-0002. Repository structure and tools
 
-Статус: принято 2026-10-30
+Status: accepted 2026-10-30
 
-## Контекст
+## Context
 
-1ma на первых этапах = плагины bb (ADR-0001). bb устанавливает плагины из git
-обычным `npm install --omit=dev --ignore-scripts` внутри каталога плагина, а
-коллекцию плагинов в одном репозитории описывает `.bb/plugins.json`.
-Маркетплейс bb = один `marketplace.json` с git-источниками и диапазонами
-версий по тегам с префиксами.
+In the first stages 1ma = bb plugins (ADR-0001). bb installs plugins from git
+with a plain `npm install --omit=dev --ignore-scripts` inside the plugin
+directory, and `.bb/plugins.json` describes a collection of plugins in one
+repository. The bb marketplace = one `marketplace.json` with git sources and
+version ranges over prefixed tags.
 
-## Решение
+## Decision
 
-- Один публичный репозиторий `1ma-ai/1ma` (MIT): `plugins/<id>/` по плагину,
-  `.bb/plugins.json` как индекс, `marketplace/marketplace.json` как витрина,
-  `docs/`, `scripts/` для служебных задач.
-- Каждый плагин самодостаточен: свой `package.json`, зависимости только из
-  npm (без `workspace:`), свой `tsconfig.json` от `tsconfig.base.json`, свои
-  тесты на `@get-bb/plugin-sdk/testing`, свой `README.md`.
-- Разработка через pnpm workspace (Node 24, corepack). Общие dev-инструменты в
-  корне: TypeScript, vitest, oxlint, oxfmt. Сборка плагина только
-  `bb plugin build` (как требует bb), в CI через закреплённую версию `bb-app`.
-- Релизы: git-теги `<plugin-id>/vX.Y.Z`; `marketplace.json` ссылается на
-  диапазоны, bb сам подбирает совместимую версию.
-- Плагины, скопированные из встроенных плагинов bb, хранят `UPSTREAM.md` с
-  коммитом bb и датой; скрипт `scripts/` показывает дрейф относительно upstream.
-- Версия bb, под которую ведётся разработка, закреплена в корневом
-  `package.json` (`devDependencies.bb-app`) и в `engines.bb` плагинов.
+- One public repository `1ma-ai/1ma` (MIT): `plugins/<id>/` per plugin,
+  `.bb/plugins.json` as the index, `marketplace/marketplace.json` as the
+  storefront, `docs/`, `scripts/` for service tasks.
+- Each plugin is self-contained: its own `package.json`, dependencies only from
+  npm (no `workspace:`), its own `tsconfig.json` based on `tsconfig.base.json`,
+  its own tests on `@get-bb/plugin-sdk/testing`, its own `README.md`.
+- Development through a pnpm workspace (Node 24, corepack). Shared dev tools in
+  the root: TypeScript, vitest, oxlint, oxfmt. Plugins are built only with
+  `bb plugin build` (as bb requires), in CI through a pinned `bb-app` version.
+- Releases: git tags `<plugin-id>/vX.Y.Z`; `marketplace.json` refers to ranges,
+  bb picks a compatible version itself.
+- Plugins copied from built-in bb plugins keep an `UPSTREAM.md` with the bb
+  commit and date; a script in `scripts/` shows the drift from upstream.
+- The bb version that development targets is pinned in the root `package.json`
+  (`devDependencies.bb-app`) and in the `engines.bb` of the plugins.
 
-## Последствия
+## Consequences
 
-- Любой плагин ставится в чужой bb одной командой `bb plugin install`.
-- Переименование плагина меняет его id и ломает установленные копии, поэтому
-  id фиксируются заранее: новые плагины получают префикс `1ma-`
-  (`bb-plugin-1ma-theme` → id `1ma-theme`); два плагина владельца пока
-  сохраняют свои старые id, чтобы не терять установленные копии.
+- Any plugin installs into another person's bb with one command,
+  `bb plugin install`.
+- Renaming a plugin changes its id and breaks installed copies, so ids are
+  fixed in advance: new plugins get the `1ma-` prefix
+  (`bb-plugin-1ma-theme` → id `1ma-theme`); two existing plugins keep their old
+  ids for now, so that installed copies are not lost.
 
-## Дополнение 2026-10-31
+## Addendum 2026-10-31
 
-- Диапазон версий в маркетплейсе задаётся только мажором (`^0` сейчас, `^1`
-  после 1.0). bb запоминает диапазон, выбранный при установке, поэтому узкий
-  `^0.1.0` навсегда отрезал бы установленные копии от выпуска 0.2.0. Правило
-  держит `scripts/check-marketplace.mjs`.
-- Linux-сервер владельца (он же рабочая станция с лимитом heavy) получает
-  плагины не из git, а путём из отдельного release-worktree на `origin/main`:
-  `node scripts/release-linux.mjs`. Так зависимости ставятся внутри heavy, а не
-  процессами сервера bb в обход лимита, и выкладка не зависит от нестабильного
-  соединения этой машины с GitHub. Mac владельца и будущие пользователи ставят
-  плагины из маркетплейса.
-  На одном сервере может быть несколько таких выкладок, у каждой свой worktree
-  (`ONEMA_RELEASE_SOURCE`, `ONEMA_REPO`, `ONEMA_RELEASE_WORKTREE`). Плагин из
-  чужого каталога выкладка не трогает, пока его не назовут в `--add`, а коммит
-  без плагина, который ещё работает из её worktree, не выкладывает.
+- The version range in the marketplace is set by the major version only (`^0`
+  now, `^1` after 1.0). bb remembers the range chosen at install time, so a
+  narrow `^0.1.0` would cut installed copies off from release 0.2.0 forever.
+  `scripts/check-marketplace.mjs` enforces the rule.
+- A Linux server with a limit on heavy jobs gets plugins not from git but by path from a separate release worktree on
+  `origin/main`: `node scripts/release-linux.mjs`. This way dependencies are
+  installed inside the limit, not by bb server processes outside it, and the
+  rollout does not depend on the server's connection to GitHub. A
+  Mac and future users install plugins from the marketplace.
+  One server can have several such rollouts, each with its own worktree
+  (`ONEMA_RELEASE_SOURCE`, `ONEMA_REPO`, `ONEMA_RELEASE_WORKTREE`). A rollout
+  does not touch a plugin from another directory until it is named in `--add`,
+  and it does not roll out a commit that lacks a plugin that still runs from
+  its worktree.

@@ -1,35 +1,35 @@
 # 1ma Theme
 
-Тема 1ma для bb: `themes/1ma.css` задаёт якоря палитры, акцент, уровни текста,
-семантические цвета, шрифты и палитру терминала для светлого и тёмного
-режимов. Основа — тема bb по умолчанию (см. `UPSTREAM.md`); отличия 1ma
-помечены в файле «1ma:»: цвета текста по образцу t3code (MIT), ответы
-ассистента на 90% цвета текста. Фон, поверхности и рамки остаются как у bb:
-меняются только цвета текста, якоря `--ink` и `--canvas` не трогаются.
-Шрифты, размеры и жирность текста — как в bb, тема их не задаёт. Скругления
-и тени (правка Desktop «design tokens») и цвета значков состояния задач
-(правка Desktop «status tokens») — не в теме, а в основе bb: они одинаковы
-при любой палитре.
+The 1ma theme for bb: `themes/1ma.css` sets the palette anchors, accent, text
+levels, semantic colors, fonts and terminal palette for light and dark modes.
+The base is the default bb theme (see `UPSTREAM.md`); the 1ma differences are
+marked "1ma:" in the file: text colors modelled on t3code (MIT), assistant
+replies at 90% of the text color. Background, surfaces and borders stay as in
+bb: only the text colors change, the `--ink` and `--canvas` anchors are not
+touched. Fonts, text sizes and weights are as in bb, the theme does not set
+them. Rounding and shadows (the Desktop patch "design tokens") and the colors of
+task status icons (the Desktop patch "status tokens") are not in the theme but
+in the bb base: they are the same with any palette.
 
-Правила для элементов ставятся только на data-атрибуты bb
-(`data-markdown-preview`), не на классы Tailwind.
-Что тема обещает, проверяет сквозной тест `e2e/bots` (описание «1ma theme
-typography»): на настоящем сервере на компьютере и телефоне он измеряет цвета
-и сверяет каждый размер и жирность текста с палитрой bb.
+Element rules are set only on bb data attributes
+(`data-markdown-preview`), not on Tailwind classes.
+The end-to-end test `e2e/bots` (description "1ma theme typography") checks what
+the theme promises: on a real server, on a computer and a phone, it measures
+colors and compares every text size and weight with the bb palette.
 
-## Включить
+## Turn on
 
 ```sh
-bb plugin install ./plugins/1ma-theme     # из корня репозитория, или через маркетплейс 1ma
+bb plugin install ./plugins/1ma-theme     # from the repository root, or through the 1ma marketplace
 bb theme set plugin:1ma-theme:1ma
 ```
 
-Или Settings → Appearance → палитра «1ma».
+Or Settings → Appearance → the "1ma" palette.
 
-## Разработка
+## Development
 
 ```sh
-pnpm --filter bb-plugin-1ma-theme run test       # полнота токенов, роли текста
+pnpm --filter bb-plugin-1ma-theme run test       # token completeness, text roles
 pnpm --filter bb-plugin-1ma-theme run build      # bb plugin build
-bb plugin reload 1ma-theme                        # после правок CSS
+bb plugin reload 1ma-theme                        # after CSS changes
 ```

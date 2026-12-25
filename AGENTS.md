@@ -1,160 +1,108 @@
-# Правила репозитория 1ma
+# Rules for agents in this repository
 
-Репозиторий — монорепо плагинов bb. Ядро bb не форкается (ADR-0001). Читай
-`docs/adr/` перед архитектурными изменениями.
+This is a monorepo of 1ma plugins and of the way 1ma is made from
+[bb](https://github.com/get-bb/bb). The bb core is not forked (ADR-0001). Read `docs/adr/`
+before you change the architecture. How people contribute: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Здесь открытая часть 1ma: то, что нужно одному человеку. Облако, командная
-работа и планы живут отдельно, в закрытом репозитории; их код, планы и адреса
-сюда не попадают (решение владельца, 22.12.2026).
+This repository holds the open part of 1ma: what one person needs.
 
-## Плагины
+## Plugins
 
-- Один плагин — один каталог `plugins/<id>/` со своим `package.json`,
-  `tsconfig.json`, `README.md`, `PLUGIN_OVERVIEW.md` и тестами рядом с кодом.
-- Зависимости плагина только из npm, без `workspace:`. bb ставит плагин из git
-  обычным `npm install --omit=dev --omit=optional --ignore-scripts` в его
-  каталоге.
-- Новые плагины получают id с префиксом `1ma-` (`bb-plugin-1ma-<имя>`).
-  Переименование меняет id и ломает установленные копии.
-- Используй только публичный `@get-bb/plugin-sdk`. Копия встроенного плагина bb
-  или компонентов его реестра снимается с дерева, подготовленного
-  `desktop/scripts/prepare.mjs` (тег bb с серией правок 1ma, до
-  переименования), чтобы правки дизайна 1ma приходили с копией (решение
-  владельца, 11.12.2026). Копия хранит `UPSTREAM.md` (или `REGISTRY.md`) с
-  коммитом, последней правкой серии и датой; не смешивай свои правки с
-  переносом апстрима в одном коммите.
-- Всё, что видит пользователь (страница плагина, диалог, карточка, строка,
-  кнопка), строится по `docs/design-system.md`: шаг угла и тени по роли,
-  общие компоненты из реестра 1ma, токены вместо значений. Экран собирается
-  только из того, что уже есть в bb и 1ma, без новых приёмов (решение
-  владельца, 08.12.2026). Когда владелец называет поведение Claude или
-  ChatGPT, оно повторяется буквально, без своих сужений (09.12.2026).
-- Секреты только на сервере плагина; фронтенд-параметры и сохранённые значения
-  считаются недоверенным вводом; вывод CLI и инструментов агента ограничен.
-- Каждый сервис, расписание, слушатель и content script освобождается в dispose.
+- One plugin is one folder `plugins/<id>/` with its own `package.json`, `tsconfig.json`,
+  `README.md`, `PLUGIN_OVERVIEW.md`, and tests next to the code.
+- A plugin depends only on npm packages, never on `workspace:`. bb installs a plugin from git
+  with a plain `npm install --omit=dev --omit=optional --ignore-scripts` in its folder.
+- A new plugin gets an id with the prefix `1ma-` (`bb-plugin-1ma-<name>`). Renaming changes
+  the id and breaks installed copies.
+- Use only the public `@get-bb/plugin-sdk`. Copy a built-in bb plugin, or a component from its
+  registry, from the tree that `desktop/scripts/prepare.mjs` prepares (the bb tag with the 1ma
+  patch series, before the rename), so that 1ma's design changes come with the copy. The copy
+  keeps an `UPSTREAM.md` (or `REGISTRY.md`) with the commit, the last patch of the series and
+  the date. Do not mix your own changes with an upstream sync in one commit.
+- Everything a user sees (a plugin page, dialog, card, row, button) follows
+  `docs/design-system.md`: corner and shadow steps by role, shared components from the 1ma
+  registry, tokens instead of values. Build a screen only from what bb and 1ma already have.
+- Secrets stay on the plugin's server side. Treat frontend parameters and stored values as
+  untrusted input. Limit the output of CLI commands and agent tools.
+- Release every service, schedule, listener and content script in dispose.
 
-## Качество
+## Quality
 
-- Решения фундаментальные, без костылей и заплаток (решение владельца,
-  13.11.2026). Сначала доказанная причина, потом изменение там, где причина
-  возникает: настройка машины чинится в настройке, недостающая возможность —
-  нормальной функцией в нужном компоненте, сначала плагином, а не скриптом по
-  расписанию, разбором вывода или повтором «пока не заработает»; ошибка bb —
-  правкой в серии только по правилу раздела «1ma Desktop» (в сам bb ничего не
-  предлагаем, решение владельца 13.11.2026). Временное решение называется
-  временным вместе с тем, что его заменит, и попадает в план.
-- Просто, пока нет внешних пользователей: защиты больших приложений
-  (выключатель на каждого агента, сброс одобрений при новой версии) не
-  строятся, пока не понадобятся; защита самого владельца (модель не видит
-  токенов) остаётся (решение владельца, 09.12.2026).
-- Перед каждым блоком работы изучи, как это делают лучшие продукты и открытые
-  проекты (t3code, Orca и другие) и что уже есть в bb, затем задай вопросы и
-  предложи план: проверенное решение копируется, а не выдумывается (решение
-  владельца, 10.12.2026).
-- Тяжёлый сбой здесь (для оценки находок ревью): плагин не ставится или ломает
-  сервер владельца, агент теряет доступ к своим задачам, секрет попадает к
-  модели или в публичный репозиторий.
-- По ходу работы: тесты того, что изменено. Один раз на готовой версии PR, а
-  не перед каждым коммитом: `pnpm run check` (marketplace, brand, lint, format,
-  typecheck, тесты плагинов и скриптов) и `pnpm run build`; после правок по
-  ревью — снова на той версии, которая сливается (решение владельца,
-  22.12.2026).
-- Сквозные тесты с живым сервером bb (`bots-e2e`) идут
-  только в GitHub Actions: на рабочей станции владельца тестовые серверы не
-  запускаются.
-- Тесты пишутся на `@get-bb/plugin-sdk/testing`; проверяй правдоподобные
-  сбои, а не обвязку. Тест засчитывается, когда его видели красным.
-- Каждый прогон тестов получает свою временную папку и удаляет её в конце
-  (`scripts/lib/test-temp-dir.mjs`: `test.globalSetup` в `vitest.config.ts`
-  плагина, обёртка для `node --test`); новая команда тестов подключается так
-  же, иначе её остановит `scripts/lib/test-temp-dir.test.mjs`.
-- Без комментариев-пересказов кода; типы на границах, `unknown` и `as`
-  только там, где иначе нельзя.
-- Интерфейс (настройки, подписи, кнопки приложения) — на английском (решение
-  владельца, 30.11.2026). То, что агент или плагин пишет человеку в разговоре
-  (ответы, карточки вопросов, уведомления), — на языке этого человека: его
-  определяет сам агент или плагин по тому, как человек пишет, без отдельной
-  настройки (решение владельца, 01.12.2026). Новые строки собираются в одном
-  месте плагина. Идентификаторы и коммиты по-английски.
+- Fix causes, not symptoms. First the proven cause, then the change where the cause arises: a
+  machine's setup is fixed in the setup; a missing ability becomes a normal feature of the
+  right component, a plugin first, not a scheduled script, output parsing or a retry until it
+  works. A temporary solution is called temporary, and what will replace it is
+  written down in the plan or an issue.
+- Keep it simple: do not build the safeguards of a large application before they are needed.
+  What protects the user (the model does not see tokens) stays.
+- A severe failure here, for scoring review findings: a plugin does not install or breaks the
+  user's server, an agent loses access to its tasks, a secret reaches the model or a public
+  repository.
+- While you work, run the tests of what you changed. Once, on the finished version of the PR:
+  `pnpm run check` (marketplace, brand, lint, format, typecheck, tests of plugins and scripts)
+  and `pnpm run build`. After review fixes, run them again on the version that lands.
+- End-to-end tests with a live bb server (`bots-e2e`) run only in GitHub Actions.
+- Write tests with `@get-bb/plugin-sdk/testing` and test plausible failures, not the plumbing.
+  A test counts once it has been seen failing.
+- Every test run gets its own temporary folder and deletes it at the end
+  (`scripts/lib/test-temp-dir.mjs`: `test.globalSetup` in the plugin's `vitest.config.ts`, a
+  wrapper for `node --test`). Connect a new test command the same way, or
+  `scripts/lib/test-temp-dir.test.mjs` stops it.
+- No comments that retell the code. Types at the boundaries; `unknown` and `as` only where
+  there is no other way.
+- The interface (settings, labels, app buttons) is in English. What an agent or a plugin writes
+  to a person in a conversation (answers, question cards, notifications) is in that person's
+  language: the agent or plugin tells it from how the person writes, without a setting. Keep
+  new strings in one place in the plugin. Identifiers, commits and documents are in English;
+  translations of the main page are in `docs/readme/`.
 
-## Релизы
+## Releases
 
-- Теги `<plugin-id>/vX.Y.Z`; `marketplace/marketplace.json` ссылается на
-  диапазоны; `engines.bb` и `engines.bbPluginSdk` честные.
-- Версия bb для разработки закреплена в корневом `package.json`
-  (`devDependencies.bb-app`); обновление bb — отдельный коммит с прогоном CI.
-- `main` защищена на GitHub: слияние только с зелёными обязательными
-  проверками, действия в рабочих процессах указаны коммитом
-  (`docs/runbooks/github-main-protection.md`).
-- Слияние PR (решение владельца 22.12.2026): PR в `main` сливает и выкладывает на
-  сервер владельца служба выпуска, а не задача. Задача открывает PR черновиком,
-  сразу заявляет его инструментом `sa_claim_pr` (если папка окружения не на ветке
-  PR, с `checkout` — папкой, где эта ветка открыта), доводит до зелёных обязательных
-  проверок и снимает черновик. Готовый PR без заявки не сливается. Ревью другой
-  моделью служба запускает сама, второе не заказывай; замечания, конфликт, красный
-  `main` и сообщение «на сервере» приходят в задачу. Пока PR дорабатывается, он
-  снова черновик. Дочерняя задача ведёт свой PR так же, и её не удаляют до сообщения
-  «на сервере» или закрытия PR. Выпуски приложения, перезапуск сервера, платные
-  траты, удаление данных и новые правки bb идут по своим правилам.
+- Tags are `<plugin-id>/vX.Y.Z`; `marketplace/marketplace.json` refers to ranges; `engines.bb`
+  and `engines.bbPluginSdk` are honest.
+- The bb version for development is pinned in the root `package.json`
+  (`devDependencies.bb-app`). Updating bb is a separate commit with a CI run.
+- `main` is protected: a merge needs the required checks, and workflow actions are pinned to a
+  commit (`docs/runbooks/github-main-protection.md`). Contributors leave the merge to the
+  project.
 
-## Границы сборки плагина
+## Plugin build boundaries
 
-- Фронтенд (`app.tsx` и всё, что он импортирует) берёт из SDK только
-  `@get-bb/plugin-sdk/app` и типы (`import type`). Корень
-  `@get-bb/plugin-sdk` в бандл приложения не подшивается: при установке из git
-  bb ставит зависимости без dev, и сборка падает. Общий контракт RPC для
-  фронтенда описывается литералом `satisfies Record<string, PluginRpcMethodContract>`.
-- `pnpm run check:git-install` повторяет установку bb из git для каждого
-  плагина; он обязателен перед тегом релиза.
+- The frontend (`app.tsx` and everything it imports) takes from the SDK only
+  `@get-bb/plugin-sdk/app` and types (`import type`). The root `@get-bb/plugin-sdk` is not
+  bundled into the app: on an install from git bb leaves out dev dependencies, and the build
+  fails. Describe the RPC contract shared with the frontend as a literal with
+  `satisfies Record<string, PluginRpcMethodContract>`.
+- `pnpm run check:git-install` repeats bb's install from git for every plugin. It is required
+  before a release tag.
 
-## Бренд
+## Brand
 
-- Во всём своём коде и текстах продукт называется 1ma (ADR-0003). Слово bb
-  остаётся только там, где речь о самом bb как основе, о его CLI или сервисах.
-
-## Выкладка на Linux-сервер владельца
-
-- Плагины на этот сервер выкладываются только командой
-  `node scripts/release-linux.mjs` после зелёного CI на `main`; запускает её
-  служба выпуска, задача — только по просьбе владельца. Установки из
-  git и из маркетплейса здесь не используются: сервер bb ставит их зависимости
-  и собирает бандлы вне лимита heavy.
-- Выкладка обновляет только плагины, которые уже стоят на сервере: удалённый
-  владельцем плагин (с 11.11.2026 — 1ma Home Dashboard) не возвращается, новый
-  ставится только с `--add=<id>`.
+- In all our code and texts the product is called 1ma (ADR-0003). The word bb stays only where
+  bb itself is meant, as the base, its CLI or its services.
 
 ## 1ma Desktop
 
-- Код bb в репозиторий не копируется: только `desktop/upstream.json`,
-  серия правок `desktop/patches/` и подмена ассетов (ADR-0004). Единственное
-  исключение — `desktop/registry/r/`, реестр компонентов для плагинов, который
-  пишет только подготовка дерева с `--update-registry-lock` (решение владельца
-  D9, 11.12.2026).
-- Правки делаются в дереве, подготовленном `desktop/scripts/prepare.mjs`, и
-  выгружаются `git format-patch`. Патчи руками не редактируются.
-- Каждая правка сохраняет тесты bb зелёными; тесты на изменённое поведение
-  правятся в той же правке, а не отключаются.
-- Новые выпуски bb должны ложиться на 1ma без лишней работы, поэтому серия
-  минимальна. Новая правка bb или изменение существующей — когда она чинит
-  ошибку (ошибки, особенно повторяющиеся, не оставляем) или явно улучшает bb
-  для 1ma, и только с согласия владельца. Владелец не разработчик: ему
-  предлагаются варианты на выбор простыми словами — что сломано, что и зачем
-  меняется, что будет без правки — с рекомендацией и обоснованием (решения
-  владельца, 13.11.2026). Всё, что можно сделать плагином или настройкой,
-  делается так. Если причина в настройках или окружении одной машины, её
-  решают там: каждая правка дорожает при каждом выпуске bb.
-- Сборка самого bb на рабочей станции владельца не помещается в лимит heavy;
-  она идёт только в GitHub Actions.
-- bb в видимых строках меняется на 1ma правилами `desktop/rebrand/rules.json`
-  при подготовке дерева (ADR-0005), а не правками строк в патчах.
-- Опись `desktop/rebrand/inventory.json` руками не правится: её пишет
-  подготовка дерева с флагом `--update-rebrand-lock`, а дифф описи
-  просматривается построчно.
-- Тесты bb следуют за переименованными исходниками сами; точечная правка
-  теста — только записью `testReplace` или `testKeep` с причиной.
-- Команда терминала называется `1ma`, тексты о ней тоже (этап 3, 30.11.2026);
-  `bb` остаётся её вторым именем на месяц после выпуска с этапом 3 на машинах
-  владельца, потом упоминания `bb` переписываются и второе имя убирается.
-  Облачные службы bb, протокольные метки, идентификаторы (`BB_*`, `@bb/…`,
-  id плагинов `bb-plugin-*`), npm-пакет `bb-app` и папка `.bb/` в проектах не
-  переименовываются.
+- bb's code is not copied into the repository: only `desktop/upstream.json`, the patch series
+  `desktop/patches/` and replaced assets (ADR-0004). The one exception is `desktop/registry/r/`,
+  the component registry for plugins, written only by the tree preparation with
+  `--update-registry-lock`.
+- Make changes in the tree prepared by `desktop/scripts/prepare.mjs` and export them with
+  `git format-patch`. Do not edit patches by hand.
+- Every patch keeps bb's tests green. Tests of changed behaviour change in the same patch; they
+  are not turned off.
+- New bb releases must fit 1ma without extra work, so the series is minimal. Do not leave a bb
+  bug that affects 1ma, least of all a recurring one: propose the fix. A new or changed patch
+  needs a maintainer's agreement and a reason: it fixes a bug, or clearly improves bb for 1ma.
+  Whatever a plugin or a setting can do is done that way, and a problem of one machine is solved
+  on that machine.
+- bb itself is built only in GitHub Actions.
+- In visible strings bb becomes 1ma through the rules in `desktop/rebrand/rules.json` while the
+  tree is prepared (ADR-0005), not through string edits in patches.
+- Do not edit `desktop/rebrand/inventory.json` by hand: the tree preparation writes it with
+  `--update-rebrand-lock`. Read its diff line by line.
+- bb's tests follow renamed sources by themselves. Correct a single test only with a
+  `testReplace` or `testKeep` entry that gives the reason.
+- The terminal command is `1ma`, and so are the texts about it. bb's cloud services, protocol
+  labels, identifiers (`BB_*`, `@bb/…`, plugin ids `bb-plugin-*`), the npm package `bb-app` and
+  the `.bb/` folder in projects are not renamed.
