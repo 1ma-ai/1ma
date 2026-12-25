@@ -381,9 +381,9 @@ Then, for both:
 
 ### One computer to a server: SSH
 
-Nothing to install and no new account. First check on the server, as `agent`, that
-`1ma access require-sign-in` says it is on: everyone with an account on that computer can
-reach the opened port.
+Nothing to install, and no account with another service. First check on the server, as
+`agent`, that `1ma access require-sign-in` says it is on: everyone with an account on that
+computer can reach the opened port.
 
 The connection has to come back after a restart, when nobody has typed a passphrase yet. So
 it gets its own key, and its own user on the server, who can open 1ma and do nothing else.
