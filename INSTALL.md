@@ -100,7 +100,12 @@ Everything runs under the person's own account.
 
 1. `node --version` must print 22.19 or newer in version 22, or 24, or 26. If it does
    not, stop: **Person** installs [Node.js 24](https://nodejs.org/en/download).
-2. Run the block from [Install 1ma](#install-1ma) in step 4.
+2. If an agent they named is not here yet, run the block from
+   [Install the agents](#install-the-agents) in step 4.
+3. If they use Codex on Ubuntu or Debian, run the block from
+   [Let Codex run commands](#let-codex-run-commands) in step 4. If `sudo` asks for a
+   password, **Person** runs it.
+4. Run the block from [Install 1ma](#install-1ma) in step 4.
 
 Then keep it running:
 
@@ -138,7 +143,8 @@ Builds and tests need the most: leave room for them.
 | 4 to 7                 | 6 vCPU, 12 GB        | Cloud VPS 6 | VPS-3    |
 | 8 to 12                | 8 vCPU, 24 GB        | Cloud VPS 8 | VPS-4    |
 
-Go one size up if they build large projects. The size can be raised later.
+Go one size up if they build large projects. The size can be raised later. 1ma runs one
+task per processor at the same time, the others wait in line.
 
 Recommend [Contabo](https://contabo.com/en/vps/): simple and cheap, we use it
 ourselves. [OVHcloud](https://www.ovhcloud.com/en/vps/) is a good second choice.
@@ -204,7 +210,7 @@ user for 1ma. The agents work as this user, not as root.
 ```sh
 sudo bash <<'EOF'
 set -e
-export DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 apt-get update
 apt-get install -y git curl ca-certificates build-essential python3
 curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
@@ -221,7 +227,7 @@ prints `v24…` and the Git version.
 
 ### Install the agents
 
-As `agent`. Only the ones the person named in step 1:
+As the user who runs 1ma, on a server `agent`. Only the ones the person named in step 1:
 
 ```sh
 echo 'export PATH="$HOME/.local/bin:$HOME/1ma-server/node_modules/.bin:$PATH"' >> ~/.profile
@@ -229,7 +235,32 @@ curl -fsSL https://claude.ai/install.sh | bash                                  
 curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=true sh   # Codex
 ```
 
-Check, in a new shell: `claude --version` and `codex --version` answer.
+Check: `bash -lc 'claude --version'` and `bash -lc 'codex --version'` answer.
+
+### Let Codex run commands
+
+Only for Codex. It runs commands in a sandbox, which Ubuntu 24.04 blocks: Codex then answers,
+but its commands fail. This is the
+[fix from the Codex documentation](https://developers.openai.com/codex/concepts/sandboxing).
+As `ADMIN`:
+
+```sh
+sudo bash <<'EOF'
+set -e
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+apt-get install -y bubblewrap
+profile=bwrap-userns-restrict
+restricted=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)
+if [ "$restricted" = 1 ] && [ ! -e /etc/apparmor.d/$profile ]; then
+  apt-get install -y apparmor-profiles
+  install -m 644 /usr/share/apparmor/extra-profiles/$profile /etc/apparmor.d/$profile
+  apparmor_parser -r /etc/apparmor.d/$profile
+fi
+EOF
+```
+
+Check, as the user who runs 1ma: `bash -lc 'codex sandbox -- true' && echo OK`
+prints `OK`.
 
 ### Install 1ma
 
@@ -259,7 +290,9 @@ Check: `sha256sum` printed `OK`, and `~/1ma-server/node_modules/.bin/bb-app --he
 ### Keep it running
 
 Whoever opens 1ma can read files and run commands. The file that the block creates first
-makes 1ma require sign-in from its first start. As `ADMIN`:
+makes 1ma require sign-in from its first start. Ubuntu installs updates every day and restarts
+the services they touch. The `needrestart` file leaves 1ma out, so that an update does not stop
+the agents in the middle of a task. As `ADMIN`:
 
 ```sh
 set -e
@@ -281,6 +314,9 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+if [ -d /etc/needrestart/conf.d ]; then
+  echo '$nrconf{override_rc}{qr(^1ma\.service$)} = 0;' | sudo tee /etc/needrestart/conf.d/1ma.conf > /dev/null
+fi
 sudo systemctl daemon-reload && sudo systemctl enable --now 1ma
 ```
 
@@ -347,23 +383,72 @@ Then, for both:
 
 Nothing to install and no new account. First check on the server, as `agent`, that
 `1ma access require-sign-in` says it is on: everyone with an account on that computer can
-reach the opened port. Then start this in the background on the person's computer. It must
-run while they work, so give them the command too, for the next time. The address is
+reach the opened port.
+
+The connection has to come back after a restart, when nobody has typed a passphrase yet. So
+it gets its own key, and its own user on the server, who can open 1ma and do nothing else.
+Make the key on the person's computer:
+
+```sh
+[ -f ~/.ssh/1ma-server ] || ssh-keygen -q -t ed25519 -N "" -C 1ma-server -f ~/.ssh/1ma-server
+cat ~/.ssh/1ma-server.pub
+```
+
+On Windows, in PowerShell:
+
+```powershell
+if (!(Test-Path ~\.ssh\1ma-server)) { cmd /c 'ssh-keygen -q -t ed25519 -N "" -C 1ma-server -f "%USERPROFILE%\.ssh\1ma-server"' }
+Get-Content ~\.ssh\1ma-server.pub
+```
+
+On the server, as `ADMIN`, with the printed line instead of `PUBLIC_KEY`:
+
+```sh
+sudo bash <<'EOF'
+set -e
+conf=/etc/ssh/sshd_config.d/tunnel-1ma.conf
+if [ ! -e $conf ]; then
+useradd --system --shell /usr/sbin/nologin tunnel-1ma
+cat > $conf <<'CONF'
+Match User tunnel-1ma
+  AuthorizedKeysFile /etc/ssh/tunnel-1ma.keys
+  MaxSessions 0
+  AllowTcpForwarding local
+  AllowStreamLocalForwarding no
+  PermitOpen 127.0.0.1:38886
+CONF
+sshd -t || { rm $conf; userdel tunnel-1ma; exit 1; }
+fi
+echo 'PUBLIC_KEY' >> /etc/ssh/tunnel-1ma.keys
+chmod 644 /etc/ssh/tunnel-1ma.keys
+systemctl reload ssh
+EOF
+```
+
+Then start this in the background on the person's computer. The address is
 <http://localhost:38886>:
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:38886:127.0.0.1:38886 agent@SERVER_IP
+ssh -N -i ~/.ssh/1ma-server -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:38886:127.0.0.1:38886 tunnel-1ma@SERVER_IP
 ```
 
 If 1ma also runs on that computer, it already uses ports 38886 and 38887. Then use this,
 and the address <http://127.0.0.1:18886>:
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18886:127.0.0.1:38886 agent@SERVER_IP
+ssh -N -i ~/.ssh/1ma-server -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18886:127.0.0.1:38886 tunnel-1ma@SERVER_IP
 ```
 
 If ssh stops with "cannot listen to port", another program uses that port: take another
 free one, in the command and in the address.
+
+This connection ends when the computer sleeps or restarts. So stop it and set up the same
+command, with `-o BatchMode=yes -o ServerAliveInterval=15` added, to start at login and to
+start again whenever it ends: a LaunchAgent with `KeepAlive` on a Mac, a systemd user service
+with `Restart=always` and `RestartSec=5` on Linux, a Scheduled Task that also repeats every
+minute on Windows. It must not give up while there is no network. Name it `1ma-server`.
+
+Check: end the `ssh` process. Within a minute the address answers again.
 
 Get a one-time code with `1ma access pair` on the server, as `agent`. **Person:** open the
 address and enter the code. It works for 10 minutes.
@@ -378,6 +463,9 @@ Code. Choose **Sign in** next to the one they pay for:
 - **Claude Code:** open the link, sign in, and paste the code from the page into 1ma.
 
 If the screen is gone, the same buttons are in Settings → Providers.
+
+The next screens are **Projects**, **Plugins** and **Devices**. Nothing on them is required
+now: all of it can be added later.
 
 **Person:** then add a project (a folder with their work, on the machine where 1ma runs),
 choose the agent and send a first message, for example: "Look around and tell me what is

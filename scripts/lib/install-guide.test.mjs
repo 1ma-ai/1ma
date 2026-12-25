@@ -190,6 +190,7 @@ function server() {
   const block = shellBlock("docs/uninstall.md", "## Server")
     .replaceAll("/home/agent", agentHome)
     .replaceAll("/etc/systemd/system", units)
+    .replaceAll("/etc/needrestart/conf.d", units)
     .replaceAll("/etc/1ma-managed-sign-in", path.join(units, "sign-in"));
   return {
     ...machine,
@@ -210,10 +211,13 @@ test("removing 1ma from a server deletes its folder", () => {
   const machine = server();
   installOnServer(path.join(machine.agentHome, "1ma-server"));
 
+  writeFileSync(path.join(machine.home, "units", "1ma.conf"), "");
+
   const result = machine.uninstall();
 
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readdirSync(machine.agentHome), []);
+  assert.deepEqual(readdirSync(path.join(machine.home, "units")), []);
 });
 
 test("removing 1ma from a server keeps sign-in required for another 1ma there", () => {
@@ -265,6 +269,58 @@ for (const linked of [false, true]) {
     assertProjectUntouched(project);
   });
 }
+
+// Ubuntu 24.04 blocks the sandbox until the profile is loaded, bubblewrap alone is not enough.
+for (const [system, restricted, shipped, expected] of [
+  ["Ubuntu 24.04", "echo 1", false, ["bubblewrap", "apparmor-profiles", "loaded"]],
+  ["Ubuntu with the profile in place", "echo 1", true, ["bubblewrap"]],
+  ["Debian", "exit 1", false, ["bubblewrap"]],
+]) {
+  test(`Codex gets a working sandbox on ${system}`, () => {
+    const machine = computer({
+      sudo: 'exec "$@"',
+      sysctl: restricted,
+      "apt-get": 'for last; do :; done; echo "$last" >> "$HOME/log"',
+      apparmor_parser: '[ -s "$2" ] && echo loaded >> "$HOME/log"',
+    });
+    const active = path.join(machine.home, "active");
+    const extra = path.join(machine.home, "extra");
+    for (const folder of [active, extra]) mkdirSync(folder);
+    writeFileSync(path.join(extra, "bwrap-userns-restrict"), "profile");
+    if (shipped) writeFileSync(path.join(active, "bwrap-userns-restrict"), "theirs");
+
+    const result = machine.run(
+      shellBlock("INSTALL.md", "### Let Codex run commands")
+        .replaceAll("/etc/apparmor.d", active)
+        .replaceAll("/usr/share/apparmor/extra-profiles", extra),
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    const log = readFileSync(path.join(machine.home, "log"), "utf8").trim().split("\n");
+    assert.deepEqual(log, expected);
+  });
+}
+
+test("a system update does not restart 1ma, and installing packages restarts nothing", () => {
+  const machine = computer({ ...STUBS, sudo: 'exec "$@"' });
+  const etc = path.join(machine.home, "etc");
+  for (const folder of ["systemd/system", "needrestart/conf.d"]) {
+    mkdirSync(path.join(etc, folder), { recursive: true });
+  }
+
+  const result = machine.run(
+    shellBlock("INSTALL.md", "### Keep it running").replaceAll("/etc/", `${etc}/`),
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    readFileSync(path.join(etc, "needrestart/conf.d/1ma.conf"), "utf8"),
+    "$nrconf{override_rc}{qr(^1ma\\.service$)} = 0;\n",
+  );
+  for (const heading of ["### Prepare it", "### Let Codex run commands"]) {
+    assert.match(shellBlock("INSTALL.md", heading), /^export .*NEEDRESTART_MODE=l$/mu);
+  }
+});
 
 test("the person never has to log in to the server", () => {
   const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
@@ -344,4 +400,141 @@ test("SSH next to a local 1ma avoids both of its ports and stops when a port is 
   const commands = section.split("\n").filter((line) => line.startsWith("ssh "));
   assert.equal(commands.length, 2);
   for (const command of commands) assert.match(command, / -o ExitOnForwardFailure=yes /u);
+});
+
+function connectionBlocks() {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const section = text.slice(
+    text.indexOf("\n### One computer to a server: SSH"),
+    text.indexOf("\n## 6. "),
+  );
+  return [...section.matchAll(/```sh\n([\s\S]*?)```/gu)].map((match) => match[1]);
+}
+
+// The person's own key may have a passphrase, which nobody types after a restart.
+test("the SSH connection has its own key and its own user", () => {
+  const [makeKey, , ...connections] = connectionBlocks();
+  const machine = computer({ ...STUBS, "ssh-keygen": SSH_KEYGEN });
+
+  const result = machine.run(makeKey);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^ssh-ed25519 /mu);
+  assert.ok(existsSync(path.join(machine.home, ".ssh/1ma-server")));
+
+  assert.equal(connections.length, 2);
+  for (const connection of connections) {
+    assert.match(connection, / -i ~\/\.ssh\/1ma-server -o IdentitiesOnly=yes /u);
+    assert.match(connection, / tunnel-1ma@SERVER_IP\n$/u);
+  }
+});
+
+function sshServer({ accountExists = false, settingsValid = true } = {}) {
+  const machine = computer({
+    sudo: 'exec "$@"',
+    useradd: accountExists ? "exit 9" : 'echo "useradd $*" >> "$HOME/log"',
+    userdel: 'echo "userdel $*" >> "$HOME/log"',
+    pkill: 'echo "pkill $*" >> "$HOME/log"; exit 1',
+    sshd: settingsValid ? "exit 0" : "exit 1",
+    systemctl: 'echo "systemctl $*" >> "$HOME/log"',
+  });
+  const etc = path.join(machine.home, "etc");
+  mkdirSync(path.join(etc, "ssh/sshd_config.d"), { recursive: true });
+  const logFile = path.join(machine.home, "log");
+  const run = (block) => {
+    writeFileSync(logFile, "");
+    const { status, stderr } = machine.run(block.replaceAll("/etc/", `${etc}/`));
+    return { status, stderr, log: readFileSync(logFile, "utf8").split("\n").filter(Boolean) };
+  };
+  return {
+    settings: path.join(etc, "ssh/sshd_config.d/tunnel-1ma.conf"),
+    keys: path.join(etc, "ssh/tunnel-1ma.keys"),
+    connect: (key) => run(connectionBlocks()[1].replace("PUBLIC_KEY", key)),
+    disconnect: () => run(shellBlock("docs/uninstall.md", "### The SSH connection")),
+  };
+}
+
+const ADDED = "useradd --system --shell /usr/sbin/nologin tunnel-1ma";
+
+// Limits on the key alone leave reverse forwarding and the user's own sockets open.
+test("the user of the SSH connection can only open 1ma, from every computer", () => {
+  const server = sshServer();
+
+  const first = server.connect("ssh-ed25519 ONE");
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(first.log, [ADDED, "systemctl reload ssh"]);
+  const [match, ...limits] = readFileSync(server.settings, "utf8").trim().split(/\n\s*/u);
+  assert.equal(match, "Match User tunnel-1ma");
+  assert.deepEqual(limits, [
+    `AuthorizedKeysFile ${server.keys}`,
+    "MaxSessions 0",
+    "AllowTcpForwarding local",
+    "AllowStreamLocalForwarding no",
+    "PermitOpen 127.0.0.1:38886",
+  ]);
+
+  const second = server.connect("ssh-ed25519 TWO");
+  assert.equal(second.status, 0, second.stderr);
+  assert.deepEqual(second.log, ["systemctl reload ssh"]);
+  assert.equal(readFileSync(server.keys, "utf8"), "ssh-ed25519 ONE\nssh-ed25519 TWO\n");
+
+  const removed = server.disconnect();
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.deepEqual(removed.log, [
+    "pkill -KILL -u tunnel-1ma",
+    "userdel tunnel-1ma",
+    "systemctl reload ssh",
+  ]);
+  assert.ok(!existsSync(server.settings));
+  assert.ok(!existsSync(server.keys));
+});
+
+test("a refused SSH setting is taken back before the service reads it", () => {
+  const server = sshServer({ settingsValid: false });
+  const result = server.connect("ssh-ed25519 ONE");
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(result.log, [ADDED, "userdel tunnel-1ma"]);
+  assert.ok(!existsSync(server.settings));
+});
+
+test("an account tunnel-1ma that 1ma did not make is left alone", () => {
+  const server = sshServer({ accountExists: true });
+
+  const connected = server.connect("ssh-ed25519 ONE");
+  assert.notEqual(connected.status, 0);
+  assert.deepEqual(connected.log, []);
+  assert.ok(!existsSync(server.settings));
+  assert.ok(!existsSync(server.keys));
+
+  const removed = server.disconnect();
+  assert.notEqual(removed.status, 0);
+  assert.deepEqual(removed.log, []);
+});
+
+// With systemd's own delay of 0.1 s the service fails for good after five tries offline.
+test("the SSH connection keeps trying while there is no network", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  assert.match(text, /`Restart=always` and `RestartSec=5` on Linux/u);
+});
+
+test("on a Linux computer the agents are installed before Codex is checked", () => {
+  const text = readFileSync(path.join(root, "INSTALL.md"), "utf8");
+  const section = text.slice(text.indexOf("\n### Linux\n"), text.indexOf("\n## 3. "));
+  const steps = ["#install-the-agents", "#let-codex-run-commands", "#install-1ma"].map((link) =>
+    section.indexOf(`(${link})`),
+  );
+  assert.ok(steps.every((position) => position !== -1));
+  assert.deepEqual(
+    steps,
+    steps.toSorted((a, b) => a - b),
+  );
+});
+
+// The key may be the only way into another server.
+test("removing 1ma never deletes an SSH key of the person", () => {
+  const text = readFileSync(path.join(root, "docs/uninstall.md"), "utf8");
+  const sentences = text.split(/(?<=[.:])\s+/u).filter((sentence) => sentence.includes("~/.ssh"));
+  assert.deepEqual(
+    sentences.filter((sentence) => !sentence.startsWith("Keep the key ")),
+    [],
+  );
 });

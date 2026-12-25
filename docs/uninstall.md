@@ -30,6 +30,7 @@ For an installation made with [INSTALL.md](../INSTALL.md). As an administrator:
 ```sh
 sudo systemctl disable --now 1ma
 sudo rm /etc/systemd/system/1ma.service
+sudo rm -f /etc/needrestart/conf.d/1ma.conf
 sudo systemctl daemon-reload
 sudo -u agent sh <<'EOF'
 cd /home/agent/1ma-server || exit 1
@@ -43,6 +44,26 @@ The folder is deleted as `agent`, not as root, so nothing that belongs to someon
 deleted with it.
 
 If `rmdir` says that the folder is not empty, look at what is left in it first.
+
+### The SSH connection
+
+If you opened 1ma through SSH, first remove `1ma-server` on your own computer: the LaunchAgent
+on a Mac, the systemd user service on Linux or the Scheduled Task on Windows that keeps the
+connection. Then remove its user from the server with the block below, as an administrator.
+Keep the key `~/.ssh/1ma-server`: it no longer opens this server, but another one may use it.
+
+```sh
+sudo bash <<'EOF'
+set -e
+conf=/etc/ssh/sshd_config.d/tunnel-1ma.conf
+[ -e $conf ] || { echo "Not a 1ma connection, nothing deleted"; exit 1; }
+rm -f /etc/ssh/tunnel-1ma.keys
+while pkill -KILL -u tunnel-1ma; do sleep 1; done
+userdel tunnel-1ma
+rm $conf
+systemctl reload ssh
+EOF
+```
 
 ## Linux computer
 
