@@ -481,3 +481,13 @@ test("on a Linux computer the agents are installed before Codex is checked", () 
     steps.toSorted((a, b) => a - b),
   );
 });
+
+// The key may be the only way into another server.
+test("removing 1ma never deletes an SSH key of the person", () => {
+  const text = readFileSync(path.join(root, "docs/uninstall.md"), "utf8");
+  const sentences = text.split(/(?<=[.:])\s+/u).filter((sentence) => sentence.includes("~/.ssh"));
+  assert.deepEqual(
+    sentences.filter((sentence) => !sentence.startsWith("Keep the key ")),
+    [],
+  );
+});

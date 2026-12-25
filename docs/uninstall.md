@@ -47,8 +47,8 @@ If `rmdir` says that the folder is not empty, look at what is left in it first.
 
 If you opened 1ma through SSH, first remove `1ma-server` on your own computer: the LaunchAgent
 on a Mac, the systemd user service on Linux or the Scheduled Task on Windows that keeps the
-connection, and its key, `~/.ssh/1ma-server` and `~/.ssh/1ma-server.pub`. Then remove its user
-from the server, as an administrator:
+connection. Then remove its user from the server with the block below, as an administrator.
+Keep the key `~/.ssh/1ma-server`: it no longer opens this server, but another one may use it.
 
 ```sh
 sudo bash <<'EOF'
