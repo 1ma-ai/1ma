@@ -56,6 +56,23 @@ This repository holds the open part of 1ma: what one person needs.
   new strings in one place in the plugin. Identifiers, commits and documents are in English;
   translations of the main page are in `docs/readme/`.
 
+## Waiting for tools
+
+- For a long check, keep the tool session and wait for its completion. In a shell that
+  starts its own background command, save `pid=$!` immediately and use `wait "$pid"` in
+  that same shell. Report the exit status. Polling a log with `sleep` can miss a silent
+  failure or pick up the result of an earlier command.
+- For a pull request, read its head and checks together with
+  `gh pr view "$pr" --json headRefOid,isDraft,mergeStateStatus,statusCheckRollup`.
+  If the service sends completion events, use them. Otherwise, to follow a known
+  run, use `gh run watch "$run" --compact --exit-status`.
+  A result job can appear late. Before declaring success, verify the expected head and
+  every required check in `.github/main-protection.json`. A missing result is pending.
+- For a history of runs, ask for all the metadata in one call, for example
+  `gh run list --limit 20 --json databaseId,headSha,headBranch,createdAt,conclusion`.
+  Fetch jobs and logs only for runs that need investigation. Include earlier attempts
+  when investigating retries.
+
 ## Releases
 
 - Tags are `<plugin-id>/vX.Y.Z`; `marketplace/marketplace.json` refers to ranges; `engines.bb`
