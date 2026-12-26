@@ -727,9 +727,17 @@ function register({ workflows, required }) {
         job.steps.filter(prepares).map(() => id),
       );
       assert.deepEqual(producers, ["plan"]);
+      const shards = plan.steps.find((step) => step.id === "shards");
+      assert.ok(plan.steps.indexOf(shards) > plan.steps.findIndex(prepares));
+      assert.ok(
+        commandLines(shards).some((line) =>
+          line.includes('git -C "$RUNNER_TEMP/bb-src" show "${commit}:scripts/${file}"'),
+        ),
+      );
       const upload = plan.steps.find(isUpload);
       assert.ok(plan.steps.indexOf(upload) > plan.steps.findIndex(prepares));
       assert.equal(upload.with["if-no-files-found"], "error");
+      assert.ok((upload.with["retention-days"] ?? 30) >= 30, "do not shorten the retry window");
       assert.ok(upload.with.name.includes("${{ github.run_attempt }}"));
       assert.equal(plan.outputs.tree, "${{ steps." + upload.id + ".outputs.artifact-id }}");
       for (const job of [checks, tests]) {

@@ -93,18 +93,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: shards
-        name: Plan the shards with bb's own CI planner at the pinned commit
-        run: |
-          set -euo pipefail
-          commit=$(node -p "require('./desktop/upstream.json').commit")
-          planner="$RUNNER_TEMP/bb-plan"
-          mkdir -p "$planner/scripts/lib"
-          for file in plan-ci.mjs ci-test-shards.json lib/pr-query-functions.mjs; do
-            curl -fsSL --retry 3 "https://raw.githubusercontent.com/get-bb/bb/${commit}/scripts/${file}" -o "$planner/scripts/${file}"
-          done
-          (cd "$planner" && node scripts/plan-ci.mjs --full) > "$RUNNER_TEMP/selection.json"
-          node desktop/scripts/shard-matrix.mjs "$RUNNER_TEMP/selection.json"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.x"
@@ -119,6 +107,19 @@ jobs:
           args=(--out "$RUNNER_TEMP/bb-src")
           if [[ "$REBRAND" == "false" ]]; then args+=(--no-rebrand); fi
           node desktop/scripts/prepare.mjs "${args[@]}"
+      # Read the original blobs at the verified upstream commit, before any 1ma patches.
+      - id: shards
+        name: Plan the shards with bb's own CI planner at the pinned commit
+        run: |
+          set -euo pipefail
+          commit=$(node -p "require('./desktop/upstream.json').commit")
+          planner="$RUNNER_TEMP/bb-plan"
+          mkdir -p "$planner/scripts/lib"
+          for file in plan-ci.mjs ci-test-shards.json lib/pr-query-functions.mjs; do
+            git -C "$RUNNER_TEMP/bb-src" show "${commit}:scripts/${file}" > "$planner/scripts/${file}"
+          done
+          (cd "$planner" && node scripts/plan-ci.mjs --full) > "$RUNNER_TEMP/selection.json"
+          node desktop/scripts/shard-matrix.mjs "$RUNNER_TEMP/selection.json"
       # Keep the Git history, file modes, symlinks and untracked brand assets together.
       - name: Archive the prepared bb tree
         run: tar -czf "$RUNNER_TEMP/bb-src.tar.gz" -C "$RUNNER_TEMP" bb-src
@@ -129,7 +130,6 @@ jobs:
           path: ${{ runner.temp }}/bb-src.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 3
 
   static:
     name: bb lint and typecheck
