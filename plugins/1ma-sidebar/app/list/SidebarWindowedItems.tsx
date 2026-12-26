@@ -1,4 +1,5 @@
 import {
+  Fragment,
   startTransition,
   useCallback,
   useEffect,
@@ -18,6 +19,7 @@ import { observeSharedResize } from "@/lib/shared-resize-observer";
 
 const WINDOW_VIEWPORT_MARGIN_PX = 240;
 const DEFAULT_ROW_HEIGHT_PX = 30;
+const PLACEHOLDERS_PER_GROUP = 32;
 
 interface MeasuredItemHeight {
   height: number;
@@ -93,8 +95,10 @@ export function SidebarWindowedItems({
 
   const [realizedKeys, setRealizedKeys] =
     useState<ReadonlySet<string>>(EMPTY_KEY_SET);
-  const measuredHeightsRef = useRef(new Map<string, MeasuredItemHeight>());
-  const rowHeightRef = useRef(DEFAULT_ROW_HEIGHT_PX);
+  const measurementsRef = useRef({
+    heights: new Map<string, MeasuredItemHeight>(),
+    rowHeight: DEFAULT_ROW_HEIGHT_PX,
+  });
   const wrapperByKeyRef = useRef(new Map<string, HTMLDivElement>());
   const keyByWrapperRef = useRef(new Map<Element, string>());
   const wrapperRefCallbacksRef = useRef(
@@ -103,8 +107,6 @@ export function SidebarWindowedItems({
   const observerRef = useRef<IntersectionObserver | null>(null);
   const alwaysMountedKeysRef = useRef(alwaysMountedKeys);
   alwaysMountedKeysRef.current = alwaysMountedKeys;
-  const estimateRowsRef = useRef(estimateRows);
-  estimateRowsRef.current = estimateRows;
   const rowsByKeyRef = useRef(new Map<string, number>());
 
   const keySignature = useMemo(() => itemKeys.join("\u0000"), [itemKeys]);
@@ -146,12 +148,17 @@ export function SidebarWindowedItems({
       return;
     }
     const rows = rowsByKeyRef.current.get(key) ?? 0;
-    measuredHeightsRef.current.set(key, { height, rows });
-    if (rows > 0) {
-      const perRow = height / rows;
-      if (perRow >= 20 && perRow <= 80) {
-        rowHeightRef.current = perRow;
-      }
+    const { heights, rowHeight } = measurementsRef.current;
+    const previous = heights.get(key);
+    const previousHeight =
+      previous?.rows === rows ? previous.height : rows * rowHeight;
+    heights.set(key, { height, rows });
+    const perRow = rows > 0 ? height / rows : 0;
+    const nextRowHeight = perRow >= 20 && perRow <= 80 ? perRow : rowHeight;
+    // The observer also reports every offscreen placeholder on connection.
+    // Invalidate the layout only if a height it would render has changed.
+    if (previousHeight !== height || rowHeight !== nextRowHeight) {
+      measurementsRef.current = { heights, rowHeight: nextRowHeight };
     }
   }, []);
 
@@ -165,7 +172,7 @@ export function SidebarWindowedItems({
 
     const keySet = new Set(itemKeys);
     for (const staleMap of [
-      measuredHeightsRef.current,
+      measurementsRef.current.heights,
       rowsByKeyRef.current,
       wrapperRefCallbacksRef.current,
     ] as const) {
@@ -290,44 +297,100 @@ export function SidebarWindowedItems({
     };
   }, [windowingEnabled, scrollElement, recordMeasuredHeight]);
 
-  return (
-    <>
-      {itemKeys.map((key, index) => {
-        const isRealized =
-          !windowingEnabled ||
-          realizedKeys.has(key) ||
-          alwaysMountedKeys.has(key) ||
-          focusItemKey === key;
-        const rows = Math.max(1, estimateRowsRef.current(index));
-        rowsByKeyRef.current.set(key, rows);
-        let placeholderHeight: number | undefined;
-        let navigationValue: string | undefined;
-        if (!isRealized) {
-          const measured = measuredHeightsRef.current.get(key);
-          placeholderHeight =
-            measured && measured.rows === rows
-              ? measured.height
-              : rows * rowHeightRef.current;
-          const entries = getNavigationEntries?.(index);
-          navigationValue =
-            entries && entries.length > 0
-              ? encodeSidebarWindowedNavigationEntries(entries)
-              : undefined;
-        }
-        return (
-          <div
-            key={key}
-            ref={getWrapperRefCallback(key)}
-            data-sidebar-windowed-item=""
-            {...(navigationValue !== undefined
-              ? { [SIDEBAR_WINDOWED_NAV_ATTRIBUTE]: navigationValue }
-              : undefined)}
-            style={isRealized ? undefined : { height: placeholderHeight }}
-          >
-            {isRealized ? renderItem(index) : null}
-          </div>
-        );
-      })}
-    </>
+  const measurements = measurementsRef.current;
+  const layout = useMemo(() => {
+    if (!windowingEnabled) return null;
+    const groupByKey = new Map<string, number>();
+    const placeholders = itemKeys.map((key, index) => {
+      groupByKey.set(key, Math.floor(index / PLACEHOLDERS_PER_GROUP));
+      const rows = Math.max(1, estimateRows(index));
+      rowsByKeyRef.current.set(key, rows);
+      const measured = measurements.heights.get(key);
+      const height =
+        measured?.rows === rows
+          ? measured.height
+          : rows * measurements.rowHeight;
+      const entries = getNavigationEntries?.(index);
+      const navigationValue = entries?.length
+        ? encodeSidebarWindowedNavigationEntries(entries)
+        : undefined;
+      return (
+        <div
+          key={`item:${key}`}
+          ref={getWrapperRefCallback(key)}
+          data-sidebar-windowed-item=""
+          {...(navigationValue !== undefined
+            ? { [SIDEBAR_WINDOWED_NAV_ATTRIBUTE]: navigationValue }
+            : undefined)}
+          style={{ height }}
+        />
+      );
+    });
+    const groups = [];
+    for (
+      let i = 0;
+      i + PLACEHOLDERS_PER_GROUP <= placeholders.length;
+      i += PLACEHOLDERS_PER_GROUP
+    ) {
+      groups.push(
+        <Fragment key={`hidden:${i}`}>
+          {placeholders.slice(i, i + PLACEHOLDERS_PER_GROUP)}
+        </Fragment>,
+      );
+    }
+    return { groupByKey, placeholders, groups };
+  }, [
+    windowingEnabled,
+    itemKeys,
+    estimateRows,
+    getNavigationEntries,
+    getWrapperRefCallback,
+    measurements,
+  ]);
+
+  const renderRow = (key: string, index: number) => (
+    <div
+      key={`item:${key}`}
+      ref={getWrapperRefCallback(key)}
+      data-sidebar-windowed-item=""
+    >
+      {renderItem(index)}
+    </div>
   );
+  if (!layout) return <>{itemKeys.map(renderRow)}</>;
+
+  // Only empty wrappers can change parent. Live rows remain direct keyed
+  // siblings so a reorder across a group boundary preserves their state.
+  const exposed = new Set<number>();
+  const expose = (key: string) => {
+    const group = layout.groupByKey.get(key);
+    if (group !== undefined) exposed.add(group);
+  };
+  for (const key of realizedKeys) expose(key);
+  for (const key of alwaysMountedKeys) expose(key);
+  if (focusItemKey !== undefined) expose(focusItemKey);
+  const children: ReactNode[] = [];
+  for (
+    let start = 0;
+    start < itemKeys.length;
+    start += PLACEHOLDERS_PER_GROUP
+  ) {
+    const group = start / PLACEHOLDERS_PER_GROUP;
+    if (layout.groups[group] && !exposed.has(group)) {
+      children.push(layout.groups[group]);
+      continue;
+    }
+    const end = Math.min(itemKeys.length, start + PLACEHOLDERS_PER_GROUP);
+    for (let i = start; i < end; i++) {
+      const key = itemKeys[i];
+      children.push(
+        realizedKeys.has(key) ||
+          alwaysMountedKeys.has(key) ||
+          focusItemKey === key
+          ? renderRow(key, i)
+          : layout.placeholders[i],
+      );
+    }
+  }
+  return <>{children}</>;
 }
