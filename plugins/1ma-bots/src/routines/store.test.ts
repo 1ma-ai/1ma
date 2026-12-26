@@ -2,7 +2,7 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { DAY_MS, HOUR_MS } from "../limits.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
-import { acceptEvent } from "./events.js";
+import { acceptEvent, EVENTS_KEPT, recentEvents } from "./events.js";
 import {
   activeRunCount,
   admission,
@@ -198,6 +198,51 @@ describe("runs of a routine", () => {
 });
 
 describe("routine runs open when events came", () => {
+  it("trims a full history without reading other routines' runs when folding a delivery", () => {
+    const { store, storeOf } = open();
+    const db = store.database;
+    const peer = storeOf("peer");
+    const run = db.prepare(
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, created_at)
+       VALUES (?, ?, ?, 'event', ?, ?)`,
+    );
+    run.run(store.owner, "working", "leads", "running", NOW);
+    run.run(store.owner, "waiting", "leads", "queued", NOW);
+    run.run(store.owner, "unrelated", "alerts", "queued", NOW);
+    run.run(peer.owner, "pruned", "leads", "running", NOW);
+    const event = db.prepare(
+      `INSERT INTO routine_events (owner_id, id, routine_id, run_id, received_at, status, data)
+       VALUES (?, ?, 'leads', ?, ?, 'queued', '[]')`,
+    );
+    event.run(store.owner, "active", "working", NOW - DAY_MS);
+    event.run(store.owner, "first", "waiting", NOW - DAY_MS);
+    event.run(store.owner, "oldest", "pruned", NOW);
+    event.run(peer.owner, "oldest", "pruned", NOW);
+    store.transaction(() => {
+      for (let i = 3; i < EVENTS_KEPT; i++) {
+        run.run(store.owner, `done${i}`, "leads", "succeeded", NOW);
+        event.run(store.owner, `e${i}`, `done${i}`, NOW);
+      }
+    });
+
+    // Observe the rows SQLite visits without depending on timing or query plan text.
+    let unrelatedReads = 0;
+    db.function("visit", (id: string) => {
+      if (id === "unrelated") unrelatedReads++;
+      return 1;
+    });
+    db.exec("CREATE TEMP VIEW routine_runs AS SELECT * FROM main.routine_runs WHERE visit(id)");
+
+    const result = acceptEvent(store, "leads", { key: "next", keptMs: DAY_MS, data: [] }, NOW);
+    expect(result.status).toBe("folded");
+    const kept = recentEvents(store, "leads", EVENTS_KEPT + 1);
+    expect(kept).toHaveLength(EVENTS_KEPT);
+    expect(kept[0]).toMatchObject({ runId: "waiting", status: "folded" });
+    expect(kept.slice(-3).map((e) => e.id)).toEqual(["e3", "first", "active"]);
+    expect(recentEvents(peer, "leads", 1)).toMatchObject([{ id: "oldest" }]);
+    expect(unrelatedReads).toBe(0);
+  });
+
   it("are taken over as they were: one waiting to start, one working", () => {
     const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
     const db = bb.storage.database();
