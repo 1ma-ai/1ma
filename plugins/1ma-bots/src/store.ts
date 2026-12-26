@@ -271,6 +271,7 @@ export const MIGRATIONS = [
   `DROP INDEX slack_events_received;
   CREATE INDEX slack_events_pending ON slack_events(bot_id, received_at) WHERE payload IS NOT NULL;
   CREATE INDEX slack_events_handled ON slack_events(received_at) WHERE payload IS NULL;`,
+  `CREATE INDEX bot_threads_open ON bot_threads(owner_id, thread_id) WHERE completed_at IS NULL;`,
 ];
 
 interface SummaryRow {
