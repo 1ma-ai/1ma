@@ -407,23 +407,25 @@ describe("1ma-bots on a real server", () => {
     await waitTurns(threadId, 1);
     await waitStatus(threadId, "idle");
 
-    await say(threadId, "[stub:wait 45]");
-    await waitStatus(threadId, "active");
-    await rpc("bots.v1.setCompleted", { threadId, completed: true });
-    assert.equal(await completedOf(bot.id, threadId), true);
+    await say(threadId, "[stub:until sender-may-finish]");
+    try {
+      await waitStatus(threadId, "active");
+      await rpc("bots.v1.setCompleted", { threadId, completed: true });
+      assert.equal(await completedOf(bot.id, threadId), true);
 
-    await server.api("POST", `/threads/${threadId}/queued-messages`, {
-      input: [{ type: "text", text: "[stub:reply queued-by-owner]", mentions: [] }],
-    });
-    const [queued] = await server.api("GET", `/threads/${threadId}/queued-messages`);
-    assert.ok(queued, "the message waits in the queue of the busy conversation");
-    assert.equal(await completedOf(bot.id, threadId), true, "queueing alone changes nothing");
+      await server.api("POST", `/threads/${threadId}/queued-messages`, {
+        input: [{ type: "text", text: "[stub:reply queued-by-owner]", mentions: [] }],
+      });
+      const [queued] = await server.api("GET", `/threads/${threadId}/queued-messages`);
+      assert.ok(queued, "the message waits in the queue of the busy conversation");
+      assert.equal(await completedOf(bot.id, threadId), true, "queueing alone changes nothing");
 
-    await server.api("POST", `/threads/${threadId}/queued-messages/${queued.id}/send`, {
-      mode: "auto",
-    });
-    // 1ma-bots clears done once the provider took the message and the
-    // conversation settles, after the 45-second turn.
+      await server.api("POST", `/threads/${threadId}/queued-messages/${queued.id}/send`, {
+        mode: "auto",
+      });
+    } finally {
+      signal("sender-may-finish");
+    }
     await waitFor("the conversation to reopen", 180 * SECOND, async () => {
       return (await completedOf(bot.id, threadId)) === false;
     });
@@ -2995,8 +2997,11 @@ describe("1ma-sidebar with the bots block", () => {
       await page.getByRole("button", { name: "Collapse Research section", exact: true }).click();
       await inSection(side.id).waitFor({ state: "detached", timeout: 10 * SECOND });
       await screenshot(page, "bot-section-folded");
-      await waitFor("the folded section is remembered", 10 * SECOND, () =>
-        foldedBots().includes(`section:${sectionId}`),
+      await waitFor(
+        "the folded section is remembered",
+        10 * SECOND,
+        () => foldedBots().includes(`section:${sectionId}`),
+        2 * SECOND,
       );
       assert.deepEqual(problems, []);
     } finally {
@@ -3995,10 +4000,15 @@ describe("the webhook gateway in front of the server", () => {
     server.installPlugin(gatewayDir);
     writeConfig(status().configFile, gw.config);
     server.bb(["plugin", "reload", GATEWAY]);
-    await waitFor("frpc and Caddy to run", 180 * SECOND, async () => {
-      const { children } = status();
-      return children.frpc.state === "running" && children.caddy.state === "running";
-    }).catch((error) => {
+    await waitFor(
+      "frpc and Caddy to run",
+      180 * SECOND,
+      async () => {
+        const { children } = status();
+        return children.frpc.state === "running" && children.caddy.state === "running";
+      },
+      2 * SECOND,
+    ).catch((error) => {
       throw new Error(`${error.message}\n${JSON.stringify(status())}`);
     });
     gw.trust = await issuingRoot(gw.config.pebbleCa);
