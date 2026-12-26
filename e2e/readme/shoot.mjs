@@ -129,10 +129,6 @@ async function open(browser, { inMacApp = false, ...options }, threadId, project
     route.fulfill({ json: { targets: [] }, headers: { "access-control-allow-origin": "*" } }),
   );
   await page.goto(`${server.url}/projects/${projectId}/threads/${threadId}`);
-  await page
-    .getByRole("button", { name: "Skip setup" })
-    .click({ timeout: 5_000 })
-    .catch(() => {});
   return { context, page };
 }
 
