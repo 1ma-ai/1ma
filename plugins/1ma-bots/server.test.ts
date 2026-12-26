@@ -5401,6 +5401,17 @@ describe("events sent while the plugin was not running", () => {
     await run.done;
   });
 
+  it("skips the continuation scan after startup forgets the last assigned thread", async () => {
+    const t = await oneBot();
+    t.missing.set("thr_m", "thread_not_found");
+    const run = t.harness.behavior.runService(RECONCILE_SERVICE);
+    await new Promise((resolve) => setImmediate(resolve));
+    run.controller.abort();
+    await run.done;
+    expect(await t.ids()).toEqual([]);
+    expect(t.harness.sdk.callsTo("threads.list")).toMatchObject([[{ threadIds: ["thr_m"] }]]);
+  });
+
   it("an aborted start looks no further", async () => {
     const t = await oneBot();
     for (let n = 0; n < 200; n += 1) await t.assign(`thr_${n}`, t.bot.id);
@@ -6002,6 +6013,35 @@ describe("a change made while a request reads bb", () => {
     await t.harness.behavior.runSchedule(UPKEEP_SCHEDULE);
     const { bots } = await t.rpc<{ bots: BotSummary[] }>("bots.v1.list");
     expect(bots[0]!.hidden).toBe(true);
+  });
+
+  it("skips the continuation scan until a first assignment during letter recovery", async () => {
+    const t = await twoBots();
+    t.delivery.immediate = false;
+    await t.letter("thr_s", t.recipient.id, "thr_r");
+    await t.assign("thr_s", null);
+    await t.assign("thr_r", null);
+    await t.harness.behavior.runSchedule(UPKEEP_SCHEDULE);
+    expect(t.harness.sdk.callsTo("threads.list")).toMatchObject([[{ threadIds: ["thr_s"] }]]);
+
+    t.deliverUnseen(t.delivery.queued[0]!);
+    t.bbCalls.before = async (call) => {
+      if (call !== "events") return;
+      t.bbCalls.before = undefined;
+      await t.assign("thr_source", t.recipient.id);
+      t.threads.set(
+        "thr_next",
+        makeThreadResponse({
+          id: "thr_next",
+          sourceThreadId: "thr_source",
+          createdAt: START + DAY,
+        }),
+      );
+    };
+    await t.harness.behavior.runSchedule(UPKEEP_SCHEDULE);
+    expect(await t.rpc("bots.v1.forThread", { threadId: "thr_next" })).toMatchObject({
+      botId: t.recipient.id,
+    });
   });
 
   it("a sender removed while its letter is sent gets no log entry back", async () => {
