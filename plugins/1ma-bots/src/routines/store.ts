@@ -726,9 +726,11 @@ function openRunsOf(store: BotStore, routineId: string): RoutineRun[] {
 }
 
 export function activeRunCount(store: BotStore): number {
+  // Without statistics SQLite can walk the owner's entire start history for each due routine.
   return store.database
     .prepare<[string], { n: number }>(
-      `SELECT COUNT(*) AS n FROM routine_runs WHERE owner_id = ? AND ${ACTIVE}`,
+      `SELECT COUNT(*) AS n FROM routine_runs INDEXED BY routine_runs_active
+       WHERE owner_id = ? AND ${ACTIVE}`,
     )
     .get(store.owner)!.n;
 }
