@@ -141,6 +141,127 @@ afterEach(() => {
 });
 
 describe("SidebarWindowedItems", () => {
+  it("uses the current renderer without rebuilding hidden navigation on selection and focus changes", () => {
+    const itemKeys = Array.from({ length: 256 }, (_, i) => String(i));
+    const estimateRows = vi.fn(() => 1);
+    const getNavigationEntries = vi.fn((index: number) => [
+      { projectId: "p", threadId: `t${index}` },
+    ]);
+    const tree = (active: string, focusItemKey?: string, keys = itemKeys) =>
+      withScrollElement(
+        scrollElement,
+        <SidebarWindowedItems
+          itemKeys={keys}
+          estimateRows={estimateRows}
+          getNavigationEntries={
+            keys === itemKeys
+              ? getNavigationEntries
+              : (i) => [{ projectId: "p", threadId: `t${keys[i]}` }]
+          }
+          alwaysMountedKeys={new Set([active, "129"])}
+          focusItemKey={focusItemKey}
+          renderItem={(index) => (
+            <a href="#thread" data-sidebar-thread-id={keys[index]}>
+              {index} {keys[index] === active ? "active" : "idle"}
+            </a>
+          )}
+        />,
+      );
+    const { rerender, unmount } = render(tree("0"));
+    act(() =>
+      emitIntersections([
+        { target: wrapperAt(0), isIntersecting: true },
+        { target: wrapperAt(1), isIntersecting: true },
+      ]),
+    );
+    const editing = screen.getByRole("link", { name: "129 idle" });
+    estimateRows.mockClear();
+    getNavigationEntries.mockClear();
+    rerender(tree("1"));
+    expect(wrapperAt(0).textContent).toBe("0 idle");
+    expect(wrapperAt(1).textContent).toBe("1 active");
+    expect(estimateRows).not.toHaveBeenCalled();
+    expect(getNavigationEntries).not.toHaveBeenCalled();
+
+    rerender(tree("255", "200"));
+    expect(document.activeElement).toBe(wrapperAt(200).firstChild);
+    expect(wrapperAt(255).textContent).toBe("255 active");
+    expect(wrapperAt(129).firstChild).toBe(editing);
+    rerender(tree("0"));
+    expect(wrapperAt(200).getAttribute("data-sidebar-windowed-nav")).toBe(
+      "t200:p",
+    );
+    expect(wrapperAt(255).getAttribute("data-sidebar-windowed-nav")).toBe(
+      "t255:p",
+    );
+    const reordered = itemKeys.slice(128).concat(itemKeys.slice(0, 128));
+    rerender(tree("0", undefined, reordered));
+    expect(wrapperAt(1).firstChild).toBe(editing);
+    expect(wrapperAt(128).textContent).toBe("128 active");
+    expect(wrapperAt(72).getAttribute("data-sidebar-windowed-nav")).toBe(
+      "t200:p",
+    );
+    expect(observerInstances).toHaveLength(1);
+    expect(observerInstances[0]?.observed).toEqual(
+      new Set(document.querySelectorAll("[data-sidebar-windowed-item]")),
+    );
+    unmount();
+    expect(observerInstances[0]?.observed.size).toBe(0);
+
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const fallback = render(tree("0"));
+    expect(fallback.container.querySelectorAll("a")).toHaveLength(
+      itemKeys.length,
+    );
+  });
+
+  it("reuses navigation while scrolling but refreshes heights and grouped entries when their inputs change", () => {
+    const keys = ["a", "b", "c"];
+    const estimateRows = (index: number) => (keys[index] === "b" ? 2 : 1);
+    const getNavigationEntries = vi.fn((index: number) =>
+      (index === 1 ? ["b", "child"] : [keys[index]]).map((threadId) => ({
+        threadId,
+        projectId: "p",
+      })),
+    );
+    const tree = (collapsed = false) =>
+      withScrollElement(
+        scrollElement,
+        <SidebarWindowedItems
+          itemKeys={keys}
+          estimateRows={collapsed ? () => 1 : estimateRows}
+          getNavigationEntries={
+            collapsed
+              ? (index) => [{ threadId: keys[index], projectId: "q" }]
+              : getNavigationEntries
+          }
+          renderItem={(index) => <span>{keys[index]}</span>}
+        />,
+      );
+    const { rerender } = render(tree());
+    const group = wrapperAt(1);
+    expect(group.getAttribute("data-sidebar-windowed-nav")).toBe("b:p child:p");
+    getNavigationEntries.mockClear();
+    act(() => emitIntersections([{ target: group, isIntersecting: true }]));
+    expect(group.textContent).toBe("b");
+    expect(getNavigationEntries).not.toHaveBeenCalled();
+    act(() =>
+      emitIntersections([
+        {
+          target: group,
+          isIntersecting: false,
+          boundingClientRect: new DOMRect(0, 1000, 300, 76),
+        },
+      ]),
+    );
+    expect(group).toHaveProperty("style.height", "76px");
+    expect(wrapperAt(0)).toHaveProperty("style.height", "38px");
+    expect(group.getAttribute("data-sidebar-windowed-nav")).toBe("b:p child:p");
+    rerender(tree(true));
+    expect(group).toHaveProperty("style.height", "38px");
+    expect(group.getAttribute("data-sidebar-windowed-nav")).toBe("b:q");
+  });
+
   it("mounts and focuses an offscreen item on request without refocusing on updates", () => {
     const tree = (focusItemKey?: string) =>
       withScrollElement(
