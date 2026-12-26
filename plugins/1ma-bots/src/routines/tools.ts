@@ -14,7 +14,7 @@ import { resolveBot } from "../letters.js";
 import { DAY_MS, HOUR_MS, LETTER_MAX } from "../limits.js";
 import type { BotStore } from "../store.js";
 import { CARD_NO, CARD_YES, isConfirmed, ROUTINE_CARD, type RoutineCard } from "./card.js";
-import { scheduleInWords, type Language } from "./describe.js";
+import { scheduleFormatter, scheduleInWords, type Language } from "./describe.js";
 import {
   countsOn,
   issueAddress,
@@ -566,22 +566,26 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
   const ownerOnly = (action: keyof typeof agentText.routines.actions) =>
     new BotsError("forbidden", agentText.routines.ownerOnly(agentText.routines.actions[action]));
 
-  const listed = (routine: Routine, full: boolean) => ({
-    id: routine.id,
-    bot: { id: routine.botId, name: store.find(routine.botId)?.name ?? null },
-    name: routine.name,
-    enabled: routine.enabled,
-    pausedReason: routine.pausedReason,
-    proposedByTask: routine.proposedByThreadId,
-    schedule: scheduleInWords(routine.trigger, "en"),
-    trigger: publicTrigger(routine.trigger),
-    message:
-      full || routine.message.length <= MESSAGE_LISTED_MAX
-        ? routine.message
-        : `${routine.message.slice(0, MESSAGE_LISTED_MAX)}…`,
-    nextRunAt: iso(routine.nextRunAt),
-    lastRunAt: iso(routine.lastRunAt),
-  });
+  const listed = (routines: Routine[], full: boolean) => {
+    const describe = scheduleFormatter("en");
+    const names = store.namesOf(routines.map((routine) => routine.botId));
+    return routines.map((routine) => ({
+      id: routine.id,
+      bot: { id: routine.botId, name: names.get(routine.botId) ?? null },
+      name: routine.name,
+      enabled: routine.enabled,
+      pausedReason: routine.pausedReason,
+      proposedByTask: routine.proposedByThreadId,
+      schedule: describe(routine.trigger),
+      trigger: publicTrigger(routine.trigger),
+      message:
+        full || routine.message.length <= MESSAGE_LISTED_MAX
+          ? routine.message
+          : `${routine.message.slice(0, MESSAGE_LISTED_MAX)}…`,
+      nextRunAt: iso(routine.nextRunAt),
+      lastRunAt: iso(routine.lastRunAt),
+    }));
+  };
 
   // The owner answers on a card in the calling task; the routine `shown` is
   // what runs once they agree, and `act` applies it to the routine as it was
@@ -737,21 +741,21 @@ export function routineTools(host: RoutineToolHost): RoutineTool[] {
         const seen = await inChat(host, ctx.threadId);
         if (seen !== null)
           return JSON.stringify({
-            routines: data
-              .routinesOf(store, seen.botId)
-              .filter(({ id }) => seen.routines.has(id))
-              .map((routine) => listed(routine, true)),
+            routines: listed(
+              data.routinesOf(store, seen.botId).filter(({ id }) => seen.routines.has(id)),
+              true,
+            ),
           });
         if (bot !== undefined) {
           const botId = resolveBot(store, bot);
           return JSON.stringify({
-            routines: data.routinesOf(store, botId).map((routine) => listed(routine, true)),
+            routines: listed(data.routinesOf(store, botId), true),
           });
         }
         const { routines, total } = data.allRoutines(store, LISTED_MAX);
         const note = agentText.routines.listed(routines.length, total);
         return JSON.stringify({
-          routines: routines.map((routine) => listed(routine, false)),
+          routines: listed(routines, false),
           ...(note !== "" && { note }),
         });
       },
@@ -1104,6 +1108,7 @@ export function coworkerRoutinesTool(host: RoutineToolHost): RoutineTool {
     execute: async (_input, ctx) => {
       const botId = host.botOfThread(ctx.threadId);
       const seen = await inChat(host, ctx.threadId);
+      const describe = scheduleFormatter("en");
       const routines = data
         .routinesOf(store, botId)
         .filter(({ id }) => seen === null || seen.routines.has(id));
@@ -1113,7 +1118,7 @@ export function coworkerRoutinesTool(host: RoutineToolHost): RoutineTool {
           name: routine.name,
           enabled: routine.enabled,
           pausedReason: routine.pausedReason,
-          schedule: scheduleInWords(routine.trigger, "en"),
+          schedule: describe(routine.trigger),
           message: routine.message,
           nextRunAt: iso(routine.nextRunAt),
           lastRuns: data.lastRunsOf(store, routine.id, LAST_RUNS).map((run) => ({

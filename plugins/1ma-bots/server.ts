@@ -2061,7 +2061,7 @@ export default function botsPlugin(
     keys: routineKeyFiles,
     api: gitHubApi(gh),
     warn: (message) => bb.log.warn(message),
-    sleep: (ms) => sleep(ms),
+    sleep,
   });
   const intake = createHookIntake({
     store,

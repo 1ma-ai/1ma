@@ -20,7 +20,6 @@ const OUTPUT_MAX = 4 * 1024 * 1024;
 const ERROR_MAX = 4 * 1024;
 const MESSAGE_MAX = 200;
 const PING_WAIT_MS = 5_000;
-const PING_POLL_MS = 500;
 const ADDRESS = /https?:\/\/hooks\.1ma\.ai\/h\/\S*/giu;
 
 export interface GhResult {
@@ -145,7 +144,7 @@ export interface GitHubHost {
   keys: RoutineKeys;
   api: GitHubApi;
   warn(message: string): void;
-  sleep?(ms: number): Promise<void>;
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
 }
 
 export type GitHubSignature = Extract<EventSignature, { scheme: "github" }>;
@@ -233,9 +232,9 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : S
 // login of the server. A routine's operations run one at a time.
 export function gitHubHooks(host: GitHubHost) {
   const { store, api } = host;
-  const sleep = host.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
   const queues = new Map<string, Promise<unknown>>();
   const heard = new Map<string, number>();
+  const waiting = new Map<string, AbortController>();
 
   const locked = <T>(routineId: string, work: () => Promise<T>): Promise<T> => {
     const before = queues.get(routineId) ?? Promise.resolve();
@@ -448,13 +447,17 @@ export function gitHubHooks(host: GitHubHost) {
           );
         }) ?? kept;
 
-      let pinged = false;
-      for (let waited = 0; ; waited += PING_POLL_MS) {
-        pinged = (heard.get(routineId) ?? -1) >= started;
-        if (pinged || waited >= PING_WAIT_MS) break;
-        await sleep(PING_POLL_MS);
+      const received = () => (heard.get(routineId) ?? -1) >= started;
+      if (!received()) {
+        const wake = new AbortController();
+        waiting.set(routineId, wake);
+        try {
+          await host.sleep(PING_WAIT_MS, wake.signal);
+        } finally {
+          waiting.delete(routineId);
+        }
       }
-      return { routine: settled, repo, events, pinged, left };
+      return { routine: settled, repo, events, pinged: received(), left };
     });
 
   // After a routine was deleted or stopped taking GitHub's events: removes
@@ -525,6 +528,7 @@ export function gitHubHooks(host: GitHubHost) {
   // A signed ping reached the routine: GitHub reaches it with its current key.
   const pinged = (routineId: string) => {
     heard.set(routineId, host.now());
+    waiting.get(routineId)?.abort();
   };
 
   return { connect, release, leave, redeliver, pinged };

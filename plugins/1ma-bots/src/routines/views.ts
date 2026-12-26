@@ -7,7 +7,7 @@ import type {
 } from "../contract.js";
 import { chatStart } from "../new-chat.js";
 import type { BotStore } from "../store.js";
-import { scheduleInWords } from "./describe.js";
+import { scheduleFormatter } from "./describe.js";
 import { countsOn, eventsOfRun, recentEvents, SAMPLES_KEPT, samplesOf } from "./events.js";
 import { fieldsOf, viewOf } from "./payload.js";
 import { RUN_TIMEOUT_MS, type TaskState } from "./scheduler.js";
@@ -33,6 +33,7 @@ export function routineViews(
   projectNames: ReadonlyMap<string, string>,
   now: number,
 ) {
+  const describe = scheduleFormatter("en");
   const starts = new Map<string, ChatStart | null>();
   const startOf = (botId: string) => {
     if (!starts.has(botId)) {
@@ -63,7 +64,7 @@ export function routineViews(
       enabled: routine.enabled,
       pausedReason: routine.pausedReason,
       proposed: routine.proposedByThreadId !== null,
-      schedule: scheduleInWords(routine.trigger, "en"),
+      schedule: describe(routine.trigger),
       project: projectId === undefined ? null : (projectNames.get(projectId) ?? projectId),
       nextRunAt: routine.nextRunAt,
       now: nowOf(open.get(routine.id)),

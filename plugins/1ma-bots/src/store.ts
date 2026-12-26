@@ -554,6 +554,16 @@ export class BotStore {
     return row ? this.detail(row) : null;
   }
 
+  namesOf(botIds: string[]): Map<string, string> {
+    if (botIds.length === 0) return new Map();
+    const rows = this.db
+      .prepare<[string, string], { id: string; name: string }>(
+        "SELECT id, name FROM bots WHERE owner_id = ? AND id IN (SELECT value FROM json_each(?))",
+      )
+      .all(this.owner, JSON.stringify(botIds));
+    return new Map(rows.map(({ id, name }) => [id, name]));
+  }
+
   // At most two: enough to tell one bot of this name from several.
   idsNamed(name: string): string[] {
     return this.db
