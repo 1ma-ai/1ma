@@ -1186,7 +1186,7 @@ describe("a bot's Slack app", () => {
     assert.equal((await slack.allow(redirect, state)).status, 400, "the link works once");
 
     const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
-    const ts = `${Math.floor(Date.now() / 1000)}.000100`;
+    const ts = slack.timestamp();
     await slack.deliver({
       type: "message",
       channel_type: "im",
@@ -1225,7 +1225,7 @@ describe("a bot's Slack app", () => {
       channel: SLACK_DM,
       user: SLACK_OWNER,
       text: "[stub:reply Second answer]",
-      ts: `${Math.floor(Date.now() / 1000)}.000200`,
+      ts: slack.timestamp(),
     });
     await waitFor("the second answer in Slack", 60 * SECOND, async () => posted("Second answer"));
     assert.equal(await turnsDone(task), 3, "the second message went into the same task");
@@ -1252,7 +1252,7 @@ describe("a bot's Slack app", () => {
       channel: SLACK_DM,
       user: SLACK_OWNER,
       text: "[stub:ask Build from Slack]",
-      ts: `${Math.floor(Date.now() / 1000)}.000300`,
+      ts: slack.timestamp(),
     });
     const asked = await waitFor(
       "the approval in Slack",
@@ -1293,15 +1293,13 @@ describe("a bot's Slack app", () => {
   });
 
   it("lets a colleague ask for access, the owner allows it in Slack, and hands their message over as theirs", async () => {
-    const now = () =>
-      `${Math.floor(Date.now() / 1000)}.${String(Date.now() % 1000).padStart(6, "0")}`;
     await slack.deliver({
       type: "message",
       channel_type: "im",
       channel: SLACK_PERSON_DM,
       user: SLACK_PERSON,
       text: "[stub:reply not for strangers]",
-      ts: now(),
+      ts: slack.timestamp(),
     });
     const note = await waitFor(
       "the note to the stranger",
@@ -1344,7 +1342,7 @@ describe("a bot's Slack app", () => {
       channel: SLACK_PERSON_DM,
       user: SLACK_PERSON,
       text: "[stub:reply Hello Eve]",
-      ts: now(),
+      ts: slack.timestamp(),
     });
     await waitFor("the answer to the colleague", 60 * SECOND, async () => posted("Hello Eve"));
     const answer = slack.calls("chat.postMessage").find((call) => call.params.text === "Hello Eve");
@@ -1359,10 +1357,8 @@ describe("a bot's Slack app", () => {
   it("joins a channel thread on a mention, answers in it and takes its replies without one", async () => {
     const { bot } = fixture;
     const channel = "C0E2E";
-    const now = () =>
-      `${Math.floor(Date.now() / 1000)}.${String(Date.now() % 1000).padStart(6, "0")}`;
     const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
-    const root = now();
+    const root = slack.timestamp();
     await slack.deliver({
       type: "message",
       channel_type: "channel",
@@ -1388,7 +1384,7 @@ describe("a bot's Slack app", () => {
       channel,
       user: SLACK_OWNER,
       text: "[stub:reply Followed up]",
-      ts: now(),
+      ts: slack.timestamp(),
       thread_ts: root,
     });
     await waitFor("the reply's answer in the thread", 60 * SECOND, async () =>
@@ -1418,7 +1414,7 @@ describe("a bot's Slack app", () => {
       user: SLACK_OWNER,
       text: "[stub:reply Got the brief]",
       files: [shared, missing],
-      ts: `${Math.floor(Date.now() / 1000)}.000900`,
+      ts: slack.timestamp(),
     });
     await waitFor("the answer about the brief", 60 * SECOND, async () => posted("Got the brief"));
     const linked = stubRecords().find(
@@ -1458,7 +1454,7 @@ describe("a bot's Slack app", () => {
       channel: SLACK_DM,
       user: SLACK_OWNER,
       text: stubCall("bot_send_file", { path: file, caption: "The report" }),
-      ts: `${Math.floor(Date.now() / 1000)}.000950`,
+      ts: slack.timestamp(),
     });
     const done = await waitFor(
       "the file in Slack",

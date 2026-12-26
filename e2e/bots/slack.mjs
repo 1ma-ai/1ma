@@ -82,7 +82,13 @@ export function fakeSlack() {
   const acks = new Map();
   let refresh = REFRESH_TOKEN;
   let rotations = 0;
-  let nextTs = 1;
+  // Slack message IDs have six fractional digits. Messages in the same
+  // millisecond still need distinct IDs, including replies from the bot.
+  let lastMicros = 0;
+  const timestamp = () => {
+    lastMicros = Math.max(Date.now() * 1_000, lastMicros + 1);
+    return (lastMicros / 1_000_000).toFixed(6);
+  };
   let nextEnvelope = 1;
   let serverUrl = null;
   // Files people shared: what files.info tells of each, and its bytes under /files/.
@@ -167,7 +173,7 @@ export function fakeSlack() {
             ok: true,
             // As Slack does: a post to a user id lands in their DM with the bot.
             channel: { [OWNER]: DM, [PERSON]: PERSON_DM }[params.channel] ?? params.channel,
-            ts: `${Math.floor(Date.now() / 1000)}.${String(nextTs++).padStart(6, "0")}`,
+            ts: timestamp(),
           }
         : { ok: false, error: "invalid_auth" },
     "conversations.open": (_params, token) =>
@@ -363,6 +369,7 @@ export function fakeSlack() {
   };
 
   return {
+    timestamp,
     start: (bbServerUrl) =>
       new Promise((resolve) => {
         serverUrl = bbServerUrl;
