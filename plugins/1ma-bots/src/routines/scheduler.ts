@@ -105,12 +105,21 @@ export function createRoutineScheduler(host: RoutineHost) {
   // The tasks of running runs, so that an event of any other task costs no
   // query. Each sweep reads them again; an event only brings a check sooner.
   const tracked = new Map<string, { runId: string; own: boolean }>();
-  // Every task recorded in a run, finished runs too, so that a task created
-  // below one costs no query either. Rows pruned since stay: the set only
-  // ever says too much.
-  const lineage = new Map<string, string>(
-    data.lineageThreads(store).map(({ threadId, runId }) => [threadId, runId]),
-  );
+  // Until this owner has a first link, even a deletion costs no query.
+  let hasHistory =
+    store.database
+      .prepare("SELECT 1 FROM routine_run_threads WHERE owner_id = ? LIMIT 1")
+      .get(store.owner) !== undefined;
+
+  // A replay with a different parent changes what descendants inherit until
+  // restart. SQLite keeps the first run. Remember only disagreements.
+  const overrides = new Map<string, string>();
+  const remember = (threadId: string, runId: string, previous: string | null) => {
+    hasHistory = true;
+    if (previous !== null && previous !== runId) overrides.set(threadId, runId);
+    else overrides.delete(threadId);
+  };
+
   const track = () => {
     tracked.clear();
     for (const { threadId, runId, own } of data.tasksOfRunningRuns(store))
@@ -212,9 +221,10 @@ export function createRoutineScheduler(host: RoutineHost) {
   };
 
   const attach = (run: RoutineRun, threadId: string, settings: StartSettings | null) => {
+    const previous = data.runOfLineage(store, threadId);
     if (!data.attachThread(store, run.id, threadId, settings)) return;
     tracked.set(threadId, { runId: run.id, own: true });
-    lineage.set(threadId, run.id);
+    remember(threadId, run.id, previous);
   };
 
   const retryWait = (attempts: number) =>
@@ -515,10 +525,12 @@ export function createRoutineScheduler(host: RoutineHost) {
         thread.lifecycleOwnerThreadId,
         thread.sourceThreadId,
       ]) {
-        const inRun = above === null ? undefined : lineage.get(above);
-        if (above === null || inRun === undefined) continue;
+        if (above === null) continue;
+        const inRun = overrides.get(above) ?? data.runOfLineage(store, above);
+        if (inRun === null) continue;
+        const previous = data.runOfLineage(store, thread.id);
         data.recordLineage(store, thread.id, inRun);
-        lineage.set(thread.id, inRun);
+        remember(thread.id, inRun, previous);
         if (tracked.has(above)) tracked.set(thread.id, { runId: inRun, own: false });
         return;
       }
@@ -527,14 +539,14 @@ export function createRoutineScheduler(host: RoutineHost) {
     taskStateOf(runId: string): TaskState | undefined {
       return seen.get(runId);
     },
-    // A deleted task leaves the lineage; the map holds every row of it.
     forgetThread(threadId: string) {
+      if (hasHistory) data.forgetLineage(store, threadId);
+      overrides.delete(threadId);
       tracked.delete(threadId);
-      if (lineage.delete(threadId)) data.forgetLineage(store, threadId);
     },
     // Whether one of these tasks was ever a routine's or under one.
     inLineage(threadIds: readonly string[]) {
-      return threadIds.some((id) => lineage.has(id)) || data.anyInLineage(store, threadIds);
+      return data.anyInLineage(store, threadIds);
     },
     // A run the owner asked for: started at once, outside the routine's times.
     async runNow(routine: Routine): Promise<RoutineRun | null> {

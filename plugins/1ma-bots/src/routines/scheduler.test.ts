@@ -1,5 +1,5 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import { DAY_MS, HOUR_MS } from "../limits.js";
 import {
@@ -35,6 +35,8 @@ import {
   getRoutine,
   getRun,
   pauseRoutine,
+  pruneDeletedRuns,
+  recordLineage,
   runOfLineage,
   runsOf,
   sealRun,
@@ -537,6 +539,101 @@ describe("a run's task", () => {
     expect(runOfLineage(t.store, "thr_below")).toBe(run.id);
     expect(restarted.inLineage(["thr_elsewhere", "thr_below"])).toBe(true);
     expect(restarted.inLineage(["thr_elsewhere"])).toBe(false);
+  });
+});
+
+const thread = (
+  id: string,
+  parentThreadId: string | null = null,
+  lifecycleOwnerThreadId: string | null = null,
+  sourceThreadId: string | null = null,
+) => ({ id, parentThreadId, lifecycleOwnerThreadId, sourceThreadId });
+
+describe("routine lineage", () => {
+  it("starts without loading history and leaves unrelated activity and root creation query-free", async () => {
+    const t = setup();
+    recordLineage(t.store, "old", "run");
+    const sql = vi.spyOn(t.db, "prepare");
+    const scheduler = createRoutineScheduler(t.host);
+    const startup = sql.mock.calls.map(([source]) => source);
+    sql.mockClear();
+    scheduler.noteCreated(thread("other"), null);
+    scheduler.noteActive("other");
+    await scheduler.noteFailed("other", null);
+    await scheduler.noteChange("other");
+    expect(sql).not.toHaveBeenCalled();
+    scheduler.noteCreated(thread("child", "missing", "unknown", "unrelated"), null);
+    expect(sql.mock.calls.length).toBeLessThanOrEqual(3);
+    sql.mockClear();
+    scheduler.forgetThread("other");
+    expect(sql.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(startup.length).toBeLessThanOrEqual(1);
+    for (const source of startup) expect(source).toMatch(/LIMIT 1/i);
+  });
+
+  it("follows parent, lifecycle owner, then source after pruning, even when links change", async () => {
+    const t = setup();
+    const run = await working(t);
+    finishRun(t.store, run.id, "succeeded", t.clock.now);
+    deleteRoutine(t.store, run.routineId);
+    pruneDeletedRuns(t.store, t.clock.now + DAY_MS);
+    expect(getRun(t.store, run.id)).toBeNull();
+    recordLineage(t.store, "owner", "second");
+    recordLineage(t.store, "source", "third");
+    const scheduler = createRoutineScheduler(t.host);
+    scheduler.noteCreated(thread("child", run.threadId, "owner", "source"), null);
+    scheduler.noteCreated(thread("next", "missing", "child", "source"), null);
+    scheduler.noteCreated(thread("last", null, "missing", "next"), null);
+    expect(runOfLineage(t.store, "last")).toBe(run.id);
+
+    // Replayed creation affects subsequent descendants until restart. The first
+    // recorded association stays on disk.
+    scheduler.noteCreated(thread("child", "owner"), null);
+    scheduler.noteCreated(thread("during", "child"), null);
+    expect(runOfLineage(t.store, "during")).toBe("second");
+    expect(runOfLineage(t.store, "child")).toBe(run.id);
+    const restarted = createRoutineScheduler(t.host);
+    restarted.noteCreated(thread("after", "child"), null);
+    expect(runOfLineage(t.store, "after")).toBe(run.id);
+    scheduler.forgetThread("child");
+    scheduler.noteCreated(thread("detached", "child"), null);
+    expect(scheduler.inLineage(["child", "detached"])).toBe(false);
+    expect(scheduler.inLineage(["missing", "last"])).toBe(true);
+    expect(restarted.inLineage(["child"])).toBe(false);
+  });
+
+  it("keeps a failed deletion retryable and removes only this owner's link", () => {
+    const t = setup();
+    const other = new BotStore(t.db, t.host.now, "other", () => {});
+    recordLineage(t.store, "same", "local");
+    recordLineage(other, "same", "foreign");
+    recordLineage(other, "theirs", "foreign");
+    const scheduler = createRoutineScheduler(t.host);
+    scheduler.noteCreated(thread("child", "theirs", "same"), null);
+    expect(runOfLineage(t.store, "child")).toBe("local");
+    expect(scheduler.inLineage(["theirs"])).toBe(false);
+    t.db.pragma("query_only = ON");
+    try {
+      expect(() => scheduler.forgetThread("same")).toThrow();
+      expect(scheduler.inLineage(["same"])).toBe(true);
+    } finally {
+      t.db.pragma("query_only = OFF");
+    }
+    scheduler.forgetThread("same");
+    expect(runOfLineage(other, "same")).toBe("foreign");
+    const restarted = createRoutineScheduler(t.host);
+    expect(restarted.inLineage(["child"])).toBe(true);
+    expect(restarted.inLineage(["same"])).toBe(false);
+  });
+
+  it("propagates read failures instead of treating ancestry as absent", () => {
+    const t = setup();
+    recordLineage(t.store, "known", "run");
+    const scheduler = createRoutineScheduler(t.host);
+    t.db.close();
+    expect(() => scheduler.inLineage(["unknown"])).toThrow();
+    expect(() => scheduler.noteCreated(thread("child", "unknown", "known"), null)).toThrow();
+    expect(() => scheduler.inLineage(["known"])).toThrow();
   });
 });
 
