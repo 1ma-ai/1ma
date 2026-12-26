@@ -1699,6 +1699,8 @@ export default function botsPlugin(
   // Continuations, each after the one it continues: bb lists them in no order a
   // chain of them could be followed in.
   const reconcileContinuations = async (signal?: AbortSignal) => {
+    // A chain needs an assigned source. Assignments may have changed during letter recovery.
+    if (signal?.aborted || store.memberPage("", 1).length === 0) return;
     const continuations = new Map<string, ThreadRow & { sourceThreadId: string }>();
     for (let offset = 0; ; offset += THREAD_IDS_MAX) {
       if (signal?.aborted) return;
