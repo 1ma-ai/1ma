@@ -75,24 +75,36 @@ const words = {
 // A routine's times as a person reads them, in the routine's own zone; a
 // schedule these words do not cover is shown as it is written.
 export function scheduleInWords(trigger: RoutineTrigger, language: Language): string {
+  return scheduleFormatter(language)(trigger);
+}
+
+// One formatter per response. Dates in the same zone share the locale data.
+export function scheduleFormatter(language: Language) {
   const text = words[language];
-  if (trigger.type === "once") {
-    const timezone = trigger.timezone ?? "UTC";
-    const at = new Intl.DateTimeFormat(language, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: timezone,
-    }).format(new Date(trigger.runAt));
-    return `${text.once(at)} (${timezone})`;
-  }
-  if (trigger.type === "event") return trigger.filter === null ? text.inSetup : text.onEvent;
-  const written = `cron ${trigger.cron} (${trigger.timezone})`;
-  try {
-    const when = cronInWords(trigger.cron, trigger.timezone, language);
-    return when === null ? written : `${when} (${trigger.timezone})`;
-  } catch {
-    return written;
-  }
+  const dates = new Map<string, Intl.DateTimeFormat>();
+  return (trigger: RoutineTrigger): string => {
+    if (trigger.type === "once") {
+      const timezone = trigger.timezone ?? "UTC";
+      let formatter = dates.get(timezone);
+      if (!formatter) {
+        formatter = new Intl.DateTimeFormat(language, {
+          dateStyle: "medium",
+          timeStyle: "short",
+          timeZone: timezone,
+        });
+        dates.set(timezone, formatter);
+      }
+      return `${text.once(formatter.format(trigger.runAt))} (${timezone})`;
+    }
+    if (trigger.type === "event") return trigger.filter === null ? text.inSetup : text.onEvent;
+    const written = `cron ${trigger.cron} (${trigger.timezone})`;
+    try {
+      const when = cronInWords(trigger.cron, trigger.timezone, language);
+      return when === null ? written : `${when} (${trigger.timezone})`;
+    } catch {
+      return written;
+    }
+  };
 }
 
 function cronInWords(cron: string, timezone: string, language: Language): string | null {

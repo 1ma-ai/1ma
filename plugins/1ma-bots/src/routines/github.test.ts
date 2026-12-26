@@ -2,7 +2,7 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { createHmac } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { agentText } from "../../strings.js";
 import { DAY_MS } from "../limits.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
@@ -31,7 +31,7 @@ const LIVE: EventFilter = {
 
 type EventRoutine = Routine & { trigger: EventTrigger };
 
-function setup() {
+function setup(sleep: (ms: number, signal?: AbortSignal) => Promise<void> = async () => {}) {
   const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
   const db = bb.storage.database();
   bb.storage.migrate(db, [...MIGRATIONS]);
@@ -60,7 +60,7 @@ function setup() {
     keys,
     api: gitHubApi(gh.run),
     warn: (message) => warnings.push(message),
-    sleep: async () => {},
+    sleep,
   });
   const bot = store.create({ name: "Ops" });
 
@@ -157,6 +157,45 @@ function setup() {
 }
 
 describe("a GitHub routine connected to a repository", () => {
+  it("returns on a signed ping without waiting for a poll, and times out only the other routine", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup(
+        (ms, signal) =>
+          new Promise((resolve) => {
+            const timer = setTimeout(resolve, ms);
+            signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                resolve();
+              },
+              { once: true },
+            );
+          }),
+      );
+      const a = t.routine();
+      const b = t.routine();
+      const done = vi.fn();
+      const first = t.github.connect(a, {}).then(done);
+      const second = t.github.connect(b, {}).then(done);
+      await vi.advanceTimersByTimeAsync(10);
+      const hook = t.gh.hooks(REPO).find((hook) => t.addressOfHook(hook).routineId === a)!;
+      await t.send(hook, "ping", "{}");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pinged: true }));
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(4989);
+      expect(done).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await Promise.all([first, second]);
+      expect(done).toHaveBeenLastCalledWith(expect.objectContaining({ pinged: false }));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gets a hook whose secret and address GitHub alone sees; its ping is a sample", async () => {
     const t = setup();
     t.pinging();

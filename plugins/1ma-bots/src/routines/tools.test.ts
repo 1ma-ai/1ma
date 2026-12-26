@@ -1,5 +1,5 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { chatSchedules } from "../chat/schedules.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import { fakeGh } from "./fake-gh.js";
@@ -66,6 +66,59 @@ function setup(mayConfirm: RoutineToolHost["mayConfirm"]) {
 }
 
 describe("routine tools outside an owner turn", () => {
+  it("lists bot names with bounded reads, including hidden bots and missing owners", async ({
+    onTestFinished,
+  }) => {
+    const { store, bot, tool, ctx } = setup(async () => true);
+    const second = store.create({ name: "Other" });
+    const add = (botId: string, name: string) =>
+      createRoutine(
+        store,
+        {
+          botId,
+          name,
+          trigger: { type: "once", runAt: NOW + 3_600_000 },
+          message: "x".repeat(350),
+          enabled: false,
+        },
+        NOW,
+      );
+    for (let i = 0; i < 10; i++) add(bot.id, `Task ${i}`);
+    add(second.id, "Second");
+    store.database.prepare("UPDATE bots SET hidden = 1 WHERE id = ?").run(bot.id);
+    store.database.prepare("UPDATE bots SET owner_id = ? WHERE id = ?").run("another", second.id);
+    const list = tool("routine_list");
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const reads = vi.spyOn(store.database, "prepare");
+    const Native = Intl.DateTimeFormat;
+    const dates = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (...args) {
+      return new Native(...args);
+    });
+    const response = await list.execute({}, ctx, "tool");
+    const result = JSON.parse(String(response));
+    expect(result.routines).toHaveLength(11);
+    expect(result.routines).toContainEqual(
+      expect.objectContaining({
+        name: "Second",
+        bot: { id: second.id, name: null },
+      }),
+    );
+    expect(result.routines).toContainEqual(
+      expect.objectContaining({
+        name: "Task 9",
+        bot: { id: bot.id, name: bot.name },
+        message: "x".repeat(300) + "…",
+      }),
+    );
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(dates).toHaveBeenCalledTimes(1);
+    const own = JSON.parse(String(await list.execute({ bot: bot.id }, ctx, "tool")));
+    expect(own.routines).toHaveLength(10);
+    expect(own.routines[0].message).toHaveLength(350);
+  });
+
   it("refuse to change a routine the owner turned on while the turn was being checked", async () => {
     let answer!: (owner: boolean) => void;
     const { store, bot, tool, ctx } = setup(() => new Promise((resolve) => (answer = resolve)));
