@@ -300,21 +300,25 @@ export class Fleet {
   }
 }
 
-export async function waitFor(label, timeoutMs, check, intervalMs = 2_000) {
+// A local reply often arrives in the first few hundred milliseconds.
+// Back off to the old cadence after two seconds, even on a long wait.
+const FIRST_INTERVALS = [100, 300, 600, 1_000];
+
+export async function waitFor(label, timeoutMs, check, intervalMs) {
   const deadline = Date.now() + timeoutMs;
-  const attempt = async (lastError) => {
-    let error = lastError;
+  let error;
+  for (let attempt = 0; ; attempt++) {
     try {
       const value = await check();
       if (value) return value;
     } catch (caught) {
       error = caught;
     }
-    if (Date.now() > deadline) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
       throw new Error(`timed out waiting for ${label}${error ? `: ${error.message}` : ""}`);
     }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-    return attempt(error);
-  };
-  return attempt(null);
+    const delay = intervalMs ?? FIRST_INTERVALS[attempt] ?? 2_000;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
+  }
 }

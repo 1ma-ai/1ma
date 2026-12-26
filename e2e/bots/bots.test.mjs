@@ -407,23 +407,25 @@ describe("1ma-bots on a real server", () => {
     await waitTurns(threadId, 1);
     await waitStatus(threadId, "idle");
 
-    await say(threadId, "[stub:wait 45]");
-    await waitStatus(threadId, "active");
-    await rpc("bots.v1.setCompleted", { threadId, completed: true });
-    assert.equal(await completedOf(bot.id, threadId), true);
+    await say(threadId, "[stub:until sender-may-finish]");
+    try {
+      await waitStatus(threadId, "active");
+      await rpc("bots.v1.setCompleted", { threadId, completed: true });
+      assert.equal(await completedOf(bot.id, threadId), true);
 
-    await server.api("POST", `/threads/${threadId}/queued-messages`, {
-      input: [{ type: "text", text: "[stub:reply queued-by-owner]", mentions: [] }],
-    });
-    const [queued] = await server.api("GET", `/threads/${threadId}/queued-messages`);
-    assert.ok(queued, "the message waits in the queue of the busy conversation");
-    assert.equal(await completedOf(bot.id, threadId), true, "queueing alone changes nothing");
+      await server.api("POST", `/threads/${threadId}/queued-messages`, {
+        input: [{ type: "text", text: "[stub:reply queued-by-owner]", mentions: [] }],
+      });
+      const [queued] = await server.api("GET", `/threads/${threadId}/queued-messages`);
+      assert.ok(queued, "the message waits in the queue of the busy conversation");
+      assert.equal(await completedOf(bot.id, threadId), true, "queueing alone changes nothing");
 
-    await server.api("POST", `/threads/${threadId}/queued-messages/${queued.id}/send`, {
-      mode: "auto",
-    });
-    // 1ma-bots clears done once the provider took the message and the
-    // conversation settles, after the 45-second turn.
+      await server.api("POST", `/threads/${threadId}/queued-messages/${queued.id}/send`, {
+        mode: "auto",
+      });
+    } finally {
+      signal("sender-may-finish");
+    }
     await waitFor("the conversation to reopen", 180 * SECOND, async () => {
       return (await completedOf(bot.id, threadId)) === false;
     });
@@ -1184,7 +1186,7 @@ describe("a bot's Slack app", () => {
     assert.equal((await slack.allow(redirect, state)).status, 400, "the link works once");
 
     const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
-    const ts = `${Math.floor(Date.now() / 1000)}.000100`;
+    const ts = slack.timestamp();
     await slack.deliver({
       type: "message",
       channel_type: "im",
@@ -1223,7 +1225,7 @@ describe("a bot's Slack app", () => {
       channel: SLACK_DM,
       user: SLACK_OWNER,
       text: "[stub:reply Second answer]",
-      ts: `${Math.floor(Date.now() / 1000)}.000200`,
+      ts: slack.timestamp(),
     });
     await waitFor("the second answer in Slack", 60 * SECOND, async () => posted("Second answer"));
     assert.equal(await turnsDone(task), 3, "the second message went into the same task");
@@ -1250,7 +1252,7 @@ describe("a bot's Slack app", () => {
       channel: SLACK_DM,
       user: SLACK_OWNER,
       text: "[stub:ask Build from Slack]",
-      ts: `${Math.floor(Date.now() / 1000)}.000300`,
+      ts: slack.timestamp(),
     });
     const asked = await waitFor(
       "the approval in Slack",
@@ -1291,15 +1293,13 @@ describe("a bot's Slack app", () => {
   });
 
   it("lets a colleague ask for access, the owner allows it in Slack, and hands their message over as theirs", async () => {
-    const now = () =>
-      `${Math.floor(Date.now() / 1000)}.${String(Date.now() % 1000).padStart(6, "0")}`;
     await slack.deliver({
       type: "message",
       channel_type: "im",
       channel: SLACK_PERSON_DM,
       user: SLACK_PERSON,
       text: "[stub:reply not for strangers]",
-      ts: now(),
+      ts: slack.timestamp(),
     });
     const note = await waitFor(
       "the note to the stranger",
@@ -1342,7 +1342,7 @@ describe("a bot's Slack app", () => {
       channel: SLACK_PERSON_DM,
       user: SLACK_PERSON,
       text: "[stub:reply Hello Eve]",
-      ts: now(),
+      ts: slack.timestamp(),
     });
     await waitFor("the answer to the colleague", 60 * SECOND, async () => posted("Hello Eve"));
     const answer = slack.calls("chat.postMessage").find((call) => call.params.text === "Hello Eve");
@@ -1357,10 +1357,8 @@ describe("a bot's Slack app", () => {
   it("joins a channel thread on a mention, answers in it and takes its replies without one", async () => {
     const { bot } = fixture;
     const channel = "C0E2E";
-    const now = () =>
-      `${Math.floor(Date.now() / 1000)}.${String(Date.now() % 1000).padStart(6, "0")}`;
     const before = new Set((await conversations(bot.id)).map((row) => row.threadId));
-    const root = now();
+    const root = slack.timestamp();
     await slack.deliver({
       type: "message",
       channel_type: "channel",
@@ -1386,7 +1384,7 @@ describe("a bot's Slack app", () => {
       channel,
       user: SLACK_OWNER,
       text: "[stub:reply Followed up]",
-      ts: now(),
+      ts: slack.timestamp(),
       thread_ts: root,
     });
     await waitFor("the reply's answer in the thread", 60 * SECOND, async () =>
@@ -1416,7 +1414,7 @@ describe("a bot's Slack app", () => {
       user: SLACK_OWNER,
       text: "[stub:reply Got the brief]",
       files: [shared, missing],
-      ts: `${Math.floor(Date.now() / 1000)}.000900`,
+      ts: slack.timestamp(),
     });
     await waitFor("the answer about the brief", 60 * SECOND, async () => posted("Got the brief"));
     const linked = stubRecords().find(
@@ -1456,7 +1454,7 @@ describe("a bot's Slack app", () => {
       channel: SLACK_DM,
       user: SLACK_OWNER,
       text: stubCall("bot_send_file", { path: file, caption: "The report" }),
-      ts: `${Math.floor(Date.now() / 1000)}.000950`,
+      ts: slack.timestamp(),
     });
     const done = await waitFor(
       "the file in Slack",
@@ -2991,8 +2989,11 @@ describe("1ma-sidebar with the bots block", () => {
       await page.getByRole("button", { name: "Collapse Research section", exact: true }).click();
       await inSection(side.id).waitFor({ state: "detached", timeout: 10 * SECOND });
       await screenshot(page, "bot-section-folded");
-      await waitFor("the folded section is remembered", 10 * SECOND, () =>
-        foldedBots().includes(`section:${sectionId}`),
+      await waitFor(
+        "the folded section is remembered",
+        10 * SECOND,
+        () => foldedBots().includes(`section:${sectionId}`),
+        2 * SECOND,
       );
       assert.deepEqual(problems, []);
     } finally {
@@ -3987,10 +3988,15 @@ describe("the webhook gateway in front of the server", () => {
     server.installPlugin(gatewayDir);
     writeConfig(status().configFile, gw.config);
     server.bb(["plugin", "reload", GATEWAY]);
-    await waitFor("frpc and Caddy to run", 180 * SECOND, async () => {
-      const { children } = status();
-      return children.frpc.state === "running" && children.caddy.state === "running";
-    }).catch((error) => {
+    await waitFor(
+      "frpc and Caddy to run",
+      180 * SECOND,
+      async () => {
+        const { children } = status();
+        return children.frpc.state === "running" && children.caddy.state === "running";
+      },
+      2 * SECOND,
+    ).catch((error) => {
       throw new Error(`${error.message}\n${JSON.stringify(status())}`);
     });
     gw.trust = await issuingRoot(gw.config.pebbleCa);
