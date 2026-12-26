@@ -2085,10 +2085,6 @@ describe("1ma-sidebar with the bots block", () => {
           await page.goto(
             `${server.url}/projects/${projects.alpha}/threads/${fixture.parentChild}`,
           );
-          await page
-            .getByRole("button", { name: "Skip setup" })
-            .click({ timeout: 20 * SECOND })
-            .catch(() => {});
           if (device === "phone") {
             await page
               .getByRole("button", { name: /^toggle sidebar/i })
@@ -3037,10 +3033,6 @@ describe("1ma-sidebar with the bots block", () => {
         try {
           for (const [name, ids] of Object.entries(trees)) {
             await page.goto(`${server.url}/projects/${projects.alpha}/threads/${ids[2]}`);
-            await page
-              .getByRole("button", { name: "Skip setup" })
-              .click({ timeout: (name === "project" ? 20 : 1) * SECOND })
-              .catch(() => {});
             if (device === "phone") {
               await page
                 .getByRole("button", { name: /^toggle sidebar/i })
