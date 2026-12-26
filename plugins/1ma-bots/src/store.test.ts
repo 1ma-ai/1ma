@@ -1,5 +1,5 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { avatarDataUrl, eyeColor, legacyOf } from "./avatar.js";
 import { appearanceSchema, type Look } from "./contract.js";
 import { acceptDelivery, routeLetter } from "./letters.js";
@@ -169,6 +169,53 @@ describe("a database of an earlier version", () => {
     for (const table of t.tables())
       for (const row of t.rows(table)) expect(row).toMatchObject({ owner_id: INSTALLATION_OWNER });
   });
+});
+
+describe("open conversations for auto-complete", () => {
+  it.each(["fresh", "upgraded"])(
+    "uses the open index to page through one owner's conversations (%s database)",
+    (kind) => {
+      const t = open(kind === "upgraded" ? MIGRATIONS.slice(0, 32) : MIGRATIONS);
+      const other = t.storeOf("other");
+      botWith(t.store, "First", ["f", "b", "a"]);
+      botWith(t.store, "Second", ["e", "d"]);
+      botWith(other, "Other", ["c"]);
+      t.store.complete("b");
+      const before = t.store.memberPage("", 10);
+      t.migrate();
+      t.migrate();
+      expect(t.store.memberPage("", 10)).toEqual(before);
+      const page = (after: string) =>
+        t.store.memberPage(after, 2, { open: true }).map(({ threadId }) => threadId);
+      const prepare = vi.spyOn(t.db, "prepare");
+      expect(page("")).toEqual(["a", "d"]);
+      const sql = prepare.mock.calls[0]![0];
+      prepare.mockRestore();
+      expect(page("d")).toEqual(["e", "f"]);
+      expect(page("f")).toEqual([]);
+      t.store.complete("d");
+      expect(page("a")).toEqual(["e", "f"]);
+      t.store.reopen(["b", "d"]);
+      expect(page("a")).toEqual(["b", "d"]);
+      t.store.complete("b");
+      t.clock.now++;
+      t.store.complete("b");
+      expect(t.store.memberPage("", 10)).toEqual(before);
+      expect(page("a")).toEqual(["d", "e"]);
+      expect(other.memberPage("", 2, { open: true })).toMatchObject([{ threadId: "c" }]);
+
+      const plan = t.db
+        .prepare<[string, string, number], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(t.store.owner, "d", 2)
+        .map(({ detail }) => detail);
+      expect(plan).toContainEqual(
+        expect.stringContaining("SEARCH bot_threads USING INDEX bot_threads_open"),
+      );
+      expect(
+        t.db.prepare("SELECT name FROM pragma_index_list('bot_threads') WHERE partial").all(),
+      ).toContainEqual({ name: "bot_threads_open" });
+    },
+  );
 });
 
 function slackEventPlan({ db }: Opened, sql: string) {
