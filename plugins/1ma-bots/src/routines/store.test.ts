@@ -317,7 +317,7 @@ describe("routine runs open when events came", () => {
   it("are taken over as they were: one waiting to start, one working", () => {
     const { bb } = createFakePluginHost({ pluginId: "1ma-bots" });
     const db = bb.storage.database();
-    bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.length - 1));
+    bb.storage.migrate(db, MIGRATIONS.slice(0, 30));
     const store = new BotStore(
       db,
       () => NOW,
