@@ -141,7 +141,10 @@ export function validateTrigger(trigger: RoutineTrigger, now: number): void {
   const gaps = times.map((time, index) =>
     index === 0 ? time + 24 * 60 - times.at(-1)! : time - times[index - 1]!,
   );
-  if (Math.min(...gaps) * MINUTE_MS < MIN_INTERVAL_MS || tooCloseAtClockChange(cron, timezone, now))
+  if (
+    Math.min(...gaps) * MINUTE_MS < MIN_INTERVAL_MS ||
+    tooCloseAtClockChange(cron, timezone, now, times)
+  )
     throw new BotsError("invalid", agentText.routines.minInterval(MIN_INTERVAL_MS / MINUTE_MS));
 }
 
@@ -149,42 +152,116 @@ export function validateTrigger(trigger: RoutineTrigger, now: number): void {
 // two runs closer than the minimum. The times of day are checked around each
 // change of the coming year as they will happen, on every day: a date in the
 // expression meets a change in some later year.
-function tooCloseAtClockChange(cron: string, timezone: string, now: number): boolean {
+function tooCloseAtClockChange(
+  cron: string,
+  timezone: string,
+  now: number,
+  times: number[],
+): boolean {
   const [minutes, hours] = cron.trim().split(/\s+/u);
   const daily = `${minutes} ${hours} * * *`;
+  // cron-parser can also expand H inside a range on each parse.
+  const fixedTimes = daily.includes("H") ? null : times;
   for (const change of clockChanges(timezone, now)) {
-    let previous: number | null = null;
-    for (
-      let at = nextScheduled(daily, timezone, change - DAY_MS);
-      at <= change + DAY_MS;
-      at = nextScheduled(daily, timezone, at)
-    ) {
-      if (previous !== null && at - previous < MIN_INTERVAL_MS) return true;
-      previous = at;
+    let tooClose = change.results.get(daily);
+    if (tooClose === undefined) {
+      tooClose = hasShortInterval(daily, timezone, fixedTimes, change);
+      if (fixedTimes) remember(change.results, daily, tooClose);
     }
+    if (tooClose) return true;
   }
   return false;
 }
 
-function clockChanges(timezone: string, from: number): number[] {
-  const changes: number[] = [];
-  let before = offsetMinutes(timezone, from);
-  for (let at = from + SHIFT_SEARCH_MS; at <= from + YEAR_MS; at += SHIFT_SEARCH_MS) {
-    const after = offsetMinutes(timezone, at);
-    if (after !== before) changes.push(offsetChangeBefore(timezone, at) ?? at);
-    before = after;
-  }
-  return changes;
+interface ClockChange {
+  at: number;
+  before: number;
+  after: number;
+  results: Map<string, boolean>;
 }
 
-const offsetFormats = new Map<string, Intl.DateTimeFormat>();
+function hasShortInterval(
+  daily: string,
+  timezone: string,
+  times: number[] | null,
+  change: ClockChange,
+): boolean {
+  const { at, before, after } = change;
+  const local = at + before * MINUTE_MS;
+  const wholeHour = times !== null && local % HOUR_MS === 0 && Math.abs(after - before) === 60;
+  let previous: number | null = null;
+  if (wholeHour) {
+    // At a constant offset the daily gaps were already checked, including
+    // midnight. Resume at the last slot before the jump, on the old clock.
+    const minute = (local - Math.floor(local / DAY_MS) * DAY_MS) / MINUTE_MS;
+    const last = times.findLast((time) => time < minute) ?? times.at(-1)! - 24 * 60;
+    const slot = at - (minute - last) * MINUTE_MS;
+    if (slot > at - DAY_MS) previous = slot;
+  }
+  // Keep the full parser walk for irregular shifts. For a whole hour,
+  // only the crossing and a run moved to the gap end can shorten a gap.
+  for (
+    let run = nextScheduled(daily, timezone, previous ?? at - DAY_MS);
+    run <= at + DAY_MS;
+    run = nextScheduled(daily, timezone, run)
+  ) {
+    if (previous !== null && run - previous < MIN_INTERVAL_MS) return true;
+    if (wholeHour && run >= at + MIN_INTERVAL_MS) break;
+    previous = run;
+  }
+  return false;
+}
+
+interface Zone {
+  format: Intl.DateTimeFormat;
+  window?: { day: number; changes: ClockChange[] };
+}
+
+const zones = new Map<string, Zone>();
+const CACHE_LIMIT = 32;
+
+function remember<T>(cache: Map<string, T>, key: string, value: T): void {
+  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  cache.set(key, value);
+}
+
+function zoneFor(timezone: string): Zone {
+  let zone = zones.get(timezone);
+  if (zone === undefined) {
+    zone = {
+      format: new Intl.DateTimeFormat("en-US", { timeZone: timezone, timeZoneName: "longOffset" }),
+    };
+    remember(zones, timezone, zone);
+  }
+  return zone;
+}
+
+function clockChanges(timezone: string, from: number): ClockChange[] {
+  const zone = zoneFor(timezone);
+  const day = Math.floor(from / DAY_MS) * DAY_MS;
+  if (zone.window?.day !== day) {
+    // Cover every start on this UTC day, then select the exact (from, end]
+    // for each validation, including a change on the last day.
+    const changes: ClockChange[] = [];
+    let before = offsetMinutes(timezone, day);
+    for (let at = day + SHIFT_SEARCH_MS; at <= day + YEAR_MS + DAY_MS; at += SHIFT_SEARCH_MS) {
+      const after = offsetMinutes(timezone, at);
+      if (after !== before)
+        changes.push({
+          at: offsetChangeBefore(timezone, at) ?? at,
+          before,
+          after,
+          results: new Map(),
+        });
+      before = after;
+    }
+    zone.window = { day, changes };
+  }
+  return zone.window.changes.filter(({ at }) => at > from && at <= from + YEAR_MS);
+}
 
 function offsetMinutes(timezone: string, at: number): number {
-  let format = offsetFormats.get(timezone);
-  if (format === undefined) {
-    format = new Intl.DateTimeFormat("en-US", { timeZone: timezone, timeZoneName: "longOffset" });
-    offsetFormats.set(timezone, format);
-  }
+  const { format } = zoneFor(timezone);
   const name = format
     .formatToParts(new Date(at))
     .find((part) => part.type === "timeZoneName")!.value;
