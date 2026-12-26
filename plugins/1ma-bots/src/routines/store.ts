@@ -869,15 +869,6 @@ export function forgetLineage(store: BotStore, threadId: string): void {
     .run(store.owner, threadId);
 }
 
-// Every task ever recorded in a run, finished runs too.
-export function lineageThreads(store: BotStore): Array<{ threadId: string; runId: string }> {
-  return store.database
-    .prepare<[string], { threadId: string; runId: string }>(
-      `SELECT thread_id AS threadId, run_id AS runId FROM routine_run_threads WHERE owner_id = ?`,
-    )
-    .all(store.owner);
-}
-
 export function anyInLineage(store: BotStore, threadIds: readonly string[]): boolean {
   if (threadIds.length === 0) return false;
   return (
