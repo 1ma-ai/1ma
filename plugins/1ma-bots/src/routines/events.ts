@@ -43,8 +43,9 @@ export interface RoutineEvent {
   data: EventData;
 }
 
-const OPEN_RUN = `SELECT id FROM routine_runs WHERE owner_id = routine_events.owner_id
-  AND status IN ('queued', 'running')`;
+const OPEN_RUN = `SELECT 1 FROM routine_runs r
+  WHERE r.owner_id = routine_events.owner_id AND r.id = routine_events.run_id
+    AND r.status IN ('queued', 'running')`;
 
 const changed = (store: BotStore) => store.changed(tags.routines);
 
@@ -211,14 +212,14 @@ export function acceptEvent(
     const open = store.database
       .prepare<[string, string], { n: number }>(
         `SELECT COUNT(*) AS n FROM routine_events WHERE owner_id = ? AND routine_id = ?
-           AND run_id IN (${OPEN_RUN})`,
+           AND EXISTS (${OPEN_RUN})`,
       )
       .get(store.owner, routineId)!.n;
     store.database
       .prepare(
         `DELETE FROM routine_events WHERE owner_id = ? AND id IN (
            SELECT id FROM routine_events WHERE owner_id = ? AND routine_id = ?
-             AND run_id NOT IN (${OPEN_RUN})
+             AND NOT EXISTS (${OPEN_RUN})
            ORDER BY received_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
       )
       .run(store.owner, store.owner, routineId, Math.max(0, EVENTS_KEPT - open));
