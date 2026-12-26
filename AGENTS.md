@@ -41,6 +41,11 @@ This repository holds the open part of 1ma: what one person needs.
 - While you work, run the tests of what you changed. Once, on the finished version of the PR:
   `pnpm run check` (marketplace, brand, lint, format, typecheck, tests of plugins and scripts)
   and `pnpm run build`. After review fixes, run them again on the version that lands.
+- Before queuing a full check, verify that `pnpm --version` works from the repository root.
+  Keep long logs in the task's own storage and read the failing section and exit code.
+- CI checks the whole pull request on each push. Group related edits before pushing and keep
+  independent documentation changes separate from changes that trigger Desktop or Bots tests.
+  A follow-up that changes only prose on a mixed branch still runs those suites.
 - End-to-end tests with a live bb server (`bots-e2e`) run only in GitHub Actions.
 - Write tests with `@get-bb/plugin-sdk/testing` and test plausible failures, not the plumbing.
   A test counts once it has been seen failing.
