@@ -81,13 +81,14 @@ jobs:
         run: node scripts/lib/changed-paths.mjs
 
   plan:
-    name: Read bb's test shards
+    name: Plan the test shards and prepare bb
     needs: changes
     if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       tests: ${{ steps.shards.outputs.tests }}
+      tree: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,17 +105,6 @@ jobs:
           done
           (cd "$planner" && node scripts/plan-ci.mjs --full) > "$RUNNER_TEMP/selection.json"
           node desktop/scripts/shard-matrix.mjs "$RUNNER_TEMP/selection.json"
-
-  static:
-    name: bb lint and typecheck
-    needs: changes
-    if: needs.changes.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.x"
@@ -129,6 +119,38 @@ jobs:
           args=(--out "$RUNNER_TEMP/bb-src")
           if [[ "$REBRAND" == "false" ]]; then args+=(--no-rebrand); fi
           node desktop/scripts/prepare.mjs "${args[@]}"
+      # Keep the Git history, file modes, symlinks and untracked brand assets together.
+      - name: Archive the prepared bb tree
+        run: tar -czf "$RUNNER_TEMP/bb-src.tar.gz" -C "$RUNNER_TEMP" bb-src
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bb-src-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bb-src.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  static:
+    name: bb lint and typecheck
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.x"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.tree }}
+          path: ${{ runner.temp }}/prepared
+      - name: Restore the prepared bb tree
+        run: |
+          tar -xzf "$RUNNER_TEMP/prepared/bb-src.tar.gz" -C "$RUNNER_TEMP"
+          corepack enable
       - name: Install bb's own pnpm, as bb's CI does
         working-directory: ${{ runner.temp }}/bb-src
         run: |
@@ -165,17 +187,14 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.x"
-      - name: Install the desktop tooling
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.tree }}
+          path: ${{ runner.temp }}/prepared
+      - name: Restore the prepared bb tree
         run: |
+          tar -xzf "$RUNNER_TEMP/prepared/bb-src.tar.gz" -C "$RUNNER_TEMP"
           corepack enable
-          pnpm install --frozen-lockfile --ignore-scripts --filter 1ma-desktop-tooling
-      - name: Prepare bb with the 1ma patches, assets and rebrand
-        env:
-          REBRAND: ${{ github.event_name != 'workflow_dispatch' || inputs.rebrand }}
-        run: |
-          args=(--out "$RUNNER_TEMP/bb-src")
-          if [[ "$REBRAND" == "false" ]]; then args+=(--no-rebrand); fi
-          node desktop/scripts/prepare.mjs "${args[@]}"
       - name: Install bb's own pnpm, as bb's CI does
         working-directory: ${{ runner.temp }}/bb-src
         run: |

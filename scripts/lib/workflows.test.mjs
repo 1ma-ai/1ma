@@ -718,6 +718,35 @@ function register({ workflows, required }) {
       assert.deepEqual(loose, []);
     });
 
+    test("desktop checks use one prepared tree from their own run, including on a shard retry", () => {
+      const workflow = copyOf("desktop-tests.yml");
+      const { plan, tests, static: checks } = workflow.jobs;
+      const prepares = (step) =>
+        commandLines(step).some((line) => line.includes("node desktop/scripts/prepare.mjs"));
+      const producers = jobsOf(workflow).flatMap(([id, job]) =>
+        job.steps.filter(prepares).map(() => id),
+      );
+      assert.deepEqual(producers, ["plan"]);
+      const upload = plan.steps.find(isUpload);
+      assert.ok(plan.steps.indexOf(upload) > plan.steps.findIndex(prepares));
+      assert.equal(upload.with["if-no-files-found"], "error");
+      assert.ok(upload.with.name.includes("${{ github.run_attempt }}"));
+      assert.equal(plan.outputs.tree, "${{ steps." + upload.id + ".outputs.artifact-id }}");
+      for (const job of [checks, tests]) {
+        assert.ok(needsOf(job).includes("plan"));
+        const download = job.steps.find((step) =>
+          step.uses?.startsWith("actions/download-artifact@"),
+        );
+        assert.equal(download.with["artifact-ids"], "${{ needs.plan.outputs.tree }}");
+        assert.equal(download.with["run-id"], undefined);
+        assert.equal(download.with.repository, undefined);
+        const firstUse = job.steps.findIndex(
+          (step) => step["working-directory"] === "${{ runner.temp }}/bb-src",
+        );
+        assert.ok(job.steps.indexOf(download) < firstUse);
+      }
+    });
+
     test("every workflow starts on every pull request into main: its required check has to report", () => {
       for (const workflow of workflows.filter(onPullRequests))
         startsOnPullRequestsIntoMain(workflow);
