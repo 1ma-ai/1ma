@@ -1,5 +1,5 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DAY_MS, HOUR_MS } from "../limits.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS } from "../store.js";
 import { acceptEvent } from "./events.js";
@@ -13,9 +13,11 @@ import {
   attachThread,
   claimRun,
   createRoutine,
+  deleteRoutine,
   finishRun,
   getRoutine,
   openRunOf,
+  openRuns,
   recordLineage,
   routinesOf,
   forgetLineage,
@@ -23,6 +25,7 @@ import {
   runsOf,
   sealRun,
   skipSlot,
+  tasksOfRunningRuns,
 } from "./store.js";
 
 const NOW = Date.parse("2026-12-08T10:30:00Z");
@@ -125,6 +128,74 @@ describe("routines kept for a bot", () => {
     const bot = store.create({ name: "Ops" });
     const routine = hourly(store, bot.id);
     expect(getRoutine(storeOf("usr_other"), routine.id)).toBeNull();
+  });
+});
+
+function withPlan<T>(store: BotStore, read: (store: BotStore) => T) {
+  const prepare = vi.spyOn(store.database, "prepare");
+  const rows = read(store);
+  const sql = prepare.mock.calls[0]![0];
+  prepare.mockRestore();
+  const plan = store.database
+    .prepare<string[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+    .all(...Array.from(sql.matchAll(/\?/gu), () => store.owner))
+    .map(({ detail }) => detail)
+    .join("\n");
+  return { rows, plan };
+}
+
+describe("scheduler reads", () => {
+  it("reads both open sets in creation order, including ties, without walking history", () => {
+    const { store } = open();
+    const add = store.database.prepare(
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, start_attempts, created_at)
+       VALUES (?, ?, ?, 'event', ?, ?, ?)`,
+    );
+    add.run(store.owner, "collecting", "b", "queued", 0, NEXT);
+    add.run(store.owner, "retry", "a", "queued", 2, NEXT);
+    add.run(store.owner, "working", "b", "running", 1, NOW);
+    add.run(store.owner, "done", "b", "succeeded", 1, NOW);
+    add.run("other", "retry", "a", "queued", 1, NOW);
+    add.run("other", "collecting", "a", "queued", 0, NOW);
+
+    const { rows, plan } = withPlan(store, openRuns);
+    expect(rows).toMatchObject([
+      { id: "working", status: "running" },
+      { id: "collecting", status: "queued", startAttempts: 0 },
+      { id: "retry", status: "queued", startAttempts: 2 },
+    ]);
+    expect(plan).toContain("routine_runs_active");
+    expect(plan).toContain("routine_runs_collecting");
+  });
+
+  it("looks up tasks by running run even after the routine goes away", () => {
+    const { store, storeOf } = open();
+    const routine = hourly(store, store.create({ name: "Ops" }).id);
+    const add = store.database.prepare(
+      `INSERT INTO routine_runs (owner_id, id, routine_id, trigger, status, start_attempts, created_at)
+       VALUES (?, ?, ?, 'schedule', ?, 1, ?)`,
+    );
+    add.run(store.owner, "z", routine.id, "queued", NOW);
+    attachThread(store, "z", "parent", null);
+    recordLineage(store, "child", "z");
+    add.run(store.owner, "a", "second", "queued", NOW);
+    attachThread(store, "a", "second", null);
+    add.run(store.owner, "retry", "third", "queued", NOW);
+    recordLineage(store, "starting", "retry");
+    add.run(store.owner, "done", "third", "failed", NOW);
+    recordLineage(store, "old", "done");
+    add.run(store.owner, "unlinked", "fourth", "running", NOW);
+    add.run("other", "z", routine.id, "running", NOW);
+    recordLineage(storeOf("other"), "foreign", "z");
+    deleteRoutine(store, routine.id);
+
+    const { rows, plan } = withPlan(store, tasksOfRunningRuns);
+    expect(rows).toEqual([
+      { runId: "a", threadId: "second", own: 1 },
+      { runId: "z", threadId: "parent", own: 1 },
+      { runId: "z", threadId: "child", own: 0 },
+    ]);
+    expect(plan).toMatch(/routine_runs_active[\s\S]*routine_run_threads_by_run .*run_id=/u);
   });
 });
 

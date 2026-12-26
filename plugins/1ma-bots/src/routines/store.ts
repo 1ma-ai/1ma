@@ -703,12 +703,20 @@ export function runsOf(store: BotStore, routineId: string): RoutineRun[] {
     .all(store.owner, routineId);
 }
 
+// The two partial indexes partition open runs. Without index statistics SQLite
+// otherwise walks the owner's entire history in creation order.
 export function openRuns(store: BotStore): RoutineRun[] {
   return store.database
-    .prepare<[string], RoutineRun>(
-      `SELECT ${RUN_COLUMNS} FROM routine_runs WHERE owner_id = ? AND ${OPEN} ORDER BY created_at`,
+    .prepare<[string, string], RoutineRun>(
+      `SELECT ${RUN_COLUMNS} FROM routine_runs WHERE rowid IN (
+         SELECT rowid FROM routine_runs INDEXED BY routine_runs_active
+           WHERE owner_id = ? AND ${ACTIVE}
+         UNION ALL
+         SELECT rowid FROM routine_runs INDEXED BY routine_runs_collecting
+           WHERE owner_id = ? AND ${COLLECTING}
+       ) ORDER BY created_at, rowid`,
     )
-    .all(store.owner);
+    .all(store.owner, store.owner);
 }
 
 // The started run of a routine, else the one collecting events.
@@ -882,15 +890,18 @@ export function anyInLineage(store: BotStore, threadIds: readonly string[]): boo
   );
 }
 
-// Every task of a running run, its own task marked.
+// CROSS JOIN keeps the running runs first: lineage also holds tasks of old
+// and pruned runs. Keep the order of the former traversal by run and rowid.
 export function tasksOfRunningRuns(
   store: BotStore,
 ): Array<{ threadId: string; runId: string; own: number }> {
   return store.database
     .prepare<[string], { threadId: string; runId: string; own: number }>(
       `SELECT l.thread_id AS threadId, l.run_id AS runId, l.thread_id = r.thread_id AS own
-       FROM routine_run_threads l JOIN routine_runs r ON r.owner_id = l.owner_id AND r.id = l.run_id
-       WHERE l.owner_id = ? AND r.status = 'running'`,
+       FROM routine_runs r INDEXED BY routine_runs_active
+       CROSS JOIN routine_run_threads l ON l.owner_id = r.owner_id AND l.run_id = r.id
+       WHERE r.owner_id = ? AND r.status = 'running'
+       ORDER BY l.run_id, l.rowid`,
     )
     .all(store.owner);
 }
