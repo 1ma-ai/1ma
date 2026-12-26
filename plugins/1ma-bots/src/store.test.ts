@@ -4,6 +4,7 @@ import { avatarDataUrl, eyeColor, legacyOf } from "./avatar.js";
 import { appearanceSchema, type Look } from "./contract.js";
 import { acceptDelivery, routeLetter } from "./letters.js";
 import { finishRun } from "./routines/store.js";
+import { EVENTS_KEPT_MS, SlackStore } from "./slack/store.js";
 import { BotStore, INSTALLATION_OWNER, MIGRATIONS, broughtBack } from "./store.js";
 
 const START = Date.parse("2026-11-14T10:00:00Z");
@@ -170,9 +171,102 @@ describe("a database of an earlier version", () => {
   });
 });
 
+function slackEventPlan({ db }: Opened, sql: string) {
+  return db
+    .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+    .all()
+    .map(({ detail }) => detail);
+}
+
+const slackPayload = (id: string) =>
+  JSON.stringify({ event: { channel: "C", ts: "1", channel_type: "group", files: [{ id }] } });
+
+describe("Slack deliveries", () => {
+  it("searches only pending deliveries, including a message arriving after its mention", () => {
+    const t = open();
+    const slack = new SlackStore(t.db);
+    const add = t.db.prepare(
+      "INSERT INTO slack_events (bot_id, event_key, type, payload, received_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    add.run("b", "message", "message", slackPayload("other"), START);
+    add.run("a", "mention", "app_mention", slackPayload("mention"), START);
+    expect(slack.pairedMessage("a", "C", "1")).toBeNull();
+    add.run("a", "message", "message", slackPayload("message"), START);
+    expect(slack.pairedMessage("a", "C", "1")).toEqual({
+      channelType: "group",
+      files: [{ id: "message" }],
+    });
+    expect(slack.pairedMentionFiles("a", "C", "1")).toEqual([{ id: "mention" }]);
+    slack.eventHandled("a", "mention", START);
+    expect(slack.pairedMentionFiles("a", "C", "1")).toBeNull();
+    expect(slack.nextEvent("a")?.eventKey).toBe("message");
+    expect(
+      slackEventPlan(
+        t,
+        `SELECT event_key, type, payload, received_at FROM slack_events
+        WHERE bot_id = 'a' AND payload IS NOT NULL ORDER BY received_at, rowid LIMIT 1`,
+      ),
+    ).toEqual([expect.stringContaining("USING INDEX slack_events_pending")]);
+  });
+
+  it("indexes handled deliveries by expiry while preserving order and deduplication on upgrade", () => {
+    const t = open(MIGRATIONS.slice(0, 31));
+    const slack = new SlackStore(t.db);
+    for (const id of ["a", "b"]) {
+      t.db
+        .prepare(
+          `INSERT INTO slack_apps (bot_id, slk_id, team_id, app_name, state, app_id, expected_user,
+           manifest_revision, created_at) VALUES (?, ?, 'T', 'Bot', 'installed', ?, 'U', 1, ?)`,
+        )
+        .run(id, id, id, START);
+    }
+    const keep = (bot: string, key: string, at = START) =>
+      slack.keepEvent(bot, bot, key, "message", "{}", at);
+    const cutoff = START - EVENTS_KEPT_MS;
+    keep("b", "expired", cutoff - 1);
+    keep("a", "boundary", cutoff);
+    slack.eventHandled("b", "expired", cutoff);
+    slack.eventHandled("a", "boundary", cutoff);
+    keep("a", "z");
+    keep("a", "a");
+    keep("a", "first", START - 1);
+    keep("b", "z", cutoff - 1);
+    const events = () => t.db.prepare("SELECT rowid, * FROM slack_events ORDER BY rowid").all();
+    const before = events();
+    t.migrate();
+    t.migrate();
+    expect(events()).toEqual(before);
+    expect(keep("a", "z")).toBe(false);
+    expect(keep("b", "expired")).toBe(false);
+    for (const key of ["first", "z", "a"]) {
+      expect(slack.nextEvent("a")?.eventKey).toBe(key);
+      slack.eventHandled("a", key, START);
+      expect(keep("a", key)).toBe(false);
+    }
+    expect(slack.nextEvent("a")).toBeNull();
+    expect(slack.nextEvent("b")?.eventKey).toBe("z");
+    expect(keep("b", "expired")).toBe(true);
+    expect(keep("a", "boundary")).toBe(false);
+    slack.eventHandled("b", "z", START + 1);
+    expect(keep("a", "boundary")).toBe(true);
+    expect(slack.nextEvent("b")?.eventKey).toBe("expired");
+    expect(
+      t.db.prepare("SELECT name FROM pragma_index_list('slack_events') WHERE partial").all(),
+    ).toEqual(
+      expect.arrayContaining([{ name: "slack_events_handled" }, { name: "slack_events_pending" }]),
+    );
+    expect(
+      slackEventPlan(
+        t,
+        `DELETE FROM slack_events WHERE payload IS NULL AND received_at < ${cutoff}`,
+      ),
+    ).toEqual([expect.stringContaining("USING INDEX slack_events_handled")]);
+  });
+});
+
 describe("the schedules a Telegram chat asked for before Slack could", () => {
   it("keep their chat, their person and the buttons of their cards", () => {
-    const t = open(MIGRATIONS.slice(0, -1));
+    const t = open(MIGRATIONS.slice(0, 30));
     const bot = botWith(t.store, "Bot", []);
     const trigger = { type: "schedule", cron: "0 9 * * 1-5", timezone: "Europe/Berlin" };
     t.db
