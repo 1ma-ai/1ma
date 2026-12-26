@@ -111,6 +111,12 @@ function shownIn1ma(): string[] {
     .filter((id) => ALL_1MA.includes(id));
 }
 
+const findMore = (count: number) =>
+  screen.findByRole("button", { name: `Show ${count} more`, expanded: false });
+
+const findLess = () =>
+  screen.findByRole("button", { name: "Show less", expanded: true });
+
 const showMoreRows = () =>
   document.querySelectorAll("[data-sidebar-show-more-threads]");
 
@@ -122,7 +128,7 @@ afterEach(() => {
 describe("tasks per project", () => {
   it("shows the first five rows, the open one after them, then Show N more", async () => {
     render();
-    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const more = await findMore(6);
     expect(shownIn1ma()).toEqual([...FIRST_FIVE, OPEN]);
     expect(more.getAttribute("aria-expanded")).toBe("false");
     // An unread reply alone folds away and marks the row.
@@ -136,7 +142,7 @@ describe("tasks per project", () => {
 
   it("draws Show N more like the project header: its colour, 12px text and a 12px chevron", async () => {
     render();
-    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const more = await findMore(6);
     const sizeStep = (node: Element | null): string | undefined => {
       for (let at = node; at; at = at.parentElement) {
         const step = [...at.classList].find((name) => /^text-(xs|sm|base|lg)$/.test(name));
@@ -153,33 +159,33 @@ describe("tasks per project", () => {
 
   it("changes Show N more on hover as fast as the task rows", async () => {
     render();
-    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const more = await findMore(6);
     expect(more.classList).toContain("transition-none");
     expect(more.classList).not.toContain("transition-colors");
   });
 
   it("opens the rest and folds it back", async () => {
     render();
-    fireEvent.click(await screen.findByRole("button", { name: "Show 6 more" }));
-    const less = await screen.findByRole("button", { name: "Show less" });
+    fireEvent.click(await findMore(6));
+    const less = await findLess();
     expect(less.getAttribute("aria-expanded")).toBe("true");
     expect(
       less.querySelector('[data-thread-status-glyph="unread-success"]'),
     ).toBeNull();
     expect(shownIn1ma()).toEqual(IN_ORDER);
     fireEvent.click(less);
-    await screen.findByRole("button", { name: "Show 6 more" });
+    await findMore(6);
     expect(shownIn1ma()).toEqual([...FIRST_FIVE, OPEN]);
   });
 
   it("folds the list back when its project folds", async () => {
     render();
-    fireEvent.click(await screen.findByRole("button", { name: "Show 6 more" }));
-    await screen.findByRole("button", { name: "Show less" });
+    fireEvent.click(await findMore(6));
+    await findLess();
     fireEvent.click(screen.getByRole("button", { name: "Collapse 1ma section" }));
     expect(shownIn1ma()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Expand 1ma section" }));
-    await screen.findByRole("button", { name: "Show 6 more" });
+    await findMore(6);
     expect(shownIn1ma()).toEqual([...FIRST_FIVE, OPEN]);
   });
 
@@ -248,7 +254,7 @@ describe("tasks per project", () => {
         thread.id === UNREAD ? { ...thread, isUnread: false } : thread,
       );
       render({ ...options, threads, activeThreadId: "thr_0" });
-      const more = await screen.findByRole("button", { name: "Show 7 more" });
+      const more = await findMore(7);
       expect(shownIn1ma()).toEqual(FIRST_FIVE);
       expect(
         more
@@ -256,7 +262,7 @@ describe("tasks per project", () => {
           ?.getAttribute("data-thread-status-glyph"),
       ).toBe(indicator);
       fireEvent.click(more);
-      const less = await screen.findByRole("button", { name: "Show less" });
+      const less = await findLess();
       expect(shownIn1ma().slice(0, 5)).toEqual(FIRST_FIVE);
       expect(shownIn1ma()).toHaveLength(ALL_1MA.length);
       expect(less.querySelector("[data-thread-status-glyph]")).toBeNull();
@@ -311,7 +317,7 @@ describe("tasks per project", () => {
     ],
   ])("shows %s", async (_, options, indicator) => {
     render({ ...options, activeThreadId: "thr_0" });
-    const more = await screen.findByRole("button", { name: "Show 7 more" });
+    const more = await findMore(7);
     expect(
       more
         .querySelector("[data-thread-status-glyph]")
@@ -321,7 +327,7 @@ describe("tasks per project", () => {
 
   it("keeps a running task in its place in creation order and marks the row", async () => {
     render({ preferences: { chronologicalSort: "created" }, activeThreadId: "thr_0" });
-    const more = await screen.findByRole("button", { name: "Show 7 more" });
+    const more = await findMore(7);
     expect(shownIn1ma()).toEqual(ALL_1MA.slice(0, 5));
     expect(more.querySelector('[data-thread-status-glyph="runtime"]')).not.toBeNull();
   });
@@ -334,13 +340,13 @@ describe("tasks per project", () => {
         thr_11: { icon: "AiContentGenerator01", label: "Plugin running", tone: "running" },
       },
     });
-    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const more = await findMore(6);
     expect(shownIn1ma()).toEqual([...FIRST_FIVE, OPEN]);
     expect(more.querySelector("[data-row-status]")?.getAttribute("data-row-status")).toBe(
       "Plugin running",
     );
     fireEvent.click(more);
-    const less = await screen.findByRole("button", { name: "Show less" });
+    const less = await findLess();
     expect(less.querySelector("[data-row-status]")).toBeNull();
   });
 
@@ -349,14 +355,14 @@ describe("tasks per project", () => {
       thr_11: { icon: "Check", label: "Review complete", tone: "success" },
     };
     render({ rowStatuses });
-    const more = await screen.findByRole("button", { name: "Show 6 more" });
+    const more = await findMore(6);
     const glyph = more.querySelector("[data-thread-status-glyph]");
     expect(glyph?.getAttribute("data-thread-status-glyph")).toBe(
       "unread-success",
     );
     expect(glyph?.hasAttribute("data-row-status")).toBe(false);
     fireEvent.click(more);
-    const less = await screen.findByRole("button", { name: "Show less" });
+    const less = await findLess();
     expect(
       less.querySelector("[data-thread-status-glyph]")?.getAttribute(
         "data-thread-status-glyph",
@@ -367,7 +373,7 @@ describe("tasks per project", () => {
     resetPreferencesSyncForTest();
 
     render({ rowStatuses, threads: changed(UNREAD, { lastReadAt: 1_000, isUnread: false }) });
-    const read = await screen.findByRole("button", { name: "Show 6 more" });
+    const read = await findMore(6);
     expect(read.querySelector("[data-row-status]")).toBeNull();
     expect(read.querySelector("[data-thread-status-glyph]")).toBeNull();
   });
@@ -382,8 +388,8 @@ describe("tasks per project", () => {
     fireEvent.keyDown(await screen.findByRole("menuitem", { name: /1ma/ }), {
       key: "ArrowRight",
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Show 7 more" }));
-    await screen.findByRole("button", { name: "Show less" });
+    fireEvent.click(await findMore(7));
+    await findLess();
     expect(shownIn1ma()).toEqual(IN_ORDER);
   });
 });
