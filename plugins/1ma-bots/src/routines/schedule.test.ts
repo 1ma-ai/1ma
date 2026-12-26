@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { HOUR_MS } from "../limits.js";
+import { CronExpression } from "cron-parser";
+import { describe, expect, it, vi } from "vitest";
+import { DAY_MS, HOUR_MS } from "../limits.js";
 import { dueSlot, nextRunAfter, validateTrigger, type RoutineTrigger } from "./schedule.js";
 
 const WARSAW = "Europe/Warsaw";
@@ -110,6 +111,58 @@ describe("a schedule is refused", () => {
 
   it("once in the past", () => {
     expect(() => validateTrigger({ type: "once", runAt: now }, now)).toThrow(/future/);
+  });
+});
+
+describe("checking a batch of schedules", () => {
+  const now = at("2026-12-08T10:00:00Z");
+
+  it("checks the runs next to a clock change without replaying days of quarter-hour runs", () => {
+    const next = vi.spyOn(CronExpression.prototype, "next");
+    try {
+      for (const cron of ["*/15 * * * *", "5-59/15 * * * *", "15,45 1,2 * * *"])
+        validateTrigger(schedule(cron), now);
+      expect(() => validateTrigger(schedule("10,50 1,2 * * *"), now)).toThrow(/15 minutes/);
+      expect(next.mock.calls.length).toBeLessThan(32);
+    } finally {
+      next.mockRestore();
+    }
+  });
+
+  it("shares the zone scan while keeping the exact open start and inclusive 366-day end", () => {
+    // These two spring changes are 371 days apart.
+    const start = at("2029-03-25T01:00:00Z");
+    const end = at("2030-03-31T01:00:00Z") - 366 * DAY_MS;
+    for (const [boundary, enters] of [
+      [start, false],
+      [end, true],
+    ] as const) {
+      const check = (time: number) => validateTrigger(schedule("10,50 1,2 * * *"), time);
+      validateTrigger(schedule("0 9 * * 1"), boundary - 1);
+      const parts = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+      try {
+        expect(() => check(enters ? boundary - 1 : boundary)).not.toThrow();
+        expect(() => check(enters ? boundary : boundary - 1)).toThrow(/15 minutes/);
+        expect(parts.mock.calls.length).toBeLessThan(500);
+      } finally {
+        parts.mockRestore();
+      }
+    }
+  });
+
+  it("reuses the result for a half-hour shift without sharing it with another schedule", () => {
+    const timezone = "Australia/Lord_Howe";
+    const check = (cron: string) => validateTrigger({ type: "schedule", cron, timezone }, now);
+    check("15,45 1,2 * * *");
+    expect(() => check("10,50 1,2 * * *")).toThrow(/15 minutes/);
+    const next = vi.spyOn(CronExpression.prototype, "next");
+    try {
+      check("15,45 1,2 * * *");
+      expect(() => check("10,50 1,2 * * *")).toThrow(/15 minutes/);
+      expect(next).not.toHaveBeenCalled();
+    } finally {
+      next.mockRestore();
+    }
   });
 });
 
