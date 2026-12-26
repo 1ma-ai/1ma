@@ -10,6 +10,8 @@ import re
 import struct
 import sys
 import zlib
+from array import array
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,8 +48,8 @@ ICNS_ENTRIES = (
 class Image:
     width: int
     height: int
-    gray: list
-    alpha: list | None
+    gray: Sequence[float]
+    alpha: Sequence[float] | None
 
 
 @dataclass
@@ -121,18 +123,17 @@ def decode_rgba(data: bytes) -> Rgba:
 
 def load_image(path: Path) -> Image:
     rgba = decode_rgba(path.read_bytes())
-    gray = []
-    alpha = []
-    opaque = True
     pixels = rgba.pixels
+    gray = array("d")
+    alpha = None if pixels[3::4].count(255) == rgba.width * rgba.height else array("d")
     for index in range(0, len(pixels), 4):
         red, green, blue, opacity = pixels[index], pixels[index + 1], pixels[index + 2], pixels[index + 3]
         luma = red if red == green == blue else 0.2126 * red + 0.7152 * green + 0.0722 * blue
         weight = opacity / 255
-        opaque = opaque and opacity == 255
         gray.append(luma * weight)
-        alpha.append(weight)
-    return Image(rgba.width, rgba.height, gray, None if opaque else alpha)
+        if alpha is not None:
+            alpha.append(weight)
+    return Image(rgba.width, rgba.height, gray, alpha)
 
 
 def encode_png(image: Image) -> bytes:
@@ -173,10 +174,10 @@ def _box_weights(source: int, target: int) -> list:
     return table
 
 
-def _resample(values: list, width: int, height: int, new_width: int, new_height: int) -> list:
+def _resample(values: Sequence[float], width: int, height: int, new_width: int, new_height: int) -> array:
     columns = _box_weights(width, new_width)
     rows = _box_weights(height, new_height)
-    horizontal = [0.0] * (new_width * height)
+    horizontal = array("d", [0.0]) * (new_width * height)
     for y in range(height):
         base = y * width
         out = y * new_width
@@ -185,7 +186,7 @@ def _resample(values: list, width: int, height: int, new_width: int, new_height:
             for sample, weight in weights:
                 total += values[base + sample] * weight
             horizontal[out + x] = total
-    result = [0.0] * (new_width * new_height)
+    result = array("d", [0.0]) * (new_width * new_height)
     for y, weights in enumerate(rows):
         out = y * new_width
         for x in range(new_width):
@@ -218,8 +219,8 @@ def rounded_tile(art: Image, size: int, tile: int, radius_ratio: float) -> Image
     center = margin + half
     straight = half - radius
     scaled = resize(art, tile, tile)
-    gray = [0.0] * (size * size)
-    alpha = [0.0] * (size * size)
+    gray = array("d", [0.0]) * (size * size)
+    alpha = array("d", [0.0]) * (size * size)
     for y in range(size):
         dy = abs(y + 0.5 - center) - straight
         for x in range(size):
@@ -431,6 +432,8 @@ def _same(path: Path, expected: bytes) -> bool:
     if not path.exists():
         return False
     actual = path.read_bytes()
+    if actual == expected:
+        return True
     if path.suffix == ".png":
         a, b = decode_rgba(actual), decode_rgba(expected)
         return (a.width, a.height, a.pixels) == (b.width, b.height, b.pixels)
@@ -439,11 +442,13 @@ def _same(path: Path, expected: bytes) -> bool:
         if [kind for kind, _ in left] != [kind for kind, _ in right]:
             return False
         for (_, x), (_, y) in zip(left, right):
+            if x == y:
+                continue
             a, b = decode_rgba(x), decode_rgba(y)
             if (a.width, a.height, a.pixels) != (b.width, b.height, b.pixels):
                 return False
         return True
-    return actual == expected
+    return False
 
 
 def main() -> int:
