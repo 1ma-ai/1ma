@@ -33,7 +33,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 // The address and its token, wherever the sender repeats them (GitHub's ping
 // carries the address in hook.config.url).
 export function scrub(text: string, token: string): string {
-  if (token === "") return text;
+  if (token === "" || !text.includes(token)) return text;
   return text.replace(
     new RegExp(`(?:https?:(?:\\\\?/){2}[^\\s"'<>]*?)?${escaped(token)}`, "gu"),
     ADDRESS_MARK,
@@ -85,11 +85,8 @@ export function parseBody(text: string, contentType: string): unknown {
   const form: Record<string, unknown> = {};
   for (const [key, value] of new URLSearchParams(text)) {
     const before = Object.getOwnPropertyDescriptor(form, key)?.value as unknown;
-    own(
-      form,
-      key,
-      before === undefined ? value : Array.isArray(before) ? [...before, value] : [before, value],
-    );
+    if (Array.isArray(before)) before.push(value);
+    else own(form, key, before === undefined ? value : [before, value]);
   }
   return form;
 }
