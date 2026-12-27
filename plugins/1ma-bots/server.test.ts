@@ -5413,6 +5413,27 @@ describe("events sent while the plugin was not running", () => {
     expect((await t.list()).bots[0]!.threads[0]!.completed).toBe(done);
   });
 
+  it("checks a done conversation for descendants without reading membership when it has none", async () => {
+    const t = await oneBot();
+    t.put("thr_m");
+    await t.rpc("bots.v1.setCompleted", { threadId: "thr_m", completed: true });
+    const descendants = () => t.harness.sdk.callsTo("threads.experimental_listDescendants");
+    const before = descendants().length;
+    const members = vi.spyOn(BotStore.prototype, "members");
+    try {
+      await t.look();
+      expect(descendants().slice(before)).toEqual([[{ threadIds: ["thr_m"] }]]);
+      expect(members.mock.calls.filter(([ids]) => ids.length > 0)).toEqual([]);
+    } finally {
+      members.mockRestore();
+    }
+    expect((await t.list()).bots[0]!.threads[0]!.completed).toBe(true);
+
+    t.put("thr_sub", { parentThreadId: "thr_m", status: "error" });
+    await t.look();
+    expect((await t.list()).bots[0]!.threads[0]!.completed).toBe(false);
+  });
+
   it("reads nothing more of a conversation in which nothing happened", async () => {
     const t = await oneBot();
     for (const id of ["thr_archived", "thr_hidden"]) await t.assign(id, t.bot.id);
